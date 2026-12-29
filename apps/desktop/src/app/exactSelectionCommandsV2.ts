@@ -15,7 +15,8 @@ type Ports=Readonly<{
  * legacy selected IDs, fake topology classification, or native hit claim.
  * Failure leaves the prior selection intact. */
 export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean {
-  const filter=name==="SelCrv"?"curve":name==="SelPt"?"point":name==="SelAll"||name==="Invert"||name==="SelLast"?"all":undefined;
+  const curveSubtype=name==="SelLine"||name==="SelPolyline"||name==="SelOpenCrv"||name==="SelClosedCrv";
+  const filter=name==="SelCrv"||curveSubtype?"curve":name==="SelPt"?"point":name==="SelSubD"||name==="SelAll"||name==="Invert"||name==="SelLast"?"all":undefined;
   const reject=(reason:string)=>{ports.log("info",name+": "+reason+" No selection changed.");return true;};
   if(name==="SelSrf"||name==="SelPolysrf")return reject("Native surface and polysurface classification is unavailable.");
   if(!filter)return false;
@@ -33,6 +34,25 @@ export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean
   if(!bodies.every(binding.ownsBody)||!curves.every(binding.ownsCurve)||!(points??[]).every(binding.ownsPoint))
     return reject("Renderer selection authority expired.");
   let selected=result.hits;
+  if(curveSubtype){
+    const cacheById=new Map((view.curveCaches??[]).map(c=>[c.entityId,c]));
+    const isClosed=(pos:readonly (readonly [number,number,number])[])=>{
+      if(pos.length<3)return false;
+      const a=pos[0]!,b=pos[pos.length-1]!;
+      return Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])<=1e-6;
+    };
+    const matched=curves.filter(p=>{
+      const c=cacheById.get(p.entityId);if(!c)return false;
+      if(name==="SelLine")return c.representation==="line";
+      if(name==="SelPolyline")return c.representation==="nurbs_polyline"||c.representation==="conic_polyline";
+      return name==="SelClosedCrv"?isClosed(c.positions):!isClosed(c.positions);
+    });
+    selected={bodies:[],curves:matched,points:[]};
+  }
+  if(name==="SelSubD"){
+    const subdIds=new Set(view.caches.filter(c=>c.bodyClass==="subd").map(c=>c.bodyId));
+    selected={bodies:bodies.filter(p=>subdIds.has(p.bodyId)),curves:[],points:[]};
+  }
   if(ids){
     const matchedBodies=bodies.filter(p=>ids.has(p.bodyId));
     const matchedCurves=curves.filter(p=>ids.has(p.entityId));

@@ -100,7 +100,7 @@ export function GumballContextMenu({ position, isZh, onClose, onResetPivot }: Gu
         style={itemStyle}
         onMouseEnter={(e) => { e.currentTarget.style.background = "var(--accent-soft)"; }}
         onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-        onClick={() => { setGumballSettings({ space: "object" }); onClose(); }}
+        onClick={() => { setGumballSettings({ space: "object" }); closeAndFocus(); }}
       >
         <span style={checkStyle}>{gumball.space === "object" ? "✓" : ""}</span>
         <span>{isZh ? "对齐对象（以物体为中心）" : "Align to Object"}</span>
@@ -113,10 +113,23 @@ export function GumballContextMenu({ position, isZh, onClose, onResetPivot }: Gu
         style={itemStyle}
         onMouseEnter={(e) => { e.currentTarget.style.background = "var(--accent-soft)"; }}
         onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-        onClick={() => { setGumballSettings({ space: "world" }); onClose(); }}
+        onClick={() => { setGumballSettings({ space: "world" }); closeAndFocus(); }}
       >
         <span style={checkStyle}>{gumball.space === "world" ? "✓" : ""}</span>
         <span>{isZh ? "对齐世界坐标" : "Align to World"}</span>
+      </button>
+      <button
+        type="button"
+        role="menuitemradio"
+        aria-checked={gumball.space === "cplane"}
+        data-testid="gumball-menu-cplane"
+        style={itemStyle}
+        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--accent-soft)"; }}
+        onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+        onClick={() => { setGumballSettings({ space: "cplane" }); closeAndFocus(); }}
+      >
+        <span style={checkStyle}>{gumball.space === "cplane" ? "✓" : ""}</span>
+        <span>{isZh ? "对齐工作平面" : "Align to CPlane"}</span>
       </button>
       <div style={{ height: 1, margin: "4px 8px", background: "var(--line)" }} />
       <button
@@ -127,7 +140,7 @@ export function GumballContextMenu({ position, isZh, onClose, onResetPivot }: Gu
         style={itemStyle}
         onMouseEnter={(e) => { e.currentTarget.style.background = "var(--accent-soft)"; }}
         onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-        onClick={() => { setGumballSettings({ angleSnap: !gumball.angleSnap }); onClose(); }}
+        onClick={() => { setGumballSettings({ angleSnap: !gumball.angleSnap }); closeAndFocus(); }}
       >
         <span style={checkStyle}>{gumball.angleSnap ? "✓" : ""}</span>
         <span>{isZh ? "45° 角度捕捉" : "Angle Snap (45°)"}</span>
@@ -139,7 +152,7 @@ export function GumballContextMenu({ position, isZh, onClose, onResetPivot }: Gu
         style={itemStyle}
         onMouseEnter={(e) => { e.currentTarget.style.background = "var(--accent-soft)"; }}
         onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-        onClick={() => { if (onResetPivot) onResetPivot(); else resetGumballPivot(); onClose(); }}
+        onClick={() => { if (onResetPivot) onResetPivot(); else resetGumballPivot(); closeAndFocus(); }}
       >
         <span style={checkStyle} />
         <span>{isZh ? "复位操作轴" : "Reset Gumball"}</span>

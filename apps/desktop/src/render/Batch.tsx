@@ -113,7 +113,7 @@ async function sequence(
       }
       signal.throwIfAborted();
       output.visible = env.visible;
-      const metres = assets?.unit ?? 1;
+      const metres = source.view ? 1 : (assets?.unit ?? 1);
       output.setAtmosphere(sceneAtmosphere(v, atmosphere), metres);
       output.setFixtures(packFixtures(sceneFixtures(v, lights ?? [])));
       const shot = sceneShot(base, v, w / h);

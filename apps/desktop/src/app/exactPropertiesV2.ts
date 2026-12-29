@@ -135,7 +135,11 @@ export function startExactProtectedPropertyPickV2(name:ProtectedObjectCommand,vi
     const bodies=new Map(view.caches.map(row=>[row.bodyId,row]));
     const lines=new Map(view.curveCaches?.map(row=>[row.entityId,row]));
     const candidates=graph.objects.filter(row=>canRestore(name,row,layers));
-    if(candidates.length>2000||
+    const instanceCandidates=graph.instances.filter(row=>row.owner.kind==="model"&&canRestore(name,row,layers));
+    const defMap=new Map(graph.definitions.map(d=>[d.id,d]));
+    const defViews=new Map(graph.definitionViews.map(v=>[v.objectId,v.cache]));
+    const objMap=new Map(graph.objects.map(o=>[o.id,o]));
+    if(candidates.length+instanceCandidates.length>2000||
       candidates.reduce((n,row)=>n+(bodies.get(row.entityId)?.indices.length??0),0)>600_000||
       candidates.reduce((n,row)=>n+(lines.get(row.entityId)?.positions.length??0),0)>100_000){
       ports.report("info",name+": the protected viewport preview exceeds its drawing limit.");return;
@@ -151,6 +155,34 @@ export function startExactProtectedPropertyPickV2(name:ProtectedObjectCommand,vi
           x:origin.x+a*x.x+b*y.x+c*z.x,y:origin.y+a*x.y+b*y.y+c*z.y,z:origin.z+a*x.z+b*y.z+c*z.z}));
         const source:CurveData={id:row.id,kind:curve.representation==="line"?"Line":"Polyline",closed:false,points};
         curves.push(Object.freeze({marker,kind:"curve",id:row.id,source}));
+      }
+    }
+    const mulMat=(m:readonly (readonly number[])[],p:readonly [number,number,number]):[number,number,number]=>[
+      m[0][0]*p[0]+m[0][1]*p[1]+m[0][2]*p[2]+m[0][3],
+      m[1][0]*p[0]+m[1][1]*p[1]+m[1][2]*p[2]+m[1][3],
+      m[2][0]*p[0]+m[2][1]*p[1]+m[2][2]*p[2]+m[2][3],
+    ];
+    for(const inst of instanceCandidates){
+      const def=defMap.get(inst.definition);
+      if(!def||!inst.metre_transform||inst.metre_transform.length!==4)continue;
+      const m=inst.metre_transform;
+      for(const memberId of def.members){
+        const obj=objMap.get(memberId);
+        const cache=obj?defViews.get(obj.id):undefined;
+        if(!cache||"point" in cache)continue;
+        if("bodyId" in cache){
+          const base=exactTransformGhostV2(cache);
+          const source={...base,id:inst.id,positions:base.positions.map(p=>mulMat(m,p)),edges:base.edges.map(p=>mulMat(m,p))};
+          meshes.push(Object.freeze({marker,kind:"mesh",id:inst.id,source}));
+        }else{
+          const {origin,x_axis:x,y_axis:y,normal:z}=cache.placement;
+          const points=cache.positions.map(([a,b,c])=>{
+            const w=mulMat(m,[origin.x+a*x.x+b*y.x+c*z.x,origin.y+a*x.y+b*y.y+c*z.y,origin.z+a*x.z+b*y.z+c*z.z]);
+            return {x:w[0],y:w[1],z:w[2]};
+          });
+          const source:CurveData={id:inst.id,kind:cache.representation==="line"?"Line":"Polyline",closed:false,points};
+          curves.push(Object.freeze({marker,kind:"curve",id:inst.id,source}));
+        }
       }
     }
   }

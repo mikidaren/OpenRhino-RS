@@ -1288,17 +1288,22 @@ export default function Viewport3D({
   /* ================================================================== */
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
   /* ================================================================== */
-  useEffect(() => { customGumballPivotRef.current = null; }, [kernelViewportV2?.view.revision]);
-  useEffect(() => {
+  const lastGumballRevisionRef = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const rev = kernelViewportV2?.view.revision;
+    if (lastGumballRevisionRef.current !== rev) {
+      lastGumballRevisionRef.current = rev;
+      customGumballPivotRef.current = null;
+    }
     syncGumballGeometry({
       g:gumballRef.current,pivot:pivotRef.current,options:optionsRef.current,aids,interactiveSession,
       dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,exactSubGrip:exactSubPickV2&&kernelViewportV2&&!lockedMeshIds.includes(exactSubPickV2.bodyId)&&!hiddenMeshIds.includes(exactSubPickV2.bodyId)
         ?kernelViewportV2.view.caches.filter(c=>c.bodyId===exactSubPickV2.bodyId).map(c=>exactSubGripFrameV2(c,exactSubPickV2))[0]:undefined,customPivot:customGumballPivotRef,
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
-      records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
+      records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,cplane,
       auxiliaryKey:exactGumballSelectionV2?exactGumballSelectionV2.selection.targets.map(t=>`x:${t.kind}:${t.id}`).join("|"):undefined,
       auxiliaryCanExtrude:!!(kernelViewportV2&&onBeginExactExtrudeV2&&canExactGumballExtrudeV2(exactGumballSelectionV2?.selection)),
-      auxiliaryQuaternion:()=>exactObjectQuaternionV2(exactGumballSelectionV2?.selection),
+      auxiliaryQuaternion:()=>exactObjectQuaternionV2(exactGumballSelectionV2?.selection,id=>kernelDisplayRef.current?.nativeInstanceQuaternionV2(id)),
       auxiliary:()=>{
         if(exactGumballSelectionV2&&kernelViewportV2&&onBeginExactGumballV2){
           const box=kernelDisplayRef.current?.exactGumballTargetsV2(kernelViewportV2.view,exactGumballSelectionV2.selection,

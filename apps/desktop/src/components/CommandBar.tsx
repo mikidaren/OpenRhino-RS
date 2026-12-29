@@ -470,6 +470,13 @@ export default function CommandBar({
       return;
     }
     if (interactiveSession) {
+      const textStep = /^(Dot|Text|Leader)$/i.test(interactiveSession.commandName ?? "") && (interactiveSession.pickedPoints?.length ?? 0) > 0;
+      if (textStep && value.trim() !== "") {
+        const el = e.currentTarget;
+        const start = caretPos ?? value.length;
+        replaceCommandRange(el, start, el.selectionEnd ?? start, " ");
+        return;
+      }
       if (value.trim() !== "") {
         if (onInteractiveText) submitInteractive(value);
         return;

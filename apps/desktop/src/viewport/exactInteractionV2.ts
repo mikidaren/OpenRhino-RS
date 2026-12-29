@@ -232,9 +232,16 @@ function basisFromPlacement(p:KernelDisplayPlacementV2):THREE.Quaternion|undefin
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x.normalize(),y.normalize(),z.normalize()));
 }
 
-export function exactObjectQuaternionV2(selection:ExactBatchSelectionV2|undefined):THREE.Quaternion|undefined {
+export function exactObjectQuaternionV2(
+  selection:ExactBatchSelectionV2|undefined,
+  instanceQuaternion?:(id:string)=>THREE.Quaternion|undefined,
+):THREE.Quaternion|undefined {
   if(selection?.bodies.length){
     return basisFromPlacement(selection.bodies[0].placement);
+  }
+  if(selection?.instances?.length&&instanceQuaternion){
+    const q=instanceQuaternion(selection.instances[0]!);
+    if(q)return q;
   }
   if(selection?.curves.length){
     const c=selection.curves[0];

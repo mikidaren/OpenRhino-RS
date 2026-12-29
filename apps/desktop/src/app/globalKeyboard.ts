@@ -278,7 +278,7 @@ export function bindGlobalKeyboard(
 
     const commandDelete=(isDelete||isBackspace)&&!e.shiftKey&&target===active&&tag==="INPUT"&&
       target?.classList.contains("command-bar__input")&&isEmptyCommandDraft(target as HTMLInputElement);
-    if ((inField&&!commandDelete) || e.altKey || (rhino&&graphFocus)) return;
+    if ((inField&&!commandDelete) || e.altKey || graphFocus) return;
     if(!inField&&modelFocus&&!graphFocus&&!e.shiftKey&&(key==="Home"||key==="End")){
       claim("camera:"+key,()=>viewportCameraAction?.(key==="Home"?"undoView":"redoView"));
       return;

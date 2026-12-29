@@ -1190,6 +1190,22 @@ export class KernelReadDisplay {
     return box.isEmpty()?null:box;
   }
 
+  nativeInstanceBoundsV2(id:string):THREE.Box3|null {
+    return this.#native?.instanceBounds(id)??null;
+  }
+
+  nativeInstanceQuaternionV2(id:string):THREE.Quaternion|undefined {
+    return this.#native?.instanceQuaternion(id);
+  }
+
+  renderNativeSurfaces(){
+    return this.#native?.renderSurfaces()??{meshes:[],instanced:[]};
+  }
+
+  renderNativeSegments(){
+    return this.#native?.renderSegments()??[];
+  }
+
   setNativeBatchGhost(view?:KernelReadProjectionV2,ghost?:NativeBatchGhostV2&{trimSources?:readonly string[]}){
     if(this.#nativeGhost||ghost||this.#trimMaskedCurves.size)this.#curveBatch.invalidate();
     this.#nativeGhost?.dispose();this.#nativeGhost=undefined;

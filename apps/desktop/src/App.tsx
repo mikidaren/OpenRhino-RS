@@ -1468,7 +1468,9 @@ export default function App() {
           log("error", `${displayName}: no layer state name given (Name=<name> or a bare name argument).`);
           return true;
         }
-        setDocumentStates(mod.deleteLayerState(savedLayerStatesRef.current, argName));
+        const next = mod.deleteLayerState(savedLayerStatesRef.current, argName);
+        if (next === savedLayerStatesRef.current) { log("info", `${displayName}: layer state "${argName}" not found.`); return true; }
+        setDocumentStates(next);
         log("result", `${displayName}: deleted layer state "${argName}".`);
         return true;
       }
@@ -1477,7 +1479,9 @@ export default function App() {
           log("error", `${displayName}: rename needs the current name and NewName=<new name>.`);
           return true;
         }
-        setDocumentStates(mod.renameLayerState(savedLayerStatesRef.current, argName, newName));
+        const next = mod.renameLayerState(savedLayerStatesRef.current, argName, newName);
+        if (next === savedLayerStatesRef.current) { log("info", `${displayName}: could not rename "${argName}" to "${newName}" (missing or name already exists).`); return true; }
+        setDocumentStates(next);
         log("result", `${displayName}: renamed layer state "${argName}" to "${newName}".`);
         return true;
       }

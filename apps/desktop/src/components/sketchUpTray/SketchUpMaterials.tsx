@@ -39,7 +39,7 @@ const favoriteKey = "tomo3d.sketchup.material-favorites.v1";
 const neutral: SketchupMaterialValue = { materialId: "default", name: "Default", color: "#b9bec7" };
 const hex = (value: string) => /^#[\da-f]{6}$/i.test(value) ? value.toLowerCase() : neutral.color;
 const same = (a: SketchupMaterialValue, b: SketchupMaterialValue) =>
-  a.name === b.name && a.materialId === b.materialId && hex(a.color) === hex(b.color);
+  a.name === b.name && a.materialId === b.materialId && hex(a.color) === hex(b.color) && (a.textureId ?? "") === (b.textureId ?? "");
 
 function readFavorites(): SketchupMaterialValue[] {
   try {

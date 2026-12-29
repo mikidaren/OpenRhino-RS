@@ -34,10 +34,12 @@ export function createExchangeExport({read,stamp,hasArchivedOwners,exactStepIssu
       sheetView: import("../core/geometry/cadIoR6").SheetView = "top",
     ) {
       const state=read();
+      let usedExactFallback = false;
       const isMeshExchange = kind === "obj" || kind === "stl" || kind === "gltf" || kind === "glb" || kind === "ply";
       if (isMeshExchange && !state.meshes.length && exactFallback) {
         const fallback = exactFallback();
         if (fallback && fallback.meshes.length) {
+          usedExactFallback = true;
           state.meshes = fallback.meshes;
           state.curves = fallback.curves;
           state.hiddenMeshes = [];
@@ -82,7 +84,7 @@ export function createExchangeExport({read,stamp,hasArchivedOwners,exactStepIssu
       if (scope && !scope.meshes.length && !scope.curves.length) {
         log("error", "ExportDXF: no document geometry. Bake previews first."); return;
       }
-      const all = scope ? [] : (() => { const cur = allMeshesNow(); return cur.length ? cur : state.meshes; })();
+      const all = scope ? [] : usedExactFallback ? state.meshes : (() => { const cur = allMeshesNow(); return cur.length ? cur : state.meshes; })();
       const hidden = new Set(state.hiddenMeshes);
       const visible = all.filter((m) => !hidden.has(m.id));
       const gltf = kind === "gltf" || kind === "glb";

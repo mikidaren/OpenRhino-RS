@@ -899,9 +899,9 @@ export function buildSheetSvg(sheet: LayoutSheet, meshes: TriMeshData[], curves:
     `<line x1="${tx}" y1="${ty + titleH / 2}" x2="${tx + titleW}" y2="${ty + titleH / 2}" stroke="#111" stroke-width="0.35"/>`,
     `<line x1="${tx + titleW / 2}" y1="${ty}" x2="${tx + titleW / 2}" y2="${ty + titleH}" stroke="#111" stroke-width="0.35"/>`,
     `<text x="${tx + 2}" y="${ty + 5.5}" font-family="sans-serif" font-size="4.5" fill="#111">${xmlEscape(sheet.project)}</text>`,
-    `<text x="${tx + 2}" y="${ty + 11}" font-family="sans-serif" font-size="3.5" fill="#444">Scale: see details · ${xmlEscape(sheet.date)}</text>`,
+    `<text x="${tx + 2}" y="${ty + 18}" font-family="sans-serif" font-size="3.5" fill="#444">Scale: see details · ${xmlEscape(sheet.date)}</text>`,
     `<text x="${tx + titleW / 2 + 2}" y="${ty + 5.5}" font-family="sans-serif" font-size="4" fill="#111">Drawing No. ${xmlEscape(sheet.drawingNo)}</text>`,
-    `<text x="${tx + titleW / 2 + 2}" y="${ty + 11}" font-family="sans-serif" font-size="3.5" fill="#444">${xmlEscape(sheet.paperSize)}</text>`,
+    `<text x="${tx + titleW / 2 + 2}" y="${ty + 18}" font-family="sans-serif" font-size="3.5" fill="#444">${xmlEscape(sheet.paperSize)}</text>`,
     `</svg>`,
   );
   return parts.join("\n");

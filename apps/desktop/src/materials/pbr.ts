@@ -69,7 +69,7 @@ export async function makePbr(files: Assignment, width: number, height: number, 
     if (key === "color" || !file) continue;
     try {
       const bytes = pixels(await createImageBitmap(file)).data;
-      const channel = /(?:^|[_. -])(?:orm|arm)[_. -]/i.test(file.name)
+      const channel = /(?:^|[_. -])(?:orm|arm)(?:[_. -]|$)/i.test(file.name)
         ? key === "metallic" ? 2 : key === "roughness" ? 1 : 0 : 0;
       if (channel) for (let i = 0; i < bytes.length; i += 4) bytes[i] = bytes[i + channel];
       data[key] = bytes;

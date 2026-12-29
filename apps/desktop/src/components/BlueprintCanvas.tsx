@@ -1802,7 +1802,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   // Auto-fit when a new graph loads (e.g. File -> Showcase). Keyed by
   // name + first node id so ordinary edits / drags / auto-layout do not
   // yank the viewport, while loading any showcase frames the whole graph.
-  const graphFitKey = `${graph.name ?? ""}:${graph.nodes[0]?.id ?? ""}`;
+  const graphFitKey = `${graph.name ?? ""}:${graphHistoryOwner?.session ? String(Boolean(graphHistoryOwner.session)) : ""}`;
   useEffect(() => {
     let raf = 0;
     let retries = 0;
@@ -2055,6 +2055,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const onCancel = (e: PointerEvent) => {
       const drag = dragRef.current;
       if (drag?.kind === "node" && e.pointerId === drag.pointerId) finishNodeDrag(false);
+      else if (drag?.kind === "wire" || drag?.kind === "pan") {
+        dragRef.current = null;
+        setWireDrag(null);
+        setHoverPin(null);
+      }
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -2110,6 +2115,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       if(!pane?.contains(document.activeElement)||!(e.target instanceof Node)||!pane.contains(e.target))return;
       if(isEditableTarget(e))return;
       if (e.key === "Escape") {
+        e.preventDefault();
         setMenu(null);
         finishNodeDragRef.current(false);
         dragRef.current = null;
@@ -3917,9 +3923,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <button
               type="button"
               className="bp-zoom-btn"
-              onClick={() =>
-                commitViewport(panRef.current, Math.max(0.10, zoomRef.current * 0.85))
-              }
+              onClick={() => {
+                const rect = containerRef.current?.getBoundingClientRect();
+                const z0 = zoomRef.current, z1 = Math.max(0.10, z0 * 0.85);
+                if (!rect || z0 <= 0) { commitViewport(panRef.current, z1); return; }
+                const cx = rect.width / 2, cy = rect.height / 2, p = panRef.current;
+                commitViewport({ x: cx - ((cx - p.x) / z0) * z1, y: cy - ((cy - p.y) / z0) * z1 }, z1);
+              }}
               aria-label="Zoom out"
             >
               <Minus size={13} />
@@ -3935,9 +3945,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <button
               type="button"
               className="bp-zoom-btn"
-              onClick={() =>
-                commitViewport(panRef.current, Math.min(2.6, zoomRef.current * 1.18))
-              }
+              onClick={() => {
+                const rect = containerRef.current?.getBoundingClientRect();
+                const z0 = zoomRef.current, z1 = Math.min(2.6, z0 * 1.18);
+                if (!rect || z0 <= 0) { commitViewport(panRef.current, z1); return; }
+                const cx = rect.width / 2, cy = rect.height / 2, p = panRef.current;
+                commitViewport({ x: cx - ((cx - p.x) / z0) * z1, y: cy - ((cy - p.y) / z0) * z1 }, z1);
+              }}
               aria-label="Zoom in"
             >
               <ZoomIn size={13} />

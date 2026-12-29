@@ -88,6 +88,12 @@ export class Surfaces {
     }
     this.furniture = furniture ?? [];
     const { ordinary, groups: instances } = families(this.furniture);
+    const native = this.display.renderNativeSurfaces();
+    for (const mesh of native.meshes) surfaces.push(mesh);
+    for (const entry of native.instanced) {
+      surfaces.push(entry.mesh);
+      instances.set(entry.mesh, entry.matrices.map((m) => ({ matrixWorld: m } as T.Mesh)));
+    }
     const placements: number[] = [];
     for (const mesh of ordinary) surfaces.push(mesh);
     for (const mesh of instances.keys()) surfaces.push(mesh);

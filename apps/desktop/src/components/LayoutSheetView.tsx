@@ -137,6 +137,7 @@ export default function LayoutSheetView({
   return (
     <div
       role="dialog"
+      aria-modal="true"
       aria-label="Paper-space layout sheet"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -321,7 +322,7 @@ export default function LayoutSheetView({
                         value={detail.scale}
                         onChange={(e) => patchDetail(detail.id, { scale: Number(e.target.value) })}
                       >
-                        {DETAIL_SCALES.map((s) => (
+                        {(DETAIL_SCALES.includes(detail.scale) ? DETAIL_SCALES : [...DETAIL_SCALES, detail.scale].sort((a, b) => a - b)).map((s) => (
                           <option key={s} value={s}>
                             1:{s}
                           </option>

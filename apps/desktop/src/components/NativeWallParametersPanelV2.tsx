@@ -69,7 +69,7 @@ export function NativeWallParametersPanelV2({nativeGraph,blueprint,changeBluepri
     </select></label>
     {read&&<div>
       <p>{zh?"当前墙厚":"Current thickness"}: {read.state.thickness_mm} mm · {zh?"影响全部直接实例":"Affects all direct instances"}: {read.state.affected_instances.length}</p>
-      <label>{zh?"目标墙厚 (mm)":"Target thickness (mm)"} <input type="number" value={target} min={2} max={10000} step={2} onChange={e=>{setTarget(e.target.valueAsNumber);setCandidate(undefined);}}/></label>
+      <label>{zh?"目标墙厚 (mm)":"Target thickness (mm)"} <input type="number" value={Number.isFinite(target)?target:""} min={2} max={10000} step={2} onChange={e=>{setTarget(e.target.valueAsNumber);setCandidate(undefined);}}/></label>
       <input aria-label={zh?"调整墙厚":"Adjust wall thickness"} type="range" min={2} max={10000} step={2} value={Number.isFinite(target)?target:read.state.thickness_mm} onChange={e=>{setTarget(e.target.valueAsNumber);setCandidate(undefined);}}/>
       <button type="button" disabled={busy||!Number.isSafeInteger(target)||target===read.state.thickness_mm} onClick={()=>void preview()}>{zh?"预览参数":"Preview parameter"}</button>
       {candidate&&candidate.candidate.state.thickness_mm===target&&<p role="status">{zh?"原生候选已校验（数值预览）：":"Native candidate checked (numeric preview):"} {candidate.base.state.thickness_mm} → {candidate.candidate.state.thickness_mm} mm · {candidate.candidate.state.affected_instances.length} {zh?"实例":"instances"}</p>}

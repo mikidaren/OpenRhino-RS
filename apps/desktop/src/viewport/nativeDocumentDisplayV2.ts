@@ -375,6 +375,88 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   return {root,occluders,get complete(){return complete;},sync:refresh,pencilSnaps,
     instanceGroup:(id:string)=>fallbackRoots.get(id),
     instanceVisible:(id:string)=>eligibleCounts.has(id)&&root.visible,
+    instanceQuaternion:(id:string):THREE.Quaternion|undefined=>{
+      const holder=fallbackRoots.get(id);
+      if(holder){
+        holder.updateWorldMatrix(true,false);
+        const p=new THREE.Vector3(),q=new THREE.Quaternion(),s=new THREE.Vector3();
+        holder.matrixWorld.decompose(p,q,s);
+        return Number.isFinite(q.x)&&q.lengthSq()>1e-6?q.normalize():undefined;
+      }
+      const row=instances.get(id);
+      if(row?.metre_transform?.length===4){
+        const r=row.metre_transform;
+        const m=new THREE.Matrix4().set(
+          r[0][0],r[0][1],r[0][2],r[0][3],
+          r[1][0],r[1][1],r[1][2],r[1][3],
+          r[2][0],r[2][1],r[2][2],r[2][3],
+          r[3][0],r[3][1],r[3][2],r[3][3],
+        );
+        const p=new THREE.Vector3(),q=new THREE.Quaternion(),s=new THREE.Vector3();
+        m.decompose(p,q,s);
+        return Number.isFinite(q.x)&&q.lengthSq()>1e-6?q.normalize():undefined;
+      }
+      return undefined;
+    },
+    renderSurfaces:()=>{
+      const meshes:THREE.Mesh[]=[];
+      const instanced:{mesh:THREE.Mesh;matrices:THREE.Matrix4[]}[]=[];
+      if(!root.visible)return {meshes,instanced};
+      root.updateWorldMatrix(true,true);
+      for(const row of fallback.values()){
+        if(row.pick instanceof THREE.Mesh&&visible(row.pick))meshes.push(row.pick);
+      }
+      for(const bucket of buckets.values()){
+        if(!visible(bucket.mesh)||bucket.mesh.count<=0)continue;
+        const matrices:THREE.Matrix4[]=[];
+        const local=new THREE.Matrix4();
+        for(let i=0;i<bucket.mesh.count;i++){
+          bucket.mesh.getMatrixAt(i,local);
+          matrices.push(bucket.mesh.matrixWorld.clone().multiply(local));
+        }
+        instanced.push({mesh:bucket.mesh,matrices});
+      }
+      return {meshes,instanced};
+    },
+    renderSegments:():number[]=>{
+      const xyz:number[]=[];
+      if(!root.visible)return xyz;
+      root.updateWorldMatrix(true,true);
+      const pt=new THREE.Vector3();
+      const pushSegs=(obj:THREE.Object3D,pos:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,count:number,chain:boolean)=>{
+        const step=chain?1:2;
+        if(chain){
+          for(let i=1;i<count;i++){
+            pt.fromBufferAttribute(pos,i-1).applyMatrix4(obj.matrixWorld);xyz.push(pt.x,pt.y,pt.z);
+            pt.fromBufferAttribute(pos,i).applyMatrix4(obj.matrixWorld);xyz.push(pt.x,pt.y,pt.z);
+          }
+        }else{
+          for(let i=0;i+1<count;i+=step){
+            pt.fromBufferAttribute(pos,i).applyMatrix4(obj.matrixWorld);xyz.push(pt.x,pt.y,pt.z);
+            pt.fromBufferAttribute(pos,i+1).applyMatrix4(obj.matrixWorld);xyz.push(pt.x,pt.y,pt.z);
+          }
+        }
+      };
+      for(const row of fallback.values()){
+        if(!visible(row.object))continue;
+        for(const child of row.object.children){
+          if(child instanceof THREE.LineSegments){
+            const pos=child.geometry.getAttribute("position");
+            if(pos)pushSegs(child,pos,pos.count,false);
+          }else if(child instanceof THREE.Line){
+            const pos=child.geometry.getAttribute("position");
+            if(pos)pushSegs(child,pos,pos.count,true);
+          }
+        }
+      }
+      for(const bucket of buckets.values()){
+        if(!visible(bucket.edges)||bucket.mesh.count<=0)continue;
+        const pos=bucket.edges.geometry.getAttribute("position");
+        const count=bucket.edges.geometry.drawRange.count;
+        if(pos&&count>0)pushSegs(bucket.edges,pos,Math.min(pos.count,count),false);
+      }
+      return xyz;
+    },
     instanceBounds:(id:string)=>{
       const holder=fallbackRoots.get(id);if(!holder)return null;
       holder.updateWorldMatrix(true,true);

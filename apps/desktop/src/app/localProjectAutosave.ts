@@ -96,5 +96,5 @@ export function useLocalProjectAutosave({
     } catch {
       if(opening.current())log("error",msg("RestoreAutosave：无法读取恢复副本。","RestoreAutosave: could not read the recovery snapshot."));
     }
-  },[applyTomo3DProject,beginOpen,hasProjectWork,enabled,chinese,localDraft,log]);
+  },[applyTomo3DProject,assets,beginOpen,hasProjectWork,enabled,chinese,localDraft,log]);
 }

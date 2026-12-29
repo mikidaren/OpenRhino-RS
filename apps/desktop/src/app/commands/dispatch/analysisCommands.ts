@@ -65,7 +65,12 @@ export function routeAnalysis(ports: AnalysisPorts, input: AnalysisInput): Comma
       return;
     }
     if (scope.kind === "overview") {
-      const layerCount = new Set([...allMeshes, ...allCurves].map(object => object.layer || "Default")).size;
+      const blockedMeshes = new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current, ...deletedMeshIdsRef.current]);
+      const blockedCurves = new Set([...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]);
+      const layerCount = new Set([
+        ...allMeshes.filter(m => !blockedMeshes.has(m.id)),
+        ...allCurves.filter(c => !c.id || !blockedCurves.has(c.id)),
+      ].map(object => object.layer || "Default")).size;
       log("info", `What: ${scope.meshCount} mesh(es), ${scope.curveCount} curve(s) on ${layerCount} layer(s) — select objects for per-object detail.`);
       return;
     }

@@ -17,10 +17,17 @@ export function styleExactPresentation(mat:Material,mode:DisplayMode,role:ExactP
   }
   mat.colorWrite=!hidden;
   const arcticInk=mode==="arctic"||mode==="technical"||mode==="pen"||mode==="artistic"||mode==="monochrome"||mode==="concept";
-  if(arcticInk&&"color" in mat&&mat.color&&typeof (mat.color as {setHex?:(h:number)=>void}).setHex==="function"){
-    const c=mat.color as {setHex:(h:number)=>void};
-    if(role==="surface")c.setHex(mode==="technical"||mode==="pen"?0xe8edf2:mode==="monochrome"?0xd0d4da:mode==="concept"?0xd9e1eb:0xf4f5f7);
-    else if(edge)c.setHex(mode==="pen"||mode==="artistic"?0x1e242c:0x2b3644);
+  if("color" in mat&&mat.color&&typeof (mat.color as {setHex?:(h:number)=>void;getHex?:()=>number}).setHex==="function"){
+    const c=mat.color as {setHex:(h:number)=>void;getHex?:()=>number};
+    if(arcticInk){
+      if(mat.userData.exactBaseColorHex===undefined&&typeof c.getHex==="function"){
+        mat.userData.exactBaseColorHex=c.getHex();
+      }
+      if(role==="surface")c.setHex(mode==="technical"||mode==="pen"?0xe8edf2:mode==="monochrome"?0xd0d4da:mode==="concept"?0xd9e1eb:0xf4f5f7);
+      else if(edge)c.setHex(mode==="pen"||mode==="artistic"?0x1e242c:0x2b3644);
+    }else if(typeof mat.userData.exactBaseColorHex==="number"){
+      c.setHex(mat.userData.exactBaseColorHex);
+    }
   }
   mat.opacity=baseOpacity*(surface?(xray?.19:ghost?.47:1):(edge&&xray?.76:1));
   const transparent=mat.opacity<1;
