@@ -171,7 +171,7 @@ fn help_text() -> &'static str {
        tomo3d section <checkpoint> --body-id ID --expect-revision N --local-axis x|y|z --offset-m M [--hatch-spacing-m M --hatch-phase-m M] [--background] [--out NEW.json|NEW.svg|NEW.dxf]\n\
        tomo3d kernel room-areas <checkpoint> --rings ID,ID --expect-revision N\n\
        tomo3d kernel context <checkpoint> --expect-revision N [--entity-id ID ...]\n\
-       tomo3d kernel checkpoint-context <checkpoint> --expect-revision N --expect-sha256 HEX [--out NEW.json]\n\
+       tomo3d kernel checkpoint-context <checkpoint> --expect-revision N --expect-sha256 HEX [--prior-checkpoint OLD --expect-prior-sha256 HEX --expect-added-edits N] [--out NEW.json]\n\
        tomo3d kernel request-store init <new-store> <checkpoint>\n\
        tomo3d kernel request-store apply|status <store> <request.json>\n\
        tomo3d kernel component-session init <checkpoint> <bindings.json> <new-archive>\n\

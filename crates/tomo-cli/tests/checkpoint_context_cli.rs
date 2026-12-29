@@ -132,3 +132,103 @@ fn checkpoint_context_current_graph_and_entities_survive_both_carriers_and_redo(
     assert_eq!(projections[0], projections[1]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn checkpoint_context_attests_actual_forward_history_without_exporting_it() {
+    let dir = std::env::temp_dir().join(format!("tomo-history-prefix-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let mut session = KernelSessionV2::new("history-prefix").unwrap();
+    let id = BodyId("native-history-box".into());
+    session
+        .execute(KernelCommandV2::Box {
+            id: id.clone(),
+            placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+            width: 2.,
+            depth: 3.,
+            height: 4.,
+        })
+        .unwrap();
+    let prior_raw = session.export_checkpoint_json_legacy().unwrap();
+    let prior = dir.join("prior.json");
+    fs::write(&prior, &prior_raw).unwrap();
+    let prior_pin = pin(prior_raw.as_bytes());
+    session
+        .execute(KernelCommandV2::Move {
+            body: id.clone(),
+            world_displacement: Vec3::new(1., 0., 0.),
+        })
+        .unwrap();
+    let successor = dir.join("successor.json");
+    let successor_raw = session.export_checkpoint_json_compact().unwrap();
+    fs::write(&successor, &successor_raw).unwrap();
+    let successor_pin = pin(successor_raw.as_bytes());
+    let projection = dir.join("projection.json");
+    let run = |prior: &Path, prior_pin: &str, expected: &str, output: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+            .args(["kernel", "checkpoint-context"])
+            .arg(&successor)
+            .args(["--expect-revision", "2", "--expect-sha256", &successor_pin])
+            .arg("--prior-checkpoint")
+            .arg(prior)
+            .args([
+                "--expect-prior-sha256",
+                prior_pin,
+                "--expect-added-edits",
+                expected,
+            ])
+            .arg("--out")
+            .arg(output)
+            .output()
+            .unwrap()
+    };
+    let output = run(&prior, &prior_pin, "1", &projection);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let actual: Value = serde_json::from_slice(&fs::read(&projection).unwrap()).unwrap();
+    let proof = &actual["history_transition"];
+    assert_eq!(receipt["history_transition"], *proof);
+    assert_eq!(proof["schema"], "tomo.native-forward-history-prefix/1");
+    assert_eq!(proof["prior_checkpoint_sha256"], prior_pin);
+    assert_eq!(proof["prior_revision"], 1);
+    assert_eq!(proof["successor_revision"], 2);
+    assert_eq!(proof["prior_undo_depth"], 1);
+    assert_eq!(proof["successor_undo_depth"], 2);
+    assert_eq!(proof["added_edits"], 1);
+    for field in [
+        "ordered_prior_history_prefix_preserved",
+        "prior_entity_ids_reserved",
+        "prior_topology_ids_reserved",
+        "prior_document_ids_reserved",
+    ] {
+        assert_eq!(proof[field], true);
+    }
+    assert!(actual.get("edits").is_none() && actual.get("snapshots").is_none());
+    // A genuinely different cold prior at the same revision is not a prefix.
+    let mut other = KernelSessionV2::new("different-history").unwrap();
+    other
+        .execute(KernelCommandV2::Box {
+            id,
+            placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+            width: 2.,
+            depth: 3.,
+            height: 5.,
+        })
+        .unwrap();
+    let other_raw = other.export_checkpoint_json_compact().unwrap();
+    let other_file = dir.join("different.json");
+    fs::write(&other_file, &other_raw).unwrap();
+    let refused = dir.join("refused.json");
+    assert!(
+        !run(&other_file, &pin(other_raw.as_bytes()), "1", &refused)
+            .status
+            .success()
+    );
+    assert!(!refused.exists());
+    assert_eq!(pin(&fs::read(&prior).unwrap()), prior_pin);
+    assert_eq!(pin(&fs::read(&successor).unwrap()), successor_pin);
+    fs::remove_dir_all(dir).unwrap();
+}
