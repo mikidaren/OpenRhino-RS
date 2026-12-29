@@ -27,7 +27,7 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
       blueprintOpen={layoutMode !== "viewport"}
       language={language}
       profileControl={<>
-          <button type="button" onClick={(e) => { onRender?.(); if (e?.detail) e.currentTarget.blur(); }} aria-pressed={renderActive} style={{background:"#164d51",color:"white",border:0,borderRadius:4,padding:"4px 9px",cursor:"pointer",whiteSpace:"nowrap"}}>TOMO Render</button>
+          <button type="button" onClick={(e) => { onRender?.(); if (e?.detail) e.currentTarget.blur(); }} aria-pressed={renderActive} style={{background:"#164d51",color:"white",border:0,borderRadius:4,padding:"4px 9px",cursor:"pointer",whiteSpace:"nowrap"}}>{language === "zh-CN" ? "TOMO 渲染" : "TOMO Render"}</button>
           <ViewportProfileSwitch language={language} /></>}
       rightSlot={
         <>
@@ -48,7 +48,7 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
                 onClick={(e) => { chooseWorkspaceLayout(id); if (e?.detail) e.currentTarget.blur(); }}>{label}</button>
             ))}
             <dialog ref={d=>d?.setAttribute("popover","auto")} style={{margin:0,position:"fixed",padding:10,borderRadius:8,border:"1px solid #8794a3"}} onClick={e=>e.currentTarget.hidePopover()}>
-              <strong>Split</strong> · <button onClick={onRender}>TOMO Render</button>
+              <strong>Split</strong> · <button onClick={onRender}>{language === "zh-CN" ? "TOMO 渲染" : "TOMO Render"}</button>
               <button onClick={()=>chooseWorkspaceLayout("split")}>Blueprint</button>
             </dialog>
           </div>

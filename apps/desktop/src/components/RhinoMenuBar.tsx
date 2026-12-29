@@ -9,7 +9,8 @@ import { RhinoCommandHint } from "./RhinoCommandHint";
 import { RHINO_MENUS, type MenuEntry, type MenuAction, type MenuItemSpec } from "./rhinoMenuCatalog";
 import { isMenuCommandPlanned } from "../rhino/ribbonAvailability";
 
-type WorkspaceAction = "clipboardCopy" | "clipboardPaste" | "repeat" | "layers" | "properties";
+type WorkspaceAction = "clipboardCopy" | "clipboardPaste" | "repeat" | "layers" | "properties" |
+  "render" | "renderPreview" | "renderWindow" | "renderSafeFrame" | "renderSafeFrameSettings" | "renderProperties" | "raytraced";
 export interface RhinoMenuBarProps {
   exactDocument?: boolean;
   onRunCommand: (cmd: string) => void;

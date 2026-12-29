@@ -134,7 +134,7 @@ fn build_spans(
             true,
             vec![uses],
         );
-        let samples = if span.degree == 1 { 1 } else { 8 };
+        let samples = if span.degree == 1 { 1 } else { 16 };
         for k in 0..samples {
             let p = span.evaluate(a + (z - a) * (k as f64 / samples as f64));
             trace.push([p.dot(x), p.dot(y)]);
@@ -355,7 +355,7 @@ pub(in crate::brep::v2) fn certify_wall(b: &BrepBodyV2, t: f64) -> R<()> {
             } else {
                 (a, z)
             };
-            let mut budget = 2048;
+            let mut budget = 8192;
             if !separate(a, z, &project, t, adjacent, 0, &mut budget) {
                 return Err(unsupported(
                     "curve wall",
@@ -387,7 +387,11 @@ fn separate(
     };
     let d = mean(bb) - mean(aa);
     let separated = |v: Vec3| {
-        let v = p(v).normalize();
+        let pv = p(v);
+        if pv.length() <= t {
+            return false;
+        }
+        let v = pv.normalize();
         let hi = aa
             .iter()
             .map(|c| c.pos.dot(v))
@@ -406,15 +410,21 @@ fn separate(
         if e.distance(bb[0].pos) > t {
             return false;
         }
-        let n =
-            (p(e - aa[aa.len() - 2].pos).normalize() + p(bb[1].pos - e).normalize()).normalize();
-        if aa[..aa.len() - 1].iter().all(|c| (c.pos - e).dot(n) < -t)
-            && bb[1..].iter().all(|c| (c.pos - e).dot(n) > t)
-        {
-            return true;
+        let ta = p(e - aa[aa.len() - 2].pos);
+        let tb = p(bb[1].pos - e);
+        if ta.length() > t && tb.length() > t {
+            let sum = ta * (1. / ta.length()) + tb * (1. / tb.length());
+            if sum.length() > t {
+                let n = sum.normalize();
+                if aa[..aa.len() - 1].iter().all(|c| (c.pos - e).dot(n) < -t)
+                    && bb[1..].iter().all(|c| (c.pos - e).dot(n) > t)
+                {
+                    return true;
+                }
+            }
         }
     }
-    if depth >= 16 {
+    if depth >= 20 {
         return false;
     }
     if depth % 2 == 0 {
@@ -465,6 +475,70 @@ mod tests {
             surface.control_points[3].pos.z += 0.25;
         }
         assert!(super::super::super::validate::validate(&b, 1e-9).is_err());
+    }
+
+    #[test]
+    fn extrude_piecewise_cubic_bezier_s_curve_along_z_and_reject_in_plane_collapse() {
+        // Two-span C1 cubic Bezier S-curve (HandleCurve knot vector multiplicity 3).
+        let pts = [
+            (0., 0.),
+            (1., 3.),
+            (2., 3.),
+            (3., 0.),
+            (4., -3.),
+            (5., -3.),
+            (6., 0.),
+        ];
+        let curve = NurbsCurve::new(
+            3,
+            vec![0., 0., 0., 0., 1., 1., 1., 2., 2., 2., 2.],
+            pts.into_iter()
+                .map(|(x, y)| crate::ControlPoint::new(Vec3::new(x, y, 0.), 1.))
+                .collect(),
+            false,
+        )
+        .unwrap();
+        let wall =
+            sweep_curve_wall(BodyId("bezier-s".into()), &curve, Vec3::new(0., 0., 4.), 1e-9)
+                .unwrap();
+        super::super::super::validate::validate(&wall, 1e-9).unwrap();
+
+        let err = sweep_curve_wall(BodyId("bezier-x".into()), &curve, Vec3::new(4., 0., 0.), 1e-9)
+            .unwrap_err();
+        let msg = format!("{err:?}");
+        assert!(
+            msg.contains("fold") || msg.contains("collapse") || msg.contains("self-intersects") || msg.contains("crosses"),
+            "unexpected in-plane extrusion error: {msg}"
+        );
+    }
+
+    #[test]
+    fn cusp_join_in_separate_does_not_produce_nan_or_panic() {
+        let a = NurbsCurve::new(
+            2,
+            vec![0., 0., 0., 1., 1., 1.],
+            vec![
+                crate::ControlPoint::new(Vec3::new(0., 0., 0.), 1.),
+                crate::ControlPoint::new(Vec3::new(1., 0., 0.), 1.),
+                crate::ControlPoint::new(Vec3::new(2., 0., 0.), 1.),
+            ],
+            false,
+        )
+        .unwrap();
+        let b = NurbsCurve::new(
+            2,
+            vec![0., 0., 0., 1., 1., 1.],
+            vec![
+                crate::ControlPoint::new(Vec3::new(2., 0., 0.), 1.),
+                crate::ControlPoint::new(Vec3::new(1., 0., 0.), 1.),
+                crate::ControlPoint::new(Vec3::new(0., 0., 0.), 1.),
+            ],
+            false,
+        )
+        .unwrap();
+        let project = |v: Vec3| Vec3::new(v.x, v.y, 0.);
+        let mut budget = 64;
+        assert!(!separate(&a, &b, &project, 1e-9, true, 0, &mut budget));
     }
 }
 

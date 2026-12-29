@@ -3,7 +3,8 @@
 export type MenuTier = "P0" | "P1" | "P2";
 export type MenuAction = "world" | "object" | "cplane" | "angleSnap" | "options" | "shortcuts" | "blueprint" |
   "importCad" | "exportCad" | "exportSelectedCad" | "importSkp" | "exportSkp" | "productUpdates" |
-  "iceHall" | "referenceImages" | "clipboardCopy" | "clipboardPaste" | "repeat" | "layers" | "properties";
+  "iceHall" | "referenceImages" | "clipboardCopy" | "clipboardPaste" | "repeat" | "layers" | "properties" |
+  "render" | "renderPreview" | "renderWindow" | "renderSafeFrame" | "renderSafeFrameSettings" | "renderProperties" | "raytraced";
 export interface MenuItemSpec {
   kind: "item";
   en: string;
@@ -113,7 +114,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     group("display","显示模式","Display Modes",cmd("线框","Wireframe","Wireframe"),cmd("着色","Shaded","Shaded"),cmd("渲染","Rendered","Rendered"),
       cmd("半透明","Ghosted","Ghosted","P0"),cmd("X 光","X-Ray","XRay","P0"),cmd("工程图","Technical","Technical"),
       cmd("艺术风格","Artistic","Artistic","P1"),cmd("钢笔","Pen","Pen","P1"),cmd("单色","Monochrome","Monochrome"),
-      cmd("概念","Concept","Concept"),cmd("极地","Arctic","Arctic"),planned("光线跟踪","Raytraced")),
+      cmd("概念","Concept","Concept"),cmd("极地","Arctic","Arctic"),action("光线跟踪","Raytraced","raytraced","P1")),
     cmd("打印预览","Print Preview","PrintPreview","P1"),planned("平坦着色(F)","Flat Shade","P1"),
     cmd("切换细分物件显示方式(S)","Toggle SubD Display","ToggleSubDDisplay","P1"),
     planned("仅着色选取的物件(S)","Shade Selected","P1"),planned("锁定(L)","Lock View","P1"),
@@ -128,8 +129,8 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     group("freeform","自由造型(F)","Free-Form",cmd("控制点曲线","Control Point Curve","Curve","P0"),cmd("内插点曲线","Interpolate Curve","InterpCrv")),
     group("circle","圆(C)","Circle",cmd("圆","Circle","Circle")),group("arc","圆弧(A)","Arc",cmd("圆弧","Arc","Arc")),
     group("ellipse","椭圆(E)","Ellipse",cmd("椭圆","Ellipse","Ellipse")),
-    planned("抛物线(R)","Parabola"),planned("双曲线(H)","Hyperbola"),planned("悬链线(A)","Catenary"),
-    planned("圆锥线(N)","Conic"),cmd("弹簧线(X)","Spiral","Spiral","P1"),cmd("螺旋线(S)","Helix","Helix","P1"),sep,
+    cmd("抛物线(R)","Parabola","Parabola","P2"),cmd("双曲线(H)","Hyperbola","Hyperbola","P2"),cmd("悬链线(A)","Catenary","Catenary","P2"),
+    cmd("圆锥线(N)","Conic","Conic","P2"),cmd("弹簧线(X)","Spiral","Spiral","P1"),cmd("螺旋线(S)","Helix","Helix","P1"),sep,
     group("extend","延伸曲线(D)","Extend Curve",cmd("延伸","Extend","Extend")),
     cmd("曲线圆角(F)","Fillet Curves","Fillet"),cmd("全部圆角(F)","Fillet Corners","FilletCorners"),
     cmd("曲线斜角(H)","Chamfer Curves","Chamfer"),cmd("连接曲线(U)","Connect Curves","Connect"),
@@ -252,8 +253,8 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     group("direction","方向(T)","Direction",planned("检测方向","Direction","P1")),
     planned("碰撞(C)","Clash"),planned("曲率圆(C)","Curvature Circle")),
   menu("Render","渲染","Render","R",
-    planned("渲染(R)","Render","P1"),planned("渲染预览(P)","Render Preview","P1"),planned("渲染窗口(W)","Render Window","P1"),
-    planned("批量渲染已命名视图(B)","Batch Render Named Views","P1"),sep,
+    action("渲染(R)","Render","render","P1"),action("渲染预览(P)","Render Preview","renderPreview","P1"),action("渲染窗口(W)","Render Window","renderWindow","P1"),
+    cmd("批量渲染已命名视图(B)","Batch Render Named Views","BatchRenderNamedViews","P1"),sep,
     cmd("建立聚光灯(C)","Spot Light","Spotlight","P1"),cmd("点光源(L)","Point Light","PointLight","P1"),
     cmd("平行光(D)","Directional Light","DirectionalLight","P1"),cmd("矩形灯光(C)","Rectangular Light","RectangularLight","P1"),
     cmd("管状灯(L)","Linear Light","LinearLight","P1"),
@@ -261,8 +262,8 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     planned("定聚光灯至视图(V)","Set Spot Light to View"),planned("设置视图至聚光灯(I)","Set View to Spot Light"),
     planned("打开上一次的渲染","Open Last Rendering"),planned("合并相同材质(M)","Merge Identical Materials"),
     group("renderPanels","面板","Panels",cmd("灯光","Lights","Lights","P1"),cmd("太阳研究","Sun Study","Sun","P1")),
-    planned("效果 ▸","Effects ▸"),planned("显示安全框","Show Safe Frame"),planned("安全框设置","Safe Frame Settings"),
-    planned("目前的渲染器(C) ▸","Current Renderer ▸"),planned("渲染属性(O)…","Render Properties…")),
+    planned("效果 ▸","Effects ▸"),action("显示安全框","Show Safe Frame","renderSafeFrame","P1"),action("安全框设置","Safe Frame Settings","renderSafeFrameSettings","P1"),
+    action("目前的渲染器(C) ▸","Current Renderer ▸","render","P1"),action("渲染属性(O)…","Render Properties…","renderProperties","P1")),
   menu("Window","视窗","Window","W",
     group("panels","面板(P)","Panels",action("属性","Properties","properties"),action("图层","Layers","layers"),action("蓝图参数","Blueprint","blueprint","P1"),cmd("灯光","Lights","Lights","P1")),
     planned("工具列和巨集…","Toolbars and Macros…"),planned("容器 ▸","Containers ▸"),sep,

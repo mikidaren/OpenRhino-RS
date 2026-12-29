@@ -3,7 +3,7 @@ import { passesSelectionFilter, useExactRootSelectionRegistrationV2 } from "../a
 import {useKernelViewportPresentation} from "../viewport/useKernelViewportPresentation";
 import { createRhinoDirectionLock } from "../viewport/rhinoPointModifiers";
 import {useExactPreviewPresentationV2} from "../viewport/useExactPreviewPresentationV2";
-import {exactSubGripFrameV2} from "../app/exactSubGripFrameV2";
+import {exactSubGripFrameV2,exactSubObjectGumballFrameV2} from "../app/exactSubGripFrameV2";
 import type {GripOverlayV2} from "../viewport/exactSubGripDragV2";
 import {exactGripPreviewColorsV2} from "../viewport/exactGripPreviewSceneV2";
 import { canExactGumballExtrudeV2 } from "../app/exactGumballExtrudeV2";
@@ -182,6 +182,7 @@ export default function Viewport3D({
   onViewportHoverPoint,
   onInteractiveFinish,
   onInteractiveCancel,
+  onCommandNotice,
   archPropsMap = {},
   options,
   subObjectSelection = null,
@@ -243,8 +244,19 @@ export default function Viewport3D({
   const kernelBinding=useRef(kernelRead),exactBinding=useRef(kernelViewportV2);
   const [gripOverlay,setGripOverlay]=useState<GripOverlayV2>();
   const exactSolidPreviewV2=gripOverlay??solidPreview;
-  const exactUi=useRef({exactSubPickV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2});
-  exactUi.current={exactSubPickV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2,exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2};
+  const exactSubAllPicksV2 = useMemo(() => {
+    const raw = exactSubPickV2 ? [exactSubPickV2, ...(exactSubObjectsV2 ?? [])] : (exactSubObjectsV2 ?? []);
+    if (!raw.length) return undefined;
+    const seen = new Set<string>();
+    return raw.filter((p) => { const k = `${p.bodyId}\0${p.kind}\0${p.id}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  }, [exactSubPickV2, exactSubObjectsV2]);
+  const exactSubGumballFrameV2 = useMemo(() => {
+    if (!exactSubAllPicksV2?.length || !kernelViewportV2) return undefined;
+    const eligible = kernelViewportV2.view.caches.filter((c) => !lockedMeshIds.includes(c.bodyId) && !hiddenMeshIds.includes(c.bodyId));
+    return exactSubObjectGumballFrameV2(eligible, exactSubAllPicksV2);
+  }, [exactSubAllPicksV2, kernelViewportV2, lockedMeshIds, hiddenMeshIds]);
+  const exactUi=useRef({exactSubPickV2,exactSubObjectsV2,exactSubAllPicksV2,exactSubFramePlanarV2:exactSubGumballFrameV2?.planar,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2,onGumballRefusedV2:(reason:string)=>callbacksRef.current.onCommandNotice?.(reason),exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2});
+  exactUi.current={exactSubPickV2,exactSubObjectsV2,exactSubAllPicksV2,exactSubFramePlanarV2:exactSubGumballFrameV2?.planar,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactExtrudeV2,onGumballRefusedV2:(reason:string)=>callbacksRef.current.onCommandNotice?.(reason),exactGumballSelectionV2,onBeginExactGumballV2,onExactMarquee,hiddenMeshIds,hiddenCurveIds,exactMarqueeSelectionV2,exactSelectionV2,exactSelectionIntentV2,kernelViewportV2};
   const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   useEffect(quadFrames.invalidate,[showRhinoCameraGuide,quadFrames]);
@@ -520,6 +532,7 @@ export default function Viewport3D({
     onViewportHoverPoint,
     onInteractiveFinish,
     onInteractiveCancel,
+    onCommandNotice,
     onSelectSubObject,
     onSelectComponentEdges,
     onBeginPushPull,
@@ -557,6 +570,7 @@ export default function Viewport3D({
     onViewportHoverPoint,
     onInteractiveFinish,
     onInteractiveCancel,
+    onCommandNotice,
     onSelectSubObject,
     onSelectComponentEdges,
     onBeginPushPull,
@@ -1031,7 +1045,7 @@ export default function Viewport3D({
       onCancel: cancelHandleDrag,
       resetCenter:()=>{cancelFaceDrag();auxDragRef.current=null;resetCustomGumballPivot();},
       onClick:openGumballNumericInput,
-      exactSubGripActive:()=>!!exactUi.current.exactSubPickV2,
+      exactSubGripActive:()=>!!(exactUi.current.exactSubPickV2||exactUi.current.exactSubAllPicksV2?.length),
       onExtrudePreview: (distance, axisWorld, active) =>
         previewGumballExtrude(distance, axisWorld, active),
     }),
@@ -1297,8 +1311,7 @@ export default function Viewport3D({
     }
     syncGumballGeometry({
       g:gumballRef.current,pivot:pivotRef.current,options:optionsRef.current,aids,interactiveSession,
-      dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,exactSubGrip:exactSubPickV2&&kernelViewportV2&&!lockedMeshIds.includes(exactSubPickV2.bodyId)&&!hiddenMeshIds.includes(exactSubPickV2.bodyId)
-        ?kernelViewportV2.view.caches.filter(c=>c.bodyId===exactSubPickV2.bodyId).map(c=>exactSubGripFrameV2(c,exactSubPickV2))[0]:undefined,customPivot:customGumballPivotRef,
+      dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,exactSubGrip:exactSubGumballFrameV2,customPivot:customGumballPivotRef,
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
       records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,cplane,
       auxiliaryKey:exactGumballSelectionV2?exactGumballSelectionV2.selection.targets.map(t=>`x:${t.kind}:${t.id}`).join("|"):undefined,
@@ -1345,10 +1358,10 @@ export default function Viewport3D({
     surfaceExtrude,
     gumballSettings.space,
     gumballSettings.angleSnap,
-    gumballSettings.resetVersion,exactSubPickV2,exactGumballSelectionV2,kernelViewportV2?.view,onBeginExactGumballV2,onBeginExactExtrudeV2,
+    gumballSettings.resetVersion,exactSubPickV2,exactSubGumballFrameV2,exactGumballSelectionV2,kernelViewportV2?.view,onBeginExactGumballV2,onBeginExactExtrudeV2,
   ]);
 
-  useEffect(()=>()=>{gestureOwner.current?.cancelSubGrip();},[exactSubPickV2,kernelViewportV2?.view]);
+  useEffect(()=>()=>{gestureOwner.current?.cancelSubGrip();},[exactSubPickV2,exactSubAllPicksV2,kernelViewportV2?.view]);
   useEffect(()=>()=>{gestureOwner.current?.cancelExactGumball();},[exactGumballSelectionV2,kernelViewportV2?.view]);
 
   useLayoutEffect(() => { rhinoModifiers.direction.clear(); },

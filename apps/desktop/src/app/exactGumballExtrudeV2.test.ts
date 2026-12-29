@@ -58,4 +58,17 @@ describe("all-or-none native Gumball extrusion",()=>{
     expect(f.ports.paint).toHaveBeenLastCalledWith(undefined);
     f.retire();g.commit(1);await tick();expect(f.ports.execute).not.toHaveBeenCalled();
   });
+  it("reports peek rejection reason live while dragging and clears it on success or cancel",async()=>{
+    const f=fixture();
+    const statuses:Array<string|null>=[];
+    const g=beginExactGumballExtrudeV2({...f.ports,lastPeekError:()=>"profile folds back on itself",onPeekStatus:m=>statuses.push(m)},[1,0,0])!;
+    g.hover(2);await tick();
+    f.jobs[0].resolve(undefined);await tick();
+    expect(statuses).toContain("profile folds back on itself");
+    g.hover(3);await tick();
+    f.jobs[1].resolve(f.ghost(1));await tick();
+    expect(statuses[statuses.length-1]).toBeNull();
+    g.cancel();
+    expect(statuses[statuses.length-1]).toBeNull();
+  });
 });

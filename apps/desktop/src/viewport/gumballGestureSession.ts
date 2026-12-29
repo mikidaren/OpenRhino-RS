@@ -79,7 +79,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   }
   let grip:{owner:ReturnType<typeof exactSubGripDragV2>;start:THREE.Vector3;axis:THREE.Vector3;pick:NonNullable<typeof exactUi.current.exactSubPickV2>;detach:()=>void}|undefined;
   let subExtract:{pick:NonNullable<typeof exactUi.current.exactSubPickV2>;start:THREE.Vector3}|undefined;
-  let subTransform:{pick:NonNullable<typeof exactUi.current.exactSubPickV2>;snap:GumballSnapshot;translate:boolean}|undefined;
+  let subTransform:{picks:readonly NonNullable<typeof exactUi.current.exactSubPickV2>[];snap:GumballSnapshot;translate:boolean}|undefined;
   function cancelSubGrip(){
     if(subTransform||subExtract){
       if(host.gumballNumericRef.current?.exactComponent)numeric.cancelGumballNumericInput();
@@ -133,7 +133,12 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       return true;
     }
     if (subTransform && subTransform.translate) {
-      const { pick, snap } = subTransform;
+      if (subTransform.picks.length !== 1) {
+        exactUi.current.onGumballRefusedV2?.("Alt-copy supports one sub-object at a time.");
+        return false;
+      }
+      const { picks, snap } = subTransform;
+      const pick = picks[0]!;
       subTransform = undefined;
       subExtract = { pick, start: snap.startPos.clone() };
       setGumballCopy(true);
@@ -160,44 +165,59 @@ export function createGumballGestureSession(host: GumballGestureHost) {
 
   function startGumballDrag(handle: RhinoGumballHandleInfo, ctrlDown: boolean, altDown: boolean) {
     const pivot = pivotRef.current;
-    if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
+    if (!pivot || sessionRef.current) return;
+    if (gumballSnapshotRef.current) {
+      exactUi.current.onGumballRefusedV2?.("Gumball unavailable: a previous transform snapshot is still open.");
+      return;
+    }
     const exact=exactUi.current.exactGumballSelectionV2,view=exactBinding.current?.view;
     const sub=exactUi.current.exactSubPickV2;
-    if(sub){
-      const live=()=>!!view&&exactBinding.current?.view===view&&exactUi.current.exactSubPickV2===sub&&
-        !lockedRef.current.includes(sub.bodyId)&&!exactUi.current.hiddenMeshIds.includes(sub.bodyId);
+    const subAll=exactUi.current.exactSubAllPicksV2??(sub?[sub]:[]);
+    if(subAll.length){
+      const sameSelection=()=>exactUi.current.exactSubAllPicksV2
+        ? exactUi.current.exactSubAllPicksV2===subAll
+        : exactUi.current.exactSubPickV2===sub;
+      const live=()=>!!view&&exactBinding.current?.view===view&&sameSelection()&&
+        subAll.every(p=>!lockedRef.current.includes(p.bodyId)&&!exactUi.current.hiddenMeshIds.includes(p.bodyId));
       if(grip||subExtract||subTransform||(ctrlDown&&!altDown)||!live()){
         gumballRef.current?.cancelDrag();return;
       }
       const translateSub=handle.kind==="move"||handle.kind==="plane"||handle.kind==="center";
       if((altDown||altKeyHeldRef.current)&&translateSub){
-        subExtract={pick:sub,start:pivot.position.clone()};
-        gumballDraggingRef.current=true;setGumballCopy(true);setGumballDraggingUi(true);updateControlsEnabled();
-        preview.paintExactSubExtractGhost(sub,new THREE.Vector3());return;
-      }
-      // Any move arrow on an exact sub-object first tries the live Rust grip
-      // (including along an edge tangent); when the host declines, fall back
-      // to the generic B-Rep sub-object transform snapshot instead of canceling.
-      const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize();
-      const lease=handle.kind==="move"&&host.paintGrip
-        ? exactUi.current.onBeginExactSubGripV2?.(sub,axis.toArray())
-        : undefined;
-      if(!lease){
-        if(handle.kind==="move"||handle.kind==="plane"||handle.kind==="rotate"||handle.kind==="scale"){
-          subTransform={pick:sub,snap:buildGumballSnapshot({mode:gumballModeForHandleKind(handle.kind),pivot,pickedMeshes:[],pickedCurves:[]}),translate:translateSub};
-          gumballDraggingRef.current=true;setGumballCopy(false);setGumballDraggingUi(true);updateControlsEnabled();return;
+        if(subAll.length>1){
+          exactUi.current.onGumballRefusedV2?.("Alt-copy supports one sub-object at a time.");
+          gumballRef.current?.cancelDrag();return;
         }
-        gumballRef.current?.cancelDrag();return;
+        const single=subAll[0]!;
+        subExtract={pick:single,start:pivot.position.clone()};
+        gumballDraggingRef.current=true;setGumballCopy(true);setGumballDraggingUi(true);updateControlsEnabled();
+        preview.paintExactSubExtractGhost(single,new THREE.Vector3());return;
       }
-      if(!host.paintGrip){lease.cancel();gumballRef.current?.cancelDrag();return;}
-      let detached=false;
-      const start=pivot.position.clone(),owner=exactSubGripDragV2(lease,host.paintGrip,live,ok=>{
-        if(detached)return;
-        grip=undefined;
-        if(!ok&&live()){pivot.position.copy(start);pivot.updateMatrixWorld(true);}
-        gumballDraggingRef.current=false;setGumballDraggingUi(false);updateControlsEnabled();
-      });
-      grip={owner,start,axis,pick:sub,detach:()=>{detached=true;}};gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
+      if(subAll.length===1&&sub&&exactUi.current.exactSubFramePlanarV2!==false){
+        // Any move arrow on a planar/straight exact sub-object first tries the live Rust grip
+        // (including along an edge tangent); when the host declines, fall back
+        // to the generic B-Rep sub-object transform snapshot instead of canceling.
+        const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize();
+        const lease=handle.kind==="move"&&host.paintGrip
+          ? exactUi.current.onBeginExactSubGripV2?.(sub,axis.toArray())
+          : undefined;
+        if(lease){
+          if(!host.paintGrip){lease.cancel();gumballRef.current?.cancelDrag();return;}
+          let detached=false;
+          const start=pivot.position.clone(),owner=exactSubGripDragV2(lease,host.paintGrip,live,ok=>{
+            if(detached)return;
+            grip=undefined;
+            if(!ok&&live()){pivot.position.copy(start);pivot.updateMatrixWorld(true);}
+            gumballDraggingRef.current=false;setGumballDraggingUi(false);updateControlsEnabled();
+          });
+          grip={owner,start,axis,pick:sub,detach:()=>{detached=true;}};gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
+        }
+      }
+      if(handle.kind==="move"||handle.kind==="plane"||handle.kind==="rotate"||handle.kind==="scale"){
+        subTransform={picks:subAll,snap:buildGumballSnapshot({mode:gumballModeForHandleKind(handle.kind),pivot,pickedMeshes:[],pickedCurves:[]}),translate:translateSub};
+        gumballDraggingRef.current=true;setGumballCopy(false);setGumballDraggingUi(true);updateControlsEnabled();return;
+      }
+      gumballRef.current?.cancelDrag();return;
     }
     if(exact){
       if(handle.kind==="center"){
@@ -221,7 +241,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         ()=>exactUi.current.exactGumballSelectionV2===exact&&exactBinding.current?.view===view&&
           targets.bodies.every(({id})=>allowBody(id)&&display?.isExactVisibleV2(view,id))&&
           targets.curves.every(({id})=>allowCurve(id)&&display?.isExactVisibleV2(view,id)),targets);
-      if(!drag){gumballRef.current?.cancelDrag();return;}
+      if(!drag){exactUi.current.onGumballRefusedV2?.("Gumball unavailable: document may be busy, previewing, locked, or quarantined.");gumballRef.current?.cancelDrag();return;}
       gumballSnapshotRef.current=drag.snapshot;
       exactGumballSnapshots.current.add(drag.snapshot);
       blockDrags.current.set(drag.snapshot,drag.finish);
@@ -358,12 +378,12 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       return;
     }
     if(subTransform){
-      const {pick,snap}=subTransform,pivot=pivotRef.current;subTransform=undefined;
+      const {picks,snap}=subTransform,pivot=pivotRef.current;subTransform=undefined;
       gumballDraggingRef.current=false;setGumballCopy(false);setGumballDraggingUi(false);updateControlsEnabled();
       if(!pivot)return;
       const delta=buildGumballTransformDelta(snap,pivot,false);
       pivot.position.copy(snap.startPos);pivot.quaternion.copy(snap.startQuat);pivot.scale.copy(snap.startScale);pivot.updateMatrixWorld(true);
-      if(delta)exactUi.current.onTransformExactSubobjectV2?.(pick,delta);
+      if(delta)exactUi.current.onTransformExactSubobjectV2?.(picks.length===1?picks[0]!:picks,delta);
       return;
     }
     /* Sub-object PushPull commit */

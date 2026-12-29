@@ -713,6 +713,12 @@ pub enum KernelCommandV2 {
         target: SubobjectTargetV2,
         transform: super::session::session_batch_types::BatchTransformV2,
     },
+    /// Transform multiple vertices, straight edges, or planar faces across one
+    /// or more closed planar B-Reps in a single atomic Undo step.
+    TransformSubobjects {
+        targets: Vec<SubobjectTargetV2>,
+        transform: super::session::session_batch_types::BatchTransformV2,
+    },
     ArrayBatch {
         #[serde(deserialize_with="super::session::session_batch_types::read_batch_targets")]
         targets: Vec<super::session::session_batch_types::BatchTargetV2>,
@@ -1153,7 +1159,7 @@ impl KernelCommandV2 {
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | ImportExchangeDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. } | ExtrudeSourcesBatch { .. }
-            | ExtractSubobject { .. } | MovePencilJoint { .. } | TransformSubobject { .. }
+            | ExtractSubobject { .. } | MovePencilJoint { .. } | TransformSubobject { .. } | TransformSubobjects { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }

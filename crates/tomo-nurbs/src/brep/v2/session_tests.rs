@@ -1466,3 +1466,72 @@ fn edge_collapse_rejects_zero_volume_solid() {
         .is_err());
     assert_eq!(snapshot(&s), before);
 }
+
+#[test]
+fn transform_subobjects_multi_body_is_atomic_single_undo() {
+    use crate::brep::v2::command::SubobjectTargetV2;
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+    use crate::brep::v2::types::Surface3D;
+
+    let mut s = KernelSessionV2::new("multi-subobj-undo").unwrap();
+    for (name, ox) in [("a", 0.0), ("b", 10.0)] {
+        s.execute(KernelCommandV2::Box {
+            id: BodyId(name.into()),
+            placement: RigidPlacement::try_from(Plane {
+                origin: Vec3::new(ox, 0.0, 0.0),
+                x_axis: Vec3::unit_x(),
+                y_axis: Vec3::unit_y(),
+                normal: Vec3::unit_z(),
+            })
+            .unwrap(),
+            width: 2.0,
+            depth: 2.0,
+            height: 2.0,
+        })
+        .unwrap();
+    }
+    let before_entities = snapshot(&s).3;
+    let before_depths = s.history_depths();
+    let top_face = |sess: &KernelSessionV2, name: &str| {
+        sess.body(&id(name))
+            .unwrap()
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, Surface3D::Plane { frame } if frame.normal.z > 0.9))
+            .unwrap()
+            .id
+            .clone()
+    };
+    let fa = top_face(&s, "a");
+    let fb = top_face(&s, "b");
+    s.execute(KernelCommandV2::TransformSubobjects {
+        targets: vec![
+            SubobjectTargetV2::Face {
+                body: id("a"),
+                face: fa,
+            },
+            SubobjectTargetV2::Face {
+                body: id("b"),
+                face: fb,
+            },
+        ],
+        transform: BatchTransformV2::Move {
+            world_displacement: Vec3::new(0.0, 0.0, 1.5),
+        },
+    })
+    .unwrap();
+    assert_eq!(s.history_depths(), (before_depths.0 + 1, 0));
+    for name in ["a", "b"] {
+        let max_z = s
+            .body(&id(name))
+            .unwrap()
+            .vertices
+            .iter()
+            .map(|v| v.position.z)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!((max_z - 3.5).abs() < 1e-6, "body {name} max_z={max_z}");
+    }
+    s.undo().unwrap();
+    assert_eq!(s.history_depths(), (before_depths.0, 1));
+    assert_eq!(snapshot(&s).3, before_entities);
+}

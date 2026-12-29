@@ -236,7 +236,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
       return {lease:g.lease,command:prepared?.command??command};
     },
     cancel(){
-      if(active&&(!active.pending||active.pencil))clear(active);
+      if(active)clear(active);
     },
     reconcile(){
       const gesture=active;

@@ -40,7 +40,7 @@ export interface Viewport3DProps {
   onBeginExactExtrudeV2?:(selection:ExactGumballSelectionV2,axis:[number,number,number])=>ExactGumballExtrudeGestureV2|undefined;
   onBeginExactSubGripV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,axis:[number,number,number])=>import("../viewport/sketchPullInput").SketchPullV2Lease|undefined;
   onExtractExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,worldDisplacement:[number,number,number])=>void;
-  onTransformExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,delta:GumballTransformDelta)=>void;
+  onTransformExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>|readonly NonNullable<Viewport3DProps["exactSubPickV2"]>[],delta:GumballTransformDelta)=>void;
   exactMarqueeSelectionV2?:ExactMarqueeSelectionV2;
   onBeginExactGumballV2?:ExactGumballCommitV2;
   onExactMarquee?:(hits:ExactMarqueeSelectionV2, mode:"replace"|"add"|"toggle"|"remove")=>void;
@@ -126,6 +126,7 @@ export interface Viewport3DProps {
   onViewportHoverPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
   onInteractiveFinish?: () => void;
   onInteractiveCancel?: () => void;
+  onCommandNotice?: (message: string) => void;
   /* Phase 4: architectural props, live Rhino options, sub-objects, capture */
   archPropsMap?: Record<string, ArchObjectProps>;
   options?: RhinoOptionsState;
