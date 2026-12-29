@@ -37,3 +37,10 @@ serde_json = "1"
 [[example]]
 name = "session_seed"
 required-features = ["session-probe"]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
