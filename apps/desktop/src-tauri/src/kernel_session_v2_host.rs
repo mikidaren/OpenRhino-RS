@@ -31,6 +31,12 @@ pub use native_cad_review::{
 mod tomoai_scope;
 pub(crate) use tomoai_scope::{AgentDocumentScope, AgentSource};
 
+#[path = "kernel_session_v2_ifc_block_export.rs"]
+mod ifc_block_export;
+
+#[path = "kernel_session_v2_mixed_3dm_export.rs"]
+mod mixed_3dm_export;
+
 const SESSION_UNAVAILABLE: &str = "kernelSessionUnavailable";
 
 #[derive(Default)]
@@ -134,7 +140,21 @@ impl NativeKernelSessionV2 {
     pub(crate) fn dispatch(&self, request: &str) -> Result<String, String> {
         // A poisoned registry may have an unknown committed revision. Do not reset it.
         let mut registry = self.0.lock().map_err(|_| SESSION_UNAVAILABLE.to_owned())?;
-        Ok(run_session_command_v2(&mut registry, request))
+        let response = run_session_command_v2(&mut registry, request);
+        // Preserve the existing WASM contract first. Only a missing generated
+        // native block factor manifest on an otherwise valid IFC source export
+        // may enter the detached, source-preserving desktop exchange route.
+        if response.len() < 8192 && response.contains("No factor manifest for native block") {
+            if let Some(result) = ifc_block_export::retry_unmapped_ifc_blocks(&mut registry, request, &response) {
+                return Ok(result);
+            }
+        }
+        if response.len() < 8192 && response.contains("session contains extra entities without document attributes") {
+            if let Some(result) = mixed_3dm_export::retry_unbound_rhino(&mut registry, request, &response) {
+                return Ok(result);
+            }
+        }
+        Ok(response)
     }
 }
 

@@ -20,6 +20,8 @@ mod k4_native_workflow;
 
 mod kernel_session_host;
 mod kernel_session_v2_host;
+#[cfg(test)]
+mod kernel_session_v2_manual_ai_fixture;
 #[cfg(feature = "tomoai")]
 mod tomoai_desktop;
 #[cfg(not(feature = "tomoai"))]

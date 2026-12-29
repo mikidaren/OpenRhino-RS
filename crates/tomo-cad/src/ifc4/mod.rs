@@ -22,6 +22,7 @@ mod lint_relations;
 pub use lint::{lint_ifc, IfcLintReport, LintIssue, LintLevel, LintProduct, LintStatus, Severity};
 pub use lint_geometry::LintGeometry;
 pub mod workbench;
+pub mod native_block_exchange;
 pub use import::{
     read_factorized_ifc_document, reexport_factorized_ifc_document, FactorizedIfcDocument, FactorizedIfcOpening, FactorizedIfcPart, FactorizedIfcProduct,
     read_ifc4, read_ifc4_planar_exchange, read_ifc_native_source, read_ifc_local_file, Ifc4Import, Ifc4ImportedQuantity,
