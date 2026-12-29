@@ -120,7 +120,7 @@ export function createViewportPointResolver({
     ray.setFromCamera(ndc, pane.camera);
     const hit = new THREE.Vector3();
     /* Intersect the pick ray with the active CPlane (not just world Z=0). */
-    const cp = cplaneRef.current;
+    const cp = effectiveCPlaneForPane(cplaneRef.current, preset);
     const cpNormal = cplaneZAxis(cp);
     const plane = new THREE.Plane(
       new THREE.Vector3(cpNormal[0], cpNormal[1], cpNormal[2]),
@@ -323,7 +323,7 @@ export function createViewportPointResolver({
       }
       return point && visibleSketchAxisPoint(point,pane.camera) ? {point,snap:null,pencilAxis:candidate.axis} : null;
     };
-    const cp = cplaneRef.current;
+    const cp = effectiveCPlaneForPane(cplaneRef.current, preset);
     const n = cplaneZAxis(cp);
     const axis = preset === "top" ? 2 : preset === "front" ? 1 : preset === "right" ? 0 : null;
     const referenceFixedCoordinate = tracePlaneRef.current === preset && axis !== null && Math.abs(n[axis]) > 0.999999

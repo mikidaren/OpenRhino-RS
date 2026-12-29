@@ -2218,7 +2218,11 @@ export function applyInteractiveTextInput(
       const base = polarMatch[1] === "@" && session.pickedPoints.length
         ? (session.pickedPoints[session.pickedPoints.length - 1] as Pt)
         : ([0, 0, 0] as Pt);
-      const pt: Pt = [base[0] + r * Math.cos(rad), base[1] + r * Math.sin(rad), base[2]];
+      const frame = session.rectanglePlane ?? session.centerArcPlane;
+      const dx = r * Math.cos(rad), dy = r * Math.sin(rad);
+      const pt: Pt = frame
+        ? [base[0] + dx * frame.xAxis[0] + dy * frame.yAxis[0], base[1] + dx * frame.xAxis[1] + dy * frame.yAxis[1], base[2] + dx * frame.xAxis[2] + dy * frame.yAxis[2]]
+        : [base[0] + dx, base[1] + dy, base[2]];
       return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
     }
   }

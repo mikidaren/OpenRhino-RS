@@ -74,7 +74,7 @@ export interface NativeTomoAIHost {
 const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
 type Message={role:"user"|"assistant"; text:string};
 function createConversation(){
-  return {catalog:undefined as GoCatalog|undefined,prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],referenceOverlay:undefined as NativeDwgOverlayView|undefined,referenceLoading:"",referenceError:"",messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,reviewPicking:false,viewedStage:undefined as StageGhost|undefined,stageMessage:"",progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,floorReview:undefined as RetainedFloorReviewInspection|undefined,floorReviewResult:undefined as RetainedFloorReviewResult|undefined,floorReviewModel:"",listeners:new Set<()=>void>()};
+  return {catalog:undefined as GoCatalog|undefined,prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],referenceOverlay:undefined as NativeDwgOverlayView|undefined,referenceLoading:"",referenceError:"",messages:[] as Message[],status:undefined as AgentRunStatus|undefined,statusEpoch:0,busy:false,error:"",viewportRendered:false,viewportHidden:false,reviewPicking:false,viewedStage:undefined as StageGhost|undefined,stageMessage:"",progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,floorReview:undefined as RetainedFloorReviewInspection|undefined,floorReviewResult:undefined as RetainedFloorReviewResult|undefined,floorReviewModel:"",listeners:new Set<()=>void>()};
 }
 type Conversation=ReturnType<typeof createConversation>;
 const sessions=new WeakMap<object,Conversation>();
@@ -102,8 +102,9 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
       const currentHost=hostRef.current;
       if(!currentHost||polling||state.busy||!state.status||!["running","preview"].includes(state.status.state))return;
       const id=state.status.id;
+      const epoch=state.statusEpoch;
       polling=true;
-      void currentHost.poll(id).then(status=>{if(!stopped&&state.status?.id===id){const prior=state.status;state.status={...status,...(prior.appendReview?{appendReview:prior.appendReview}:{}),...(prior.previewImage?{previewImage:prior.previewImage}:{}),...(prior.viewportMessage?{viewportMessage:prior.viewportMessage}:{}),...(status.state==="preview"&&!status.sourceConflict&&prior.viewportPreview?{viewportPreview:prior.viewportPreview}:{})};state.referenceOverlay=applyDrawingReferenceProgress(state.referenceOverlay,status.referenceProgress);state.error="";if(prior.state==="running"&&status.state!=="running")state.messages.push({role:"assistant",text:status.message});}},()=>{if(!stopped)state.error="Unable to read run status. No request was repeated.";}).finally(()=>{polling=false;notify(state);});
+      void currentHost.poll(id).then(status=>{if(!stopped&&!state.busy&&state.statusEpoch===epoch&&state.status?.id===id){const prior=state.status;state.status={...status,...(prior.appendReview?{appendReview:prior.appendReview}:{}),...(prior.previewImage?{previewImage:prior.previewImage}:{}),...(prior.viewportMessage?{viewportMessage:prior.viewportMessage}:{}),...(status.state==="preview"&&!status.sourceConflict&&prior.viewportPreview?{viewportPreview:prior.viewportPreview}:{})};state.referenceOverlay=applyDrawingReferenceProgress(state.referenceOverlay,status.referenceProgress);state.error="";if(prior.state==="running"&&status.state!=="running")state.messages.push({role:"assistant",text:status.message});}},()=>{if(!stopped&&!state.busy&&state.statusEpoch===epoch)state.error="Unable to read run status. No request was repeated.";}).finally(()=>{polling=false;notify(state);});
     },1000);
     return()=>{stopped=true;clearInterval(timer);};
   },[available,state,state.status?.state]);
@@ -120,10 +121,11 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   const append=(attachments:AgentAttachment[])=>{if(attachments.some(a=>a.kind==="dwg"&&!state.attachments.some(old=>old.id===a.id)))state.settings={...state.settings,grants:{...state.settings.grants,images:false,derivedText:false}};state.attachments=[...new Map([...state.attachments,...attachments.map(initializeAttachment)].map(item=>[item.id,item])).values()];notify(state);const newest=[...attachments].reverse().find(a=>a.kind==="dwg"||a.kind==="dxf");if(newest)void showDrawingReference(newest);};
   async function action(operation:()=>Promise<AgentRunStatus>){
     if(state.busy)return;
+    state.statusEpoch++;
     state.busy=true;state.error="";notify(state);
     try{const prior=state.status;const status=await operation();state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;if(prior?.id!==status.id||status.state==="cancelled"||status.nativeRevision!==undefined)state.viewedStage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(!status.appendReview)state.reviewPicking=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
     catch(error){state.error=localHostMessage(error);}
-    finally{state.busy=false;notify(state);}
+    finally{state.statusEpoch++;state.busy=false;notify(state);}
   }
   const progress=state.status?.progressiveProgress,stagedId=state.status?.id,phase=state.status?.state;
   const phaseViewable=state.status?.nativeStatus!=="cancellation_requested"&&(phase==="running"||phase==="preview"||(phase==="completed"&&state.status?.nativeRevision==null));

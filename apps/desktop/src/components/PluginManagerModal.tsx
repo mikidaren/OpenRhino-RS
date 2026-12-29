@@ -79,6 +79,25 @@ export function PluginManagerModal({
   const [errorText, setErrorText] = useState<string>("");
   const [noticeText, setNoticeText] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        e.stopPropagation();
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      prev?.focus?.({ preventScroll: true });
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -131,22 +150,6 @@ export function PluginManagerModal({
   const handleRemove = (id: string) => {
     registry.unregister(id);
   };
-
-  useEffect(() => {
-    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        e.stopPropagation();
-        e.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      prev?.focus?.({ preventScroll: true });
-    };
-  }, [onClose]);
 
   return (
     <div style={overlayStyle} role="dialog" aria-modal="true" aria-label="Plug-in Manager 插件管理器" data-testid="plugin-manager-modal" onClick={onClose}>
