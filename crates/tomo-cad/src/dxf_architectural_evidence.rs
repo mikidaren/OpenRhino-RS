@@ -185,14 +185,6 @@ fn point_in_cell(p: Point, c: [Point; 4], t: f64) -> bool {
     });
     q.iter().all(|v| *v > t) || q.iter().all(|v| *v < -t)
 }
-fn edge(i: usize, j: usize) -> [usize; 2] {
-    if i < j {
-        [i, j]
-    } else {
-        [j, i]
-    }
-}
-
 pub fn architectural_evidence(
     profile: &ExactDxfProfileReport,
     locators: &DxfLabelLocatorPage,
