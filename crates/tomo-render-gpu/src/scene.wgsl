@@ -194,6 +194,17 @@ fn localReflection(p:vec3f,n:vec3f,r:vec3f,sky:vec3f)->vec3f {
     let haze=air.gradeFog.w*(1.0-exp(-distance(scene.eye.xyz,v.pos)*air.gradeFog.z));
     return vec4f(mix(surface.rgb,film(vec3f(0.68,0.74,0.82)),haze),surface.a);
 }
+fn modelTint(p:vec3f)->vec3f {
+    if scene.presentation.x>2.5 {
+        let grain=sin(42.0*p.x+17.0*p.y)*sin(31.0*p.z-28.0*p.y);
+        return vec3f(0.59,0.57,0.53)*(1.0+0.035*grain);
+    }
+    if scene.presentation.x>1.5 {
+        let phase=33.0*p.z+9.0*p.y+1.7*sin(2.0*p.x+p.y);
+        return vec3f(0.78,0.53,0.29)*(0.94+0.06*sin(phase));
+    }
+    return vec3f(0.76);
+}
 fn illuminate(v:Vertex,front:bool)->vec4f {
     var n=normalize(select(-v.normal,v.normal,front));
     let clay=scene.presentation.x>0.5 && v.base.a>=0.999;
@@ -234,7 +245,7 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let sunlight=air.balanceSun.w*mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
-    if clay {base=vec3f(0.76);} else if v.layer<0.0 {
+    if clay {base=modelTint(v.pos*scene.presentation.z);} else if v.layer<0.0 {
         base*=texel.rgb;
     } else if v.layer>0.0 {
         base*=textureSampleLevel(finishes,finishSampler,v.uv*vec2f(1,-1),i32(v.layer)-1,0.0).rgb;

@@ -15,15 +15,19 @@ export function Presentation({
   zh: boolean;
   report: (message: string) => void;
 }) {
-  const [clay, change] = useState(false);
+  const [style, change] = useState(0);
+  const [edges, toggle] = useState(false);
+  const [weight, setWeight] = useState(1);
+  const [opacity, setOpacity] = useState(65);
   const [progress, set] = useState<number | null>(null);
   const current = useRef<AbortController>();
   useEffect(() => {
     if (studio) {
-      studio.clay = clay;
+      studio.style = style;
+      studio.stroke = edges ? { width: weight, opacity: opacity / 100 } : undefined;
       studio.dirty = true;
     }
-  }, [studio, clay]);
+  }, [studio, style, edges, weight, opacity]);
   useEffect(() => () => current.current?.abort(), []);
   async function save(pack: boolean) {
     if (current.current) return current.current.abort();
@@ -49,9 +53,20 @@ export function Presentation({
   }
   return (
     <>
-      <button aria-pressed={clay} onClick={() => change(!clay)}>
-        {zh ? "白模" : "Clay"}
-      </button>
+      <select aria-label={zh ? "表现模式" : "Presentation"} value={style} onChange={e => change(+e.target.value)}>
+        {(zh ? ["写实", "白卡纸", "椴木手工模型", "石膏模型"] : ["Realistic", "Clay", "Basswood", "Plaster"])
+          .map((label, i) => <option key={i} value={i}>{label}</option>)}
+      </select>
+      <button aria-pressed={edges} onClick={() => toggle(!edges)}
+        title={zh ? "叠加原生精确边线" : "Overlay native edges"}>{zh ? "边线" : "Edges"}</button>
+      {edges && <>
+        <label>{zh ? "线宽" : "Width"}
+          <input type="range" min={0.5} max={4} step={0.5} value={weight}
+            onChange={e => setWeight(+e.target.value)} />{weight}px</label>
+        <label>{zh ? "不透明度" : "Opacity"}
+          <input type="range" min={0} max={100} value={opacity}
+            onChange={e => setOpacity(+e.target.value)} />{opacity}%</label>
+      </>}
       <button
         disabled={!studio}
         title={zh ? "导出材质 ID、16 位深度、世界法线、视图法线、环境遮蔽、白底与透明底线稿 PNG" : "Export material ID, 16-bit depth, world and view normals, AO and linework PNGs on white and transparent backgrounds"}

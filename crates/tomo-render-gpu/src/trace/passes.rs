@@ -125,7 +125,21 @@ mod tests {
         let alpha = |s: &Still| s.strip(0, 4, 32, true).into_iter().skip(3).step_by(4).collect::<Vec<_>>();
         let clay = alpha(&s);
         assert!(clay.iter().any(|&a| a > 0 && a < 255));
-        s.clay = false;
+        s.style = 0;
         assert_eq!(clay, alpha(&s));
+    }
+
+    #[test]
+    fn physical_models_keep_glass_and_grain_scale() {
+        let mut s = scene(0.36);
+        for style in [1, 2, 3] {
+            s.style = style;
+            let hit = s.scene.cast(Vec3::ZERO, Vec3::Z).unwrap();
+            assert_eq!(s.albedo(&hit), hit.face.base);
+            s.metres = 1.;
+            let color = s.model_tint(Vec3::ONE);
+            s.metres = 0.001;
+            assert_eq!(color, s.model_tint(Vec3::splat(1000.)));
+        }
     }
 }

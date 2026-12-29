@@ -525,9 +525,11 @@ impl Renderer {
         h: u32,
         params: &mut [f32],
         moving: bool,
-        clay: bool,
+        style: u8,
+        metres: f32,
     ) -> Result<(), JsValue> {
-        self.queue.write_buffer(&self.frame, 272, bytemuck::bytes_of(&(clay as u32 as f32)));
+        self.queue.write_buffer(&self.frame, 272, bytemuck::bytes_of(&(style as f32)));
+        self.queue.write_buffer(&self.frame, 280, bytemuck::bytes_of(&metres));
         if (self.config.width, self.config.height) != (w, h) {
             self.config.width = w;
             self.config.height = h;

@@ -3,6 +3,7 @@ import { guidePng } from "./guidePng";
 type Input = {
   mask?: { tiles: Float32Array; maps: Uint8Array };
   segments: Float32Array;
+  stroke?: { width: number };
   url: string;
   params: Float32Array;
   vertices: Float32Array;
@@ -18,6 +19,12 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
     await api.default();
     const still = new api.Still(vertices, new Uint8Array(4), 1, params);
     if (data.mask) still.textures(data.mask.tiles, data.mask.maps, 0);
+    if (data.stroke) {
+      const lines = still.linework(data.segments, data.stroke.width);
+      still.free();
+      self.postMessage({ lines }, { transfer: [lines.buffer] });
+      return;
+    }
     // Each scanline starts with PNG filter type 0.
     const rgb = new Uint8Array(height * (width * 3 + 1));
     const world = new Uint8Array(rgb.length);
