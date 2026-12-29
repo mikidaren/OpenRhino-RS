@@ -236,6 +236,91 @@ fn portable_storage_roundtrips_real_v7_history_without_rewriting_it() {
     assert!(restored.entity(&id).is_some());
 }
 
+#[test]
+fn portable_legacy_replay_roundtrips_32768_real_edits_then_reopens_in_native_registry() {
+    use tomo_geom::Vec3;
+    use tomo_kernel_wasm::session_v2::{run_session_command_v2, KernelDocumentRegistryV2};
+    use tomo_nurbs::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2, KernelOutputV2},
+        session::KernelSessionV2,
+    };
+    let mut session = KernelSessionV2::new("legacy-before").unwrap();
+    let id = EntityIdV2("legacy-axis".into());
+    let count = MAX_LEGACY_REPLAY_ENTRIES as u64;
+    assert_eq!(count, 32_768);
+    let mut entries = Vec::with_capacity(count as usize);
+    for revision in 0..count {
+        let command = if revision == 0 {
+            KernelCommandV2::Line {
+                id: id.clone(),
+                start: Vec3::new(0., 0., 0.),
+                end: Vec3::new(3., 1., 0.),
+            }
+        } else if revision % 2 == 1 {
+            KernelCommandV2::Undo {}
+        } else {
+            KernelCommandV2::Redo {}
+        };
+        let command_json = serde_json::to_string(&command).unwrap();
+        let reply = session.execute_at(revision, command).unwrap();
+        let KernelOutputV2::Edited { change } = &reply.output else {
+            panic!("expected mutating replay receipt");
+        };
+        // Legacy replay requires the actual native receipt, history depths and
+        // modified exact entities, encoded with their original float bits.
+        let records = change.upserted.iter().map(|id| (id, session.entity(id).unwrap())).collect::<Vec<_>>();
+        let witness = serde_json::to_string(&(&reply, session.history_depths(), records)).unwrap();
+        entries.push(json!({"command":command_json,"witness":witness}));
+    }
+    let archive = |entries: &[serde_json::Value]| {
+        json!({"schema":"tomo.session-replay/1","revision":entries.len(),"entries":entries}).to_string()
+    };
+    let envelope = |entries: &[serde_json::Value]| {
+        json!({
+            "app":"TOMO3D",
+            "schemaVersion":"tomo3d.project.kernel-session/2",
+            "kernelRevision":entries.len(),
+            "kernelCheckpoint":archive(entries),
+            "projectMetadata":project(),
+        }).to_string()
+    };
+    assert!(archive(&entries).len() < MAX_LEGACY_REPLAY_BYTES);
+    let raw = envelope(&entries);
+    let d = Sandbox::new();
+    let path = d.0.join("replay.tomo");
+    save_project(&d.app(), &path, &raw).unwrap();
+    let opened = open_project(&d.app(), &path).unwrap().project_json;
+    assert_eq!(opened, raw);
+    assert_eq!(fs::read(&path).unwrap(), raw.as_bytes());
+
+    // Use a fresh native registry rather than treating an opaque JSON
+    // roundtrip as proof that the real archive decoder accepts the checkpoint.
+    let saved: serde_json::Value = serde_json::from_str(&opened).unwrap();
+    let mut registry = KernelDocumentRegistryV2::default();
+    let mut invoke = |op: &str, payload: serde_json::Value| {
+        let mut request = json!({"protocolVersion":2,"op":op,"documentId":"legacy-cold"});
+        request.as_object_mut().unwrap().extend(payload.as_object().unwrap().clone());
+        serde_json::from_str::<serde_json::Value>(&run_session_command_v2(&mut registry, &request.to_string())).unwrap()
+    };
+    let stage = invoke("stage_open", json!({"archive":saved["kernelCheckpoint"]}));
+    assert_eq!(stage["revision"], count, "{stage}");
+    let checkpoint = invoke("checkpoint", json!({"expectedRevision":count}));
+    assert_eq!(checkpoint["result"]["archive"].as_str().unwrap(), session.export_checkpoint_json().unwrap());
+    let restored = invoke("read", json!({"expectedRevision":count,"chordTolerance":0.001}));
+    assert_eq!(restored["result"]["undoDepth"], 0);
+    assert_eq!(restored["result"]["redoDepth"], 1);
+    assert_eq!(restored["result"]["views"], json!([]));
+    let redone = invoke("execute", json!({"expectedRevision":count,"command":{"type":"redo"}}));
+    assert_eq!(redone["revision"], count + 1);
+    let restored = invoke("read", json!({"expectedRevision":count + 1,"chordTolerance":0.001}));
+    assert_eq!(restored["result"]["views"][0]["entityId"], id.0);
+
+    entries.push(entries[0].clone());
+    let too_many = envelope(&entries);
+    assert!(save_project(&d.app(), &path, &too_many).is_err());
+    assert_eq!(fs::read(path).unwrap(), raw.as_bytes());
+}
+
 fn exact_v2_project() -> serde_json::Value {
     let checkpoint = r#"{"schema":"tomo.session-history/1","revision":0,"cursor":0,"snapshots":[],"edits":[],"current":[],"allocated":[],"allocated_topology":[]}"#;
     json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2","kernelRevision":0,"kernelCheckpoint":checkpoint,"projectMetadata":project()})

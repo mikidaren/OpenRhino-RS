@@ -21,6 +21,9 @@ pub(crate) use tomo_kernel_wasm::persistence_limits::MAX_EXACT_PROJECT_ENVELOPE_
 use tomo_kernel_wasm::persistence_limits::{
     MAX_HISTORY_CHECKPOINT_BYTES, MAX_LEGACY_PROJECT_BYTES, MAX_LEGACY_REPLAY_BYTES,
 };
+// Keep the legacy replay framing limit aligned with the actual native replay
+// decoder in tomo_kernel_wasm/src/session_v2_checkpoint.rs.
+const MAX_LEGACY_REPLAY_ENTRIES: usize = 32_768;
 const MAX_RECENT: usize = 16;
 const MAX_RECENT_BYTES: usize = 1024 * 1024;
 const NATIVE_EXACT_PROJECT_SCHEMA: &str = "tomo3d.project.kernel-session/3";
@@ -309,7 +312,7 @@ pub(crate) fn validate_project(bytes: &[u8]) -> Result<()> {
                             && match c.text("schema") {
                                 Some("tomo.session-replay/1") => {
                                     limit(raw.len() as u64, MAX_LEGACY_REPLAY_BYTES)?;
-                                    c.count("entries").is_some_and(|n| n <= 4096)
+                                    c.count("entries").is_some_and(|n| n <= MAX_LEGACY_REPLAY_ENTRIES)
                                 }
                                 Some(
                                     "tomo.session-history/1"

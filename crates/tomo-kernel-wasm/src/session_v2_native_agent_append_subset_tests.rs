@@ -463,3 +463,156 @@ fn selective_append_cached_source_requires_same_native_incarnation_and_revision(
     assert!(reg.preview_native_agent_append_cached(&pin,"old-scope".into(),&cached,None).is_err());
     assert_eq!(checkpoint(&mut reg,1),after);
 }
+
+// Construct a native mixed building model in one exchange transaction: every
+// repeated station references the same two exact definition members (not copies
+// of their geometry). Loose boxes and curves carry independent native IDs.
+fn large_mixed_building(total_roots: usize, loose_roots: usize) -> KernelSessionV2 {
+    use tomo_geom::Vec3;
+    use tomo_nurbs::brep::v2::Curve3D;
+    let line = |name: String, origin: Vec3| KernelEntityV2::Curve {
+        id: EntityIdV2(name),
+        curve: Curve3D::Line { start: origin, end: Vec3::new(origin.x + 3., origin.y + 0.6, origin.z) },
+    };
+    let member_body = body("shared-building-body").0;
+    let member_curve = line("shared-building-curve".into(), Vec3::new(0., 0., 3.));
+    let mut objects = vec![object(60, 2, &member_body, Some(50)), object(61, 2, &member_curve, Some(50))];
+    let mut entities = Vec::with_capacity(loose_roots);
+    for n in 0..loose_roots {
+        let origin = Vec3::new((n % 100) as f64 * 4., (n / 100) as f64 * 5., 0.);
+        let name = format!("loose-{n:05}");
+        let entity = if n % 2 == 0 {
+            let placement = RigidPlacement::try_from(Plane::from_origin_normal(origin, Vec3::new(0., 0., 1.))).unwrap();
+            KernelEntityV2::Body { body: create_box(BodyId(name), placement, 1.2, 2.5, 3.7).unwrap() }
+        } else {
+            line(name, origin)
+        };
+        objects.push(object(1_000 + n, 2, &entity, None));
+        entities.push(entity);
+    }
+    let instances = (0..total_roots - loose_roots)
+        .map(|n| instance(10_000 + n, 2, 50, None))
+        .collect();
+    let graph = DocumentGraphV2 {
+        schema: DocumentGraphSchemaV2::V1, unit_system: 4, metres_per_unit: 1.,
+        source_omissions: vec![], layers: vec![layer(2, None, None)], materials: vec![],
+        groups: vec![group(40, &[1_000, 1_001, 10_000])],
+        definitions: vec![definition(50, &[60, 61])], objects, instances,
+    };
+    let mut source = KernelSessionV2::new("building-source").unwrap();
+    source.import_document_atomic_at(0, graph, entities).unwrap();
+    source
+}
+
+fn large_native_append_roundtrip(total_roots: usize, loose_roots: usize) {
+    use crate::session_v2::native_project::exact_store::{NativeExactProjectId, NativeExactProjectRoot};
+    const META: &str = r#"{"app":"TOMO3D","schemaVersion":2,"name":"Building review","savedAt":"today","activeLayer":"a","layers":[],"meshes":[],"curves":[],"blueprint":{"nodes":[],"wires":[]}}"#;
+    struct TempRoot(std::path::PathBuf);
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let source = large_mixed_building(total_roots, loose_roots);
+    let source_graph = source.document_graph().unwrap();
+    let archive = source.export_checkpoint_json().unwrap();
+    let prior = destination();
+    let mut reg = KernelDocumentRegistryV2::default();
+    call(&mut reg, json!({"protocolVersion":2,"op":"stage_open","documentId":"review",
+        "archive":prior.export_checkpoint_json().unwrap()}));
+    let before = checkpoint(&mut reg, 1);
+    let pin = reg.pin_native_document_revision("review", 1).unwrap();
+    let stage = reg.preview_native_agent_append(&pin, "building-review".into(), &archive).unwrap();
+    let visual = reg.read_native_agent_append(&stage).unwrap();
+    let root_ids: Vec<_> = source_graph.objects.iter()
+        .filter(|o| o.owner == DocumentOwnerV2::Model).map(|o| o.id.clone()).collect();
+    let instance_ids: Vec<_> = source_graph.instances.iter().map(|i| i.id.clone()).collect();
+    assert_eq!(root_ids.len() + instance_ids.len(), total_roots);
+    assert_eq!(visual["addedRootObjectIds"], json!(root_ids));
+    assert_eq!(visual["addedRootInstanceIds"], json!(instance_ids));
+    let projected = &visual["read"]["result"];
+    assert_eq!(projected["views"].as_array().unwrap().len(), loose_roots);
+    let ids: BTreeSet<_> = projected["views"].as_array().unwrap().iter()
+        .map(|v| {
+            assert_eq!(v["display"]["status"], "ready");
+            v["entityId"].as_str().unwrap()
+        }).collect();
+    let exact_ids: BTreeSet<_> = source.entities().map(|(id, _)| id.0.as_str()).collect();
+    assert_eq!(ids, exact_ids);
+    let graph = &projected["documentGraph"];
+    assert_eq!(graph["status"], "ready");
+    assert_eq!(graph["instances"], json!(source_graph.instances));
+    assert_eq!(graph["definitions"], json!(source_graph.definitions));
+    assert_eq!(graph["objects"].as_array().unwrap().len(), loose_roots + 2);
+    let shared_views = graph["definitionViews"].as_array().unwrap();
+    assert_eq!(shared_views.len(), 2, "shared geometry is projected only once per member");
+    for (v, entity) in shared_views.iter().zip(["shared-building-body", "shared-building-curve"]) {
+        assert_eq!(v["view"]["entityId"], entity);
+        assert_eq!(v["view"]["display"]["status"], "ready");
+    }
+    drop(visual);
+    reg.native_agent_append_commit_view_ready(&stage).unwrap();
+    assert_eq!(checkpoint(&mut reg, 1), before, "preview must not mutate the formal document");
+    assert_eq!(reg.confirm_native_agent_append(&stage).unwrap().revision, 2);
+    assert!(reg.confirm_native_agent_append(&stage).is_err(), "the old review cannot apply again");
+    let committed_archive = checkpoint(&mut reg, 2);
+    drop(stage);
+    // Exercise actual ordinary native .tomo Save and fresh process-style
+    // registry reopen, not just the in-memory checkpoint parser.
+    let project_id = NativeExactProjectId::generate();
+    let temp = TempRoot(std::env::temp_dir().join(format!("tomo-building-review-{}", project_id.as_str())));
+    assert!(!temp.0.exists());
+    let store = NativeExactProjectRoot::from_trusted_app_data_dir(&temp.0).unwrap();
+    let save_start = std::time::Instant::now();
+    let (file, binding) = store.create_live(&reg, &project_id, "review", 2, META).unwrap();
+    let save_time = save_start.elapsed();
+    assert_eq!(checkpoint(&mut reg, 2), committed_archive);
+    drop((file, binding, reg, store));
+    let reopen_start = std::time::Instant::now();
+    let store = NativeExactProjectRoot::from_trusted_app_data_dir(&temp.0).unwrap();
+    let mut cold_reg = KernelDocumentRegistryV2::default();
+    let (_file, _binding) = store.reopen(&mut cold_reg, &project_id, "building-cold").unwrap();
+    let reopen_time = reopen_start.elapsed();
+    let cold = cold_reg.open.get("building-cold").unwrap();
+    assert_eq!(cold.checkpoint().unwrap(), committed_archive);
+    let cold = cold.session();
+    assert_eq!(cold.revision(), 2);
+    let committed_graph = cold.document_graph().unwrap().clone();
+    assert_eq!(committed_graph.instances, source_graph.instances);
+    assert_eq!(committed_graph.definitions, source_graph.definitions);
+    assert_eq!(committed_graph.groups, source_graph.groups);
+    assert_eq!(committed_graph.objects.iter().filter(|o| o.id != id(100)).cloned().collect::<Vec<_>>(), source_graph.objects);
+    assert_eq!(cold.entities().count(), loose_roots + 1);
+    for (key, value) in source.entities() {
+        assert_eq!(cold.entity(key), Some(value));
+    }
+    assert_eq!(cold.entity(&EntityIdV2("retained-target".into())), prior.entity(&EntityIdV2("retained-target".into())));
+    assert_eq!(cold.history_depths(), (2, 0));
+
+    call(&mut cold_reg, json!({"protocolVersion":2,"op":"execute","documentId":"building-cold",
+        "expectedRevision":2,"command":{"type":"undo"}}));
+    let cold = cold_reg.open.get("building-cold").unwrap().session();
+    assert_eq!(cold.document_graph(), prior.document_graph());
+    assert_eq!(cold.entities().collect::<Vec<_>>(), prior.entities().collect::<Vec<_>>());
+    assert_eq!(cold.history_depths(), (1, 1));
+    call(&mut cold_reg, json!({"protocolVersion":2,"op":"execute","documentId":"building-cold",
+        "expectedRevision":3,"command":{"type":"redo"}}));
+    let cold = cold_reg.open.get("building-cold").unwrap().session();
+    assert_eq!(cold.document_graph(), Some(&committed_graph));
+    for (key, value) in source.entities() {
+        assert_eq!(cold.entity(key), Some(value));
+    }
+    assert_eq!(cold.history_depths(), (2, 0));
+    assert_eq!(source.export_checkpoint_json().unwrap(), archive);
+    println!("native managed building roots={total_roots} loose_roots={loose_roots} checkpoint_bytes={} save_ms={} reopen_ms={} one_undo_redo=true",
+        committed_archive.len(), save_time.as_millis(), reopen_time.as_millis());
+}
+
+#[test]
+fn native_large_mixed_append_1000_10000_and_16384_roots_roundtrip() {
+    // All three include both exact shared definition geometry and loose
+    // body/curve roots. The first two exceed the old 256 loose-output cap.
+    for (total, loose) in [(1_000, 300), (10_000, 1_200), (16_384, 2)] {
+        large_native_append_roundtrip(total, loose);
+    }
+}

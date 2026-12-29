@@ -1,12 +1,10 @@
 //! Display-only native read of a cold isolated stage. Never touches the live
 //! registry or creates an Apply lease; callers authenticate the carrier first.
-use crate::session_v2::{display, document_graph::document_graph_display};
+use crate::session_v2::{document_graph::agent_document_graph_display, preview_display_views};
 use serde_json::{json, Value};
 use tomo_nurbs::brep::v2::session::KernelSessionV2;
 
 pub const NATIVE_PROGRESS_CHECKPOINT_CAP: usize = crate::session_v2_checkpoint::MAX_ARCHIVE_BYTES;
-const MAX_STAGE_VIEWS: usize = 16_384;
-const MAX_STAGE_DISPLAY_ITEMS: usize = 500_000;
 pub const NATIVE_PROGRESS_DOCUMENT_ID: &str = "tomoai-isolated-progress";
 
 pub fn read_native_agent_progress_viewport(
@@ -37,30 +35,12 @@ pub fn read_native_agent_progress_viewport(
     } else {
         None
     };
-    let projected = document_graph_display(graph, 0.001);
+    let projected = agent_document_graph_display(graph, 0.001);
     if projected["status"] != "ready" {
         return Err("Isolated stage has no complete native viewport projection.".into());
     }
-    let mut views = Vec::new();
-    let mut items = 0usize;
-    for (id, entity) in source.entities() {
-        let view = display(id, entity, 0.001);
-        for key in [
-            "positions",
-            "normals",
-            "indices",
-            "edges",
-            "triangleFaceIds",
-            "edgeSegmentIds",
-            "topologyVertices",
-        ] {
-            items = items.saturating_add(view["display"][key].as_array().map_or(0, Vec::len));
-        }
-        if views.len() >= MAX_STAGE_VIEWS || items > MAX_STAGE_DISPLAY_ITEMS {
-            return Err("Isolated stage display budget exceeded; retained on disk.".into());
-        }
-        views.push(view);
-    }
+    let views = preview_display_views(source.entities(), source.entities().count(), 0.001)
+        .map_err(|error| format!("{error} Isolated stage retained on disk."))?;
     let (undo, redo) = source.history_depths();
     Ok(
         json!({"read":{"protocolVersion":2,"ok":true,"documentId":NATIVE_PROGRESS_DOCUMENT_ID,

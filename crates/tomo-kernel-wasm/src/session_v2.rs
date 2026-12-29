@@ -33,6 +33,9 @@ mod angle;
 mod curve_length;
 #[path = "session_v2_face_query.rs"]
 mod face_query;
+#[path = "session_v2_native_preview_display.rs"]
+mod native_preview_display;
+pub use native_preview_display::preview_display_views;
 use angle::AnglePointV2;
 use tomo_nurbs::brep::v2::workbench_quantities::{self, MeasureScope};
 
