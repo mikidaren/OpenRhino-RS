@@ -168,10 +168,23 @@ fn checked_axis_residual(residual:D)->Result<()>{
     Err(unsupported("stored curve alignment exceeds engineering tolerance").into())
 }
 
+#[path="session_align_arc.rs"]
+mod arc_support;
+
 pub(in super::super) fn align_cardinal_curve_checked(
     source:&Curve3D,axis:KernelTransformAxisV2,anchor:Anchor,target:f64,
 )->Result<Curve3D>{
     let k=axis_index(axis);
+    if let Curve3D::Arc { frame, radius, angles } = source {
+        let coordinate = arc_support::coordinate(
+            xyz(frame.x_axis)[k], xyz(frame.y_axis)[k], *radius, angles.min, angles.max, anchor, target,
+        ).ok_or_else(|| unsupported("cannot certify the stored arc alignment within engineering tolerance"))?;
+        let mut origin = xyz(frame.origin);
+        origin[k] = coordinate;
+        return Ok(Curve3D::Arc {
+            frame: Plane { origin: vec(origin), ..*frame }, radius: *radius, angles: *angles,
+        });
+    }
     let target=d(target)?;
     let from=curve_axis_anchor(source,k,anchor)?;
     let translate=|p:Vec3|->Result<Vec3>{
