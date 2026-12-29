@@ -227,7 +227,13 @@ pub struct DocumentInstanceV2 {
     pub metre_transform: [[f64; 4]; 4],
 }
 
+#[path = "session_ifc.rs"]
+mod ifc;
+pub use ifc::IfcAssignment;
+
+#[derive(Clone)]
 pub(super) struct ValidatedDocumentV2 {
+    pub(super) ifc: Arc<BTreeMap<DocumentIdV2, IfcAssignment>>,
     graph: DocumentGraphV2,
     pub(super) model_ids: BTreeSet<EntityIdV2>,
 }
@@ -675,7 +681,7 @@ impl ValidatedDocumentV2 {
         if model_ids.len() > MAX_AUTHORED_MODEL_ROOTS {
             return Err(invalid("document root entity batch budget exceeded").into());
         }
-        Ok(Self { graph, model_ids })
+        Ok(Self { graph, model_ids, ifc: Arc::default() })
     }
 }
 

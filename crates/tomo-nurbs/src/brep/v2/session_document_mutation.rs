@@ -557,6 +557,7 @@ pub enum DocumentEditV2 {
     Attach(Vec<DocumentObjectV2>),
     Layer(Vec<LayerEditV2>),
     Properties(Vec<DocumentPropertyEditV2>),
+    Ifc(Vec<IfcAssignment>),
     Group(GroupEditV2),
     Block(BlockEditV2),
     /// Delete selected authored root objects/instances and prune group links.
@@ -789,6 +790,7 @@ impl KernelSessionV2 {
             (None, _) => return Err(invalid("initialize or import a document graph first").into()),
         };
         match edit {
+            DocumentEditV2::Ifc(rows) => return self.prepare_ifc(rows),
             DocumentEditV2::Initialize(_) => {}
             DocumentEditV2::CreateMaterial(material) => {
                 if !material.face_bindings.is_empty() {

@@ -86,7 +86,7 @@ export function ExactArchInspector({selectionSource,readView,quantityScope,...pr
     const total = collected.bodyIds.length + collected.curveIds.length + collected.pointIds.length;
     return total > 0 ? collected : null;
   }, [single, snapshot, readView]);
-  return <ArchInspector {...props} bimTree={enabled=>props.bim&&readView&&(enabled||props.bim.ifc||props.bim.hidden.size>0)?<Tree view={readView} bim={props.bim} zh={props.language==="zh-CN"} selected={single?.pick.bodyId??multi?.bodyIds[0]}/>:null} exactV2Selection={single} exactV2MultiSelection={multi} nativeQuantityPanel={quantityScope&&readView?<NativeQuantityInspector session={quantityScope} view={readView} snapshot={snapshot} units={props.units}/>:undefined}/>;
+  return <ArchInspector {...props} bimTree={enabled=>props.bim&&readView&&(enabled||props.bim.ifc||props.bim.hidden.size>0)?<Tree view={readView} bim={props.bim} zh={props.language==="zh-CN"} selected={single?.pick.bodyId??multi?.bodyIds[0]} selectedIds={multi?.bodyIds}/>:null} exactV2Selection={single} exactV2MultiSelection={multi} nativeQuantityPanel={quantityScope&&readView?<NativeQuantityInspector session={quantityScope} view={readView} snapshot={snapshot} units={props.units}/>:undefined}/>;
 }
 
 export function ExactRhinoStatusBar({selectionSource,readView,selectedCount,totalObjects,...props}: RhinoStatusBarProps &

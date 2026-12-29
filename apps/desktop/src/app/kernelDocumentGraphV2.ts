@@ -17,9 +17,10 @@ type Definition=Group&Readonly<{description:string;url:string;url_tag:string;uni
 type ObjectRow=Metadata&Readonly<{entityId:string}>;
 type Instance=Metadata&Readonly<{definition:string;native_transform:Matrix;metre_transform:Matrix}>;
 type DefinitionView=Readonly<{objectId:string;definitionId:string;view:unknown}>;
+export type IfcAssignment=Readonly<{id:string;class:string|null;predefined:string|null;storey:string|null}>;
 export type KernelDocumentGraphDisplayV2 =
   | Readonly<{status:"unavailable";code:string}>
-  | Readonly<{status:"ready";unitSystem:number;metresPerUnit:number;sourceOmissions:readonly Readonly<{type_code:number;byte_length:number}>[];
+  | Readonly<{status:"ready";ifc?:readonly IfcAssignment[];unitSystem:number;metresPerUnit:number;sourceOmissions:readonly Readonly<{type_code:number;byte_length:number}>[];
       layers:readonly Layer[];materials:readonly Material[];groups:readonly Group[];definitions:readonly Definition[];
       objects:readonly ObjectRow[];instances:readonly Instance[];definitionViews:readonly DefinitionView[]}>;
 
@@ -128,7 +129,13 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
       views.add(x.objectId);
     }
     check(objects.every(x=>views.has(x.id)===(x.owner.kind==="definition")));
-    return frozen({status:"ready",unitSystem,metresPerUnit,sourceOmissions,layers,materials,groups,definitions,objects,instances,definitionViews});
+    const ifc=g.ifc===undefined?undefined:list(g.ifc,v=>{
+      const x=row(v),key=id(x.id);
+      check(objectIndex.has(key));
+      return frozen({id:key,class:nullable(x.class),predefined:nullable(x.predefined),storey:nullable(x.storey)});
+    },objects.length);
+    if(ifc)index(ifc);
+    return frozen({status:"ready",...(ifc?{ifc}:{}),unitSystem,metresPerUnit,sourceOmissions,layers,materials,groups,definitions,objects,instances,definitionViews});
   }catch{return frozen({status:"unavailable",code:INVALID});}
 }
 

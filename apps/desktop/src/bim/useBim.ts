@@ -4,6 +4,8 @@ import type { Visibility } from "../scenes/model";
 import { useSections, type Ports } from "./useSections";
 import { useCompare } from "./useCompare";
 import { mask } from "./display";
+import type { createExactAppSessionV2 } from "../app/exactAppSessionV2";
+import { applyAssignments } from "./assignments";
 import { readLabels } from "./ifc";
 
 import type { createExactInteractionSelectionV2 } from "../app/exactInteractionSelectionV2";
@@ -23,13 +25,15 @@ export function focusBody(
 }
 const none = new Set<string>();
 export function useBim(
-  owner: object | undefined,
+  session: ReturnType<typeof createExactAppSessionV2>,
   view: KernelReadProjectionV2 | undefined,
   picks: ReturnType<typeof createExactInteractionSelectionV2>,
   ports: Ports,
 ) {
+  const owner = session.active();
   const [source, setSource] = useState<{
     owner: object;
+    text: string;
     labels: ReturnType<typeof readLabels>;
   }>();
   const [filter, setFilter] = useState<{
@@ -38,18 +42,24 @@ export function useBim(
   }>();
   const imported = useCallback((owner: object, bytes: Uint8Array) => {
     let labels = new Map();
+    const text = new TextDecoder().decode(bytes);
     try {
-      labels = readLabels(new TextDecoder().decode(bytes));
+      labels = readLabels(text);
     } catch {
       /* Preserve native bodies if optional labels cannot be decoded. */
     }
     setSource((prev) => ({
       owner,
+      text,
       labels: prev?.owner === owner ? new Map([...prev.labels, ...labels]) : labels,
     }));
     setFilter(undefined);
   }, []);
-  const labels = owner && source?.owner === owner ? source.labels : undefined;
+  const input = owner && source?.owner === owner ? source : undefined;
+  const labels = useMemo(
+    () => applyAssignments(view?.documentGraph, input?.labels),
+    [view?.documentGraph, input],
+  );
   const hidden = owner && filter?.owner === owner ? filter.hidden : none;
   const sections = useSections(owner, view, labels, ports);
   const comparison = useCompare(owner, view, labels, hidden);
@@ -63,6 +73,10 @@ export function useBim(
     [view, labels],
   );
   return {
+    editor:
+      owner && view && ports.binding && !ports.binding.orderedPicking
+        ? { session, owner, source: input?.text ?? "", original: input?.labels }
+        : undefined,
     sections,
     mount: comparison.mount ?? sections.mount,
     comparison,
