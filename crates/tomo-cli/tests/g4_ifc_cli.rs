@@ -346,7 +346,7 @@ fn ifc_cli_rejects_unbound_malformed_metadata_and_output_destinations() {
         assert!(!d.0.join("no-target").exists());
     }
     let oversized = fs::File::create(d.0.join("oversized.json")).unwrap();
-    oversized.set_len(8 * 1024 * 1024 + 1).unwrap();
+    oversized.set_len(192 * 1024 * 1024 + 1).unwrap();
     refuses(d.run(&[
         "kernel",
         "ifc-export",

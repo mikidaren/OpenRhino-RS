@@ -2,10 +2,10 @@ use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 use tomo_geom::Plane;
 use tomo_nurbs::brep::v2::{
+    BodyId, RigidPlacement,
     command::{KernelCommandV2, KernelEntityV2},
     session::KernelSessionV2,
     session_document::*,
-    BodyId, RigidPlacement,
 };
 fn uid(stage: u32, n: u32) -> DocumentIdV2 {
     DocumentIdV2(format!("{stage:08x}-0000-4000-8000-{n:012x}"))
@@ -20,6 +20,15 @@ fn make_floor(stage: u32, z: f64) -> KernelSessionV2 {
     make_floor_def(stage, stage, z, 0.5)
 }
 fn make_floor_def(stage: u32, definition_stage: u32, z: f64, width: f64) -> KernelSessionV2 {
+    make_floor_count(stage, definition_stage, z, width, 2)
+}
+fn make_floor_count(
+    stage: u32,
+    definition_stage: u32,
+    z: f64,
+    width: f64,
+    count: u32,
+) -> KernelSessionV2 {
     let layer = DocumentLayerV2 {
         id: uid(0, 1),
         name: "Structure".into(),
@@ -65,18 +74,18 @@ fn make_floor_def(stage: u32, definition_stage: u32, z: f64, width: f64) -> Kern
             entity: KernelEntityV2::Body { body }.into(),
         },
     };
-    let instances: Vec<_> = [0., 4.]
-        .into_iter()
-        .enumerate()
-        .map(|(i, x)| {
+    let instances: Vec<_> = (0..count)
+        .map(|i| {
+            let x = (i % 64) as f64 * 4.;
+            let y = (i / 64) as f64 * 4.;
             let matrix = [
                 [1., 0., 0., x],
-                [0., 1., 0., 0.],
+                [0., 1., 0., y],
                 [0., 0., 1., z],
                 [0., 0., 0., 1.],
             ];
             DocumentInstanceV2 {
-                id: uid(stage, 10 + i as u32),
+                id: uid(stage, 10 + i),
                 name: format!("floor-{stage}-station-{i}"),
                 owner: DocumentOwnerV2::Model,
                 mode: DocumentObjectModeV2::Normal,
@@ -262,16 +271,29 @@ fn progressive_append_default_legacy_carrier_and_opt_in_compact_preserve_same_fl
     let (sa, sb) = (sha(&a), sha(&b));
     let run = |path: &Path, mode: Option<&str>| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_tomo3d"));
-        cmd.args(["kernel", "append-document"]).arg(&a)
-            .arg("--source").arg(&b)
-            .args(["--expect-revision", "1", "--expect-target-sha256", &sa,
-                "--expect-source-sha256", &sb, "--checkpoint-out"])
+        cmd.args(["kernel", "append-document"])
+            .arg(&a)
+            .arg("--source")
+            .arg(&b)
+            .args([
+                "--expect-revision",
+                "1",
+                "--expect-target-sha256",
+                &sa,
+                "--expect-source-sha256",
+                &sb,
+                "--checkpoint-out",
+            ])
             .arg(path);
         if let Some(mode) = mode {
             cmd.args(["--checkpoint-schema", mode]);
         }
         let result = cmd.output().unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(receipt["checkpoint_sha256"], sha(path));
         assert_eq!(receipt["revision"], 2);
@@ -280,8 +302,14 @@ fn progressive_append_default_legacy_carrier_and_opt_in_compact_preserve_same_fl
     run(&packed, Some("compact"));
     let legacy_bytes = fs::read_to_string(&legacy).unwrap();
     let packed_bytes = fs::read_to_string(&packed).unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&legacy_bytes).unwrap()["schema"], "tomo.session-history/4");
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&packed_bytes).unwrap()["schema"], "tomo.session-history/7");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&legacy_bytes).unwrap()["schema"],
+        "tomo.session-history/4"
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&packed_bytes).unwrap()["schema"],
+        "tomo.session-history/7"
+    );
     let mut l = KernelSessionV2::import_checkpoint_json("legacy", &legacy_bytes).unwrap();
     let mut p = KernelSessionV2::import_checkpoint_json("packed", &packed_bytes).unwrap();
     assert_eq!(l.export_checkpoint_json_legacy().unwrap(), legacy_bytes);
@@ -297,5 +325,166 @@ fn progressive_append_default_legacy_carrier_and_opt_in_compact_preserve_same_fl
     }
     assert_eq!(sha(&a), sa);
     assert_eq!(sha(&b), sb);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn progressive_append_large_legacy_target_automatically_packs_exact_history() {
+    const MIB: usize = 1024 * 1024;
+    let root = std::env::temp_dir().join(format!("tomo-large-append-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let a = root.join("large.json");
+    let b = root.join("stage.json");
+    let compact = root.join("compact.json");
+    let legacy = root.join("legacy.json");
+    let mut first = make_floor_count(1, 1, 0., 0.5, 4096);
+    // Real repeated linked columns and committed layer edits, not padding.
+    let baseline = first.export_checkpoint_json_legacy().unwrap().len();
+    let change = |s: &mut KernelSessionV2, visible| {
+        s.execute(KernelCommandV2::DocumentEdit {
+            edit: DocumentEditV2::Layer(vec![LayerEditV2::SetVisibility {
+                id: uid(0, 1),
+                visible,
+            }]),
+        })
+        .unwrap();
+    };
+    change(&mut first, false);
+    let two = first.export_checkpoint_json_legacy().unwrap().len();
+    let per_edit = two - baseline;
+    let edits = (140 * MIB - two).div_ceil(per_edit);
+    for i in 0..edits {
+        change(&mut first, i % 2 == 0);
+    }
+    if !first.document_graph().unwrap().layers[0].visible {
+        change(&mut first, true);
+    }
+    let archive = first.export_checkpoint_json_legacy().unwrap();
+    assert!(
+        archive.len() > 128 * MIB && archive.len() < 180 * MIB,
+        "{}",
+        archive.len()
+    );
+    let original_size = archive.len();
+    fs::write(&a, archive).unwrap();
+    let next = make_floor(2, 3.);
+    fs::write(&b, next.export_checkpoint_json_legacy().unwrap()).unwrap();
+    let (sa, sb) = (sha(&a), sha(&b));
+    let revision = first.revision().to_string();
+    let depth = first.history_depths();
+    let mut expected = first.document_graph().unwrap().clone();
+    let second = next.document_graph().unwrap();
+    expected.groups.extend(second.groups.clone());
+    expected.objects.extend(second.objects.clone());
+    expected.definitions.extend(second.definitions.clone());
+    expected.instances.extend(second.instances.clone());
+    let run = |output: &Path, mode: Option<&str>, target_sha: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tomo3d"));
+        cmd.args(["kernel", "append-document"])
+            .arg(&a)
+            .arg("--source")
+            .arg(&b)
+            .args([
+                "--expect-revision",
+                &revision,
+                "--expect-target-sha256",
+                target_sha,
+                "--expect-source-sha256",
+                &sb,
+                "--checkpoint-out",
+            ])
+            .arg(output);
+        if let Some(mode) = mode {
+            cmd.args(["--checkpoint-schema", mode]);
+        }
+        cmd.output().unwrap()
+    };
+    assert!(!run(&compact, None, &sb).status.success());
+    assert!(!compact.exists());
+    drop(first); // Do not keep two complete legacy histories resident during CLI replay.
+    let reply = run(&compact, None, &sa);
+    assert!(
+        reply.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reply.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
+    assert_eq!(receipt["checkpoint_sha256"], sha(&compact));
+    let packed = fs::read_to_string(&compact).unwrap();
+    assert!(packed.starts_with(r#"{"schema":"tomo.session-history/7""#));
+    assert!(packed.len() < original_size / 10);
+    let mut cold = KernelSessionV2::import_checkpoint_json("large-append-cold", &packed).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+    assert_eq!(cold.history_depths(), (depth.0 + 1, 0));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph().unwrap().instances.len(), 4096);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+    drop(cold);
+    let reply = run(&legacy, Some("legacy"), &sa);
+    assert!(
+        reply.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reply.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
+    assert_eq!(receipt["checkpoint_sha256"], sha(&legacy));
+    let legacy_size = fs::metadata(&legacy).unwrap().len() as usize;
+    use std::io::Read;
+    let mut header = [0u8; 34];
+    fs::File::open(&legacy)
+        .unwrap()
+        .read_exact(&mut header)
+        .unwrap();
+    assert!(header.starts_with(br#"{"schema":"tomo.session-history/4""#));
+    assert!(legacy_size > 128 * MIB && legacy_size <= 192 * MIB);
+    assert_eq!(sha(&a), sa);
+    assert_eq!(sha(&b), sb);
+    eprintln!(
+        "real legacy input {original_size} bytes; legacy successor {legacy_size}; compact successor {}",
+        packed.len()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn default_append_uses_native_structural_compact_threshold() {
+    let root = std::env::temp_dir().join(format!("tomo-auto-append-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let a = root.join("a.json");
+    let b = root.join("b.json");
+    let out = root.join("auto.json");
+    let first = make_floor_count(1, 1, 0., 0.5, 2300);
+    let next = make_floor(2, 3.);
+    fs::write(&a, first.export_checkpoint_json_legacy().unwrap()).unwrap();
+    fs::write(&b, next.export_checkpoint_json_legacy().unwrap()).unwrap();
+    assert!(fs::metadata(&a).unwrap().len() < 128 * 1024 * 1024);
+    let result = Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+        .args(["kernel", "append-document"])
+        .arg(&a)
+        .arg("--source")
+        .arg(&b)
+        .args([
+            "--expect-revision",
+            "1",
+            "--expect-target-sha256",
+            &sha(&a),
+            "--expect-source-sha256",
+            &sha(&b),
+            "--checkpoint-out",
+        ])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let raw = fs::read_to_string(&out).unwrap();
+    assert!(raw.starts_with(r#"{"schema":"tomo.session-history/7""#));
+    let cold = KernelSessionV2::import_checkpoint_json("threshold-cold", &raw).unwrap();
+    assert_eq!(cold.history_depths(), (2, 0));
+    assert_eq!(cold.document_graph().unwrap().instances.len(), 2302);
     fs::remove_dir_all(root).unwrap();
 }

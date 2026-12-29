@@ -1,6 +1,6 @@
 //! File CLI carriers used by version-pinned native workflow consumers.
-//! Product archives select their own codec; these protocol boundaries expose
-//! /7 only when the caller explicitly opts into the compact representation.
+//! Product archives and adaptive append select their own codec; other file
+//! CLI carriers expose /7 only by explicit compact selection.
 use crate::scene::CliResult;
 use tomo_nurbs::brep::v2::session::KernelSessionV2;
 

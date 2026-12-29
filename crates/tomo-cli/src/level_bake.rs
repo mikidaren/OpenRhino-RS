@@ -2,7 +2,7 @@
 //! The authored graph is an input, not embedded associative BIM history.
 use crate::checkpoint_carrier::CheckpointCarrier;
 use crate::{
-    exact_io::{load_checkpoint, publish_new, read_limited_utf8, MAX_EXACT_READ_BYTES},
+    exact_io::{load_checkpoint, publish_new, read_limited_utf8},
     named_json::Unique,
     scene::CliResult,
 };
@@ -230,7 +230,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     let archive = carrier
         .export(&session)
         .map_err(|e| e.to_string())?;
-    if archive.len() > MAX_EXACT_READ_BYTES {
+    if archive.len() > crate::exact_io::MAX_NATIVE_CHECKPOINT_BYTES {
         return Err("level bake checkpoint byte cap exceeded".into());
     }
     let cold = KernelSessionV2::import_checkpoint_json("cli-level-cold", &archive)

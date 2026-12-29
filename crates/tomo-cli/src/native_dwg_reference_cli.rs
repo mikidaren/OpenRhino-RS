@@ -193,9 +193,8 @@ pub(crate) fn import(args: &[String]) -> CliResult<Value> {
     let result =
         import_dwg_local_file_references(&raw, units(a.get("--units", "declared"))?, &handles)
             .map_err(|e| e.to_string())?;
-    const MAX_LOCAL_REFERENCE_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
-    if result.checkpoint.len() > MAX_LOCAL_REFERENCE_CHECKPOINT_BYTES {
-        return Err("DWG reference checkpoint exceeds 128 MiB local output budget".into());
+    if result.checkpoint.len() > crate::exact_io::MAX_NATIVE_CHECKPOINT_BYTES {
+        return Err("DWG reference checkpoint exceeds 192 MiB local output budget".into());
     }
     let receipt = inspection_reply(
         &a,

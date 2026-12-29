@@ -289,7 +289,7 @@ pub(crate) fn run_skp_import(args: &[String]) -> CliResult<Value> {
     let checkpoint = session
         .export_checkpoint_json()
         .map_err(|error| error.to_string())?;
-    if checkpoint.len() > crate::exact_io::MAX_EXACT_READ_BYTES {
+    if checkpoint.len() > crate::exact_io::MAX_NATIVE_CHECKPOINT_BYTES {
         return Err("exact SKP checkpoint exceeds the CLI input/output byte cap".into());
     }
     let reopened = KernelSessionV2::import_checkpoint_json("cli-native-skp-cold-read", &checkpoint)
