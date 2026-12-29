@@ -40,3 +40,9 @@ native checkpoint 566,869 bytes SHA256
 ec8aa1fc088797507e63b617d5e0aead6f87283496f15d0754b0534c690167da.
 Source GUIDs, all physical geometry and assembly relationships are retained.
 No customer drawing or competition-specific input.
+
+Final full rebuilt CAD/CLI gate after integration with D1 and latest
+main: 862 passed, zero failures, eight historical ignored witnesses.
+The final original IFC, returned IFC and native checkpoint are
+byte-identical to the independent proof above. No production dependency
+or NURBS crate changes.
