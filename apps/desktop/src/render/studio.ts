@@ -119,6 +119,7 @@ export class Studio {
   center = new T.Vector3();
   dirty = true;
   sync = false;
+  follow?: Studio;
   visible = true;
   vertical = false;
   frameRatio = 0;
@@ -407,6 +408,15 @@ export class Studio {
       this.camera.updateProjectionMatrix();
       lens(cam, this.camera.position, this.controls.target, this.vertical);
       this.current = cam;
+    }
+    if (this.follow) {
+      const owner = this.follow;
+      this.current = owner.current;
+      this.camera.position.copy(owner.camera.position);
+      this.controls.target.copy(owner.controls.target);
+      this.aperture = owner.aperture;
+      this.focus = owner.focus;
+      if (this.style !== owner.style) { this.style = owner.style; this.dirty = true; }
     }
     const vp = project(this.current);
     if (this.transition || !this.previous.equals(vp)) {

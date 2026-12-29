@@ -1,3 +1,4 @@
+import type { DesignOption } from "../scenes/options";
 import type { Tomo3DNamedView } from "../core/projectIO";
 import { clock, position, type Solar } from "./solar";
 import type { Shot } from "./studio";
@@ -12,6 +13,7 @@ export type FrameTask = {
   label?: string;
   solar?: Solar;
   shot?: Shot;
+  option?: DesignOption;
 };
 
 export function matrix(views: Tomo3DNamedView[], skies: number[], modes: number[], current: number) {
@@ -43,4 +45,8 @@ export function study(shot: Shot, style: number, site: Solar, zh: boolean): Fram
       view: { id: String(minutes), name, createdAt: 0, position: shot.eye, target: shot.target },
     };
   });
+}
+
+export function designMatrix(tasks: FrameTask[], options: DesignOption[]): FrameTask[] {
+  return options.length ? tasks.flatMap((task) => options.map((option) => ({ ...task, option }))) : tasks;
 }

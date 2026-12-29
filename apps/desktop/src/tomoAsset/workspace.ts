@@ -428,7 +428,7 @@ export function visible({ w, hidden }: Context) {
 }
 // Instance records are immutable across edits. Unchanged placements keep
 // their full-detail surfaces when a neighbouring chair changes finish.
-type Projection = { unit: number; model: Model; meshes: Mesh[] };
+type Projection = { look?: import("../scenes/options").AssetLook; unit: number; model: Model; meshes: Mesh[] };
 export type ProjectionCache = Map<Instance, Projection>;
 const projected = new WeakMap<Workspace, ProjectionCache>();
 export function releaseProjectionCache(cache: ProjectionCache) {
@@ -444,7 +444,7 @@ function prune(w: Workspace, keep: Set<Instance>) {
     }
   });
 }
-export function fullMeshes(ctx: Context, isolatedCache?: ProjectionCache) {
+export function fullMeshes(ctx: Context, isolatedCache?: ProjectionCache, looks?: Record<string, import("../scenes/options").AssetLook>) {
   const previous = isolatedCache ?? projected.get(ctx.w);
   const active = new Map<Instance, Projection>();
   const out: Mesh[] = [];
@@ -452,16 +452,17 @@ export function fullMeshes(ctx: Context, isolatedCache?: ProjectionCache) {
     const model = ctx.w.models.get(i.id);
     if (!model) continue;
     let entry = previous?.get(i);
-    if (!entry || entry.model !== model || entry.unit !== ctx.unit) {
+    const look = looks?.[i.key];
+    if (!entry || entry.model !== model || entry.unit !== ctx.unit || entry.look !== look) {
       const meshes: Mesh[] = [];
-      display(model, i, ctx.unit, true).traverseVisible((o) => {
+      display(model, look ? { ...i, finish:look.finish, zones:look.zones, color:look.color } : i, ctx.unit, true).traverseVisible((o) => {
         if ("isMesh" in o) {
           o.userData.tomoAsset = i.key;
           o.userData.motionProxy = model.root !== model.proxy;
           meshes.push(o as Mesh);
         }
       });
-      entry = { unit: ctx.unit, model, meshes };
+      entry = { unit: ctx.unit, model, meshes, look };
     }
     active.set(i, entry);
     for (const mesh of entry.meshes) out.push(mesh);

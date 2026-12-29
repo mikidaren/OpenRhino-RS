@@ -160,3 +160,7 @@
 .tr-view input[type="date"] { background: var(--bg-1); color: var(--text-1); border: 1px solid var(--line); }
 .tr-motion { margin: 6px 0; padding: 0; min-width: 0; border: 0; }
 .tr-motion input { width: 6em; color: inherit; background: var(--bg-1); border: 1px solid var(--line); }
+.tr-design input { width: 55%; color: inherit; border: 1px solid var(--line); background: var(--bg-1); }
+.tr-design button[aria-pressed=true] { border-color: var(--accent); }
+.tr-split-option { inset: 0; pointer-events: none; }
+.tr-view input.tr-split-handle { position: absolute; bottom: 12px; width: 60%; left: 20%; }

@@ -1,3 +1,6 @@
+import {OptionControls,OptionSplit,optionAssets,optionSky} from "./DesignOptions";
+import {projectOption} from "../scenes/options";
+import {releaseProjectionCache,type ProjectionCache} from "../tomoAsset/workspace";
 import { Comparison } from "./Comparison";
 import { remember, type StillRecord } from "./history";
 import { useLightEditor } from "./LightEditor";
@@ -99,10 +102,13 @@ export default function RenderPane({
   const down = useRef([0, 0]);
   const { sky, map, visible } = useHdri(true);
   const { views, render, lights } = scenes;
+  const options = scenes.options.state;
+  const left = options.items.find(o => o.name === options.left);
+  const right = options.items.find(o => o.name === options.right);
   const fixtures = useLightEditor({ zh, lights: lights ?? [], setLights: scenes.setLights,
     documentId: view?.documentId, active: panel === "light" });
   useEffect(() => { if (fixtures.picking) walking(false); }, [fixtures.picking]);
-  useEffect(() => studio?.setFixtures(packFixtures(lights ?? [])), [studio, lights]);
+  useEffect(() => studio?.setFixtures(packFixtures(left?.lights ?? lights ?? [])), [studio, lights, left]);
   useEffect(() => {
     const el = canvas.current!;
     let live = true,
@@ -129,17 +135,21 @@ export default function RenderPane({
   useEffect(
     () => {
       if(!studio)return;
+      const cache: ProjectionCache = new Map();
+      const ctx = assetContext && left ? optionAssets(assetContext, left) : assetContext;
       let last:unknown, loaded=0, live=true;
       const update=()=>{
-        const w=assetContext?.w;
+        const w=ctx?.w;
         if(w&&last===w.instances&&loaded===w.models.size)return;
-        if(w&&w.instances.some(i=>!assetContext!.hidden.has(i.layer)&&!w.models.has(i.id))){
-          for(const i of w.instances)if(!assetContext!.hidden.has(i.layer))void w.load(i.id);
+        if(w&&w.instances.some(i=>!ctx!.hidden.has(i.layer)&&!w.models.has(i.id))){
+          for(const i of w.instances)if(!ctx!.hidden.has(i.layer))void w.load(i.id);
         }
         if(w)selectAsset(old=>old&&w.instances.some(i=>i.key===old.asset&&i.id===old.id)?old:undefined);
         loaded=w?.models.size??0;
         last=w?.instances;
-        studio.update({ view, meshes, hidden, sceneVisibility, furniture:assetContext&&fullMeshes(assetContext) });
+        const source = {view, meshes, hidden, sceneVisibility};
+        studio.update({...left ? projectOption(source,left) : source,
+          furniture:ctx && fullMeshes(ctx,left ? cache : undefined,left?.assets)});
         const request = finishAtlas();
         request.then(data => {
           if (live && request === finishAtlas()) return studio.setAtlas(data);
@@ -147,21 +157,24 @@ export default function RenderPane({
       };
       update();
       const unsubscribe = assetContext?.w.subscribe(update);
-      return () => { live = false; unsubscribe?.(); };
+      return () => { live = false; unsubscribe?.(); releaseProjectionCache(cache); };
     },
-    [studio, view, meshes, hidden, sceneVisibility,assetContext],
+    [studio, view, meshes, hidden, sceneVisibility,assetContext,left],
   );
   useEffect(() => {
     select(undefined);
     selectAsset(undefined);
     show((old) => (old === "material" ? null : old));
   }, [view]);
-  useEffect(() => studio?.sky(map), [studio, map]);
+  useEffect(() => {
+    if (studio && left) return optionSky(studio,left,fail);
+    studio?.sky(map);
+  }, [studio,map,left]);
   useEffect(() => {
     if (!studio) return;
-    Object.assign(studio, params, solar && solarAngles(solar), { sync: split && sync, visible, dirty: true });
-    studio.setAtmosphere(atmosphere, metres);
-  }, [studio, params, visible, split, sync, solar, atmosphere, metres]);
+    Object.assign(studio, params, solar && solarAngles(solar), left?.exposure, { sync: split && sync, visible:left?.sky.visible ?? visible, dirty: true });
+    studio.setAtmosphere(left?.atmosphere ?? atmosphere, metres);
+  }, [studio, params, visible, split, sync, solar, atmosphere, metres, left]);
   const [format,frame]=useState("");
   useEffect(() => {
     if (studio) studio.frameRatio = aspectOf(format);
@@ -439,6 +452,7 @@ export default function RenderPane({
               fixtures.place(studio?.lightMount(e.clientX, e.clientY));
               return;
             }
+            if (left) { show("camera"); return; }
             const next = studio?.pick(e.clientX, e.clientY);
             if (ruler.active) {
               ruler.pick(next && "bodyId" in next ? next : undefined, e.nativeEvent.offsetX, e.nativeEvent.offsetY);
@@ -452,6 +466,8 @@ export default function RenderPane({
             show(next ? "material" : null);
           }}
         />
+        {studio && right && <OptionSplit owner={studio} option={right} source={{view,meshes,hidden}}
+          assets={assetContext} report={api.report}/>}
         {compare && history.length > 0 && <Comparison frames={history} zh={zh} report={api.report}
           close={() => comparing(false)} />}
         {(format || drawing || region) && <SafeFrame format={format}>
@@ -566,7 +582,9 @@ export default function RenderPane({
                 </button>
               </>
             )}
-            {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch body={hit?.bodyId} solar={solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
+            {studio && panel==="camera" && <OptionControls zh={zh} studio={studio} source={{view,meshes,hidden}}
+              assets={assetContext} options={scenes.options} lights={lights} atmosphere={atmosphere}/>}
+            {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch designs={options.items} active={left} body={hit?.bodyId} solar={solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
             {panel === "camera" && (
               <>
                 {views.map((v, i) => (

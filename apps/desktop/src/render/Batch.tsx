@@ -1,3 +1,5 @@
+import { projectOption, type DesignOption } from "../scenes/options";
+import { designMatrix } from "./matrix";
 import { MotionPanel } from "./MotionPanel";
 import { pivot, timeline, type Motion } from "./motion";
 import { movie } from "./movie";
@@ -26,6 +28,8 @@ import type { Atmosphere } from "./atmosphere";
 import { PreviewSession, tracePng } from "./trace";
 import { participants, pngName, sceneAtmosphere, sceneShot } from "./sequence";
 type Props = {
+  designs?: DesignOption[];
+  active?: DesignOption;
   body?: string;
   solar?: Solar;
   views: Scenes["views"];
@@ -51,7 +55,8 @@ async function sequence(
     zh,
     trace,
     width,
-    source,
+    source: original,
+    active,
     assets,
     atmosphere,
     spp,
@@ -103,19 +108,27 @@ async function sequence(
     let visibility: string | undefined;
     let previous: Source["furniture"];
     let environment: string | undefined;
-    for (const [index, { view: v, light, style, label, solar: time, shot: pose }] of tasks.entries()) {
+    for (const [
+      index,
+      { view: v, light, style, label, solar: time, shot: pose, option = active },
+    ] of tasks.entries()) {
       signal.throwIfAborted();
       output.style = style;
+      const source = option ? projectOption(original, option) : original;
       const mode = styles(zh)[style];
       const skyName = light?.name[zh ? 0 : 1];
-      const name = pngName(index, [v.name, skyName, mode].filter(Boolean).join(" - "));
+      const name = pngName(index, [v.name, option?.name, skyName, mode].filter(Boolean).join(" - "));
       const progress = (percent: number) =>
         status(
           `${index + 1}/${tasks.length} · ${v.name} · ${Math.floor((index * 100 + percent) / tasks.length)}%`,
         );
       progress(0);
-      const layers = enabled(v, "layers") ? v.scene?.layers : source.sceneVisibility?.layers;
-      const objects = enabled(v, "objects") ? v.scene?.objects : source.sceneVisibility?.objects;
+      const layers =
+        option?.visibility.layers ??
+        (enabled(v, "layers") ? v.scene?.layers : source.sceneVisibility?.layers);
+      const objects =
+        option?.visibility.objects ??
+        (enabled(v, "objects") ? v.scene?.objects : source.sceneVisibility?.objects);
       let furniture: Source["furniture"];
       if (assets) {
         const hidden = new Set(assets.hidden);
@@ -127,7 +140,7 @@ async function sequence(
         const ids = new Set(assets.w.instances.filter((i) => !hidden.has(i.layer)).map((i) => i.id));
         await Promise.all([...ids].map((id) => assets.w.load(id)));
         if ([...ids].some((id) => !assets.w.models.has(id))) throw Error(assets.w.message);
-        furniture = fullMeshes({ ...assets, hidden }, batchAssetCache);
+        furniture = fullMeshes({ ...assets, hidden }, batchAssetCache, option?.assets);
       }
       const meshHidden = source.hidden.slice();
       if (enabled(v, "layers") || enabled(v, "objects")) {
@@ -143,7 +156,7 @@ async function sequence(
           }
         }
       }
-      const visible = JSON.stringify([layers, objects, meshHidden]);
+      const visible = JSON.stringify([option?.name, layers, objects, meshHidden]);
       if (
         visible !== visibility ||
         previous?.length !== furniture?.length ||
@@ -156,9 +169,11 @@ async function sequence(
       await output.setAtlas(await finishAtlas());
       const env = light
         ? { sky: light.sky, visible: true }
-        : enabled(v, "sky")
-          ? (v.scene?.sky ?? v.render ?? sky)
-          : sky;
+        : option
+          ? option.sky
+          : enabled(v, "sky")
+            ? (v.scene?.sky ?? v.render ?? sky)
+            : sky;
       if (environment !== env.sky) {
         const map = env.sky
           ? await new RGBELoader().loadAsync(import.meta.env.BASE_URL + "hdri/" + env.sky + ".hdr")
@@ -170,12 +185,13 @@ async function sequence(
       signal.throwIfAborted();
       output.visible = env.visible;
       const metres = source.view ? 1 : (assets?.unit ?? 1);
-      const tone = sceneAtmosphere(v, atmosphere);
+      const tone = option?.atmosphere ?? sceneAtmosphere(v, atmosphere);
       const sun = time ?? (enabled(v, "sun") ? v.scene?.sun?.lighting.physicalSun : solar);
-      output.setFixtures(packFixtures(sceneFixtures(v, lights ?? [])));
+      output.setFixtures(packFixtures(option?.lights ?? sceneFixtures(v, lights ?? [])));
       const shot = pose ? { ...pose } : sceneShot(base, v, w / h);
+      if (option) Object.assign(shot, option.exposure);
       if (light) Object.assign(shot, { ev: light.ev, altitude: light.altitude, azimuth: light.azimuth });
-      else if (sun) Object.assign(shot, solarAngles(sun));
+      else if (sun && (!option || time)) Object.assign(shot, solarAngles(sun));
       const { eye, target, ...settings } = shot;
       Object.assign(output, settings);
       output.setAtmosphere(light ? { ...tone, ...light.atmosphere } : tone, metres);
@@ -195,7 +211,7 @@ async function sequence(
         const caption = [label ?? skyTitle, mode, Number(shot.mm.toFixed(1)) + " mm", quality].join(
           "   /   ",
         );
-        board.push({ png: blob, title: v.name, caption });
+        board.push({ png: blob, title: [v.name, option?.name].filter(Boolean).join(" · "), caption });
       } else files[name] = new Uint8Array(await blob.arrayBuffer());
       progress(100);
     }
@@ -238,7 +254,9 @@ export function Batch(props: Props) {
   const modes = useState<number[]>([]);
   const [layout, setLayout] = useState<Layout>("2x2");
   const selected = views.filter((v) => !skip[0].includes(v.id));
-  const tasks = matrix(selected, skies[0], modes[0], props.studio.style);
+  const [names, choose] = useState<string[]>([]);
+  const chosen = props.designs?.filter((o) => names.includes(o.name)) ?? [];
+  const tasks = designMatrix(matrix(selected, skies[0], modes[0], props.studio.style), chosen);
   const job = useRef<AbortController>();
   const [progress, set] = useState("");
   useEffect(() => () => job.current?.abort(), []);
@@ -262,6 +280,27 @@ export function Batch(props: Props) {
   return (
     <>
       <MatrixOptions {...{ zh, views, skip, skies, modes, layout, setLayout }} busy={!!progress} />
+      {!!props.designs?.length && (
+        <details>
+          <summary>
+            {zh ? "机位 × 方案" : "Views × options"} · {selected.length} × {chosen.length}
+          </summary>
+          {props.designs.map(({ name }) => (
+            <label key={name}>
+              <input
+                type="checkbox"
+                disabled={!!progress}
+                checked={names.includes(name)}
+                onChange={(e) =>
+                  choose(e.target.checked ? [...names, name] : names.filter((n) => n !== name))
+                }
+              />
+              {name}
+            </label>
+          ))}
+          <small>{zh ? "勾选天光预设会替换方案天光" : "Selected sky presets override option lighting"}</small>
+        </details>
+      )}
       <button disabled={!tasks.length && !progress} onClick={() => run()}>
         {progress
           ? zh
