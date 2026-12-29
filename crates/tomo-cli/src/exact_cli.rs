@@ -967,3 +967,7 @@ pub(crate) use wall_thickness_cli::run_wall_thickness;
 #[path = "append_document_cli.rs"]
 mod append_document_cli;
 pub(crate) use append_document_cli::run as run_append_document;
+
+#[path = "checkpoint_context_cli.rs"]
+mod checkpoint_context_cli;
+pub(crate) use checkpoint_context_cli::run as run_checkpoint_context;
