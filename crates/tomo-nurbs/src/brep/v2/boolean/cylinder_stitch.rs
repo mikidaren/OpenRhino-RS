@@ -869,7 +869,7 @@ pub fn stitch_axis_cylinder_cut(
         ));
     }
     let source_solid = CertifiedSolid::from_body(source, tolerance)?;
-    let cutter_solid = CertifiedSolid::from_body(cutter, tolerance)?;
+    let cutter_solid = CertifiedSolid::for_finite_cylinder_cutter(cutter, tolerance)?;
     let admission = source_solid.certify_cylinder_cut_by_convex(
         wall_id,
         &cutter_solid,

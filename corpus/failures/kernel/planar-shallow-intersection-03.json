@@ -1,0 +1,89 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "commit": "d8092c18e689790ddaa7e4666d066d25888f2c5b",
+    "test": "tilted_seam",
+    "seed": "0x768b9df5082e0aa1",
+    "case": 3,
+    "error": "UnsupportedGeometry(boolean_frame); legal positive-volume shallow intersection is refused",
+    "reduction": "moved stock origin to zero; rounded dimensions and offsets to integer metres; preserved oblique frame and exact hinge; refusal independently replayed"
+  },
+  "oracle": "Independent OCCT BRepAlgoAPI_Common and BRepGProp; one valid closed connected solid",
+  "commands": [
+    {
+      "depth": 2.0,
+      "height": 2.0,
+      "id": "left",
+      "placement": {
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        },
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 4.0
+    },
+    {
+      "depth": 1.0,
+      "height": 1.0,
+      "id": "right",
+      "placement": {
+        "normal": {
+          "x": 0.0002587423154835364,
+          "y": 0.0,
+          "z": 0.9999999665262065
+        },
+        "origin": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 2.0
+        },
+        "x_axis": {
+          "x": 0.9999999665262065,
+          "y": 0.0,
+          "z": -0.0002587423154835364
+        },
+        "y_axis": {
+          "x": -0.0,
+          "y": 1.0,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 2.0
+    },
+    {
+      "left": "left",
+      "operation": "intersection",
+      "right": "right",
+      "type": "boolean"
+    }
+  ],
+  "expected": {
+    "body_id": "left",
+    "volume": 0.0005174846482892154,
+    "area": 4.001552520892458,
+    "centroid": {
+      "x": 2.3333333333333344,
+      "y": 1.4999999999999956,
+      "z": 1.999827505123011
+    },
+    "euler": 2
+  }
+}

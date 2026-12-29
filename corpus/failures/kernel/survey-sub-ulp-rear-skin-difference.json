@@ -1,0 +1,100 @@
+{
+  "status": "open",
+  "reason": "The serialized rotated survey datums leave a real rear skin below both the model tolerance and the input world ULP; do not regularize it away to raise the pass rate.",
+  "baseline": {
+    "commit": "d8092c18e689790ddaa7e4666d066d25888f2c5b",
+    "seed": "816f33718305/0",
+    "operation": "difference",
+    "refusal": "stage 0 Difference: unsupported geometry for boolean_frame: no exact common signed-permutation placement, displacement, or supported geometry",
+    "rear_skin_m": 6.350475700855895e-14,
+    "stock_origin_x_ulp_m": 1.8189894035458565e-12
+  },
+  "commands": [
+    {
+      "depth": 2.86,
+      "height": 3.48,
+      "id": "stock",
+      "placement": {
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        },
+        "origin": {
+          "x": -8455.4,
+          "y": -4481.492,
+          "z": 42.6
+        },
+        "x_axis": {
+          "x": 0.9754590385811684,
+          "y": 0.22018098021923352,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": -0.22018098021923352,
+          "y": 0.9754590385811684,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 4.98
+    },
+    {
+      "depth": 3.87,
+      "height": 1.6600000000000001,
+      "id": "tool-0",
+      "placement": {
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        },
+        "origin": {
+          "x": -8452.748724203911,
+          "y": -4481.928962988221,
+          "z": 44.02
+        },
+        "x_axis": {
+          "x": 0.9754590385811684,
+          "y": 0.22018098021923352,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": -0.22018098021923352,
+          "y": 0.9754590385811684,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 2.3499999999999996
+    },
+    {
+      "left": "stock",
+      "operation": "difference",
+      "right": "tool-0",
+      "type": "boolean"
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "area": 105.98919999999947,
+    "centroid": {
+      "x": -8453.618906002108,
+      "y": -4479.623994322418,
+      "z": 44.191854140914714
+    },
+    "volume": 38.408084000000244,
+    "euler": 2
+  },
+  "occt_regularized": {
+    "area": 98.1872,
+    "centroid": {
+      "x": -8453.618906002108,
+      "y": -4479.623994322418,
+      "z": 44.19185414091471
+    },
+    "euler": 0,
+    "rear_skin_m": 6.350475700855895e-14,
+    "volume": 38.408084
+  }
+}

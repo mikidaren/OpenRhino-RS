@@ -1,0 +1,136 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "head": "d8092c18",
+    "outcome": "controlled_refusal",
+    "reason": "unsupported degeneracy for boolean.cylinder_trim: cut does not have an exact parameter on the authored seam",
+    "blind_cases": "cylinder-axial-2,8 I/D"
+  },
+  "commands": [
+    {
+      "type": "cylinder",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        },
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        }
+      },
+      "radius": 1.3177560745145231,
+      "height": 2.851274571730217
+    },
+    {
+      "type": "extrude_profile",
+      "id": "tool",
+      "profile": {
+        "frame": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.118732763471841
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": -0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        },
+        "outer": [
+          {
+            "kind": "line",
+            "start": [
+              -5.271024298058093,
+              -5.271024298058093
+            ],
+            "end": [
+              5.271024298058093,
+              -5.271024298058093
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              5.271024298058093,
+              -5.271024298058093
+            ],
+            "end": [
+              5.271024298058093,
+              5.271024298058093
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              5.271024298058093,
+              5.271024298058093
+            ],
+            "end": [
+              -5.271024298058093,
+              5.271024298058093
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              -5.271024298058093,
+              5.271024298058093
+            ],
+            "end": [
+              -5.271024298058093,
+              -5.271024298058093
+            ]
+          }
+        ],
+        "holes": []
+      },
+      "displacement": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 4.551274571730217
+      }
+    },
+    {
+      "type": "boolean",
+      "left": "stock",
+      "right": "tool",
+      "operation": "difference"
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 6.1030409441441,
+    "area": 20.17341029043327,
+    "centroid": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.5593663817359205
+    },
+    "euler": 2
+  }
+}

@@ -38,15 +38,20 @@ enum PolyClass {
 struct SplitTolerance {
     plane: f64,
     snap: f64,
-    check_full_plane: bool,
+    support: f64,
+    contact: bool,
 }
 
 impl SplitTolerance {
     fn coplanar(self, polygon: &ConvexPoly, origin: Vec3, normal: Vec3) -> bool {
+        // A shallow angled face may share the first vertex—or a whole
+        // hinge edge—without sharing the support. Its projected edge walls
+        // then differ from its true trimming planes.
         polygon.normal.dot(normal).abs() > 1. - 1e-7
-            && (polygon.verts[0] - origin).dot(normal).abs() <= self.snap
-            && (!self.check_full_plane
-                || polygon.verts.iter().all(|p| (*p - origin).dot(normal).abs() <= self.snap))
+            && polygon
+                .verts
+                .iter()
+                .all(|p| (*p - origin).dot(normal).abs() <= self.support)
     }
 }
 
@@ -428,7 +433,10 @@ fn extract_solid(body: &BrepBodyV2, origin_shift: Vec3) -> Option<(Vec<ConvexPol
     let coedges: BTreeMap<_, _> = body.coedges.iter().map(|c| (&c.id, c)).collect();
     let edges: BTreeMap<_, _> = body.edges.iter().map(|e| (&e.id, e)).collect();
     let verts: BTreeMap<_, _> = body.vertices.iter().map(|v| (&v.id, v.position)).collect();
-    let frame = body.placement.frame();
+    let mut frame = body.placement.frame();
+    // Rebase the placement before projecting vertices, rather than rounding
+    // every local corner at the survey origin and subtracting it afterwards.
+    frame.origin = frame.origin - origin_shift;
     let mut polys = Vec::new();
     let mut tris = Vec::new();
     let mut all_pts = Vec::new();
@@ -449,18 +457,11 @@ fn extract_solid(body: &BrepBodyV2, origin_shift: Vec3) -> Option<(Vec<ConvexPol
             return None;
         }
         let outer_id = f.outer_loop.as_ref()?;
-        let mut outer = extract_loop_world(outer_id, &loops, &coedges, &edges, &verts, frame)?;
-        for p in &mut outer {
-            *p = *p - origin_shift;
-            all_pts.push(*p);
-        }
+        let outer = extract_loop_world(outer_id, &loops, &coedges, &edges, &verts, frame)?;
+        all_pts.extend_from_slice(&outer);
         let mut holes = Vec::with_capacity(f.inner_loops.len());
         for hid in &f.inner_loops {
-            let mut h = extract_loop_world(hid, &loops, &coedges, &edges, &verts, frame)?;
-            for p in &mut h {
-                *p = *p - origin_shift;
-            }
-            holes.push(h);
+            holes.push(extract_loop_world(hid, &loops, &coedges, &edges, &verts, frame)?);
         }
         let mut face_polys = triangulate_with_holes_3d(&outer, &holes, world_n)?;
         for poly in &face_polys {
@@ -594,8 +595,7 @@ fn split_and_classify(
         let o = p.verts[0];
         let n = p.normal;
         let dup = peer_planes.iter().any(|(po, pn)| {
-            (n.dot(*pn).abs() > 1. - 1e-9) && ((o - *po).dot(*pn).abs() <= eps.plane)
-                && (!eps.check_full_plane || eps.coplanar(p, *po, *pn))
+            n.dot(*pn).abs() > 1. - 1e-9 && eps.coplanar(p, *po, *pn)
         });
         if !dup {
             peer_planes.push((o, n));
@@ -630,7 +630,7 @@ fn split_and_classify(
             .iter()
             .filter(|pp| {
                 eps.coplanar(pp, sp.verts[0], sp.normal)
-                    && (!eps.check_full_plane || eps.coplanar(sp, pp.verts[0], pp.normal))
+                    && eps.coplanar(sp, pp.verts[0], pp.normal)
             })
             .collect();
         for pp in &coplanar_peer {
@@ -681,7 +681,7 @@ fn split_and_classify(
                     PointClass::Inside => PolyClass::Inside,
                     PointClass::Outside => PolyClass::Outside,
                     PointClass::On => {
-                        let (step, on) = if eps.check_full_plane {
+                        let (step, on) = if eps.contact {
                             (10. * eps.snap, eps.snap)
                         } else {
                             (1e-5, 1e-8)
@@ -752,7 +752,7 @@ fn split_tjunctions(indices: &[usize], positions: &[Vec3], eps: SplitTolerance) 
         if len_sq <= 1e-18 {
             continue;
         }
-        let end = if eps.check_full_plane { eps.snap / len_sq.sqrt() } else { eps.snap };
+        let end = if eps.contact { eps.snap / len_sq.sqrt() } else { eps.snap };
         let mut mids: Vec<(f64, usize)> = Vec::new();
         for (w, &pw) in positions.iter().enumerate() {
             if w == u || w == v {
@@ -1363,30 +1363,32 @@ pub(in crate::brep::v2) fn try_boolean(
         return None;
     }
 
-    // Precision budget guard (e.g. rejects astronomical coordinates like 2^58).
-    let mut max_abs = 0_f64;
+    // A world-space f64 must still resolve the requested geometric length.
+    // This is independent of the much finer local working-frame arithmetic.
+    // Keep rejecting unresolved coordinates such as a four-metre box at 2^58.
     for body in [left, right] {
         let frame = body.placement.frame();
         for v in &body.vertices {
             let wp = world_point(frame, v.position);
-            if !wp.x.is_finite() || !wp.y.is_finite() || !wp.z.is_finite() {
+            if [wp.x, wp.y, wp.z].into_iter().any(|coord| {
+                let magnitude = coord.abs();
+                !magnitude.is_finite() || magnitude.next_up() - magnitude > tol
+            }) {
                 return None;
             }
-            max_abs = max_abs.max(wp.x.abs()).max(wp.y.abs()).max(wp.z.abs());
         }
     }
-    if !max_abs.is_finite() || max_abs * f64::EPSILON > tol * 1e-3 {
-        return None;
-    }
 
-    // Compute world AABBs and choose a centered world-aligned working frame.
-    let (a_world_polys, _, a_raw_aabb) = extract_solid(left, Vec3::new(0., 0., 0.))?;
-    let (b_world_polys, _, b_raw_aabb) = extract_solid(right, Vec3::new(0., 0., 0.))?;
+    // Compare support and AABB coordinates in a common nearby frame as well
+    // as running the final split there; neither may depend on survey offset.
+    let reference = left.placement.frame().origin;
+    let (a_ref_polys, _, a_raw_aabb) = extract_solid(left, reference)?;
+    let (b_ref_polys, _, b_raw_aabb) = extract_solid(right, reference)?;
     if !a_raw_aabb.overlaps(b_raw_aabb, tol) {
         return Some(separated_result(left, right, op, tol));
     }
-    let separation = separating_gap(&a_world_polys, &b_world_polys, tol)
-        .into_iter().chain(separating_gap(&b_world_polys, &a_world_polys, tol))
+    let separation = separating_gap(&a_ref_polys, &b_ref_polys, tol)
+        .into_iter().chain(separating_gap(&b_ref_polys, &a_ref_polys, tol))
         .max_by(f64::total_cmp);
     if let Some(gap) = separation {
         if gap > tol || op != BooleanOpV2::Union {
@@ -1397,8 +1399,8 @@ pub(in crate::brep::v2) fn try_boolean(
         // Preserve the strict snap guard for interacting near supports. A
         // pair of distant finite patches at nominally the same height (for
         // example the sills of two windows) cannot weld to each other.
-        for pa in &a_world_polys {
-            for pb in &b_world_polys {
+        for pa in &a_ref_polys {
+            for pb in &b_ref_polys {
                 if pa.normal == pb.normal || pa.normal == -pb.normal {
                     let gap = (pb.verts[0] - pa.verts[0]).dot(pa.normal).abs();
                     if gap > 0. && gap <= EPS_SNAP && !separated_footprints(pa, pb, EPS_SNAP) {
@@ -1410,9 +1412,9 @@ pub(in crate::brep::v2) fn try_boolean(
     }
     let contact = separation.is_some();
     let eps = if contact {
-        SplitTolerance { plane: tol, snap: tol, check_full_plane: true }
+        SplitTolerance { plane: tol, snap: tol, support: tol, contact: true }
     } else {
-        SplitTolerance { plane: EPS_PLANE, snap: EPS_SNAP, check_full_plane: false }
+        SplitTolerance { plane: EPS_PLANE, snap: EPS_SNAP, support: tol, contact: false }
     };
     let min = Vec3::new(
         a_raw_aabb.min.x.min(b_raw_aabb.min.x),
@@ -1424,7 +1426,7 @@ pub(in crate::brep::v2) fn try_boolean(
         a_raw_aabb.max.y.max(b_raw_aabb.max.y),
         a_raw_aabb.max.z.max(b_raw_aabb.max.z),
     );
-    let shift = (min + max) * 0.5;
+    let shift = reference + (min + max) * 0.5;
     let common_placement = RigidPlacement::try_from(Plane {
         origin: shift,
         ..Plane::xy()

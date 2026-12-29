@@ -446,7 +446,7 @@ fn wave3_boolean_ops_cylinder_finite_cut_preserves_analytic_geometry_and_ancestr
 }
 
 #[test]
-fn wave3_boolean_ops_cylinder_refuses_unbounded_or_near_cap_claims() {
+fn wave3_boolean_ops_cylinder_keeps_finite_proof_and_rebases_non_dyadic_seam() {
     let p = RigidPlacement::try_from(Plane::xy()).unwrap();
     let a =
         crate::brep::v2::primitives::create_cylinder(BodyId("source-cylinder".into()), p, 2., 8.)
@@ -470,20 +470,30 @@ fn wave3_boolean_ops_cylinder_refuses_unbounded_or_near_cap_claims() {
         boolean_op(&b, &a, BooleanOpV2::Difference, TOL),
         Err(BrepV2Error::UnsupportedGeometry { operation: OP, .. })
     ));
-    // Genuine circular cut, but the source trimmed LINE at z=1 spans t=1/3.
-    // Exact geometric closure does not authorize rounding the master interval.
+    // A genuine cut at z=1 has old seam parameter 1/3, which is not
+    // Binary64. Prove and store the exact selected LINE segment instead.
     let non_dyadic =
         crate::brep::v2::primitives::create_cylinder(BodyId("three-metre".into()), p, 2., 3.)
             .unwrap();
-    assert!(matches!(
-        boolean_op(
-            &non_dyadic,
-            &cylinder_tool("non-dyadic", -4., -2., 1.),
-            BooleanOpV2::Intersection,
-            TOL
-        ),
-        Err(BrepV2Error::UnsupportedDegeneracy { .. })
-    ));
+    let result = boolean_op(
+        &non_dyadic,
+        &cylinder_tool("non-dyadic", -4., -2., 1.),
+        BooleanOpV2::Intersection,
+        TOL,
+    ).unwrap();
+    let [out] = result.bodies.as_slice() else { panic!("one closed clipped cylinder") };
+    validate::validate(out, TOL).unwrap();
+    let m = crate::brep::v2::measure::measure(out).unwrap();
+    let pi = std::f64::consts::PI;
+    assert!((m.volume - 4. * pi).abs() < 1e-12);
+    assert!((m.area - 12. * pi).abs() < 1e-12);
+    assert_eq!(m.centroid, Vec3::new(0., 0., 0.5));
+    let seam = out.edges.iter().find(|e| matches!(e.curve, Curve3D::Line { .. })).unwrap();
+    assert_eq!(seam.curve, Curve3D::Line {
+        start: Vec3::new(2., 0., 0.), end: Vec3::new(2., 0., 1.),
+    });
+    assert_eq!(seam.domain, UNIT);
+
 }
 
 #[test]

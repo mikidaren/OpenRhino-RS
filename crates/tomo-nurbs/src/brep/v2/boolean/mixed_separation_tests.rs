@@ -146,3 +146,35 @@ fn wave_e2_strict_mixed_separation_never_admits_touch_overlap_or_invalid_shell()
         assert!(certify_mixed_separation(&a, &damaged, TOL).is_err());
     }
 }
+
+#[test]
+fn curved_regularization_never_treats_one_ulp_overlap_or_containment_as_tangency() {
+    use crate::brep::v2::sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment};
+    let h = 1.7_f64;
+    let p = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let a = create_cylinder(BodyId("contact-stock".into()), p, 0.3, h).unwrap();
+    let cutter = |bottom| {
+        let xy = [[-1.3, -1.3], [1.3, -1.3], [1.3, 1.3], [-1.3, 1.3]];
+        create_extrude_profile(
+            BodyId("contact-cutter".into()),
+            &PlanarProfile {
+                frame: Plane { origin: Vec3::new(0., 0., bottom), ..Plane::xy() },
+                outer: (0..4).map(|i| ProfileSegment::Line {
+                    start: xy[i],
+                    end: xy[(i + 1) % 4],
+                }).collect(),
+                holes: vec![],
+            },
+            Vec3::new(0., 0., 4.3),
+            TOL,
+        ).unwrap()
+    };
+    for bottom in [h, h.next_up(), h + 1e-5] {
+        assert!(certify_curved_disjoint_interiors(&a, &cutter(bottom), TOL).unwrap());
+    }
+    for bottom in [h.next_down(), h - 1e-5, -0.7] {
+        assert!(!certify_curved_disjoint_interiors(&a, &cutter(bottom), TOL).unwrap());
+    }
+    let touching_union = boolean_op(&a, &cutter(h), BooleanOpV2::Union, TOL);
+    assert!(touching_union.is_err(), "contact alone does not certify a sewn Union");
+}

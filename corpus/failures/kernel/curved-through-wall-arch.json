@@ -1,0 +1,136 @@
+{
+  "status": "open",
+  "baseline": {
+    "head": "d8092c18",
+    "outcome": "controlled_refusal",
+    "reason": "unsupported geometry for boolean_v2: expected one bounded convex planar shell with unit linear trims",
+    "blind_cases": "semicircular-arch-0..11 D"
+  },
+  "commands": [
+    {
+      "type": "box",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        },
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        }
+      },
+      "width": 4.3,
+      "depth": 0.3,
+      "height": 3.7
+    },
+    {
+      "type": "extrude_profile",
+      "id": "tool",
+      "profile": {
+        "frame": {
+          "origin": {
+            "x": 0.0,
+            "y": -1.0,
+            "z": 0.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          },
+          "normal": {
+            "x": 0.0,
+            "y": -1.0,
+            "z": 0.0
+          }
+        },
+        "outer": [
+          {
+            "kind": "line",
+            "start": [
+              1.33,
+              0.31
+            ],
+            "end": [
+              2.07,
+              0.31
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              2.07,
+              0.31
+            ],
+            "end": [
+              2.07,
+              1.4100000000000001
+            ]
+          },
+          {
+            "kind": "arc",
+            "center": [
+              1.7,
+              1.4100000000000001
+            ],
+            "radius": 0.37,
+            "start_angle": 0.0,
+            "sweep_angle": 3.141592653589793
+          },
+          {
+            "kind": "line",
+            "start": [
+              1.33,
+              1.4100000000000001
+            ],
+            "end": [
+              1.33,
+              0.31
+            ]
+          }
+        ],
+        "holes": []
+      },
+      "displacement": {
+        "x": 0.0,
+        "y": 2.3,
+        "z": 0.0
+      }
+    },
+    {
+      "type": "boolean",
+      "left": "stock",
+      "right": "tool",
+      "operation": "difference"
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 4.464287394858533,
+    "area": 35.79263275027203,
+    "centroid": {
+      "x": 2.1811182188838587,
+      "y": 0.15,
+      "z": 1.90824287803731
+    },
+    "euler": 0
+  }
+}

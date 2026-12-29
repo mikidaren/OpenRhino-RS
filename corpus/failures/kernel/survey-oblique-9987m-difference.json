@@ -1,0 +1,99 @@
+{
+  "status": "fixed",
+  "reason": "A valid rotated box pair at 9.987 km needs the local planar fallback, but its pre-recenter origin budget refuses the represented solid.",
+  "baseline": {
+    "commit": "d8092c18e689790ddaa7e4666d066d25888f2c5b",
+    "seed": "816f33718301/0",
+    "operation": "difference",
+    "refusal": "stage 0 Difference: unsupported geometry for boolean_frame: no exact common signed-permutation placement, displacement, or supported geometry",
+    "same_cause_failing_seeds": [
+      "816f33718301",
+      "816f33718302",
+      "816f33718303",
+      "816f33718305",
+      "816f33718307",
+      "816f33718308",
+      "816f33718309",
+      "816f3371830a",
+      "816f3371830d",
+      "816f33718311"
+    ]
+  },
+  "commands": [
+    {
+      "depth": 3.38,
+      "height": 3.94,
+      "id": "stock",
+      "placement": {
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        },
+        "origin": {
+          "x": 9987.3,
+          "y": -7410.13,
+          "z": 42.6
+        },
+        "x_axis": {
+          "x": 0.9784458781847165,
+          "y": 0.2065034224010315,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": -0.2065034224010315,
+          "y": 0.9784458781847165,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 5.33
+    },
+    {
+      "depth": 3.26,
+      "height": 2.13,
+      "id": "tool-0",
+      "placement": {
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        },
+        "origin": {
+          "x": 9989.770745654327,
+          "y": -7410.456827036251,
+          "z": 44.190000000000005
+        },
+        "x_axis": {
+          "x": 0.9784458781847165,
+          "y": 0.2065034224010315,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": -0.2065034224010315,
+          "y": 0.9784458781847165,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 1.6400000000000001
+    },
+    {
+      "left": "stock",
+      "operation": "difference",
+      "right": "tool-0",
+      "type": "boolean"
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "area": 122.9878,
+    "centroid": {
+      "x": 9989.478126851509,
+      "y": -7407.877130252003,
+      "z": 44.47695469098544
+    },
+    "volume": 62.4922,
+    "euler": 2
+  }
+}
