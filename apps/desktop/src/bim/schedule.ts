@@ -28,6 +28,7 @@ export function schedule(levels: Level[], localHidden?: ReadonlySet<string>) {
   return levels.flatMap((level) =>
     Array.from(level.groups, ([category, rawItems]) => {
       const items = rawItems.filter((item) => !item.hidden && (!localHidden || !localHidden.has(item.objectId)));
+      if (items.length === 0) return [];
       let low = Infinity,
         high = -Infinity,
         surface = 0,
@@ -47,7 +48,7 @@ export function schedule(levels: Level[], localHidden?: ReadonlySet<string>) {
         if (v == null) sheets++;
         else volume += v;
       }
-      return {
+      return [{
         items,
         values: {
           storey: level.name,
@@ -60,7 +61,7 @@ export function schedule(levels: Level[], localHidden?: ReadonlySet<string>) {
           missing,
           sheets,
         },
-      };
-    }),
+      }];
+    }).flat(),
   );
 }

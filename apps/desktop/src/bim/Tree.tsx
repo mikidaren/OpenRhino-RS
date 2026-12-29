@@ -219,6 +219,7 @@ export function Tree({
         <SectionsPanel
           tool={bim.sections}
           levels={index.levels}
+          hidden={bim.hidden}
           zh={zh}
           show={showSchedule}
           switchTab={switchTab}

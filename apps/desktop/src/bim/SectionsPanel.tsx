@@ -5,19 +5,21 @@ import { schedule } from "./schedule";
 import { palette, type useSections } from "./useSections";
 export function SectionsPanel({
   levels,
+  hidden,
   tool,
   zh,
   show,
   switchTab,
 }: {
   levels: Level[];
+  hidden?: ReadonlySet<string>;
   tool: ReturnType<typeof useSections>;
   zh: boolean;
   show: boolean;
   switchTab: (s: boolean) => void;
 }) {
   const t = (en: string, cn: string) => (zh ? cn : en);
-  const rows = useMemo(() => (show ? schedule(levels) : []), [show, levels]);
+  const rows = useMemo(() => (show ? schedule(levels, hidden) : []), [show, levels, hidden]);
   const [selected, set] = useState(-1);
   return (
     <div className="bim-tools">

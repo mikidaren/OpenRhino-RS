@@ -145,9 +145,9 @@ async function sequence(
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   } finally {
     await session.close();
-    releaseProjectionCache(batchAssetCache);
     if (output) output.dispose();
     else gpu?.free();
+    releaseProjectionCache(batchAssetCache);
     canvas.remove();
   }
 }

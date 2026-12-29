@@ -489,7 +489,6 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
-                {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>
@@ -565,6 +564,7 @@ export default function RenderPane({
             )}
           </aside>
         )}
+        {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
       </div>
     </div>
   );

@@ -1916,15 +1916,16 @@ export function exportSceneToDxf(
   const selectedCurves = toIdSet(opts.selectedCurveIds);
   const selectedOnly = !!opts.selectedOnly;
 
-  const annArr = (params.annotations ?? []).filter(a => {
-    if (hidden.has(String((a as any).layer ?? "0"))) return false;
-    return !selectedOnly || (a.id && opts.selectedAnnotationIds?.has(a.id) && (a.kind === "text" || a.kind === "dot"));
-  });
   const layerArr = params.layers ?? [];
 
   if (opts.visibleLayersOnly) {
     for (const l of layerArr) if (l.visible === false) hidden.add(l.name);
   }
+
+  const annArr = (params.annotations ?? []).filter(a => {
+    if (hidden.has(String((a as any).layer ?? "0"))) return false;
+    return !selectedOnly || (a.id && opts.selectedAnnotationIds?.has(a.id) && (a.kind === "text" || a.kind === "dot"));
+  });
 
   // selectedOnly exports exactly the selected curves/meshes/text/points (and the layers they use).
   const curveArr = (params.curves ?? []).filter((c) => {

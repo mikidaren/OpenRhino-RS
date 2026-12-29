@@ -460,6 +460,7 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
       const refreshed = refreshClippingSections(targets, meshesForDraw);
       syncClippingSections(withRefreshedSections(refreshed));
       const createdSlices: TriMeshData[] = [];
+      const usedNames = new Set(sceneMeshesRef.current.map((m: TriMeshData) => m.name));
       for (const sec of refreshed) {
         const slices = extractClippingSliceMeshes(
           meshesForDraw,
@@ -468,10 +469,17 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
           `${sec.name} Slice`,
         );
         for (const slice of slices) {
+          const baseName = slice.name || `${sec.name} Slice`;
+          let uniqueName = baseName;
+          let idx = 2;
+          while (usedNames.has(uniqueName)) {
+            uniqueName = `${baseName} ${idx++}`;
+          }
+          usedNames.add(uniqueName);
           createdSlices.push({
             ...slice,
             id: uid("mesh"),
-            name: slice.name || `${sec.name} Slice`,
+            name: uniqueName,
             layer: activeLayerRef.current,
           });
         }
@@ -481,9 +489,17 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
         return true;
       }
       const sliceIds = createdSlices.map((m) => m.id);
+      const archPropsMap = { ...archPropsMapRef.current };
+      for (const s of createdSlices) {
+        archPropsMap[s.id] = defaultArchProps(s);
+      }
+      if (ctx.lastCreatedIdsRef) {
+        ctx.lastCreatedIdsRef.current = { meshIds: sliceIds, curveIds: [] };
+      }
       commit({
         sceneMeshes: [...sceneMeshesRef.current, ...createdSlices],
         selectedMeshIds: sliceIds,
+        archPropsMap,
       });
       log("result", `ExtractClippingSlices: ${createdSlices.length} slice mesh(es) created.`);
       return true;

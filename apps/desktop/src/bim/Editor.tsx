@@ -31,6 +31,7 @@ export function Editor({
     setKind("");
     setFloor("");
     report("");
+    lock(false);
   }, [editor.owner]);
   const graph = view.documentGraph;
   const items = selected.flatMap((id) => index.items.get(id) ?? []);
@@ -59,8 +60,8 @@ export function Editor({
             setTimeout(() => URL.revokeObjectURL(url), 30000);
           },
         );
-        report(result.ok ? result.filename : result.message);
         if (session.active() !== editor.owner) return;
+        report(result.ok ? result.filename : result.message);
       } else if (graph?.status === "ready") {
         const owner = session.active();
         if (!owner || owner !== editor.owner || !owner.controller.canSave())
