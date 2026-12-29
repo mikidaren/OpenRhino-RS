@@ -897,7 +897,7 @@ export function CadImportModal({
                 {isZh ? "取消" : "Cancel"}
               </button>
               {exactDxf&&!useReferences?<ExactDxfChooserAction key={JSON.stringify([unitScale,centerToOrigin,selectedLayerNames,displayScale])} source={exactDxf.source} flow={exactDxf.flow}
-                options={{unitScaleOverride:displayScale,centerToOrigin,includeLayers:selectedLayerNames}} disabled={cannotImport} zh={isZh} done={onClose}/>:              <button
+                options={{unitScaleOverride:displayScale,centerToOrigin,includeLayers:selectedLayerNames}} disabled={cannotImport} zh={isZh} done={onClose} onFallbackOrdinary={cannotImport?undefined:handleConfirm}/>:              <button
                 type="button"
                 autoFocus={!cannotImport}
                 onClick={handleConfirm}

@@ -14,7 +14,7 @@ import {useExactBlockToolV2,type ExactBlockOccurrencePickV2} from "./exactBlockT
 
 type BlockCommand="Block"|"Insert"|"BlockEdit";
 export const isExactOrganizationNameV2=(name:string)=>isExactPropertyCommandV2(name)||
-  ["Group","Ungroup","Block","Insert","BlockEdit","Cut","LayIso","LayUniso"].includes(name);
+  ["Group","Ungroup","Block","Insert","BlockEdit","ExplodeBlock","BlockManager","SelBlockInstance","Cut","LayIso","LayUniso"].includes(name);
 type Ports=ExactDocumentEditHostV2&{
   selection():readonly string[]|undefined;
   hasSubSelection():boolean;
@@ -65,6 +65,26 @@ export function useExactOrganizationV2(p:Ports){
     }
     if(n==="Cut"){
       p.report("info","Cut: the native session has no lossless mixed-object clipboard paste. Use Delete for removal with Undo. Neither geometry nor clipboard changed.");
+      return true;
+    }
+    if(n==="BlockManager"||n==="SelBlockInstance"||n==="ExplodeBlock"){
+      const graph=start.view.documentGraph;
+      if(graph?.status!=="ready"){p.report("info",n+": open an authored native document first.");return true;}
+      if(n==="BlockManager"){
+        const filter=(parsed.options.Name??"").trim().toLowerCase();
+        const defs=filter?graph.definitions.filter(d=>d.name.toLowerCase()===filter):graph.definitions;
+        const summary=defs.length
+          ? defs.map(d=>`${d.name} (${graph.instances.filter(i=>i.definition===d.id).length})`).join(", ")
+          : (filter?`no definition named "${parsed.options.Name}".`:"no block definitions.");
+        p.report("info",`BlockManager: ${defs.length} definition(s), ${graph.instances.length} instance(s) — ${summary}`);
+        return true;
+      }
+      if(n==="SelBlockInstance"){
+        const count=graph.instances.length;
+        p.report("info",`SelBlockInstance: ${count} block instance(s) in exact document${count?": "+graph.instances.map(i=>i.name).join(", "):"."}`);
+        return true;
+      }
+      p.report("info","ExplodeBlock: the native exact session does not support exploding block instances yet. Use BlockEdit to edit definition geometry.");
       return true;
     }
     if(n==="Block"||n==="Insert"||n==="BlockEdit"){

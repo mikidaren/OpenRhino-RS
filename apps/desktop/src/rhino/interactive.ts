@@ -2127,7 +2127,8 @@ export function applyInteractiveTextInput(
   const exactLinear = cmd==="ArrayLinear" && !!session.exactArray && session.pickedPoints.length===1;
   if(exactLinear && dist(cursor,session.pickedPoints[0]!)<=1e-12)
     return continueOut(session,{logMessage:"ArrayLinear: point along the desired direction before entering spacing."});
-  const moveLike = (exactLinear || cmd === "Move" || cmd === "Copy" || cmd === "Distance") && session.pickedPoints.length >= 1;
+  const moveLike = (exactLinear || cmd === "Move" || cmd === "Copy" || cmd === "Distance" ||
+    cmd === "Line" || cmd === "Polyline" || cmd === "InterpCrv" || cmd === "Arc") && session.pickedPoints.length >= 1;
   const height = cmd === "ExtrudeCrv" && session.pickConstraint.kind === "height" ? session.pickConstraint : null;
   if (moveLike || height) {
     const length = parseModelLength(text, units);
@@ -2136,6 +2137,14 @@ export function applyInteractiveTextInput(
       ? [cursor[0], cursor[1], height.basePoint[2] + extrusionOffset(height.basePoint[2], cursor[2], length)]
       : directDistancePoint(session, cursor, length);
     if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
+  }
+  const boxHeight = cmd === "Box" && session.pickConstraint.kind === "height" ? session.pickConstraint : null;
+  if (boxHeight) {
+    const length = parseModelLength(text, units);
+    if (length !== null) {
+      const pt: Pt = [cursor[0], cursor[1], boxHeight.basePoint[2] + length];
+      return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
+    }
   }
 
   // Single number: height / rotate / scale / radius / direct distance entry.
@@ -2189,7 +2198,7 @@ export function applyInteractiveTextInput(
     }
     if (session.pickedPoints.length >= 1) {
       const pt = directDistancePoint(session, cursor, value, true);
-      if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+      if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
     }
     return continueOut(cloneSession(session), { logMessage: "Pick a point first, then enter a distance." });
   }

@@ -678,7 +678,7 @@ export default function Viewport3D({
   });
 
   const cameraRig = useViewportCameraRig(sceneResources, { layoutRef, cameraPresetRef, activePaneRef, setActivePane,
-    isControlsBusy: () => gumballDraggingRef.current || ctrlDollyRef.current !== null || gripDragRef.current !== null,
+    isControlsBusy: () => gumballDraggingRef.current || ctrlDollyRef.current !== null || gripDragRef.current !== null || pointerOwner.mode !== "idle",
     gfxQualityRef, exactBinding, selectedRef, selectedCurveRef, cadRenderInputs, exactUiRef: exactUi });
   const { containerSize, paneRectForPreset, paneAtClient, ndcForClient, updateControlsEnabled, applyEffectivePixelRatio,
     setActivePanePreset, computeModelBox, computeSelectedBox, fitPaneToBox, fitAllPanes, fitSelectedPanes } = cameraRig;
@@ -1295,6 +1295,7 @@ export default function Viewport3D({
         ?kernelViewportV2.view.caches.filter(c=>c.bodyId===exactSubPickV2.bodyId).map(c=>exactSubGripFrameV2(c,exactSubPickV2))[0]:undefined,customPivot:customGumballPivotRef,
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
       records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
+      auxiliaryKey:exactGumballSelectionV2?exactGumballSelectionV2.selection.targets.map(t=>`x:${t.kind}:${t.id}`).join("|"):undefined,
       auxiliaryCanExtrude:!!(kernelViewportV2&&onBeginExactExtrudeV2&&canExactGumballExtrudeV2(exactGumballSelectionV2?.selection)),
       auxiliaryQuaternion:()=>exactObjectQuaternionV2(exactGumballSelectionV2?.selection),
       auxiliary:()=>{

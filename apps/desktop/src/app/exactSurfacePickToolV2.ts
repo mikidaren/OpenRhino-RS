@@ -224,10 +224,13 @@ export function createExactSurfacePickToolV2(ports:Ports){
       const colors=["cyan","orange","violet","green","pink","yellow","teal","peach"];
       const order=ops.map((o,i)=>(i+1)+" "+colors[i]+": "+o.entityId).join(" → ");
       const options:Record<string,string>=style?{Normal:"Create"}:{Directions:"Accept"};
-      d.mode={commandName:"Loft",stepIndex:style?2:1,selectedTargetIds:[...d.picks],pickedPoints:[],canFinishWithEnter:false,pickConstraint:{kind:"cplane"},
+      d.mode={commandName:"Loft",stepIndex:style?2:1,selectedTargetIds:[...d.picks],pickedPoints:[],canFinishWithEnter:true,pickConstraint:{kind:"cplane"},
         prompt:style?"Confirm Normal (native open loft). Loose, Tight, StraightSections and ClosedLoft are unavailable. Esc cancels.":
           "Review start markers and direction arrows in section order "+order+". Open sections have no seam. Accept Directions or Esc to reselect.",
-        options,exactCurveConstruction:{point:()=>{},text:raw=>void text(raw),preview:()=>active()?preview:null}};
+        options,
+        exactDocumentCancel:()=>{if(pending===d&&!d.busy)cancel(false);},
+        exactDocumentFinish:()=>{if(pending===d&&!d.busy)void text(style?"Normal":"Directions");},
+        exactCurveConstruction:{point:()=>{},text:raw=>void text(raw),preview:()=>active()?preview:null}};
       ui.setSession(d.mode);
     };
     d.busy=false;show();
@@ -263,8 +266,9 @@ export function createExactSurfacePickToolV2(ports:Ports){
     const roles=d.name==="Sweep1"?["rail","section"]:["rail 1","rail 2","section"];
     d.mode={commandName:d.name,stepIndex:roles.length,prompt:"Review the native swept surface and arrows: "+ops.map((o,i)=>roles[i]+" "+o.entityId).join(" → ")+
       ". Open section: no seam. Native default only; no rail/section flips or alternative fitting modes. Confirm or Esc.",
-      options:{Confirm:"Create"},pickedPoints:[],selectedTargetIds:[...d.picks],canFinishWithEnter:false,pickConstraint:{kind:"cplane"},
+      options:{Confirm:"Create"},pickedPoints:[],selectedTargetIds:[...d.picks],canFinishWithEnter:true,pickConstraint:{kind:"cplane"},
       exactDocumentCancel:()=>{if(pending===d&&!d.committing)cancel(false);},
+      exactDocumentFinish:()=>{if(pending===d&&!d.committing)void text("Confirm");},
       exactCurveConstruction:{point:()=>{},text:r=>void text(r),preview:()=>live()?arrows:null}};
     ui.setSession(d.mode);
   }
@@ -345,7 +349,7 @@ export function createExactSurfacePickToolV2(ports:Ports){
         `Exact ${name}: run the command alone, then click the curves in order.`);
       return true;
     }
-    pending={name,lease,axis,picks:[],busy:false};
+    pending={name,lease,creation,axis,picks:[],busy:false};
     help(pending);return true;
   }
   async function pick(hit:ExactCurvePickV2){

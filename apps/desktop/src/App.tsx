@@ -3090,7 +3090,10 @@ export default function App() {
 
   const refuseSaveDuringExplicitEdit = useCallback(() => {
     if(exactSaveBlockedByOwnerV2(exactV2,rustProjectLocked(),!!defaultKernelCommand.current?.ready(),!!interactiveSessionRef.current)){
-      log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"?"保存：此构建尚不支持 Rust 模型会话存档；未写入文件。":"Save: Rust session archives are not available in this build. No file was written.");
+      const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
+      log(interactiveSessionRef.current?"info":"error",interactiveSessionRef.current
+        ?(zh?"保存：请先完成或取消当前交互命令后再保存。":"Save: finish or cancel the active command before saving.")
+        :(zh?"保存：此构建尚不支持 Rust 模型会话存档；未写入文件。":"Save: Rust session archives are not available in this build. No file was written."));
       return true;
     }
     if (exactEditSubmitting()) {
