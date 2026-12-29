@@ -1,7 +1,9 @@
+import {isProjectPullFeatureV2,matchesProjectionPreparationV2,type ProjectionLayerV2} from "./kernelProjectPullV2";
 import {matchesOpenInterpPreparationV2,type ExactInterpolationOptionsV2} from "./kernelOpenInterpPreparedV2";
 
 export type SurfacePreparationTargetV2=Readonly<{
   type:string;bodyId:string;authored?:boolean;closed?:boolean;mode?:string;degree?:number;
+  batch?:ProjectionLayerV2;
   points?:readonly Readonly<{x:number;y:number;z:number}>[];
 }> & ExactInterpolationOptionsV2;
 
@@ -50,6 +52,7 @@ function matchesSpiral(feature:SurfacePreparationTargetV2, command:Record<string
 export function matchesSurfacePreparationV2(feature:SurfacePreparationTargetV2,command:Record<string,unknown>|undefined):
   command is Record<string,unknown> {
   if(!command)return false;
+  if(isProjectPullFeatureV2(feature.type))return matchesProjectionPreparationV2(feature.bodyId,feature.batch,command);
   if(feature.type==="curve_points")return matchesPointCurve(feature,command);
   if(feature.type==="open_interp_curve")return matchesOpenInterpPreparationV2(feature,command);
   if(feature.type==="ellipse")return matchesEllipse(feature,command);

@@ -1,6 +1,7 @@
 import {createExactSubdToolV2} from "./exactSubdToolV2";
 import {createArchitectCurveToolsV2} from "./architectCurveToolsV2";
 import {createExactExtraCurveToolV2} from "./exactExtraCurveToolV2";
+import {createExactProjectPullToolV2} from "./exactProjectPullToolV2";
 import {createExactSetPtToolV2} from "./exactSetPtToolV2";
 import {createExactExtraSurfaceToolV2} from "./exactExtraSurfaceToolV2";
 import {createOrderedWireCutV2} from "./orderedWireCutV2";
@@ -36,13 +37,13 @@ export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV
     return prepareMergeAllCoplanarFacesV2({targets:hits.map(h=>({kind:"entity",id:h.id})),bodies,curves:[]});
   });
   const architect=createArchitectCurveToolsV2(ports),curve=createExactExtraCurveToolV2(ports,read),surface=createExactExtraSurfaceToolV2(ports,read);
-  const drivers:M2Tool[]=[createExactSubdToolV2(ports,read),createSphereDiameterV2(ports),selection,architect,curve,surface,createExactSetPtToolV2(ports),createOrderedWireCutV2(ports),createOrderedBooleanV2(ports)];
+  const drivers:M2Tool[]=[createExactSubdToolV2(ports,read),createSphereDiameterV2(ports),selection,architect,curve,surface,createExactProjectPullToolV2(ports,read),createExactSetPtToolV2(ports),createOrderedWireCutV2(ports),createOrderedBooleanV2(ports)];
   function startDriver(t:M2Tool,args:Start,hits?:EditHit[]){
     seed=hits;
     try{
-      const [name,raw,units,chart,authorized,creation]=args;
+      const [name,raw,units,chart,authorized,creation,readChart]=args;
       // Only the curve ChangeDegree can create a copy; keep the surface wire in place.
-      if(!t.start(name,raw,units,chart,authorized,t===surface&&name==="ChangeDegree"?undefined:creation))return false;
+      if(!t.start(name,raw,units,chart,authorized,t===surface&&name==="ChangeDegree"?undefined:creation,readChart))return false;
       if(t.active())active=t;
       sync();return true;
     }finally{seed=undefined;}

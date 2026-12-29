@@ -10,6 +10,7 @@ const DEDICATED_VARIANTS:Readonly<Record<string,readonly [source:string,command:
   "surface-tools-3-2":["Rebuild","Rebuild"," _Surface"],
   "surface-tools-3-5":["ChangeDegree","ChangeDegree"," _Surface"],
   "surface-tools-5-7":["Zebra / EMap / CurvatureAnalysis","Zebra"],
+  "curve-tools-5-6":["Project / Pull","Project"],
   "solid-creation-1-4":["Sphere _Diameter","Sphere"," _Diameter"],
   "circle-1-2":["Circle _Diameter","CircleDiameter"],
   "circle-1-3":["Circle _3Point","Circle3Pt"],

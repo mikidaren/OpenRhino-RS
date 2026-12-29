@@ -30,6 +30,20 @@ function project(revision = doc.revision) {
 }
 
 describe("exact v2 viewport adapter", () => {
+  it("preserves a minted picked face separately from the unchanged whole body intent",()=>{
+    const original=project(),view={...original,caches:original.caches.map(cache=>({...cache,triangleFaceIds:["compatibility-first","actual-click"]}))};
+    const binding=bindKernelViewportV2(view,()=>doc),[cache,other]=view.caches;
+    const face=binding.resolve(cache,"face",1)!;
+    const retained=binding.resolveBody(cache,undefined,face,"front")!;
+    expect(retained.id).toBe("compatibility-first");
+    expect(binding.bodyEditSelection(retained)?.targets).toEqual([{kind:"body",bodyId:cache.bodyId}]);
+    expect(binding.faceEditSelection([retained])).toBeUndefined();
+    expect(binding.projectionTarget(retained)).toEqual({face:"actual-click",pane:"front"});
+    expect(binding.projectionTarget(binding.resolveBody(other,undefined,face)!)).toBeUndefined();
+    expect(binding.projectionTarget(binding.resolveBody(cache)!)).toBeUndefined();
+    expect(binding.projectionTarget(binding.resolveBody(cache,undefined,{...face})!)).toBeUndefined();
+  });
+
   it("keeps a far rotated CAD body's local tessellation and raycasts the placed triangle and segment", () => {
     const view = project();
     const surfaceMaterial = new MeshBasicMaterial({side: DoubleSide});

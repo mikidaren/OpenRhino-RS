@@ -61,7 +61,7 @@ export const leftToolbarCatalogPartB: readonly LeftToolbarGroup[] = [
     [5, 3, "过渡曲线", "TweenCurves", "P1", true],
     [5, 4, "多重等距偏移", "OffsetMultiple", "P1", true],
     [5, 5, "曲线布尔运算", "CurveBoolean", "P1", true],
-    [5, 6, "投影/拉回曲线子集", "Project / Pull", "P2", false, true],
+    [5, 6, "投影/拉回曲线子集", "Project / Pull", "P1", true, true],
     [5, 7, "自由曲线/曲线反转", "Reverse / Sketch", "P2", false],
     [5, 8, "标示曲线首尾端点", "CrvStart / CrvEnd", "P2", false],
     [6, 1, "沿曲面法线偏移", "OffsetNormal", "P2", null],

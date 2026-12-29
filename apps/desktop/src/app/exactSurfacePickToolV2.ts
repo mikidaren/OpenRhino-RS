@@ -1,3 +1,4 @@
+import type {ExactProjectPullFeatureV2} from "../api/kernelProjectPullV2";
 import type {ExactInterpolationOptionsV2} from "../api/kernelOpenInterpPreparedV2";
 export type {ExactInterpolationOptionsV2,ExactInterpolationTangentV2} from "../api/kernelOpenInterpPreparedV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
@@ -24,7 +25,7 @@ export type ExactSpiralPreparationV2 = Readonly<{
   type:"spiral_curve";bodyId:string;frame:KernelDisplayPlacementV2;radiusStart:number;radiusEnd:number;
   height:number;turns:number;tolerance:number;
 }>;
-export type ExactSurfaceFeatureV2 = ExactCurveConstructionRequestV2 | ExactPointCurvePreparationV2 | ExactOpenInterpPreparationV2 | ExactEllipsePreparationV2 | ExactSpiralPreparationV2
+export type ExactSurfaceFeatureV2 = ExactProjectPullFeatureV2 | ExactCurveConstructionRequestV2 | ExactPointCurvePreparationV2 | ExactOpenInterpPreparationV2 | ExactEllipsePreparationV2 | ExactSpiralPreparationV2
   | Readonly<{type:"revolve";bodyId:string;profile:string;origin:XYZ;axis:XYZ;radians:number}>
   | Readonly<{type:"sweep1";bodyId:string;rail:string;profile:string}>
   | Readonly<{type:"sweep2";bodyId:string;railA:string;railB:string;profile:string}>

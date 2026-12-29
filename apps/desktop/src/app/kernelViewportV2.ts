@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Group, LineSegments, Mesh, type Material } from "three";
+import type {CameraPreset} from "../types/blueprint";
 import type { ExactPointPickV2 } from "../viewport/exactPointResidentsV2";
 import type { ExactCurvePickV2 } from "../viewport/kernelReadDisplay";
 import type { ExactEditAuthorityV2, ExactEditEntityV2, ExactEditSelectionV2 } from "./exactEditV2";
@@ -47,6 +48,7 @@ export function bindKernelViewportV2(
 ) {
   const minted = new WeakSet<KernelDisplayPickV2>();
   const bodyOnly = new WeakMap<KernelDisplayPickV2,()=>boolean>();
+  const pointerFaces = new WeakMap<KernelDisplayPickV2, {face:string;pane?:CameraPreset}>();
   const committedCaches = new Set(view.caches);
   const pointProofs=new WeakMap<ExactPointPickV2,()=>boolean>();
   const curveProofs = new WeakMap<ExactCurvePickV2,()=>boolean>();
@@ -66,12 +68,18 @@ export function bindKernelViewportV2(
     },
     /** The body handle carries a real display ordinal for compatibility, but
      * is deliberately not minted into the face-edit capability set. */
-    resolveBody(cache: KernelRenderCacheV2,validate:()=>boolean=()=>true): KernelDisplayPickV2 | undefined {
+    resolveBody(cache: KernelRenderCacheV2,validate:()=>boolean=()=>true,face?:KernelDisplayPickV2,pane?:CameraPreset): KernelDisplayPickV2 | undefined {
       const lease = active(), id = cache.triangleFaceIds[0];
       if (!lease || !committedCaches.has(cache) || !cache.bodyId.trim() || !id || !validate()) return;
       const pick = Object.freeze({...lease,kind:"face" as const,bodyId:cache.bodyId,id});
       bodyOnly.set(pick,validate);
+      if(face?.kind==="face"&&face.bodyId===cache.bodyId&&minted.has(face))pointerFaces.set(pick,{face:face.id,pane});
       return pick;
+    },
+    projectionTarget(pick:KernelDisplayPickV2): {face:string;pane?:CameraPreset}|undefined {
+      if(!active()||pick.kind!=="face")return;
+      if(minted.has(pick))return {face:pick.id};
+      if(bodyOnly.get(pick)?.())return pointerFaces.get(pick);
     },
     ownsBody(pick:KernelDisplayPickV2): boolean {
       return !!active() && bodyOnly.get(pick)?.()===true;

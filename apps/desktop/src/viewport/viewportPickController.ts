@@ -127,7 +127,7 @@ export function pickKernelAt(
   if(hit&&!samePane)return true;
   if(publish){
     const id=hit?.pick?.bodyId,cache=exact?.view.caches.find(item=>item.bodyId===id);
-    const body=cache&&id&&!host.lockedBodies.includes(id)?exact?.resolveBody(cache):undefined;
+    const body=cache&&id&&!host.lockedBodies.includes(id)?exact?.resolveBody(cache,undefined,hit?.pick,down.pane):undefined;
     const mode=selectionMode(selectKeys,!!body,down.interactionProfile);
     if(mode&&(body||!hit))publish(expand({bodies:body?[body]:[],curves:[]}),mode);
     return !!(batch||hit);

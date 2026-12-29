@@ -58,6 +58,7 @@ describe("integrated Rhino left catalog", () => {
       "rectangle-2-2":"Rectangle _Rounded","polygon-2-3":"Polygon _Star",
       "solid-tools-3-4":"MoveFace _ToBoundary","surface-tools-3-2":"Rebuild _Surface",
       "surface-tools-3-5":"ChangeDegree _Surface","surface-tools-5-7":"Zebra",
+      "curve-tools-5-6":"Project",
       "solid-creation-3-3":"Pipe _Cap=Flat","solid-creation-3-4":"Pipe _Cap=Round",
     };
     expect(Object.entries(activeVariants).map(([id])=>leftToolbarCommand(entries.find(item=>item.id===id)!)))
