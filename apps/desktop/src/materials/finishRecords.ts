@@ -8,6 +8,7 @@ import { textures } from "./textures";
 export type FinishRecord = {
   id: string;
   source: string;
+  pbr?: { detail: string; masked: boolean; set: string };
   placement: {
     width: number;
     height: number;
@@ -56,6 +57,14 @@ export function usedFinishes(
     if (record) finishes.add(record);
     const source = record?.source ?? id;
     sources.add(source);
+    if (record?.pbr) {
+      const item = images.get(record.pbr.set) as import("./textureLibrary").LibraryTexture | undefined;
+      if (item?.pbr) {
+        files.add(item);
+        files.add(item.pbr.detail);
+        return;
+      }
+    }
     const image = images.get(source);
     if (image) files.add(image);
   }

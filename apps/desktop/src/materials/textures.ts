@@ -140,9 +140,24 @@ export const textures = [
 ].map((t, slot) => ({ ...t, slot, url: import.meta.env.BASE_URL + "finishes/" + t.asset + ".webp" }));
 // A placement owns its document identity, never a second sampler or atlas layer.
 const records = new Map<string, FinishRecord>();
+export function librarySource(id: string) {
+  const row = records.get(id);
+  return row?.pbr?.set ?? row?.source ?? id;
+}
+export function registerPbr(image: LibraryTexture) {
+  if (!image.pbr) return image.id;
+  const { width, height, masked, detail } = image.pbr;
+  records.set(image.id, {
+    id: image.id, source: textureId(image.hash),
+    pbr: { detail: textureId(detail.hash), set: image.id, masked },
+    placement: { width, height, origin: [0, 0], angle: 0 },
+  });
+  return image.id;
+}
 export function placeFinish(source: string, placement: FinishRecord["placement"]) {
   const id = crypto.randomUUID();
-  records.set(id, { id, source: records.get(source)?.source ?? source, placement });
+  const original = records.get(source);
+  records.set(id, { ...original, id, source: original?.source ?? source, placement });
   return id;
 }
 export const projectFinishes: ReadonlyMap<string, FinishRecord> = records;
@@ -151,11 +166,11 @@ export function textureById(
 ): (FinishTexture & { placement?: FinishRecord["placement"] }) | undefined {
   if (!id) return;
   const record = records.get(id);
-  const source = record?.source ?? id;
+  const source = librarySource(id);
   const tile = textures.find((t) => t.id === source) ?? localFinish(source);
   return tile && record ? { ...tile, placement: record.placement } : tile;
 }
-export type FinishTexture = (typeof textures)[number];
+export type FinishTexture = (typeof textures)[number] & { detail?: string; masked?: boolean };
 
 const active = new Map<string, FinishTexture>();
 export function activeTextures() {
@@ -169,6 +184,8 @@ function localFinish(id: string) {
   if (!image) return;
   const entry: FinishTexture = {
     id,
+    detail: image.pbr && URL.createObjectURL(image.pbr.detail.file),
+    masked: image.pbr?.masked,
     asset: image.name,
     name: image.name,
     zh: image.name,
@@ -187,7 +204,10 @@ function localFinish(id: string) {
 export function restoreTextures(images: TextureSource[], finishes: FinishRecord[] = []) {
   records.clear();
   for (const record of finishes) records.set(record.id, record);
-  for (const entry of active.values()) URL.revokeObjectURL(entry.url);
+  for (const entry of active.values()) {
+    URL.revokeObjectURL(entry.url);
+    if (entry.detail) URL.revokeObjectURL(entry.detail);
+  }
   active.clear();
   const entries = images.map((source) => ({
     ...source,
@@ -196,8 +216,24 @@ export function restoreTextures(images: TextureSource[], finishes: FinishRecord[
     height: 0,
     thumb: "",
   }));
-  textureLibrary.restore(entries);
-  if (typeof createImageBitmap === "function") void loadThumbnails(entries);
+  const files = new Map(entries.map(e => [e.id, e]));
+  const sets = new Map<string, LibraryTexture>();
+  const companions = new Set<string>();
+  for (const row of finishes) {
+    if (!row.pbr) continue;
+    const { detail, set, masked } = row.pbr;
+    const image = files.get(row.source), data = files.get(detail);
+    if (!image || !data) continue;
+    companions.add(detail);
+    companions.add(row.source);
+    const { width, height } = row.placement;
+    const tile = { ...image, id: set, pbr: { detail: data, width, height, masked } };
+    sets.set(set, tile);
+    if (!records.has(set)) registerPbr(tile);
+  }
+  const library = [...entries.map(e => ({ ...e, companion: companions.has(e.id) })), ...sets.values()];
+  textureLibrary.restore(library);
+  if (typeof createImageBitmap === "function") void loadThumbnails(library);
 }
 
 async function loadThumbnails(images: LibraryTexture[]) {

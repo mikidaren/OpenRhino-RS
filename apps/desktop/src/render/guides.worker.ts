@@ -1,7 +1,7 @@
 import { lineworkPng } from "./linework";
 import { guidePng } from "./guidePng";
 type Input = {
-  mask?: { tiles: Float32Array; maps: Uint8Array };
+  mask?: { tiles: Float32Array; maps: Uint8Array; assetBase: number };
   segments: Float32Array;
   stroke?: { width: number };
   url: string;
@@ -18,7 +18,7 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
     const api = await import(/* @vite-ignore */ url);
     await api.default();
     const still = new api.Still(vertices, new Uint8Array(4), 1, params);
-    if (data.mask) still.textures(data.mask.tiles, data.mask.maps, 0);
+    if (data.mask) still.textures(data.mask.tiles, data.mask.maps, data.mask.assetBase);
     if (data.stroke) {
       const lines = still.linework(data.segments, data.stroke.width);
       still.free();

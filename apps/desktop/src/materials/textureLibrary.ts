@@ -6,6 +6,8 @@ export type LibraryTexture = TextureSource & {
   width: number;
   height: number;
   thumb: string;
+  companion?: boolean;
+  pbr?: { detail: TextureSource; width: number; height: number; masked: boolean };
 };
 
 // The local library belongs to this device. Embedded copies live only
@@ -35,7 +37,7 @@ export class TextureLibrary {
 
   updatePreview(image: LibraryTexture, preview: Pick<LibraryTexture, "width" | "height" | "thumb">) {
     if (this.embedded.get(image.id) !== image) return;
-    this.embedded.set(image.id, { ...image, ...preview });
+    this.embedded.set(image.id, { ...image, ...preview, id: image.id });
     this.publish();
   }
 

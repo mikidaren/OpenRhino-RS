@@ -77,7 +77,7 @@ async function sequence(
         furniture = fullMeshes({ ...assets, hidden });
       }
       output.update({ ...source, sceneVisibility: { layers, objects }, furniture });
-      output.setAtlas(await finishAtlas());
+      await output.setAtlas(await finishAtlas());
       const env = enabled(v, "sky") ? (v.scene?.sky ?? v.render ?? sky) : sky;
       if (environment !== env.sky) {
         const map = env.sky
