@@ -1,7 +1,7 @@
 //! Independently check source Body geometry. A shape outside our native
 //! proof profile is unverified, not falsely called malformed IFC.
 use super::{
-    import_geometry::decode_body_local_source,
+    import_geometry::decode_body_local_source_with_angle,
     lint::{LintIssue, Severity},
     read_spf::{SpfDocument, SpfValue as V},
 };
@@ -261,6 +261,7 @@ pub(super) fn check_geometry(
     length_factor: Option<f64>,
     frame: Option<Plane>,
     contexts: &BTreeSet<usize>,
+    angle_factor:Option<f64>,
     issues: &mut Vec<LintIssue>,
 ) -> Option<LintGeometry> {
     let p = d.rows.get(&product)?;
@@ -440,7 +441,7 @@ pub(super) fn check_geometry(
         );
         return None;
     };
-    let decoded = decode_body_local_source(
+    let decoded = decode_body_local_source_with_angle(
         d,
         rep,
         frame,
@@ -448,6 +449,7 @@ pub(super) fn check_geometry(
         &mut BTreeSet::new(),
         factor,
         contexts,
+        angle_factor,
     );
     match decoded {
         Ok((b, _, _)) => {
@@ -523,6 +525,7 @@ mod tests {
                 Some(1.),
                 Some(Plane::xy()),
                 &BTreeSet::from([5]),
+                Some(1.),
                 issues,
             )
         };

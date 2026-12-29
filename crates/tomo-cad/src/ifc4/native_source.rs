@@ -340,7 +340,7 @@ fn certify_source<'source>(
             ) != *expected
             || !matches!(
                 q.method,
-                "exact_binary64" | "canonical_15_significant_decimal"
+                "exact_binary64" | "canonical_15_significant_decimal" | "engineering_binary64_roundoff"
             )
             || [
                 q.source_volume_m3,

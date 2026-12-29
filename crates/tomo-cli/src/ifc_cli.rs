@@ -690,7 +690,8 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         .profiles
         .iter()
         .any(|p| p.profile == tomo_cad::ifc4::Ifc4OccurrenceProfile::PlanarFacets);
-    let cold = if planar_profile {
+    let analytic_profile=m.profiles.iter().any(|p|p.profile==tomo_cad::ifc4::Ifc4OccurrenceProfile::AnalyticSweep);
+    let cold = if analytic_profile {tomo_cad::ifc4::read_ifc_local_file(&result.text).map(|(_,v,_)|v)} else if planar_profile {
         tomo_cad::ifc4::read_ifc4_planar_exchange(&result.text)
     } else {
         tomo_cad::ifc4::read_ifc4(&result.text)
