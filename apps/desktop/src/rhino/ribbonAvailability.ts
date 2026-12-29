@@ -34,6 +34,7 @@ export const ALIGNED_MODELING_TABS: ReadonlySet<RibbonTabId> = new Set(["Curve",
 export const PLANNED_RIBBON_COMMANDS: ReadonlySet<string> = new Set(["GlobalEdgeContinuity", "BatchRenderNamedViews"]);
 
 export function isRibbonCommandPlanned(tab: RibbonTabId, canonical: string, exactAuthority: boolean): boolean {
+  if(canonical==="Project"||canonical==="Pull")return tab!=="Curve"||!exactAuthority;
   if (PLANNED_RIBBON_COMMANDS.has(canonical)) return true;
   if (!ALIGNED_MODELING_TABS.has(tab)) return false;
   if (LEFT_TOOLS_AVAILABLE_COMMANDS.has(canonical)) return false;
@@ -42,6 +43,7 @@ export function isRibbonCommandPlanned(tab: RibbonTabId, canonical: string, exac
 }
 
 export function isMenuCommandPlanned(menuId: string, command: string, exactDocument: boolean): boolean {
+  if(command==="Project"||command==="Pull")return menuId!=="Curve"||!exactDocument;
   if (PLANNED_RIBBON_COMMANDS.has(command)) return true;
   if (!exactDocument) return false;
   if (menuId === "Curve" || menuId === "Surface" || menuId === "Solid" || menuId === "SubD") {

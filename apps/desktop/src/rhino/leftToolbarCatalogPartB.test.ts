@@ -8,7 +8,7 @@ const reviewed:Readonly<Record<string,string>>={
   "subd-creation-2-6":"SubDRevolve","subd-creation-3-4":"ExtractSrf _SubD",
   "solid-creation-1-4":"Sphere _Diameter","surface-creation-2-2":"Plane3Point","surface-creation-2-3":"PlaneVertical","solid-creation-3-5":"ExtrudeCrvSolid",
   "solid-tools-3-4":"MoveFace _ToBoundary","surface-tools-3-2":"Rebuild _Surface",
-  "surface-tools-3-5":"ChangeDegree _Surface","surface-tools-5-7":"Zebra",
+  "surface-tools-3-5":"ChangeDegree _Surface","surface-tools-5-7":"Zebra","curve-tools-5-6":"Project",
   "solid-creation-3-3":"Pipe _Cap=Flat","solid-creation-3-4":"Pipe _Cap=Round",
 };
 
@@ -40,6 +40,9 @@ describe("Rhino 9 catalog B.8–B.14", () => {
     expect(at("surface-tools-5-7")).toMatchObject({ macro: "Zebra / EMap / CurvatureAnalysis", nested: false, availability: true });
     expect(at("subd-creation-2-6")).toMatchObject({ macro: "Revolve (SubD)", availability: true });
     expect(at("curve-tools-2-1")).toMatchObject({ nested: true, nestedGroupId: "points-edit" });
+    expect(at("curve-tools-5-6")).toMatchObject({tier:"P1",availability:true});
+    expect(at("subd-creation-4-2")).toMatchObject({tier:"P2",availability:null});
+    expect(at("subd-creation-4-3")).toMatchObject({tier:"P2",availability:null});
     for (const item of items.filter(item => item.macro)) {
       expect(item.command).toBeUndefined();
       expect(item.availability).toBe(Boolean(reviewed[item.id]));

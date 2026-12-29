@@ -1,5 +1,6 @@
 import {createManagedProjectPort,type LibraryInvoke} from "./projectLibraryPort";
 import { invoke } from "@tauri-apps/api/core";
+import {isProjectPullFeatureV2} from "./kernelProjectPullV2";
 import {matchesSurfacePreparationV2,type SurfacePreparationTargetV2} from "./kernelPreparedSurfaceV2";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
@@ -35,6 +36,11 @@ function parseHeader(input: string): Header | undefined {
       if(typeof feature?.type!=="string" || typeof feature.bodyId!=="string" || !feature.bodyId.trim())return;
       const {type,bodyId}=feature;
       let surface:SurfacePreparationTargetV2={type,bodyId,...(feature.authored===true?{authored:true}:{})};
+      if(isProjectPullFeatureV2(type)&&feature.batch!==undefined){
+        const {layer,objectIds}=feature.batch??{};
+        if(typeof layer!=="string"||!Array.isArray(objectIds)||!objectIds.every(id=>typeof id==="string"))return;
+        surface={type,bodyId,batch:{layer,objectIds}};
+      }
       if(type==="curve_points"){
         const {mode,degree,closed,points}=feature;
         if((mode!=="controls"&&mode!=="interpolate")||typeof closed!=="boolean"||

@@ -1,3 +1,4 @@
+import {isProjectedCurveV2,preparedProjectionBatchV2} from "../api/kernelProjectPullV2";
 import type {M2Command} from "./m2ToolPortsV2";
 type Kind="point"|"body"|"curve";
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -8,6 +9,14 @@ type Plan={kind:Kind|"native_entity"|((id:string)=>Kind|undefined);owner:string;
 /** Only outputs promised by these operation contracts may be rendered. No
  * result count, U/V location, B-Rep, or point is inferred from display geometry. */
 export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")[]):Plan|undefined {
+  const projected=preparedProjectionBatchV2(c);
+  if(projected){
+    const outputs=projected.objects.map(o=>o.geometry.id);
+    return {kind:"curve",owner:outputs[0],outputs:(up,rm)=>!rm.length&&matches(up,outputs)};
+  }
+  if(isProjectedCurveV2(c)){
+    const target=c.id;return {kind:"curve",owner:target,outputs:(up,rm)=>!rm.length&&matches(up,[target])};
+  }
   if((c.type==="edge_srf"||c.type==="sphere"||c.type==="cylinder"||c.type==="cone"||c.type==="planar_srf"||c.type==="extrude_profile"||c.type==="loft_sections"||c.type==="box")&&id(c.id)){
     const entity=c.id;return {kind:"body",owner:entity,outputs:(up,rm)=>!rm.length&&matches(up,[entity])};
   }

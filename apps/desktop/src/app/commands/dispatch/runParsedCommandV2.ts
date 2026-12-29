@@ -5,6 +5,7 @@ import {beginSurfaceAnalysisOptionsV2,isSurfaceAnalysisCommandV2,surfaceAnalysis
 import {type captureExactLayerCreationV2,type ExactLayerCreationV2} from "../../exactLayerCreationV2";
 import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
 import {isOrderedBooleanNameV2} from "../../orderedBooleanV2";
+import {isExactProjectPullV2} from "../../exactProjectPullToolV2";
 import {isM2EditV2} from "../../m2NamesV2";
 import {capturesExactExtraCurveLayerV2} from "../../exactExtraCurveToolV2";
 import {isOrderedExactEdit} from "../../orderedExactEditV2";
@@ -134,14 +135,15 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   // Standalone creation always captures a real native layer when one exists.
   const analyticCreation=(name==="ExtrudeCrv"||name==="Loft"||name==="PlanarSrf")&&/^\s*\{/.test(raw);
   const curveBooleanCreates=locked&&name==="CurveBoolean";
-  const independent=curveBooleanCreates||name===SUPER_LINE||isSubdOutputV2(name,raw)||!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
+  const projectsToFaces=locked&&isExactProjectPullV2(name);
+  const independent=curveBooleanCreates||projectsToFaces||name===SUPER_LINE||isSubdOutputV2(name,raw)||!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
   const creation=independent?ports.captureLayerCreation?.(name==="Line"&&viewportInteractionProfile()==="rhino"):undefined;
   if(creation?.kind==="rejected"){log("info",name+": "+creation.reason);return;}
   if(independent&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready"&&!creation){
     log("info",name+": choose a current native layer and try again.");return;
   }
   const layerCurrent=()=>creation?.current()??lineLayerReady();
-  const effectivePlane=()=>effectiveCPlaneForPane(cplaneRef.current,ports.readPane?.()??"perspective");
+  const effectivePlane=(pane?:CameraPreset)=>effectiveCPlaneForPane(cplaneRef.current,pane??ports.readPane?.()??"perspective");
   if(name==="Box"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession&&
     interactiveSessionRef.current?.commandName==="Box"&&interactiveSessionRef.current.pickedPoints.length===0)return;
   primitiveGate.reset();
@@ -196,7 +198,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   }
   if(exactV2.active()&&!ownsAiSession&&ports.exactSelectionCommand?.(name))return;
   const m2Create=name==="Sphere"||name==="Heightfield"||isSubdPrimitiveV2(name);
-  const layerOutput=curveBooleanCreates||m2Create||isSubdOutputV2(name,raw);
+  const layerOutput=curveBooleanCreates||projectsToFaces||m2Create||isSubdOutputV2(name,raw);
   if((isM2EditV2(name,raw)||isOrderedBooleanNameV2(name))&&(locked||rhino&&(exactEligible()||m2Create))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if((!rhino&&!locked)||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
@@ -211,8 +213,10 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       // Extra curve commands can create objects, but Match and Connect may also edit
       // in place. Capture a real output layer without gating those edits.
       const curveLayer=locked&&capturesExactExtraCurveLayerV2(name)?ports.captureLayerCreation?.():undefined;
-      exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(layerOutput||name==="SetPt"||name==="ProjectToCPlane"?effectivePlane():plane),allowed,
-        layerOutput?creation:curveLayer?.kind==="ready"?curveLayer:undefined);
+      const frame=exactFrameFromCPlaneV2(layerOutput||name==="SetPt"||name==="ProjectToCPlane"?effectivePlane():plane);
+      const outputLayer=layerOutput?creation:curveLayer?.kind==="ready"?curveLayer:undefined;
+      if(projectsToFaces)exactCurveEdit.start(name,raw,units,frame,allowed,outputLayer,pane=>exactFrameFromCPlaneV2(effectivePlane(pane)));
+      else exactCurveEdit.start(name,raw,units,frame,allowed,outputLayer);
     }
     return;
   }

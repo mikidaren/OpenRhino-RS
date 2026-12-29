@@ -37,7 +37,9 @@ export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExa
   };
   const bodyPicks=new WeakMap<EditHit,KernelDisplayPickV2>();
   const body=(pick:KernelDisplayPickV2)=>{
-    const h=hit("body",pick.bodyId,()=>!!ports.binding()?.bodyEditSelection(pick));bodyPicks.set(h,pick);return h;
+    const base=hit("body",pick.bodyId,()=>!!ports.binding()?.bodyEditSelection(pick));
+    const target=ports.binding()?.projectionTarget(pick);
+    const h=target?{...base,projectionFace:target.face,projectionPane:target.pane}:base;bodyPicks.set(h,pick);return h;
   };
   const component=(pick:KernelDisplayPickV2):EditHit|undefined=>{
     if(pick.kind!=="edge"&&pick.kind!=="face")return;

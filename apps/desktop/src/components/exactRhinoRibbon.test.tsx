@@ -78,8 +78,8 @@ describe("exact ribbon availability mirrors the left tools", () => {
 
   it("Curve ribbon enables left-tool and exact-only commands only", () => {
     expectButtonStates(render("Curve", true),
-      ["Line", "Polyline", "InterpCrv", "Curve", "Circle", "Arc", "Ellipse", "Helix", "Spiral", "Rectangle", "Polygon", "Parabola", "Catenary", "Offset", "Fillet", "Chamfer", "Extend", "Divide", "CloseCrv", "FilletCorners", "Rebuild", "ExtrudeCrv", "Revolve", "NurbsCurve", "Offset2D", "Trim2D", "Fillet2D", "Chamfer2D", "JoinCurves", "Loft", "Pipe", "BlendCrv", "DupEdge", "DupBorder"],
-      ["Elmo", "InflateCrv", "StretchCrv", "Project", "Pull"]);
+      ["Line", "Polyline", "InterpCrv", "Curve", "Circle", "Arc", "Ellipse", "Helix", "Spiral", "Rectangle", "Polygon", "Parabola", "Catenary", "Offset", "Fillet", "Chamfer", "Extend", "Divide", "CloseCrv", "FilletCorners", "Rebuild", "ExtrudeCrv", "Revolve", "NurbsCurve", "Offset2D", "Trim2D", "Fillet2D", "Chamfer2D", "JoinCurves", "Loft", "Pipe", "BlendCrv", "DupEdge", "DupBorder", "Project", "Pull"],
+      ["Elmo", "InflateCrv", "StretchCrv"]);
   });
 
   it("Solid ribbon enables left-tool and exact-only commands only", () => {

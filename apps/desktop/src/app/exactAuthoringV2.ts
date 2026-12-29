@@ -489,7 +489,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   ):Promise<ExactPreviewOutcomeV2<T,PreviewTokenV2>> {
     const error=readyError(expected,true);
     if(error)return rejected(error);
-    if(isLayerCreationCommandV2(command)&&!("layerPeekKind" in target&&target.layerPeekKind))return rejected("invalidPreviewTarget");
+    if(isLayerCreationCommandV2(command)&&!("bodyId" in target&&
+      (target.layerPeekKind||target.m2?.kind==="curve")))return rejected("invalidPreviewTarget");
     if(!owner.trim()||("bodyId" in target&&!target.bodyId.trim())||
        !command||typeof command!=="object"||Array.isArray(command))return rejected("invalidRequest");
     if(signal?.aborted)return rejected("cancelled");
@@ -531,9 +532,15 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const m2="bodyId" in target?target.m2:undefined;
     const requested=m2?m2PreviewIds(m2,changed):undefined;
     if(isLayerCreationCommandV2(command)){
-      const identity=layerCreationIdentityV2(command);
-      if(!identity||!("bodyId" in target)||target.bodyId!==identity.entityId||target.layerPeekKind!==layerCreationDisplayKindV2(identity.kind)||
-        !matchesLayerCreationChangeV2(identity,{kind:"edited",change:changed}))return rejectPreview("invalidPreviewTarget");
+      if(m2?.kind==="curve"){
+        const identities=layerCreationIdentitiesV2(command);
+        if(!identities||!identities.every(id=>layerCreationDisplayKindV2(id.kind)==="curve")||
+          !matchesLayerCreationChangeV2(identities,{kind:"edited",change:changed}))return rejectPreview("invalidPreviewTarget");
+      }else{
+        const identity=layerCreationIdentityV2(command);
+        if(!identity||!("bodyId" in target)||target.bodyId!==identity.entityId||target.layerPeekKind!==layerCreationDisplayKindV2(identity.kind)||
+          !matchesLayerCreationChangeV2(identity,{kind:"edited",change:changed}))return rejectPreview("invalidPreviewTarget");
+      }
     }
     if(m2){
       if(!requested)return rejectPreview("invalidPreviewTarget");

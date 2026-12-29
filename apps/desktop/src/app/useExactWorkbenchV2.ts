@@ -39,6 +39,7 @@ import { createWorkbenchFeaturePickerV2 } from "./workbenchFeaturePickerV2";
 import { createExactInteractionSelectionV2, type ExactPickGroupV2, type ExactPickModeV2 } from "./exactInteractionSelectionV2";
 import {beginExactGumballV2,type ExactGumballCommitV2} from "./exactGumballInteractionV2";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import {preparedProjectionBatchV2} from "../api/kernelProjectPullV2";
 import { createExactLineStartGateV2 } from "./exactLineAppToolV2";
 import { useExactSolidPreviewV2 } from "./useExactSolidPreviewV2";
 import { useExactArrayDraftV2 } from "./useExactArrayDraftV2";
@@ -568,7 +569,8 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       selected,selectedComponents,stageBoolean,setBooleanSelection,current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,
       session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
       paint:setNativePreview,execute:(lease,cmd)=>exactV2.active()?.controller.execute(lease,cmd)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
-      async peek(lease,cmd,refused){const owner=exactV2.active(),r=await (cmd.type==="document_edit"?owner?.controller.peekLayerBody(lease,cmd):owner?.controller.peekM2(lease,cmd));if(owner!==exactV2.active())return;
+      prepareProjectPull:(lease,feature)=>exactV2.active()?.controller.prepareSurfaceFeature(lease,feature)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
+      async peek(lease,cmd,refused){const owner=exactV2.active(),r=await (cmd.type==="document_edit"&&!preparedProjectionBatchV2(cmd)?owner?.controller.peekLayerBody(lease,cmd):owner?.controller.peekM2(lease,cmd));if(owner!==exactV2.active())return;
         if(r?.kind!=="projection"){if(r?.kind==="rejected")refused?.(r.message??r.code);return;}
         const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};},
     },documentStore.getKernelReadProjectionV2,(on,kind)=>{setOrderedPicking(on);setOrderedComponentPicking(kind);}),
@@ -614,10 +616,10 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   }),[exactV2,exactPicks,documentStore,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef]);
   useEffect(()=>subscribeViewportInteractionTransition(()=>{pipeTool.cancel(false);faceTool.cancel(false);solidBatchTool.cancel(false);edgeTool.cancel(false);cornerTool.cancel(false);ordered.cancel(false);exactCurveEdit.cancel(false);unionPreview.tool.cancel(true);}),[pipeTool,faceTool,solidBatchTool,edgeTool,cornerTool,ordered,exactCurveEdit,unionPreview.tool]);
   const curveTools=useMemo(()=>({
-    start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2){
+    start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2,readChart?:import("./m2ToolPortsV2").M2ChartReaderV2){
       pipeTool.cancel(false);faceTool.cancel(false);solidBatchTool.cancel(false);edgeTool.cancel(false);ordered.cancel(false);cornerTool.cancel(false);exactCurveEdit.cancel(false);
       unionPreview.tool.cancel();
-      return ((isBoundaryMoveV2(name,raw)||isNativeSubdCommandV2(name,raw))&&ordered.start(name,raw,units,frame,authorized,creation))||pipeTool.start(name,raw,units)||faceTool.start(name,raw,units,authorized)||solidBatchTool.start(name,raw,units,authorized)||edgeTool.start(name,raw,units,authorized)||ordered.start(name,raw,units,frame,authorized,creation)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
+      return ((isBoundaryMoveV2(name,raw)||isNativeSubdCommandV2(name,raw))&&ordered.start(name,raw,units,frame,authorized,creation))||pipeTool.start(name,raw,units)||faceTool.start(name,raw,units,authorized)||solidBatchTool.start(name,raw,units,authorized)||edgeTool.start(name,raw,units,authorized)||ordered.start(name,raw,units,frame,authorized,creation,readChart)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
     },
     control:controlTool,
     cancel(announce?:boolean){const control=controlTool.cancel(announce),pipe=pipeTool.cancel(announce),face=faceTool.cancel(announce),solid=solidBatchTool.cancel(announce),edge=edgeTool.cancel(announce),a=cornerTool.cancel(announce),b=ordered.cancel(announce),c=unionPreview.tool.cancel(announce);return exactCurveEdit.cancel(announce)||pipe||face||solid||edge||a||b||c||control;},

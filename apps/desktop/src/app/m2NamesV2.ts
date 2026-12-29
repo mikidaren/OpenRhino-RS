@@ -2,7 +2,7 @@ import {isNativeSubdCommandV2} from "./exactSubdToolV2";
 import {isBoundaryMoveV2} from "./wave5SurfaceInputV2";
 const names=new Set([
   "EdgeSrf","MergeAllCoplanarFaces","FilletCorners","CloseCrv","Rebuild","Divide","WireCut",
-  "BlendCrv","ArcBlend","Match","Connect","ChangeDegree","SimplifyCrv","ProjectToCPlane",
+  "BlendCrv","ArcBlend","Match","Connect","ChangeDegree","SimplifyCrv","ProjectToCPlane","Project","Pull",
   "TweenCurves","OffsetMultiple","Crv2View","DupEdge","DupBorder","Reverse","FitCrv","Fair","SubCrv","CurveBoolean",
   "NetworkSrf","Patch","BlendSrf","FilletSrf","Flip","Dir","UnrollSrf","CutPlane","PlaneThroughPt",
   "CrvSeam","MatchSrf","MergeSrf","Heightfield","SrfPtGrid","ExtrudeCrvTapered","ExtrudeCrvToPoint","ExtrudeCrvAlongCrv","CreateSolid","SetPt",
