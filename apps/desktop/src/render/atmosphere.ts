@@ -42,7 +42,7 @@ export const presets: (Lighting & { name: [string, string] })[] = [
   },
   {
     name: ["阴天柔光", "Overcast"],
-    sky: "kloppenheim_06",
+    sky: "kloofendal_overcast_puresky",
     altitude: 42,
     azimuth: -90,
     ev: -0.1,
@@ -58,11 +58,19 @@ export const presets: (Lighting & { name: [string, string] })[] = [
   },
   {
     name: ["蓝调夜景", "Blue hour"],
-    sky: "kloppenheim_06",
+    sky: "qwantani_dusk_1_puresky",
     altitude: 3,
     azimuth: -130,
     ev: -2.5,
     atmosphere: { kelvin: 4150, contrast: 102, saturation: 79, sun: 0, distance: 80, density: 18 },
+  },
+  {
+    name: ["晴朗午后", "Soft afternoon"],
+    sky: "kloppenheim_03_puresky",
+    altitude: 38,
+    azimuth: -55,
+    ev: -0.6,
+    atmosphere: { kelvin: 6750, contrast: 98, saturation: 95, sun: 70, distance: 180, density: 10 },
   },
 ];
 

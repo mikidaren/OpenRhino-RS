@@ -25,3 +25,13 @@ it("changes the white point without changing luminance", () => {
   expect(balances[5][2]).toBeGreaterThan(balances[5][0]);
   expect(balances[3][3]).toBe(0);
 });
+
+it("keeps every lighting preset's HDRI and background visibility in scene records", async () => {
+  const { skies } = await import("./RenderSky");
+  for (const preset of presets) {
+    const sky = { sky: preset.sky, visible: false };
+    expect(skies.some(([id]) => id === preset.sky)).toBe(true);
+    expect(readScene({ mask: ["sky"], sky })?.sky).toEqual(sky);
+  }
+  expect(new Set(presets.map(p => p.sky)).size).toBe(6);
+});
