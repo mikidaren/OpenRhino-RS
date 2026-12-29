@@ -1,3 +1,5 @@
+import { officialCommands } from "./commandNames";
+import { commands } from "./commands/mitUna";
 /*
  * MIT Urban Network Analysis (UNA) plug-in — pure TypeScript (Wave Q-24B).
  *
@@ -1141,7 +1143,7 @@ export const mitUnaManifest: PluginManifest = {
   description:
     "Urban Network Analysis toolbox: Dijkstra reach, gravity, betweenness, closeness/straightness and Huff patronage on pedestrian networks, plus the automatic gravity+betweenness commercial-cluster 3D generator with heatmap mesh.",
   kind: "official",
-  commands: ["CommercialCluster", "UnaAnalyze", "OptimizeCluster"],
+  commands: [...officialCommands.mitUna],
   nodes: [
     "math.una_reach_gravity",
     "math.una_betweenness",
@@ -1163,6 +1165,6 @@ export const mitUnaManifest: PluginManifest = {
   homepage: "https://una.cityform.mit.edu/",
 };
 
-export const mitUnaPlugin: Tomo3DPlugin = { manifest: mitUnaManifest };
+export const mitUnaPlugin: Tomo3DPlugin = { manifest: mitUnaManifest, commands };
 
 export default mitUnaPlugin;

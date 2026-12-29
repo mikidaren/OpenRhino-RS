@@ -1,3 +1,5 @@
+import { officialCommands } from "./commandNames";
+import { commands } from "./commands/buildingCode";
 /*
  * Building Core & Fire Egress Code plug-in — pure TypeScript (Wave Q-27B1).
  * Browser port of Rust `building_code_v9` (IBC 2024 / EN 17037): multi-source
@@ -442,7 +444,7 @@ export const BUILDING_CODE_MANIFEST: BuildingCodeManifest = {
   author: "TOMO3D Architecture Lab (IBC / EN 17037)",
   description: "Multi-source Dijkstra fire egress distance verification, EN 17037 perimeter daylight depth, high-rise core leasing floorplans, and 90-degree parking layouts.",
   kind: "official",
-  commands: ["EgressAnalyze", "DaylightDepth", "TowerCorePlan", "ParkingLayout"],
+  commands: [...officialCommands.buildingCode],
   nodes: [...BUILDING_CODE_NODE_KINDS],
   nodeKinds: [...BUILDING_CODE_NODE_KINDS],
   referenceUrl: "https://codes.iccsafe.org/content/IBC2024",
@@ -451,5 +453,5 @@ export const BUILDING_CODE_MANIFEST: BuildingCodeManifest = {
   citations: [{ label: "International Building Code (IBC) 2024 — egress travel distance and access to exits.", url: "https://codes.iccsafe.org/content/IBC2024" }],
 };
 export const buildingCodeManifest = BUILDING_CODE_MANIFEST;
-export const buildingCodePlugin: Tomo3DPlugin = { manifest: BUILDING_CODE_MANIFEST };
+export const buildingCodePlugin: Tomo3DPlugin = { manifest: BUILDING_CODE_MANIFEST, commands };
 export default buildingCodePlugin;

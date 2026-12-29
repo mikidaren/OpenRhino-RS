@@ -1,3 +1,4 @@
+import { expectPluginMesh } from "./pluginCommandProbe";
 import { probeWorkspaceCommand } from "./probeWorkspaceCommand";
 import { submitNamedTool } from "./submitNamedTool";
 /*
@@ -19,8 +20,6 @@ import rawAppSource from "../App.tsx?raw";
 import rawStatusBarSource from "../components/RhinoStatusBar.tsx?raw";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
-// @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
-import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
 import { buildCatalog, fv } from "../core/blueprint/catalog";
 import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
@@ -662,14 +661,11 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(appSource).toContain("pluginManagerOpen");
   });
 
-  it("dynamically imports the plug-in modules from the plugin commands", () => {
-    expect(rawPluginCommandsSource).toContain('await import("../../plugins/sdk")');
-    expect(rawPluginCommandsSource).toContain("../../plugins/officialPlugins");
-    expect(rawPluginCommandsSource).toContain("ensureOfficialPlugins");
-    expect(rawPluginCommandsSource).toContain("sdk.pluginRegistry");
-    for (const token of ["commercialcluster", "unaanalyze", "commercialfloorplan", "spacesyntaxvga"]) {
-      expect(rawPluginCommandsSource).toContain(token);
-    }
+  it("loads and runs UNA and space syntax commands from the raw command line", async () => {
+    await expectPluginMesh("mit-una", "commercialcluster", "Commercial Cluster");
+    await expectPluginMesh("mit-una", "unaanalyze", "UNA Gravity Heatmap");
+    await expectPluginMesh("ucl-space-syntax", "commercialfloorplan", "Commercial Floorplan");
+    await expectPluginMesh("ucl-space-syntax", "spacesyntaxvga", "SpaceSyntax VGA Heatmap");
   });
 
   it("intercepts plug-in commands BEFORE the lazy gap-fill packs", async () => {

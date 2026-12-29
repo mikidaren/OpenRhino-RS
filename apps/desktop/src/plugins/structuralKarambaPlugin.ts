@@ -1,3 +1,5 @@
+import { officialCommands } from "./commandNames";
+import { commands } from "./commands/structuralKaramba";
 /*
  * Structural Karamba plug-in — pure TypeScript (Wave Q-28B1).
  * Deterministic browser port of Rust `structural_karamba_v9` (Karamba3D / ETH BRG):
@@ -471,7 +473,7 @@ export const STRUCTURAL_KARAMBA_NODE_KINDS = [
   "math.truss_fea_3d", "math.thrust_network_vault", "math.embodied_carbon_lca",
   "solid.funicular_vault_shell", "solid.timber_gridshell", "solid.topo_opt_cantilever",
 ] as const;
-export const STRUCTURAL_KARAMBA_COMMANDS = ["TrussFEA", "FunicularVault", "TimberGridshell", "TopoOptCantilever", "EmbodiedCarbon"] as const;
+export const STRUCTURAL_KARAMBA_COMMANDS = officialCommands.structuralKaramba;
 
 export const structuralKarambaManifest: PluginManifest = {
   id: STRUCTURAL_KARAMBA_PLUGIN_ID,
@@ -489,5 +491,5 @@ export const structuralKarambaManifest: PluginManifest = {
   ],
 };
 
-export const structuralKarambaPlugin: Tomo3DPlugin = { manifest: structuralKarambaManifest };
+export const structuralKarambaPlugin: Tomo3DPlugin = { manifest: structuralKarambaManifest, commands };
 export default structuralKarambaPlugin;

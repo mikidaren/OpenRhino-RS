@@ -1,3 +1,8 @@
+import { connectCommandRegistry, commandKey, isBundledCommand, isPluginManager } from "./commandNames";
+import type { PluginCommandContext } from "../app/commands/pluginCommands";
+import type { CurveData, TriMeshData } from "../types/blueprint";
+import type { ParameterSchema, ParameterValues } from "./parameters";
+export type { ParameterSpec, ParameterSchema, ParameterValues } from "./parameters";
 import { readBrandPreference } from "../core/brandStorage";
 /* SPDX-License-Identifier: MIT — Public Plugin SDK interface layer remains MIT-licensed under the Open-Core Plugin SDK Exception; core platform is AGPL-3.0-only / Commercial Dual-Licensed (see LICENSE & LICENSE-COMMERCIAL.md). */
 /*
@@ -51,8 +56,38 @@ export interface PluginManifest {
   homepage?: string;
 }
 
+/** Scene reads return detached snapshots. No document refs or arbitrary commit access. */
+export interface PluginHostApi extends Pick<PluginCommandContext,
+  "allMeshesNow" | "finishCreatedMesh" | "finishCreatedCurve" | "log"> {
+  /** Publish all result geometry in a single document transaction. */
+  publish(meshes: TriMeshData[], curves: CurveData[], label: string): boolean;
+}
+
+export interface PluginInvocation {
+  name: string;
+  host: PluginHostApi;
+  parameters: ParameterValues;
+  options: Readonly<Record<string, string>>;
+  optNum(aliases: string[], fallback: number): number;
+  optBool(aliases: string[], fallback: boolean): boolean;
+}
+
+export type PluginCommandHandler = (input: PluginInvocation) => boolean | Promise<boolean>;
+
+export interface PluginCommand {
+  schema: ParameterSchema;
+  handler: PluginCommandHandler;
+}
+
+interface CommandRoute extends PluginCommand {
+  manifest: PluginManifest;
+  name: string;
+}
+
 /** A registered plug-in: a manifest plus optional lifecycle hooks. */
 export interface Tomo3DPlugin {
+  /** Executable contributions are programmatic only. JSON commands remain metadata. */
+  commands?: Readonly<Record<string, PluginCommandHandler | PluginCommand>>;
   manifest: PluginManifest;
   /** Called when the plug-in becomes enabled (hot, in-session). */
   onEnable?: () => void;
@@ -143,6 +178,18 @@ export function parsePluginManifestJson(text: string): PluginManifest {
  * persistence of the enabled set plus user-imported custom manifests.
  */
 export class PluginRegistry {
+  private readonly routes = new Map<string, CommandRoute>();
+
+  resolveCommand(name: string): CommandRoute | undefined {
+    return this.routes.get(commandKey(name));
+  }
+
+  private removeRoutes(id: string): void {
+    for (const [key, route] of this.routes) {
+      if (route.manifest.id === id) this.routes.delete(key);
+    }
+  }
+
   private readonly plugins = new Map<string, Tomo3DPlugin>();
   private enabled = new Set<string>();
   private disabled = new Set<string>();
@@ -166,8 +213,27 @@ export class PluginRegistry {
       // A user-imported custom manifest must never replace a registered official plug-in.
       return existing;
     }
+    // Validate the complete replacement before removing live handlers.
+    const incoming = new Map<string, CommandRoute>();
+    const names = new Map(manifest.commands?.map(name => [commandKey(name), name]));
+    for (const [raw, contribution] of Object.entries(plugin.commands ?? {})) {
+      const { handler, schema } = typeof contribution === "function"
+        ? { handler: contribution, schema: {} } : contribution;
+      const key = commandKey(raw);
+      const owner = this.routes.get(key)?.manifest.id;
+      if (!key || typeof handler !== "function" || incoming.has(key) || isPluginManager(key)
+        || (isBundledCommand(key) && manifest.kind !== "official") || (owner && owner !== manifest.id)) {
+        throw new Error(`Invalid or conflicting plug-in command "${raw}".`);
+      }
+      const name = names.get(key) ?? raw.trim();
+      names.set(key, name);
+      incoming.set(key, { name, handler, manifest, schema });
+    }
+    if (incoming.size) manifest.commands = [...names.values()];
+    this.removeRoutes(manifest.id);
+    for (const [key, route] of incoming) this.routes.set(key, route);
     const isNew = !existing;
-    this.plugins.set(manifest.id, { manifest, onEnable: plugin.onEnable, onDisable: plugin.onDisable });
+    this.plugins.set(manifest.id, { manifest, commands: plugin.commands, onEnable: plugin.onEnable, onDisable: plugin.onDisable });
     if (isNew) {
       if (this.disabled.has(manifest.id)) {
         // The user explicitly disabled this plug-in: never auto-enable it.
@@ -231,6 +297,7 @@ export class PluginRegistry {
     const existing = this.plugins.get(id);
     if (!existing || existing.manifest.kind === "official") return false;
     if (this.enabled.has(id)) this.invokeHook(existing.onDisable);
+    this.removeRoutes(id);
     this.plugins.delete(id);
     this.enabled.delete(id);
     this.disabled.delete(id);
@@ -437,6 +504,7 @@ export function createPluginRegistry(storage?: PluginStorage | null): PluginRegi
 
 /** Shared default registry used by the App and the Plug-in Manager modal. */
 export const pluginRegistry: PluginRegistry = new PluginRegistry();
+connectCommandRegistry(pluginRegistry);
 
 export function getDefaultPluginRegistry(): PluginRegistry {
   return pluginRegistry;

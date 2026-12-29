@@ -1,3 +1,5 @@
+import { officialCommands } from "./commandNames";
+import { commands } from "./commands/urban15MinCity";
 /*
  * 15-Minute City plugin — pure TypeScript (Wave Q-30B-Core).
  * Walkshed isochrones (8-neighbour street-grid Dijkstra to transit stops),
@@ -345,7 +347,7 @@ export const URBAN_15MIN_PLUGIN_ID = "urban-15min-city";
 export const URBAN_15MIN_NODE_KINDS = [
   "math.isochrone_walkshed", "math.land_use_entropy", "solid.tod_district_masterplan", "solid.transit_corridor_blocks",
 ] as const;
-export const URBAN_15MIN_COMMANDS = ["WalkshedIsochrone", "LandUseEntropy", "TodMasterplan", "TransitCorridor"] as const;
+export const URBAN_15MIN_COMMANDS = officialCommands.urban15MinCity;
 export const urban15MinManifest: PluginManifest = {
   id: URBAN_15MIN_PLUGIN_ID,
   name: "15-Minute City — Walkshed, Entropy & TOD",
@@ -360,5 +362,5 @@ export const urban15MinManifest: PluginManifest = {
     { label: "Shannon (1948) — A Mathematical Theory of Communication (entropy).", url: "https://doi.org/10.1002/j.1538-7305.1948.tb01338.x" },
   ],
 };
-export const urban15MinPlugin: Tomo3DPlugin = { manifest: urban15MinManifest };
+export const urban15MinPlugin: Tomo3DPlugin = { manifest: urban15MinManifest, commands };
 export default urban15MinPlugin;

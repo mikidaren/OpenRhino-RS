@@ -1,3 +1,5 @@
+import { officialCommands } from "./commandNames";
+import { commands } from "./commands/crowdPedsim";
 /*
  * Pedestrian crowd dynamics & evacuation plugin — pure TypeScript (Wave Q-32B-Core).
  * Deterministic 1:1 port of `crates/tomo-geom/src/crowd_pedsim_v9.rs`:
@@ -385,7 +387,7 @@ export function generateStadiumVomitoryBowl(opts?: {
 
 export const CROWD_PEDSIM_PLUGIN_ID = "crowd-pedsim";
 export const CROWD_PEDSIM_NODE_KINDS = ["math.social_force_crowd", "math.fruin_los_audit", "solid.transit_concourse_hub", "solid.stadium_vomitory_bowl"] as const;
-export const CROWD_PEDSIM_COMMANDS = ["SocialForceCrowd", "FruinLosAudit", "TransitConcourse", "StadiumVomitory"] as const;
+export const CROWD_PEDSIM_COMMANDS = officialCommands.crowdPedsim;
 
 export const crowdPedsimManifest: PluginManifest = {
   id: CROWD_PEDSIM_PLUGIN_ID,
@@ -403,5 +405,5 @@ export const crowdPedsimManifest: PluginManifest = {
   ],
 };
 
-export const crowdPedsimPlugin: Tomo3DPlugin = { manifest: crowdPedsimManifest };
+export const crowdPedsimPlugin: Tomo3DPlugin = { manifest: crowdPedsimManifest, commands };
 export default crowdPedsimPlugin;

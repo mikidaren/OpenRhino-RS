@@ -1,3 +1,5 @@
+import { officialCommands } from "./commandNames";
+import { commands } from "./commands/acousticsOdeon";
 import type { Tomo3DPlugin, PluginManifest } from "./sdk";
 import type { CurveData, HeatmapMetadata, TriMeshData, Vec3 } from "../types/blueprint";
 import { clampInt, emptyCurveData, emptyMeshData, finiteOr, positiveOr } from "../core/geometry/math";
@@ -13,12 +15,7 @@ export const ACOUSTICS_ODEON_NODE_KINDS = [
   "solid.acoustic_canopy_array",
 ] as const;
 
-export const ACOUSTICS_ODEON_COMMANDS = [
-  "SabineRT60",
-  "AuditoriumRaytrace",
-  "ConcertHall",
-  "AcousticCanopy",
-] as const;
+export const ACOUSTICS_ODEON_COMMANDS = officialCommands.acousticsOdeon;
 
 export const acousticsOdeonManifest: PluginManifest = {
   id: ACOUSTICS_ODEON_PLUGIN_ID,
@@ -548,5 +545,5 @@ export function generateAcousticCanopyArray(opts: AcousticCanopyOptions = {}): A
   return { mesh, heatmapMesh, rayCurves, coverageUniformity, meanGainDb };
 }
 
-export const acousticsOdeonPlugin: Tomo3DPlugin = { manifest: acousticsOdeonManifest };
+export const acousticsOdeonPlugin: Tomo3DPlugin = { manifest: acousticsOdeonManifest, commands };
 export default acousticsOdeonPlugin;

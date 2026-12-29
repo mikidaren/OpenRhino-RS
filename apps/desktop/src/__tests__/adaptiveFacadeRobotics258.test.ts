@@ -1,10 +1,9 @@
+import { expectPluginMesh } from "./pluginCommandProbe";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- Vite ?raw import
 import rawCommandsSource from "../rhino/commands.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawAppSource from "../App.tsx?raw";
-// @ts-expect-error -- Vite ?raw import
-import rawPluginCommandsSource from "../app/commands/pluginCommands.ts?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
@@ -322,9 +321,9 @@ describe("17th Showcase ShowcaseKineticFacadeTower & removed UI wiring", () => {
   it("does not wire the removed ShowcaseKineticFacadeTower command", () => {
     expect(rawCommandsSource).not.toContain("ShowcaseKineticFacadeTower");
   });
-  it("references the plugin id from the command layer", () => {
-    expect(rawPluginCommandsSource).toContain("adaptive-facade-robotics");
+  it("dispatches AdaptiveShading through adaptive-facade-robotics", async () => {
     expect(rawAppSource).toContain("pluginCommands");
+    await expectPluginMesh("adaptive-facade-robotics", "AdaptiveShading", "Adaptive Shading Lux Heatmap");
   });
   it("initializes the plugin manager with OFFICIAL_PLUGIN_IDS", () => {
     expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");

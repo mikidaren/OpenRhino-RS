@@ -1,3 +1,4 @@
+import { matchesPluginCommand } from "../../../plugins/commandNames";
 import type { CommandLog } from "./commandContracts";
 import { retainedExportNotice } from "../../../cad/retainedExportNotice";
 import type { EvaluationRuntime } from "../../../core/blueprint/evaluationRuntime";
@@ -82,57 +83,10 @@ export function runNamedToolCommand(ports: NamedToolCommandPorts, commandToken: 
       await handleLayerStateCommand(commandToken, text.slice(commandToken.length).trim());
     })();
   }
-  /* Q-24B: PlugInManager / Plugins / 插件管理器， CommercialCluster,
-     UnaAnalyze, CommercialFloorplan and SpaceSyntaxVGA are plug-in
-     commands, not catalog entries, so intercept them before catalog
-     resolution (exactly like LayerStateManager above) — the handler
-     dynamic-imports ./plugins/sdk, ./plugins/mitUnaPlugin and
-     ./plugins/uclSpaceSyntaxPlugin so they stay out of the entry chunk. */
-  {
-    const pluginToken = commandToken.toLowerCase().replace(/^_+/, "").replace(/^!/, "");
-    if (
-      pluginToken === "pluginmanager" ||
-      pluginToken === "plugins" ||
-      pluginToken === "插件管理器" ||
-      pluginToken === "commercialcluster" ||
-      pluginToken === "unaanalyze" ||
-      pluginToken === "optimizecluster" ||
-      pluginToken === "commercialfloorplan" ||
-      pluginToken === "spacesyntaxvga" ||
-      pluginToken === "solarradiation" ||
-      pluginToken === "windcanyon" ||
-      pluginToken === "solarcourtyard" ||
-      pluginToken === "egressanalyze" ||
-      pluginToken === "daylightdepth" ||
-      pluginToken === "towercoreplan" ||
-      pluginToken === "parkinglayout" ||
-      pluginToken === "trussfea" ||
-      pluginToken === "funicularvault" ||
-      pluginToken === "timbergridshell" ||
-      pluginToken === "topooptcantilever" ||
-      pluginToken === "embodiedcarbon" ||
-      pluginToken === "sabinert60" ||
-      pluginToken === "auditoriumraytrace" ||
-      pluginToken === "concerthall" ||
-      pluginToken === "acousticcanopy" ||
-      pluginToken === "walkshedisochrone" ||
-      pluginToken === "landuseentropy" ||
-      pluginToken === "todmasterplan" ||
-      pluginToken === "transitcorridor" ||
-      pluginToken === "adaptiveshading" ||
-      pluginToken === "robotictoolpath" ||
-      pluginToken === "kineticorigamifacade" ||
-      pluginToken === "robotictimberpavilion" ||
-      pluginToken === "socialforcecrowd" ||
-      pluginToken === "fruinlosaudit" ||
-      pluginToken === "transitconcourse" ||
-      pluginToken === "stadiumvomitory"
-    ) return (async () => {
-      log("command", text);
-      setLastCommand(commandToken);
-      await handlePluginCommand(commandToken, text.slice(commandToken.length).trim());
-      return;
-    })();
+  if (matchesPluginCommand(commandToken)) {
+    log("command", text);
+    setLastCommand(commandToken);
+    return handlePluginCommand(commandToken, text.slice(commandToken.length).trim()).then(() => {});
   }
   /* Q-23B: `ImportGH` is not a catalog entry, so handle it before
      catalog resolution (exactly like SunOn/SunOff above) — it opens

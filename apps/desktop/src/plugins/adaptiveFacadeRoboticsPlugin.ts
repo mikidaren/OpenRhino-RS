@@ -1,3 +1,5 @@
+import { officialCommands } from "./commandNames";
+import { commands } from "./commands/adaptiveFacadeRobotics";
 /*
  * Adaptive facade & robotic timber plugin — pure TypeScript (Wave Q-31B-Core).
  * Solar-driven adaptive shading louvers (SHGC load / cooling savings / daylight
@@ -363,9 +365,7 @@ export const ADAPTIVE_FACADE_NODE_KINDS = [
   "math.adaptive_shading_solar", "math.robotic_timber_toolpath",
   "solid.kinetic_origami_facade", "solid.robotic_timber_pavilion",
 ] as const;
-export const ADAPTIVE_FACADE_COMMANDS = [
-  "AdaptiveShading", "RoboticToolpath", "KineticOrigamiFacade", "RoboticTimberPavilion",
-] as const;
+export const ADAPTIVE_FACADE_COMMANDS = officialCommands.adaptiveFacadeRobotics;
 
 export const adaptiveFacadeRoboticsManifest: PluginManifest = {
   id: ADAPTIVE_FACADE_PLUGIN_ID,
@@ -383,5 +383,5 @@ export const adaptiveFacadeRoboticsManifest: PluginManifest = {
   ],
 };
 
-export const adaptiveFacadeRoboticsPlugin: Tomo3DPlugin = { manifest: adaptiveFacadeRoboticsManifest };
+export const adaptiveFacadeRoboticsPlugin: Tomo3DPlugin = { manifest: adaptiveFacadeRoboticsManifest, commands };
 export default adaptiveFacadeRoboticsPlugin;

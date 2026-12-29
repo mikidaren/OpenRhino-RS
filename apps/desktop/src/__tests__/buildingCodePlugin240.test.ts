@@ -1,3 +1,4 @@
+import { expectPluginMesh } from "./pluginCommandProbe";
 /*
  * Wave Q-27B2 — Building Core & Fire Egress Code plug-in (240-node parity).
  *
@@ -802,15 +803,11 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
     expect(appSource).toContain("pluginCommands");
   });
 
-  it("handles the building-code command tokens in App dispatch", () => {
-    for (const token of ["egressanalyze", "daylightdepth", "towercoreplan", "parkinglayout"]) {
-      expect(rawPluginCommandsSource, token).toContain(`"${token}"`);
-    }
-    expect(rawPluginCommandsSource).toContain("computeEgressDijkstra");
-    expect(rawPluginCommandsSource).toContain("computeDaylightDepth");
-    expect(rawPluginCommandsSource).toContain("generateCoreFloorplan");
-    expect(rawPluginCommandsSource).toContain("generateParkingLayout");
-    expect(rawPluginCommandsSource).toContain("heatmapMesh");
+  it("routes all building-code tokens to their geometry engines", async () => {
+    await expectPluginMesh("building-code-egress", "egressanalyze", "Egress Travel Heatmap");
+    await expectPluginMesh("building-code-egress", "daylightdepth", "Daylight Depth Heatmap");
+    await expectPluginMesh("building-code-egress", "towercoreplan", "Tower Core Egress Heatmap");
+    await expectPluginMesh("building-code-egress", "parkinglayout", "Parking Garage Layout");
   });
 
   it("does not route ShowcaseTowerCorePlan to the tower_core_plan showcase in App (removed)", () => {
