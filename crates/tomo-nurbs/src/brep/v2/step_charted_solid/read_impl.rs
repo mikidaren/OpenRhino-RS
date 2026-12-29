@@ -731,15 +731,35 @@ pub(super) fn read(
         edges: edges.into_values().collect(),
         vertices: vertices.into_values().collect(),
     };
-    if planar && certify_planar(&b)? {
-        // Only a positively proved translated line prism uses its direct
-        // cross-product Y axis. Retain the established normalized chart
-        // convention for other planar solids, including oblique chamfers.
-        for face in &mut b.faces {
-            face.surface = Surface3D::Plane {
-                frame: read_frame(d, planar_axes[&face.id], scale, true)?,
-            };
+    let named_axes: BTreeSet<_> = d.0.iter().filter_map(|(&id, v)| {
+        if v.is("AXIS2_PLACEMENT_3D") && v.args("AXIS2_PLACEMENT_3D",4).ok()
+            .and_then(|a| a[0].string().ok()) == Some(DIRECT_CROSS_UV) { Some(id) } else { None }
+    }).collect();
+    if planar {
+        let translated = certify_planar(&b)?;
+        let mut consumed = BTreeSet::new();
+        // A proved translated line solid already uses the direct-cross
+        // basis. Convex shells otherwise retain their established normalized
+        // convention, except a named axis with independently exact UV evidence.
+        for i in 0..b.faces.len() {
+            let axis = planar_axes[&b.faces[i].id];
+            if named_axes.contains(&axis) {
+                let frame = read_frame(d,axis,scale,true)?;
+                let Surface3D::Plane { frame: current } = b.faces[i].surface else { unreachable!() };
+                check(!translated && consumed.insert(axis)
+                    && frame != current
+                    && frame.x_axis.dot(frame.normal) == 0.
+                    && frame.y_axis == frame.normal.cross(frame.x_axis)
+                    && authored_line_projection(&b,&b.faces[i],frame),
+                    "named direct-cross UV has no exact authored endpoint projection proof")?;
+                b.faces[i].surface = Surface3D::Plane { frame };
+            } else if translated {
+                b.faces[i].surface = Surface3D::Plane { frame: read_frame(d,axis,scale,true)? };
+            }
         }
+        check(consumed == named_axes, "unbound direct-cross UV axis")?;
+    } else {
+        check(named_axes.is_empty(),"direct-cross UV axis outside certified planar shell")?;
     }
     validate::validate(&b, 1e-9)?;
     if star { super::super::super::fillet::spherical_star::certificate(&b,1e-9)?; }

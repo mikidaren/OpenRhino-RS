@@ -5,6 +5,9 @@ use crate::brep::v2::projection::Dyadic as D;
 
 type Point = [D; 3];
 
+#[path = "vertical_partition.rs"]
+mod vertical_partition;
+
 fn exact(v: Vec3) -> R<Point> {
     Ok([D::from_f64(v.x)?, D::from_f64(v.y)?, D::from_f64(v.z)?])
 }
@@ -77,15 +80,36 @@ fn simple_cap(raw: &[[f64; 3]], pos: &[Point], ring: &[usize], axes: [usize; 2])
 }
 
 // Any non-collinear triple of incident vertices defines the exact carrier.
-fn carrier(pos: &[Point], ring: &[usize]) -> R<Point> {
+fn carrier_basis(pos: &[Point], ring: &[usize]) -> R<(Point, [usize; 3])> {
+    // A directed cardinal vector carries only its axis. Positive
+    // rescaling to a signed unit axis preserves the support and its sign,
+    // and prevents unnecessary third-order products with large dyadic
+    // significands (typical of decimal tapered supports).
+    let reduce_axis = |v: Point| -> R<Point> {
+        let mut axes = v.iter().enumerate().filter(|(_, a)| a.significand != 0);
+        if let Some((i, a)) = axes.next() {
+            if axes.next().is_none() {
+                let mut direction = [D::ZERO; 3];
+                direction[i] = D::from_f64(a.significand.signum() as f64)?;
+                return Ok(direction);
+            }
+        }
+        Ok(v)
+    };
     let origin = pos[ring[0]];
     for w in ring[1..].windows(2) {
-        let n = cross(delta(pos[w[0]], origin)?, delta(pos[w[1]], origin)?)?;
+        let n = cross(reduce_axis(delta(pos[w[0]], origin)?)?,
+                      reduce_axis(delta(pos[w[1]], origin)?)?)?;
         if n.iter().any(|v| v.significand != 0) {
-            return Ok(n);
+            // A cardinal carrier itself can be scaled to a signed unit axis.
+            return Ok((reduce_axis(n)?, [ring[0], w[0], w[1]]));
         }
     }
     Err(err("collinear planar boundary"))
+}
+
+fn carrier(pos: &[Point], ring: &[usize]) -> R<Point> {
+    Ok(carrier_basis(pos,ring)?.0)
 }
 
 // Two caps must share an exact, simple section, connected by one wall per
@@ -231,25 +255,30 @@ pub(super) fn certify_planar(b: &BrepBodyV2) -> R<bool> {
         )?;
         rings.push(ring);
     }
-    let prism = translated_caps(&raw, &pos, &rings)?;
+    // Missing a bounded certificate for the new route must not mask
+    // the established strict convex proof for the same vertices.
+    let translated = translated_caps(&raw, &pos, &rings)?
+        || matches!(vertical_partition::prove(&raw, &pos, &rings), Ok(true));
     for (face, ring) in b.faces.iter().zip(&rings) {
         let Surface3D::Plane { frame } = face.surface else {
             unreachable!()
         };
         // The native validator checks original UV/chart lifts.
         let origin = pos[ring[0]];
-        let n = carrier(&pos, ring)?;
+        let (n, basis) = carrier_basis(&pos, ring)?;
+        let known = |p: Vec3| basis.iter().any(|&i| b.vertices[i].position == p);
         check(
-            dot(n, delta(exact(frame.origin)?, origin)?)? == 0,
+            known(frame.origin) || dot(n, delta(exact(frame.origin)?, origin)?)? == 0,
             "planar chart origin is off the exact carrier",
         )?;
         for &v in ring {
             check(
-                dot(n, delta(pos[v], origin)?)? == 0,
+                // Basis vertices lie on the carrier by the exact cross construction.
+                basis.contains(&v) || dot(n, delta(pos[v], origin)?)? == 0,
                 "planar vertex is off the exact carrier",
             )?;
         }
-        if !prism {
+        if !translated {
             // The dominant stored-normal component only chooses the outward
             // sign, never participates in an equality/half-space predicate.
             let a = if face.orientation == Orientation::Forward {
@@ -271,10 +300,10 @@ pub(super) fn certify_planar(b: &BrepBodyV2) -> R<bool> {
                 let s = dot(n, delta(p, origin)?)?;
                 check(
                     if forward { s < 0 } else { s > 0 },
-                    "not a strict exact convex supporting-plane incidence or translated line prism",
+                    "not a strict exact convex supporting-plane incidence or translated line solid",
                 )?;
             }
         }
     }
-    Ok(prism)
+    Ok(translated)
 }

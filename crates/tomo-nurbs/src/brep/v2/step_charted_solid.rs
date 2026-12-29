@@ -409,12 +409,33 @@ pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
     Ok(cylinder && (torus || (sphere && extrusion)))
 }
 
+// A legal STEP representation-item name identifies the numerical UV basis
+// convention only. It is never geometry and cannot authorize new topology.
+const DIRECT_CROSS_UV: &str = "TOMO3D direct-cross planar UV";
+
+fn authored_line_projection(b: &BrepBodyV2, f: &Face, frame: Plane) -> bool {
+    let Some(ring) = b.loops.iter().find(|l| Some(&l.id) == f.outer_loop.as_ref()) else { return false; };
+    if !f.inner_loops.is_empty() || ring.coedges.len() < 3 { return false; }
+    let project = |v: &VertexId| b.vertices.iter().find(|p| &p.id == v).map(|p| {
+        let delta = p.position - frame.origin;
+        [delta.dot(frame.x_axis), delta.dot(frame.y_axis)]
+    });
+    ring.coedges.iter().all(|id| {
+        let Some(c) = b.coedges.iter().find(|c| &c.id == id) else { return false; };
+        let PCurve2D::Line { start, end, domain } = c.pcurve else { return false; };
+        let Some(edge) = b.edges.iter().find(|e| e.id == c.edge) else { return false; };
+        let (a, z) = if c.orientation == Orientation::Forward { (&edge.start,&edge.end) } else { (&edge.end,&edge.start) };
+        domain == UNIT && project(a) == Some(start) && project(z) == Some(end)
+    })
+}
+
 #[path="step_charted_solid/write_impl.rs"]
 mod write_impl;
 #[path="step_charted_solid/read_impl.rs"]
 mod read_impl;
 use write_impl::reverse;
-pub(super) fn write(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema)}
+pub(super) fn write(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema,false)}
+pub(super) fn write_direct_cross(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema,true)}
 pub(super) fn read(d:&Data,scale:f64,sh:u64,id:BodyId,placement:RigidPlacement)->R<BrepBodyV2>{read_impl::read(d,scale,sh,id,placement)}
 
 #[cfg(test)]
