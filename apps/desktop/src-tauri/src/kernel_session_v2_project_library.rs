@@ -21,6 +21,8 @@ pub(crate) struct LibraryStage {
     #[serde(flatten)]
     pub saved: LibrarySaved,
     pub metadata_json: String,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub ifc_sources_json: Option<String>,
 }
 
 fn receipt(handle: &NativeExactProjectHandleV2) -> LibrarySaved {
@@ -39,6 +41,14 @@ impl NativeKernelSessionV2 {
         revision: u64,
         metadata_json: &str,
     ) -> Result<LibrarySaved, NativeProjectError> {
+        self.library_save_with_ifc_sources(root,document_id,revision,metadata_json,None)
+    }
+    pub(crate) fn library_save_with_ifc_sources(
+        &self,root:&NativeExactProjectRoot,document_id:&str,revision:u64,metadata_json:&str,ifc_sources:Option<&str>,
+    )->Result<LibrarySaved,NativeProjectError>{
+        if ifc_sources.is_some_and(|raw| !super::ifc_sources::validate_managed(raw,revision)) {
+            return Err(NativeProjectError::InvalidProject);
+        }
         NativeExactProjectId::parse(document_id)?;
         if metadata_json.len() > MAX_METADATA_BYTES {
             return Err(NativeProjectError::InvalidProject);
@@ -55,11 +65,12 @@ impl NativeKernelSessionV2 {
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
         handles.retain(|_, h| h.binding.is_open_in(&registry));
         if let Some(handle) = handles.get_mut(document_id) {
-            handle.file.save_ordinary(
+            handle.file.save_ordinary_with_ifc_sources(
                 &mut registry,
                 &mut handle.binding,
                 revision,
                 metadata_json,
+                ifc_sources,
             )?;
             return Ok(receipt(handle));
         }
@@ -68,7 +79,7 @@ impl NativeKernelSessionV2 {
         }
         for _ in 0..8 {
             let id = NativeExactProjectId::generate();
-            match root.create_live(&registry, &id, document_id, revision, metadata_json) {
+            match root.create_live_with_ifc_sources(&registry, &id, document_id, revision, metadata_json, ifc_sources) {
                 Ok((file, binding)) => {
                     let handle = NativeExactProjectHandleV2 { file, binding };
                     let saved = receipt(&handle);
@@ -102,14 +113,26 @@ impl NativeKernelSessionV2 {
         if handles.len() >= 2 || handles.contains_key(fresh_document_id) {
             return Err(NativeProjectError::DocumentUnavailable);
         }
-        let (file, binding, metadata_json) =
-            root.reopen_with_metadata(&mut registry, &id, fresh_document_id, MAX_METADATA_BYTES)?;
+        let (file, binding, (metadata_json,ifc_sources_json)) =
+            root.reopen_with_ifc_sources(&mut registry, &id, fresh_document_id, MAX_METADATA_BYTES,
+                |archive|{
+                    if let Some(raw)=archive.ifc_sources_json(){
+                        if !super::ifc_sources::validate_managed(raw,archive.revision()){
+                            return Err(NativeProjectError::InvalidProject);
+                        }
+                        return Ok(Some(raw.to_owned()));
+                    }
+                    // Legacy native /4 review evidence is independently retained.
+                    // It owns loose bodies, not the editable workbench IFC graph.
+                    Ok(None)
+                })?;
         let handle = NativeExactProjectHandleV2 { file, binding };
         let saved = receipt(&handle);
         handles.insert(fresh_document_id.to_owned(), handle);
         Ok(LibraryStage {
             saved,
             metadata_json,
+            ifc_sources_json,
         })
     }
 }

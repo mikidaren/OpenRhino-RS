@@ -63,6 +63,10 @@ struct ArchiveFrame {
         deserialize_with = "present_reviewed_source"
     )]
     reviewed_cad_source: Option<ReviewedSourceFrame>,
+    // Opaque, host-validated IFC source attachments. The CAD kernel is not a
+    // second source parser; the desktop verifies SHA and native mapping.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with="present_ifc_sources")]
+    ifc_sources: Option<Box<RawValue>>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -109,6 +113,7 @@ impl NativeExactProjectArchive {
                 requests: Vec::new(),
             }),
             reviewed_cad_source: None,
+            ifc_sources: None,
         });
         archive.verify_checkpoint()?;
         Ok(archive)
@@ -160,6 +165,24 @@ impl NativeExactProjectArchive {
     pub fn project_metadata_json(&self) -> &str {
         self.0.project_metadata.get()
     }
+    /// Attachments are passed to the trusted host while inspecting the same
+    /// archived generation as the checkpoint/metadata. No filesystem path.
+    pub fn ifc_sources_json(&self) -> Option<&str> {
+        self.0.ifc_sources.as_ref().map(|raw|raw.get())
+    }
+
+    pub(super) fn with_ifc_sources(mut self, sources: Option<&str>) -> Result<Self> {
+        // Omission preserves previously admitted sources during every ordinary
+        // and native edit. Replacing requires explicit validated host data.
+        if let Some(raw) = sources {
+            strict_json(raw.as_bytes(), MAX_MANAGED_ENVELOPE_BYTES)?;
+            let source = RawValue::from_string(raw.into()).map_err(|_|NativeProjectError::InvalidProject)?;
+            if !is_source_array(source.get()) { return invalid(); }
+            self.0.ifc_sources=Some(source);
+        }
+        Ok(self)
+    }
+
     pub fn project_id(&self) -> Option<&str> {
         self.0.native_ai.as_ref().map(|l| l.project_id.as_str())
     }
@@ -362,6 +385,7 @@ impl NativeExactProjectArchive {
             project_metadata: metadata,
             native_ai: Some(ledger),
             reviewed_cad_source: self.0.reviewed_cad_source.clone(),
+            ifc_sources: self.0.ifc_sources.clone(),
         }))
     }
 
@@ -555,6 +579,16 @@ fn present_ledger<'de, D: Deserializer<'de>>(
 ) -> std::result::Result<Option<Ledger>, D::Error> {
     named(d).map(Some)
 }
+fn is_source_array(raw:&str)->bool {
+    let raw=raw.trim();
+    raw.starts_with('[') && raw.ends_with(']') && !raw[1..raw.len()-1].trim().is_empty()
+}
+fn present_ifc_sources<'de,D:Deserializer<'de>>(d:D)->std::result::Result<Option<Box<RawValue>>,D::Error>{
+    let raw=Box::<RawValue>::deserialize(d)?;
+    if !is_source_array(raw.get()) { return Err(D::Error::custom("invalid IFC source attachments")); }
+    Ok(Some(raw))
+}
+
 fn present_reviewed_source<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<ReviewedSourceFrame>, D::Error> {
