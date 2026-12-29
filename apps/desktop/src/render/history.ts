@@ -5,6 +5,7 @@ import type { Stroke } from "./edgeOverlay";
 
 export type StillRecord = {
   png: Blob;
+  projection?: string;
   id: number;
   documentId?: string;
   revision?: number;

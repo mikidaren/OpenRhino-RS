@@ -1,5 +1,5 @@
 export const neutral = { kelvin: 6500, contrast: 100, saturation: 100, distance: 100, density: 0, sun: 100 };
-export type Atmosphere = typeof neutral;
+export type Atmosphere = typeof neutral & { highlights?: number; edgeBevelMm?: number };
 export const controls = [
   ["kelvin", "白平衡 K", "White balance K", 2800, 10000, 50],
   ["contrast", "对比度 %", "Contrast %", 50, 150, 1],
@@ -96,5 +96,6 @@ export function coefficients(a: Atmosphere, metres: number) {
     a.saturation / 100,
     metres / a.distance,
     a.density / 100,
+    ...(a.highlights ? [a.highlights / 100] : []),
   ]);
 }

@@ -269,7 +269,7 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
     });
     let atmosphere = device.create_buffer(&BufferDescriptor {
         label: Some("White balance, sun and aerial perspective"),
-        size: 32,
+        size: 48,
         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -338,8 +338,9 @@ impl Renderer {
         self.detail.update(&self.queue, gains);
     }
     pub fn grade(&self, settings: &[f32]) {
-        self.queue
-            .write_buffer(&self.atmosphere, 0, bytemuck::cast_slice(settings));
+        let mut values = [0_f32; 12];
+        values[..settings.len()].copy_from_slice(settings);
+        self.queue.write_buffer(&self.atmosphere, 0, bytemuck::cast_slice(&values));
     }
 
     pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8], atlas: &[u8], asset_base: u32) {

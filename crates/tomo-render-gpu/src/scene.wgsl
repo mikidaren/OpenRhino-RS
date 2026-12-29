@@ -9,7 +9,7 @@ struct Scene {
 @group(1) @binding(3) var pcf: sampler_comparison;
 @group(1) @binding(4) var surfaces: texture_3d<f32>;
 @group(1) @binding(5) var finishes: texture_2d_array<f32>;
-struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f }
+struct Atmosphere { balanceSun: vec4f, gradeFog: vec4f, shoulder: vec4f }
 @group(1) @binding(6) var<uniform> air: Atmosphere;
 @group(1) @binding(7) var finishSampler: sampler;
 struct EmissivePatch { centerArea: vec4f, normal: vec4f, power: vec4f }
@@ -29,6 +29,7 @@ struct Vertex {
     @location(6) @interpolate(flat) emission: vec3f,
     @location(7) @interpolate(flat) uvWrap: vec3f,
     @location(8) factor: f32,
+    @location(9) bary: vec3f,
 }
 struct ShadowVertex {
     @builtin(position) clip: vec4f,
@@ -55,11 +56,13 @@ fn assetTexel(layer:f32, coord:vec2f, wrap:vec2f)->vec4f {
 @fragment fn depthMask(v:ShadowVertex) {
     if v.mask.z>0.0 && assetTexel(v.layer,v.uv,v.mask.xy).a*v.factor<v.mask.z {discard;}
 }
-@vertex fn model(instance:Placement, @location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f,@location(6) uvWrap:vec4f)-> Vertex {
+@vertex fn model(@builtin(vertex_index) index:u32, instance:Placement, @location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f,@location(6) uvWrap:vec4f)-> Vertex {
     let world = mat4x4f(instance.x,instance.y,instance.z,instance.origin)*vec4f(p,1.0);
     let x=instance.x.xyz; let y=instance.y.xyz; let z=instance.z.xyz;
     let normal=mat3x3f(cross(y,z),cross(z,x),cross(x,y))*n;
-    return Vertex(scene.vp*world,world.xyz,normal,c,f,tile.x,tile.yz,emission,uvWrap.xyz,uvWrap.w);
+    var bary=vec3f(0.0);
+    bary[index%3u]=1.0;
+    return Vertex(scene.vp*world,world.xyz,normal,c,f,tile.x,tile.yz,emission,uvWrap.xyz,uvWrap.w,bary);
 }
 @vertex fn sky(@builtin(vertex_index) i:u32)-> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4-1.0,f32(i>>1u)*4-1.0,1.0,1.0);
@@ -76,7 +79,9 @@ fn assetUV(u: f32, mode: f32)->f32 {
     return u;
 }
 fn film(c:vec3f)->vec3f {
-    let x=max(c*scene.eye.w*air.balanceSun.rgb,vec3f(0.0));
+    let raw=max(c*scene.eye.w*air.balanceSun.rgb,vec3f(0.0));
+    let excess=max(raw-0.5,vec3f(0.0));
+    let x=min(raw,vec3f(0.5))+excess/(1.0+air.shoulder.x*excess);
     let y=clamp(x*(2.51*x+vec3f(0.03))/(x*(2.43*x+vec3f(0.59))+vec3f(0.14)),vec3f(0.0),vec3f(1.0));
     let luma=dot(y,vec3f(0.2126,0.7152,0.0722));
     let graded=(mix(vec3f(luma),y,air.gradeFog.y)-0.18)*air.gradeFog.x+0.18;
@@ -233,6 +238,8 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     var surfaceMetal=v.finish.x;
     let dx=dpdx(v.pos);
     let dy=dpdy(v.pos);
+    let bx=dpdx(v.bary);
+    let by=dpdy(v.bary);
     let du=dpdx(v.uv);
     let dv=dpdy(v.uv);
     let texel=assetTexel(v.layer,v.uv,v.uvWrap.xy);
@@ -256,6 +263,24 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
         }
     }
     let l=scene.sun.xyz;
+    if scene.presentation.x==0.0 && v.uvWrap.x<0.0 {
+        let mask=u32(-v.uvWrap.x);
+        let area=cross(dx,dy);
+        let dual=area/dot(area,area);
+        let gx=cross(dy,dual);
+        let gy=cross(dual,dx);
+        var delta=vec3f(0.0);
+        for(var i=0u;i<3u;i++) {
+            let bits=mask>>i;
+            if (bits&9u)==0u {continue;}
+            let g=gx*bx[i]+gy*by[i];
+            let inv=inverseSqrt(dot(g,g));
+            let t=v.bary[i]*inv/v.uvWrap.y;
+            let side=select(1.0,-1.0,(bits&1u)!=0u);
+            delta+=g*(side*inv*max(0.0,1.0-t)/(1.0+t));
+        }
+        n=normalize(n+select(-delta,delta,front));
+    }
     let view=normalize(scene.eye.xyz-v.pos);
     let h=normalize(l+view);
     let nv=clamp(dot(n,view),0.001,1.0);
