@@ -16,6 +16,13 @@ describe("Round 4 regression guards", () => {
     expect(mat.color.getHex()).toBe(baseHex);
     styleExactPresentation(mat, "rendered", "surface");
     expect(mat.color.getHex()).toBe(baseHex);
+    const template = new THREE.MeshStandardMaterial({ color: 0xbbc7da });
+    styleExactPresentation(template, "arctic", "surface");
+    const cloned = template.clone();
+    cloned.color.setHex(0xaa2244);
+    delete cloned.userData.exactBaseColorHex;
+    styleExactPresentation(cloned, "shaded", "surface");
+    expect(cloned.color.getHex()).toBe(0xaa2244);
   });
 
   it("preserves Windows backslashes inside quoted args, collapses tabs around '=', and normalizes 2-hop aliases", () => {
@@ -62,7 +69,7 @@ describe("Round 4 regression guards", () => {
     } as never, {
       doc,
       win,
-      isNode: (v): v is Node => Boolean(v),
+      isNode: (v: unknown): v is Node => Boolean(v),
       isCanvas: (): boolean => false,
       isInputOrTextArea: (): boolean => false,
     } as never);

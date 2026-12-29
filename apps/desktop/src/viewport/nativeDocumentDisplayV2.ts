@@ -154,7 +154,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     const color=new THREE.Color().setRGB(r/255,g/255,b/255,THREE.SRGBColorSpace);
     if(fill){
       let mat=surfaces.get(key);if(mat)return mat;
-      mat=surface.clone();mat.color=color;
+      mat=surface.clone();mat.color=color;delete mat.userData.exactBaseColorHex;
       if(s.finish){
         mat.metalness=THREE.MathUtils.clamp(s.finish.reflectivity??0,0,1);
         mat.roughness=THREE.MathUtils.clamp(1-(s.finish.reflection_glossiness??.25),.04,1);
@@ -171,7 +171,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     // Default layer strokes must contrast with their own shaded fill.
     // Keep authored finishes and explicit layer colours intact.
     const neutral=!s.finish&&((r===184&&g===196&&b===215)||(r===187&&g===199&&b===218));
-    mat=wire.clone();mat.color=neutral?new THREE.Color(curve?0x006e85:0x283a50):color;
+    mat=wire.clone();mat.color=neutral?new THREE.Color(curve?0x006e85:0x283a50):color;delete mat.userData.exactBaseColorHex;
     roles.set(mat,{kind:curve?"curve":"edge",opacity:1-transparency});
     styleExactPresentation(mat,mode,curve?"curve":"edge",1-transparency);
     mat.clippingPlanes=planes;wires.set(key,mat);usedMaterial.add(mat);return mat;

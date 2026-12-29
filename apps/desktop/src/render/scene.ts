@@ -91,7 +91,6 @@ export class Surfaces {
     const native = this.display.renderNativeSurfaces();
     for (const mesh of native.meshes) surfaces.push(mesh);
     for (const entry of native.instanced) {
-      surfaces.push(entry.mesh);
       instances.set(entry.mesh, entry.matrices.map((m) => ({ matrixWorld: m } as T.Mesh)));
     }
     const placements: number[] = [];

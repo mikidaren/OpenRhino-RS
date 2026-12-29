@@ -12,6 +12,13 @@ import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
 import { duplicateBlueprintSelection } from "../core/blueprint/duplicateBlueprintSelection";
 import { serializeStandaloneBlueprint } from "../core/blueprint/standaloneBlueprintFile";
+const graphSessionIds = new WeakMap<object, number>();
+let nextGraphSessionId = 1;
+const sessionToken = (obj: object): number => {
+  let id = graphSessionIds.get(obj);
+  if (id === undefined) { id = nextGraphSessionId++; graphSessionIds.set(obj, id); }
+  return id;
+};
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -1802,7 +1809,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   // Auto-fit when a new graph loads (e.g. File -> Showcase). Keyed by
   // name + first node id so ordinary edits / drags / auto-layout do not
   // yank the viewport, while loading any showcase frames the whole graph.
-  const graphFitKey = `${graph.name ?? ""}:${graphHistoryOwner?.session ? String(Boolean(graphHistoryOwner.session)) : ""}`;
+  const graphFitKey = `${graph.name ?? ""}:${graphHistoryOwner?.session ? sessionToken(graphHistoryOwner.session) : ""}`;
   useEffect(() => {
     let raf = 0;
     let retries = 0;

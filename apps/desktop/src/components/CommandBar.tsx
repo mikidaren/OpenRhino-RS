@@ -470,7 +470,7 @@ export default function CommandBar({
       return;
     }
     if (interactiveSession) {
-      const textStep = /^(Dot|Text|Leader)$/i.test(interactiveSession.commandName ?? "") && (interactiveSession.pickedPoints?.length ?? 0) > 0;
+      const textStep = /^(Dot|Text|Leader)$/i.test(interactiveSession.commandName ?? "") && ((interactiveSession.pickedPoints?.length ?? 0) > 0 || Boolean(interactiveSession.editDotId));
       if (textStep && value.trim() !== "") {
         const el = e.currentTarget;
         const start = caretPos ?? value.length;

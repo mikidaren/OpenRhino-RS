@@ -27,6 +27,7 @@ export function styleExactPresentation(mat:Material,mode:DisplayMode,role:ExactP
       else if(edge)c.setHex(mode==="pen"||mode==="artistic"?0x1e242c:0x2b3644);
     }else if(typeof mat.userData.exactBaseColorHex==="number"){
       c.setHex(mat.userData.exactBaseColorHex);
+      delete mat.userData.exactBaseColorHex;
     }
   }
   mat.opacity=baseOpacity*(surface?(xray?.19:ghost?.47:1):(edge&&xray?.76:1));
