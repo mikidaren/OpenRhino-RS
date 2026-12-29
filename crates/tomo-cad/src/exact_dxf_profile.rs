@@ -3,6 +3,10 @@
 use super::*;
 #[path = "exact_dxf_attributed.rs"]
 mod attributed;
+#[path = "local_dxf_text.rs"]
+mod local_text;
+pub use local_text::{decode_local_dxf,LocalDxfText};
+use local_text::strict_dxf_text;
 #[path = "exact_dxf_affine.rs"]
 mod dxfinsert;
 #[path = "dxf_source_audit.rs"]
@@ -862,11 +866,11 @@ pub fn inspect_exact_dxf_for_review(
 
 // Validate the same encoding and drawing units for geometry and source-only audit.
 fn checked_header(
-    text: &str,
+    requires_modern: bool,
     header: &[TextPair<'_>],
     policy: ExactDxfUnitPolicy,
 ) -> P<(Option<i32>, crate::model::CadUnits)> {
-    if !text.is_ascii() {
+    if requires_modern {
         let ver = header
             .windows(2)
             .find(|p| p[0].code == 9 && p[0].value == "$ACADVER" && p[1].code == 1)
@@ -884,7 +888,7 @@ fn checked_header(
 pub fn inspect_exact_dxf_source_occurrences(
     input:&[u8], policy:ExactDxfUnitPolicy,
 ) -> P<ExactDxfProfileReport> {
-    inspect_profile_impl(input,policy,false,&[],true).map(|(report,_)|report)
+    inspect_profile_impl(&strict_dxf_text(input)?,policy,false,&[],true).map(|(report,_)|report)
 }
 
 fn inspect_profile(
@@ -893,23 +897,20 @@ fn inspect_profile(
     inventory_excluded_blocks: bool,
     attributed: &[source_audit::AttributedInsert],
 ) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
-    inspect_profile_impl(input,policy,inventory_excluded_blocks,attributed,false)
+    inspect_profile_impl(&strict_dxf_text(input)?,policy,inventory_excluded_blocks,attributed,false)
 }
 fn inspect_profile_impl(
-    input: &[u8],
+    source: &LocalDxfText<'_>,
     policy: ExactDxfUnitPolicy,
     inventory_excluded_blocks: bool,
     attributed: &[source_audit::AttributedInsert],
     include_ordinary_attributed:bool,
 ) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
-    if input.len() > BYTES {
-        return Err(ExactDxfProfileError::Limit);
-    }
-    let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
+    let text = source.text();
     let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;
     let header = sections.get("HEADER").copied().unwrap_or_default();
-    let (source_insunits, resolved_units) = checked_header(text, header, policy)?;
+    let (source_insunits, resolved_units) = checked_header(!source.is_transcoded() && !text.is_ascii(), header, policy)?;
     let scale = resolved_units.to_meters_factor();
     let mut layers = BTreeSet::from(["0".to_string()]);
     let mut authored_layers = BTreeSet::new();
@@ -999,11 +1000,27 @@ fn inspect_profile_impl(
     }
     Ok((reader.report, excluded))
 }
+
+pub fn inspect_exact_dxf_geometry_local(source:&LocalDxfText<'_>,policy:ExactDxfUnitPolicy)->P<ExactDxfProfileReport>{
+    inspect_profile_impl(source,policy,false,&[],false).map(|(report,_)|report)
+}
+pub fn inspect_exact_dxf_source_occurrences_local(source:&LocalDxfText<'_>,policy:ExactDxfUnitPolicy)->P<ExactDxfProfileReport>{
+    inspect_profile_impl(source,policy,false,&[],true).map(|(report,_)|report)
+}
+pub fn inspect_exact_dxf_for_review_local(source:&LocalDxfText<'_>,policy:ExactDxfUnitPolicy)->P<(ExactDxfProfileReport,Vec<ExactDxfExcludedBlock>)>{
+    inspect_profile_impl(source,policy,true,&[],false)
+}
+pub fn read_exact_dxf_geometry_local(source:&LocalDxfText<'_>,policy:ExactDxfUnitPolicy)->P<ExactDxfProfileReport>{
+    require_complete(inspect_exact_dxf_geometry_local(source,policy)?)
+}
+
 pub fn read_exact_dxf_geometry(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
 ) -> P<ExactDxfProfileReport> {
-    let r = inspect_exact_dxf_geometry(input, policy)?;
+    require_complete(inspect_exact_dxf_geometry(input, policy)?)
+}
+fn require_complete(r:ExactDxfProfileReport)->P<ExactDxfProfileReport>{
     if !r.complete {
         return Err(ExactDxfProfileError::Incomplete(
             r.source_records

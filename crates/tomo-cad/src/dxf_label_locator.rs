@@ -493,10 +493,19 @@ pub fn inspect_dxf_label_locators(
     offset: usize,
     limit: usize,
 ) -> P<DxfLabelLocatorPage> {
+    inspect_dxf_label_locators_local(&strict_dxf_text(input)?, policy, offset, limit)
+}
+
+pub fn inspect_dxf_label_locators_local(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+) -> P<DxfLabelLocatorPage> {
     if !(1..=256).contains(&limit) {
         return Err(ExactDxfProfileError::Limit);
     }
-    collect_dxf_label_locators(input, policy, offset, limit)
+    collect_dxf_label_locators(source, policy, offset, limit)
 }
 
 /// Collect every admitted locator in one bounded native traversal, for a
@@ -505,7 +514,14 @@ pub fn collect_all_dxf_label_locators(
     input: &[u8],
     policy: ExactDxfUnitPolicy,
 ) -> P<DxfLabelLocatorPage> {
-    let result = collect_dxf_label_locators(input, policy, 0, CAP)?;
+    collect_all_dxf_label_locators_local(&strict_dxf_text(input)?, policy)
+}
+
+pub fn collect_all_dxf_label_locators_local(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+) -> P<DxfLabelLocatorPage> {
+    let result = collect_dxf_label_locators(source, policy, 0, CAP)?;
     if result.next_offset.is_some() {
         return Err(ExactDxfProfileError::Limit);
     }
@@ -513,15 +529,12 @@ pub fn collect_all_dxf_label_locators(
 }
 
 fn collect_dxf_label_locators(
-    input: &[u8],
+    source: &LocalDxfText<'_>,
     policy: ExactDxfUnitPolicy,
     offset: usize,
     limit: usize,
 ) -> P<DxfLabelLocatorPage> {
-    if input.len() > BYTES {
-        return Err(ExactDxfProfileError::Limit);
-    }
-    let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
+    let text = source.text();
     let lines: Vec<_> = text.lines().collect();
     let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;

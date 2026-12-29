@@ -238,6 +238,7 @@ fn auxiliary_polyline(d: &SpfDocument, a: &[V], c: &mut BTreeSet<usize>, f: f64)
 
 /// Read exactly one actual Body and recognized, validated non-material
 /// auxiliary geometry. Does not turn axes or reference lines into solids.
+#[cfg(test)]
 pub(crate) fn decode_body_local_source(
     d: &SpfDocument, representation: usize, frame: Plane, id: BodyId,
     consumed: &mut BTreeSet<usize>, factor: f64, contexts: &BTreeSet<usize>,

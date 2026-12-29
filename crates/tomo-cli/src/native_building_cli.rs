@@ -241,6 +241,10 @@ fn verify_checkpoint(text: &str, source: &KernelSessionV2, ids: &[BodyId]) -> Cl
     Ok(())
 }
 
+fn predefined(kind: &Option<String>) -> Option<&str> {
+    kind.as_deref().filter(|&value| value != "NOTDEFINED")
+}
+
 fn verify_ifc(text: &str, model: &Ifc4Model, native: &KernelSessionV2) -> CliResult<()> {
     let (_, cold, _) = read_ifc_local_file(text).map_err(|e| format!("IFC4 cold reopen: {e}"))?;
     if cold.bodies.len() != model.occurrences.len()
@@ -279,7 +283,7 @@ fn verify_ifc(text: &str, model: &Ifc4Model, native: &KernelSessionV2) -> CliRes
         )?;
         if (before - volume(b)?).abs() > 1e-8 * before.max(1.)
             || src.class != o.class
-            || src.predefined_type != o.predefined_type
+            || predefined(&src.predefined_type) != predefined(&o.predefined_type)
             || src.object_type != o.object_type
             || src.name != o.name
         {
@@ -294,7 +298,7 @@ fn verify_ifc(text: &str, model: &Ifc4Model, native: &KernelSessionV2) -> CliRes
             return Err(format!("IFC4 cold reopen omitted assembly {}", src.uuid));
         };
         if src.class != reopened.class
-            || src.predefined_type != reopened.predefined_type
+            || predefined(&src.predefined_type) != predefined(&reopened.predefined_type)
             || src.object_type != reopened.object_type
             || src.name != reopened.name
             || src.member_uuids.iter().collect::<BTreeSet<_>>()

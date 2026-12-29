@@ -1,0 +1,222 @@
+{
+  "encoding": "cp1252",
+  "grid": [
+    {
+      "line": "30",
+      "label": "31"
+    },
+    {
+      "line": "32",
+      "label": "33"
+    },
+    {
+      "line": "34",
+      "label": "35"
+    },
+    {
+      "line": "36",
+      "label": "37"
+    },
+    {
+      "line": "38",
+      "label": "39"
+    },
+    {
+      "line": "3A",
+      "label": "3B"
+    },
+    {
+      "line": "3C",
+      "label": "3D"
+    }
+  ],
+  "tables": [
+    {
+      "boundary_lines": [
+        "3E",
+        "3F",
+        "40",
+        "41",
+        "42",
+        "43",
+        "44",
+        "45"
+      ],
+      "cells": [
+        {
+          "row": 0,
+          "column": 0,
+          "label": "46",
+          "value": "ID"
+        },
+        {
+          "row": 0,
+          "column": 1,
+          "label": "47",
+          "value": "Width"
+        },
+        {
+          "row": 0,
+          "column": 2,
+          "label": "48",
+          "value": "Height"
+        },
+        {
+          "row": 1,
+          "column": 0,
+          "label": "49",
+          "value": "D01"
+        },
+        {
+          "row": 1,
+          "column": 1,
+          "label": "4A",
+          "value": "900"
+        },
+        {
+          "row": 1,
+          "column": 2,
+          "label": "4B",
+          "value": "2100"
+        },
+        {
+          "row": 2,
+          "column": 0,
+          "label": "4C",
+          "value": "W02"
+        },
+        {
+          "row": 2,
+          "column": 1,
+          "label": "4D",
+          "value": "1200"
+        },
+        {
+          "row": 2,
+          "column": 2,
+          "label": "4E",
+          "value": "2400"
+        }
+      ]
+    },
+    {
+      "boundary_lines": [
+        "4F",
+        "50",
+        "51",
+        "52",
+        "53",
+        "54",
+        "55",
+        "56"
+      ],
+      "cells": [
+        {
+          "row": 0,
+          "column": 0,
+          "label": "57",
+          "value": "Column"
+        },
+        {
+          "row": 0,
+          "column": 1,
+          "label": "58",
+          "value": "Width"
+        },
+        {
+          "row": 0,
+          "column": 2,
+          "label": "59",
+          "value": "Depth"
+        },
+        {
+          "row": 1,
+          "column": 0,
+          "label": "5A",
+          "value": "C01"
+        },
+        {
+          "row": 1,
+          "column": 1,
+          "label": "5B",
+          "value": "450"
+        },
+        {
+          "row": 1,
+          "column": 2,
+          "label": "5C",
+          "value": "600"
+        },
+        {
+          "row": 2,
+          "column": 0,
+          "label": "5D",
+          "value": "C02"
+        },
+        {
+          "row": 2,
+          "column": 1,
+          "label": "5E",
+          "value": "500"
+        },
+        {
+          "row": 2,
+          "column": 2,
+          "label": "5F",
+          "value": "700"
+        }
+      ]
+    }
+  ],
+  "elevations": [
+    {
+      "marker": [
+        "60",
+        "61",
+        "62"
+      ],
+      "label": "63",
+      "nominal": 0.0
+    },
+    {
+      "marker": [
+        "64",
+        "65",
+        "66"
+      ],
+      "label": "67",
+      "nominal": 3.25
+    },
+    {
+      "marker": [
+        "68",
+        "69",
+        "6A"
+      ],
+      "label": "6B",
+      "nominal": -0.125
+    }
+  ],
+  "notes": [
+    {
+      "label": "6E",
+      "raw": "Café façade"
+    },
+    {
+      "label": "6F",
+      "raw": "Étage"
+    },
+    {
+      "label": "70",
+      "raw": "{\\fArial|b0;Étage\\P+3.250}"
+    },
+    {
+      "label": "71",
+      "raw": "%%c25 %%d %%p0.000"
+    },
+    {
+      "label": "72",
+      "raw": "\\M+5B2E2"
+    }
+  ]
+}
