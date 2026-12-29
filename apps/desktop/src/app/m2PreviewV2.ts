@@ -34,8 +34,6 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
       outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.has(entity))};
   }
   if(c.type==="transform_batch"&&record(c.transform)&&
-    (c.transform.kind==="set_pt"||c.transform.kind==="set_pt_in_frame"||
-      c.transform.kind==="align"||c.transform.kind==="align_along")&&
     Array.isArray(c.targets)&&c.targets.every(target=>record(target)&&target.kind==="entity")){
     const targets=c.targets.map(target=>target.id);
     if(!ids(targets)||!targets.length)return;
@@ -44,6 +42,12 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
     // upserts those that moved, not stationary members of the selection.
     return {kind:"native_entity",owner:targets[0],outputs:(up,rm)=>!rm.length&&
       up.length>0&&up.every(entity=>selected.has(entity))};
+  }
+  if(c.type==="copy_batch"&&Array.isArray(c.copies)&&c.copies.every(copy=>record(copy)&&
+    record(copy.source)&&copy.source.kind==="entity"&&record(copy.destination)&&copy.destination.kind==="entity")){
+    const outputs=c.copies.map(copy=>copy.destination.entity_id);
+    if(!ids(outputs)||!outputs.length)return;
+    return {kind:"native_entity",owner:outputs[0],outputs:(up,rm)=>!rm.length&&matches(up,outputs)};
   }
   if(c.type==="merge_all_coplanar_faces"&&ids(c.targets)&&c.targets.length){
     const sources=c.targets;return {kind:"body",owner:sources[0],outputs:(up,rm)=>!rm.length&&up.every(s=>sources.includes(s))};
