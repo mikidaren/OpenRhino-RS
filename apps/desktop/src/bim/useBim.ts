@@ -85,7 +85,7 @@ export function useBim(
     [view?.documentGraph, input],
   );
   const hidden = owner && filter?.owner === owner ? filter.hidden : none;
-  const sections = useSections(owner, view, labels, ports);
+  const sections = useSections(owner, view, labels, ports, hidden);
   const comparison = useCompare(owner, view, labels, hidden);
   const visibility = useCallback(
     (base: Visibility | undefined) => mask(base, hidden),

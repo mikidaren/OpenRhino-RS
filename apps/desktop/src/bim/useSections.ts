@@ -5,6 +5,10 @@ import type { ClippingPlaneConfig } from "../viewport/controlPoints";
 import type { CameraPreset } from "../types/blueprint";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import { buildIndex, type Item, type Semantic, type Category } from "./index";
+import type { TriMeshData } from "../types/blueprint";
+import { panels, caps, mountCaps } from "./sectionCap";
+import { drawing } from "./sectionExport";
+import { download } from "./compare";
 import { renderSlice } from "./sections";
 import { mountOverlay } from "./overlay";
 
@@ -33,6 +37,7 @@ export function useSections(
   view: KernelReadProjectionV2 | undefined,
   labels: Map<string, Semantic> | undefined,
   ports: Ports,
+  hidden: ReadonlySet<string>,
 ) {
   const [colors, paint] = useState(false);
   const [section, setSection] = useState<{
@@ -54,17 +59,82 @@ export function useSections(
     paint(false);
     setSection(undefined);
   }, [owner]);
+  const [filled, toggle] = useState(true),
+    [light, style] = useState(false);
+  const { enabled, axis, position, flip } = ports.plane;
+  const plane = useMemo(
+    () => ({ enabled, axis, position, flip }),
+    [enabled, axis, position, flip],
+  );
+  const index = useMemo(
+    () => (view && enabled ? buildIndex(view, labels) : undefined),
+    [view, enabled, labels],
+  );
+  const parts = useMemo(
+    () => (index && filled ? panels(index.items.values(), plane, hidden) : []),
+    [index, plane, hidden, filled],
+  );
+  const solids = useMemo(
+    () => caps(parts, plane, light),
+    [parts, plane, light],
+  );
+  const withCaps = useMemo(() => {
+    const cache = new WeakMap<TriMeshData[], TriMeshData[]>();
+    return (m: TriMeshData[]) => {
+      if (!solids.length) return m;
+      if (!cache.has(m)) cache.set(m, m.concat(solids));
+      return cache.get(m)!;
+    };
+  }, [solids]);
+  function save(format: "svg" | "dxf") {
+    if (!index) return false;
+    const level =
+      axis === "z"
+        ? index.levels
+            .filter((l) => l.elevation != null && l.elevation <= position)
+            .pop()
+        : undefined;
+    const title =
+      (level ? level.name + " · " + level.elevation + " m / " : "") +
+      axis.toUpperCase() +
+      " = " +
+      position +
+      " m · 1:1 mm";
+    const data = drawing(
+      panels(index.items.values(), plane, hidden, true),
+      title,
+      format,
+      light,
+    );
+    if (data) download("Section-" + axis + "." + format, data);
+    return !!data;
+  }
   const render = useMemo(
-    () => (view && active ? renderSlice(view, active.height) : view),
-    [view, active],
+    () =>
+      view && plane.enabled
+        ? renderSlice(view, plane.position, plane.axis, plane.flip)
+        : view,
+    [view, plane],
   );
   const mount = useMemo(() => {
-    if (!colors || !view) return;
+    if ((!colors && !solids.length) || !view) return;
     const map = new Map<string, string>();
-    for (const i of buildIndex(view, labels).items.values())
-      map.set(i.id, palette[i.category]);
-    return mountOverlay(map, [], 1);
-  }, [colors, view, labels]);
+    if (colors)
+      for (const i of buildIndex(view, labels).items.values())
+        map.set(i.id, palette[i.category]);
+    const base = mountOverlay(map, [], 1);
+    return (root: Parameters<typeof base>[0]) => {
+      const overlay = base(root),
+        release = mountCaps(root, solids);
+      return {
+        ...overlay,
+        dispose() {
+          release();
+          overlay.dispose();
+        },
+      };
+    };
+  }, [colors, view, labels, solids]);
   function cut(height?: number) {
     if (!owner) return;
     if (height == null || active?.height === height) {
@@ -93,5 +163,20 @@ export function useSections(
     });
     if (bodies.length) ports.marquee({ bodies, curves: [] }, "replace");
   }
-  return { render, mount, colors, paint, height: active?.height, cut, select };
+  return {
+    enabled,
+    filled,
+    toggle,
+    light,
+    style,
+    save,
+    withCaps,
+    render,
+    mount,
+    colors,
+    paint,
+    height: active?.height,
+    cut,
+    select,
+  };
 }
