@@ -12,7 +12,7 @@ type Still = {
 };
 type Module = {
   default(): Promise<void>;
-  Still: new (vertices: Float32Array, sky: Uint8Array, stride: number, params: Float32Array) => Still;
+  Still: { placed(vertices: Float32Array, sky: Uint8Array, stride: number, params: Float32Array, placements: Float32Array): Still };
 };
 let renderer: Still;
 self.onmessage = async ({
@@ -33,7 +33,7 @@ self.onmessage = async ({
     if (input) {
       const api: Module = await import(/* @vite-ignore */ input.url);
       await api.default();
-      renderer = new api.Still(input.vertices, input.sky, input.stride, input.params);
+      renderer = api.Still.placed(input.vertices, input.sky, input.stride, input.params, input.placements ?? new Float32Array());
       renderer.set_transparent(data.transparent);
       renderer.grade(input.grading);
       renderer.set_fixtures(input.fixtures);

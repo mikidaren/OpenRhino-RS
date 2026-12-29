@@ -15,7 +15,7 @@ interface GPU {
   finish_maps(pixels: Uint8Array): void;
   finish_gains(gains: Uint8Array): void;
   grade(values: Float32Array): void;
-  upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, maps: Uint8Array, finishes: Uint8Array): void;
+  upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, maps: Uint8Array, finishes: Uint8Array, placements: Float32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array, assetBase: number): void;
   draw(w: number, h: number, params: Float32Array, moving: boolean, style: number, metres: number): void;
   free(): void;
@@ -233,17 +233,19 @@ export class Studio {
   private masked = false;
   private assetMaps: Uint8Array = new Uint8Array();
   private renderAtlas: Uint8Array;
+  private placements = new Float32Array();
   private vertices: Float32Array = new Float32Array();
   private environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
   update(source: Source) {
     const empty = this.scene.bounds.isEmpty();
-    const { data, solid, tiles, emission, assetMaps, masked } = this.scene.build(source);
+    const { data, placements, solid, tiles, emission, assetMaps, masked } = this.scene.build(source);
+    this.placements = placements;
     this.vertices = data;
     this.tiles = tiles;
     this.emission = emission;
     this.masked = masked;
     this.solid = solid;
-    this.gpu.upload(data, solid, tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array());
+    this.gpu.upload(data, solid, tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array(), placements);
     if (this.assetMaps !== assetMaps) {
       this.assetMaps = assetMaps;
       this.rebuildAtlas();
@@ -265,7 +267,7 @@ export class Studio {
     this.gainCount = gains.length;
     this.gpu.finish_gains(gains);
     this.atlas = atlas;
-    if (this.masked) this.gpu.upload(this.vertices, this.solid, this.tiles, this.emission, this.assetMaps, atlas);
+    if (this.masked) this.gpu.upload(this.vertices, this.solid, this.tiles, this.emission, this.assetMaps, atlas, this.placements);
     this.rebuildAtlas();
   }
   private rebuildAtlas() {
@@ -515,6 +517,7 @@ export class Studio {
       grading: this.grading,
       fixtures: this.fixtures,
       vertices: this.vertices,
+      placements: this.placements,
       tiles: this.tiles,
       emission: this.emission,
       atlas: this.renderAtlas,

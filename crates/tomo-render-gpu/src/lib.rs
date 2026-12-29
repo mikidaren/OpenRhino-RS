@@ -54,6 +54,7 @@ fn ground_does_not_light_the_roof() {
     pixels.fill(255);
     assert_eq!(skylight(8, 8, &pixels), [8., 8., 8., 1.]);
 }
+mod instances;
 pub mod trace;
 
 // wgpu-hal 24 GLES infers cube textures for square arrays in multiples of

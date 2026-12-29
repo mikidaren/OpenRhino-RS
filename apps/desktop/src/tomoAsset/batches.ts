@@ -8,8 +8,9 @@ export function batch(
   model: Model,
   items: Instance[],
   unit: number,
+  full = false,
 ): { object: T.Object3D; owners: Instance[] }[] {
-  const sample = display(model, items[0], unit);
+  const sample = display(model, items[0], unit, full);
   const members: T.Mesh[] = [];
   sample.traverseVisible((o) => {
     if (o instanceof T.Mesh) members.push(o);
@@ -18,7 +19,7 @@ export function batch(
     items.length < 2 ||
     members.some((m) => m.matrixWorld.determinant() < 0 || [m.material].flat().some((mat) => mat.transparent))
   ) {
-    return items.map((i, k) => ({ object: k ? display(model, i, unit) : sample, owners: [i] }));
+    return items.map((i, k) => ({ object: k ? display(model, i, unit, full) : sample, owners: [i] }));
   }
   const pivot = new T.Object3D();
   const offset = new T.Matrix4();
@@ -59,11 +60,11 @@ export class CellBatches {
     string,
     { members: Instance[]; draws: ReturnType<typeof batch>; model: Model; unit: number }
   >();
-  update(items: Instance[], models: Map<string, Model>, unit: number) {
+  update(items: Instance[], models: Map<string, Model>, unit: number, full = false) {
     const buckets = new Map<string, Instance[]>();
     for (const i of items) {
       const cell = i.point.map((v) => Math.floor((v * unit) / 16));
-      const key = JSON.stringify([cell, i.id, i.finish, i.color, i.zones]);
+      const key = JSON.stringify([cell, i.id, i.finish, i.color, i.zones, full && models.get(i.id)!.root !== models.get(i.id)!.proxy]);
       const list = buckets.get(key) ?? [];
       list.push(i);
       buckets.set(key, list);
@@ -81,7 +82,7 @@ export class CellBatches {
       ) {
         next.set(key, old);
         this.current.delete(key);
-      } else next.set(key, { members, model, unit, draws: batch(model, members, unit) });
+      } else next.set(key, { members, model, unit, draws: batch(model, members, unit, full) });
     }
     this.dispose();
     this.current = next;

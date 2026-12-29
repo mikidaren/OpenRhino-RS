@@ -1,3 +1,4 @@
+import { families } from "./instances";
 import { displaySegments } from "./linework";
 import { projectionAxis, projection, tileStride, triangleWriter, type PlacedFinish } from "../materials/placement";
 import { AssetLayers, textureCoordinates, vertexTint, wrapMode } from "../tomoAsset/appearance";
@@ -86,7 +87,10 @@ export class Surfaces {
       surfaces.push(mesh);
     }
     this.furniture = furniture ?? [];
-    for (const mesh of this.furniture) surfaces.push(mesh);
+    const { ordinary, groups: instances } = families(this.furniture);
+    const placements: number[] = [];
+    for (const mesh of ordinary) surfaces.push(mesh);
+    for (const mesh of instances.keys()) surfaces.push(mesh);
     const parts = surfaces.flatMap((mesh) => {
       const g = mesh.geometry;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -143,11 +147,17 @@ export class Surfaces {
           const start = offset / 12;
           for (let i = 0; i < group.count; i += 3) radiance.toArray(emission, start + i);
         }
-        const matrix = new T.Matrix3().getNormalMatrix(mesh.matrixWorld);
+        const copies = instances.get(mesh);
+        const world = copies ? new T.Matrix4() : mesh.matrixWorld;
+        const matrix = new T.Matrix3().getNormalMatrix(world);
+        if (copies) {
+          placements.push(offset / 12, group.count, copies.length, Number(!!mesh.userData.motionProxy));
+          for (const copy of copies) placements.push(...copy.matrixWorld.elements);
+        }
         const part = new T.Box3();
         for (let i = group.start; i < group.start + group.count; i++) {
           const j = index ? index.getX(i) : i;
-          point.fromBufferAttribute(attributes.position, j).applyMatrix4(mesh.matrixWorld);
+          point.fromBufferAttribute(attributes.position, j).applyMatrix4(world);
           normal.fromBufferAttribute(attributes.normal, j).applyNormalMatrix(matrix);
           part.expandByPoint(point);
           point.toArray(data, offset);
@@ -180,13 +190,16 @@ export class Surfaces {
           offset += 12;
         }
         if (!part.isEmpty()) {
-          this.shadowBounds.push(part);
-          this.bounds.union(part);
+          for (const copy of copies ?? [null]) {
+            const box = copy ? part.clone().applyMatrix4(copy.matrixWorld) : part;
+            this.shadowBounds.push(box);
+            this.bounds.union(box);
+          }
         }
       }
       if (!transparent) solid = offset / 12;
     }
-    return { data, solid, tiles, emission, masked, assetMaps: this.assetLayers.finish() };
+    return { data, placements: new Float32Array(placements), solid, tiles, emission, masked, assetMaps: this.assetLayers.finish() };
   }
   private intersection(ray: T.Raycaster) {
     return ray.intersectObjects([...this.ids.keys(), ...this.ordinary, ...this.furniture], false)[0];

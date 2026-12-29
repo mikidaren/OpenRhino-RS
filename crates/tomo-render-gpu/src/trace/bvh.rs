@@ -24,6 +24,7 @@ struct Node {
 pub struct Scene {
     faces: Vec<Triangle>,
     nodes: Vec<Node>,
+    groups: Vec<(Scene, Vec<glam::Mat4>)>,
     pub epsilon: f32,
 }
 pub struct Hit<'a> {
@@ -34,11 +35,31 @@ pub struct Hit<'a> {
     pub entering: bool,
 }
 impl Scene {
+    #[cfg(test)]
     pub fn new(data: &[f32]) -> Self {
-        let faces: Vec<_> = data
-            .chunks_exact(36)
-            .enumerate()
-            .map(|(index, row)| {
+        Self::placed(data, &[])
+    }
+    pub fn placed(data: &[f32], placements: &[f32]) -> Self {
+        let mut groups = vec![];
+        let mut start = data.len() / 12;
+        let mut end = start;
+        for run in crate::instances::runs(placements) {
+            start = start.min(run.vertices.start);
+            end = run.vertices.end;
+            let local = Self::build(data, run.vertices.start / 3..end / 3);
+            groups.push((local, run.matrices.iter().map(|m| m.inverse()).collect()));
+        }
+        let mut scene = Self::build(data, (0..start / 3).chain(end / 3..data.len() / 36));
+        for (local, _) in &groups {
+            scene.epsilon = scene.epsilon.max(local.epsilon);
+        }
+        scene.groups = groups;
+        scene
+    }
+    fn build(data: &[f32], indices: impl Iterator<Item = usize>) -> Self {
+        let faces: Vec<_> = indices
+            .map(|index| {
+                let row = &data[index * 36..];
                 let at = |i| Vec3::from_slice(&row[i..]);
                 let a = at(0);
                 Triangle {
@@ -59,6 +80,7 @@ impl Scene {
         let mut scene = Self {
             faces,
             nodes: vec![],
+            groups: vec![],
             epsilon: 0.,
         };
         if count != 0 {
@@ -99,8 +121,37 @@ impl Scene {
         self.cast_masked(origin, dir, super::Masks::default())
     }
     pub fn cast_masked(&self, origin: Vec3, dir: Vec3, masks: super::Masks<'_>) -> Option<Hit<'_>> {
+        let mut result = self.local_hit(origin, dir, masks, f32::INFINITY, self.epsilon);
+        for (local, transforms) in &self.groups {
+            for inverse in transforms {
+                let best = result.as_ref().map_or(f32::INFINITY, |h| h.distance);
+                // Keep the ray parameter in world units under anisotropic scaling.
+                if let Some(mut hit) = local.local_hit(
+                    inverse.transform_point3(origin),
+                    inverse.transform_vector3(dir),
+                    masks,
+                    best,
+                    self.epsilon,
+                ) {
+                    hit.normal = inverse
+                        .transpose()
+                        .transform_vector3(hit.normal)
+                        .normalize_or_zero();
+                    result = Some(hit);
+                }
+            }
+        }
+        result
+    }
+    fn local_hit(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        masks: super::Masks<'_>,
+        mut best: f32,
+        epsilon: f32,
+    ) -> Option<Hit<'_>> {
         let inv = dir.recip();
-        let mut best = f32::INFINITY;
         let mut result = None;
         let mut i = 0;
         while i < self.nodes.len() {
@@ -131,7 +182,7 @@ impl Scene {
                     continue;
                 }
                 let distance = face.v.dot(q) / det;
-                if distance <= self.epsilon * 0.25 || distance >= best {
+                if distance <= epsilon * 0.25 || distance >= best {
                     continue;
                 }
                 let weights = Vec3::new(1. - u - v, u, v);
@@ -139,8 +190,7 @@ impl Scene {
                     continue;
                 }
                 best = distance;
-                let n =
-                    (face.n[0] * weights.x + face.n[1] * u + face.n[2] * v).normalize_or_zero();
+                let n = (face.n[0] * weights.x + face.n[1] * u + face.n[2] * v).normalize_or_zero();
                 let entering = dir.dot(n) < 0.;
                 result = Some(Hit {
                     face,
@@ -186,11 +236,53 @@ fn mask_skips_front_face_before_committing_nearest_distance() {
         row[3] = 255;
     }
     let hit = |tiles: &[f32]| {
-        scene.cast_masked(Vec3::ZERO, Vec3::Z, super::Masks { tiles, maps: &maps, finishes: &[] }).unwrap().face.index
+        scene
+            .cast_masked(
+                Vec3::ZERO,
+                Vec3::Z,
+                super::Masks {
+                    tiles,
+                    maps: &maps,
+                    finishes: &[],
+                },
+            )
+            .unwrap()
+            .face
+            .index
     };
     assert_eq!(hit(&tiles), 0); // equal to cutoff is covered
     tiles[12] = 0.5;
     assert_eq!(hit(&tiles), 1);
     tiles[7] = 1.; // clamp samples only the first column
     assert_eq!(hit(&tiles), 0);
+}
+
+#[test]
+fn shared_face_preserves_world_distance_and_indices_between_opaque_and_glass() {
+    let mut vertices = vec![];
+    for z in [8., 0., 6.] {
+        for [x, y] in [[-1., -1.], [1., -1.], [0., 1.]] {
+            vertices.extend([x, y, z, 1., 0., -1., 1., 1., 1., 1., 0., 1.]);
+        }
+    }
+    let mut placements = vec![3., 3., 2., 1.];
+    for x in [-4., 4.] {
+        placements.extend(
+            (glam::Mat4::from_translation(Vec3::new(x, 0., 2.))
+                * glam::Mat4::from_scale(Vec3::new(2., 1., 4.)))
+            .to_cols_array(),
+        );
+    }
+    let scene = Scene::placed(&vertices, &placements);
+    assert_eq!(scene.faces.len(), 2);
+    assert_eq!(scene.groups[0].0.faces.len(), 1);
+    for x in [-4., 4.] {
+        let hit = scene.cast(Vec3::X * x, Vec3::Z).unwrap();
+        assert_eq!(hit.face.index, 1);
+        assert_eq!(hit.distance, 2.);
+        assert!(hit
+            .normal
+            .abs_diff_eq(Vec3::new(2., 0., -1.).normalize(), 1e-6));
+    }
+    assert_eq!(scene.cast(Vec3::ZERO, Vec3::Z).unwrap().face.index, 2);
 }

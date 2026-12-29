@@ -75,7 +75,7 @@ async function guideFiles(frame: ControlFrame, signal: AbortSignal, progress: Pr
         else if (data.files) resolve(data.files);
         else progress(data.percent);
       };
-      worker.postMessage({ segments, labels, mask, far, url, params, width, height, vertices });
+      worker.postMessage({ segments, labels, mask, far, url, params, width, height, vertices, placements: frame.input.placements });
     });
   } finally {
     signal.removeEventListener("abort", abort!);
