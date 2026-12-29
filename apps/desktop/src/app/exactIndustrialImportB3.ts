@@ -3,7 +3,7 @@ import type {CommandLog} from "./commands/dispatch/commandContracts";
 export type IndustrialImportFormat="3dm"|"step"|"ifc"|"skp";
 type Session=ReturnType<typeof createExactAppSessionV2>;
 const MAX_FILE_BYTES=32*1024*1024;
-function encode(bytes:Uint8Array){
+export function encode(bytes:Uint8Array){
   // Chunk on multiples of 3, preserving the base64 alphabet without a
   // multi-megabyte argument spread.
   const parts:string[]=[];for(let i=0;i<bytes.length;i+=12*1024)parts.push(btoa(String.fromCharCode(...bytes.subarray(i,i+12*1024))));return parts.join("");

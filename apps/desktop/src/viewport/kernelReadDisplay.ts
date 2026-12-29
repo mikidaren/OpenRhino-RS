@@ -22,6 +22,7 @@ import type {KernelDisplayPickV2,KernelCurveRenderCacheV2,KernelDisplayPlacement
 import type {ExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
 import {bindKernelViewportV2,buildKernelViewportResidentV2} from "../app/kernelViewportV2";
 
+type DisplayDecoration={surface:(id:string)=>THREE.Material|undefined;clip:(planes:THREE.Plane[])=>void;dispose:()=>void};
 export type KernelViewportBinding=Readonly<{
   view:KernelReadProjection;
   resolve:(cache:KernelRenderCache,kind:"face"|"edge",index:number)=>KernelDisplayPick|undefined;
@@ -183,8 +184,9 @@ export class KernelReadDisplay {
     if(this.#isolationScope&&this.#frameV2)this.setEditIsolationV2(this.#frameV2,this.#isolationScope);
   }
 
+  #decoration?:DisplayDecoration;
   #visibility?:import('../scenes/model').Visibility;
-  sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2,visibility?:import('../scenes/model').Visibility) {
+  sync(view:KernelReadProjection|undefined,viewV2?:KernelReadProjectionV2,visibility?:import('../scenes/model').Visibility & {mountDisplay?:(root:THREE.Group)=>DisplayDecoration}) {
     const changed=this.#visibility!==visibility;
     this.#visibility=visibility;
     if(!changed&&this.#frame===view&&this.#frameV2===viewV2)return;
@@ -207,6 +209,10 @@ export class KernelReadDisplay {
     const reuse=!!prior&&!!viewV2&&prior.documentId===viewV2.documentId&&prior.revision<=viewV2.revision;
     const graphChanged=exactChanged&&(changed||!reuse||prior?.documentGraph!==viewV2?.documentGraph);
     if(graphChanged){
+      this.#decoration?.dispose();
+      const mount=visibility?.mountDisplay;
+      this.#decoration=viewV2&&mount?.(this.group);
+      this.#decoration?.clip(this.#wire.clippingPlanes??[]);
       const graph=viewV2?.documentGraph;
       if(graph?.status==="ready"&&reuse&&this.#native)this.#native.sync(graph,visibility);
       else{
@@ -269,7 +275,9 @@ export class KernelReadDisplay {
           row={version:2,...item};this.group.add(item.root);
         }
         row.surface.geometry.clearGroups();
-        this.#native?.bindFaces(row.surface,cache,surface);
+        const tint=this.#decoration?.surface(id);
+        if(tint)row.surface.material=tint;
+        else this.#native?.bindFaces(row.surface,cache,surface);
         row.root.visible=!style?.hidden;
       }
       if(row!==old){
@@ -357,6 +365,7 @@ export class KernelReadDisplay {
     this.#selectedSurface.clippingPlanes=planes;
     this.#selectedWire.clippingPlanes=planes;this.#selectedVertex.clippingPlanes=planes;
     this.#native?.setClipping(planes);
+    this.#decoration?.clip(planes);
     if(planes.length)this.setExactCurveHighlightV2();
   }
 

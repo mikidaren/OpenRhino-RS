@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import type { Visibility } from "../scenes/model";
+import { useCompare } from "./useCompare";
 import { mask } from "./display";
 import { readLabels } from "./ifc";
 
@@ -45,6 +46,7 @@ export function useBim(
   }, []);
   const labels = owner && source?.owner === owner ? source.labels : undefined;
   const hidden = owner && filter?.owner === owner ? filter.hidden : none;
+  const comparison = useCompare(owner, view, labels, hidden);
   const visibility = useCallback(
     (base: Visibility | undefined) => mask(base, hidden),
     [hidden],
@@ -55,6 +57,7 @@ export function useBim(
     [view, labels],
   );
   return {
+    comparison,
     imported,
     visibility,
     labels,

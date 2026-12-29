@@ -18,8 +18,11 @@ import { isolate, toggle, presets, metrics } from "./display";
 import type { useBim } from "./useBim";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import "./tree.css";
+import { Compare } from "./ComparePanel";
+import { levelName, type Scope } from "./compare";
 
-export type BimProps = ReturnType<typeof useBim> & {
+export type BimProps = Omit<ReturnType<typeof useBim>, "comparison"> & {
+  comparison?: ReturnType<typeof useBim>["comparison"];
   focus: (item: Item) => void;
 };
 const pageSize = 40;
@@ -84,8 +87,11 @@ export function Tree({
     () => categories.map((c) => all.filter((i) => i.category === c)),
     [all],
   );
-  const only = (items: Item[]) => bim.update(isolate(all, items));
-  const eye = (items: Item[], name: string) => {
+  const only = (items: Item[], scope: Scope) => {
+    bim.comparison?.limit(scope);
+    bim.update(isolate(all, items));
+  };
+  const eye = (items: Item[], name: string, scope?: Scope) => {
     const off = items.every((i) => bim.hidden.has(i.objectId));
     const mixed = !off && items.some((i) => bim.hidden.has(i.objectId));
     const label = (off ? t("Show ", "显示 ") : t("Hide ", "隐藏 ")) + name;
@@ -95,20 +101,27 @@ export function Tree({
         aria-label={label}
         title={label}
         className={mixed ? "partial" : ""}
-        onClick={() => bim.update(toggle(bim.hidden, items))}
+        onClick={() => {
+          if (scope) bim.comparison?.toggleScope(scope, off);
+          bim.update(toggle(bim.hidden, items));
+        }}
       >
         {off ? <EyeOff /> : <Eye />}
       </button>
     );
   };
-  const solo = (items: Item[], name: string) => {
+  const solo = (
+    items: Item[],
+    name: string,
+    scope: Scope = { ids: items.map((i) => i.id) },
+  ) => {
     const label = t("Isolate ", "隔离 ") + name;
     return (
       <button
         type="button"
         title={label}
         aria-label={label}
-        onClick={() => only(items)}
+        onClick={() => only(items, scope)}
       >
         <Scan />
       </button>
@@ -122,6 +135,7 @@ export function Tree({
     name: string,
     open: boolean,
     click: () => void,
+    floor = false,
   ) => (
     <>
       <button
@@ -135,8 +149,26 @@ export function Tree({
         <span>{name}</span>
       </button>
       <small>{items.length}</small>
-      {eye(items, name)}
-      {solo(items, name)}
+      {eye(
+        items,
+        name,
+        term
+          ? undefined
+          : {
+              floor: levelName(items[0]),
+              categories: floor ? undefined : [items[0].category],
+            },
+      )}
+      {solo(
+        items,
+        name,
+        term
+          ? undefined
+          : {
+              floor: levelName(items[0]),
+              categories: floor ? undefined : [items[0].category],
+            },
+      )}
     </>
   );
   if (!index.total) return null;
@@ -163,6 +195,7 @@ export function Tree({
             <button
               type="button"
               onClick={() => {
+                bim.comparison?.limit({});
                 bim.update(new Set());
                 search("");
               }}
@@ -174,7 +207,10 @@ export function Tree({
                 type="button"
                 key={k}
                 onClick={() =>
-                  only(all.filter((item) => c.includes(item.category)))
+                  only(
+                    all.filter((item) => c.includes(item.category)),
+                    { categories: c },
+                  )
                 }
               >
                 {
@@ -187,6 +223,7 @@ export function Tree({
               </button>
             ))}
           </div>
+          {bim.comparison && <Compare tool={bim.comparison} zh={zh} />}
           <input
             type="search"
             placeholder={hint}
@@ -205,12 +242,16 @@ export function Tree({
               (items, i) =>
                 items.length > 0 && (
                   <div key={i} className="bim-row">
-                    {eye(items, category(categories[i]))}
+                    {eye(items, category(categories[i]), {
+                      categories: [categories[i]],
+                    })}
                     <button
                       type="button"
                       className="bim-label"
                       title={t("Isolate ", "隔离 ") + category(categories[i])}
-                      onClick={() => only(items)}
+                      onClick={() =>
+                        only(items, { categories: [items[0].category] })
+                      }
                     >
                       <span>{category(categories[i])}</span>
                       <small>{items.length}</small>
@@ -275,6 +316,7 @@ export function Tree({
                         else n.delete(l.key);
                         collapse(n);
                       },
+                      true,
                     )}
                   </div>
                   {open &&
