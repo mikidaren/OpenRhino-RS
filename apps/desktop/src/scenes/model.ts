@@ -33,7 +33,7 @@ export type SceneData = Visibility & {
   fov?: number;
   sections?: { plane: ClippingPlaneConfig; enabled: Record<string, boolean> };
   style?: DisplayMode;
-  sun?: { state: SunStudyState; lighting: RhinoOptionsState["render"] & { physicalSun?: import("../render/solar").Solar } };
+  sun?: { state: SunStudyState; lighting: RhinoOptionsState["render"] & { physicalSun?: import("../render/solar").Solar; designOptions?: import("./options").DesignOption[] } };
   axes?: CPlaneState;
   sky?: { sky: string; visible: boolean };
   lights?: SceneLight[];

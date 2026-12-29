@@ -1,3 +1,4 @@
+import type { OptionState, Selection } from "./options";
 import { useState, useRef, useEffect, useMemo, type MutableRefObject } from "react";
 import type { Tomo3DNamedView as View, RenderViewSettings } from "../core/projectIO";
 import type { CameraSource } from "../render/studio";
@@ -115,6 +116,18 @@ export function useScenes(o: Inputs) {
       commit(next);
     }
   }
+  const [selection, preview] = useState<Selection>({});
+  const [past, remember] = useState<OptionState[]>([]);
+  useEffect(() => { preview({}); remember([]); }, [o.session]);
+  const optionState: OptionState = { ...selection, items: o.capture().sun?.lighting.designOptions ?? [] };
+  function setOptionState(next: OptionState, undo = false) {
+    remember(prev => undo ? prev.slice(0,-1) : [...prev.slice(-19), optionState]);
+    preview({left:next.left, right:next.right});
+    if (optionState.items !== next.items) {
+      const sun = o.capture().sun!;
+      o.apply({mask:["sun"],sun:{...sun,lighting:{...sun.lighting,designOptions:next.items}}});
+    }
+  }
   const current = views.find((v) => v.id === active);
   function patch(v: View, data: Partial<SceneData>, name = v.name) {
     const scene = { mask: keys.filter((k) => enabled(v, k)), ...v.scene, ...data };
@@ -216,6 +229,8 @@ export function useScenes(o: Inputs) {
       height: model?.height,
       fov: model?.fov,
     };
+    // The option library belongs to the project, never to a camera.
+    if (scene.sun) scene.sun = {...scene.sun,lighting:{...scene.sun.lighting,designOptions:undefined}};
     const id = old?.id ?? crypto.randomUUID();
     const view: View = {
       id,
@@ -260,7 +275,8 @@ export function useScenes(o: Inputs) {
       const s = v.scene;
       if (enabled(v, "sky") && (s?.sky || v.render)) restoreEnvironment((s?.sky ?? v.render)!);
       if (s) {
-        o.apply(s);
+        o.apply(s.sun ? {...s, sun:{...s.sun,lighting:{...s.sun.lighting,
+          designOptions:o.capture().sun?.lighting.designOptions}}} : s);
         if (enabled(v, "layers") || enabled(v, "objects")) {
           const base = documentVisibility();
           setVisibility((prev) => {
@@ -312,6 +328,8 @@ export function useScenes(o: Inputs) {
   }
   return {
     views,
+    options: {state:optionState, change:setOptionState, visibility:snapshot,
+      undo:past.length ? () => setOptionState(past[past.length-1],true) : undefined},
     current,
     zh,
     open: o.open,
