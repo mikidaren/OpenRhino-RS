@@ -55,9 +55,10 @@ fn encode(x: Vec3, settings: &[f32; 8], highlights: f32) -> Vec3 {
     let y = film.clamp(Vec3::ZERO, Vec3::ONE);
     let luma = y.dot(Vec3::new(0.2126, 0.7152, 0.0722));
     let color = Vec3::splat(luma).lerp(y, settings[5]);
+    // Round the transfer function once to f32 before 8-bit quantization on native and WASM.
     ((color - 0.18) * settings[4] + 0.18)
         .clamp(Vec3::ZERO, Vec3::ONE)
-        .powf(1. / 2.2)
+        .map(|v| (v as f64).powf(1. / 2.2) as f32)
 }
 struct Pixel {
     alpha: f32,
@@ -100,8 +101,11 @@ pub struct Still {
 }
 impl Still {
     fn environment(&self, d: Vec3) -> Vec3 {
-        let u = (0.5 + d.y.atan2(d.x) / TAU) * self.stride as f32 - 0.5;
-        let v = ((0.5 - d.z.clamp(-1., 1.).asin() / PI) * self.sky_height as f32 - 0.5).max(0.);
+        // Keep HDRI sample coordinates stable across native and WASM math implementations.
+        let longitude = (d.y as f64).atan2(d.x as f64) as f32;
+        let latitude = (d.z.clamp(-1., 1.) as f64).asin() as f32;
+        let u = (0.5 + longitude / TAU) * self.stride as f32 - 0.5;
+        let v = ((0.5 - latitude / PI) * self.sky_height as f32 - 0.5).max(0.);
         let x = (u.floor() as isize).rem_euclid(self.stride as isize) as usize;
         let y = v as usize;
         let texel = |i: usize, j: usize| {

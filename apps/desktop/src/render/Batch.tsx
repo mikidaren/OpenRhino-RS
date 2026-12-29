@@ -1,6 +1,7 @@
 import { skies as environments } from "./RenderSky";
 import { MatrixOptions } from "./MatrixOptions";
-import { matrix, styles, type FrameTask } from "./matrix";
+import { solarAngles, type Solar } from "./solar";
+import { study, matrix, styles, type FrameTask } from "./matrix";
 import { contactSheet, type Tile, type Layout } from "./sheet";
 import { packFixtures, sceneFixtures } from "./fixtures";
 import { finishAtlas } from "../materials/mapping";
@@ -10,13 +11,19 @@ import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
 import type { Scenes } from "../scenes/useScenes";
 import { enabled } from "../scenes/model";
 import { currentEnvironment } from "../viewport/hdri";
-import { fullMeshes, releaseProjectionCache, type Context, type ProjectionCache } from "../tomoAsset/workspace";
+import {
+  fullMeshes,
+  releaseProjectionCache,
+  type Context,
+  type ProjectionCache,
+} from "../tomoAsset/workspace";
 import { Studio, start } from "./studio";
 import type { Source } from "./scene";
 import type { Atmosphere } from "./atmosphere";
 import { PreviewSession, tracePng } from "./trace";
 import { participants, pngName, sceneAtmosphere, sceneShot } from "./sequence";
 type Props = {
+  solar?: Solar;
   views: Scenes["views"];
   zh: boolean;
   studio: Studio;
@@ -33,7 +40,7 @@ type Props = {
 };
 
 async function sequence(
-  { studio, zh, trace, width, source, assets, atmosphere, spp, denoise, transparent, lights }: Props,
+  { studio, solar, zh, trace, width, source, assets, atmosphere, spp, denoise, transparent, lights }: Props,
   tasks: FrameTask[],
   layout: Layout | undefined,
   signal: AbortSignal,
@@ -41,6 +48,9 @@ async function sequence(
 ) {
   const base = studio.shot(),
     sky = currentEnvironment();
+  // Freeze the linked modelling camera, including its orthographic frustum, for all four times.
+  const pane = tasks[0]?.solar && studio.sync ? studio.source() : undefined;
+  const linked = pane && { ...pane, camera: pane.camera.clone(), target: pane.target.clone() };
   const canvas = document.createElement("canvas");
   const { clientWidth: w, clientHeight: h } = studio.canvas;
   canvas.style.cssText = `position:fixed;left:-20000px;top:0;width:${w}px;height:${h}px;visibility:hidden`;
@@ -55,13 +65,14 @@ async function sequence(
     output = new Studio(
       canvas,
       gpu,
-      () => undefined,
+      () => linked,
       (err) => {
         throw Error(err);
       },
       studio.atlas,
     );
     cancelAnimationFrame(output.raf);
+    output.sync = !!linked;
     output.frameRatio = studio.frameRatio;
     output.style = studio.style;
     output.stroke = studio.stroke;
@@ -72,7 +83,7 @@ async function sequence(
     let visibility: string | undefined;
     let previous: Source["furniture"];
     let environment: string | undefined;
-    for (const [index, { view: v, light, style, label }] of tasks.entries()) {
+    for (const [index, { view: v, light, style, label, solar: time }] of tasks.entries()) {
       signal.throwIfAborted();
       output.style = style;
       const mode = styles(zh)[style];
@@ -113,8 +124,11 @@ async function sequence(
         }
       }
       const visible = JSON.stringify([layers, objects, meshHidden]);
-      if (visible !== visibility || previous?.length !== furniture?.length ||
-          furniture?.some((mesh, i) => mesh !== previous?.[i])) {
+      if (
+        visible !== visibility ||
+        previous?.length !== furniture?.length ||
+        furniture?.some((mesh, i) => mesh !== previous?.[i])
+      ) {
         output.update({ ...source, hidden: meshHidden, sceneVisibility: { layers, objects }, furniture });
         visibility = visible;
         previous = furniture;
@@ -137,12 +151,14 @@ async function sequence(
       output.visible = env.visible;
       const metres = source.view ? 1 : (assets?.unit ?? 1);
       const tone = sceneAtmosphere(v, atmosphere);
-      output.setAtmosphere(light ? { ...tone, ...light.atmosphere } : tone, metres);
+      const sun = time ?? (enabled(v, "sun") ? v.scene?.sun?.lighting.physicalSun : solar);
       output.setFixtures(packFixtures(sceneFixtures(v, lights ?? [])));
       const shot = sceneShot(base, v, w / h);
       if (light) Object.assign(shot, { ev: light.ev, altitude: light.altitude, azimuth: light.azimuth });
+      else if (sun) Object.assign(shot, solarAngles(sun));
       const { eye, target, ...settings } = shot;
       Object.assign(output, settings);
+      output.setAtmosphere(light ? { ...tone, ...light.atmosphere } : tone, metres);
       output.camera.position.fromArray(eye);
       output.controls.target.fromArray(target);
       output.controls.update();
@@ -201,7 +217,7 @@ export function Batch(props: Props) {
   const job = useRef<AbortController>();
   const [progress, set] = useState("");
   useEffect(() => () => job.current?.abort(), []);
-  async function run(board = false) {
+  async function run(format?: Layout, queue = tasks) {
     if (job.current) {
       job.current.abort();
       return;
@@ -210,7 +226,7 @@ export function Batch(props: Props) {
     job.current = current;
     set(zh ? "准备机位…" : "Preparing…");
     try {
-      await sequence(props, tasks, board ? layout : undefined, current.signal, set);
+      await sequence(props, queue, format, current.signal, set);
     } catch (error) {
       if (!current.signal.aborted) props.report(String(error));
     } finally {
@@ -232,9 +248,17 @@ export function Batch(props: Props) {
             " · " +
             (trace ? (zh ? "光追" : "Path") : zh ? "实时" : "Live")}
       </button>
-      <button disabled={!tasks.length || !!progress} onClick={() => run(true)}>
+      <button disabled={!tasks.length || !!progress} onClick={() => run(layout)}>
         {zh ? "导出汇报图板" : "Contact sheet"} · PNG
       </button>
+      {props.solar && (
+        <button
+          disabled={!!progress}
+          onClick={() => run("2x2", study(props.studio.shot(), props.studio.style, props.solar!, zh))}
+        >
+          {zh ? "一日日照图板" : "Daylight study"} · PNG
+        </button>
+      )}
       <small role="status">
         {progress || (zh ? "按参与漫游的机位顺序导出 PNG 压缩包" : "PNG archive in tour order")}
       </small>
