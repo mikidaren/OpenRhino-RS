@@ -52,7 +52,9 @@ async function sequence(
     );
     cancelAnimationFrame(output.raf);
     output.frameRatio = studio.frameRatio;
-    output.clay = studio.clay;
+    output.style = studio.style;
+    output.stroke = studio.stroke;
+    output.previewEdges = false;
     const settingsTrace = { spp, denoise, transparent, preview: document.createElement("canvas") };
     const files: Record<string, Uint8Array> = {};
     let environment: string | undefined;
@@ -100,7 +102,7 @@ async function sequence(
       if (trace) output.draw(performance.now());
       const blob = trace
         ? await tracePng(output.snapshot(width), signal, progress, settingsTrace)
-        : await output.png(width);
+        : await output.png(width, output.frameRatio, signal);
       files[name] = new Uint8Array(await blob.arrayBuffer());
     }
     signal.throwIfAborted();

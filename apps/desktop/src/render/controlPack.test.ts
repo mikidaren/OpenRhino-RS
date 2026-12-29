@@ -12,7 +12,7 @@ it("freezes camera, presentation and grade before asynchronous pass capture", as
   const camera = new PerspectiveCamera();
   camera.position.set(1, 2, 3);
   const studio = {
-    current: camera, center: new Vector3(), radius: 5, clay: true,
+    current: camera, center: new Vector3(), radius: 5, style: 1,
     shot: () => shot, snapshot: () => ({ width: 1920, height: 1080, params }),
     scene: { segments: () => new Float32Array(), labels: new Uint32Array() },
     guideMask: () => undefined,
@@ -21,7 +21,7 @@ it("freezes camera, presentation and grade before asynchronous pass capture", as
     format: "16:9", sky: shot.sky, metresPerUnit: 0.001, atmosphere, spp: 16, denoise: true, transparent: true,
   });
   camera.position.set(4, 5, 6);
-  studio.clay = false;
+  studio.style = 0;
   atmosphere.kelvin = 4000;
   expect(frame.camera).toMatchObject({
     eye: [1, 2, 3], activeImage: "Clay.png", preset: shot.name[1], atmosphere: shot.atmosphere,

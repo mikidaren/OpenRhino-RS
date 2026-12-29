@@ -86,7 +86,8 @@ pub struct Still {
     exposure: f32,
     visible: bool,
     transparent: bool,
-    clay: bool,
+    style: u8,
+    metres: f32,
     aperture: f32,
     focus: f32,
 }
@@ -136,9 +137,23 @@ impl Still {
             maps: &self.atlas[self.asset_base * FINISH_BYTES..],
         })
     }
+    fn model_tint(&self, pos: Vec3) -> Vec3 {
+        let p = pos * self.metres;
+        match self.style {
+            2 => {
+                let phase = 33. * p.z + 9. * p.y + 1.7 * (2. * p.x + p.y).sin();
+                Vec3::new(0.78, 0.53, 0.29) * (0.94 + 0.06 * phase.sin())
+            }
+            3 => {
+                let grain = (42. * p.x + 17. * p.y).sin() * (31. * p.z - 28. * p.y).sin();
+                Vec3::new(0.59, 0.57, 0.53) * (1. + 0.035 * grain)
+            }
+            _ => Vec3::splat(0.76),
+        }
+    }
     fn albedo(&self, hit: &bvh::Hit<'_>) -> Vec3 {
         let f = hit.face;
-        if self.clay && f.alpha >= 0.999 { return Vec3::splat(0.76); }
+        if self.style != 0 && f.alpha >= 0.999 { return self.model_tint(Vec3::ZERO); }
         let base = f.base + f.color_delta[0] * hit.weights.y + f.color_delta[1] * hit.weights.z;
         if self.tiles.is_empty() {
             return base;
@@ -157,7 +172,7 @@ impl Still {
         base * finish::sample(&self.atlas[slot * FINISH_BYTES..], u, v)
     }
     fn emitted(&self, triangle: usize) -> Vec3 {
-        if self.clay || self.emitters.is_empty() {
+        if self.style != 0 || self.emitters.is_empty() {
             Vec3::ZERO
         } else {
             Vec3::from_slice(&self.emitters[triangle * 3..])
@@ -189,13 +204,17 @@ impl Still {
             };
             let f = hit.face;
             light += throughput * self.emitted(f.index);
-            let (n, surface_rough) = if self.clay {
+            let (n, surface_rough) = if self.style != 0 {
                 (hit.normal, 0.84)
             } else {
                 self.detail.shade(&hit, &self.tiles)
             };
             let pos = p + d * hit.distance;
-            let base = self.albedo(&hit);
+            let base = if self.style >= 2 && f.alpha >= 0.999 {
+                self.model_tint(pos)
+            } else {
+                self.albedo(&hit)
+            };
             let cos = (-n.dot(d)).clamp(0., 1.);
             let reflect = d + 2. * cos * n;
             if f.alpha < 0.999 {
@@ -211,9 +230,9 @@ impl Still {
                 }
             } else {
                 backdrop = 0.;
-                let metal = if self.clay { 0. } else { f.metal };
+                let metal = if self.style != 0 { 0. } else { f.metal };
                 let roughness = surface_rough;
-                if self.clay && depth == 0 {
+                if self.style != 0 && depth == 0 {
                     let ao = self.contact(pos + self.scene.epsilon * n, n, rng);
                     throughput *= 1. - 0.5 * ao;
                 }
@@ -375,7 +394,8 @@ impl Still {
             exposure: params[19],
             transparent: false,
             visible: params[20] > 0.,
-            clay: params.get(28).copied().unwrap_or_default() > 0.,
+            style: params.get(28).copied().unwrap_or_default() as u8,
+            metres: params.get(29).copied().unwrap_or(1.),
             width: params[21] as usize,
             height: params[22] as usize,
             aperture: params[23] * 0.0005,
@@ -600,7 +620,7 @@ fn emissive_surface_lights_a_receiver_and_clay_disables_emission() {
     assert!(panel.x >= 3.);
     assert!(receiver.x > 1. && receiver.x > receiver.y * 5.);
     assert_eq!(receiver.z, 0.);
-    still.clay = true;
+    still.style = 1;
     assert_eq!(measure(&still, Vec3::Z), Vec3::ZERO);
     assert_eq!(measure(&still, -Vec3::Z), Vec3::ZERO);
 }

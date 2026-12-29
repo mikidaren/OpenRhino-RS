@@ -1,3 +1,4 @@
+import { edgeLayer, inkedPng, type Stroke } from "./edgeOverlay";
 import { finishBytes } from "../materials/placement";
 import { liveDetailGains, liveDetailMaps } from "../materials/liveDetail";
 import { watchFinishDetail } from "../materials/detailSettings";
@@ -16,7 +17,7 @@ interface GPU {
   grade(values: Float32Array): void;
   upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, maps: Uint8Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array, assetBase: number): void;
-  draw(w: number, h: number, params: Float32Array, moving: boolean, clay:boolean): void;
+  draw(w: number, h: number, params: Float32Array, moving: boolean, style: number, metres: number): void;
   free(): void;
 }
 interface Module {
@@ -129,7 +130,30 @@ export class Studio {
   sample = 0;
   aperture = 0;
   focus = 10;
-  clay = false;
+  style = 0;
+  stroke?: Stroke;
+  previewEdges = true;
+  private metres = 1;
+  private ink?: HTMLCanvasElement;
+  private inkJob?: AbortController;
+  private clearInk() {
+    this.inkJob?.abort();
+    this.ink?.remove();
+    this.ink = undefined;
+  }
+  private async previewInk(width: number) {
+    const job = new AbortController();
+    this.inkJob = job;
+    try {
+      const ink = await edgeLayer(this.frameInput(width, 0), job.signal);
+      if (!ink || job.signal.aborted) return;
+      this.ink = ink;
+      ink.className = "tr-edge-overlay";
+      this.canvas.after(ink);
+    } catch (e) {
+      if (!job.signal.aborted) this.error(String(e));
+    }
+  }
   walking = false;
   keys = new Set<string>();
   tick = 0;
@@ -174,6 +198,7 @@ export class Studio {
     this.dirty = true;
   }
   setAtmosphere(value: Atmosphere, metres: number) {
+    this.metres = metres;
     this.grading = coefficients(value, metres);
     this.gpu.grade(this.grading);
     this.dirty = true;
@@ -373,6 +398,10 @@ export class Studio {
     if (this.sample >= (moving ? 1 : samples)) return;
     if (c.width !== w) c.width = w;
     if (c.height !== h) c.height = h;
+    if (this.sample === 0 && !exportWidth) {
+      this.clearInk();
+      if (this.previewEdges && this.stroke && !moving) void this.previewInk(w);
+    }
     const r = this.radius;
     const sun = this.sunDirection();
     const light = new T.OrthographicCamera(-r, r, r, -r, r * 0.5, r * 3.5);
@@ -412,7 +441,7 @@ export class Studio {
           1 / (this.sample + 1),
         ]),
         moving && !exportWidth,
-        this.clay,
+        this.style, this.metres,
       );
     }
     this.dirty = !!exportWidth;
@@ -448,6 +477,9 @@ export class Studio {
   }
   snapshot(width: number,ratio=this.frameRatio) {
     this.draw(performance.now());
+    return this.frameInput(width, ratio);
+  }
+  private frameInput(width: number, ratio: number) {
     const height = this.outputHeight(width,ratio);
     const cam = cropped(this.current,this.canvas.clientWidth/this.canvas.clientHeight,ratio);
     const inv = project(cam).invert();
@@ -462,11 +494,12 @@ export class Studio {
       cam instanceof T.PerspectiveCamera ? this.aperture : 0,
       this.focus,
       ...cam.getWorldDirection(new T.Vector3()).toArray(),
-      Number(this.clay),
+      this.style, this.metres,
     ]);
     return {
       width,
       height,
+      edges: this.stroke && { stroke: this.stroke, mask: this.guideMask(), segments: this.scene.segments() },
       grading: this.grading,
       fixtures: this.fixtures,
       vertices: this.vertices,
@@ -479,14 +512,17 @@ export class Studio {
       params,
     };
   }
-  png(width: number,ratio=this.frameRatio) {
+  async png(width: number,ratio=this.frameRatio, signal = new AbortController().signal) {
     this.outputHeight(width,ratio);
     this.draw(performance.now(), width,ratio);
-    return new Promise<Blob>((resolve, reject) =>
+    const input = this.frameInput(width, ratio);
+    const blob = await new Promise<Blob>((resolve, reject) =>
       this.canvas.toBlob((b) => (b ? resolve(b) : reject(Error("PNG")))),
     );
+    return inkedPng(blob, input, signal);
   }
   dispose() {
+    this.clearInk();
     cancelAnimationFrame(this.raf);
     this.controls.dispose();
     this.scene.dispose();

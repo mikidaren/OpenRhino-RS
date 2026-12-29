@@ -223,7 +223,7 @@ export default function RenderPane({
       const ratio=aspectOf(format);
       const blob = trace
         ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,transparent,preview:preview.current!})
-        : await studio!.png(width,ratio);
+        : await studio!.png(width,ratio,current.signal);
       if(current.signal.aborted)return;
       const a = document.createElement("a");
       a.download = trace ? "TOMO-Path.png" : "TOMO-Render.png";

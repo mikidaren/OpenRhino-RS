@@ -1,5 +1,6 @@
 import { detailLayers } from "../materials/detailLayers";
-export type TraceInput = {
+import { inkedPng, type EdgeInput } from "./edgeOverlay";
+export type TraceInput = EdgeInput & {
   url: string;
   grading: Float32Array;
   fixtures: Float32Array;
@@ -41,7 +42,7 @@ export async function tracePng(
       ? 1
       : Math.min(4, Math.max(1, navigator.hardwareConcurrency - 1));
   try {
-    return await new Promise<Blob>((resolve, reject) => {
+    const blob = await new Promise<Blob>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       let next = 0,
         done = 0;
@@ -49,7 +50,7 @@ export async function tracePng(
         if (next >= height) return;
         const rows = Math.min(Math.max(8, Math.min(32, Math.floor(2097152 / (width * spp)))), height - next);
         worker.postMessage({
-          input: init ? input : undefined,
+          input: init ? { ...input, edges: undefined } : undefined,
           detail: init ? detail : undefined,
           start: next,
           rows,
@@ -81,6 +82,7 @@ export async function tracePng(
         dispatch(worker, true);
       }
     });
+    return inkedPng(blob, input, signal);
   } finally {
     workers.forEach((worker) => worker.terminate());
   }

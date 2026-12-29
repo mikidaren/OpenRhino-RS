@@ -3,6 +3,8 @@ import { presets, type Atmosphere } from "./atmosphere";
 import { tracePng, type TraceInput } from "./trace";
 import type { Studio } from "./studio";
 
+const styleFiles = ["Color.png", "Clay.png", "Basswood.png", "Plaster.png"];
+
 export type PackSettings = Readonly<{
   format: string;
   sky: string;
@@ -39,7 +41,7 @@ function cameraRecord(studio: Studio, input: TraceInput, settings: PackSettings)
     normals: "RGB = (XYZ + 1) / 2, view axes right/up/toward camera, black background",
     focalLengthMm: shot.mm, vertical: shot.vertical, focus: shot.focus,
     apertureMm: 0, sourceApertureMm: params[23],
-    activeImage: studio.clay ? "Clay.png" : "Color.png",
+    activeImage: styleFiles[studio.style],
     sky, skyVisible: studio.visible, preset: preset?.name[1] ?? "Custom",
     atmosphere: { ...atmosphere }, altitude: shot.altitude, azimuth: shot.azimuth, ev: shot.ev,
   };
@@ -51,7 +53,7 @@ export function controlFrame(studio: Studio, width: number, settings: PackSettin
   return {
     input, camera: cameraRecord(studio, input, settings),
     far: studio.current.position.distanceTo(studio.center) + studio.radius,
-    segments: studio.scene.segments(), labels: studio.scene.labels, mask: studio.guideMask(),
+    segments: input.edges?.segments ?? studio.scene.segments(), labels: studio.scene.labels, mask: studio.guideMask(),
   };
 }
 
@@ -96,13 +98,16 @@ export async function captureRenderControlPack(
   const { input, camera } = frame;
   const files = await guideFiles(frame, signal, p => progress(Math.floor(p / 5)));
   const preview = document.createElement("canvas");
-  for (const [index, name] of ["Color.png", "Clay.png"].entries()) {
+  const styles = [0, 1];
+  if (input.params[28] > 1) styles.push(input.params[28]);
+  for (const [index, style] of styles.entries()) {
+    const name = styleFiles[style];
     signal.throwIfAborted();
     const params = input.params.slice();
     params[23] = 0; // Pinhole registration with centre-sampled guides.
-    params[28] = index;
-    const image = await tracePng({ ...input, params }, signal,
-      p => progress(20 + index * 40 + Math.floor(p * 0.4)),
+    params[28] = style;
+    const image = await tracePng({ ...input, edges: undefined, params }, signal,
+      p => progress(20 + Math.floor((index + p / 100) * 80 / styles.length)),
       { preview, spp: camera.spp, transparent: camera.transparent, denoise: camera.denoise });
     files[name] = new Uint8Array(await image.arrayBuffer());
   }
