@@ -1,5 +1,6 @@
 import { Trash2 } from "lucide-react";
 import { previewTexture, readTexture } from "./localTexture";
+import { PbrImport } from "./PbrImport";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { LibraryTexture, TextureLibrary } from "./textureLibrary";
 import "./library.css";
@@ -35,7 +36,7 @@ export function TextureShelf({
   const [pending, confirmRemoval] = useState<string>();
   const tr = (cn: string, en: string) => (zh ? cn : en);
   const visible = [...images.values()].filter((image) =>
-    image.name.toLowerCase().includes(query.trim().toLowerCase()),
+    !image.companion && image.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const selected = pending && images.get(pending);
   useEffect(() => {
@@ -99,6 +100,11 @@ export function TextureShelf({
         {ruler}
         <span>{visible.length}</span>
       </div>
+      <PbrImport zh={zh} report={report} save={async tile => {
+        await library.add([tile]);
+        search("");
+        choose(tile);
+      }} />
       {calibration}
       {message && <small role="status">{message}</small>}
       <div className="fl-items">

@@ -134,6 +134,7 @@ impl Still {
     fn cast(&self, p: Vec3, d: Vec3) -> Option<bvh::Hit<'_>> {
         self.scene.cast_masked(p, d, Masks {
             tiles: &self.tiles,
+            finishes: &self.atlas[..self.asset_base * FINISH_BYTES],
             maps: &self.atlas[self.asset_base * FINISH_BYTES..],
         })
     }
@@ -204,8 +205,8 @@ impl Still {
             };
             let f = hit.face;
             light += throughput * self.emitted(f.index);
-            let (n, surface_rough) = if self.style != 0 {
-                (hit.normal, 0.84)
+            let (n, surface_rough, metal) = if self.style != 0 {
+                (hit.normal, 0.84, 0.)
             } else {
                 self.detail.shade(&hit, &self.tiles)
             };
@@ -230,7 +231,6 @@ impl Still {
                 }
             } else {
                 backdrop = 0.;
-                let metal = if self.style != 0 { 0. } else { f.metal };
                 let roughness = surface_rough;
                 if self.style != 0 && depth == 0 {
                     let ao = self.contact(pos + self.scene.epsilon * n, n, rng);

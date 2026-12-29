@@ -186,7 +186,7 @@ fn mask_skips_front_face_before_committing_nearest_distance() {
         row[3] = 255;
     }
     let hit = |tiles: &[f32]| {
-        scene.cast_masked(Vec3::ZERO, Vec3::Z, super::Masks { tiles, maps: &maps }).unwrap().face.index
+        scene.cast_masked(Vec3::ZERO, Vec3::Z, super::Masks { tiles, maps: &maps, finishes: &[] }).unwrap().face.index
     };
     assert_eq!(hit(&tiles), 0); // equal to cutoff is covered
     tiles[12] = 0.5;

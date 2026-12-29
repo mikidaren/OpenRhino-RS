@@ -80,6 +80,7 @@ pub(super) fn uv_wrap(coordinate: f32, mode: f32) -> f32 {
 pub(crate) struct Masks<'a> {
     pub tiles: &'a [f32],
     pub maps: &'a [u8],
+    pub finishes: &'a [u8],
 }
 
 impl Masks<'_> {
@@ -88,12 +89,27 @@ impl Masks<'_> {
         let t = &self.tiles[index * crate::TILE_STRIDE..];
         if t[9] == 0. { return true; }
         let factor = weights.dot(Vec3::from_slice(&t[10..]));
-        if t[0] >= 0. { return factor >= t[9]; }
-        let layer = &self.maps[((-t[0]) as usize - 1) * crate::FINISH_BYTES..];
+        if t[0] == 0. { return factor >= t[9]; }
+        let layer = if t[0] > 0. {
+            let offset = (t[0] as usize - 1) * crate::FINISH_BYTES;
+            let Some(layer) = self.finishes.get(offset..offset+crate::FINISH_BYTES) else { return factor >= t[9] };
+            layer
+        } else {
+            &self.maps[((-t[0]) as usize - 1) * crate::FINISH_BYTES..]
+        };
         let (x, right, tx) = axis(uv_wrap(weights.dot(Vec3::new(t[1], t[3], t[5])), t[7]));
-        let (y, bottom, ty) = axis(uv_wrap(weights.dot(Vec3::new(t[2], t[4], t[6])), t[8]));
-        let alpha = |i, j| layer[4 * (j * SIDE + i) + 3] as f32 / 255.;
-        let row = |j| alpha(x,j) * (1. - tx) + alpha(right,j) * tx;
-        factor * (row(y) * (1. - ty) + row(bottom) * ty) >= t[9]
+        let v = weights.dot(Vec3::new(t[2], t[4], t[6]));
+        let (y, bottom, ty) = axis(if t[0] > 0. { -v } else { uv_wrap(v, t[8]) });
+        factor * alpha(layer, (x, right, tx), (y, bottom, ty)) >= t[9]
     }
+}
+
+pub(super) fn metal(layer: &[u8], u: f32, v: f32) -> f32 {
+    ((alpha(layer, axis(u), axis(v)) * 255. - 128.) / 127.).clamp(0., 1.)
+}
+
+fn alpha(layer: &[u8], (x, right, tx): (usize,usize,f32), (y, bottom, ty): (usize,usize,f32)) -> f32 {
+    let pixel = |i, j| layer[4 * (j * SIDE + i) + 3] as f32 / 255.;
+    let row = |j| pixel(x,j) * (1. - tx) + pixel(right,j) * tx;
+    row(y) * (1. - ty) + row(bottom) * ty
 }

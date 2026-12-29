@@ -41,7 +41,8 @@ struct ShadowVertex {
     return ShadowVertex(scene.light*vec4f(p,1.0),tile.x,tile.yz,mask.xyz,mask.w);
 }
 fn assetTexel(layer:f32, coord:vec2f, wrap:vec2f)->vec4f {
-    if layer>=0.0 {return vec4f(1.0);}
+    if layer>0.0 {return textureSampleLevel(finishes,finishSampler,coord*vec2f(1,-1),i32(layer)-1,0.0);}
+    if layer==0.0 {return vec4f(1.0);}
     let uv=vec2f(assetUV(coord.x,wrap.x),assetUV(coord.y,wrap.y));
     return textureSampleLevel(finishes,finishSampler,uv,i32(scene.presentation.y-layer)-1,0.0);
 }
@@ -209,6 +210,7 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     var n=normalize(select(-v.normal,v.normal,front));
     let clay=scene.presentation.x>0.5 && v.base.a>=0.999;
     var surfaceRoughness=v.finish.y;
+    var surfaceMetal=v.finish.x;
     let dx=dpdx(v.pos);
     let dy=dpdy(v.pos);
     let du=dpdx(v.uv);
@@ -217,9 +219,11 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     if texel.a*v.factor<v.uvWrap.z {discard;}
     if !clay && v.base.a>=0.999 && v.layer>0.0 && v.layer<=f32(textureDimensions(detailGains).x) {
         let slot=i32(v.layer)-1;
-        let gain=vec3f(textureLoad(detailGains,vec2i(slot,0),0).xyz)*0.01;
+        let response=textureLoad(detailGains,vec2i(slot,0),0);
+        let gain=vec3f(response.xyz)*0.01;
         if gain.x>0.0 || gain.y>0.0 {
-            let data=textureSampleLevel(detailMaps,detailSampler,v.uv*vec2f(1,-1),slot,0.0).rgb;
+            let data=textureSampleLevel(detailMaps,detailSampler,v.uv*vec2f(1,-1),slot,0.0);
+            if response.w>0u {surfaceMetal=clamp((data.a*255.0-128.0)/127.0,0.0,1.0);}
             surfaceRoughness+=gain.y*(data.z-gain.z);
             let orientation=sign(du.x*dv.y-du.y*dv.x);
             if gain.x>0.0 && orientation!=0.0 {
@@ -245,12 +249,8 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let sunlight=air.balanceSun.w*mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;
     var base=v.base.rgb;
-    if clay {base=modelTint(v.pos*scene.presentation.z);} else if v.layer<0.0 {
-        base*=texel.rgb;
-    } else if v.layer>0.0 {
-        base*=textureSampleLevel(finishes,finishSampler,v.uv*vec2f(1,-1),i32(v.layer)-1,0.0).rgb;
-    }
-    let metal=select(v.finish.x,0.0,clay);
+    if clay {base=modelTint(v.pos*scene.presentation.z);} else {base*=texel.rgb;}
+    let metal=select(surfaceMetal,0.0,clay);
     let rough=select(clamp(surfaceRoughness,0.09,1.0),0.84,clay);
     let f0=mix(vec3f(0.04),base,metal);
     let fresnel=f0+(1-f0)*pow(1-nv,5.0);

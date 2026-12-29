@@ -463,7 +463,7 @@ impl Renderer {
             })
             .collect();
     }
-    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8]) {
+    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8], finishes: &[u8]) {
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
         self.light_matrix = None;
@@ -481,7 +481,7 @@ impl Renderer {
         let emitters = emission::patches(vertices, emission);
         self.queue
             .write_buffer(&self.emitters, 0, bytemuck::cast_slice(&emitters));
-        let field = field::build(&vertices[..solid as usize * 12], crate::trace::finish::Masks { tiles, maps });
+        let field = field::build(&vertices[..solid as usize * 12], crate::trace::finish::Masks { tiles, maps, finishes });
         self.queue
             .write_buffer(&self.frame, 256, bytemuck::cast_slice(&field.origin_scale));
         self.queue.write_texture(

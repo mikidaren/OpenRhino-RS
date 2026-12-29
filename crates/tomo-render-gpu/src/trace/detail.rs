@@ -11,9 +11,9 @@ pub(super) struct Detail {
 }
 
 impl Detail {
-    pub fn shade(&self, hit: &Hit<'_>, tiles: &[f32]) -> (Vec3, f32) {
+    pub fn shade(&self, hit: &Hit<'_>, tiles: &[f32]) -> (Vec3, f32, f32) {
         let f = hit.face;
-        let unchanged = (hit.normal, f.rough);
+        let unchanged = (hit.normal, f.rough, f.metal);
         if self.layers.is_empty() || f.alpha < 0.999 {
             return unchanged;
         }
@@ -29,13 +29,16 @@ impl Detail {
         }
         let u = Vec3::new(t[1], t[3], t[5]);
         let v = Vec3::new(t[2], t[4], t[6]);
-        let pixels = &self.layers[(layer as usize - 1) * FINISH_BYTES..];
+        let pixels = &self.layers[(layer.abs() as usize - 1) * FINISH_BYTES..];
         let data = finish::linear_data(pixels, hit.weights.dot(u), -hit.weights.dot(v));
+        let metal = if layer < 0. {
+            finish::metal(pixels, hit.weights.dot(u), -hit.weights.dot(v))
+        } else { f.metal };
         let rough = (f.rough + variation * (data.z - mean)).clamp(0.04, 1.);
         let (du, dv) = (u - Vec3::splat(u.x), v - Vec3::splat(v.x));
         let det = du.y * dv.z - du.z * dv.y;
         if strength == 0. || det == 0. {
-            return (hit.normal, rough);
+            return (hit.normal, rough, metal);
         }
         // Solve dP/dU and dP/dV separately, preserving reflected UVs and
         // keeping rectangular tiles from stretching tangent-space slopes.
@@ -44,7 +47,7 @@ impl Detail {
         let xy = data.truncate() * 2. - glam::Vec2::ONE;
         let z = (1. - xy.length_squared()).max(0.).sqrt();
         let n = hit.normal * z + strength * (tangent * xy.x + bitangent * xy.y);
-        (n.normalize(), rough)
+        (n.normalize(), rough, metal)
     }
 }
 
@@ -62,12 +65,12 @@ fn signed_uv_axes_preserve_strength_and_linear_roughness() {
         settings: vec![1., 1., 0.5, 0.5],
     };
     for (u,v) in [(2.,1.),(-2.,1.),(2.,-1.)] {
-        let (n, r) = detail.shade(&hit, &[1., 0., 0., u, 0., 0., v]);
+        let (n, r, _) = detail.shade(&hit, &[1., 0., 0., u, 0., 0., v]);
         assert!((n.x - u.signum() * 0.6).abs() < 1e-5);
         assert!((n.y - v.signum() * 0.2).abs() < 1e-5);
         assert!((r - 0.35).abs() < 1e-5);
     }
-    let (rotated, _) = detail.shade(&hit, &[1., 0., 0., 0., -2., 1., 0.]);
+    let (rotated, _, _) = detail.shade(&hit, &[1., 0., 0., 0., -2., 1., 0.]);
     assert!(rotated.distance(Vec3::new(-0.2, 0.6, 0.6f32.sqrt())) < 1e-5);
-    assert_eq!(detail.shade(&hit, &[13., 0., 0., 1., 0., 0., 1.]), (hit.normal, 0.5));
+    assert_eq!(detail.shade(&hit, &[13., 0., 0., 1., 0., 0., 1.]), (hit.normal, 0.5, 0.));
 }

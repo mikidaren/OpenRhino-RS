@@ -117,7 +117,7 @@ export class Surfaces {
     const coord = new T.Vector2();
     for (const transparent of [false, true]) {
       for (const { mesh, group, m } of parts) {
-        const cutoff = m.alphaTest;
+        const cutoff = m.userData.tile?.masked ? 0.5 : m.alphaTest;
         if ((cutoff === 0 && m.opacity < 0.999) !== transparent) continue;
         const tile = m.userData.tile as PlacedFinish | undefined;
         const uv = tile && projection(tile);

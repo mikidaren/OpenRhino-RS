@@ -3,7 +3,7 @@ import { projection, type PlacedFinish } from "./placement";
 import * as T from "three";
 import { activeTextures, textures, type FinishTexture } from "./textures";
 
-import { bindDetail, shadeDetail } from "./surfaceDetail";
+import { bindDetail, shadeDetail, releaseDetail } from "./surfaceDetail";
 // Project in model metres. No edits to indexed geometry or kernel face order.
 const cache = new Map<string, T.Texture>();
 // Three reuses the compiled program when the same material is repainted.
@@ -52,7 +52,9 @@ export function mapSurface(mat: T.MeshStandardMaterial, t: PlacedFinish) {
         `
  vec3 axis=abs(cross(dFdx(tomoWorld),dFdy(tomoWorld)));
  vec2 plane=axis.z>=max(axis.x,axis.y)?tomoWorld.xy:(axis.y>axis.x?tomoWorld.xz:tomoWorld.yz);
- diffuseColor.rgb*=texture2D(tomoMap,(tomoUV*vec3(plane,1.)).xy).rgb/tomoMean;
+ vec4 finishSample=texture2D(tomoMap,(tomoUV*vec3(plane,1.)).xy);
+ if (tomoPbr && finishSample.a<0.5) discard;
+ diffuseColor.rgb*=finishSample.rgb/tomoMean;
  `,
       );
     shadeDetail(shader, mat);
@@ -67,6 +69,7 @@ let revision = "";
 
 export function clearLocalMaps() {
   for (const tile of activeTextures()) {
+    if (tile.detail) releaseDetail(tile.detail);
     cache.get(tile.id)?.dispose();
     cache.delete(tile.id);
   }
@@ -100,6 +103,7 @@ export async function packFinishes(entries: readonly Pick<FinishTexture, "url">[
   const pixels = new Uint8Array(entries.length * layerBytes);
   await Promise.all(
     entries.map(async ({ url }, slot) => {
+      if (!url) return;
       const img = new Image();
       img.src = url;
       await img.decode();

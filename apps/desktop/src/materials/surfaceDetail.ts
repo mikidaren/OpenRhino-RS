@@ -2,15 +2,20 @@ import { finishGain } from "./detailSettings";
 import * as T from "three";
 import { textures, type FinishTexture } from "./textures";
 
-// Only the built-in catalog has companion maps. A local image with the same
-// filename is a different material. One cached linear sampler per source.
+// Companion maps use linear sampling and are bound by source identity.
 const maps = new Map<string, T.Texture>();
+export function releaseDetail(url: string) {
+  maps.get(url)?.dispose();
+  maps.delete(url);
+}
 export function detailUrl(tile: FinishTexture) {
+  if (tile.detail) return tile.detail;
   const source = textures.find((t) => t.id === tile.id);
   return source && import.meta.env.BASE_URL + "finishes/detail/" + source.asset + ".webp";
 }
 
 type Detail = {
+  tomoPbr: { value: boolean };
   tomoDetail: { value: T.Texture | null };
   tomoDetailGain: { value: T.Vector3 };
 };
@@ -20,9 +25,10 @@ export function bindDetail(mat: T.MeshStandardMaterial, tile: FinishTexture) {
   const url = detailUrl(tile);
   let detail = bindings.get(mat);
   if (!detail) {
-    detail = { tomoDetail: { value: null }, tomoDetailGain: { value: new T.Vector3() } };
+    detail = { tomoPbr: { value: false }, tomoDetail: { value: null }, tomoDetailGain: { value: new T.Vector3() } };
     bindings.set(mat, detail);
   }
+  detail.tomoPbr.value = !!tile.detail;
   if (!url) {
     detail.tomoDetailGain.value = new T.Vector3();
     detail.tomoDetail.value = null;
@@ -45,17 +51,21 @@ export function shadeDetail(shader: Shader, mat: T.MeshStandardMaterial) {
   Object.assign(shader.uniforms, uniforms);
   const uv = shader.uniforms.tomoUV ? "(tomoUV*vec3(plane,1.)).xy" : "plane/tomoSize";
   shader.fragmentShader =
-    "uniform sampler2D tomoDetail; uniform vec3 tomoDetailGain;\n" +
+    "uniform bool tomoPbr; uniform sampler2D tomoDetail; uniform vec3 tomoDetailGain;\n" +
     shader.fragmentShader
       .replace(
         "#include <roughnessmap_fragment>",
         `
 #include <roughnessmap_fragment>
 vec2 detailUV=${uv};
-vec3 detailTexel=vec3(0.5,0.5,tomoDetailGain.z);
-if (tomoDetailGain.x>0. || tomoDetailGain.y>0.) detailTexel=texture2D(tomoDetail,detailUV).rgb;
+vec4 detailTexel=vec4(0.5,0.5,tomoDetailGain.z,1.);
+if (tomoDetailGain.x>0. || tomoDetailGain.y>0.) detailTexel=texture2D(tomoDetail,detailUV);
 roughnessFactor=clamp(roughnessFactor+tomoDetailGain.y*(detailTexel.b-tomoDetailGain.z),0.,1.);
 `,
+      )
+      .replace(
+        "#include <metalnessmap_fragment>",
+        "#include <metalnessmap_fragment>\nif (tomoPbr) metalnessFactor=clamp((detailTexel.a*255.-128.)/127.,0.,1.);",
       )
       .replace(
         "#include <normal_fragment_maps>",

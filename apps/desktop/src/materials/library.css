@@ -143,3 +143,7 @@
 .finish-library .fl-bar span {
   overflow-wrap: anywhere;
 }
+.fl-pbr { border: 1px dashed var(--line); padding: 6px; margin-block: 6px; }
+.fl-pbr small { display: block; color: var(--text-2); }
+.fl-pbr form label { display: flex; gap: 6px; align-items: center; margin-block: 5px; }
+.fl-pbr form select, .fl-pbr input[type="number"] { min-width: 0; flex: 1; }

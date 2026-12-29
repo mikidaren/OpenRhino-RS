@@ -15,7 +15,7 @@ interface GPU {
   finish_maps(pixels: Uint8Array): void;
   finish_gains(gains: Uint8Array): void;
   grade(values: Float32Array): void;
-  upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, maps: Uint8Array): void;
+  upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, maps: Uint8Array, finishes: Uint8Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array, assetBase: number): void;
   draw(w: number, h: number, params: Float32Array, moving: boolean, style: number, metres: number): void;
   free(): void;
@@ -203,6 +203,7 @@ export class Studio {
     this.gpu.grade(this.grading);
     this.dirty = true;
   }
+  private gainCount = liveDetailGains().length;
   private readonly stopDetail: () => void;
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -214,7 +215,8 @@ export class Studio {
     this.renderAtlas = atlas;
     this.gpu.grade(this.grading);
     const syncDetail = () => {
-      this.gpu.finish_gains(liveDetailGains());
+      const gains = liveDetailGains();
+      if (gains.length === this.gainCount) this.gpu.finish_gains(gains);
       this.dirty = true;
     };
     syncDetail();
@@ -227,6 +229,7 @@ export class Studio {
   }
   private emission = new Float32Array();
   private tiles: Float32Array = new Float32Array();
+  private solid = 0;
   private masked = false;
   private assetMaps: Uint8Array = new Uint8Array();
   private renderAtlas: Uint8Array;
@@ -239,7 +242,8 @@ export class Studio {
     this.tiles = tiles;
     this.emission = emission;
     this.masked = masked;
-    this.gpu.upload(data, solid, tiles, emission, masked ? assetMaps : new Uint8Array());
+    this.solid = solid;
+    this.gpu.upload(data, solid, tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array());
     if (this.assetMaps !== assetMaps) {
       this.assetMaps = assetMaps;
       this.rebuildAtlas();
@@ -251,9 +255,17 @@ export class Studio {
     }
     this.dirty = true;
   }
-  setAtlas(atlas: Uint8Array) {
+  async setAtlas(atlas: Uint8Array) {
     if (atlas === this.atlas) return;
+    const pending = liveDetailMaps();
+    const details = await pending;
+    if (pending !== liveDetailMaps() || this.disposed) return;
+    this.gpu.finish_maps(details);
+    const gains = liveDetailGains();
+    this.gainCount = gains.length;
+    this.gpu.finish_gains(gains);
     this.atlas = atlas;
+    if (this.masked) this.gpu.upload(this.vertices, this.solid, this.tiles, this.emission, this.assetMaps, atlas);
     this.rebuildAtlas();
   }
   private rebuildAtlas() {
@@ -473,7 +485,7 @@ export class Studio {
     return height;
   }
   guideMask() {
-    return this.masked ? { tiles: this.tiles, maps: this.assetMaps } : undefined;
+    return this.masked ? { tiles: this.tiles, maps: this.renderAtlas, assetBase: this.atlas.length / finishBytes } : undefined;
   }
   snapshot(width: number,ratio=this.frameRatio) {
     this.draw(performance.now());
@@ -521,7 +533,9 @@ export class Studio {
     );
     return inkedPng(blob, input, signal);
   }
+  private disposed = false;
   dispose() {
+    this.disposed = true;
     this.clearInk();
     cancelAnimationFrame(this.raf);
     this.controls.dispose();

@@ -15,13 +15,13 @@ import {
 } from "./library";
 import { TextureShelf } from "./TextureShelf";
 import { textureLibrary, type LibraryTexture } from "./textureLibrary";
-import { placeFinish, projectFinishes, textureById } from "./textures";
+import { placeFinish, librarySource, registerPbr, textureById } from "./textures";
 import "./library.css";
 
 function textureBrush(image: LibraryTexture): Brush {
   return {
     name: image.name,
-    textureId: image.id,
+    textureId: registerPbr(image),
     materialId: "default",
     color: "#ffffff",
     appearance: { metalness: 0, roughness: 0.65, opacity: 1 },
@@ -70,7 +70,7 @@ export function MaterialLibrary({
   const [source, pickSource] = useState<string>();
   const gauge = calibrating && textureById(source);
   const activeSource =
-    active?.textureId && (projectFinishes.get(active.textureId)?.source ?? active.textureId);
+    active?.textureId && (librarySource(active.textureId));
   const [query, search] = useState("");
   const [action, act] = useState<"add" | "rename" | "delete" | "edit">();
   const [name, draft] = useState("");
@@ -277,11 +277,11 @@ export function MaterialLibrary({
           inUse={
             new Set(
               project.flatMap((b) =>
-                b.textureId ? [projectFinishes.get(b.textureId)?.source ?? b.textureId] : [],
+                b.textureId ? [librarySource(b.textureId)] : [],
               ),
             )
           }
-          choose={(image) => (calibrating ? pickSource(image.id) : choose(textureBrush(image)))}
+          choose={(image) => (calibrating ? pickSource(registerPbr(image)) : choose(textureBrush(image)))}
           apply={!calibrating && apply ? (image) => apply(textureBrush(image)) : undefined}
         />
       ) : mode === "colors" ? (

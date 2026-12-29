@@ -134,7 +134,7 @@ export default function RenderPane({
         studio.update({ view, meshes, hidden, sceneVisibility, furniture:assetContext&&fullMeshes(assetContext) });
         const request = finishAtlas();
         request.then(data => {
-          if (live && request === finishAtlas()) studio.setAtlas(data);
+          if (live && request === finishAtlas()) return studio.setAtlas(data);
         }).catch(e => { if (live) fail(String(e)); });
       };
       update();
@@ -228,7 +228,7 @@ export default function RenderPane({
       if (trace) {
         progress(0);
       }
-      studio!.setAtlas(await finishAtlas());
+      await studio!.setAtlas(await finishAtlas());
       const ratio=aspectOf(format);
       current.signal.throwIfAborted();
       const image = trace
