@@ -4,6 +4,7 @@ use super::field::{self, SIDE};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
 mod fixtures;
+mod instances;
 
 #[wasm_bindgen]
 pub struct Renderer {
@@ -31,6 +32,8 @@ pub struct Renderer {
     history: History,
     panes: Option<(super::glass::Panes, Buffer)>,
     mesh: Option<Buffer>,
+    draws: Option<instances::Draws>,
+    proxy: bool,
     solid: u32,
     count: u32,
 }
@@ -121,6 +124,10 @@ fn pipeline(
         array_stride: 88,
         step_mode: VertexStepMode::Vertex,
         attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x2,4=>Float32x3,5=>Float32x3,6=>Float32x4],
+    }, VertexBufferLayout {
+        array_stride: 64,
+        step_mode: VertexStepMode::Instance,
+        attributes: &vertex_attr_array![7=>Float32x4,8=>Float32x4,9=>Float32x4,10=>Float32x4],
     }];
     let targets = [Some(ColorTargetState {
         format,
@@ -297,6 +304,8 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         panes: None,
         fixtures,
         mesh: None,
+        draws: None,
+        proxy: false,
         solid: 0,
         count: 0,
     };
@@ -463,7 +472,8 @@ impl Renderer {
             })
             .collect();
     }
-    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8], finishes: &[u8]) {
+    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8], finishes: &[u8], placements: &[f32]) {
+        let runs: Vec<_> = crate::instances::runs(placements).collect();
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
         self.light_matrix = None;
@@ -481,7 +491,7 @@ impl Renderer {
         let emitters = emission::patches(vertices, emission);
         self.queue
             .write_buffer(&self.emitters, 0, bytemuck::cast_slice(&emitters));
-        let field = field::build(&vertices[..solid as usize * 12], crate::trace::finish::Masks { tiles, maps, finishes });
+        let field = field::build(&vertices[..solid as usize * 12], &runs, crate::trace::finish::Masks { tiles, maps, finishes });
         self.queue
             .write_buffer(&self.frame, 256, bytemuck::cast_slice(&field.origin_scale));
         self.queue.write_texture(
@@ -494,6 +504,7 @@ impl Renderer {
             },
             self.field.size(),
         );
+        self.draws = None;
         self.mesh = (!vertices.is_empty()).then(|| {
             // Keep the acceleration structures on the original 12-float ABI.
             let mut stream = Vec::with_capacity(self.count as usize * 22);
@@ -512,6 +523,7 @@ impl Renderer {
                 stream.extend_from_slice(&tiles[tile + 7..tile + 10]);
                 stream.push(tiles[tile + 10 + i % 3]);
             }
+            self.draws = Some(instances::Draws::new(&self.device, solid, &runs, &mut stream));
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
                 contents: bytemuck::cast_slice(&stream),
@@ -572,7 +584,9 @@ impl Renderer {
         let mut cmd = self.device.create_command_encoder(&Default::default());
         // Camera changes do not invalidate light-space depth.
         let light: [f32; 16] = params[32..48].try_into().unwrap();
-        if self.light_matrix != Some(light) {
+        let proxy = moving && self.draws.as_ref().is_some_and(|d| d.has_proxy);
+        if self.light_matrix != Some(light) || self.proxy != proxy {
+            self.proxy = proxy;
             self.light_matrix = Some(light);
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
                 depth_stencil_attachment: clear(&self.shadow),
@@ -583,7 +597,7 @@ impl Renderer {
                 pass.set_bind_group(0, &self.view[3], &[]);
                 pass.set_bind_group(1, &self.images[3], &[]);
                 pass.set_vertex_buffer(0, mesh.slice(..));
-                pass.draw(0..self.solid, 0..1);
+                self.draws.as_ref().unwrap().opaque(&mut pass, proxy);
             }
         }
         {
@@ -622,7 +636,10 @@ impl Renderer {
                         pass.set_vertex_buffer(0, mesh.slice(..));
                     }
                 }
-                if i == 2 {
+                if i == 1 {
+                    self.draws.as_ref().unwrap().opaque(&mut pass, proxy);
+                } else if i == 2 {
+                    self.draws.as_ref().unwrap().identity(&mut pass);
                     let (_, indices) = self.panes.as_ref().unwrap();
                     pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
                     pass.draw_indexed(0..self.count - self.solid, 0, 0..1);

@@ -4,6 +4,7 @@ export type EdgeInput = {
   width: number;
   height: number;
   vertices: Float32Array;
+  placements?: Float32Array;
   params: Float32Array;
   edges?: {
     segments: Float32Array;
@@ -24,7 +25,7 @@ export async function edgeLayer(input: EdgeInput, signal: AbortSignal) {
       signal.addEventListener("abort", abort, { once: true });
       worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.lines);
       worker.onerror = e => reject(Error(e.message));
-      worker.postMessage({ width, height, params, vertices, url, ...edges });
+      worker.postMessage({ width, height, params, vertices, placements: input.placements, url, ...edges });
     });
     const canvas = document.createElement("canvas");
     canvas.width = width;

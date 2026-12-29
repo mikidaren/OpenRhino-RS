@@ -7,6 +7,7 @@ type Input = {
   url: string;
   params: Float32Array;
   vertices: Float32Array;
+  placements?: Float32Array;
   labels: Uint32Array;
   far: number;
   width: number;
@@ -17,7 +18,7 @@ self.onmessage = async ({ data }: MessageEvent<Input>) => {
     const { url, params, vertices, labels, far, width, height } = data;
     const api = await import(/* @vite-ignore */ url);
     await api.default();
-    const still = new api.Still(vertices, new Uint8Array(4), 1, params);
+    const still = api.Still.placed(vertices, new Uint8Array(4), 1, params, data.placements ?? new Float32Array());
     if (data.mask) still.textures(data.mask.tiles, data.mask.maps, data.mask.assetBase);
     if (data.stroke) {
       const lines = still.linework(data.segments, data.stroke.width);

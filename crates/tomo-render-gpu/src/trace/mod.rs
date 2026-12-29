@@ -374,11 +374,14 @@ fn transmission(f: &bvh::Triangle) -> Vec3 {
 impl Still {
     #[wasm_bindgen(constructor)]
     pub fn new(vertices: &[f32], sky: Vec<u8>, stride: usize, params: &[f32]) -> Self {
+        Self::placed(vertices, sky, stride, params, &[])
+    }
+    pub fn placed(vertices: &[f32], sky: Vec<u8>, stride: usize, params: &[f32], placements: &[f32]) -> Self {
         let inverse = Mat4::from_cols_slice(&params[..16]);
         let sun = Vec3::from_slice(&params[16..]);
         Self {
             atmosphere: [1., 1., 1., 1., 1., 1., 0., 0.],
-            scene: Scene::new(vertices),
+            scene: Scene::placed(vertices, placements),
             detail: detail::Detail::default(),
             atlas: vec![],
             asset_base: 0,

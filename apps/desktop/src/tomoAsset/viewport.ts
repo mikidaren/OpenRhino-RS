@@ -134,7 +134,22 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       group.clear();
       objects.clear();
     }
+    let navigating = false, hasProxy = false, settle = 0;
+    function navigation(event: WheelEvent | PointerEvent) {
+      if (!hasProxy || gizmo?.dragging || box || w.moving || w.armed ||
+          (event.type === "pointermove" && !event.buttons)) return;
+      if (!navigating) {
+        navigating = true;
+        redraw();
+      }
+      clearTimeout(settle);
+      settle = window.setTimeout(() => {
+        navigating = false;
+        redraw();
+      }, 180);
+    }
     function redraw() {
+      hasProxy = false;
       clear();
       const unselected: Instance[] = [];
       for (const i of visible(ctx!)) {
@@ -143,8 +158,9 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
           void w.load(i.id);
           continue;
         }
+        hasProxy ||= model.proxy !== model.root;
         if (w.selection.has(i.key) && !w.moving) {
-          const obj = display(model, i, ctx!.unit);
+          const obj = display(model, i, ctx!.unit, !navigating);
           objects.set(obj, [i]);
           add(obj, i);
           highlight = new T.Box3Helper(new T.Box3().setFromObject(obj), 0x009aff);
@@ -155,7 +171,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
           unselected.push(i);
         }
       }
-      for (const { object, owners } of cells.update(unselected, w.models, ctx!.unit)) {
+      for (const { object, owners } of cells.update(unselected, w.models, ctx!.unit, !navigating && !w.moving)) {
         objects.set(object, owners);
         group.add(object);
       }
@@ -382,6 +398,8 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       )
         stop(e);
     }
+    canvas.addEventListener("wheel", navigation, true);
+    canvas.addEventListener("pointermove", navigation, true);
     window.addEventListener("pointerup", endBox, true);
     window.addEventListener("pointercancel", endBox, true);
     window.addEventListener("pointerdown", down, true);
@@ -392,6 +410,9 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     window.addEventListener("keydown", keyboard, true);
     return () => {
       off();
+      clearTimeout(settle);
+      canvas.removeEventListener("wheel", navigation, true);
+      canvas.removeEventListener("pointermove", navigation, true);
       box?.clear();
       window.removeEventListener("pointerup", endBox, true);
       window.removeEventListener("pointercancel", endBox, true);

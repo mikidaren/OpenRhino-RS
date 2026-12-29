@@ -242,3 +242,18 @@ it("releases projected overrides on hide, edits and project switches without dis
   expect([released, buffers]).toEqual([3, 1]);
   expect(w.models.size).toBe(0);
 });
+
+it("changes only heavy cell geometry during navigation and restores the authored mesh", () => {
+  const root = new T.Group(), proxy = new T.Group();
+  const full = new T.SphereGeometry(), box = new T.BoxGeometry();
+  root.add(new T.Mesh(full));
+  proxy.add(new T.Mesh(box));
+  const models = new Map([[sample.id, { root, proxy, dimensions: [1,1,1] as [number,number,number], thumb: "" }]]);
+  const cells = new CellBatches();
+  const items = [sample, { ...sample, key: "second" }];
+  const draw = (idle: boolean) => cells.update(items, models, 1, idle)[0].object as T.InstancedMesh;
+  expect(draw(true).geometry).toBe(full);
+  expect(draw(false).geometry).toBe(box);
+  expect(draw(true).geometry).toBe(full);
+  cells.dispose();
+});

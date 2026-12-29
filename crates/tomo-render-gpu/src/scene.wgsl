@@ -37,8 +37,14 @@ struct ShadowVertex {
     @location(2) @interpolate(flat) mask: vec3f,
     @location(3) factor: f32,
 }
-@vertex fn depth(@location(0) p: vec3f, @location(4) tile:vec3f, @location(6) mask:vec4f) -> ShadowVertex {
-    return ShadowVertex(scene.light*vec4f(p,1.0),tile.x,tile.yz,mask.xyz,mask.w);
+struct Placement {
+    @location(7) x: vec4f,
+    @location(8) y: vec4f,
+    @location(9) z: vec4f,
+    @location(10) origin: vec4f,
+}
+@vertex fn depth(instance:Placement, @location(0) p: vec3f, @location(4) tile:vec3f, @location(6) mask:vec4f) -> ShadowVertex {
+    return ShadowVertex(scene.light*mat4x4f(instance.x,instance.y,instance.z,instance.origin)*vec4f(p,1.0),tile.x,tile.yz,mask.xyz,mask.w);
 }
 fn assetTexel(layer:f32, coord:vec2f, wrap:vec2f)->vec4f {
     if layer>0.0 {return textureSampleLevel(finishes,finishSampler,coord*vec2f(1,-1),i32(layer)-1,0.0);}
@@ -49,8 +55,11 @@ fn assetTexel(layer:f32, coord:vec2f, wrap:vec2f)->vec4f {
 @fragment fn depthMask(v:ShadowVertex) {
     if v.mask.z>0.0 && assetTexel(v.layer,v.uv,v.mask.xy).a*v.factor<v.mask.z {discard;}
 }
-@vertex fn model(@location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f,@location(6) uvWrap:vec4f)-> Vertex {
-    return Vertex(scene.vp*vec4f(p,1.0),p,n,c,f,tile.x,tile.yz,emission,uvWrap.xyz,uvWrap.w);
+@vertex fn model(instance:Placement, @location(0) p: vec3f,@location(1) n: vec3f,@location(2) c: vec4f,@location(3) f: vec2f,@location(4) tile:vec3f,@location(5) emission:vec3f,@location(6) uvWrap:vec4f)-> Vertex {
+    let world = mat4x4f(instance.x,instance.y,instance.z,instance.origin)*vec4f(p,1.0);
+    let x=instance.x.xyz; let y=instance.y.xyz; let z=instance.z.xyz;
+    let normal=mat3x3f(cross(y,z),cross(z,x),cross(x,y))*n;
+    return Vertex(scene.vp*world,world.xyz,normal,c,f,tile.x,tile.yz,emission,uvWrap.xyz,uvWrap.w);
 }
 @vertex fn sky(@builtin(vertex_index) i:u32)-> @builtin(position) vec4f {
     return vec4f(f32(i&1u)*4-1.0,f32(i>>1u)*4-1.0,1.0,1.0);

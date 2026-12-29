@@ -452,6 +452,7 @@ export function fullMeshes(ctx: Context) {
       display(model, i, ctx.unit, true).traverseVisible((o) => {
         if ("isMesh" in o) {
           o.userData.tomoAsset = i.key;
+          o.userData.motionProxy = model.root !== model.proxy;
           meshes.push(o as Mesh);
         }
       });
