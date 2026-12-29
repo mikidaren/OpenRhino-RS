@@ -174,3 +174,36 @@ fn library_wrong_live_revision_preview_and_unknown_document_are_not_save_authori
     let other = NativeKernelSessionV2::default();
     assert!(other.library_save(&dir.1, A, 0, &meta("invalid")).is_err());
 }
+
+#[test]
+fn library_ifc_attachments_cold_stage_and_resave_preserve_exact_source_and_revision() {
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use sha2::{Digest,Sha256};
+    const IFC:&str=include_str!("../../../../crates/tomo-kernel-wasm/tests/fixtures/ifc-attachments-wall.ifc");
+    let dir=Fixture::new();let host=NativeKernelSessionV2::default();
+    live(&host,A,json!({"op":"open"}));
+    let prepared=live(&host,A,json!({"op":"export_exact","expectedRevision":0,"export":{"format":"prepare_import","sourceFormat":"ifc","bytesBase64":STANDARD.encode(IFC)}}));
+    let edit=&prepared["result"]["command"];
+    let graph=&edit["graph"];
+    let mut roots:Vec<_>=graph["objects"].as_array().unwrap().iter().chain(graph["instances"].as_array().unwrap())
+        .filter(|r|r["owner"]["kind"]=="model").map(|r|r["id"].as_str().unwrap()).collect();roots.sort();
+    live(&host,A,json!({"op":"execute","expectedRevision":0,"command":edit}));
+    let sha=Sha256::digest(IFC.as_bytes()).iter().map(|b|format!("{b:02x}")).collect::<String>();
+    let sources=json!([{"schema":"tomo3d.ifc-source/1","sourceUtf8":IFC,"sha256":sha,"originalSha256":sha,"rootIds":roots,"importedRevision":1}]);
+    let raw=sources.to_string();
+    let saved=host.library_save_with_ifc_sources(&dir.1,A,1,&meta("IFC project"),Some(&raw)).unwrap();
+    let cold=NativeKernelSessionV2::default();
+    let staged=cold.library_stage(&dir.1,&saved.project_id,B).unwrap();
+    assert_eq!(staged.saved.revision,1);assert_eq!(staged.ifc_sources_json.as_deref(),Some(raw.as_str()));
+    assert_eq!(staged.metadata_json,meta("IFC project"));
+    let exported=live(&cold,B,json!({"op":"export_exact","expectedRevision":1,"export":{"format":"ifc","bimSources":[IFC]}}));
+    let bytes=STANDARD.decode(exported["result"]["bytesBase64"].as_str().unwrap()).unwrap();
+    assert_eq!(tomo_cad::ifc4::read_ifc4_planar_exchange(std::str::from_utf8(&bytes).unwrap()).unwrap().openings.len(),1);
+    let mut tampered=sources;tampered[0]["sourceUtf8"]=json!("modified");
+    assert!(cold.library_save_with_ifc_sources(&dir.1,B,1,&meta("invalid"),Some(&tampered.to_string())).is_err());
+    cold.library_save(&dir.1,B,1,&meta("Reopened")).unwrap();
+    let cold2=NativeKernelSessionV2::default();
+    let second=cold2.library_stage(&dir.1,&saved.project_id,C).unwrap();
+    assert_eq!(second.ifc_sources_json.as_deref(),Some(raw.as_str()));
+    assert_eq!(second.metadata_json,meta("Reopened"));
+}

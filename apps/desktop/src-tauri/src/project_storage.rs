@@ -16,6 +16,7 @@ use std::{
     },
 };
 use tauri::Manager;
+use crate::kernel_session_v2_host::ifc_sources;
 pub(crate) use tomo_kernel_wasm::persistence_limits::MAX_EXACT_PROJECT_ENVELOPE_BYTES as MAX_PROJECT_BYTES;
 use tomo_kernel_wasm::persistence_limits::{
     MAX_HISTORY_CHECKPOINT_BYTES, MAX_LEGACY_PROJECT_BYTES, MAX_LEGACY_REPLAY_BYTES,
@@ -163,6 +164,7 @@ impl<'de> Visitor<'de> for Capture {
                 (Self::Destination, "schemaVersion") => Self::Scalar,
                 (Self::Root, "projectMetadata" | "project") => Self::Meta,
                 (Self::Root, "kernelCheckpoint") => Self::Checkpoint,
+                (Self::Root, "ifcSources") => Self::Scalar,
                 (Self::Root | Self::Meta, "blueprint") => Self::Blueprint,
                 (
                     Self::Root | Self::Meta,
@@ -249,6 +251,7 @@ fn ordinary(v: &Frame) -> bool {
             "projectMetadata",
             "sketchRectangleOwners",
             "ownedRectangleStyles",
+            "ifcSources",
         ]
         .iter()
         .all(|k| v.get(k).is_none())
@@ -294,7 +297,10 @@ pub(crate) fn validate_project(bytes: &[u8]) -> Result<()> {
                         })
                 }
                 "tomo3d.project.kernel-session/2"
-                    if v.keys == Some(5) && v.num("kernelRevision").is_some_and(safe_revision) =>
+                    if (v.keys == Some(5) && v.get("ifcSources").is_none()
+                        || v.keys == Some(6) && v.count("ifcSources").is_some_and(|n| n>0)
+                            && v.num("kernelRevision").is_some_and(|rev| ifc_sources::validate_portable(bytes,rev)))
+                        && v.num("kernelRevision").is_some_and(safe_revision) =>
                 {
                     if let Some(raw) = checkpoint.and_then(|c| c.s.as_deref()) {
                         limit(raw.len() as u64, MAX_HISTORY_CHECKPOINT_BYTES)?;

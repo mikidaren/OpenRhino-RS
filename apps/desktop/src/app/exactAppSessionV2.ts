@@ -1,3 +1,4 @@
+import {installIfcProjectSources,projectIfcSources} from "../bim/projectSources";
 import {viewportInteractionProfile} from "../rhino/interactionPreference";
 import {registerNativeSubdQualityV2} from "./nativeSubdQualityV2";
 import {registerNativeControlLatticeReadV2} from "./kernelControlLatticeV2";
@@ -203,6 +204,7 @@ export function createExactAppSessionV2(
         binding=bind(id,candidate.token);
         if(!binding)throw Error("Could not adopt installed exact document");
         vacancy={};owner={documentId:id,session:store.session,client,binding,controller};
+        if(candidate.ifcSources)installIfcProjectSources(owner,candidate.ifcSources);
         if(previous)retire(previous);
         return true;
       },
@@ -218,7 +220,9 @@ export function createExactAppSessionV2(
     if(active()!==owner||current()?.revision!==lease.revision||!owner.controller.canSave())
       throw Error("The source document changed before SaveToLibrary.");
     const metadataJson=JSON.stringify({...captureMetadata(nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),lease)),savedAt:new Date().toISOString()});
-    return owner.controller.librarySave(lease,()=>owner.client.saveManaged!(lease.documentId,lease.revision,metadataJson));
+    const sources=projectIfcSources(owner);
+    return owner.controller.librarySave(lease,()=>owner.client.saveManaged!(lease.documentId,lease.revision,metadataJson,
+      sources.length?JSON.stringify(sources.map(row=>row.attachment)):undefined));
   }
   async function checkpoint(readMetadata:()=>Tomo3DProjectState) {
     const owner=active(),lease=current();
@@ -227,7 +231,7 @@ export function createExactAppSessionV2(
     const result=await owner.controller.checkpoint(lease,async(pinned,stillCurrent,port)=>{
       const {prepareKernelSessionDownloadV2,nativeLayerMetadataV2}=await import("./kernelSessionProjectHostV2");
       return prepareKernelSessionDownloadV2(port,pinned,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),pinned),
-        ()=>stillCurrent()&&active()===owner&&store.getKernelReadProjectionV2()===view,()=>store.getKernelReadProjectionV2());
+        ()=>stillCurrent()&&active()===owner&&store.getKernelReadProjectionV2()===view,()=>store.getKernelReadProjectionV2(),()=>projectIfcSources(owner));
     });
     if(result.kind!=="checkpoint"||!result.prepared.current())throw Error(result.kind==="rejected"&&result.message?result.message:"The exact document changed. Try Save again.");
     return result.prepared.text;
@@ -252,7 +256,7 @@ export function createExactAppSessionV2(
       const reply=await read(input,signal);
       if(reply.kind!=="reply")throw Error(reply.code);
       return reply.output;
-    },lease,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),lease),stillCurrent,()=>store.getKernelReadProjectionV2());
+    },lease,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),lease),stillCurrent,()=>store.getKernelReadProjectionV2(),()=>projectIfcSources(saved));
     if(!result.current())return;
     return saved.controller.canSave() ? result.text : defer();
   }
@@ -266,7 +270,7 @@ export function createExactAppSessionV2(
   // document ID can belong to a new controller following a cold reopen.
   const lastPublishedIds=():readonly string[]=>lastEdit&&active()?.binding===lastEdit.binding&&
     current()?.revision===lastEdit.revision?lastEdit.ids:[];
-  return {lastPublishedIds,subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,blankEpoch,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
+  return {readProjection:()=>store.getKernelReadProjectionV2(),lastPublishedIds,subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,blankEpoch,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {

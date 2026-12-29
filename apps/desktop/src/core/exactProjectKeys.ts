@@ -15,7 +15,7 @@ export function checkSketchRectangleProjectKeys(raw:string):void {
 }
 
 export function checkKernelSessionProjectKeys(raw:string):void {
-  checkAuthorityKeys(raw,new Set(["kernelCheckpoint","projectMetadata"]),"Rust session");
+  checkAuthorityKeys(raw,new Set(["kernelCheckpoint","projectMetadata","ifcSources"]),"Rust session");
 }
 
 type Result = {kind:"ready"; value:Record<string,unknown>} |

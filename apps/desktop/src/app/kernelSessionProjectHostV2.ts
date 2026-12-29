@@ -1,3 +1,4 @@
+import {decodeIfcProjectSources,verifyIfcProjectSources,type IfcProjectSource,type CertifiedIfcSource} from "../bim/projectSources";
 import {findNativeLayerV2} from "./exactLayerCreationV2";
 import {libraryMetadataFits} from "../api/projectLibraryPort";
 import {
@@ -23,6 +24,7 @@ type CheckpointProjectV2 = Readonly<{
   kernelRevision: number;
   kernelCheckpoint: string;
   projectMetadata: Tomo3DProjectFile;
+  ifcSources?:readonly IfcProjectSource[];
 }>;
 type Decoded = {kind:"legacy"} | {kind:"error"; message:string} |
   {kind:"session"; archive:CheckpointProjectV2;pendingNativeLayer?:string};
@@ -31,6 +33,7 @@ export type ColdKernelOpenV2 = KernelReadLeaseV2 & Readonly<{
   token: object;
   projectMetadata: Tomo3DProjectFile;
   projection: KernelReadProjectionV2;
+  ifcSources?:readonly CertifiedIfcSource[];
   /** Resolved only from the staged Rust layer table, never supplied by the archive label. */
   nativeActiveLayerId?:string;
   current: ()=>boolean;
@@ -175,15 +178,16 @@ export function decodeKernelSessionProjectV2(text:string):Decoded {
     if (raw.app==="TOMO3D" && (
         raw.schemaVersion==="tomo3d.project.kernel-session/3" || raw.schemaVersion==="tomo3d.project.kernel-session/4"))
       throw Error("Native project archive cannot be opened by this file reader; the document was not changed.");
-    if (Object.keys(raw).length !== envelopeKeys.length || !envelopeKeys.every(k=>own(raw,k)) ||
+    if (Object.keys(raw).length !== envelopeKeys.length+(own(raw,"ifcSources")?1:0) || !envelopeKeys.every(k=>own(raw,k)) ||
         raw.app !== "TOMO3D" || raw.schemaVersion !== KERNEL_SESSION_PROJECT_VERSION_V2 ||
         !counter(raw.kernelRevision) || typeof raw.kernelCheckpoint !== "string" || !raw.kernelCheckpoint.length)
       throw Error("Invalid V2 Rust project archive header.");
     requireHistorySize(raw.kernelCheckpoint);
     const pendingNativeLayer=externalLayerName(raw.projectMetadata);
+    const ifcSources=own(raw,"ifcSources")?decodeIfcProjectSources(raw.ifcSources,raw.kernelRevision):undefined;
     // Framing only: an external label cannot be installed unless finishStage sees it in Rust.
     return {kind:"session",...(pendingNativeLayer===undefined?{}:{pendingNativeLayer}),archive:{app:"TOMO3D",schemaVersion:KERNEL_SESSION_PROJECT_VERSION_V2,
-      kernelRevision:raw.kernelRevision,kernelCheckpoint:raw.kernelCheckpoint,projectMetadata:metadataEnvelope(raw.projectMetadata,pendingNativeLayer)}};
+      kernelRevision:raw.kernelRevision,kernelCheckpoint:raw.kernelCheckpoint,projectMetadata:metadataEnvelope(raw.projectMetadata,pendingNativeLayer),...(ifcSources?{ifcSources}:{})}};
   } catch(e) {
     return {kind:"error",message:e instanceof Error ? e.message : "Invalid V2 Rust project archive."};
   }
@@ -207,13 +211,15 @@ async function request(port:Port, command:Record<string,unknown>) {
 export async function prepareKernelSessionDownloadV2(
   port:Port, lease:KernelReadLeaseV2, readMetadata:()=>Tomo3DProjectState, current:()=>boolean,
   readView?:()=>KernelReadProjectionV2|undefined,
+  readSources?:()=>readonly CertifiedIfcSource[],
 ) {
   const {documentId,revision}=lease;
   if (!current() || !incarnation(documentId) || !counter(revision)) throw Error("Rust project changed before Save.");
   const view=readView?.(),native=readView?{view,lease}:undefined;
   const projectMetadata=captureMetadata(readMetadata(),native), stable=JSON.stringify(projectMetadata);
+  const sources=readSources?.();
   const isCurrent=()=>{
-    try { return current() && view===readView?.() && JSON.stringify(captureMetadata(readMetadata(),native)) === stable; }
+    try { return current() && view===readView?.() && sources===readSources?.() && JSON.stringify(captureMetadata(readMetadata(),native)) === stable; }
     catch { return false; }
   };
   const saved=await request(port,{op:"checkpoint",documentId,expectedRevision:revision});
@@ -223,7 +229,8 @@ export async function prepareKernelSessionDownloadV2(
   if (!isCurrent()) throw Error("Rust session or project metadata changed during Save.");
   requireHistorySize(archive);
   const text=JSON.stringify({app:"TOMO3D",schemaVersion:KERNEL_SESSION_PROJECT_VERSION_V2,
-    kernelRevision:revision,kernelCheckpoint:archive,projectMetadata:{...projectMetadata,savedAt:new Date().toISOString()}})+"\n";
+    kernelRevision:revision,kernelCheckpoint:archive,projectMetadata:{...projectMetadata,savedAt:new Date().toISOString()},
+    ...(sources?.length?{ifcSources:sources.map(s=>s.attachment)}:{})})+"\n";
   requireProjectSize(text);
   return {text,current:isCurrent};
 }
@@ -245,13 +252,13 @@ export async function stageColdKernelV2(text:string,port:Port,options:ColdOpenOp
   return finishStage(port,options,revision,()=>{
     if (revision !== archive.kernelRevision) throw Error("Rust checkpoint does not match the saved revision.");
     return archive.projectMetadata;
-  },decoded.pendingNativeLayer);
+  },decoded.pendingNativeLayer,archive.ifcSources);
 }
 
 /** The metadata and revision are the same native stage receipt. Do not
  * request a checkpoint or parse the underlying v3/v4 file in the renderer. */
 export async function stageManagedKernelV2(projectId:string,port:Port,options:ColdOpenOptions,
-    stage:(projectId:string,id:string)=>Promise<{revision:number;metadataJson:unknown}>) {
+    stage:(projectId:string,id:string)=>Promise<{revision:number;metadataJson:unknown;ifcSourcesJson?:unknown}>) {
   if(!options.current())throw Error("Library open was superseded.");
   const result=await stage(projectId,options.documentId);
   return finishStage(port,options,result.revision,()=>{
@@ -259,10 +266,14 @@ export async function stageManagedKernelV2(projectId:string,port:Port,options:Co
     const value:unknown=JSON.parse(result.metadataJson);
     checkKernelSessionProjectKeys('{"projectMetadata":'+result.metadataJson+'}');
     return metadataEnvelope(value);
+  },undefined,undefined,()=>{
+    if(result.ifcSourcesJson===undefined)return undefined;
+    if(typeof result.ifcSourcesJson!=="string")throw Error("Invalid IFC attachment receipt.");
+    return decodeIfcProjectSources(JSON.parse(result.ifcSourcesJson),result.revision);
   });
 }
 async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpenOptions,revision:number,
-    readMetadata:()=>Tomo3DProjectFile,pendingNativeLayer?:string):Promise<ColdKernelOpenV2> {
+    readMetadata:()=>Tomo3DProjectFile,pendingNativeLayer?:string,attachments?:readonly IfcProjectSource[],readAttachments?:()=>readonly IfcProjectSource[]|undefined):Promise<ColdKernelOpenV2> {
   const lease={documentId,revision};
   let retirement:Promise<void>|undefined;
   const retire=()=>retirement ??= request(port,{op:"close",documentId,expectedRevision:revision}).then(closed=>{
@@ -277,8 +288,10 @@ async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpe
     const projection=projectKernelReadReplyV2(snapshot.raw,lease);
     if (!projection) throw Error("Invalid Rust read receipt for the staged project.");
     const nativeActiveLayerId=pendingNativeLayer===undefined?undefined:resolveNativeLayer(pendingNativeLayer,projection,lease);
+    const sourceRows=readAttachments?.()??attachments;
+    const ifcSources=sourceRows?await verifyIfcProjectSources(sourceRows,port,lease,stillCurrent):undefined;
     return Object.freeze({...lease,token:Object.freeze({}),projection,projectMetadata,...(nativeActiveLayerId?{nativeActiveLayerId}:{}),
-      current:stillCurrent,retire});
+      ...(ifcSources?{ifcSources}:{}),current:stillCurrent,retire});
   } catch(e) {
     await retire().catch(()=>{}); // Best effort only after a correlated successful stage.
     throw e;
