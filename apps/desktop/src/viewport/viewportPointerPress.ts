@@ -104,7 +104,7 @@ export function createPointerPress(
     if(active&&e.button===0&&e.target===canvas&&!e.altKey&&exactBinding.current&&
         (exactBinding.current.orderedPicking||(capturedProfile==="rhino"&&(e.ctrlKey||e.metaKey)&&e.shiftKey)))settleCameraForExactPick(active);
     if (shouldCtrlDolly(capturedProfile, e)) {
-      ctrlDollyRef.current = { pane: pane ?? activePaneRef.current, lastY: e.clientY };
+      ctrlDollyRef.current = { pane: pane ?? activePaneRef.current, lastY: e.clientY, pointerId: e.pointerId };
       updateControlsEnabled();
       e.preventDefault();
     }

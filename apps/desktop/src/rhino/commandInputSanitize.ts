@@ -82,7 +82,7 @@ function stripUnquotedComment(line: string): string {
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
-    } else if (ch === "#" || (ch === "/" && line[i + 1] === "/")) {
+    } else if ((i === 0 || /\s/.test(line[i - 1]!)) && (ch === "#" || (ch === "/" && line[i + 1] === "/"))) {
       return line.slice(0, i);
     }
   }

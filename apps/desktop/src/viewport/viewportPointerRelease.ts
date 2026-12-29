@@ -133,7 +133,8 @@ export function createPointerRelease(
     return hit;
   };
   const endPointer = (e: PointerEvent, cancelled: boolean) => {
-    const wasCtrlDolly = ctrlDollyRef.current !== null && (cancelled || e.button === 2);
+    const dolly = ctrlDollyRef.current;
+    const wasCtrlDolly = dolly !== null && (dolly.pointerId === undefined || dolly.pointerId === e.pointerId) && (cancelled || e.button === 2);
     if (wasCtrlDolly) ctrlDollyRef.current = null;
     if(!pointerOwner.end("canvas",e.pointerId)) {
       if (wasCtrlDolly) updateControlsEnabled();

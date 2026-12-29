@@ -135,7 +135,7 @@ export interface PointerPorts {
   containerSize: () => { w: number; h: number; };
   contextHitAt: (x: number, y: number, preset: CameraPreset, exactObject?: boolean, readOnly?: ReadonlySet<string>) => FrontHit;
   cplaneRef: MutableRefObject<CPlaneState>;
-  ctrlDollyRef: MutableRefObject<{ pane: CameraPreset; lastY: number; } | null>;
+  ctrlDollyRef: MutableRefObject<{ pane: CameraPreset; lastY: number; pointerId?: number } | null>;
   ctrlKeyHeldRef: MutableRefObject<boolean>;
   curveCoversRectangleRim: (point: Pt, camera: THREE.PerspectiveCamera, width: number, height: number) => boolean;
   curveRecordsRef: MutableRefObject<CurveRecord[]>;

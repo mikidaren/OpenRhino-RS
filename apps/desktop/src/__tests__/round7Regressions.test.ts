@@ -18,6 +18,9 @@ describe("Round 7 regressions (Packages S/T)", () => {
     expect(normalizePastedCommandText(pasted)).toBe(
       'Box 0,0,0 10,10,10; SetObjectName "part #1 // main"; Move 1,0,0',
     );
+    expect(
+      normalizePastedCommandText("SelColor Color=#ff0000\nPointLight Color=#fff2df # trailing"),
+    ).toBe("SelColor Color=#ff0000; PointLight Color=#fff2df");
   });
 
   it("clamps marqueeProjection to pane bounds and updates camera matrixWorld", () => {

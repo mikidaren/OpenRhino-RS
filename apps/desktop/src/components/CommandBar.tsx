@@ -1003,8 +1003,8 @@ export default function CommandBar({
               if (!pasted) return;
               e.preventDefault();
               const el = e.currentTarget;
-              const start = el.selectionStart ?? value.length;
-              const prefix = el.value.slice(0, start);
+              const start = el.selectionStart ?? valueRef.current.length;
+              const prefix = valueRef.current.slice(0, start);
               const normalized = /[\r\n]/.test(pasted)
                 ? normalizePastedCommandText(pasted, prefix)
                 : sanitizeCommandLine(pasted, prefix);

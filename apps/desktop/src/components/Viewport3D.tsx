@@ -609,7 +609,7 @@ export default function Viewport3D({
     paintMarqueeOverlay(marqueeOverlayRef.current, next);
     if (!domOnly) quadFrames.invalidate();
   }
-  const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number } | null>(null);
+  const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number; pointerId?: number } | null>(null);
   const gumballDraggingRef = useRef(false);
   const gumballCopyRef = useRef(false);
   /* Wave P-4H2: camera-orbit flag for dynamic resolution + auxiliary
