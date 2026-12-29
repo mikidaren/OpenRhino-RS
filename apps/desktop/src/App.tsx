@@ -3521,7 +3521,7 @@ export default function App() {
     lastExecutedRef, coldIntent, log, pickedFace, handleSubObjectPushPull, handleSubObjectInset,
   }, input);
   const displayAidsCommand = (input: DisplayAidsInput) => routeDisplayAids({
-    setDisplayMode, aids, setRhinoOptions, log, toggleAid,
+    setDisplayMode, clearCurvatureGraph: () => setAnalysisOverlays(o => o.curvatureGraph ? { ...o, curvatureGraph: false } : o), aids, setRhinoOptions, log, toggleAid,
   }, input);
   const blueprintCommand = (input: BlueprintInput) => routeBlueprint({
     setLayoutMode, graphRef, compileGraph, log,

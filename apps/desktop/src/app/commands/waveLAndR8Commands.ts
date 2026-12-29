@@ -459,8 +459,7 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
       const meshesForDraw = allMeshesNow();
       const refreshed = refreshClippingSections(targets, meshesForDraw);
       syncClippingSections(withRefreshedSections(refreshed));
-      const sliceIds: string[] = [];
-      let sliceCount = 0;
+      const createdSlices: TriMeshData[] = [];
       for (const sec of refreshed) {
         const slices = extractClippingSliceMeshes(
           meshesForDraw,
@@ -469,20 +468,24 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
           `${sec.name} Slice`,
         );
         for (const slice of slices) {
-          const created = finishCreatedMesh(slice, `${sec.name} Slice`, slice.color);
-          sliceIds.push(created.id);
-          sliceCount += 1;
+          createdSlices.push({
+            ...slice,
+            id: uid("mesh"),
+            name: slice.name || `${sec.name} Slice`,
+            layer: activeLayerRef.current,
+          });
         }
       }
-      if (sliceCount === 0) {
+      if (createdSlices.length === 0) {
         log("info", "ExtractClippingSlices: no closed cut loops to slice (open sections produce no slice meshes).");
         return true;
       }
+      const sliceIds = createdSlices.map((m) => m.id);
       commit({
-        sceneMeshes: sceneMeshesRef.current,
+        sceneMeshes: [...sceneMeshesRef.current, ...createdSlices],
         selectedMeshIds: sliceIds,
       });
-      log("result", `ExtractClippingSlices: ${sliceCount} slice mesh(es) created.`);
+      log("result", `ExtractClippingSlices: ${createdSlices.length} slice mesh(es) created.`);
       return true;
     }
   

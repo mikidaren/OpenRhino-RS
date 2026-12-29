@@ -16,7 +16,7 @@ export function focusBody(
   binding: KernelViewportV2Binding | undefined,
   fit: (change: (v: number) => number) => void,
 ) {
-  if (!binding || binding.orderedPicking || item.locked || !item.cache) return;
+  if (!binding || binding.orderedPicking || item.locked || item.hidden || !item.cache) return;
   const pick = binding.resolveBody(item.cache);
   if (pick) {
     binding.picked(pick, "body");
@@ -61,7 +61,7 @@ export function useBim(
     [view?.documentGraph, input],
   );
   const hidden = owner && filter?.owner === owner ? filter.hidden : none;
-  const sections = useSections(owner, view, labels, ports);
+  const sections = useSections(owner, view, labels, ports, hidden);
   const comparison = useCompare(owner, view, labels, hidden);
   const visibility = useCallback(
     (base: Visibility | undefined) => mask(base, hidden),
@@ -96,7 +96,10 @@ export function useBim(
         if (
           ids.size &&
           (graph?.status === "ready"
-            ? graph.objects.some((o) => ids.has(o.entityId) && hidden.has(o.id))
+            ? [...ids].some((id) => {
+                const row = graph.objects.find((o) => o.entityId === id);
+                return hidden.has(row?.id ?? id);
+              })
             : [...ids].some((id) => hidden.has(id)))
         )
           picks.clear();

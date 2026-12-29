@@ -77,13 +77,18 @@ export function Tree({
       new Map(p).set(key(item), Math.floor(list.indexOf(item) / pageSize)),
     );
   }
+  const prevSelectedRef = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (prevSelectedRef.current === selected) return;
+    prevSelectedRef.current = selected;
     if (selected) {
       const item = index.items.get(selected);
       if (item) {
         inspect("");
         reveal(item);
       }
+    } else {
+      inspect("");
     }
   }, [selected, index]);
   useEffect(() => {

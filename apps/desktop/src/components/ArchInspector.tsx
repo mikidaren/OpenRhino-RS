@@ -314,6 +314,7 @@ function DimensionField(props: {
   const [text, setText] = useState(() => fmt(display));
   const [focused, setFocused] = useState(false);
   const skipBlurCommitRef = useRef(false);
+  const dirtyRef = useRef(false);
   const shown = focused ? text : fmt(display);
 
   const commit = () => {
@@ -332,19 +333,23 @@ function DimensionField(props: {
           inputMode="decimal"
           value={shown}
           disabled={props.disabled}
-          onFocus={(e) => { setFocused(true); setText(fmt(display)); e.target.select(); }}
+          onFocus={(e) => { setFocused(true); dirtyRef.current = false; setText(fmt(display)); e.target.select(); }}
           onBlur={() => {
             setFocused(false);
             if (skipBlurCommitRef.current) {
               skipBlurCommitRef.current = false;
+              dirtyRef.current = false;
               return;
             }
+            if (!dirtyRef.current) return;
+            dirtyRef.current = false;
             commit();
           }}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { dirtyRef.current = true; setText(e.target.value); }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") { e.preventDefault(); skipBlurCommitRef.current = true; commit(); e.currentTarget.blur(); }
-            if (e.key === "Escape") { e.preventDefault(); skipBlurCommitRef.current = true; setText(fmt(display)); e.currentTarget.blur(); }
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); skipBlurCommitRef.current = true; if (dirtyRef.current) { dirtyRef.current = false; commit(); } e.currentTarget.blur(); }
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); skipBlurCommitRef.current = true; dirtyRef.current = false; setText(fmt(display)); e.currentTarget.blur(); }
           }}
           style={{ ...S.input, flex: 1 }}
           aria-label={props.label}

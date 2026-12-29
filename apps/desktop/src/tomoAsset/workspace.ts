@@ -429,7 +429,12 @@ export function visible({ w, hidden }: Context) {
 // Instance records are immutable across edits. Unchanged placements keep
 // their full-detail surfaces when a neighbouring chair changes finish.
 type Projection = { unit: number; model: Model; meshes: Mesh[] };
-const projected = new WeakMap<Workspace, Map<Instance, Projection>>();
+export type ProjectionCache = Map<Instance, Projection>;
+const projected = new WeakMap<Workspace, ProjectionCache>();
+export function releaseProjectionCache(cache: ProjectionCache) {
+  cache.forEach((entry) => releaseOverrides(entry.meshes));
+  cache.clear();
+}
 function prune(w: Workspace, keep: Set<Instance>) {
   const cache = projected.get(w);
   cache?.forEach((entry, instance) => {
@@ -439,8 +444,8 @@ function prune(w: Workspace, keep: Set<Instance>) {
     }
   });
 }
-export function fullMeshes(ctx: Context) {
-  const previous = projected.get(ctx.w);
+export function fullMeshes(ctx: Context, isolatedCache?: ProjectionCache) {
+  const previous = isolatedCache ?? projected.get(ctx.w);
   const active = new Map<Instance, Projection>();
   const out: Mesh[] = [];
   for (const i of visible(ctx)) {
@@ -464,6 +469,11 @@ export function fullMeshes(ctx: Context) {
   previous?.forEach((entry, i) => {
     if (active.get(i) !== entry) releaseOverrides(entry.meshes);
   });
-  projected.set(ctx.w, active);
+  if (isolatedCache) {
+    isolatedCache.clear();
+    active.forEach((v, k) => isolatedCache.set(k, v));
+  } else {
+    projected.set(ctx.w, active);
+  }
   return out;
 }

@@ -30,10 +30,33 @@ function applyMat4(p: P3, m: Mat4Rows): P3 {
   ];
 }
 
+function det3(m: Mat4Rows): number {
+  return (
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+    m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+    m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+  );
+}
+
 function rotateMat4(n: P3, m: Mat4Rows): P3 {
-  const x = m[0][0] * n[0] + m[0][1] * n[1] + m[0][2] * n[2];
-  const y = m[1][0] * n[0] + m[1][1] * n[1] + m[1][2] * n[2];
-  const z = m[2][0] * n[0] + m[2][1] * n[1] + m[2][2] * n[2];
+  const a = m[0][0], b = m[0][1], c = m[0][2];
+  const d = m[1][0], e = m[1][1], f = m[1][2];
+  const g = m[2][0], h = m[2][1], k = m[2][2];
+  const c00 = e * k - f * h, c01 = f * g - d * k, c02 = d * h - e * g;
+  const c10 = c * h - b * k, c11 = a * k - c * g, c12 = b * g - a * h;
+  const c20 = b * f - c * e, c21 = c * d - a * f, c22 = a * e - b * d;
+  const det = a * c00 + b * c01 + c * c02;
+  if (Math.abs(det) < 1e-18) {
+    const x = a * n[0] + b * n[1] + c * n[2];
+    const y = d * n[0] + e * n[1] + f * n[2];
+    const z = g * n[0] + h * n[1] + k * n[2];
+    const len = Math.hypot(x, y, z) || 1;
+    return [x / len, y / len, z / len];
+  }
+  const s = det < 0 ? -1 : 1;
+  const x = s * (c00 * n[0] + c01 * n[1] + c02 * n[2]);
+  const y = s * (c10 * n[0] + c11 * n[1] + c12 * n[2]);
+  const z = s * (c20 * n[0] + c21 * n[1] + c22 * n[2]);
   const len = Math.hypot(x, y, z) || 1;
   return [x / len, y / len, z / len];
 }
@@ -61,6 +84,15 @@ function cacheToMesh(
     const n = rotateNormal(raw, cache.placement);
     return extraMatrix ? rotateMat4(n, extraMatrix) : n;
   };
+  const flip = !!extraMatrix && det3(extraMatrix) < 0;
+  const indices = [...cache.indices];
+  if (flip) {
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+      const tmp = indices[i + 1]!;
+      indices[i + 1] = indices[i + 2]!;
+      indices[i + 2] = tmp;
+    }
+  }
   return {
     id,
     name,
@@ -68,7 +100,7 @@ function cacheToMesh(
     color: [185, 190, 198],
     positions: cache.positions.map(mapPt),
     normals: cache.normals.map(mapNrm),
-    indices: [...cache.indices],
+    indices,
     edges: cache.edges.map(mapPt),
   };
 }
@@ -86,16 +118,16 @@ function cacheToCurve(
   scale = 1,
 ): CurveData | null {
   if (cache.positions.length < 2) return null;
-  const pts = cache.positions.map((raw) => {
+  const unscaled = cache.positions.map((raw) => {
     const p = applyPlacement(raw, cache.placement);
-    const w = extraMatrix ? applyMat4(p, extraMatrix) : p;
-    return { x: w[0] * scale, y: w[1] * scale, z: w[2] * scale };
+    return extraMatrix ? applyMat4(p, extraMatrix) : p;
   });
-  const first = pts[0]!;
-  const last = pts[pts.length - 1]!;
+  const f0 = unscaled[0]!;
+  const l0 = unscaled[unscaled.length - 1]!;
   const closed =
-    pts.length > 2 &&
-    Math.hypot(first.x - last.x, first.y - last.y, first.z - last.z) <= 1e-9;
+    unscaled.length > 2 &&
+    Math.hypot(f0[0] - l0[0], f0[1] - l0[1], f0[2] - l0[2]) <= 1e-9;
+  const pts = unscaled.map((w) => ({ x: w[0] * scale, y: w[1] * scale, z: w[2] * scale }));
   return {
     id,
     name,

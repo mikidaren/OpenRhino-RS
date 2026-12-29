@@ -439,21 +439,23 @@ export default function RenderPane({
                 {split && sync ? (
                   <p>{t("同步中，关闭同步可调焦距", "Unlink to change lens")}</p>
                 ) : (
-                  slider(t("焦距 mm", "Lens mm"), "mm", 14, 150)
+                  <>
+                    {slider(t("焦距 mm", "Lens mm"), "mm", 14, 150)}
+                    <label>
+                      {t("水平视角 °", "Horizontal FOV °")} {Math.round((360 / Math.PI) * Math.atan(17.5 / params.mm))}
+                      <input
+                        type="range"
+                        min="14"
+                        max="102"
+                        value={(360 / Math.PI) * Math.atan(17.5 / params.mm)}
+                        onChange={(e) => {
+                          link(false);
+                          set({ ...params, mm: Math.round(17.5 / Math.tan((+e.target.value * Math.PI) / 360)) });
+                        }}
+                      />
+                    </label>
+                  </>
                 )}
-                <label>
-                  {t("水平视角 °", "Horizontal FOV °")} {Math.round((360 / Math.PI) * Math.atan(17.5 / params.mm))}
-                  <input
-                    type="range"
-                    min="14"
-                    max="102"
-                    value={(360 / Math.PI) * Math.atan(17.5 / params.mm)}
-                    onChange={(e) => {
-                      link(false);
-                      set({ ...params, mm: Math.round(17.5 / Math.tan((+e.target.value * Math.PI) / 360)) });
-                    }}
-                  />
-                </label>
                 <label>
                   <input
                     type="checkbox"
@@ -487,7 +489,7 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
-                {studio && <Batch transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
+                {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>

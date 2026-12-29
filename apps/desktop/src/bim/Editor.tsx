@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { exportExactExchangeV2 } from "../app/exactExchangeV2";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import type { BimProps } from "./Tree";
@@ -26,6 +26,12 @@ export function Editor({
     [floor, setFloor] = useState("");
   const [busy, lock] = useState(false),
     [notice, report] = useState("");
+  useEffect(() => {
+    choose("");
+    setKind("");
+    setFloor("");
+    report("");
+  }, [editor.owner]);
   const graph = view.documentGraph;
   const items = selected.flatMap((id) => index.items.get(id) ?? []);
   const other = index.levels.flatMap((l) => l.groups.get("Other") ?? []);
@@ -54,6 +60,7 @@ export function Editor({
           },
         );
         report(result.ok ? result.filename : result.message);
+        if (session.active() !== editor.owner) return;
       } else if (graph?.status === "ready") {
         const owner = session.active();
         if (!owner || owner !== editor.owner || !owner.controller.canSave())
@@ -63,6 +70,7 @@ export function Editor({
           { documentId: view.documentId, revision: view.revision },
           { type: "document_edit", edit: { kind: "ifc", edit: rows } },
         );
+        if (session.active() !== editor.owner) return;
         if (result.kind === "published" || result.kind === "unchanged") {
           report(
             result.kind === "published"
@@ -79,9 +87,9 @@ export function Editor({
           );
       }
     } catch (e) {
-      report(String(e));
+      if (session.active() === editor.owner) report(String(e));
     } finally {
-      lock(false);
+      if (session.active() === editor.owner) lock(false);
     }
   }
   return (

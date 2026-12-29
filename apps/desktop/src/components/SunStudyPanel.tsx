@@ -155,7 +155,7 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
 
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
-    if (!playing) return undefined;
+    if (!playing || open === false) return undefined;
     const id = window.setInterval(() => {
       const hour = currentRef.current.solarHour + 0.25;
       update({ solarHour: hour > 20 ? 5 : hour });
@@ -164,7 +164,7 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
     // `update` reads the latest state through currentRef; re-subscribing is
     // only needed when play/pause flips.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing]);
+  }, [playing, open]);
 
   if (open === false) return null;
 

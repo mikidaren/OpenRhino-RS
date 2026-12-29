@@ -24,9 +24,10 @@ function area(item: Item) {
 }
 const round = (value: number) =>
   Number.isFinite(value) ? +value.toFixed(5) : null;
-export function schedule(levels: Level[]) {
+export function schedule(levels: Level[], localHidden?: ReadonlySet<string>) {
   return levels.flatMap((level) =>
-    Array.from(level.groups, ([category, items]) => {
+    Array.from(level.groups, ([category, rawItems]) => {
+      const items = rawItems.filter((item) => !item.hidden && (!localHidden || !localHidden.has(item.objectId)));
       let low = Infinity,
         high = -Infinity,
         surface = 0,

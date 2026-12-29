@@ -33,6 +33,7 @@ export function useSections(
   view: KernelReadProjectionV2 | undefined,
   labels: Map<string, Semantic> | undefined,
   ports: Ports,
+  localHidden: ReadonlySet<string> = new Set(),
 ) {
   const [colors, paint] = useState(false);
   const [section, setSection] = useState<{
@@ -88,7 +89,7 @@ export function useSections(
     const b = ports.binding;
     if (!b || b.orderedPicking || b.view !== view) return;
     const bodies = items.flatMap((i) => {
-      const pick = !i.locked && !i.hidden && i.cache ? b.resolveBody(i.cache) : undefined;
+      const pick = !i.locked && !i.hidden && !localHidden.has(i.objectId) && i.cache ? b.resolveBody(i.cache) : undefined;
       return pick ? [pick] : [];
     });
     if (bodies.length) ports.marquee({ bodies, curves: [] }, "replace");

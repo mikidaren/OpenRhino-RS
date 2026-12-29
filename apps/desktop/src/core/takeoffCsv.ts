@@ -219,9 +219,12 @@ export function computeQuantityTakeoff(
 
 function csvField(value: string | number | null): string {
   if (value === null) return "N/A";
-  const text = typeof value === "number"
+  let text = typeof value === "number"
     ? (Number.isFinite(value) ? String(Math.round(value * 10000) / 10000) : "0")
     : value;
+  if (typeof value === "string" && /^\s*[=+@-]/.test(text) && !/^\s*[+-]?\d+(?:\.\d+)?\s*$/.test(text)) {
+    text = `'${text}`;
+  }
   if (/[",\r\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;
   }
