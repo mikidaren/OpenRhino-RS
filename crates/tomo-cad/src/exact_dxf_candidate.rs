@@ -3,9 +3,10 @@
 use crate::{
     exact_curves::ExactDxfUnitPolicy,
     exact_dxf_profile::{
-        inspect_exact_dxf_for_review,
+        inspect_exact_dxf_for_review, inspect_exact_dxf_for_review_local, LocalDxfText,
         source_audit::{
-            inspect_reviewed_attributed_with_source_evidence,
+            inspect_reviewed_attributed_with_source_evidence, inspect_reviewed_attributed_with_source_evidence_local,
+            inspect_reviewed_with_source_evidence_local,
             inspect_reviewed_with_source_evidence, DxfSourceAuditError, DxfSourceAuditV1,
         },
         ExactDxfExcludedBlock, ExactDxfProfileCurve, ExactDxfProfileError, ExactDxfProfileReport,
@@ -110,6 +111,9 @@ pub struct ReviewedDxfSourceBinding {
 pub struct ReviewedDxfSourceEvidence<'a> {
     pub candidate: ReviewedDxfCandidate,
     pub source_utf8: &'a str,
+    pub original_source_bytes: &'a [u8],
+    pub source_encoding: &'static str,
+    pub source_transcoded: bool,
     pub source_audit: DxfSourceAuditV1,
     pub source_bindings: Vec<ReviewedDxfSourceBinding>,
     pub exact_traversal_complete: bool,
@@ -208,6 +212,31 @@ pub fn prepare_dxf_attributed_review(
         MAX_REVIEWED_DXF_CHECKPOINT_BYTES,
     )
 }
+pub fn prepare_reviewed_dxf_local_decoded(
+    source:&LocalDxfText<'_>,units:ExactDxfUnitPolicy,
+)->Result<ReviewedDxfCandidate,ReviewedDxfError>{
+    let (report,excluded)=inspect_exact_dxf_for_review_local(source,units)?;
+    compile_candidate(source.original_bytes().len(),report,excluded,false,MAX_REVIEWED_DXF_CHECKPOINT_BYTES)
+        .map(|(candidate,_)|candidate)
+}
+pub fn prepare_reviewed_dxf_with_source_evidence_local_decoded<'a>(
+    source:&'a LocalDxfText<'_>,units:ExactDxfUnitPolicy,
+)->Result<ReviewedDxfSourceEvidence<'a>,ReviewedDxfError>{
+    compile_decoded_evidence(source,inspect_reviewed_with_source_evidence_local(source,units)?)
+}
+pub fn prepare_dxf_attributed_review_local_decoded<'a>(
+    source:&'a LocalDxfText<'_>,units:ExactDxfUnitPolicy,
+)->Result<ReviewedDxfSourceEvidence<'a>,ReviewedDxfError>{
+    compile_decoded_evidence(source,inspect_reviewed_attributed_with_source_evidence_local(source,units)?)
+}
+fn compile_decoded_evidence<'a>(
+    source:&'a LocalDxfText<'_>,(report,excluded,source_audit):(ExactDxfProfileReport,Vec<ExactDxfExcludedBlock>,DxfSourceAuditV1)
+)->Result<ReviewedDxfSourceEvidence<'a>,ReviewedDxfError>{
+    let exact_traversal_complete=report.complete;
+    let (candidate,source_bindings)=compile_candidate(source.original_bytes().len(),report,excluded,true,MAX_REVIEWED_DXF_CHECKPOINT_BYTES)?;
+    Ok(ReviewedDxfSourceEvidence{candidate,source_utf8:source.text(),original_source_bytes:source.original_bytes(),
+        source_encoding:source.source_encoding(),source_transcoded:source.is_transcoded(),source_audit,source_bindings,exact_traversal_complete})
+}
 fn compile_reviewed_evidence(
     source: &[u8],
     (report, excluded_blocks, source_audit): (
@@ -225,6 +254,9 @@ fn compile_reviewed_evidence(
     Ok(ReviewedDxfSourceEvidence {
         candidate,
         source_utf8,
+        original_source_bytes:source,
+        source_encoding:"UTF-8",
+        source_transcoded:false,
         source_audit,
         source_bindings,
         exact_traversal_complete,
