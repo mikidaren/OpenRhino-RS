@@ -23,6 +23,8 @@ const editKeys: Readonly<Partial<Record<string,RhinoEditShortcut>>> = {
 const modalSelector='dialog[open], [aria-modal="true"]:not([hidden])';
 const pointDraftUndoCommands=new Set([
   "Point","Points","Polyline","Curve","InterpCrv","NurbsCurve",
+  "LineBothSides","LineVertical","LineAngled","LineBisector","LineFourPoint","LineThroughPt",
+  "Parabola","Hyperbola","Catenary","Conic","HandleCurve","CurveThroughPt",
   "Rectangle","Polygon","Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Ellipse","Helix","Spiral",
 ]);
 
@@ -180,6 +182,7 @@ export function bindGlobalKeyboard(
     }
 
     if (e.ctrlKey || e.metaKey) {
+      if(!rhino&&graphFocus&&letter!=="C"&&letter!=="V"&&letter!=="O"&&letter!=="S"&&!isComma)return;
       /* The CommandBar keeps focus after every command, so object clipboard
          shortcuts must still work from its (usually empty) input line —
          only a real text selection/text makes Ctrl+C/V native. */
@@ -198,12 +201,12 @@ export function bindGlobalKeyboard(
         e.preventDefault();
         if (modifier === "undo") {
           const session=interactiveSessionRef.current;
-          if(rhino && session?.exactCurveConstruction && pointDraftUndoCommands.has(session.commandName))
-            session.exactCurveConstruction.text("Undo");
+          if(session?.exactCurveConstruction && pointDraftUndoCommands.has(session.commandName))
+            session.exactCurveConstruction.text(rhino?"Undo":"u");
           else a.undo();
         }
         else if (modifier === "redo") a.redo();
-        else void a.executeRaw(modifier);
+        else if (!e.repeat) void a.executeRaw(modifier);
         return;
       }
       if (letter === "A") {
@@ -219,17 +222,17 @@ export function bindGlobalKeyboard(
       }
       if (objectClipboard && letter === "A") {
         e.preventDefault();
-        void a.executeRaw("SelAll");
+        if (!e.repeat) void a.executeRaw("SelAll");
         return;
       }
       if (objectClipboard && e.altKey && letter === "H") {
         e.preventDefault();
-        void a.executeRaw("Show");
+        if (!e.repeat) void a.executeRaw("Show");
         return;
       }
       if (objectClipboard && letter === "H") {
         e.preventDefault();
-        void a.executeRaw("Hide");
+        if (!e.repeat) void a.executeRaw("Hide");
         return;
       }
       if (objectClipboard && (letter === "C" || letter === "V")) {
@@ -254,12 +257,12 @@ export function bindGlobalKeyboard(
       if (objectClipboard && letter === "V" &&
           (!isCommandInput || clipboardRef.current.meshes.length > 0 || clipboardRef.current.curves.length > 0 || !!hasExactClipboard?.())) {
         e.preventDefault();
-        a.pasteClipboard();
+        if (!e.repeat) a.pasteClipboard();
         return;
       }
       if (objectClipboard && letter === "D") {
         e.preventDefault();
-        a.duplicateSelection();
+        if (!e.repeat) a.duplicateSelection();
         return;
       }
       if (!rhino && !e.altKey && !inField && modelFocus && !graphFocus && letter === "G") {
@@ -309,7 +312,7 @@ export function bindGlobalKeyboard(
       }
     }
     if(isTab&&scopedModel&&!e.shiftKey&&claim("model:direction",()=>viewportDirectionLock?.()))return;
-    if (isTab && (!rhino || scopedModel&&!e.shiftKey&&!e.repeat) && subdCagesRef.current.size > 0) {
+    if (isTab && (rhino ? scopedModel&&!e.shiftKey&&!e.repeat : !e.repeat&&!e.shiftKey&&isCanvas(active)) && subdCagesRef.current.size > 0) {
       e.preventDefault();
       void a.executeRaw("SubDTab");
       return;

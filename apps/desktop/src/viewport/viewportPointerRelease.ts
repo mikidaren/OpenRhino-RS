@@ -398,12 +398,15 @@ export function createPointerRelease(
           return;
         }
       }
-      if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&pickBlockClick(e,down))return;
+      if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&pickBlockClick(e,down)){
+        cb.onSelectLight?.(null);cb.onSelectAnnotation?.(null);return;
+      }
       if(pickOwnedGeometry(e,down,"body")){
         if(!sessionRef.current){
-          if(!selectionKeys.shiftKey&&!selectionKeys.ctrlKey)
+          if(!selectionKeys.shiftKey&&!selectionKeys.ctrlKey){
+            cb.onSelectLight?.(null);cb.onSelectAnnotation?.(null);
             groupClicks.record(down.interactionGeneration);
-          else groupClicks.retire();
+          }else groupClicks.retire();
         }
         return;
       }
@@ -502,7 +505,7 @@ export function createPointerRelease(
         const hits=display.computeExactSubMarquee(binding,area,pane.camera,paneRectForPreset(preset,w,h),id=>!blocked.has(id));
         if(binding.componentPicking){
           const components=hits.filter(hit=>hit.kind===binding.componentPicking);
-          if(components.length)binding.pickedComponents(components,down.ctrlKey&&!down.shiftKey?"remove":"add");
+          if(components.length)binding.pickedComponents(components,down.selectionCtrlKey&&!down.shiftKey?"remove":"add");
           else if(Math.hypot(e.clientX-down.startX,e.clientY-down.startY)<16)pickOwnedGeometry(e,down,"subObject");
           return true;
         }

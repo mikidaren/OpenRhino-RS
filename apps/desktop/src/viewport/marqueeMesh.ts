@@ -70,11 +70,14 @@ export function meshMarqueeTest(camera:THREE.Camera,pane:PaneRect,r:MarqueeRect)
 
 /** Same cropped view and depth range for mesh and curve selection. */
 export function marqueeProjection(camera: THREE.Camera, pane: PaneRect, r: MarqueeRect) {
-  const w=r.right-r.left,h=r.bottom-r.top;
-  if (w<=0 || h<=0 || pane.width<=0 || pane.height<=0) return null;
+  let w=r.right-r.left,h=r.bottom-r.top;
+  if (w<0 || h<0 || (w===0 && h===0) || pane.width<=0 || pane.height<=0) return null;
+  let left=r.left,right=r.right,top=r.top,bottom=r.bottom;
+  if(w===0){left-=0.5;right+=0.5;w=1;}
+  if(h===0){top-=0.5;bottom+=0.5;h=1;}
   return new THREE.Matrix4().set(
-    pane.width/w,0,0,(pane.width+2*pane.left-r.left-r.right)/w,
-    0,pane.height/h,0,(r.top+r.bottom-pane.height-2*pane.top)/h,
+    pane.width/w,0,0,(pane.width+2*pane.left-left-right)/w,
+    0,pane.height/h,0,(top+bottom-pane.height-2*pane.top)/h,
     0,0,1,0, 0,0,0,1,
   ).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
 }

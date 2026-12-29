@@ -405,6 +405,7 @@ interface DragState {
   startHit: THREE.Vector3;
   lastAngle: number;
   angleAccum: number;
+  lastScaleFactor?: number;
   refLen: number;
   distance: number;
   startClientX: number;
@@ -1067,7 +1068,7 @@ export class RhinoGumball {
     window.addEventListener("pointermove", this.onDragPointerMove);
     window.addEventListener("pointerup", this.onDragPointerUp);
     window.addEventListener("pointercancel", this.onDragPointerUp);
-    if (handle.kind === "rotate") {
+    if (handle.kind === "rotate" || handle.kind === "scale") {
       window.addEventListener("keydown", this.onDragKeyChange);
       window.addEventListener("keyup", this.onDragKeyChange);
     }
@@ -1153,16 +1154,8 @@ export class RhinoGumball {
         100,
       );
       const guardedFactor = this.precisionGuard.enabled ? snapGuardScaleFactor(rawFactor) : rawFactor;
-      const factor=this.opts.mapPointerScale?.(guardedFactor,drag.handle.axisIndex,e.shiftKey)??guardedFactor;
-      if (e.shiftKey) {
-        /* Shift-drag scales uniformly in 3D. */
-        this.opts.pivot.scale.copy(drag.startScale).multiplyScalar(factor);
-      } else {
-        const i = drag.handle.axisIndex;
-        this.opts.pivot.scale.copy(drag.startScale);
-        this.opts.pivot.scale.setComponent(i, drag.startScale.getComponent(i) * factor);
-      }
-      this.opts.onPreview?.(drag.handle);
+      drag.lastScaleFactor = guardedFactor;
+      this.applyScaleDrag(e.shiftKey);
     } else if (kind === "extrude") {
       const s = this._v1.copy(hit).sub(drag.startPos).dot(drag.axisWorld);
       const dist = cleanCoord(this.snapValue(s - drag.startParam, this.translateSnap));
@@ -1170,6 +1163,21 @@ export class RhinoGumball {
       this.opts.onExtrudePreview?.(dist, drag.axisWorld, true);
     }
   };
+
+  private applyScaleDrag(shiftKey: boolean): void {
+    const drag = this.drag;
+    if (!drag || drag.handle.kind !== "scale" || drag.lastScaleFactor === undefined) return;
+    const factor = this.opts.mapPointerScale?.(drag.lastScaleFactor, drag.handle.axisIndex, shiftKey) ?? drag.lastScaleFactor;
+    if (shiftKey) {
+      /* Shift-drag scales uniformly in 3D. */
+      this.opts.pivot.scale.copy(drag.startScale).multiplyScalar(factor);
+    } else {
+      const i = drag.handle.axisIndex;
+      this.opts.pivot.scale.copy(drag.startScale);
+      this.opts.pivot.scale.setComponent(i, drag.startScale.getComponent(i) * factor);
+    }
+    this.opts.onPreview?.(drag.handle);
+  }
 
   private applyRotateDrag(shiftKey: boolean): void {
     const drag = this.drag;
@@ -1181,7 +1189,7 @@ export class RhinoGumball {
     const snapped =
       effectiveSnap !== null
         ? this.snapValue(drag.angleAccum, effectiveSnap)
-        : this.precisionGuard.enabled
+        : this.precisionGuard.enabled && !(shiftKey && this.rotateSnap !== null)
           ? snapGuardRotationAngle(drag.angleAccum, this.precisionGuard.angleDeg)
           : (!shiftKey && getGumballSettings().angleSnap
             ? snapGumballAngle(drag.angleAccum)
@@ -1192,8 +1200,9 @@ export class RhinoGumball {
   }
 
   private onDragKeyChange = (e: KeyboardEvent): void => {
-    if (e.key === "Shift" && this.drag?.handle.kind === "rotate") {
-      this.applyRotateDrag(e.shiftKey);
+    if (e.key === "Shift") {
+      if (this.drag?.handle.kind === "rotate") this.applyRotateDrag(e.shiftKey);
+      else if (this.drag?.handle.kind === "scale") this.applyScaleDrag(e.shiftKey);
     }
   };
 
@@ -1203,6 +1212,7 @@ export class RhinoGumball {
     // Re-solve at the actual release coordinate; a last-good move is not authority.
     if ((drag.cut || drag.handle.surfaceExtrude || this.opts.exactSubGripActive?.() || this.exactExtrude&&drag.handle.kind==="extrude") && e.type === "pointerup") this.onDragPointerMove(e);
     else if (drag.handle.kind === "rotate" && e.type === "pointerup") this.applyRotateDrag(e.shiftKey);
+    else if (drag.handle.kind === "scale" && e.type === "pointerup") this.applyScaleDrag(e.shiftKey);
     if (!this.owner.end("gumball",e.pointerId)) return;
     if (e.type === "pointercancel") {
       this.cancelDrag();

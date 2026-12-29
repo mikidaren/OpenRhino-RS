@@ -915,6 +915,8 @@ export function computeInteractivePoint(
   if (
     !snap &&
     a.osnap &&
+    !pointerOrtho(a.ortho, shiftKey) &&
+    !a.gridSnap &&
     osnapFilterEnabled(a.osnapFilters, "Near") &&
     session.pickConstraint.kind === "cplane" &&
     !(session.commandName === "Scale1D" && session.pickedPoints.length === 2) &&

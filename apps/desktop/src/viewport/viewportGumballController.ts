@@ -184,6 +184,7 @@ type GeometryHost={
   exactSubGrip?:import("../app/exactSubGripFrameV2").ExactSubGripFrameV2;
   auxiliaryCanExtrude?:boolean;
   auxiliaryQuaternion?:()=>THREE.Quaternion|undefined;
+  auxiliaryKey?:string;
   auxiliary():readonly [number,number,number]|undefined;
 };
 /** Reflect live selection in the visual pivot; no authoring selection can be minted here. */
@@ -262,10 +263,15 @@ export function syncGumballGeometry(host:GeometryHost) {
       (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
     );
     if (picked.length === 0 && pickedCurves.length === 0) {
-      host.customPivot.current = null;
       const auxiliary=host.auxiliary();
       if(auxiliary){
-        pivot.position.set(...auxiliary);
+        const customPivot=host.customPivot.current;
+        if(host.auxiliaryKey&&customPivot&&customPivot.ids===host.auxiliaryKey){
+          pivot.position.copy(customPivot.position);
+        }else{
+          if(customPivot&&(!host.auxiliaryKey||customPivot.ids!==host.auxiliaryKey))host.customPivot.current=null;
+          pivot.position.set(...auxiliary);
+        }
         if(host.settings.space==="object"){
           const q=host.auxiliaryQuaternion?.();
           if(q)pivot.quaternion.copy(q);else pivot.quaternion.identity();
@@ -277,6 +283,7 @@ export function syncGumballGeometry(host:GeometryHost) {
         g.setEnabled(true);
         return;
       }
+      host.customPivot.current = null;
       g.setEnabled(false);
       return;
     }

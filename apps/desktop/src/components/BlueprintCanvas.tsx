@@ -2106,11 +2106,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       if (e.defaultPrevented || isCommandImeKey(e) || e.getModifierState("AltGraph") ||
         document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return;
       const rhino = viewportInteractionProfile()==="rhino";
-      if(rhino){
-        const pane=containerRef.current?.closest(".bp-root");
-        if(!pane?.contains(document.activeElement)||!(e.target instanceof Node)||!pane.contains(e.target))return;
-        if(isEditableTarget(e))return;
-      }
+      const pane=containerRef.current?.closest(".bp-root");
+      if(!pane?.contains(document.activeElement)||!(e.target instanceof Node)||!pane.contains(e.target))return;
+      if(isEditableTarget(e))return;
       if (e.key === "Escape") {
         setMenu(null);
         finishNodeDragRef.current(false);

@@ -164,7 +164,6 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
     }
     const gesture:ExactArrayGestureV2={meshes,curves,maxItems,alive:live,submit(pattern){
       if(!live()){if(native)native.cancel();report("info",name+": stale selection or revision. No geometry changed.");return;}
-      if(pattern.kind==="polar_angle"&&!native){report("error","ArrayPolar: angle stations require a certified native preview. No geometry changed.");return;}
       if(native){
         const request=draft(pattern);
         if(!request||native.previewStatus(request)!=="ready"){
