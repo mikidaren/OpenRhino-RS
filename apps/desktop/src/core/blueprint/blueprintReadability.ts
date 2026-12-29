@@ -120,6 +120,7 @@ const TITLES: Record<string, BilingualText> = {
   "solid.plane": { en: "Plane Surface", zh: "平面曲面" },
   "solid.ellipsoid": { en: "Ellipsoid", zh: "椭球" },
   "solid.extrude": { en: "Extrude", zh: "挤出" },
+  "solid.cap_holes": { en: "Cap Holes", zh: "封闭平面开口" },
   "solid.revolve": { en: "Revolve", zh: "旋转成体" },
   "solid.pipe": { en: "Pipe", zh: "管道" },
   "solid.loft_sections": { en: "Loft Sections", zh: "放样" },

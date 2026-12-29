@@ -12,8 +12,8 @@ use tomo_nurbs::brep::v2::{
     command::{KernelCommandV2, KernelReplyV2},
     primitives,
     session::{KernelSessionErrorV2, KernelSessionV2},
-    sweep_extrude::{self, PlanarProfile, ProfileSegment},
-    validate, BodyId, BrepBodyV2, BrepV2Error, Curve3D, RigidPlacement,
+    sweep_extrude::{self, closed_polyline_profile, create_extrude_circle_open, PlanarProfile, ProfileSegment},
+    validate, BodyId, BrepBodyV2, BrepV2Error, Curve3D, RigidPlacement, ShellKind,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -65,6 +65,7 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
         PinType::Vec3List => finite_point_list(value, 4096),
         PinType::Interval => value.as_interval().is_some_and(crate::Interval::is_finite),
         PinType::Vec3 => matches!(value, PinValue::Vec3(v) if finite_point(*v)),
+        PinType::Plane => matches!(value, PinValue::Plane(_)),
         _ => false,
     }
 }
@@ -315,7 +316,7 @@ impl<'g> Resolution<'g> {
             }
             kind if list_source || domain_node(kind) || matches!(
                 kind,
-                "input.vec3" | "math.break_vec3" | "math.add" | "math.sub"
+                "input.vec3" | "input.plane" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
                     | "math.clamp" | "math.remap" | "math.sin_cos"
             ) => {
@@ -368,65 +369,21 @@ impl<'g> Resolution<'g> {
         self.visiting.remove(id);
         Ok(())
     }
+    fn closed_outline(&mut self, source: &NodeInstance) -> Result<Vec<Vec3>> {
+        if self.input(source, "closed", PinType::Bool)?.as_bool() != Some(true) {
+            return Err(bad(&source.id, "extrusion needs an explicitly closed profile"));
+        }
+        self.shape_points(source)
+    }
+
     fn profile(&mut self, source: &NodeInstance) -> Result<(Vec3, PlanarProfile)> {
         if source.kind == "curve.polyline" {
-            if self.input(source, "closed", PinType::Bool)?.as_bool() != Some(true) {
-                return Err(bad(
-                    &source.id,
-                    "extrusion needs an explicitly closed profile",
-                ));
-            }
-            let mut p = self.shape_points(source)?;
-            if p.first() == p.last() {
-                p.pop();
-            }
-            let z = p[0].z;
-            if p.len() < 3 || p.iter().any(|v| v.z != z) {
-                return Err(bad(
-                    &source.id,
-                    "expected a horizontal polygon with at least three vertices",
-                ));
-            }
-            let anchor = p[0];
-            for v in &mut p {
-                let local = *v - anchor;
-                if !finite_point(local) || local + anchor != *v || *v - local != anchor {
-                    return Err(bad(
-                        &source.id,
-                        "polygon local coordinates would lose an authored corner",
-                    ));
-                }
-                *v = local;
-            }
-            let outer = p
-                .iter()
-                .zip(p.iter().cycle().skip(1))
-                .map(|(a, b)| ProfileSegment::Line {
-                    start: [a.x, a.y],
-                    end: [b.x, b.y],
-                })
-                .collect();
-            return Ok((
-                anchor,
-                PlanarProfile {
-                    frame: Plane::xy(),
-                    outer,
-                    holes: vec![],
-                },
-            ));
+            return horizontal_polyline(&source.id, &self.closed_outline(source)?);
         }
         let center = self.point(source, "center")?;
         let outer = match source.kind.as_str() {
             "solid.plane" | "curve.rectangle" => {
-                let x = self.dim(source, "width")? / 2.;
-                let y = self.dim(source, "depth")? / 2.;
-                let points = [[-x, -y], [x, -y], [x, y], [-x, y]];
-                (0..4)
-                    .map(|i| ProfileSegment::Line {
-                        start: points[i],
-                        end: points[(i + 1) % 4],
-                    })
-                    .collect()
+                rectangle_ring(self.dim(source, "width")?, self.dim(source, "depth")?)
             }
             "curve.circle" => vec![ProfileSegment::Arc {
                 center: [0., 0.],
@@ -454,24 +411,52 @@ impl<'g> Resolution<'g> {
         let source = self
             .shape_source(n, "curve", "curve")?
             .ok_or_else(|| bad(&n.id, "missing exact profile wire"))?;
-        if !matches!(
-            source.kind.as_str(),
-            "curve.rectangle" | "curve.circle" | "curve.polyline"
-        ) {
-            return Err(bad(&n.id, "unsupported exact profile source"));
-        }
-        if n.kind == "solid.extrude" && self.input(n, "cap", PinType::Bool)?.as_bool() != Some(true)
-        {
-            return Err(BrepV2Error::UnsupportedGeometry {
-                operation: "blueprint_extrude",
-                reason: "open extrusions are not certified".into(),
-            }
-            .into());
-        }
+        let capped = n.kind != "solid.extrude" ||
+            self.input(n, "cap", PinType::Bool)?.as_bool() == Some(true);
         let direction = self.point(n, "direction")?;
-        let (center, profile) = self.profile(&source)?;
-        let mut body = sweep_extrude::create_extrude_profile(body_id, &profile, direction, 1e-9)?;
-        body.placement = translation(center)?;
+        let in_chart = |placement: RigidPlacement, profile| {
+            let f = placement.frame();
+            (placement, profile, Vec3::new(
+                direction.dot(f.x_axis), direction.dot(f.y_axis), direction.dot(f.normal),
+            ))
+        };
+        let (placement, profile, delta) = match source.kind.as_str() {
+            "curve.rectangle_plane" => {
+                let PinValue::Plane(frame) = self.input(&source, "plane", PinType::Plane)? else {
+                    return Err(bad(&source.id, "expected a construction plane"));
+                };
+                let placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+                let outer = rectangle_ring(self.dim(&source, "width")?, self.dim(&source, "depth")?);
+                in_chart(placement, PlanarProfile { frame: Plane::xy(), outer, holes: vec![] })
+            }
+            "curve.polyline" => {
+                let points = self.closed_outline(&source)?;
+                if let Ok((origin, profile)) = horizontal_polyline(&source.id, &points) {
+                    // Preserve the existing chart, knots/trims and world displacement.
+                    (translation(origin)?, profile, direction)
+                } else {
+                    let (placement, profile) = closed_polyline_profile(&points, 1e-9)?;
+                    in_chart(placement, profile)
+                }
+            }
+            "curve.circle" if !capped => {
+                let frame = Plane { origin: self.point(&source, "center")?, ..Plane::xy() };
+                let body = create_extrude_circle_open(body_id, frame, self.dim(&source, "radius")?, direction, 1e-9)?;
+                validate::validate(&body, 1e-9)?;
+                return Ok(body);
+            }
+            "curve.rectangle" | "curve.circle" => {
+                let (center, profile) = self.profile(&source)?;
+                (translation(center)?, profile, direction)
+            }
+            _ => return Err(bad(&n.id, "unsupported exact profile source")),
+        };
+        let mut body = if capped {
+            sweep_extrude::create_extrude_profile(body_id, &profile, delta, 1e-9)?
+        } else {
+            sweep_extrude::create_extrude_profile_open(body_id, &profile, delta, 1e-9)?
+        };
+        body.placement = placement;
         validate::validate(&body, 1e-9)?;
         Ok(body)
     }
@@ -1077,6 +1062,37 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
     }
 }
 
+fn polygon_ring(points: &[[f64; 2]]) -> Vec<ProfileSegment> {
+    points.iter().zip(points.iter().cycle().skip(1))
+        .map(|(&start, &end)| ProfileSegment::Line { start, end })
+        .collect()
+}
+
+fn rectangle_ring(width: f64, depth: f64) -> Vec<ProfileSegment> {
+    let (x, y) = (width / 2., depth / 2.);
+    polygon_ring(&[[-x, -y], [x, -y], [x, y], [-x, y]])
+}
+
+fn horizontal_polyline(node: &str, points: &[Vec3]) -> Result<(Vec3, PlanarProfile)> {
+    let p = if points.len() > 1 && points.first() == points.last() {
+        &points[..points.len() - 1]
+    } else {
+        points
+    };
+    if p.len() < 3 || p.iter().any(|v| v.z != p[0].z) {
+        return Err(bad(node, "expected a horizontal polygon with at least three vertices"));
+    }
+    let anchor = p[0];
+    let uv = p.iter().map(|&v| {
+        let local = v - anchor;
+        if !finite_point(local) || local + anchor != v || v - local != anchor {
+            return Err(bad(node, "polygon local coordinates would lose an authored corner"));
+        }
+        Ok([local.x, local.y])
+    }).collect::<Result<Vec<_>>>()?;
+    Ok((anchor, PlanarProfile { frame: Plane::xy(), outer: polygon_ring(&uv), holes: vec![] }))
+}
+
 fn translation(origin: Vec3) -> Result<RigidPlacement> {
     RigidPlacement::try_from(Plane {
         origin,
@@ -1223,6 +1239,15 @@ fn resolve_geometry_inner(
             sweep_extrude::create_revolve(body_id, &c, Vec3::zero(), Vec3::unit_z(), radians, 1e-9)?
         }
         "solid.extrude" | "nurbs.extrude" => r.extrude(n, body_id)?,
+        "solid.cap_holes" => {
+            let (upstream, port) = r.geometry_input_source(n, "geometry")?;
+            let body = resolve_geometry(r, &upstream, &port, body_id)?;
+            if body.shells.iter().any(|s| s.kind == ShellKind::Open) {
+                tomo_nurbs::brep::v2::edit::cap_all_planar_openings(&body, "blueprint", 1e-9)?.body
+            } else {
+                body
+            }
+        }
         "solid.pipe" | "solid.sweep_rect" => r.straight_solid_sweep(n, body_id)?,
         "solid.loft_sections" => r.ruled_sections(n, body_id)?,
         "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.revolve" => {
@@ -2268,8 +2293,24 @@ mod tests {
             g.nodes[1]
                 .params
                 .insert("cap".into(), PinValue::Bool(false));
-            assert!(bake_exact_node(&g, "ex", id("second"), &mut session, 1).is_err());
-            assert_eq!(session.history_depths(), (1, 0));
+            let open = evaluate_exact_node(&g, "ex", id("second")).unwrap();
+            assert_eq!(open.shells.len(), 1);
+            assert_eq!(open.shells[0].kind, tomo_nurbs::brep::v2::ShellKind::Open);
+            assert_eq!(open.faces.len() + 2, body.faces.len());
+            assert!(open.coedges.iter().any(|edge| edge.twin.is_none()));
+            bake_exact_node(&g, "ex", id("second"), &mut session, 1).unwrap();
+            assert_eq!(session.body(&EntityIdV2("second".into())).unwrap(), &open);
+            assert_eq!(session.body(&EntityIdV2("out".into())).unwrap(), &body);
+            assert_eq!(session.history_depths(), (2, 0));
+
+            g.nodes[1].params.insert(
+                "direction".into(),
+                PinValue::Vec3(Vec3::new(0., 0., 0.)),
+            );
+            assert!(bake_exact_node(&g, "ex", id("invalid"), &mut session, 2).is_err());
+            assert!(session.entity(&EntityIdV2("invalid".into())).is_none());
+            assert_eq!(session.revision(), 2);
+            assert_eq!(session.history_depths(), (2, 0));
         }
         let g = graph(vec![node("face", "solid.plane", &[])], vec![]);
         let body = evaluate_exact_node(&g, "face", id("open")).unwrap();

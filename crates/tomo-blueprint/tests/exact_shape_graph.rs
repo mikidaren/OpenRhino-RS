@@ -258,11 +258,53 @@ fn exact_shape_graph_polygon_extrusion_uses_authored_edges() {
             concave
         );
     }
+    // Three noncollinear points define a planar profile, even outside XY.
     g.nodes[0].params.insert(
         "points_json".into(),
         PinValue::String("[[1,2,3],[5,2,3],[5,4,4]]".into()),
     );
-    assert!(evaluate_exact_node(&g, "s", key()).is_err());
+    let tilted = evaluate_exact_node(&g, "s", key()).unwrap();
+    assert_eq!(tilted.shells[0].kind, ShellKind::Outer);
+    assert_eq!(tilted.faces.len(), 5);
+    assert!((measure(&tilted).unwrap().volume - 24.).abs() < 1e-10);
+    let frame = tilted.placement.frame();
+    let source = [Vec3::new(1., 2., 3.), Vec3::new(5., 2., 3.), Vec3::new(5., 4., 4.)];
+    let delta = Vec3::new(0., 0., 6.);
+    assert_eq!(tilted.vertices.len(), 6);
+    for expected in source.into_iter().flat_map(|p| [p, p + delta]) {
+        assert!(tilted.vertices.iter().any(|v| {
+            let p = v.position;
+            let world = frame.origin + frame.x_axis * p.x + frame.y_axis * p.y + frame.normal * p.z;
+            (world - expected).length() < 1e-10
+        }));
+    }
+    let mut session = KernelSessionV2::new("tilted-profile").unwrap();
+    bake_exact_node(&g, "s", key(), &mut session, 0).unwrap();
+
+    g.nodes[1].params.insert("cap".into(), PinValue::Bool(false));
+    let open_id = BodyId("tilted:open".into());
+    let open = evaluate_exact_node(&g, "s", open_id.clone()).unwrap();
+    assert_eq!(open.shells.len(), 1);
+    assert_eq!(open.shells[0].kind, ShellKind::Open);
+    assert_eq!(open.faces.len(), 3);
+    assert_eq!(open.coedges.iter().filter(|edge| edge.twin.is_none()).count(), 6);
+    assert_eq!(open.vertices, tilted.vertices);
+    assert_eq!(open.edges, tilted.edges);
+    assert_eq!(open.placement, tilted.placement);
+    bake_exact_node(&g, "s", open_id.clone(), &mut session, 1).unwrap();
+
+    // The fourth point is off the plane defined by the first three.
+    g.nodes[0].params.insert(
+        "points_json".into(),
+        PinValue::String("[[1,2,3],[5,2,3],[5,4,4],[1,4,3]]".into()),
+    );
+    for cap in [true, false] {
+        g.nodes[1].params.insert("cap".into(), PinValue::Bool(cap));
+        assert!(bake_exact_node(&g, "s", BodyId("tilted:invalid".into()), &mut session, 2).is_err());
+        assert_eq!((session.entities().count(), session.revision(), session.history_depths()), (2, 2, (2, 0)));
+        assert_eq!(session.body(&EntityIdV2::from(&key())).unwrap(), &tilted);
+        assert_eq!(session.body(&EntityIdV2::from(&open_id)).unwrap(), &open);
+    }
 }
 
 #[test]

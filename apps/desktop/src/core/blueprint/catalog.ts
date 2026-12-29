@@ -449,11 +449,17 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.extrude", "Extrude", "Solid", true,
-      "Pure node extruding a curve along a direction vector into a solid.",
+      "Exact Rust extrusion along a direction vector, with optional planar caps.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("direction", "Vec3", vecPin(0, 0, 1)), inp("cap", "Bool", bv(true)),
       ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.cap_holes", "Cap Holes", "Solid", true,
+      "Exact Rust planar closure of open B-Rep boundaries.",
+      [inp("geometry", "Geometry", emptyGeometryPin())],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
