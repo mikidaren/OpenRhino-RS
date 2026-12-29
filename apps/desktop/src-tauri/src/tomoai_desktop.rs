@@ -71,6 +71,17 @@ pub(crate) async fn tomoai_desktop_read_dwg_overlay(
     blocking(move || host(&app)?.read_dwg_overlay(&attachment_id)).await
 }
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_read_dxf_case_reference(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    architecture_id: String,
+    structure_id: String,
+    shared_units: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.read_dxf_case_reference(&architecture_id, &structure_id, shared_units.as_deref())).await
+}
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_copy_dwg_layer(
     app: AppHandle,
     window: tauri::WebviewWindow,
@@ -279,6 +290,22 @@ pub(crate) async fn tomoai_desktop_progress_viewport(
             sequence,
             &sha256,
             base_sequence,
+        )
+    })
+    .await
+    .map(tauri::ipc::Response::new)
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_read_dxf_case_stage_viewport(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+    stage_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    require_main(&window)?;
+    blocking(move || {
+        host(&app)?.read_dxf_case_stage_viewport(
+            &app.state::<NativeKernelSessionV2>(), &id, &stage_id,
         )
     })
     .await

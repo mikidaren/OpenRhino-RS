@@ -75,6 +75,19 @@ pub(crate) async fn tomoai_desktop_read_dwg_overlay(
 }
 
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_read_dxf_case_reference(
+    _app: AppHandle,
+    window: WebviewWindow,
+    architecture_id: String,
+    structure_id: String,
+    shared_units: Option<String>,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    let _ = (architecture_id, structure_id, shared_units);
+    disabled_err()
+}
+
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_copy_dwg_layer(
     _app: AppHandle,
     window: WebviewWindow,
@@ -279,6 +292,17 @@ pub(crate) async fn tomoai_desktop_progress_viewport(
     _base_sequence: Option<u64>,
 ) -> Result<tauri::ipc::Response, String> {
     require_main(&window)?;
+    disabled_err()
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_read_dxf_case_stage_viewport(
+    _app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+    stage_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    require_main(&window)?;
+    let _ = (id, stage_id);
     disabled_err()
 }
 #[tauri::command]

@@ -113,6 +113,9 @@ fn encode(session: &KernelSessionV2, request: ExportRequest) -> Result<Value, St
     let (format, bytes) = match request {
         ExportRequest::Make2d(request) => return make2d::render(session, request),
         ExportRequest::Rhino { version, ids:None, unit:None } => {
+            if session.document_graph().is_some() {
+                return industrial::exchange(session, ExportRequest::Rhino { version, ids:None, unit:None });
+            }
             let version = match version.unwrap_or(8) {
                 7 => Native3dmWriteVersion::V7,
                 8 => Native3dmWriteVersion::V8,
@@ -124,7 +127,7 @@ fn encode(session: &KernelSessionV2, request: ExportRequest) -> Result<Value, St
             };
             (
                 "3dm",
-                if session.document_graph().is_some() {write_native_3dm_document(session, version).map_err(|e| e.to_string())?} else {point_exchange::loose_rhino(session,version)?},
+                point_exchange::loose_rhino(session,version)?,
             )
         }
         request @ (ExportRequest::Rhino { .. } | ExportRequest::Step { .. } | ExportRequest::Ifc { .. } | ExportRequest::Skp { .. } | ExportRequest::PrepareImport { .. }) => return industrial::exchange(session,request),

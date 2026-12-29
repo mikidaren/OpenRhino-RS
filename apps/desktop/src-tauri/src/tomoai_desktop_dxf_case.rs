@@ -1,7 +1,10 @@
 //! Two owned, role-pinned drawing inputs to the embedded TOMOAI case worker.
 //! A case never starts an edit on the formal native session.
 use super::*;
-use tomoai_core::dxf_case_mcp::{DxfCaseBinding, DxfCaseSource};
+use tomoai_core::{
+    agent_provider::compatible::{DxfCaseVisualGrant, GoCatalogModel},
+    dxf_case_mcp::{DxfCaseBinding, DxfCaseSource},
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -132,6 +135,7 @@ impl PinnedDxfCase {
         source: DesktopSourceContext,
         root: &Path,
         prompt: &str,
+        catalog: Option<GoCatalogModel>,
     ) -> tomoai_core::types::Result<EmbeddedDesktopAgentRun> {
         let binding = DxfCaseBinding {
             architecture: self.architecture,
@@ -140,7 +144,9 @@ impl PinnedDxfCase {
             shared_units: self.shared_units.map(|u| u.as_str().to_owned()),
             native: config.native.clone(),
             native_sha256: config.native_sha.clone(),
-            export_native: None,
+            // The same SHA-pinned native carrier writes the isolated IFC
+            // exchange and source mapping; no formal project write is implied.
+            export_native: Some((config.native.clone(), config.native_sha.clone())),
             out: root.to_path_buf(),
             axis_match_tolerance_mm: 1.0,
             source_time_budget_seconds: config.timeout_seconds,
@@ -148,7 +154,9 @@ impl PinnedDxfCase {
             allow_isolated_draft: true,
             allow_local_preview: true,
         };
-        EmbeddedDesktopAgentRun::start_dxf_case(
+        // The provider receives only the explicitly granted text/status. A
+        // local or source raster is not automatically approved for egress.
+        EmbeddedDesktopAgentRun::start_dxf_case_with_vision(
             config,
             grant,
             source,
@@ -156,6 +164,8 @@ impl PinnedDxfCase {
             prompt,
             true,
             self.allow_local_fallback,
+            DxfCaseVisualGrant::default(),
+            catalog,
         )
     }
 }
@@ -179,6 +189,7 @@ pub(super) fn public_progress(status: &Value, cancelling: bool) -> Option<Value>
         (_, Some("running"), Some("source_case_ready")) => "source_case_ready",
         (_, _, Some("running")) => "running",
         (_, _, Some("case_paused_at_completed_stage")) => "case_paused_at_completed_stage",
+        (_, _, Some("case_registration_selection_required")) => "case_registration_selection_required",
         (_, _, Some("source_bound_partial_ifc_ready")) => "source_bound_partial_ifc_ready",
         (_, _, Some("source_bound_native_candidate_ready")) => {
             "source_bound_native_candidate_ready"
@@ -197,6 +208,169 @@ pub(super) fn public_progress(status: &Value, cancelling: bool) -> Option<Value>
             .iter()
             .filter(|row| row["state"] == "completed")
             .count());
+        progress["stages"] = json!(receipts.iter().filter_map(|row| {
+            let stage = safe_identifier(&row["stage"])?;
+            let state = row["state"].as_str().filter(|s| matches!(*s,
+                "completed" | "unresolved" | "local_stage_failed" | "interrupted_uncommitted"))?;
+            let mut summary = json!({"stage":stage,"state":state});
+            if let Some(receipt_state) = safe_identifier(&row["receipt_state"]) {
+                summary["receiptState"] = json!(receipt_state);
+            }
+            if let Some(count) = row["unresolved_candidate_count"].as_u64() {
+                summary["unresolvedCandidateCount"] = json!(count);
+            }
+            Some(summary)
+        }).collect::<Vec<_>>());
+    }
+    let summary = active.get("case_summary").unwrap_or(&status["case_summary"]);
+    if let Some(count) = summary["native_head"]["logical_component_count"].as_u64() {
+        progress["logicalComponentCount"] = json!(count);
+    }
+    if let Some(count) = summary["native_head"]["native_occurrence_count"].as_u64() {
+        progress["nativeOccurrenceCount"] = json!(count);
+    }
+    if let Some(performed) = summary["ifc_export_performed"].as_bool() {
+        progress["ifcExportPerformed"] = json!(performed);
+    }
+    for (source, field) in [
+        ("physical_registration_verified", "physicalRegistrationVerified"),
+        ("measurement_verified", "measurementVerified"),
+        ("complete_reconstruction_claim", "completeReconstructionClaim"),
+    ] {
+        if let Some(actual) = summary[source].as_bool() {
+            progress[field] = json!(actual);
+        }
+    }
+    let result = if active.is_object() { active } else { status };
+    if let Some(state) = result["native_preview_state"].as_str().filter(|s| matches!(*s,"not_started"|"not_verified"|"captured")) {
+        progress["nativePreviewState"] = json!(state);
+    }
+    if let Some(review) = result["registration_catalog"]["review"].as_object() {
+        let mut registration = json!({});
+        for (source, field) in [
+            ("state","state"),
+            ("registration_receipt_state","receiptState"),
+            ("registration_selection_state","selectionState"),
+            ("active_source","activeSource"),
+        ] {
+            if let Some(value) = review.get(source).and_then(safe_identifier) {
+                registration[field] = json!(value);
+            }
+        }
+        if let Some(count) = review.get("scope_count").and_then(Value::as_u64) {
+            registration["scopeCount"] = json!(count);
+        }
+        let sources: Vec<_> = review.get("sources").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|row| {
+                let id = row["source_id"].as_str().filter(|id| matches!(*id,"architectural"|"structural"))?;
+                let mut source = json!({"sourceId":id});
+                if let Some(state) = safe_identifier(&row["state"]) {
+                    source["state"] = json!(state);
+                }
+                for (from,to) in [("scope_count","scopeCount"),("nominal_mapping_scope_count","nominalMappingScopeCount")] {
+                    if let Some(n) = row[from].as_u64() { source[to]=json!(n); }
+                }
+                Some(source)
+            }).collect();
+        registration["sources"] = json!(sources);
+        registration["ownerSelectionRequired"] = json!(state=="case_registration_selection_required");
+        registration["desktopContinuationAvailable"] = json!(false);
+        progress["registration"] = registration;
     }
     Some(progress)
+}
+
+fn safe_identifier(value: &Value) -> Option<&str> {
+    value.as_str().filter(|s| !s.is_empty() && s.len() <= 128 &&
+        s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+}
+
+/// The desktop notice panel consumes concise, local review notices, not
+/// arbitrary upstream artifacts (which can include paths and source schedules).
+pub(super) fn public_design_notices(value: &Value) -> Value {
+    let Some(rows) = value.as_array() else { return Value::Null; };
+    json!(rows.iter().filter(|r|r.is_object()).map(|r| {
+        let mut row = json!({});
+        for key in ["kind","classification","source_stage","component_id","foundation_component_id",
+            "prior_column_component_id","source_component_candidate_id","source_id","source_scope_id"] {
+            if let Some(id) = safe_identifier(&r[key]) { row[key]=json!(id); }
+        }
+        for key in ["confirmation_required","requires_architect_confirmation","physical_registration_verified",
+            "measurement_verified","actual_sill_verified","source_inconsistency_verified","model_error_verified",
+            "structural_support_verified"] {
+            if let Some(actual)=r[key].as_bool() { row[key]=json!(actual); }
+        }
+        for key in ["nominal_sill_mm","actual_vertical_gap_mm"] {
+            if r[key].is_number() { row[key]=r[key].clone(); }
+        }
+        if let Some(notice) = r["notice"].as_str().filter(|s|s.len()<=1024 &&
+            !s.contains('/') && !s.contains('\\') && !s.contains(':') && !s.chars().any(char::is_control)) {
+            row["notice"]=json!(notice);
+        } else {
+            // Use the known native notice's meaning, not unvalidated raw text.
+            row["notice"] = json!(match row["kind"].as_str() {
+                Some("adjustable_window_sill_concept") => "Window sill elevation is unresolved in the source; the proposed sill needs architect confirmation.",
+                Some("explicit_adjustable_nominal_alignment_proposal") => "The proposed nominal source alignment is unverified; confirm before engineering use.",
+                Some("opening_and_prior_structural_material_clash") => "The source opening conflicts with retained structural material. Review both; neither a drawing inconsistency nor an AI error has been verified.",
+                Some("column_outline_extends_outside_source_raft_plan_boundary") => "A column outline extends outside the source raft plan boundary; verify support before engineering use.",
+                _ => "Review the retained source evidence and proposed values before applying."
+            });
+        }
+        row
+    }).collect::<Vec<_>>())
+}
+
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+
+    #[test]
+    fn registration_review_keeps_actual_stage_receipts_without_private_paths() {
+        let status = json!({
+            "desktop_dxf_case":true,"state":"finished_without_verified_draft",
+            "cli_reported_state":"case_registration_selection_required","append_eligible":false,
+            "case_summary":{"stages":[
+              {"stage":"sources","state":"completed","receipt_state":"full_case_sources_ready","receipt_path":"C:/private/arch.dxf"},
+              {"stage":"registration-selection-offer","state":"completed","receipt_state":"awaiting_owner_selection"},
+              {"stage":"bad/path","state":"unresolved","fault":"/private/source"}],
+              "physical_registration_verified":false,"measurement_verified":false,
+              "complete_reconstruction_claim":false,"ifc_export_performed":false},
+            "registration_catalog":{"review":{"state":"awaiting_owner_selection","scope_count":3,
+              "sources":[{"source_id":"architectural","state":"pinned_inventory_ready","scope_count":2,"scope_example":{"inventory":"/private/arch"}},
+                         {"source_id":"structural","state":"pinned_inventory_ready","scope_count":1}]},
+              "scopes":[{"inventory_pin":{"inventory":"/private/arch"}}]}
+        });
+        let progress = public_progress(&status, false).unwrap();
+        assert_eq!(progress["state"],"case_registration_selection_required");
+        assert_eq!(progress["completedStages"],2);
+        assert_eq!(progress["stages"][0]["receiptState"], "full_case_sources_ready");
+        assert_eq!(progress["stages"].as_array().unwrap().len(),2);
+        assert_eq!(progress["registration"]["scopeCount"],3);
+        assert_eq!(progress["registration"]["ownerSelectionRequired"],true);
+        assert_eq!(progress["registration"]["desktopContinuationAvailable"],false);
+        assert_eq!(progress["ifcExportPerformed"],false);
+        assert!(!progress.to_string().contains("private"));
+    }
+
+    #[test]
+    fn case_native_candidate_stats_and_notice_are_not_a_complete_reconstruction_claim() {
+        let status = json!({"desktop_dxf_case":true,"state":"isolated_native_draft_verified",
+            "cli_reported_state":"source_bound_partial_ifc_ready","native_preview_state":"captured",
+            "case_summary":{"native_head":{"logical_component_count":4,"native_occurrence_count":10000,
+            "checkpoint_path":"/private/native.json"},"ifc_export_performed":true,"complete_reconstruction_claim":false}});
+        let progress = public_progress(&status, false).unwrap();
+        assert_eq!(progress["nativeOccurrenceCount"],10000);
+        assert_eq!(progress["logicalComponentCount"],4);
+        assert_eq!(progress["nativePreviewState"],"captured");
+        assert_eq!(progress["completeReconstructionClaim"],false);
+        assert!(!progress.to_string().contains("private"));
+        let notices=public_design_notices(&json!([{"kind":"column_outline_extends_outside_source_raft_plan_boundary",
+            "classification":"source_geometry_review","confirmation_required":true,
+            "notice":"Inspect /private/data","actual_source_schedule":{"path":"/private/arch.dxf"},
+            "structural_support_verified":false}]));
+        assert_eq!(notices[0]["confirmation_required"],true);
+        assert_eq!(notices[0]["structural_support_verified"],false);
+        assert!(!notices.to_string().contains("private"));
+    }
 }
