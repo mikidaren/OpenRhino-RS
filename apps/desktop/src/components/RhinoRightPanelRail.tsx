@@ -92,7 +92,7 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extr
     return <button type="button" key={id} data-panel-option={id} role="checkbox"
       aria-checked={available && settings.enabled.includes(id)} aria-disabled={!available || undefined}
       title={available ? label : label + (zh ? "（规划中）" : " (Planned)")}
-      onClick={() => toggle(id, label)}>
+      onClick={(e) => { toggle(id, label); if (e.detail !== 0) e.currentTarget.blur(); }}>
       <span aria-hidden="true">{available && settings.enabled.includes(id) ? "☑" : "☐"}</span>
       <RhinoPanelIcon id={id} size={16} className="rhino9-panel-rail__option-icon" />{label}
     </button>;
@@ -117,9 +117,10 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extr
         return <button type="button" key={id} data-panel={id} className={isActive ? "is-active" : ""}
           aria-label={id === "Properties" ? (zh ? "打开属性" : "Open Properties") :
             id === "Layers" ? (zh ? "打开图层" : "Open Layers") : label} title={label}
-          aria-pressed={isActive} onClick={() => {
+          aria-pressed={isActive} onClick={(e) => {
             if (activePanel === id && onClosePanel) onClosePanel(); else open();
             setCustomize(false);
+            if (e.detail !== 0) e.currentTarget.blur();
           }}>
           <RhinoPanelIcon id={id} size={22} />{!settings.compact && <span aria-hidden="true">{micro}</span>}
         </button>;
@@ -127,11 +128,11 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extr
     </div>
     <div className="rhino9-panel-rail__tools">
       <button ref={plus} type="button" aria-label={zh ? "自定义面板" : "Customize panels"}
-        aria-expanded={customize} aria-controls={popoverId} onClick={() => setCustomize(value => !value)}>
+        aria-expanded={customize} aria-controls={popoverId} onClick={(e) => { setCustomize(value => !value); if (e.detail !== 0) e.currentTarget.blur(); }}>
         <Plus aria-hidden="true" />
       </button>
       <button type="button" aria-label={zh ? "纯图标模式" : "Icon-only mode"} aria-pressed={settings.compact}
-        onClick={() => setSettings(prev => ({ ...prev, compact: !prev.compact }))}>
+        onClick={(e) => { setSettings(prev => ({ ...prev, compact: !prev.compact })); if (e.detail !== 0) e.currentTarget.blur(); }}>
         <Settings aria-hidden="true" />
       </button>
     </div>
@@ -141,9 +142,10 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extr
       <section aria-label={zh ? "TOMO3D 扩展面板" : "TOMO3D extensions"}>
         <h3>{zh ? "TOMO3D 扩展面板" : "TOMO3D extensions"}</h3>{listRows(TOMO_RIGHT_EXTENSIONS)}
       </section>
-      <button type="button" onClick={() => {
+      <button type="button" onClick={(e) => {
         if (activePanel && !DEFAULT_RHINO_RIGHT_PANELS.some(id => id === activePanel)) enabledPanels.Layers?.();
         setSettings(defaults());
+        if (e.detail !== 0) e.currentTarget.blur();
       }}>{zh ? "恢复默认面板" : "Restore default panels"}</button>
     </div>}
   </nav>;

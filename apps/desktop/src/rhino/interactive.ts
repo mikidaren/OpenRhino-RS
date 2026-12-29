@@ -1850,6 +1850,12 @@ export function applyInteractiveTextInput(
       delete next.options.__boxLength;
       return continueOut(next, { logMessage: "Box: base length cleared." });
     }
+    if (cmd === "Scale1D" && session.pickedPoints.length <= 1 && session.options.__scaleFactor) {
+      const next = cloneSession(session);
+      delete next.options.__scaleFactor;
+      const picked = session.pickedPoints.slice(0, -1).map(copyPt);
+      return continueOut(cloneSession(next, picked), { logMessage: "Undo: last point and scale factor cleared." });
+    }
     if (session.pickedPoints.length === 0) return continueOut(cloneSession(session), { logMessage: "Nothing to undo." });
     // Copy commits every drop; removing a point here would not remove that object.
     if (cmd === "Copy" && session.pickedPoints.length >= 2) {
@@ -2111,7 +2117,7 @@ export function applyInteractiveTextInput(
 
   // Once a first reference establishes an original size, a scalar is the
   // desired length (not a multiplier). A point still follows the path above.
-  if ((cmd==="Scale"&&session.scaleLengthMode!=="factor" || cmd==="Scale2D"&&!!session.viewportPointFrame) &&
+  if ((cmd==="Scale"&&session.scaleLengthMode!=="factor" || cmd==="Scale2D") &&
       session.pickedPoints.length===2) {
     const [pivot, reference]=session.pickedPoints as [Pt,Pt];
     const originalLength=cmd==="Scale2D"?scalePlaneLength(session,pivot,reference):dist(pivot,reference);

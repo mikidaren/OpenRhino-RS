@@ -45,7 +45,9 @@ export function StandardRibbon({lang,run,exactAuthority,onPlannedCommand}:{lang:
             if (more.current?.open) more.current.close();
             e.currentTarget.blur();
             if (planned) {
-              onPlannedCommand?.(cmd);
+              onPlannedCommand?.(zh
+                ? `${cmd}：此命令在当前精确文档模式中暂未启用。`
+                : `${cmd}: This command is not yet enabled in exact document mode.`);
             } else {
               run(cmd);
             }

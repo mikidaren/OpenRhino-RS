@@ -388,7 +388,7 @@ export default function CommandBar({
     if (activePrompt) {
       const text = value.trim();
       if (activePrompt.submitText || activePrompt.spec.name === "ExtrudeSrf") {
-        setValue("");
+        setDraft("");
         void onAcceptPrompt(text);
         return;
       }
@@ -399,13 +399,13 @@ export default function CommandBar({
       const kv = parseKeyValue(text);
       if (kv && kv.key) {
         onUpdatePromptOption(kv.key, kv.value);
-        setValue("");
+        setDraft("");
         return;
       }
       if (editingKey) {
         onUpdatePromptOption(editingKey, text);
         setEditingKey(null);
-        setValue("");
+        setDraft("");
         return;
       }
       run(text);
@@ -544,17 +544,17 @@ export default function CommandBar({
         if (historyIndex === null) historyDraftRef.current = value;
         const next = historyIndex === null ? 0 : Math.min(typedHistory.length - 1, historyIndex + 1);
         setHistoryIndex(next);
-        setValue(typedHistory[next] ?? "");
+        setDraft(typedHistory[next] ?? "");
         setHighlight(-1);
         setDismissed(true);
       } else if (historyIndex !== null) {
         const next = historyIndex - 1;
         if (next < 0) {
           setHistoryIndex(null);
-          setValue(historyDraftRef.current);
+          setDraft(historyDraftRef.current);
         } else {
           setHistoryIndex(next);
-          setValue(typedHistory[next] ?? "");
+          setDraft(typedHistory[next] ?? "");
         }
         setHighlight(-1);
         setDismissed(true);
@@ -579,7 +579,7 @@ export default function CommandBar({
     ) {
       e.preventDefault();
       const top = suggestions[0];
-      if (top) setValue(top.name);
+      if (top) setDraft(top.name);
       return;
     }
 
@@ -661,7 +661,7 @@ export default function CommandBar({
       }
     }
     // Numeric / free-form option: seed the command line for editing.
-    setValue(`${key}=`);
+    setDraft(`${key}=`);
     setHighlight(-1);
     setDismissed(false);
     inputRef.current?.focus();

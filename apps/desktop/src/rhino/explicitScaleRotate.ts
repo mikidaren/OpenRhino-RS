@@ -3,7 +3,7 @@ type TransformName="Scale"|"Rotate";
 const decimal=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 const centerKeys=new Set(["center","centre","point","base","origin"]);
 const valueKeys={Scale:new Set(["factor","scale","scalefactor"]),Rotate:new Set(["angle","angledeg","degrees"])};
-type Result={value:number;pivot:Point;rotateDeg?:Point};
+type Result={value:number;pivot:Point;rotateDeg?:Point;copy?:boolean};
 
 function point(text:string):Point|null {
   const parts=text.replace(/^\((.*)\)$/,"$1").split(","), v=parts.map(Number);
@@ -12,13 +12,16 @@ function point(text:string):Point|null {
 
 /** Explicit operations cannot use populated catalog defaults for their required scalar. */
 export function explicitScaleRotate(name:TransformName,raw:string):Result|null {
-  let value:number|undefined,pivot:Point|undefined,axis:Point|undefined;
+  let value:number|undefined,pivot:Point|undefined,axis:Point|undefined,copy=false;
   const tokens=raw.trim().replace(/\s*([=,])\s*/g,"$1").split(/\s+/);
   for(const token of tokens) {
     const eq=token.indexOf("=");
     const key=eq<0 ? undefined : token.slice(0,eq).toLowerCase();
     const text=eq<0 ? token : token.slice(eq+1);
-    if (key===undefined ? !text.includes(",") : valueKeys[name].has(key)) {
+    if (key==="copy") {
+      if (!/^(yes|no|true|false|1|0)$/i.test(text)) return null;
+      copy=/^(yes|true|1)$/i.test(text);
+    } else if (key===undefined ? !text.includes(",") : valueKeys[name].has(key)) {
       const n=Number(text);
       if(value!==undefined || !decimal.test(text) || !Number.isFinite(n) || (name==="Scale" && n===0)) return null;
       value=n;
@@ -33,7 +36,7 @@ export function explicitScaleRotate(name:TransformName,raw:string):Result|null {
     } else return null;
   }
   if (value===undefined) return null;
-  const result:Result={value,pivot:pivot??[0,0,0]};
+  const result:Result={value,pivot:pivot??[0,0,0],...(copy?{copy:true}:{})};
   if(name==="Rotate") result.rotateDeg=(axis??[0,0,1]).map(n=>Math.sign(n)*value!) as Point;
   return result;
 }

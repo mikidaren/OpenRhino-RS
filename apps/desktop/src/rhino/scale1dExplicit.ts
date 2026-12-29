@@ -1,12 +1,23 @@
+import { parseModelLength, type MeasurementUnit } from "../core/measurement";
 import { applyInteractivePoint, startInteractiveSession, type SessionStepOutcome } from "./interactive";
 
 type Point = [number, number, number];
 const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
-function point(text: string): Point | null {
+function point(text: string, units: MeasurementUnit = "m"): Point | null {
   const parts = text.replace(/^\((.*)\)$/, "$1").split(",");
-  if (parts.length !== 3 || !parts.every(v => decimal.test(v) && Number.isFinite(Number(v)))) return null;
-  return [Number(parts[0]), Number(parts[1]), Number(parts[2])];
+  if (parts.length !== 3) return null;
+  const values = parts.map(v => parseModelLength(v, units));
+  if (values.some(v => v === null || !Number.isFinite(v))) return null;
+  return [values[0]!, values[1]!, values[2]!];
+}
+
+function parseAxis(text: string): Point | null {
+  const low = text.trim().toLowerCase();
+  if (low === "x") return [1, 0, 0];
+  if (low === "y") return [0, 1, 0];
+  if (low === "z") return [0, 0, 1];
+  return point(text, "m");
 }
 
 const fail = (reason: string): SessionStepOutcome => ({
@@ -15,7 +26,7 @@ const fail = (reason: string): SessionStepOutcome => ({
 
 /** Read raw arguments: the general command parser pre-populates Factor=1.5 and
  * Axis=X, even when a user mistypes a field or supplies three coordinates. */
-export function explicitScale1D(raw: string, targetIds: string[]): SessionStepOutcome {
+export function explicitScale1D(raw: string, targetIds: string[], units: MeasurementUnit = "m"): SessionStepOutcome {
   const options = new Map<string, string>();
   const positional: string[] = [];
   const aliases: Record<string,string> = {
@@ -38,7 +49,7 @@ export function explicitScale1D(raw: string, targetIds: string[]): SessionStepOu
   if (!options.size && positional.length === 3 && positional[0].includes(",")) {
     let session = startInteractiveSession("Scale1D", { Copy: copy ? "Yes" : "No" }, targetIds);
     for (const token of positional) {
-      const p = point(token);
+      const p = point(token, units);
       if (!p) return fail("Expected three finite x,y,z points.");
       const outcome = applyInteractivePoint(session, p, "Default", []);
       if (outcome.status === "commit") return outcome;
@@ -55,8 +66,8 @@ export function explicitScale1D(raw: string, targetIds: string[]): SessionStepOu
     options.set(key, value);
   }
   const factor = options.get("factor") ?? "";
-  const pivot = point(options.get("center") ?? "0,0,0");
-  const axis = point(options.get("axis") ?? "");
+  const pivot = point(options.get("center") ?? "0,0,0", units);
+  const axis = parseAxis(options.get("axis") ?? "");
   if (!decimal.test(factor) || !Number.isFinite(Number(factor)) || !pivot || !axis)
     return fail("Supply Factor and Axis=x,y,z with optional Center=x,y,z, or three points.");
   const length = Math.hypot(...axis);

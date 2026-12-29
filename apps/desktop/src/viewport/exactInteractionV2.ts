@@ -139,6 +139,30 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
     const closed=key(first)===key(last);
     if(!closed){end(first);end(last);}
     if(curve.representation==="line"){mid(first,last);registerPencilReference(segments,JSON.stringify([curve.entityId]),first,last);continue;}
+    if(curve.representation==="conic_polyline"&&pts.length>=3){
+      if(!closed){const m=pts[Math.floor((pts.length-1)/2)]!;add("Mid",m);}
+      else{
+        const sample=pts.slice(0,-1);
+        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+        for(const p of sample){
+          if(p[0]<minX)minX=p[0];if(p[0]>maxX)maxX=p[0];
+          if(p[1]<minY)minY=p[1];if(p[1]>maxY)maxY=p[1];
+          if(p[2]<minZ)minZ=p[2];if(p[2]>maxZ)maxZ=p[2];
+        }
+        const center:Point=[(minX+maxX)/2,(minY+maxY)/2,(minZ+maxZ)/2];
+        add("Cen",center);
+        const {x_axis,y_axis}=curve.placement;
+        for(const axis of [[x_axis.x,x_axis.y,x_axis.z],[-x_axis.x,-x_axis.y,-x_axis.z],[y_axis.x,y_axis.y,y_axis.z],[-y_axis.x,-y_axis.y,-y_axis.z]] as const){
+          let best=sample[0]!,bestDot=-Infinity;
+          for(const p of sample){
+            const d=(p[0]-center[0])*axis[0]+(p[1]-center[1])*axis[1]+(p[2]-center[2])*axis[2];
+            if(d>bestDot){bestDot=d;best=p;}
+          }
+          add("Quad",best);
+        }
+      }
+      continue;
+    }
     if(curve.representation!=="nurbs_polyline")continue;
     const verts:Point[]=[];
     for(const p of pts){

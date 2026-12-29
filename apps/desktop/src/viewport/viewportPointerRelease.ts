@@ -398,8 +398,9 @@ export function createPointerRelease(
           return;
         }
       }
-      if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&pickBlockClick(e,down)){
-        cb.onSelectLight?.(null);cb.onSelectAnnotation?.(null);return;
+      if(!sessionRef.current&&pickBlockClick(e,down)){
+        if(!selectionKeys.shiftKey&&!selectionKeys.ctrlKey){cb.onSelectLight?.(null);cb.onSelectAnnotation?.(null);}
+        return;
       }
       if(pickOwnedGeometry(e,down,"body")){
         if(!sessionRef.current){

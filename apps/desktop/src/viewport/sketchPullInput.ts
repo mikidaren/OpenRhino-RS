@@ -401,7 +401,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region||exact||exactV2)&&/^[fp]$/i.test(e.key)) {
       end();if(start(e.key.toLowerCase()==="f"?"offset":"centerPull"))consume(e);return;
     }
-    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||tool||region||exact||exactV2)&&/^[lrcamqsteg]$/i.test(e.key)){end();return;}
+    if(nextNumber===undefined&&!e.repeat&&(mode||tool||region||exact||exactV2)&&/^[lrcamqstegbk]$/i.test(e.key)){end();return;}
     consume(e);
     if (e.repeat || (exactConfirming && e.key!=="Escape" && e.key!==" ")) return;
     if(nextNumber!==undefined) {
@@ -466,7 +466,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if (target) {
       const repeat = mode ? lastDistance[mode] : undefined;
       const elapsed = armedPoint ? e.timeStamp - armedAt : Infinity;
-      if (!sampled && !numeric && !exactConfirming && repeat !== undefined && Number.isFinite(repeat) && repeat !== 0 &&
+      if ((!sampled || (armedPoint && delta(sampled, armedPoint) < 5)) && !numeric && !exactConfirming && repeat !== undefined && Number.isFinite(repeat) && repeat !== 0 &&
           armedPoint && delta(e, armedPoint) < 5 && elapsed >= 0 && elapsed <= 450) {
         confirmQueued = true;
         sampled = e;

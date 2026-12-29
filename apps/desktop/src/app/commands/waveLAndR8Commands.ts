@@ -117,9 +117,14 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
         : flipRaw === "false" || flipRaw === "0" || flipRaw === "no"
           ? false
           : (prevClip.flip ?? false);
+    const hasExplicitParams =
+      axisRaw !== "" ||
+      Number.isFinite(positionOpt) ||
+      pointVec[0] !== 0 || pointVec[1] !== 0 || pointVec[2] !== 0 ||
+      flipRaw !== "";
     const nextClip: ClippingPlaneConfig = {
       ...prevClip,
-      enabled: !prevClip.enabled,
+      enabled: hasExplicitParams ? true : !prevClip.enabled,
       axis,
       position,
       flip,

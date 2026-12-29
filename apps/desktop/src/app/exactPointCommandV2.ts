@@ -45,7 +45,11 @@ export function exactPointDraftPreviewCurrentV2(session:InteractiveSessionState|
   return session?.exactCurveConstruction?.layerAuthorityCurrent?.()!==false;
 }
 
-const EMPTY_ENTER_CANCEL=new Set(["Point","Points","Line","Polyline","Curve","InterpCrv","NurbsCurve","Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Arc3Pt","Ellipse","Rectangle","Polygon","Helix","Spiral"]);
+const EMPTY_ENTER_CANCEL=new Set([
+  "Point","Points","Line","LineBothSides","LineVertical","LineAngled","LineBisector","LineFourPoint","LineThroughPt",
+  "Polyline","Curve","InterpCrv","NurbsCurve","Parabola","Hyperbola","Catenary","Conic","HandleCurve","CurveThroughPt",
+  "Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Arc3Pt","Ellipse","Rectangle","Polygon","Helix","Spiral",
+]);
 
 /** Keeps read-only drafts independent of the history owner until the sole
  * native transaction. Retired callbacks cannot emit a command or clear a new command. */

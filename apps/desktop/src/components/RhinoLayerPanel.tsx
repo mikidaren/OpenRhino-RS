@@ -186,7 +186,7 @@ export function RhinoLayerPanel({
 
   const selected = selection !== null && layers.some(layer => layer.name === selection) ? selection : null;
   const orderIndex = selected === null ? -1 : orderedLayers.indexOf(selected);
-  const deleteDisabled = selected === null || selected === "Default" || orderIndex < 0 || layers.length <= 1;
+  const deleteDisabled = selected === null || selected === "Default" || selected === activeLayer || orderIndex < 0 || layers.length <= 1;
 
   const newNameTaken =
     newLayerName.trim().length > 0 &&

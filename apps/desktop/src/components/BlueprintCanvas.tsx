@@ -3174,7 +3174,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         ref={containerRef}
         tabIndex={-1}
         onPointerDownCapture={event=>{
-          if(viewportInteractionProfile()!=="rhino"||event.button!==0||isEditableTarget(event))return;
+          if(event.button!==0||isEditableTarget(event))return;
           const target=event.target;
           if(target instanceof Element&&target.closest("input, textarea, select, [contenteditable], button, a[href]"))return;
           event.currentTarget.focus({preventScroll:true});

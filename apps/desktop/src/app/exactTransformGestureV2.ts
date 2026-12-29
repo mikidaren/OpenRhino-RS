@@ -1,3 +1,4 @@
+import {viewportInteractionProfile} from "../rhino/interactionPreference";
 import {applyInteractivePoint,applyInteractiveTextInput,startInteractiveSession,type SessionStepOutcome} from "../rhino/interactive";
 import {explicitScaleRotate} from "../rhino/explicitScaleRotate";
 import type {InteractiveSessionState,InteractiveViewportPointSource,TriMeshData,Vec3} from "../types/blueprint";
@@ -419,6 +420,7 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       const ids=targets?targets.targets.map(t=>t.id):subobject?[subobject.pick.id]:[];
       const session={
         ...startInteractiveSession(name,options,ids),exactGhostMesh:ghost,
+        ...(name==="Scale"&&viewportInteractionProfile()==="sketchup"?{scaleLengthMode:"factor" as const}:{}),
         canFinishWithEnter:/^(Move|Scale|Scale1D|Scale2D)$/.test(name),
         viewportPointFrame:Object.freeze({
           plane:frame.cplane,

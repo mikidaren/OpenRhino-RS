@@ -27,7 +27,7 @@ export function useViewportFileDrop(onImportDroppedFiles: Viewport3DProps["onImp
     event.preventDefault();
     cadDragCounterRef.current = 0;
     setCadDragOver(false);
-    const files = Array.from(event.dataTransfer?.files ?? []).filter(file => isTomo3DProjectFileName(file.name) || isSupportedCadFilename(file.name) || /\.(jpe?g|png)$/i.test(file.name));
+    const files = Array.from(event.dataTransfer?.files ?? []).filter(file => isTomo3DProjectFileName(file.name) || isSupportedCadFilename(file.name) || /\.(dwg|skp|step|stp|ifc|gh|ghx|json|jpe?g|png)$/i.test(file.name));
     if (files.length === 0 || !onImportDroppedFiles) return;
     const maybe = onImportDroppedFiles(files, event.dataTransfer.files.length);
     if (maybe && typeof (maybe as Promise<void>).catch === "function") {

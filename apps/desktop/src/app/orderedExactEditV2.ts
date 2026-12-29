@@ -496,8 +496,8 @@ export function createOrderedExactEditV2(p:Ports){
       if(reason)p.report("error","Offset: "+reason);
       return true;
     }
-    if(s.name!=="Offset"||!["distance","side"].includes(s.step))return false;
-    if(/^throughpoint\s*=\s*no$/i.test(arg)){s.distance=undefined;clearHover();s.step="distance";capture(s);return true;}
+    if(s.name!=="Offset"||!["first","distance","side"].includes(s.step))return false;
+    if(/^throughpoint\s*=\s*no$/i.test(arg)){s.distance=undefined;clearHover();if(s.step!=="first")s.step="distance";capture(s);return true;}
     if(/^throughpoint(?:\s*=\s*yes)?$/i.test(arg))s.distance=null;
     else{
       if(!/^(?:distance\s*=|[\d+.-])/i.test(arg))return false;
@@ -505,7 +505,12 @@ export function createOrderedExactEditV2(p:Ports){
       if(n===null||!Number.isFinite(n)||n<=0){p.report("error","Offset: enter a positive length.");return true;}
       s.distance=n;
     }
-    clearHover();s.step="side";capture(s);const reason=block(s);if(reason)p.report("error","Offset: "+reason);
+    clearHover();
+    if(s.step==="first"){
+      p.report("info","Offset: "+(s.distance===null?"ThroughPoint":"Distance="+s.distance)+" set. Select one exact curve.");
+      return true;
+    }
+    s.step="side";capture(s);const reason=block(s);if(reason)p.report("error","Offset: "+reason);
     if(cursor&&s.cap)hover(s,cursor);return true;
   }
   function advance(s:Draft){

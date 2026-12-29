@@ -177,6 +177,18 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
   const ActiveModeIcon = activeModeSpec.icon;
 
   useLayoutEffect(() => {
+    if (!tabPickerOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      const picker = document.getElementById("rhino-toolbar-picker");
+      if (picker?.contains(target) || tabPickerButton.current?.contains(target)) return;
+      setTabPickerOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [tabPickerOpen]);
+  useLayoutEffect(() => {
     if (!modeMenuOpen) return;
     const reposition = () => {
       const anchor = modeMenuRef.current;
@@ -263,7 +275,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           onKeyDown={event => {
             if (event.key === "Escape" && tabPickerOpen) { event.stopPropagation(); setTabPickerOpen(false); }
           }}
-          onClick={() => setTabPickerOpen(open => !open)}>+</button>
+          onClick={(e) => { setTabPickerOpen(open => !open); if (e.detail !== 0) e.currentTarget.blur(); }}>+</button>
         <span style={{ flex: 1 }} />
         <span className="rhino-top-toolbar__actions rhino-ribbon__actions">
           {activeTab !== "Standard" && <>
@@ -340,7 +352,11 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           if (event.key === "Escape") { event.stopPropagation(); setTabPickerOpen(false); tabPickerButton.current?.focus(); }
         }}>
         {RIBBON_TABS.map(({id, en, zh}) => <button key={id} type="button" aria-pressed={id === activeTab}
-          onClick={() => { onTabChange(id); setTabPickerOpen(false); tabPickerButton.current?.focus(); }}>
+          onClick={(e) => {
+            onTabChange(id); setTabPickerOpen(false);
+            if (e.detail === 0) tabPickerButton.current?.focus();
+            else e.currentTarget.blur();
+          }}>
           {lang === "zh-CN" ? zh : en}
         </button>)}
       </div>

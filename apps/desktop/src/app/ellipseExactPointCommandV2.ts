@@ -19,7 +19,7 @@ const scale=(p:Pt,s:number):Pt=>[p[0]*s,p[1]*s,p[2]*s];
 const validRadius=(r:number)=>Number.isFinite(r)&&r>TOL;
 const unit=(p:Pt,len=Math.hypot(...p)):Pt|undefined=>validRadius(len)?scale(p,1/len):undefined;
 const error=(message:string)=>({error:message});
-const variantOptions={Diameter:"",Corner:"",FromFoci:"",FitPoints:"",Deformable:""};
+const variantOptions={Diameter:"",Corner:"",FromFoci:"",FitPoints:""};
 const pointCountOption=/^(?:pointcount|points)\s*=\s*(\d{1,4})$/i;
 const parsePointCount=(text:string)=>{
   const n=Number(text);
@@ -78,6 +78,12 @@ function fitPointsDraft(context:Context,points:Pt[]=[]):ExactPointDraftV2{
         return next([...points,input.point]);
       }
       const text=input.text.trim().replace(/^_/,"");
+      const mode=variant(text);
+      if(!num&&mode){
+        if(mode==="fitpoints")return next(points);
+        const n=unit(crossPt(context.plane.xAxis,context.plane.yAxis)),x=unit(context.plane.xAxis);
+        if(n&&x)return variantDraft(context,mode,n,x);
+      }
       if(/^(u|undo)$/i.test(text))return num?next(points.slice(0,-1)):error("No point to undo.");
       const point=typedExactInputPointV2(text,context,points[num-1]);
       if(point){
