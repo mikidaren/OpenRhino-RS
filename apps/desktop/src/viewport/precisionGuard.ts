@@ -80,8 +80,9 @@ export function canonicalizeDirection(
     add(frame.xAxis);
     add(frame.yAxis);
     add(zAxis);
+  } else {
+    axes.push([1, 0, 0], [0, 1, 0], [0, 0, 1]);
   }
-  axes.push([1, 0, 0], [0, 1, 0], [0, 0, 1]);
 
   let bestAxis = axes[0];
   let bestDot = dotPt(unitDir, bestAxis);

@@ -8,7 +8,7 @@ export function encode(bytes:Uint8Array){
   // multi-megabyte argument spread.
   const parts:string[]=[];for(let i=0;i<bytes.length;i+=12*1024)parts.push(btoa(String.fromCharCode(...bytes.subarray(i,i+12*1024))));return parts.join("");
 }
-export async function importIndustrialFileB3(operation:Session,format:IndustrialImportFormat,file:File,eligible:()=>boolean,current:()=>boolean,report:CommandLog,onIfc?:(owner:object,bytes:Uint8Array)=>void):Promise<void>{
+export async function importIndustrialFileB3(operation:Session,format:IndustrialImportFormat,file:File,eligible:()=>boolean,current:()=>boolean,report:CommandLog,onIfc?:(owner:object,bytes:Uint8Array)=>void,onPublished?:()=>void):Promise<void>{
   const label=format.toUpperCase()+" import";
   if(!file.size||file.size>MAX_FILE_BYTES){report("error",label+": choose a nonempty file under 32 MiB.");return;}
   const original=operation.active(),expected=operation.current();
@@ -27,7 +27,10 @@ export async function importIndustrialFileB3(operation:Session,format:Industrial
       report("error",label+": "+(result.error?.message??"Invalid native import preparation."));return;
     }
     const outcome=await owner.controller.execute(lease,result.result.command);
-    if(format==="ifc"&&outcome.kind==="published"&&operation.active()===owner)onIfc?.(owner,bytes);
+    if(outcome.kind==="published"&&operation.active()===owner){
+      if(format==="ifc")onIfc?.(owner,bytes);
+      onPublished?.();
+    }
     report(outcome.kind==="published"?"result":"error",label+": "+(outcome.kind==="published"?"native document published — "+file.name:outcome.kind==="rejected"?outcome.code:outcome.kind));
   }catch(e){if(current())report("error",label+": "+String(e));}
 }

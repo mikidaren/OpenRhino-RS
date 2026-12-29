@@ -265,7 +265,20 @@ export function createProjectIngress({
         return;
       }
       if (hasGh && batchIntent && !batchIntent.unchanged()) return;
-      for (const file of dropped) {
+      const cadDrops = dropped.filter(f => /\.(dxf|dwg)$/i.test(f.name));
+      const ghDrops = dropped.filter(f => /\.(gh|ghx)$/i.test(f.name));
+      if (cadDrops.length > 1) {
+        log("info", `Import: ${cadDrops.length} CAD files dropped; opening ${cadDrops[0]!.name} only. Import additional DXF/DWG files one at a time.`);
+      }
+      if (ghDrops.length > 1) {
+        log("info", `Import: ${ghDrops.length} Grasshopper files dropped; loading ${ghDrops[0]!.name} only.`);
+      }
+      const orderedDrops = [
+        ...dropped.filter(f => !/\.(dxf|dwg|gh|ghx)$/i.test(f.name)),
+        ...(ghDrops[0] ? [ghDrops[0]] : []),
+        ...(cadDrops[0] ? [cadDrops[0]] : []),
+      ];
+      for (const file of orderedDrops) {
         if (batchIntent && !batchIntent.current()) return;
         try {
           if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) continue;

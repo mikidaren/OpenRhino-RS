@@ -150,13 +150,13 @@ export function routeAnalysis(ports: AnalysisPorts, input: AnalysisInput): Comma
   }
 
   if (name === "Distance") {
-    const measurement=explicitDistance(parsed.rawArgs);
+    const units=rhinoOptionsRef.current.units;
+    const measurement=explicitDistance(parsed.rawArgs,units);
     if (!measurement) {
       log("error", "Distance: use From=x,y,z To=x,y,z, or run Distance on its own and pick two points.");
       return;
     }
     const {from,to,length}=measurement;
-    const units=rhinoOptionsRef.current.units;
     log("result", distanceReport(from,to,length,units));
     return;
   }

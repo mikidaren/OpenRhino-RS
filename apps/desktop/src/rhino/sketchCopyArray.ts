@@ -138,7 +138,10 @@ export function stageSketchCopyArray(
     ...baseMeshes.map((m) => m.id),
     ...baseCurves.flatMap((c) => (c.id ? [c.id] : [])),
   ]);
-  const staged = stageArrayOffsets(offsets, sourceMeshes, sourceCurves, baseCages, baseProps, existing, scene.groups, scene.activeEditGroupName);
+  const baseGroups = scene.groups
+    ?.map((g) => ({ ...g, ids: g.ids.filter((id) => !spawnedMeshSet.has(id) && !spawnedCurveSet.has(id)) }))
+    .filter((g) => g.ids.length > 0 || g.name === scene.activeEditGroupName);
+  const staged = stageArrayOffsets(offsets, sourceMeshes, sourceCurves, baseCages, baseProps, existing, baseGroups, scene.activeEditGroupName);
   if (!staged.ok) return staged;
 
   const spawnedMeshIds = staged.addedMeshes.map((m) => m.id);

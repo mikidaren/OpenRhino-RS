@@ -2380,7 +2380,7 @@ export default function App() {
   }, [allMeshesNow, arraySources, commitArray]);
 
   const prepareMove = useCallback((ids: readonly string[], delta: Pt, moveCurves = false) => {
-    if (groupEditCtxRef.current || !blockInstancesRef.current.length) return;
+    if (groupEditCtxRef.current?.kind === "block" || !blockInstancesRef.current.length) return;
     const scene = { blocks: blocksRef.current, blockInstances: blockInstancesRef.current, meshes: sceneMeshesRef.current };
     const unavailable = new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
       ...deletedMeshIdsRef.current, ...subdCagesRef.current.keys()]);
@@ -2723,14 +2723,15 @@ export default function App() {
             },
             false,
           );
-          if (committedCopy && copy && (t.kind === "move" || t.kind === "copy" || t.kind === "rotate") &&
+          if (committedCopy && copy && (t.kind === "move" || t.kind === "copy" || t.kind === "rotate" || t.kind === "scale") &&
               baked.newIds.length + (curveEdit?.selectedCurveIds?.length ?? 0) > 0) {
             lastSketchCopyRef.current = {
               documentSession: documentStore.session, revision: documentStore.revision,
               sourceIds: [...t.targetIds], spawnedMeshIds: [...baked.newIds],
               spawnedCurveIds: [...(curveEdit?.selectedCurveIds ?? [])],
-              kind: t.kind === "rotate" ? "rotate" : "move",
+              kind: t.kind === "rotate" ? "rotate" : t.kind === "scale" ? "scale" : "move",
               translate: t.translate, pivot: t.pivot, rotateDegZ: t.rotateDegZ, rotateAxis: t.rotateAxis,
+              scaleFactor: t.scaleFactor,
             };
           }
           lastCreatedIdsRef.current = [...baked.newIds, ...(curveEdit?.selectedCurveIds ?? [])];
@@ -2808,9 +2809,9 @@ export default function App() {
     activeLayerRef, interactiveSessionRef, hoverPointRef, viewportLayoutRef, cameraPresetRef,
     cplaneRef, log, submitExactPick,
   });
-  const exactEligible=useCallback((intent?:"blueprint")=>{
+  const exactEligible=useCallback((_intent?:"blueprint")=>{
     const d=documentStore.getSnapshot();
-    return !(intent==="blueprint"?documentStore.hasNonBlueprintHistory:documentStore.hasHistory)&&!documentStore.getKernelReadProjection()&&!defaultKernelCommand.current&&
+    return !documentStore.hasNonBlueprintHistory&&!documentStore.getKernelReadProjection()&&!defaultKernelCommand.current&&
       !d.sceneMeshes.length&&!d.sceneCurves.length&&!d.cadLineReferences.length&&!d.sketchRectangleOwners.length&&!d.exactRegistry&&!readExactGeometryExtras();
   },[documentStore,readExactGeometryExtras]);
   const bakePublication=graphRef.currentEvaluation;
@@ -3303,6 +3304,7 @@ export default function App() {
     pencilStarted:!!interactiveSession?.exactPencilReset && interactiveSession.pickedPoints.length===1,
     enabled:!isTauri,chinese:lang==="zh-CN",store:documentStore,exactV2,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
     readProject:snapshot=>readCurrentSaveProject(snapshot,assetProjectName()),
+    draftStamp:()=>[graphRef.current,blueprintCommentGroups,savedLayerStatesRef.current,referenceImagesRef.current],
   });
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -3361,8 +3363,9 @@ export default function App() {
     restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
     handleImportedGeometry,tomo3dmLabel,log,setStatus,
-    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log), importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log,(owner,bytes)=>{bim.imported(owner,bytes);setDockTab("properties");setRightDockOpen(true);}),
-    importNativeRhino:(file,current)=>(exactV2.current()?.revision??0)>0?importIndustrialFileB3(exactV2,"3dm",file,exactEligible,current,log):importExactNative3dmV2(exactV2,file,exactEligible,current,log),
+    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log,undefined,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
+    importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log,(owner,bytes)=>{bim.imported(owner,bytes);setDockTab("properties");setRightDockOpen(true);},()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
+    importNativeRhino:(file,current)=>(exactV2.current()?.revision??0)>0?importIndustrialFileB3(exactV2,"3dm",file,exactEligible,current,log,undefined,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}):importExactNative3dmV2(exactV2,file,exactEligible,current,log,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
     captureNativeRhino:()=>{const {session,revision}=documentStore; return ()=>documentStore.session===session&&
         documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},
   }),[bim.imported,beginDocumentIntent, beginOpen, applyTomo3DProject, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile]);
@@ -4570,7 +4573,6 @@ export default function App() {
   const handleEscape = useCallback(() => {
     primitiveGate.reset();
     const hadExact=!!exactPicks.get().view;
-    clearExactSelectionV2();
     lineStartGate.reset(); if(solidTool.cancel()||featurePicker.cancel()||exactSurface.cancel()||exactCurveEdit.cancel())return;
     if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
     if (sketchUpMaterialPickLease.current) {stopSketchUpMaterialPick();return;}
@@ -4589,7 +4591,6 @@ export default function App() {
       cancelInteractiveStep();
       return;
     }
-    if(exitExactGroup())return;
     if (activePrompt) {
       cancelPrompt();
       return;
@@ -4612,9 +4613,11 @@ export default function App() {
     }
 
     if (hadExact || subObjectRef.current || physicalEdgeRef.current.length) {
+      clearExactSelectionV2();
       handleClearSubObject();
       return;
     }
+    if (exitExactGroup()) return;
     if (groupEditCtxRef.current) {
       handleExitGroupEdit();
       return;
@@ -4710,7 +4713,7 @@ export default function App() {
   }):null;
   // P and its toolbar button share one viewport picker.
   const sketchPull: SketchPullHost = {
-    registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope, beginV2:ready=>ready&&!!readV2?.caches.length&&!sketchKeysBusy.current&&!interactiveSessionRef.current&&!groupEditCtxRef.current&&!!exactV2.active()?.controller.canSave(),
+    registryScope:()=>exactV2.locked()?"exclusive":exactRegistry.current?.scope, beginV2:ready=>ready&&!!readV2?.caches.length&&!sketchKeysBusy.current&&!interactiveSessionRef.current&&!groupEditCtxRef.current&&!exactGroupEdit&&!!exactV2.active()?.controller.canSave(),
     hitOwner:source=>sketchPullOwner(exactRegistry.current,sceneMeshesRef.current,source), exactV2Target:onBeginExactSketchPullV2,
     beginExact() {
       log("info",lang==="zh-CN"?"旧版精确实体只读。请在 v2 精确文档使用推拉。":"Legacy exact solids are read-only. Use Push/Pull in a v2 exact document.");
@@ -5349,8 +5352,8 @@ export default function App() {
         workspaceActions={{clipboardCopy:copySelectionToClipboard,clipboardPaste:()=>pasteClipboard(),repeat:()=>actionsRef.current.repeatLast(),
           layers:()=>{setDockTab("layers");setRightDockOpen(true);},properties:()=>{setDockTab("properties");setRightDockOpen(true);}}}
         onImportCad={() => cadFileInputRef.current?.click()}
-        onExportCad={() => handleExportCad(false)}
-        onExportSelectedCad={() => handleExportCad(true)}
+        onExportCad={() => exactV2.locked() ? void runCommand("ExportCAD") : handleExportCad(false)}
+        onExportSelectedCad={() => exactV2.locked() ? void runCommand("ExportDXF") : handleExportCad(true)}
         onImportSkp={() => skpFileInputRef.current?.click()}
         onExportSkp={() => exactV2.locked()?void runCommand("ExportSKP"):void handleExportSkp({ format: "vff" })}
         language={lang}

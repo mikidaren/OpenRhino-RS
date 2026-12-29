@@ -25,7 +25,7 @@ const pointDraftUndoCommands=new Set([
   "Point","Points","Polyline","Curve","InterpCrv","NurbsCurve",
   "LineBothSides","LineVertical","LineAngled","LineBisector","LineFourPoint","LineThroughPt",
   "Parabola","Hyperbola","Catenary","Conic","HandleCurve","CurveThroughPt",
-  "Rectangle","Polygon","Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Ellipse","Helix","Spiral",
+  "Rectangle","Polygon","Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Arc3Pt","Ellipse","Helix","Spiral",
 ]);
 
 export type GlobalKeyboardPorts = {
@@ -295,7 +295,7 @@ export function bindGlobalKeyboard(
         target === doc.activeElement && viewportProfile() === "sketchup" &&
         !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {
       const session = interactiveSessionRef.current;
-      const drawing = session && !session.componentTransform && !session.facePlane && isSketchViewportTool(session.commandName);
+      const drawing = session && !session.componentTransform && !session.facePlane && (session as {options?:{__selecting?:string}}).options?.__selecting !== "Yes";
       const action = sketchKey(e, drawing ? "drawing" : sketchKeysBusy.current || session ? "busy" : "idle");
       if (action) {
         e.preventDefault();

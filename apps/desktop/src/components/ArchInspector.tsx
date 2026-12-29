@@ -313,6 +313,7 @@ function DimensionField(props: {
   const display = props.valueModel * props.factor;
   const [text, setText] = useState(() => fmt(display));
   const [focused, setFocused] = useState(false);
+  const skipBlurCommitRef = useRef(false);
   const shown = focused ? text : fmt(display);
 
   const commit = () => {
@@ -332,11 +333,18 @@ function DimensionField(props: {
           value={shown}
           disabled={props.disabled}
           onFocus={(e) => { setFocused(true); setText(fmt(display)); e.target.select(); }}
-          onBlur={() => { setFocused(false); commit(); }}
+          onBlur={() => {
+            setFocused(false);
+            if (skipBlurCommitRef.current) {
+              skipBlurCommitRef.current = false;
+              return;
+            }
+            commit();
+          }}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") { commit(); e.currentTarget.blur(); }
-            if (e.key === "Escape") { setText(fmt(display)); e.currentTarget.blur(); }
+            if (e.key === "Enter") { e.preventDefault(); skipBlurCommitRef.current = true; commit(); e.currentTarget.blur(); }
+            if (e.key === "Escape") { e.preventDefault(); skipBlurCommitRef.current = true; setText(fmt(display)); e.currentTarget.blur(); }
           }}
           style={{ ...S.input, flex: 1 }}
           aria-label={props.label}
@@ -940,7 +948,8 @@ export default function ArchInspector(props: ArchInspectorProps) {
               value={pushDistance}
               onChange={(e) => setPushDistance(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), true);
+                if (e.key === "Enter") { onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), true); e.currentTarget.blur(); }
+                if (e.key === "Escape") { e.preventDefault(); e.currentTarget.blur(); }
               }}
               style={{ ...S.input, borderColor: "#8a6a1f" }}
               aria-label={tr("arch.pushPullDistance", "PushPull distance")}
@@ -963,6 +972,10 @@ export default function ArchInspector(props: ArchInspectorProps) {
               inputMode="decimal"
               value={insetPercent}
               onChange={(e) => setInsetPercent(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { onSubObjectInset(parseInsetRatio()); e.currentTarget.blur(); }
+                if (e.key === "Escape") { e.preventDefault(); e.currentTarget.blur(); }
+              }}
               style={S.input}
               aria-label={tr("arch.insetPercent", "Inset percent")}
             />
@@ -1100,9 +1113,14 @@ export default function ArchInspector(props: ArchInspectorProps) {
             <label style={S.field}>
               <span style={S.fieldLabel}>{tr("arch.name", "Name")}</span>
               <input
+                key={`${primary.id}:${primary.name}`}
                 type="text"
-                value={primary.name}
-                onChange={(e) => onRenameMesh(primary.id, e.target.value)}
+                defaultValue={primary.name}
+                onBlur={(e) => { if (e.target.value !== primary.name) onRenameMesh(primary.id, e.target.value); }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+                  if (e.key === "Escape") { e.preventDefault(); e.currentTarget.value = primary.name; e.currentTarget.blur(); }
+                }}
                 style={S.input}
                 aria-label={tr("arch.name", "Object name")}
                 spellCheck={false}
@@ -1255,9 +1273,14 @@ export default function ArchInspector(props: ArchInspectorProps) {
                   <label style={S.field}>
                     <span style={S.fieldLabel}>{tr("arch.mark", "Mark")}</span>
                     <input
+                      key={`${primary.id}:mark:${primaryProps.mark}`}
                       type="text"
-                      value={primaryProps.mark}
-                      onChange={(e) => patchSelected({ mark: e.target.value })}
+                      defaultValue={primaryProps.mark}
+                      onBlur={(e) => { if (e.target.value !== primaryProps.mark) patchSelected({ mark: e.target.value }); }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+                        if (e.key === "Escape") { e.preventDefault(); e.currentTarget.value = primaryProps.mark; e.currentTarget.blur(); }
+                      }}
                       style={S.input}
                       placeholder="e.g. W-101"
                       aria-label="Mark"
@@ -1269,8 +1292,12 @@ export default function ArchInspector(props: ArchInspectorProps) {
                 <label style={{ ...S.field, marginBottom: 0 }}>
                   <span style={S.fieldLabel}>{tr("arch.comments", "Comments")}</span>
                   <textarea
-                    value={primaryProps.comments}
-                    onChange={(e) => patchSelected({ comments: e.target.value })}
+                    key={`${primary.id}:comments:${primaryProps.comments}`}
+                    defaultValue={primaryProps.comments}
+                    onBlur={(e) => { if (e.target.value !== primaryProps.comments) patchSelected({ comments: e.target.value }); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") { e.preventDefault(); e.currentTarget.value = primaryProps.comments; e.currentTarget.blur(); }
+                    }}
                     rows={2}
                     style={{ ...S.input, resize: "vertical" }}
                     aria-label="Comments"
