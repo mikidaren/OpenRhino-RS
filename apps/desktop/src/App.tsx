@@ -3353,7 +3353,7 @@ export default function App() {
     projectFileInputRef.current?.click();
     log("info", "Open: choose a .tomo3d.json or .blueprint.json project file.");
   }, [log,refuseRustReplacement,rustProjectLocked,unionPreview.tool]);
-  const bim=useBim(exactV2.active(),readV2,exactPicks,{plane:clippingPlane,setPlane:setClippingPlane,camera:cameraPreset,setCamera:setCameraPreset,binding:exactGroupEdit||interactiveSession?undefined:viewV2,marquee:onExactMarquee});
+  const bim=useBim(exactV2,readV2,exactPicks,{plane:clippingPlane,setPlane:setClippingPlane,camera:cameraPreset,setCamera:setCameraPreset,binding:exactGroupEdit||interactiveSession?undefined:viewV2,marquee:onExactMarquee});
   const {onImportFile,onImportDroppedFiles,onOpenProjectFile}=useMemo(()=>createProjectIngress({
     restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,

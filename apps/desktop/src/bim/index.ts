@@ -102,7 +102,7 @@ export function buildIndex(
     if (o?.owner.kind === "definition" || items.has(id)) return;
     const guid = /^ifc(?:4|2x3):(.+)$/i.exec(id)?.[1];
     if (guid) ifc = true;
-    const semantic = guid ? metadata.get(guid) : undefined;
+    const semantic = metadata.get(guid ?? id);
     const layer = o && layers.get(o.layer);
     const name = o?.name || id;
     const category =

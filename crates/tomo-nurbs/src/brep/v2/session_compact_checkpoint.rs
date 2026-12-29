@@ -415,7 +415,7 @@ pub(super) fn write(session:&KernelSessionV2, out:impl std::io::Write) -> Result
             Named(patch)
         });
         edits.push(Named(Edit {
-            records, evolution:edit.authored_evolution.clone(), document,
+            records, evolution:edit.authored_evolution.clone(), document, ifc:edit.ifc_changes(),
             document_mutation:edit.document_mutation, document_batch:edit.document_batch,
             exchange_group_import: !edit.document_mutation && edit.document.as_ref().is_some_and(|g|session_document::graph_has_nested_groups(g.graph())),
             mixed_witness:edit.mixed_witness.clone().map(Named),

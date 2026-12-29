@@ -1,3 +1,29 @@
+.bim-edit fieldset {
+  min-width: 0;
+  border: 1px solid #484d52;
+  margin: 4px 0;
+  padding: 4px;
+}
+.bim-edit select {
+  width: 100%;
+  font: inherit;
+  background: #30353a;
+  color: inherit;
+  border: 1px solid #50555b;
+  margin: 2px 0;
+  height: 23px;
+}
+.bim-edit .bim-row {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bim-edit button {
+  background: #33383d;
+  padding: 3px 6px;
+}
+.bim-edit small {
+  overflow-wrap: anywhere;
+}
 .bim-tools {
   margin-block: 5px;
 }

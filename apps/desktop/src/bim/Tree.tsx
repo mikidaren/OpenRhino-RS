@@ -18,6 +18,7 @@ import { isolate, toggle, presets, metrics } from "./display";
 import type { useBim } from "./useBim";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import "./tree.css";
+import { Editor } from "./Editor";
 import { SectionsPanel } from "./SectionsPanel";
 import { cutHeight } from "./sections";
 import { Compare } from "./ComparePanel";
@@ -25,8 +26,9 @@ import { levelName, type Scope } from "./compare";
 
 export type BimProps = Omit<
   ReturnType<typeof useBim>,
-  "comparison" | "sections" | "mount"
+  "comparison" | "sections" | "mount" | "editor"
 > & {
+  editor?: ReturnType<typeof useBim>["editor"];
   sections?: ReturnType<typeof useBim>["sections"];
   comparison?: ReturnType<typeof useBim>["comparison"];
   focus: (item: Item) => void;
@@ -36,11 +38,13 @@ export function Tree({
   view,
   bim,
   selected,
+  selectedIds,
   zh,
 }: {
   view: KernelReadProjectionV2;
   bim: BimProps;
   selected?: string;
+  selectedIds?: readonly string[];
   zh: boolean;
 }) {
   const t = (en: string, cn: string) => (zh ? cn : en);
@@ -196,6 +200,16 @@ export function Tree({
           {index.total}
         </small>
       </div>
+      {expanded && bim.editor && (
+        <Editor
+          view={view}
+          editor={bim.editor}
+          zh={zh}
+          index={index}
+          selected={selectedIds ?? (selected ? [selected] : [])}
+          select={bim.sections?.select}
+        />
+      )}
       {expanded && bim.sections && (
         <SectionsPanel
           tool={bim.sections}

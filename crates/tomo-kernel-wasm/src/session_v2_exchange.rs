@@ -43,7 +43,7 @@ pub(super) enum ExportRequest {
     #[serde(rename = "step")]
     Step { schema:Option<ExchangeSchema>, ids:Option<Vec<String>>, unit:Option<ExchangeUnit>, assembly:Option<industrial::StepAssemblyMode> },
     #[serde(rename = "ifc")]
-    Ifc { ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
+    Ifc { ids:Option<Vec<String>>, unit:Option<ExchangeUnit>, bim_source:Option<String> },
     #[serde(rename = "skp")]
     Skp { ids:Option<Vec<String>>, unit:Option<ExchangeUnit> },
     #[serde(rename = "prepare_import")]

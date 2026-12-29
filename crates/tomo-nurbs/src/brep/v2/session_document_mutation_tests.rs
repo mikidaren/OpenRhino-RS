@@ -50,6 +50,36 @@ fn run(s: &mut KernelSessionV2, edit: DocumentEditV2) -> KernelReplyV2 {
     reply
 }
 #[test]
+fn session_ifc_atomic_landing_and_cold_history() {
+    use crate::brep::v2::primitives::create_box;
+    let mut s = KernelSessionV2::new("stairs").unwrap();
+    let pose = RigidPlacement::try_from(tomo_geom::Plane::xy()).unwrap();
+    let names = ["a", "b", "c"];
+    let bodies = names.map(|n| create_box(BodyId(n.into()), pose, 2., 1., 0.2).unwrap());
+    s.import_bodies_atomic_at(0, bodies.into()).unwrap();
+    run(&mut s, DocumentEditV2::Initialize(layer(10, None)));
+    run(&mut s, DocumentEditV2::Attach(vec![attach(1,"a",10),attach(2,"b",10),attach(3,"c",10)]));
+    let row = |id| IfcAssignment {
+        id: uid(id), class: Some("slab".into()), predefined: Some("LANDING".into()), storey: None,
+    };
+    let invalid = KernelCommandV2::DocumentEdit { edit: DocumentEditV2::Ifc(vec![row(1),row(99)]) };
+    assert!(s.execute(invalid).is_err());
+    assert!(s.ifc_assignments().is_none());
+    run(&mut s, DocumentEditV2::Ifc(vec![row(1),row(2),row(3)]));
+    run(&mut s, DocumentEditV2::Layer(vec![LayerEditV2::SetLocked { id:uid(10), locked:true }]));
+    assert_eq!(s.ifc_assignments().unwrap().len(),3);
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    for bytes in [s.export_checkpoint_json().unwrap(),s.export_checkpoint_json_compact().unwrap()] {
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold", &bytes).unwrap();
+        assert_eq!(cold.ifc_assignments(),s.ifc_assignments());
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(cold.ifc_assignments().is_none());
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.ifc_assignments(),s.ifc_assignments());
+    }
+}
+
+#[test]
 fn live_document_init_attach_lock_remove_and_cold_history() {
     let mut s = KernelSessionV2::new("doc").unwrap();
     let geoms = ["line-a", "line-b"]

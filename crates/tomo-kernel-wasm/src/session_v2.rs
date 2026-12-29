@@ -823,6 +823,7 @@ impl KernelDocumentRegistryV2 {
                     result["graphPatchVersion"] = json!(1);
                     if let Some(graph) = session.document_graph() {
                         result["documentGraph"] = document_graph::document_graph_display(graph, chord_tolerance);
+                        if let Some(rows)=session.ifc_assignments() { result["documentGraph"]["ifc"]=json!(rows.values().collect::<Vec<_>>()); }
                     }
                 }
                 success(&id, revision, result)
@@ -873,6 +874,7 @@ fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64, supports
         } else {
             result["documentGraph"] = session.document_graph()
                 .map_or(Value::Null, |graph| document_graph::document_graph_display(graph, tolerance));
+            if let Some(rows)=session.ifc_assignments() { result["documentGraph"]["ifc"]=json!(rows.values().collect::<Vec<_>>()); }
         }
     }
     Some(result)

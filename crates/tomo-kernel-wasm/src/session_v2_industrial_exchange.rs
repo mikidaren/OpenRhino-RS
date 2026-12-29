@@ -1,5 +1,7 @@
 //! Passive engineering file exchange over the existing pinned session route.
 use super::{ExportRequest, MAX_FILE};
+#[path = "session_v2_ifc.rs"]
+mod bim;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -101,7 +103,13 @@ pub(super) fn exchange(session: &KernelSessionV2, request: ExportRequest) -> Res
                 vec![],
             )}
         }
-        ExportRequest::Ifc { ids, unit } => {
+        ExportRequest::Ifc { ids, unit, bim_source } => {
+            if let Some(source) = bim_source {
+                if ids.is_some() || unit.is_some() || source.len()>MAX_FILE {
+                    return Err("BIM requires a bounded full-document export".into());
+                }
+                return file("ifc", bim::write(session, &source)?, vec![]);
+            }
             let scoped = export_scope(session, ids.as_deref(), unit.map(ExchangeUnit::value))
                 .map_err(|e| e.to_string())?;
             file(

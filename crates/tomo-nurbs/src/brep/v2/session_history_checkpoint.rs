@@ -141,6 +141,8 @@ use super::*;
             deserialize_with = "present_document"
         )]
         document: Option<Named<G>>,
+        #[serde(default,skip_serializing_if="Vec::is_empty")]
+        ifc: Vec<session_document::IfcAssignment>,
         // Tagged extension within /4: unchanged wrapper dispatches this
         // schema to the canonical reader. Old imports omit the marker.
         #[serde(default, skip_serializing_if = "is_false", deserialize_with="present_true")]
@@ -540,6 +542,7 @@ use super::*;
                     records,
                     evolution: edit.authored_evolution.clone(),
                     document: edit.document.as_deref().map(|doc| Named(doc.graph())),
+                    ifc: edit.ifc_changes(),
                     document_mutation: edit.document_mutation,
                     document_batch: edit.document_batch,
                     exchange_group_import: !edit.document_mutation && edit.document.as_ref().is_some_and(|g| session_document::graph_has_nested_groups(g.graph())),
@@ -688,7 +691,8 @@ use super::*;
             let mut live_document_mutated = false;
             let mut replay_units=0usize;
             for (idx, Named(edit)) in archive.edits.into_iter().enumerate() {
-                let doc = edit.document
+                let ifc_edit = !edit.ifc.is_empty();
+                let mut doc = edit.document
                     .map(|Named(g)| {
                         let graph = decode_document(
                             g, live_document.as_deref().map(ValidatedDocumentV2::graph), &pool, &mut used,
@@ -700,6 +704,18 @@ use super::*;
                     })
                     .transpose()?
                     .map(Arc::new);
+                if let (Some(old),Some(new)) = (&live_document,&mut doc) {
+                    Arc::make_mut(new).inherit_ifc(old);
+                }
+                if ifc_edit {
+                    check(edit.document_mutation && !edit.document_batch && edit.records.is_empty()
+                        && edit.mixed_witness.is_none(), "invalid IFC transaction")?;
+                    if let (Some(old),Some(new)) = (&live_document,&mut doc) {
+                        check(old.graph()==new.graph(), "IFC edit changed geometry bindings")?;
+                        Arc::make_mut(new).assign_ifc(edit.ifc)?;
+                        check(old.ifc!=new.ifc,"unchanged IFC edit")?;
+                    } else {check(false,"missing IFC graph")?;}
+                }
                 check(!edit.records.is_empty() || doc.is_some(), "empty transaction")?;
                 let before_document = live_document.clone();
                 check(!edit.document_mutation || doc.is_some(), "document edit has no graph")?;
@@ -744,7 +760,7 @@ use super::*;
                         } else if let Some(previous) = &live_document {
                             let old = previous.graph();
                             let new = graph.graph();
-                            check(old != new && old.schema == new.schema
+                            check((ifc_edit || old != new) && old.schema == new.schema
                                 && old.unit_system == new.unit_system
                                 && old.metres_per_unit.to_bits() == new.metres_per_unit.to_bits()
                                 && old.source_omissions == new.source_omissions,

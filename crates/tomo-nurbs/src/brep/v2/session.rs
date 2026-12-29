@@ -1028,7 +1028,12 @@ impl KernelSessionV2 {
         self.preview = None;
     }
 
-    fn commit(&mut self, edit: EntityEdit, revision: u64) -> KernelOutputV2 {
+    fn commit(&mut self, mut edit: EntityEdit, revision: u64) -> KernelOutputV2 {
+        if let (Some(old), Some(next)) = (&edit.document_before, &mut edit.document) {
+            if !old.ifc.is_empty() && next.ifc.is_empty() {
+                Arc::make_mut(next).inherit_ifc(old);
+            }
+        }
         let change = edit.change(false);
         if let Some(graph) = &edit.document {
             self.allocated_document.extend(session_document::graph_ids(graph.graph()));
