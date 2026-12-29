@@ -1,0 +1,142 @@
+<Archive>
+  <chunk name="DefinitionObjects">
+    <chunk name="Object" index="1">
+      <item name="GUID">00000000-0000-0000-0000-000000001b59</item>
+      <chunk name="Container">
+        <item name="Name">Line</item>
+        <item name="InstanceGuid">00000000-0000-0000-0000-000000000001</item>
+        <chunk name="Outputs">
+          <chunk name="param">
+            <item name="Name">Line</item>
+            <item name="NickName">L</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-000000000065</item>
+          </chunk>
+        </chunk>
+      </chunk>
+    </chunk>
+    <chunk name="Object" index="2">
+      <item name="GUID">00000000-0000-0000-0000-000000001b5a</item>
+      <chunk name="Container">
+        <item name="Name">Number Slider</item>
+        <item name="InstanceGuid">00000000-0000-0000-0000-000000000002</item>
+        <chunk name="Slider">
+          <item name="Value">20</item>
+          <item name="Decimals">0</item>
+        </chunk>
+        <chunk name="Outputs">
+          <chunk name="param">
+            <item name="Name">Number</item>
+            <item name="NickName">N</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-000000000066</item>
+          </chunk>
+        </chunk>
+      </chunk>
+    </chunk>
+    <chunk name="Object" index="3">
+      <item name="GUID">00000000-0000-0000-0000-000000001b5b</item>
+      <chunk name="Container">
+        <item name="Name">Boolean Toggle</item>
+        <item name="InstanceGuid">00000000-0000-0000-0000-000000000003</item>
+        <chunk name="Toggle">
+          <item name="Value">true</item>
+        </chunk>
+        <chunk name="Outputs">
+          <chunk name="param">
+            <item name="Name">Boolean</item>
+            <item name="NickName">B</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-000000000067</item>
+          </chunk>
+        </chunk>
+      </chunk>
+    </chunk>
+    <chunk name="Object" index="4">
+      <item name="GUID">2162e72e-72fc-4bf8-9459-d4d82fa8aa14</item>
+      <chunk name="Container">
+        <item name="Name">Divide Curve</item>
+        <item name="InstanceGuid">00000000-0000-0000-0000-000000000004</item>
+        <chunk name="Inputs">
+          <chunk name="param">
+            <item name="Name">Curve</item>
+            <item name="NickName">C</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-000000000191</item>
+            <item name="Source">00000000-0000-0000-0000-000000000065</item>
+          </chunk>
+          <chunk name="param">
+            <item name="Name">Count</item>
+            <item name="NickName">N</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-000000000192</item>
+            <item name="Source">00000000-0000-0000-0000-000000000066</item>
+          </chunk>
+          <chunk name="param">
+            <item name="Name">Kinks</item>
+            <item name="NickName">K</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-000000000193</item>
+            <item name="Source">00000000-0000-0000-0000-000000000067</item>
+          </chunk>
+        </chunk>
+        <chunk name="Outputs">
+          <chunk name="param">
+            <item name="Name">Points</item>
+            <item name="NickName">P</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-00000000019a</item>
+          </chunk>
+          <chunk name="param">
+            <item name="Name">Tangents</item>
+            <item name="NickName">T</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-00000000019b</item>
+          </chunk>
+          <chunk name="param">
+            <item name="Name">Parameters</item>
+            <item name="NickName">t</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-00000000019c</item>
+          </chunk>
+        </chunk>
+      </chunk>
+    </chunk>
+    <chunk name="Object" index="5">
+      <item name="GUID">00000000-0000-0000-0000-000000001b5d</item>
+      <chunk name="Container">
+        <item name="Name">Polyline</item>
+        <item name="InstanceGuid">00000000-0000-0000-0000-000000000005</item>
+        <chunk name="Inputs">
+          <chunk name="param">
+            <item name="Name">Points</item>
+            <item name="NickName">P</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-0000000001f5</item>
+            <item name="Source">00000000-0000-0000-0000-00000000019a</item>
+          </chunk>
+        </chunk>
+      </chunk>
+    </chunk>
+    <chunk name="Object" index="6">
+      <item name="GUID">00000000-0000-0000-0000-000000001b5e</item>
+      <chunk name="Container">
+        <item name="Name">Polyline</item>
+        <item name="InstanceGuid">00000000-0000-0000-0000-000000000006</item>
+        <chunk name="Inputs">
+          <chunk name="param">
+            <item name="Name">Points</item>
+            <item name="NickName">P</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-000000000259</item>
+            <item name="Source">00000000-0000-0000-0000-00000000019b</item>
+          </chunk>
+        </chunk>
+      </chunk>
+    </chunk>
+    <chunk name="Object" index="7">
+      <item name="GUID">00000000-0000-0000-0000-000000001b5f</item>
+      <chunk name="Container">
+        <item name="Name">Polyline</item>
+        <item name="InstanceGuid">00000000-0000-0000-0000-000000000007</item>
+        <chunk name="Inputs">
+          <chunk name="param">
+            <item name="Name">Points</item>
+            <item name="NickName">P</item>
+            <item name="InstanceGuid">00000000-0000-0000-0000-0000000002bd</item>
+            <item name="Source">00000000-0000-0000-0000-00000000019c</item>
+          </chunk>
+        </chunk>
+      </chunk>
+    </chunk>
+  </chunk>
+</Archive>
