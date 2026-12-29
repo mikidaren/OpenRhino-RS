@@ -960,6 +960,119 @@ mod tests;
 mod curve_walls;
 pub(super) use curve_walls::{certified_wall_delta, certify_wall, sweep_curve_wall, wall_candidate};
 
+/// Author an exact local chart for an existing closed planar line outline.
+pub fn closed_polyline_profile(points: &[Vec3], tol: f64) -> R<(RigidPlacement, PlanarProfile)> {
+    let points = if points.len() > 1 && points.first() == points.last() {
+        &points[..points.len() - 1]
+    } else {
+        points
+    };
+    if points.len() < 3 {
+        return Err(unsupported("extrude sources", "Choose a planar outline with at least three corners."));
+    }
+    let origin = points[0];
+    let x_axis = (points[1] - origin).normalize();
+    let normal = points
+        .iter()
+        .skip(2)
+        .find_map(|p| {
+            let cross = x_axis.cross(*p - origin);
+            (cross.length() > tol).then(|| cross.normalize())
+        })
+        .ok_or_else(|| {
+            unsupported("extrude sources", "Closed profile is collinear; choose a nondegenerate planar outline.")
+        })?;
+    let y_axis = normal.cross(x_axis).normalize();
+    let placement = RigidPlacement::try_from(Plane {
+        origin,
+        x_axis,
+        y_axis,
+        normal,
+    })
+    .map_err(BrepV2Error::from)?;
+    let mut uv = Vec::with_capacity(points.len());
+    for &corner in points {
+        let p = placement.local_point(corner).map_err(BrepV2Error::from)?;
+        // Do not silently project an unrelated non-planar source curve.
+        if p.z.abs() > tol
+            || placement
+                .world_point(Vec3::new(p.x, p.y, 0.))
+                .map_err(BrepV2Error::from)?
+                .distance(corner)
+                > tol
+        {
+            return Err(unsupported(
+                "extrude sources",
+                "The closed outline is not planar; choose a planar profile.",
+            ));
+        }
+        uv.push([p.x, p.y]);
+    }
+    let profile = PlanarProfile {
+        frame: Plane::xy(),
+        outer: uv
+            .iter()
+            .zip(uv.iter().cycle().skip(1))
+            .map(|(&start, &end)| ProfileSegment::Line { start, end })
+            .collect(),
+        holes: vec![],
+    };
+    Ok((placement, profile))
+}
+
+/// Sweep a native circle without adding caps, preserving its rigid chart.
+pub fn create_extrude_circle_open(
+    id: BodyId, frame: Plane, radius: f64, delta: Vec3, tol: f64,
+) -> R<BrepBodyV2> {
+    let analytic = || -> R<BrepBodyV2> {
+        let placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+        let profile = PlanarProfile {
+            frame: Plane::xy(),
+            outer: [0., PI].into_iter().map(|start_angle| ProfileSegment::Arc {
+                center: [0., 0.], radius, start_angle, sweep_angle: PI,
+            }).collect(),
+            holes: vec![],
+        };
+        let f = placement.frame();
+        let local = Vec3::new(delta.dot(f.x_axis), delta.dot(f.y_axis), delta.dot(f.normal));
+        let mut body = create_extrude_profile_open(id.clone(), &profile, local, tol)?;
+        body.placement = placement;
+        validate::validate(&body, tol)?;
+        Ok(body)
+    };
+    // Some analytic wall families lack a cold-read certificate. Use the same
+    // exact rational conic wall route as the existing native curve extrusion.
+    analytic().or_else(|_| create_open_curve_extrude(
+        id, crate::nurbs_ellipse(frame, radius, radius).map_err(BrepV2Error::from)?, delta, tol,
+    ))
+}
+
+pub(super) fn create_open_curve_extrude(
+    id: BodyId, curve: crate::NurbsCurve, delta: Vec3, tol: f64,
+) -> R<BrepBodyV2> {
+    let origin = curve.start_point();
+    let profile = curve.translate(-origin);
+    let rail = Curve3D::Line {
+        start: Vec3::zero(),
+        end: delta,
+    };
+    let mut body = if profile.closed
+        || profile.start_point().distance(profile.end_point()) <= tol
+    {
+        sweep_curve_wall(id, &profile, delta, tol)?
+    } else {
+        create_sweep1(id.clone(), &rail, &profile, tol)
+            .or_else(|_| sweep_curve_wall(id, &profile, delta, tol))?
+    };
+    body.placement = RigidPlacement::try_from(Plane {
+        origin,
+        ..Plane::xy()
+    })
+    .map_err(BrepV2Error::from)?;
+    Ok(body)
+}
+
+
 type EdgeSupport = (Curve3D, ParameterRange);
 fn line(a: Vec3, b: Vec3) -> EdgeSupport {
     (Curve3D::Line { start: a, end: b }, range(0., 1.))

@@ -110,12 +110,21 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Extrude",
             Solid,
             true,
-            "Pure node extruding a curve along a direction vector into a solid.",
+            "Exact Rust extrusion along a direction vector, with optional planar caps.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("direction", Vec3, v(0.0, 0.0, 1.0)),
                 input("cap", Bool, b(true)),
             ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.cap_holes",
+            "Cap Holes",
+            Solid,
+            true,
+            "Exact Rust planar closure of open B-Rep boundaries.",
+            vec![input("geometry", Geometry, empty_geometry())],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
         spec(

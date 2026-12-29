@@ -11,13 +11,13 @@ use super::session_document::{
 use super::*;
 use crate::brep::v2::{
     sweep_extrude::{
-        create_extrude_profile, create_extrude_profile_open, create_planar_srf, create_sweep1,
-        sweep_curve_wall, PlanarProfile, ProfileSegment,
+        closed_polyline_profile, create_extrude_circle_open, create_extrude_profile,
+        create_extrude_profile_open, create_open_curve_extrude, create_planar_srf, PlanarProfile,
+        ProfileSegment,
     },
     Face, LoopId, PCurve2D, ShellKind, Surface3D,
 };
 use crate::NurbsCurve;
-use std::f64::consts::PI;
 use tomo_geom::Plane;
 
 const MAX_PROFILE_SEGMENTS: usize = 256;
@@ -130,35 +130,6 @@ fn extrude_face(body: &BrepBodyV2, face: &Face, id: BodyId, delta: Vec3) -> Resu
     output.placement = body.placement;
     Ok(output)
 }
-fn circle_profile(id: BodyId, frame: Plane, radius: f64, delta: Vec3) -> Result<BrepBodyV2> {
-    let placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
-    let profile = PlanarProfile {
-        frame: Plane::xy(),
-        outer: vec![
-            ProfileSegment::Arc {
-                center: [0., 0.],
-                radius,
-                start_angle: 0.,
-                sweep_angle: PI,
-            },
-            ProfileSegment::Arc {
-                center: [0., 0.],
-                radius,
-                start_angle: PI,
-                sweep_angle: PI,
-            },
-        ],
-        holes: vec![],
-    };
-    let mut body = create_extrude_profile_open(
-        id,
-        &profile,
-        displacement_local(placement, delta),
-        GEOMETRY_TOLERANCE,
-    )?;
-    body.placement = placement;
-    Ok(body)
-}
 fn closed_linear_profile(id: BodyId, curve: &NurbsCurve, delta: Vec3) -> Result<BrepBodyV2> {
     let control = &curve.control_points;
     if curve.degree != 1
@@ -188,53 +159,8 @@ fn closed_linear_profile(id: BodyId, curve: &NurbsCurve, delta: Vec3) -> Result<
             "The closed curve must have a genuine closed seam.",
         ));
     }
-    let x_axis = (control[1].pos - origin).normalize();
-    let normal = control
-        .iter()
-        .skip(2)
-        .find_map(|p| {
-            let cross = x_axis.cross(p.pos - origin);
-            (cross.length() > GEOMETRY_TOLERANCE).then(|| cross.normalize())
-        })
-        .ok_or_else(|| {
-            unsupported("Closed profile is collinear; choose a nondegenerate planar outline.")
-        })?;
-    let y_axis = normal.cross(x_axis).normalize();
-    let placement = RigidPlacement::try_from(Plane {
-        origin,
-        x_axis,
-        y_axis,
-        normal,
-    })
-    .map_err(BrepV2Error::from)?;
-    let mut uv = Vec::with_capacity(control.len());
-    for cp in control {
-        let p = placement.local_point(cp.pos).map_err(BrepV2Error::from)?;
-        // Do not silently project an unrelated non-planar source curve.
-        if p.z.abs() > GEOMETRY_TOLERANCE
-            || placement
-                .world_point(Vec3::new(p.x, p.y, 0.))
-                .map_err(BrepV2Error::from)?
-                .distance(cp.pos)
-                > GEOMETRY_TOLERANCE
-        {
-            return Err(unsupported(
-                "The closed outline is not planar; choose a planar profile.",
-            ));
-        }
-        uv.push([p.x, p.y]);
-    }
-    let profile = PlanarProfile {
-        frame: Plane::xy(),
-        outer: uv
-            .windows(2)
-            .map(|w| ProfileSegment::Line {
-                start: w[0],
-                end: w[1],
-            })
-            .collect(),
-        holes: vec![],
-    };
+    let points: Vec<_> = control.iter().map(|cp| cp.pos).collect();
+    let (placement, profile) = closed_polyline_profile(&points, GEOMETRY_TOLERANCE)?;
     let mut body = create_extrude_profile_open(
         id,
         &profile,
@@ -307,44 +233,14 @@ fn line_sheet(id: BodyId, start: Vec3, end: Vec3, delta: Vec3) -> Result<BrepBod
     Ok(body)
 }
 fn open_sweep(id: BodyId, curve: NurbsCurve, delta: Vec3) -> Result<BrepBodyV2> {
-    let origin = curve.start_point();
-    let profile = curve.translate(-origin);
-    let rail = Curve3D::Line {
-        start: Vec3::zero(),
-        end: delta,
-    };
-    let mut body = if profile.closed
-        || profile.start_point().distance(profile.end_point()) <= GEOMETRY_TOLERANCE
-    {
-        sweep_curve_wall(id, &profile, delta, GEOMETRY_TOLERANCE)?
-    } else {
-        create_sweep1(id.clone(), &rail, &profile, GEOMETRY_TOLERANCE)
-            .or_else(|_| sweep_curve_wall(id, &profile, delta, GEOMETRY_TOLERANCE))?
-    };
-    body.placement = RigidPlacement::try_from(Plane {
-        origin,
-        ..Plane::xy()
-    })
-    .map_err(BrepV2Error::from)?;
-    Ok(body)
+    Ok(create_open_curve_extrude(id, curve, delta, GEOMETRY_TOLERANCE)?)
 }
 fn extrude_curve(id: BodyId, curve: &Curve3D, delta: Vec3) -> Result<BrepBodyV2> {
     match curve {
         Curve3D::Line { start, end } => line_sheet(id, *start, *end, delta),
-        Curve3D::Circle { frame, radius } => {
-            // Some analytic wall families do not have a cold-read certificate;
-            // an exact rational conic uses the same open-wall path as ellipses.
-            if let Ok(body) = circle_profile(id.clone(), *frame, *radius, delta) {
-                if validate::validate(&body, GEOMETRY_TOLERANCE).is_ok() {
-                    return Ok(body);
-                }
-            }
-            open_sweep(
-                id,
-                crate::nurbs_ellipse(*frame, *radius, *radius).map_err(BrepV2Error::from)?,
-                delta,
-            )
-        }
+        Curve3D::Circle { frame, radius } => Ok(create_extrude_circle_open(
+            id, *frame, *radius, delta, GEOMETRY_TOLERANCE,
+        )?),
         Curve3D::NurbsCurve { curve } if curve.closed => {
             closed_linear_profile(id.clone(), curve, delta)
                 .or_else(|_| open_sweep(id, curve.clone(), delta))
