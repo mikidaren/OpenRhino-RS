@@ -264,6 +264,7 @@ const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
    layout-sheet initializer value is inlined below (same values as
    defaultLayoutSheet) so App never statically imports drafting. */
 import type { DraftingAnnotation,LayoutSheet } from "./viewport/drafting";
+import {useBim,focusBody} from "./bim/useBim";
 import { ExactArchInspector, ExactRhinoStatusBar, ExactViewport3D } from "./app/ExactWorkbenchReadersV2";
 import { retainedExportNotice } from "./cad/retainedExportNotice";
 import type { ImportBounds } from "./cad/importArrival";
@@ -3352,17 +3353,16 @@ export default function App() {
     projectFileInputRef.current?.click();
     log("info", "Open: choose a .tomo3d.json or .blueprint.json project file.");
   }, [log,refuseRustReplacement,rustProjectLocked,unionPreview.tool]);
-
+  const bim=useBim(exactV2.active(),readV2,exactPicks);
   const {onImportFile,onImportDroppedFiles,onOpenProjectFile}=useMemo(()=>createProjectIngress({
     restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
     handleImportedGeometry,tomo3dmLabel,log,setStatus,
-    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log), importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log),
+    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log), importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log,(owner,bytes)=>{bim.imported(owner,bytes);setDockTab("properties");setRightDockOpen(true);}),
     importNativeRhino:(file,current)=>(exactV2.current()?.revision??0)>0?importIndustrialFileB3(exactV2,"3dm",file,exactEligible,current,log):importExactNative3dmV2(exactV2,file,exactEligible,current,log),
     captureNativeRhino:()=>{const {session,revision}=documentStore; return ()=>documentStore.session===session&&
         documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},
-  }),[beginDocumentIntent, beginOpen, applyTomo3DProject, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile]);
-
+  }),[bim.imported,beginDocumentIntent, beginOpen, applyTomo3DProject, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile]);
   const planLayerMove = useCallback((target:string, blocked = false, create = false) =>
     stageCurrentLayerMove({
       newLayer:create ? {name:target,color:LAYER_PALETTE[layersRef.current.length % LAYER_PALETTE.length]} : undefined,
@@ -5158,8 +5158,8 @@ export default function App() {
         setClippingSections(list=>list.map(s=>({...s,enabled:sections.enabled[s.id]??s.enabled})));
       }
     }});
+  const bimVisibility=useMemo(()=>bim.visibility(scenes.visibility),[bim.visibility,scenes.visibility]);
   const viewportHiddenIds = useMemo(()=>Array.from(new Set([...scenes.hidden.meshes,...deletedMeshIds])),[scenes.hidden.meshes,deletedMeshIds]);
-
   const archPropsMapComplete = useMemo(() => {
     const next: Record<string, ArchObjectProps> = { ...archPropsMap };
     for (const m of allMeshesRender) {
@@ -5537,7 +5537,7 @@ export default function App() {
               cameraPreset={cameraPreset}
               viewportLayout={viewportLayout} showRhinoCameraGuide={rhinoChrome&&showRhinoCameraGuide}
               hiddenMeshIds={viewportHiddenIds}
-              sceneVisibility={scenes.visibility} hiddenCurveIds={scenes.hidden.curves}
+              sceneVisibility={bimVisibility} hiddenCurveIds={scenes.hidden.curves}
               lockedMeshIds={transientMesh||result?.exactBlueprint ? [...lockedMeshIds,...(transientMesh?[transientMesh.id]:[]),...(result?.exactBlueprint?result.meshes.map(m=>m.id):[])] : lockedMeshIds}
               lockedCurveIds={lockedCurveIds}
               selectedMeshIds={edgeFilter.session ? (edgeFilter.session.snapshot ? [] : [...edgeFilter.session.cages.keys()]) : selectedMeshIds}
@@ -5697,7 +5697,7 @@ export default function App() {
           </div>
         )}
 
-        {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={scenes} camera={renderCamera}
+        {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={{...scenes,visibility:bimVisibility}} camera={renderCamera}
           layout={chooseWorkspaceLayoutButton} view={readV2} api={nativeMaterials} meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/>}
         {!inRender&&layoutMode !== "viewport" && (
           <section
@@ -5953,7 +5953,7 @@ export default function App() {
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
-                <ExactArchInspector section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} quantityScope={quantities.inspect} selectionSource={exactPicks} readView={readV2}
+                <ExactArchInspector bim={{...bim,focus:item=>focusBody(item,exactGroupEdit||interactiveSession?undefined:viewV2,setFitSelectedSignal)}} section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} quantityScope={quantities.inspect} selectionSource={exactPicks} readView={readV2}
                   language={lang}
                   selectedMeshes={selectedRender}
                   subdCages={subdCagesRef.current}

@@ -1,0 +1,124 @@
+.bim-tree {
+  color: #d5d7db;
+  background: #25262a;
+  font-weight: 500;
+  line-height: 1.4;
+  font-size: var(--ui-fs-body, 12px);
+  padding: 6px;
+  border: 1px solid #404247;
+  border-radius: 4px;
+  min-width: 0;
+}
+.bim-tree button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  font: inherit;
+  padding: 3px;
+  min-height: 23px;
+  cursor: pointer;
+}
+.bim-tree button:hover,
+.bim-row:hover {
+  background: #35373c;
+}
+.bim-tree button:hover {
+  background: #474a50;
+}
+.bim-tree button:focus-visible,
+.bim-tree input:focus {
+  outline: 1px solid #83b6e9;
+}
+.bim-tree svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke-width: 1.6;
+}
+.bim-tree small,
+.bim-info {
+  color: #b0b5bd;
+  font-size: var(--ui-fs-meta, 11px);
+  font-variant-numeric: tabular-nums;
+}
+.bim-row,
+.bim-presets {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.bim-tree .bim-label {
+  flex: 1;
+  justify-content: flex-start;
+}
+.bim-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  text-align: left;
+}
+.bim-tree > .bim-row {
+  font-size: var(--ui-fs-title, 13px);
+  font-weight: 600;
+}
+.bim-presets {
+  margin: 5px 0;
+  flex-wrap: wrap;
+}
+.bim-presets button {
+  flex: auto;
+  border: 1px solid #494b50;
+  border-radius: 12px;
+  font-size: var(--ui-fs-meta, 11px);
+  white-space: nowrap;
+}
+.bim-tree input {
+  box-sizing: border-box;
+  width: 100%;
+  background: #1b1c20;
+  color: inherit;
+  border: 1px solid #414349;
+  border-radius: 3px;
+  padding: 4px 6px;
+  font: inherit;
+}
+.bim-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 8px;
+  margin: 5px 0;
+}
+.bim-scroll {
+  max-height: 38vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.bim-group,
+.bim-item {
+  padding-left: 10px;
+}
+.bim-level {
+  background: #303237;
+  font-weight: 600;
+}
+.bim-row[aria-current="true"] {
+  background: #354c63;
+  color: #fff;
+}
+.bim-info {
+  border-top: 1px solid #44474d;
+  margin-top: 5px;
+  padding-top: 5px;
+  overflow-wrap: anywhere;
+}
+.bim-tree .partial {
+  opacity: 0.55;
+}
