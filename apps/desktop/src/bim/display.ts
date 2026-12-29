@@ -52,6 +52,9 @@ export function metrics(item: Item) {
   }
   return {
     size: max.map((x, i) => +(x - min[i]).toPrecision(5)).join(" × "),
-    volume: c.planarSheet ? undefined : +(Math.abs(volume) / 6).toPrecision(5),
+    volume:
+      c.planarSheet || c.openShell
+        ? undefined
+        : +(Math.abs(volume) / 6).toPrecision(5),
   };
 }

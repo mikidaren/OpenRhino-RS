@@ -3361,7 +3361,7 @@ export default function App() {
     restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
     handleImportedGeometry,tomo3dmLabel,log,setStatus,
-    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log), importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log,(owner,bytes)=>{bim.imported(owner,bytes);setDockTab("properties");setRightDockOpen(true);}),
+    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log), importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log,(owner,bytes,lint)=>{bim.imported(owner,bytes,lint);setDockTab("properties");setRightDockOpen(true);},bim.prepareIfc),
     importNativeRhino:(file,current)=>(exactV2.current()?.revision??0)>0?importIndustrialFileB3(exactV2,"3dm",file,exactEligible,current,log):importExactNative3dmV2(exactV2,file,exactEligible,current,log),
     captureNativeRhino:()=>{const {session,revision}=documentStore; return ()=>documentStore.session===session&&
         documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},

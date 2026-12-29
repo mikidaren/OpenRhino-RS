@@ -39,6 +39,7 @@ function split(s: string) {
 export function readLabels(source: string) {
   const levels = new Map<string, Floor>(),
     parent = new Map<string, string>();
+  const fills = new Map<string, string>();
   const products = new Map<string, Semantic>(),
     refs = new Map<string, string[]>();
   let scale = 1;
@@ -77,6 +78,7 @@ export function readLabels(source: string) {
         for (const child of a[aggregate ? 5 : 4]?.match(/#\d+/g) ?? [])
           parent.set(child, a[aggregate ? 4 : 5]);
       } else if (type === "IFCRELVOIDSELEMENT") parent.set(a[5], a[4]);
+      else if (type === "IFCRELFILLSELEMENT") fills.set(a[5], a[4]);
       else if (
         type === "IFCBUILDINGSTOREY" ||
         type === "IFCCARTESIANPOINT" ||
@@ -112,7 +114,13 @@ export function readLabels(source: string) {
   }
   const result = new Map<string, Semantic>();
   for (const [key, item] of products) {
+    const opening = fills.get(key);
+    if (opening) {
+      item.opening = products.get(opening)?.guid;
+      item.host = products.get(parent.get(opening) ?? "")?.guid;
+    }
     let ref = parent.get(key);
+    if (ref && products.has(ref)) item.parentType = products.get(ref)?.type;
     const path = new Set<string>();
     while (ref && !levels.has(ref) && !path.has(ref)) {
       path.add(ref);
@@ -120,7 +128,7 @@ export function readLabels(source: string) {
     }
     if (ref && levels.has(ref)) {
       item.floor = levels.get(ref);
-      for (const p of path) parent.set(p, ref);
+      // Keep immediate parents for subsequent fill and assembly lookups.
     }
     result.set(item.guid, item);
   }

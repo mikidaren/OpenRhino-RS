@@ -30,6 +30,9 @@ export const chinese = [
 ];
 export type Floor = { key: string; name: string; elevation?: number };
 export type Semantic = {
+  host?: string;
+  opening?: string;
+  parentType?: string;
   floor?: Floor;
   type: string;
   tag: string;
@@ -37,6 +40,7 @@ export type Semantic = {
   subtype: string;
 };
 export type Item = {
+  mapped?: boolean;
   id: string;
   objectId: string;
   name: string;
@@ -84,6 +88,7 @@ function ordered(levels: Level[]) {
   return order.map((i) => levels[i]);
 }
 
+import { mappedItems } from "./mapped";
 export function buildIndex(
   view: KernelReadProjectionV2,
   metadata: ReadonlyMap<string, Semantic> = new Map(),
@@ -97,8 +102,12 @@ export function buildIndex(
   const counts = new Map(categories.map((c) => [c, 0]));
   let empty = 0,
     ifc = false;
-  function add(id: string, cache?: KernelRenderCacheV2) {
-    const o = objects.get(id);
+  function add(
+    id: string,
+    cache?: KernelRenderCacheV2,
+    root?: NonNullable<typeof graph>["instances"][number],
+  ) {
+    const o = root ?? objects.get(id);
     if (o?.owner.kind === "definition" || items.has(id)) return;
     const guid = /^ifc(?:4|2x3):(.+)$/i.exec(id)?.[1];
     if (guid) ifc = true;
@@ -134,6 +143,7 @@ export function buildIndex(
     const item = {
       id,
       objectId: o?.id ?? id,
+      mapped: !!root,
       name,
       category,
       floor,
@@ -151,6 +161,9 @@ export function buildIndex(
   }
   for (const c of view.caches) add(c.bodyId, c);
   for (const u of view.unavailable) if (u.kind === "body") add(u.entityId);
+  if (graph?.instances?.length && metadata.size)
+    for (const { root, cache } of mappedItems(graph, metadata))
+      add(cache.bodyId, cache, root);
   const unassigned = floors.get("");
   floors.delete("");
   const levels = ordered([...floors.values()]);

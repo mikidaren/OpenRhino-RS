@@ -7,21 +7,76 @@ use tomo_nurbs::brep::v2::{
     command::KernelEntityV2, session::session_document::DocumentGeometryV2,
 };
 
-pub(super) fn write(session: &KernelSessionV2, source: &str) -> Result<Vec<u8>, String> {
-    let err = |e: Ifc4Error| e.to_string();
-    let generated;
-    let text = if source.is_empty() {
-        generated = workbench::write_workbench_ifc(session).map_err(err)?;
-        if session.ifc_assignments().is_none() {
-            return Ok(generated);
+#[path = "session_v2_ifc_sources.rs"]
+mod inventory;
+
+#[path = "session_v2_ifc_federation.rs"]
+mod federation;
+#[path = "session_v2_ifc_shared.rs"]
+mod shared;
+pub(super) fn read(
+    bytes: &[u8],
+) -> Result<
+    (
+        tomo_nurbs::brep::v2::session_document::DocumentGraphV2,
+        Vec<KernelEntityV2>,
+    ),
+    String,
+> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    if text.contains("\n/* TOMO3D IFC scope */\n") {
+        return federation::read(text);
+    }
+    read_one(bytes)
+}
+fn read_one(
+    bytes: &[u8],
+) -> Result<
+    (
+        tomo_nurbs::brep::v2::session_document::DocumentGraphV2,
+        Vec<KernelEntityV2>,
+    ),
+    String,
+> {
+    match workbench::read_workbench_ifc(bytes) {
+        Ok(pair) => Ok(pair),
+        Err(first) => {
+            let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+            let mapped = shared::admission(text).map_err(|e| format!("{first}; {e}"))?;
+            let session = KernelSessionV2::import_checkpoint_json("mapped", &mapped.checkpoint)
+                .map_err(|e| e.to_string())?;
+            Ok((
+                session.document_graph().ok_or("No mapped graph")?.clone(),
+                vec![],
+            ))
         }
-        std::str::from_utf8(&generated).map_err(|e| e.to_string())?
-    } else {
-        source
-    };
-    let imported = read_ifc4_planar_exchange(text).map_err(err)?;
+    }
+}
+
+pub(super) fn write(session: &KernelSessionV2, sources: &[String]) -> Result<Vec<u8>, String> {
+    let err = |e: Ifc4Error| e.to_string();
+    let scoped = tomo_nurbs::brep::v2::workbench_exchange::export_scope(session, None, None)
+        .map_err(|e| e.to_string())?;
+    if sources.iter().all(|s| s.is_empty()) && session.ifc_assignments().is_none() {
+        return workbench::write_workbench_ifc(&scoped).map_err(err);
+    }
+    if scoped
+        .document_graph()
+        .is_some_and(|g| !g.instances.is_empty())
+    {
+        return federation::write(session, sources);
+    }
+    write_flat(session, &scoped, sources)
+}
+fn write_flat(
+    session: &KernelSessionV2,
+    scoped: &KernelSessionV2,
+    sources: &[String],
+) -> Result<Vec<u8>, String> {
+    let err = |e: Ifc4Error| e.to_string();
+    let imported = inventory::collect(scoped, sources)?;
     let mut model = imported.model;
-    let graph = session.document_graph().ok_or("Missing BIM graph")?;
+    let graph = scoped.document_graph().ok_or("Missing BIM graph")?;
     let objects = graph
         .objects
         .iter()
@@ -34,15 +89,20 @@ pub(super) fn write(session: &KernelSessionV2, source: &str) -> Result<Vec<u8>, 
         .entities()
         .map(|(id, e)| (&id.0, e))
         .collect::<BTreeMap<_, _>>();
-    if !graph.instances.is_empty()
-        || !imported.openings.is_empty()
-        || live.len() != model.occurrences.len()
-    {
-        return Err(
-            "IFC inventory differs from source or contains unsupported openings or instances"
-                .into(),
-        );
+    if !graph.instances.is_empty() || live.len() != model.occurrences.len() {
+        return Err("Unmapped native inventory".into());
     }
+    let net = imported
+        .bodies
+        .iter()
+        .map(|body| (&body.id, body))
+        .collect::<BTreeMap<_, _>>();
+    let gross = imported
+        .openings
+        .iter()
+        .map(|o| (&o.host_body_id, &o.gross_body))
+        .collect::<BTreeMap<_, _>>();
+    let mut remap = BTreeMap::new();
     let floors = model
         .spatial
         .iter()
@@ -85,6 +145,17 @@ pub(super) fn write(session: &KernelSessionV2, source: &str) -> Result<Vec<u8>, 
             Some(Ifc4GeometryKind::ExtrudedProfile) => Ifc4OccurrenceProfile::AnalyticSweep,
             _ => Ifc4OccurrenceProfile::StrictDefault,
         };
+        // The desktop holds the cut solid. Write its gross parent and cutter
+        // exactly once, and refuse to discard a later host geometry change.
+        let body = if let Some(original) = gross.get(&p.body_id) {
+            if net.get(&p.body_id).copied() != Some(body) {
+                return Err(format!("Host geometry changed: {}", p.name));
+            }
+            *original
+        } else {
+            body
+        };
+        remap.insert(p.body_id.clone(), body.id.clone());
         p.body_id = body.id.clone();
         profiles.push(Ifc4ProfileBinding {
             body_id: p.body_id.clone(),
@@ -103,7 +174,32 @@ pub(super) fn write(session: &KernelSessionV2, source: &str) -> Result<Vec<u8>, 
         }
         parent.storey_id = level.clone();
     }
-    let out = write_ifc4_mixed(&model, &bodies, &profiles, &[]).map_err(err)?;
-    read_ifc4_planar_exchange(&out.text).map_err(err)?;
+    let mut openings = Vec::new();
+    let mut fills = Vec::new();
+    for o in &imported.openings {
+        openings.push(Ifc4Opening {
+            host_body_id: remap[&o.host_body_id].clone(),
+            predefined_type: o.predefined_type,
+            uuid: o.opening_uuid.clone(),
+            name: o.name.clone(),
+            relation_uuid: o.relation_uuid.clone(),
+            body: &o.opening_body,
+        });
+        if let Some(mut fill) = o.filling.clone() {
+            if let Some(id) = remap.get(&fill.filling_body_id) {
+                fill.filling_body_id = id.clone();
+                fills.push(fill);
+            }
+        }
+    }
+    let out =
+        write_ifc4_mixed_with_fills(&model, &bodies, &profiles, &openings, &fills).map_err(err)?;
+    let cold = read_ifc4_planar_exchange(&out.text).map_err(err)?;
+    if cold.openings.len() != openings.len()
+        || cold.openings.iter().filter(|o| o.filling.is_some()).count() != fills.len()
+        || cold.model.occurrences.len() != bodies.len()
+    {
+        return Err("Incomplete IFC round trip".into());
+    }
     Ok(out.text.into_bytes())
 }

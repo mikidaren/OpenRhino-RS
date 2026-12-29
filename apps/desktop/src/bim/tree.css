@@ -1,3 +1,24 @@
+.bim-lint {
+  font-size: var(--ui-fs-meta, 11px);
+  max-height: 52vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.bim-lint summary {
+  cursor: pointer;
+  border-top: 1px solid #484d52;
+  padding: 6px 2px;
+}
+.bim-lint .bim-row button:not(.bim-label) {
+  color: inherit;
+  background: #33383d;
+  padding: 3px 6px;
+}
+.bim-lint .bim-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .bim-edit fieldset {
   min-width: 0;
   border: 1px solid #484d52;

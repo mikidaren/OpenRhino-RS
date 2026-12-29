@@ -7,6 +7,7 @@ export type KernelDisplayPlacementV2 = Readonly<{origin: Xyz; x_axis: Xyz; y_axi
 export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
   planarSheet?:boolean;
+  openShell?:boolean;
   insertFaceIds?:readonly string[];
   panelFaceIds?:readonly string[];
   rimQuadrants?: readonly Tuple[];
@@ -138,7 +139,7 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   }
   const panelFaceIds=cloneVector(display.panelFaceIds,identity);
   const insertFaceIds=cloneVector(display.insertFaceIds,identity);
-  return Object.freeze({bodyId,...subd,...(panelFaceIds?.length?{panelFaceIds}:{}),...(rimQuadrants?.length?{rimQuadrants}:{}),...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
+  return Object.freeze({bodyId,...subd,...(panelFaceIds?.length?{panelFaceIds}:{}),...(rimQuadrants?.length?{rimQuadrants}:{}),...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(display.openShell===true?{openShell:true}:{}),...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */

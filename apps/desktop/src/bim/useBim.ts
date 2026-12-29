@@ -6,6 +6,7 @@ import { useCompare } from "./useCompare";
 import { mask } from "./display";
 import type { createExactAppSessionV2 } from "../app/exactAppSessionV2";
 import { applyAssignments } from "./assignments";
+import { distinct, ids, type SourceLint } from "./sources";
 import { readLabels } from "./ifc";
 
 import type { createExactInteractionSelectionV2 } from "../app/exactInteractionSelectionV2";
@@ -33,28 +34,51 @@ export function useBim(
   const owner = session.active();
   const [source, setSource] = useState<{
     owner: object;
-    text: string;
+    texts: string[];
+    guids: Set<string>;
+    reports: SourceLint[];
     labels: ReturnType<typeof readLabels>;
   }>();
   const [filter, setFilter] = useState<{
     owner: object;
     hidden: Set<string>;
   }>();
-  const imported = useCallback((owner: object, bytes: Uint8Array) => {
-    let labels = new Map();
-    const text = new TextDecoder().decode(bytes);
-    try {
-      labels = readLabels(text);
-    } catch {
-      /* Preserve native bodies if optional labels cannot be decoded. */
-    }
-    setSource((prev) => ({
-      owner,
-      text,
-      labels: prev?.owner === owner ? new Map([...prev.labels, ...labels]) : labels,
-    }));
-    setFilter(undefined);
-  }, []);
+  const prepareIfc = useCallback(
+    (owner: object, bytes: Uint8Array) =>
+      source?.owner === owner
+        ? new TextEncoder().encode(
+            distinct(new TextDecoder().decode(bytes), source.guids),
+          )
+        : bytes,
+    [source],
+  );
+  const imported = useCallback(
+    (owner: object, bytes: Uint8Array, lint?: unknown) => {
+      let labels = new Map();
+      const text = new TextDecoder().decode(bytes);
+      try {
+        labels = readLabels(text);
+      } catch {
+        /* Preserve native bodies if optional labels cannot be decoded. */
+      }
+      setSource((prev) => ({
+        owner,
+        texts: [...(prev?.owner === owner ? prev.texts : []), text],
+        guids: new Set([
+          ...(prev?.owner === owner ? prev.guids : []),
+          ...ids(text),
+        ]),
+        reports: [
+          ...(prev?.owner === owner ? prev.reports : []),
+          ...(lint ? [lint as SourceLint] : []),
+        ],
+        labels:
+          prev?.owner === owner ? new Map([...prev.labels, ...labels]) : labels,
+      }));
+      setFilter(undefined);
+    },
+    [],
+  );
   const input = owner && source?.owner === owner ? source : undefined;
   const labels = useMemo(
     () => applyAssignments(view?.documentGraph, input?.labels),
@@ -73,9 +97,16 @@ export function useBim(
     [view, labels],
   );
   return {
+    prepareIfc,
+    reports: input?.reports,
     editor:
       owner && view && ports.binding && !ports.binding.orderedPicking
-        ? { session, owner, source: input?.text ?? "", original: input?.labels }
+        ? {
+            session,
+            owner,
+            source: input?.texts ?? [],
+            original: input?.labels,
+          }
         : undefined,
     sections,
     mount: comparison.mount ?? sections.mount,
