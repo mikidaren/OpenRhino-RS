@@ -686,6 +686,18 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
     if result.text.is_empty() || result.text.len() > MAX_IFC_BYTES {
         return Err("IFC output byte cap".into());
     }
+    // Native geometry has already provided the complete local exchange
+    // certificate. Retain only the counts for the independent cold proof;
+    // do not keep the live session and all per-occurrence B-Rep clones while
+    // parsing a second complete representation of the IFC.
+    let local_body_count = bodies.len();
+    let local_opening_count = openings.len();
+    let flat = expanded.is_empty();
+    drop(bodies);
+    drop(openings);
+    drop(expanded_bodies);
+    drop(expanded);
+    drop(session);
     let planar_profile = m
         .profiles
         .iter()
@@ -697,8 +709,8 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         tomo_cad::ifc4::read_ifc4(&result.text)
     }
     .map_err(|e| format!("mixed IFC cold admission: {e}"))?;
-    if cold.bodies.len() != bodies.len()
-        || cold.openings.len() != openings.len()
+    if cold.bodies.len() != local_body_count
+        || cold.openings.len() != local_opening_count
         || cold.openings.iter().filter(|o| o.filling.is_some()).count() != m.fills.len()
     {
         return Err("mixed IFC cold source occupancy mismatch".into());
@@ -727,6 +739,6 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
     }
     publish_new(output, result.text.as_bytes())?;
     Ok(
-        json!({"ok":true,"command":"ifc export-model","scope":if expanded.is_empty(){"explicit_complete_flat_model"}else{"explicit_complete_native_occurrences"},"complete_scene_export":true,"occurrences":result.occurrences,"source_occurrences":m.source_occurrences,"opening_count":openings.len(),"filling_count":m.fills.len(),"bytes":result.text.len(),"out":output}),
+        json!({"ok":true,"command":"ifc export-model","scope":if flat{"explicit_complete_flat_model"}else{"explicit_complete_native_occurrences"},"complete_scene_export":true,"occurrences":result.occurrences,"source_occurrences":m.source_occurrences,"opening_count":local_opening_count,"filling_count":m.fills.len(),"bytes":result.text.len(),"out":output}),
     )
 }

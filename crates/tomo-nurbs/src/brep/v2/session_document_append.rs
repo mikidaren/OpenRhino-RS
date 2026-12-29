@@ -1,6 +1,7 @@
 //! Trusted native document append. The source is an independently validated
 //! session; source history is not grafted into the active document's history.
 use super::*;
+use super::super::MAX_IMPORT_BATCH_BODIES;
 
 #[path = "session_document_append_subset.rs"]
 mod append_subset;
@@ -91,6 +92,9 @@ impl KernelSessionV2 {
         self.prepare_append_graph(incoming.graph(), &source.entities, reuse, false)
     }
 
+    // b and source_entities are either a complete independently validated
+    // source session or a root projection of that session. Its embedded
+    // geometry carries the very same immutable Arcs (never client-supplied).
     fn prepare_append_graph(
         &self,
         b: &DocumentGraphV2,
@@ -121,9 +125,7 @@ impl KernelSessionV2 {
                 DocumentGeometryV2::DefinitionEntity { entity } => entity.id(),
             };
             if self.allocated.contains(&id)
-                || self
-                    .document_graph()
-                    .is_some_and(|a| embedded_geometry_id(a, &id))
+                || self.document.as_ref().is_some_and(|a| a.has_embedded_geometry(&id))
             {
                 return Err(
                     invalid("append geometry identity already exists or was retired").into(),
@@ -178,14 +180,41 @@ impl KernelSessionV2 {
         if &graph == a {
             return Err(invalid("append has no new document rows").into());
         }
-        let candidate = ValidatedDocumentV2::build(graph)?;
+        // All embedded members in the combined graph are immutable native
+        // members already certified by the two owning sessions. Reuse their
+        // identity certificates, as strict checkpoint replay does; build
+        // still validates placement, every graph row/link, units and DAG.
+        let certified = a.objects.iter().chain(&b.objects)
+            .filter_map(|object| match &object.geometry {
+                DocumentGeometryV2::DefinitionEntity { entity } => Some(Arc::as_ptr(entity)),
+                _ => None,
+            }).collect();
+        let candidate = ValidatedDocumentV2::build_from_certified_pool(graph, &certified)?;
         self.check_document_id_reservation(candidate.graph())?;
-        let records = if source_entities.is_empty() {
-            Vec::new()
-        } else {
-            self.prepare_entity_batch(source_entities.values().map(|e| (**e).clone()))?
-                .records
-        };
+        let mut records = Vec::with_capacity(source_entities.len());
+        if source_entities.len() > MAX_IMPORT_BATCH_BODIES {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "batch",
+                reason: format!("expected 1 to {MAX_IMPORT_BATCH_BODIES} entities"),
+            }.into());
+        }
+        for entity in source_entities.values() {
+            // Root authoring validation stays identical to prepare_entity_batch.
+            // Its independently validated immutable geometry is shared, not
+            // deep-copied into another B-Rep and then discarded with the source.
+            match entity.as_ref() {
+                KernelEntityV2::Point { point, .. } => checked_point(*point)?,
+                KernelEntityV2::Body { body } => {
+                    checked_placement(body.placement)?;
+                    validate::validate(body, GEOMETRY_TOLERANCE)?;
+                }
+                KernelEntityV2::Curve { curve, .. } => checked_import_curve(curve)?,
+            }
+            let edit = self.insert_shared(Arc::clone(entity))?
+                .ok_or_else(|| invalid("item does not create an entity"))?;
+            records.extend(edit.records);
+        }
+
         let live = self.entities.keys().cloned().chain(source_entities.keys().cloned()).collect();
         verify_live_bindings(&candidate, &live)?;
         Ok(EntityEdit {

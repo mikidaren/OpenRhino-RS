@@ -181,13 +181,11 @@ fn raw_fields(raw: &[TextPair<'_>], lines: &[&str]) -> A<Vec<Field>> {
         .collect()
 }
 pub(super) fn normalized_annotation_fields(raw: &[TextPair<'_>], lines: &[&str]) -> A<Vec<Field>> {
-    let mut f = raw_fields(raw, lines)?;
-    for ((code, value), p) in f.iter_mut().zip(raw) {
-        if !matches!(code, 1 | 3) {
-            *value = p.value.to_owned();
-        }
-    }
-    Ok(f)
+    raw.iter().map(|p| {
+        let original = lines.get(p.line).ok_or_else(|| bad(p.line, "missing raw value"))?;
+        let value = if matches!(p.code, 1 | 3) { *original } else { p.value };
+        Ok((p.code, value.to_owned()))
+    }).collect()
 }
 fn model_scope(f: &[Field], line: usize) -> A<bool> {
     let paper = integer(f, 67, Some(0)).map_err(|_| bad(line, "invalid model/paper flag"))?;

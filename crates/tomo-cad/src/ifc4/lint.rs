@@ -1,9 +1,9 @@
 //! Independent, bounded building IFC inspection. This is not an EXPRESS
 //! validator and importer admission is not a proxy for schema validity.
-use super::read_spf::{parse_lint_spf, SpfRow, SpfValue as V};
+use super::read_spf::{parse_lint_spf, SpfDocument, SpfRow, SpfValue as V};
 use super::{
-    lint_context::check_context, lint_geometry::check_geometry, lint_geometry::LintGeometry,
-    lint_relations::check_relations, IfcSourceSchema,
+    lint_context::{check_context, LintContext}, lint_geometry::check_geometry, lint_geometry::LintGeometry,
+    lint_relations::{check_relations, LintRelations}, IfcSourceSchema,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,10 +120,10 @@ fn reference(v: Option<&V>) -> Option<usize> {
         None
     }
 }
-fn visit_refs(v: &V, refs: &mut BTreeSet<usize>) {
+fn visit_refs(v: &V, refs: &mut Vec<usize>) {
     match v {
         V::Ref(id) => {
-            refs.insert(*id);
+            refs.push(*id);
         }
         V::List(a) | V::Typed(_, a) => a.iter().for_each(|x| visit_refs(x, refs)),
         _ => {}
@@ -214,11 +214,96 @@ pub(super) fn is_physical_product(row: &SpfRow) -> bool {
     // The generic shape inspector can return unverified if a class is outside
     // the bounded building witness rather than fabricate a body from an axis.
     row.args.len() >= 7
-        && string(row.args.first()).is_some_and(|s| valid_guid(&s))
+        && matches!(row.args.first(), Some(V::String(s)) if valid_guid(s))
         && reference(row.args.get(6)).is_some()
 }
 
+type ProductWitnesses = (Vec<(LintProduct, bool)>, Vec<LintIssue>);
+
+fn inspect_products(
+    doc: &SpfDocument, physical: &[usize], context: &LintContext,
+    rels: &LintRelations, angle_factor: Option<f64>,
+) -> ProductWitnesses {
+    let mut results = Vec::with_capacity(physical.len());
+    let mut issues = Vec::new();
+    for &id in physical {
+        let row = &doc.rows[&id];
+        let children = rels.parents.get(&id).cloned().unwrap_or_default();
+        let bodyless = matches!(row.args.get(6), None | Some(V::Null)) && !children.is_empty();
+        let geometry = if bodyless {
+            None
+        } else {
+            let placement = reference(row.args.get(5));
+            let frame = context
+                .frames
+                .get(&id)
+                .or_else(|| placement.and_then(|p| context.frames.get(&p)))
+                .copied();
+            check_geometry(
+                doc,
+                id,
+                context.length_factor,
+                frame,
+                &context.contexts,
+                angle_factor,
+                &mut issues,
+            )
+        };
+        let level = rels
+            .storeys
+            .get(&id)
+            .and_then(|sid| doc.rows.get(sid))
+            .and_then(|storey| string(storey.args.get(2)));
+        results.push((LintProduct {
+            row: id,
+            guid: string(row.args.first()),
+            class: row.keyword.clone(),
+            name: string(row.args.get(2)),
+            level,
+            level_row: rels.storeys.get(&id).copied(),
+            geometry,
+            aggregate_members: children,
+        }, bodyless));
+    }
+    (results, issues)
+}
+
+/// Native product witnesses are independent after context/relations have been
+/// resolved. Use bounded contiguous chunks, collecting in source-row order
+/// so neither report JSON nor diagnostics depends on worker completion order.
+/// Browser WASM retains the ordinary single-thread path.
+fn inspect_product_batches(
+    doc: &SpfDocument, physical: &[usize], context: &LintContext,
+    rels: &LintRelations, angle_factor: Option<f64>, workers: usize,
+) -> Vec<ProductWitnesses> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if workers > 1 && physical.len() > 1 {
+        return std::thread::scope(|scope| {
+            let handles: Vec<_> = physical.chunks(physical.len().div_ceil(workers))
+                .map(|rows| {
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || inspect_products(doc, rows, context, rels, angle_factor))
+                        .map_err(|_| rows)
+                })
+                .collect();
+            // Resource-constrained hosts can refuse new OS threads. Process
+            // only that failed chunk on the caller instead, in source order.
+            // An actual geometry-worker panic is not a recoverable spawn error.
+            handles.into_iter().map(|batch| match batch {
+                Ok(h) => h.join().expect("IFC lint witness worker panicked"),
+                Err(rows) => inspect_products(doc, rows, context, rels, angle_factor),
+            }).collect()
+        });
+    }
+    let _ = workers;
+    vec![inspect_products(doc, physical, context, rels, angle_factor)]
+}
+
 pub fn lint_ifc(source: &str) -> IfcLintReport {
+    lint_ifc_with_workers(source, None)
+}
+
+fn lint_ifc_with_workers(source: &str, forced_workers: Option<usize>) -> IfcLintReport {
     let mut report = IfcLintReport::empty();
     let doc = match parse_lint_spf(source) {
         Ok(d) => d,
@@ -234,14 +319,18 @@ pub fn lint_ifc(source: &str) -> IfcLintReport {
     };
     report.schema = Some(doc.schema);
     report.rows = doc.rows.len();
-    let mut guid_owner = BTreeMap::<String, usize>::new();
-    let mut refs = BTreeSet::new();
-    let mut physical = BTreeSet::new();
+    // Borrow GUIDs from the parsed source; preserve the previous duplicate
+    // owner exactly. Row IDs already arrive uniquely sorted by the document.
+    let mut guid_owner = BTreeMap::<&str, usize>::new();
+    let mut refs = Vec::new();
+    let mut physical = Vec::new();
     for (&id, row) in &doc.rows {
         refs.clear();
         for v in &row.args {
             visit_refs(v, &mut refs);
         }
+        refs.sort_unstable();
+        refs.dedup();
         for target in &refs {
             if !doc.rows.contains_key(target) {
                 report.issue(
@@ -254,7 +343,7 @@ pub fn lint_ifc(source: &str) -> IfcLintReport {
         }
         let product = is_physical_product(row);
         if product {
-            physical.insert(id);
+            physical.push(id);
         }
         if product
             || row.keyword.starts_with("IFCREL")
@@ -263,8 +352,8 @@ pub fn lint_ifc(source: &str) -> IfcLintReport {
                 "IFCPROJECT" | "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY" | "IFCSPACE"
             )
         {
-            if let Some(guid) = string(row.args.first()).filter(|v| valid_guid(v)) {
-                if let Some(previous) = guid_owner.insert(guid.clone(), id) {
+            if let Some(V::String(guid)) = row.args.first().filter(|v| matches!(v, V::String(s) if valid_guid(s))) {
+                if let Some(previous) = guid_owner.insert(guid.as_str(), id) {
                     report.issue(
                         Severity::Invalid,
                         "duplicate_guid",
@@ -288,49 +377,21 @@ pub fn lint_ifc(source: &str) -> IfcLintReport {
     let rels = check_relations(&doc, &mut report.issues);
     let mut bodyless = BTreeSet::new();
     let mut witness = BTreeSet::new();
-    for id in physical {
-        let row = &doc.rows[&id];
-        let children = rels.parents.get(&id).cloned().unwrap_or_default();
-        let geometry = if matches!(row.args.get(6), None | Some(V::Null)) && !children.is_empty() {
-            bodyless.insert(id);
-            None
-        } else {
-            let placement = reference(row.args.get(5));
-            let frame = context
-                .frames
-                .get(&id)
-                .or_else(|| placement.and_then(|p| context.frames.get(&p)))
-                .copied();
-            let result = check_geometry(
-                &doc,
-                id,
-                context.length_factor,
-                frame,
-                &context.contexts,
-                angle_factor,
-                &mut report.issues,
-            );
-            if result.is_some() {
-                witness.insert(id);
-            }
-            result
-        };
-        let level = rels
-            .storeys
-            .get(&id)
-            .and_then(|sid| doc.rows.get(sid))
-            .and_then(|storey| string(storey.args.get(2)));
-        *report.class_counts.entry(row.keyword.clone()).or_default() += 1;
-        report.products.push(LintProduct {
-            row: id,
-            guid: string(row.args.first()),
-            class: row.keyword.clone(),
-            name: string(row.args.get(2)),
-            level,
-            level_row: rels.storeys.get(&id).copied(),
-            geometry,
-            aggregate_members: children,
-        });
+    #[cfg(not(target_arch = "wasm32"))]
+    let workers = forced_workers.unwrap_or_else(|| {
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+            .min(8).min((physical.len() / 512).max(1))
+    }).clamp(1, 8);
+    #[cfg(target_arch = "wasm32")]
+    let workers = { let _ = forced_workers; 1 };
+    for (products, issues) in inspect_product_batches(&doc, &physical, &context, &rels, angle_factor, workers) {
+        report.issues.extend(issues);
+        for (product, is_bodyless) in products {
+            if is_bodyless { bodyless.insert(product.row); }
+            if product.geometry.is_some() { witness.insert(product.row); }
+            *report.class_counts.entry(product.class.clone()).or_default() += 1;
+            report.products.push(product);
+        }
     }
     // For separately authored openings retain the independent gross witness,
     // then supplement with the existing *real* native opening subtraction
@@ -342,12 +403,21 @@ pub fn lint_ifc(source: &str) -> IfcLintReport {
             .iter()
             .any(|i| i.severity == Severity::Invalid)
     {
+        // Only opening hosts can consume these secondary measurements.
+        // The full native import still independently verifies source binding
+        // and all bodies; do not remeasure unrelated solids in a large model.
+        let host_keys: BTreeSet<_> = report.products.iter()
+            .filter(|p| rels.openings.contains_key(&p.row) && p.geometry.is_some())
+            .filter_map(|p| p.guid.as_ref())
+            .map(|guid| format!("{}:{}", doc.schema.identity_namespace(), guid))
+            .collect();
         let verified = super::read_ifc_local_file(source)
             .ok()
             .map(|(_, imported, _)| {
                 imported
                     .bodies
                     .into_iter()
+                    .filter(|body| host_keys.contains(&body.id.0))
                     .filter_map(|body| {
                         let m = tomo_nurbs::brep::v2::measure::measure_with_tolerance(&body, 1e-9)
                             .ok()?;
@@ -500,6 +570,29 @@ pub fn lint_ifc(source: &str) -> IfcLintReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parallel_native_product_witnesses_preserve_complete_ordered_report() {
+        let independent = include_str!("fixtures/h1-independent-two-products.ifc");
+        let openings = include_str!("fixtures/g4-native-cardinal-doorway.ifc");
+        let malformed = independent.replace("IFCEXTRUDEDAREASOLID(#80,#84,#85,2.)",
+            "IFCEXTRUDEDAREASOLID(#80,#84,#85,0.)");
+        assert_ne!(malformed, independent);
+        for (source, expected_products) in [(independent, 2), (openings, 1), (malformed.as_str(), 2)] {
+            let serial = lint_ifc_with_workers(source, Some(1));
+            let parallel = lint_ifc_with_workers(source, Some(4));
+            // Every emitted field including exact float formatting and issue
+            // order is compared; the CLI uses this same report for JSON.
+            assert_eq!(format!("{serial:?}"), format!("{parallel:?}"));
+            // Opening relations are not independent physical products.
+            assert_eq!(serial.products.len(), expected_products);
+            if source == malformed {
+                assert_eq!(serial.status, LintStatus::Invalid);
+            } else {
+                assert!(!serial.issues.iter().any(|i| i.severity == Severity::Invalid));
+            }
+        }
+    }
+
     #[test]
     fn declared_schema_and_dangling_owner_are_reported_without_import_admission() {
         let source =

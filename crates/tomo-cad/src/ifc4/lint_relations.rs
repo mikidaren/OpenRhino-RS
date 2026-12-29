@@ -90,7 +90,7 @@ fn resolve_storey(
     start: usize,
     direct: &BTreeMap<usize, usize>,
     owner: &BTreeMap<usize, usize>,
-    kinds: &BTreeMap<usize, &str>,
+    d: &SpfDocument,
     memo: &mut BTreeMap<usize, Option<usize>>,
     issues: &mut Vec<LintIssue>,
 ) -> Option<usize> {
@@ -111,7 +111,7 @@ fn resolve_storey(
             break None;
         }
         path.push(n);
-        if kinds.get(&n) == Some(&"IFCBUILDINGSTOREY") {
+        if d.rows.get(&n).is_some_and(|r| r.keyword == "IFCBUILDINGSTOREY") {
             break Some(n);
         }
         // The aggregate hierarchy is authoritative for members. Direct
@@ -128,11 +128,9 @@ fn resolve_storey(
     result
 }
 pub(super) fn check_relations(d: &SpfDocument, issues: &mut Vec<LintIssue>) -> LintRelations {
-    let kinds = d
-        .rows
-        .iter()
-        .map(|(&n, r)| (n, r.keyword.as_str()))
-        .collect::<BTreeMap<_, _>>();
+    // The parsed rows already form an ordered ID index. Reuse it instead of
+    // constructing a second tree with every geometry/metadata record.
+    let kind = |n| d.rows.get(&n).map(|r| r.keyword.as_str());
     let product = |n: usize| d.rows.get(&n).is_some_and(is_physical_product);
     let mut output = LintRelations::default();
     let mut aggregate = BTreeMap::new();
@@ -168,7 +166,7 @@ pub(super) fn check_relations(d: &SpfDocument, issues: &mut Vec<LintIssue>) -> L
             );
             continue;
         };
-        let Some(&pk) = kinds.get(&parent) else {
+        let Some(pk) = kind(parent) else {
             issue(
                 issues,
                 row,
@@ -179,7 +177,7 @@ pub(super) fn check_relations(d: &SpfDocument, issues: &mut Vec<LintIssue>) -> L
         };
         let mut seen = BTreeSet::new();
         for child in children {
-            let Some(&ck) = kinds.get(&child) else {
+            let Some(ck) = kind(child) else {
                 issue(
                     issues,
                     row,
@@ -358,9 +356,9 @@ pub(super) fn check_relations(d: &SpfDocument, issues: &mut Vec<LintIssue>) -> L
             }
         }
     }
-    let projects = kinds
+    let projects = d.rows
         .iter()
-        .filter(|(_, k)| **k == "IFCPROJECT")
+        .filter(|(_, row)| row.keyword == "IFCPROJECT")
         .map(|(n, _)| *n)
         .collect::<Vec<_>>();
     if projects.len() != 1 {
@@ -372,7 +370,7 @@ pub(super) fn check_relations(d: &SpfDocument, issues: &mut Vec<LintIssue>) -> L
         });
     }
     for required in ["IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY"] {
-        if !kinds.values().any(|&k| k == required) {
+        if !d.rows.values().any(|row| row.keyword == required) {
             issues.push(LintIssue {
                 severity: Severity::Invalid,
                 code: "missing_spatial_hierarchy".into(),
@@ -401,7 +399,8 @@ pub(super) fn check_relations(d: &SpfDocument, issues: &mut Vec<LintIssue>) -> L
         }
     }
     let mut memo = BTreeMap::<usize, Option<usize>>::new();
-    for (&n, &k) in &kinds {
+    for (&n, row) in &d.rows {
+        let k = row.keyword.as_str();
         if let Some(rank) = spatial_rank(k) {
             if rank > 0 && !aggregate.contains_key(&n) {
                 issue(
@@ -420,16 +419,16 @@ pub(super) fn check_relations(d: &SpfDocument, issues: &mut Vec<LintIssue>) -> L
                 format!("opening #{n} has no void host"),
             );
         }
-        if !product(n) {
+        if !is_physical_product(row) {
             continue;
         }
-        let s = resolve_storey(n, &contained, &ownership, &kinds, &mut memo, issues);
+        let s = resolve_storey(n, &contained, &ownership, d, &mut memo, issues);
         if let Some(storey) = s {
             output.storeys.insert(n, storey);
         }
         if let Some(&direct) = contained.get(&n) {
             if let Some(other) =
-                resolve_storey(direct, &contained, &ownership, &kinds, &mut memo, issues)
+                resolve_storey(direct, &contained, &ownership, d, &mut memo, issues)
             {
                 if s.is_some_and(|v| v != other) {
                     issue(
@@ -458,7 +457,7 @@ pub(super) fn check_relations(d: &SpfDocument, issues: &mut Vec<LintIssue>) -> L
         }
         let landing = k == "IFCSLAB"
             && matches!(d.rows[&n].args.get(8),Some(V::Enum(s)) if s=="LANDING"||s==".LANDING.");
-        if landing && aggregate.get(&n).and_then(|p| kinds.get(p)).copied() != Some("IFCSTAIR") {
+        if landing && aggregate.get(&n).and_then(|p| kind(*p)) != Some("IFCSTAIR") {
             issue(
                 issues,
                 n,

@@ -700,7 +700,7 @@ fn resolve_document_units(
 }
 
 fn entity_geometry_fields(raw: &[TextPair<'_>]) -> R<Vec<Field>> {
-    let mut fields = Vec::new();
+    let mut fields = Vec::with_capacity(raw.len());
     let mut control_depth = 0_usize;
     for p in raw {
         if p.code == 102 {

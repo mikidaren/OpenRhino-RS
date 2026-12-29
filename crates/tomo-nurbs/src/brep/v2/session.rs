@@ -840,8 +840,11 @@ impl KernelSessionV2 {
     }
 
     fn insert(&self, entity: KernelEntityV2) -> Result<Option<EntityEdit>> {
+        self.insert_shared(Arc::new(entity))
+    }
+    fn insert_shared(&self, entity: Arc<KernelEntityV2>) -> Result<Option<EntityEdit>> {
         let id = entity.id();
-        if self.document.as_ref().is_some_and(|g| session_document::embedded_geometry_id(g.graph(), &id)) {
+        if self.document.as_ref().is_some_and(|g| g.has_embedded_geometry(&id)) {
             return Err(KernelSessionErrorV2::DuplicateEntity(id));
         }
 
@@ -852,7 +855,7 @@ impl KernelSessionV2 {
         Ok(Some(EntityEdit::single(
             id,
             None,
-            Some(Arc::new(entity)),
+            Some(entity),
             None,
         )))
     }
