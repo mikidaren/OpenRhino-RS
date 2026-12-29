@@ -167,6 +167,43 @@ fn publish_bundle(output: &Path, source: &IfcNativeSource<'_>) -> CliResult<usiz
     Ok(bytes)
 }
 
+#[derive(Serialize)]
+struct FactorizedBundle<'a> {
+    schema: &'static str,
+    source_format: &'static str,
+    source_spf: &'a str,
+    native: &'a tomo_cad::ifc4::FactorizedIfcDocument,
+}
+
+fn publish_factorized_bundle(output: &Path, source: &str, native: &tomo_cad::ifc4::FactorizedIfcDocument) -> CliResult<usize> {
+    if native.checkpoint.len() > MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES {
+        return Err("factorized IFC native checkpoint exceeds supported local byte budget".into());
+    }
+    let bundle=FactorizedBundle{schema:"tomo.ifc-factorized-import/1",source_format:"IFC4",source_spf:source,native};
+    let mut bytes=0;
+    publish_new_file_with(output,|file|{
+        let mut writer=BoundedBundleWriter{inner:BufWriter::with_capacity(256*1024,file),bytes:0};
+        serde_json::to_writer(&mut writer,&bundle).map_err(io::Error::from)?;
+        writer.flush()?;
+        bytes=writer.bytes;
+        Ok(())
+    }).map_err(publication_message)?;
+    Ok(bytes)
+}
+
+fn factorized_matches_bundle(native: &tomo_cad::ifc4::FactorizedIfcDocument, stored: &Value) -> CliResult<bool> {
+    let Some(map)=stored.as_object() else {return Ok(false)};
+    if map.len()!=7 || stored["checkpoint"].as_str()!=Some(native.checkpoint.as_str())
+        || stored["revision"].as_u64()!=Some(native.revision)
+        || stored["leaf_body_count"].as_u64()!=Some(native.leaf_body_count as u64) {
+        return Ok(false);
+    }
+    // Compare actual semantic metadata without cloning the checkpoint string.
+    Ok(stored["semantic_source_model"]==serde_json::to_value(&native.semantic_source_model).map_err(|e|e.to_string())?
+        && stored["products"]==serde_json::to_value(&native.products).map_err(|e|e.to_string())?
+        && stored["openings"]==serde_json::to_value(&native.openings).map_err(|e|e.to_string())?
+        && stored["opening_net_proofs"]==serde_json::to_value(&native.opening_net_proofs).map_err(|e|e.to_string())?)
+}
 fn reconcile(bundle: &Value) -> CliResult<IfcNativeSource<'_>> {
     if bundle["schema"].as_str() != Some(BUNDLE_SCHEMA) {
         return Err("unsupported IFC import bundle schema".into());
@@ -518,7 +555,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }
             let original=bundle["source_spf"].as_str().ok_or("missing original IFC SPF")?;
             let admitted=tomo_cad::ifc4::read_factorized_ifc_document(original).map_err(|e|e.to_string())?;
-            if serde_json::to_value(&admitted).map_err(|e|e.to_string())?!=bundle["native"] {
+            if !factorized_matches_bundle(&admitted,&bundle["native"])? {
                 return Err("factorized IFC original source and native binding differ".into());
             }
             let current=crate::exact_io::load_selected_checkpoint(checkpoint)?;
@@ -578,20 +615,16 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             if crate::scene::extension(input)!="ifc" {return Err("factorized IFC import requires an .ifc input".into());}
             let text=read_limited_utf8(input,MAX_SPF_BYTES)?;
             let admitted=tomo_cad::ifc4::read_factorized_ifc_document(&text).map_err(|e|e.to_string())?;
-            let bundle=json!({"schema":"tomo.ifc-factorized-import/1","source_format":"IFC4","source_spf":text,"native":admitted});
-            let bytes=serde_json::to_vec(&bundle).map_err(|e|e.to_string())?;
-            if bytes.len()>MAX_BUNDLE_BYTES{return Err("factorized IFC import bundle exceeds local byte budget".into());}
-            publish_new(output,&bytes)?;
+            let _bytes=publish_factorized_bundle(output,&text,&admitted)?;
             Ok(json!({"ok":true,"command":"ifc import-factorized","out":output,"schema":"tomo.ifc-factorized-import/1","logical_product_count":admitted.products.len(),"leaf_body_count":admitted.leaf_body_count,"revision":admitted.revision,"source_product_bindings":admitted.products,"native_checkpoint_embedded":true,"source_metadata_retained":true,"factorized_native_blocks":true,"opening_relationships_supported":"verified_native_net_wall_subset","verified_opening_count":admitted.openings.len(),"verified_filling_count":admitted.openings.iter().filter(|o|o.fill_native_root_id.is_some()).count(),"opening_geometry_retained_in_original_bundle_not_live_material":true}))
         }
         "factorized-checkpoint" => {
             if crate::scene::extension(input)!="json"{return Err("factorized IFC extraction requires a .json import bundle".into());}
-            let text=read_limited_utf8(input,MAX_BUNDLE_BYTES)?;
-            let bundle:Value=serde_json::from_str(&text).map_err(|e|e.to_string())?;
+            let bundle=read_import_bundle(input)?;
             if bundle["schema"]!="tomo.ifc-factorized-import/1"||bundle["source_format"]!="IFC4"{return Err("expected explicit factorized native import bundle".into());}
             let original=bundle["source_spf"].as_str().ok_or("missing original IFC SPF")?;
             let admitted=tomo_cad::ifc4::read_factorized_ifc_document(original).map_err(|e|e.to_string())?;
-            if serde_json::to_value(&admitted).map_err(|e|e.to_string())?!=bundle["native"]{return Err("factorized IFC original source and actual native checkpoint differ".into());}
+            if !factorized_matches_bundle(&admitted,&bundle["native"])?{return Err("factorized IFC original source and actual native checkpoint differ".into());}
             publish_new(output,admitted.checkpoint.as_bytes())?;
             Ok(json!({"ok":true,"command":"ifc factorized-checkpoint","out":output,"revision":admitted.revision,"source_product_bindings":admitted.products,"source_metadata_retained_in_bundle":true,"native_checkpoint_cold_verified":true,"verified_opening_count":admitted.openings.len(),"opening_geometry_retained_in_original_bundle_not_live_material":true}))
         }        "checkpoint" => {

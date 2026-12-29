@@ -876,6 +876,8 @@ fn factorized_native_import_preserves_wall_and_auxiliary_opening_relationships()
             } else {
                 Ifc4ElementClass::Wall
             },
+            predefined_type: None,
+            object_type: None,
             layer: None,
             material: None,
             quantity: None,

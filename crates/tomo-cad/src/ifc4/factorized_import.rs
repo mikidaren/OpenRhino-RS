@@ -66,6 +66,9 @@ fn class_of(k: &str) -> Option<Ifc4ElementClass> {
         Ifc4ElementClass::StairFlight,
         Ifc4ElementClass::Railing,
         Ifc4ElementClass::BuildingElementProxy,
+        Ifc4ElementClass::Member,
+        Ifc4ElementClass::Plate,
+        Ifc4ElementClass::BuildingElementPart,
     ]
     .into_iter()
     .find(|c| element_keyword(*c) == k)
@@ -606,6 +609,9 @@ pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
     used.extend(keep.iter().copied());
     let semantic = read_document(normalized, true)
         .map_err(|_| Ifc4Error::Unsupported("factorized source normalized semantic metadata"))?;
+    if !semantic.model.assemblies.is_empty() {
+        return Err(Ifc4Error::Unsupported("factorized native admission does not yet bind geometric part relations to decomposed IFC assemblies; use the existing decomposition import for supported non-mapped source"));
+    }
     for (guid, z) in explicit_elevations {
         let actual = semantic
             .model
@@ -685,7 +691,7 @@ pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
             material: None,
             material_source: DocumentMaterialSourceV2::Layer,
             geometry: DocumentGeometryV2::DefinitionEntity {
-                entity: KernelEntityV2::Body { body: b.clone() },
+                entity: KernelEntityV2::Body { body: b.clone() }.into(),
             },
         });
         leaf_defs.insert(*rep, (def, object));
@@ -946,10 +952,10 @@ pub fn reexport_factorized_ifc_document(
                 return Err(unsupported_factorized());
             }
             let obj = objects.get(&leaf.object_id).ok_or_else(bad)?;
-            let DocumentGeometryV2::DefinitionEntity {
-                entity: KernelEntityV2::Body { body },
-            } = &obj.geometry
-            else {
+            let DocumentGeometryV2::DefinitionEntity { entity } = &obj.geometry else {
+                return Err(unsupported_factorized());
+            };
+            let KernelEntityV2::Body { body } = entity.as_ref() else {
                 return Err(unsupported_factorized());
             };
             let id = BodyId(format!("ifc-reexport:{}:{i}", p.native_root_id.0));
@@ -1008,6 +1014,8 @@ pub fn reexport_factorized_ifc_document(
         o.containment_uuid = key("ifc-factorized-reexport-cutter-containment", &id.0);
         o.name = "Opening".into();
         o.class = Ifc4ElementClass::BuildingElementProxy;
+        o.predefined_type = None;
+        o.object_type = None;
         model.occurrences.push(o);
         profiles.push(Ifc4ProfileBinding {
             body_id: id.clone(),
