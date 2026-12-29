@@ -92,6 +92,15 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![output("values", FloatList, empty_float_list())],
         ),
         spec(
+            "input.bool_list",
+            "Boolean List",
+            Input,
+            true,
+            "An editable ordered list of Boolean values.",
+            vec![],
+            vec![output("values", BoolList, Some(PinValue::BoolList(Vec::new())))],
+        ),
+        spec(
             "input.bool_toggle",
             "Bool Toggle",
             Input,

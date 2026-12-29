@@ -129,6 +129,11 @@ export function buildCatalog(): NodeSpec[] {
       [], [outp("values", "FloatList", { kind: "FloatList", value: [] })],
     ),
     spec(
+      "input.bool_list", "Boolean List", "Input", true,
+      "An editable ordered list of Boolean values.",
+      [], [outp("values", "BoolList", {kind:"BoolList",value:[]})],
+    ),
+    spec(
       "input.bool_toggle", "Bool Toggle", "Input", true,
       "Pure boolean parameter. Configure value in the node params.",
       [], [outp("value", "Bool", bv(false))],
@@ -1380,6 +1385,16 @@ export function buildCatalog(): NodeSpec[] {
         inp("zs", "FloatList", { kind: "FloatList", value: [] }),
       ],
       [outp("points", "Vec3List", { kind: "Vec3List", value: [] })],
+    ),
+    spec(
+      "list.cull_bool_points", "Cull Points by Pattern", "List", true,
+      "Keep points in order using a repeating Boolean mask. Invert affects only this input.",
+      [
+        inp("points", "Vec3List", {kind:"Vec3List",value:[]}),
+        inp("pattern", "BoolList", {kind:"BoolList",value:[]}),
+        inp("invert", "Bool", bv(false)),
+      ],
+      [outp("points", "Vec3List", {kind:"Vec3List",value:[]})],
     ),
     spec(
       "list.curve_divide", "List Curve Divide", "List", true,

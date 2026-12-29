@@ -26,6 +26,7 @@ import type {
 } from "../../types/blueprint";
 import { buildCatalog, bv, fv, iv, sv, vecPin } from "./catalog";
 import { resolveGhRelaySources } from "./ghRelayResolution";
+import { blueprintBooleanToken } from "./literalDraft";
 import {
   dagHierarchicalLayout,
   estimateNodeHeightForLayout,
@@ -44,6 +45,7 @@ const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const GH_REVERSE_LIST_GUID = "6ec97ea8-c559-47a2-8d0f-ce80c794d1f4";
 const GH_DIVIDE_CURVE_GUID = "2162e72e-72fc-4bf8-9459-d4d82fa8aa14";
+const GH_CULL_PATTERN_GUID = "008e9a6f-478a-4813-8c8a-546273bc3a6b";
 // The native Series generator currently admits this many complete items.
 const MAX_NATIVE_SERIES_COUNT = 100_000;
 const GH_CONSTRUCT_DOMAIN_GUID = "d1a28e95-cf96-4936-bf34-8bf142d731bf";
@@ -1231,6 +1233,7 @@ function chooseKind(
   if (component === GH_SERIES_GUID) return { kind: "list.series", mapped: true };
   if (component === GH_REVERSE_LIST_GUID) return { kind: "list.reverse_float", mapped: true };
   if (component === GH_DIVIDE_CURVE_GUID) return { kind: "list.curve_divide", mapped: true };
+  if (component === GH_CULL_PATTERN_GUID) return { kind: "list.cull_bool_points", mapped: true };
   if (component === GH_CONSTRUCT_DOMAIN_GUID) return { kind: "math.construct_domain", mapped: true };
   if (component === GH_DECONSTRUCT_DOMAIN_GUID) return { kind: "math.deconstruct_domain", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
@@ -2188,6 +2191,16 @@ function nativeDividePort(param: GhParamInfo | undefined, index: number | undefi
     ports.find(([, keys]) => keys.includes(normKey(param.nickName))))?.[0];
 }
 
+function nativeCullPort(param: GhParamInfo | undefined, index: number | undefined, direction: ParamDirection) {
+  if (!param) return direction === "Output"
+    ? (index === undefined || index === 0 ? "points" : undefined)
+    : ["points", "pattern"][index ?? 0];
+  if (param.direction && param.direction !== direction) return;
+  const labels = [normKey(param.name), normKey(param.nickName)];
+  if (labels.some(label => label === "list" || label === "l")) return "points";
+  if (direction === "Input" && labels.some(label => ["cullpattern", "pattern", "p"].includes(label))) return "pattern";
+}
+
 function isStockSeriesCount(param: GhParamInfo): boolean {
   return param.direction !== "Output" && [normKey(param.name), normKey(param.nickName)]
     .some(name => name === "count" || name === "c");
@@ -2511,6 +2524,42 @@ function ghLiteralNumberValues(obj: GhObjectInfo, tree: XNode): number[] | undef
   return values;
 }
 
+/** A typed Boolean list in one stored branch, in native item-index order. */
+function ghStoredCullMask(tree: XNode): boolean[] | undefined {
+  const count = (parent: XNode) => {
+    const field = ghArchiveEntries(parent).find(child => ghArchiveLabel(child) === "count");
+    return field ? Number(textContent(field)) : undefined;
+  };
+  const root = ghArchiveEntries(tree);
+  const branches = root.filter(child => ghArchiveLabel(child) === "branch");
+  if (root.some(child => !["branch", "count"].includes(ghArchiveLabel(child)))) return;
+  const declared = count(tree);
+  if (!branches.length && declared === 0) return [];
+  if (branches.length !== 1 || (declared !== undefined && declared !== 1)) return;
+  const branch = branches[0];
+  const rows = ghArchiveEntries(branch);
+  if (rows.some(child => !["item", "count", "path"].includes(ghArchiveLabel(child)))) return;
+  const items = rows.filter(child => ghArchiveLabel(child) === "item");
+  const n = count(branch);
+  if (n !== undefined && n !== items.length) return;
+  const index = (item: XNode) => Number(getAttrCI(item, ["index"]) ?? -1);
+  if (items.some(item => index(item) !== -1)) {
+    items.sort((a,b) => index(a) - index(b));
+    if (items.some((item,i) => index(item) !== i)) return;
+  }
+  const mask: boolean[] = [];
+  for (const item of items) {
+    const [leaf, ...extra] = ghArchiveEntries(item);
+    if (!leaf || extra.length || leaf.children.length || ghArchiveLabel(leaf) !== "boolean") return;
+    const type = getAttrCI(leaf, ["type_code", "type", "typecode"]);
+    if (type !== undefined && type !== "1") return;
+    const flag = blueprintBooleanToken(textContent(leaf));
+    if (flag === null) return;
+    mask.push(flag);
+  }
+  return mask;
+}
+
 const GH_NATIVE_LOFT_GUID = "a7a41d0a-2188-4f7a-82cc-1a2c4e4ec850";
 
 type GhWireOwner = { obj: GhObjectInfo; param: GhParamInfo };
@@ -2819,6 +2868,7 @@ function buildGraphFromRoot(
   const unmappedPinsByNodeId = new Map<string, { inputs: Map<string, string>; outputs: Map<string, string> }>();
   let mappedCount = 0;
   let unmappedCount = 0;
+  const booleanPanels = new Map<string, { values: boolean[]; consumers: boolean[]; label: string; warning?: number }>();
   const numberLiterals = new Map<string, {
     values: number[];
     consumers: (GhNumberConsumer | undefined)[];
@@ -2870,6 +2920,14 @@ function buildGraphFromRoot(
         (ghDataHasMultipleValues(divideCountTree) || !Number.isSafeInteger(divideCountValue))) ||
       (!divideKinksWired && divideKinksTree && (ghDataHasMultipleValues(divideKinksTree) || divideKinksValue === undefined))
     );
+    const nativeCull = component === GH_CULL_PATTERN_GUID && selected.kind === "list.cull_bool_points";
+    const cullPattern = nativeCull ? pinListsFor(obj).inputs.find(param => nativeCullPort(param, undefined, "Input") === "pattern") : undefined;
+    const cullStored = cullPattern && ghPersistentData(cullPattern.element);
+    const cullMask = cullStored && ghStoredCullMask(cullStored);
+    const cullWired = nativeCull && hasLiveInput(obj, (param, index) => nativeCullPort(param, index, "Input") === "pattern");
+    const cullUnsupported = nativeCull && (obj.params.some(param =>
+      hasGhTreeModifiers(param.items) || parseBoolText(itemLookup(param.items).get("reverse")) === true) ||
+      (cullStored && !cullMask && !cullWired));
     const nativeSphere = selected.kind === "solid.sphere" && component === GH_SPHERE_GUID;
     const liveBase = nativeSphere && hasLiveInput(obj, (param, index) => nativeSphereInput(param, index) === "center");
     const base = nativeSphere ? pinListsFor(obj).inputs.find(param => nativeSphereInput(param) === "center") : undefined;
@@ -2914,6 +2972,8 @@ function buildGraphFromRoot(
       ? "The connected Number input has no native transform port. The original connection was kept"
       : multiBase && !liveBase
       ? "Multiple Grasshopper Sphere Base values are not yet supported for exact preview or Bake. Original branches were kept; no single sphere was substituted"
+      : cullUnsupported
+      ? "The Grasshopper Cull Pattern has a transformed port or unresolved stored branch; the original data were kept"
       : divideUnsupported
       ? "The Grasshopper Divide Curve has branched or unresolved authored input; the original data were kept"
       : reverseDataMapping || (reverseTree && !reverseWired && !reverseValues)
@@ -2951,6 +3011,14 @@ function buildGraphFromRoot(
       params.count_is_segments = bv(true);
       if (divideKinksValue !== undefined) params.gh_divide_kinks = bv(divideKinksValue);
       if (divideCountValue !== undefined && Number.isSafeInteger(divideCountValue)) params.count = iv(divideCountValue);
+    }
+    if (cullStored) params.gh_cull_pattern_persistent = sv(JSON.stringify(cullStored));
+    if (nativeCull && mapped) {
+      if (cullMask) params.pattern = {kind:"BoolList",value:cullMask};
+      if (cullPattern) {
+        const invert = parseBoolText(itemLookup(cullPattern.items).get("invertbooleans"));
+        if (invert !== undefined) params.invert = bv(invert);
+      }
     }
     if (divideCountTree) params.gh_divide_count_persistent = sv(JSON.stringify(divideCountTree));
     if (divideKinksTree) params.gh_divide_kinks_persistent = sv(JSON.stringify(divideKinksTree));
@@ -3024,6 +3092,10 @@ function buildGraphFromRoot(
         const rows = multiline
           ? parseBoolText(obj.lookup.get("multiline")) === false ? authored.split(/\r\n|\r|\n/) : []
           : [authored];
+        const booleans = rows.map(blueprintBooleanToken);
+        if (!mapped && booleans.length && booleans.every((bit): bit is boolean => bit !== null)) {
+          booleanPanels.set(nodeId, {values:booleans, consumers:[], label:obj.nickName.trim() || readableGhLabel(obj)});
+        }
         const values = rows.map(ghSingleNumber);
         if (values.length && values.every((value): value is number => value !== undefined)) {
           numberLiterals.set(nodeId, { values, consumers: [], panelLabel: obj.nickName.trim() || readableGhLabel(obj) });
@@ -3064,6 +3136,8 @@ function buildGraphFromRoot(
       const typeRef = identity.length > 0 ? identity.join(", ") : lastTypeSegment(obj.typeName);
       const literal = numberLiterals.get(nodeId);
       if (literal) literal.warning = warnings.length;
+      const boolPanel = booleanPanels.get(nodeId);
+      if (boolPanel) boolPanel.warning = warnings.length;
       warnings.push(
         `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`,
       );
@@ -3140,6 +3214,9 @@ function buildGraphFromRoot(
       if (kind === "list.reverse_float" && sourceObj.componentGuid.toLowerCase() === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(sourceParam, sourceIndex, "Output") ? "values" : undefined;
       }
+      if (kind === "list.cull_bool_points" && sourceObj.componentGuid.toLowerCase() === GH_CULL_PATTERN_GUID) {
+        return nativeCullPort(sourceParam, sourceIndex, "Output");
+      }
       if (kind === "list.curve_divide" && sourceObj.componentGuid.toLowerCase() === GH_DIVIDE_CURVE_GUID) {
         return nativeDividePort(sourceParam, sourceIndex, "Output");
       }
@@ -3191,6 +3268,9 @@ function buildGraphFromRoot(
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
       if (kind === "list.reverse_float" && targetComponent === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(targetParam, targetIndex, "Input") ? "values" : undefined;
+      }
+      if (kind === "list.cull_bool_points" && targetComponent === GH_CULL_PATTERN_GUID) {
+        return nativeCullPort(targetParam, targetIndex, "Input");
       }
       if (kind === "list.curve_divide" && targetComponent === GH_DIVIDE_CURVE_GUID) {
         return nativeDividePort(targetParam, targetIndex, "Input");
@@ -3286,6 +3366,9 @@ function buildGraphFromRoot(
     const literal = sourceNodeId ? numberLiterals.get(sourceNodeId) : undefined;
     const usage = literal?.consumers.length;
     literal?.consumers.push(undefined);
+    const boolPanel = sourceNodeId ? booleanPanels.get(sourceNodeId) : undefined;
+    const boolUsage = boolPanel?.consumers.length;
+    boolPanel?.consumers.push(false);
     // Resolve target.
     let targetNodeId: string | undefined;
     let targetParam = candidate.targetParam;
@@ -3347,6 +3430,13 @@ function buildGraphFromRoot(
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
     const stockAngle = targetComponent === GH_ROTATE_GUID && toSpec?.kind === "transform.rotate_axis" && toPin === "angle_deg";
     const stockFactor = isStockScaleFactor(targetComponent, toSpec?.kind, toPin);
+    const stockCull = targetComponent === GH_CULL_PATTERN_GUID && toSpec?.kind === "list.cull_bool_points";
+    if (boolPanel && boolUsage !== undefined) {
+      boolPanel.consumers[boolUsage] = stockCull && toPin === "pattern" &&
+        (candidate.sourceIndex === undefined || candidate.sourceIndex === 0);
+    }
+    const cullItem = stockCull && ((toPin === "pattern" && fromType === "Bool") ||
+      (toPin === "points" && fromType === "Vec3"));
     if (stockAngle || stockFactor) numericTransformSockets.add(socketKey(targetNodeId, toPin));
     const uniformNumericFactor = stockFactor && (fromType === "Float" || fromType === "Int" || fromType === "FloatList");
     if (literal && usage !== undefined) {
@@ -3375,10 +3465,10 @@ function buildGraphFromRoot(
     const moveProfile =
       (fromType === "Curve" && toType === "Geometry" && toPin === "geometry" && toSpec?.kind === "transform.move") ||
       (fromType === "Geometry" && toType === "Curve" && fromPin === "geometry" && fromSpec?.kind === "transform.move");
-    if (fromType && toType && !moveProfile && !uniformNumericFactor && !pinTypesCompatible(fromType, toType)) {
+    if (fromType && toType && !moveProfile && !uniformNumericFactor && !cullItem && !pinTypesCompatible(fromType, toType)) {
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
-      const retained = (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
+      const retained = stockCull || (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
         (targetComponent === GH_REVERSE_LIST_GUID && toSpec?.kind === "list.reverse_float") ||
         (targetComponent === GH_DIVIDE_CURVE_GUID && toSpec?.kind === "list.curve_divide") ||
         (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||
@@ -3462,7 +3552,22 @@ function buildGraphFromRoot(
   // consumer is explicitly scalar; neither absence nor ambiguity suffices.
   const promoted = new Map<string, "value" | "values">();
   const replacedNotices = new Set<number>();
+  // Only reinterpret a text Panel when every original consumer is a
+  // genuine Boolean pattern socket. One shared source remains one node.
+  if (specByKind.has("input.bool_list")) for (const [id, {values, consumers, label, warning}] of booleanPanels) {
+    if (!consumers.length || !consumers.every(Boolean)) continue;
+    const node = nodeById.get(id)!;
+    node.kind = "input.bool_list";
+    node.label = label;
+    node.params.values = {kind:"BoolList",value:values};
+    kindByNodeId.set(id,node.kind);
+    promoted.set(id,"values");
+    if (warning !== undefined) replacedNotices.add(warning);
+    unmappedCount--;
+    mappedCount++;
+  }
   for (const [id, {values, consumers, panelLabel, warning}] of numberLiterals) {
+    if (promoted.has(id)) continue;
     const panel = panelLabel !== undefined;
     const singleton = values.length === 1 && consumers.length > 0 && (!panel || !feedsMergedNumeric.has(id));
     const value = values[0];
@@ -3495,6 +3600,7 @@ function buildGraphFromRoot(
     const port = promoted.get(wire.from_node);
     if (!port) continue;
     wire.from_pin = port;
+    if (kindByNodeId.get(wire.from_node) === "input.bool_list") continue; // Qualified Boolean sockets above.
     const target = specByKind.get(kindByNodeId.get(wire.to_node) ?? "");
     const pin = target?.inputs.find(pin => pin.id === wire.to_pin);
     const matchedNumericItem = pin && (

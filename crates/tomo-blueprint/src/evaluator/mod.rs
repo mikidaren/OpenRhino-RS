@@ -225,6 +225,7 @@ fn default_for_pin_type(pin_type: PinType) -> PinValue {
         PinType::Curve => PinValue::Curve(empty_curve()),
         PinType::Geometry => PinValue::Geometry(empty_mesh()),
         PinType::FloatList => PinValue::FloatList(Vec::new()),
+        PinType::BoolList => PinValue::BoolList(Vec::new()),
         PinType::Vec3List => PinValue::Vec3List(Vec::new()),
         PinType::Interval => PinValue::Interval(crate::Interval::UNIT),
         PinType::CurveList => PinValue::CurveList(Vec::new()),

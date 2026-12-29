@@ -117,6 +117,19 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![output("points", Vec3List, empty_vec3_list())],
         ),
         spec(
+            "list.cull_bool_points",
+            "Cull Points by Pattern",
+            List,
+            true,
+            "Keep points in order using a repeating Boolean mask. Invert affects only this input.",
+            vec![
+                input("points", Vec3List, empty_vec3_list()),
+                input("pattern", BoolList, Some(PinValue::BoolList(Vec::new()))),
+                input("invert", Bool, b(false)),
+            ],
+            vec![output("points", Vec3List, empty_vec3_list())],
+        ),
+        spec(
             "list.curve_divide",
             "List Curve Divide",
             List,
