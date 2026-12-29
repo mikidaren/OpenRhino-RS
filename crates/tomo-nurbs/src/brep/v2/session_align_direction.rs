@@ -119,6 +119,70 @@ impl Direction{
     self.finish(self.relative(out.origin).plus(offset),tolerance)?;Ok(new)
  }
 }
+
+
+// Cardinal affine edits can have exact anchors and differences even if a
+// final authored coefficient needs one f64 rounding. Only the selected
+// axis is affected; keep the actual supports and prove their stored residual.
+fn curve_axis_anchor(curve:&Curve3D,k:usize,anchor:Anchor)->Result<D>{
+    let pick=|lo:D,hi:D|->Result<D>{Ok(match anchor {
+        Anchor::Min=>lo,
+        Anchor::Max=>hi,
+        Anchor::Center=>lo.add(hi)?.mul(d(0.5)?)?,
+    })};
+    match curve {
+        Curve3D::Line{start,end}=>{
+            let (a,b)=(xyz(*start)[k],xyz(*end)[k]);
+            pick(d(a.min(b))?,d(a.max(b))?)
+        }
+        Curve3D::Circle{frame,radius}=>{
+            let center=d(xyz(frame.origin)[k])?;
+            if anchor==Anchor::Center{return Ok(center);}
+            let (x,y)=(xyz(frame.x_axis)[k].abs(),xyz(frame.y_axis)[k].abs());
+            let radius=match (x,y){
+                (0.,0.)=>D::ZERO,
+                (1.,0.)|(0.,1.)=>d(*radius)?,
+                _=>return Err(unsupported("circle does not have cardinal support along this axis").into()),
+            };
+            pick(center.sub(radius)?,center.add(radius)?)
+        }
+        _=>Err(unsupported("no certified cardinal support for this curve").into()),
+    }
+}
+
+fn checked_axis_residual(residual:D)->Result<()>{
+    let limit=d(GEOMETRY_TOLERANCE)?;
+    if residual.sub(limit)?.significand<=0&&residual.add(limit)?.significand>=0{return Ok(());}
+    Err(unsupported("stored curve alignment exceeds engineering tolerance").into())
+}
+
+pub(in super::super) fn align_cardinal_curve_checked(
+    source:&Curve3D,axis:KernelTransformAxisV2,anchor:Anchor,target:f64,
+)->Result<Curve3D>{
+    let k=axis_index(axis);
+    let target=d(target)?;
+    let from=curve_axis_anchor(source,k,anchor)?;
+    let translate=|p:Vec3|->Result<Vec3>{
+        let mut xyz=xyz(p);
+        // Difference first: even survey-scale absolute coordinates can have
+        // an exactly recoverable small translation relative to their anchor.
+        let ideal=target.add(d(xyz[k])?.sub(from)?)?;
+        let stored=ideal.to_f64().unwrap_or_else(|_|(ideal.significand as f64)*2f64.powi(ideal.exponent()));
+        checked_axis_residual(d(stored)?.sub(ideal)?)?;
+        xyz[k]=stored;
+        Ok(vec(xyz))
+    };
+    let out=match source {
+        Curve3D::Line{start,end}=>Curve3D::Line{start:translate(*start)?,end:translate(*end)?},
+        Curve3D::Circle{frame,radius}=>Curve3D::Circle{
+            frame:Plane{origin:translate(frame.origin)?,..*frame},radius:*radius,
+        },
+        _=>return Err(unsupported("no certified cardinal support for this curve").into()),
+    };
+    checked_axis_residual(curve_axis_anchor(&out,k,anchor)?.sub(target)?)?;
+    Ok(out)
+}
+
 #[cfg(test)]
 #[path="session_align_direction_tests.rs"]
 mod tests;

@@ -32,3 +32,43 @@ fn invalid_direction_and_unresolvable_final_survey_position_do_not_claim_success
     let d=Direction::new(v(1.,1.,0.),v(1e15,2.,0.)).unwrap();
     assert!(d.point(v(1e15,1.99,0.)).is_err());
 }
+
+#[test]
+fn cardinal_line_900_mm_rounds_only_authored_axis_within_existing_tolerance(){
+    let axis=KernelTransformAxisV2::X;
+    for native_x in [1.,1e16] {
+        let width=if native_x==1.{3.}else{4.};
+        let src=Curve3D::Line{start:v(native_x,-2.,3.),end:v(native_x+width,2.,5.)};
+        let Curve3D::Line{start,end}=align_cardinal_curve_checked(&src,axis,Anchor::Min,0.9).unwrap() else{panic!()};
+        assert_eq!(start,v(0.9,-2.,3.));
+        assert_eq!(end,v(0.9+width,2.,5.));
+        assert!(((end-start).x-width).abs()<=GEOMETRY_TOLERANCE);
+        let Curve3D::Line{start,end}=align_cardinal_curve_checked(&src,axis,Anchor::Center,0.9).unwrap() else{panic!()};
+        assert!((0.5*(start.x+end.x)-0.9).abs()<=GEOMETRY_TOLERANCE);
+    }
+}
+
+#[test]
+fn cardinal_circle_keeps_analytic_frame_radius_and_certified_anchor(){
+    let frame=Plane{origin:v(10.,3.,7.),..Plane::xy()};
+    let c=Curve3D::Circle{frame,radius:2.};
+    let Curve3D::Circle{frame:after,radius}=align_cardinal_curve_checked(
+        &c,KernelTransformAxisV2::X,Anchor::Max,0.9,
+    ).unwrap() else{panic!()};
+    assert!((after.origin.x+radius-0.9).abs()<=GEOMETRY_TOLERANCE);
+    assert_eq!(radius,2.);
+    assert_eq!(after,Plane{origin:v(after.origin.x,3.,7.),..frame});
+    let Curve3D::Circle{frame:after,radius}=align_cardinal_curve_checked(
+        &c,KernelTransformAxisV2::Z,Anchor::Min,0.9,
+    ).unwrap() else{panic!()};
+    assert_eq!(radius,2.);
+    assert_eq!(after,Plane{origin:v(10.,3.,0.9),..frame});
+}
+
+#[test]
+fn cardinal_alignment_still_rejects_truly_unrepresentable_placement(){
+    let line=Curve3D::Line{start:v(0.,0.,0.),end:v(3.,0.,0.)};
+    assert!(align_cardinal_curve_checked(
+        &line,KernelTransformAxisV2::X,Anchor::Min,2f64.powi(54),
+    ).is_err());
+}
