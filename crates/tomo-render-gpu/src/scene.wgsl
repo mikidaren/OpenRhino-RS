@@ -124,6 +124,17 @@ fn emissiveLight(position:vec3f,p:vec3f,n:vec3f)->vec3f {
     }
     return incident;
 }
+// Short cross at the foot of a blocker. Probe along the geometric
+// normal so a detail normal map cannot shadow the receiver itself.
+fn footing(p:vec3f,n:vec3f)->f32 {
+    let axis=select(vec3f(0,0,1),vec3f(1,0,0),abs(n.z)>0.9);
+    let x=normalize(cross(n,axis))*0.62;
+    let y=cross(n,x);
+    let q=p+n*1.52;
+    let peak=max(max(cell(q+x).a,cell(q-x).a),max(cell(q+y).a,cell(q-y).a));
+    let cellsPerMetre=scene.field.w / scene.presentation.z;
+    return smoothstep(0.12,0.94,peak)*smoothstep(0.5,5.0,cellsPerMetre);
+}
 fn surroundings(p:vec3f,n:vec3f)->vec4f {
     let axis=select(vec3f(0,0,1),vec3f(1,0,0),abs(n.z)>0.9);
     let t=normalize(cross(n,axis));
@@ -276,26 +287,28 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let p=(v.pos-scene.field.xyz)*scene.field.w;
     let lamps=fixtureLight(v.pos,p,n,view,rough);
     let lampSurface=base*(1-metal)*lamps.diffuse+fresnel*lamps.specular;
-    if (metal>0.3 || v.base.a<0.99) && scene.irradiance.w<0.5 {
+    if (metal>0.3 || v.base.a<0.999) && scene.irradiance.w<0.5 {
         reflection=mix(reflection,localReflection(p,n,r,reflection),1.0-rough);
     }
-    if v.base.a<0.99 {
-        // A thin pane transmits the scene. Keep reflected radiance visible
-        // at grazing angles without painting the glass like a diffuse wall.
-        let grazing=pow(1.0-nv,4.0);
-        let opacity=mix(1.0-sqrt(1.0-v.base.a),1.0,grazing);
-        let pane=mix(base*ambient,reflection,0.38+0.62*grazing);
+    if v.base.a<0.999 {
+        // Straight-alpha composition: the reflection replaces its own share
+        // of transmitted light, leaving only absorbed light for the tint.
+        let reflectance=0.04+0.96*pow(1.0-nv,5.0);
+        let absorbed=1.0-sqrt(1.0-v.base.a*v.base.a);
+        let opacity=reflectance+(1.0-reflectance)*absorbed;
+        let pane=mix(base*ambient,reflection,reflectance/opacity);
         return vec4f(film(pane+fresnel*(spec*direct+lamps.specular)+select(v.emission,vec3f(0),scene.presentation.x>0.5)),opacity);
     }
     let nearby=surroundings(p,n);
+    let foot=footing(p,normalize(select(-v.normal,v.normal,front)));
     if clay {
-        let contact=1.0-clamp(nearby.a*2.25,0.0,0.76);
+        let contact=1.0-clamp(nearby.a*2.25+foot*0.32,0.0,0.76);
         let soft=vec3f(dot(ambient,vec3f(0.2126,0.7152,0.0722)));
         return vec4f(film(base*(soft*contact+direct*mix(0.58,1.0,contact)+lamps.diffuse)),1.0);
     }
-    let occlusion=clamp(nearby.a*1.45,0.0,0.68);
+    let occlusion=clamp(nearby.a*1.45+foot*0.38,0.0,0.68);
     let bounce=nearby.rgb*(0.28*scene.irradiance.rgb+0.12*sunlight);
-    let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct+emissiveLight(v.pos,p,n));
+    let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct*(1.0-0.18*foot)+emissiveLight(v.pos,p,n));
     return vec4f(film(v.emission+lampSurface+diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
 }
 

@@ -220,7 +220,11 @@ impl Still {
             let reflect = d + 2. * cos * n;
             if f.alpha < 0.999 {
                 if let Some(transmitted) =
-                    refract(d, n, hit.entering).filter(|_| rng.next() >= fresnel(cos))
+                    refract(d, n, hit.entering).filter(|ray| {
+                        // Evaluate Schlick on the air side of either interface.
+                        let air_cos = if hit.entering { cos } else { -ray.dot(n) };
+                        rng.next() >= fresnel(air_cos.clamp(0., 1.))
+                    })
                 {
                     backdrop *= (1. - f.alpha).sqrt();
                     throughput *= transmission(f);
@@ -304,6 +308,24 @@ impl Still {
         }
         (light, 1.)
     }
+    // Reconstruction follows the transmitted surface. Exported guides and fog
+    // depth still use the first intersection, including the outer glass skin.
+    fn pane_guide(&self, mut p: Vec3, mut d: Vec3, first: &bvh::Hit<'_>) -> Vec3 {
+        let mut hit = first;
+        let mut next;
+        for _ in 0..12 {
+            if hit.face.alpha >= 0.999 {
+                return self.albedo(hit);
+            }
+            let Some(ray) = refract(d, hit.normal, hit.entering) else { break };
+            p += hit.distance * d - hit.normal * self.scene.epsilon;
+            d = ray;
+            let Some(surface) = self.cast(p, d) else { break };
+            next = surface;
+            hit = &next;
+        }
+        self.albedo(first)
+    }
     fn pixel(&self, x: usize, y: usize, spp: usize) -> Pixel {
         // Keep the camera sequence independent of material-dependent bounce counts.
         let seed = (y * self.width + x) as u32;
@@ -349,7 +371,7 @@ impl Still {
                 alpha,
                 radiance,
                 normal: hit.normal,
-                albedo: self.albedo(&hit),
+                albedo: self.pane_guide(origin, d, &hit),
                 emission: self.emitted(hit.face.index),
                 depth: hit.distance,
                 sun,
@@ -368,7 +390,10 @@ impl Still {
     }
 }
 fn transmission(f: &bvh::Triangle) -> Vec3 {
-    Vec3::ONE.lerp(f.base, f.alpha * 0.55) * (1. - f.alpha).sqrt()
+    // Clear panes have two interfaces. Fresnel already accounts for the
+    // reflected energy; apply only absorption and tint to the transmitted ray.
+    let density = f.alpha * f.alpha;
+    Vec3::ONE.lerp(f.base, density * 0.5) * (1. - density).sqrt()
 }
 #[wasm_bindgen]
 impl Still {
@@ -659,4 +684,31 @@ fn asset_layers_keep_sampler_modes_and_stay_after_architectural_finishes() {
     assert_eq!(still.albedo(&hit), Vec3::X);
     still.tiles[0] = 1.;
     assert_eq!(still.albedo(&hit), Vec3::Y);
+}
+
+#[test]
+fn triple_glazing_guides_reconstruction_by_the_room_and_keeps_front_depth() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 1., 1., 0., 10., 0., 0., 1.]);
+    let mut vertices = vec![];
+    for i in 0..7 {
+        let normal = if i % 2 == 0 { -1. } else { 1. };
+        let (base, opacity) = if i < 6 {
+            ([0.4, 0.7, 1.], 0.3)
+        } else {
+            ([1., 0., 0.], 1.)
+        };
+        for (x, y) in [(-2., -2.), (2., -2.), (0., 2.)] {
+            vertices.extend([x, y, 1. + i as f32, 0., 0., normal]);
+            vertices.extend(base);
+            vertices.extend([opacity, 0., 0.05]);
+        }
+    }
+    let still = Still::new(&vertices, vec![32, 80, 64, 255], 1, &params);
+    let first = still.cast(Vec3::ZERO, Vec3::Z).unwrap();
+    assert_eq!(first.distance, 1.);
+    assert_eq!(still.pane_guide(Vec3::ZERO, Vec3::Z, &first), Vec3::X);
+    let through = still.visibility(Vec3::ZERO, Vec3::Z, 6.5);
+    assert!(through.x > 0.5 && through.x < through.z && through.z < 1.);
+    assert_eq!(still.sun_visibility(Vec3::ZERO, Vec3::Z), Vec3::ZERO);
 }
