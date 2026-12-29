@@ -25,7 +25,8 @@ impl Sampler {
     }
     fn disk(&mut self, n: Vec3) -> Vec3 {
         let (t, b) = n.any_orthonormal_pair();
-        let (s, c) = (TAU * self.next()).sin_cos();
+        let (s, c) = ((TAU * self.next()) as f64).sin_cos();
+        let (s, c) = (s as f32, c as f32);
         (s * t + c * b) * self.next().sqrt()
     }
     fn diffuse(&mut self, n: Vec3) -> Vec3 {

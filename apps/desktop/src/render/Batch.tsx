@@ -1,3 +1,6 @@
+import { MotionPanel } from "./MotionPanel";
+import { pivot, timeline, type Motion } from "./motion";
+import { movie } from "./movie";
 import { skies as environments } from "./RenderSky";
 import { MatrixOptions } from "./MatrixOptions";
 import { solarAngles, type Solar } from "./solar";
@@ -23,6 +26,7 @@ import type { Atmosphere } from "./atmosphere";
 import { PreviewSession, tracePng } from "./trace";
 import { participants, pngName, sceneAtmosphere, sceneShot } from "./sequence";
 type Props = {
+  body?: string;
   solar?: Solar;
   views: Scenes["views"];
   zh: boolean;
@@ -40,11 +44,26 @@ type Props = {
 };
 
 async function sequence(
-  { studio, solar, zh, trace, width, source, assets, atmosphere, spp, denoise, transparent, lights }: Props,
+  {
+    studio,
+    solar,
+    report,
+    zh,
+    trace,
+    width,
+    source,
+    assets,
+    atmosphere,
+    spp,
+    denoise,
+    transparent,
+    lights,
+  }: Props,
   tasks: FrameTask[],
   layout: Layout | undefined,
   signal: AbortSignal,
   status: (s: string) => void,
+  motion?: Motion,
 ) {
   const base = studio.shot(),
     sky = currentEnvironment();
@@ -80,10 +99,11 @@ async function sequence(
     const settingsTrace = { session, spp, denoise, transparent, preview: document.createElement("canvas") };
     const files: Record<string, Uint8Array> = {};
     const board: Tile[] = [];
+    const frames: Blob[] = [];
     let visibility: string | undefined;
     let previous: Source["furniture"];
     let environment: string | undefined;
-    for (const [index, { view: v, light, style, label, solar: time }] of tasks.entries()) {
+    for (const [index, { view: v, light, style, label, solar: time, shot: pose }] of tasks.entries()) {
       signal.throwIfAborted();
       output.style = style;
       const mode = styles(zh)[style];
@@ -153,7 +173,7 @@ async function sequence(
       const tone = sceneAtmosphere(v, atmosphere);
       const sun = time ?? (enabled(v, "sun") ? v.scene?.sun?.lighting.physicalSun : solar);
       output.setFixtures(packFixtures(sceneFixtures(v, lights ?? [])));
-      const shot = sceneShot(base, v, w / h);
+      const shot = pose ? { ...pose } : sceneShot(base, v, w / h);
       if (light) Object.assign(shot, { ev: light.ev, altitude: light.altitude, azimuth: light.azimuth });
       else if (sun) Object.assign(shot, solarAngles(sun));
       const { eye, target, ...settings } = shot;
@@ -168,7 +188,8 @@ async function sequence(
         ? await tracePng(output.snapshot(width), signal, progress, settingsTrace)
         : await output.png(width, output.frameRatio, signal);
       signal.throwIfAborted();
-      if (layout) {
+      if (motion) frames.push(blob);
+      else if (layout) {
         const skyTitle = skyName ?? environments.find((e) => e[0] === env.sky)?.[zh ? 1 : 2] ?? env.sky;
         const quality = trace ? spp + " SPP" : zh ? "实时" : "Live";
         const caption = [label ?? skyTitle, mode, Number(shot.mm.toFixed(1)) + " mm", quality].join(
@@ -180,13 +201,21 @@ async function sequence(
     }
     signal.throwIfAborted();
     if (layout) status(zh ? "排版中…" : "Composing sheet…");
-    const file = layout
-      ? await contactSheet(board, layout, signal)
-      : new Blob([zipSync(files, { level: 0 }).buffer as ArrayBuffer], { type: "application/zip" });
+    const file = motion
+      ? await movie(frames, motion, signal, zh, status, report)
+      : layout
+        ? await contactSheet(board, layout, signal)
+        : new Blob([zipSync(files, { level: 0 }).buffer as ArrayBuffer], { type: "application/zip" });
     signal.throwIfAborted();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(file);
-    a.download = layout ? "TOMO-Sheet.png" : "TOMO-Scenes.zip";
+    a.download = motion
+      ? file.type === "video/webm"
+        ? "TOMO.webm"
+        : "TOMO-Frames.zip"
+      : layout
+        ? "TOMO-Sheet.png"
+        : "TOMO-Scenes.zip";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   } finally {
@@ -208,16 +237,12 @@ export function Batch(props: Props) {
   const skies = useState<number[]>([]);
   const modes = useState<number[]>([]);
   const [layout, setLayout] = useState<Layout>("2x2");
-  const tasks = matrix(
-    views.filter((v) => !skip[0].includes(v.id)),
-    skies[0],
-    modes[0],
-    props.studio.style,
-  );
+  const selected = views.filter((v) => !skip[0].includes(v.id));
+  const tasks = matrix(selected, skies[0], modes[0], props.studio.style);
   const job = useRef<AbortController>();
   const [progress, set] = useState("");
   useEffect(() => () => job.current?.abort(), []);
-  async function run(format?: Layout, queue = tasks) {
+  async function run(format?: Layout, queue = tasks, motion?: Motion) {
     if (job.current) {
       job.current.abort();
       return;
@@ -226,7 +251,7 @@ export function Batch(props: Props) {
     job.current = current;
     set(zh ? "准备机位…" : "Preparing…");
     try {
-      await sequence(props, queue, format, current.signal, set);
+      await sequence(props, queue, format, current.signal, set, motion);
     } catch (error) {
       if (!current.signal.aborted) props.report(String(error));
     } finally {
@@ -259,6 +284,27 @@ export function Batch(props: Props) {
           {zh ? "一日日照图板" : "Daylight study"} · PNG
         </button>
       )}
+      <MotionPanel
+        zh={zh}
+        busy={!!progress}
+        views={selected.length}
+        solar={!!props.solar}
+        body={props.body}
+        quality={trace ? props.spp + " SPP" : zh ? "实时" : "Live"}
+        run={(motion) => {
+          const { studio, body, solar } = props;
+          const queue = timeline(
+            motion,
+            studio.shot(),
+            studio.style,
+            pivot(studio, body),
+            selected,
+            studio.canvas.clientWidth / studio.canvas.clientHeight,
+            solar,
+          );
+          void run(undefined, queue, motion);
+        }}
+      />
       <small role="status">
         {progress || (zh ? "按参与漫游的机位顺序导出 PNG 压缩包" : "PNG archive in tour order")}
       </small>
