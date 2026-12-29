@@ -6171,7 +6171,7 @@ export default function App() {
       <DeferredPanel open={layoutOpen}>
         <LayoutSheetView
           open={layoutOpen}
-          sheet={layoutSheet}
+          sheet={layoutSheet} north={sunStudyState.northAngleDeg} zh={lang === "zh-CN"}
           meshes={layoutGeometry?.meshes ?? []}
           curves={layoutGeometry?.curves ?? []}
           onSheetChange={layoutPanelActions.write}
