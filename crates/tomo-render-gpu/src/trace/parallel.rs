@@ -211,3 +211,22 @@ mod tests {
         assert_eq!(run(1), run(workers()));
     }
 }
+
+impl Still {
+    /// Switch cameras without rebuilding the acceleration structure or texture layers.
+    pub fn set_frame(&mut self, params: &[f32], sky: Vec<u8>, stride: usize) {
+        let sky = if sky.is_empty() {
+            std::mem::take(&mut self.sky)
+        } else {
+            sky
+        };
+        let mut frame = Self::new(&[], sky, stride, params);
+        std::mem::swap(&mut self.scene, &mut frame.scene);
+        frame.asset_base = self.asset_base;
+        frame.atlas = std::mem::take(&mut self.atlas);
+        frame.tiles = std::mem::take(&mut self.tiles);
+        frame.detail = std::mem::take(&mut self.detail);
+        frame.emitters = std::mem::take(&mut self.emitters);
+        *self = frame;
+    }
+}

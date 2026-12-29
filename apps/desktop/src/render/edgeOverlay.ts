@@ -27,22 +27,29 @@ export async function edgeLayer(input: EdgeInput, signal: AbortSignal) {
       worker.onerror = e => reject(Error(e.message));
       worker.postMessage({ width, height, params, vertices, placements: input.placements, url, ...edges });
     });
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d")!;
-    const ink = context.createImageData(width, height);
-    for (let i = 0; i < pixels.length; i++) ink.data[4 * i + 3] = pixels[i] * edges.stroke.opacity;
-    context.putImageData(ink, 0, 0);
-    return canvas;
+    return inkCanvas(width, height, pixels, edges.stroke.opacity);
   } finally {
     signal.removeEventListener("abort", abort!);
     worker.terminate();
   }
 }
 
-export async function inkedPng(blob: Blob, input: EdgeInput, signal: AbortSignal) {
-  const ink = await edgeLayer(input, signal);
+function inkCanvas(width: number, height: number, pixels: Uint8Array, opacity: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d")!;
+  const ink = context.createImageData(width, height);
+  for (let i = 0; i < pixels.length; i++) ink.data[4 * i + 3] = pixels[i] * opacity;
+  context.putImageData(ink, 0, 0);
+  return canvas;
+}
+
+export async function inkedPng(blob: Blob, input: EdgeInput, signal: AbortSignal, lines?: Uint8Array) {
+  signal.throwIfAborted();
+  const ink = lines && input.edges?.segments.length
+    ? inkCanvas(input.width, input.height, lines, input.edges.stroke.opacity)
+    : await edgeLayer(input, signal);
   if (!ink) return blob;
   const image = await createImageBitmap(blob);
   const ctx = ink.getContext("2d")!;

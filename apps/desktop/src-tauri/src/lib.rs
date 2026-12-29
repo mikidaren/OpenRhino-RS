@@ -13,6 +13,7 @@ mod project_library;
 mod project_recovery;
 mod project_startup;
 mod project_storage;
+mod render_trace;
 #[cfg(test)]
 #[path = "../tests/k4_native_workflow/mod.rs"]
 mod k4_native_workflow;
@@ -656,6 +657,8 @@ pub fn run() {
         Ok(None)=>{},Err(e)=>{eprintln!("{e}");return}
     }
     tauri::Builder::default()
+        .manage(render_trace::Jobs::default())
+        .on_window_event(render_trace::on_window_event)
         .manage(kernel_session_host::NativeKernelSession::default())
         .manage(kernel_session_v2_host::NativeKernelSessionV2::default())
         .manage(project_startup::PendingStartupFiles::capture(std::env::args_os().skip(1)))
@@ -672,6 +675,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            render_trace::render_trace_start,
+            render_trace::render_trace_next,
+            render_trace::render_trace_close,
             get_catalog,
             get_presets,
             evaluate_blueprint,

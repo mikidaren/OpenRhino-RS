@@ -1,3 +1,4 @@
+import { NativeTrace } from "./nativeTrace";
 import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
 import { presets, type Atmosphere } from "./atmosphere";
 import { tracePng, type TraceInput } from "./trace";
@@ -60,7 +61,7 @@ export function controlFrame(studio: Studio, width: number, settings: PackSettin
 type Files = Record<string, Uint8Array>;
 type Progress = (percent: number) => void;
 
-async function guideFiles(frame: ControlFrame, signal: AbortSignal, progress: Progress) {
+async function guideFiles(frame: ControlFrame, signal: AbortSignal, progress: Progress, session: NativeTrace) {
   signal.throwIfAborted();
   const worker = new Worker(new URL("./guides.worker.ts", import.meta.url), { type: "module" });
   const { segments, labels, mask, far, input: { url, params, width, height, vertices } } = frame;
@@ -75,7 +76,16 @@ async function guideFiles(frame: ControlFrame, signal: AbortSignal, progress: Pr
         else if (data.files) resolve(data.files);
         else progress(data.percent);
       };
-      worker.postMessage({ segments, labels, mask, far, url, params, width, height, vertices, placements: frame.input.placements });
+      let done = 0;
+      session.run(frame.input, { labels, far, segments }, signal, (first, rows, block) => {
+        worker.postMessage({ width, height, first, rows, block }, [block.buffer]);
+        done += rows;
+        progress(Math.floor(done * 95 / height));
+      }).then(lines => {
+        if (signal.aborted) return;
+        if (lines) worker.postMessage({ lines, far }, [lines.buffer]);
+        else worker.postMessage({ segments, labels, mask, far, url, params, width, height, vertices, placements: frame.input.placements });
+      }).catch(reject);
     });
   } finally {
     signal.removeEventListener("abort", abort!);
@@ -88,15 +98,29 @@ function archive(files: Files) {
 }
 
 export async function captureGuides(frame: ControlFrame, signal: AbortSignal, progress: Progress) {
-  return archive(await guideFiles(frame, signal, progress));
+  const session = new NativeTrace();
+  try {
+    return archive(await guideFiles(frame, signal, progress, session));
+  } finally {
+    await session.close();
+  }
 }
 
 // No editor handle, navigation, writes or downloads. The caller owns the ZIP.
 export async function captureRenderControlPack(
   frame: ControlFrame, signal: AbortSignal, progress: Progress = () => {},
 ): Promise<Blob> {
+  const session = new NativeTrace();
+  try {
+    return await pack(frame, signal, progress, session);
+  } finally {
+    await session.close();
+  }
+}
+
+async function pack(frame: ControlFrame, signal: AbortSignal, progress: Progress, session: NativeTrace) {
   const { input, camera } = frame;
-  const files = await guideFiles(frame, signal, p => progress(Math.floor(p / 5)));
+  const files = await guideFiles(frame, signal, p => progress(Math.floor(p / 5)), session);
   const preview = document.createElement("canvas");
   const styles = [0, 1];
   if (input.params[28] > 1) styles.push(input.params[28]);
@@ -108,7 +132,7 @@ export async function captureRenderControlPack(
     params[28] = style;
     const image = await tracePng({ ...input, edges: undefined, params }, signal,
       p => progress(20 + Math.floor((index + p / 100) * 80 / styles.length)),
-      { preview, spp: camera.spp, transparent: camera.transparent, denoise: camera.denoise });
+      { preview, session, spp: camera.spp, transparent: camera.transparent, denoise: camera.denoise });
     files[name] = new Uint8Array(await image.arrayBuffer());
   }
   signal.throwIfAborted();
