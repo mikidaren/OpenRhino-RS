@@ -726,21 +726,39 @@ fn ifc2x3_subset_declines_unproved_semantics_without_publishing() {
         (".ADDED.", ".FABRICATED."),
         (".ADDED.", ".DELETED."),
         ("1690000000", "-1"),
-        (".LENGTHUNIT.,$", ".LENGTHUNIT.,.MILLI."),
         ("'SweptSolid'", "'AdvancedBrep'"),
         ("IFCWALL(", "IFCWALLSTANDARDCASE("),
         ("#52,#47,$);", "#52,#47,$,.NOTDEFINED.);"),
         ("IFCMATERIAL('Concrete')", "IFCMATERIAL('Concrete',$,$)"),
-        (
-            "#54=IFCPRESENTATION",
-            "#90=IFCMATERIAL('unbound');\n#54=IFCPRESENTATION",
-        ),
     ] {
         let changed = LEGACY_WALL.replace(from, to);
         assert_ne!(changed, LEGACY_WALL, "fixture edit: {from}");
         d.write("refused.ifc", changed);
         refused(d.run(&["ifc", "import", "refused.ifc", "--out", "refused.json"]));
         d.absent("refused.json");
+    }
+    // Both are legal independent IFC2X3 variants (externally schema/EXPRESS
+    // validated): a different explicit length unit, and an unused material
+    // declaration retained as source-only metadata. They are now positives.
+    for (name,edited) in [
+        ("millimetres",LEGACY_WALL.replace(".LENGTHUNIT.,$",".LENGTHUNIT.,.MILLI.")),
+        ("unused-material",LEGACY_WALL.replace("#54=IFCPRESENTATION","#90=IFCMATERIAL('unbound');\n#54=IFCPRESENTATION")),
+    ] {
+        d.write("positive.ifc",&edited);
+        let out = format!("{name}.json");
+        ok(d.run(&["ifc","import","positive.ifc","--out",&out]));
+        let bundle: Value=serde_json::from_slice(&d.read(&out)).unwrap();
+        assert_eq!(bundle["source_spf"],edited);
+        assert_eq!(bundle["body_count"],1);
+        assert_eq!(bundle["engineering_geometry_tolerance_m"],1e-9);
+        if name=="millimetres" {
+            assert_eq!(bundle["source_length_factor_m"],0.001);
+            let session=KernelSessionV2::import_checkpoint_json("legacy-mm",bundle["checkpoint"].as_str().unwrap()).unwrap();
+            let body=session.body(&EntityIdV2("ifc2x3:0000000000000000000008".into())).unwrap();
+            assert!((tomo_nurbs::brep::v2::measure::measure(body).unwrap().volume-2e-9).abs()<1e-16);
+        } else {
+            assert!(bundle["source_metadata_rows"].as_array().unwrap().iter().any(|r|r["row"]==90 && r["keyword"]=="IFCMATERIAL"));
+        }
     }
     let mut requests = init();
     requests.push(call(
@@ -987,8 +1005,15 @@ fn ifc2x3_retains_distinct_source_label_sets_but_never_interprets_them_as_quanti
         empty["source_label_sets"][0]["properties"][0]["ifc_label"],
         ""
     );
+    // A typed length is legitimate source metadata, not a native measured
+    // BIM quantity. This formerly unsupported positive remains bound to SPF.
+    d.write("typed.ifc",src.replace("IFCLABEL('A')","IFCLENGTHMEASURE(2.6)"));
+    ok(d.run(&["ifc","import","typed.ifc","--out","typed.json"]));
+    let typed:Value=serde_json::from_slice(&d.read("typed.json")).unwrap();
+    assert!(typed["source_metadata_rows"].as_array().unwrap().iter().any(|r|r["row"]==154 && r["keyword"]=="IFCPROPERTYSINGLEVALUE"));
+    assert_eq!(typed["quantities"],json!([]));
+    assert!(typed["model"]["occurrences"][0]["quantity"].is_null());
     for (from, to) in [
-        ("IFCLABEL('A')", "IFCLENGTHMEASURE(2.6)"),
         ("IFCLABEL('A'),$", "IFCLABEL('A'),#2"),
         ("(#154)", "(#154,#154)"),
         ("'Set B'", "'Set A'"),
