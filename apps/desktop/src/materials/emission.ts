@@ -14,13 +14,14 @@ const strengths = new Map<string, number>();
 export function writeEmission(id: string, finish?: EmissiveFinish): [number, number, number, number] {
   if (!finish || finish.strength <= 0) return [0, 0, 0, 0];
   const rgb = parseInt(finish.color.slice(1), 16);
-  if (rgb && finish.strength !== 1) strengths.set(id, finish.strength);
+  if (Number.isFinite(rgb) && finish.strength !== 1) strengths.set(id, finish.strength);
   return [rgb >> 16, (rgb >> 8) & 255, rgb & 255, 0];
 }
 
 export function readEmission(m: NativeEmission): EmissiveFinish | undefined {
-  if (!m.emission) return;
+  if (!m.emission || !Array.isArray(m.emission) || m.emission.length < 3) return;
   const [r, g, b] = m.emission;
+  if (![r, g, b].every((v) => Number.isFinite(v))) return;
   if (r || g || b) {
     const color = "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
     return { color, strength: strengths.get(m.id) ?? 1 };
@@ -28,8 +29,9 @@ export function readEmission(m: NativeEmission): EmissiveFinish | undefined {
 }
 
 export function applyEmission(surface: MeshStandardMaterial, m: NativeEmission) {
-  if (!m.emission) return;
+  if (!m.emission || !Array.isArray(m.emission) || m.emission.length < 3) return;
   const [r, g, b] = m.emission;
+  if (![r, g, b].every((v) => Number.isFinite(v))) return;
   surface.emissive.setRGB(r / 255, g / 255, b / 255, SRGBColorSpace);
   surface.emissiveIntensity = strengths.get(m.id) ?? 1;
 }

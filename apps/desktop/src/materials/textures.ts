@@ -203,13 +203,15 @@ function localFinish(id: string) {
 
 export function restoreTextures(images: TextureSource[], finishes: FinishRecord[] = []) {
   records.clear();
-  for (const record of finishes) records.set(record.id, record);
+  const safeImages = Array.isArray(images) ? images : [];
+  const safeFinishes = Array.isArray(finishes) ? finishes : [];
+  for (const record of safeFinishes) if (record && record.id) records.set(record.id, record);
   for (const entry of active.values()) {
     URL.revokeObjectURL(entry.url);
     if (entry.detail) URL.revokeObjectURL(entry.detail);
   }
   active.clear();
-  const entries = images.map((source) => ({
+  const entries = safeImages.map((source) => ({
     ...source,
     id: textureId(source.hash),
     width: 0,
@@ -219,7 +221,7 @@ export function restoreTextures(images: TextureSource[], finishes: FinishRecord[
   const files = new Map(entries.map(e => [e.id, e]));
   const sets = new Map<string, LibraryTexture>();
   const companions = new Set<string>();
-  for (const row of finishes) {
+  for (const row of safeFinishes) {
     if (!row.pbr) continue;
     const { detail, set, masked } = row.pbr;
     const image = files.get(row.source), data = files.get(detail);

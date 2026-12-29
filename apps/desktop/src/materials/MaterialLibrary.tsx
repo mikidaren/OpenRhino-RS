@@ -39,7 +39,8 @@ let stored: Group[] | undefined;
 const snapshot = (): Group[] => {
   if (stored) return stored;
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    const raw = localStorage.getItem(key);
+    const parsed: unknown = JSON.parse(raw ?? "[]");
     stored = Array.isArray(parsed) ? (parsed as Group[]) : [];
   } catch {
     stored = [];

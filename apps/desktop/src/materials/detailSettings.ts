@@ -48,13 +48,19 @@ export function restoreResponse(rows: readonly FinishResponse[]) {
   listeners.forEach((listener) => listener());
 }
 
-function localResponse(id: string): [number, number] {
-  const saved = typeof localStorage === "undefined" ? null : localStorage.getItem(key(id));
+function localResponse(id: string): [number, number, number?] {
+  let saved: string | null = null;
+  try {
+    saved = typeof localStorage === "undefined" ? null : localStorage.getItem(key(id));
+  } catch {
+    saved = null;
+  }
   if (!saved) return [1, 1];
   try {
     const parsed = JSON.parse(saved);
-    if (Array.isArray(parsed) && parsed.length === 2 && Number.isFinite(parsed[0]) && Number.isFinite(parsed[1])) {
-      return [parsed[0], parsed[1]];
+    if (Array.isArray(parsed) && parsed.length >= 2 && Number.isFinite(parsed[0]) && Number.isFinite(parsed[1])) {
+      const width = parsed.length >= 3 && Number.isFinite(parsed[2]) ? parsed[2] : undefined;
+      return width === undefined ? [parsed[0], parsed[1]] : [parsed[0], parsed[1], width];
     }
   } catch {
     /* fall through to default */
@@ -77,7 +83,11 @@ export function tuneFinish(tile: FinishTexture, normal: number, roughness: numbe
   edits++;
   finishGain(tile).set(normal, roughness, tile.roughness);
   widths.set(tile.id, width);
-  if (!width && normal === 1 && roughness === 1) localStorage.removeItem(key(tile.id));
-  else localStorage.setItem(key(tile.id), JSON.stringify(width ? [normal, roughness, width] : [normal, roughness]));
+  try {
+    if (!width && normal === 1 && roughness === 1) localStorage.removeItem(key(tile.id));
+    else localStorage.setItem(key(tile.id), JSON.stringify(width ? [normal, roughness, width] : [normal, roughness]));
+  } catch {
+    /* storage unavailable or quota full */
+  }
   listeners.forEach((listener) => listener());
 }

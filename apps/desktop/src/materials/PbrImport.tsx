@@ -34,7 +34,7 @@ export function PbrImport({ zh, save, report }: {
     report(images.length ? "" : tr("请选择 PNG、JPG 或 WebP", "Choose PNG, JPEG or WebP"));
   }
   function pick(e: React.ChangeEvent<HTMLInputElement>) {
-    open(Array.from(e.target.files!));
+    open(Array.from(e.target.files ?? []));
     e.target.value = "";
   }
   const labels = zh ? ["底色", "法线", "粗糙度", "金属度", "透明度", "环境遮蔽"] :

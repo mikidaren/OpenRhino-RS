@@ -157,9 +157,12 @@ export function Insert({
       set(false);
     }
   }
-  const frames = Array.from(
-    document.querySelectorAll<HTMLImageElement>(".tr-ab-image img"),
-  ).filter((i) => i.complete && i.naturalWidth);
+  const frames =
+    typeof document === "undefined"
+      ? []
+      : Array.from(
+          document.querySelectorAll<HTMLImageElement>(".tr-ab-image img"),
+        ).filter((i) => i.complete && i.naturalWidth);
   return (
     <>
       <strong>{t("插入", "Insert")}</strong>
