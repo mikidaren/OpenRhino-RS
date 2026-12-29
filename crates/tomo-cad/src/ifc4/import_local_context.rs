@@ -151,7 +151,14 @@ impl LocalContext {
         let mut area_factor = None;
         let mut volume_factor = None;
         for v in list(&units[0])? {
-            let s = shared_row(d, u, rf(v)?, "IFCSIUNIT", 4)?;
+            let id=rf(v)?;
+            if d.rows.get(&id).is_some_and(|r|r.keyword=="IFCCONVERSIONBASEDUNIT"
+                && r.args.get(1).and_then(|v|enum_name(v).ok())==Some("PLANEANGLEUNIT")) {
+                super::super::import_geometry::angle_unit(d,id,u)?;
+                if !named.insert("PLANEANGLEUNIT") { return Err(Ifc4Error::Invalid("duplicate IFC plane-angle unit")); }
+                continue;
+            }
+            let s = shared_row(d, u, id, "IFCSIUNIT", 4)?;
             if !matches!(s[0], V::Derived) {
                 return Err(bad());
             }

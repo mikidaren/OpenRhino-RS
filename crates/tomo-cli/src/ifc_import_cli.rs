@@ -332,6 +332,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
             body: &opening.opening_body,
         });
     }
+    let any_analytic=original.geometry_kinds.iter().any(|(_,k)|*k==Ifc4GeometryKind::ExtrudedProfile);
     let any_advanced = original
         .geometry_kinds
         .iter()
@@ -347,7 +348,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
         .iter()
         .filter_map(|o| o.filling.clone())
         .collect::<Vec<_>>();
-    let (export, profile) = if planar || mixed || !fills.is_empty() {
+    let (export, profile) = if any_analytic || planar || mixed || !fills.is_empty() {
         // The per-body profile is derived from actually parsed source IFC
         // representation kinds, not the shape's guessed semantic class.
         let profiles = original
@@ -357,6 +358,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
                 body_id: id.clone(),
                 profile: match k {
                     Ifc4GeometryKind::AdvancedBrep => Ifc4OccurrenceProfile::AdvancedBrep,
+                    Ifc4GeometryKind::ExtrudedProfile => Ifc4OccurrenceProfile::AnalyticSweep,
                     Ifc4GeometryKind::FacetedBrep if planar => Ifc4OccurrenceProfile::PlanarFacets,
                     Ifc4GeometryKind::FacetedBrep => Ifc4OccurrenceProfile::CardinalFacets,
                     Ifc4GeometryKind::ExtrudedCircle

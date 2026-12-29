@@ -2,6 +2,8 @@
 //! profile remains unchanged. IFC placements and dimensions are interpreted
 //! in the source's declared length units, while directional ratios are not.
 use super::*;
+#[path = "import_geometry_analytic_profile.rs"]
+mod analytic_profile;
 
 fn finite(v: Vec3) -> R<Vec3> {
     [v.x, v.y, v.z]
@@ -81,13 +83,59 @@ fn dimension(v: &V, f: f64) -> R<f64> {
         Err(bad())
     }
 }
-fn swept_source(
+/// Declared IFC plane-angle unit to radians. When a declared angular
+/// unit is not supported, parameter trims do not silently default.
+pub(crate) fn declared_angle_factor(d: &SpfDocument, project: Option<usize>) -> Option<f64> {
+    let Some(p)=project.and_then(|id|d.rows.get(&id)).or_else(||d.rows.values().find(|r|r.keyword=="IFCPROJECT")) else {return Some(1.);};
+    let mut used=BTreeSet::new();
+    let a=row(d,rf(p.args.get(8)?).ok()?,"IFCUNITASSIGNMENT",1,&mut used).ok()?;
+    let mut factor=None;
+    for v in list(&a[0]).ok()? {
+        let id=rf(v).ok()?;
+        let r=d.rows.get(&id)?;
+        if !r.args.get(1).is_some_and(|v|is_enum(v,"PLANEANGLEUNIT")) {continue;}
+        if factor.is_some() {return None;}
+        factor=Some(angle_unit(d,id,&mut used).ok()?);
+    }
+    Some(factor.unwrap_or(1.))
+}
+
+fn si_angle(d:&SpfDocument,id:usize,used:&mut BTreeSet<usize>)->R<f64>{
+    let a=row(d,id,"IFCSIUNIT",4,used)?;
+    if !matches!(a[0],V::Derived) || !is_enum(&a[1],"PLANEANGLEUNIT") || !is_enum(&a[3],"RADIAN") {return Err(bad());}
+    match &a[2] {
+        V::Null=>Ok(1.),
+        V::Enum(p)=>Ok(match p.as_str(){
+            "EXA"=>1e18,"PETA"=>1e15,"TERA"=>1e12,"GIGA"=>1e9,"MEGA"=>1e6,"KILO"=>1e3,
+            "HECTO"=>1e2,"DECA"=>1e1,"DECI"=>1e-1,"CENTI"=>1e-2,"MILLI"=>1e-3,
+            "MICRO"=>1e-6,"NANO"=>1e-9,"PICO"=>1e-12,"FEMTO"=>1e-15,"ATTO"=>1e-18,_=>return Err(bad()),
+        }),
+        _=>Err(bad()),
+    }
+}
+
+pub(crate) fn angle_unit(d:&SpfDocument,id:usize,used:&mut BTreeSet<usize>)->R<f64>{
+    if d.rows.get(&id).ok_or_else(bad)?.keyword=="IFCSIUNIT" {return si_angle(d,id,used);}
+    let a=row(d,id,"IFCCONVERSIONBASEDUNIT",4,used)?;
+    if !is_enum(&a[1],"PLANEANGLEUNIT") || !matches!(&a[2],V::String(_)) {return Err(bad());}
+    let e=row(d,rf(&a[0])?,"IFCDIMENSIONALEXPONENTS",7,used)?;
+    if !e.iter().all(|v|matches!(v,V::Integer(0))) {return Err(bad());}
+    let m=row(d,rf(&a[3])?,"IFCMEASUREWITHUNIT",2,used)?;
+    let V::Typed(t,values)=&m[0] else{return Err(bad());};
+    let [v]=values.as_slice() else{return Err(bad());};
+    if t!="IFCPLANEANGLEMEASURE" {return Err(bad());}
+    let scale=num(v)?*si_angle(d,rf(&m[1])?,used)?;
+    if scale.is_finite() && scale>0. {Ok(scale)} else {Err(bad())}
+}
+
+pub(super) fn swept_source(
     d: &SpfDocument,
     i: usize,
     frame: Plane,
     id: BodyId,
     c: &mut BTreeSet<usize>,
     f: f64,
+    angle: Option<f64>,
 ) -> R<(BrepBodyV2, Ifc4GeometryKind)> {
     let a = row(d, i, "IFCEXTRUDEDAREASOLID", 4, c)?;
     let base = axis3(d, &a[1], c, f)?;
@@ -96,7 +144,7 @@ fn swept_source(
     let displacement = finite(direction * dimension(&a[3], f)?)?;
     let profile = rf(&a[0])?;
     let kind = d.rows.get(&profile).ok_or_else(bad)?.keyword.as_str();
-    let (profile, outer, geometry_kind) = match kind {
+    let (profile, outer, holes, geometry_kind) = match kind {
         "IFCRECTANGLEPROFILEDEF" => {
             let p = row(d, profile, kind, 5, c)?;
             if !is_enum(&p[0], "AREA") || !matches!(&p[1], V::Null | V::String(_)) {
@@ -112,7 +160,7 @@ fn swept_source(
                     end: points[(j + 1) % 4],
                 })
                 .collect();
-            (plane, outer, Ifc4GeometryKind::ExtrudedRectangle)
+            (plane, outer, vec![], Ifc4GeometryKind::ExtrudedRectangle)
         }
         "IFCCIRCLEPROFILEDEF" => {
             let p = row(d, profile, kind, 4, c)?;
@@ -127,7 +175,11 @@ fn swept_source(
                 start_angle: 0.,
                 sweep_angle: std::f64::consts::TAU,
             }];
-            (plane, outer, Ifc4GeometryKind::ExtrudedCircle)
+            (plane, outer, vec![], Ifc4GeometryKind::ExtrudedCircle)
+        }
+        "IFCARBITRARYCLOSEDPROFILEDEF" | "IFCARBITRARYPROFILEDEFWITHVOIDS" => {
+            let (outer,holes)=analytic_profile::read_profile(d,profile,c,f,angle)?;
+            (base,outer,holes,Ifc4GeometryKind::ExtrudedProfile)
         }
         _ => return Err(unsupported()),
     };
@@ -136,7 +188,7 @@ fn swept_source(
         &PlanarProfile {
             frame: profile,
             outer,
-            holes: vec![],
+            holes,
         },
         displacement,
         T,
@@ -187,6 +239,13 @@ fn auxiliary_polyline(d: &SpfDocument, a: &[V], c: &mut BTreeSet<usize>, f: f64)
 /// Read exactly one actual Body and recognized, validated non-material
 /// auxiliary geometry. Does not turn axes or reference lines into solids.
 pub(crate) fn decode_body_local_source(
+    d: &SpfDocument, representation: usize, frame: Plane, id: BodyId,
+    consumed: &mut BTreeSet<usize>, factor: f64, contexts: &BTreeSet<usize>,
+) -> R<(BrepBodyV2, Ifc4GeometryKind, usize)> {
+    decode_body_local_source_with_angle(d,representation,frame,id,consumed,factor,contexts,declared_angle_factor(d,None))
+}
+
+pub(crate) fn decode_body_local_source_with_angle(
     d: &SpfDocument,
     representation: usize,
     frame: Plane,
@@ -194,6 +253,7 @@ pub(crate) fn decode_body_local_source(
     consumed: &mut BTreeSet<usize>,
     factor: f64,
     contexts: &BTreeSet<usize>,
+    angle: Option<f64>,
 ) -> R<(BrepBodyV2, Ifc4GeometryKind, usize)> {
     if !factor.is_finite() || factor <= 0. {
         return Err(bad());
@@ -221,7 +281,7 @@ pub(crate) fn decode_body_local_source(
     let (shape_row, a) = body.ok_or_else(unsupported)?;
     let solid = one(&a[3])?;
     let output = if is_str(&a[2], "SweptSolid") {
-        swept_source(d, solid, frame, id, &mut c, factor)?
+        swept_source(d, solid, frame, id, &mut c, factor, angle)?
     } else if is_str(&a[2], "Brep") {
         (
             faceted_workbench(d, solid, frame, id, &mut c, factor)?,
@@ -264,6 +324,13 @@ pub(crate) fn decode_body_local_source(
                 | "IFCAXIS2PLACEMENT3D"
                 | "IFCRECTANGLEPROFILEDEF"
                 | "IFCCIRCLEPROFILEDEF"
+                | "IFCARBITRARYCLOSEDPROFILEDEF"
+                | "IFCARBITRARYPROFILEDEFWITHVOIDS"
+                | "IFCPOLYLINE"
+                | "IFCCIRCLE"
+                | "IFCTRIMMEDCURVE"
+                | "IFCCOMPOSITECURVE"
+                | "IFCCOMPOSITECURVESEGMENT"
         ) {
             return Err(bad());
         }

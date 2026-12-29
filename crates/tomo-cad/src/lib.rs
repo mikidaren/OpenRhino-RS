@@ -15,6 +15,9 @@ pub mod dxf_import;
 pub mod exact_curves;
 pub mod exact_dxf_candidate;
 pub use exact_curves::exact_dxf_profile;
+pub mod native_building_stair;
+pub mod native_building_linear;
+pub mod native_building_solid;
 pub mod ifc4;
 pub mod model;
 

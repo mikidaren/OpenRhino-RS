@@ -701,6 +701,7 @@ fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Imp
         return Err(bad());
     };
     let pr = **pr;
+    let angle_factor=if local {super::import_geometry::declared_angle_factor(&d,Some(pr))} else {Some(1.)};
     let a = row(&d, &mut u, pr, "IFCPROJECT", 9)?;
     let g = common_with_mode(&d, &mut u, a, &mut ids, local)?;
     let mut cad_unit_system = 4;
@@ -996,7 +997,7 @@ fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Imp
         let body_id = BodyId(format!("{}:{}",d.schema.identity_namespace(),ifc_guid(&uuid)?));
         if occurrences.len() >= MAX_OBJECTS { return Err(Ifc4Error::ResourceLimit); }
         let (body,kind,shape) = if local {
-            super::import_geometry::decode_body_local_source(&d,representation,frame,body_id.clone(),&mut u,length_factor,&contexts)?
+            super::import_geometry::decode_body_local_source_with_angle(&d,representation,frame,body_id.clone(),&mut u,length_factor,&contexts,angle_factor)?
         } else {
             let prod=d.rows.get(&representation).ok_or_else(bad)?;
             if prod.args.len()!=3 {return Err(bad());}
@@ -1278,7 +1279,7 @@ fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Imp
         let representation = rf(&a[6])?;
         let opening_body_id = BodyId(format!("{}:{}",d.schema.identity_namespace(),ifc_guid(&opening_uuid)?));
         let tool = if local {
-            super::import_geometry::decode_body_local_source(&d,representation,frame,opening_body_id.clone(),&mut u,length_factor,&contexts)?.0
+            super::import_geometry::decode_body_local_source_with_angle(&d,representation,frame,opening_body_id.clone(),&mut u,length_factor,&contexts,angle_factor)?.0
         } else {
             let prod=d.rows.get(&representation).ok_or_else(bad)?;
             if prod.args.len()!=3{return Err(bad());}

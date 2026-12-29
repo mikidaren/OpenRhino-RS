@@ -631,7 +631,11 @@ pub(super) fn decode_body_mode(
             Ifc4GeometryKind::FacetedBrep,
         )
     } else if is_str(&a[2], "SweptSolid") {
-        swept(d, solid, frame, id, &mut c)?
+        let analytic=workbench && d.rows.get(&solid).filter(|r|r.keyword=="IFCEXTRUDEDAREASOLID")
+            .and_then(|r|r.args.first()).and_then(|v|rf(v).ok()).and_then(|p|d.rows.get(&p))
+            .is_some_and(|r|matches!(r.keyword.as_str(),"IFCARBITRARYCLOSEDPROFILEDEF"|"IFCARBITRARYPROFILEDEFWITHVOIDS"));
+        if analytic {local_source::swept_source(d,solid,frame,id,&mut c,1.,Some(1.))?}
+        else {swept(d, solid, frame, id, &mut c)?}
     } else if workbench && is_str(&a[2], "CSG") {
         let csg = row(d, solid, "IFCCSGSOLID", 1, &mut c)?;
         let s = row(d, rf(&csg[0])?, "IFCSPHERE", 2, &mut c)?;
@@ -690,7 +694,7 @@ fn certify_native_body(output: &(BrepBodyV2, Ifc4GeometryKind)) -> R<()> {
 
 #[path = "import_geometry_local.rs"]
 mod local_source;
-pub(super) use local_source::decode_body_local_source;
+pub(super) use local_source::{angle_unit,declared_angle_factor,decode_body_local_source_with_angle};
 
 #[cfg(test)]
 mod tests {
