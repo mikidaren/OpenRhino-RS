@@ -502,6 +502,12 @@ fn source_page_packet_keeps_every_native_geometry_and_label_page_equal() {
         assert!(count > 0);
     }
     assert_eq!(fs::read(d.0.join("drawing.dxf")).unwrap(), source.as_bytes());
+    let again=json_ok(&run(&d.0,"dxf-prepare-source-pages",&["--out","repeat","--limit","2","--expect-source-sha256",&pin]));
+    assert_eq!(again,result);
+    for file in fs::read_dir(&root).unwrap() {
+        let file=file.unwrap();
+        assert_eq!(fs::read(file.path()).unwrap(),fs::read(d.0.join("repeat").join(file.file_name())).unwrap());
+    }
 }
 
 #[test]
@@ -525,6 +531,12 @@ fn source_only_packet_expands_valid_ordinary_attributed_insert_but_not_strict_pr
     let strict_after=json_ok(&run(&d.0,"dxf-inspect-exact",&["--limit","256"]));
     assert_eq!(strict_after,strict);
     assert_eq!(fs::read(d.0.join("drawing.dxf")).unwrap(),source.as_bytes());
+    let again=json_ok(&run(&d.0,"dxf-prepare-source-pages",&["--out","source-repeat","--include-ordinary-attributed"]));
+    assert_eq!(again,result);
+    for file in fs::read_dir(d.0.join("source-pages")).unwrap() {
+        let file=file.unwrap();
+        assert_eq!(fs::read(file.path()).unwrap(),fs::read(d.0.join("source-repeat").join(file.file_name())).unwrap());
+    }
 }
 
 #[test]

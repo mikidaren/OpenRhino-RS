@@ -909,6 +909,22 @@ fn inspect_profile_impl(
     let text = source.text();
     let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;
+    let source_lines=include_ordinary_attributed.then(||text.lines().collect::<Vec<_>>());
+    inspect_profile_framed(source, policy, inventory_excluded_blocks, attributed, include_ordinary_attributed, &sections, source_lines.as_deref())
+}
+
+// Independent geometry and source-label evidence share only source framing.
+// Their native coordinate policies and traversal semantics remain distinct.
+fn inspect_profile_framed(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+    inventory_excluded_blocks: bool,
+    attributed: &[source_audit::AttributedInsert],
+    include_ordinary_attributed: bool,
+    sections: &BTreeMap<&str, &[TextPair<'_>]>,
+    source_lines: Option<&[&str]>,
+) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
+    let text=source.text();
     let header = sections.get("HEADER").copied().unwrap_or_default();
     let (source_insunits, resolved_units) = checked_header(!source.is_transcoded() && !text.is_ascii(), header, policy)?;
     let scale = resolved_units.to_meters_factor();
@@ -947,9 +963,8 @@ fn inspect_profile_impl(
         },
     };
     let roots = records(sections["ENTITIES"])?;
-    let source_lines=include_ordinary_attributed.then(||text.lines().collect::<Vec<_>>());
     let owners=if include_ordinary_attributed {source_block_record_handles(sections.get("TABLES").copied().unwrap_or_default())} else {BTreeSet::new()};
-    reader.visit_rows(&roots,Pose::identity(),"0",&[],source_lines.as_deref().map(|lines|(lines,&owners)))?;
+    reader.visit_rows(&roots,Pose::identity(),"0",&[],source_lines.map(|lines|(lines,&owners)))?;
     if !attributed.is_empty() {
         let owners =
             attributed::block_record_owners(sections.get("TABLES").copied().unwrap_or_default())?;
@@ -999,6 +1014,24 @@ fn inspect_profile_impl(
         }
     }
     Ok((reader.report, excluded))
+}
+
+/// Complete geometry and label evidence for an immutable local page packet.
+/// Parse bounded source group framing and index original raw lines once,
+/// rather than running two full source tokenization passes.
+pub fn inspect_exact_dxf_source_pages_local(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+    include_ordinary_attributed: bool,
+) -> P<(ExactDxfProfileReport, label_locator::DxfLabelLocatorPage)> {
+    let text=source.text();
+    let pairs=profile_text_pairs(text)?;
+    let sections=sections(&pairs)?;
+    let lines=text.lines().collect::<Vec<_>>();
+    let (geometry, _)=inspect_profile_framed(source,policy,false,&[],include_ordinary_attributed,
+        &sections,include_ordinary_attributed.then_some(lines.as_slice()))?;
+    let labels=label_locator::collect_all_framed(policy,&sections,&lines)?;
+    Ok((geometry,labels))
 }
 
 pub fn inspect_exact_dxf_geometry_local(source:&LocalDxfText<'_>,policy:ExactDxfUnitPolicy)->P<ExactDxfProfileReport>{

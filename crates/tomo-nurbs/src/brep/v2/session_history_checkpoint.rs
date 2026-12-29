@@ -828,7 +828,7 @@ use super::*;
                             check(!session_document::linked_geometry_locked(g.graph(), &row.id)?,
                                 "checkpoint edits locked document geometry")?;
                         } else if row.before.is_none() && !edit.document_mutation {
-                            check(!session_document::embedded_geometry_id(g.graph(), &row.id),
+                            check(!g.has_embedded_geometry(&row.id),
                                 "checkpoint collides with definition geometry")?;
                         }
                     }

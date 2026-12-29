@@ -236,6 +236,8 @@ pub(super) struct ValidatedDocumentV2 {
     pub(super) ifc: Arc<BTreeMap<DocumentIdV2, IfcAssignment>>,
     graph: DocumentGraphV2,
     pub(super) model_ids: BTreeSet<EntityIdV2>,
+    // Immutable derived index; not serialized and rebuilt by strict import.
+    embedded_ids: BTreeSet<EntityIdV2>,
 }
 
 /// Object rows must be named maps, not serde's positional struct arrays.
@@ -438,14 +440,18 @@ impl ValidatedDocumentV2 {
     pub(super) fn graph(&self) -> &DocumentGraphV2 {
         &self.graph
     }
+    pub(super) fn has_embedded_geometry(&self, id: &EntityIdV2) -> bool {
+        self.embedded_ids.contains(id)
+    }
 
     pub(super) fn build(graph: DocumentGraphV2) -> Result<Self> {
         Self::build_inner(graph, None)
     }
 
-    /// Only checkpoint replay calls this with its live, strictly validated
-    /// snapshot pool. Row identity, graph structure, and placement checks still
-    /// apply at each edit; only the immutable geometry certificate is reused.
+    /// Strict checkpoint replay and native append call this with actual
+    /// immutable members already certified in their owning sessions. Row
+    /// identity, graph structure and placement checks still apply; only the
+    /// immutable geometry certificate is reused.
     pub(super) fn build_from_certified_pool(
         graph: DocumentGraphV2,
         certified: &BTreeSet<*const KernelEntityV2>,
@@ -681,7 +687,8 @@ impl ValidatedDocumentV2 {
         if model_ids.len() > MAX_AUTHORED_MODEL_ROOTS {
             return Err(invalid("document root entity batch budget exceeded").into());
         }
-        Ok(Self { graph, model_ids, ifc: Arc::default() })
+        let embedded_ids = geometry_ids.into_iter().filter(|id| !model_ids.contains(id)).collect();
+        Ok(Self { graph, model_ids, embedded_ids, ifc: Arc::default() })
     }
 }
 
@@ -770,7 +777,7 @@ impl KernelSessionV2 {
                 if row.before.is_some() && linked_geometry_locked(graph.graph(), &row.id)? {
                     return Err(invalid("operation would edit locked document geometry").into());
                 }
-                if row.before.is_none() && embedded_geometry_id(graph.graph(), &row.id) {
+                if row.before.is_none() && graph.has_embedded_geometry(&row.id) {
                     return Err(invalid("entity handle collides with embedded definition geometry").into());
                 }
             }

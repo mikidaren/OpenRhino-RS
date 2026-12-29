@@ -155,14 +155,18 @@ pub fn compose_factorized_logical_exchange_with_openings(
     let mut collapsed_products = BTreeMap::new();
     let mut drop = BTreeSet::new();
     let mut uncontained = BTreeSet::new();
+    // Only opening/fill relations need a product's retained placement,
+    // attributes and original factors after emission. A large logical
+    // inventory without openings needs no second per-product copy at all.
+    let relevant_placements = openings.iter().flat_map(|o| {
+        [Some(o.host_product_uuid.as_str()), Some(o.uuid.as_str()),
+            o.filling_product_uuid.as_deref()].into_iter().flatten()
+    }).collect::<BTreeSet<_>>();
     let mut placements = BTreeMap::<String, LogicalPlacement>::new();
-    let mut all_groups = groups.to_vec();
-    for o in openings {
-        all_groups.push(Ifc4LogicalProduct {
-            uuid: o.uuid.clone(),
-            body_ids: vec![o.cutter_body_id.clone()],
-        });
-    }
+    let opening_groups = openings.iter().map(|o| Ifc4LogicalProduct {
+        uuid: o.uuid.clone(),
+        body_ids: vec![o.cutter_body_id.clone()],
+    });
     let mut replace = BTreeMap::new();
     let original = local.text.strip_suffix(spf::FOOTER)
         .ok_or(Ifc4Error::Invalid("invalid generated IFC footer"))?;
@@ -189,7 +193,10 @@ pub fn compose_factorized_logical_exchange_with_openings(
             replace.insert(*n, format!("#{n}={}({});", row.keyword, args(&a)?));
         }
     }
-    for g in &all_groups {
+    // Native material logical groups retain their original order; only the
+    // cutter groups are temporary values, exactly as in the previous order.
+    let opening_groups = opening_groups.collect::<Vec<_>>();
+    for g in groups.iter().chain(&opening_groups) {
         if g.body_ids.is_empty() || !guids.insert(uuid_number(&g.uuid)?) {
             return Err(Ifc4Error::Invalid("duplicate or empty logical IFC product"));
         }
@@ -254,17 +261,19 @@ pub fn compose_factorized_logical_exchange_with_openings(
                     r.product_row,
                     format!("#{}={}({});", r.product_row, row.keyword, args(&a)?),
                 );
-                placements.insert(
-                    g.uuid.clone(),
-                    LogicalPlacement {
-                        row: r.product_row,
-                        keyword: row.keyword.clone(),
-                        args: a,
-                        placement,
-                        world: factors[id].clone(),
-                        class: p.class,
-                    },
-                );
+                if relevant_placements.contains(g.uuid.as_str()) {
+                    placements.insert(
+                        g.uuid.clone(),
+                        LogicalPlacement {
+                            row: r.product_row,
+                            keyword: row.keyword.clone(),
+                            args: a,
+                            placement,
+                            world: factors[id].clone(),
+                            class: p.class,
+                        },
+                    );
+                }
             } else {
                 drop.insert(r.representation_row);
                 let rep = mapped(
@@ -313,17 +322,19 @@ pub fn compose_factorized_logical_exchange_with_openings(
             a[5] = V::Ref(placement.row());
             a[6] = V::Ref(shape.row());
             replace.insert(keep, format!("#{keep}={}({});", row.keyword, args(&a)?));
-            placements.insert(
-                g.uuid.clone(),
-                LogicalPlacement {
-                    row: keep,
-                    keyword: row.keyword.clone(),
-                    args: a,
-                    placement,
-                    world: vec![container_frame],
-                    class,
-                },
-            );
+            if relevant_placements.contains(g.uuid.as_str()) {
+                placements.insert(
+                    g.uuid.clone(),
+                    LogicalPlacement {
+                        row: keep,
+                        keyword: row.keyword.clone(),
+                        args: a,
+                        placement,
+                        world: vec![container_frame],
+                        class,
+                    },
+                );
+            }
         }
     }
     if used.len() != receipts.len() || factors.len() != receipts.len() {
@@ -335,12 +346,10 @@ pub fn compose_factorized_logical_exchange_with_openings(
     for o in openings {
         let host = placements
             .get(&o.host_product_uuid)
-            .ok_or(Ifc4Error::Invalid("logical opening host missing"))?
-            .clone();
+            .ok_or(Ifc4Error::Invalid("logical opening host missing"))?;
         let cutter = placements
             .get(&o.uuid)
-            .ok_or(Ifc4Error::Invalid("logical cutter missing"))?
-            .clone();
+            .ok_or(Ifc4Error::Invalid("logical cutter missing"))?;
         if host.class != Ifc4ElementClass::Wall
             || cutter.class != Ifc4ElementClass::BuildingElementProxy
             || host.row == cutter.row
@@ -382,8 +391,7 @@ pub fn compose_factorized_logical_exchange_with_openings(
             (Some(id), Some(relation)) => {
                 let fill = placements
                     .get(id)
-                    .ok_or(Ifc4Error::Invalid("logical filling missing"))?
-                    .clone();
+                    .ok_or(Ifc4Error::Invalid("logical filling missing"))?;
                 if !matches!(
                     fill.class,
                     Ifc4ElementClass::Door | Ifc4ElementClass::Window

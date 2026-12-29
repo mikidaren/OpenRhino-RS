@@ -106,9 +106,9 @@ fn geometry_page(
 }
 
 /// Publish source evidence, not geometry import. The immutable source bytes
-/// are parsed once by each existing independent geometry and locator reader.
+/// share bounded source framing while retaining independent native evidence traversals.
 pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
-    use tomo_cad::exact_dxf_profile::label_locator::collect_all_dxf_label_locators_local;
+    use tomo_cad::exact_dxf_profile::inspect_exact_dxf_source_pages_local;
     let a = ToolArgs::new(
         args,
         &["--units", "--out", "--limit", "--expect-source-sha256"],
@@ -131,11 +131,9 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     }
     let policy = units(a.get("--units", "declared"))?;
     let source_occurrence_geometry=a.flag("--include-ordinary-attributed");
-    let geometry = if source_occurrence_geometry {
-        tomo_cad::exact_dxf_profile::inspect_exact_dxf_source_occurrences_local(&source,policy)
-    } else { inspect_exact_dxf_geometry_local(&source,policy) }.map_err(|e|e.to_string())?;
+    let (geometry,mut labels)=inspect_exact_dxf_source_pages_local(&source,policy,source_occurrence_geometry)
+        .map_err(|e|e.to_string())?;
     let profile=if source_occurrence_geometry {"source_occurrence_geometry"} else {"exact_curve_geometry"};
-    let mut labels = collect_all_dxf_label_locators_local(&source, policy).map_err(|e| e.to_string())?;
     let nr = geometry.source_records.len();
     let nc = geometry.curves.len();
     let nl = labels.eligible;
@@ -165,13 +163,13 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
         entry["curve_offset"] = json!(co);
         geometry_pages.push(entry);
     }
-    let rows = std::mem::take(&mut labels.rows);
+    let mut rows = std::mem::take(&mut labels.rows).into_iter();
     for offset in (0..nl.max(1)).step_by(limit) {
         let end = (offset + limit).min(nl);
         labels.page_offset = offset;
         labels.page_limit = limit;
         labels.next_offset = (end < nl).then_some(end);
-        labels.rows = rows[offset..end].to_vec();
+        labels.rows = rows.by_ref().take(end-offset).collect();
         let page = serde_json::to_value(&labels).map_err(|e| e.to_string())?;
         let mut entry = add(format!("labels-{:06}.json",label_pages.len()), page)?;
         entry["offset"] = json!(offset);

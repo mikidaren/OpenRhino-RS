@@ -538,6 +538,26 @@ fn collect_dxf_label_locators(
     let lines: Vec<_> = text.lines().collect();
     let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;
+    collect_dxf_label_locators_framed(policy, offset, limit, &sections, &lines)
+}
+
+pub(super) fn collect_all_framed(
+    policy: ExactDxfUnitPolicy,
+    sections: &BTreeMap<&str, &[TextPair<'_>]>,
+    lines: &[&str],
+) -> P<DxfLabelLocatorPage> {
+    let result=collect_dxf_label_locators_framed(policy,0,CAP,sections,lines)?;
+    if result.next_offset.is_some() { return Err(ExactDxfProfileError::Limit); }
+    Ok(result)
+}
+
+fn collect_dxf_label_locators_framed(
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+    sections: &BTreeMap<&str, &[TextPair<'_>]>,
+    lines: &[&str],
+) -> P<DxfLabelLocatorPage> {
     let header = sections.get("HEADER").copied().unwrap_or_default();
     let source_insunits = document_insunits(header)?;
     let resolved_units = match resolve_document_units(source_insunits, policy) {
@@ -554,7 +574,7 @@ fn collect_dxf_label_locators(
     let owners=source_block_record_handles(sections.get("TABLES").copied().unwrap_or_default());
     let mut reader = LocatorReader {
         blocks: &blocks,
-        lines: &lines,
+        lines,
         block_record_handles:&owners,
         scale,
         offset,

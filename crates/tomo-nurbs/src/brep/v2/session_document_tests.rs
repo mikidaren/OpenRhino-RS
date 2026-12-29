@@ -783,8 +783,20 @@ fn trusted_append_preview_durable_commit_preserves_graph_and_one_history() {
     let reply=current.commit_preview_with_checkpoint_at(1,&lease,|archive,_|{persisted=archive.to_owned();Ok::<(),()>(())}).unwrap().unwrap();
     assert_eq!(reply.revision,2); assert_eq!(current.history_depths(),(2,0));
     assert_eq!(current.document_graph(),Some(&merged)); assert_eq!(current.entity(&peer.id()),Some(&peer));
-    for entity in &roots {assert_eq!(current.entity(&entity.id()),Some(entity));}
+    for entity in &roots {
+        assert_eq!(current.entity(&entity.id()),Some(entity));
+        assert!(Arc::ptr_eq(&current.entities[&entity.id()], &draft.entities[&entity.id()]),
+            "certified exact incoming root is shared rather than cloned");
+    }
     assert_eq!(current.export_checkpoint_json().unwrap(),persisted);
+    for compact in [false, true] {
+        let export = |s: &KernelSessionV2| if compact {s.export_checkpoint_json_compact()} else {s.export_checkpoint_json_legacy()};
+        let archive = export(&current).unwrap();
+        let restored = KernelSessionV2::import_checkpoint_json("append-carrier", &archive).unwrap();
+        assert_eq!(export(&restored).unwrap(), archive);
+        assert_eq!(restored.document_graph(),Some(&merged));
+        assert_eq!(restored.history_depths(),(2,0));
+    }
     assert!(current.commit_preview_with_checkpoint_at(1,&lease,|_,_|Ok::<(),()>(())).is_err());
     let mut cold=KernelSessionV2::import_checkpoint_json("cold-target",&persisted).unwrap();
     assert_eq!(cold.document_graph(),Some(&merged)); assert_eq!(cold.entity(&peer.id()),Some(&peer));
@@ -882,4 +894,34 @@ fn structured_exchange_native_nested_group_survives_cold_open() {
     assert_eq!(cold.document_graph(),Some(&graph));
     let selected=crate::brep::v2::workbench_exchange::export_scope(&cold,Some(&[uid(31).0]),None).unwrap();
     assert_eq!(selected.document_graph().unwrap().groups,graph.groups);
+}
+
+
+#[test]
+fn native_append_index_still_rejects_existing_embedded_geometry_alias_atomically() {
+    let (mut graph, entities) = fixture();
+    graph.source_omissions.clear();
+    let mut target=KernelSessionV2::new("indexed-append-target").unwrap();
+    target.import_document_atomic_at(0, graph.clone(), entities).unwrap();
+    let DocumentGeometryV2::DefinitionEntity {entity} = &graph.objects[1].geometry else {panic!("fixture embedded body")};
+    let aliased=entity.as_ref().clone();
+    // Both input documents are independently valid. The incoming model root
+    // deliberately has the same native geometry handle as a retained member.
+    graph.groups.clear();
+    graph.definitions.clear();
+    graph.instances.clear();
+    graph.objects.truncate(1);
+    graph.objects[0].id=uid(90);
+    graph.objects[0].geometry=DocumentGeometryV2::SessionEntity {id:aliased.id()};
+    let mut source=KernelSessionV2::new("indexed-append-source").unwrap();
+    source.import_document_atomic_at(0,graph,vec![aliased.clone()]).unwrap();
+    let before=target.export_checkpoint_json().unwrap();
+    let source_before=source.export_checkpoint_json().unwrap();
+    assert!(target.document.as_ref().unwrap().has_embedded_geometry(&aliased.id()));
+    let refused=target.preview_append_document_at("owner".into(),1,&source).unwrap_err();
+    assert!(refused.to_string().contains("append geometry identity"));
+    assert_eq!(target.export_checkpoint_json().unwrap(),before);
+    assert_eq!(source.export_checkpoint_json().unwrap(),source_before);
+    assert_eq!(target.history_depths(),(1,0));
+    assert!(target.active_preview().is_none());
 }
