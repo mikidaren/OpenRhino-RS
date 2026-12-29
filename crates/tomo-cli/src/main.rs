@@ -197,6 +197,7 @@ fn help_text() -> &'static str {
        tomo3d kernel dwg-inspect-references <drawing.dwg> [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
        tomo3d kernel dwg-import-references <drawing.dwg> (--handles HEX[,HEX...] | --handles-file PATH) --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
        tomo3d kernel dxf-architectural-evidence <drawing.dxf> [--out NEW.json] [--min-x X --min-y Y --max-x X --max-y Y]\n\
+       tomo3d kernel dxf-building-evidence <drawing.dxf> [--out NEW.json] [--units declared|mm|cm|m|in|ft] [--tolerance-mm 5] [--page-size 256] [--include-ordinary-attributed] [--expect-source-sha256 HEX]\n\
        tomo3d kernel dxf-line-loops <drawing.dxf> [--tolerance-mm 1..5] [--layers A,B] [--region N --height-m H --checkpoint-out NEW.json]\n\
        tomo3d kernel architectural-components <plan.json> --out NEW_DIRECTORY\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--record-offset N --curve-offset N --limit N]\n\
@@ -276,6 +277,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             exact_cli::run_ifc_export(&rest[1..])
         }
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-architectural-evidence")) => exact_cli::run_dxf_architectural_evidence(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-building-evidence")) => exact_cli::run_dxf_building_evidence(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-line-loops")) => exact_cli::run_dxf_line_loops(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("architectural-components")) => native_building_cli::run(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-source-audit")) => exact_cli::run_dxf_source_audit(&rest[1..]),
