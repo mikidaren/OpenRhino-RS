@@ -1,3 +1,4 @@
+import { Studio } from "../sheets/Studio";
 import { useEffect, useMemo, useState } from "react";
 import { clearLayoutPrint, printLayoutSvg } from "../viewport/layoutPrint";
 import type { CurveData, TriMeshData } from "../types/blueprint";
@@ -11,6 +12,8 @@ import type { DetailViewConfig, LayoutSheet, PaperSize } from "../viewport/draft
 
 export interface LayoutSheetViewProps {
   open: boolean;
+  north?: number;
+  zh?: boolean;
   sheet: LayoutSheet;
   meshes: TriMeshData[];
   curves: CurveData[];
@@ -94,13 +97,22 @@ export default function LayoutSheetView({
   curves,
   onSheetChange,
   onClose,
+  north = 0,
+  zh = false,
 }: LayoutSheetViewProps) {
+  const [album, setAlbum] = useState<boolean | null>(null);
   const [printProblem, setPrintProblem] = useState(false);
   useEffect(() => {
     setPrintProblem(false);
     return () => clearLayoutPrint();
   }, [open]);
   if (!open) return null;
+  if (album ?? ("album" in sheet)) {
+    return (
+      <Studio sheet={sheet} write={onSheetChange} zh={zh} north={north}
+        close={onClose} legacy={() => setAlbum(false)} />
+    );
+  }
 
   const paper = PAPER_SIZES_MM[sheet.paperSize] ?? PAPER_SIZES_MM.A4;
   const cols = Math.max(1, Math.ceil(Math.sqrt(Math.max(1, sheet.details.length))));
@@ -168,6 +180,9 @@ export default function LayoutSheetView({
         }}
       >
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          <button type="button" style={buttonStyle} onClick={() => setAlbum(true)}>
+            {zh ? "建筑图册" : "Drawing set"}
+          </button>
           <strong style={{ fontSize: 14, marginRight: 4 }}>Layout — Paper Space</strong>
           <button type="button" style={buttonStyle} onClick={exportSvg}>
             Export SVG

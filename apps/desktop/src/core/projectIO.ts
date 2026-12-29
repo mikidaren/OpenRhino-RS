@@ -49,6 +49,7 @@ import type { ArchObjectProps } from "../types/blueprint";
 import { trimLayerOwners } from "../app/layerMasks";
 import type { LayerState } from "../app/types";
 import { dotPt, isCPlaneState, type CPlaneState } from "../viewport/cplane";
+import { validBook } from "../sheets/model";
 import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
 import type { SceneLight, SceneLightKind } from "../viewport/lights";
 import type { SunStudyState } from "../rhino/sunStudy";
@@ -555,6 +556,7 @@ function sanitizeLayoutSheet(value: unknown): LayoutSheet | undefined {
       typeof paperRaw === "string" && PAPER_SIZES.has(paperRaw)
         ? (paperRaw as LayoutSheet["paperSize"])
         : "A4",
+    ...(validBook(value.album) ? { album: value.album } : {}),
     project: sanitizeString(value["project"], "TOMO3D Project"),
     scale: sanitizeString(value["scale"], "1:100"),
     date: sanitizeString(value["date"], new Date().toISOString().slice(0, 10)),
