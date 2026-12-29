@@ -1,0 +1,30 @@
+.tr-compare {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-0);
+}
+.tr-compare header, .tr-compare label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tr-compare header { padding: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.tr-compare label { flex: 1; min-width: 120px; }
+.tr-compare select { flex: 1; min-width: 0; }
+.tr-compare small { padding: 4px 8px; color: var(--text-2); }
+.tr-ab-stage { flex: 1; container-type: size; display: grid; place-items: center; }
+.tr-ab-image { position: relative; overflow: hidden; background: var(--bg-1); }
+.tr-ab-image img, .tr-ab-image input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  margin: 0;
+}
+.tr-ab-image i { position: absolute; inset-block: 0; width: 2px; background: var(--text-0); box-shadow: 0 0 4px var(--bg-0); }
+.tr-ab-image input[type="range"] { opacity: 0; cursor: ew-resize; }
+.tr-ab-image:focus-within i { background: var(--accent); }

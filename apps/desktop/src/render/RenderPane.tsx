@@ -1,3 +1,5 @@
+import { Comparison } from "./Comparison";
+import { remember, type StillRecord } from "./history";
 import { useLightEditor } from "./LightEditor";
 import { packFixtures } from "./fixtures";
 import { useSurfaceRuler } from "./SurfaceRuler";
@@ -206,8 +208,15 @@ export default function RenderPane({
     };
   }, [studio, render, atmosphere, params, sync, split, sky, visible, trace]);
   const [percent, progress] = useState<number | null>(null);
+  const [history, record] = useState<StillRecord[]>([]);
+  const [compare, comparing] = useState(false);
+  const serial = useRef(0);
   const job = useRef<AbortController>();
-  useEffect(() => () => job.current?.abort(), []);
+  useEffect(() => {
+    record([]);
+    comparing(false);
+    return () => job.current?.abort();
+  }, [view?.documentId]);
   async function download() {
     if (job.current) {
       job.current.abort();
@@ -215,16 +224,26 @@ export default function RenderPane({
     }
     const current = new AbortController();
     try {
+      job.current = current;
       if (trace) {
-        job.current = current;
         progress(0);
       }
       studio!.setAtlas(await finishAtlas());
       const ratio=aspectOf(format);
-      const blob = trace
-        ? await tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,transparent,preview:preview.current!})
-        : await studio!.png(width,ratio,current.signal);
-      if(current.signal.aborted)return;
+      current.signal.throwIfAborted();
+      const image = trace
+        ? tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,transparent,preview:preview.current!})
+        : studio!.png(width,ratio,current.signal);
+      const frame = {
+        id: ++serial.current, documentId: view?.documentId, revision: view?.revision,
+        visibility: structuredClone(sceneVisibility), hidden: [...hidden],
+        camera: studio!.shot(), format, sky, trace, atmosphere: { ...atmosphere },
+        matrix: studio!.current.projectionMatrix.clone().multiply(studio!.current.matrixWorldInverse).toArray(),
+        style: studio!.style, stroke: studio!.stroke,
+      };
+      const blob = await image;
+      if (current.signal.aborted) return;
+      record(old => remember(old, { ...frame, png: blob }));
       const a = document.createElement("a");
       a.download = trace ? "TOMO-Path.png" : "TOMO-Render.png";
       a.href = URL.createObjectURL(blob);
@@ -328,12 +347,16 @@ export default function RenderPane({
             <option key={w}>{w}</option>
           ))}
         </select>
-        <button disabled={!studio || !!error} onClick={download}>
+        <button disabled={!studio || !!error || compare} onClick={download}>
           {percent === null
             ? trace
               ? t("光追 PNG", "Trace PNG")
               : "↓ PNG"
             : t("取消 ", "Cancel ") + percent + "%"}
+        </button>
+        <button disabled={!history.length || percent !== null} aria-pressed={compare}
+          onClick={() => { walking(false); show(null); comparing(!compare); }}>
+          {t("历史", "History")} · {history.length}/6
         </button>
         <button aria-label={t("关闭 TOMO Render", "Close TOMO Render")} onClick={() => layout("viewport", false)}>
           ×
@@ -370,6 +393,8 @@ export default function RenderPane({
             show(next ? "material" : null);
           }}
         />
+        {compare && history.length > 0 && <Comparison frames={history} zh={zh} report={api.report}
+          close={() => comparing(false)} />}
         {format&&<SafeFrame format={format}/>}
         <div className="tr-progress" hidden={percent===null}>
           <header><span>{t("路径追踪","Path tracing")} · {percent}%</span>
