@@ -400,8 +400,11 @@ export function createPointerRelease(
       }
       if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&pickBlockClick(e,down))return;
       if(pickOwnedGeometry(e,down,"body")){
-        if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey)
-          groupClicks.record(down.interactionGeneration);
+        if(!sessionRef.current){
+          if(!selectionKeys.shiftKey&&!selectionKeys.ctrlKey)
+            groupClicks.record(down.interactionGeneration);
+          else groupClicks.retire();
+        }
         return;
       }
       const preview = cb.blueprintPreviewPick;
@@ -410,7 +413,11 @@ export function createPointerRelease(
         const hit = contextHitAt(e.clientX, e.clientY, down.pane, true, preview.ids);
         if (hit.kind === "picked") { preview.pick(hit.id); return; }
       }
-      if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
+      if(!sessionRef.current){
+        if(!selectionKeys.shiftKey&&!selectionKeys.ctrlKey)
+          groupClicks.record(down.interactionGeneration);
+        else groupClicks.retire();
+      }
       /* Left click pick: meshes AND curves; a closer curve hit wins.
          Reuse the pointerdown pick only for a stationary click at the
          exact same pixel with camera/records/locks/filter unchanged;

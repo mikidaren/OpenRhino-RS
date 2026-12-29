@@ -67,11 +67,7 @@ export function canonicalizeDirection(
   if (!Number.isFinite(len) || len <= 1e-12) return [dir[0], dir[1], dir[2]];
   const unitDir: [number, number, number] = [dir[0] / len, dir[1] / len, dir[2] / len];
 
-  const axes: Array<[number, number, number]> = [
-    [1, 0, 0],
-    [0, 1, 0],
-    [0, 0, 1],
-  ];
+  const axes: Array<[number, number, number]> = [];
   if (cplane && !isDefaultWorldTopCPlane(cplane)) {
     const frame = normalizeCPlane(cplane);
     const zAxis = cplaneZAxis(frame);
@@ -85,6 +81,7 @@ export function canonicalizeDirection(
     add(frame.yAxis);
     add(zAxis);
   }
+  axes.push([1, 0, 0], [0, 1, 0], [0, 0, 1]);
 
   let bestAxis = axes[0];
   let bestDot = dotPt(unitDir, bestAxis);

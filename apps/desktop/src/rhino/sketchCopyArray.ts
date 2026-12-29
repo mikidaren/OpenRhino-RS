@@ -16,11 +16,12 @@ export type SketchCopyTransformRecord = {
   sourceIds: readonly string[];
   spawnedMeshIds: readonly string[];
   spawnedCurveIds: readonly string[];
-  kind: "move" | "rotate";
+  kind: "move" | "rotate" | "scale";
   translate?: Pt;
   pivot?: Pt;
   rotateDegZ?: number;
   rotateAxis?: Pt;
+  scaleFactor?: number;
 };
 
 const MAX_COPY_ARRAY_COUNT = 200;
@@ -49,6 +50,19 @@ export function buildSketchCopyArrayOffsets(
     for (let k = 1; k <= spec.count; k += 1) {
       const scale = spec.mode === "multiply" ? k : k / spec.count;
       offsets.push([t[0] * scale, t[1] * scale, t[2] * scale]);
+    }
+    return offsets;
+  }
+  if (record.kind === "scale") {
+    const pivot = record.pivot;
+    const baseFactor = record.scaleFactor;
+    if (!pivot || !pivot.every(Number.isFinite) || baseFactor === undefined || !Number.isFinite(baseFactor) || baseFactor <= 0 || baseFactor === 1) {
+      return [];
+    }
+    for (let k = 1; k <= spec.count; k += 1) {
+      const f = spec.mode === "multiply" ? Math.pow(baseFactor, k) : Math.pow(baseFactor, k / spec.count);
+      if (!Number.isFinite(f) || f <= 0) return [];
+      offsets.push({ pivot, scaleMatrix: [f, 0, 0, 0, f, 0, 0, 0, f] });
     }
     return offsets;
   }
