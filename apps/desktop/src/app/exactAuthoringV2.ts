@@ -119,6 +119,10 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   let operation = 0;
   let activePreview:ActivePreviewV2<T>|undefined;
   let committed: {revision:number;projection:T} | undefined;
+  const stateListeners=new Set<()=>void>();
+  const notifyState=()=>{for(const fn of stateListeners)try{fn();}catch{/* observer only */}};
+  const lockReason=():"quarantined"|"previewActive"|undefined=>
+    phase==="quarantined"?"quarantined":activePreview?"previewActive":undefined;
   const begin = () => { phase = "pending"; return ++operation; };
   const lease = (): ExactAuthoringLeaseV2 => Object.freeze({documentId,revision});
   const matches = (expected: ExactAuthoringLeaseV2 | undefined | null) =>
@@ -133,10 +137,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   function settle(next: Phase) {
     if (held && leaseOwner) { leaseOwner.releaseAuthoring(); held = false; }
     phase = next;
+    notifyState();
   }
   function quarantine(write: Write): Outcome {
     hold();
     phase = "quarantined";
+    notifyState();
     return {kind:"quarantined",write,revision};
   }
   async function request(
@@ -162,8 +168,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         const uncertain = data.revision !== undefined && data.revision !== revision;
         const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
         const edit=type==="preview"?(payload as {command?:{edit?:{type?:unknown}}}).command?.edit?.type:undefined;
-        const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","fillet_edges","chamfer_edges","shell_solid","offset_solid","shell_solids","offset_solids","cap_solids","boolean_many","boolean_sets"].includes(edit);
-        const detailAllowed=typeof type==="string"&&["super_line","super_line_ring","super_line_trace","super_line_project","super_line_split","resize_super_line","heal_edge","erase_insert","transform_batch","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
+        const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","fillet_edges","chamfer_edges","shell_solid","offset_solid","shell_solids","offset_solids","cap_solids","boolean_many","boolean_sets","extrude_sources_batch"].includes(edit);
+        const detailAllowed=typeof type==="string"&&["super_line","super_line_ring","super_line_trace","super_line_project","super_line_split","resize_super_line","heal_edge","erase_insert","transform_batch","transform_subobject","transform_subobjects","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
           (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
         const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
         return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};
@@ -469,6 +475,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       if(r.revision!==revision)return unexpectedAdvance(r.revision);
       if(executeOutput(r)?.kind!=="preview_cancelled")return quarantine("none");
       activePreview=undefined;
+      notifyState();
     }
     settle("ready");
     return {kind:"unchanged",revision};
@@ -516,6 +523,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       ...("outputs" in target?{outputs:target.outputs,
         ...(target.unionOperands?{unionOperands:target.unionOperands}:{})}:{bodyId:target.bodyId})}) as PreviewTokenV2;
     activePreview={lease:pending,wire,rendered:false,stillCurrent};
+    notifyState();
     const changed=output.change;
     const joint="bodyId" in target && "type" in command && command.type==="move_pencil_joint" && Array.isArray(changed?.upserted)
       ? changed.upserted.map((id:string)=>({id,kind:"body" as const})) : undefined;
@@ -774,6 +782,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       if(!matchesChange)return quarantine("committed");
     }
     activePreview=undefined;
+    notifyState();
     return readAndPublish("committed",signal,replacement?view=>replacement.matchesProjection(draft.projection,view):
       bound?view=>boundOffsetPublishedV2(view,bound):undefined,output.change);
   }
@@ -851,5 +860,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,previewSolidBatchReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekPencil,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,previewSolidBatchReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekPencil,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,lockReason,subscribeState:(fn:()=>void)=>{stateListeners.add(fn);return()=>{stateListeners.delete(fn);};},state:()=>({phase,revision})};
 }

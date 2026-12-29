@@ -193,11 +193,11 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
           const label = local(group);
           const expanded = panels.some(panel => panel.group === group.id);
           const enabled = Boolean(primary && leftToolbarCommand(primary));
-          const isActive = Boolean(active && group.items.some(item => leftToolbarCommand(item)?.toLowerCase() === active));
+          const isActive = Boolean(active && primary && leftToolbarCommand(primary)?.toLowerCase() === active);
           const flyout = zh ? `展开 ${label}` : `Open ${label} flyout`;
           const primaryButton = (
               <button type="button" className={`rhino-sidebar-btn${isActive ? " is-active" : ""}`}
-                aria-label={label} aria-haspopup="dialog" aria-expanded={expanded} aria-disabled={primary && !enabled ? true : undefined}
+                aria-label={label} aria-haspopup="dialog" aria-expanded={expanded} aria-pressed={isActive || undefined} aria-disabled={primary && !enabled ? true : undefined}
                 title={primary?.command || primary?.macro ? undefined : flyout}
                 onPointerDown={event => begin(event, group.id)}
                 onPointerMove={event => { if (press.current?.id === event.pointerId && distance(press.current.start, eventPoint(event)) > 6) clearTimer(); }}
@@ -250,6 +250,7 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
                   const item:LeftToolbarItem={id:command,command,label,row:4,col:i+1,nested:false,tier:"P1",availability:true};
                   return <div key={command} data-exact-command={command} className="rhino-left-palette__tile" style={{gridRow:4,gridColumn:i+1}}>
                     {hint(item,<button type="button" className="rhino-left-palette__action" aria-label={label}
+                      aria-pressed={active === command.toLowerCase() || undefined}
                       onClick={event=>{if(run(item,group.id))event.currentTarget.blur();}}><Icon size={24} aria-hidden="true"/></button>)}
                   </div>;
                 })}

@@ -1606,6 +1606,59 @@ pub fn transform_edge(
     rebuild_planar_vertices(body, &moved, tolerance, OP)
 }
 
+/// Transform multiple vertices, straight edges, or planar faces on one closed
+/// planar B-Rep in a single rebuild so shared vertices move exactly once.
+pub fn transform_subobjects(
+    body: &BrepBodyV2,
+    targets: &[SubobjectTargetV2],
+    transform: &BatchTransformV2,
+    tolerance: f64,
+) -> R<EditedBody> {
+    const OP: &str = "transform_subobjects";
+    if targets.is_empty() {
+        return Err(invalid(OP, "at least one sub-object target is required"));
+    }
+    let mut vids = BTreeSet::new();
+    for target in targets {
+        match target {
+            SubobjectTargetV2::Vertex { vertex, .. } => {
+                if !body.vertices.iter().any(|v| &v.id == vertex) {
+                    return Err(invalid(OP, "vertex not found on body"));
+                }
+                vids.insert(vertex.clone());
+            }
+            SubobjectTargetV2::Edge { edge, .. } => {
+                let e = body
+                    .edges
+                    .iter()
+                    .find(|e| &e.id == edge)
+                    .ok_or_else(|| invalid(OP, "edge not found on body"))?;
+                vids.insert(e.start.clone());
+                vids.insert(e.end.clone());
+            }
+            SubobjectTargetV2::Face { face, .. } => {
+                let f = body
+                    .faces
+                    .iter()
+                    .find(|f| &f.id == face)
+                    .ok_or_else(|| invalid(OP, "face not found on body"))?;
+                let _plane = plane_of(f, OP)?;
+                vids.extend(face_vertices(body, f)?);
+            }
+        }
+    }
+    let mut moved = BTreeMap::new();
+    for v in &body.vertices {
+        if vids.contains(&v.id) {
+            moved.insert(
+                v.id.clone(),
+                map_local(body.placement, v.position, transform, OP)?,
+            );
+        }
+    }
+    rebuild_planar_vertices(body, &moved, tolerance, OP)
+}
+
 /// Extract the world-space point of a durable B-Rep vertex, independently
 /// of the display tessellation and with the original body untouched.
 pub fn extract_vertex(body: &BrepBodyV2, id: &VertexId, displacement: Vec3) -> R<Vec3> {
@@ -2053,5 +2106,79 @@ mod tests {
             .count();
         assert_eq!(top_left_count, 2);
         assert_eq!(top_right_raised_count, 2);
+    }
+
+    #[test]
+    fn transform_subobjects_moves_shared_vertices_once_for_adjacent_faces() {
+        let b = unit_box();
+        let top = top_face(&b);
+        let right = b
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, Surface3D::Plane { frame } if frame.normal.x > 0.9))
+            .unwrap()
+            .id
+            .clone();
+        let targets = [
+            SubobjectTargetV2::Face {
+                body: super::super::command::EntityIdV2("box".into()),
+                face: top.clone(),
+            },
+            SubobjectTargetV2::Face {
+                body: super::super::command::EntityIdV2("box".into()),
+                face: right.clone(),
+            },
+        ];
+        let moved = transform_subobjects(
+            &b,
+            &targets,
+            &BatchTransformV2::Move {
+                world_displacement: Vec3::new(0.5, 0.0, 1.0),
+            },
+            1e-6,
+        )
+        .unwrap();
+        super::super::validate::validate(&moved.body, 1e-6).unwrap();
+
+        // Top-right shared vertices must move exactly once by (+0.5, 0, +1.0),
+        // from (2, *, 2) to (2.5, *, 3.0) — not twice to (3.0, *, 4.0).
+        let shared_moved = moved
+            .body
+            .vertices
+            .iter()
+            .filter(|v| (v.position.x - 2.5).abs() < 1e-6 && (v.position.z - 3.0).abs() < 1e-6)
+            .count();
+        let top_left_moved = moved
+            .body
+            .vertices
+            .iter()
+            .filter(|v| (v.position.x - 0.5).abs() < 1e-6 && (v.position.z - 3.0).abs() < 1e-6)
+            .count();
+        let bottom_right_moved = moved
+            .body
+            .vertices
+            .iter()
+            .filter(|v| (v.position.x - 2.5).abs() < 1e-6 && (v.position.z - 1.0).abs() < 1e-6)
+            .count();
+        let bottom_left_unmoved = moved
+            .body
+            .vertices
+            .iter()
+            .filter(|v| (v.position.x - 0.0).abs() < 1e-6 && (v.position.z - 0.0).abs() < 1e-6)
+            .count();
+        assert_eq!(shared_moved, 2);
+        assert_eq!(top_left_moved, 2);
+        assert_eq!(bottom_right_moved, 2);
+        assert_eq!(bottom_left_unmoved, 2);
+
+        assert!(transform_subobjects(
+            &b,
+            &[],
+            &BatchTransformV2::Move {
+                world_displacement: Vec3::new(0.0, 0.0, 1.0),
+            },
+            1e-6,
+        )
+        .is_err());
     }
 }

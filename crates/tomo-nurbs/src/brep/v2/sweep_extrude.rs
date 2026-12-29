@@ -2169,7 +2169,7 @@ fn validate_pure_extrusion(
     let max_sub = if a.degree == 1 {
         1_usize
     } else {
-        (256 / spans).clamp(1, 8)
+        (512 / spans).clamp(1, 16)
     };
     let mut pts: Vec<[f64; 2]> = Vec::with_capacity(spans * max_sub + 1);
     for (si, w) in knots.windows(2).enumerate() {
@@ -2277,7 +2277,13 @@ pub(super) fn validate_ruled_sections(
     })();
     match mono_check {
         Ok(()) => Ok(()),
-        Err(orig_err) => validate_pure_extrusion(a, b, t, op).map_err(|_| orig_err),
+        Err(orig_err) => validate_pure_extrusion(a, b, t, op).map_err(|pure_err| {
+            if matches!(pure_err, BrepV2Error::UnsupportedGeometry { .. }) {
+                pure_err
+            } else {
+                orig_err
+            }
+        }),
     }
 }
 fn ruled(

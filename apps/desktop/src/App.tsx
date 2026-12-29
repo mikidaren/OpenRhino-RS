@@ -1,3 +1,4 @@
+import {ExactKernelLockBanner} from "./components/ExactKernelLockBanner";
 import {pencilSurfacePrompt} from "./app/pencilSurfacePrompt";
 import {createBlankNativeLayerV2} from "./app/blankNativeLayerV2";
 import {useScenes} from "./scenes/useScenes";
@@ -480,6 +481,8 @@ export default function App() {
   const workspaceLayoutLink=workspaceLayoutBoot.link;
   const [layoutMode, setLayoutMode] = useState<LayoutMode>(workspaceLayoutBoot.live.mode);
   const [rendering,setRendering]=useState(false);
+  const [renderMenuCmd,setRenderMenuCmd]=useState<{id:number;kind:import("./render/RenderPane").RenderMenuCommandKind}|undefined>();
+  const dispatchRenderMenu=(kind:import("./render/RenderPane").RenderMenuCommandKind)=>{chooseWorkspaceLayoutButton("split",true);setRenderMenuCmd(old=>({id:(old?.id??0)+1,kind}));};
   const renderCamera=useRef<import("./render/studio").CameraSource|null>(null);
   const inRender=rendering&&layoutMode!=="blueprint";
   const layoutModeRef=useRef(layoutMode);
@@ -4388,9 +4391,12 @@ export default function App() {
     if(layer===undefined){log("info","Extrude: choose an editable native layer.");return;}
     const current=()=>active.current()&&exactPicks.get()===snapshot&&exactV2.active()===owner&&documentStore.getKernelReadProjectionV2()===view;
     const previewOwner=uid("extrude-preview");
+    let peekErr:string|undefined,lastStatus:string|null=null;
     return beginExactGumballExtrudeV2({selection:source.selection,view,lease,layer,current,
+      lastPeekError:()=>peekErr,onPeekStatus:m=>{if(m!==lastStatus){lastStatus=m;if(m)log("info","Extrude preview: "+m);}},
       async peek(l,command,outputs){const result=await owner.controller.peekExtrudeOutputs(l,previewOwner,outputs,command,current);
-        if(result.kind!=="projection"||!current())return;
+        if(result.kind!=="projection"||!current()){peekErr=result.kind==="rejected"?(result.message??result.code):result.kind==="quarantined"?"kernel quarantined":undefined;return;}
+        peekErr=undefined;
         return {lease:l,bodies:result.projection.caches,curves:result.projection.curveCaches??[],points:result.projection.pointCaches??[]};},
       async execute(l,command){const retire=armExactSelectionRetention(snapshot);try{const result=await owner.controller.execute(l,command);if(result.kind!=="published")retire();return result;}catch(error){retire();throw error;}},
       mintId:()=>uid("feature"),mintObjectId:()=>crypto.randomUUID(),paint:paintBoxPreview,log},axis);
@@ -5370,7 +5376,10 @@ export default function App() {
         onOpenReferenceImages={openReferenceImages}
         onRunCommand={runCommand} onPlannedCommand={message=>log("info",message)}
         workspaceActions={{clipboardCopy:copySelectionToClipboard,clipboardPaste:()=>pasteClipboard(),repeat:()=>actionsRef.current.repeatLast(),
-          layers:()=>{setDockTab("layers");setRightDockOpen(true);},properties:()=>{setDockTab("properties");setRightDockOpen(true);}}}
+          layers:()=>{setDockTab("layers");setRightDockOpen(true);},properties:()=>{setDockTab("properties");setRightDockOpen(true);},
+          render:()=>dispatchRenderMenu("render"),renderPreview:()=>dispatchRenderMenu("preview"),renderWindow:()=>dispatchRenderMenu("window"),
+          renderSafeFrame:()=>dispatchRenderMenu("safeFrame"),renderSafeFrameSettings:()=>dispatchRenderMenu("safeFrameSettings"),
+          renderProperties:()=>{setOptionsSection("render");setOptionsOpen(true);},raytraced:()=>dispatchRenderMenu("raytraced")}}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => exactV2.locked() ? void runCommand("ExportCAD") : handleExportCad(false)}
         onExportSelectedCad={() => exactV2.locked() ? void runCommand("ExportDXF SelectedOnly=Yes") : handleExportCad(true)}
@@ -5379,7 +5388,7 @@ export default function App() {
         language={lang}
         layoutMode={layoutMode}
         runtime={{isTauri, status}}
-        chooseWorkspaceLayout={chooseWorkspaceLayoutButton} renderActive={inRender} onRender={()=>chooseWorkspaceLayoutButton("split",true)}
+        chooseWorkspaceLayout={chooseWorkspaceLayoutButton} renderActive={inRender} onRender={()=>chooseWorkspaceLayoutButton(inRender?"viewport":"split",!inRender)}
         stepExport={workbenchStepExportV2(exactV2.locked, () => {void runCommand("ExportSTEP");}, () => {void doExport("step");})}
         sunlight={displayMode === "rendered" || displayMode === "arctic" ? {
           elevation: rhinoOptions.render.sunElevationDeg,
@@ -5389,6 +5398,7 @@ export default function App() {
       />
 
       {/* ======================= Command line ======================= */}
+      <ExactKernelLockBanner controller={exactV2.active()?.controller} zh={lang==="zh-CN"} onNewDocument={()=>void runCommand("New")} />
       <CommandBar
         historyDisclosure={{expanded:commandHistoryExpanded,toggle:toggleCommandHistory}}
         measurementMode={interactionProfile === "sketchup"} exactAuthority={exactV2.locked()||interactionProfile==="rhino"&&exactEligible()}
@@ -5523,7 +5533,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks} onActiveModelPaneChange={preset=>{activeModelPaneRef.current=preset;}}
               kernelViewportV2={tomoAiViewport} nativeDwgReference={nativeAiConversation.referenceOverlay} readExactRootSelectionRef={readExactRootSelectionRef}
-              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExtractExactSubobjectV2={onExtractExactSubobjectV2} onTransformExactSubobjectV2={onTransformExactSubobjectV2} onExactMarquee={onExactMarquee} exactDrawingOccurrencesV2={exactDrawingOccurrencesV2} exactEditIsolationV2={exactEditIsolationV2} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
+              onBeginExactGumballV2={onBeginExactGumballV2} onBeginExactExtrudeV2={onBeginExactExtrudeV2} onBeginExactSubGripV2={onBeginExactSubGripV2} onExtractExactSubobjectV2={onExtractExactSubobjectV2} onTransformExactSubobjectV2={onTransformExactSubobjectV2} onCommandNotice={m=>log("info",m)} onExactMarquee={onExactMarquee} exactDrawingOccurrencesV2={exactDrawingOccurrencesV2} exactEditIsolationV2={exactEditIsolationV2} exactSolidPreviewV2={solidTool.view} exactOutputPreviewV2={arrayPreview.view} exactUnionPreviewV2={unionPreview.view}
               kernelRead={kernelRead?.caches.length ? {view:kernelRead,resolve:documentStore.pickKernelDisplay.bind(documentStore),
                 picked:pick=>log("info",`${pick.kind==="face"?"Kernel face":"Kernel edge"}: ${pick.id}`)} : undefined}
               cadLineReferences={cadLineReferences.length ? cadLineReferences : undefined}
@@ -5723,7 +5733,7 @@ export default function App() {
           </div>
         )}
 
-        {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={{...scenes,visibility:bimVisibility}} camera={renderCamera}
+        {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={{...scenes,visibility:bimVisibility}} camera={renderCamera} menuCommand={renderMenuCmd}
           layout={chooseWorkspaceLayoutButton} view={bim.sections.render} api={nativeMaterials} meshes={bim.sections.withCaps(result?.exactBlueprint?sceneMeshes:allMeshesRender)} hidden={viewportHiddenIds}/>}
         {!inRender&&layoutMode !== "viewport" && (
           <section

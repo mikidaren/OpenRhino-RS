@@ -235,6 +235,67 @@ impl KernelSessionV2 {
                 }
                 self.update_body(&body_id, edited.body, edited.evolution)
             }
+            TransformSubobjects { targets, transform } => {
+                if targets.is_empty() || targets.len() > super::session_batch_types::MAX_BATCH_TARGETS {
+                    return Err(BrepV2Error::InvalidParameter {
+                        field: "transform_subobjects",
+                        reason: "select between 1 and 256 sub-object targets".into(),
+                    }
+                    .into());
+                }
+                let mut grouped: BTreeMap<EntityIdV2, Vec<super::super::command::SubobjectTargetV2>> =
+                    BTreeMap::new();
+                for target in targets {
+                    let body_id = super::super::edit_subobject::target_body(&target).clone();
+                    grouped.entry(body_id).or_default().push(target);
+                }
+                self.check_editable_roots(grouped.keys())?;
+                if grouped.len() == 1 {
+                    let (body_id, group) = grouped.into_iter().next().unwrap();
+                    let b = self.body(&body_id)?;
+                    let mut edited = if group.len() == 1 {
+                        match &group[0] {
+                            super::super::command::SubobjectTargetV2::Vertex { vertex, .. } => {
+                                super::super::edit_subobject::transform_vertex(b, vertex, &transform, GEOMETRY_TOLERANCE)
+                            }
+                            super::super::command::SubobjectTargetV2::Face { face, .. } => {
+                                super::super::edit_subobject::transform_face(b, face, &transform, GEOMETRY_TOLERANCE)
+                            }
+                            super::super::command::SubobjectTargetV2::Edge { edge, .. } => {
+                                super::super::edit_subobject::transform_edge(b, edge, &transform, GEOMETRY_TOLERANCE)
+                            }
+                        }?
+                    } else {
+                        super::super::edit_subobject::transform_subobjects(b, &group, &transform, GEOMETRY_TOLERANCE)?
+                    };
+                    if !edited.evolution.split.is_empty() || !edited.evolution.created.is_empty() {
+                        self.freshen_generated_topology(std::slice::from_mut(&mut edited.body), &mut edited.evolution);
+                    }
+                    return self.update_body(&body_id, edited.body, edited.evolution);
+                }
+                let mut records = Vec::with_capacity(grouped.len());
+                for (body_id, group) in grouped {
+                    let original = self.body(&body_id)?;
+                    let mut edited = super::super::edit_subobject::transform_subobjects(
+                        original,
+                        &group,
+                        &transform,
+                        GEOMETRY_TOLERANCE,
+                    )?;
+                    if !edited.evolution.split.is_empty() || !edited.evolution.created.is_empty() {
+                        self.freshen_generated_topology(std::slice::from_mut(&mut edited.body), &mut edited.evolution);
+                    }
+                    if &edited.body != original {
+                        self.check_new_topology(original, &edited.body)?;
+                        records.push(RecordDelta {
+                            id: body_id.clone(),
+                            before: self.entities.get(&body_id).cloned(),
+                            after: Some(std::sync::Arc::new(KernelEntityV2::Body { body: edited.body })),
+                        });
+                    }
+                }
+                self.finish_batch(records, None)
+            }
             DocumentEdit { edit } => self.prepare_graph_mutation(edit),
             Import3dmDocument { bytes } => {
                 if bytes.len() > super::super::command::MAX_NATIVE_DOCUMENT_BYTES {

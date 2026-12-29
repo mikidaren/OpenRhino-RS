@@ -30,6 +30,8 @@ export interface ExactGumballExtrudePortsV2 {
   mintId():string; mintObjectId():string;
   paint(ghost:M2Ghost|undefined):void;
   log(kind:"info"|"result"|"error",text:string):void;
+  lastPeekError?:()=>string|undefined;
+  onPeekStatus?:(message:string|null)=>void;
 }
 export type ExactGumballExtrudeGestureV2=Readonly<{
   hover(distance:number):void;commit(distance:number):boolean;cancel():void;current():boolean;
@@ -76,18 +78,22 @@ export function beginExactGumballExtrudeV2(ports:ExactGumballExtrudePortsV2,axis
     const ghost=await ports.peek(ports.lease,raw as ExactGumballExtrudeCommandV2,outputs);
     if(!ghost||ghost.lease.documentId!==ports.lease.documentId||ghost.lease.revision!==ports.lease.revision||
       ghost.curves.length||ghost.points.length||ghost.bodies.length!==outputs.length||
-      outputs.some(o=>ghost.bodies.filter(b=>b.bodyId===o.id).length!==1))return;
+      outputs.some(o=>ghost.bodies.filter(b=>b.bodyId===o.id).length!==1)){
+      if(current())ports.onPeekStatus?.(ports.lastPeekError?.()??"Extrusion unavailable along this direction.");
+      return;
+    }
+    ports.onPeekStatus?.(null);
     return ghost;
   }});
   function cancel(){
     if(cancelled)return;
-    open=false;cancelled=true;void draft.retire();
+    open=false;cancelled=true;ports.onPeekStatus?.(null);void draft.retire();
   }
-  return {current,hover(distance){if(current())draft.hover(command(distance));else cancel();},
+  return {current,hover(distance){if(current()){if(!distance)ports.onPeekStatus?.(null);draft.hover(command(distance));}else cancel();},
     commit(distance){
       if(!open||cancelled)return false;
       const batch=command(distance);
-      open=false;
+      open=false;ports.onPeekStatus?.(null);
       void (async()=>{
         await draft.retire();
         if(cancelled||!ports.current())return;

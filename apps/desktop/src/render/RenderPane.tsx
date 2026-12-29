@@ -30,6 +30,7 @@ import { tracePng } from "./trace";
 import { Presentation } from "./Presentation";
 import type { Scenes } from "../scenes/useScenes";
 import { enabled } from "../scenes/model";
+export type RenderMenuCommandKind = "render" | "preview" | "window" | "safeFrame" | "safeFrameSettings" | "raytraced";
 type Props = Source & {
   assetContext?:Context;
   scenes: Scenes;
@@ -38,6 +39,7 @@ type Props = Source & {
   camera: MutableRefObject<CameraSource | null>;
   api: ReturnType<typeof useNativeMaterials>;
   layout: (mode: "split" | "viewport", render: boolean) => void;
+  menuCommand?: { id: number; kind: RenderMenuCommandKind };
 };
 const defaults = { mm: 35, ev: -0.5, altitude: 37, azimuth: -128, vertical: false, aperture: 0, focus: 10 };
 export default function RenderPane({
@@ -51,6 +53,7 @@ export default function RenderPane({
   meshes,
   hidden,
   api,
+  menuCommand,
 }: Props) {
   const t = (cn: string, en: string) => (zh ? cn : en);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -219,6 +222,39 @@ export default function RenderPane({
   const [compare, comparing] = useState(false);
   const [region, selectRegion] = useState<Region>();
   const [drawing, drawRegion] = useState(false);
+  const lastMenuCommand = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!menuCommand || lastMenuCommand.current === menuCommand.id) return;
+    lastMenuCommand.current = menuCommand.id;
+    switch (menuCommand.kind) {
+      case "raytraced":
+        setTrace(true);
+        show("camera");
+        break;
+      case "preview":
+        setTrace(false);
+        break;
+      case "window":
+        show("camera");
+        if (history.some((h) => h.trace)) {
+          walking(false);
+          drawRegion(true);
+        } else {
+          setTrace(true);
+          api.report(t("请先出一次光追整图，再使用框选渲染窗口", "Render a full path-traced still first before selecting a render window."));
+        }
+        break;
+      case "safeFrame":
+        frame((old) => (old ? "" : "16:9"));
+        show("camera");
+        break;
+      case "safeFrameSettings":
+        show("camera");
+        break;
+      case "render":
+        break;
+    }
+  }, [menuCommand, history, api, zh]);
   const [session] = useState(() => new PreviewSession());
   useEffect(() => {
     selectRegion(undefined);

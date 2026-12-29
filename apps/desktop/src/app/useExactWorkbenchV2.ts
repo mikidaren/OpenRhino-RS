@@ -782,17 +782,30 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       else if(res.kind==="rejected")log("error",`Extract ${pick.kind}: ${res.message??res.code}`);
     });
   },[exactPicks,exactV2,viewV2,log]);
-  const onTransformExactSubobjectV2=useCallback((pick:KernelDisplayPickV2,delta:GumballTransformDelta)=>{
+  const onTransformExactSubobjectV2=useCallback((pickOrPicks:KernelDisplayPickV2|readonly KernelDisplayPickV2[],delta:GumballTransformDelta)=>{
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current();
-    if(!owner||!lease||!viewV2||snapshot.body?.intent!=="subObject"||snapshot.body.pick!==pick||!viewV2.owns(pick)||viewV2.ownsBody(pick))return;
+    if(!owner||!lease||!viewV2)return;
     const transform=batchTransform(delta);
     if(!transform)return;
+    if(Array.isArray(pickOrPicks)){
+      const picks=pickOrPicks as readonly KernelDisplayPickV2[];
+      if(!picks.length||picks.some(p=>!viewV2.owns(p)||viewV2.ownsBody(p)))return;
+      const targets=picks.map(nativeSubobjectTargetV2);
+      const retire=selectionRetention.arm(snapshot);
+      void owner.controller.execute(lease,{type:"transform_subobjects",targets,transform}).then(res=>{
+        if(res.kind==="published")log("result",`Transformed ${picks.length} sub-objects.`);
+        else{retire();if(res.kind==="rejected")log("error",`Transform sub-objects: ${res.message??res.code}`);else log("error",`Transform sub-objects: ${res.kind}.`);}
+      },()=>{retire();log("error","Transform sub-objects: could not confirm the edit.");});
+      return;
+    }
+    const pick=pickOrPicks as KernelDisplayPickV2;
+    if(snapshot.body?.intent!=="subObject"||snapshot.body.pick!==pick||!viewV2.owns(pick)||viewV2.ownsBody(pick))return;
     const target=nativeSubobjectTargetV2(pick);
-    selectionRetention.arm(snapshot);
+    const retire=selectionRetention.arm(snapshot);
     void owner.controller.execute(lease,{type:"transform_subobject",target,transform}).then(res=>{
       if(res.kind==="published")log("result",`Transformed ${pick.kind}.`);
-      else if(res.kind==="rejected")log("error",`Transform ${pick.kind}: ${res.message??res.code}`);
-    });
+      else{retire();if(res.kind==="rejected")log("error",`Transform ${pick.kind}: ${res.message??res.code}`);else log("error",`Transform ${pick.kind}: ${res.kind}.`);}
+    },()=>{retire();log("error",`Transform ${pick.kind}: could not confirm the edit.`);});
   },[exactPicks,exactV2,viewV2,log,selectionRetention]);
   const solidTool=useExactSolidPreviewV2({
     current(){const owner=exactV2.active(),lease=exactV2.current();return owner&&lease&&viewV2&&viewV2.view===documentStore.getKernelReadProjectionV2()

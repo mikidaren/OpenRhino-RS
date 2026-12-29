@@ -31,7 +31,7 @@ export const EXACT_RIBBON_ONLY_AVAILABLE: ReadonlySet<string> = new Set([
 export const ALIGNED_MODELING_TABS: ReadonlySet<RibbonTabId> = new Set(["Curve", "Surface", "Solid", "SubD"]);
 
 /** Commands that stay planned even outside the aligned modeling tabs. */
-export const PLANNED_RIBBON_COMMANDS: ReadonlySet<string> = new Set(["GlobalEdgeContinuity", "BatchRenderNamedViews"]);
+export const PLANNED_RIBBON_COMMANDS: ReadonlySet<string> = new Set(["GlobalEdgeContinuity"]);
 
 export function isRibbonCommandPlanned(tab: RibbonTabId, canonical: string, exactAuthority: boolean): boolean {
   if(canonical==="Project"||canonical==="Pull")return tab!=="Curve"||!exactAuthority;

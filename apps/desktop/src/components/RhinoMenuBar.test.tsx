@@ -117,3 +117,30 @@ it("disables exact-unsupported menu commands when exactDocument is true while ke
   expect(run).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith("Torus: this P1 feature is planned, not available yet.");
 });
+
+it("wires Render menu actions, BatchRenderNamedViews, View Raytraced, and Curve conic commands", () => {
+  const render = vi.fn(), renderPreview = vi.fn(), renderWindow = vi.fn();
+  const renderSafeFrame = vi.fn(), renderSafeFrameSettings = vi.fn(), renderProperties = vi.fn(), raytraced = vi.fn();
+  const run = vi.fn(), notify = vi.fn();
+  const actions = { render, renderPreview, renderWindow, renderSafeFrame, renderSafeFrameSettings, renderProperties, raytraced };
+  expect(activateRhinoMenuItem(item("Render", "Render"), "zh", actions, run, notify)).toBe(true);
+  expect(activateRhinoMenuItem(item("Render", "Render Preview"), "zh", actions, run, notify)).toBe(true);
+  expect(activateRhinoMenuItem(item("Render", "Render Window"), "zh", actions, run, notify)).toBe(true);
+  expect(activateRhinoMenuItem(item("Render", "Batch Render Named Views"), "zh", actions, run, notify, isMenuCommandPlanned("Render", "BatchRenderNamedViews", true))).toBe(true);
+  expect(activateRhinoMenuItem(item("Render", "Show Safe Frame"), "zh", actions, run, notify)).toBe(true);
+  expect(activateRhinoMenuItem(item("Render", "Safe Frame Settings"), "zh", actions, run, notify)).toBe(true);
+  expect(activateRhinoMenuItem(item("Render", "Render Properties…"), "zh", actions, run, notify)).toBe(true);
+  expect(activateRhinoMenuItem(item("View", "Raytraced"), "zh", actions, run, notify)).toBe(true);
+  for (const label of ["Parabola", "Hyperbola", "Catenary", "Conic"]) {
+    expect(activateRhinoMenuItem(item("Curve", label), "zh", actions, run, notify, isMenuCommandPlanned("Curve", label, true))).toBe(true);
+  }
+  expect(render).toHaveBeenCalledTimes(1);
+  expect(renderPreview).toHaveBeenCalledTimes(1);
+  expect(renderWindow).toHaveBeenCalledTimes(1);
+  expect(renderSafeFrame).toHaveBeenCalledTimes(1);
+  expect(renderSafeFrameSettings).toHaveBeenCalledTimes(1);
+  expect(renderProperties).toHaveBeenCalledTimes(1);
+  expect(raytraced).toHaveBeenCalledTimes(1);
+  expect(run.mock.calls.map(c => c[0])).toEqual(["BatchRenderNamedViews", "Parabola", "Hyperbola", "Catenary", "Conic"]);
+  expect(notify).not.toHaveBeenCalled();
+});
