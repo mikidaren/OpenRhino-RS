@@ -26,26 +26,35 @@ export const ifcName = (key: string) =>
     .join("");
 export function storeys(labels?: Map<string, Semantic>) {
   const floors = new Map<string, NonNullable<Semantic["floor"]>>();
-  labels?.forEach(({ floor }) => {
-    if (floor?.key) floors.set(floor.key, floor);
-  });
+  if (labels instanceof Map) {
+    labels.forEach(({ floor }) => {
+      if (floor?.key) floors.set(floor.key, floor);
+    });
+  }
   return floors;
 }
 export function applyAssignments(
   graph: KernelReadProjectionV2["documentGraph"],
   labels?: Map<string, Semantic>,
 ) {
-  if (graph?.status !== "ready" || !graph.ifc?.length) return labels;
+  if (graph?.status !== "ready" || !Array.isArray(graph.ifc) || !graph.ifc.length)
+    return labels;
   const result = new Map(labels),
     floors = storeys(labels);
-  const byId = new Map(graph.objects.map((o) => [o.id, o.entityId]));
+  const byId = new Map<string, string>();
+  for (const o of graph.objects ?? [])
+    if (o?.id != null) byId.set(String(o.id), String(o.entityId ?? ""));
   for (const i of graph.instances ?? [])
-    if (i.owner.kind === "model") byId.set(i.id, "ifc4:" + guidOf(i.id));
+    if (i?.owner?.kind === "model") {
+      const guid = guidOf(String(i.id ?? ""));
+      if (guid) byId.set(String(i.id), "ifc4:" + guid);
+    }
   for (const row of graph.ifc) {
-    const id = byId.get(row.id);
+    if (!row?.id) continue;
+    const id = byId.get(String(row.id));
     if (!id) continue;
     const guid = id.replace(/^ifc(?:4|2x3):/i, "");
-    const original = labels?.get(guid);
+    const original = labels instanceof Map ? labels.get(guid) : undefined;
     result.set(guid, {
       ...original,
       guid,
@@ -66,8 +75,12 @@ export function assignments(
   subtype: string,
   storey: string,
 ) {
-  const existing = new Map(prior?.map((r) => [r.id, r]));
-  return items.map(({ objectId: id }) => {
+  const safeItems = Array.isArray(items) ? items : [];
+  const existing = new Map(
+    Array.isArray(prior) ? prior.map((r) => [r.id, r]) : [],
+  );
+  return safeItems.map((item) => {
+    const id = item?.objectId;
     const old = existing.get(id);
     return {
       id,

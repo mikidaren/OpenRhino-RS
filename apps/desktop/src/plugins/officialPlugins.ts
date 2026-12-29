@@ -47,12 +47,23 @@ async function registerOfficials(registry: PluginRegistry): Promise<EnsureOffici
       failedIds.push(entry.id);
       return;
     }
-    const existing = registry.get(entry.id);
-    // Keep an existing official (hooks/manifest intact); overwrite a persisted custom collision.
-    if (existing?.manifest.kind === "official") return;
-    // register() preserves the persisted enabled/disabled state for the id.
-    registry.register(result.value);
-    registeredIds.push(entry.id);
+    const plugin = result.value;
+    // Reject manifests whose id does not match the catalog entry; never register
+    // under a foreign id while reporting the official id as registered.
+    if (!plugin || plugin.manifest?.id !== entry.id) {
+      failedIds.push(entry.id);
+      return;
+    }
+    try {
+      const existing = registry.get(entry.id);
+      // Keep an existing official (hooks/manifest intact); overwrite a persisted custom collision.
+      if (existing?.manifest.kind === "official") return;
+      // register() preserves the persisted enabled/disabled state for the id.
+      registry.register(plugin);
+      registeredIds.push(entry.id);
+    } catch {
+      failedIds.push(entry.id);
+    }
   });
 
   return { registeredIds, failedIds };

@@ -5,9 +5,13 @@ import {
 } from "three/examples/jsm/libs/fflate.module.js";
 export function archive(pages: { no: string; svg: string }[]) {
   const files: Record<string, Uint8Array> = {};
-  pages.forEach(({ no, svg }, i) => {
-    const safe = no.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 80);
-    files[String(i + 1).padStart(3, "0") + "-" + safe + ".svg"] = strToU8(svg);
+  const list = Array.isArray(pages) ? pages : [];
+  list.forEach(({ no, svg }, i) => {
+    const raw = typeof no === "string" ? no : "";
+    const safe = raw.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 80) || "page";
+    files[String(i + 1).padStart(3, "0") + "-" + safe + ".svg"] = strToU8(
+      typeof svg === "string" ? svg : "",
+    );
   });
   return zipSync(files, { mtime: new Date(2000, 0, 1) });
 }
@@ -19,6 +23,8 @@ export class Pdf {
   }
   stream(dict: string, bytes: string | Uint8Array) {
     const data = typeof bytes === "string" ? zlibSync(strToU8(bytes)) : bytes;
+    if (!Number.isFinite(data.length) || data.length < 0)
+      throw Error("pdf stream length");
     return this.add(
       new Blob([
         "<< " +
@@ -33,6 +39,15 @@ export class Pdf {
     );
   }
   finish(pages: number[]) {
+    if (
+      !Array.isArray(pages) ||
+      pages.length === 0 ||
+      pages.some(
+        (p) =>
+          !Number.isInteger(p) || p < 1 || p > this.objects.length,
+      )
+    )
+      throw Error("pdf pages");
     this.objects[0] = new Blob(["<< /Type /Catalog /Pages 2 0 R >>"]);
     this.objects[1] = new Blob([
       "<< /Type /Pages /Count " +

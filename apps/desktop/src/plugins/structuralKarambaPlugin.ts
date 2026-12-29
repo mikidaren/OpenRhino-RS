@@ -283,7 +283,8 @@ export function generateFunicularVaultShell(opts: FunicularVaultOptions = {}): F
     const qd: Pt[] = [[x0, y0, h[id(i, j)]], [x0 + dx, y0, h[id(i + 1, j)]],
       [x0 + dx, y0 + dy, h[id(i + 1, j + 1)]], [x0, y0 + dy, h[id(i, j + 1)]]];
     const cx = x0 + dx / 2, cy = y0 + dy / 2;
-    if ((cx / rx) ** 2 + (cy / ry) ** 2 < 1) continue;
+    const hasOculus = oc > 0 && rx > 0 && ry > 0;
+    if (hasOculus && (cx / rx) ** 2 + (cy / ry) ** 2 < 1) continue;
     const zc = (qd[0][2] + qd[1][2] + qd[2][2] + qd[3][2]) / 4;
     const t = 0.08 + 0.1 * (1 - zc / crown);
     const up = qd.map((p): Pt => [p[0], p[1], p[2] + t / 2]), dn = qd.map((p): Pt => [p[0], p[1], p[2] - t / 2]);

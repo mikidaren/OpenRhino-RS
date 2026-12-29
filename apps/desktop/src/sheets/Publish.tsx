@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Paper } from "./Paper";
 import { Content, type Data } from "./Content";
@@ -8,13 +8,14 @@ import { pdf } from "./pdf";
 import "./publish.css";
 
 function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function Publish({
   book,
@@ -29,24 +30,44 @@ export function Publish({
     [busy, set] = useState(false),
     [error, fail] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const t = (cn: string, en: string) => (data.zh ? cn : en);
+  const mounted = useRef(true);
+  const run = useRef<symbol | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      run.current = null;
+    };
+  }, []);
+  const t = (cn: string, en: string) => (data?.zh ? cn : en);
+  const pages = Array.isArray(book?.pages) ? book.pages : [];
   async function publish(kind: "pdf" | "zip") {
-    if (busy) return;
+    if (busy || !mounted.current) return;
     fail(false);
+    const token = Symbol(kind);
+    run.current = token;
     try {
-      flushSync(() => set(true));
-      await document.fonts.ready;
+      flushSync(() => {
+        if (mounted.current) set(true);
+      });
+      if (document.fonts?.ready) await document.fonts.ready;
+      if (!mounted.current || run.current !== token) return;
+      const root = ref.current;
+      if (!root) throw Error("preview");
       const roots = Array.from(
-        ref.current!.querySelectorAll<SVGSVGElement>(":scope > section > svg"),
+        root.querySelectorAll<SVGSVGElement>(":scope > section > svg"),
       );
-      if (roots.length !== book.pages.length) throw Error("pages");
+      const pages = Array.isArray(book?.pages) ? book.pages : [];
+      if (roots.length !== pages.length) throw Error("pages");
       const title =
-        book.project.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) || "Sheets";
+        String(book?.project ?? "")
+          .replace(/[\\/:*?"<>|]/g, "_")
+          .slice(0, 80) || "Sheets";
       if (kind === "pdf") download(await pdf(roots), title + ".pdf");
       else {
         const bytes = archive(
           roots.map((root, i) => ({
-            no: book.pages[i].no,
+            no: pages[i]?.no ?? "",
             svg: new XMLSerializer().serializeToString(root),
           })),
         );
@@ -55,19 +76,20 @@ export function Publish({
           title + ".zip",
         );
       }
+      if (!mounted.current || run.current !== token) return;
     } catch (e) {
       console.error("Sheet export", e);
-      fail(true);
+      if (mounted.current) fail(true);
     } finally {
-      set(false);
+      if (mounted.current && run.current === token) set(false);
     }
   }
   const actions = (
     <>
-      <button disabled={busy || data.loading} onClick={() => publish("pdf")}>
+      <button disabled={busy || Boolean(data?.loading)} onClick={() => publish("pdf")}>
         PDF
       </button>
-      <button disabled={busy || data.loading} onClick={() => publish("zip")}>
+      <button disabled={busy || Boolean(data?.loading)} onClick={() => publish("zip")}>
         SVG ZIP
       </button>
       {error && <span role="alert">{t("发布失败", "Export failed")}</span>}
@@ -76,7 +98,7 @@ export function Publish({
   return (
     <>
       {actions}
-      <button disabled={busy || data.loading} onClick={() => show(true)}>
+      <button disabled={busy || Boolean(data?.loading)} onClick={() => show(true)}>
         {t("打印预览", "Print preview")}
       </button>
       {(open || busy) &&
@@ -92,7 +114,7 @@ export function Publish({
             }}
           >
             <style>
-              {book.pages
+              {pages
                 .map((p, i) => {
                   const [w, h] = size(p);
                   return (
@@ -118,7 +140,7 @@ export function Publish({
                 </button>
               </header>
             )}
-            {book.pages.map((p, i) => {
+            {pages.map((p, i) => {
               const [w, h] = size(p);
               return (
                 <section key={i} style={{ page: "sheet" + i }}>
@@ -130,7 +152,7 @@ export function Publish({
                     fontFamily="Arial, Microsoft YaHei, sans-serif"
                     fill="#222"
                   >
-                    <Paper book={book} p={p} north={north} zh={data.zh}>
+                    <Paper book={book} p={p} north={north} zh={Boolean(data?.zh)}>
                       {p.blocks.map((b, j) => (
                         <g key={j} transform={`translate(${b.x} ${b.y})`}>
                           <Content b={b} data={data} scale={p.scale} />

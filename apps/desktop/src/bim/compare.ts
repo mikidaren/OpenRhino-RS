@@ -3,21 +3,28 @@ export type Bounds = { lo: number[]; hi: number[] };
 const boxes = new WeakMap<object, Bounds>();
 export function bounds(item: Item) {
   const c = item.cache;
-  if (!c?.positions.length || !c.indices.length) return;
+  if (!c?.positions?.length || !c.indices?.length || !c.placement) return;
   const prior = boxes.get(c);
   if (prior) return prior;
   const { origin: o, x_axis: x, y_axis: y, normal: z } = c.placement;
+  if (!o || !x || !y || !z) return;
   const lo = [Infinity, Infinity, Infinity],
     hi = [-Infinity, -Infinity, -Infinity];
-  for (const [u, v, w] of c.positions) {
+  for (const pos of c.positions) {
+    if (!Array.isArray(pos) || pos.length < 3) continue;
+    const [u, v, w] = pos;
+    if (![u, v, w].every(Number.isFinite)) continue;
     let i = 0;
     for (const k of ["x", "y", "z"] as const) {
       const a = o[k] + u * x[k] + v * y[k] + w * z[k];
+      if (!Number.isFinite(a)) continue;
       lo[i] = Math.min(lo[i], a);
       hi[i] = Math.max(hi[i], a);
       i++;
     }
   }
+  if (lo.some((n) => !Number.isFinite(n)) || hi.some((n) => !Number.isFinite(n)))
+    return;
   const box = { lo, hi };
   boxes.set(c, box);
   return box;
@@ -48,8 +55,11 @@ export type Difference = {
 const center = (b: Bounds, k: number) => (b.lo[k] + b.hi[k]) / 2;
 function distance(a: Bounds, b: Bounds) {
   let d = 0;
-  for (let i = 0; i < 3; i++)
+  for (let i = 0; i < 3; i++) {
+    const vals = [a.lo[i], b.lo[i], a.hi[i], b.hi[i]];
+    if (vals.some((n) => !Number.isFinite(n))) return Infinity;
     d = Math.max(d, Math.abs(a.lo[i] - b.lo[i]), Math.abs(a.hi[i] - b.hi[i]));
+  }
   return d;
 }
 export function compare(current: Iterable<Item>, reference: Iterable<Item>) {
@@ -99,7 +109,7 @@ export function compare(current: Iterable<Item>, reference: Iterable<Item>) {
     const unpaired: Item[] = [];
     for (const i of a) {
       const j = byId.get(i.id);
-      if (j && i.semantic?.guid) pair(i, j);
+      if (j) pair(i, j);
       else unpaired.push(i);
     }
     // Bounded nearest search for regenerated identifiers. Consume each reference once.
@@ -152,29 +162,35 @@ export function compare(current: Iterable<Item>, reference: Iterable<Item>) {
       delta: a.length - b.length,
       medianZmm: median === null ? null : +median.toFixed(2),
       matched,
-      matchPercent: +((100 * matched) / Math.max(a.length, b.length)).toFixed(
-        2,
-      ),
+      matchPercent: +(
+        Math.max(a.length, b.length) === 0
+          ? 0
+          : (100 * matched) / Math.max(a.length, b.length)
+      ).toFixed(2),
     });
   }
   return { rows, same, partners };
 }
-export function csv(rows: Record<string, unknown>[]) {
+export function csv(rows: Record<string, unknown>[] = []) {
+  const list = Array.isArray(rows) ? rows : [];
+  const keys: string[] = [];
+  if (list.length) for (const k of Object.keys(list[0] ?? {})) keys.push(k);
+  for (const row of list) {
+    if (!row) continue;
+    for (const k of Object.keys(row)) if (!keys.includes(k)) keys.push(k);
+  }
   function field(v: unknown) {
     const s = String(v ?? "");
-    return (
-      '"' +
-      (typeof v === "string" && /^\s*[=+@-]/.test(s) ? "'" : "") +
-      s.replace(/"/g, '""') +
-      '"'
-    );
+    const formula = typeof v === "string" && /^\s*[=+@-]/.test(s);
+    return '"' + (formula ? "'" : "") + s.replace(/"/g, '""') + '"';
   }
-  return (
-    "\ufeff" +
-    [Object.keys(rows[0] ?? {}), ...rows.map((row) => Object.values(row))]
-      .map((row) => row.map(field).join(","))
-      .join("\r\n")
-  );
+  const lines = [keys.map(field).join(",")];
+  for (const row of list) {
+    lines.push(keys.map((k) => field(row ? row[k] : undefined)).join(","));
+  }
+  // Avoid emitting a lone header for an empty input? Keep BOM + empty.
+  const body = list.length ? lines.join("\r\n") : "";
+  return "\ufeff" + body;
 }
 export function download(name: string, data: string) {
   const url = URL.createObjectURL(

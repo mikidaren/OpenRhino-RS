@@ -230,6 +230,10 @@ export class PluginRegistry {
       incoming.set(key, { name, handler, manifest, schema });
     }
     if (incoming.size) manifest.commands = [...names.values()];
+    // Dispose the previous instance before replacing it so lifecycle hooks stay balanced.
+    if (existing && this.enabled.has(manifest.id)) {
+      this.invokeHook(existing.onDisable);
+    }
     this.removeRoutes(manifest.id);
     for (const [key, route] of incoming) this.routes.set(key, route);
     const isNew = !existing;

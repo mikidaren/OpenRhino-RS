@@ -8,6 +8,7 @@ export function aperture(
   id: string,
   scale: number,
 ): Aperture | undefined {
+  if (!Number.isFinite(scale) || scale <= 0) return;
   const args = (key: string) => rows.get(key)?.args ?? [];
   function vector(key: string) {
     const v = args(key)[0]?.slice(1, -1).split(",").map(Number);
@@ -23,7 +24,10 @@ export function aperture(
       normal = z === "$" ? new Vector3(0, 0, 1) : vector(z),
       ref = x === "$" ? new Vector3(1, 0, 0) : vector(x);
     if (!origin || !normal || !ref) return;
-    const y = normal.clone().cross(ref).normalize();
+    if (normal.lengthSq() < 1e-24 || ref.lengthSq() < 1e-24) return;
+    const axis = normal.clone().cross(ref);
+    if (axis.lengthSq() < 1e-24) return;
+    const y = axis.normalize();
     transform.premultiply(
       new Matrix4()
         .makeBasis(y.clone().cross(normal).normalize(), y, normal.normalize())
@@ -57,8 +61,9 @@ export function aperture(
     ...new Map(vertices.map((v) => [v.toArray().join(","), v])).values(),
   ];
   if (corners.length !== 8) return;
-  const zs = corners.map((p) => p.z),
-    base = Math.min(...zs),
+  const zs = corners.map((p) => p.z);
+  if (zs.some((z) => !Number.isFinite(z))) return;
+  const base = Math.min(...zs),
     top = Math.max(...zs);
   const bottom = corners.filter((p) => Math.abs(p.z - base) < 1e-7);
   if (
@@ -75,14 +80,19 @@ export function aperture(
     .slice(1)
     .map((v) => v.distanceTo(bottom[0]))
     .sort((x, y) => x - y);
+  if (![a, b, c].every(Number.isFinite)) return;
   if (Math.abs(Math.hypot(a, b) - c) > 1e-7) return;
   const u = new Vector3().setFromMatrixColumn(transform, 0);
   const widths = bottom.map((p) => p.dot(u));
   const width = Math.max(...widths) - Math.min(...widths);
+  if (!Number.isFinite(width) || width <= 1e-9) return;
   if (Math.min(Math.abs(width - a), Math.abs(width - b)) > 1e-7) return;
+  const height = top - base;
+  if (!Number.isFinite(height) || height <= 1e-9) return;
+  if (![base, top].every(Number.isFinite)) return;
   return {
     width,
-    height: top - base,
+    height,
     base,
   };
 }
