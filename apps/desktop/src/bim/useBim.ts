@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import type { Visibility } from "../scenes/model";
+import { useSections, type Ports } from "./useSections";
 import { useCompare } from "./useCompare";
 import { mask } from "./display";
 import { readLabels } from "./ifc";
@@ -25,6 +26,7 @@ export function useBim(
   owner: object | undefined,
   view: KernelReadProjectionV2 | undefined,
   picks: ReturnType<typeof createExactInteractionSelectionV2>,
+  ports: Ports,
 ) {
   const [source, setSource] = useState<{
     owner: object;
@@ -46,6 +48,7 @@ export function useBim(
   }, []);
   const labels = owner && source?.owner === owner ? source.labels : undefined;
   const hidden = owner && filter?.owner === owner ? filter.hidden : none;
+  const sections = useSections(owner, view, labels, ports);
   const comparison = useCompare(owner, view, labels, hidden);
   const visibility = useCallback(
     (base: Visibility | undefined) => mask(base, hidden),
@@ -57,6 +60,8 @@ export function useBim(
     [view, labels],
   );
   return {
+    sections,
+    mount: comparison.mount ?? sections.mount,
     comparison,
     imported,
     visibility,
