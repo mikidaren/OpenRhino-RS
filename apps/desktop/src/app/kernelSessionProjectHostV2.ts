@@ -153,7 +153,7 @@ export function nativeLayerMetadataV2<T extends Tomo3DProjectState>(state:T,view
   if(graph?.status!=="ready")return state;
   const name=state.activeLayer??"Default";
   const selected=findNativeLayerV2(graph,name);
-  if(!selected)throw Error("Select one existing native layer before saving.");
+  if(!selected)return state; // An unprovisioned shell layer is not part of the native checkpoint.
   const layers=state.layers??[];
   if(layers.some(l=>l.name===selected.name)&&name===selected.name)return state;
   const row={name:selected.name,color:selected.color.slice(0,3) as [number,number,number]};
