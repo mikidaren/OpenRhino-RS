@@ -100,3 +100,75 @@ fn decimal_align_previews_both_layer_curves_and_keeps_one_native_history() {
     assert_eq!(redone["views"], aligned["views"]);
     assert_eq!(redone["documentGraph"], aligned["documentGraph"]);
 }
+
+#[test]
+fn cardinal_align_polylines_previews_exact_vertices_and_preserves_archive_and_layer() {
+    let mut h = KernelDocumentRegistryV2::default();
+    let doc = "align-native-polylines";
+    let ids = ["open-polyline", "closed-weighted-polyline"];
+    let layer = "00000000-0000-0000-0000-000000000041";
+    ok(send(&mut h, doc, "open", json!({})));
+    ok(edit(&mut h, doc, 0, json!({"type":"document_edit","edit":{
+        "kind":"initialize","edit":{"id":layer,"name":"Native polylines","parent":null,"material":null,
+        "color":[140,165,195,0],"plot_color":[0,0,0,0],"plot_weight_mm":0,"visible":true,"locked":false,"expanded":true}
+    }})));
+    let a = json!({"type":"polyline","id":ids[0],"closed":false,"points":[
+        {"x":5.,"y":2.,"z":3.},{"x":8.,"y":4.,"z":3.},{"x":6.,"y":1.,"z":4.}
+    ]});
+    let b = json!({"type":"nurbs_curve","id":ids[1],"closed":true,"degree":1,"knots":[0.,0.,0.25,1.75,4.,4.],
+        "controls":[[9.,2.,3.,1.25],[16.,4.,3.,0.75],[10.,1.,4.,1.5],[9.,2.,3.,1.25]]});
+    for (i, geometry) in [a, b].into_iter().enumerate() {
+        let object_id = format!("00000000-0000-0000-0000-{:012x}", 0x42 + i);
+        assert_eq!(ok(edit(&mut h, doc, i as u64 + 1, json!({"type":"document_edit","edit":{
+            "kind":"create_on_layer","edit":{"layer":layer,"object_id":object_id,"geometry":geometry}
+        }})))["revision"], i as u64 + 2);
+    }
+    let original = archive(&mut h, doc, 3);
+    let before = read(&mut h, doc, 3);
+    let align = |x| json!({"type":"transform_batch","targets":[{"kind":"entity","id":ids[0]},{"kind":"entity","id":ids[1]}],
+        "transform":{"kind":"align","anchor":"min","world_axis":"x","world_coordinate":x}});
+    let preview = |x| json!({"type":"preview","owner":"align-polylines","base_revision":3,"edit":align(x)});
+    let staged = ok(edit(&mut h, doc, 3, preview(0.9)));
+    assert_eq!(staged["revision"], 3);
+    let lease = staged["result"]["reply"]["output"]["lease"].clone();
+    let drawn = ok(send(&mut h, doc, "read", json!({"expectedRevision":3,"chordTolerance":0.001,
+        "previewLease":lease,"entityIds":ids})))["result"]["views"].clone();
+    assert_eq!(drawn.as_array().unwrap().len(), 2);
+    assert!(drawn.as_array().unwrap().iter().all(|d| d["display"]["status"] == "ready"));
+    ok(edit(&mut h, doc, 3, json!({"type":"cancel_preview","lease":lease})));
+    assert_eq!(archive(&mut h, doc, 3), original);
+    for cmd in [preview(2f64.powi(54)), align(2f64.powi(54))] {
+        assert_eq!(edit(&mut h, doc, 3, cmd)["ok"], false);
+        assert_eq!(archive(&mut h, doc, 3), original);
+    }
+    assert_eq!(ok(edit(&mut h, doc, 3, align(0.9)))["revision"], 4);
+    let after = read(&mut h, doc, 4);
+    assert_eq!(after["views"], drawn);
+    assert_eq!(after["documentGraph"], before["documentGraph"]);
+    assert_eq!(after["undoDepth"], 4);
+    let saved = archive(&mut h, doc, 4);
+    let snapshots = |v: &Value, id: &str| {
+        let view: Value = serde_json::from_str(v.as_str().unwrap()).unwrap();
+        view["current"].as_array().unwrap().iter().map(|i| &view["snapshots"][i.as_u64().unwrap() as usize])
+            .find(|row| row["id"] == id).unwrap().clone()
+    };
+    for id in ids {
+        let a = snapshots(&original, id);
+        let b = snapshots(&saved, id);
+        for k in ["kind", "id", "degree", "knots", "closed"] { assert_eq!(a[k], b[k]); }
+        let start = a["controls"][0][0].as_f64().unwrap();
+        let (aa, bb) = (a["controls"].as_array().unwrap(), b["controls"].as_array().unwrap());
+        assert_eq!(aa.len(), bb.len());
+        for (a, b) in aa.iter().zip(bb) {
+            assert!((b[0].as_f64().unwrap() - (0.9 + (a[0].as_f64().unwrap() - start))).abs() <= 1e-9);
+            for j in 1..4 { assert_eq!(a[j], b[j]); }
+        }
+    }
+    let cold = "cold-align-polylines";
+    assert_eq!(ok(send(&mut h, cold, "stage_open", json!({"archive":saved})))["revision"], 4);
+    assert_eq!(read(&mut h, cold, 4), after);
+    assert_eq!(ok(edit(&mut h, cold, 4, json!({"type":"undo"})))["revision"], 5);
+    assert_eq!(read(&mut h, cold, 5)["views"], before["views"]);
+    assert_eq!(ok(edit(&mut h, cold, 5, json!({"type":"redo"})))["revision"], 6);
+    assert_eq!(read(&mut h, cold, 6)["views"], after["views"]);
+}

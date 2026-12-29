@@ -5,6 +5,16 @@ use crate::brep::v2::{boolean::classify::CertifiedSolid,measure::{interval_norm,
 use BatchAlignAnchorV2 as Anchor;
 const TOL:f64=1e-7; // metres; absolute postcondition for the world placement
 type I3=[Iv;3];
+// With the session's validated positive weights, each of these degree-one
+// knot spans traverses its full native segment, so all poles are attained.
+fn attains_linear_poles(curve: &crate::NurbsCurve) -> bool {
+    curve.degree == 1
+        && curve.knots.len() == curve.control_points.len() + 2
+        && curve.control_points.len() >= 2
+        && curve.knots[0] == curve.knots[1]
+        && curve.knots[curve.knots.len() - 2] == curve.knots[curve.knots.len() - 1]
+        && curve.knots[1..curve.knots.len() - 1].windows(2).all(|s| s[0] < s[1])
+}
 fn check(v:Iv)->Result<Iv>{
     if v.lo.is_finite()&&v.hi.is_finite()&&v.lo<=v.hi{Ok(v)}
     else{Err(unsupported("nonfinite projected native support").into())}
@@ -60,12 +70,7 @@ impl Direction{
         let r=interval_norm([dot(self.w,iv(frame.x_axis)),dot(self.w,iv(frame.y_axis)),Iv::exact(0.)]).scale(*radius);
         check(pm(self.relative(frame.origin),r,a))
       }
-      Curve3D::NurbsCurve{curve} if curve.degree==1 && curve.knots.len()==curve.control_points.len()+2
-        && curve.control_points.len()>=2 && curve.knots[0]==curve.knots[1]
-        && curve.knots[curve.knots.len()-2]==curve.knots[curve.knots.len()-1]
-        && curve.knots[1..curve.knots.len()-1].windows(2).all(|s|s[0]<s[1])=>{
-        // Clamped linear positive-weight spans traverse each full segment;
-        // all poles are attained. This is not a higher-degree control hull.
+      Curve3D::NurbsCurve{curve} if attains_linear_poles(curve)=>{
         minmax(curve.control_points.iter().map(|p|self.relative(p.pos)),a)
       }
       _=>Err(unsupported("no certified directional extrema for this native curve's domain").into())
@@ -146,6 +151,13 @@ fn curve_axis_anchor(curve:&Curve3D,k:usize,anchor:Anchor)->Result<D>{
             };
             pick(center.sub(radius)?,center.add(radius)?)
         }
+        Curve3D::NurbsCurve { curve } if attains_linear_poles(curve) => {
+            let (lo, hi) = curve.control_points.iter().map(|p| xyz(p.pos)[k]).fold(
+                (f64::INFINITY, f64::NEG_INFINITY),
+                |(lo, hi), x| (lo.min(x), hi.max(x)),
+            );
+            pick(d(lo)?, d(hi)?)
+        }
         _=>Err(unsupported("no certified cardinal support for this curve").into()),
     }
 }
@@ -177,6 +189,13 @@ pub(in super::super) fn align_cardinal_curve_checked(
         Curve3D::Circle{frame,radius}=>Curve3D::Circle{
             frame:Plane{origin:translate(frame.origin)?,..*frame},radius:*radius,
         },
+        Curve3D::NurbsCurve { curve } => {
+            let mut moved = curve.clone();
+            for p in &mut moved.control_points {
+                p.pos = translate(p.pos)?;
+            }
+            Curve3D::NurbsCurve { curve: moved }
+        }
         _=>return Err(unsupported("no certified cardinal support for this curve").into()),
     };
     checked_axis_residual(curve_axis_anchor(&out,k,anchor)?.sub(target)?)?;
