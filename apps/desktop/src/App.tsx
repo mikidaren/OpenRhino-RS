@@ -3353,7 +3353,7 @@ export default function App() {
     projectFileInputRef.current?.click();
     log("info", "Open: choose a .tomo3d.json or .blueprint.json project file.");
   }, [log,refuseRustReplacement,rustProjectLocked,unionPreview.tool]);
-  const bim=useBim(exactV2.active(),readV2,exactPicks);
+  const bim=useBim(exactV2.active(),readV2,exactPicks,{plane:clippingPlane,setPlane:setClippingPlane,camera:cameraPreset,setCamera:setCameraPreset,binding:exactGroupEdit||interactiveSession?undefined:viewV2,marquee:onExactMarquee});
   const {onImportFile,onImportDroppedFiles,onOpenProjectFile}=useMemo(()=>createProjectIngress({
     restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
@@ -5158,7 +5158,7 @@ export default function App() {
         setClippingSections(list=>list.map(s=>({...s,enabled:sections.enabled[s.id]??s.enabled})));
       }
     }});
-  const bimVisibility=useMemo(()=>bim.visibility(scenes.visibility),[bim.visibility,scenes.visibility]),modelVisibility=useMemo(()=>bim.comparison.mount?{...bimVisibility,mountDisplay:bim.comparison.mount}:bimVisibility,[bimVisibility,bim.comparison.mount]);
+  const bimVisibility=useMemo(()=>bim.visibility(scenes.visibility),[bim.visibility,scenes.visibility]),modelVisibility=useMemo(()=>bim.mount?{...bimVisibility,mountDisplay:bim.mount}:bimVisibility,[bimVisibility,bim.mount]);
   const viewportHiddenIds = useMemo(()=>Array.from(new Set([...scenes.hidden.meshes,...deletedMeshIds])),[scenes.hidden.meshes,deletedMeshIds]);
   const archPropsMapComplete = useMemo(() => {
     const next: Record<string, ArchObjectProps> = { ...archPropsMap };
@@ -5698,7 +5698,7 @@ export default function App() {
         )}
 
         {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={{...scenes,visibility:bimVisibility}} camera={renderCamera}
-          layout={chooseWorkspaceLayoutButton} view={readV2} api={nativeMaterials} meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/>}
+          layout={chooseWorkspaceLayoutButton} view={bim.sections.render} api={nativeMaterials} meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/>}
         {!inRender&&layoutMode !== "viewport" && (
           <section
             ref={blueprintPaneRef}

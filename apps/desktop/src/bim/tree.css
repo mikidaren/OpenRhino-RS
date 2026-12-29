@@ -1,3 +1,53 @@
+.bim-tools {
+  margin-block: 5px;
+}
+.bim-tools .bim-row {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bim-tools .bim-row button,
+.bim-tree button.bim-cut,
+.bim-tree button.bim-reset {
+  background: #33383d;
+  padding-inline: 5px;
+}
+.bim-tools button[aria-pressed="true"] {
+  background: #37526a;
+}
+.bim-tools details {
+  font-size: var(--ui-fs-meta, 11px);
+  margin-top: 6px;
+}
+.bim-legend {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+}
+.bim-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 4px;
+}
+.bim-row .bim-cut {
+  order: 1;
+}
+.bim-schedule {
+  max-height: 48vh;
+  overflow: auto;
+}
+.bim-schedule button {
+  display: grid;
+  justify-content: stretch;
+  text-align: left;
+  width: 100%;
+  border-bottom: 1px solid #42464a;
+  padding: 6px;
+}
+.bim-schedule b {
+  float: right;
+}
 .bim-compare {
   margin-block: 4px;
   overflow-wrap: anywhere;

@@ -18,10 +18,16 @@ import { isolate, toggle, presets, metrics } from "./display";
 import type { useBim } from "./useBim";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import "./tree.css";
+import { SectionsPanel } from "./SectionsPanel";
+import { cutHeight } from "./sections";
 import { Compare } from "./ComparePanel";
 import { levelName, type Scope } from "./compare";
 
-export type BimProps = Omit<ReturnType<typeof useBim>, "comparison"> & {
+export type BimProps = Omit<
+  ReturnType<typeof useBim>,
+  "comparison" | "sections" | "mount"
+> & {
+  sections?: ReturnType<typeof useBim>["sections"];
   comparison?: ReturnType<typeof useBim>["comparison"];
   focus: (item: Item) => void;
 };
@@ -42,6 +48,7 @@ export function Tree({
   const level = (i: Item) =>
     i.floor.key ? i.floor.name : t("Unassigned", "未分配");
   const index = useMemo(() => buildIndex(view, bim.labels), [view, bim.labels]);
+  const [showSchedule, switchTab] = useState(false);
   const [query, search] = useState("");
   const [closed, collapse] = useState(new Set<string>());
   const [pages, setPages] = useState(new Map<string, number>());
@@ -189,7 +196,16 @@ export function Tree({
           {index.total}
         </small>
       </div>
-      {expanded && (
+      {expanded && bim.sections && (
+        <SectionsPanel
+          tool={bim.sections}
+          levels={index.levels}
+          zh={zh}
+          show={showSchedule}
+          switchTab={switchTab}
+        />
+      )}
+      {expanded && !showSchedule && (
         <>
           <div className="bim-presets">
             <button
@@ -305,6 +321,18 @@ export function Tree({
               return (
                 <div key={l.key}>
                   <div className="bim-row bim-level">
+                    {bim.sections && l.elevation != null && (
+                      <button
+                        type="button"
+                        className="bim-cut"
+                        title={t("Cut to storey", "楼层剖切")}
+                        onClick={() =>
+                          bim.sections?.cut(cutHeight(index.levels, l))
+                        }
+                      >
+                        {t("Cut", "剖看")}
+                      </button>
+                    )}
                     {row(
                       items,
                       level(items[0]) +
