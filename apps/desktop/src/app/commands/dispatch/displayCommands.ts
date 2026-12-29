@@ -42,9 +42,9 @@ export function routeDisplayAids(ports: DisplayAidsPorts, input: DisplayAidsInpu
      (Q-18B, before the lazy gap-fill packs) — see above. */
 
   /* ---- Modeling aids ---- */
-  if (name === "Grid" || name === "Ortho" || name === "Osnap" || name === "Gumball") {
+  if (name === "Grid" || name === "Ortho" || name === "Osnap" || name === "Gumball" || name === "Snap" || name === "Planar") {
     const key: AidKey =
-      name === "Grid" ? "showGrid" : name === "Ortho" ? "ortho" : name === "Osnap" ? "osnap" : "gumball";
+      name === "Grid" ? "showGrid" : name === "Ortho" ? "ortho" : name === "Osnap" ? "osnap" : name === "Snap" ? "gridSnap" : name === "Planar" ? "planar" : "gumball";
     const next = !aids[key];
     toggleAid(key);
     if (key === "showGrid") {

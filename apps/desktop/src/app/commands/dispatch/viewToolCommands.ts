@@ -19,6 +19,7 @@ export interface ViewToolsPorts {
   setOptionsOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setOptionsSection: React.Dispatch<React.SetStateAction<string | undefined>>;
   setCaptureSignal: React.Dispatch<React.SetStateAction<number>>;
+  viewportCameraAction?: (action: "undoView" | "redoView" | "zoomWindow") => boolean;
   rhinoOptionsRef: Readonly<{ readonly current: RhinoOptionsState; }>;
   exactRegistry: { readonly current: ExactDocumentRegistry | null; };
   setActivePrompt: React.Dispatch<React.SetStateAction<(ActivePromptState & { surfaceDrawing?: { session: InteractiveSessionState; rim: Pt[]; height(point: Pt): number; current(): boolean; pick(point: Pt): void; } | undefined; }) | null>>;
@@ -86,6 +87,36 @@ export function routeViewTools(ports: ViewToolsPorts, input: ViewToolsInput): Co
   if (name === "ZoomSelected") {
     setFitSelectedSignal((s) => s + 1);
     log("result", "ZoomSelected: fitting the selection in view.");
+    return;
+  }
+  if (name === "Zoom") {
+    const mode = (parsed.rawArgs || "").trim().toLowerCase();
+    if (mode === "selected" || mode === "s") {
+      setFitSelectedSignal((s) => s + 1);
+      log("result", "Zoom Selected: fitting the selection in view.");
+    } else if (mode === "window" || mode === "w") {
+      ports.viewportCameraAction?.("zoomWindow");
+      log("info", "Zoom Window: drag a rectangle in the viewport.");
+    } else {
+      setFitSignal((s) => s + 1);
+      log("result", "Zoom Extents: fitting all objects in view.");
+    }
+    return;
+  }
+  if (name === "ZoomTarget") {
+    if (ports.viewportCameraAction?.("zoomWindow")) log("info", "ZoomTarget: drag a target window in the viewport.");
+    else setFitSelectedSignal((s) => s + 1);
+    return;
+  }
+  if (name === "UndoView" || name === "RedoView") {
+    const ok = ports.viewportCameraAction?.(name === "UndoView" ? "undoView" : "redoView");
+    log(ok ? "result" : "info", ok ? `${name}: view restored.` : `${name}: no view history available.`);
+    return;
+  }
+  if (name === "DisplayModes") {
+    setOptionsSection("display");
+    setOptionsOpen(true);
+    log("result", "DisplayModes: opened Display Options.");
     return;
   }
   if (name === "4View") {

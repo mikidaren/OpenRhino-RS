@@ -1,3 +1,4 @@
+import { copiedArchProps } from "./copiedArchProps";
 import { bindBlockInstanceSlots } from "./blockInstanceAliases";
 import { cloneCopiedGroups } from "./groupCopy";
 import { useCallback } from "react";
@@ -15,6 +16,7 @@ import type { SubDCage } from "../core/geometry/subd";
 type Live<T> = {current: T};
 type ClipboardPorts = {
   documentStore: {readonly session: object};
+  isExactDocument?: () => boolean;
   groupBlock: GroupBlockController;
   exactClipboard?: {
     copy(): boolean;
@@ -37,7 +39,7 @@ type ClipboardPorts = {
 /** Capture the destination session at render, not when a deferred input callback resumes.
  * One successful scene transaction publishes both geometry and block ownership. */
 export function useObjectClipboard({
-  documentStore, groupBlock, exactClipboard, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef,
+  documentStore, isExactDocument, groupBlock, exactClipboard, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef,
   hiddenMeshIdsRef, selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef, resolveSelected,
   resolveSelectedCurves, refuseRectangleLegacyEdit, bakeTransformed, commit, uniqueCurveName, uniqueMeshName, log,
 }: ClipboardPorts) {
@@ -47,7 +49,7 @@ export function useObjectClipboard({
   const offsetCopySelection = useCallback(
     (delta: Pt, label: string) => {
       if (documentStore.session !== session) return;
-      if (exactClipboard?.duplicate(delta)) return;
+      if (exactClipboard?.duplicate(delta) || isExactDocument?.()) return;
       if(refuseRectangleLegacyEdit(label,selectedMeshIdsRef.current)) return;
       const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
       const curves = resolveSelectedCurves();
@@ -82,6 +84,7 @@ export function useObjectClipboard({
         ...(linkedBlocks.length ? {blockInstances: [...blockInstancesRef.current, ...linkedBlocks]} : {}),
         ...(nextGroups ? {groups: nextGroups} : {}),
         subdCages: stageAffineSubDCages(subdCagesRef.current, meshes, baked.newIds, { translate: delta }),
+        archPropsMap: copiedArchProps(archPropsMapRef.current, meshes, baked.newIds),
         sceneMeshes: baked.sceneMeshes,
         hiddenMeshIds: baked.hiddenMeshIds,
         sceneCurves: nextCurves,
@@ -99,9 +102,9 @@ export function useObjectClipboard({
 
   const copySelectionToClipboard = useCallback(() => {
     if (documentStore.session !== session) return;
-    if (exactClipboard?.copy()) return;
+    if (exactClipboard?.copy() || isExactDocument?.()) return;
     if(refuseRectangleLegacyEdit("Copy",selectedMeshIdsRef.current)) return;
-    const meshes = resolveSelected();
+    const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
     const curves = resolveSelectedCurves();
     if (meshes.length === 0 && curves.length === 0) {
       log("error", "Copy: nothing selected — click objects in the viewport first.");
@@ -139,7 +142,7 @@ export function useObjectClipboard({
 
   const pasteClipboard = useCallback(() => {
     if (documentStore.session !== session) return;
-    if (exactClipboard?.paste()) return;
+    if (exactClipboard?.paste() || isExactDocument?.()) return;
     const saved = clipboardRef.current;
     const liveLinks = clipboardOwnerRef.current === session ? clipboardBlockLinksRef.current.flatMap(link => {
       const live = blockInstancesRef.current.find(inst => inst.id === link.instanceId && inst.blockName === link.blockName);
@@ -200,9 +203,15 @@ export function useObjectClipboard({
     for (const [k, v] of meshIdMap) idMap.set(k, v);
     for (const [k, v] of curveIdMap) idMap.set(k, v);
     const savedGroups = clipboardOwnerRef.current === session ? clipboardGroupLinksRef.current : [];
-    const nextGroups = savedGroups.length
-      ? cloneCopiedGroups([...groupsRef.current, ...savedGroups.filter(sg => !groupsRef.current.some(eg => eg.name === sg.name && eg.ids.length === sg.ids.length && eg.ids.every((id, i) => id === sg.ids[i])))], idMap)
-      : cloneCopiedGroups(groupsRef.current, idMap);
+    const edit = groupEditCtxRef.current;
+    const activeEditGroupName = edit?.kind === "group" ? edit.name : undefined;
+    const baseGroups = groupsRef.current;
+    const copiedFromLive = cloneCopiedGroups(baseGroups, idMap, activeEditGroupName);
+    const missingSaved = savedGroups.filter(sg => !baseGroups.some(eg => eg.name === sg.name && eg.ids.length === sg.ids.length && eg.ids.every((id, i) => id === sg.ids[i])));
+    const clonedMissing = missingSaved.length ? cloneCopiedGroups(missingSaved, idMap)?.slice(missingSaved.length) ?? [] : [];
+    const nextGroups = copiedFromLive || clonedMissing.length
+      ? [...(copiedFromLive ?? baseGroups), ...clonedMissing]
+      : undefined;
     const nextArch = { ...archPropsMapRef.current };
     for (const id of newIds) nextArch[id] = defaultArchProps(nextScene.find((m) => m.id === id));
     if (!commit({

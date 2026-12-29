@@ -178,6 +178,7 @@ export default function MiddleMousePopup({
       e.stopPropagation();
       e.preventDefault();
       onClose();
+      document.querySelector<HTMLCanvasElement>("[data-testid='viewport-canvas'], canvas")?.focus({ preventScroll: true });
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);

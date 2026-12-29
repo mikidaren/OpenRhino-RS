@@ -206,8 +206,8 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     mat.clippingPlanes=planes;
     if(dim)applyEditVeilToMaterial(mat,!(mat instanceof THREE.MeshStandardMaterial));
     else if(mat instanceof THREE.MeshStandardMaterial){
-      mat.color.setHex(0xffd43b);mat.emissive.setHex(0x4d3b00);mat.emissiveIntensity=.55;
-    }else if("color" in mat&&mat.color instanceof THREE.Color)mat.color.setHex(0xffd43b);
+      mat.colorWrite=true;mat.color.setHex(0xffd43b);mat.emissive.setHex(0x4d3b00);mat.emissiveIntensity=.55;
+    }else if("color" in mat&&mat.color instanceof THREE.Color){mat.colorWrite=true;mat.color.setHex(0xffd43b);}
     styles.set(key,mat);usedMaterial.add(mat);
     return mat;
   }

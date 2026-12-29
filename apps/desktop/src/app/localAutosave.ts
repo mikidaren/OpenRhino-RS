@@ -6,7 +6,7 @@ const KEY = "latest";
 const MAX_BYTES = 16 * 1024 * 1024;
 
 export type LocalAutosaveRecord = Readonly<{text:string;savedAt:number;assets?:Blob}>;
-export type LocalAutosaveStamp = Readonly<{session:object;revision:number;kernel?:object;assetEdit?:number}>;
+export type LocalAutosaveStamp = Readonly<{session:object;revision:number;kernel?:object;assetEdit?:number;draft?:unknown}>;
 type Storage = {
   read(): Promise<LocalAutosaveRecord|undefined>;
   write(record:LocalAutosaveRecord, signal:AbortSignal, current:()=>boolean):Promise<void>;
@@ -77,8 +77,10 @@ type Ports = {
   // Explicit false means the exact owner is temporarily busy without a new revision.
   capture(signal:AbortSignal,current:()=>boolean):Promise<string|false|undefined>;
 };
+const sameDraft = (a?:unknown,b?:unknown) =>
+  Object.is(a,b) || (Array.isArray(a) && Array.isArray(b) && a.length===b.length && a.every((v,i)=>Object.is(v,b[i])));
 const same = (a:LocalAutosaveStamp,b:LocalAutosaveStamp) =>
-  a.session===b.session && a.revision===b.revision && a.kernel===b.kernel && a.assetEdit===b.assetEdit;
+  a.session===b.session && a.revision===b.revision && a.kernel===b.kernel && a.assetEdit===b.assetEdit && sameDraft(a.draft,b.draft);
 
 export function createLocalAutosave({readStamp,capture,resources,storage=indexedDbStorage,delay=750}:Ports&{storage?:Storage;delay?:number}) {
   let seen=readStamp(),stopped=false;

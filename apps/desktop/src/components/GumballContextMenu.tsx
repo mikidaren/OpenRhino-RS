@@ -11,6 +11,10 @@ export interface GumballContextMenuProps {
 export function GumballContextMenu({ position, isZh, onClose, onResetPivot }: GumballContextMenuProps) {
   const gumball = useGumballSettings();
   const root = useRef<HTMLDivElement>(null);
+  const closeAndFocus = () => {
+    onClose();
+    document.querySelector<HTMLCanvasElement>("[data-testid='viewport-canvas'], canvas")?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     root.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
@@ -24,7 +28,7 @@ export function GumballContextMenu({ position, isZh, onClose, onResetPivot }: Gu
       if (event.key !== "Escape" || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      closeAndFocus();
     };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape, true);

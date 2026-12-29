@@ -390,11 +390,23 @@ export function createPointerRelease(
 
     if (!down.marquee && dist < 5) {
       if (!sessionRef.current && !selectionKeys.shiftKey && !selectionKeys.ctrlKey) {
-        const dot = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);
-        if (dot.dotOverlay && dot.annotationId) {
+        const aux = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);
+        if (aux.dotOverlay && aux.annotationId) {
           groupClicks.record(down.interactionGeneration);
           cb.onSelectMeshes?.([], "replace"); cb.onSelectCurves?.([], "replace");
-          cb.onSelectLight?.(null); cb.onSelectAnnotation?.(dot.annotationId);
+          cb.onSelectLight?.(null); cb.onSelectAnnotation?.(aux.annotationId);
+          return;
+        }
+        if (aux.lightId) {
+          groupClicks.record(down.interactionGeneration);
+          cb.onSelectMeshes?.([], "replace"); cb.onSelectCurves?.([], "replace");
+          cb.onSelectAnnotation?.(null); cb.onSelectLight?.(aux.lightId);
+          return;
+        }
+        if (aux.annotationId) {
+          groupClicks.record(down.interactionGeneration);
+          cb.onSelectMeshes?.([], "replace"); cb.onSelectCurves?.([], "replace");
+          cb.onSelectLight?.(null); cb.onSelectAnnotation?.(aux.annotationId);
           return;
         }
       }

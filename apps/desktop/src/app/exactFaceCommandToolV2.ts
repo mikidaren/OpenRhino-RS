@@ -602,15 +602,14 @@ export function createExactFaceCommandToolV2(ports: ExactFaceCommandPortsV2) {
         "result",
         `${name}: ${applied} ${plan[0]!.label}${applied === 1 ? "" : "s"} updated.`,
       );
-      return true;
-    } catch {
-      ports.report("error", `${name}: could not confirm exact edit.`);
-      return true;
-    } finally {
       if (draft === d) {
         draft = undefined;
         ports.mode(undefined);
       }
+      return true;
+    } catch {
+      ports.report("error", `${name}: could not confirm exact edit.`);
+      return true;
     }
   }
 

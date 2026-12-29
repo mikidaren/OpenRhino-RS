@@ -51,7 +51,7 @@ export function createExactSolidBatchToolV2(p:Ports){
   }
   function pick(hits:readonly ExactSolidFeatureHitV2[],mode:Mode){
     const d=draft;if(!d)return false;if(!check(d))return true;
-    if(d.phase==="adjust"){hint(d);return true;}
+    if(d.phase==="adjust"&&d.name!=="Shell"){hint(d);return true;}
     if(!hits.every(h=>valid(d.name,h))){p.report("info",d.name+": select editable native "+(d.name==="Shell"?"bodies or opening faces":"bodies")+".");return true;}
     const next=new Map((mode==="replace"?[]:d.hits).map(h=>[solidFeatureHitKeyV2(h),h]));
     for(const hit of hits){
@@ -61,7 +61,11 @@ export function createExactSolidBatchToolV2(p:Ports){
     }
     const selected=[...next.values()];
     if(selected.length===d.hits.length&&selected.every((v,i)=>v===d.hits[i]))return true;
-    if(p.publish(selected)){d.hits=selected;hint(d);}
+    if (p.publish(selected)) {
+      d.hits = selected;
+      if (d.phase === "adjust" && d.name === "Shell" && hasValue(d)) stage(d);
+      else hint(d);
+    }
     return true;
   }
   function finish(){
@@ -84,7 +88,7 @@ export function createExactSolidBatchToolV2(p:Ports){
       }else if(!raw.trim()||!text(raw))hint(d);
       return true;
     },
-    active:()=>!!draft,picking:()=>!!draft&&draft.phase!=="adjust",wantsFaces:()=>draft?.phase==="face",
+    active:()=>!!draft,picking:()=>!!draft&&(draft.phase!=="adjust"||draft.name==="Shell"),wantsFaces:()=>draft?.phase==="face"||(draft?.name==="Shell"&&draft?.phase==="adjust"),wantsEdges:()=>draft?.name==="Cap"&&draft.phase!=="adjust",
     pick,text,finish,cancel:close,invalidate(){if(draft&&!live(draft))close();}
   };
 }

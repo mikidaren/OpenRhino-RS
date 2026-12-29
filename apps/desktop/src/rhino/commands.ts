@@ -2797,7 +2797,7 @@ function resolveCommandToken(
   if (customAliases) {
     for (const [alias, target] of Object.entries(customAliases)) {
       if (normalizeToken(alias).toLowerCase() !== t) continue;
-      const targetToken = normalizeToken(target).toLowerCase();
+      const targetToken = normalizeToken(target.replace(/^[!_]+/, "").split(/\s+/)[0] ?? "").toLowerCase();
       if (!targetToken || targetToken === t) break;
       const direct = findCatalogSpec(targetToken, context);
       if (direct) return {spec:direct,token:targetToken};
@@ -2859,10 +2859,24 @@ export function resolveCommandInput(
   const explicit = new Set<string>();
 
   if (rawArgs) {
-    const tokens = rawArgs
-      .replace(/\s*=\s*/g, "=")
-      .split(/\s+/)
-      .filter(Boolean);
+    const tokens: string[] = [];
+    let cur = "", quote: string | null = null;
+    for (let i = 0; i < rawArgs.length; i++) {
+      const ch = rawArgs[i]!;
+      if (quote) {
+        if (ch === "\\" && i + 1 < rawArgs.length) { cur += rawArgs[++i]!; }
+        else if (ch === quote) quote = null;
+        else cur += ch;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (/\s/.test(ch)) {
+        if (ch === " " && (cur.endsWith("=") || rawArgs.slice(i).trimStart().startsWith("="))) continue;
+        if (cur) { tokens.push(cur); cur = ""; }
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur) tokens.push(cur);
     let positionalFallback = 0;
 
     for (const rawToken of tokens) {

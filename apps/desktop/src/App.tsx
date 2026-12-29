@@ -264,6 +264,7 @@ const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
    layout-sheet initializer value is inlined below (same values as
    defaultLayoutSheet) so App never statically imports drafting. */
 import type { DraftingAnnotation,LayoutSheet } from "./viewport/drafting";
+import { exactLayoutGeometryV2 } from "./app/exactLayoutGeometryV2";
 import {useBim,focusBody} from "./bim/useBim";
 import { ExactArchInspector, ExactRhinoStatusBar, ExactViewport3D } from "./app/ExactWorkbenchReadersV2";
 import { retainedExportNotice } from "./cad/retainedExportNotice";
@@ -2941,6 +2942,7 @@ export default function App() {
     }),
     stamp:()=>({session:documentStore.session,revision:documentStore.revision}),
     hasArchivedOwners:()=>!!exactRegistry.current,exactStepIssue,tomo3dmLabel,allMeshesNow,resolveSelected,log,
+    exactFallback:()=>{const v=documentStore.getKernelReadProjectionV2();return v?exactLayoutGeometryV2(v,hiddenMeshIdsRef.current,hiddenCurveIdsRef.current):undefined;},
   }),[documentStore,allMeshesNow,resolveSelected,log]);
 
   // Pass live scene refs, not snapshots captured when a picker opens.
@@ -3508,7 +3510,8 @@ export default function App() {
   }, input);
   const viewToolsCommand = (input: ViewToolsInput) => routeViewTools({
     setCameraPreset, setViewportLayout, setFitSignal, setFitSelectedSignal, setOptionsOpen,
-    setOptionsSection, setCaptureSignal, rhinoOptionsRef, exactRegistry, setActivePrompt,
+    setOptionsSection, setCaptureSignal, viewportCameraAction: (a) => cameraActionRef.current?.(a) ?? false,
+    rhinoOptionsRef, exactRegistry, setActivePrompt,
     pendingPushPull, setLastCommand, setNamedViewsOpen, namedViewsOpenRef, namedViewsRef,
     setShortcutsOpen, setRightDockOpen, setDockTab, interactiveSessionRef, subObjectRef,
     lastExecutedRef, coldIntent, log, pickedFace, handleSubObjectPushPull, handleSubObjectInset,
@@ -3767,6 +3770,7 @@ export default function App() {
 
   const repeatLast = useCallback(() => repeatCommand({
     finishFeature: () => { if (exactCurveEdit.active()) {void exactCurveEdit.finish();return true;}
+      if (exactSurface.active()) {void exactSurface.finish();return true;}
       if (!featurePicker.active()) return false; void featurePicker.finish(); return true; },
     creasePending: () => !!softCreaseAbort.current && !softCreaseAbort.current.signal.aborted,
     finishSubd: () => advanceEdgeFilter() || finishChain("accept"),
@@ -3774,7 +3778,7 @@ export default function App() {
     interactive: () => interactiveSession,
     finishInteractive, promptOpen: () => !!activePrompt, last: () => lastExecutedRef.current,
     markRepeating: value => { repeatingRef.current = value; }, issue: executeParsed, log,
-  }), [advanceEdgeFilter, activePrompt, featurePicker, exactCurveEdit, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
+  }), [advanceEdgeFilter, activePrompt, featurePicker, exactCurveEdit, exactSurface, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
 
   /* RMB-click repeat is deliberately deaf for 400 ms after an interactive
      command committed — the finishing right-click must never relaunch it
@@ -4552,7 +4556,7 @@ export default function App() {
   }, []);
 
   const exactClipPortsRef = useRef<ExactClipboardPortsV2>(null!); exactClipPortsRef.current = { exactPicks: exactPicks.get, viewV2: () => viewV2, readView: () => documentStore.getKernelReadProjectionV2(), lease: () => exactV2.current(), execute: (l, c) => exactV2.active()?.controller.execute(l, c) ?? Promise.resolve({ kind: "rejected", code: "ownerUnavailable" }), log }; const exactClipboardRef = useRef<ReturnType<typeof createExactClipboardV2> | null>(null); const exactClipboard = (exactClipboardRef.current ??= createExactClipboardV2(() => exactClipPortsRef.current)); const { offsetCopySelection, copySelectionToClipboard, stageCutClipboard, pasteClipboard } = useObjectClipboard({
-    documentStore, groupBlock, exactClipboard, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef, hiddenMeshIdsRef,
+    documentStore, isExactDocument: () => Boolean(exactV2.active() || documentStore.hasKernelReadBindingV2() || documentStore.hasKernelHistoryAuthority()), groupBlock, exactClipboard, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef, hiddenMeshIdsRef,
     selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef, resolveSelected, resolveSelectedCurves,
     refuseRectangleLegacyEdit, bakeTransformed, commit, uniqueCurveName, uniqueMeshName, log,
   });
@@ -4624,6 +4628,11 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
+    selectedCurveIdsRef.current = [];
+    setSelectedCurveIds([]);
+    setSelectedLightId(null);
+    setSelectedAnnotationId(null);
+    setSelectedClippingSectionId(null);
   }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, exitExactGroup,cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, exactPicks, clearExactSelectionV2, featurePicker, exactSurface, exactCurveEdit, lineStartGate, primitiveGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
@@ -4774,7 +4783,7 @@ export default function App() {
   const viewportDirectionLock=useCallback(()=>viewportDirectionLockRef.current?.()??false,[]);
   const keyboardBlueprintPane=useCallback(()=>blueprintPaneRef.current,[]);
   useGlobalKeyboard({
-    actionsRef, optionsOpen, blueprintPane:keyboardBlueprintPane, documentStore, layoutModeRef, rhinoOptionsRef, clipboardRef, hasExactClipboard: () => exactClipboard.hasContent(),
+    actionsRef, optionsOpen, blueprintPane:keyboardBlueprintPane, documentStore, layoutModeRef, rhinoOptionsRef, clipboardRef, hasExactClipboard: () => exactClipboard.hasContent(), isExactDocument: () => Boolean(exactV2.active() || documentStore.hasKernelReadBindingV2() || documentStore.hasKernelHistoryAuthority()), hasExactSubD: () => !!readV2?.caches.some(c => c.bodyClass === "subd"),
     subdCagesRef, sketchKeysBusy, interactiveSessionRef, viewportProfile:viewportInteractionProfile,
     cancelInteractiveSession, exactPreviewCancel, log, nativeDesktop:isTauri,
     viewportCameraAction:cameraShortcut, viewportDirectionLock,
@@ -4813,9 +4822,14 @@ export default function App() {
   }, [result,sceneMeshes,deletedMeshIds]);
 
   /* Q-22B: meshes dimmed while a group/block edit is active. */
-  const layoutGeometry = useMemo(() => layoutOpen
-    ? draftingVisibleGeometry(result?.exactBlueprint?sceneMeshes:allMeshesRender, sceneCurves, layers, hiddenMeshIds, hiddenCurveIds) : null,
-    [layoutOpen, result, sceneMeshes, allMeshesRender, sceneCurves, layers, hiddenMeshIds, hiddenCurveIds]);
+  const layoutGeometry = useMemo(() => {
+    if (!layoutOpen) return null;
+    if (readV2) {
+      const projected = exactLayoutGeometryV2(readV2, hiddenMeshIds, hiddenCurveIds);
+      return { meshes: projected.meshes, curves: projected.curves };
+    }
+    return draftingVisibleGeometry(result?.exactBlueprint?sceneMeshes:allMeshesRender, sceneCurves, layers, hiddenMeshIds, hiddenCurveIds);
+  }, [layoutOpen, readV2, result, sceneMeshes, allMeshesRender, sceneCurves, layers, hiddenMeshIds, hiddenCurveIds]);
 
   const dimmedMeshIds = useMemo(
     () => exactGroupEdit ? allMeshesRender.map((m) => m.id) : computeDimmedIdsForEditMode(allMeshesRender.map((m) => m.id), groupEditCtx),
@@ -5353,7 +5367,7 @@ export default function App() {
           layers:()=>{setDockTab("layers");setRightDockOpen(true);},properties:()=>{setDockTab("properties");setRightDockOpen(true);}}}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => exactV2.locked() ? void runCommand("ExportCAD") : handleExportCad(false)}
-        onExportSelectedCad={() => exactV2.locked() ? void runCommand("ExportDXF") : handleExportCad(true)}
+        onExportSelectedCad={() => exactV2.locked() ? void runCommand("ExportDXF SelectedOnly=Yes") : handleExportCad(true)}
         onImportSkp={() => skpFileInputRef.current?.click()}
         onExportSkp={() => exactV2.locked()?void runCommand("ExportSKP"):void handleExportSkp({ format: "vff" })}
         language={lang}

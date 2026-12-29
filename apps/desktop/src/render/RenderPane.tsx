@@ -85,7 +85,7 @@ export default function RenderPane({
   const [hit, select] = useState<Hit>();
   const [scope, applyTo] = useState("shared");
   const [atmosphere, grade] = useState(neutral);
-  const metres = assetContext?.unit ?? 1;
+  const metres = view ? 1 : (assetContext?.unit ?? 1);
   useEffect(() => studio?.setAtmosphere(atmosphere, metres), [studio, atmosphere, metres]);
   const [params, set] = useState(defaults);
   const [width, size] = useState(1920);

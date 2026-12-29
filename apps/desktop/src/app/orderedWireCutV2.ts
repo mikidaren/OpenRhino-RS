@@ -83,9 +83,10 @@ export function createOrderedWireCutV2(p:M2ToolPorts):M2Tool{
   const c=cmd(s);if(!c||s.stage!=="depth"){report(s);return true;}
   s.busy=true;queue=undefined;s.n++;p.paint(undefined);await flight;
   if(!live(s)){if(d===s)cancel(false);return true;}
-  try{const r=await p.execute(s.lease,c);if(d!==s)return true;cancel(false);
+  try{const r=await p.execute(s.lease,c);if(d!==s)return true;
+   if(r.kind==="published")cancel(false);else s.busy=false;
    p.report(r.kind==="published"?"result":"error","WireCut: "+(r.kind==="published"?"cut committed; wire retained.":r.message??r.code??r.kind));}
-  catch{if(d===s){cancel(false);p.report("error","WireCut: edit not confirmed.");}}return true;
+  catch{if(d===s){s.busy=false;p.report("error","WireCut: edit not confirmed.");}}return true;
  }
  return {start(name:string,raw:string,units:MeasurementUnit,_chart:KernelDisplayPlacementV2,authorized=()=>true){
   if(name!=="WireCut")return false;cancel(false);const lease=p.current();

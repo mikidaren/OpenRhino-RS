@@ -179,6 +179,7 @@ export class KernelReadDisplay {
     styleExactPresentation(this.#curve,mode,"curve");
     styleExactPresentation(this.#selectedSurface,mode,"selectionSurface");
     styleExactPresentation(this.#selectedWire,mode,"selectionEdge");
+    styleExactPresentation(this.#selectedCurveWire,mode,"selectionEdge");
     this.#native?.setMode(mode);
     this.#surfaceAnalysis.sync(mode,this.#frameV2,this.#bodyById.values());
     if(this.#isolationScope&&this.#frameV2)this.setEditIsolationV2(this.#frameV2,this.#isolationScope);

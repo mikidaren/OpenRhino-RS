@@ -309,9 +309,10 @@ export function createExactExtraSurfaceToolV2(
       return {type:"extra_surface_op",output_prefix:s.prefix,op,...(output?{layer:output.layer,object_ids:[output.objectId]}:replacement?{object_ids:[replacement]}:{})};
     }
     const view = read();
-    const layer = view?.documentGraph?.status === "ready"
+    const output = s.creation?.surfaceOutput;
+    const layer = output?.layer ?? (view?.documentGraph?.status === "ready"
       ? view.documentGraph.layers.find((l) => l.visible && !l.locked)?.id
-      : undefined;
+      : undefined);
     const needIds = s.name === "Flip" || s.name === "Dir" ? 0 : Math.max(1, s.selected.length);
     const cmd: Record<string, unknown> = {
       type: "extra_surface_op",
@@ -320,7 +321,7 @@ export function createExactExtraSurfaceToolV2(
     };
     if (layer && needIds > 0) {
       cmd.layer = layer;
-      cmd.object_ids = makeUuidList(needIds);
+      cmd.object_ids = needIds === 1 && output ? [output.objectId] : makeUuidList(needIds);
     }
     return cmd;
   }
@@ -355,7 +356,7 @@ export function createExactExtraSurfaceToolV2(
           if (raw.trim()) {
             if(confirmsFlip(s,raw)){void commit(s);return;}
             if (applyOptionText(s, raw)) refresh(s);
-            else if(w)p.report("info",promptFor(s));
+            else if(w)p.report("info",`${w.name}: unrecognized option "${raw.trim()}". ${promptFor(s)}`);
           } else {
             void commit(s);
           }

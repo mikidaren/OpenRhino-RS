@@ -46,6 +46,7 @@ export type Item = {
   cache?: KernelRenderCacheV2;
   search: string;
   locked: boolean;
+  hidden?: boolean;
 };
 export type Level = Floor & { groups: Map<Category, Item[]>; items: Item[] };
 const unknown = { key: "", name: "Unassigned" };
@@ -131,6 +132,16 @@ export function buildIndex(
     ]
       .join(" ")
       .toLowerCase();
+    let layerLocked = false;
+    let layerHidden = false;
+    let cur = layer;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.locked) layerLocked = true;
+      if (!cur.visible) layerHidden = true;
+      cur = cur.parent ? layers.get(cur.parent) : undefined;
+    }
     const item = {
       id,
       objectId: o?.id ?? id,
@@ -140,7 +151,8 @@ export function buildIndex(
       semantic,
       cache,
       search,
-      locked: o?.mode === "locked" || !!layer?.locked,
+      locked: o?.mode === "locked" || layerLocked,
+      hidden: o?.mode === "hidden" || layerHidden,
     };
     items.set(id, item);
     level.items.push(item);

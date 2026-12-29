@@ -1229,7 +1229,7 @@ export default function Viewport3D({
      curves when showDrawing) and also apply as material clipping planes. */
   useEffect(() => {
     syncClippingOverlays({ applyClippingToModel, sceneRef, clipGizmoGroupRef, clippingSectionsGroupRef, clippingPlane, clippingSections, clippingExtent });
-  }, [clippingPlane, clippingSections, result, extraMeshes, extraCurves]);
+  }, [clippingPlane, clippingSections, result, extraMeshes, extraCurves, kernelViewportV2?.view]);
 
   /* PointsOn overlay: white-square grips (+ dashed control polygon) for the
      selected curves / SubDs, rebuilt on data or selection ticks. */
@@ -1288,7 +1288,8 @@ export default function Viewport3D({
   /* ================================================================== */
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
   /* ================================================================== */
-  useLayoutEffect(() => {
+  useEffect(() => { customGumballPivotRef.current = null; }, [kernelViewportV2?.view.revision]);
+  useEffect(() => {
     syncGumballGeometry({
       g:gumballRef.current,pivot:pivotRef.current,options:optionsRef.current,aids,interactiveSession,
       dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,exactSubGrip:exactSubPickV2&&kernelViewportV2&&!lockedMeshIds.includes(exactSubPickV2.bodyId)&&!hiddenMeshIds.includes(exactSubPickV2.bodyId)
@@ -1319,6 +1320,8 @@ export default function Viewport3D({
     hiddenCurveIds,
     result,
     extraMeshes,
+    extraCurves,
+    cplane,
     aids.gumball,
     aids.gridSnap,
     aids.gridSnapStep,

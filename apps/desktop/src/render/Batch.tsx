@@ -76,7 +76,20 @@ async function sequence(
         if ([...ids].some((id) => !assets.w.models.has(id))) throw Error(assets.w.message);
         furniture = fullMeshes({ ...assets, hidden });
       }
-      output.update({ ...source, sceneVisibility: { layers, objects }, furniture });
+      const meshHidden = source.hidden.slice();
+      if (enabled(v, "layers") || enabled(v, "objects")) {
+        for (const m of source.meshes) {
+          const objVis = objects?.[m.id];
+          const layerVis = m.layer ? layers?.[m.layer] : undefined;
+          const visible = objVis ?? layerVis;
+          if (visible === false && !meshHidden.includes(m.id)) meshHidden.push(m.id);
+          else if (visible === true) {
+            const idx = meshHidden.indexOf(m.id);
+            if (idx >= 0) meshHidden.splice(idx, 1);
+          }
+        }
+      }
+      output.update({ ...source, hidden: meshHidden, sceneVisibility: { layers, objects }, furniture });
       await output.setAtlas(await finishAtlas());
       const env = enabled(v, "sky") ? (v.scene?.sky ?? v.render ?? sky) : sky;
       if (environment !== env.sky) {

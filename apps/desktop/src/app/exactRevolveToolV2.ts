@@ -170,5 +170,6 @@ export function createExactRevolveToolV2(ports:Ports){
       return true;
     },
     cancel,
+    active:()=>!!draft,
   };
 }
