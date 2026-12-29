@@ -30,6 +30,7 @@ export const chinese = [
 ];
 export type Floor = { key: string; name: string; elevation?: number };
 export type Semantic = {
+  aperture?: import("./aperture").Aperture;
   host?: string;
   opening?: string;
   parentType?: string;
