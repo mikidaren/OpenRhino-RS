@@ -333,10 +333,23 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     for item in plan.components {
         built.component(item)?;
     }
+    // The authored plan may include a project material palette. IFC's
+    // physical material records describe actual assignments only, so don't
+    // emit unused palette rows for this generated component subset.
+    let used_materials = built
+        .occurrences
+        .iter()
+        .filter_map(|o| o.material.as_ref().map(|m| m.material_id.as_str()))
+        .collect::<BTreeSet<_>>();
+    let materials = plan
+        .materials
+        .into_iter()
+        .filter(|m| used_materials.contains(m.id.as_str()))
+        .collect();
     let model = Ifc4Model {
         project: plan.project,
         spatial: plan.spatial,
-        materials: plan.materials,
+        materials,
         occurrences: built.occurrences,
         assemblies: built.assemblies,
     };

@@ -356,6 +356,12 @@ fn standalone_arc_curtain_replays_authored_analytic_sweep_mapping() {
         "arc",
     ]);
     assert_eq!(receipt["native_body_count"], 1);
+    let mapping = read_json(&d.path("arc/mapping.json"));
+    assert_eq!(
+        mapping["mapping"]["materials"],
+        json!([{"id":"glass","name":"Glass"}])
+    );
+
     assert_eq!(
         d.run(&["lint-ifc", "arc/model.ifc", "--json"])["status"],
         "verified"

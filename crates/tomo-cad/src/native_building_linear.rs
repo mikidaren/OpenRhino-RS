@@ -1,10 +1,9 @@
 //! Native, continuous strip solids. Stations share analytic edges; a slope
 //! break is an authored planar boundary, never a sampled curved surface.
 use serde::{Deserialize, Serialize};
-use std::f64::consts::TAU;
+use std::{collections::BTreeMap, f64::consts::TAU};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
-    boolean::stitch::{StitchFace, StitchRail, StitchUse, StitchVertex, stitch_selected_shell},
     measure::measure,
     sweep_extrude::{
         PlanarProfile, ProfileSegment, create_extrude_profile, validate_profile_rings,
@@ -274,99 +273,146 @@ fn linear(r: &LinearBuildingRecipe, points: &[[f64; 3]]) -> Result<BrepBodyV2, S
             let j = 4 * (n - 1);
             faces.extend([vec![1, 3, 2, 0], vec![j, j + 2, j + 3, j + 1]]);
         }
-        let fragments = faces
-            .into_iter()
-            .enumerate()
-            .map(|(i, f)| patch(i, &f, &xyz))
-            .collect::<Result<Vec<_>, _>>()?;
-        stitch_selected_shell(id, placement, &fragments, T)
-            .map_err(|e| e.to_string())?
-            .body
+        authored_shell(id, placement, &faces, &xyz)?
     };
     checked(body, a * r.height)
 }
-fn patch(i: usize, ids: &[usize], xyz: &[Vec3]) -> Result<StitchFace, String> {
-    let origin = xyz[ids[0]];
-    let x = (xyz[ids[1]] - origin).normalize();
-    let normal = ids[2..]
-        .iter()
-        .map(|q| x.cross(xyz[*q] - origin))
-        .find(|v| v.length() > T)
-        .ok_or("degenerate strip face")?
-        .normalize();
-    let y = normal.cross(x);
-    let uv = |q: usize| {
-        let p = xyz[q] - origin;
-        [p.dot(x), p.dot(y)]
+/// Assemble the authored shared station graph. The Boolean fragment stitcher
+/// requires a dyadic-exact lifting certificate for independently classified
+/// fragments; these rails already share a single authored vertex identity.
+/// Use ordinary native topology/geometry validation (1 nm), not proximity sewing.
+fn authored_shell(
+    id: BodyId,
+    placement: RigidPlacement,
+    polygons: &[Vec<usize>],
+    xyz: &[Vec3],
+) -> Result<BrepBodyV2, String> {
+    let vertex_id = |i| VertexId(format!("station-{i}"));
+    let mut body = BrepBodyV2 {
+        schema: BrepSchemaV2::V2,
+        id,
+        placement,
+        shells: vec![Shell {
+            id: ShellId("strip-shell".into()),
+            kind: ShellKind::Outer,
+            faces: vec![],
+        }],
+        faces: vec![],
+        loops: vec![],
+        coedges: vec![],
+        edges: vec![],
+        vertices: xyz
+            .iter()
+            .enumerate()
+            .map(|(i, &position)| Vertex {
+                id: vertex_id(i),
+                position,
+            })
+            .collect(),
     };
-    let range = |k: usize| {
-        ids.iter().map(|&q| uv(q)[k]).fold(
-            ParameterRange {
-                min: f64::INFINITY,
-                max: f64::NEG_INFINITY,
-            },
-            |a, x| ParameterRange {
-                min: a.min.min(x),
-                max: a.max.max(x),
-            },
-        )
-    };
-    let vertex = |q: usize| StitchVertex {
-        key: format!("station-{q}"),
-        position: xyz[q],
-        sources: vec![],
-    };
-    let boundary = ids
-        .iter()
-        .zip(ids.iter().cycle().skip(1))
-        .map(|(&p, &q)| {
-            let lo = p.min(q);
-            let hi = p.max(q);
-            StitchUse {
-                rail: StitchRail {
-                    key: format!("edge-{lo}-{hi}"),
-                    start: vertex(lo),
-                    end: vertex(hi),
+    let mut rails = BTreeMap::<(usize, usize), usize>::new();
+    let mut first_use = BTreeMap::<(usize, usize), usize>::new();
+    for (i, ids) in polygons.iter().enumerate() {
+        let origin = xyz[ids[0]];
+        let x = (xyz[ids[1]] - origin).normalize();
+        let normal = ids[2..]
+            .iter()
+            .map(|q| x.cross(xyz[*q] - origin))
+            .find(|v| v.length() > T)
+            .ok_or("degenerate strip face")?
+            .normalize();
+        let y = normal.cross(x);
+        let uv = |q: usize| {
+            let p = xyz[q] - origin;
+            [p.dot(x), p.dot(y)]
+        };
+        let range = |k: usize| {
+            ids.iter().map(|&q| uv(q)[k]).fold(
+                ParameterRange {
+                    min: f64::INFINITY,
+                    max: f64::NEG_INFINITY,
+                },
+                |a, x| ParameterRange {
+                    min: a.min.min(x),
+                    max: a.max.max(x),
+                },
+            )
+        };
+        let face = FaceId(format!("strip-face-{i}"));
+        let lid = LoopId(format!("strip-loop-{i}"));
+        let mut members = vec![];
+        for (j, (&p, &q)) in ids.iter().zip(ids.iter().cycle().skip(1)).enumerate() {
+            let key = (p.min(q), p.max(q));
+            let (lo, hi) = key;
+            let index = *rails.entry(key).or_insert_with(|| {
+                let index = body.edges.len();
+                body.edges.push(Edge {
+                    id: EdgeId(format!("edge-{lo}-{hi}")),
+                    start: vertex_id(lo),
+                    end: vertex_id(hi),
                     curve: Curve3D::Line {
                         start: xyz[lo],
                         end: xyz[hi],
                     },
                     domain: UNIT,
-                    sources: vec![],
-                },
-                orientation: if p < q {
-                    Orientation::Forward
-                } else {
-                    Orientation::Reversed
-                },
+                });
+                index
+            });
+            let cid = CoedgeId(format!("strip-coedge-{i}-{j}"));
+            let orientation = if p < q {
+                Orientation::Forward
+            } else {
+                Orientation::Reversed
+            };
+            let mut twin = None;
+            if let Some(&other) = first_use.get(&key) {
+                let c = &mut body.coedges[other];
+                if c.twin.is_some() || c.orientation == orientation {
+                    return Err("strip station edge does not have two opposite uses".into());
+                }
+                twin = Some(c.id.clone());
+                c.twin = Some(cid.clone());
+            } else {
+                first_use.insert(key, body.coedges.len());
+            }
+            body.coedges.push(Coedge {
+                id: cid.clone(),
+                edge: body.edges[index].id.clone(),
+                twin,
+                orientation,
                 pcurve: PCurve2D::Line {
                     start: uv(p),
                     end: uv(q),
                     domain: UNIT,
                 },
-                sources: vec![],
-            }
-        })
-        .collect();
-    Ok(StitchFace {
-        key: format!("strip-face-{i}"),
-        surface: Surface3D::Plane {
-            frame: Plane {
-                origin,
-                x_axis: x,
-                y_axis: y,
-                normal,
+            });
+            members.push(cid);
+        }
+        body.shells[0].faces.push(face.clone());
+        body.faces.push(Face {
+            id: face,
+            surface: Surface3D::Plane {
+                frame: Plane {
+                    origin,
+                    x_axis: x,
+                    y_axis: y,
+                    normal,
+                },
             },
-        },
-        domain: SurfaceDomain {
-            u: range(0),
-            v: range(1),
-        },
-        orientation: Orientation::Forward,
-        boundary,
-        sources: vec![],
-        loop_sources: vec![],
-    })
+            domain: SurfaceDomain {
+                u: range(0),
+                v: range(1),
+            },
+            orientation: Orientation::Forward,
+            outer_loop: Some(lid.clone()),
+            inner_loops: vec![],
+        });
+        body.loops.push(Loop {
+            id: lid,
+            coedges: members,
+        });
+    }
+    Ok(body)
 }
 #[cfg(test)]
 mod tests {
@@ -391,6 +437,16 @@ mod tests {
                 0.2,
                 1.,
                 1.2,
+            ),
+            (
+                vec![
+                    [35.15, 0.23, 0.125],
+                    [38.15, 0.23, 1.32],
+                    [38.15, 2.23, 1.32],
+                ],
+                0.065,
+                1.1,
+                0.3575,
             ),
         ] {
             let body = build_linear_building(&LinearBuildingRecipe {
