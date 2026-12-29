@@ -6,10 +6,10 @@ use super::{default_for_pin, finite_or, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
 
-pub(super) fn numeric_literal_pin(kind: &str) -> Option<&'static str> {
+pub(super) fn editable_literal_pin(kind: &str) -> Option<&'static str> {
     match kind {
         "input.float_literal" | "input.int_literal" => Some("value"),
-        "input.float_list" => Some("values"),
+        "input.float_list" | "input.bool_list" => Some("values"),
         _ => None,
     }
 }
@@ -19,7 +19,7 @@ impl<'a> Evaluator<'a> {
         &mut self,
         node: &NodeInstance,
     ) -> Option<Vec<(String, PinValue)>> {
-        if let Some(pin) = numeric_literal_pin(&node.kind) {
+        if let Some(pin) = editable_literal_pin(&node.kind) {
             let default = default_for_pin(self.catalog.get(&node.kind)?, pin, false);
             let value = match node.params.get(pin) {
                 Some(value) if value.pin_type() == default.pin_type() => value.clone(),

@@ -3,7 +3,7 @@
 //! not display labels, graph-local node IDs, or random IDs.
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
-    math::numeric_literal_pin, Evaluator,
+    math::editable_literal_pin, Evaluator,
 };
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue};
 use std::collections::{HashMap, HashSet};
@@ -60,6 +60,8 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
             matches!(value,PinValue::FloatList(x) if x.len() <= MAX_LIST_COUNT as usize && x.iter().all(|v|v.is_finite()))
                 || number(value).is_some()
         }
+        PinType::BoolList => matches!(value, PinValue::BoolList(bits) if bits.len() <= MAX_LIST_COUNT as usize)
+            || matches!(value, PinValue::Bool(_)),
         PinType::Vec3List => finite_point_list(value, 4096),
         PinType::Interval => value.as_interval().is_some_and(crate::Interval::is_finite),
         PinType::Vec3 => matches!(value, PinValue::Vec3(v) if finite_point(*v)),
@@ -71,7 +73,7 @@ fn exact_list_source(kind: &str) -> bool {
     matches!(
         kind,
         "list.range" | "list.series" | "list.get_float" | "list.length" | "list.remap" | "list.make_vec3"
-            | "list.reverse_float"
+            | "list.reverse_float" | "list.cull_bool_points"
     )
 }
 
@@ -121,6 +123,9 @@ impl<'g> Resolution<'g> {
         let list_conversion = match (&v, ty) {
             (PinValue::Float(value), PinType::Int)
                 if exact_list_source(&n.kind) || n.kind == "list.domain_range" => value.is_finite(),
+            (PinValue::Vec3(point), PinType::Vec3List) if n.kind == "list.cull_bool_points" => finite_point(*point),
+            (PinValue::Vec3List(_), PinType::Vec3List) if n.kind == "list.cull_bool_points" =>
+                finite_point_list(&v, MAX_LIST_COUNT as usize),
             (PinValue::Vec3List(_), PinType::FloatList) if n.kind == "list.length" => {
                 finite_point_list(&v, MAX_LIST_COUNT as usize)
             }
@@ -278,7 +283,7 @@ impl<'g> Resolution<'g> {
             .ok_or_else(|| bad(id, "unknown source node kind"))?;
         let list_source = exact_list_source(&n.kind);
         match n.kind.as_str() {
-            kind if numeric_literal_pin(kind).is_some() => {
+            kind if editable_literal_pin(kind).is_some() => {
                 // Literals read their typed stored value, not an incoming wire.
             }
             "input.float_slider" | "input.int_slider" | "input.bool_toggle" => {
@@ -352,7 +357,7 @@ impl<'g> Resolution<'g> {
                 .pin_type;
             // A flat point list can be counted without becoming profile
             // geometry. Geometry input pins still enforce their own limit.
-            let flat_points = n.kind == "list.make_vec3"
+            let flat_points = matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points")
                 && ty == PinType::Vec3List
                 && finite_point_list(&v, MAX_LIST_COUNT as usize);
             if !flat_points && !valid(&v, ty) {

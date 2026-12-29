@@ -4,7 +4,7 @@ use super::*;
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 268);
+        assert_eq!(catalog.len(), 270);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -14,6 +14,7 @@ use super::*;
             "input.float_literal",
             "input.int_literal",
             "input.float_list",
+            "input.bool_list",
             "input.bool_toggle",
             "input.vec3",
             "input.plane",
@@ -113,6 +114,7 @@ use super::*;
             "list.eval_expr",
             "list.make_vec3",
             "list.curve_divide",
+            "list.cull_bool_points",
             "list.beams_between",
             "list.copy_to_points",
             "list.loft_curve_list",

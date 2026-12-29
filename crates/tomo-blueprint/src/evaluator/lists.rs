@@ -202,6 +202,22 @@ impl<'a> Evaluator<'a> {
                     .collect();
                 vec![("points".to_string(), PinValue::Vec3List(points))]
             }
+            "list.cull_bool_points" => {
+                let points = self.in_vec3_list(node, "points");
+                let pattern = match self.resolve_input(node, "pattern") {
+                    PinValue::BoolList(bits) => bits,
+                    PinValue::Bool(bit) => vec![bit],
+                    _ => {
+                        self.diagnose(Some(&node.id), "error", "Expected a Boolean mask.".into());
+                        return Some(Vec::new());
+                    }
+                };
+                let invert = self.in_bool(node, "invert");
+                let kept = points.into_iter().zip(pattern.into_iter().cycle())
+                    .filter_map(|(point, keep)| (keep ^ invert).then_some(point))
+                    .collect();
+                vec![("points".into(), PinValue::Vec3List(kept))]
+            }
             "list.curve_divide" => {
                 let curve = self.in_curve(node, "curve");
                 let count = clamp_usize(self.in_i64(node, "count"), 1, MAX_LIST_COUNT as usize);

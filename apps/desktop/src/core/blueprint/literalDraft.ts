@@ -4,6 +4,7 @@ export function blueprintLiteralEditor(kind: string) {
     case "input.float_literal": return { pin: "value", type: "Float", height: 32 } as const;
     case "input.int_literal": return { pin: "value", type: "Int", height: 32 } as const;
     case "input.float_list": return { pin: "values", type: "FloatList", height: 88 } as const;
+    case "input.bool_list": return { pin: "values", type: "BoolList", height: 88 } as const;
   }
 }
 
@@ -33,4 +34,20 @@ export function parseBlueprintFloatList(text: string): number[] | null {
     values.push(value);
   }
   return values;
+}
+
+export function blueprintBooleanToken(raw: string): boolean | null {
+  const text = raw.trim().toLowerCase();
+  if (text === "true" || text === "1") return true;
+  if (text === "false" || text === "0") return false;
+  return null;
+}
+
+/** Editing the native typed value is separate from preserving GH text rows. */
+export function parseBlueprintBoolList(text: string): boolean[] | null {
+  const content = text.trim();
+  if (!content) return [];
+  const values = content.split(/\r\n|\r|\n|[,;]/)
+    .flatMap(row => row.trim().split(/[ \t]+/)).map(blueprintBooleanToken);
+  return values.every((bit): bit is boolean => bit !== null) ? values : null;
 }

@@ -2,7 +2,7 @@ import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { stopViewportToolKeys } from "./stopViewportToolKeys";
-import { BlueprintFloatListInput } from "./BlueprintFloatListInput";
+import { BlueprintBoolListInput, BlueprintFloatListInput } from "./BlueprintFloatListInput";
 import { blueprintLiteralEditor, formatBlueprintLiteralNumber, parseBlueprintLiteralNumber } from "../core/blueprint/literalDraft";
 import { canInsertGuardrailExample,createGuardrailExample } from "../core/blueprint/guardrailExample";
 import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
@@ -146,13 +146,14 @@ const PIN_COLORS: Record<PinType, string> = {
   Curve: "#3dc1f5",
   Geometry: "#ff8c38",
   FloatList: "#b388ff",
+  BoolList: "#77d59e",
   CurveList: "#b388ff",
   GeometryList: "#b388ff",
   Vec3List: "#b388ff",
 };
 
 // Payload styling only. List-valued inputs still take a single incoming wire.
-const LIST_TYPES: PinType[] = ["FloatList", "CurveList", "GeometryList", "Vec3List"];
+const LIST_TYPES: PinType[] = ["FloatList", "BoolList", "CurveList", "GeometryList", "Vec3List"];
 
 /* ------------------------------------------------------------------ */
 /* P-3.5B: Grasshopper ribbon + quick search + preview helpers          */
@@ -715,6 +716,12 @@ export interface WirePinEndpoint {
  * changing the compatibility of generic pins. */
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
   if (pinsCompatible(a.pinType, b.pinType)) return true;
+  const cullItem = (input: WirePinEndpoint, source: WirePinEndpoint) =>
+    input.nodeKind === "list.cull_bool_points" && (
+      (input.pinId === "pattern" && input.pinType === "BoolList" && source.pinType === "Bool") ||
+      (input.pinId === "points" && input.pinType === "Vec3List" && source.pinType === "Vec3")
+    );
+  if (cullItem(a, b) || cullItem(b, a)) return true;
   const scaleFactor = (input: WirePinEndpoint, source: WirePinEndpoint) =>
     input.nodeKind === "transform.scale" && input.pinId === "factor" && input.pinType === "Vec3" &&
     (source.pinType === "Float" || source.pinType === "Int" || source.pinType === "FloatList");
@@ -2551,6 +2558,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       return <BlueprintFloatListInput value={value?.kind === "FloatList" ? value.value : []}
         label={label} zh={language === "zh-CN"}
         onCommit={(next) => updateNodeParam(node.id, editor.pin, { kind: "FloatList", value: next }, "literal")} />;
+    }
+    if (editor.type === "BoolList") {
+      return <BlueprintBoolListInput value={value?.kind === "BoolList" ? value.value : []}
+        label={label} zh={language === "zh-CN"}
+        onCommit={(next) => updateNodeParam(node.id, editor.pin, {kind:"BoolList",value:next}, "literal")} />;
     }
     return (
       <NumericDraftInput

@@ -76,6 +76,8 @@ const TITLES: Record<string, BilingualText> = {
   "input.float_literal": { en: "Number", zh: "数值" },
   "input.int_literal": { en: "Integer", zh: "整数" },
   "input.float_list": { en: "Number List", zh: "数值列表" },
+  "input.bool_list": { en: "Boolean List", zh: "布尔列表" },
+  "list.cull_bool_points": { en: "Cull Points by Pattern", zh: "按模式筛选点" },
   "input.bool_toggle": { en: "Bool Toggle", zh: "布尔开关" },
   "input.vec3": { en: "Point / Vector", zh: "点 / 向量" },
   "input.plane": { en: "Plane", zh: "平面" },
@@ -353,6 +355,7 @@ function formatScalarValue(v: PinValue, language: BlueprintLanguage): string | n
     case "Interval":
       return `${formatCapsuleNumber(v.value.start)} → ${formatCapsuleNumber(v.value.end)}`;
     case "FloatList":
+    case "BoolList":
       return `n=${v.value.length}`;
     case "Vec3List":
       return `n=${v.value.length}`;

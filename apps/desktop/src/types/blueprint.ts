@@ -77,6 +77,7 @@ export type PinType =
   | "Curve"
   | "Geometry"
   | "FloatList"
+  | "BoolList"
   | "Interval"
   | "CurveList"
   | "GeometryList"
@@ -98,6 +99,7 @@ export type PinValue =
   | { kind: "Curve"; value: CurveData }
   | { kind: "Geometry"; value: TriMeshData }
   | { kind: "FloatList"; value: number[] }
+  | { kind: "BoolList"; value: boolean[] }
   | { kind: "Interval"; value: BlueprintInterval }
   | { kind: "CurveList"; value: CurveData[] }
   | { kind: "GeometryList"; value: TriMeshData[] }

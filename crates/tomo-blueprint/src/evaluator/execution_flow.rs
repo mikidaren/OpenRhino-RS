@@ -195,6 +195,7 @@ impl<'a> Evaluator<'a> {
             | "list.remap"
             | "list.eval_expr"
             | "list.make_vec3"
+            | "list.cull_bool_points"
             | "list.curve_divide"
             | "list.beams_between"
             | "list.copy_to_points"
