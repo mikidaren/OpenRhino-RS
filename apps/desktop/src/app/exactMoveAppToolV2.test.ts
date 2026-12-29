@@ -7,8 +7,12 @@ import {bindKernelViewportV2} from "./kernelViewportV2";
 import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE} from "../viewport/cplane";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {MeasurementUnit} from "../core/measurement";
+import type {PreviewFrameV2,SplitPreviewPortV2} from "./splitResultPreviewV2";
+import type {M2Command,M2Ghost} from "./m2ToolPortsV2";
+import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import {m2PreviewIds,m2PreviewPlan,m2PreviewRows} from "./m2PreviewV2";
 
-async function fixture(plane=WORLD_TOP_CPLANE,mixed=false){
+async function fixture(plane=WORLD_TOP_CPLANE,mixed=false,preview?:Pick<SplitPreviewPortV2,"peek"|"paint">){
   const calls:{op:string;expectedRevision?:number;command?:unknown}[]=[],store=new DocumentStore<null>("mm");
   const xyz={x:0,y:0,z:0}, placement={origin:xyz,x_axis:{...xyz,x:1},y_axis:{...xyz,y:1},normal:{...xyz,z:1}};
   let revision=0;
@@ -43,7 +47,7 @@ async function fixture(plane=WORLD_TOP_CPLANE,mixed=false){
     readFrame:frame,read:()=>({binding,selection,units,frame:frame()}),
     readSession:()=>session,setSession:n=>{session=n;},observe:store.subscribe,
     execute:(lease,command)=>owner.controller.execute(lease,command),
-    executeCopies:copies,report,
+    executeCopies:copies,report,alignPreview:preview,
   }));
   const source=()=>({session:session!,frame:session!.viewportPointFrame!,generation:1});
   return {sourceId:binding.view.documentId,tool,source,calls,copies,store,report,select(){selection=bodySelection;},
@@ -598,5 +602,77 @@ describe("multi-modal Scale1D and relaxed shorthands",()=>{
     expect(f.calls[0]).toMatchObject({
       command:{type:"copy_batch",transform:{kind:"move",world_displacement:{x:0.5,y:0,z:0}}},
     });
+  });
+});
+
+function completeTextPreviewFixture(){
+  const vector=(x:number,y:number,z:number)=>({x,y,z});
+  const placement={origin:vector(0,0,0),x_axis:vector(1,0,0),y_axis:vector(0,1,0),normal:vector(0,0,1)};
+  const peek=vi.fn(async (lease:ExactAuthoringLeaseV2,command:M2Command):Promise<M2Ghost>=>({lease,bodies:[],points:[],curves:[{
+    entityId:command.type==="copy_batch"?(command.copies as {destination:{entity_id:string}}[])[0].destination.entity_id:"line",
+    representation:"line",placement,positions:[[0,0,0],[2,0,0]],
+  }]}));
+  const paint=vi.fn<(ghost:(M2Ghost&PreviewFrameV2)|undefined)=>void>();
+  const frame=()=>paint.mock.lastCall?.[0];
+  return {peek,paint,frame};
+}
+
+describe("complete exact text transforms",()=>{
+  it.each([
+    ["Move","Delta=2m,-0.4m,0.3m"], ["Copy","Delta=2m,-0.4m,0.3m"],
+    ["Rotate","Angle=35 Center=0,0,0 Axis=0,0,1"], ["Rotate3D","Angle=35 Center=0,0,0 Axis=1,2,3"],
+    ["Mirror","Point=0,0,0 Normal=1,0,0 Copy=No"], ["Scale","Factor=1.5 Center=0,0,0"],
+    ["Scale1D","Factor=1.7 Center=0,0,0 Axis=1,1,0"], ["Scale2D","Factor=1.5 Center=0,0,0"],
+    ["ScaleNU","Factors=1.5,2,0.8 Center=0,0,0"],
+  ])("%s waits for the actual native frame then writes the identical command once without another Enter",async(name,args)=>{
+    const g=completeTextPreviewFixture(),f=await fixture(WORLD_TOP_CPLANE,false,g);
+    f.selectCurve();const edit=f.tool.explicit(name,args);
+    await vi.waitFor(()=>expect(g.frame()?.rendered).toBeDefined());
+    expect(f.calls).toEqual([]);expect(f.session).toBeNull();
+    g.frame()!.rendered!();await edit;
+    expect(g.peek).toHaveBeenCalledOnce();expect(f.calls.map(r=>r.op)).toEqual(["execute","read"]);
+    expect(f.calls[0].command).toEqual(g.peek.mock.calls[0][1]);
+    expect(g.frame()).toBeUndefined();
+  });
+
+  it("completes the already interpreted world packet when a pane or CPlane changes before its first frame",async()=>{
+    const g=completeTextPreviewFixture(),f=await fixture(WORLD_TOP_CPLANE,false,g);
+    f.selectCurve();const edit=f.tool.explicit("Rotate","Angle=45 Center=0,0,0 Axis=0,0,1");
+    await vi.waitFor(()=>expect(g.frame()?.rendered).toBeDefined());
+    const native=g.frame();f.changePlane();f.tool.reconcile();
+    expect(g.frame()).toBe(native);native!.rendered!();await edit;
+    expect(f.calls.map(r=>r.op)).toEqual(["execute","read"]);
+    expect(f.calls[0].command).toEqual(g.peek.mock.calls[0][1]);
+  });
+
+  it("accepts the original full text when a certified native result is outside the viewport",async()=>{
+    const g=completeTextPreviewFixture(),f=await fixture(WORLD_TOP_CPLANE,false,g);
+    f.selectCurve();const edit=f.tool.explicit("Move","Delta=15m,0,0");
+    await vi.waitFor(()=>expect(g.frame()?.frameUnavailable).toBeDefined());
+    expect(f.calls).toEqual([]);g.frame()!.frameUnavailable!();await edit;
+    expect(f.calls.map(r=>r.op)).toEqual(["execute","read"]);
+  });
+
+  it("keeps existing valid writes usable if a native preview cannot be presented, but Escape retires pending writes",async()=>{
+    const g=completeTextPreviewFixture(),f=await fixture(WORLD_TOP_CPLANE,false,g);
+    f.selectCurve();const edit=f.tool.explicit("Move","Delta=2m,0,0");
+    await vi.waitFor(()=>expect(g.frame()?.rendered).toBeDefined());
+    const first=g.frame()!;f.tool.cancel();first.rendered!();await edit;
+    expect(f.calls).toEqual([]);
+    const off=await fixture(WORLD_TOP_CPLANE,false,{...g,peek:async()=>undefined});off.selectCurve();
+    await off.tool.explicit("Move","Delta=2m,0,0");expect(off.calls.map(r=>r.op)).toEqual(["execute","read"]);
+  });
+
+  it("reads native stationary subsets but requires the entire actual copied destination set",()=>{
+    const transform={kind:"scale",world_pivot:{x:0,y:0,z:0},factors:{x:2,y:2,z:2}};
+    const targets=[{kind:"entity",id:"moving"},{kind:"entity",id:"stationary"}];
+    const plan=m2PreviewPlan({type:"transform_batch",targets,transform})!;
+    expect(m2PreviewIds(plan,{upserted:["moving"],removed:[]})).toEqual(["moving"]);
+    const copies=targets.map((source,i)=>({source,destination:{kind:"entity",entity_id:"copy-"+i,object_id:null}}));
+    const copy=m2PreviewPlan({type:"copy_batch",copies,transform})!;
+    const expected=m2PreviewIds(copy,{removed:[],upserted:["copy-1","copy-0"]})!;
+    expect(expected).toEqual(["copy-1","copy-0"]);
+    expect(m2PreviewRows(copy,expected,expected.map(entityId=>({entityId,display:{kind:"curve",status:"ready"}})))).toBe(true);
+    expect(m2PreviewIds(copy,{removed:[],upserted:["copy-1"]})).toBeUndefined();
   });
 });

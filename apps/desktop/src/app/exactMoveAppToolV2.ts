@@ -1,4 +1,6 @@
-import {createExactAlignAppToolV2} from "./exactAlignAppToolV2";
+import {createExactAlignAppToolV2,type ExactAlignAppPortsV2} from "./exactAlignAppToolV2";
+import {createSplitResultPreviewV2} from "./splitResultPreviewV2";
+import {m2PreviewPlan} from "./m2PreviewV2";
 import type {AlignCommandV2} from "./exactAlignToolV2";
 import {createExactTransformGestureV2,isExactInteractiveTransformV2,sameExactTransformFrameV2,prepareExactExplicitTransformV2,exactBatchTransformCommandV2,resolveExactSubobjectSelectionV2,exactSubobjectTransformCommandV2,type ExactTransformCommandV2} from "./exactTransformGestureV2";
 import {explicitMoveDelta} from "./exactMoveMillimetresV2";
@@ -29,9 +31,13 @@ export type ExactMoveToolPortsV2={
   report:Report;
 };
 
-export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
+export function createExactMoveAppToolV2(ports:()=>ExactAlignAppPortsV2){
   const align=createExactAlignAppToolV2(ports);
   const transform=createExactTransformGestureV2(ports);
+  let pendingExplicit:{current():boolean}|undefined;
+  const explicitPreview=createSplitResultPreviewV2({observeFrame:true,
+    peek:async(...args)=>ports().alignPreview?.peek(...args),paint:ghost=>ports().alignPreview?.paint(ghost)});
+  const clearExplicit=()=>{if(pendingExplicit){pendingExplicit=undefined;explicitPreview.clear();}};
   let waiting:{frame:ExactMoveFrameV2;session:InteractiveSessionState}|undefined;
   const clearWaiting=()=>{
     const previous=waiting;
@@ -67,14 +73,36 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
           :subobject&&exactSubobjectTransformCommandV2(subobject,prepared.transform,prepared.copy);
       }
       if(!command){host.report("info",name+": native destination budget exceeded.");return;}
-      const {documentId,revision}=current.frame;
+      const {documentId,revision}=current.frame,lease={documentId,revision};
+      clearExplicit();
+      let ticket:typeof pendingExplicit;
+      if(selection&&host.alignPreview&&m2PreviewPlan(command)){
+        const next={current(){
+          const p=ports(),now=p.readExplicit?.()??p.read();
+          return pendingExplicit===next&&!p.readSession()&&now?.selection===current.selection&&
+            now.frame.owner===current.frame.owner&&now.frame.documentId===documentId&&now.frame.revision===revision&&
+            now.frame.viewportGeneration===current.frame.viewportGeneration;
+        }};
+        ticket=pendingExplicit=next;
+        // Complete text is already confirmation. Give its native result the
+        // same frame opportunity as a picked edit, then write this exact packet.
+        explicitPreview.confirm(lease,command,[],next.current);
+        await explicitPreview.settled();
+        const frame=explicitPreview.frame();
+        if(next.current()&&frame?.status==="pending")await frame.done;
+        if(!next.current()||frame?.status==="retired"){
+          if(pendingExplicit===next)clearExplicit();
+          return;
+        }
+      }
       try{
-        const result=await host.execute({documentId,revision},command);
+        const result=await host.execute(lease,command);
         if(result.kind==="published")host.report("result","Exact "+name+" complete.");
         else if(result.kind==="rejected")host.report("error",name+": native kernel refused this exact edit ("+(result.message??result.code)+"). No geometry changed.");
         else if(result.kind==="quarantined")host.report("error",name+": kernel result could not be confirmed.");
         else host.report("info",name+": no confirmed change.");
       }catch{host.report("error",name+": kernel result could not be confirmed.");}
+      finally{if(ticket&&pendingExplicit===ticket)clearExplicit();}
     },
     text(raw:string,cursor:CPlanePt){
       if(align.owns())return align.text(raw);
@@ -94,7 +122,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
       return true;
     },
     start(name="Move",options:InteractiveSessionState["options"]={}){
-      const host=ports();
+      const host=ports();clearExplicit();
       if(name==="Align"){if(Object.keys(options).length){host.report("info","Align: choose the alignment mode after confirming the objects.");return;}if(!waiting&&!transform.owns())align.start();return;}
       if(!isExactInteractiveTransformV2(name)|| waiting || transform.owns() || host.readSession())return;
       if(name==="ScaleNU"||name==="Scale3D"){
@@ -121,14 +149,14 @@ export function createExactMoveAppToolV2(ports:()=>ExactMoveToolPortsV2){
         exactTransformPostSelect:waitingCurrent,prompt};
       waiting={frame,session};host.setSession(session);host.report("info",session.prompt);
     },
-    cancel(){align.cancel();clearWaiting();transform.cancel();},
-    reconcile(){align.reconcile();if(waiting&&!waitingCurrent())clearWaiting();transform.reconcile();},
+    cancel(){clearExplicit();align.cancel();clearWaiting();transform.cancel();},
+    reconcile(){if(pendingExplicit&&!pendingExplicit.current())clearExplicit();align.reconcile();if(waiting&&!waitingCurrent())clearWaiting();transform.reconcile();},
     point:transform.point,
   };
   return tool;
 }
 
-export function useExactMoveAppToolV2(ports:ExactMoveToolPortsV2){
+export function useExactMoveAppToolV2(ports:ExactAlignAppPortsV2){
   const live=useRef(ports);live.current=ports;
   const tool=useMemo(()=>createExactMoveAppToolV2(()=>live.current),[]);
   useEffect(()=>live.current.observe(tool.reconcile),[tool]);
