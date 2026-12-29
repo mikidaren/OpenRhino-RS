@@ -78,30 +78,48 @@ function canUseElevator(scope:DirectionScope):boolean {
     !s.sketchPencil && !s.facePlane && !s.exactTransformPostSelect;
 }
 
+export type ViewportElevatorHandle = {
+  active(): boolean;
+  cancel(): boolean;
+  commitDistance(raw: string, units: import("../core/measurement").MeasurementUnit): boolean;
+};
+
 export function createRhinoElevatorLock(){
   let stored:{scope:DirectionScope;base:Pt;axis:Pt}|undefined;
   const clear=()=>{const had=!!stored;stored=undefined;return had;};
+  const makeActive=(base:Pt,axis:Pt)=>({
+    base:[...base] as Pt,
+    axis:[...axis] as Pt,
+    resolve(ray:Ray,gridStep:number,snapPoint?:Pt):Pt|undefined {
+      if(snapPoint&&snapPoint.every(Number.isFinite)){
+        const t=(snapPoint[0]-base[0])*axis[0]+(snapPoint[1]-base[1])*axis[1]+(snapPoint[2]-base[2])*axis[2];
+        return [base[0]+axis[0]*t,base[1]+axis[1]*t,base[2]+axis[2]*t];
+      }
+      return surfaceDistancePoint(base,axis,ray,gridStep)??undefined;
+    },
+    pointAtOffset(offset:number):Pt|undefined {
+      if(!Number.isFinite(offset))return undefined;
+      return [base[0]+axis[0]*offset,base[1]+axis[1]*offset,base[2]+axis[2]*offset];
+    },
+  });
   const active=(scope:DirectionScope|undefined)=>{
     if(!stored)return;
     if(!scope||!sameDirectionScope(stored.scope,scope)||!canUseElevator(scope)||!stored.base.every(Number.isFinite)){
       stored=undefined;return;
     }
-    const base:[number,number,number]=[...stored.base];
-    const axis:[number,number,number]=[...stored.axis];
-    return {
-      base,
-      axis,
-      resolve(ray:Ray,gridStep:number,snapPoint?:Pt):Pt|undefined {
-        if(snapPoint&&snapPoint.every(Number.isFinite)){
-          const t=(snapPoint[0]-base[0])*axis[0]+(snapPoint[1]-base[1])*axis[1]+(snapPoint[2]-base[2])*axis[2];
-          return [base[0]+axis[0]*t,base[1]+axis[1]*t,base[2]+axis[2]*t];
-        }
-        return surfaceDistancePoint(base,axis,ray,gridStep)??undefined;
-      },
-    };
+    return makeActive(stored.base,stored.axis);
+  };
+  const current=(resolveScope:(pane:CameraPreset)=>DirectionScope|undefined)=>{
+    if(!stored)return;
+    const live=resolveScope(stored.scope.pane);
+    if(!live||!sameDirectionScope(stored.scope,live)||!canUseElevator(live)||!stored.base.every(Number.isFinite)){
+      stored=undefined;return;
+    }
+    return {scope:live,...makeActive(stored.base,stored.axis)};
   };
   return {
-    clear,active,
+    clear,active,current,
+    pane:():CameraPreset|undefined=>stored?.scope.pane,
     begin(scope:DirectionScope|undefined,base:Pt) {
       if(!scope||!canUseElevator(scope)||!base.every(Number.isFinite))return false;
       stored={scope,base:[...base],axis:cplaneZAxis(scope.plane)};

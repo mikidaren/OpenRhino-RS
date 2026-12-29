@@ -21,6 +21,7 @@ interface UseInteractiveCommandInputPorts {
   sketchAxisLock: React.MutableRefObject<SketchAxisLock | null>;
   sketchMoveDirection: ReturnType<typeof createSketchMoveDirection>;
   hoverPointRef: React.MutableRefObject<Pt>;
+  viewportElevatorRef?: React.MutableRefObject<import("../../../viewport/rhinoPointModifiers").ViewportElevatorHandle | null>;
   log: (kind: "error" | "command" | "info" | "result", text: string, warnings?: readonly string[] | undefined) => void;
   lang: AppLanguage;
   allMeshesNow: () => TriMeshData[];
@@ -31,7 +32,7 @@ interface UseInteractiveCommandInputPorts {
 export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPorts) {
   const {
     setCursorPos, documentStore, rhinoOptionsRef, setHoverPoint, activeLayerRef, interactiveSessionRef,
-    sketchAxisLock, sketchMoveDirection, hoverPointRef, log, lang, allMeshesNow,
+    sketchAxisLock, sketchMoveDirection, hoverPointRef, viewportElevatorRef, log, lang, allMeshesNow,
     applyInteractiveOutcome, exactTransformText,
   } = ports;
   const getSketchMoveScope = useCallback(() => ({
@@ -53,6 +54,7 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
     (raw: string) => {
   const session = interactiveSessionRef.current;
   if (!session) return;
+  if(viewportElevatorRef?.current?.commitDistance(raw,rhinoOptionsRef.current.units))return;
   if(session.protectedObjectPick){
     if(!raw.trim())session.protectedObjectPick.finish();
     else log("info",session.commandName+": click candidates, then press Enter or Esc.");
@@ -92,7 +94,7 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
   if (scope && outcome.status === "continue") sketchMoveDirection.continue(session, outcome.session, scope);
   applyInteractiveOutcome(outcome);
     },
-    [allMeshesNow, applyInteractiveOutcome, getSketchMoveScope, lang, log, sketchMoveDirection, exactTransformText],
+    [allMeshesNow, applyInteractiveOutcome, getSketchMoveScope, lang, log, sketchMoveDirection, exactTransformText, viewportElevatorRef],
   );
 
   const handleInteractiveOptionClick = useCallback(

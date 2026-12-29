@@ -10,10 +10,12 @@ import { createPointerMove } from "./viewportPointerMove";
 import { createPointerRelease } from "./viewportPointerRelease";
 import { createPointerHover } from "./viewportPointerHover";
 import { withPinnedCurvePoint } from "./viewportPinnedCurvePoint";
+import type { ViewportElevatorHandle } from "./rhinoPointModifiers";
 
 /** Mount once per canvas; pointer capture and release see the same owner and press receipt. */
 export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElement,
-  directionControl?:{current:(()=>boolean)|null}) {
+  directionControl?:{current:(()=>boolean)|null},
+  elevatorControl?:{current:ViewportElevatorHandle|null}) {
   const {
     downInfoRef, pointerOwner, setMarquee, updateControlsEnabled, cancelHandleDrag, cancelFaceDrag,
     canPaintOnlyMarquee, smartTrack, gumballRef, altKeyHeldRef, gumballDraggingRef, latchFaceCopy,
@@ -36,6 +38,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(pointHost, wrap, hover);
   const blueprintPresses = new WeakMap<DownInfo, ReadonlySet<string>>();
   let pressedPreview: ReadonlySet<string> | undefined;
+  let ctrlRegisteredSmartPointId: string | null = null;
   const { onUp, onCancel } = createPointerRelease({
     ...pointHost,
     contextHitAt(x, y, pane, strict, readOnly) {
@@ -44,7 +47,22 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
       if (readOnly && readOnly !== pressedPreview) return {kind:"blocked"};
       return pointHost.contextHitAt(x, y, pane, strict, readOnly);
     },
-  }, wrap, groupClicks, hover.refreshAfterNavigation);
+  }, wrap, groupClicks, hover.refreshAfterNavigation, (pane) => {
+    if (ctrlRegisteredSmartPointId) {
+      smartTrack.removePoint(ctrlRegisteredSmartPointId, pane);
+      ctrlRegisteredSmartPointId = null;
+    }
+  });
+  const elevatorHandle: ViewportElevatorHandle = {
+    active: () => host.hasActiveRhinoElevator?.() ?? false,
+    cancel: () => {
+      if (!clearRhinoElevator()) return false;
+      refreshRhinoPoint();
+      return true;
+    },
+    commitDistance: (raw, units) => host.commitRhinoElevatorDistance?.(raw, units) ?? false,
+  };
+  if (elevatorControl) elevatorControl.current = elevatorHandle;
   const directCopy=installDirectAltCopy(host,wrap);
   const controls=createExactControlPointerV2(host,wrap),review=bindNativeReviewPointer(host,wrap);
   const captureWithControls=(event:PointerEvent)=>{if(!review.down(event)&&!controls.down(event))onDownCapture(event);};
@@ -80,6 +98,11 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const onKeyDownGumballCopy = (e: KeyboardEvent) => {
     /* Q-9B: Esc clears temporary SmartPoints. */
     if (e.key === "Escape") {
+      if (clearRhinoElevator()) {
+        e.preventDefault();
+        refreshRhinoPoint();
+        return;
+      }
       review.cancel();controls.cancel();directCopy.cancel();
       if (downInfoRef.current?.edgeRecords && pointerOwner.cancel("canvas")) {
         downInfoRef.current = null;
@@ -97,7 +120,6 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
       }
       if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
       clearRhinoDirection();
-      if (clearRhinoElevator()) refreshRhinoPoint();
       smartTrack.clearPoints();
       return;
     }
@@ -123,7 +145,9 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     }
     if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
     ctrlKeyHeldRef.current = true;
-    if (!e.repeat) smartTrack.registerHovered();
+    if (!e.repeat && !host.hasActiveRhinoElevator?.()) {
+      ctrlRegisteredSmartPointId = smartTrack.registerHovered() ?? null;
+    }
     if (gumballDraggingRef.current && !e.repeat && !subObjectDragRef.current.copy) {
       setGumballCopy(!gumballCopyRef.current);
     }
@@ -137,6 +161,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     }
     if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
     ctrlKeyHeldRef.current = false;
+    ctrlRegisteredSmartPointId = null;
   };
 
   wrap.addEventListener("contextmenu", onContextMenu);
@@ -211,6 +236,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     wrap.ownerDocument.removeEventListener("visibilitychange",hide);
     setRhinoAlt(false);clearRhinoDirection();
     if(directionControl?.current===claimRhinoDirection)directionControl.current=null;
+    if(elevatorControl?.current===elevatorHandle)elevatorControl.current=null;
     pointerOwner.cancel("canvas");
     finishGripDrag();
     downInfoRef.current = null;
@@ -219,12 +245,12 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   };
 }
 
-export function useViewportPointerFlow(host: PointerFlowHost,directionControl?:{current:(()=>boolean)|null}) {
+export function useViewportPointerFlow(host: PointerFlowHost,directionControl?:{current:(()=>boolean)|null},elevatorControl?:{current:ViewportElevatorHandle|null}) {
   const { canvasWrapRef, axisLock } = host;
   useEffect(() => {
     const wrap = canvasWrapRef.current;
-    if (wrap) return bindViewportPointerFlow(host, wrap,directionControl);
+    if (wrap) return bindViewportPointerFlow(host, wrap,directionControl,elevatorControl);
     // Remaining inputs are live refs or stable host callbacks. Changing the ownership ref retires the prior gesture.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasWrapRef, axisLock,directionControl]);
+  }, [canvasWrapRef, axisLock,directionControl,elevatorControl]);
 }

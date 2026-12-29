@@ -775,6 +775,7 @@ export default function App() {
   const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
   interactiveSessionRef.current = interactiveSession;
   const sketchAxisLock = useRef<SketchAxisLock | null>(null);
+  const viewportElevatorRef=useRef<import("./viewport/rhinoPointModifiers").ViewportElevatorHandle|null>(null);
   const sketchMoveDirection = useMemo(createSketchMoveDirection, []);
   const hoverPointRef = useRef<Pt>([0, 0, 0]);
   hoverPointRef.current = hoverPoint;
@@ -2339,6 +2340,7 @@ export default function App() {
   );
 
   const escapeInteractiveSession = useCallback(() => {
+    if (viewportElevatorRef.current?.cancel()) return;
     const session=interactiveSessionRef.current;
     if (!session?.exactPencilReset?.()) cancelInteractiveSession();
   },[cancelInteractiveSession]);
@@ -2908,7 +2910,7 @@ export default function App() {
   );
   const { handleInteractiveHover, handleInteractiveText, handleInteractiveOptionClick } = useInteractiveCommandInput({
     setCursorPos, documentStore, rhinoOptionsRef, setHoverPoint, activeLayerRef, interactiveSessionRef,
-    sketchAxisLock, sketchMoveDirection, hoverPointRef, log, lang, allMeshesNow,
+    sketchAxisLock, sketchMoveDirection, hoverPointRef, viewportElevatorRef, log, lang, allMeshesNow,
     applyInteractiveOutcome, exactTransformText:exactMove.text,
   });
 
@@ -5525,7 +5527,7 @@ export default function App() {
                     return {lease:packedDxfProofLease(live,curves,ids),curves,hiddenIds:mixedDxfVisibility.current.hidden};
                   },
               }:undefined}
-              assetContext={assetContext} renderCamera={renderCamera} axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
+              assetContext={assetContext} renderCamera={renderCamera} axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} viewportElevatorRef={viewportElevatorRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
               result={rhinoChrome && layoutMode === "split" ? viewportBlueprintResult : result} blueprintPreviewPick={blueprintPreviewPick}
               exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
