@@ -283,6 +283,7 @@ pub fn lint_ifc(source: &str) -> IfcLintReport {
         }
     }
     let context = check_context(&doc, &mut report.issues);
+    let angle_factor=super::import_geometry::declared_angle_factor(&doc,None);
     report.length_scale_m = context.length_factor;
     let rels = check_relations(&doc, &mut report.issues);
     let mut bodyless = BTreeSet::new();
@@ -306,6 +307,7 @@ pub fn lint_ifc(source: &str) -> IfcLintReport {
                 context.length_factor,
                 frame,
                 &context.contexts,
+                angle_factor,
                 &mut report.issues,
             );
             if result.is_some() {

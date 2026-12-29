@@ -3,6 +3,7 @@
 mod advanced;
 mod curve_annotations;
 mod geometry;
+mod analytic_sweep;
 mod import;
 mod import_geometry;
 mod import_legacy;
@@ -131,6 +132,7 @@ pub enum Ifc4GeometryKind {
     FacetedBrep,
     ExtrudedCircle,
     ExtrudedRectangle,
+    ExtrudedProfile,
     Sphere,
     AdvancedBrep,
 }
@@ -548,6 +550,7 @@ pub enum Ifc4OccurrenceProfile {
     CardinalFacets,
     /// Exact planar native face loops, including non-cardinal planes and holes.
     PlanarFacets,
+    AnalyticSweep,
     AdvancedBrep,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -644,6 +647,7 @@ fn write_ifc4_profile(
         ));
     }
     let workbench = workbench_state.is_some();
+    let engineering_frames=workbench || explicit_profiles.is_some_and(|p|p.values().any(|v|matches!(v,Ifc4OccurrenceProfile::PlanarFacets|Ifc4OccurrenceProfile::AnalyticSweep)));
     let annotations = workbench_state.map(|(_, _, a)| a).unwrap_or(&[]);
     if model.spatial.is_empty()
         || (model.occurrences.is_empty() && annotations.is_empty())
@@ -674,7 +678,7 @@ fn write_ifc4_profile(
         register(&mut uuids, &p.uuid)?;
         register(&mut uuids, &p.aggregation_uuid)?;
         string(&p.name)?;
-        frame_mode(p.world_frame, workbench)?;
+        frame_mode(p.world_frame, engineering_frames)?;
         spatial.insert(p.id.as_str(), p);
     }
     for p in &model.spatial {
@@ -689,7 +693,7 @@ fn write_ifc4_profile(
             if spatial_rank(parent.kind) + 1 != spatial_rank(p.kind) {
                 return Err(Ifc4Error::Invalid("incorrect spatial hierarchy"));
             }
-            relative_mode(parent.world_frame, p.world_frame, workbench)?;
+            relative_mode(parent.world_frame, p.world_frame, engineering_frames)?;
         }
     }
     let mut mats = BTreeMap::new();
@@ -722,7 +726,7 @@ fn write_ifc4_profile(
         let storey = spatial.get(a.storey_id.as_str())
             .filter(|s| s.kind == Ifc4SpatialKind::Storey)
             .ok_or(Ifc4Error::Invalid("invalid assembly storey"))?;
-        relative_mode(storey.world_frame, a.world_frame, workbench)?;
+        relative_mode(storey.world_frame, a.world_frame, engineering_frames)?;
         for member in &a.member_uuids {
             let leaf = by_uuid.get(member.as_str()).ok_or(Ifc4Error::Invalid("unknown IFC assembly member"))?;
             if !assembly_member_allowed(a.class, leaf.class, leaf.predefined_type.as_deref())
@@ -763,7 +767,7 @@ fn write_ifc4_profile(
         }
         if let Some(b) = b {
             let frame = member_parent.get(p.uuid.as_str()).map_or(parent.world_frame, |a| a.world_frame);
-            relative_mode(frame, b.placement.frame(), workbench)?;
+            relative_mode(frame, b.placement.frame(), engineering_frames)?;
             selected.insert(p.body_id.0.as_str());
         }
         if let Some(m) = &p.material {
@@ -873,7 +877,7 @@ fn write_ifc4_profile(
         }
     }
     let mut w = Spf::new();
-    let wcs = axis(&mut w, Plane::xy(), workbench)?;
+    let wcs = axis(&mut w, Plane::xy(), engineering_frames)?;
     let ctx = w.entity(
         "IFCGEOMETRICREPRESENTATIONCONTEXT",
         format!("$,'Model',3,1.E-9,{wcs},$"),
@@ -922,8 +926,8 @@ fn write_ifc4_profile(
         let loc = place(
             &mut w,
             parent_location,
-            relative_mode(frame, p.world_frame, workbench)?,
-            workbench,
+            relative_mode(frame, p.world_frame, engineering_frames)?,
+            engineering_frames,
         )?;
         let (key, tail) = spatial_keyword(p.kind);
         let entity = w.entity(
@@ -957,7 +961,7 @@ fn write_ifc4_profile(
     assembly_order.sort_by_key(|a| a.uuid.as_str());
     for a in &assembly_order {
         let (storey, loc, frame) = parents[a.storey_id.as_str()];
-        let placement = place(&mut w, Some(loc), relative_mode(frame, a.world_frame, workbench)?, workbench)?;
+        let placement = place(&mut w, Some(loc), relative_mode(frame, a.world_frame, engineering_frames)?, engineering_frames)?;
         let product = w.entity(
             element_keyword(a.class),
             format!("{},$,{},{},{},{placement},$,$,.{}.",
@@ -978,8 +982,8 @@ fn write_ifc4_profile(
         let body = live[p.body_id.0.as_str()];
         let assembly = member_parent.get(p.uuid.as_str());
         let (parent, loc, frame) = assembly.map_or(parents[p.storey_id.as_str()], |a| assembly_rows[a.uuid.as_str()]);
-        let relative_frame = relative_mode(frame, body.placement.frame(), workbench)?;
-        let placement = place(&mut w, Some(loc), relative_frame, workbench)?;
+        let relative_frame = relative_mode(frame, body.placement.frame(), engineering_frames)?;
+        let placement = place(&mut w, Some(loc), relative_frame, engineering_frames)?;
         let profile = explicit_profiles
             .map(|m| m[&p.body_id])
             .unwrap_or(if advanced {
@@ -1003,6 +1007,7 @@ fn write_ifc4_profile(
                     Ifc4OccurrenceProfile::PlanarFacets => {
                         geometry::emit_workbench_facets(&mut w, body, ctx)?
                     }
+                    Ifc4OccurrenceProfile::AnalyticSweep => analytic_sweep::emit_body(&mut w, body, ctx)?,
                     Ifc4OccurrenceProfile::StrictDefault => geometry::emit_body(&mut w, body, ctx)?,
                 }
             };
@@ -1193,8 +1198,8 @@ fn write_ifc4_profile(
         let location = place(
             &mut w,
             Some(host_place),
-            relative_mode(host_frame, o.body.placement.frame(), workbench)?,
-            workbench,
+            relative_mode(host_frame, o.body.placement.frame(), engineering_frames)?,
+            engineering_frames,
         )?;
         let (rep, _, _) = geometry::emit_body(&mut w, o.body, ctx)?;
         let opening = w.entity(

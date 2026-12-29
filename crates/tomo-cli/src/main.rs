@@ -16,6 +16,7 @@ mod exact_io;
 mod checkpoint_carrier;
 mod ifc_import_cli;
 mod ifc_lint_cli;
+mod native_building_cli;
 mod level_bake;
 mod lint_v2;
 mod make2d;
@@ -193,6 +194,7 @@ fn help_text() -> &'static str {
        tomo3d kernel dwg-import-references <drawing.dwg> (--handles HEX[,HEX...] | --handles-file PATH) --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
        tomo3d kernel dxf-architectural-evidence <drawing.dxf> [--out NEW.json] [--min-x X --min-y Y --max-x X --max-y Y]\n\
        tomo3d kernel dxf-line-loops <drawing.dxf> [--tolerance-mm 1..5] [--layers A,B] [--region N --height-m H --checkpoint-out NEW.json]\n\
+       tomo3d kernel architectural-components <plan.json> --out NEW_DIRECTORY\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--record-offset N --curve-offset N --limit N]\n\
        tomo3d kernel dxf-label-locators <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
        tomo3d kernel dxf-prepare-source-pages <drawing.dxf> --out NEW_DIRECTORY [--units declared|mm|cm|m|in|ft] [--limit N] [--expect-source-sha256 HEX] [--include-ordinary-attributed]\n\
@@ -271,6 +273,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         }
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-architectural-evidence")) => exact_cli::run_dxf_architectural_evidence(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-line-loops")) => exact_cli::run_dxf_line_loops(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("architectural-components")) => native_building_cli::run(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-source-audit")) => exact_cli::run_dxf_source_audit(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-inspect-exact")) => exact_cli::run_dxf_inspect(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("dxf-label-locators")) => exact_cli::run_dxf_label_locators(&rest[1..]),

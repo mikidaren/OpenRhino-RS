@@ -82,6 +82,38 @@ fn check_quantity(source: f64, native: f64) -> R<bool> {
         Err(bad())
     }
 }
+/// Explicit engineering face reconstruction may choose another valid chart
+/// for the same authored rail. Its analytic integral then accumulates
+/// binary64 roundoff in a different order. Keep the inline/strict quantity
+/// contract unchanged; apply only a small relative roundoff budget after a
+/// separate native engineering geometry proof, never a model-unit tolerance.
+fn quantity_agreement(source: f64, native: f64, engineering: bool) -> R<u8> {
+    match check_quantity(source, native) {
+        Ok(true) => Ok(0),
+        Ok(false) => Ok(1),
+        Err(e) => {
+            if engineering && source.is_finite() && native.is_finite()
+                && source > 0. && native > 0.
+                && (source-native).abs() <= (128. * f64::EPSILON) * source.max(native)
+            {
+                Ok(2)
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn engineering_quantity_roundoff_does_not_weaken_strict_admission() {
+    let source = 0.4812750000000016;
+    let reconstructed = 0.4812750000000017;
+    assert_eq!(quantity_agreement(source, reconstructed, true).unwrap(), 2);
+    assert!(quantity_agreement(source, reconstructed, false).is_err());
+    assert!(quantity_agreement(source, reconstructed * 1.000001, true).is_err());
+}
+
 const UNSUPPORTED_SEMANTIC_RECORD: &str = "unverified IFC4 semantic record or relation";
 fn bad() -> Ifc4Error {
     Ifc4Error::Unsupported(UNSUPPORTED_SEMANTIC_RECORD)
@@ -655,12 +687,12 @@ pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
 
 /// Local-file IFC4 may also contain certified non-cardinal planar face
 /// loops (e.g. a sloped roof). Retain the strict import when it succeeds;
-/// only an unproved Body geometry gets a second, exact planar proof.
+/// Unsupported strict source gets a second full native-authored planar proof.
 /// The inline IFC4/legacy readers and their existing contracts are unchanged.
 pub fn read_ifc_local_file(text: &str) -> R<(IfcSourceSchema, Ifc4Import, bool)> {
     match read_ifc_native_source(text) {
         Ok((schema, imported)) => return Ok((schema, imported, false)),
-        Err(Ifc4Error::Unsupported("unproved IFC Body geometry")) => {
+        Err(Ifc4Error::Unsupported(_)) => {
             if let Ok(imported) = read_ifc4_planar_exchange(text) {
                 return Ok((IfcSourceSchema::Ifc4, imported, true));
             }
@@ -701,6 +733,7 @@ fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Imp
         return Err(bad());
     };
     let pr = **pr;
+    let angle_factor=if local {super::import_geometry::declared_angle_factor(&d,Some(pr))} else {Some(1.)};
     let a = row(&d, &mut u, pr, "IFCPROJECT", 9)?;
     let g = common_with_mode(&d, &mut u, a, &mut ids, local)?;
     let mut cad_unit_system = 4;
@@ -996,7 +1029,7 @@ fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Imp
         let body_id = BodyId(format!("{}:{}",d.schema.identity_namespace(),ifc_guid(&uuid)?));
         if occurrences.len() >= MAX_OBJECTS { return Err(Ifc4Error::ResourceLimit); }
         let (body,kind,shape) = if local {
-            super::import_geometry::decode_body_local_source(&d,representation,frame,body_id.clone(),&mut u,length_factor,&contexts)?
+            super::import_geometry::decode_body_local_source_with_angle(&d,representation,frame,body_id.clone(),&mut u,length_factor,&contexts,angle_factor)?
         } else {
             let prod=d.rows.get(&representation).ok_or_else(bad)?;
             if prod.args.len()!=3 {return Err(bad());}
@@ -1278,7 +1311,7 @@ fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Imp
         let representation = rf(&a[6])?;
         let opening_body_id = BodyId(format!("{}:{}",d.schema.identity_namespace(),ifc_guid(&opening_uuid)?));
         let tool = if local {
-            super::import_geometry::decode_body_local_source(&d,representation,frame,opening_body_id.clone(),&mut u,length_factor,&contexts)?.0
+            super::import_geometry::decode_body_local_source_with_angle(&d,representation,frame,opening_body_id.clone(),&mut u,length_factor,&contexts,angle_factor)?.0
         } else {
             let prod=d.rows.get(&representation).ok_or_else(bad)?;
             if prod.args.len()!=3{return Err(bad());}
@@ -1370,11 +1403,11 @@ fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Imp
     // actual net geometry, never against the gross host of a void relation.
     let mut quantities = Vec::new();
     for (i, (volume, area)) in quantities_expected {
-        let mut local = bodies[i].clone();
-        local.placement = RigidPlacement::try_from(Plane::xy()).map_err(|_| bad())?;
+        let mut local_body = bodies[i].clone();
+        local_body.placement = RigidPlacement::try_from(Plane::xy()).map_err(|_| bad())?;
         let native_volume = if volume.is_some() {
             Some(
-                tomo_nurbs::brep::v2::measure::volume_centroid(&local, 1e-9)
+                tomo_nurbs::brep::v2::measure::volume_centroid(&local_body, 1e-9)
                     .map_err(|_| bad())?
                     .volume,
             )
@@ -1382,30 +1415,30 @@ fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Imp
             None
         };
         let native_area = if area.is_some() {
-            Some(measure(&local).map_err(|_| bad())?.area)
+            Some(measure(&local_body).map_err(|_| bad())?.area)
         } else {
             None
         };
-        let vol_exact = volume
+        let vol_agreement = volume
             .zip(native_volume)
-            .map(|(x, y)| check_quantity(x, y))
+            .map(|(x, y)| quantity_agreement(x, y, workbench || local))
             .transpose()?
-            .unwrap_or(true);
-        let area_exact = area
+            .unwrap_or(0);
+        let area_agreement = area
             .zip(native_area)
-            .map(|(x, y)| check_quantity(x, y))
+            .map(|(x, y)| quantity_agreement(x, y, workbench || local))
             .transpose()?
-            .unwrap_or(true);
+            .unwrap_or(0);
         quantities.push(Ifc4ImportedQuantity {
             body_id: bodies[i].id.clone(),
             source_volume_m3: volume,
             source_surface_area_m2: area,
             native_volume_m3: native_volume,
             native_surface_area_m2: native_area,
-            method: if vol_exact && area_exact {
-                "exact_binary64"
-            } else {
-                "canonical_15_significant_decimal"
+            method: match vol_agreement.max(area_agreement) {
+                0 => "exact_binary64",
+                1 => "canonical_15_significant_decimal",
+                _ => "engineering_binary64_roundoff",
             },
         });
     }

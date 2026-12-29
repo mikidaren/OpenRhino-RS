@@ -17,7 +17,7 @@ import ifcopenshell.validate as V
 import ifcopenshell.util.shape as S
 import ifcopenshell.util.unit as U
 
-def inspect(path):
+def inspect(path, linear_deflection=None, angular_deflection=None):
     start=time.perf_counter()
     original=path.read_bytes()
     logger=V.json_logger()
@@ -30,7 +30,8 @@ def inspect(path):
     try:
         f=I.open(str(path))
     except Exception as exc:
-        return {"schema_diagnostics":len(logger.statements),"issues":[{"code":"parse", "detail":str(exc)}]}
+        return {"linear_deflection_m":opts.get("mesher-linear-deflection"),"angular_deflection_rad":opts.get("mesher-angular-deflection"),
+            "schema_diagnostics":len(logger.statements),"issues":[{"code":"parse", "detail":str(exc)}]}
     if f.schema not in ("IFC4","IFC2X3"):
         issue("schema_outside_profile",None,f.schema)
     projects=f.by_type("IfcProject")
@@ -93,6 +94,8 @@ def inspect(path):
     opts.set("use-world-coords",True)
     opts.set("convert-back-units",False)
     opts.set("weld-vertices",True)
+    if linear_deflection is not None: opts.set("mesher-linear-deflection",linear_deflection)
+    if angular_deflection is not None: opts.set("mesher-angular-deflection",angular_deflection)
     shapes=[]
     counts=collections.Counter()
     products=f.by_type("IfcElement")
@@ -149,6 +152,7 @@ def inspect(path):
             issue("external_geometry_unverified",e,str(exc))
     assert path.read_bytes()==original
     return {"schema":f.schema,"oracle":I.version,"bytes":len(original),"sha256":hashlib.sha256(original).hexdigest(),
+            "linear_deflection_m":opts.get("mesher-linear-deflection"),"angular_deflection_rad":opts.get("mesher-angular-deflection"),
             "schema_diagnostics":len(logger.statements),"schema_examples":[str(s.get("message",s)) for s in logger.statements[:5]],
             "length_scale":unit,"product_counts":counts,"represented_assembly_parents":represented_parents,
             "closed_realized_shapes":len(shapes),"shapes":shapes,"issues":issues,"seconds":time.perf_counter()-start}
@@ -157,8 +161,10 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("file",type=Path)
     p.add_argument("--expect",help="Expected engineering-profile code, or clean")
+    p.add_argument("--linear-deflection",type=float,help="External triangulated witness deflection in metres")
+    p.add_argument("--angular-deflection",type=float,help="External triangulated witness angular deflection in radians")
     a=p.parse_args()
-    result=inspect(a.file)
+    result=inspect(a.file,a.linear_deflection,a.angular_deflection)
     print(json.dumps(result,indent=2,default=str))
     if a.expect=="clean":
         assert not result["issues"] and result["schema_diagnostics"]==0
