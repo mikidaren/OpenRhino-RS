@@ -11,7 +11,8 @@ import { sceneAtmosphere } from "./sequence";
 import { Batch } from "./Batch";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
-import { SkyControls, useHdri, restoreEnvironment } from "../viewport/hdri";
+import { RenderSky } from "./RenderSky";
+import { useHdri, restoreEnvironment } from "../viewport/hdri";
 import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
 import {SafeFrame,Output} from "./Output";
 import {aspectOf} from "./frame";
@@ -417,7 +418,7 @@ export default function RenderPane({
                 {slider("EV", "ev", -3, 3, 0.1)}
                 {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
                 {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
-                <SkyControls zh={zh} />
+                <RenderSky zh={zh} sky={sky} visible={visible} />
                 <AtmospherePanel zh={zh} value={atmosphere} edit={grade}
                   apply={({sky, atmosphere, ...sun}) => {
                     set(old => ({...old, ...sun}));
