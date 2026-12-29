@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { frame, aspectOf, formats } from "./frame";
 import "./output.css";
 
-export function SafeFrame({ format }: { format: string }) {
+export function SafeFrame({ format, children }: { format: string; children?: React.ReactNode }) {
   const node = useRef<HTMLDivElement>(null);
   const [aspect, resize] = useState(1);
   useEffect(() => {
@@ -15,8 +15,8 @@ export function SafeFrame({ format }: { format: string }) {
   const { x, y } = frame(aspect, aspectOf(format));
   return (
     <div className="tr-mask" ref={node} aria-hidden="true">
-      <div style={{ width: x * 100 + "%", height: y * 100 + "%" }}>
-        <small>{format}</small>
+      <div style={{ position:"relative", width: x * 100 + "%", height: y * 100 + "%" }}>
+        {format && <small>{format}</small>}{children}
       </div>
     </div>
   );

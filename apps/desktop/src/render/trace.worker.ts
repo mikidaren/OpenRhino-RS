@@ -2,6 +2,7 @@ import type { DetailLayers } from "../materials/detailLayers";
 import type { TraceInput } from "./trace";
 
 type Still = {
+  set_frame(params: Float32Array, sky: Uint8Array, stride: number): void;
   set_transparent(enabled: boolean): void;
   set_fixtures(rows: Float32Array): void;
   grade(values: Float32Array): void;
@@ -20,6 +21,7 @@ self.onmessage = async ({
 }: {
   data: {
     input?: TraceInput;
+    frame?: Pick<TraceInput, "params"|"grading"|"fixtures"|"stride"|"sky">;
     detail?: DetailLayers;
     start: number;
     rows: number;
@@ -30,6 +32,13 @@ self.onmessage = async ({
 }) => {
   const { input, start, rows } = data;
   try {
+    if (data.frame) {
+      const { params, sky, stride, grading, fixtures } = data.frame;
+      renderer.set_frame(params, sky, stride);
+      renderer.set_transparent(data.transparent);
+      renderer.grade(grading);
+      renderer.set_fixtures(fixtures);
+    }
     if (input) {
       const api: Module = await import(/* @vite-ignore */ input.url);
       await api.default();

@@ -49,6 +49,11 @@ export function renderPacket(id: number, input: TraceInput, pass: Pass, upload: 
 
 type Strip = (first: number, rows: number, bytes: Uint8Array<ArrayBuffer>) => void;
 
+export function sameGeometry(a: TraceInput, b: TraceInput) {
+  return a.vertices === b.vertices && a.tiles === b.tiles && a.placements === b.placements &&
+    a.atlas === b.atlas && a.emission === b.emission && a.assetBase === b.assetBase;
+}
+
 export class NativeTrace {
   private previous?: TraceInput;
   private id?: number;
@@ -67,14 +72,7 @@ export class NativeTrace {
     if (!isTauri() || this.unavailable) return;
     signal.throwIfAborted();
     const prior = this.previous;
-    const upload =
-      !prior ||
-      prior.vertices !== input.vertices ||
-      prior.tiles !== input.tiles ||
-      prior.placements !== input.placements ||
-      prior.atlas !== input.atlas ||
-      prior.emission !== input.emission ||
-      prior.assetBase !== input.assetBase;
+    const upload = !prior || !sameGeometry(prior, input);
     const abort = () => void this.close();
     try {
       const detail = upload ? await detailLayers(input.tiles) : undefined;
@@ -94,7 +92,7 @@ export class NativeTrace {
         const bytes = new Uint8Array(data, 8);
         if (!rows) {
           if (completed !== input.height) throw Error("Incomplete native frame");
-          this.previous = input;
+          this.previous = { ...input };
           return bytes;
         }
         strip(first, rows, bytes);

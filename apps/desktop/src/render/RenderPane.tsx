@@ -3,7 +3,9 @@ import { remember, type StillRecord } from "./history";
 import { useLightEditor } from "./LightEditor";
 import { packFixtures } from "./fixtures";
 import { useSurfaceRuler } from "./SurfaceRuler";
-import { neutral } from "./atmosphere";
+import { RegionBox, meter, type Region } from "./Region";
+import { PreviewSession } from "./trace";
+import { neutral, type Atmosphere } from "./atmosphere";
 import { AtmospherePanel } from "./AtmospherePanel";
 import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
@@ -84,7 +86,7 @@ export default function RenderPane({
   const [asset,selectAsset]=useState<{asset:string;zone:number;id:string}>();
   const [hit, select] = useState<Hit>();
   const [scope, applyTo] = useState("shared");
-  const [atmosphere, grade] = useState(neutral);
+  const [atmosphere, grade] = useState<Atmosphere>(neutral);
   const metres = assetContext?.unit ?? 1;
   useEffect(() => studio?.setAtmosphere(atmosphere, metres), [studio, atmosphere, metres]);
   const [params, set] = useState(defaults);
@@ -211,6 +213,14 @@ export default function RenderPane({
   const [percent, progress] = useState<number | null>(null);
   const [history, record] = useState<StillRecord[]>([]);
   const [compare, comparing] = useState(false);
+  const [region, selectRegion] = useState<Region>();
+  const [drawing, drawRegion] = useState(false);
+  const [session] = useState(() => new PreviewSession());
+  useEffect(() => {
+    selectRegion(undefined);
+    drawRegion(false);
+    return () => { job.current?.abort(); void session.close(); };
+  }, [session, view?.documentId, format, width, trace]);
   const serial = useRef(0);
   const job = useRef<AbortController>();
   useEffect(() => {
@@ -232,11 +242,19 @@ export default function RenderPane({
       await studio!.setAtlas(await finishAtlas());
       const ratio=aspectOf(format);
       current.signal.throwIfAborted();
-      const image = trace
-        ? tracePng(studio!.snapshot(width,ratio), current.signal, progress,{spp,denoise,transparent,preview:preview.current!})
+      const input = trace ? studio!.snapshot(width,ratio) : undefined;
+      const projection = input && JSON.stringify([width,input.height,transparent,...input.params.slice(0,16)]);
+      const base = history.find(h => h.projection === projection && h.trace);
+      if (trace && region && !base) {
+        api.report(t("机位或画幅已变，请清除框选并先出整图", "Camera or frame changed. Clear region and render a full still."));
+        return;
+      }
+      const patch = base && region ? {region, base: base.png} : undefined;
+      const image = input
+        ? tracePng(input, current.signal, progress,{patch,session,spp,denoise,transparent,preview:preview.current!})
         : studio!.png(width,ratio,current.signal);
       const frame = {
-        id: ++serial.current, documentId: view?.documentId, revision: view?.revision,
+        projection, id: ++serial.current, documentId: view?.documentId, revision: view?.revision,
         visibility: structuredClone(sceneVisibility), hidden: [...hidden],
         camera: studio!.shot(), format, sky, trace, atmosphere: { ...atmosphere },
         matrix: studio!.current.projectionMatrix.clone().multiply(studio!.current.matrixWorldInverse).toArray(),
@@ -351,7 +369,7 @@ export default function RenderPane({
         <button disabled={!studio || !!error || compare} onClick={download}>
           {percent === null
             ? trace
-              ? t("光追 PNG", "Trace PNG")
+              ? region ? t("局部重渲", "Render region") : t("光追 PNG", "Trace PNG")
               : "↓ PNG"
             : t("取消 ", "Cancel ") + percent + "%"}
         </button>
@@ -396,7 +414,11 @@ export default function RenderPane({
         />
         {compare && history.length > 0 && <Comparison frames={history} zh={zh} report={api.report}
           close={() => comparing(false)} />}
-        {format&&<SafeFrame format={format}/>}
+        {(format || drawing || region) && <SafeFrame format={format}>
+          <RegionBox value={region} select={drawing} change={r => { selectRegion(r); drawRegion(false); }}/>
+        </SafeFrame>}
+        {(region || drawing) && <button style={{position:"absolute",left:10,bottom:10}}
+          onClick={() => {selectRegion(undefined); drawRegion(false);}}>{t("清除框选","Clear region")}</button>}
         <div className="tr-progress" hidden={percent===null}>
           <header><span>{t("路径追踪","Path tracing")} · {percent}%</span>
           <button onClick={()=>job.current?.abort()}>{t("取消出图","Cancel render")}</button></header>
@@ -416,6 +438,13 @@ export default function RenderPane({
                 {fixtures.panel}
                 <b>{t("日照与环境", "Sun & environment")}</b>
                 {slider("EV", "ev", -3, 3, 0.1)}
+                <button disabled={!studio} onClick={() => meter(studio!).then(ev => set(old => ({...old, ev}))).catch(e => api.report(String(e)))}>
+                  {t("自动曝光 · 测光并锁定","Auto exposure · meter & lock")}
+                </button>
+                <RenderNumber label={t("高光压缩 %","Highlights %")} zh={zh} min={0} max={100} initial={0} step={1}
+                  value={atmosphere.highlights ?? 0} change={highlights => grade(old => ({...old, highlights}))}/>
+                <RenderNumber label={t("饰面微倒角 mm","Edge bevel mm")} zh={zh} min={0} max={10} initial={0} step={0.5}
+                  value={atmosphere.edgeBevelMm ?? 0} change={edgeBevelMm => grade(old => ({...old, edgeBevelMm}))}/>
                 {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
                 {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
                 <RenderSky zh={zh} sky={sky} visible={visible} />
@@ -435,6 +464,10 @@ export default function RenderPane({
                   <input type="checkbox" checked={trace} onChange={(e) => setTrace(e.target.checked)} />
                   {t("静帧路径追踪 · CPU", "Path-traced still · CPU")}
                 </label>
+                {trace && <button disabled={!history.some(h => h.trace) || percent !== null}
+                  onClick={() => { show(null); walking(false); drawRegion(true); }}>
+                  {t("框选重渲 · 先出整图","Region · render a full still first")}
+                </button>}
                 <Output transparent={transparent} setTransparent={setTransparent} zh={zh} format={format} change={frame} trace={trace} spp={spp} samples={samples} denoise={denoise} filter={filter}/>
                 {split && sync ? (
                   <p>{t("同步中，关闭同步可调焦距", "Unlink to change lens")}</p>

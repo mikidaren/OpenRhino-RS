@@ -34,8 +34,9 @@ impl Still {
         if stopped() {
             return false;
         }
-        let count = limit.clamp(1, workers()).min(self.height);
-        let rows = self.height.div_ceil(count.max(1)).clamp(1, 32);
+        let height = match pass { Pass::Color { .. } => self.region[3], Pass::Guides { .. } => self.height };
+        let count = limit.clamp(1, workers()).min(height);
+        let rows = height.div_ceil(count.max(1)).clamp(1, 32);
         let next = AtomicUsize::new(0);
         let (tx, rx) = sync_channel(count);
         thread::scope(|scope| {
@@ -45,10 +46,10 @@ impl Still {
                 scope.spawn(move || {
                     while !stopped() {
                         let first = next.fetch_add(rows, Ordering::Relaxed);
-                        if first >= self.height {
+                        if first >= height {
                             break;
                         }
-                        let rows = rows.min(self.height - first);
+                        let rows = rows.min(height - first);
                         let result = match pass {
                             Pass::Color { spp, denoise } => {
                                 self.strip_until(first, rows, spp, denoise, stopped)
@@ -154,6 +155,28 @@ mod tests {
     }
 
     #[test]
+    fn region_matches_full_frame_including_denoise_halo_and_image_corners() {
+        let mut still = pavilion(49, 39);
+        for denoise in [true, false] {
+            still.region = [0,0,49,39];
+            let full = still.strip(0, 39, 4, denoise);
+            for [x,y,w,h] in [[9,11,23,19],[0,0,2,3],[45,35,4,4]] {
+                still.region = [x,y,w,h];
+                let mut seen = 0;
+                assert!(still.render_strips(Pass::Color {spp:4,denoise}, workers(),
+                    &AtomicBool::new(false), |s| {
+                        for (row, bytes) in s.bytes.chunks_exact(w*4).enumerate() {
+                            let start = ((y+s.first+row)*49+x)*4;
+                            assert_eq!(bytes, &full[start..start+w*4]);
+                            seen += 1;
+                        }
+                    }));
+                assert_eq!(seen,h);
+            }
+        }
+    }
+
+    #[test]
     fn uneven_strips_match_serial_reference_for_every_channel() {
         let still = pavilion(31, 37);
         let ids = [0x112233, 0x445566, 0x778899, 0xaabbcc];
@@ -209,24 +232,5 @@ mod tests {
             bytes
         };
         assert_eq!(run(1), run(workers()));
-    }
-}
-
-impl Still {
-    /// Switch cameras without rebuilding the acceleration structure or texture layers.
-    pub fn set_frame(&mut self, params: &[f32], sky: Vec<u8>, stride: usize) {
-        let sky = if sky.is_empty() {
-            std::mem::take(&mut self.sky)
-        } else {
-            sky
-        };
-        let mut frame = Self::new(&[], sky, stride, params);
-        std::mem::swap(&mut self.scene, &mut frame.scene);
-        frame.asset_base = self.asset_base;
-        frame.atlas = std::mem::take(&mut self.atlas);
-        frame.tiles = std::mem::take(&mut self.tiles);
-        frame.detail = std::mem::take(&mut self.detail);
-        frame.emitters = std::mem::take(&mut self.emitters);
-        *self = frame;
     }
 }
