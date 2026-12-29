@@ -5158,7 +5158,7 @@ export default function App() {
         setClippingSections(list=>list.map(s=>({...s,enabled:sections.enabled[s.id]??s.enabled})));
       }
     }});
-  const bimVisibility=useMemo(()=>bim.visibility(scenes.visibility),[bim.visibility,scenes.visibility]);
+  const bimVisibility=useMemo(()=>bim.visibility(scenes.visibility),[bim.visibility,scenes.visibility]),modelVisibility=useMemo(()=>bim.comparison.mount?{...bimVisibility,mountDisplay:bim.comparison.mount}:bimVisibility,[bimVisibility,bim.comparison.mount]);
   const viewportHiddenIds = useMemo(()=>Array.from(new Set([...scenes.hidden.meshes,...deletedMeshIds])),[scenes.hidden.meshes,deletedMeshIds]);
   const archPropsMapComplete = useMemo(() => {
     const next: Record<string, ArchObjectProps> = { ...archPropsMap };
@@ -5537,7 +5537,7 @@ export default function App() {
               cameraPreset={cameraPreset}
               viewportLayout={viewportLayout} showRhinoCameraGuide={rhinoChrome&&showRhinoCameraGuide}
               hiddenMeshIds={viewportHiddenIds}
-              sceneVisibility={bimVisibility} hiddenCurveIds={scenes.hidden.curves}
+              sceneVisibility={modelVisibility} hiddenCurveIds={scenes.hidden.curves}
               lockedMeshIds={transientMesh||result?.exactBlueprint ? [...lockedMeshIds,...(transientMesh?[transientMesh.id]:[]),...(result?.exactBlueprint?result.meshes.map(m=>m.id):[])] : lockedMeshIds}
               lockedCurveIds={lockedCurveIds}
               selectedMeshIds={edgeFilter.session ? (edgeFilter.session.snapshot ? [] : [...edgeFilter.session.cages.keys()]) : selectedMeshIds}

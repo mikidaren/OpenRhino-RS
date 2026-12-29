@@ -1,3 +1,48 @@
+.bim-compare {
+  margin-block: 4px;
+  overflow-wrap: anywhere;
+}
+.bim-compare button {
+  background: #34373d;
+}
+.bim-compare .bim-row {
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.bim-compare input[type="range"] {
+  flex: 1;
+  min-width: 38px;
+  accent-color: #8ca5b7;
+}
+.bim-table {
+  max-height: 23vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.bim-table table {
+  width: 100%;
+  font-size: var(--ui-fs-meta, 11px);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  border-collapse: collapse;
+}
+.bim-table th {
+  position: sticky;
+  top: 0;
+  background: #32353a;
+}
+.bim-table td,
+.bim-table th {
+  padding: 3px;
+  border-bottom: 1px solid #414347;
+}
+.bim-table td:first-child {
+  text-align: left;
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .bim-tree {
   color: #d5d7db;
   background: #25262a;
