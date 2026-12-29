@@ -313,11 +313,20 @@ pub fn inspect_dxf_source_audit_page(
     offset: usize,
     limit: usize,
 ) -> A<DxfSourceAuditPage> {
-    let window = Window::new(offset, limit)?;
     check_input(input)?;
-    let mut report = inspect_exact_dxf_geometry(input, policy)?;
+    inspect_dxf_source_audit_page_local(&strict_dxf_text(input)?, policy, offset, limit)
+}
+
+pub fn inspect_dxf_source_audit_page_local(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+) -> A<DxfSourceAuditPage> {
+    let window = Window::new(offset, limit)?;
+    let mut report = inspect_exact_dxf_geometry_local(source, policy)?;
     report.curves = Vec::new(); // the source ledger only needs dispositions
-    let (report, inserts, annotations) = audit_window(input, &report, window)?;
+    let (report, inserts, annotations) = audit_window(source, &report, window)?;
     Ok(DxfSourceAuditPage {
         schema: "tomo.dxf.source-audit-page/1",
         page_offset: offset,
@@ -331,9 +340,13 @@ pub fn inspect_dxf_source_audit_page(
 
 pub fn inspect_dxf_source_audit(input: &[u8], policy: ExactDxfUnitPolicy) -> A<DxfSourceAuditV1> {
     check_input(input)?;
-    let mut report = inspect_exact_dxf_geometry(input, policy)?;
+    inspect_dxf_source_audit_local(&strict_dxf_text(input)?, policy)
+}
+
+pub fn inspect_dxf_source_audit_local(source: &LocalDxfText<'_>, policy: ExactDxfUnitPolicy) -> A<DxfSourceAuditV1> {
+    let mut report = inspect_exact_dxf_geometry_local(source, policy)?;
     report.curves = Vec::new();
-    audit_from_report(input, &report)
+    audit_from_report(source, &report)
 }
 
 /// One exact traversal of the same immutable source byte buffer, retaining
@@ -347,8 +360,19 @@ pub fn inspect_reviewed_with_source_evidence(
     DxfSourceAuditV1,
 )> {
     check_input(input)?;
-    let (report, excluded) = inspect_exact_dxf_for_review(input, policy)?;
-    let audit = audit_from_report(input, &report)?;
+    inspect_reviewed_with_source_evidence_local(&strict_dxf_text(input)?, policy)
+}
+
+pub fn inspect_reviewed_with_source_evidence_local(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+) -> A<(
+    ExactDxfProfileReport,
+    Vec<ExactDxfExcludedBlock>,
+    DxfSourceAuditV1,
+)> {
+    let (report, excluded) = inspect_exact_dxf_for_review_local(source, policy)?;
+    let audit = audit_from_report(source, &report)?;
     Ok((report, excluded, audit))
 }
 /// Explicit reviewed-only curve expansion, using checked physical source
@@ -362,17 +386,28 @@ pub fn inspect_reviewed_attributed_with_source_evidence(
     DxfSourceAuditV1,
 )> {
     check_input(input)?;
+    inspect_reviewed_attributed_with_source_evidence_local(&strict_dxf_text(input)?, policy)
+}
+
+pub fn inspect_reviewed_attributed_with_source_evidence_local(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+) -> A<(
+    ExactDxfProfileReport,
+    Vec<ExactDxfExcludedBlock>,
+    DxfSourceAuditV1,
+)> {
     let inserts = {
-        let mut old = inspect_exact_dxf_geometry(input, policy)?;
+        let mut old = inspect_exact_dxf_geometry_local(source, policy)?;
         old.curves = Vec::new();
-        audit_from_report(input, &old)?.attributed_root_inserts
+        audit_from_report(source, &old)?.attributed_root_inserts
     };
-    let (report, excluded) = inspect_profile(input, policy, true, &inserts)?;
-    let audit = audit_from_report(input, &report)?;
+    let (report, excluded) = inspect_profile_impl(source, policy, true, &inserts, false)?;
+    let audit = audit_from_report(source, &report)?;
     Ok((report, excluded, audit))
 }
-fn audit_from_report(input: &[u8], report: &ExactDxfProfileReport) -> A<DxfSourceAuditV1> {
-    audit_window(input, report, Window::ALL).map(|(report, _, _)| report)
+fn audit_from_report(source: &LocalDxfText<'_>, report: &ExactDxfProfileReport) -> A<DxfSourceAuditV1> {
+    audit_window(source, report, Window::ALL).map(|(report, _, _)| report)
 }
 
 fn is_annotation(kind: &str) -> bool {
@@ -387,11 +422,11 @@ fn raw_payload_charge(raw: &[TextPair<'_>], lines: &[&str]) -> A<usize> {
 }
 
 fn audit_window(
-    input: &[u8],
+    source: &LocalDxfText<'_>,
     report: &ExactDxfProfileReport,
     window: Window,
 ) -> A<(DxfSourceAuditV1, usize, usize)> {
-    let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
+    let text = source.text();
     let lines: Vec<_> = text.lines().collect();
     let pairs = profile_text_pairs(text)?;
     let ss = sections(&pairs)?;
@@ -557,7 +592,7 @@ fn audit_window(
     }
     Ok((DxfSourceAuditV1 {
         schema: "tomo.dxf.source-audit/1",
-        source_bytes: input.len(),
+        source_bytes: source.original_bytes().len(),
         source_insunits: report.source_insunits,
         resolved_units: report.resolved_units,
         metres_per_source_unit: report.metres_per_source_unit,
