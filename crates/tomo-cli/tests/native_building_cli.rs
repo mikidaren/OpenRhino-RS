@@ -79,7 +79,7 @@ fn stair(n: usize) -> Value {
         let id = format!("stair-{n}-flight-{i}");
         let [x, y] = xy([2.7 * i as f64, 0.]);
         flights.push(json!({"body_id":id,"start":[x,y,0.125+0.865*i as f64],
-            "heading":[c,s],"width":[1.1,1.35,1.25][i],"steps":5,"rise":0.173,"tread":0.27,"waist_thickness":0.19}));
+            "heading":[c,s],"width":([1.1,1.35,1.25][i]),"steps":5,"rise":0.173,"tread":0.27,"waist_thickness":0.19}));
         occurrences.push(occurrence(
             &id,
             base + 1 + i as u64,
@@ -92,7 +92,7 @@ fn stair(n: usize) -> Value {
             let a = 2.7 * i as f64 + 1.35;
             let b = 2.7 * (i + 1) as f64;
             landings.push(
-                json!({"body_id":id,"outline":[[a,0.],[b,0.],[b,1.55],[a,1.55]].map(xy),
+                json!({"body_id":id,"outline":([[a,0.],[b,0.],[b,1.55],[a,1.55]].map(xy)),
                 "elevation":0.125+0.865*(i+1) as f64,"thickness":0.23}),
             );
             occurrences.push(occurrence(
@@ -105,7 +105,7 @@ fn stair(n: usize) -> Value {
         }
     }
     let mut assembly = json!({"uuid":uuid(base),"name":format!("Independent stair {n}"),
-        "class":"stair","predefined_type":["STRAIGHT_RUN_STAIR","TWO_STRAIGHT_RUN_STAIR","USERDEFINED"][n-1],
+        "class":"stair","predefined_type":(["STRAIGHT_RUN_STAIR","TWO_STRAIGHT_RUN_STAIR","USERDEFINED"][n-1]),
         "storey_id":"level","world_frame":frame(0.15,y0,0.125),
         "containment_uuid":uuid(5000+base),"aggregation_uuid":uuid(6000+base),
         "member_uuids":occurrences.iter().map(|o|o["uuid"].clone()).collect::<Vec<_>>()});
