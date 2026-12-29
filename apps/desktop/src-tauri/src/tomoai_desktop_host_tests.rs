@@ -728,3 +728,14 @@ fn dxf_case_progress_only_exposes_known_partial_state_and_receipt_count() {
 
 #[path = "tomoai_desktop_dual_dxf_e2e_tests.rs"]
 mod dual_dxf_e2e_tests;
+
+
+// Generic owner-registry lifecycle; each fixture exercises the actual host.
+#[path = "tomoai_desktop_manual_ai_selected_test.rs"]
+mod manual_ai_selected;
+#[path = "tomoai_desktop_continued_model_test.rs"]
+mod continued_model;
+#[path = "tomoai_desktop_manual_ai_oracle.rs"]
+mod manual_ai_oracle;
+#[path = "tomoai_desktop_manual_ai_cold_test.rs"]
+mod manual_ai_cold;
