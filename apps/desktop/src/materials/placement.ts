@@ -16,7 +16,7 @@ export function fromEdge(origin: [number, number], end: [number, number], aspect
   const dx = end[0] - origin[0],
     dy = end[1] - origin[1];
   const width = Math.hypot(dx, dy);
-  if (!width) throw new RangeError("Pick two distinct points");
+  if (!width || !Number.isFinite(aspect) || aspect === 0) throw new RangeError("Pick two distinct points");
   return { origin, width, height: width / aspect, angle: Math.atan2(dy, dx) };
 }
 
@@ -25,7 +25,9 @@ export function projection({
   placement,
   metresPerUnit = 1,
 }: Pick<PlacedFinish, "metres" | "placement" | "metresPerUnit">) {
-  if (!placement) return new Matrix3().makeScale(metresPerUnit / metres, metresPerUnit / metres);
+  const safeMetres = Number.isFinite(metres) && metres !== 0 ? metres : 1;
+  const safeMetresPerUnit = Number.isFinite(metresPerUnit) && metresPerUnit !== 0 ? metresPerUnit : 1;
+  if (!placement) return new Matrix3().makeScale(safeMetresPerUnit / safeMetres, safeMetresPerUnit / safeMetres);
   const {
     width,
     height,
@@ -34,11 +36,13 @@ export function projection({
     flipU,
     flipV,
   } = placement;
-  const u = (flipU ? -1 : 1) / width,
-    v = (flipV ? -1 : 1) / height;
+  const safeWidth = Number.isFinite(width) && width !== 0 ? width : 1;
+  const safeHeight = Number.isFinite(height) && height !== 0 ? height : 1;
+  const u = (flipU ? -1 : 1) / safeWidth,
+    v = (flipV ? -1 : 1) / safeHeight;
   const c = Math.cos(angle),
     s = Math.sin(angle);
-  const scale = new Matrix3().makeScale(metresPerUnit, metresPerUnit);
+  const scale = new Matrix3().makeScale(safeMetresPerUnit, safeMetresPerUnit);
   return new Matrix3()
     .set(c * u, s * u, -(x * c + y * s) * u, -s * v, c * v, (x * s - y * c) * v, 0, 0, 1)
     .multiply(scale);

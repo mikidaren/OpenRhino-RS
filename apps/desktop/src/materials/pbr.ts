@@ -16,6 +16,7 @@ const patterns: Record<Channel, RegExp> = {
 export const directX = (file?: File) => /directx|dx/i.test(file?.name ?? "");
 export function assignPbr(files: File[]) {
   const maps: Assignment = {};
+  if (!Array.isArray(files)) return maps;
   for (const file of files) {
     const tokens = file.name.toLowerCase().replace(/ambient[ _-]occlusion/, "ambientocclusion").replace(/\.[^.]+$/, "").split(/[_. -]+/);
     for (const channel of channels) {
@@ -48,7 +49,9 @@ export function composePbr(color: Uint8ClampedArray, maps: Partial<Record<Channe
 }
 
 export async function makePbr(files: Assignment, width: number, height: number, dx: boolean) {
-  const base = files.color!;
+  if (!files?.color) throw new Error("Base color map required");
+  if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) throw new Error("Invalid PBR size");
+  const base = files.color;
   const image = await createImageBitmap(base);
   const canvas = document.createElement("canvas");
   const scale = Math.min(1, 2048 / Math.max(image.width, image.height));

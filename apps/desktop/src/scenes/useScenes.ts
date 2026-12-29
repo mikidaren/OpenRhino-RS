@@ -42,14 +42,22 @@ const defaults = { duration: 1.5, dwell: 1, loop: false, motion: true, cards: tr
 export type Scenes = ReturnType<typeof useScenes>;
 export function useScenes(o: Inputs) {
   const { views, zh, graph } = o;
-  const [prefs, setPrefs] = useState<typeof defaults>(() => ({
-    ...defaults,
-    ...JSON.parse(localStorage.getItem(prefKey) ?? "{}"),
-  }));
+  const [prefs, setPrefs] = useState<typeof defaults>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(prefKey) ?? "{}");
+      return { ...defaults, ...(parsed && typeof parsed === "object" ? parsed : {}) };
+    } catch {
+      return { ...defaults };
+    }
+  });
   function prefer(p: Partial<typeof prefs>) {
     const next = { ...prefs, ...p };
     setPrefs(next);
-    localStorage.setItem(prefKey, JSON.stringify(next));
+    try {
+      localStorage.setItem(prefKey, JSON.stringify(next));
+    } catch {
+      // ignore storage failures
+    }
   }
   const [active, select] = useState("");
   const [playing, play] = useState(false);
@@ -131,11 +139,12 @@ export function useScenes(o: Inputs) {
   const current = views.find((v) => v.id === active);
   function patch(v: View, data: Partial<SceneData>, name = v.name) {
     const scene = { mask: keys.filter((k) => enabled(v, k)), ...v.scene, ...data };
-    edit(views.map((x) => (x === v ? { ...v, name, scene } : x)));
+    edit(views.map((x) => (x.id === v.id ? { ...x, name, scene } : x)));
   }
   function remove(id: string) {
     stop();
     edit(views.filter((v) => v.id !== id));
+    if (id === active) select("");
   }
   function duplicate(v: View) {
     const next = views.slice(),
@@ -206,13 +215,14 @@ export function useScenes(o: Inputs) {
   function save(name?: string, fromRender = lastRender.current, old?: View) {
     stop();
     const port = render.current;
-    const independent = port && (port.single || (fromRender && !port.linked));
+    const independent = Boolean(port && (port.single || (fromRender && !port.linked)));
     const pane = o.camera.current?.();
     const shot = port?.capture();
     if (!independent && !pane) return;
+    if (independent && !shot) return;
     const model = !independent && pane ? pose(pane) : undefined;
     const src = independent ? shot!.canvas : o.host.current?.querySelector("canvas");
-    const image = src?.width ? thumbnail(src) : undefined;
+    const image = src && src.width ? thumbnail(src) : undefined;
     const mask = old?.scene?.mask ?? prefs.mask;
     const { folder, description, excluded } = old?.scene ?? {};
     const scene: SceneData = {
@@ -249,9 +259,9 @@ export function useScenes(o: Inputs) {
           if (!blob) return;
           const reader = new FileReader();
           reader.onload = () => {
-            if (history.current.current.some((x) => x.scene === scene)) {
+            if (history.current.current.some((x) => x.id === id)) {
               const next = history.current.current.map((x) =>
-                x.scene === scene ? { ...x, scene: { ...scene, thumbnail: String(reader.result) } } : x,
+                x.id === id ? { ...x, scene: { ...(x.scene ?? scene), thumbnail: String(reader.result) } } : x,
               );
               commit(next);
             }
@@ -267,13 +277,14 @@ export function useScenes(o: Inputs) {
     select(v.id);
     play(auto);
     const port = render.current;
-    const renderOnly = port && (port.single || (direct && !port.linked));
+    const renderOnly = Boolean(port && (port.single || (direct && !port.linked)));
     const ms = prefs.motion ? prefs.duration * 1000 : 0;
     const camera = enabled(v, "camera");
     if (port && (renderOnly || port.linked)) port.apply(v, ms);
     const finish = () => {
       const s = v.scene;
-      if (enabled(v, "sky") && (s?.sky || v.render)) restoreEnvironment((s?.sky ?? v.render)!);
+      const skySource = s?.sky ?? v.render;
+      if (enabled(v, "sky") && skySource) restoreEnvironment(skySource as { sky: string; visible: boolean });
       if (s) {
         o.apply(s.sun ? {...s, sun:{...s.sun,lighting:{...s.sun.lighting,
           designOptions:o.capture().sun?.lighting.designOptions}}} : s);
@@ -295,13 +306,14 @@ export function useScenes(o: Inputs) {
         }, prefs.dwell * 1000);
     };
     const pane = o.camera.current?.();
+    const dest = v.scene?.preset ?? "perspective";
     if (!camera || renderOnly || !pane) {
       timer.current = window.setTimeout(finish, camera && renderOnly ? ms : 0);
       return;
     }
-    const dest = v.scene?.preset ?? "perspective";
+    const destPane = o.camera.current ? o.camera.current(dest) : undefined;
     const start = pose(pane);
-    const step = flight(start, v, o.camera.current!(dest)!);
+    const step = flight(start, v, destPane ?? pane);
     o.preset(dest);
     const begin = performance.now();
     const tick = (now: number) => {
@@ -349,9 +361,10 @@ export function useScenes(o: Inputs) {
     prefs,
     prefer,
     render,
-    solar: o.capture().sun?.lighting.physicalSun,
+    solar: o.capture().sun?.lighting?.physicalSun,
     setSolar(physicalSun?: import("../render/solar").Solar) {
-      const sun = o.capture().sun!;
+      const sun = o.capture().sun;
+      if (!sun) return;
       o.apply({ mask: ["sun"], sun: { ...sun, lighting: { ...sun.lighting, physicalSun } } });
     },
     lights: o.capture().lights,

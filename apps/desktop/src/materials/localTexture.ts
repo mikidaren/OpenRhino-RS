@@ -8,6 +8,7 @@ export type TextureSource = {
 
 // The document stores a UUID. Keep the full SHA-256 as the image storage key.
 export function textureId(hash: string) {
+  if (typeof hash !== "string" || hash.length < 32) throw new Error("Invalid texture hash");
   const variant = ((parseInt(hash[16], 16) & 3) | 8).toString(16);
   return [
     hash.slice(0, 8),
@@ -41,7 +42,8 @@ export async function previewTexture(source: TextureSource) {
   const scale = Math.min(1, 192 / Math.max(width, height));
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
-  const ctx = canvas.getContext("2d")!;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) { image.close(); throw new Error("Canvas 2D unavailable"); }
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   image.close();
   return { id: textureId(source.hash), width, height, thumb: canvas.toDataURL("image/png") };

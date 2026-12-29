@@ -25,11 +25,10 @@ export function Calibration({
   const [flipV, mirrorV] = useState(current?.flipV ?? false);
   const tr = (cn: string, en: string) => (zh ? cn : en);
   const key = "tomo3d.gauge.v1." + tile.id;
-  const [saved, save] = useState<Gauge | null>(() =>
-    current
-      ? { start: [0, 0.5], end: [1, 0.5], distance: current.width }
-      : JSON.parse(localStorage.getItem(key) ?? "null"),
-  );
+  const [saved, save] = useState<Gauge | null>(() => {
+    if (current) return { start: [0, 0.5], end: [1, 0.5], distance: current.width };
+    try { return JSON.parse(localStorage.getItem(key) ?? "null"); } catch { return null; }
+  });
   const [marks, setMarks] = useState<Mark[]>(saved ? [saved.start, saved.end] : []);
   const [unit, setUnit] = useState<Unit>("mm");
   const [length, setLength] = useState(saved ? String(saved.distance / units.mm) : "");
@@ -38,8 +37,10 @@ export function Calibration({
   const distance = Number(length) * units[unit];
   const size = end && aspect ? measure({ start, end, distance }, aspect) : undefined;
   function store(gauge: Gauge | null) {
-    if (gauge) localStorage.setItem(key, JSON.stringify(gauge));
-    else localStorage.removeItem(key);
+    try {
+      if (gauge) localStorage.setItem(key, JSON.stringify(gauge));
+      else localStorage.removeItem(key);
+    } catch { /* storage unavailable */ }
     save(gauge);
   }
   const label = tr("在图上依次点选已知长度的两端", "Pick both ends of a known length");

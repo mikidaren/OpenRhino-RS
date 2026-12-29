@@ -23,11 +23,13 @@ export function indexFinishes(records: readonly FinishRecord[], images: Iterable
   const sources = new Set(textures.map((t) => t.id));
   for (const image of images) sources.add(textureId(image.hash));
   const byId = new Map<string, FinishRecord>();
-  for (const record of records) {
+  for (const record of records ?? []) {
+    if (!record || typeof record !== "object") throw Error("Invalid finish record");
     const { id, source, placement: p } = record;
     if (!sources.has(source)) throw Error("Missing finish image");
     if (!id || typeof id !== "string" || sources.has(id) || byId.has(id)) throw Error("Invalid finish ID");
     if (
+      !p || typeof p !== "object" ||
       !(p.width > 0 && p.height > 0) ||
       !Array.isArray(p.origin) ||
       p.origin.length !== 2 ||

@@ -7,6 +7,7 @@ import {
   page,
   scales,
   size,
+  validBook,
   type Block,
   type Page,
   type Book,
@@ -36,22 +37,31 @@ export function Studio({
 }) {
   const t = (cn: string, en: string) => (zh ? cn : en);
   const [initial] = useState<Book>(() => ({
-    project: sheet.project,
-    pages: [page(1, zh, sheet.date)],
+    project: sheet?.project ?? "",
+    pages: [page(1, zh, sheet?.date ?? "")],
   }));
-  const book = sheet.album ?? initial;
+  const northDeg = Number.isFinite(north) ? north : 0;
+  const book: Book =
+    sheet?.album && validBook(sheet.album) ? sheet.album : initial;
   const data = useData(source, book.pages, zh);
   const [index, select] = useState(0),
     [active, setActive] = useState(-1);
-  const i = Math.min(index, book.pages.length - 1),
-    p = book.pages[i],
-    [w, h] = size(p);
+  const i = book.pages?.length
+    ? Math.min(Math.max(0, index), book.pages.length - 1)
+    : 0;
+  const p = book.pages?.[i];
+  const [w, h] = size(p ?? ({} as Page));
   const history = useRef<{ past: Snapshot[]; future: Snapshot[] }>({
     past: [],
     future: [],
   });
   const { past, future } = history.current;
-  const [draft, preview] = useState<Block>();
+  const [draft, previewState] = useState<Block>();
+  const draftRef = useRef<Block>();
+  const preview = (b?: Block) => {
+    draftRef.current = b;
+    previewState(b);
+  };
   const gesture = useRef<{
     id: number;
     x: number;
@@ -60,6 +70,7 @@ export function Studio({
     b: Block;
     j: number;
   }>();
+  if (!p) return null;
   function go(n: number) {
     select(n);
     setActive(-1);
@@ -67,7 +78,7 @@ export function Studio({
     preview(undefined);
   }
   function put(next: Book, n: number) {
-    const nextSheet = { ...sheet, album: next };
+    const nextSheet = { ...(sheet ?? {}), album: next } as any;
     write(nextSheet);
     if (n !== i || next.pages.length !== book.pages.length) go(n);
   }
@@ -87,7 +98,8 @@ export function Studio({
   }
   function change(patch: Partial<Page>) {
     const next = { ...p, ...patch };
-    next.blocks = next.blocks.map((b) => fit(next, b));
+    if (Array.isArray(next.blocks))
+      next.blocks = next.blocks.map((b) => fit(next, b));
     save({ ...book, pages: book.pages.map((s, j) => (j === i ? next : s)) });
   }
   function move(n: number) {
@@ -99,7 +111,7 @@ export function Studio({
     let n = 1;
     while (book.pages.some((a) => a.no === page(n, zh, "").no)) n++;
     save(
-      { ...book, pages: [...book.pages, page(n, zh, p.date)] },
+      { ...book, pages: [...book.pages, page(n, zh, p.date ?? sheet?.date ?? "")] },
       book.pages.length,
     );
   }
@@ -108,12 +120,13 @@ export function Studio({
     label: string,
   ) => {
     const value = key === "project" ? book.project : p[key];
+    const safeValue = value ?? "";
     return (
       <label key={key}>
         {label}
         <input
-          key={i + value}
-          defaultValue={value}
+          key={i + String(safeValue)}
+          defaultValue={safeValue}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
           }}
@@ -158,7 +171,7 @@ export function Studio({
         </button>
         <Publish book={book} north={north} data={data} />
         <span style={{ marginLeft: "auto" }}>
-          {w} × {h} mm · N {north}°
+          {w} × {h} mm · N {northDeg}°
         </span>
         <button onClick={close}>{t("完成", "Done")}</button>
       </header>
@@ -207,7 +220,7 @@ export function Studio({
         onPointerMove={(e) => {
           const g = gesture.current,
             m = e.currentTarget.getScreenCTM();
-          if (g && g.id === e.pointerId && m)
+          if (g && g.id === e.pointerId && m && m.a && m.d)
             preview(
               drag(
                 p,
@@ -225,13 +238,14 @@ export function Studio({
         }}
         onPointerUp={(e) => {
           const g = gesture.current;
-          if (g && g.id === e.pointerId && draft)
-            change({ blocks: p.blocks.map((a, j) => (j === g.j ? draft : a)) });
+          const latest = draftRef.current;
+          if (g && g.id === e.pointerId && latest)
+            change({ blocks: p.blocks.map((a, j) => (j === g.j ? latest : a)) });
           gesture.current = undefined;
           preview(undefined);
         }}
       >
-        <Paper book={book} p={p} north={north} zh={zh}>
+        <Paper book={book} p={p} north={northDeg} zh={zh}>
           {p.blocks.map((a, j) => {
             const b = j === active && draft ? draft : a;
             return (
@@ -243,9 +257,8 @@ export function Studio({
                   e.stopPropagation();
                   if (!e.isPrimary) return;
                   setActive(j);
-                  e.currentTarget.ownerSVGElement!.setPointerCapture(
-                    e.pointerId,
-                  );
+                  const _svg = e.currentTarget.ownerSVGElement;
+                  if (_svg) _svg.setPointerCapture(e.pointerId);
                   gesture.current = {
                     id: e.pointerId,
                     j,
@@ -313,17 +326,17 @@ export function Studio({
           onClick={() => {
             change({
               blocks: [
-                ...p.blocks,
+                ...(Array.isArray(p.blocks) ? p.blocks : []),
                 {
                   x: 20,
-                  y: 20 + p.blocks.length * 25,
+                  y: 20 + (p.blocks?.length ?? 0) * 25,
                   w: 80,
                   h: 20,
                   text: t("说明", "Note"),
                 },
               ],
             });
-            setActive(p.blocks.length);
+            setActive(p.blocks?.length ?? 0);
           }}
         >
           ＋ {t("文字块", "Note")}
@@ -379,8 +392,8 @@ export function Studio({
               )}
             <textarea
               rows={3}
-              key={i + "-" + active + block.text}
-              defaultValue={block.text}
+              key={i + "-" + active + (block?.text ?? "")}
+              defaultValue={block?.text ?? ""}
               onBlur={(e) => {
                 if (block.text !== e.target.value)
                   change({

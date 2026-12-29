@@ -127,9 +127,9 @@ function transact(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBR
       const db = request.result;
       const tx = db.transaction("images", mode);
       const result = run(tx.objectStore("images"));
-      tx.oncomplete = () => resolve(result?.result);
-      tx.onabort = () => reject(tx.error);
-      db.close();
+      tx.oncomplete = () => { db.close(); resolve(result?.result); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
     };
   });
 }

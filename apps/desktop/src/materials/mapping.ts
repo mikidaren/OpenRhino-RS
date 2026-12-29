@@ -106,7 +106,11 @@ export async function packFinishes(entries: readonly Pick<FinishTexture, "url">[
       if (!url) return;
       const img = new Image();
       img.src = url;
-      await img.decode();
+      try {
+        await img.decode();
+      } catch {
+        return;
+      }
       ctx.clearRect(0, 0, side, side);
       ctx.drawImage(img, 0, 0, side, side);
       pixels.set(ctx.getImageData(0, 0, side, side).data, slot * layerBytes);

@@ -42,26 +42,43 @@ export function page(n: number, zh: boolean, date: string): Page {
     blocks: [],
   };
 }
+const finite = (v: unknown, fallback = 0): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
 export function size(p: Page) {
-  const [w, h] = formats[p.paper];
-  return p.portrait ? [h, w] : [w, h];
+  const dims = (formats as Record<string, readonly number[]>)[p?.paper as string];
+  if (!Array.isArray(dims) || dims.length < 2) return [0, 0];
+  const w = finite(dims[0], 0),
+    h = finite(dims[1], 0);
+  return p?.portrait ? [h, w] : [w, h];
 }
 export function fit(p: Page, b: Block) {
   const [width, height] = size(p);
-  const w = Math.max(12, Math.min(width - 20, b.w)),
-    h = Math.max(10, Math.min(height - 52, b.h));
+  const bw = finite(b?.w, 12),
+    bh = finite(b?.h, 10),
+    bx = finite(b?.x, 10),
+    by = finite(b?.y, 10);
+  const w = Math.max(12, Math.min(finite(width, 0) - 20, bw)),
+    h = Math.max(10, Math.min(finite(height, 0) - 52, bh));
+  const safeW = Number.isFinite(w) ? w : 12,
+    safeH = Number.isFinite(h) ? h : 10;
   return {
     ...b,
-    w,
-    h,
-    x: Math.max(10, Math.min(width - 10 - w, b.x)),
-    y: Math.max(10, Math.min(height - 42 - h, b.y)),
+    w: safeW,
+    h: safeH,
+    x: Math.max(10, Math.min(finite(width, 0) - 10 - safeW, bx)),
+    y: Math.max(10, Math.min(finite(height, 0) - 42 - safeH, by)),
   };
 }
 function snap(value: number, edges: number[]) {
-  return edges.reduce(
-    (best, x) => (Math.abs(value - x) < Math.abs(value - best) ? x : best),
-    Math.round(value / 5) * 5,
+  const v = finite(value, 0);
+  const safeEdges = (Array.isArray(edges) ? edges : []).filter((x) =>
+    Number.isFinite(x),
+  );
+  const base = Math.round(v / 5) * 5;
+  if (!safeEdges.length) return base;
+  return safeEdges.reduce(
+    (best, x) => (Math.abs(v - x) < Math.abs(v - best) ? x : best),
+    base,
   );
 }
 export function drag(
@@ -72,22 +89,25 @@ export function drag(
   dy: number,
   resize: boolean,
 ) {
-  const [w, h] = size(p),
-    others = p.blocks.filter((_, j) => i !== j);
-  const xs = [10, w - 10, w / 2, ...others.flatMap((a) => [a.x, a.x + a.w])],
-    ys = [10, h - 42, ...others.flatMap((a) => [a.y, a.y + a.h])];
+  const [w, h] = size(p);
+  const blocks = Array.isArray(p?.blocks) ? p.blocks : [];
+  const others = blocks.filter((_, j) => j !== i);
+  const xs = [10, w - 10, w / 2, ...others.flatMap((a) => [a?.x, (a?.x ?? 0) + (a?.w ?? 0)])],
+    ys = [10, h - 42, ...others.flatMap((a) => [a?.y, (a?.y ?? 0) + (a?.h ?? 0)])];
+  const ddx = finite(dx, 0),
+    ddy = finite(dy, 0);
   return fit(
     p,
     resize
       ? {
           ...b,
-          w: snap(b.x + b.w + dx, xs) - b.x,
-          h: snap(b.y + b.h + dy, ys) - b.y,
+          w: snap(finite(b?.x, 0) + finite(b?.w, 0) + ddx, xs) - finite(b?.x, 0),
+          h: snap(finite(b?.y, 0) + finite(b?.h, 0) + ddy, ys) - finite(b?.y, 0),
         }
       : {
           ...b,
-          x: snap(b.x + dx, xs.concat(xs.map((x) => x - b.w))),
-          y: snap(b.y + dy, ys.concat(ys.map((y) => y - b.h))),
+          x: snap(finite(b?.x, 0) + ddx, xs.concat(xs.map((x) => x - finite(b?.w, 0)))),
+          y: snap(finite(b?.y, 0) + ddy, ys.concat(ys.map((y) => y - finite(b?.h, 0)))),
         },
   );
 }

@@ -46,24 +46,25 @@ export function enabled(v: View, k: Key) {
     : k === "camera" || (!!v.render && ["sky", "render", "sun"].includes(k));
 }
 export function reorder(views: View[], id: string, index: number) {
+  const from = views.findIndex((x) => x.id === id);
+  if (from === -1) return views.slice();
   const list = views.slice();
-  const [v] = list.splice(
-    views.findIndex((x) => x.id === id),
-    1,
-  );
-  list.splice(Math.max(0, index), 0, v);
+  const [v] = list.splice(from, 1);
+  if (v === undefined) return views.slice();
+  list.splice(Math.max(0, Math.min(index, list.length)), 0, v);
   return list;
 }
 export function nextView(views: View[], id: string, loop: boolean) {
-  const i = views.findIndex((v) => v.id === id);
+  const i = id ? views.findIndex((v) => v.id === id) : -1;
   const included = (v: View) => !v.scene?.excluded;
+  if (id && i === -1) return undefined;
   return views.slice(i + 1).find(included) ?? (loop ? views.find(included) : undefined);
 }
 export function readScene(raw: unknown): SceneData | undefined {
   const s = raw as SceneData;
   if (!Array.isArray(s?.mask)) return;
   const data = { ...s, mask: s.mask.filter((k) => keys.includes(k)) };
-  if (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(s.thumbnail ?? "")) delete data.thumbnail;
+  if (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(String(s.thumbnail ?? ""))) delete data.thumbnail;
   if (!["perspective", "top", "bottom", "left", "right", "front", "back", "isometric"].includes(String(s.preset)))
     delete data.preset;
   if (s.atmosphere && !validAtmosphere(s.atmosphere)) delete data.atmosphere;

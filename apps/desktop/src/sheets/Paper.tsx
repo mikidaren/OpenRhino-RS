@@ -19,19 +19,29 @@ export function Paper({
   const labels = zh
     ? ["项目名称", "图名", "图号", "比例", "版本", "日期", "设计者"]
     : ["PROJECT", "DRAWING", "NO.", "SCALE", "REV.", "DATE", "DESIGNER"];
+  const safeScale =
+    typeof p?.scale === "number" && Number.isFinite(p.scale) && p.scale > 0
+      ? p.scale
+      : 100;
   const values = [
-    book.project,
-    p.name,
-    p.no,
-    "1:" + p.scale,
-    p.revision,
-    p.date,
-    p.designer,
+    book?.project ?? "",
+    p?.name ?? "",
+    p?.no ?? "",
+    "1:" + safeScale,
+    p?.revision ?? "",
+    p?.date ?? "",
+    p?.designer ?? "",
   ];
   const step =
     (1000 *
-      (p.scale === 500 ? 5 : p.scale === 200 ? 2 : p.scale === 50 ? 0.5 : 1)) /
-    p.scale;
+      (safeScale === 500
+        ? 5
+        : safeScale === 200
+          ? 2
+          : safeScale === 50
+            ? 0.5
+            : 1)) /
+    safeScale;
   return (
     <>
       <rect width={w} height={h} fill="white" />
@@ -59,7 +69,7 @@ export function Paper({
               y={i === 2 ? 15 : 8.4}
               fontSize={i === 2 ? 6 : 3.8}
               fontWeight={i < 3 ? 600 : 400}
-              {...(values[i].length * (i === 2 ? 6 : 4) > width
+              {...(((values[i] ?? "").length) * (i === 2 ? 6 : 4) > width
                 ? { textLength: width - 2, lengthAdjust: "spacingAndGlyphs" }
                 : {})}
             >
@@ -81,10 +91,10 @@ export function Paper({
           ))}
           <text y="6">0</text>
           <text y="6" x={step * 1.5} textAnchor="end">
-            {(1.5 * step * p.scale) / 1000} m
+            {(1.5 * step * safeScale) / 1000} m
           </text>
         </g>
-        <g transform={`translate(${w - 28} 28) rotate(${north})`}>
+        <g transform={`translate(${w - 28} 28) rotate(${Number.isFinite(north) ? north : 0})`}>
           <circle r="9" fill="none" stroke="#202327" strokeWidth=".3" />
           <path d="M0 -9L3 6L0 3L-3 6Z" />
           <text textAnchor="middle" y="-11" fontSize="4">

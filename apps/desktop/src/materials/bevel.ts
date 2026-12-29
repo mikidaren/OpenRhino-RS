@@ -11,6 +11,8 @@ export function bevelTiles(
   metres: number,
   overrides: number[],
 ) {
+  if (!Number.isFinite(metres) || metres === 0) metres = 1;
+  if (!Number.isFinite(solid) || solid < 0) solid = 0;
   if (!edgeBevelMm && !overrides.some(Boolean)) return tiles;
   const out = tiles.slice();
   const pairs = new Map<string, number>();

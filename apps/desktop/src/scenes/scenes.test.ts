@@ -85,3 +85,35 @@ it("preserves the native checkpoint after changing scene property order", () => 
   };
   expect(captureMetadata({ namedViews: [view] }).namedViews).toEqual([view]);
 });
+
+it("reorder ignores unknown ids and clamps the destination", () => {
+  const list = [v, { ...v, id: "b" }];
+  expect(reorder(list, "missing", 99)).toEqual(list);
+  const moved = reorder(list, "a", 99);
+  expect(moved.map((x) => x.id)).toEqual(["b", "a"]);
+});
+
+it("nextView returns undefined for unknown ids and empty lists", () => {
+  expect(nextView([], "a", true)).toBeUndefined();
+  expect(nextView([v], "missing", true)).toBeUndefined();
+});
+
+it("pose stays finite for zero orthographic zoom", () => {
+  const cam = new OrthographicCamera(-10, 10, 10, -10);
+  cam.zoom = 0;
+  const p = pane(cam);
+  const s = pose(p);
+  expect(Number.isFinite(s.height)).toBe(true);
+});
+
+it("flight stays finite for degenerate vectors and zero render mm", () => {
+  const p = pane(new PerspectiveCamera(45, 1));
+  p.camera.position.set(0, 0, 0);
+  const start = pose(p);
+  const step = flight(start, { ...v, position: [0, 0, 0], render: { mm: 0, vertical: false, ev: 0, altitude: 0, azimuth: 0, aperture: 0, focus: 0, sky: "studio", visible: true } as any }, p);
+  step(0);
+  step(0.5);
+  step(1);
+  expect(Number.isFinite(p.camera.position.x)).toBe(true);
+  expect(Number.isFinite((p.camera as PerspectiveCamera).fov)).toBe(true);
+});
