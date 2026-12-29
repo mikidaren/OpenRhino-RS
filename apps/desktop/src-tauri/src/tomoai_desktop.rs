@@ -6,7 +6,7 @@ use crate::kernel_session_v2_host::{AgentSource, NativeKernelSessionV2};
 pub(crate) use host::TomoAiDesktopHost;
 use host::{
     unavailable, AppendReviewRequest, AttachRequest, AttachmentTransferRequest, ConfirmRequest,
-    StartRequest,
+    DxfCaseStartRequest, StartRequest,
 };
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -153,6 +153,15 @@ pub(crate) async fn tomoai_desktop_start(
 ) -> Result<Value, String> {
     require_main(&window)?;
     blocking(move || host(&app)?.start(&app.state::<NativeKernelSessionV2>(), request)).await
+}
+#[tauri::command]
+pub(crate) async fn tomoai_desktop_start_dxf_case(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    request: DxfCaseStartRequest,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    blocking(move || host(&app)?.start_dxf_case(&app.state::<NativeKernelSessionV2>(), request)).await
 }
 #[tauri::command]
 pub(crate) async fn tomoai_desktop_inspect_continuation(

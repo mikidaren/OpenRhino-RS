@@ -163,6 +163,17 @@ pub(crate) async fn tomoai_desktop_start(
 }
 
 #[tauri::command]
+pub(crate) async fn tomoai_desktop_start_dxf_case(
+    _app: AppHandle,
+    window: WebviewWindow,
+    request: Value,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    let _ = request;
+    disabled_err()
+}
+
+#[tauri::command]
 pub(crate) async fn tomoai_desktop_inspect_continuation(
     _app: AppHandle,
     window: WebviewWindow,

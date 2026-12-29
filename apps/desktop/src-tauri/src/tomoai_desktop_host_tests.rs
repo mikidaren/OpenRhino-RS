@@ -480,3 +480,248 @@ fn selected_owner_test(array: bool) {
     assert_eq!(read(5)["result"]["views"], after["result"]["views"]);
     private_file(&root.join("selected-proof.json"),&serde_json::to_vec(&json!({"status":terminal,"applied":applied,"actual_localhost_fixture":true,"remote_model_calls":0,"undo_revision":4,"redo_revision":5,"protected_body_unchanged":true,"operation":if array{"array_linear"}else{"move_mm"},"actual_preview_count":ids.len()})).unwrap()).unwrap();
 }
+
+struct DxfCaseFixture {
+    root: PathBuf,
+    host: TomoAiDesktopHost,
+    kernel: NativeKernelSessionV2,
+    request: Value,
+    architecture: Vec<u8>,
+    structure: Vec<u8>,
+}
+impl DxfCaseFixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(id("desktop-dxf-case-test"));
+        let host = TomoAiDesktopHost::new(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        // Neither tool is run by this offline-only test. A pinned local stub
+        // guards against accidentally taking the online or fallback path.
+        let stub = b"never executed";
+        let carrier = root.join("pinned-carrier");
+        private_file(&carrier, stub).unwrap();
+        let pin = digest(stub);
+        private_file(
+            &root.join("tomoai/runtime.json"),
+            &serde_json::to_vec(&json!({
+                "schema":"tomoai.desktop-install/1","native":carrier,"nativeSha256":pin,
+                "curl":carrier,"curlSha256":pin,
+                "builderProvider":"local:1","builderModel":"fixture",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let kernel = NativeKernelSessionV2::default();
+        run(
+            &kernel,
+            json!({"protocolVersion":2,"op":"open","documentId":"case-owner"}),
+        );
+        run(
+            &kernel,
+            json!({"protocolVersion":2,"op":"execute","documentId":"case-owner","expectedRevision":0,
+            "command":{"type":"line","id":"formal-line","start":{"x":0,"y":0,"z":0},"end":{"x":1,"y":0,"z":0}}}),
+        );
+        let dxf = |layer| {
+            format!("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n{layer}\n10\n0\n20\n0\n11\n1000\n21\n0\n0\nENDSEC\n0\nEOF\n").into_bytes()
+        };
+        let architecture = dxf("A-WALL");
+        let structure = dxf("S-AXIS");
+        let attach = |name: &str, bytes: &[u8]| {
+            host.attach(AttachRequest {
+                name: name.into(),
+                kind: AttachmentKind::Dxf,
+                base64: STANDARD.encode(bytes),
+            })
+            .unwrap()
+        };
+        let a = attach("architectural.dxf", &architecture);
+        let s = attach("structural.dxf", &structure);
+        // Attachments intentionally in reverse order: role never follows
+        // upload sequence and never uses the displayed filename as authority.
+        let request = json!({
+            "architectureId":a["id"],"structureId":s["id"],"sharedUnits":"mm","allowLocalFallback":false,
+            "start":{
+                "prompt":"Offline only. Examine the two drawings.",
+                "source":{"documentId":"case-owner","revision":1,"selectionIds":[]},
+                "settings":{"mode":"quick","scope":"project","builder":"local:1:fixture","supervisor":"","totalTokens":8000,"timeSeconds":5,"iterations":1},
+                "grants":{"text":true,"derivedText":true,"images":false,"publicResearch":false},
+                "attachments":[{"id":s["id"],"name":s["name"],"kind":"dxf"},{"id":a["id"],"name":a["name"],"kind":"dxf"}]
+            }
+        });
+        Self {
+            root,
+            host,
+            kernel,
+            request,
+            architecture,
+            structure,
+        }
+    }
+    fn start(&self, request: Value) -> Result<Value, String> {
+        self.host
+            .start_dxf_case(&self.kernel, serde_json::from_value(request).unwrap())
+    }
+    fn checkpoint(&self) -> Value {
+        run(
+            &self.kernel,
+            json!({"protocolVersion":2,"op":"checkpoint","documentId":"case-owner","expectedRevision":1}),
+        )
+    }
+    fn runs(&self) -> PathBuf {
+        self.root.join("tomoai/runs")
+    }
+}
+impl Drop for DxfCaseFixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn dxf_case_pins_roles_without_network_and_cancel_never_changes_project() {
+    let f = DxfCaseFixture::new();
+    let before = f.checkpoint();
+    let launch = f.start(f.request.clone()).unwrap();
+    assert_eq!(launch["dxfCaseProgress"]["state"], "source_case_ready");
+    assert_eq!(launch["projectWriteAuthorized"], false);
+    assert_eq!(launch["applyAvailable"], false);
+    let id = launch["id"].as_str().unwrap();
+    let dir = f.runs().join(id).join("case/input");
+    assert_eq!(
+        fs::read(dir.join("architecture.dxf")).unwrap(),
+        f.architecture
+    );
+    assert_eq!(fs::read(dir.join("structure.dxf")).unwrap(), f.structure);
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+
+    // With explicit offline text and fallback off, the actual worker has no
+    // provider attempt and no case stage, regardless of how fast it finishes.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let stopped = f.host.cancel(&f.kernel, id).unwrap();
+    assert_eq!(stopped["applyAvailable"], false);
+    let terminal = loop {
+        let status = f.host.status(&f.kernel, id).unwrap();
+        if status["state"] == "cancelled" {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "worker did not stop: {status}");
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(terminal["dxfCaseProgress"]["state"], "cancelled");
+    // Cancellation before MCP initialize yields unknown telemetry, rather
+    // than claiming a billable provider result or inventing a receipt.
+    assert!(
+        terminal["actualRemoteModelCalls"].is_null() || terminal["actualRemoteModelCalls"] == 0
+    );
+    assert_eq!(terminal["previewAvailable"], false);
+    assert!(!f.runs().join(id).join("pipeline").exists());
+    assert!(f.host.preview(&f.kernel, id).is_err());
+    assert!(f
+        .host
+        .apply(
+            &f.kernel,
+            ConfirmRequest {
+                id: id.to_owned(),
+                source: serde_json::from_value(f.request["start"]["source"].clone()).unwrap(),
+            }
+        )
+        .is_err());
+    assert_eq!(f.checkpoint(), before);
+}
+
+#[test]
+fn dxf_case_refuses_invalid_roles_metadata_and_changed_pins_before_start() {
+    let f = DxfCaseFixture::new();
+    let before = f.checkpoint();
+    let request = f.request.clone();
+    let mut variants = Vec::new();
+    for (field, value) in [
+        ("structureId", request["architectureId"].clone()),
+        ("architectureId", json!("not-an-owned-attachment")),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = value;
+        variants.push(invalid);
+    }
+    for (field, value) in [
+        ("kind", json!("pdf")),
+        ("page", json!(1)),
+        ("name", json!("renamed.dxf")),
+    ] {
+        let mut invalid = request.clone();
+        invalid["start"]["attachments"][0][field] = value;
+        variants.push(invalid);
+    }
+    let mut unrelated = request.clone();
+    unrelated["start"]["attachments"]
+        .as_array_mut()
+        .unwrap()
+        .push(request["start"]["attachments"][0].clone());
+    variants.push(unrelated);
+    let mut selected = request.clone();
+    selected["start"]["source"]["selectionIds"] = json!(["formal-line"]);
+    variants.push(selected);
+    for (grant, value) in [
+        ("text", false),
+        ("derivedText", false),
+        ("images", true),
+        ("publicResearch", true),
+        ("supervisorReview", true),
+    ] {
+        let mut invalid = request.clone();
+        invalid["start"]["grants"][grant] = json!(value);
+        variants.push(invalid);
+    }
+    for invalid in variants {
+        assert!(f.start(invalid).is_err());
+    }
+    let mut malformed = request.clone();
+    malformed["sharedUnits"] = json!("in");
+    assert!(serde_json::from_value::<DxfCaseStartRequest>(malformed).is_err());
+    let mut malformed = request.clone();
+    malformed
+        .as_object_mut()
+        .unwrap()
+        .remove("allowLocalFallback");
+    assert!(serde_json::from_value::<DxfCaseStartRequest>(malformed).is_err());
+    let single_route = serde_json::from_value::<StartRequest>(request["start"].clone()).unwrap();
+    assert!(f
+        .host
+        .start(&f.kernel, single_route)
+        .unwrap_err()
+        .contains("One local drawing"));
+    let path = f.host.0.lock().unwrap().attachments[request["architectureId"].as_str().unwrap()]
+        .path
+        .clone();
+    fs::write(path, b"tampered").unwrap();
+    assert!(f.start(request).unwrap_err().contains("pin changed"));
+    assert_eq!(f.checkpoint(), before);
+    assert_eq!(fs::read_dir(f.runs()).unwrap().count(), 0);
+}
+
+#[test]
+fn dxf_case_progress_only_exposes_known_partial_state_and_receipt_count() {
+    let progress = dxf_case::public_progress(
+        &json!({
+            "desktop_dxf_case":true,"state":"isolated_native_draft_verified","append_eligible":true,
+            "cli_reported_state":"case_paused_at_completed_stage","case_summary":{"stages":[{"state":"completed","receipt_path":"private"},{"state":"local_stage_failed"}],"native_head":{"checkpoint_path":"private"}}
+        }),
+        false,
+    );
+    assert_eq!(
+        progress,
+        Some(json!({"state":"case_paused_at_completed_stage","completedStages":1}))
+    );
+    let status = json!({"desktop_dxf_case":true,"state":"running","dxf_case_progress":{"state":"running","completed_stage_receipts":[{"stage":"intake","state":"completed","path":"private"},{"stage":"registration","state":"completed"},{"stage":"ifc","state":"unresolved"}]}});
+    assert_eq!(
+        dxf_case::public_progress(&status, false),
+        Some(json!({"state":"running","completedStages":2}))
+    );
+    assert_eq!(
+        dxf_case::public_progress(&status, true),
+        Some(json!({"state":"cancellation_requested","completedStages":2}))
+    );
+    assert_eq!(
+        dxf_case::public_progress(&json!({"state":"running"}), false),
+        None
+    );
+}
