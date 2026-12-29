@@ -108,7 +108,7 @@ export function useBim(
             original: input?.labels,
           }
         : undefined,
-    sections,
+    sections: { ...sections, session, view },
     mount: comparison.mount ?? sections.mount,
     comparison,
     imported,

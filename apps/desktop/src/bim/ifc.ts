@@ -36,7 +36,10 @@ function split(s: string) {
   }
   return [...fields, s.slice(start).trim()];
 }
+import { aperture, type StepRow } from "./aperture";
 export function readLabels(source: string) {
+  const hasFills = /IFCRELFILLSELEMENT/i.test(source);
+  const geometry = new Map<string, StepRow>();
   const levels = new Map<string, Floor>(),
     parent = new Map<string, string>();
   const fills = new Map<string, string>();
@@ -57,7 +60,13 @@ export function readLabels(source: string) {
     if (value !== ";" || !id) continue;
     const key = id;
     id = "";
+    const geometric =
+      hasFills &&
+      /^IFC(OPENINGELEMENT|CARTESIANPOINT|DIRECTION|LOCALPLACEMENT|AXIS2PLACEMENT3D|PRODUCTDEFINITIONSHAPE|SHAPEREPRESENTATION|FACETEDBREP|CLOSEDSHELL|FACE|FACEOUTERBOUND|POLYLOOP)$/.test(
+        type,
+      );
     if (
+      geometric ||
       type === "IFCCARTESIANPOINT" ||
       type === "IFCLOCALPLACEMENT" ||
       type === "IFCAXIS2PLACEMENT3D" ||
@@ -68,6 +77,7 @@ export function readLabels(source: string) {
       source.slice(start, token.index).trimStart().startsWith("'")
     ) {
       const a = split(source.slice(start, token.index).trimEnd().slice(0, -1));
+      if (geometric) geometry.set(key, { type, args: a });
       if (type === "IFCSIUNIT" && a[1] === ".LENGTHUNIT.")
         scale = a[2] === ".MILLI." ? 0.001 : a[2] === ".CENTI." ? 0.01 : 1;
       if (
@@ -116,6 +126,8 @@ export function readLabels(source: string) {
   for (const [key, item] of products) {
     const opening = fills.get(key);
     if (opening) {
+      const size = aperture(geometry, opening, scale);
+      if (size) item.aperture = size;
       item.opening = products.get(opening)?.guid;
       item.host = products.get(parent.get(opening) ?? "")?.guid;
     }

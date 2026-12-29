@@ -1,7 +1,6 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { categories, chinese, type Level } from "./index";
-import { csv, download } from "./compare";
-import { schedule } from "./schedule";
+import { SchedulePanel } from "./SchedulePanel";
 import { palette, type useSections } from "./useSections";
 export function SectionsPanel({
   levels,
@@ -13,7 +12,7 @@ export function SectionsPanel({
   openLint,
 }: {
   levels: Level[];
-  tool: ReturnType<typeof useSections>;
+  tool: ReturnType<typeof useSections> & import("./exactSchedule").Source;
   zh: boolean;
   show: boolean;
   switchTab: (s: boolean) => void;
@@ -21,8 +20,6 @@ export function SectionsPanel({
   openLint: () => void;
 }) {
   const t = (en: string, cn: string) => (zh ? cn : en);
-  const rows = useMemo(() => (show ? schedule(levels) : []), [show, levels]);
-  const [selected, set] = useState(-1);
   const [empty, warn] = useState(false);
   return (
     <div className="bim-tools">
@@ -96,49 +93,7 @@ export function SectionsPanel({
           </div>
         </details>
       )}
-      {show && (
-        <>
-          <div className="bim-row">
-            <small>
-              {t("Estimated · m² / m³ / Z m", "估算 · m² / m³ / 标高 m")}
-            </small>
-            <button
-              type="button"
-              onClick={() =>
-                download("BIM-schedule.csv", csv(rows.map((r) => r.values)))
-              }
-            >
-              CSV
-            </button>
-          </div>
-          <div className="bim-schedule">
-            {rows.map(({ items, values: v }, i) => (
-              <button
-                type="button"
-                key={i}
-                aria-pressed={selected === i}
-                onClick={() => {
-                  set(i);
-                  tool.select(items);
-                }}
-              >
-                <span>
-                  {v.storey} ·{" "}
-                  {zh ? chinese[categories.indexOf(v.category)] : v.category}{" "}
-                  <b>× {v.count}</b>
-                </span>
-                <small>
-                  {v.areaM2 ?? "—"} m² · {v.volumeM3 ?? "—"} m³
-                </small>
-                <small>
-                  Z {v.minZM ?? "—"} … {v.maxZM ?? "—"} m{" "}
-                  {v.missing > 0 && "⚠ " + v.missing}
-                </small>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+      {show && <SchedulePanel levels={levels} tool={tool} zh={zh} />}
     </div>
   );
 }
