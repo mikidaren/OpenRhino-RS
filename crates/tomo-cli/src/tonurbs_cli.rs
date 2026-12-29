@@ -198,7 +198,7 @@ fn prepared_checkpoint(b:tomo_nurbs::brep::v2::BrepBodyV2)->CliResult<(String,u6
     let cp = session
         .export_checkpoint_json()
         .map_err(|e| e.to_string())?;
-    if cp.len() > MAX_EXACT_READ_BYTES {
+    if cp.len() > crate::exact_io::MAX_NATIVE_CHECKPOINT_BYTES {
         return Err("checkpoint byte limit".into());
     }
     let cold = KernelSessionV2::import_checkpoint_json("cli-exact-subd-cold", &cp)

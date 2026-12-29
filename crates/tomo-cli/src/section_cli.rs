@@ -1,7 +1,7 @@
 //! Read-only exact section query with bounded input and atomic export.
 use super::ToolArgs;
 use crate::{
-    exact_io::{publish_new, read_limited_utf8, MAX_EXACT_READ_BYTES},
+    exact_io::{publish_new, read_limited_utf8, MAX_NATIVE_CHECKPOINT_BYTES},
     named_json::Unique,
     scene::CliResult,
 };
@@ -278,7 +278,7 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let fmt = output
         .map(crate::scene::extension)
         .unwrap_or_else(|| "json".into());
-    let checkpoint = read_limited_utf8(x.path, MAX_EXACT_READ_BYTES)?;
+    let checkpoint = read_limited_utf8(x.path, MAX_NATIVE_CHECKPOINT_BYTES)?;
     let (mut r, artifact) = evaluate(
         &checkpoint,
         x.required("--body-id")?,

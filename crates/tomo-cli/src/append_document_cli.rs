@@ -3,23 +3,31 @@
 use super::ToolArgs;
 use crate::checkpoint_carrier::CheckpointCarrier;
 use crate::{
-    exact_io::{publish_new, read_limited_bytes, MAX_NATIVE_CHECKPOINT_BYTES},
+    exact_io::{MAX_NATIVE_CHECKPOINT_BYTES, publish_new, read_limited_bytes},
     scene::CliResult,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::Path};
+
+// Switch before the former ceiling, leaving room for the next stage. This is
+// a codec selection threshold, not an intake or publication limit.
+const COMPACT_AT_BYTES: usize = 128 * 1024 * 1024;
 use tomo_nurbs::brep::v2::session_document::DocumentIdV2;
 use tomo_nurbs::brep::v2::{command::KernelOutputV2, session::KernelSessionV2};
 
-const USAGE:&str="kernel append-document <target.checkpoint.json> --source <stage.checkpoint.json> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]] [--checkpoint-schema legacy|compact]";
+const USAGE: &str = "kernel append-document <target.checkpoint.json> --source <stage.checkpoint.json> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]] [--checkpoint-schema legacy|compact]";
 fn digest(b: &[u8]) -> String {
     Sha256::digest(b)
         .iter()
         .map(|v| format!("{v:02x}"))
         .collect::<String>()
 }
-fn pinned(path: &Path, expected: &str, label: &str) -> CliResult<(KernelSessionV2, String)> {
+fn pinned(
+    path: &Path,
+    expected: &str,
+    label: &str,
+) -> CliResult<(KernelSessionV2, String, usize, bool)> {
     let bytes = read_limited_bytes(path, MAX_NATIVE_CHECKPOINT_BYTES)?;
     let sha = digest(&bytes);
     if sha != expected {
@@ -28,7 +36,12 @@ fn pinned(path: &Path, expected: &str, label: &str) -> CliResult<(KernelSessionV
     let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
     let session =
         KernelSessionV2::import_checkpoint_json(label, text).map_err(|e| e.to_string())?;
-    Ok((session, sha))
+    Ok((
+        session,
+        sha,
+        bytes.len(),
+        text.starts_with(r#"{"schema":"tomo.session-history/7""#),
+    ))
 }
 pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(
@@ -45,14 +58,19 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         &[],
         USAGE,
     )?;
-    let carrier = CheckpointCarrier::parse(a.get("--checkpoint-schema", "legacy"))?;
+    let carrier = a
+        .values
+        .get("--checkpoint-schema")
+        .map(|mode| CheckpointCarrier::parse(mode))
+        .transpose()?;
     let expected: u64 = a
         .required("--expect-revision")?
         .parse()
         .map_err(|_| "invalid expected revision")?;
     let out = Path::new(a.required("--checkpoint-out")?);
-    let (mut target, target_sha) = pinned(a.path, a.required("--expect-target-sha256")?, "target")?;
-    let (source, source_sha) = pinned(
+    let (mut target, target_sha, target_size, target_packed) =
+        pinned(a.path, a.required("--expect-target-sha256")?, "target")?;
+    let (source, source_sha, source_size, _) = pinned(
         Path::new(a.required("--source")?),
         a.required("--expect-source-sha256")?,
         "source",
@@ -84,8 +102,28 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         .ok_or("native append missing candidate graph")?
         .clone();
     let mut output_sha = String::new();
-    let reply = target
-        .commit_preview_with_carrier_checkpoint_at(expected, &lease, carrier.is_compact(), |archive, reply| -> CliResult<()> {
+    let automatic = carrier.is_none();
+    let persist =
+        |archive: &str, reply: &tomo_nurbs::brep::v2::command::KernelReplyV2| -> CliResult<()> {
+            // The automatic native encoder already considers the full candidate
+            // history. A particularly large legacy graph may still miss its
+            // structural threshold; re-encode the *same cold candidate*, never
+            // re-execute the edit or retry any I/O operation.
+            let initial = if archive.starts_with(r#"{"schema":"tomo.session-history/7""#) {
+                CheckpointCarrier::Compact
+            } else {
+                CheckpointCarrier::Legacy
+            };
+            let packed;
+            let (archive, encoding) =
+                if automatic && !initial.is_compact() && archive.len() >= COMPACT_AT_BYTES {
+                    let staged = KernelSessionV2::import_checkpoint_json("append-pack", archive)
+                        .map_err(|e| e.to_string())?;
+                    packed = CheckpointCarrier::Compact.export(&staged)?;
+                    (packed.as_str(), CheckpointCarrier::Compact)
+                } else {
+                    (archive, initial)
+                };
             if archive.len() > MAX_NATIVE_CHECKPOINT_BYTES {
                 return Err("native append checkpoint byte budget exceeded".into());
             }
@@ -94,15 +132,28 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             if cold.revision() != reply.revision
                 || cold.history_depths() != (old_depth.0 + 1, 0)
                 || cold.document_graph() != Some(&candidate)
-                || carrier.export(&cold)? != archive
+                || encoding.export(&cold)? != archive
             {
                 return Err("native append cold checkpoint proof failed".into());
             }
             output_sha = digest(archive.as_bytes());
             publish_new(out, archive.as_bytes())?;
             Ok(())
-        })
-        .map_err(|e| e.to_string())??;
+        };
+    let selected = carrier.or_else(|| {
+        (target_packed || target_size.saturating_add(source_size) >= COMPACT_AT_BYTES)
+            .then_some(CheckpointCarrier::Compact)
+    });
+    let reply = match selected {
+        Some(c) => target.commit_preview_with_carrier_checkpoint_at(
+            expected,
+            &lease,
+            c.is_compact(),
+            persist,
+        ),
+        None => target.commit_preview_with_checkpoint_at(expected, &lease, persist),
+    }
+    .map_err(|e| e.to_string())??;
     Ok(
         json!({"ok":true,"schema":"tomo.cli.document-append-receipt/1","command":"kernel append-document",
       "base_revision":expected,"revision":reply.revision,"source_revision":source_revision,

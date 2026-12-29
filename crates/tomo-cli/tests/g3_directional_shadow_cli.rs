@@ -217,7 +217,7 @@ fn directional_shadow_refuses_unsupported_and_invalid_without_mutation_or_partia
     assert!(!d.0.join("forbidden.json").exists());
     assert_eq!(fs::read_to_string(d.0.join("source.json")).unwrap(), before);
     let huge = fs::File::create(d.0.join("oversized.json")).unwrap();
-    huge.set_len(8 * 1024 * 1024 + 1).unwrap();
+    huge.set_len(192 * 1024 * 1024 + 1).unwrap();
     receipt(
         d.run(&[
             "shadow-exact",

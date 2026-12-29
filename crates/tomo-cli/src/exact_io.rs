@@ -15,7 +15,7 @@ use tomo_nurbs::brep::v2::{
 pub(crate) const MAX_EXACT_READ_BYTES: usize = 8 * 1024 * 1024;
 // Native checkpoint histories can retain several complete document graphs.
 // Keep this bounded separately from standalone exact geometry and command input.
-pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 192 * 1024 * 1024;
 const MAX_TOOL_BODIES: usize = 64;
 pub(crate) const MAX_ASSEMBLY_BODIES: usize = 512;
 pub(crate) use crate::arch_paths::{
@@ -69,12 +69,12 @@ pub(crate) fn read_limited_bytes(path: &Path, limit: usize) -> CliResult<Vec<u8>
         return Err("exact input must be a regular file".into());
     }
     let fd = File::open(path).map_err(|err| format!("cannot open exact input: {err}"))?;
-    if !fd
-        .metadata()
-        .map_err(|err| format!("cannot describe exact input: {err}"))?
-        .is_file()
-    {
+    let metadata = fd.metadata().map_err(|err| format!("cannot describe exact input: {err}"))?;
+    if !metadata.is_file() {
         return Err("exact input must be a regular file".into());
+    }
+    if metadata.len() > limit as u64 {
+        return Err(format!("exact input exceeds {limit} bytes"));
     }
     let take = u64::try_from(limit)
         .ok()
@@ -96,7 +96,7 @@ pub(crate) fn read_limited_utf8(path: &Path, limit: usize) -> CliResult<String> 
 }
 
 fn import_checkpoint(path: &Path) -> Result<KernelSessionV2, ExactIntakeError> {
-    import_checkpoint_with_limit(path, MAX_EXACT_READ_BYTES)
+    import_checkpoint_with_limit(path, MAX_NATIVE_CHECKPOINT_BYTES)
 }
 
 fn import_checkpoint_with_limit(
@@ -123,7 +123,7 @@ pub(crate) fn load_selected_checkpoint_with_limit(path: &Path, limit: usize) -> 
     import_checkpoint_with_limit(path, limit).map_err(|e| e.to_string())
 }
 pub(crate) fn flat_render_checkpoint(path: &Path) -> Result<KernelSessionV2, ExactIntakeError> {
-    flat_checkpoint_with_limit(path, MAX_EXACT_READ_BYTES)
+    flat_checkpoint_with_limit(path, MAX_NATIVE_CHECKPOINT_BYTES)
 }
 fn flat_checkpoint_with_limit(
     path: &Path,
