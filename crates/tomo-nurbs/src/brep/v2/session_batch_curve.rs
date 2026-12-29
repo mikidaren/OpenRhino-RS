@@ -903,8 +903,13 @@ pub(super) fn transform_batch_curve(curve: &Curve3D, op: &BatchTransformV2) -> R
             world_coordinate,
         } => {
             let i = axis_index(*world_axis);
-            let a = align_value(curve, i, *anchor)?;
-            Affine::identity(unit(i, a), unit(i, *world_coordinate))?.curve(curve)?
+            align_value(curve, i, *anchor)
+                .and_then(|a| Affine::identity(unit(i, a), unit(i, *world_coordinate))?.curve(curve))
+                .or_else(|_| {
+                    super::session_batch_body::align_direction::align_cardinal_curve_checked(
+                        curve, *world_axis, *anchor, *world_coordinate,
+                    )
+                })?
         }
         _ => {
             if let Some(g) = GeneralAffine::from_scale_op(op)? {
