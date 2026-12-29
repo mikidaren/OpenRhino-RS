@@ -1,0 +1,11 @@
+.dxf-case-bar .dxf-case-controls :is(button,input,select) {
+ font:inherit;
+ color:var(--text-1, #e2e5e9);
+ background:var(--panel-2, #2d323b);
+ border:1px solid var(--border, #4a515a);
+ border-radius:3px;
+ padding:3px 6px;
+}
+.dxf-case-bar .dxf-case-controls button:hover {border-color:var(--accent)}
+.dxf-case-bar[data-drawing] ~ * .vp-empty {display:none}
+.dxf-case-controls input[type=range] {padding:0;cursor:pointer}

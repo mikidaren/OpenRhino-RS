@@ -170,6 +170,26 @@ describe("paired DXF in the native TOMOAI panel",()=>{
     expect(button(h.tree(),"Stop").props.disabled).toBe(true);
   });
 
+  it("lets Stop preempt a pending status read and ignores the late preview",async()=>{
+    const h=harness();
+    await attachPair(h);preparePair(h);await click(h.tree(),startLabel);
+    let finish!:(v:AgentRunStatus)=>void;
+    h.poll.mockReturnValue(new Promise(resolve=>{finish=resolve;}));
+    vi.useFakeTimers();h.render();
+    const cleanup=hooks.installEffects();
+    try{
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(h.poll).toHaveBeenCalledTimes(1);
+      expect(button(h.tree(),"Stop").props.disabled).toBe(false);
+      await click(h.tree(),"Stop");
+      finish(status("preview",{previewAvailable:true}));
+      await vi.advanceTimersByTimeAsync(0);
+      const {state}=h.render().conversation;
+      expect(state.status?.state).toBe("cancelled");
+      expect(state.dxfCase.dismissed).toBe(true);
+    }finally{cleanup();vi.useRealTimers();}
+  });
+
   it("uses the existing native Preview, painter receipt, and a single Apply on the paired run",async()=>{
     const h=harness();
     h.poll.mockResolvedValue(status("preview",{previewAvailable:true,dxfCaseProgress:{state:"preview",completedStages:2}}));
