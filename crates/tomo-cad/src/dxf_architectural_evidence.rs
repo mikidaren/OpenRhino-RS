@@ -58,6 +58,8 @@ pub struct AxisCandidate {
 pub struct GridCrossing {
     pub lines: [usize; 2],
     pub position_m: Point,
+    /// Each line has at least one endpoint label distinct from the other line’s.
+    /// A shared nearby annotation alone (e.g. an elevation marker) is insufficient.
     pub labeled_axis_candidate: bool,
 }
 #[derive(Debug, Serialize)]
@@ -255,7 +257,7 @@ pub fn architectural_evidence(
         }
     }
     let mut axis_candidates = Vec::new();
-    let mut labeled = vec![false; lines.len()];
+    let mut label_ids = vec![BTreeSet::<usize>::new(); lines.len()];
     for (line, s) in lines.iter().enumerate() {
         let endpoint_labels = s.endpoints_m.map(|p| {
             labels
@@ -267,8 +269,8 @@ pub fn architectural_evidence(
                 })
                 .collect::<Vec<_>>()
         });
-        labeled[line] = endpoint_labels.iter().any(|l| !l.is_empty());
-        if labeled[line] {
+        label_ids[line].extend(endpoint_labels.iter().flatten().map(|(i, _)| *i));
+        if !label_ids[line].is_empty() {
             axis_candidates.push(AxisCandidate {
                 line,
                 endpoint_labels,
@@ -289,7 +291,9 @@ pub fn architectural_evidence(
                 grid_crossings.push(GridCrossing {
                     lines: [i, j],
                     position_m: p,
-                    labeled_axis_candidate: labeled[i] && labeled[j],
+                    labeled_axis_candidate: label_ids[i]
+                        .iter()
+                        .any(|a| label_ids[j].iter().any(|b| a != b)),
                 });
                 ordered[i].push((u, k, j));
                 ordered[j].push((v, k, i));
@@ -462,6 +466,16 @@ mod tests {
                 .count(),
             12
         );
+        // The three source elevation markers intersect finite lines too, but
+        // one shared signed annotation is not evidence of two independent axes.
+        for (a, b) in [("60", "61"), ("64", "65"), ("68", "69")] {
+            let crossing = r
+                .grid_crossings
+                .iter()
+                .find(|x| x.lines.map(|i| r.lines[i].handle.as_deref().unwrap()) == [a, b])
+                .unwrap();
+            assert!(!crossing.labeled_axis_candidate);
+        }
         assert!(r.table_cells.iter().filter(|c| c.labels.len() == 1).count() >= 18);
         assert!(r
             .elevation_candidates
