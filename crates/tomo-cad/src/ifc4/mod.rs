@@ -14,6 +14,12 @@ pub use logical_exchange::{
     LogicalNetOpeningProof,
 };
 mod read_spf;
+mod lint;
+mod lint_context;
+mod lint_geometry;
+mod lint_relations;
+pub use lint::{lint_ifc, IfcLintReport, LintIssue, LintLevel, LintProduct, LintStatus, Severity};
+pub use lint_geometry::LintGeometry;
 pub mod workbench;
 pub use import::{
     read_ifc4, read_ifc4_planar_exchange, read_ifc_native_source, read_ifc_local_file, Ifc4Import, Ifc4ImportedQuantity,

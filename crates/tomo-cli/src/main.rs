@@ -1,8 +1,8 @@
 //! `tomo3d` — AI-agent-friendly CLI and MCP server for TOMO3D.
 //!
-//! Every subcommand returns structured JSON on stdout (except the top-level
-//! help text), so the same binary is pleasant to drive from a shell, a Python
-//! script, or an MCP client.
+//! Subcommands return structured JSON on stdout (except top-level help and
+//! the optional human-readable lint-ifc summary), so the same binary is
+//! pleasant to drive from a shell, a Python script, or an MCP client.
 
 mod animate;
 mod arch_paths;
@@ -15,6 +15,7 @@ mod exact_cli;
 mod exact_io;
 mod checkpoint_carrier;
 mod ifc_import_cli;
+mod ifc_lint_cli;
 mod level_bake;
 mod lint_v2;
 mod make2d;
@@ -75,7 +76,12 @@ fn main() -> ExitCode {
                     let _ = writeln!(io::stderr(), "STEP (nurbs_brep): wrote only stored NURBS solids and curves; mesh-only edits and sliced display meshes are not included.");
                 }
                 // A closed output pipe is an I/O failure, never a panic.
-                if write_json_line(io::stdout().lock(), &value).is_err() {
+                let written = if command == "lint-ifc" && !args[1..].iter().any(|arg| arg == "--json") {
+                    ifc_lint_cli::write_text(io::stdout().lock(), &value)
+                } else {
+                    write_json_line(io::stdout().lock(), &value)
+                };
+                if written.is_err() {
                     return ExitCode::FAILURE;
                 }
             }
@@ -89,7 +95,7 @@ fn main() -> ExitCode {
                 }
                 "convert" if reported_convert && value["complete"] == false => ExitCode::from(2),
                 "boq" | "takeoff" | "mass-props" if value["complete"] == false => ExitCode::from(2),
-                "lint" | "clearance" | "shadow-exact" => match value["status"].as_str() {
+                "lint" | "lint-ifc" | "clearance" | "shadow-exact" => match value["status"].as_str() {
                     Some("verified") => ExitCode::SUCCESS,
                     Some("unverified") => ExitCode::from(2),
                     _ => ExitCode::FAILURE,
@@ -175,6 +181,7 @@ fn help_text() -> &'static str {
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>] [--checkpoint-schema legacy|compact]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
        tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N|--closed-regular --body-id ID --checkpoint-out NEW.json\n\
+       tomo3d lint-ifc <path.ifc> [--json]\n\
        tomo3d ifc import <source.ifc> --out <new-bundle.json>\n\
        tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>\n\
        tomo3d ifc verify-checkpoint <bundle.json> --checkpoint <checkpoint.json>\n\
@@ -253,6 +260,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "eval" => run_eval(rest),
         "ifc" if matches!(rest.first().map(String::as_str),Some("export-model"))=>exact_cli::run_ifc_export_model(&rest[1..]),
         "ifc" => ifc_import_cli::run(rest),
+        "lint-ifc" => ifc_lint_cli::run(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])
         }

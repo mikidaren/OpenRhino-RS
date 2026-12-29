@@ -1,0 +1,519 @@
+//! Independent, bounded building IFC inspection. This is not an EXPRESS
+//! validator and importer admission is not a proxy for schema validity.
+use super::read_spf::{parse_lint_spf, SpfRow, SpfValue as V};
+use super::{
+    lint_context::check_context, lint_geometry::check_geometry, lint_geometry::LintGeometry,
+    lint_relations::check_relations, IfcSourceSchema,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Invalid,
+    Unverified,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LintStatus {
+    Verified,
+    Unverified,
+    Invalid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LintIssue {
+    pub severity: Severity,
+    pub code: String,
+    pub row: Option<usize>,
+    pub message: String,
+}
+#[derive(Debug, Serialize)]
+pub struct LintProduct {
+    pub row: usize,
+    pub guid: Option<String>,
+    pub class: String,
+    pub name: Option<String>,
+    pub level: Option<String>,
+    pub level_row: Option<usize>,
+    pub geometry: Option<LintGeometry>,
+    pub aggregate_members: Vec<usize>,
+}
+#[derive(Debug, Serialize)]
+pub struct LintLevel {
+    pub row: usize,
+    pub name: Option<String>,
+    /// Actual authored optional IfcBuildingStorey.Elevation, converted to SI.
+    /// It is not substituted for the geometric placement.
+    pub declared_elevation_m: Option<f64>,
+    pub world_origin_z_m: Option<f64>,
+    pub product_count: usize,
+    pub physical_body_count: usize,
+    pub bbox_m: Option<[[f64; 3]; 2]>,
+}
+#[derive(Debug, Serialize)]
+pub struct IfcLintReport {
+    pub status: LintStatus,
+    pub schema: Option<IfcSourceSchema>,
+    pub rows: usize,
+    pub length_scale_m: Option<f64>,
+    pub class_counts: BTreeMap<String, usize>,
+    pub level_counts: BTreeMap<usize, usize>,
+    pub levels: Vec<LintLevel>,
+    pub bbox_m: Option<[[f64; 3]; 2]>,
+    pub products: Vec<LintProduct>,
+    pub issues: Vec<LintIssue>,
+    /// Explicitly different from full EXPRESS validation or import admission.
+    pub scope: &'static str,
+}
+impl IfcLintReport {
+    fn empty() -> Self {
+        Self { status:LintStatus::Unverified,schema:None,rows:0,length_scale_m:None,
+            class_counts:BTreeMap::new(),level_counts:BTreeMap::new(),levels:Vec::new(),bbox_m:None,products:Vec::new(),issues:Vec::new(),
+            scope:"bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation" }
+    }
+    fn issue(
+        &mut self,
+        severity: Severity,
+        code: &str,
+        row: Option<usize>,
+        message: impl Into<String>,
+    ) {
+        self.issues.push(LintIssue {
+            severity,
+            code: code.into(),
+            row,
+            message: message.into(),
+        });
+    }
+    fn finish(mut self) -> Self {
+        self.issues
+            .sort_by(|a, b| (a.row, &a.code, &a.message).cmp(&(b.row, &b.code, &b.message)));
+        self.issues.dedup();
+        self.status = if self.issues.iter().any(|i| i.severity == Severity::Invalid) {
+            LintStatus::Invalid
+        } else if self
+            .issues
+            .iter()
+            .any(|i| i.severity == Severity::Unverified)
+        {
+            LintStatus::Unverified
+        } else {
+            LintStatus::Verified
+        };
+        self
+    }
+}
+fn string(v: Option<&V>) -> Option<String> {
+    if let Some(V::String(s)) = v {
+        Some(s.clone())
+    } else {
+        None
+    }
+}
+fn reference(v: Option<&V>) -> Option<usize> {
+    if let Some(V::Ref(id)) = v {
+        Some(*id)
+    } else {
+        None
+    }
+}
+fn visit_refs(v: &V, refs: &mut BTreeSet<usize>) {
+    match v {
+        V::Ref(id) => {
+            refs.insert(*id);
+        }
+        V::List(a) | V::Typed(_, a) => a.iter().for_each(|x| visit_refs(x, refs)),
+        _ => {}
+    }
+}
+fn valid_guid(s: &str) -> bool {
+    s.len() == 22
+        && matches!(s.as_bytes().first(), Some(b'0'..=b'3'))
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+}
+pub(super) fn is_physical_product(row: &SpfRow) -> bool {
+    let class = row.keyword.as_str();
+    // IFC architectural products can be bodyless assembly parents. Known
+    // building classes still count when representation or placement is missing.
+    if matches!(
+        class,
+        "IFCWALL"
+            | "IFCWALLSTANDARDCASE"
+            | "IFCWALLELEMENTEDCASE"
+            | "IFCSLAB"
+            | "IFCSLABSTANDARDCASE"
+            | "IFCROOF"
+            | "IFCBUILDINGELEMENTPROXY"
+            | "IFCCOLUMN"
+            | "IFCCOLUMNSTANDARDCASE"
+            | "IFCBEAM"
+            | "IFCBEAMSTANDARDCASE"
+            | "IFCCURTAINWALL"
+            | "IFCDOOR"
+            | "IFCDOORSTANDARDCASE"
+            | "IFCWINDOW"
+            | "IFCWINDOWSTANDARDCASE"
+            | "IFCFOOTING"
+            | "IFCSTAIR"
+            | "IFCSTAIRFLIGHT"
+            | "IFCRAILING"
+            | "IFCMEMBER"
+            | "IFCMEMBERSTANDARDCASE"
+            | "IFCPLATE"
+            | "IFCPLATESTANDARDCASE"
+            | "IFCBUILDINGELEMENTPART"
+            | "IFCOPENINGELEMENT"
+            | "IFCOPENINGSTANDARDCASE"
+            | "IFCPILE"
+            | "IFCRAMP"
+            | "IFCRAMPFLIGHT"
+            | "IFCCOVERING"
+            | "IFCCHIMNEY"
+            | "IFCELEMENTASSEMBLY"
+            | "IFCFURNISHINGELEMENT"
+            | "IFCFURNITURE"
+            | "IFCSYSTEMFURNITUREELEMENT"
+            | "IFCREINFORCINGBAR"
+            | "IFCREINFORCINGMESH"
+            | "IFCFASTENER"
+            | "IFCMECHANICALFASTENER"
+            | "IFCDISCRETEACCESSORY"
+    ) {
+        return true;
+    }
+    if matches!(
+        class,
+        "IFCPROJECT"
+            | "IFCSITE"
+            | "IFCBUILDING"
+            | "IFCBUILDINGSTOREY"
+            | "IFCSPACE"
+            | "IFCSPATIALZONE"
+            | "IFCANNOTATION"
+            | "IFCGRID"
+            | "IFCVIRTUALELEMENT"
+            | "IFCPROXY"
+            | "IFCPORT"
+            | "IFCDISTRIBUTIONPORT"
+            | "IFCSTRUCTURALCURVEMEMBER"
+            | "IFCSTRUCTURALSURFACEMEMBER"
+            | "IFCSTRUCTURALPOINTCONNECTION"
+            | "IFCSTRUCTURALCURVECONNECTION"
+            | "IFCSTRUCTURALSURFACECONNECTION"
+    ) || class.starts_with("IFCREL")
+        || class.ends_with("TYPE")
+        || class.ends_with("STYLE")
+    {
+        return false;
+    }
+    // At least an actual product-like Root row with a representation slot.
+    // The generic shape inspector can return unverified if a class is outside
+    // the bounded building witness rather than fabricate a body from an axis.
+    row.args.len() >= 7
+        && string(row.args.first()).is_some_and(|s| valid_guid(&s))
+        && reference(row.args.get(6)).is_some()
+}
+
+pub fn lint_ifc(source: &str) -> IfcLintReport {
+    let mut report = IfcLintReport::empty();
+    let doc = match parse_lint_spf(source) {
+        Ok(d) => d,
+        Err(e) => {
+            let severity = if matches!(e, super::Ifc4Error::ResourceLimit) {
+                Severity::Unverified
+            } else {
+                Severity::Invalid
+            };
+            report.issue(severity, "spf", None, e.to_string());
+            return report.finish();
+        }
+    };
+    report.schema = Some(doc.schema);
+    report.rows = doc.rows.len();
+    let mut guid_owner = BTreeMap::<String, usize>::new();
+    let mut refs = BTreeSet::new();
+    let mut physical = BTreeSet::new();
+    for (&id, row) in &doc.rows {
+        refs.clear();
+        for v in &row.args {
+            visit_refs(v, &mut refs);
+        }
+        for target in &refs {
+            if !doc.rows.contains_key(target) {
+                report.issue(
+                    Severity::Invalid,
+                    "missing_reference",
+                    Some(id),
+                    format!("{} #{} refers to missing #{}", row.keyword, id, target),
+                );
+            }
+        }
+        let product = is_physical_product(row);
+        if product {
+            physical.insert(id);
+        }
+        if product
+            || row.keyword.starts_with("IFCREL")
+            || matches!(
+                row.keyword.as_str(),
+                "IFCPROJECT" | "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY" | "IFCSPACE"
+            )
+        {
+            if let Some(guid) = string(row.args.first()).filter(|v| valid_guid(v)) {
+                if let Some(previous) = guid_owner.insert(guid.clone(), id) {
+                    report.issue(
+                        Severity::Invalid,
+                        "duplicate_guid",
+                        Some(id),
+                        format!("GlobalId {guid} is also used by #{previous}"),
+                    );
+                }
+            } else {
+                report.issue(
+                    Severity::Invalid,
+                    "invalid_guid",
+                    Some(id),
+                    "expected a 22-character IFC GlobalId",
+                );
+            }
+        }
+    }
+    let context = check_context(&doc, &mut report.issues);
+    report.length_scale_m = context.length_factor;
+    let rels = check_relations(&doc, &mut report.issues);
+    let mut bodyless = BTreeSet::new();
+    let mut witness = BTreeSet::new();
+    for id in physical {
+        let row = &doc.rows[&id];
+        let children = rels.parents.get(&id).cloned().unwrap_or_default();
+        let geometry = if matches!(row.args.get(6), None | Some(V::Null)) && !children.is_empty() {
+            bodyless.insert(id);
+            None
+        } else {
+            let placement = reference(row.args.get(5));
+            let frame = context
+                .frames
+                .get(&id)
+                .or_else(|| placement.and_then(|p| context.frames.get(&p)))
+                .copied();
+            let result = check_geometry(
+                &doc,
+                id,
+                context.length_factor,
+                frame,
+                &context.contexts,
+                &mut report.issues,
+            );
+            if result.is_some() {
+                witness.insert(id);
+            }
+            result
+        };
+        let level = rels
+            .storeys
+            .get(&id)
+            .and_then(|sid| doc.rows.get(sid))
+            .and_then(|storey| string(storey.args.get(2)));
+        *report.class_counts.entry(row.keyword.clone()).or_default() += 1;
+        report.products.push(LintProduct {
+            row: id,
+            guid: string(row.args.first()),
+            class: row.keyword.clone(),
+            name: string(row.args.get(2)),
+            level,
+            level_row: rels.storeys.get(&id).copied(),
+            geometry,
+            aggregate_members: children,
+        });
+    }
+    // For separately authored openings retain the independent gross witness,
+    // then supplement with the existing *real* native opening subtraction
+    // only when a complete source binding is available. The strict importer
+    // refusal is not interpreted as malformed IFC.
+    if !rels.openings.is_empty()
+        && !report
+            .issues
+            .iter()
+            .any(|i| i.severity == Severity::Invalid)
+    {
+        let verified = super::read_ifc_local_file(source)
+            .ok()
+            .map(|(_, imported, _)| {
+                imported
+                    .bodies
+                    .into_iter()
+                    .filter_map(|body| {
+                        let m = tomo_nurbs::brep::v2::measure::measure_with_tolerance(&body, 1e-9)
+                            .ok()?;
+                        Some((body.id.0, m))
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
+        for product in &mut report.products {
+            if !rels.openings.contains_key(&product.row) {
+                continue;
+            }
+            let Some(geometry) = &mut product.geometry else {
+                continue;
+            };
+            let key = product
+                .guid
+                .as_ref()
+                .map(|guid| format!("{}:{}", doc.schema.identity_namespace(), guid));
+            if let Some(m) = key
+                .as_ref()
+                .and_then(|key| verified.get(key))
+                .filter(|m| m.volume.is_finite() && m.volume > 0.)
+            {
+                geometry.volume_m3 = m.volume;
+                geometry.bbox_m = [
+                    [m.bounds.min.x, m.bounds.min.y, m.bounds.min.z],
+                    [m.bounds.max.x, m.bounds.max.y, m.bounds.max.z],
+                ];
+                geometry.volume_basis = "native_material_after_openings";
+                geometry.bbox_basis = "native_analytic";
+            } else {
+                report.issues.push(LintIssue{severity:Severity::Unverified,code:"net_opening_volume".into(),row:Some(product.row),
+                    message:"Body is closed; the net material after separately related openings is not independently witnessed".into()});
+            }
+        }
+    }
+    let mut bounds: Option<[[f64; 3]; 2]> = None;
+    for p in &report.products {
+        if matches!(
+            p.class.as_str(),
+            "IFCOPENINGELEMENT" | "IFCOPENINGSTANDARDCASE"
+        ) {
+            continue;
+        }
+        if let Some(level) = p.level_row {
+            *report.level_counts.entry(level).or_default() += 1;
+        }
+        if let Some(g) = &p.geometry {
+            if let Some(b) = bounds.as_mut() {
+                for axis in 0..3 {
+                    b[0][axis] = b[0][axis].min(g.bbox_m[0][axis]);
+                    b[1][axis] = b[1][axis].max(g.bbox_m[1][axis]);
+                }
+            } else {
+                bounds = Some(g.bbox_m);
+            }
+        }
+    }
+    report.bbox_m = bounds;
+    let mut levels: BTreeMap<usize, LintLevel> = doc
+        .rows
+        .iter()
+        .filter(|(_, r)| r.keyword == "IFCBUILDINGSTOREY")
+        .map(|(&id, row)| {
+            let elevation = match row.args.get(9) {
+                Some(V::Real(v)) => Some(*v),
+                Some(V::Integer(v)) => Some(*v as f64),
+                _ => None,
+            }
+            .and_then(|v| context.length_factor.map(|u| v * u))
+            .filter(|v| v.is_finite());
+            (
+                id,
+                LintLevel {
+                    row: id,
+                    name: string(row.args.get(2)),
+                    declared_elevation_m: elevation,
+                    world_origin_z_m: context.frames.get(&id).map(|f| f.origin.z),
+                    product_count: *report.level_counts.get(&id).unwrap_or(&0),
+                    physical_body_count: 0,
+                    bbox_m: None,
+                },
+            )
+        })
+        .collect();
+    for product in &report.products {
+        if matches!(
+            product.class.as_str(),
+            "IFCOPENINGELEMENT" | "IFCOPENINGSTANDARDCASE"
+        ) {
+            continue;
+        }
+        if let (Some(level), Some(g)) = (
+            product.level_row.and_then(|id| levels.get_mut(&id)),
+            &product.geometry,
+        ) {
+            level.physical_body_count += 1;
+            if let Some(bounds) = level.bbox_m.as_mut() {
+                for axis in 0..3 {
+                    bounds[0][axis] = bounds[0][axis].min(g.bbox_m[0][axis]);
+                    bounds[1][axis] = bounds[1][axis].max(g.bbox_m[1][axis]);
+                }
+            } else {
+                level.bbox_m = Some(g.bbox_m);
+            }
+        }
+    }
+    report.levels = levels.into_values().collect();
+    // A bodyless assembly must actually resolve to geometric leaves, not a
+    // rel-only shell. Propagate witnesses in reverse dependency order, linear
+    // in graph size; a cycle can never self-certify.
+    let mut reverse = BTreeMap::<usize, Vec<usize>>::new();
+    let mut remaining = BTreeMap::<usize, usize>::new();
+    for &parent in &bodyless {
+        let children = rels.parents.get(&parent).map(Vec::as_slice).unwrap_or(&[]);
+        let unique: BTreeSet<_> = children.iter().copied().collect();
+        remaining.insert(parent, unique.len());
+        for child in unique {
+            reverse.entry(child).or_default().push(parent);
+        }
+    }
+    let mut ready: Vec<_> = witness.iter().copied().collect();
+    while let Some(child) = ready.pop() {
+        if let Some(parents) = reverse.get(&child) {
+            for parent in parents {
+                if let Some(n) = remaining.get_mut(parent) {
+                    *n -= 1;
+                    if *n == 0 && witness.insert(*parent) {
+                        ready.push(*parent);
+                    }
+                }
+            }
+        }
+    }
+    for id in bodyless.difference(&witness) {
+        report.issue(Severity::Unverified,"assembly_geometry",Some(*id),"bodyless parent does not resolve to a complete set of independently witnessed geometric children");
+    }
+    if report.products.is_empty() {
+        report.issue(
+            Severity::Unverified,
+            "no_physical_products",
+            None,
+            "no building physical product geometry was witnessed",
+        );
+    }
+    report.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn declared_schema_and_dangling_owner_are_reported_without_import_admission() {
+        let source =
+            include_str!("../../../tomo-cli/tests/fixtures/generic-legacy-two-walls-openings.ifc");
+        // Replace only an existing data-row reference with an unbound id.
+        let row = source
+            .lines()
+            .find(|l| l.contains("=IFCRELVOIDSELEMENT("))
+            .unwrap();
+        let replacement = format!("{}#999999);", row.rsplit_once('#').unwrap().0);
+        let broken = source.replacen(row, &replacement, 1);
+        let report = lint_ifc(&broken);
+        assert_eq!(report.schema, Some(IfcSourceSchema::Ifc2x3));
+        assert_eq!(report.status, LintStatus::Invalid);
+        assert!(report.issues.iter().any(|i| i.code == "missing_reference"
+            && i.message.contains("#999999")
+            && i.row.is_some()));
+    }
+}

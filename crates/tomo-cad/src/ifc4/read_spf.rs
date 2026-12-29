@@ -381,14 +381,26 @@ fn string_list(x: &SpfValue) -> bool {
     matches!(x,SpfValue::List(xs) if !xs.is_empty() && xs.iter().all(is_string))
 }
 pub(super) fn parse_spf(input: &str) -> R<SpfDocument> {
-    parse_spf_with_policy(input, false)
+    parse_spf_with_policy(input, false, true)
 }
 
 pub(super) fn parse_native_source_spf(input: &str) -> R<SpfDocument> {
-    parse_spf_with_policy(input, true)
+    parse_spf_with_policy(input, true, true)
 }
 
-fn parse_spf_with_policy(input: &str, allow_ifc2x3: bool) -> R<SpfDocument> {
+/// A lint reader must retain authored dangling DATA references so the graph
+/// checker can identify their owning #row and the missing target. All framing,
+/// schema, numeric/string and resource bounds are otherwise identical to the
+/// native source reader. Import and authoring continue to reject dangling refs.
+pub(super) fn parse_lint_spf(input: &str) -> R<SpfDocument> {
+    parse_spf_with_policy(input, true, false)
+}
+
+fn parse_spf_with_policy(
+    input: &str,
+    allow_ifc2x3: bool,
+    require_data_refs: bool,
+) -> R<SpfDocument> {
     if input.len() > MAX_BYTES {
         return Err(limit());
     }
@@ -480,8 +492,13 @@ fn parse_spf_with_policy(input: &str, allow_ifc2x3: bool) -> R<SpfDocument> {
     // Check typed/nested references directly instead of retaining a duplicate
     // side list proportional to every reference in the full-size document.
     let valid = |value: &SpfValue| references_resolve(value, &rows);
-    if !desc.args.iter().chain(&name.args).chain(&row.args).all(valid)
-        || rows.values().any(|r| !r.args.iter().all(valid))
+    if !desc
+        .args
+        .iter()
+        .chain(&name.args)
+        .chain(&row.args)
+        .all(valid)
+        || (require_data_refs && rows.values().any(|r| !r.args.iter().all(valid)))
     {
         return Err(bad("unresolved SPF reference"));
     }
@@ -492,9 +509,9 @@ fn references_resolve(value: &SpfValue, rows: &BTreeMap<usize, SpfRow>) -> bool 
     match value {
         SpfValue::Ref(id) => rows.contains_key(id),
         // The parser has already bounded parameter nesting to MAX_DEPTH.
-        SpfValue::List(values) | SpfValue::Typed(_, values) => values
-            .iter()
-            .all(|value| references_resolve(value, rows)),
+        SpfValue::List(values) | SpfValue::Typed(_, values) => {
+            values.iter().all(|value| references_resolve(value, rows))
+        }
         _ => true,
     }
 }
@@ -596,6 +613,55 @@ mod tests {
     #[test]
     fn missing_data_reference() {
         assert!(parse_spf(&file("#1=IFCREL(#9);")).is_err());
+    }
+    #[test]
+    fn lint_retains_dangling_data_refs_without_relaxing_native_admission() {
+        let source = file(concat!(
+            "#1=IFCRELDEFINESBYTYPE('id',$,$,$,(#2,#9),#3);",
+            "#2=IFCDOOR('child',$,$,$,$,$,$,$,$,$,$,$,$);",
+            "#3=IFCDOORTYPE('type',$,$,$,$,$,(#4),$,$,.DOOR.,.NOTDEFINED.,$,$);",
+            "#4=IFCREPRESENTATIONMAP(#88,#99);"
+        ));
+        let d = parse_lint_spf(&source).unwrap();
+        assert_eq!(d.schema, IfcSourceSchema::Ifc4);
+        assert_eq!(
+            d.rows[&1].args[4],
+            SpfValue::List(vec![SpfValue::Ref(2), SpfValue::Ref(9)])
+        );
+        assert_eq!(d.rows[&4].args, vec![SpfValue::Ref(88), SpfValue::Ref(99)]);
+        assert!(!d.rows.contains_key(&9));
+        assert!(parse_spf(&source).is_err());
+        assert!(parse_native_source_spf(&source).is_err());
+        let legacy = source.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))");
+        assert_eq!(
+            parse_lint_spf(&legacy).unwrap().schema,
+            IfcSourceSchema::Ifc2x3
+        );
+        assert!(parse_native_source_spf(&legacy).is_err());
+        assert!(parse_lint_spf(&source.replace("IFC4", "IFC4X3")).is_err());
+        assert!(parse_lint_spf(&source.replace("IFC4", "IFC2X3','IFC4")).is_err());
+    }
+
+    #[test]
+    fn lint_framing_and_resource_checks_stay_strict() {
+        for rows in [
+            "#1=IFCX(#0);",
+            "#1=IFCX(#4294967296);",
+            "#1=IFCX(#9);#1=IFCY();",
+            "#1=IFCX(#9,1.E999);",
+            "#1=IFCX(#9);/*unterminated",
+        ] {
+            assert!(parse_lint_spf(&file(rows)).is_err(), "{rows}");
+        }
+        let nested = format!(
+            "#1=IFCX({}#9{});",
+            "(".repeat(MAX_DEPTH),
+            ")".repeat(MAX_DEPTH)
+        );
+        assert!(matches!(
+            parse_lint_spf(&file(&nested)),
+            Err(Ifc4Error::ResourceLimit)
+        ));
     }
     #[test]
     fn duplicate_row_id() {
