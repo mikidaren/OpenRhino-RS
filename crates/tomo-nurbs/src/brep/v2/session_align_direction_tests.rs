@@ -72,3 +72,39 @@ fn cardinal_alignment_still_rejects_truly_unrepresentable_placement(){
         &line,KernelTransformAxisV2::X,Anchor::Min,2f64.powi(54),
     ).is_err());
 }
+
+#[test]
+fn cardinal_align_retains_open_and_closed_weighted_linear_supports() {
+    use crate::{ControlPoint, NurbsCurve};
+    for closed in [false, true] {
+        let first = v(2., -3., 7.);
+        let points = [first, v(9., 5., 2.), v(5., 1., 6.), if closed { first } else { v(6., 3., 4.) }];
+        let controls = points.into_iter().zip([1.25, 0.75, 1.5, 1.25])
+            .map(|(p, w)| ControlPoint::new(p, w)).collect();
+        let original = NurbsCurve::new(1, vec![0., 0., 0.25, 1.75, 4., 4.], controls, closed).unwrap();
+        let source = Curve3D::NurbsCurve { curve: original.clone() };
+        for (axis, k, anchor, from) in [
+            (KernelTransformAxisV2::X, 0, Anchor::Min, 2.),
+            (KernelTransformAxisV2::Y, 1, Anchor::Center, 1.),
+            (KernelTransformAxisV2::Z, 2, Anchor::Max, 7.),
+        ] {
+            let target = 0.9;
+            let Curve3D::NurbsCurve { curve: moved } = align_cardinal_curve_checked(&source, axis, anchor, target).unwrap() else { panic!() };
+            assert_eq!((moved.degree, moved.closed, &moved.knots), (1, closed, &original.knots));
+            for (a, b) in original.control_points.iter().zip(&moved.control_points) {
+                assert_eq!(a.weight.to_bits(), b.weight.to_bits());
+                let (a, b) = (xyz(a.pos), xyz(b.pos));
+                for j in 0..3 {
+                    if j == k {
+                        assert!((b[j] - (target + (a[j] - from))).abs() <= GEOMETRY_TOLERANCE);
+                    } else {
+                        assert_eq!(a[j].to_bits(), b[j].to_bits());
+                    }
+                }
+            }
+        }
+        // At this target binary64 spacing is 4 m; a real 7 m span cannot
+        // survive within the existing nanometre placement tolerance.
+        assert!(align_cardinal_curve_checked(&source, KernelTransformAxisV2::X, Anchor::Min, 2f64.powi(54)).is_err());
+    }
+}
