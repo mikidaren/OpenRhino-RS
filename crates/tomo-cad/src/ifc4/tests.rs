@@ -6,6 +6,7 @@ fn u(n: u64) -> String {
 }
 fn model(p: Plane) -> Ifc4Model {
     Ifc4Model {
+        assemblies: vec![],
         project: Ifc4Project {
             id: "project".into(),
             uuid: u(1),
@@ -45,6 +46,8 @@ fn model(p: Plane) -> Ifc4Model {
             name: "Explicit material".into(),
         }],
         occurrences: vec![Ifc4Occurrence {
+            predefined_type: None,
+            object_type: None,
             body_id: BodyId("panel".into()),
             uuid: u(8),
             name: "墙 O'Neil \\ 😀 #1;".into(),
@@ -274,6 +277,8 @@ fn multiple_source_bodies_multiple_storeys_share_only_explicit_material() {
     )
     .unwrap();
     m.occurrences.push(Ifc4Occurrence {
+        predefined_type: None,
+        object_type: None,
         body_id: c.id.clone(),
         uuid: u(15),
         name: "Explicit roof".into(),
@@ -724,6 +729,8 @@ fn industrial_ifc_capacity_exports_and_cold_reads_all_native_products() {
         );
         let n = 1_000_000 + i as u64 * 5;
         m.occurrences.push(Ifc4Occurrence {
+            predefined_type: None,
+            object_type: None,
             body_id: id,
             uuid: u(n),
             name: format!("{name} / Level {floor:02} Grid {slot:04}"),
@@ -778,4 +785,121 @@ fn industrial_ifc_capacity_exports_and_cold_reads_all_native_products() {
         "industrial_ifc_capacity products={N} spf_bytes={bytes} checkpoint_bytes={} export_ms={export_ms} cold_import_ms={}",
         admitted.checkpoint().len(), started.elapsed().as_millis()
     );
+}
+
+#[test]
+fn typed_component_assemblies_preserve_leaf_geometry_and_relationships() {
+    // Semantic decomposition of generic exact native test solids. Stairs and
+    // curtain/railing assemblies own their children, not a duplicate parent body.
+    let mut m = model(Plane::xy());
+    m.occurrences.clear();
+    m.materials.clear();
+    let specs = [
+        (Ifc4ElementClass::StairFlight, "STRAIGHT", 0),
+        (Ifc4ElementClass::StairFlight, "STRAIGHT", 0),
+        (Ifc4ElementClass::Slab, "LANDING", 0),
+        (Ifc4ElementClass::Slab, "NOTDEFINED", 0),
+        (Ifc4ElementClass::Railing, "HANDRAIL", 0),
+        (Ifc4ElementClass::Member, "MULLION", 1),
+        (Ifc4ElementClass::Plate, "CURTAIN_PANEL", 1),
+        (Ifc4ElementClass::Member, "POST", 2),
+        (Ifc4ElementClass::BuildingElementPart, "PRECASTPANEL", 2),
+    ];
+    let parents = [
+        (Ifc4ElementClass::Stair, "TWO_STRAIGHT_RUN_STAIR", None),
+        (Ifc4ElementClass::CurtainWall, "USERDEFINED", Some("Glazed curtain wall")),
+        (Ifc4ElementClass::Railing, "GUARDRAIL", None),
+    ];
+    for (index, (class, kind, object_type)) in parents.into_iter().enumerate() {
+        let n = 20_000 + (index as u64) * 3;
+        m.assemblies.push(Ifc4Assembly {
+            uuid: u(n),
+            name: format!("Assembly {index}"),
+            class,
+            predefined_type: Some(kind.into()),
+            object_type: object_type.map(str::to_owned),
+            storey_id: "storey".into(),
+            world_frame: Plane {
+                origin: Vec3::new(16. * index as f64, 2., 0.5),
+                ..Plane::xy()
+            },
+            containment_uuid: u(n + 1),
+            aggregation_uuid: u(n + 2),
+            member_uuids: vec![],
+        });
+    }
+    let mut bodies = Vec::new();
+    for (index, (class, kind, parent)) in specs.into_iter().enumerate() {
+        let n = 30_000 + (index as u64) * 2;
+        let uuid = u(n);
+        let id = BodyId(format!("component-{index}"));
+        let frame = Plane {
+            origin: m.assemblies[parent].world_frame.origin + Vec3::new(index as f64 * 2., 0.25, 1.),
+            ..Plane::xy()
+        };
+        bodies.push(create_box(id.clone(), RigidPlacement::try_from(frame).unwrap(), 1., 0.5, 2.).unwrap());
+        m.assemblies[parent].member_uuids.push(uuid.clone());
+        m.occurrences.push(Ifc4Occurrence {
+            body_id: id,
+            uuid,
+            name: format!("Exact component {index}"),
+            class,
+            predefined_type: (kind != "NOTDEFINED").then(|| kind.into()),
+            object_type: None,
+            storey_id: "storey".into(),
+            containment_uuid: String::new(), // no actual direct containment
+            material: None,
+            quantity: None,
+            layer: None,
+        });
+    }
+    let exported = write_ifc4(&m, &bodies.iter().collect::<Vec<_>>()).unwrap();
+    assert_eq!(exported.occurrences.len(), bodies.len());
+    let parsed = read_spf::parse_spf(&exported.text).unwrap();
+    // The three spatial containment relationships belong to parents, never leaves.
+    assert_eq!(parsed.rows.values().filter(|r| r.keyword == "IFCRELCONTAINEDINSPATIALSTRUCTURE").count(), 3);
+    assert_eq!(parsed.rows.values().filter(|r| r.keyword == "IFCRELAGGREGATES").count(), 6);
+    for a in &m.assemblies {
+        let gid = ifc_guid(&a.uuid).unwrap();
+        let p = parsed.rows.values().find(|row|
+            row.keyword == element_keyword(a.class) &&
+            row.args.first() == Some(&read_spf::SpfValue::String(gid.clone()))
+        ).unwrap();
+        assert_eq!(p.args[6], read_spf::SpfValue::Null);
+    }
+    let cold = read_ifc4(&exported.text).unwrap();
+    assert_eq!(cold.model.assemblies.len(), m.assemblies.len());
+    assert_eq!(cold.bodies.len(), bodies.len());
+    for a in &m.assemblies {
+        let actual = cold.model.assemblies.iter().find(|r| r.uuid == a.uuid).unwrap();
+        assert_eq!(actual.predefined_type, a.predefined_type);
+        assert_eq!(actual.object_type, a.object_type);
+        assert_eq!(actual.aggregation_uuid, a.aggregation_uuid);
+        assert_eq!(actual.containment_uuid, a.containment_uuid);
+        assert_eq!(actual.world_frame, a.world_frame);
+        assert_eq!(actual.member_uuids.iter().collect::<BTreeSet<_>>(), a.member_uuids.iter().collect::<BTreeSet<_>>());
+    }
+    for (i, expected) in m.occurrences.iter().enumerate() {
+        let actual = cold.model.occurrences.iter().find(|r| r.uuid == expected.uuid).unwrap();
+        assert_eq!(actual.predefined_type, expected.predefined_type);
+        let body = cold.bodies.iter().find(|b| b.id == actual.body_id).unwrap();
+        assert_eq!(body.placement, bodies[i].placement);
+        let parent = m.assemblies.iter().find(|a| a.member_uuids.contains(&expected.uuid)).unwrap();
+        assert_eq!(actual.containment_uuid, parent.aggregation_uuid);
+        let receipt = exported.occurrences.iter().find(|r| r.source_body_id == bodies[i].id).unwrap();
+        assert_eq!(receipt.aggregate_parent_uuid.as_deref(), Some(parent.uuid.as_str()));
+    }
+    let reexported = write_ifc4(&cold.model, &cold.bodies.iter().collect::<Vec<_>>()).unwrap();
+    let recold = read_ifc4(&reexported.text).unwrap();
+    assert_eq!(recold.model.assemblies.len(), 3);
+    assert_eq!(recold.bodies.len(), bodies.len());
+
+    // Reject only invalid semantics: one real member cannot have two owners,
+    // and an IFC4 class may not carry a different class's enumeration.
+    let mut invalid = m.clone();
+    let duplicate = invalid.assemblies[0].member_uuids[0].clone();
+    invalid.assemblies[0].member_uuids.push(duplicate);
+    assert!(write_ifc4(&invalid, &bodies.iter().collect::<Vec<_>>()).is_err());
+    assert!(validate_predefined_type(Ifc4ElementClass::Slab, Some("GUARDRAIL"), None).is_err());
+    assert!(validate_predefined_type(Ifc4ElementClass::CurtainWall, Some("USERDEFINED"), None).is_err());
 }

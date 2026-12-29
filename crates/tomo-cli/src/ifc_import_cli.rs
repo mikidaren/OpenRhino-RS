@@ -96,7 +96,10 @@ impl<T: Serialize> Serialize for CanonicalRows<'_, T> {
 struct CanonicalModel<'a>(&'a Ifc4Model);
 impl Serialize for CanonicalModel<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(4))?;
+        let mut map = serializer.serialize_map(Some(4 + usize::from(!self.0.assemblies.is_empty())))?;
+        if !self.0.assemblies.is_empty() {
+            map.serialize_entry("assemblies", &CanonicalRows(&self.0.assemblies))?;
+        }
         map.serialize_entry("materials", &CanonicalRows(&self.0.materials))?;
         map.serialize_entry("occurrences", &CanonicalRows(&self.0.occurrences))?;
         map.serialize_entry("project", &CanonicalRow(&self.0.project))?;
@@ -196,13 +199,22 @@ fn semantic_signature(model: &tomo_cad::ifc4::Ifc4Model) -> CliResult<Value> {
                     .ok_or("IFC missing material")
             })
             .transpose()?;
-        products.insert(&r.uuid,json!({"body_id":r.body_id,"name":r.name,"class":r.class,
+        products.insert(&r.uuid,json!({"body_id":r.body_id,"name":r.name,"class":r.class,"predefined_type":r.predefined_type,"object_type":r.object_type,
             "storey":spatial.get(&r.storey_id).ok_or("IFC missing storey")?,"containment_uuid":r.containment_uuid,
             "material":material,"quantity":r.quantity,"layer":r.layer.as_ref().map(|l|json!({"name":l.name,"identifier":l.identifier}))}));
     }
-    Ok(
-        json!({"project":{"uuid":model.project.uuid,"name":model.project.name},"spatial":spaces,"products":products}),
-    )
+    let mut assemblies = std::collections::BTreeMap::new();
+    for r in &model.assemblies {
+        let mut members = r.member_uuids.clone();
+        members.sort_unstable();
+        assemblies.insert(&r.uuid, json!({
+            "name":r.name,"class":r.class,"predefined_type":r.predefined_type,
+            "object_type":r.object_type,"storey":spatial.get(&r.storey_id).ok_or("IFC missing assembly storey")?,
+            "world_frame":r.world_frame,"containment_uuid":r.containment_uuid,
+            "aggregation_uuid":r.aggregation_uuid,"member_uuids":members,
+        }));
+    }
+    Ok(json!({"project":{"uuid":model.project.uuid,"name":model.project.name},"spatial":spaces,"products":products,"assemblies":assemblies}))
 }
 
 fn body_signature(b: &tomo_nurbs::brep::v2::BrepBodyV2) -> CliResult<Value> {
@@ -278,7 +290,7 @@ fn body_signature(b: &tomo_nurbs::brep::v2::BrepBodyV2) -> CliResult<Value> {
 
 pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
     use tomo_cad::ifc4::{
-        read_ifc4, write_ifc4, write_ifc4_mixed_with_fills, write_ifc4_with_advanced,
+        read_ifc4, read_ifc4_planar_exchange, read_ifc_local_file, write_ifc4, write_ifc4_mixed_with_fills, write_ifc4_with_advanced,
         write_ifc4_with_cardinal_facets, write_ifc4_with_openings, Ifc4Error, Ifc4GeometryKind,
         Ifc4OccurrenceProfile, Ifc4Opening, Ifc4ProfileBinding,
     };
@@ -288,7 +300,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
             "IFC2X3 re-export is not certified; the original SPF is retained in the bundle".into(),
         );
     }
-    let original = read_ifc4(bundle["source_spf"].as_str().ok_or("missing IFC source")?)
+    let (_, original, planar) = read_ifc_local_file(bundle["source_spf"].as_str().ok_or("missing IFC source")?)
         .map_err(|e| e.to_string())?;
     let mut bodies = original.bodies.iter().collect::<Vec<_>>();
     let body_index: BTreeMap<_, _> = original.bodies.iter().enumerate().map(|(i, b)| (&b.id, i)).collect();
@@ -320,7 +332,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
         .iter()
         .filter_map(|o| o.filling.clone())
         .collect::<Vec<_>>();
-    let (export, profile) = if mixed || !fills.is_empty() {
+    let (export, profile) = if planar || mixed || !fills.is_empty() {
         // The per-body profile is derived from actually parsed source IFC
         // representation kinds, not the shape's guessed semantic class.
         let profiles = original
@@ -330,6 +342,7 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
                 body_id: id.clone(),
                 profile: match k {
                     Ifc4GeometryKind::AdvancedBrep => Ifc4OccurrenceProfile::AdvancedBrep,
+                    Ifc4GeometryKind::FacetedBrep if planar => Ifc4OccurrenceProfile::PlanarFacets,
                     Ifc4GeometryKind::FacetedBrep => Ifc4OccurrenceProfile::CardinalFacets,
                     Ifc4GeometryKind::ExtrudedCircle
                     | Ifc4GeometryKind::ExtrudedRectangle
@@ -368,8 +381,8 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
     if export.text.is_empty() || export.text.len() > MAX_SPF_BYTES {
         return Err("IFC re-export output exceeds supported cold-reimport byte budget".into());
     }
-    let returned =
-        read_ifc4(&export.text).map_err(|e| format!("IFC re-export cold reimport: {e}"))?;
+    let returned = if planar { read_ifc4_planar_exchange(&export.text) } else { read_ifc4(&export.text) }
+        .map_err(|e| format!("IFC re-export cold reimport: {e}"))?;
     if semantic_signature(&original.model)? != semantic_signature(&returned.model)?
         || original.bodies.len() != returned.bodies.len()
         || original.openings.len() != returned.openings.len()

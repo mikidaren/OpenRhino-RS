@@ -80,7 +80,7 @@ fn named_model_n(value: &Value, min: usize, max: usize) -> bool {
     if fields.keys().any(|k| {
         !matches!(
             k.as_str(),
-            "project" | "spatial" | "materials" | "occurrences"
+            "project" | "spatial" | "materials" | "occurrences" | "assemblies"
         )
     }) || !value["project"].is_object()
         || !named_tree(&value["project"])
@@ -94,24 +94,44 @@ fn named_model_n(value: &Value, min: usize, max: usize) -> bool {
     if !(min..=max).contains(&occurrences.len()) {
         return false;
     }
+    let valid_frame = |frame: &Value| {
+        frame.as_object().is_some_and(|fields| fields.len() == 4)
+            && ["origin", "x_axis", "y_axis", "normal"].iter().all(|k| {
+                frame[*k].as_object().is_some_and(|v| {
+                    v.len() == 3
+                        && ["x", "y", "z"]
+                            .iter()
+                            .all(|c| v.get(*c).is_some_and(exact_number))
+                })
+            })
+    };
     if !value["spatial"]
         .as_array()
         .expect("checked rows")
         .iter()
-        .all(|r| {
-            let frame = &r["world_frame"];
-            frame.as_object().is_some_and(|fields| fields.len() == 4)
-                && ["origin", "x_axis", "y_axis", "normal"].iter().all(|k| {
-                    frame[*k].as_object().is_some_and(|v| {
-                        v.len() == 3
-                            && ["x", "y", "z"]
-                                .iter()
-                                .all(|c| v.get(*c).is_some_and(exact_number))
-                    })
-                })
-        })
+        .all(|r| valid_frame(&r["world_frame"]))
     {
         return false;
+    }
+    if let Some(assemblies) = value.get("assemblies") {
+        let Some(rows) = assemblies.as_array() else {
+            return false;
+        };
+        if rows.len() > max || !rows.iter().all(|row| {
+            row.as_object().is_some_and(|fields| {
+                fields.iter().all(|(key, value)| {
+                    if key == "member_uuids" {
+                        value.as_array().is_some_and(|members| {
+                            members.len() <= max && !members.is_empty() && members.iter().all(Value::is_string)
+                        })
+                    } else {
+                        named_tree(value)
+                    }
+                }) && valid_frame(&row["world_frame"])
+            })
+        }) {
+            return false;
+        }
     }
     // Explicit nullable options must not silently disappear in a derived
     // Option field. No positional alternate record encoding is admitted.

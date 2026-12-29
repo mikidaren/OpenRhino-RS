@@ -132,7 +132,27 @@ pub fn compose_factorized_logical_exchange_with_openings(
     let occurrences = model.occurrences.iter().map(|p| (&p.body_id, p)).collect::<BTreeMap<_, _>>();
     let spatial = model.spatial.iter().map(|s| (s.id.as_str(), s)).collect::<BTreeMap<_, _>>();
     let mut used = BTreeSet::new();
-    let mut guids = BTreeSet::new();
+    // Decomposition and original placements remain IFC entities; reserve
+    // their identities before replacing the temporary per-body product IDs.
+    let mut guids = BTreeSet::from([uuid_number(&model.project.uuid)?]);
+    for s in &model.spatial {
+        guids.insert(uuid_number(&s.uuid)?);
+        guids.insert(uuid_number(&s.aggregation_uuid)?);
+    }
+    let mut member_parent = BTreeMap::new();
+    for a in &model.assemblies {
+        for uuid in [&a.uuid, &a.containment_uuid, &a.aggregation_uuid] {
+            guids.insert(uuid_number(uuid)?);
+        }
+        for member in &a.member_uuids {
+            if member_parent.insert(member.as_str(), a).is_some() {
+                return Err(Ifc4Error::Invalid("logical assembly member has two parents"));
+            }
+        }
+    }
+    // Native per-body products can be folded into one actual logical leaf;
+    // decomposition edges must follow this mapping instead of dangling.
+    let mut collapsed_products = BTreeMap::new();
     let mut drop = BTreeSet::new();
     let mut uncontained = BTreeSet::new();
     let mut placements = BTreeMap::<String, LogicalPlacement>::new();
@@ -176,6 +196,7 @@ pub fn compose_factorized_logical_exchange_with_openings(
         let mut keep = None;
         let mut items = Vec::new();
         let mut first_parent = None;
+        let mut first_attributes = None;
         for id in &g.body_ids {
             if !used.insert(id) {
                 return Err(Ifc4Error::Invalid("duplicate logical body binding"));
@@ -189,11 +210,24 @@ pub fn compose_factorized_logical_exchange_with_openings(
             let storey = spatial
                 .get(p.storey_id.as_str())
                 .ok_or(Ifc4Error::Invalid("logical storey missing"))?;
+            let container_frame = member_parent
+                .get(p.uuid.as_str())
+                .map(|a| a.world_frame)
+                .unwrap_or(storey.world_frame);
             let row = &doc.rows[&r.product_row];
+            // Do not merge different authored classifications into whichever
+            // per-body row happened to be selected first.
+            let attrs = (&row.args[4], &row.args[8..]);
+            if first_attributes.is_some_and(|first| first != attrs) {
+                return Err(Ifc4Error::Invalid(
+                    "logical parts must share predefined and object type",
+                ));
+            }
+            first_attributes.get_or_insert(attrs);
             let placement = rf(&row.args[5])?;
             let parent = rf(&doc.rows[&placement].args[0])?;
             let ctx = Ref::from_row(rf(&doc.rows[&r.shape_representation_row].args[0])?);
-            let mut chain = vec![inverse(storey.world_frame)?];
+            let mut chain = vec![inverse(container_frame)?];
             chain.extend_from_slice(
                 factors
                     .get(id)
@@ -202,7 +236,7 @@ pub fn compose_factorized_logical_exchange_with_openings(
             if let Some((class, prev)) = first_parent {
                 if p.class != class || parent != prev {
                     return Err(Ifc4Error::Invalid(
-                        "logical parts must have same class/storey",
+                        "logical parts must have same class and placement parent",
                     ));
                 }
             } else {
@@ -242,14 +276,15 @@ pub fn compose_factorized_logical_exchange_with_openings(
                 // Each returned representation has one nested mapped item. All
                 // top-level items can share one Body representation.
                 items.push(rep);
-                if keep.is_none() {
-                    keep = Some((r.product_row, parent, ctx, storey.world_frame, p.class));
-                } else {
+                if let Some((kept, _, _, _, _)) = keep {
                     drop.insert(r.product_row);
+                    collapsed_products.insert(r.product_row, kept);
+                } else {
+                    keep = Some((r.product_row, parent, ctx, container_frame, p.class));
                 }
             }
         }
-        if let Some((keep, parent, ctx, storey_frame, class)) = keep {
+        if let Some((keep, parent, ctx, container_frame, class)) = keep {
             let mut all = Vec::new();
             // Additional identity mappings retain each part's already exact
             // chain and permit one semantic occurrence with many solids.
@@ -285,7 +320,7 @@ pub fn compose_factorized_logical_exchange_with_openings(
                     keyword: row.keyword.clone(),
                     args: a,
                     placement,
-                    world: vec![storey_frame],
+                    world: vec![container_frame],
                     class,
                 },
             );
@@ -391,6 +426,26 @@ pub fn compose_factorized_logical_exchange_with_openings(
         }
     }
     for (n, row) in &doc.rows {
+        if row.keyword == "IFCRELAGGREGATES" {
+            if let V::List(children) = &row.args[5] {
+                let mut seen = BTreeSet::new();
+                let mut mapped_children = Vec::with_capacity(children.len());
+                let mut changed = false;
+                for child in children {
+                    let old = rf(child)?;
+                    let current = collapsed_products.get(&old).copied().unwrap_or(old);
+                    changed |= current != old;
+                    if seen.insert(current) {
+                        mapped_children.push(V::Ref(current));
+                    }
+                }
+                if changed {
+                    let mut a = row.args.clone();
+                    a[5] = V::List(mapped_children);
+                    replace.insert(*n, format!("#{n}={}({});", row.keyword, args(&a)?));
+                }
+            }
+        }
         if row.keyword == "IFCRELCONTAINEDINSPATIALSTRUCTURE" {
             if let V::List(a) = &row.args[4] {
                 if a.len() == 1 && (drop.contains(&rf(&a[0])?) || uncontained.contains(&rf(&a[0])?))
@@ -879,3 +934,7 @@ pub fn verify_logical_net_openings(
     }
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "logical_assembly_tests.rs"]
+mod assembly_tests;
