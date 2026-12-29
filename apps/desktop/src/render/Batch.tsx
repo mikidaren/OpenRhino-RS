@@ -1,3 +1,4 @@
+import { NativeTrace } from "./nativeTrace";
 import { packFixtures, sceneFixtures } from "./fixtures";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState } from "react";
@@ -39,6 +40,7 @@ async function sequence(
   const { clientWidth: w, clientHeight: h } = studio.canvas;
   canvas.style.cssText = `position:fixed;left:-20000px;top:0;width:${w}px;height:${h}px;visibility:hidden`;
   document.body.appendChild(canvas);
+  const session = new NativeTrace();
   let output: Studio | undefined;
   try {
     output = new Studio(
@@ -55,8 +57,10 @@ async function sequence(
     output.style = studio.style;
     output.stroke = studio.stroke;
     output.previewEdges = false;
-    const settingsTrace = { spp, denoise, transparent, preview: document.createElement("canvas") };
+    const settingsTrace = { session, spp, denoise, transparent, preview: document.createElement("canvas") };
     const files: Record<string, Uint8Array> = {};
+    let visibility: string | undefined;
+    let previous: Source["furniture"];
     let environment: string | undefined;
     for (const [index, v] of views.entries()) {
       signal.throwIfAborted();
@@ -65,7 +69,7 @@ async function sequence(
       progress(0);
       const layers = enabled(v, "layers") ? v.scene?.layers : source.sceneVisibility?.layers;
       const objects = enabled(v, "objects") ? v.scene?.objects : source.sceneVisibility?.objects;
-      let furniture;
+      let furniture: Source["furniture"];
       if (assets) {
         const hidden = new Set(assets.hidden);
         for (const [layer, visible] of Object.entries(layers ?? {}))
@@ -76,7 +80,13 @@ async function sequence(
         if ([...ids].some((id) => !assets.w.models.has(id))) throw Error(assets.w.message);
         furniture = fullMeshes({ ...assets, hidden });
       }
-      output.update({ ...source, sceneVisibility: { layers, objects }, furniture });
+      const visible = JSON.stringify([layers, objects]);
+      if (visible !== visibility || previous?.length !== furniture?.length ||
+          furniture?.some((mesh, i) => mesh !== previous?.[i])) {
+        output.update({ ...source, sceneVisibility: { layers, objects }, furniture });
+        visibility = visible;
+        previous = furniture;
+      }
       await output.setAtlas(await finishAtlas());
       const env = enabled(v, "sky") ? (v.scene?.sky ?? v.render ?? sky) : sky;
       if (environment !== env.sky) {
@@ -114,6 +124,7 @@ async function sequence(
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   } finally {
+    await session.close();
     output?.dispose();
     canvas.remove();
   }

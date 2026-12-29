@@ -1,3 +1,4 @@
+import { NativeTrace } from "./nativeTrace";
 import { detailLayers } from "../materials/detailLayers";
 import { inkedPng, type EdgeInput } from "./edgeOverlay";
 export type TraceInput = EdgeInput & {
@@ -21,7 +22,7 @@ export async function tracePng(
   input: TraceInput,
   signal: AbortSignal,
   progress: (percent: number) => void,
-  options: { spp: number; denoise: boolean; transparent: boolean; preview: HTMLCanvasElement },
+  options: { session?: NativeTrace; spp: number; denoise: boolean; transparent: boolean; preview: HTMLCanvasElement },
 ) {
   const { width, height } = input;
   const canvas = document.createElement("canvas");
@@ -33,6 +34,27 @@ export async function tracePng(
   preview.width = Math.max(1, Math.round(width * scale));
   preview.height = Math.max(1, Math.round(height * scale));
   const thumb = preview.getContext("2d")!;
+  let done = 0;
+  function paint(start: number, rows: number, rgba: Uint8Array<ArrayBuffer>) {
+    context.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, rows), 0, start);
+    const y = Math.round((start * preview.height) / height);
+    const end = Math.round(((start + rows) * preview.height) / height);
+    thumb.drawImage(canvas, 0, start, width, rows, 0, y, preview.width, Math.max(1, end - y));
+    done += rows;
+    progress(Math.floor((100 * done) / height));
+  }
+  const session = options.session ?? new NativeTrace();
+  try {
+    const lines = await session.run(input, options, signal, paint);
+    if (lines) {
+      const blob = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob(b => b ? resolve(b) : reject(Error("PNG"))));
+      return inkedPng(blob, input, signal, lines);
+    }
+  } finally {
+    if (!options.session) await session.close();
+  }
+  done = 0;
   const workers: Worker[] = [];
   const detail = input.params[28] ? undefined : await detailLayers(input.tiles);
   signal.throwIfAborted();
@@ -44,8 +66,7 @@ export async function tracePng(
   try {
     const blob = await new Promise<Blob>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      let next = 0,
-        done = 0;
+      let next = 0;
       function dispatch(worker: Worker, init = false) {
         if (next >= height) return;
         const rows = Math.min(Math.max(8, Math.min(32, Math.floor(2097152 / (width * spp)))), height - next);
@@ -70,12 +91,7 @@ export async function tracePng(
             return;
           }
           const { rgba, start, rows } = data;
-          context.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), width, rows), 0, start);
-          const y = Math.round((start * preview.height) / height);
-          const end = Math.round(((start + rows) * preview.height) / height);
-          thumb.drawImage(canvas, 0, start, width, rows, 0, y, preview.width, Math.max(1, end - y));
-          done += rows;
-          progress(Math.floor((100 * done) / height));
+          paint(start, rows, rgba);
           if (done === height) canvas.toBlob((blob) => (blob ? resolve(blob) : reject(Error("PNG"))));
           else dispatch(worker);
         };
