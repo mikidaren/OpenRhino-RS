@@ -49,7 +49,12 @@ pub struct PaperSpaceSourceAuditPage {
 /// Without explicit layout markers or a named layout block, do not guess a
 /// layout from an owner ID or a viewport. Never return model-space geometry.
 pub fn inspect_paper_space(input: &[u8], policy: ExactDxfUnitPolicy) -> A<PaperSpaceSourceAudit> {
-    inspect_window(input, policy, Window::ALL).map(|(report, _)| report)
+    check_input(input)?;
+    inspect_paper_space_local(&strict_dxf_text(input)?, policy)
+}
+
+pub fn inspect_paper_space_local(source: &LocalDxfText<'_>, policy: ExactDxfUnitPolicy) -> A<PaperSpaceSourceAudit> {
+    inspect_window(source, policy, Window::ALL).map(|(report, _)| report)
 }
 
 /// Return an ordered page of exact source records. The entire source is
@@ -60,8 +65,18 @@ pub fn inspect_paper_space_page(
     offset: usize,
     limit: usize,
 ) -> A<PaperSpaceSourceAuditPage> {
+    check_input(input)?;
+    inspect_paper_space_page_local(&strict_dxf_text(input)?, policy, offset, limit)
+}
+
+pub fn inspect_paper_space_page_local(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+) -> A<PaperSpaceSourceAuditPage> {
     let window = Window::new(offset, limit)?;
-    let (report, record_count) = inspect_window(input, policy, window)?;
+    let (report, record_count) = inspect_window(source, policy, window)?;
     Ok(PaperSpaceSourceAuditPage {
         schema: "tomo.dxf.paper-space-source-page/1",
         page_offset: offset,
@@ -73,16 +88,15 @@ pub fn inspect_paper_space_page(
 }
 
 fn inspect_window(
-    input: &[u8],
+    source: &LocalDxfText<'_>,
     policy: ExactDxfUnitPolicy,
     window: Window,
 ) -> A<(PaperSpaceSourceAudit, usize)> {
-    check_input(input)?;
-    let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
+    let text = source.text();
     let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;
     let (drawing_insunits, drawing_units) = checked_header(
-        text,
+        !source.is_transcoded() && !text.is_ascii(),
         sections.get("HEADER").copied().unwrap_or_default(),
         policy,
     )?;
@@ -177,7 +191,7 @@ fn inspect_window(
     Ok((PaperSpaceSourceAudit {
         schema: "tomo.dxf.paper-space-source/1",
         coverage: "physical_rows_in_named_paper_space_blocks_and_explicit_paper_entities_only",
-        source_bytes: input.len(),
+        source_bytes: source.original_bytes().len(),
         drawing_insunits,
         drawing_units,
         records: result,

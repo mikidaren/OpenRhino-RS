@@ -15,6 +15,8 @@ pub mod dxf_import;
 pub mod exact_curves;
 pub mod exact_dxf_candidate;
 pub use exact_curves::exact_dxf_profile;
+pub mod dxf_line_loops;
+pub mod dxf_architectural_evidence;
 pub mod ifc4;
 pub mod model;
 
