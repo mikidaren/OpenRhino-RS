@@ -1,3 +1,4 @@
+import { expectPluginMesh } from "./pluginCommandProbe";
 import { runRawExtensionCommand } from "../app/commands/dispatch/runRawExtensionCommand";
 import { DocumentStore } from "../app/documentStore";
 import { EMPTY_GRAPH } from "../app/constants";
@@ -265,7 +266,10 @@ describe("Frontend Wiring via ?raw", () => {
     expect(String(rawCommandsSource)).not.toContain("ShowcaseConcertHallAcoustics");
   });
   it("App source initialises enabled-plugin state with OFFICIAL_PLUGIN_IDS", () => { expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"); });
-  it("App source references acoustics-odeon", () => { expect(String(rawAppSource)).toContain("pluginCommands"); expect(String(rawPluginCommandsSource)).toContain("acoustics-odeon"); });
+  it("dispatches ConcertHall through acoustics-odeon", async () => {
+    expect(rawAppSource).toContain("pluginCommands");
+    await expectPluginMesh("acoustics-odeon", "ConcertHall", "Concert Hall Shell");
+  });
   it("App source no longer references ShowcaseConcertHallAcoustics", () => { expect(String(rawAppSource)).not.toContain("ShowcaseConcertHallAcoustics"); expect(String(rawPluginCommandsSource)).not.toContain("ShowcaseConcertHallAcoustics"); });
   it("exports the active Blueprint when the raw GHX command is submitted", async () => {
     const graph = {...EMPTY_GRAPH, name:"Current design"};

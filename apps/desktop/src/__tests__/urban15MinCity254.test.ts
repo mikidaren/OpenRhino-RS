@@ -1,3 +1,4 @@
+import { expectPluginMesh } from "./pluginCommandProbe";
 import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error -- Vite ?raw import
 import rawCommandsSource from "../rhino/commands.ts?raw";
@@ -290,7 +291,9 @@ describe("16th Showcase ShowcaseFifteenMinDistrict & removed UI wiring", () => {
   it("commands source wires TransitCorridor", () => expect(String(rawCommandsSource)).toContain("TransitCorridor"));
   it("commands source does not wire removed ShowcaseFifteenMinDistrict", () => expect(String(rawCommandsSource)).not.toContain("ShowcaseFifteenMinDistrict"));
   it("App source initialises enabled-plugin count with OFFICIAL_PLUGIN_IDS", () => expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"));
-  it("plugin commands source references urban-15min-city", () => expect(String(rawPluginCommandsSource)).toContain("urban-15min-city"));
+  it("dispatches WalkshedIsochrone through urban-15min-city", async () => {
+    await expectPluginMesh("urban-15min-city", "WalkshedIsochrone", "15-Min Walkshed Heatmap");
+  });
   it("App source no longer references ShowcaseFifteenMinDistrict / fifteen_min_district (removed)", () => {
     expect(String(rawAppSource)).not.toContain("ShowcaseFifteenMinDistrict");
     expect(String(rawAppSource)).not.toContain("fifteen_min_district");

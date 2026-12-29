@@ -1,4 +1,4 @@
-import { commandKey, isBundledCommand, isPluginManager } from "./commandNames";
+import { connectCommandRegistry, commandKey, isBundledCommand, isPluginManager } from "./commandNames";
 import type { PluginCommandContext } from "../app/commands/pluginCommands";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import type { ParameterSchema, ParameterValues } from "./parameters";
@@ -504,6 +504,7 @@ export function createPluginRegistry(storage?: PluginStorage | null): PluginRegi
 
 /** Shared default registry used by the App and the Plug-in Manager modal. */
 export const pluginRegistry: PluginRegistry = new PluginRegistry();
+connectCommandRegistry(pluginRegistry);
 
 export function getDefaultPluginRegistry(): PluginRegistry {
   return pluginRegistry;

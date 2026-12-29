@@ -1,23 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { executePluginCommand, type PluginCommandContext } from "../app/commands/pluginCommands";
+import { executePluginCommand } from "../app/commands/pluginCommands";
 import type { TriMeshData } from "../types/blueprint";
 import { PluginRegistry, pluginRegistry } from "./sdk";
 import { ensureOfficialPlugins } from "./officialPlugins";
+import { context } from "../__tests__/pluginCommandProbe";
+import { submitNamedTool } from "../__tests__/submitNamedTool";
 import { officialCommands } from "./commandNames";
-
-function context(meshes: TriMeshData[] = []) {
-  return {
-    allMeshesNow: () => meshes, finishCreatedMesh: vi.fn(), finishCreatedCurve: vi.fn(),
-    log: vi.fn(), openPluginManager: vi.fn(), setEnabledPluginCount: vi.fn(),
-    commit: vi.fn(() => true), uniqueMeshName: name => name, uniqueCurveName: name => name,
-    attachAndSyncNewBlockObjects: () => ({
-      extraMeshes: [], extraCurves: [], patch: { blocks: [], blockInstances: [] },
-    }),
-    activeLayerRef: { current: "Research" }, archPropsMapRef: { current: {} },
-    sceneMeshesRef: { current: meshes }, sceneCurvesRef: { current: [] },
-    lastCreatedIdsRef: { current: [] }, lastCurveRef: { current: null },
-  } satisfies PluginCommandContext;
-}
 
 const manifest = { id: "probe", name: "Probe", version: "1" };
 
@@ -52,7 +40,10 @@ describe("runtime command registration", () => {
       },
     } });
     try {
-      expect(await executePluginCommand(ctx, "!_Survey", "N=5 Show=no", { N: "8" })).toBe(true);
+      const events = await submitNamedTool("!_Survey N=5 Show=no", {
+        handlePluginCommand: (name, args) => executePluginCommand(ctx, name, args, { N: "8" }),
+      });
+      expect(events).toContain("last:!_Survey");
       expect(ctx.log).toHaveBeenCalledWith("result", "8/false");
       expect(scene[0].positions[0][0]).toBe(1);
       pluginRegistry.disable(manifest.id);
@@ -62,6 +53,7 @@ describe("runtime command registration", () => {
       pluginRegistry.unregister(manifest.id);
     }
     expect(await executePluginCommand(ctx, "Survey")).toBe(false);
+    expect(await submitNamedTool("Survey")).toEqual(["catalog:Survey"]);
   });
 
   it("binds every official manifest command to its own package", async () => {

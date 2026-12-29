@@ -1,3 +1,4 @@
+import { expectPluginMesh } from "./pluginCommandProbe";
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 // @ts-expect-error -- Vite ?raw import
@@ -450,8 +451,8 @@ describe("UI and command wiring", () => {
     expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");
   });
 
-  it("wires the crowd-pedsim plugin into the app", () => {
-    expect(rawPluginCommandsSource).toContain('"crowd-pedsim"');
+  it("dispatches SocialForceCrowd through crowd-pedsim", async () => {
+    await expectPluginMesh("crowd-pedsim", "SocialForceCrowd", "Social Force Crowd Density Heatmap");
   });
 
   it("does not wire the removed showcase command into the app", () => {

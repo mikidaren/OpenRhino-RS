@@ -1,3 +1,4 @@
+import { expectPluginMesh } from "./pluginCommandProbe";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- Vite ?raw imports have no TS types here; Vitest resolves the raw source.
 import rawCommandsSource from "../rhino/commands.ts?raw";
@@ -262,8 +263,8 @@ describe("UI and command wiring", () => {
     expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");
   });
 
-  it("App.tsx wires the structural-karamba plugin", () => {
-    expect(rawPluginCommandsSource).toContain("structural-karamba");
+  it("dispatches TrussFEA through structural-karamba", async () => {
+    await expectPluginMesh("structural-karamba", "TrussFEA", "Truss FEA Utilization Heatmap");
   });
 
   it("App.tsx does not wire the removed funicular vault showcase", () => {
