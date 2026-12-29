@@ -1,4 +1,7 @@
-import { NativeTrace } from "./nativeTrace";
+import { skies as environments } from "./RenderSky";
+import { MatrixOptions } from "./MatrixOptions";
+import { matrix, styles, type FrameTask } from "./matrix";
+import { contactSheet, type Tile, type Layout } from "./sheet";
 import { packFixtures, sceneFixtures } from "./fixtures";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState } from "react";
@@ -11,7 +14,7 @@ import { fullMeshes, releaseProjectionCache, type Context, type ProjectionCache 
 import { Studio, start } from "./studio";
 import type { Source } from "./scene";
 import type { Atmosphere } from "./atmosphere";
-import { tracePng } from "./trace";
+import { PreviewSession, tracePng } from "./trace";
 import { participants, pngName, sceneAtmosphere, sceneShot } from "./sequence";
 type Props = {
   views: Scenes["views"];
@@ -30,7 +33,9 @@ type Props = {
 };
 
 async function sequence(
-  { studio, views, trace, width, source, assets, atmosphere, spp, denoise, transparent, lights }: Props,
+  { studio, zh, trace, width, source, assets, atmosphere, spp, denoise, transparent, lights }: Props,
+  tasks: FrameTask[],
+  layout: Layout | undefined,
   signal: AbortSignal,
   status: (s: string) => void,
 ) {
@@ -40,7 +45,7 @@ async function sequence(
   const { clientWidth: w, clientHeight: h } = studio.canvas;
   canvas.style.cssText = `position:fixed;left:-20000px;top:0;width:${w}px;height:${h}px;visibility:hidden`;
   document.body.appendChild(canvas);
-  const session = new NativeTrace();
+  const session = new PreviewSession();
   const batchAssetCache: ProjectionCache = new Map();
   let gpu: Awaited<ReturnType<typeof start>> | undefined;
   let output: Studio | undefined;
@@ -63,13 +68,20 @@ async function sequence(
     output.previewEdges = false;
     const settingsTrace = { session, spp, denoise, transparent, preview: document.createElement("canvas") };
     const files: Record<string, Uint8Array> = {};
+    const board: Tile[] = [];
     let visibility: string | undefined;
     let previous: Source["furniture"];
     let environment: string | undefined;
-    for (const [index, v] of views.entries()) {
+    for (const [index, { view: v, light, style, label }] of tasks.entries()) {
       signal.throwIfAborted();
-      const name = pngName(index, v.name);
-      const progress = (percent: number) => status(`${index + 1}/${views.length} · ${v.name} · ${percent}%`);
+      output.style = style;
+      const mode = styles(zh)[style];
+      const skyName = light?.name[zh ? 0 : 1];
+      const name = pngName(index, [v.name, skyName, mode].filter(Boolean).join(" - "));
+      const progress = (percent: number) =>
+        status(
+          `${index + 1}/${tasks.length} · ${v.name} · ${Math.floor((index * 100 + percent) / tasks.length)}%`,
+        );
       progress(0);
       const layers = enabled(v, "layers") ? v.scene?.layers : source.sceneVisibility?.layers;
       const objects = enabled(v, "objects") ? v.scene?.objects : source.sceneVisibility?.objects;
@@ -108,7 +120,11 @@ async function sequence(
         previous = furniture;
       }
       await output.setAtlas(await finishAtlas());
-      const env = enabled(v, "sky") ? (v.scene?.sky ?? v.render ?? sky) : sky;
+      const env = light
+        ? { sky: light.sky, visible: true }
+        : enabled(v, "sky")
+          ? (v.scene?.sky ?? v.render ?? sky)
+          : sky;
       if (environment !== env.sky) {
         const map = env.sky
           ? await new RGBELoader().loadAsync(import.meta.env.BASE_URL + "hdri/" + env.sky + ".hdr")
@@ -120,9 +136,11 @@ async function sequence(
       signal.throwIfAborted();
       output.visible = env.visible;
       const metres = source.view ? 1 : (assets?.unit ?? 1);
-      output.setAtmosphere(sceneAtmosphere(v, atmosphere), metres);
+      const tone = sceneAtmosphere(v, atmosphere);
+      output.setAtmosphere(light ? { ...tone, ...light.atmosphere } : tone, metres);
       output.setFixtures(packFixtures(sceneFixtures(v, lights ?? [])));
       const shot = sceneShot(base, v, w / h);
+      if (light) Object.assign(shot, { ev: light.ev, altitude: light.altitude, azimuth: light.azimuth });
       const { eye, target, ...settings } = shot;
       Object.assign(output, settings);
       output.camera.position.fromArray(eye);
@@ -133,14 +151,26 @@ async function sequence(
       const blob = trace
         ? await tracePng(output.snapshot(width), signal, progress, settingsTrace)
         : await output.png(width, output.frameRatio, signal);
-      files[name] = new Uint8Array(await blob.arrayBuffer());
+      signal.throwIfAborted();
+      if (layout) {
+        const skyTitle = skyName ?? environments.find((e) => e[0] === env.sky)?.[zh ? 1 : 2] ?? env.sky;
+        const quality = trace ? spp + " SPP" : zh ? "实时" : "Live";
+        const caption = [label ?? skyTitle, mode, Number(shot.mm.toFixed(1)) + " mm", quality].join(
+          "   /   ",
+        );
+        board.push({ png: blob, title: v.name, caption });
+      } else files[name] = new Uint8Array(await blob.arrayBuffer());
+      progress(100);
     }
     signal.throwIfAborted();
+    if (layout) status(zh ? "排版中…" : "Composing sheet…");
+    const file = layout
+      ? await contactSheet(board, layout, signal)
+      : new Blob([zipSync(files, { level: 0 }).buffer as ArrayBuffer], { type: "application/zip" });
+    signal.throwIfAborted();
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob([zipSync(files, { level: 0 }).buffer as ArrayBuffer], { type: "application/zip" }),
-    );
-    a.download = "TOMO-Scenes.zip";
+    a.href = URL.createObjectURL(file);
+    a.download = layout ? "TOMO-Sheet.png" : "TOMO-Scenes.zip";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   } finally {
@@ -158,10 +188,20 @@ async function sequence(
 export function Batch(props: Props) {
   const { zh, trace } = props;
   const views = participants(props.views);
+  const skip = useState<string[]>([]);
+  const skies = useState<number[]>([]);
+  const modes = useState<number[]>([]);
+  const [layout, setLayout] = useState<Layout>("2x2");
+  const tasks = matrix(
+    views.filter((v) => !skip[0].includes(v.id)),
+    skies[0],
+    modes[0],
+    props.studio.style,
+  );
   const job = useRef<AbortController>();
   const [progress, set] = useState("");
   useEffect(() => () => job.current?.abort(), []);
-  async function run() {
+  async function run(board = false) {
     if (job.current) {
       job.current.abort();
       return;
@@ -170,7 +210,7 @@ export function Batch(props: Props) {
     job.current = current;
     set(zh ? "准备机位…" : "Preparing…");
     try {
-      await sequence({ ...props, views }, current.signal, set);
+      await sequence(props, tasks, board ? layout : undefined, current.signal, set);
     } catch (error) {
       if (!current.signal.aborted) props.report(String(error));
     } finally {
@@ -180,16 +220,20 @@ export function Batch(props: Props) {
   }
   return (
     <>
-      <button disabled={!views.length} onClick={run}>
+      <MatrixOptions {...{ zh, views, skip, skies, modes, layout, setLayout }} busy={!!progress} />
+      <button disabled={!tasks.length && !progress} onClick={() => run()}>
         {progress
           ? zh
             ? "取消批量出图"
             : "Cancel batch"
           : (zh ? "批量出图" : "Batch render") +
             " · " +
-            views.length +
+            tasks.length +
             " · " +
             (trace ? (zh ? "光追" : "Path") : zh ? "实时" : "Live")}
+      </button>
+      <button disabled={!tasks.length || !!progress} onClick={() => run(true)}>
+        {zh ? "导出汇报图板" : "Contact sheet"} · PNG
       </button>
       <small role="status">
         {progress || (zh ? "按参与漫游的机位顺序导出 PNG 压缩包" : "PNG archive in tour order")}
