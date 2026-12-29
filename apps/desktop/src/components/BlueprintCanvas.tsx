@@ -3,6 +3,7 @@ import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { stopViewportToolKeys } from "./stopViewportToolKeys";
 import { BlueprintBoolListInput, BlueprintFloatListInput } from "./BlueprintFloatListInput";
+import type { ExactBlueprintBakeSelectionV2 } from "../core/blueprint/exactBlueprintBakeV2";
 import { blueprintLiteralEditor, formatBlueprintLiteralNumber, parseBlueprintLiteralNumber } from "../core/blueprint/literalDraft";
 import { canInsertGuardrailExample,createGuardrailExample } from "../core/blueprint/guardrailExample";
 import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
@@ -1178,7 +1179,7 @@ export interface BlueprintCanvasProps {
   onSelectedNodeChange?: (id: string | null) => void;
   /* P-3.5B: bake the current Blueprint preview into editable 3D geometry. */
   onFillCurveSlot?: (slot: NodeInstance) => void;
-  onBakeToScene?: (target: {kind:"node"; nodeId:string} | {kind:"all"}) => void;
+  onBakeToScene?: (target: ExactBlueprintBakeSelectionV2) => void;
   onGraphChange: (graph: BlueprintGraph, mode?: "scrub") => void;
   onScrubEnd?: () => void;
   onCompile: () => void | Promise<void>;
@@ -2974,9 +2975,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             color: props.onBakeToScene ? "#2b1600" : undefined,
             opacity: props.onBakeToScene ? 1 : 0.55,
           }}
-          disabled={!props.onBakeToScene || !selectedNodeId || selectedIds.length > 1 || compiling}
-          onClick={() => selectedNodeId && props.onBakeToScene?.({kind:"node",nodeId:selectedNodeId})}
-          title={language === "zh-CN" ? "仅烘焙一个选中节点的当前输出" : "Bake only the selected node's current outputs"}
+          disabled={!props.onBakeToScene || (!selectedNodeId && !selectedIds.length) || compiling}
+          onClick={() => props.onBakeToScene?.({kind:"selected",nodeIds:effectiveSelectedIds()})}
+          title={language === "zh-CN" ? "仅烘焙选中节点的当前输出" : "Bake only the selected nodes' current outputs"}
         >
           <Flame size={14} /> {language === "zh-CN" ? "烘焙选中" : "Bake Selected"}
         </button>
