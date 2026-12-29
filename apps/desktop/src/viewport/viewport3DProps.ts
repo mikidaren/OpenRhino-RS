@@ -34,6 +34,7 @@ import type {SelectionFilterState} from "../components/SelectionFilterBar";
 export type ExactMarqueeSelectionV2=import("../viewport/kernelReadDisplay").ExactMarqueeSelectionV2;
 export interface Viewport3DProps {
   viewportDirectionLockRef?: MutableRefObject<(() => boolean) | null>;
+  viewportElevatorRef?: MutableRefObject<import("../viewport/rhinoPointModifiers").ViewportElevatorHandle | null>;
   exactGumballSelectionV2?:ExactGumballSelectionV2;
   exactSubPickV2?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2;
   onBeginExactExtrudeV2?:(selection:ExactGumballSelectionV2,axis:[number,number,number])=>ExactGumballExtrudeGestureV2|undefined;
