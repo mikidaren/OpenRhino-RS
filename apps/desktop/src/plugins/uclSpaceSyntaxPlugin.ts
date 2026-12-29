@@ -1,3 +1,5 @@
+import { officialCommands } from "./commandNames";
+import { commands } from "./commands/uclSpaceSyntax";
 /*
  * UCL Space Syntax plug-in — pure TypeScript (Wave Q-24B).
  *
@@ -1067,7 +1069,7 @@ export const uclSpaceSyntaxManifest: PluginManifest = {
   description:
     "Space Syntax analysis in the browser: Visibility Graph Analysis (connectivity, mean depth, Hillier–Hanson integration, intelligibility), axial analysis, vision-driven pedestrian agents, and the automatic commercial mall floorplan generator (atrium + loop + shops) with VGA certification and heatmap mesh.",
   kind: "official",
-  commands: ["CommercialFloorplan", "SpaceSyntaxVGA"],
+  commands: [...officialCommands.uclSpaceSyntax],
   nodes: [
     "math.vga_analysis",
     "math.axial_analysis",
@@ -1092,6 +1094,6 @@ export const uclSpaceSyntaxManifest: PluginManifest = {
   homepage: "https://www.ucl.ac.uk/bartlett/architecture/research/space-syntax",
 };
 
-export const uclSpaceSyntaxPlugin: Tomo3DPlugin = { manifest: uclSpaceSyntaxManifest };
+export const uclSpaceSyntaxPlugin: Tomo3DPlugin = { manifest: uclSpaceSyntaxManifest, commands };
 
 export default uclSpaceSyntaxPlugin;
