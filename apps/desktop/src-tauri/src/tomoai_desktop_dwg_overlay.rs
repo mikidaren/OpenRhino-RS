@@ -2,7 +2,7 @@
 use super::*;
 use tomo_cad::{
     dwg_import::{DwgSourceView, MAX_DWG_REFERENCE_IMPORT_HANDLES},
-    try_cad_document_to_scene, CadImportOptions, CadUnits,
+    try_cad_document_to_scene, CadImportOptions, CadScenePayload, CadUnits,
 };
 
 type LayerBatch = BTreeMap<(String, [u8; 3]), Vec<u8>>;
@@ -27,18 +27,44 @@ fn add_segment(
     }
     Ok(())
 }
-impl TomoAiDesktopHost {
-    pub(crate) fn read_dwg_overlay(&self, attachment_id: &str) -> Result<Value, String> {
-        let (source, pin, kind) = {
-            let state = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
-            let stored = state.attachments.get(attachment_id).ok_or("Unknown attached drawing")?;
-            if !matches!(stored.description.kind, AttachmentKind::Dwg | AttachmentKind::Dxf) {
-                return Err("Select an attached DWG or DXF".into());
-            }
-            (stored.path.clone(), stored.description.sha256.clone(), stored.description.kind.clone())
-        };
+#[derive(Clone)]
+struct OverlayPin {
+    id: String,
+    path: PathBuf,
+    sha256: String,
+    kind: AttachmentKind,
+}
+impl OverlayPin {
+    fn from_owned(id: &str, owned: &BTreeMap<String, StoredAttachment>) -> Result<Self, String> {
+        let a = owned.get(id).ok_or("Unknown attached drawing")?;
+        if !matches!(a.description.kind, AttachmentKind::Dwg | AttachmentKind::Dxf) {
+            return Err("Select an attached DWG or DXF".into());
+        }
+        Ok(Self { id:id.to_owned(), path:a.path.clone(), sha256:a.description.sha256.clone(), kind:a.description.kind.clone() })
+    }
+    fn verify(&self) -> Result<(), String> {
+        verify_pin(&self.path, &self.sha256, attachment_cap(self.kind.clone()))
+    }
+    fn still_owned(&self, owned: &BTreeMap<String, StoredAttachment>) -> bool {
+        owned.get(&self.id).is_some_and(|a| a.description.sha256 == self.sha256 && a.description.kind == self.kind && a.path == self.path)
+    }
+}
+
+struct PreparedOverlay {
+    scene: CadScenePayload,
+    declared: CadUnits,
+    bounds: [f64; 4],
+    layer_count: usize,
+    block_count: usize,
+    source_layers: Vec<Value>,
+    layer_info: Vec<Value>,
+    warnings: Vec<String>,
+}
+
+fn prepare_overlay(pin: &OverlayPin) -> Result<PreparedOverlay, String> {
+        let kind = pin.kind.clone();
         let cap = attachment_cap(kind);
-        let raw = checked(&source, &pin, cap)?;
+        let raw = checked(&pin.path, &pin.sha256, cap)?;
         // Native source parser only. DXF source remains an unedited, read-only
         // display; do not infer missing source units or reconstruct annotations.
         let dwg = if kind == AttachmentKind::Dwg {
@@ -92,13 +118,29 @@ impl TomoAiDesktopHost {
         if !bounds.iter().all(|v| v.is_finite()) {
             return Err("No visible native drawing linework".into());
         }
-        let raw_origin = [
-            bounds[0] + (bounds[2] - bounds[0]) * 0.5,
-            bounds[1] + (bounds[3] - bounds[1]) * 0.5,
-        ];
-        // Unitless is shown in raw drawing display units, not assumed millimeters
-        // or measured metres. Declared physical units use the native conversion.
-        let scale = declared.to_meters_factor();
+        let mut counts = BTreeMap::<String, (usize, usize)>::new();
+        for row in dwg.iter().flat_map(|v| v.inspection().rows.iter()) {
+            let entry = counts.entry(row.source_layer.clone()).or_default();
+            if row.curve.is_some() {
+                entry.0 += 1;
+            } else {
+                entry.1 += 1;
+            }
+        }
+        let source_layers=counts.into_iter().map(|(layer,(exact,omitted))|json!({"layer":layer,"exact_curve_count":exact,"display_only_or_unsupported_count":omitted})).collect::<Vec<_>>();
+
+        let layer_info = doc.layers.iter().map(|layer| json!({
+            "layer":layer.name,"rgb":layer.rgb,"visible":layer.visible,
+            "frozen":layer.frozen,"locked":layer.locked
+        })).collect();
+        Ok(PreparedOverlay { scene, declared, bounds, layer_count:doc.layers.len(), block_count:doc.blocks.len(),
+            source_layers, layer_info, warnings:doc.warnings.clone() })
+}
+
+fn encode_overlay(pin: &OverlayPin, prepared: &PreparedOverlay, raw_origin: [f64;2], scale: f64) -> Result<Value, String> {
+        let scene = &prepared.scene;
+        let declared = prepared.declared;
+        let bounds = prepared.bounds;
         let mut batches = LayerBatch::new();
         for c in &scene.curves {
             for w in c.points.windows(2) {
@@ -144,25 +186,73 @@ impl TomoAiDesktopHost {
         if segment_count == 0 {
             return Err("No native drawing segments displayed".into());
         }
-        verify_pin(&source, &pin, cap)?;
+
+        Ok(json!({"schema":"tomoai.native-dwg-reference-overlay/1","attachment_id":pin.id,"source_kind":if pin.kind == AttachmentKind::Dwg {"dwg"} else {"dxf"},"source_sha256":pin.sha256,"source_units":declared,"physical_scale_verified":false,"unitless_display_only":declared==CadUnits::Unitless,"display_scale":scale,"source_bounds_xy":bounds,"raw_origin_xy":raw_origin,"projection":"native_visible_source_xy","groups":groups,"segment_count":segment_count,"native_display_curve_count":scene.curves.len(),"native_display_mesh_count":scene.meshes.len(),"source_layer_count":prepared.layer_count,"source_block_definition_count":prepared.block_count,"decoded_annotation_count":scene.texts.len(),"text_glyphs_rendered":false,"source_layers":prepared.source_layers,"parser_warnings":prepared.warnings,"max_editable_copy_curves":if pin.kind == AttachmentKind::Dwg {MAX_DWG_REFERENCE_IMPORT_HANDLES} else {0},"source_unchanged":true,"provider_calls":0,"project_writes":0}))
+}
+
+fn midpoint(bounds: [f64;4]) -> [f64;2] {
+    [bounds[0] + (bounds[2] - bounds[0]) * 0.5, bounds[1] + (bounds[3] - bounds[1]) * 0.5]
+}
+
+fn resolve_pair_units(declared: CadUnits, shared: Option<CadUnits>) -> Result<CadUnits, String> {
+    if declared != CadUnits::Unitless { return Ok(declared); }
+    shared.ok_or("Choose shared units for the unitless DXF before viewing both drawings together.".into())
+}
+
+impl TomoAiDesktopHost {
+    pub(crate) fn read_dwg_overlay(&self, attachment_id: &str) -> Result<Value, String> {
+        let pin = {
+            let state = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+            OverlayPin::from_owned(attachment_id, &state.attachments)?
+        };
+        let prepared = prepare_overlay(&pin)?;
+        let result = encode_overlay(&pin, &prepared, midpoint(prepared.bounds), prepared.declared.to_meters_factor())?;
+        pin.verify()?;
         let state = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
-        if !state.attachments.get(attachment_id).is_some_and(|a|
-            a.description.sha256 == pin && a.description.kind == kind && a.path == source) {
-            return Err("Drawing attachment changed or removed".into());
+        if !pin.still_owned(&state.attachments) { return Err("Drawing attachment changed or removed".into()); }
+        Ok(result)
+    }
+
+    /// Explicit source identities, common physical XY, no live CAD or provider.
+    pub(crate) fn read_dxf_case_reference(&self, architecture_id: &str, structure_id: &str, shared_units: Option<&str>) -> Result<Value, String> {
+        self.read_dxf_case_reference_with(architecture_id, structure_id, shared_units, || {})
+    }
+
+    fn read_dxf_case_reference_with(&self, architecture_id: &str, structure_id: &str, shared_units: Option<&str>, after_pin: impl FnOnce()) -> Result<Value, String> {
+        if architecture_id == structure_id { return Err("Choose two distinct DXFs.".into()); }
+        let units = match shared_units {
+            None => None, Some("mm")=>Some(CadUnits::Millimeters), Some("cm")=>Some(CadUnits::Centimeters),
+            Some("m")=>Some(CadUnits::Meters), _=>return Err("Choose shared DXF units: mm, cm or m.".into()),
+        };
+        let pins = {
+            let state = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+            [OverlayPin::from_owned(architecture_id, &state.attachments)?,OverlayPin::from_owned(structure_id, &state.attachments)?]
+        };
+        if pins.iter().any(|p| p.kind != AttachmentKind::Dxf) { return Err("Choose two attached DXF sources.".into()); }
+        // Parsing and display assembly never hold the host mutex.
+        after_pin();
+        let prepared = [prepare_overlay(&pins[0])?, prepare_overlay(&pins[1])?];
+        let resolved = [resolve_pair_units(prepared[0].declared, units)?,resolve_pair_units(prepared[1].declared, units)?];
+        let physical = |i:usize| prepared[i].bounds.map(|v|v*resolved[i].to_meters_factor());
+        let a=physical(0); let b=physical(1);
+        let common=midpoint([a[0].min(b[0]),a[1].min(b[1]),a[2].max(b[2]),a[3].max(b[3])]);
+        if !common.iter().all(|v|v.is_finite()) { return Err("Invalid common DXF origin".into()); }
+        let mut references=Vec::with_capacity(2);
+        for (i,role) in ["architecture","structure"].into_iter().enumerate() {
+            let scale=resolved[i].to_meters_factor();
+            let mut overlay=encode_overlay(&pins[i],&prepared[i],common.map(|v|v/scale),scale)?;
+            overlay["role"]=json!(role);
+            overlay["resolved_units"]=json!(resolved[i]);
+            overlay["unit_resolution"]=json!(if prepared[i].declared==CadUnits::Unitless {"shared_assumed"} else {"source_declared"});
+            overlay["unitless_display_only"]=json!(false);
+            overlay["source_layer_visibility"]=json!(prepared[i].layer_info);
+            references.push(overlay);
         }
-        let mut counts = BTreeMap::<String, (usize, usize)>::new();
-        for row in dwg.iter().flat_map(|v| v.inspection().rows.iter()) {
-            let entry = counts.entry(row.source_layer.clone()).or_default();
-            if row.curve.is_some() {
-                entry.0 += 1;
-            } else {
-                entry.1 += 1;
-            }
-        }
-        let source_layers=counts.into_iter().map(|(layer,(exact,omitted))|json!({"layer":layer,"exact_curve_count":exact,"display_only_or_unsupported_count":omitted})).collect::<Vec<_>>();
-        Ok(
-            json!({"schema":"tomoai.native-dwg-reference-overlay/1","attachment_id":attachment_id,"source_kind":if kind == AttachmentKind::Dwg {"dwg"} else {"dxf"},"source_sha256":pin,"source_units":declared,"physical_scale_verified":false,"unitless_display_only":declared==CadUnits::Unitless,"display_scale":scale,"source_bounds_xy":bounds,"raw_origin_xy":raw_origin,"projection":"native_visible_source_xy","groups":groups,"segment_count":segment_count,"native_display_curve_count":scene.curves.len(),"native_display_mesh_count":scene.meshes.len(),"source_layer_count":doc.layers.len(),"source_block_definition_count":doc.blocks.len(),"decoded_annotation_count":scene.texts.len(),"text_glyphs_rendered":false,"source_layers":source_layers,"parser_warnings":doc.warnings,"max_editable_copy_curves":if kind == AttachmentKind::Dwg {MAX_DWG_REFERENCE_IMPORT_HANDLES} else {0},"source_unchanged":true,"provider_calls":0,"project_writes":0}),
-        )
+        for pin in &pins { pin.verify()?; }
+        let state=self.0.lock().map_err(|_|"TOMOAI host unavailable")?;
+        if pins.iter().any(|p|!p.still_owned(&state.attachments)) { return Err("Drawing attachment changed or removed".into()); }
+        Ok(json!({"schema":"tomoai.native-dxf-case-reference/1","common_origin_metres_xy":common,"projection":"native_visible_source_xy_common_metres","shared_units":shared_units,
+            "references":references,"source_unchanged":true,"provider_calls":0,"project_writes":0,"physical_scale_verified":false}))
     }
 
     /// Local explicit copy only. Source attachment and live document are never modified.
@@ -229,6 +319,59 @@ impl TomoAiDesktopHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn reference_fixture(layer: &str, units: u8, scale:f64) -> String {
+        format!("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n{units}\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2\n0\nLAYER\n2\n{layer}\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nLAYER\n2\nHIDDEN\n70\n0\n62\n-7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n5\n10\n8\n{layer}\n10\n{}\n20\n{}\n11\n{}\n21\n{}\n0\nLINE\n5\n11\n8\nHIDDEN\n10\n0\n20\n0\n11\n100\n21\n100\n0\nENDSEC\n0\nEOF\n",10.*scale,20.*scale,14.*scale,23.*scale)
+    }
+    #[test]
+    fn pair_reference_uses_common_metres_role_pins_and_unlocked_parser() {
+        let root=std::env::temp_dir().join(format!("tomo-dxf-pair-overlay-{}",id("test")));
+        fs::create_dir_all(&root).unwrap();
+        let host=TomoAiDesktopHost::new(&root).unwrap();
+        let attach=|name:&str, raw:String| host.attach(AttachRequest{
+            name:name.into(),kind:AttachmentKind::Dxf,base64:STANDARD.encode(raw.as_bytes())
+        }).unwrap();
+        let a=attach("architecture.dxf",reference_fixture("A-WALL",4,1000.));
+        let b=attach("structure.dxf",reference_fixture("S-BEAM",6,1.));
+        let aid=a["id"].as_str().unwrap();let bid=b["id"].as_str().unwrap();
+        let pair=host.read_dxf_case_reference_with(aid,bid,None,||{
+            // A second caller can acquire the host lock after source capture
+            // and before parsing starts; no host borrow enters the parser.
+            std::thread::scope(|threads| {
+                threads.spawn(||assert!(host.0.try_lock().is_ok())).join().unwrap();
+            });
+        }).unwrap();
+        assert_eq!(pair["common_origin_metres_xy"],json!([12.,21.5]));
+        assert_eq!(pair["project_writes"],0);
+        assert_eq!(pair["provider_calls"],0);
+        let rows=pair["references"].as_array().unwrap();
+        assert_eq!(rows.len(),2);
+        for (i,(role,layer,attachment)) in [("architecture","A-WALL",&a),("structure","S-BEAM",&b)].into_iter().enumerate() {
+            let row=&rows[i];
+            assert_eq!(row["role"],role);
+            assert_eq!(row["source_sha256"],attachment["sha256"]);
+            assert_eq!(row["unit_resolution"],"source_declared");
+            assert_eq!(row["segment_count"],1);
+            assert_eq!(row["groups"][0]["source_layer"],layer);
+            assert!(row["source_layer_visibility"].as_array().unwrap().iter().any(|r| r["layer"]=="HIDDEN" && r["visible"]==false));
+            let bytes=STANDARD.decode(row["groups"][0]["positions_f32le_base64"].as_str().unwrap()).unwrap();
+            let coordinates=bytes.chunks_exact(4).map(|x|f32::from_le_bytes(x.try_into().unwrap())).collect::<Vec<_>>();
+            assert_eq!(coordinates,vec![-2.,-1.5,0.,2.,1.5,0.]);
+        }
+        let u=attach("unitless.dxf",reference_fixture("S-BEAM",0,100.));
+        let uid=u["id"].as_str().unwrap();
+        assert!(host.read_dxf_case_reference(aid,uid,None).is_err());
+        let assumed=host.read_dxf_case_reference(aid,uid,Some("cm")).unwrap();
+        assert_eq!(assumed["references"][1]["source_units"],"Unitless");
+        assert_eq!(assumed["references"][1]["resolved_units"],"Centimeters");
+        assert_eq!(assumed["references"][1]["unit_resolution"],"shared_assumed");
+        assert_eq!(assumed["common_origin_metres_xy"],pair["common_origin_metres_xy"]);
+        let path=host.0.lock().unwrap().attachments[bid].path.clone();
+        fs::write(path,b"changed").unwrap();
+        assert!(host.read_dxf_case_reference(aid,bid,None).is_err());
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn dxf_overlay_is_pinned_native_source_linework_without_geometry_write() {
         let root = std::env::temp_dir().join(format!("tomo-dxf-overlay-{}", id("test")));

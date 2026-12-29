@@ -224,7 +224,182 @@ fn project_capture(root: &Path, stage: &StagePin) -> Result<(String, Value), Str
     Ok((checkpoint_pin.into(), viewport))
 }
 
+/// The paired-DXF case publishes cumulative native receipts without PNG
+/// captures. Only completed worker stages may be read, and a stage read is
+/// never an Apply lease.
+fn completed_case_stage<'a>(status: &'a Value, stage: &str) -> Option<&'a Value> {
+    if status["desktop_dxf_case"] != true
+        || status["project_write_authorized"] != false
+        || matches!(status["state"].as_str(), Some("unknown_no_replay" | "cancelled" | "cancellation_requested"))
+    {
+        return None;
+    }
+    let active = &status["dxf_case_progress"];
+    let rows = active["completed_stage_receipts"].as_array()
+        .or_else(|| active["case_summary"]["stages"].as_array())
+        .or_else(|| status["case_summary"]["stages"].as_array())?;
+    let mut matches = rows.iter().filter(|row| row["stage"] == stage);
+    let first = matches.next()?;
+    (first["state"] == "completed" && matches.next().is_none()).then_some(first)
+}
+
+fn case_stage_name(stage: &str) -> bool {
+    !stage.is_empty() && stage.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CaseViewportPin {
+    marker_sha: String,
+    receipt_sha: String,
+    checkpoint_sha: String,
+    checkpoint: PathBuf,
+    revision: u64,
+}
+
+fn case_owned_file(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let full = if path.is_absolute() { path.to_owned() } else { root.join(path) };
+    let full = fs::canonicalize(full).map_err(|_| "DXF case stage artifact unavailable")?;
+    if !full.starts_with(root) {
+        return Err("DXF case stage artifact escaped its owning directory".into());
+    }
+    Ok(full)
+}
+
+/// Reconstruct the trust chain exactly from the atomically published marker
+/// and cumulative native receipt. The latter is not interchangeable with a
+/// non-geometric source-preparation stage or an isolated component fragment.
+fn case_artifact_pin(root: &Path, stage: &str, published: &Value) -> Result<CaseViewportPin, String> {
+    if !case_stage_name(stage) || published["stage"] != stage || published["state"] != "completed" {
+        return Err("Choose a completed native DXF case stage.".into());
+    }
+    let root = fs::canonicalize(root).map_err(|_| "DXF case directory unavailable")?;
+    let pipeline = case_owned_file(&root, Path::new("pipeline"))?;
+    let stage_dir = case_owned_file(&root, &pipeline.join(stage))?;
+    let marker = case_owned_file(&root, &pipeline.join(format!("{stage}.json")))?;
+    if pipeline != root.join("pipeline")
+        || stage_dir != pipeline.join(stage)
+        || marker != pipeline.join(format!("{stage}.json"))
+    {
+        return Err("DXF case stage path changed.".into());
+    }
+    let marker_bytes = bounded(&marker, 64 * 1024)?;
+    let row: Value = serde_json::from_slice(&marker_bytes)
+        .map_err(|_| "DXF case stage marker unavailable")?;
+    if row["stage"] != stage || row["state"] != "completed" {
+        return Err("DXF case stage is not committed.".into());
+    }
+    // Terminal summaries additionally pin the receipt path/hash. Running
+    // status contains only stage and completion state.
+    for field in ["receipt_path", "receipt_sha256"] {
+        if !published[field].is_null() && published[field] != row[field] {
+            return Err("DXF case stage marker changed.".into());
+        }
+    }
+    let receipt_sha = row["receipt_sha256"].as_str().filter(|s| pin_valid(s))
+        .ok_or("DXF case stage receipt pin unavailable")?;
+    let receipt = case_owned_file(&root, Path::new(row["receipt_path"].as_str()
+        .ok_or("DXF case stage receipt unavailable")?))?;
+    if !receipt.starts_with(&stage_dir) {
+        return Err("DXF case stage receipt belongs to another stage.".into());
+    }
+    let receipt: Value = serde_json::from_slice(&checked(&receipt, receipt_sha, NATIVE_PROGRESS_CHECKPOINT_CAP)?)
+        .map_err(|_| "DXF case stage receipt unavailable")?;
+    if receipt["schema"] != "tomoai.dxf-progressive-component-draft/1"
+        || receipt["native_graph_verified"] != true
+        || receipt["provider_calls"] != 0
+        || receipt["project_write_authorized"] == true
+    {
+        return Err("This completed stage has no verified cumulative native draft.".into());
+    }
+    let checkpoint_sha = receipt["native_checkpoint_sha256"].as_str().filter(|s| pin_valid(s))
+        .ok_or("DXF case stage checkpoint pin unavailable")?;
+    let checkpoint = case_owned_file(&root, Path::new(receipt["native_checkpoint_path"].as_str()
+        .ok_or("DXF case stage checkpoint unavailable")?))?;
+    let revision = receipt["native_revision"].as_u64()
+        .ok_or("DXF case stage revision unavailable")?;
+    Ok(CaseViewportPin {
+        marker_sha: digest(&marker_bytes), receipt_sha: receipt_sha.into(),
+        checkpoint_sha: checkpoint_sha.into(), checkpoint, revision,
+    })
+}
+
+fn verify_case_checkpoint(pin: &CaseViewportPin) -> Result<(), String> {
+    let file = File::open(&pin.checkpoint).map_err(|_| "DXF case checkpoint unavailable")?;
+    let size = file.metadata().map_err(|_| "DXF case checkpoint unavailable")?.len();
+    if size == 0 || size > NATIVE_PROGRESS_CHECKPOINT_CAP as u64 {
+        return Err("DXF case checkpoint size changed.".into());
+    }
+    let mut hash = Sha256::new();
+    let mut file = file.take(size + 1);
+    let mut buffer = [0u8; 64 * 1024];
+    let mut read = 0u64;
+    loop {
+        let count = file.read(&mut buffer).map_err(|_| "DXF case checkpoint read failed")?;
+        if count == 0 { break; }
+        hash.update(&buffer[..count]);
+        read += count as u64;
+    }
+    let actual = hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if read != size || actual != pin.checkpoint_sha {
+        return Err("DXF case checkpoint changed.".into());
+    }
+    Ok(())
+}
+
+fn project_case_stage(pin: &CaseViewportPin) -> Result<Value, String> {
+    let archive = checked(&pin.checkpoint, &pin.checkpoint_sha, NATIVE_PROGRESS_CHECKPOINT_CAP)?;
+    let archive = std::str::from_utf8(&archive).map_err(|_| "DXF case checkpoint is not native JSON")?;
+    // There is no floor-group claim in paired-DXF cumulative receipts.
+    read_native_agent_progress_viewport(archive, pin.revision, None)
+}
+
 impl TomoAiDesktopHost {
+    pub(crate) fn read_dxf_case_stage_viewport(
+        &self,
+        kernel: &NativeKernelSessionV2,
+        id: &str,
+        stage_id: &str,
+    ) -> Result<Vec<u8>, String> {
+        let (root, scope, published) = {
+            let mut inner = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+            let run = inner.runs.get_mut(id).ok_or("Unknown TOMOAI run")?;
+            run.refresh();
+            if run.cancel_requested || run.applied_revision.is_some()
+                || !kernel.tomoai_scope_is_current(&run.scope) {
+                return Err("DXF case stage source changed or is no longer under review.".into());
+            }
+            let row = completed_case_stage(&run.status, stage_id)
+                .ok_or("Choose a completed native DXF case stage.")?.clone();
+            (run.root.clone(), run.scope.clone(), row)
+        };
+        // All filesystem work, cold opening, tessellation, JSON encoding and
+        // the second pin verification stay outside the host mutex.
+        let pin = case_artifact_pin(&root, stage_id, &published)?;
+        let viewport = project_case_stage(&pin)?;
+        let packet = serde_json::to_vec(&json!({
+            "schema":"tomoai.dxf-case-native-viewport/1","runId":id,"stageId":stage_id,
+            "receiptSha256":pin.receipt_sha,"checkpointSha256":pin.checkpoint_sha,"revision":pin.revision,
+            "source":{"documentId":scope.source.document_id,"revision":scope.source.revision},
+            "viewport":viewport,"projectWriteAuthorized":false
+        })).map_err(|_| "DXF case stage viewport encoding unavailable")?;
+        verify_case_checkpoint(&pin)?;
+        if case_artifact_pin(&root, stage_id, &published)? != pin {
+            return Err("DXF case stage changed while preparing its viewport.".into());
+        }
+        let mut inner = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
+        let run = inner.runs.get_mut(id).ok_or("DXF case stage retired")?;
+        run.refresh();
+        let current = completed_case_stage(&run.status, stage_id)
+            .ok_or("DXF case stage retired")?;
+        if run.cancel_requested || run.applied_revision.is_some()
+            || !kernel.tomoai_scope_is_current(&scope)
+            || current["receipt_sha256"].as_str().is_some_and(|s| s != pin.receipt_sha.as_str())
+        {
+            return Err("DXF case stage changed while preparing its viewport.".into());
+        }
+        Ok(packet)
+    }
+
     pub(crate) fn progress_viewport(
         &self,
         kernel: &NativeKernelSessionV2,
@@ -445,6 +620,86 @@ mod tests {
         let mut progress = progress();
         progress["preview_leaf"] = json!("../outside/preview.png");
         assert!(stage_pin(&progress).is_none());
+    }
+
+    #[test]
+    fn completed_dxf_case_stage_projects_real_native_checkpoint_and_checks_pins() {
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let temp = Temp(std::env::temp_dir().join(id("dxf-stage-test")));
+        let stage = "columns-append";
+        let dir = temp.0.join("pipeline").join(stage);
+        fs::create_dir_all(&dir).unwrap();
+        let root = fs::canonicalize(&temp.0).unwrap();
+        let dir = root.join("pipeline").join(stage);
+        let layer = "01000000-0000-4000-8000-000000000001";
+        let object = "01000000-0000-4000-8000-000000000002";
+        let graph = serde_json::from_value(json!({
+            "schema":"tomo.document-graph/1","unit_system":4,"metres_per_unit":1,
+            "layers":[{"id":layer,"name":"Columns","parent":null,"material":null,"color":[128,0,0,0],
+                "plot_color":[128,0,0,0],"plot_weight_mm":0.0,"visible":true,"locked":false,"expanded":true}],
+            "source_omissions":[],"materials":[],"groups":[],"definitions":[],"instances":[],
+            "objects":[{"id":object,"name":"Column","owner":{"kind":"model"},"mode":"normal","layer":layer,
+                "material":null,"material_source":"layer","geometry":{"kind":"session_entity","id":"column"}}]
+        })).unwrap();
+        let mut source = KernelSessionV2::new("dxf-stage").unwrap();
+        let body = create_box(BodyId("column".into()), RigidPlacement::try_from(Plane::xy()).unwrap(), 0.4, 0.4, 3.2).unwrap();
+        source.import_document_atomic_at(0, graph, vec![KernelEntityV2::Body { body }]).unwrap();
+        let archive = source.export_checkpoint_json().unwrap();
+        let checkpoint = dir.join("native.json");
+        fs::write(&checkpoint, &archive).unwrap();
+        let checkpoint_sha = digest(archive.as_bytes());
+        let receipt_path = dir.join("progressive-component-draft.json");
+        let mut receipt = json!({"schema":"tomoai.dxf-progressive-component-draft/1","native_graph_verified":true,
+            "provider_calls":0,"native_checkpoint_path":checkpoint,"native_checkpoint_sha256":checkpoint_sha,
+            "native_revision":source.revision()});
+        let marker_path = root.join("pipeline").join(format!("{stage}.json"));
+        let write_stage = |receipt: &Value| {
+            let raw = serde_json::to_vec(receipt).unwrap();
+            fs::write(&receipt_path, &raw).unwrap();
+            let row = json!({"stage":stage,"state":"completed","receipt_path":receipt_path,"receipt_sha256":digest(&raw)});
+            fs::write(&marker_path, serde_json::to_vec(&row).unwrap()).unwrap();
+            row
+        };
+        let row = write_stage(&receipt);
+        let mut status = json!({"desktop_dxf_case":true,"project_write_authorized":false,"state":"running",
+            "dxf_case_progress":{"completed_stage_receipts":[{"stage":stage,"state":"completed"}]}});
+        let published = completed_case_stage(&status, stage).unwrap();
+        let pin = case_artifact_pin(&root, stage, published).unwrap();
+        let projected = project_case_stage(&pin).unwrap();
+        assert_eq!(projected["read"]["revision"], source.revision());
+        assert_eq!(projected["read"]["result"]["views"][0]["entityId"], "column");
+        assert_eq!(projected["read"]["result"]["views"][0]["display"]["status"], "ready");
+        assert!(projected["pendingGroupId"].is_null());
+        verify_case_checkpoint(&pin).unwrap();
+        assert_eq!(source.export_checkpoint_json().unwrap(), archive);
+
+        // A completed terminal summary also binds the same marker, whereas
+        // not-listed, failed and unknown stages authorize no read.
+        status = json!({"desktop_dxf_case":true,"project_write_authorized":false,"state":"isolated_native_draft_verified",
+            "case_summary":{"stages":[row]}});
+        assert_eq!(case_artifact_pin(&root, stage, completed_case_stage(&status, stage).unwrap()).unwrap(), pin);
+        assert!(completed_case_stage(&status, "uncommitted").is_none());
+        status["case_summary"]["stages"][0]["state"] = json!("failed");
+        assert!(completed_case_stage(&status, stage).is_none());
+        let bare = json!({"stage":stage,"state":"completed"});
+        assert!(case_artifact_pin(&root, "../columns-append", &bare).is_err());
+
+        fs::write(&checkpoint, b"changed").unwrap();
+        assert!(project_case_stage(&pin).is_err());
+        assert!(verify_case_checkpoint(&pin).is_err());
+        fs::write(&checkpoint, &archive).unwrap();
+        receipt["native_revision"] = json!(source.revision() + 1);
+        let wrong = write_stage(&receipt);
+        assert!(case_artifact_pin(&root, stage, &row).is_err());
+        assert!(project_case_stage(&case_artifact_pin(&root, stage, &wrong).unwrap()).is_err());
+        receipt["native_revision"] = json!(source.revision());
+        receipt["native_graph_verified"] = json!(false);
+        let unverified = write_stage(&receipt);
+        assert!(case_artifact_pin(&root, stage, &unverified).is_err());
+        assert_eq!(source.export_checkpoint_json().unwrap(), archive);
     }
 
     #[test]

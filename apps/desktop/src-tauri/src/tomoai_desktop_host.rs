@@ -453,7 +453,7 @@ impl TomoAiDesktopHost {
             CompatibleConfig::default_logical_output_limit_for(builder_provider, &c.builder_model);
         let go_flash = matches!(builder_provider, CompatibleProvider::OpenCodeGo)
             && c.builder_model == "deepseek-v4.1-flash";
-        json!({"configured":true,"dwgReferenceSetAvailable":true,"dwgReferenceRoiAvailable":true,"dwgReferenceCompareAvailable":true,"goCatalogAvailable":models::installed_go(&c),"models":models,"builder":c.builder(),"supervisor":supervisor,
+        json!({"configured":true,"dxfCaseReferenceAvailable":true,"dxfCaseStageViewportAvailable":true,"dwgReferenceSetAvailable":true,"dwgReferenceRoiAvailable":true,"dwgReferenceCompareAvailable":true,"goCatalogAvailable":models::installed_go(&c),"models":models,"builder":c.builder(),"supervisor":supervisor,
             "professionalAvailable":supervisor.is_some(),"dwgProfessionalAvailable":supervisor.is_some(),"sourceContinuationAvailable":supervisor.is_some(),"retainedFloorReviewAvailable":supervisor.is_some()||models::installed_go(&c),"dwgArchitectureAvailable":true,"isolatedDraftOnly":false,"currentDocumentApplySupported":true,"selectedEditSupported":true,"maxTimeSeconds":MAX_DESKTOP_TASK_SECONDS,
             "maxReviewRounds":MAX_PROFESSIONAL_ROUNDS,"defaultReviewRounds":16,"defaultTaskSeconds":if go_flash{MAX_DESKTOP_TASK_SECONDS}else{1800},"maxOutputTokens":MAX_LOGICAL_OUTPUT_TOKENS,"defaultOutputTokens":default_output,"builderOutputLimit":builder_output_limit,"builderOutputLimitBasis":if go_flash{"advertised_catalog_not_live_probe"}else{"conservative_product_ceiling"},
             "builderContextCompactionTokens":CompatibleConfig::default_context_compaction_tokens_for(builder_provider,&c.builder_model),"supervisorOutputLimit":c.supervisor_provider.as_deref().and_then(|p|provider(p).ok()).zip(c.supervisor_model.as_deref()).map(|(p,m)|CompatibleConfig::provider_output_limit_for(p,m)),
@@ -595,18 +595,8 @@ impl TomoAiDesktopHost {
             .map(|roles| roles.pin(&req.attachments, &s.attachments))
             .transpose()?;
         let mut c = InstallConfig::read(&s.root)?;
-        // The upstream case API takes the installed provider/model but no
-        // per-run Go catalogue metadata. Do not silently use a different model.
-        let catalog = if dxf_case.is_some() {
-            if req.settings.builder != c.builder() {
-                return Err("Select the installed Builder for the DXF case.".into());
-            }
-            None
-        } else {
-            s.go_catalog.as_ref()
-        };
         let (builder_provider, builder_model, builder_catalog) =
-            models::resolve_role(&c, catalog, &req.settings.builder, false)?;
+            models::resolve_role(&c, s.go_catalog.as_ref(), &req.settings.builder, false)?;
         let mut catalog_roles = Vec::new();
         if let Some(m) = &builder_catalog {
             catalog_roles.push(m.clone());
@@ -763,7 +753,7 @@ impl TomoAiDesktopHost {
         };
         let case_started = dxf_case.is_some();
         let worker = if let Some(case) = dxf_case {
-            case.start(&config, &grant, project_context, &root, &req.prompt)
+            case.start(&config, &grant, project_context, &root, &req.prompt, builder_catalog)
         } else if let Some(packet) = &selected_packet {
             let source = DesktopSourceContext {
                 document_id: scope.source.document_id.clone(),
@@ -1346,7 +1336,7 @@ impl Run {
             !kernel.tomoai_scope_is_current(&self.scope) && self.applied_revision.is_none();
         let verified = self.status["state"] == "isolated_native_draft_verified";
         let drawing_result = verified && self.status["geometry_kind"].is_string();
-        let case = dxf_case::public_progress(&self.status, self.cancel_requested);
+        let mut case = dxf_case::public_progress(&self.status, self.cancel_requested);
         let scan_concept = self.status["geometry_kind"] == "pdf_scan_visual_concept";
         let dwg_concept = self.status["geometry_kind"] == "dwg_architectural_concept";
         let selected_ready =
@@ -1364,6 +1354,10 @@ impl Run {
                     self.status["preview_leaf"].is_string()
                         && self.status["preview_sha256"].is_string()
                 });
+        if let Some(progress) = &mut case {
+            progress["nativeReviewEligible"] =
+                json!(has_preview && !self.cancel_requested && !conflict && self.applied_revision.is_none());
+        }
         let (state, message) = if self.applied_revision.is_some() {
             (
                 "completed",
@@ -1433,7 +1427,9 @@ impl Run {
         } else {
             (
                 "failed",
-                if self.status["cli_reported_state"] == "schedule_not_ready" && !verified {
+                if self.status["cli_reported_state"] == "case_registration_selection_required" {
+                    "Drawing registration needs an explicit owner scope selection. Review both source references; no native geometry is available to apply. This desktop cannot resume that registration yet."
+                } else if self.status["cli_reported_state"] == "schedule_not_ready" && !verified {
                     "Drawing evidence is incomplete; no native geometry generated. The retained source review needs more evidence."
                 } else if self.status["cli_reported_state"] == "needs_scan_vision" {
                     "This scanned PDF has no native vectors. Approve selected page image vision to create an adjustable visual concept; raw PDF stays local."
@@ -1452,10 +1448,15 @@ impl Run {
         } else {
             progress = Value::Null;
         }
-        json!({"id":id,"state":state,"message":message,"referenceProgress":self.dwg_source_pin.as_deref().and_then(|pin| reference_set::run_reference_progress(&self.root,pin)),"progressiveProgress":progress,"designConfirmationNotices":self.status["design_confirmation_notices"],"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
+        let design_notices = if case.is_some() {
+            dxf_case::public_design_notices(&self.status["design_confirmation_notices"])
+        } else {
+            self.status["design_confirmation_notices"].clone()
+        };
+        json!({"id":id,"state":state,"message":message,"referenceProgress":self.dwg_source_pin.as_deref().and_then(|pin| reference_set::run_reference_progress(&self.root,pin)),"progressiveProgress":progress,"designConfirmationNotices":design_notices,"elapsedSeconds":self.terminal_elapsed.unwrap_or_else(||self.started.elapsed().as_secs_f64()),
             "dxfCaseProgress":case,"reportedTokens":self.status["reported_tokens"],"tokenUsageComplete":self.status["token_usage_complete"],"providerBoundaryAttempts":self.status["provider_boundary_attempts"],"actualRemoteModelCalls":self.status["actual_remote_model_calls"],"roleStages":self.status["role_stages"],"deadlineReached":self.status["deadline_reached"],"previewAvailable":has_preview,
             "sourceConflict":conflict,"applyAvailable":!progressive_partial&&self.review_available&&self.staged.is_some()&&!conflict&&!self.cancel_requested,
-            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"planningOutcome":self.status["cli_reported_state"],"sourceContinuation":self.continuation,"newSegmentReportedTokens":self.status["new_segment_reported_tokens"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept{json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
+            "applyMessage":self.apply_message,"nativeRevision":self.applied_revision,"nativeStatus":self.status["state"],"planningOutcome":self.status["cli_reported_state"],"sourceContinuation":self.continuation,"newSegmentReportedTokens":self.status["new_segment_reported_tokens"],"geometryKind":self.status["geometry_kind"],"appendEligible":self.status["append_eligible"],"threeDimensionalModel":if dwg_concept||case.is_some(){json!(verified)}else{self.status["three_dimensional_model"].clone()},"providerMode":self.status["provider_mode"],"phase":self.status["phase"],"drawingReview":drawing_review(&self.status),"supervisorDecision":self.status["last_supervisor_review"]["decision"],"supervisorAccepted":self.status["supervisor_accepted"],
             "projectWriteAuthorized":false})
     }
 }

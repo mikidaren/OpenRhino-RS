@@ -709,19 +709,22 @@ fn dxf_case_progress_only_exposes_known_partial_state_and_receipt_count() {
     );
     assert_eq!(
         progress,
-        Some(json!({"state":"case_paused_at_completed_stage","completedStages":1}))
+        Some(json!({"state":"case_paused_at_completed_stage","completedStages":1,"stages":[]}))
     );
     let status = json!({"desktop_dxf_case":true,"state":"running","dxf_case_progress":{"state":"running","completed_stage_receipts":[{"stage":"intake","state":"completed","path":"private"},{"stage":"registration","state":"completed"},{"stage":"ifc","state":"unresolved"}]}});
     assert_eq!(
         dxf_case::public_progress(&status, false),
-        Some(json!({"state":"running","completedStages":2}))
+        Some(json!({"state":"running","completedStages":2,"stages":[{"stage":"intake","state":"completed"},{"stage":"registration","state":"completed"},{"stage":"ifc","state":"unresolved"}]}))
     );
     assert_eq!(
         dxf_case::public_progress(&status, true),
-        Some(json!({"state":"cancellation_requested","completedStages":2}))
+        Some(json!({"state":"cancellation_requested","completedStages":2,"stages":[{"stage":"intake","state":"completed"},{"stage":"registration","state":"completed"},{"stage":"ifc","state":"unresolved"}]}))
     );
     assert_eq!(
         dxf_case::public_progress(&json!({"state":"running"}), false),
         None
     );
 }
+
+#[path = "tomoai_desktop_dual_dxf_e2e_tests.rs"]
+mod dual_dxf_e2e_tests;
