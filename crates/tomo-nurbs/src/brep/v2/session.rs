@@ -67,6 +67,9 @@ mod bound_offset;
 
 #[path = "session_host_context.rs"]
 pub mod host_context;
+#[path = "session_history_prefix.rs"]
+mod history_prefix;
+pub use history_prefix::ForwardHistoryPrefixV1;
 #[path = "session_component.rs"]
 pub mod component;
 
