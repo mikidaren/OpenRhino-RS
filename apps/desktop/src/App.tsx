@@ -4221,7 +4221,7 @@ export default function App() {
   const readAiPlaneVersion=useCallback(()=>cplaneRef.version,[cplaneRef]);
   const nativeAiHost=useNativeTomoAIHost(isTauri,documentStore.getKernelReadProjectionV2,exactPicks,ensureAiBlank,applyNativeAi,readAiPlaneVersion);
   const floorUnderlays=useDwgFloorUnderlays(aiDocumentSession,referenceImages,()=>referenceImagesRef.current,next=>commit({referenceImages:next},false),image=>focusReferenceInView(image,false),image=>{openReferenceImages();setActiveReferenceId(image.id);});
-  const nativeAiConversation=useNativeTomoAI(aiDocumentSession,nativeAiHost.host,nativeAiHost.selectedCount,nativeAiHost.message);
+  const nativeAiConversation=useNativeTomoAI(aiDocumentSession,nativeAiHost.host,nativeAiHost.selectedCount,nativeAiHost.message,exactV2),[lintView,setLintView]=useState<string>(),lintKey=readV2?JSON.stringify([readV2.documentId,readV2.revision]):undefined,inspectDxf=()=>{setLintView(lintKey);setSketchUpTrayOpen(false);setRightDockOpen(true);setDockTab("properties");};
   const tomoAiViewport=useMemo(()=>viewV2&&!viewV2.nativePreview&&nativeAiConversation.viewportGhost?{...viewV2,nativePreview:nativeAiConversation.viewportGhost}:viewV2,[viewV2,nativeAiConversation.viewportGhost]);
   const aiPanelGeneration = useRef({ session: aiDocumentSession, key: 0 });
   if (aiPanelGeneration.current.session !== aiDocumentSession) {
@@ -5888,7 +5888,7 @@ export default function App() {
         {/* ======================= Right Dock ======================= */}
         {sketchUpTrayVisible && (
           <Suspense fallback={sketchUpTrayFloating ? null : <div className="su-tray-loading-slot" aria-hidden="true" />}>
-            <SketchUpWorkbenchTray tomoai={<NativeTomoAIPanel conversation={nativeAiConversation} language={lang} floorPort={floorUnderlays}/>} scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
+            <SketchUpWorkbenchTray tomoai={<NativeTomoAIPanel conversation={nativeAiConversation} inspect={inspectDxf} language={lang} floorPort={floorUnderlays}/>} scenes={<ScenePanel api={scenes}/>} language={lang} options={rhinoOptions} tags={{
                 layers:layersForInspector,activeLayer,onSelectActiveLayer:selectActiveLayer,onToggleVisible:name=>{if(!scenes.clearLayer(name))toggleLayerVisible(name);},
                 onToggleLocked:toggleLayerLock,onChangeColor:changeLayerColor,onAddLayer:addLayer,onDeleteLayer:deleteLayer,
                 onSelectLayerObjects:selectLayerObjects,onIsolateLayer:handleIsolateLayer,
@@ -5975,11 +5975,11 @@ export default function App() {
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
               {visibleDockTab==="assets"&&<AssetShelf zh={lang==="zh-CN"} w={assets}/>}
-              {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} language={lang} floorPort={floorUnderlays}/>}
+              {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} inspect={inspectDxf} language={lang} floorPort={floorUnderlays}/>}
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
-                <ExactArchInspector bim={{...bim,focus:item=>focusBody(item,exactGroupEdit||interactiveSession?undefined:viewV2,setFitSelectedSignal)}} section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} quantityScope={quantities.inspect} selectionSource={exactPicks} readView={readV2}
+                <ExactArchInspector bim={{...bim,ifc:bim.ifc||!!lintKey&&lintView===lintKey,initialLint:!!lintKey&&lintView===lintKey,focus:item=>focusBody(item,exactGroupEdit||interactiveSession?undefined:viewV2,setFitSelectedSignal)}} section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} quantityScope={quantities.inspect} selectionSource={exactPicks} readView={readV2}
                   language={lang}
                   selectedMeshes={selectedRender}
                   subdCages={subdCagesRef.current}

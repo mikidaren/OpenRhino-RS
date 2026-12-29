@@ -21,6 +21,8 @@ import {NativeTomoAIBudgetSettings,type AgentBudget,type NativeTomoAIBudgetPolic
 import type {ConflictMarker} from "../viewport/nativeReviewConflictOverlay";
 import {NativeTomoAIDesignNotices,type DesignConfirmationNotice} from './NativeTomoAIDesignNotices';
 import {NativeTomoAIProgress,type NativeFloorProgress,type FloorProgressImage} from "./NativeTomoAIProgress";
+import {NativeTomoAIResult} from "./NativeTomoAIResult";
+import type {Publication,WorkbenchSession} from "../app/dxfCaseResult";
 import {previewCount} from "../bim/dxfCaseOverlay";
 import {NativeTomoAIDxfCase,NativeTomoAIDxfCaseProgress,newDxfCaseDraft,type DxfCaseOptions,type DxfCaseDraft,type DxfCaseProgress} from "./NativeTomoAIDxfCase";
 
@@ -77,7 +79,7 @@ export interface NativeTomoAIHost {
 const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
 type Message={role:"user"|"assistant"; text:string};
 function createConversation(){
-  return {catalog:undefined as GoCatalog|undefined,prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],dxfCase:newDxfCaseDraft(),referenceOverlay:undefined as NativeDwgOverlayView|undefined,referenceLoading:"",referenceError:"",messages:[] as Message[],status:undefined as AgentRunStatus|undefined,statusEpoch:0,busy:false,error:"",viewportRendered:false,viewportHidden:false,reviewPicking:false,viewedStage:undefined as StageGhost|undefined,stageMessage:"",progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,floorReview:undefined as RetainedFloorReviewInspection|undefined,floorReviewResult:undefined as RetainedFloorReviewResult|undefined,floorReviewModel:"",listeners:new Set<()=>void>()};
+  return {publication:undefined as Publication|undefined,catalog:undefined as GoCatalog|undefined,prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],dxfCase:newDxfCaseDraft(),referenceOverlay:undefined as NativeDwgOverlayView|undefined,referenceLoading:"",referenceError:"",messages:[] as Message[],status:undefined as AgentRunStatus|undefined,statusEpoch:0,busy:false,error:"",viewportRendered:false,viewportHidden:false,reviewPicking:false,viewedStage:undefined as StageGhost|undefined,stageMessage:"",progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,floorReview:undefined as RetainedFloorReviewInspection|undefined,floorReviewResult:undefined as RetainedFloorReviewResult|undefined,floorReviewModel:"",listeners:new Set<()=>void>()};
 }
 type Conversation=ReturnType<typeof createConversation>;
 const sessions=new WeakMap<object,Conversation>();
@@ -92,7 +94,7 @@ function localHostMessage(error:unknown){
   return safe||"Host action failed. Check the actual run before trying again.";
 }
 function notify(state:Conversation){state.listeners.forEach(listener=>listener());}
-export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,selectedCount:number,hostMessage?:string){
+export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,selectedCount:number,hostMessage?:string,session?:WorkbenchSession){
   const state=useMemo(()=>sessionState(project),[project]);
   const [,rerender]=useState(0);
   const hostRef=useRef(host);hostRef.current=host;const available=!!host;
@@ -122,11 +124,17 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   }
   function highlightDrawingRegion(region:NativeDwgRegion){if(state.referenceOverlay?.source.source_sha256===region.sourceSha256){state.referenceOverlay={...state.referenceOverlay,shown:true,region,progress:undefined};notify(state);}}
   const append=(attachments:AgentAttachment[])=>{if(attachments.some(a=>a.kind==="dwg"&&!state.attachments.some(old=>old.id===a.id)))state.settings={...state.settings,grants:{...state.settings.grants,images:false,derivedText:false}};if(attachments.some(a=>!state.attachments.some(old=>old.id===a.id)))state.dxfCase=newDxfCaseDraft();state.attachments=[...new Map([...state.attachments,...attachments.map(initializeAttachment)].map(item=>[item.id,item])).values()];notify(state);const newest=[...attachments].reverse().find(a=>a.kind==="dwg"||a.kind==="dxf");if(newest&&!(host?.startDxfCase&&state.attachments.length===2&&state.attachments.every(a=>a.kind==="dxf")))void showDrawingReference(newest);};
-  async function action(operation:()=>Promise<AgentRunStatus>){
+  async function action(operation:()=>Promise<AgentRunStatus>,publishing=false){
     if(state.busy)return;
     state.statusEpoch++;
     state.busy=true;state.error="";notify(state);
-    try{const prior=state.status;const status=await operation();state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;if(prior?.id!==status.id||status.state==="cancelled"||status.nativeRevision!==undefined)state.viewedStage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(!status.appendReview)state.reviewPicking=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
+    try{
+      const prior=state.status,owner=session?.active(),lease=session?.current(),roots=prior?.appendReview?.roots;
+      const status=await operation();
+      if(publishing&&owner&&lease&&session?.active()===owner&&roots&&status.id===prior?.id&&status.state==="completed"&&status.nativeRevision===lease.revision+1){
+        state.publication={owner,documentId:lease.documentId,revision:status.nativeRevision,phase:"applied",count:roots.rootObjectIds.length+roots.rootInstanceIds.length};
+      }
+      state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;if(prior?.id!==status.id||status.state==="cancelled"||status.nativeRevision!==undefined)state.viewedStage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(!status.appendReview)state.reviewPicking=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
     catch(error){state.error=localHostMessage(error);}
     finally{state.statusEpoch++;state.busy=false;notify(state);}
   }
@@ -194,7 +202,7 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   const rolesAssigned=architectureId!==structureId&&[architectureId,structureId].every(id=>state.attachments.some(a=>a.id===id));
   const sendBlocked=!host||!!drawingIssue||selectionIssue||roleIssue||!state.prompt.trim()||state.busy||["running","preview"].includes(state.status?.state??"")||
     (paired?!rolesAssigned||!allowText||!allowDerivedText:!state.settings.grants.text||mode==="professional"&&!state.settings.grants.supervisorReview||scope==="selection"&&!selectedCount);
-  return {state,host,selectedCount,changeReview,setReviewPicking:(next:boolean)=>{state.reviewPicking=next;notify(state);},hostMessage,edit,liveConflict,viewportGhost,referenceOverlay:paired?undefined:state.referenceOverlay,showDrawingReference,highlightDrawingRegion,selectDrawingLayer:(selectedLayer?:string)=>{if(state.referenceOverlay){state.referenceOverlay={...state.referenceOverlay,selectedLayer};notify(state);}},displayDwgProgress:(actual:NativeDwgReferenceProgress|null)=>{const next=applyDrawingReferenceProgress(state.referenceOverlay,actual);if(next!==state.referenceOverlay){state.referenceOverlay=next;notify(state);}},hideDrawingReference:()=>{if(state.referenceOverlay){state.referenceOverlay={...state.referenceOverlay,shown:false};notify(state);}},drawingIssue,selectionIssue,roleIssue,professionalAvailable,builderModel,supervisorModel,paired,mode,scope,sendBlocked,
+  return {state,host,session,updatePublication:(prior:Publication,next:Publication)=>{if(state.publication===prior){state.publication=next;notify(state);}},selectedCount,changeReview,setReviewPicking:(next:boolean)=>{state.reviewPicking=next;notify(state);},hostMessage,edit,liveConflict,viewportGhost,referenceOverlay:paired?undefined:state.referenceOverlay,showDrawingReference,highlightDrawingRegion,selectDrawingLayer:(selectedLayer?:string)=>{if(state.referenceOverlay){state.referenceOverlay={...state.referenceOverlay,selectedLayer};notify(state);}},displayDwgProgress:(actual:NativeDwgReferenceProgress|null)=>{const next=applyDrawingReferenceProgress(state.referenceOverlay,actual);if(next!==state.referenceOverlay){state.referenceOverlay=next;notify(state);}},hideDrawingReference:()=>{if(state.referenceOverlay){state.referenceOverlay={...state.referenceOverlay,shown:false};notify(state);}},drawingIssue,selectionIssue,roleIssue,professionalAvailable,builderModel,supervisorModel,paired,mode,scope,sendBlocked,
     editDxfCase:(patch:Partial<DxfCaseDraft>)=>{state.dxfCase={...state.dxfCase,dismissed:false,...patch};notify(state);},
     refreshCatalog:async()=>{if(!host?.modelCatalog||state.busy)return;state.busy=true;state.error="";notify(state);try{state.catalog=await host.modelCatalog();}catch(error){state.error=localHostMessage(error);}finally{state.busy=false;notify(state);}},
     inspectRetainedFloor:async()=>{if(!host?.inspectRetainedFloor||state.busy)return;state.busy=true;state.error="";notify(state);try{state.floorReviewModel="";state.floorReview=await host.inspectRetainedFloor(state.status?.state==="failed"?state.status.id:undefined);}catch(error){state.error=localHostMessage(error);}finally{state.busy=false;notify(state);}},
@@ -211,6 +219,7 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
     pick:async()=>{try{if(host?.pickAttachments)append(await host.pickAttachments());}catch(error){state.error=localHostMessage(error);notify(state);}},
     drop:async(files:File[])=>{try{if(host?.dropAttachments)append(await host.dropAttachments(files));}catch(error){state.error=localHostMessage(error);notify(state);}},
     send:()=>{if(!host||sendBlocked)return;
+      state.publication=undefined;
       const prompt=state.prompt, attachments=[...state.attachments];
       const settings={...state.settings,...(builderModel&&state.settings.maxOutputTokens==null?{maxOutputTokens:host.budgetPolicy?.maxOutputTokens}:{})};
       state.messages.push({role:"user",text:prompt});state.prompt="";state.continuation=undefined;state.floorReview=undefined;state.floorReviewResult=undefined;state.floorReviewModel="";
@@ -219,11 +228,11 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
       return action(()=>paired?host.startDxfCase!({prompt,attachments:attachments.map(initializeAttachment),settings:{
         ...settings,mode:"quick",scope:"project",builder:"",supervisor:"",grants:{text:allowText,derivedText:allowDerivedText,images:false,publicResearch:false,supervisorReview:false}
       },case:{architectureId,structureId,...(sharedUnits?{sharedUnits}:{}),allowLocalFallback}}):host.start({prompt,settings,attachments}));},
-    runAction:(kind:"cancel"|"preview"|"apply"|"discard")=>{const id=state.status?.id;const fn=host?.[kind];if(kind==="apply"&&(!state.status?.applyAvailable||liveConflict||((state.status.appendReview||scope==="selection")&&!state.viewportRendered)))return;if(id&&fn){if(paired&&(kind==="cancel"||kind==="discard")){state.dxfCase={...state.dxfCase,dismissed:true};state.viewportHidden=true;state.referenceOverlay=undefined;}return action(()=>fn.call(host,id));}}
+    runAction:(kind:"cancel"|"preview"|"apply"|"discard")=>{const id=state.status?.id;const fn=host?.[kind];if(kind==="apply"&&(!state.status?.applyAvailable||liveConflict||((state.status.appendReview||scope==="selection")&&!state.viewportRendered)))return;if(id&&fn){if(paired&&(kind==="cancel"||kind==="discard")){state.dxfCase={...state.dxfCase,dismissed:true};state.viewportHidden=true;state.referenceOverlay=undefined;}return action(()=>fn.call(host,id),kind==="apply"&&paired);}}
   };
 }
 export type NativeTomoAIConversation=ReturnType<typeof useNativeTomoAI>;
-export function NativeTomoAIPanel({conversation:c,language,floorPort}:{conversation:NativeTomoAIConversation;language:AppLanguage;floorPort?:FloorUnderlayPort}){
+export function NativeTomoAIPanel({conversation:c,language,floorPort,inspect}:{inspect?:()=>void;conversation:NativeTomoAIConversation;language:AppLanguage;floorPort?:FloorUnderlayPort}){
   const fileInput=useRef<HTMLInputElement>(null);
   const dropFiles=useRef(c.drop);dropFiles.current=c.drop;
   const [uploading,setUploading]=useState(0);
@@ -290,9 +299,10 @@ export function NativeTomoAIPanel({conversation:c,language,floorPort}:{conversat
     {s.status?.viewportMessage&&<small>{s.status.viewportMessage}</small>}
     {s.status?.applyMessage&&<small>{s.status.applyMessage}</small>}
     {s.status?.previewImage&&<figure><img alt={t("Native isolated draft render","原生隔离草案渲染")} src={s.status.previewImage} style={{maxWidth:"100%"}}/><figcaption>{t("Native render of isolated draft. The viewport ghost, when available, is read-only.","原生隔离草案渲染。视口预览仅供查看。")}</figcaption></figure>}
+    {inspect&&c.session&&(s.publication||c.paired&&preview)&&<NativeTomoAIResult key={s.status?.id} c={c} zh={zh} session={c.session} inspect={inspect}/>}
     {s.status?.appendReview&&preview&&<NativeTomoAIRootReview review={s.status.appendReview} language={language} disabled={s.busy||c.liveConflict} picking={s.reviewPicking} setPicking={c.setReviewPicking} change={roots=>void c.changeReview(roots)}/>}
     {(preview||s.status?.previewAvailable)&&<div className="native-tomoai__modes"><button disabled={!host?.preview||s.busy||!s.status?.previewAvailable} onClick={()=>void c.runAction("preview")}>{t("Preview","预览")}</button>
-      <button disabled={!host?.apply||!s.status?.applyAvailable||s.busy||c.liveConflict||((c.scope==="selection"||!!s.status?.appendReview)&&!s.viewportRendered)} onClick={()=>void c.runAction("apply")}>{t("Apply","应用")}</button><button disabled={!host?.discard||s.busy} onClick={()=>void c.runAction("discard")}>{t("Discard","舍弃")}</button></div>}
+      <button disabled={!host?.apply||!s.status?.applyAvailable||s.busy||c.liveConflict||((c.scope==="selection"||!!s.status?.appendReview)&&!s.viewportRendered)} onClick={()=>void c.runAction("apply")}>{c.paired&&inspect?t("Confirm · one transaction","确认提交 · 单步"):t("Apply","应用")}</button><button disabled={!host?.discard||s.busy} onClick={()=>void c.runAction("discard")}>{t("Discard","舍弃")}</button></div>}
     <div className="native-tomoai__attachments"><button type="button" disabled={(!host?.pickAttachments&&!host?.dropAttachments)||blocked} onClick={()=>host?.pickAttachments?void c.pick():fileInput.current?.click()}>{t("Attach file","添加附件")}</button>
       <input ref={fileInput} type="file" multiple hidden accept=".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.gif,.webp"/>
       <small>{t("PDF, DWG, DXF and images; model files currently use CAD import.","PDF、DWG、DXF、图片；模型文件暂用 CAD 导入。")}</small>

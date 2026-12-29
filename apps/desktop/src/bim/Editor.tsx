@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { exportExactExchangeV2 } from "../app/exactExchangeV2";
+import { exportResult } from "../app/dxfCaseResult";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import type { BimProps } from "./Tree";
 import type { buildIndex, Item } from "./index";
@@ -37,7 +37,7 @@ export function Editor({
   const items = selected.flatMap((id) => index.items.get(id) ?? []);
   const other = index.levels.flatMap((l) => l.groups.get("Other") ?? []);
   const levels = storeys(editor.original);
-  const { session, source } = editor;
+  const { session } = editor;
   async function run(save: boolean) {
     if (busy) return;
     lock(true);
@@ -45,22 +45,7 @@ export function Editor({
     try {
       if (save) {
         if(session.active()!==editor.owner)throw Error(t("Document changed", "文档已切换"));
-        const options = { format: "ifc" as const, bimSources: source };
-        const result = await exportExactExchangeV2(
-          session,
-          options,
-          "BIM",
-          (name, bytes, mime) => {
-            const url = URL.createObjectURL(
-              new Blob([new Uint8Array(bytes)], { type: mime }),
-            );
-            const el = document.createElement("a");
-            el.href = url;
-            el.download = name;
-            el.click();
-            setTimeout(() => URL.revokeObjectURL(url), 30000);
-          },
-        );
+        const result = await exportResult(session, "ifc");
         if (session.active() !== editor.owner) return;
         report(result.ok ? result.filename : result.message);
       } else if (graph?.status === "ready") {

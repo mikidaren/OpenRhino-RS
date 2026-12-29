@@ -29,6 +29,7 @@ export type BimProps = Omit<
   ReturnType<typeof useBim>,
   "comparison" | "sections" | "mount" | "editor" | "prepareIfc" | "reports"
 > & {
+  initialLint?:boolean;
   reports?: ReturnType<typeof useBim>["reports"];
   editor?: ReturnType<typeof useBim>["editor"];
   sections?: ReturnType<typeof useBim>["sections"];
@@ -54,7 +55,7 @@ export function Tree({
   const level = (i: Item) =>
     i.floor.key ? i.floor.name : t("Unassigned", "未分配");
   const index = useMemo(() => buildIndex(view, bim.labels), [view, bim.labels]);
-  const [showLint, check] = useState(false);
+  const [showLint, check] = useState(!!bim.initialLint);
   const [showSchedule, switchTab] = useState(false);
   const [query, search] = useState("");
   const [closed, collapse] = useState(new Set<string>());
