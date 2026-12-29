@@ -1,6 +1,6 @@
 //! Derived static native-document display. Definition members never become
 //! session entities or ordinary body/edge picks; each definition is reused.
-use super::{display, json, Value};
+use super::{display, json, preview_display_views, Value};
 use tomo_nurbs::brep::v2::session_document::{
     DocumentGeometryV2, DocumentGraphV2, DocumentOwnerV2,
 };
@@ -13,13 +13,27 @@ const MAX_SOURCE_OMISSIONS: usize = 4_096;
 // Count unique definition members, not repeated occurrences. Real authored
 // models may have hundreds of distinct native B-Rep components.
 const MAX_DEFINITION_VIEWS: usize = 4_096;
-const MAX_DISPLAY_ITEMS: usize = 500_000;
+const MIN_DISPLAY_ITEMS: usize = 500_000;
+// Keep every ordinary display at its requested tolerance, even when the
+// authored model uses many different definition members. This is an aggregate
+// bound on derived display entries, not an edge/face decimation budget.
+const DISPLAY_ITEMS_PER_MEMBER: usize = 384;
 
 fn budget() -> Value {
     json!({"status":"unavailable","code":"documentGraphDisplayBudget"})
 }
 
 pub(super) fn document_graph_display(graph: &DocumentGraphV2, tolerance: f64) -> Value {
+    document_graph_display_impl(graph, tolerance, false)
+}
+
+/// Agent stages and append reviews use a complete, count-scaled native
+/// definition projection; ordinary document reads retain full pick detail.
+pub(super) fn agent_document_graph_display(graph: &DocumentGraphV2, tolerance: f64) -> Value {
+    document_graph_display_impl(graph, tolerance, true)
+}
+
+fn document_graph_display_impl(graph: &DocumentGraphV2, tolerance: f64, agent_review: bool) -> Value {
     let rows = graph.layers.len() + graph.materials.len() + graph.groups.len()
         + graph.definitions.len() + graph.objects.len() + graph.instances.len();
     let links = graph.groups.iter().map(|x| x.members.len())
@@ -32,6 +46,20 @@ pub(super) fn document_graph_display(graph: &DocumentGraphV2, tolerance: f64) ->
         || graph.source_omissions.len() > MAX_SOURCE_OMISSIONS
         || members > MAX_DEFINITION_VIEWS { return budget(); }
 
+    // Definition geometry is projected once per member, never expanded once
+    // per occurrence. Native entity IDs remain the authoritative projection.
+    let agent_views = if agent_review {
+        let entities = graph.objects.iter().filter_map(|object| match &object.geometry {
+            DocumentGeometryV2::DefinitionEntity { entity } => Some((entity.id(), entity.as_ref())),
+            DocumentGeometryV2::SessionEntity { .. } => None,
+        }).collect::<Vec<_>>();
+        match preview_display_views(entities.iter().map(|(id, entity)| (id, *entity)), members, tolerance) {
+            Ok(views) => Some(views.into_iter()),
+            Err(_) => return budget(),
+        }
+    } else { None };
+    let mut agent_views = agent_views;
+    let ordinary_display_budget = MIN_DISPLAY_ITEMS.max(members * DISPLAY_ITEMS_PER_MEMBER);
     let mut objects=Vec::with_capacity(graph.objects.len());
     let mut definitions=Vec::with_capacity(members);
     let mut items=0usize;
@@ -43,11 +71,14 @@ pub(super) fn document_graph_display(graph: &DocumentGraphV2, tolerance: f64) ->
                     return json!({"status":"unavailable","code":"invalidDocumentGraphProjection"});
                 };
                 let entity_id=entity.id();
-                let view=display(&entity_id,entity,tolerance);
+                let view=if let Some(views)=agent_views.as_mut() {
+                    let Some(view)=views.next() else { return budget(); };
+                    view
+                } else { display(&entity_id,entity,tolerance) };
                 for key in ["positions","normals","indices","edges","triangleFaceIds","edgeSegmentIds","topologyVertices"] {
                     items=items.saturating_add(view["display"][key].as_array().map_or(0, Vec::len));
                 }
-                if items > MAX_DISPLAY_ITEMS { return budget(); }
+                if !agent_review && items > ordinary_display_budget { return budget(); }
                 definitions.push(json!({"objectId":object.id,"definitionId":definition_id,"view":view}));
                 entity_id
             }
@@ -81,7 +112,7 @@ mod tests {
         };
         // Real generic distinct box members, not repeated views of one entity;
         // a substantial display read must preserve unique source object identity.
-        const COUNT:usize=3_072;
+        const COUNT:usize=4_096;
         let id=|n| DocumentIdV2(format!("00000000-0000-4000-8000-{n:012x}"));
         let layer=id(1);let def=id(2);let instance=id(3);
         let mut g=DocumentGraphV2{
@@ -121,6 +152,7 @@ mod tests {
                 items+=view["view"]["display"][key].as_array().map_or(0,Vec::len);
             }
         }
+        assert!(items>MIN_DISPLAY_ITEMS, "fixture must exercise the scaled aggregate budget");
         assert_eq!(s.revision(),before);
         println!("regular native definition views={COUNT} display_items={items}");
     }
@@ -133,7 +165,7 @@ mod tests {
             BodyId, RigidPlacement,
         };
         let id=|n:usize| DocumentIdV2(format!("00000000-0000-4000-8000-{n:012x}"));
-        for count in [5_000usize, 10_000] {
+        for count in [5_000usize, 10_000, 16_384] {
             let layer=id(1);
             let mut g=DocumentGraphV2 {
                 schema:DocumentGraphSchemaV2::V1,unit_system:4,metres_per_unit:1.,
@@ -177,6 +209,18 @@ mod tests {
             let mut s=KernelSessionV2::new("building-source").unwrap();
             s.import_document_atomic_at(0,g.clone(),vec![]).unwrap();
             let archive=s.export_checkpoint_json().unwrap();
+            #[cfg(not(target_arch = "wasm32"))]
+            if count==16_384 {
+                let stage=crate::session_v2::native_review_pin::read_native_agent_progress_viewport(
+                    &archive,s.revision(),Some("Floor 0")).unwrap();
+                let result=&stage["read"]["result"];
+                assert_eq!(result["views"].as_array().unwrap().len(),0);
+                assert_eq!(result["documentGraph"]["instances"],json!(g.instances));
+                assert_eq!(result["documentGraph"]["groups"],json!(g.groups));
+                assert_eq!(result["documentGraph"]["definitionViews"].as_array().unwrap().len(),4);
+                assert_eq!(stage["pendingGroupId"],json!(g.groups[0].id));
+                assert_eq!(s.export_checkpoint_json().unwrap(),archive);
+            }
             let mut registry=KernelDocumentRegistryV2::default();
             let mut call=|request:Value| -> Value {
                 serde_json::from_str(&run_session_command_v2(&mut registry,&request.to_string())).unwrap()

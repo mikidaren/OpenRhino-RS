@@ -152,7 +152,7 @@ impl KernelDocumentRegistryV2 {
             if session.session().document_graph().is_none(){return Ok(())}
             let graph=session.session().preview_document_graph(&lease).map_err(|e|e.to_string())?
                 .ok_or_else(||"native candidate graph absent".to_owned())?;
-            let g=crate::session_v2::document_graph::document_graph_display(graph,0.001);
+            let g=crate::session_v2::document_graph::agent_document_graph_display(graph,0.001);
             if g["status"]!="ready"||g["definitionViews"].as_array().is_none_or(|rows|rows.iter().any(|v|v["view"]["display"]["status"]!="ready")){
                 return Err("Actual merged native document display unavailable; isolated result retained.".into())
             }
@@ -178,6 +178,12 @@ impl KernelDocumentRegistryV2 {
         &self,
         draft: &NativeAgentAppendV2,
     ) -> Result<serde_json::Value, String> {
+        self.native_agent_append_view_ref(draft).cloned()
+    }
+    fn native_agent_append_view_ref<'a>(
+        &self,
+        draft: &'a NativeAgentAppendV2,
+    ) -> Result<&'a serde_json::Value, String> {
         if !self.is_native_document_revision_current(&draft.pin) {
             return Err("native document changed".into());
         }
@@ -188,13 +194,13 @@ impl KernelDocumentRegistryV2 {
         if doc.native_preview.as_ref() != Some(&draft.lease) || !doc.native_preview_is_live() {
             return Err("native append preview expired".into());
         }
-        draft.viewport.clone()
+        draft.viewport.as_ref().map_err(Clone::clone)
     }
     pub fn native_agent_append_commit_view_ready(
         &self,
         draft: &NativeAgentAppendV2,
     ) -> Result<(), String> {
-        self.read_native_agent_append(draft)?;
+        self.native_agent_append_view_ref(draft)?;
         draft.commit_view.clone()
     }
 
@@ -310,12 +316,9 @@ fn project_source_preview(
     lease: &PreviewLeaseV2,
     pin: &NativeDocumentRevisionV2,
 ) -> Result<serde_json::Value, String> {
-    use crate::session_v2::{
-        display, document_graph::document_graph_display, MAX_PREVIEW_DISPLAY_POINTS,
-        MAX_PREVIEW_OUTPUTS,
-    };
-    use serde_json::{json, Value};
-    let g = document_graph_display(graph, 0.001);
+    use crate::session_v2::{document_graph::agent_document_graph_display, preview_display_views};
+    use serde_json::json;
+    let g = agent_document_graph_display(graph, 0.001);
     if g["status"] != "ready"
         || g["definitionViews"].as_array().is_none_or(|rows| {
             rows.iter()
@@ -349,39 +352,20 @@ fn project_source_preview(
             DocumentGeometryV2::DefinitionEntity { .. } => None,
         })
         .collect();
-    if root_entities.len() > MAX_PREVIEW_OUTPUTS {
-        return Err("native staged root display budget".into());
-    }
-    let mut views = Vec::<Value>::new();
-    let mut points = 0usize;
-    for (id, _) in source
+    // Match exactly the staged session entities, not the repeated instance
+    // leaves. Graph definitions carry one shared view per definition member.
+    let staged = source
         .entities()
         .filter(|(id, _)| root_entities.contains(id))
-    {
-        let e = target
-            .preview_entity(lease, id)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| "native staged root missing".to_owned())?;
-        let view = display(id, e, 0.001);
-        if view["display"]["status"] != "ready" {
-            return Err("native staged root display unavailable".into());
-        }
-        for key in [
-            "positions",
-            "normals",
-            "indices",
-            "edges",
-            "triangleFaceIds",
-            "edgeSegmentIds",
-            "topologyVertices",
-        ] {
-            points = points.saturating_add(view["display"][key].as_array().map_or(0, Vec::len));
-        }
-        if points > MAX_PREVIEW_DISPLAY_POINTS {
-            return Err("native staged root display budget".into());
-        }
-        views.push(view);
-    }
+        .map(|(id, _)| {
+            let e = target
+                .preview_entity(lease, id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "native staged root missing".to_owned())?;
+            Ok((id, e))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let views = preview_display_views(staged, root_entities.len(), 0.001)?;
     let (undo, redo) = target.history_depths();
     Ok(
         json!({"read":{"protocolVersion":2,"documentId":pin.document_id,"ok":true,"revision":pin.revision,

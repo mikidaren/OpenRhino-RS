@@ -13,7 +13,8 @@ mod read_delta;
 use read_delta::{GraphRows, ReadDelta, ReadDeltaJournal};
 
 const SCHEMA: &str = "tomo.session-replay/1";
-const MAX_ENTRIES: usize = 4_096;
+// Keep the desktop portable-project framing limit in project_storage.rs aligned.
+const MAX_ENTRIES: usize = 32_768;
 const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -346,6 +347,47 @@ mod tests {
         let bad = r#"{"schema":"tomo.session-history/1","revision":1}"#;
         assert!(JournaledSessionV2::restore("other", bad).is_err());
     }
+    #[test]
+    fn legacy_replay_accepts_valid_history_above_previous_record_limit() {
+        let mut source = JournaledSessionV2::new("legacy-before").unwrap();
+        let id = EntityIdV2("legacy-line".into());
+        let entries = (0..4_097).map(|revision| {
+            let command = if revision == 0 {
+                KernelCommandV2::Line {
+                    id: id.clone(), start: Vec3::new(0., 0., 0.), end: Vec3::new(3., 1., 0.),
+                }
+            } else if revision % 2 == 1 {
+                KernelCommandV2::Undo {}
+            } else {
+                KernelCommandV2::Redo {}
+            };
+            let json = serde_json::to_string(&command).unwrap();
+            let reply = source.execute_at(revision, command).unwrap();
+            Entry { command: json, witness: source.witness(&reply).unwrap() }
+        }).collect::<Vec<_>>();
+        let archive = serde_json::json!({"schema":SCHEMA,"revision":4_097,"entries":entries}).to_string();
+        let mut reopened = JournaledSessionV2::restore("legacy-after", &archive).unwrap();
+        assert_eq!(reopened.session().revision(), 4_097);
+        assert_eq!(reopened.session().history_depths(), (1, 0));
+        assert_eq!(source.checkpoint().unwrap(), reopened.checkpoint().unwrap());
+        reopened.execute_at(4_097, KernelCommandV2::Undo {}).unwrap();
+        assert!(reopened.session().entity(&id).is_none());
+        reopened.execute_at(4_098, KernelCommandV2::Redo {}).unwrap();
+        assert!(reopened.session().entity(&id).is_some());
+    }
+
+    #[test]
+    fn legacy_replay_record_parser_enforces_new_limit() {
+        let entry = serde_json::json!({"command":"{}","witness":"[]"});
+        let mut entries = vec![entry.clone(); MAX_ENTRIES];
+        let archive = |entries: &[serde_json::Value]| {
+            serde_json::json!({"schema":SCHEMA,"revision":entries.len(),"entries":entries}).to_string()
+        };
+        assert_eq!(serde_json::from_str::<Archive>(&archive(&entries)).unwrap().entries.len(), MAX_ENTRIES);
+        entries.push(entry);
+        assert!(serde_json::from_str::<Archive>(&archive(&entries)).is_err());
+    }
+
     #[test]
     fn native_rational_batch_restores_redo_in_fresh_adapter_session() {
         use tomo_nurbs::io_3dm_v2::import_native_3dm_geometry_at;

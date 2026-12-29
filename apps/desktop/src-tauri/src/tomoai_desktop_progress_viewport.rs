@@ -74,7 +74,7 @@ struct StageRowTable {
 #[derive(Clone)]
 pub(super) struct StageReadBaseline {
     sequence: u64,
-    tables: BTreeMap<&'static str, StageRowTable>,
+    tables: std::sync::Arc<BTreeMap<&'static str, StageRowTable>>,
 }
 
 /// Unlike a live #1173 read lease, this base belongs to one detached run and
@@ -94,7 +94,7 @@ fn stage_read_delta(
             &mut viewport["read"]["result"]["documentGraph"][name]
         };
         let all = rows
-            .as_array()
+            .as_array_mut()
             .ok_or("Isolated native stage table unavailable")?;
         let old = base.and_then(|b| b.tables.get(name));
         let mut current = StageRowTable {
@@ -102,19 +102,26 @@ fn stage_read_delta(
             pins: BTreeMap::new(),
         };
         let mut upsert = Vec::new();
+        let mut encoded = Vec::new();
         for row in all {
             let id = row[id_key]
                 .as_str()
                 .ok_or("Isolated native stage row ID unavailable")?;
-            let digest: [u8; 32] =
-                Sha256::digest(serde_json::to_vec(row).map_err(|_| "Could not encode stage row")?)
-                    .into();
-            if old.is_some_and(|p| p.pins.get(id) != Some(&digest)) {
-                upsert.push(row.clone());
-            }
+            // Reuse a serialization buffer per table. Each projected row is
+            // still pinned by its full SHA-256, including exact geometry IDs.
+            encoded.clear();
+            serde_json::to_writer(&mut encoded, &*row)
+                .map_err(|_| "Could not encode stage row")?;
+            let digest: [u8; 32] = Sha256::digest(&encoded).into();
+            let changed = old.is_some_and(|p| p.pins.get(id) != Some(&digest));
             current.order.push(id.to_owned());
             if current.pins.insert(id.to_owned(), digest).is_some() {
                 return Err("Duplicate native stage row".into());
+            }
+            if changed {
+                // Delta rows replace the full table below. Move rather than
+                // cloning display buffers, which can be large for new floors.
+                upsert.push(std::mem::take(row));
             }
         }
         if let Some(old) = old {
@@ -148,7 +155,10 @@ fn stage_read_delta(
     if let Some(base) = base {
         viewport["graphDelta"] = json!({"baseSequence":base.sequence,"tables":patch});
     }
-    Ok(StageReadBaseline { sequence, tables })
+    Ok(StageReadBaseline {
+        sequence,
+        tables: std::sync::Arc::new(tables),
+    })
 }
 
 fn project_capture(root: &Path, stage: &StagePin) -> Result<(String, Value), String> {
@@ -247,6 +257,15 @@ impl TomoAiDesktopHost {
         };
         let (checkpoint_sha, mut viewport) = project_capture(&root, &stage)?;
         let baseline = stage_read_delta(&mut viewport, sequence, base.as_ref())?;
+        // Encode before the final identity check, so a large packet cannot
+        // keep the owning mutex busy or publish a baseline before encoding.
+        let packet = serde_json::to_vec(
+            &json!({"schema":"tomoai.staged-native-viewport/1","runId":id,"sequence":sequence,
+            "previewSha256":sha,"checkpointSha256":checkpoint_sha,
+            "source":{"documentId":scope.source.document_id,"revision":scope.source.revision},
+            "revision":stage.revision,"viewport":viewport,"projectWriteAuthorized":false}),
+        )
+        .map_err(|_| "Native stage viewport encoding unavailable")?;
         {
             let mut inner = self.0.lock().map_err(|_| "TOMOAI host unavailable")?;
             let run = inner.runs.get_mut(id).ok_or("Native stage retired")?;
@@ -260,13 +279,7 @@ impl TomoAiDesktopHost {
             }
             run.stage_baseline = Some(baseline);
         }
-        serde_json::to_vec(
-            &json!({"schema":"tomoai.staged-native-viewport/1","runId":id,"sequence":sequence,
-            "previewSha256":sha,"checkpointSha256":checkpoint_sha,
-            "source":{"documentId":scope.source.document_id,"revision":scope.source.revision},
-            "revision":stage.revision,"viewport":viewport,"projectWriteAuthorized":false}),
-        )
-        .map_err(|_| "Native stage viewport encoding unavailable".into())
+        Ok(packet)
     }
 }
 
@@ -308,6 +321,109 @@ mod tests {
             json!({"upsert":[{"id":"root-0","x":2.5},{"id":"new-root","x":1024}],"removed":["root-2"]})
         );
         assert!(serde_json::to_vec(&edited).unwrap().len() < old_bytes / 10);
+    }
+
+    #[test]
+    fn real_large_stage_delta_retains_all_shared_instances_and_exact_definition_views() {
+        use tomo_nurbs::brep::v2::session_document::*;
+        const COUNT: usize = 16_384;
+        let uid = |n: usize| DocumentIdV2(format!("00000000-0000-4000-8000-{n:012x}"));
+        let layer = uid(1);
+        let mut graph = DocumentGraphV2 {
+            schema: DocumentGraphSchemaV2::V1,
+            unit_system: 4,
+            metres_per_unit: 1.,
+            source_omissions: vec![],
+            layers: vec![DocumentLayerV2 {
+                id: layer.clone(), name: "Structure".into(), parent: None, material: None,
+                color: [0; 4], plot_color: [0; 4], plot_weight_mm: 0.,
+                visible: true, locked: false, expanded: true,
+            }],
+            materials: vec![], groups: vec![], definitions: vec![], objects: vec![], instances: vec![],
+        };
+        for (i, (name, dims)) in [("Column", [0.4, 0.4, 3.2]), ("Beam", [6., 0.3, 0.6]),
+            ("Window", [1.5, 0.15, 1.2]), ("Door", [1., 0.15, 2.1])].into_iter().enumerate() {
+            let def = uid(10 + i);
+            let object = uid(20 + i);
+            let body = create_box(BodyId(format!("prototype-{i}")),
+                RigidPlacement::try_from(Plane::xy()).unwrap(), dims[0], dims[1], dims[2]).unwrap();
+            graph.objects.push(DocumentObjectV2 {
+                id: object.clone(), name: name.into(), owner: DocumentOwnerV2::Definition { id: def.clone() },
+                mode: DocumentObjectModeV2::DefinitionMember, layer: layer.clone(), material: None,
+                material_source: DocumentMaterialSourceV2::Layer,
+                geometry: DocumentGeometryV2::DefinitionEntity { entity: KernelEntityV2::Body { body }.into() },
+            });
+            graph.definitions.push(DocumentDefinitionV2 {
+                id: def, name: name.into(), description: String::new(), url: String::new(), url_tag: String::new(),
+                units: 4, metres_per_unit: 1., custom_unit_name: String::new(), members: vec![object],
+            });
+        }
+        for i in 0..COUNT {
+            let transform = [[1., 0., 0., (i / 20) as f64 * 6.], [0., 1., 0., (i / 5 % 4) as f64 * 6.],
+                [0., 0., 1., (i % 5) as f64 * 3.2], [0., 0., 0., 1.]];
+            graph.instances.push(DocumentInstanceV2 {
+                id: uid(100 + i), name: format!("Component {i}"), owner: DocumentOwnerV2::Model,
+                mode: DocumentObjectModeV2::Normal, definition: uid(10 + i % 4), layer: layer.clone(),
+                material: None, material_source: DocumentMaterialSourceV2::Layer,
+                native_transform: transform, metre_transform: transform,
+            });
+        }
+        for floor in 0..5 {
+            graph.groups.push(DocumentGroupV2 { id: uid(20_000 + floor), name: format!("Floor {floor}"),
+                members: (floor..COUNT).step_by(5).map(|i| uid(100 + i)).collect() });
+        }
+        let project = |graph: DocumentGraphV2| {
+            let mut source = KernelSessionV2::new("review-building").unwrap();
+            source.import_document_atomic_at(0, graph, vec![]).unwrap();
+            let archive = source.export_checkpoint_json().unwrap();
+            let viewport = read_native_agent_progress_viewport(&archive, source.revision(), Some("Floor 4")).unwrap();
+            assert_eq!(source.export_checkpoint_json().unwrap(), archive);
+            viewport
+        };
+        let mut first = project(graph.clone());
+        let initial = &first["read"]["result"]["documentGraph"];
+        assert_eq!(initial["instances"], json!(graph.instances));
+        assert_eq!(initial["groups"], json!(graph.groups));
+        assert_eq!(initial["definitionViews"].as_array().unwrap().len(), 4);
+        assert!(initial["definitionViews"].as_array().unwrap().iter().all(|r| r["view"]["display"]["status"] == "ready"));
+        assert_eq!(first["read"]["result"]["views"], json!([]));
+        let full_bytes = serde_json::to_vec(&first).unwrap().len();
+        let baseline = stage_read_delta(&mut first, 10, None).unwrap();
+        assert_eq!(first["read"]["result"]["documentGraph"]["instances"].as_array().unwrap().len(), COUNT);
+
+        // A real second native checkpoint: move a root, remove another and
+        // insert a new one; preserve all shared definitions and stable IDs.
+        graph.instances[0].native_transform[0][3] += 0.6;
+        graph.instances[0].metre_transform[0][3] += 0.6;
+        let retired = graph.instances.remove(4);
+        let mut replacement = retired.clone();
+        replacement.id = uid(30_000);
+        replacement.name = "Replacement".into();
+        graph.instances.push(replacement.clone());
+        let group = &mut graph.groups[4];
+        group.members.retain(|member| member != &retired.id);
+        group.members.push(replacement.id.clone());
+        let mut next = project(graph.clone());
+        let expected_instances = next["read"]["result"]["documentGraph"]["instances"].clone();
+        stage_read_delta(&mut next, 11, Some(&baseline)).unwrap();
+        let tables = &next["graphDelta"]["tables"];
+        assert_eq!(next["graphDelta"]["baseSequence"], 10);
+        assert!(tables.get("definitionViews").is_none());
+        assert!(tables.get("definitions").is_none());
+        assert!(tables.get("objects").is_none());
+        assert_eq!(tables["instances"]["removed"], json!([retired.id]));
+        assert_eq!(tables["instances"]["upsert"], json!([graph.instances[0], replacement]));
+        assert_eq!(tables["groups"]["upsert"], json!([graph.groups[4]]));
+        // Independently reconstruct native row ordering exactly as the
+        // existing desktop protocol does, including every surviving instance.
+        let prior = first["read"]["result"]["documentGraph"]["instances"].as_array().unwrap();
+        let mut rebuilt = prior.iter().filter(|r| r["id"] != json!(retired.id)).cloned().collect::<Vec<_>>();
+        rebuilt[0] = tables["instances"]["upsert"][0].clone();
+        rebuilt.push(tables["instances"]["upsert"][1].clone());
+        assert_eq!(json!(rebuilt), expected_instances);
+        let delta_bytes = serde_json::to_vec(&next).unwrap().len();
+        assert!(delta_bytes < full_bytes / 20, "{delta_bytes} / {full_bytes}");
+        println!("actual native staged {COUNT} roots / 4 exact definition views: full={full_bytes}B delta={delta_bytes}B");
     }
 
     #[test]
