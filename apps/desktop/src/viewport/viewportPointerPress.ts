@@ -136,6 +136,7 @@ export function createPointerPress(
     const exactComponentDrag = ctrlShiftSub && (edgeFeaturePick||faceFeaturePick||(capturedProfile==="rhino"&&ctrlKey&&e.shiftKey)) && !e.altKey &&
       !sessionRef.current && !nativeSubDRef.current.postSelect && !!exactBinding.current?.pickedComponents && !!exactBinding.current.view.caches.length;
     // PointsOn grips never claim an idle edge marquee chord.
+    let pendingGrip: { handle: NonNullable<ReturnType<typeof pickGripAt>>; plane: THREE.Plane; pointerStart: THREE.Vector3; gripStart: THREE.Vector3 } | null = null;
     if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current && !exactComponentDrag &&
         !(ctrlShiftSub && ctrlKey && e.shiftKey && !sessionRef.current &&
           !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode !== "face" &&
@@ -153,16 +154,8 @@ export function createPointerPress(
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, gripStart);
         const pointerStart = ray.ray.intersectPlane(plane, new THREE.Vector3());
         if (!pointerStart) return;
-        gripDragRef.current = { handle: grip, plane, pane, pointerId: e.pointerId, pointerStart, gripStart };
-        activeGripRef.current = {
-          targetKind: grip.targetKind,
-          targetId: grip.targetId,
-          pointIndex: grip.pointIndex,
-        };
-        hoverGripMeshRef.current = grip.mesh;
+        pendingGrip = { handle: grip, plane, pointerStart, gripStart };
         startedOnGrip = true;
-        refreshGripColors();
-        updateControlsEnabled();
       }
     }
     /* One combined pick (was pickAt + pickCurveAt = two full-scene
@@ -177,6 +170,17 @@ export function createPointerPress(
       pickedCurveId = downPick.curveId;
     }
     if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
+    if (pendingGrip) {
+      gripDragRef.current = { handle: pendingGrip.handle, plane: pendingGrip.plane, pane, pointerId: e.pointerId, pointerStart: pendingGrip.pointerStart, gripStart: pendingGrip.gripStart };
+      activeGripRef.current = {
+        targetKind: pendingGrip.handle.targetKind,
+        targetId: pendingGrip.handle.targetId,
+        pointIndex: pendingGrip.handle.pointIndex,
+      };
+      hoverGripMeshRef.current = pendingGrip.handle.mesh;
+      refreshGripColors();
+      updateControlsEnabled();
+    }
     downInfoRef.current = {
       kernelViewAtDown:kernelBinding.current?.view, exactViewAtDown:exactBinding.current?.view,
       appearanceSample,

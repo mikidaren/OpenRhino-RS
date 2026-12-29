@@ -194,7 +194,7 @@ export function createExactGroupInteractionV2(){
       context=undefined;notify();
       return [];
     }
-    if(filtered.length!==context.stack.length)context={documentId:context.documentId,stack:filtered};
+    if(filtered.length!==context.stack.length){context={documentId:context.documentId,stack:filtered};notify();}
     return filtered;
   };
   const current=(view:KernelReadProjectionV2|undefined)=>{

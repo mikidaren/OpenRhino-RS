@@ -133,10 +133,13 @@ export function createPointerRelease(
     return hit;
   };
   const endPointer = (e: PointerEvent, cancelled: boolean) => {
-    if(!pointerOwner.end("canvas",e.pointerId)) return;
-    let down = downInfoRef.current;
     const wasCtrlDolly = ctrlDollyRef.current !== null && (cancelled || e.button === 2);
     if (wasCtrlDolly) ctrlDollyRef.current = null;
+    if(!pointerOwner.end("canvas",e.pointerId)) {
+      if (wasCtrlDolly) updateControlsEnabled();
+      return;
+    }
+    let down = downInfoRef.current;
     downInfoRef.current = null;
     setMarquee(null);
     if (cancelled) finishGripDrag();

@@ -587,7 +587,8 @@ export class KernelReadDisplay {
         if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision||componentBodies.has(selection.bodyId)) continue;
         const resident=this.#bodyById.get(selection.bodyId);
         if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
-        this.#exactSelectionResting.set(resident,{surface:resident.surface.material,wire:resident.wire.material});
+        const veiled=this.#isolationRestingBodies.get(resident);
+        this.#exactSelectionResting.set(resident,veiled?{surface:veiled.surface,wire:veiled.wire}:{surface:resident.surface.material,wire:resident.wire.material});
         resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;
       }
     }

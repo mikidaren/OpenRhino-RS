@@ -286,6 +286,8 @@ export function zoomTowardCursor(
   target: THREE.Vector3,
   anchor: THREE.Vector3,
   factor: number,
+  minZoom = 0.02,
+  maxZoom = 200,
 ): void {
   if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return;
   const newTarget = anchor.clone().add(target.clone().sub(anchor).multiplyScalar(factor));
@@ -293,7 +295,7 @@ export function zoomTowardCursor(
     const offset = camera.position.clone().sub(target).multiplyScalar(factor);
     camera.position.copy(newTarget).add(offset);
   } else {
-    camera.zoom = THREE.MathUtils.clamp(camera.zoom / factor, 0.02, 200);
+    camera.zoom = THREE.MathUtils.clamp(camera.zoom / factor, minZoom, maxZoom);
     camera.updateProjectionMatrix();
   }
   target.copy(newTarget);

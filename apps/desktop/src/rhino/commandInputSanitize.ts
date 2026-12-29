@@ -65,6 +65,30 @@ export function sanitizeCommandLine(raw: string, prefix = ""): string {
   return result;
 }
 
+/** Strip unquoted `#...` and `//...` comments from a single pasted macro line. */
+function stripUnquotedComment(line: string): string {
+  let quote = "";
+  let escaped = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i] as string;
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === "#" || (ch === "/" && line[i + 1] === "/")) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
 /**
  * Normalize pasted multi-line text for the command line: CRLF/CR/LF line
  * breaks become the Rhino macro separator `; `, repeated empty lines
@@ -73,7 +97,10 @@ export function sanitizeCommandLine(raw: string, prefix = ""): string {
  */
 export function normalizePastedCommandText(raw: string, prefix = ""): string {
   if (isExactJsonCommandDraft(prefix + raw)) return singleLineJsonDraft(raw, prefix);
-  const lines = raw.split(/\r\n|\r|\n/).filter((line) => line.trim().length > 0);
+  const lines = raw
+    .split(/\r\n|\r|\n/)
+    .map((line) => stripUnquotedComment(line))
+    .filter((line) => line.trim().length > 0);
   const joined = sanitizeCommandLine(lines.join("; "), prefix);
   const collapsed = joined.replace(/(\s*;\s*)+/g, "; ").trim();
   return collapsed.replace(/^;\s*/, "").replace(/\s*;$/, "");
