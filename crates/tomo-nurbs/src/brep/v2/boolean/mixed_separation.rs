@@ -267,6 +267,219 @@ pub(super) fn certify_mixed_separation(
     Ok(true)
 }
 
+// Unlike the broad phase's intentionally inflated intervals, use an
+// error-free residual for finite sums in this same-placement exact proof.
+// Tangent bounds may coincide; no model-tolerance comparison is used.
+fn add_exact_bounds(a: f64, b: f64) -> Option<Interval> {
+    let sum = a + b;
+    let from_b = sum - a;
+    let error = (a - (sum - from_b)) + (b - from_b);
+    if !error.is_finite() {
+        return None;
+    }
+    Interval::new(
+        if error < 0. { sum.next_down() } else { sum },
+        if error > 0. { sum.next_up() } else { sum },
+    )
+}
+
+fn sum_bounds(a: Interval, b: Interval) -> Option<Interval> {
+    Interval::new(
+        add_exact_bounds(a.lo, b.lo)?.lo,
+        add_exact_bounds(a.hi, b.hi)?.hi,
+    )
+}
+
+fn axis_scale(a: Interval, x: f64) -> Option<Interval> {
+    match x {
+        1. => Some(a),
+        -1. => Interval::new(-a.hi, -a.lo),
+        0. => Interval::point(0.),
+        _ => {
+            let endpoint = |v: f64| {
+                if v == 0. {
+                    return Interval::point(0.);
+                }
+                let q = v * x;
+                Interval::new(q.next_down(), q.next_up())
+            };
+            Some(endpoint(a.lo)?.hull(endpoint(a.hi)?))
+        }
+    }
+}
+
+fn projected_trim(
+    c: &super::super::PCurve2D,
+    coord: usize,
+) -> Option<Interval> {
+    use super::super::PCurve2D::{Arc, Line, NurbsCurve};
+    match c {
+        Line { start, end, .. } => Interval::new(
+            start[coord].min(end[coord]),
+            start[coord].max(end[coord]),
+        ),
+        Arc { center, radius, .. } => {
+            sum_bounds(Interval::point(center[coord])?, radial_range(*radius)?)
+        }
+        NurbsCurve { control_points, .. } => {
+            let mut out: Option<Interval> = None;
+            for cp in control_points {
+                if !(cp.weight.is_finite() && cp.weight > 0.) {
+                    return None;
+                }
+                let bound = Interval::point(cp.position[coord])?;
+                out = Some(out.map_or(bound, |a| a.hull(bound)));
+            }
+            out
+        }
+    }
+}
+
+fn trim_span(
+    face: &Face,
+    rings: &[Vec<&super::super::PCurve2D>],
+    coord: usize,
+) -> Option<Interval> {
+    let range = [face.domain.u, face.domain.v][coord];
+    let mut domain = Interval::new(range.min, range.max)?;
+    for c in rings.iter().flatten() {
+        domain = domain.hull(projected_trim(c, coord)?);
+    }
+    Some(domain)
+}
+
+fn radial_axis(frame: Plane, axis: usize) -> Option<f64> {
+    let n = xyz(frame.normal)[axis];
+    (xyz(frame.x_axis)[axis] == 0. && xyz(frame.y_axis)[axis] == 0. && n.abs() == 1.)
+        .then_some(n)
+}
+
+fn radial_projection(frame: Plane, axis: usize, radius: f64) -> Option<Interval> {
+    let u = xyz(frame.x_axis)[axis].abs();
+    let v = xyz(frame.y_axis)[axis].abs();
+    match (u, v) {
+        (0., 0.) => Interval::point(0.),
+        (1., 0.) | (0., 1.) => radial_range(radius),
+        _ => None,
+    }
+}
+
+fn exact_axis_enclosure(body: &BrepBodyV2, axis: usize) -> Option<Interval> {
+    if !matches!(body.shells.as_slice(), [s] if s.kind == ShellKind::Outer)
+        || body.faces.is_empty()
+    {
+        return None;
+    }
+    let mut hull: Option<Interval> = None;
+    let mut add = |v: Interval| {
+        hull = Some(hull.map_or(v, |old| old.hull(v)));
+    };
+    for f in &body.faces {
+        // Include the *actual trim ranges*, not simply the declared face
+        // domain. Read the directed curves from their authoritative owners.
+        let rings = super::super::measure::trims(body, f).ok()?;
+        let projected = match f.surface {
+            Surface3D::Plane { frame } if f.outer_loop.is_some() => sum_bounds(
+                sum_bounds(
+                    Interval::point(xyz(frame.origin)[axis])?,
+                    axis_scale(trim_span(f, &rings, 0)?, xyz(frame.x_axis)[axis])?,
+                )?,
+                axis_scale(trim_span(f, &rings, 1)?, xyz(frame.y_axis)[axis])?,
+            )?,
+            Surface3D::Cylinder { frame, radius } => sum_bounds(
+                sum_bounds(
+                    Interval::point(xyz(frame.origin)[axis])?,
+                    radial_projection(frame, axis, radius)?,
+                )?,
+                axis_scale(trim_span(f, &rings, 1)?, xyz(frame.normal)[axis])?,
+            )?,
+            Surface3D::Cone { apex_frame: frame, .. } => sum_bounds(
+                Interval::point(xyz(frame.origin)[axis])?,
+                axis_scale(trim_span(f, &rings, 1)?, radial_axis(frame, axis)?)?,
+            )?,
+            Surface3D::Sphere { frame, radius } => {
+                // Projection onto the sphere's local axial direction is
+                // z0 + r sin(v), bounded independently of angular trims.
+                radial_axis(frame, axis)?;
+                sum_bounds(Interval::point(xyz(frame.origin)[axis])?, radial_range(radius)?)?
+            }
+            _ => return None,
+        };
+        add(projected);
+    }
+
+    // An accepted B-Rep owns model-space rails and vertices independently.
+    // Including both prevents a tolerance-level discrepancy from being
+    // mistaken for a separating plane at a contact.
+    for e in &body.edges {
+        let projected = match &e.curve {
+            Curve3D::Line { start, end } => {
+                Interval::point(xyz(*start)[axis])?.hull(Interval::point(xyz(*end)[axis])?)
+            }
+            Curve3D::Arc { frame, radius, .. } | Curve3D::Circle { frame, radius } => {
+                sum_bounds(
+                    Interval::point(xyz(frame.origin)[axis])?,
+                    radial_projection(*frame, axis, *radius)?,
+                )?
+            }
+            Curve3D::NurbsCurve { curve } => {
+                let mut out: Option<Interval> = None;
+                for c in &curve.control_points {
+                    if !(c.weight.is_finite() && c.weight > 0.) {
+                        return None;
+                    }
+                    let p = Interval::point(xyz(c.pos)[axis])?;
+                    out = Some(out.map_or(p, |old| old.hull(p)));
+                }
+                out?
+            }
+            _ => return None,
+        };
+        add(projected);
+    }
+    for v in &body.vertices {
+        add(Interval::point(xyz(v.position)[axis])?);
+    }
+    hull
+}
+
+/// For regularized Intersection and Difference, a shared exterior support
+/// may contain boundary contact but never shared interior or removed mass.
+/// The certificate is body-local, so a common world rotation/translation
+/// cannot move the two independently rounded bounds across one another.
+/// This is not a Union certificate: joining touching shells requires an
+/// explicit seam/topology operation.
+pub(super) fn certify_curved_disjoint_interiors(
+    a: &BrepBodyV2,
+    b: &BrepBodyV2,
+    tolerance: f64,
+) -> Result<bool, BrepV2Error> {
+    let is_round = |body: &BrepBodyV2| {
+        body.faces.iter().any(|f| {
+            matches!(
+                f.surface,
+                Surface3D::Cylinder { .. } | Surface3D::Cone { .. } | Surface3D::Sphere { .. }
+            )
+        })
+    };
+    if a.placement != b.placement
+        || !(is_round(a) || is_round(b))
+        || [a, b].iter().any(|x| x.faces.len() > MAX_FACES || x.edges.len() > MAX_EDGES)
+    {
+        return Ok(false);
+    }
+    let separated = (0..3).any(|axis| {
+        exact_axis_enclosure(a, axis)
+            .zip(exact_axis_enclosure(b, axis))
+            .is_some_and(|(l, r)| l.hi <= r.lo || r.hi <= l.lo)
+    });
+    if separated {
+        validate::validate(a, tolerance)?;
+        validate::validate(b, tolerance)?;
+    }
+    Ok(separated)
+}
+
 #[cfg(test)]
 #[path = "mixed_separation_tests.rs"]
 mod tests;

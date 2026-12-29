@@ -509,6 +509,40 @@ fn clip_seam(
     Ok(out)
 }
 
+/// Serialization may not represent the selected cut as a fraction of
+/// the *old* seam interval. The straight segment itself remains exact:
+/// use its two certified anchors as the new affine basis, not a snapped
+/// old parameter. Both directed uses independently get the same master.
+fn rebased_seam(c: &CylinderTrimUse, v: f64, cut: &TrimVertex, head: bool) -> CylinderTrimUse {
+    let (a, z, _) = c.uv();
+    let mut out = c.clone();
+    let (first, last) = if head {
+        out.end = cut.clone();
+        (a, [a[0], v])
+    } else {
+        out.start = cut.clone();
+        ([a[0], v], z)
+    };
+    let forward = c.interval.start < c.interval.end;
+    let (start, end) = if forward {
+        (out.start.point, out.end.point)
+    } else {
+        (out.end.point, out.start.point)
+    };
+    out.master = Curve3D::Line { start, end };
+    out.interval = if forward {
+        DirectedInterval { start: 0., end: 1. }
+    } else {
+        DirectedInterval { start: 1., end: 0. }
+    };
+    out.pcurve = PCurve2D::Line {
+        start: first,
+        end: last,
+        domain: ParameterRange { min: 0., max: 1. },
+    };
+    out
+}
+
 fn section_use(section: &CylinderSection, upper: bool) -> CylinderTrimUse {
     let (u0, u1) = (section.u_range.min, section.u_range.max);
     let (start, end) = if upper { (u1, u0) } else { (u0, u1) };
@@ -526,7 +560,10 @@ fn section_use(section: &CylinderSection, upper: bool) -> CylinderTrimUse {
         pcurve: PCurve2D::Line {
             start: [start, section.axial],
             end: [end, section.axial],
-            domain: section.u_range,
+            // The circle owns the unwrapped angular domain above. The
+            // new (u,v) LINE is an independent, unit-parameter pcurve,
+            // like all analytic cylinder rails in the native STEP profile.
+            domain: ParameterRange { min: 0., max: 1. },
         },
         start: section.seam.clone(),
         end: section.seam.clone(),
@@ -610,20 +647,51 @@ pub fn split_cylinder_wall(
         ));
     }
     let seam = wall.slot(WallSlot::SeamHi);
-    let w = exact_fraction(vr.min, vr.max, v)?;
-    let t = affine(seam.interval.start, seam.interval.end, w, true)?;
-    let point = line_at(&seam.master, t)?;
-    if point != affine3(center, radial(cosine, sine, phase), 1., false)? {
-        return Err(unresolved(
-            "authored seam does not hit the SSI circle at its original angular phase",
-        ));
-    }
+    let point = affine3(center, radial(cosine, sine, phase), 1., false)?;
+    let key = SectionKey {
+        first: branch.charts[0].owner.clone(),
+        second: branch.charts[1].owner.clone(),
+        branch: branch_index,
+    };
+    // Keep the authored master and original parameterization whenever
+    // they can express the exact anchor in both reciprocal UV charts.
+    let restricted = (|| -> R<(f64, TrimVertex)> {
+        let w = exact_fraction(vr.min, vr.max, v)?;
+        let t = affine(seam.interval.start, seam.interval.end, w, true)?;
+        if point != line_at(&seam.master, t)? {
+            return Err(unresolved("authored seam does not hit the exact SSI circle"));
+        }
+        let cut = TrimVertex {
+            point,
+            origin: VertexOrigin::OnRail { rail: seam.rail.clone(), parameter: t },
+        };
+        for slot in [WallSlot::SeamHi, WallSlot::SeamLo] {
+            let c = wall.slot(slot);
+            clip_seam(c, v, &cut, t, true)?;
+            clip_seam(c, v, &cut, t, false)?;
+        }
+        Ok((t, cut))
+    })();
+    let (old_parameter, seam) = match restricted {
+        Ok((t, cut)) => (Some(t), cut),
+        Err(BrepV2Error::UnsupportedDegeneracy { .. }) => {
+            // Source-wall certification already proved the reciprocal
+            // straight seam has the authored axial endpoints and direction.
+            // This intersection lies exactly on that line and the new
+            // section circle. Record its actual parameter on the circle
+            // instead of fabricating a non-representable old parameter.
+            (None, TrimVertex {
+                point,
+                origin: VertexOrigin::OnRail {
+                    rail: RailKey::Section(key.clone()),
+                    parameter: wall.domain.u.min,
+                },
+            })
+        }
+        Err(e) => return Err(e),
+    };
     let section = CylinderSection {
-        key: SectionKey {
-            first: branch.charts[0].owner.clone(),
-            second: branch.charts[1].owner.clone(),
-            branch: branch_index,
-        },
+        key,
         plane_owner: branch.charts[1 - ci].owner.clone(),
         plane_map,
         master: Curve3D::Circle {
@@ -635,13 +703,14 @@ pub fn split_cylinder_wall(
         },
         u_range: wall.domain.u,
         axial: v,
-        seam: TrimVertex {
-            point,
-            origin: VertexOrigin::OnRail {
-                rail: seam.rail.clone(),
-                parameter: t,
-            },
-        },
+        seam,
+    };
+    let clip = |c, head| {
+        if let Some(t) = old_parameter {
+            clip_seam(c, v, &section.seam, t, head)
+        } else {
+            Ok(rebased_seam(c, v, &section.seam, head))
+        }
     };
     let part = |above| -> R<CylinderWallFragment> {
         let uses = wall
@@ -651,8 +720,8 @@ pub fn split_cylinder_wall(
                 (WallSlot::LowerRim, false) | (WallSlot::UpperRim, true) => Ok(c.clone()),
                 (WallSlot::LowerRim, true) => Ok(section_use(&section, false)),
                 (WallSlot::UpperRim, false) => Ok(section_use(&section, true)),
-                (WallSlot::SeamHi, _) => clip_seam(c, v, &section.seam, t, !above),
-                (WallSlot::SeamLo, _) => clip_seam(c, v, &section.seam, t, above),
+                (WallSlot::SeamHi, _) => clip(c, !above),
+                (WallSlot::SeamLo, _) => clip(c, above),
             })
             .collect::<R<Vec<_>>>()?;
         let v = if above {

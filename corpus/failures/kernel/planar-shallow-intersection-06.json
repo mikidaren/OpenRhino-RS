@@ -1,0 +1,89 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "commit": "d8092c18e689790ddaa7e4666d066d25888f2c5b",
+    "test": "tilted_seam",
+    "seed": "0x768b9df5082e0aa1",
+    "case": 6,
+    "error": "UnsupportedGeometry(boolean_frame); legal positive-volume shallow intersection is refused",
+    "reduction": "moved stock origin to zero; rounded dimensions and offsets to integer metres; preserved oblique frame and exact hinge; refusal independently replayed"
+  },
+  "oracle": "Independent OCCT BRepAlgoAPI_Common and BRepGProp; one valid closed connected solid",
+  "commands": [
+    {
+      "depth": 3.0,
+      "height": 2.0,
+      "id": "left",
+      "placement": {
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        },
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 5.0
+    },
+    {
+      "depth": 1.0,
+      "height": 1.0,
+      "id": "right",
+      "placement": {
+        "normal": {
+          "x": 0.0002647034585334608,
+          "y": 0.0,
+          "z": 0.9999999649660389
+        },
+        "origin": {
+          "x": 1.0,
+          "y": 1.0,
+          "z": 2.0
+        },
+        "x_axis": {
+          "x": 0.9999999649660389,
+          "y": 0.0,
+          "z": -0.0002647034585334608
+        },
+        "y_axis": {
+          "x": -0.0,
+          "y": 1.0,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 2.0
+    },
+    {
+      "left": "left",
+      "operation": "intersection",
+      "right": "right",
+      "type": "boolean"
+    }
+  ],
+  "expected": {
+    "body_id": "left",
+    "volume": 0.0005294069356141496,
+    "area": 4.001588290874768,
+    "centroid": {
+      "x": 2.33333333333334,
+      "y": 1.5,
+      "z": 1.9998235310276447
+    },
+    "euler": 2
+  }
+}

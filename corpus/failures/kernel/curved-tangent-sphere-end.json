@@ -1,0 +1,125 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "head": "d8092c18",
+    "outcome": "controlled_refusal",
+    "reason": "unsupported geometry for boolean_v2: expected one bounded convex planar shell with unit linear trims",
+    "blind_cases": "tangent-sphere-0..11 I/D"
+  },
+  "commands": [
+    {
+      "type": "sphere",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        },
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        }
+      },
+      "radius": 0.3
+    },
+    {
+      "type": "extrude_profile",
+      "id": "tool",
+      "profile": {
+        "frame": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.3
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": -0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        },
+        "outer": [
+          {
+            "kind": "line",
+            "start": [
+              -2.0,
+              -2.0
+            ],
+            "end": [
+              2.0,
+              -2.0
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              2.0,
+              -2.0
+            ],
+            "end": [
+              2.0,
+              2.0
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              2.0,
+              2.0
+            ],
+            "end": [
+              -2.0,
+              2.0
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              -2.0,
+              2.0
+            ],
+            "end": [
+              -2.0,
+              -2.0
+            ]
+          }
+        ],
+        "holes": []
+      },
+      "displacement": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 1.7
+      }
+    },
+    {
+      "type": "boolean",
+      "left": "stock",
+      "right": "tool",
+      "operation": "intersection"
+    }
+  ],
+  "expected_empty": true
+}

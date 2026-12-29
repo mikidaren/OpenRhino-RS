@@ -1060,7 +1060,7 @@ fn cylinder_single_cut(
     tolerance: f64,
 ) -> R<BooleanResultV2> {
     let source_proof = CertifiedSolid::from_body(source, tolerance)?;
-    let cutter_proof = certify(cutter, tolerance)?;
+    let cutter_proof = CertifiedSolid::for_finite_cylinder_cutter(cutter, tolerance)?;
     let cylinder_owner = face_handle(source, &wall.id);
     let mut found = None;
     let mut uncertain = None;
@@ -1266,6 +1266,15 @@ pub fn boolean_op(
     }
     if let Some(result) = super::height_partition::try_boolean(left, right, operation, tolerance) {
         return result;
+    }
+    if operation != Union
+        && super::mixed_separation::certify_curved_disjoint_interiors(left, right, tolerance)?
+    {
+        return if operation == Intersection {
+            identity(left, right, &[], tolerance)
+        } else {
+            identity(left, right, &[left], tolerance)
+        };
     }
     if left.placement != right.placement {
         return Err(unsupported(

@@ -493,3 +493,41 @@ fn boolean_classify_cylinder_clearance_uses_true_radial_support_maximum() {
         assert_eq!(contains_full_cylinder(&plane, cylinder).unwrap(), expected);
     }
 }
+
+#[test]
+fn finite_cylinder_cutter_box_certificate_rejects_skew_vertices_and_nonlinear_trims() {
+    let original = body_box();
+    assert_eq!(cardinal_cutter_supports(&original, T).unwrap().len(), 6);
+    let mut tool = original.clone();
+    let PCurve2D::Line { start, end, domain } = tool.coedges[0].pcurve else {
+        panic!("box pcurve must be straight")
+    };
+    tool.coedges[0].pcurve = PCurve2D::NurbsCurve {
+        degree: 1,
+        knots: vec![0., 0., 1., 1.],
+        control_points: [start, end].map(|position| super::super::super::WeightedUv {
+            position,
+            weight: 1.,
+        }).to_vec(),
+        domain,
+    };
+    assert!(cardinal_cutter_supports(&tool, T).is_err());
+
+    let xy = [[0., 0.], [2., 0.], [2., 4.], [0., 4.]];
+    let skew = create_extrude_profile(
+        BodyId("skewed-cutter".into()),
+        &PlanarProfile {
+            frame: Plane::xy(),
+            outer: (0..4).map(|i| ProfileSegment::Line {
+                start: xy[i],
+                end: xy[(i + 1) % 4],
+            }).collect(),
+            holes: vec![],
+        },
+        p(0.3, 0., 1.7),
+        T,
+    ).unwrap();
+    validate(&skew, T).unwrap();
+    assert_eq!((skew.vertices.len(), skew.edges.len(), skew.faces.len()), (8, 12, 6));
+    assert!(cardinal_cutter_supports(&skew, T).is_err());
+}

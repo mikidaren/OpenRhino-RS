@@ -383,6 +383,30 @@ impl CertifiedSolid {
         })
     }
 
+    /// The axial cylinder cut only needs the finite cutter's six true
+    /// halfspaces. If an ordinary orthogonal extrusion rounded a side's
+    /// parametrization, prove the box using its owned model-space rails,
+    /// never by modifying the cutter or trusting a bounding box alone.
+    pub(super) fn for_finite_cylinder_cutter(body: &BrepBodyV2, tolerance: f64) -> R<Self> {
+        match Self::from_body(body, tolerance) {
+            Err(error @ BrepV2Error::UnsupportedGeometry { .. }) => {
+                match cardinal_cutter_supports(body, tolerance) {
+                    Ok(supports) => Ok(Self {
+                        supports,
+                        placement: body.placement,
+                        convex_vertices: Some(
+                            body.vertices.iter().map(|v| V::f(v.position)).collect::<R<_>>()?,
+                        ),
+                        tolerance,
+                    }),
+                    Err(BrepV2Error::UnsupportedGeometry { .. }) => Err(error),
+                    Err(e) => Err(e),
+                }
+            }
+            certified => certified,
+        }
+    }
+
     pub fn classify_local(&self, point: Vec3) -> R<PointLocation> {
         self.classify(&query(point)?, &E::f(1.)?)
     }
@@ -674,6 +698,129 @@ fn uv_side(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> R<Ordering> {
         .mul(&diff(p[1], a[1])?)?
         .sub(&diff(b[1], a[1])?.mul(&diff(p[0], a[0])?)?)
         .map(|s| s.sign())
+}
+
+fn cardinal_cutter_supports(
+    body: &BrepBodyV2,
+    tolerance: f64,
+) -> R<Vec<(FaceId, Support)>> {
+    let bad = || unsupported("finite cardinal cutter must own all six full planar sides");
+    if !matches!(&body.shells[..], [s] if s.kind == ShellKind::Outer)
+        || body.vertices.len() != 8
+        || body.edges.len() != 12
+        || body.faces.len() != 6
+        || body.coedges.len() != 24
+        || body.loops.len() != 6
+    {
+        return Err(bad());
+    }
+    validate(body, tolerance)?;
+    let xyz = |p: Vec3| [p.x, p.y, p.z];
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for v in &body.vertices {
+        let p = xyz(v.position);
+        for i in 0..3 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    if (0..3).any(|i| lo[i] >= hi[i]) {
+        return Err(bad());
+    }
+    let mut corners = std::collections::BTreeMap::new();
+    let mut all = 0_u8;
+    for v in &body.vertices {
+        let p = xyz(v.position);
+        let mut corner = 0_u8;
+        for i in 0..3 {
+            if p[i] == hi[i] {
+                corner |= 1 << i;
+            } else if p[i] != lo[i] {
+                return Err(bad());
+            }
+        }
+        if all & (1 << corner) != 0 {
+            return Err(bad());
+        }
+        all |= 1 << corner;
+        corners.insert(&v.id, (corner, v.position));
+    }
+    let mut rail_masks = std::collections::BTreeMap::new();
+    let mut unique_rails = std::collections::BTreeSet::new();
+    for e in &body.edges {
+        let &(a, p) = corners.get(&e.start).ok_or_else(bad)?;
+        let &(b, q) = corners.get(&e.end).ok_or_else(bad)?;
+        if !(a ^ b).is_power_of_two()
+            || e.domain != range(0., 1.)
+            || e.curve != (Curve3D::Line { start: p, end: q })
+        {
+            return Err(bad());
+        }
+        let mask = (1_u8 << a) | (1_u8 << b);
+        if !unique_rails.insert(mask) {
+            return Err(bad());
+        }
+        rail_masks.insert(&e.id, mask);
+    }
+    let t = E::f(tolerance)?;
+    let mut owned = 0_u8;
+    let mut supports = Vec::with_capacity(6);
+    for f in &body.faces {
+        let Surface3D::Plane { frame } = f.surface else {
+            return Err(bad());
+        };
+        let ring = outer(body, f)?;
+        if !f.inner_loops.is_empty() || ring.len() != 4 {
+            return Err(bad());
+        }
+        let mut mask = 0_u8;
+        let mut side_rails = std::collections::BTreeSet::new();
+        for co in ring {
+            // Native validation proved exact incidence and endpoint fit
+            // within the existing length tolerance; with two affine rails
+            // the worst discrepancy occurs at an endpoint. Never infer a
+            // straight side from a curved chart or a repeated model rail.
+            if !matches!(co.pcurve, PCurve2D::Line { .. }) || !side_rails.insert(&co.edge) {
+                return Err(bad());
+            }
+            mask |= rail_masks.get(&co.edge).ok_or_else(bad)?;
+        }
+        // Each complete side corresponds to a constant bit of the eight
+        // corners. Its four connected, single-axis rails enclose the whole
+        // face, not a smaller rectangle or a diagonal triangular window.
+        let (axis, upper) = (0..3)
+            .flat_map(|i| [(i, false), (i, true)])
+            .find(|&(i, high)| {
+                let side = (0..8).fold(0_u8, |m, j| {
+                    if (j & (1 << i) != 0) == high { m | (1 << j) } else { m }
+                });
+                side == mask
+            })
+            .ok_or_else(bad)?;
+        let bit = 1 << (2 * axis + usize::from(upper));
+        let coordinate = if upper { hi[axis] } else { lo[axis] };
+        if owned & bit != 0
+            || xyz(frame.origin)[axis] != coordinate
+            || xyz(frame.x_axis)[axis] != 0.
+            || xyz(frame.y_axis)[axis] != 0.
+        {
+            return Err(bad());
+        }
+        let support = Support::plane(frame, f.orientation, &t)?;
+        // A consistently oriented body support faces away from the
+        // opposing corner. Compare exact sign; do not normalize axes.
+        let Support::Plane { origin, outward, .. } = &support else {
+            return Err(bad());
+        };
+        let opposite = body.vertices.iter().find(|v| xyz(v.position)[axis] != coordinate).ok_or_else(bad)?;
+        if V::f(opposite.position)?.sub(origin)?.dot(outward)?.sign() != Less {
+            return Err(bad());
+        }
+        owned |= bit;
+        supports.push((f.id.clone(), support));
+    }
+    Ok(supports)
 }
 
 fn convex(body: &BrepBodyV2, tolerance: &E) -> R<Vec<(FaceId, Support)>> {

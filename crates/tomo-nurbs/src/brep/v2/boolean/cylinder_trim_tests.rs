@@ -261,7 +261,7 @@ fn cylinder_trim_rejects_tilts_and_outside_or_near_rim_circles() {
 }
 
 #[test]
-fn cylinder_trim_requires_owner_phase_and_exact_authored_interval() {
+fn cylinder_trim_requires_owner_phase_and_rebases_unrepresentable_authored_interval() {
     let (b, id) = authored_wall(FRAC_PI_2);
     let p = cut("test-owner", at(1.));
     let mut forged = section(&b, &id, &p);
@@ -302,9 +302,28 @@ fn cylinder_trim_requires_owner_phase_and_exact_authored_interval() {
         .unwrap();
     domain.max = domain.max.next_up();
     super::super::super::validate::validate(&inexact, T).unwrap();
+    // The one-ULP chart parameter change leaves the authored physical
+    // seam intact. Its clipped chart parameter is not representable, but
+    // the new exact anchors still define two genuine straight segments.
+    let original = inexact.clone();
+    let cut = split_cylinder_wall(&inexact, &id, &branch, 0, T).unwrap();
+    assert_eq!(inexact, original);
+    assert_eq!(cut.section.seam().point, Vec3::new(0., 5., 1.));
     assert!(matches!(
-        split_cylinder_wall(&inexact, &id, &branch, 0, T),
-        Err(BrepV2Error::UnsupportedDegeneracy { operation: OP, reason })
-            if reason.contains("exact Binary64 coefficient")
+        &cut.section.seam().origin,
+        VertexOrigin::OnRail { rail: RailKey::Section(key), parameter }
+            if key == cut.section.key() && *parameter == FRAC_PI_2
     ));
+    for (fragment, lo, hi) in [(&cut.below, 0., 1.), (&cut.above, 1., 4.)] {
+        let high = fragment.slot(WallSlot::SeamHi);
+        let low = fragment.slot(WallSlot::SeamLo);
+        assert_eq!(high.master, Curve3D::Line {
+            start: Vec3::new(0., 5., lo), end: Vec3::new(0., 5., hi),
+        });
+        assert_eq!(high.master, low.master);
+        assert_eq!(high.interval, DirectedInterval { start: 0., end: 1. });
+        assert_eq!(low.interval, DirectedInterval { start: 1., end: 0. });
+        assert_eq!(high.start, low.end);
+        assert_eq!(high.end, low.start);
+    }
 }
