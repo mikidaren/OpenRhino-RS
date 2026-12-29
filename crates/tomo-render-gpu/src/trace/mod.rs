@@ -7,6 +7,8 @@ use finish::Masks;
 mod fixtures;
 mod linework;
 mod passes;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod parallel;
 use super::FINISH_BYTES;
 use bvh::Scene;
 use glam::{Mat4, Vec2, Vec3};
@@ -453,18 +455,26 @@ impl Still {
         self.atlas = atlas;
     }
     pub fn strip(&self, start: usize, rows: usize, spp: usize, denoise: bool) -> Vec<u8> {
+        self.strip_until(start, rows, spp, denoise, || false).unwrap()
+    }
+}
+
+impl Still {
+    fn strip_until(&self, start: usize, rows: usize, spp: usize, denoise: bool, cancelled: impl Fn() -> bool) -> Option<Vec<u8>> {
         let radius = if denoise { HALO } else { 0 };
         let first = start.saturating_sub(radius);
         let last = (start + rows + radius).min(self.height);
         let mut pixels = Vec::with_capacity((last - first) * self.width);
         for y in first..last {
             for x in 0..self.width {
+                if cancelled() { return None; }
                 pixels.push(self.pixel(x, y, spp));
             }
         }
         let mut out = Vec::with_capacity(rows * self.width * 4);
         for y in start..start + rows {
             for x in 0..self.width {
+                if cancelled() { return None; }
                 let c = &pixels[(y - first) * self.width + x];
                 let mut sum = c.radiance;
                 let mut total = 1.;
@@ -502,7 +512,7 @@ impl Still {
                 out.push((c.alpha * 255.).round() as u8);
             }
         }
-        out
+        Some(out)
     }
 }
 

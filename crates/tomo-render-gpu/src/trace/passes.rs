@@ -18,11 +18,18 @@ impl Still {
     /// linear 16-bit axial depth and 8-bit visibility, followed by world and view normals.
     /// View axes point right, up and toward the viewer. Black denotes a miss.
     pub fn guides(&self, first: usize, rows: usize, ids: &[u32], far: f32) -> Vec<u8> {
+        self.guides_until(first, rows, ids, far, || false).unwrap()
+    }
+}
+
+impl Still {
+    pub(super) fn guides_until(&self, first: usize, rows: usize, ids: &[u32], far: f32, cancelled: impl Fn() -> bool) -> Option<Vec<u8>> {
         let mut bytes = Vec::with_capacity(rows * self.width * 12);
         let right = self.inverse.x_axis.truncate().normalize();
         let up = right.cross(self.forward);
         for y in first..first + rows {
             for x in 0..self.width {
+                if cancelled() { return None; }
                 let clip = Vec3::new(
                     2. * (x as f32 + 0.5) / self.width as f32 - 1.,
                     1. - 2. * (y as f32 + 0.5) / self.height as f32,
@@ -52,7 +59,7 @@ impl Still {
                 }
             }
         }
-        bytes
+        Some(bytes)
     }
 }
 
