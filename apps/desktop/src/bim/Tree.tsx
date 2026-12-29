@@ -19,6 +19,7 @@ import type { useBim } from "./useBim";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import "./tree.css";
 import { Editor } from "./Editor";
+import { LintPanel } from "./LintPanel";
 import { SectionsPanel } from "./SectionsPanel";
 import { cutHeight } from "./sections";
 import { Compare } from "./ComparePanel";
@@ -26,8 +27,9 @@ import { levelName, type Scope } from "./compare";
 
 export type BimProps = Omit<
   ReturnType<typeof useBim>,
-  "comparison" | "sections" | "mount" | "editor"
+  "comparison" | "sections" | "mount" | "editor" | "prepareIfc" | "reports"
 > & {
+  reports?: ReturnType<typeof useBim>["reports"];
   editor?: ReturnType<typeof useBim>["editor"];
   sections?: ReturnType<typeof useBim>["sections"];
   comparison?: ReturnType<typeof useBim>["comparison"];
@@ -52,6 +54,7 @@ export function Tree({
   const level = (i: Item) =>
     i.floor.key ? i.floor.name : t("Unassigned", "未分配");
   const index = useMemo(() => buildIndex(view, bim.labels), [view, bim.labels]);
+  const [showLint, check] = useState(false);
   const [showSchedule, switchTab] = useState(false);
   const [query, search] = useState("");
   const [closed, collapse] = useState(new Set<string>());
@@ -206,7 +209,11 @@ export function Tree({
           editor={bim.editor}
           zh={zh}
           index={index}
-          selected={selectedIds ?? (selected ? [selected] : [])}
+          selected={
+            current?.mapped || (detail && current && !current.cache)
+              ? [current.id]
+              : (selectedIds ?? (selected ? [selected] : []))
+          }
           select={bim.sections?.select}
         />
       )}
@@ -216,10 +223,40 @@ export function Tree({
           levels={index.levels}
           zh={zh}
           show={showSchedule}
-          switchTab={switchTab}
+          switchTab={(v) => {
+            switchTab(v);
+            check(false);
+          }}
+          lint={showLint}
+          openLint={() => {
+            switchTab(false);
+            check(true);
+          }}
         />
       )}
-      {expanded && !showSchedule && (
+      {expanded && showLint && (
+        <LintPanel
+          items={all}
+          reports={bim.reports}
+          zh={zh}
+          restore={() => {
+            bim.comparison?.limit({});
+            bim.update(new Set());
+          }}
+          locate={(i, edit) => {
+            only([i], { ids: [i.id] });
+            if (i.mapped || !i.cache) inspect(i.id);
+            else bim.focus(i);
+            if (edit)
+              requestAnimationFrame(() =>
+                document
+                  .querySelector<HTMLSelectElement>(".bim-edit fieldset select")
+                  ?.focus(),
+              );
+          }}
+        />
+      )}
+      {expanded && !showSchedule && !showLint && (
         <>
           <div className="bim-presets">
             <button
@@ -408,10 +445,14 @@ export function Tree({
                                     ref={i === current ? active : undefined}
                                     title={i.name}
                                     onClick={() => {
-                                      inspect(i.locked || !i.cache ? i.id : "");
+                                      inspect(
+                                        i.locked || !i.cache || i.mapped
+                                          ? i.id
+                                          : "",
+                                      );
                                       if (bim.hidden.has(i.objectId))
                                         bim.update(toggle(bim.hidden, [i]));
-                                      bim.focus(i);
+                                      if (!i.mapped) bim.focus(i);
                                     }}
                                   >
                                     <Focus />

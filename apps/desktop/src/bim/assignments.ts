@@ -2,6 +2,7 @@ import type { IfcAssignment } from "../app/kernelDocumentGraphV2";
 import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import type { Semantic, Item } from "./index";
 
+import { guidOf } from "./mapped";
 export const types = {
   beam: "BEAM JOIST HOLLOWCORE LINTEL SPANDREL T_BEAM",
   slab: "FLOOR ROOF LANDING BASESLAB",
@@ -38,12 +39,15 @@ export function applyAssignments(
   const result = new Map(labels),
     floors = storeys(labels);
   const byId = new Map(graph.objects.map((o) => [o.id, o.entityId]));
+  for (const i of graph.instances ?? [])
+    if (i.owner.kind === "model") byId.set(i.id, "ifc4:" + guidOf(i.id));
   for (const row of graph.ifc) {
     const id = byId.get(row.id);
     if (!id) continue;
     const guid = id.replace(/^ifc(?:4|2x3):/i, "");
     const original = labels?.get(guid);
     result.set(guid, {
+      ...original,
       guid,
       tag: original?.tag ?? "",
       floor: row.storey ? floors.get(row.storey) : original?.floor,

@@ -9,12 +9,16 @@ export function SectionsPanel({
   zh,
   show,
   switchTab,
+  lint,
+  openLint,
 }: {
   levels: Level[];
   tool: ReturnType<typeof useSections>;
   zh: boolean;
   show: boolean;
   switchTab: (s: boolean) => void;
+  lint: boolean;
+  openLint: () => void;
 }) {
   const t = (en: string, cn: string) => (zh ? cn : en);
   const rows = useMemo(() => (show ? schedule(levels) : []), [show, levels]);
@@ -24,7 +28,7 @@ export function SectionsPanel({
       <div className="bim-row">
         <button
           type="button"
-          aria-pressed={!show}
+          aria-pressed={!show && !lint}
           onClick={() => switchTab(false)}
         >
           {t("Tree", "构件")}
@@ -35,6 +39,9 @@ export function SectionsPanel({
           onClick={() => switchTab(true)}
         >
           {t("Schedule", "工程量")}
+        </button>
+        <button type="button" aria-pressed={lint} onClick={openLint}>
+          {t("Lint", "体检")}
         </button>
         <button
           type="button"

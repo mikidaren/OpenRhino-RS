@@ -131,9 +131,9 @@ export function readKernelDocumentGraphV2(input:unknown):KernelDocumentGraphDisp
     check(objects.every(x=>views.has(x.id)===(x.owner.kind==="definition")));
     const ifc=g.ifc===undefined?undefined:list(g.ifc,v=>{
       const x=row(v),key=id(x.id);
-      check(objectIndex.has(key));
+      check(all.has(key));
       return frozen({id:key,class:nullable(x.class),predefined:nullable(x.predefined),storey:nullable(x.storey)});
-    },objects.length);
+    },all.size);
     if(ifc)index(ifc);
     return frozen({status:"ready",...(ifc?{ifc}:{}),unitSystem,metresPerUnit,sourceOmissions,layers,materials,groups,definitions,objects,instances,definitionViews});
   }catch{return frozen({status:"unavailable",code:INVALID});}

@@ -48,7 +48,13 @@ impl ValidatedDocumentV2 {
         if old.ifc.is_empty() {
             return;
         }
-        let live: BTreeSet<_> = self.graph.objects.iter().map(|o| &o.id).collect();
+        let live: BTreeSet<_> = self
+            .graph
+            .objects
+            .iter()
+            .map(|o| &o.id)
+            .chain(self.graph.instances.iter().map(|i| &i.id))
+            .collect();
         self.ifc = old.ifc.clone();
         if self.ifc.keys().any(|id| !live.contains(id)) {
             Arc::make_mut(&mut self.ifc).retain(|id, _| live.contains(id));
@@ -58,18 +64,30 @@ impl ValidatedDocumentV2 {
         &mut self,
         rows: Vec<IfcAssignment>,
     ) -> Result<()> {
-        if rows.is_empty() || rows.len() > self.graph.objects.len() {
+        if rows.is_empty() || rows.len() > self.graph.objects.len() + self.graph.instances.len() {
             return Err(invalid("invalid IFC batch").into());
         }
-        let objects: BTreeMap<_, _> = self.graph.objects.iter().map(|o| (&o.id, o)).collect();
+        let objects: BTreeMap<_, _> = self
+            .graph
+            .objects
+            .iter()
+            .filter(|o| matches!(o.geometry, DocumentGeometryV2::SessionEntity { .. }))
+            .map(|o| (&o.id, (o.mode, &o.layer)))
+            .chain(
+                self.graph
+                    .instances
+                    .iter()
+                    .filter(|i| i.owner == DocumentOwnerV2::Model)
+                    .map(|i| (&i.id, (i.mode, &i.layer))),
+            )
+            .collect();
         let mut seen = BTreeSet::new();
         for row in rows {
-            let o = objects
+            let (mode, layer) = objects
                 .get(&row.id)
                 .ok_or_else(|| invalid("unknown IFC target"))?;
-            if !matches!(o.geometry, DocumentGeometryV2::SessionEntity { .. })
-                || o.mode == DocumentObjectModeV2::Locked
-                || layers::effective_layer_state(&self.graph, &o.layer)?.locked
+            if *mode == DocumentObjectModeV2::Locked
+                || layers::effective_layer_state(&self.graph, layer)?.locked
                 || !seen.insert(row.id.clone())
                 || !row.valid()
             {
