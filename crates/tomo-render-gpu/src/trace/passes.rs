@@ -116,4 +116,16 @@ mod tests {
         solid.set_transparent(true);
         assert_eq!(original, solid.strip(0, 4, 8, true));
     }
+
+    #[test]
+    fn clay_and_color_share_subpixel_coverage() {
+        let mut s = scene(1.);
+        s.set_transparent(true);
+        s.inverse = Mat4::from_scale(Vec3::new(4., 4., 1.));
+        let alpha = |s: &Still| s.strip(0, 4, 32, true).into_iter().skip(3).step_by(4).collect::<Vec<_>>();
+        let clay = alpha(&s);
+        assert!(clay.iter().any(|&a| a > 0 && a < 255));
+        s.clay = false;
+        assert_eq!(clay, alpha(&s));
+    }
 }
