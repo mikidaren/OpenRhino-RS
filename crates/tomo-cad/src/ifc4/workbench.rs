@@ -153,6 +153,8 @@ pub fn write_workbench_ifc(session: &KernelSessionV2) -> R<Vec<u8>> {
             by_object.insert(o.id.clone(), geometry_id.clone());
         }
         let occurrence = Ifc4Occurrence {
+            predefined_type: None,
+            object_type: None,
             body_id: geometry_id,
             uuid: uuid.clone(),
             name,
@@ -209,6 +211,7 @@ pub fn write_workbench_ifc(session: &KernelSessionV2) -> R<Vec<u8>> {
         })
         .collect();
     let model = Ifc4Model {
+        assemblies: vec![],
         project,
         spatial,
         materials: materials.into_values().collect(),

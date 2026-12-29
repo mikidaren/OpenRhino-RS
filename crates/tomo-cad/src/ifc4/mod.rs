@@ -16,7 +16,7 @@ pub use logical_exchange::{
 mod read_spf;
 pub mod workbench;
 pub use import::{
-    read_ifc4, read_ifc4_planar_exchange, read_ifc_native_source, Ifc4Import, Ifc4ImportedQuantity,
+    read_ifc4, read_ifc4_planar_exchange, read_ifc_native_source, read_ifc_local_file, Ifc4Import, Ifc4ImportedQuantity,
     Ifc4OpeningBinding, IfcSourceLabel, IfcSourceLabelSet,
 };
 pub use native_source::{
@@ -26,6 +26,8 @@ pub use native_source::{
 };
 mod orthogonal;
 mod spf;
+mod semantics;
+use semantics::{assembly_class_allowed, assembly_member_allowed, validate_predefined_type};
 
 use serde::{Deserialize, Serialize};
 use spf::{real, reference_list, string, Ref, Spf};
@@ -113,6 +115,9 @@ pub enum Ifc4ElementClass {
     Stair,
     StairFlight,
     Railing,
+    Member,
+    Plate,
+    BuildingElementPart,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -187,8 +192,16 @@ pub struct Ifc4Occurrence {
     pub uuid: String,
     pub name: String,
     pub storey_id: String,
+    /// The direct containment UUID is required for roots. For assembly leaves
+    /// the assembly owns spatial containment and this legacy field is not emitted;
+    /// cold read canonicalizes it to the actual aggregate relationship UUID.
+    #[serde(default)]
     pub containment_uuid: String,
     pub class: Ifc4ElementClass,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predefined_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_type: Option<String>,
     #[serde(default)]
     pub layer: Option<Ifc4Layer>,
     #[serde(deserialize_with = "required_nullable")]
@@ -203,6 +216,26 @@ pub struct Ifc4Model {
     pub spatial: Vec<Ifc4Spatial>,
     pub materials: Vec<Ifc4Material>,
     pub occurrences: Vec<Ifc4Occurrence>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assemblies: Vec<Ifc4Assembly>,
+}
+/// Explicit decomposed product. The semantic parent has no native BodyID:
+/// its shape is the union of its independently authored child representations.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ifc4Assembly {
+    pub uuid: String,
+    pub name: String,
+    pub class: Ifc4ElementClass,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predefined_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_type: Option<String>,
+    pub storey_id: String,
+    pub world_frame: Plane,
+    pub containment_uuid: String,
+    pub aggregation_uuid: String,
+    pub member_uuids: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Ifc4OccurrenceReceipt {
@@ -213,6 +246,12 @@ pub struct Ifc4OccurrenceReceipt {
     pub shape_representation_row: usize,
     pub geometry_kind: Ifc4GeometryKind,
     pub class: Ifc4ElementClass,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predefined_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate_parent_uuid: Option<String>,
     pub storey_id: String,
     pub material_id: Option<String>,
     pub layer_id: Option<String>,
@@ -451,6 +490,9 @@ fn element_keyword(k: Ifc4ElementClass) -> &'static str {
         Ifc4ElementClass::Stair => "IFCSTAIR",
         Ifc4ElementClass::StairFlight => "IFCSTAIRFLIGHT",
         Ifc4ElementClass::Railing => "IFCRAILING",
+        Ifc4ElementClass::Member => "IFCMEMBER",
+        Ifc4ElementClass::Plate => "IFCPLATE",
+        Ifc4ElementClass::BuildingElementPart => "IFCBUILDINGELEMENTPART",
     }
 }
 
@@ -600,7 +642,7 @@ fn write_ifc4_profile(
     if model.spatial.is_empty()
         || (model.occurrences.is_empty() && annotations.is_empty())
         || model.spatial.len() > MAX_OBJECTS
-        || model.occurrences.len() + annotations.len() > MAX_OBJECTS
+        || model.occurrences.len() + annotations.len() + model.assemblies.len() > MAX_OBJECTS
         || model.materials.len() > MAX_OBJECTS
         || bodies.len() > MAX_OBJECTS
     {
@@ -656,6 +698,36 @@ fn write_ifc4_profile(
             return Err(Ifc4Error::Invalid("duplicate source body"));
         }
     }
+    // A decomposed semantic parent owns the containment relationship, while
+    // only its leaves own actual native geometry. Membership is explicit and
+    // exclusive; a leaf cannot be counted twice or contained separately.
+    let by_uuid = model.occurrences.iter()
+        .map(|p| (p.uuid.as_str(), p)).collect::<BTreeMap<_, _>>();
+    let mut member_parent = BTreeMap::<&str, &Ifc4Assembly>::new();
+    for a in &model.assemblies {
+        if !assembly_class_allowed(a.class) || a.member_uuids.is_empty() {
+            return Err(Ifc4Error::Invalid("invalid or empty IFC assembly"));
+        }
+        register(&mut uuids, &a.uuid)?;
+        register(&mut uuids, &a.containment_uuid)?;
+        register(&mut uuids, &a.aggregation_uuid)?;
+        string(&a.name)?;
+        validate_predefined_type(a.class, a.predefined_type.as_deref(), a.object_type.as_deref())?;
+        let storey = spatial.get(a.storey_id.as_str())
+            .filter(|s| s.kind == Ifc4SpatialKind::Storey)
+            .ok_or(Ifc4Error::Invalid("invalid assembly storey"))?;
+        relative_mode(storey.world_frame, a.world_frame, workbench)?;
+        for member in &a.member_uuids {
+            let leaf = by_uuid.get(member.as_str()).ok_or(Ifc4Error::Invalid("unknown IFC assembly member"))?;
+            if !assembly_member_allowed(a.class, leaf.class, leaf.predefined_type.as_deref())
+                || leaf.storey_id != a.storey_id
+                || !live.contains_key(leaf.body_id.0.as_str())
+                || member_parent.insert(member.as_str(), a).is_some()
+            {
+                return Err(Ifc4Error::Invalid("invalid or multiply owned IFC assembly member"));
+            }
+        }
+    }
     let mut selected = BTreeSet::new();
     let mut used_materials = BTreeSet::new();
     let mut layers = BTreeMap::<&str, &Ifc4Layer>::new();
@@ -668,7 +740,10 @@ fn write_ifc4_profile(
     {
         entity_id(&mut ids, &p.body_id.0)?;
         register(&mut uuids, &p.uuid)?;
-        register(&mut uuids, &p.containment_uuid)?;
+        if !member_parent.contains_key(p.uuid.as_str()) {
+            register(&mut uuids, &p.containment_uuid)?;
+        }
+        validate_predefined_type(p.class, p.predefined_type.as_deref(), p.object_type.as_deref())?;
         string(&p.name)?;
         let b = live.get(p.body_id.0.as_str());
         if b.is_none() && !annotation_ids.contains(p.body_id.0.as_str()) {
@@ -681,7 +756,8 @@ fn write_ifc4_profile(
             return Err(Ifc4Error::Invalid("occurrence parent is not storey"));
         }
         if let Some(b) = b {
-            relative_mode(parent.world_frame, b.placement.frame(), workbench)?;
+            let frame = member_parent.get(p.uuid.as_str()).map_or(parent.world_frame, |a| a.world_frame);
+            relative_mode(frame, b.placement.frame(), workbench)?;
             selected.insert(p.body_id.0.as_str());
         }
         if let Some(m) = &p.material {
@@ -870,14 +946,32 @@ fn write_ifc4_profile(
             w.entity("IFCMATERIAL", format!("{},$,$", string(&m.name)?))?,
         );
     }
+    let mut assembly_rows = BTreeMap::new();
+    let mut assembly_order = model.assemblies.iter().collect::<Vec<_>>();
+    assembly_order.sort_by_key(|a| a.uuid.as_str());
+    for a in &assembly_order {
+        let (storey, loc, frame) = parents[a.storey_id.as_str()];
+        let placement = place(&mut w, Some(loc), relative_mode(frame, a.world_frame, workbench)?, workbench)?;
+        let product = w.entity(
+            element_keyword(a.class),
+            format!("{},$,{},{},{},{placement},$,$,.{}.",
+                guid_literal(&a.uuid)?, string(&a.name)?, "$",
+                a.object_type.as_deref().map(string).transpose()?.unwrap_or_else(|| "$".into()),
+                a.predefined_type.as_deref().unwrap_or("NOTDEFINED")),
+        )?;
+        relationship(&mut w, "IFCRELCONTAINEDINSPATIALSTRUCTURE", &a.containment_uuid, product, storey, true)?;
+        assembly_rows.insert(a.uuid.as_str(), (product, placement, a.world_frame));
+    }
     let mut occurrences = Vec::new();
     let mut product_rows = BTreeMap::new();
+    let mut member_rows = BTreeMap::new();
     let mut layer_items = BTreeMap::<&str, Vec<Ref>>::new();
     let mut order = model.occurrences.iter().collect::<Vec<_>>();
     order.sort_by_key(|p| p.body_id.0.as_str());
     for p in order {
         let body = live[p.body_id.0.as_str()];
-        let (parent, loc, frame) = parents[p.storey_id.as_str()];
+        let assembly = member_parent.get(p.uuid.as_str());
+        let (parent, loc, frame) = assembly.map_or(parents[p.storey_id.as_str()], |a| assembly_rows[a.uuid.as_str()]);
         let relative_frame = relative_mode(frame, body.placement.frame(), workbench)?;
         let placement = place(&mut w, Some(loc), relative_frame, workbench)?;
         let profile = explicit_profiles
@@ -907,30 +1001,34 @@ fn write_ifc4_profile(
                 }
             };
         let gid = ifc_guid(&p.uuid)?;
+        let kind = p.predefined_type.as_deref().unwrap_or("NOTDEFINED");
+        let tail = match p.class {
+            Ifc4ElementClass::Door | Ifc4ElementClass::Window => format!("$,$,.{kind}.,.NOTDEFINED.,$"),
+            Ifc4ElementClass::StairFlight => format!("$,$,$,$,.{kind}."),
+            _ => format!(".{kind}."),
+        };
         let product = w.entity(
             element_keyword(p.class),
             format!(
-                "{},$,{},{},$,{placement},{representation},$,{}",
+                "{},$,{},{},{},{placement},{representation},$,{tail}",
                 string(&gid)?,
                 string(&p.name)?,
                 "$",
-                if matches!(p.class, Ifc4ElementClass::Door | Ifc4ElementClass::Window) {
-                    "$,$,.NOTDEFINED.,.NOTDEFINED.,$"
-                } else if p.class == Ifc4ElementClass::StairFlight {
-                    "$,$,$,$,.NOTDEFINED."
-                } else {
-                    ".NOTDEFINED."
-                }
+                p.object_type.as_deref().map(string).transpose()?.unwrap_or_else(|| "$".into()),
             ),
         )?;
-        relationship(
-            &mut w,
-            "IFCRELCONTAINEDINSPATIALSTRUCTURE",
-            &p.containment_uuid,
-            product,
-            parent,
-            true,
-        )?;
+        if assembly.is_none() {
+            relationship(
+                &mut w,
+                "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+                &p.containment_uuid,
+                product,
+                parent,
+                true,
+            )?;
+        } else {
+            member_rows.insert(p.uuid.as_str(), product);
+        }
         if let Some(m) = &p.material {
             relationship(
                 &mut w,
@@ -1017,6 +1115,9 @@ fn write_ifc4_profile(
             shape_representation_row: shape_representation.row(),
             geometry_kind,
             class: p.class,
+            predefined_type: p.predefined_type.clone(),
+            object_type: p.object_type.clone(),
+            aggregate_parent_uuid: assembly.map(|a| a.uuid.clone()),
             storey_id: p.storey_id.clone(),
             material_id: p.material.as_ref().map(|m| m.material_id.clone()),
             layer_id: p.layer.as_ref().map(|m| m.id.clone()),
@@ -1028,6 +1129,13 @@ fn write_ifc4_profile(
             volume_m3,
             surface_area_m2,
         });
+    }
+    for a in assembly_order {
+        let parent = assembly_rows[a.uuid.as_str()].0;
+        let members = a.member_uuids.iter()
+            .map(|id| member_rows.get(id.as_str()).copied().ok_or(Ifc4Error::Invalid("missing emitted IFC assembly member")))
+            .collect::<R<Vec<_>>>()?;
+        w.entity("IFCRELAGGREGATES", format!("{},$,$,$,{parent},{}", guid_literal(&a.aggregation_uuid)?, reference_list(&members)))?;
     }
     for a in annotations {
         let p = &a.occurrence;

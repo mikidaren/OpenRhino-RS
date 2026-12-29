@@ -3,7 +3,7 @@
 //! An extracted checkpoint is geometry only. Edited checkpoints never acquire
 //! the original source binding merely by retaining a product's GlobalId.
 use super::{
-    ifc_guid, read_ifc4, read_ifc_native_source, Ifc4Error, Ifc4Import, Ifc4ImportedQuantity,
+    ifc_guid, read_ifc4, read_ifc_native_source, read_ifc_local_file, Ifc4Error, Ifc4Import, Ifc4ImportedQuantity,
     Ifc4Model, Ifc4OpeningBinding, IfcSourceSchema, MAX_IFC4_SPF_BYTES,
 };
 use serde::Serialize;
@@ -177,7 +177,7 @@ pub fn prepare_ifc_local_file_source<'source>(
 ) -> Result<IfcNativeSource<'source>> {
     let source = source.into();
     check_input_len(&source, MAX_IFC4_SPF_BYTES)?;
-    let (schema, imported) = read_ifc_native_source(&source)?;
+    let (schema, imported, _) = read_ifc_local_file(&source)?;
     certify_source(
         source,
         schema,

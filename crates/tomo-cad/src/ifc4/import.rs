@@ -3,6 +3,9 @@ use super::read_spf::{parse_native_source_spf, parse_spf, SpfDocument, SpfValue 
 use super::*;
 #[path = "legacy_source_labels.rs"]
 mod legacy_source_labels;
+#[path = "import_assembly.rs"]
+mod import_assembly;
+use import_assembly::*;
 pub use legacy_source_labels::{IfcSourceLabel, IfcSourceLabelSet};
 
 #[derive(Debug, Clone, Serialize)]
@@ -304,7 +307,8 @@ impl Relations {
             } else {
                 list(target)?
             };
-            let shared = d.schema == IfcSourceSchema::Ifc2x3 && kind == RelationKind::Contained;
+            let shared = kind == RelationKind::Contained
+                || (d.schema == IfcSourceSchema::Ifc4 && kind == RelationKind::Aggregates);
             if members.is_empty() || (!shared && members.len() != 1) {
                 return Err(bad());
             }
@@ -367,7 +371,9 @@ impl Relations {
         }
         let parent_slot = if kind.child_slot() == 4 { 5 } else { 4 };
         let binding = (uuid, rf(&a[parent_slot])?);
-        if kind == RelationKind::Contained && list(&a[4])?.len() > 1 {
+        if matches!(kind, RelationKind::Contained | RelationKind::Aggregates)
+            && list(&a[kind.child_slot()])?.len() > 1
+        {
             self.validated_containment.insert(n, binding.clone());
         }
         Ok(binding)
@@ -375,48 +381,46 @@ impl Relations {
 }
 // Source operands must be actual certified cardinal boxes, not a pre-cut
 // host or an arbitrary bounding-box approximation.
-pub(super) fn certify_opening(
-    host: &BrepBodyV2,
-    tool: &BrepBodyV2,
-) -> R<(BrepBodyV2, f64, f64, f64)> {
-    use tomo_nurbs::brep::v2::boolean::{
-        classify::CertifiedSolid,
-        ops::{boolean_op, BooleanOpV2},
-    };
-    fn box_bounds(b: &BrepBodyV2) -> R<([f64; 3], [f64; 3])> {
-        if b.vertices.len() != 8
-            || b.faces.len() != 6
-            || CertifiedSolid::from_body(b, 1e-9).is_err()
-        {
-            return Err(bad());
-        }
-        let mut a = [f64::INFINITY; 3];
-        let mut z = [f64::NEG_INFINITY; 3];
-        for v in &b.vertices {
-            for (j, x) in components(v.position).into_iter().enumerate() {
-                a[j] = a[j].min(x);
-                z[j] = z[j].max(x);
-            }
-        }
-        let mut corners = BTreeSet::new();
-        for v in &b.vertices {
-            let mut bits = 0;
-            for (j, x) in components(v.position).into_iter().enumerate() {
-                if x == z[j] && z[j] > a[j] {
-                    bits |= 1 << j
-                } else if x != a[j] || z[j] <= a[j] {
-                    return Err(bad());
-                }
-            }
-            corners.insert(bits);
-        }
-        if corners.len() != 8 {
-            return Err(bad());
-        }
-        Ok((a, z))
+fn opening_box_bounds(b: &BrepBodyV2) -> R<([f64; 3], [f64; 3])> {
+    use tomo_nurbs::brep::v2::{Curve3D, Surface3D};
+    if b.vertices.len() != 8
+        || b.faces.len() != 6
+        || b.edges.iter().any(|e| !matches!(e.curve, Curve3D::Line { .. }))
+        || b.faces.iter().any(|f| !matches!(f.surface, Surface3D::Plane { .. }))
+        || tomo_nurbs::brep::v2::boolean::classify::CertifiedSolid::from_body(b, 1e-9).is_err()
+    {
+        return Err(Ifc4Error::Unsupported("opening operand is not a certified six-face convex box"));
     }
+    let mut a = [f64::INFINITY; 3];
+    let mut z = [f64::NEG_INFINITY; 3];
+    for v in &b.vertices {
+        for (j, x) in components(v.position).into_iter().enumerate() {
+            a[j] = a[j].min(x);
+            z[j] = z[j].max(x);
+        }
+    }
+    let mut corners = BTreeSet::new();
+    for v in &b.vertices {
+        let mut bits = 0;
+        for (j, x) in components(v.position).into_iter().enumerate() {
+            if x == z[j] && z[j] > a[j] {
+                bits |= 1 << j
+            } else if x != a[j] || z[j] <= a[j] {
+                return Err(bad());
+            }
+        }
+        corners.insert(bits);
+    }
+    if corners.len() != 8 {
+        return Err(bad());
+    }
+    Ok((a, z))
+}
+
+fn align_opening_tool(host: &BrepBodyV2, tool: &BrepBodyV2) -> R<BrepBodyV2> {
     let mut aligned = tool.clone();
-    let rel = relative(host.placement.frame(), tool.placement.frame())?;
+    let rel = relative(host.placement.frame(), tool.placement.frame())
+        .map_err(|_| Ifc4Error::Unsupported("opening operand relative placement is not exact"))?;
     if (Plane {
         origin: Vec3::new(0., 0., 0.),
         ..rel
@@ -446,9 +450,50 @@ pub(super) fn certify_opening(
         }
     }
     aligned.placement = host.placement;
+    Ok(aligned)
+}
+
+/// The native Boolean splitter sometimes cannot share UV parameters across
+/// the separate face charts of a translated create_box. For this *proven*
+/// convex line/plane box only, express the identical stored eight endpoints
+/// by an exact rectangular sweep in the common host frame. This is a support
+/// reparameterization of checked geometry, not a bounding-box approximation.
+fn canonical_opening_box(b: &BrepBodyV2) -> R<BrepBodyV2> {
+    use tomo_nurbs::brep::v2::sweep_extrude::{
+        create_extrude_profile, PlanarProfile, ProfileSegment,
+    };
+    let (a, z) = opening_box_bounds(b)?;
+    let corners = [[a[0],a[1]], [z[0],a[1]], [z[0],z[1]], [a[0],z[1]]];
+    let height = exact_add(z[2], -a[2]).ok_or_else(bad)?;
+    let mut canonical = create_extrude_profile(
+        b.id.clone(),
+        &PlanarProfile {
+            frame: Plane { origin: Vec3::new(0.,0.,a[2]), ..Plane::xy() },
+            outer: (0..4).map(|i| ProfileSegment::Line {
+                start: corners[i], end: corners[(i+1)%4],
+            }).collect(),
+            holes: Vec::new(),
+        },
+        Vec3::new(0.,0.,height), 1e-9,
+    ).map_err(|_| Ifc4Error::Unsupported("opening box chart normalization failed"))?;
+    canonical.placement = b.placement;
+    if opening_box_bounds(&canonical)? != (a,z) {
+        return Err(Ifc4Error::Unsupported("opening normalized support differs from source"));
+    }
+    Ok(canonical)
+}
+
+pub(super) fn certify_opening(
+    host: &BrepBodyV2,
+    tool: &BrepBodyV2,
+) -> R<(BrepBodyV2, f64, f64, f64)> {
+    use tomo_nurbs::brep::v2::boolean::{
+        ops::{boolean_op, BooleanOpV2},
+    };
+    let aligned = align_opening_tool(host, tool)?;
     let tool = &aligned;
-    let (a, z) = box_bounds(host)?;
-    let (c, d) = box_bounds(tool)?;
+    let (a, z) = opening_box_bounds(host)?;
+    let (c, d) = opening_box_bounds(tool)?;
     let volume = |a: [f64; 3], z: [f64; 3]| -> R<f64> {
         let mut v = 1.;
         for j in 0..3 {
@@ -473,17 +518,24 @@ pub(super) fn certify_opening(
     if net <= 0. {
         return Err(bad());
     }
-    let result = boolean_op(host, tool, BooleanOpV2::Difference, 1e-9).map_err(|_| bad())?;
+    let result = match boolean_op(host, tool, BooleanOpV2::Difference, 1e-9) {
+        Ok(result) => result,
+        Err(_) => boolean_op(
+            &canonical_opening_box(host)?,
+            &canonical_opening_box(tool)?,
+            BooleanOpV2::Difference, 1e-9,
+        ).map_err(|_| Ifc4Error::Unsupported("opening native single Boolean failed"))?,
+    };
     let [body] = result.bodies.as_slice() else {
-        return Err(bad());
+        return Err(Ifc4Error::Unsupported("opening native Boolean did not yield one body"));
     };
     if body.id != host.id {
-        return Err(bad());
+        return Err(Ifc4Error::Unsupported("opening native Boolean did not retain host body ID"));
     }
     let mut local = body.clone();
     local.placement = RigidPlacement::try_from(Plane::xy()).map_err(|_| bad())?;
-    if measure(&local).map_err(|_| bad())?.volume != net {
-        return Err(bad());
+    if measure(&local).map_err(|_| Ifc4Error::Unsupported("opening native volume measurement failed"))?.volume != net {
+        return Err(Ifc4Error::Unsupported("opening native single Boolean volume did not reconcile"));
     }
     Ok((body.clone(), gross, removed, net))
 }
@@ -510,19 +562,28 @@ pub(super) fn combine_opening_cuts(
     let net = exact_add(gross, -total)
         .filter(|v| *v > 0.)
         .ok_or_else(bad)?;
-    let mut scratch = KernelSessionV2::new("ifc-combined-native-openings").map_err(|_| bad())?;
-    let mut operands = vec![host.clone()];
-    operands.extend(tools.iter().map(|x| (*x).clone()));
-    scratch
-        .import_bodies_atomic_at(0, operands)
-        .map_err(|_| bad())?;
-    scratch
-        .execute(KernelCommandV2::BooleanSets {
+    let execute = |operands: Vec<BrepBodyV2>| -> R<KernelSessionV2> {
+        let mut scratch = KernelSessionV2::new("ifc-combined-native-openings").map_err(|_| bad())?;
+        scratch.import_bodies_atomic_at(0, operands).map_err(|_| bad())?;
+        scratch.execute(KernelCommandV2::BooleanSets {
             operation: BooleanSetOpV2::Difference,
             targets: vec![host.id.clone()],
             tools: tools.iter().map(|t| t.id.clone()).collect(),
-        })
-        .map_err(|_| Ifc4Error::Unsupported("native multiple opening Boolean unsupported"))?;
+        }).map_err(|_| Ifc4Error::Unsupported("native multiple opening Boolean unsupported"))?;
+        Ok(scratch)
+    };
+    let mut operands = vec![host.clone()];
+    operands.extend(tools.iter().map(|x| (*x).clone()));
+    let scratch = match execute(operands) {
+        Ok(scratch) => scratch,
+        Err(_) => {
+            let mut normalized = vec![canonical_opening_box(host)?];
+            for tool in tools {
+                normalized.push(canonical_opening_box(&align_opening_tool(host, tool)?)?);
+            }
+            execute(normalized)?
+        }
+    };
     if scratch.entities().count() != 1 {
         return Err(Ifc4Error::Unsupported(
             "multiple openings split or removed the host",
@@ -562,6 +623,23 @@ pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
         (_, e) => e,
     })?;
     Ok((schema, imported))
+}
+
+/// Local-file IFC4 may also contain certified non-cardinal planar face
+/// loops (e.g. a sloped roof). Retain the strict import when it succeeds;
+/// only an unproved Body geometry gets a second, exact planar proof.
+/// The inline IFC4/legacy readers and their existing contracts are unchanged.
+pub fn read_ifc_local_file(text: &str) -> R<(IfcSourceSchema, Ifc4Import, bool)> {
+    match read_ifc_native_source(text) {
+        Ok((schema, imported)) => Ok((schema, imported, false)),
+        Err(Ifc4Error::Unsupported("unproved IFC Body geometry")) => {
+            // Legacy schema errors are typed Ifc2x3Profile by the strict
+            // reader and never enter this IFC4-only branch.
+            let imported = read_ifc4_planar_exchange(text)?;
+            Ok((IfcSourceSchema::Ifc4, imported, true))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Explicit cold admission of native-authored planar exchange copies.
@@ -731,7 +809,13 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
     let mut bodies = Vec::new();
     let mut reps = BTreeMap::new();
     let mut product_refs = BTreeMap::new();
+    let (assemblies, assembly_rows) = read_assemblies(
+        &d, &mut u, &mut ids, &mut relations, &frames, workbench,
+    )?;
     for (&n, r) in &d.rows {
+        if assembly_rows.contains_key(&n) {
+            continue;
+        }
         let class = match r.keyword.as_str() {
             "IFCWALL" => Ifc4ElementClass::Wall,
             "IFCSLAB" => Ifc4ElementClass::Slab,
@@ -746,6 +830,9 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             "IFCSTAIR" => Ifc4ElementClass::Stair,
             "IFCSTAIRFLIGHT" => Ifc4ElementClass::StairFlight,
             "IFCRAILING" => Ifc4ElementClass::Railing,
+            "IFCMEMBER" => Ifc4ElementClass::Member,
+            "IFCPLATE" => Ifc4ElementClass::Plate,
+            "IFCBUILDINGELEMENTPART" => Ifc4ElementClass::BuildingElementPart,
             _ => continue,
         };
         let door = matches!(class, Ifc4ElementClass::Door | Ifc4ElementClass::Window);
@@ -766,33 +853,34 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         };
         let a = row(&d, &mut u, n, &r.keyword, arity)?;
         let uuid = common(&d, &mut u, a, &mut ids)?;
-        for v in [&a[3], &a[4], &a[7]] {
-            null(v)?
-        }
-        if legacy {
+        null(&a[3])?;
+        null(&a[7])?;
+        let object_type = optional_text(&a[4])?;
+        let predefined_type = if legacy {
+            null(&a[4])?;
             if class == Ifc4ElementClass::BuildingElementProxy && !matches!(a[8], V::Null) {
                 en(&a[8], "ELEMENT")?;
             }
-        } else if door {
-            null(&a[8])?;
-            null(&a[9])?;
-            en(&a[10], "NOTDEFINED")?;
-            en(&a[11], "NOTDEFINED")?;
-            null(&a[12])?
-        } else if class == Ifc4ElementClass::StairFlight {
-            for v in &a[8..12] {
-                null(v)?;
-            }
-            en(&a[12], "NOTDEFINED")?
+            None
         } else {
-            en(&a[8], "NOTDEFINED")?
-        }
-        let (containment_uuid, parent) =
-            relations.consume(&d, &mut u, &mut ids, RelationKind::Contained, n)?;
-        let (rank, p) = frames.get(&parent).copied().ok_or_else(bad)?;
-        if rank != 2 {
-            return Err(bad());
-        }
+            if door {
+                null(&a[8])?;
+                null(&a[9])?;
+                // Only metadata represented in the model is admitted here;
+                // size and operation/partition parameters are a later profile.
+                en(&a[11], "NOTDEFINED")?;
+                null(&a[12])?;
+            } else if class == Ifc4ElementClass::StairFlight {
+                for v in &a[8..12] {
+                    null(v)?;
+                }
+            }
+            read_predefined_type(class, &a[if door { 10 } else if class == Ifc4ElementClass::StairFlight { 12 } else { 8 }], object_type.as_deref())?
+        };
+        let (containment_uuid, parent, p) = read_product_parent(
+            &d, &mut u, &mut ids, &mut relations, &frames,
+            &assembly_rows, n, class, predefined_type.as_deref(), &a[5],
+        )?;
         let (product_place, frame) = place_read(&d, &mut u, &a[5], Some(p), workbench)?;
         let representation = rf(&a[6])?;
         let prod = d.rows.get(&representation).ok_or_else(bad)?;
@@ -923,6 +1011,8 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             storey_id: key_id(&d, parent),
             containment_uuid,
             class,
+            predefined_type,
+            object_type,
             layer: None,
             material,
             quantity,
@@ -994,6 +1084,8 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
                     storey_id: key_id(&d, parent),
                     containment_uuid,
                     class: Ifc4ElementClass::BuildingElementProxy,
+                    predefined_type: None,
+                    object_type: None,
                     layer: None,
                     material,
                     quantity: None,
@@ -1289,6 +1381,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             spatial,
             materials,
             occurrences,
+            assemblies,
         },
         bodies,
         openings,
@@ -1299,4 +1392,38 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         cad_unit_system,
         workbench_annotations,
     })
+}
+
+#[cfg(test)]
+mod opening_chart_tests {
+    use super::*;
+    use tomo_nurbs::brep::v2::primitives::create_box;
+
+    #[test]
+    fn translated_native_box_charts_cut_three_independent_openings() {
+        let make_box = |id: &str, origin: Vec3, dimensions: Vec3| {
+            create_box(BodyId(id.into()),
+                RigidPlacement::try_from(Plane { origin, ..Plane::xy() }).unwrap(),
+                dimensions.x, dimensions.y, dimensions.z).unwrap()
+        };
+        let host = make_box("wall", Vec3::new(0.,0.,0.), Vec3::new(12.,1.,4.));
+        let tools = [
+            make_box("door", Vec3::new(1.,-1.,0.), Vec3::new(2.,4.,3.)),
+            make_box("window1", Vec3::new(5.,-1.,1.), Vec3::new(2.,4.,1.5)),
+            make_box("window2", Vec3::new(9.,-1.,1.), Vec3::new(2.,4.,1.5)),
+        ];
+        let mut removed = Vec::new();
+        for (tool, expected) in tools.iter().zip([6.,3.,3.]) {
+            let (cut,gross,volume,net) = certify_opening(&host, tool).unwrap();
+            assert_eq!((gross,volume,net), (48.,expected,48.-expected));
+            assert_eq!(cut.id,host.id);
+            removed.push(volume);
+        }
+        let (net,volume) = combine_opening_cuts(&host,
+            &tools.iter().collect::<Vec<_>>(), 48., &removed).unwrap();
+        assert_eq!(volume,36.);
+        assert_eq!(measure(&net).unwrap().volume,36.);
+        assert_eq!(measure(&host).unwrap().volume,48.);
+        assert_eq!(net.id,host.id);
+    }
 }

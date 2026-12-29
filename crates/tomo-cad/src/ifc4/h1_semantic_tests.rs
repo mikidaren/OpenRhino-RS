@@ -6,6 +6,7 @@ fn u(n: u64) -> String {
 }
 fn model(p: Plane) -> Ifc4Model {
     Ifc4Model {
+        assemblies: vec![],
         project: Ifc4Project {
             id: "project".into(),
             uuid: u(1),
@@ -45,6 +46,8 @@ fn model(p: Plane) -> Ifc4Model {
             name: "Explicit material".into(),
         }],
         occurrences: vec![Ifc4Occurrence {
+            predefined_type: None,
+            object_type: None,
             body_id: BodyId("panel".into()),
             uuid: u(8),
             name: "墙 O'Neil \\ 😀 #1;".into(),
@@ -316,6 +319,8 @@ fn cad2bim_native_semantics_all_classes_and_fill() {
             body.placement = RigidPlacement::try_from(frame).unwrap();
         }
         m.occurrences.push(Ifc4Occurrence {
+            predefined_type: None,
+            object_type: None,
             body_id: body.id.clone(),
             uuid: u(200 + i as u64),
             name: format!("Part {i}"),
@@ -420,6 +425,8 @@ fn cad2bim_three_real_openings_and_fills_on_one_wall() {
     ];
     for (k, b) in bodies.iter().enumerate() {
         m.occurrences.push(Ifc4Occurrence {
+            predefined_type: None,
+            object_type: None,
             body_id: b.id.clone(),
             uuid: u(500 + k as u64),
             name: b.id.0.clone(),
@@ -550,6 +557,8 @@ fn cad2bim_local_file_uses_native_batch_capacity_not_inline_cap() {
         .collect::<Vec<_>>();
     for (i, b) in bodies.iter().enumerate() {
         m.occurrences.push(Ifc4Occurrence {
+            predefined_type: None,
+            object_type: None,
             body_id: b.id.clone(),
             uuid: u(1000 + i as u64),
             name: b.id.0.clone(),

@@ -429,6 +429,7 @@ mod tests {
     }
     fn model(b: &BrepBodyV2) -> Ifc4Model {
         Ifc4Model {
+            assemblies: vec![],
             project: Ifc4Project {
                 id: "project".into(),
                 uuid: id(1),
@@ -465,6 +466,8 @@ mod tests {
             ],
             materials: vec![],
             occurrences: vec![Ifc4Occurrence {
+                predefined_type: None,
+                object_type: None,
                 body_id: b.id.clone(),
                 uuid: id(8),
                 name: "Certified nonperiodic body".into(),
@@ -648,6 +651,8 @@ mod tests {
         {
             let n = 20 + 10 * i as u64;
             m.occurrences.push(Ifc4Occurrence {
+                predefined_type: None,
+                object_type: None,
                 body_id: b.id.clone(),
                 uuid: id(n),
                 name: b.id.0.clone(),
