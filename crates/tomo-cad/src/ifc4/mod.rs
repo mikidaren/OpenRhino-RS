@@ -35,15 +35,15 @@ use tomo_nurbs::brep::v2::{measure::measure, BodyId, BrepBodyV2, RigidPlacement}
 
 /// Common byte ceiling for native IFC SPF syntax admission. Transport-specific
 /// limits (e.g. MCP frames) remain separate and may be tighter.
-pub const MAX_IFC4_SPF_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_IFC4_SPF_BYTES: usize = 128 * 1024 * 1024;
 
 /// A native IFC exchange can have many world occurrences of shared local bodies.
 /// The local editable IFC importer has a separate actual native batch budget.
-pub const MAX_IFC4_PRODUCTS: usize = 16_384;
+pub const MAX_IFC4_PRODUCTS: usize = 65_536;
 const MAX_OBJECTS: usize = MAX_IFC4_PRODUCTS;
-// A 1,104-body actual IFC used 40,880 rows; 10k comparable occurrences
-// need roughly 370k rows even without excessive geometry or metadata.
-const MAX_IFC4_SPF_ROWS: usize = 500_000;
+// The syntax budget is separate from the product count: exact geometry,
+// materials and quantities each introduce additional SPF records.
+const MAX_IFC4_SPF_ROWS: usize = 2_000_000;
 const MAX_IDENTIFIER_BYTES: usize = 255;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -606,6 +606,15 @@ fn write_ifc4_profile(
     {
         return Err(Ifc4Error::ResourceLimit);
     }
+    let occurrence_by_body = model
+        .occurrences
+        .iter()
+        .map(|p| (p.body_id.0.as_str(), p))
+        .collect::<BTreeMap<_, _>>();
+    let annotation_ids = annotations
+        .iter()
+        .map(|a| a.occurrence.body_id.0.as_str())
+        .collect::<BTreeSet<_>>();
     let mut uuids = BTreeSet::new();
     let mut ids = BTreeSet::new();
     entity_id(&mut ids, &model.project.id)?;
@@ -662,11 +671,7 @@ fn write_ifc4_profile(
         register(&mut uuids, &p.containment_uuid)?;
         string(&p.name)?;
         let b = live.get(p.body_id.0.as_str());
-        if b.is_none()
-            && !annotations
-                .iter()
-                .any(|a| a.occurrence.body_id == p.body_id)
-        {
+        if b.is_none() && !annotation_ids.contains(p.body_id.0.as_str()) {
             return Err(Ifc4Error::Invalid("unknown occurrence body"));
         }
         let parent = spatial
@@ -727,18 +732,18 @@ fn write_ifc4_profile(
     }
     let mut host_openings = BTreeMap::<&str, (BrepBodyV2, f64, Vec<&BrepBodyV2>, Vec<f64>)>::new();
     let mut net_hosts = BTreeMap::new();
+    let mut openings_by_uuid = BTreeMap::new();
     for o in openings {
         entity_id(&mut ids, &o.body.id.0)?;
         register(&mut uuids, &o.uuid)?;
+        openings_by_uuid.insert(o.uuid.as_str(), o);
         register(&mut uuids, &o.relation_uuid)?;
         string(&o.name)?;
         let host = live
             .get(o.host_body_id.0.as_str())
             .ok_or(Ifc4Error::Invalid("unknown opening host"))?;
-        let spec = model
-            .occurrences
-            .iter()
-            .find(|p| p.body_id == o.host_body_id)
+        let spec = occurrence_by_body
+            .get(o.host_body_id.0.as_str())
             .ok_or(Ifc4Error::Invalid("unknown opening host occurrence"))?;
         if !matches!(spec.class, Ifc4ElementClass::Wall | Ifc4ElementClass::Slab) {
             return Err(Ifc4Error::Unsupported(
@@ -764,19 +769,14 @@ fn write_ifc4_profile(
     let mut filling_bodies = BTreeSet::new();
     for f in fills {
         register(&mut uuids, &f.relation_uuid)?;
-        let opening = openings
-            .iter()
-            .find(|o| o.uuid == f.opening_uuid)
+        let opening = openings_by_uuid
+            .get(f.opening_uuid.as_str())
             .ok_or(Ifc4Error::Invalid("unknown filling opening"))?;
-        let fill = model
-            .occurrences
-            .iter()
-            .find(|p| p.body_id == f.filling_body_id)
+        let fill = occurrence_by_body
+            .get(f.filling_body_id.0.as_str())
             .ok_or(Ifc4Error::Invalid("unknown filling occurrence"))?;
-        let host = model
-            .occurrences
-            .iter()
-            .find(|p| p.body_id == opening.host_body_id)
+        let host = occurrence_by_body
+            .get(opening.host_body_id.0.as_str())
             .ok_or(Ifc4Error::Invalid("unknown filling host"))?;
         if !matches!(
             fill.class,

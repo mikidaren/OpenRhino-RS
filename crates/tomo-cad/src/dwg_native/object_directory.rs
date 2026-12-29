@@ -13,9 +13,10 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
-const MAX_HANDLES_BYTES: usize = 1024 * 1024;
-const MAX_RECORDS: usize = 32768;
+use super::{
+    MAX_LOGICAL_HANDLES_BYTES as MAX_HANDLES_BYTES, MAX_LOGICAL_OBJECT_BYTES as MAX_OBJECT_BYTES,
+    MAX_LOGICAL_RECORDS as MAX_RECORDS,
+};
 const MAX_HANDLE_PAGE: usize = 2040;
 // Ordinary public-acdb logical section prefix, not an object.
 const OBJECTS_PREFIX: [u8; 4] = [0xca, 0x0d, 0, 0];

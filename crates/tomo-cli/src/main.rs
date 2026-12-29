@@ -180,10 +180,10 @@ fn help_text() -> &'static str {
        tomo3d ifc verify-checkpoint <bundle.json> --checkpoint <checkpoint.json>\n\
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
        tomo3d kernel ifc-export <checkpoint> --body-id ID --mapping META.json --out NEW.ifc [--cardinal-facets|--advanced-brep]\n\
-       tomo3d kernel dxf-source-audit <drawing.dxf> [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel dxf-source-audit <drawing.dxf> [--paper-space] [--units declared|mm|cm|m|in|ft] [--offset N --limit N --expect-source-sha256 HEX]\n\
        tomo3d kernel dwg-project-references <drawing.dwg> [--region xmin,ymin,xmax,ymax] [--png-out NEW.png] [--presentation] [--offset N --limit N]\n\
-       tomo3d kernel dwg-inspect-references <drawing.dwg> [--units declared|mm|cm|m|in|ft]\n\
-       tomo3d kernel dwg-import-references <drawing.dwg> --handles HEX[,HEX...] --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft]\n\
+       tomo3d kernel dwg-inspect-references <drawing.dwg> [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
+       tomo3d kernel dwg-import-references <drawing.dwg> (--handles HEX[,HEX...] | --handles-file PATH) --checkpoint-out NEW.json [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
        tomo3d kernel dxf-inspect-exact <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--record-offset N --curve-offset N --limit N]\n\
        tomo3d kernel dxf-label-locators <drawing.dxf> [--units declared|mm|cm|m|in|ft] [--offset N --limit N]\n\
        tomo3d kernel dxf-prepare-source-pages <drawing.dxf> --out NEW_DIRECTORY [--units declared|mm|cm|m|in|ft] [--limit N] [--expect-source-sha256 HEX] [--include-ordinary-attributed]\n\

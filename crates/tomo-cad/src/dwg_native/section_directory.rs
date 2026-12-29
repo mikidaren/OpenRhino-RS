@@ -14,10 +14,10 @@ use std::{
 };
 
 const MAX_SECTIONS: usize = 128;
-const MAX_PAGES: usize = 4096;
+pub(super) const MAX_PAGES: usize = 32_768;
 const MAX_PAGE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_STORED_BYTES: usize = 64 * 1024 * 1024;
-const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_STORED_BYTES: usize = super::MAX_DWG_SOURCE_BYTES;
+pub(super) const MAX_DECODED_BYTES: usize = 192 * 1024 * 1024;
 
 /// Recognize the published six-byte release signature only. Nothing after
 /// the signature is inspected, and success does not admit a whole file.

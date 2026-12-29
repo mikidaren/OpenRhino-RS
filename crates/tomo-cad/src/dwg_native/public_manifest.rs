@@ -91,7 +91,7 @@ pub enum PublicManifestError {
 }
 type R<T> = Result<T, PublicManifestError>;
 const MAX_ROLES: usize = 128;
-const MAX_PAGES: usize = 4096;
+const MAX_PAGES: usize = super::section_directory::MAX_PAGES;
 const MAX_EVIDENCE: usize = 32;
 /// Bound expanded provenance independently of the transport and record
 /// counts, so fragmented pages cannot multiply unbounded output memory.

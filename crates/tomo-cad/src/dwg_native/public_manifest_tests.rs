@@ -565,11 +565,15 @@ fn public_manifest_transports_require_clear_proof_and_provenance_budget() {
 
 #[test]
 fn public_manifest_preflights_declared_logical_roles_before_any_payload_decode() {
-    // Verifier admits generic transport lengths ≤64 MiB. Explicitly
+    // The generic transport budget exceeds either logical-role budget. Explicitly
     // unprotected but malformed one-byte compressed page payloads are NOT
     // decoded: the narrower logical-role size bounds must win first.
     // This fixture is not from a drawing or protected page.
-    for (handle_len, object_len) in [(1024u64 * 1024 + 1, 1), (1, 16u64 * 1024 * 1024 + 1)] {
+    use crate::dwg_native::{MAX_LOGICAL_HANDLES_BYTES, MAX_LOGICAL_OBJECT_BYTES};
+    for (handle_len, object_len) in [
+        ((MAX_LOGICAL_HANDLES_BYTES + 1) as u64, 1),
+        (1, (MAX_LOGICAL_OBJECT_BYTES + 1) as u64),
+    ] {
         let sections = [
             PublicSectionRow {
                 id: 2,

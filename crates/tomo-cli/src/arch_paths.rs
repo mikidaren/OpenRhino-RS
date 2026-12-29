@@ -1,7 +1,7 @@
 //! No-clobber local publication. A single file commits via an atomic hard link;
 //! a packet reserves its directory and commits its manifest last.
 use std::collections::HashSet;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -106,6 +106,15 @@ fn check_windows_output_path(path: &Path) -> io::Result<()> {
 /// filesystem does not support it, refuse rather than run a non-atomic
 /// rename or copy. Power-loss durability is not asserted.
 pub(crate) fn publish_new_file(path: &Path, bytes: &[u8]) -> Result<(), PublicationError> {
+    publish_new_file_with(path, |fd| fd.write_all(bytes))
+}
+
+/// Stream a large artifact into the same no-clobber transaction. A failed
+/// encoder or incomplete write never publishes the destination.
+pub(crate) fn publish_new_file_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> Result<(), PublicationError> {
     let name = path.file_name().ok_or(PublicationError::MissingName)?;
     #[cfg(windows)]
     check_windows_output_path(path).map_err(PublicationError::Stage)?;
@@ -130,7 +139,7 @@ pub(crate) fn publish_new_file(path: &Path, bytes: &[u8]) -> Result<(), Publicat
             Err(error) => return Err(PublicationError::Stage(error)),
         };
         let temporary = TempSibling(staging);
-        let written = fd.write_all(bytes).and_then(|_| fd.sync_all());
+        let written = write(&mut fd).and_then(|_| fd.sync_all());
         // Release the file before the cleanup guard may unlink it, also
         // on a short write/sync error.
         drop(fd);
@@ -141,7 +150,11 @@ pub(crate) fn publish_new_file(path: &Path, bytes: &[u8]) -> Result<(), Publicat
 }
 
 pub(crate) fn publish_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    publish_new_file(path, bytes).map_err(|error| match error {
+    publish_new_file(path, bytes).map_err(publication_message)
+}
+
+pub(crate) fn publication_message(error: PublicationError) -> String {
+    match error {
         PublicationError::MissingName => "exact output must name a new file".into(),
         PublicationError::Stage(e) => describe_output_io("cannot stage exact output", &e),
         PublicationError::Complete(e) => {
@@ -157,7 +170,7 @@ pub(crate) fn publish_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
         PublicationError::NoStage => {
             "could not reserve exclusive temporary storage near exact output".into()
         }
-    })
+    }
 }
 
 const NOT_WRITABLE: &str = "OUTPUT_NOT_WRITABLE: ";
@@ -199,6 +212,26 @@ impl PublicationError {
     }
 }
 
+/// Reserve a packet once after source validation; publish generated payloads
+/// individually and the index last. This permits bounded-memory producers
+/// without retaining every completed page in a Vec.
+pub(crate) fn reserve_packet_directory(path: &Path) -> io::Result<()> {
+    if path.file_name().is_none() {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "packet needs a new directory name"));
+    }
+    #[cfg(windows)]
+    check_windows_output_path(path)?;
+    check_output_parent(path)?;
+    fs::create_dir(path)
+}
+
+pub(crate) fn publish_packet_part(path: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    if !portable_leaf(name) {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "invalid packet filename"));
+    }
+    publish_new_file(&path.join(name), bytes).map_err(PublicationError::into_io)
+}
+
 /// Exclusively reserve the packet destination. Each payload is published
 /// without replacement; the only commit marker is the final atomic index.json.
 /// Consumers must NOT treat directory existence as success. A crash or error
@@ -232,12 +265,11 @@ pub(crate) fn publish_new_directory(path: &Path, files: &[(String, Vec<u8>)]) ->
             "packet must contain exactly one index.json",
         )
     })?;
-    check_output_parent(path)?;
-    fs::create_dir(path)?;
+    reserve_packet_directory(path)?;
     for (name, bytes) in files.iter().filter(|(name, _)| name != "index.json") {
-        publish_new_file(&path.join(name), bytes).map_err(PublicationError::into_io)?;
+        publish_packet_part(path, name, bytes)?;
     }
-    publish_new_file(&path.join("index.json"), index).map_err(PublicationError::into_io)
+    publish_packet_part(path, "index.json", index)
 }
 
 #[cfg(test)]
@@ -269,6 +301,26 @@ mod tests {
             ("施工图-屋顶.svg".into(), vec![value; 256]),
             ("sheet.dxf".into(), vec![value; 1024]),
         ]
+    }
+
+    #[test]
+    fn streamed_file_publishes_only_after_success_and_never_clobbers() {
+        let root = TestDir::new();
+        let path = root.0.join("building.json");
+        let failed = publish_new_file_with(&path, |fd| {
+            fd.write_all(b"partial")?;
+            Err(io::Error::new(ErrorKind::InvalidData, "encoder failed"))
+        });
+        assert!(matches!(failed, Err(PublicationError::Complete(_))));
+        assert!(!path.exists());
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 0);
+        assert!(publish_new_file_with(&path, |fd| fd.write_all(b"complete")).is_ok());
+        assert!(matches!(
+            publish_new_file_with(&path, |fd| fd.write_all(b"replacement")),
+            Err(PublicationError::Link(err)) if err.kind() == ErrorKind::AlreadyExists
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"complete");
+        assert_eq!(fs::read_dir(&root.0).unwrap().count(), 1);
     }
 
     #[test]

@@ -21,8 +21,12 @@ use tomo_nurbs::brep::v2::{
 };
 
 pub const REVIEWED_DXF_SCHEMA: &str = "tomo.dxf-reviewed-import/1";
-/// Independent input/checkpoint/output limits for the reviewed exchange route.
+/// Existing Web review carrier budget; large source files use the native
+/// local-file entry points rather than widening the browser reply.
 pub const MAX_REVIEWED_DXF_BYTES: usize = 8 * 1024 * 1024;
+const MAX_REVIEWED_DXF_EVIDENCE_BYTES: usize = 2 * 1024 * 1024;
+/// Independent native checkpoint capacity, not a DXF source or IPC limit.
+pub const MAX_REVIEWED_DXF_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReviewedDxfError {
@@ -142,20 +146,54 @@ pub fn prepare_reviewed_dxf(
     if source.is_empty() || source.len() > MAX_REVIEWED_DXF_BYTES {
         return Err(ReviewedDxfError::InputBudget);
     }
+    prepare_reviewed_geometry(source, units, MAX_REVIEWED_DXF_BYTES)
+}
+
+/// Large native file review with the same exact candidate and source ledger
+/// as Web. The DXF profile owns source limits; the checkpoint is independent.
+pub fn prepare_reviewed_dxf_local_file(
+    source: &[u8],
+    units: ExactDxfUnitPolicy,
+) -> Result<ReviewedDxfCandidate, ReviewedDxfError> {
+    prepare_reviewed_geometry(source, units, MAX_REVIEWED_DXF_CHECKPOINT_BYTES)
+}
+
+fn prepare_reviewed_geometry(
+    source: &[u8],
+    units: ExactDxfUnitPolicy,
+    max_checkpoint_bytes: usize,
+) -> Result<ReviewedDxfCandidate, ReviewedDxfError> {
     let (report, excluded_blocks) = inspect_exact_dxf_for_review(source, units)?;
-    let (candidate, _) = compile_candidate(source.len(), report, excluded_blocks, false)?;
+    let (candidate, _) =
+        compile_candidate(source.len(), report, excluded_blocks, false, max_checkpoint_bytes)?;
     Ok(candidate)
 }
 
-/// The CLI's opt-in source-audit route. One profile traversal feeds the
-/// same candidate compiler as the geometry-only review without reparsing.
+/// Small reviewed-source carrier used by existing Web/desktop sessions.
 pub fn prepare_reviewed_dxf_with_source_evidence(
+    source: &[u8],
+    units: ExactDxfUnitPolicy,
+) -> Result<ReviewedDxfSourceEvidence<'_>, ReviewedDxfError> {
+    if source.len() > MAX_REVIEWED_DXF_EVIDENCE_BYTES {
+        return Err(DxfSourceAuditError::Limit.into());
+    }
+    compile_reviewed_evidence(
+        source,
+        inspect_reviewed_with_source_evidence(source, units)?,
+        MAX_REVIEWED_DXF_BYTES,
+    )
+}
+
+/// Opt-in local file review with exact authored source evidence. No browser
+/// transport is expanded; one profile traversal feeds the same compiler.
+pub fn prepare_reviewed_dxf_with_source_evidence_local_file(
     source: &[u8],
     units: ExactDxfUnitPolicy,
 ) -> Result<ReviewedDxfSourceEvidence<'_>, ReviewedDxfError> {
     compile_reviewed_evidence(
         source,
         inspect_reviewed_with_source_evidence(source, units)?,
+        MAX_REVIEWED_DXF_CHECKPOINT_BYTES,
     )
 }
 
@@ -167,6 +205,7 @@ pub fn prepare_dxf_attributed_review(
     compile_reviewed_evidence(
         source,
         inspect_reviewed_attributed_with_source_evidence(source, units)?,
+        MAX_REVIEWED_DXF_CHECKPOINT_BYTES,
     )
 }
 fn compile_reviewed_evidence(
@@ -176,12 +215,13 @@ fn compile_reviewed_evidence(
         Vec<ExactDxfExcludedBlock>,
         DxfSourceAuditV1,
     ),
+    max_checkpoint_bytes: usize,
 ) -> Result<ReviewedDxfSourceEvidence<'_>, ReviewedDxfError> {
     let source_utf8 = std::str::from_utf8(source)
         .map_err(|_| ReviewedDxfError::InvalidBinding("source bytes lost certified UTF-8"))?;
     let exact_traversal_complete = report.complete;
     let (candidate, source_bindings) =
-        compile_candidate(source.len(), report, excluded_blocks, true)?;
+        compile_candidate(source.len(), report, excluded_blocks, true, max_checkpoint_bytes)?;
     Ok(ReviewedDxfSourceEvidence {
         candidate,
         source_utf8,
@@ -196,6 +236,7 @@ fn compile_candidate(
     report: ExactDxfProfileReport,
     excluded_blocks: Vec<ExactDxfExcludedBlock>,
     bind_source: bool,
+    max_checkpoint_bytes: usize,
 ) -> Result<(ReviewedDxfCandidate, Vec<ReviewedDxfSourceBinding>), ReviewedDxfError> {
     let mut entities = Vec::new();
     let mut entity_ids = Vec::new();
@@ -229,7 +270,7 @@ fn compile_candidate(
     let mut session = KernelSessionV2::new("native-dxf")?;
     session.import_entities_atomic_at(0, entities)?;
     let checkpoint = session.export_checkpoint_json()?;
-    if checkpoint.len() > MAX_REVIEWED_DXF_BYTES {
+    if checkpoint.len() > max_checkpoint_bytes {
         return Err(ReviewedDxfError::CheckpointBudget);
     }
     let cold = KernelSessionV2::import_checkpoint_json("native-dxf-cold", &checkpoint)?;

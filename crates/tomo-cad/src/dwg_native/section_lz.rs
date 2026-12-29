@@ -152,7 +152,7 @@ struct PageWriter<'a> {
     committed: bool,
 }
 
-const MAX_SECTION: usize = 64 * 1024 * 1024;
+const MAX_SECTION: usize = super::section_directory::MAX_DECODED_BYTES;
 
 impl<'a> PageWriter<'a> {
     fn new(out: &'a mut Vec<u8>, expected: usize, limit: usize) -> Result<Self> {

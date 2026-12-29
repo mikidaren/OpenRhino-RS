@@ -674,3 +674,108 @@ fn bounded_ifc4_import_indexes_large_certified_relationship_graph() {
         .iter()
         .all(|q| q.native_volume_m3 == Some(0.5)));
 }
+
+#[test]
+fn industrial_ifc_capacity_exports_and_cold_reads_all_native_products() {
+    // Generic 12-floor building inventory, not a byte-padding fixture. Every
+    // component contributes its own exact closed solid, location, quantities,
+    // semantic class, physical material, and assigned presentation layer.
+    const PER_FLOOR: usize = 1024;
+    const FLOORS: usize = 12;
+    const N: usize = PER_FLOOR * FLOORS;
+    let mut m = model(Plane::xy());
+    m.occurrences.clear();
+    let storey = m.spatial.pop().unwrap();
+    for floor in 0..FLOORS {
+        let n = 100_000 + floor as u64 * 2;
+        m.spatial.push(Ifc4Spatial {
+            id: format!("storey-{floor}"),
+            uuid: u(n),
+            name: format!("Level {floor:02}"),
+            aggregation_uuid: u(n + 1),
+            world_frame: Plane {
+                origin: Vec3::new(0., 0., floor as f64 * 4.),
+                ..Plane::xy()
+            },
+            ..storey.clone()
+        });
+    }
+    let mut bodies = Vec::with_capacity(N);
+    for i in 0..N {
+        let floor = i / PER_FLOOR;
+        let slot = i % PER_FLOOR;
+        let pos = Plane {
+            origin: Vec3::new(
+                ((slot % 32) * 5) as f64 + 0.125,
+                ((slot / 32) * 5) as f64 + 0.25,
+                (floor * 4) as f64 + 0.125,
+            ),
+            ..Plane::xy()
+        };
+        let (class, name, w, d, h) = match slot % 4 {
+            0 => (Ifc4ElementClass::Wall, "外围护混凝土墙构件", 3., 0.25, 2.5),
+            1 => (Ifc4ElementClass::Column, "主体结构钢筋混凝土柱", 0.5, 0.5, 3.),
+            2 => (Ifc4ElementClass::Beam, "承重结构预制混凝土梁", 4., 0.5, 0.75),
+            _ => (Ifc4ElementClass::Slab, "标准楼层预制混凝土板", 4., 4., 0.25),
+        };
+        let id = BodyId(format!("structural-{i:05}"));
+        bodies.push(
+            create_box(id.clone(), RigidPlacement::try_from(pos).unwrap(), w, d, h).unwrap(),
+        );
+        let n = 1_000_000 + i as u64 * 5;
+        m.occurrences.push(Ifc4Occurrence {
+            body_id: id,
+            uuid: u(n),
+            name: format!("{name} / Level {floor:02} Grid {slot:04}"),
+            storey_id: format!("storey-{floor}"),
+            containment_uuid: u(n + 1),
+            class,
+            layer: Some(Ifc4Layer {
+                id: format!("layer-{floor}"),
+                name: format!("Structural level {floor:02}"),
+                identifier: Some(format!("STRUCT-L{floor:02}")),
+            }),
+            material: Some(Ifc4MaterialBinding {
+                material_id: "brick".into(),
+                relation_uuid: u(n + 2),
+            }),
+            quantity: Some(Ifc4QuantityRequest {
+                set_uuid: u(n + 3),
+                relation_uuid: u(n + 4),
+                volume: true,
+                surface_area: true,
+            }),
+        });
+    }
+    let started = std::time::Instant::now();
+    let exported = write_ifc4(&m, &bodies.iter().collect::<Vec<_>>()).unwrap();
+    let export_ms = started.elapsed().as_millis();
+    let bytes = exported.text.len();
+    assert!(bytes > 25_000_000, "actual SPF is {bytes} bytes");
+    assert_eq!(exported.occurrences.len(), N);
+    drop(exported.occurrences);
+    drop(bodies);
+
+    let started = std::time::Instant::now();
+    let admitted = prepare_ifc_local_file_source(exported.text).unwrap();
+    assert_eq!(admitted.source_format(), IfcSourceSchema::Ifc4);
+    assert_eq!(admitted.model().occurrences.len(), N);
+    assert_eq!(admitted.source_products().len(), N);
+    assert_eq!(admitted.quantities().len(), N);
+    assert_eq!(admitted.revision(), 1);
+    let classes = admitted.model().occurrences.iter().fold([0; 4], |mut counts, o| {
+        counts[match o.class {
+            Ifc4ElementClass::Wall => 0,
+            Ifc4ElementClass::Column => 1,
+            Ifc4ElementClass::Beam => 2,
+            Ifc4ElementClass::Slab => 3,
+            _ => panic!("unexpected exchanged class"),
+        }] += 1;
+        counts
+    });
+    assert_eq!(classes, [N / 4; 4]);
+    eprintln!(
+        "industrial_ifc_capacity products={N} spf_bytes={bytes} checkpoint_bytes={} export_ms={export_ms} cold_import_ms={}",
+        admitted.checkpoint().len(), started.elapsed().as_millis()
+    );
+}

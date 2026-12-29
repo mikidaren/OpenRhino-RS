@@ -17,13 +17,13 @@ use std::{
 use tomo_nurbs::brep::v2::{command::EntityIdV2, session::KernelSessionV2};
 
 const MAX_MAPPING_BYTES: usize = 64 * 1024;
-const MAX_MODEL_MAPPING_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MODEL_MAPPING_BYTES: usize = 64 * 1024 * 1024;
 const MAX_MODEL_OCCURRENCES: usize = tomo_cad::ifc4::MAX_IFC4_PRODUCTS;
-// Existing native root traversal bounds one root; do not pass the full
-// exchange document capacity as a single-root query limit.
-const MAX_ROOT_LEAVES: usize = 4096;
+// Use the native batched query capacity, not its small interactive single-root
+// budget. One indexed traversal covers the model's ordered root instances.
+const MAX_ROOT_LEAVES: usize = 32_768;
 const MAX_BODY_ID_BYTES: usize = 255;
-const MAX_IFC_BYTES: usize = 16 * 1024 * 1024;
+const MAX_IFC_BYTES: usize = tomo_cad::ifc4::MAX_IFC4_SPF_BYTES;
 const MAPPING_SCHEMA: &str = "tomo.ifc-exact-mapping/1";
 
 #[derive(Deserialize)]
@@ -328,32 +328,32 @@ fn resolve_block_exchange(
         .iter()
         .map(|o| (o.id.0.as_str(), o))
         .collect::<BTreeMap<_, _>>();
-    let mut actual = BTreeMap::new();
-    for root in graph
+    let roots = graph
         .instances
         .iter()
         .filter(|i| matches!(i.owner, DocumentOwnerV2::Model))
-    {
-        let leaves = session
-            .resolve_document_occurrence_leaves(&root.id, MAX_ROOT_LEAVES)
-            .map_err(|e| format!("IFC exact occurrence placement: {e}"))?;
-        for leaf in leaves {
-            let object = objects
-                .get(leaf.object_id.0.as_str())
-                .ok_or("native occurrence object missing")?;
-            if !matches!(&object.geometry, DocumentGeometryV2::DefinitionEntity { entity } if entity.body().is_some()) {
-                return Err("IFC occurrence is not a native B-Rep body".into());
-            }
-            let key = (
-                leaf.instance_path
-                    .iter()
-                    .map(|p| p.0.clone())
-                    .collect::<Vec<_>>(),
-                leaf.object_id.0.clone(),
-            );
-            if actual.insert(key, leaf).is_some() || actual.len() > MAX_MODEL_OCCURRENCES {
-                return Err("duplicate or over-budget native IFC occurrence".into());
-            }
+        .map(|i| i.id.clone())
+        .collect::<Vec<_>>();
+    let leaves = session
+        .resolve_document_occurrence_leaves_batch(&roots, MAX_ROOT_LEAVES)
+        .map_err(|e| format!("IFC exact occurrence placement: {e}"))?;
+    let mut actual = BTreeMap::new();
+    for leaf in leaves {
+        let object = objects
+            .get(leaf.object_id.0.as_str())
+            .ok_or("native occurrence object missing")?;
+        if !matches!(&object.geometry, DocumentGeometryV2::DefinitionEntity { entity } if entity.body().is_some()) {
+            return Err("IFC occurrence is not a native B-Rep body".into());
+        }
+        let key = (
+            leaf.instance_path
+                .iter()
+                .map(|p| p.0.clone())
+                .collect::<Vec<_>>(),
+            leaf.object_id.0.clone(),
+        );
+        if actual.insert(key, leaf).is_some() || actual.len() > MAX_MODEL_OCCURRENCES {
+            return Err("duplicate or over-budget native IFC occurrence".into());
         }
     }
     let mut used = BTreeSet::new();
@@ -417,29 +417,33 @@ fn resolve_factorized_exchange(
         .iter()
         .map(|o| (o.id.0.as_str(), o))
         .collect::<BTreeMap<_, _>>();
-    let mut actual = BTreeMap::new();
-    for root in graph
+    let roots = graph
         .instances
         .iter()
         .filter(|i| matches!(i.owner, DocumentOwnerV2::Model))
-    {
-        for leaf in session
-            .resolve_document_occurrence_factors(&root.id, MAX_ROOT_LEAVES)
-            .map_err(|e| e.to_string())?
-        {
-            let key = (
-                leaf.instance_path
-                    .iter()
-                    .map(|p| p.0.clone())
-                    .collect::<Vec<_>>(),
-                leaf.object_id.0.clone(),
-            );
-            if actual.insert(key, leaf).is_some() || actual.len() > MAX_MODEL_OCCURRENCES {
-                return Err("duplicate or over-budget logical native IFC occurrence".into());
-            }
+        .map(|i| i.id.clone())
+        .collect::<Vec<_>>();
+    let leaves = session
+        .resolve_document_occurrence_factors_batch(&roots, MAX_ROOT_LEAVES)
+        .map_err(|e| e.to_string())?;
+    let mut actual = BTreeMap::new();
+    for leaf in leaves {
+        let key = (
+            leaf.instance_path
+                .iter()
+                .map(|p| p.0.clone())
+                .collect::<Vec<_>>(),
+            leaf.object_id.0.clone(),
+        );
+        if actual.insert(key, leaf).is_some() || actual.len() > MAX_MODEL_OCCURRENCES {
+            return Err("duplicate or over-budget logical native IFC occurrence".into());
         }
     }
-    let mut result = Vec::new();
+    let products = m.mapping.occurrences.iter()
+        .map(|p| (p.body_id.0.as_str(), p)).collect::<BTreeMap<_, _>>();
+    let storeys = m.mapping.spatial.iter()
+        .map(|s| (s.id.as_str(), s)).collect::<BTreeMap<_, _>>();
+    let mut result = Vec::with_capacity(m.source_occurrences.len() + m.logical_openings.len());
     let mut factors = BTreeMap::new();
     let mut ids = BTreeSet::new();
     let frame = |matrix: [[f64; 4]; 4]| -> CliResult<Plane> {
@@ -472,17 +476,9 @@ fn resolve_factorized_exchange(
             return Err("logical native body missing".into());
         };
         let body = entity.body().ok_or("logical native body missing")?;
-        let product = m
-            .mapping
-            .occurrences
-            .iter()
-            .find(|p| p.body_id.0 == binding.body_id)
+        let product = products.get(binding.body_id.as_str())
             .ok_or("logical IFC body not mapped")?;
-        let storey = m
-            .mapping
-            .spatial
-            .iter()
-            .find(|s| s.id == product.storey_id)
+        let storey = storeys.get(product.storey_id.as_str())
             .ok_or("logical IFC storey not mapped")?;
         let mut chain = leaf
             .instance_metre_transforms
@@ -512,20 +508,12 @@ fn resolve_factorized_exchange(
         let actual = session
             .body(&tomo_nurbs::brep::v2::command::EntityIdV2(id.0.clone()))
             .map_err(|e| e.to_string())?;
-        let product = m
-            .mapping
-            .occurrences
-            .iter()
-            .find(|p| p.body_id == *id)
+        let product = products.get(id.0.as_str())
             .ok_or("logical cutter geometry mapping missing")?;
         if product.class != tomo_cad::ifc4::Ifc4ElementClass::BuildingElementProxy {
             return Err("logical cutter local geometry check requires neutral proxy role".into());
         }
-        let storey = m
-            .mapping
-            .spatial
-            .iter()
-            .find(|s| s.id == product.storey_id)
+        let storey = storeys.get(product.storey_id.as_str())
             .ok_or("logical cutter storey missing")?;
         let mut local = actual.clone();
         local.placement = RigidPlacement::try_from(storey.world_frame)
@@ -554,8 +542,10 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         Err(e) if e.kind() == ErrorKind::NotFound => (),
         Err(e) => return Err(e.to_string()),
     }
-    let text = read_limited_utf8(Path::new(x.required("--mapping")?), MAX_MODEL_MAPPING_BYTES)?;
-    let Unique(v) = serde_json::from_str::<Unique>(&text).map_err(|e| e.to_string())?;
+    let Unique(v) = {
+        let text = read_limited_utf8(Path::new(x.required("--mapping")?), MAX_MODEL_MAPPING_BYTES)?;
+        serde_json::from_str::<Unique>(&text).map_err(|e| e.to_string())?
+    };
     if !v.is_object()
         || !named_model_n(&v["mapping"], 1, MAX_MODEL_OCCURRENCES)
         || !named_rows(&v["profiles"], MAX_MODEL_OCCURRENCES)
@@ -572,7 +562,9 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
     if m.schema != "tomo.ifc-exact-model-mapping/1" {
         return Err("unsupported mixed IFC mapping schema".into());
     }
-    let session = crate::exact_io::load_selected_checkpoint(x.path)?;
+    let session = crate::exact_io::load_selected_checkpoint_with_limit(
+        x.path, tomo_cad::ifc4::MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES,
+    )?;
     if m.expected_revision != session.revision() {
         return Err("IFC model revision mismatch".into());
     }
@@ -604,12 +596,9 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         .iter()
         .map(|b| (b.id.0.as_str(), b))
         .collect::<std::collections::BTreeMap<_, _>>();
+    let logical_cutter_ids: BTreeSet<_> = m.logical_openings.iter().map(|o| o.cutter_body_id.0.as_str()).collect();
     if session.entities().any(|(id, _)| {
-        expanded_bodies.contains_key(id.0.as_str())
-            && !m
-                .logical_openings
-                .iter()
-                .any(|o| o.cutter_body_id.0 == id.0)
+        expanded_bodies.contains_key(id.0.as_str()) && !logical_cutter_ids.contains(id.0.as_str())
     }) {
         return Err("IFC occurrence exchange id collides with a live source body".into());
     }
@@ -622,7 +611,7 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
             .map_err(|e| e.to_string())
     };
     let mut selected = BTreeSet::new();
-    let mut bodies = Vec::new();
+    let mut bodies = Vec::with_capacity(m.mapping.occurrences.len());
     for p in &m.mapping.occurrences {
         if !selected.insert(p.body_id.0.clone()) {
             return Err("duplicate source occurrence".into());
@@ -674,7 +663,7 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
         &m.fills,
     )
     .map_err(|e| e.to_string())?;
-    if result.text.len() > tomo_cad::ifc4::MAX_IFC4_SPF_BYTES {
+    if result.text.is_empty() || result.text.len() > MAX_IFC_BYTES {
         return Err("IFC output byte cap".into());
     }
     let planar_profile = m
@@ -693,6 +682,7 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
     {
         return Err("mixed IFC cold source occupancy mismatch".into());
     }
+    drop(cold);
     if let Some(factors) = original_factors {
         let (text, count) = tomo_cad::ifc4::compose_factorized_logical_exchange_with_openings(
             &result,
@@ -702,6 +692,9 @@ pub(super) fn run_model(args: &[String]) -> CliResult<Value> {
             &m.logical_openings,
         )
         .map_err(|e| e.to_string())?;
+        if text.is_empty() || text.len() > MAX_IFC_BYTES {
+            return Err("IFC output byte cap".into());
+        }
         publish_new(output, text.as_bytes())?;
         return Ok(
             json!({"ok":true,"command":"ifc export-model","scope":"explicit_factorized_logical_native_occurrences","complete_scene_export":true,

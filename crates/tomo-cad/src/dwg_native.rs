@@ -201,6 +201,17 @@ pub enum DwgNativeError {
     Checksum(&'static str),
     ResourceLimit,
 }
+// Whole drawing intake is distinct from per-page decompression or geometry
+// expansion. The limits apply to public unprotected data, not admission checks.
+pub const MAX_DWG_SOURCE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_LOGICAL_OBJECT_BYTES: usize = 128 * 1024 * 1024;
+const MAX_LOGICAL_HANDLES_BYTES: usize = 16 * 1024 * 1024;
+const MAX_LOGICAL_RECORDS: usize = 512_000;
+// LWPOLYLINE array entries and SPLINE scalar data cost actual decoded work,
+// independently of compact source encodings. Do not charge a per-drawing
+// 32k cap against ordinary drawings made up of many moderate entities.
+const MAX_LOGICAL_ARRAY_VALUES: usize = 16_000_000;
+
 type R<T> = Result<T, DwgNativeError>;
 use DwgNativeError::{Malformed as Bad, Unsupported as Uns};
 struct Read<'a> {
@@ -974,13 +985,11 @@ fn decode_records(
     inventory: bool,
 ) -> R<PlainDwgRecordInventory> {
     let mut excluded = Vec::new();
-    const MAX_BYTES: usize = 16 * 1024 * 1024;
-    const MAX_COUNT: usize = 32768;
-    if records.len() > MAX_COUNT {
+    if records.len() > MAX_LOGICAL_RECORDS {
         return Err(DwgNativeError::ResourceLimit);
     }
     let mut total_bytes = 0;
-    let mut vertices = 32768;
+    let mut vertices = MAX_LOGICAL_ARRAY_VALUES;
     let mut handles = BTreeSet::new();
     let mut layers = BTreeMap::new();
     let mut excluded_layers = BTreeSet::new();
@@ -991,7 +1000,7 @@ fn decode_records(
         }
         total_bytes = usize::checked_add(total_bytes, rec.bytes.len())
             .ok_or(DwgNativeError::ResourceLimit)?;
-        if total_bytes > MAX_BYTES {
+        if total_bytes > MAX_LOGICAL_OBJECT_BYTES {
             return Err(DwgNativeError::ResourceLimit);
         }
         if rec.handle == 0 || !handles.insert(rec.handle) {

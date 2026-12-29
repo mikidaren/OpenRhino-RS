@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
-    command::{EntityIdV2, KernelCommandV2},
+    command::{EntityIdV2, KernelCommandV2, KernelOutputV2},
     session::KernelSessionV2,
     ParameterRange, RigidPlacement,
 };
@@ -242,8 +242,11 @@ fn command(
         },
     })
 }
-/// Capacity of one native atomic entity-import transaction.
+/// Existing application/IPC transaction budget; the local file CLI opts
+/// into the larger and still atomic native geometry transaction below.
 pub const MAX_DWG_REFERENCE_IMPORT_HANDLES: usize = 4096;
+/// The same limit as one exact kernel import transaction.
+pub const MAX_DWG_LOCAL_REFERENCE_IMPORT_HANDLES: usize = 32_768;
 
 /// Explicitly select exact decoded model-space reference curves; prepare
 /// in a private native session and publish one new atomic curve checkpoint.
@@ -256,10 +259,34 @@ pub fn import_dwg_references(
     DwgSourceView::parse(bytes, explicit_units)?.import_selected_references(selected_handles)
 }
 
+/// Headless local file counterpart; does not enlarge the existing shared
+/// desktop/WASM import carrier. Every supplied handle is still required.
+pub fn import_dwg_local_file_references(
+    bytes: &[u8],
+    explicit_units: Option<CadUnits>,
+    selected_handles: &[u64],
+) -> Result<DwgReferenceImport, CadError> {
+    DwgSourceView::parse(bytes, explicit_units)?.import_selected_references_with_limit(
+        selected_handles,
+        MAX_DWG_LOCAL_REFERENCE_IMPORT_HANDLES,
+    )
+}
+
 impl DwgSourceView {
     pub fn import_selected_references(
         self,
         selected_handles: &[u64],
+    ) -> Result<DwgReferenceImport, CadError> {
+        self.import_selected_references_with_limit(
+            selected_handles,
+            MAX_DWG_REFERENCE_IMPORT_HANDLES,
+        )
+    }
+
+    fn import_selected_references_with_limit(
+        self,
+        selected_handles: &[u64],
+        limit: usize,
     ) -> Result<DwgReferenceImport, CadError> {
         let inspection = self.inspection;
         let factor = inspection
@@ -267,17 +294,16 @@ impl DwgSourceView {
             .ok_or_else(|| invalid("DWG physical units unknown; explicit units required"))?
             .to_meters_factor();
         let selected: BTreeSet<_> = selected_handles.iter().copied().collect();
-        if selected.is_empty()
-            || selected.len() != selected_handles.len()
-            || selected.len() > MAX_DWG_REFERENCE_IMPORT_HANDLES
+        if selected.is_empty() || selected.len() != selected_handles.len() || selected.len() > limit
         {
-            return Err(invalid(
-                "select 1..4096 distinct DWG source handles per native atomic import",
-            ));
+            return Err(invalid(format!(
+                "select 1..{limit} distinct DWG source handles per native atomic import"
+            )));
         }
         let mut scratch = KernelSessionV2::new("dwg-source-curve-preparation")
             .map_err(|e| invalid(e.to_string()))?;
-        let mut bindings = Vec::new();
+        let mut bindings = Vec::with_capacity(selected.len());
+        let mut entities = Vec::with_capacity(selected.len());
         let mut rows_by_handle = BTreeMap::new();
         for row in &inspection.rows {
             if selected.contains(&row.source_handle)
@@ -297,9 +323,27 @@ impl DwgSourceView {
             ))
             })?;
             let id = EntityIdV2(format!("dwg-reference-{handle:x}"));
-            scratch
-                .execute(command(curve, id.clone(), factor)?)
+            // Reuse the canonical command preparation, including exact
+            // polyline knots, but never commit a scratch history per curve.
+            let staged = scratch
+                .execute(KernelCommandV2::Preview {
+                    owner: "dwg-reference".into(),
+                    base_revision: 0,
+                    edit: Box::new(command(curve, id.clone(), factor)?),
+                })
                 .map_err(|e| invalid(e.to_string()))?;
+            let KernelOutputV2::Preview { lease, .. } = staged.output else {
+                return Err(invalid(
+                    "DWG native curve preparation did not create a preview",
+                ));
+            };
+            let entity = scratch
+                .preview_entity(&lease, &id)
+                .map_err(|e| invalid(e.to_string()))?
+                .ok_or_else(|| {
+                    invalid("DWG native curve preparation omitted the selected entity")
+                })?;
+            entities.push(entity.clone());
             bindings.push(DwgReferenceBinding {
                 source_handle: handle,
                 source_handle_hex: format!("{handle:x}"),
@@ -308,7 +352,7 @@ impl DwgSourceView {
                 entity_id: id,
             });
         }
-        let entities = scratch.entities().map(|(_, e)| e.clone()).collect();
+        drop(scratch);
         let mut session =
             KernelSessionV2::new("dwg-native-reference").map_err(|e| invalid(e.to_string()))?;
         session

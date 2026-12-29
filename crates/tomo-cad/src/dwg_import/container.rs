@@ -2,7 +2,7 @@
 //! R2004/R2010/R2013/R2018 (AC1018/AC1024/AC1027/AC1032), and R2007 (AC1021).
 //! Implements the publicly documented Open Design Specification for .dwg files.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use super::bits::DwgRelease;
 use super::lz::{decompress_ac18, decompress_ac21, rs_deinterleave};
@@ -11,7 +11,7 @@ const MAX_SECTION_BYTES: usize = 256 * 1024 * 1024;
 const SYS_PAGE_MAP_TYPE: u32 = 0x4163_0e3b;
 const SYS_SECTION_MAP_TYPE: u32 = 0x4163_003b;
 
-pub(crate) struct UnpackedDwg {
+pub(crate) struct UnpackedDwg<'a> {
     pub(crate) release: DwgRelease,
     pub(crate) maint_version: u8,
     pub(crate) version_code: &'static str,
@@ -19,7 +19,7 @@ pub(crate) struct UnpackedDwg {
     pub(crate) header: Vec<u8>,
     pub(crate) classes: Vec<u8>,
     pub(crate) handles: Vec<u8>,
-    pub(crate) objects: Vec<u8>,
+    pub(crate) objects: Cow<'a, [u8]>,
     pub(crate) template: Vec<u8>,
     pub(crate) warnings: Vec<String>,
 }
@@ -80,7 +80,7 @@ fn unmask_data_page_header(raw: &[u8], file_offset: usize) -> [u8; 32] {
     out
 }
 
-pub(crate) fn unpack_dwg(bytes: &[u8]) -> Result<UnpackedDwg, String> {
+pub(crate) fn unpack_dwg(bytes: &[u8]) -> Result<UnpackedDwg<'_>, String> {
     let (release, version_code) = DwgRelease::from_signature(bytes)
         .ok_or_else(|| "Unrecognized DWG version signature.".to_string())?;
     let codepage = u16_le(bytes, 0x13);
@@ -96,13 +96,13 @@ pub(crate) fn unpack_dwg(bytes: &[u8]) -> Result<UnpackedDwg, String> {
 }
 
 /// R2000 (AC1015): direct uncompressed section locator table (ODA §3).
-fn unpack_r2000(
-    bytes: &[u8],
+fn unpack_r2000<'a>(
+    bytes: &'a [u8],
     release: DwgRelease,
     maint_version: u8,
     version_code: &'static str,
     codepage: Option<u16>,
-) -> Result<UnpackedDwg, String> {
+) -> Result<UnpackedDwg<'a>, String> {
     let num_records = u32_le(bytes, 0x15).ok_or("truncated R2000 header")? as usize;
     let mut header = Vec::new();
     let mut classes = Vec::new();
@@ -138,7 +138,9 @@ fn unpack_r2000(
         header,
         classes,
         handles,
-        objects: bytes.to_vec(),
+        // R2000 handle offsets are file-relative: borrow the open source
+        // directly rather than copying an entire large drawing.
+        objects: Cow::Borrowed(bytes),
         template: Vec::new(),
         warnings,
     })
@@ -147,7 +149,8 @@ fn unpack_r2000(
 /// Read an R2004+ system section page (20-byte header + optional AC18 LZ77 payload).
 fn read_system_page(bytes: &[u8], file_offset: usize, expected_type: u32) -> Result<Vec<u8>, String> {
     let hdr = bytes
-        .get(file_offset..file_offset + 20)
+        .get(file_offset..)
+        .and_then(|tail| tail.get(..20))
         .ok_or("truncated DWG system section page header")?;
     let page_type = u32_le(hdr, 0).ok_or("truncated page type")?;
     if page_type != expected_type {
@@ -183,13 +186,13 @@ struct Ac18SectionDesc {
 }
 
 /// R2004 / R2010 / R2013 / R2018 (AC1018/AC1024/AC1027/AC1032) container unpacker.
-fn unpack_r2004_family(
-    bytes: &[u8],
+fn unpack_r2004_family<'a>(
+    bytes: &'a [u8],
     release: DwgRelease,
     maint_version: u8,
     version_code: &'static str,
     codepage: Option<u16>,
-) -> Result<UnpackedDwg, String> {
+) -> Result<UnpackedDwg<'a>, String> {
     if bytes.len() < 0x100 {
         return Err("truncated DWG file header (need at least 256 bytes)".into());
     }
@@ -279,12 +282,18 @@ fn unpack_r2004_family(
         }
     }
 
-    let read_named = |name: &str, warnings: &mut Vec<String>| -> Vec<u8> {
+    let read_named = |name: &str, warnings: &mut Vec<String>| -> Result<Vec<u8>, String> {
         let Some(desc) = sections.get(name) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        let target_len = desc.size.min(MAX_SECTION_BYTES);
-        let mut out = vec![0u8; target_len];
+        let target_len = desc.size;
+        if target_len > MAX_SECTION_BYTES {
+            return Err(format!("DWG section {} exceeds size limit", desc.name));
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(target_len)
+            .map_err(|_| format!("cannot allocate DWG section {}", desc.name))?;
+        out.resize(target_len, 0);
         for &(pnum, desc_data_size, data_off) in &desc.pages {
             let Some(&(file_off, _file_sz)) = page_map.get(&pnum) else {
                 continue;
@@ -313,28 +322,28 @@ fn unpack_r2004_family(
                     .min(target_len.saturating_sub(start_off))
                     .min(MAX_SECTION_BYTES);
                 match decompress_ac18(payload, want) {
-                    Ok(v) => v,
+                    Ok(v) => Cow::Owned(v),
                     Err(e) => {
                         warnings.push(format!("Decompress failed for {} page {pnum}: {e}", desc.name));
                         continue;
                     }
                 }
             } else {
-                payload.to_vec()
+                Cow::Borrowed(payload)
             };
             let write_end = start_off.saturating_add(decoded.len()).min(out.len());
             if start_off < write_end {
                 out[start_off..write_end].copy_from_slice(&decoded[..write_end - start_off]);
             }
         }
-        out
+        Ok(out)
     };
 
-    let header = read_named("AcDb:Header", &mut warnings);
-    let classes = read_named("AcDb:Classes", &mut warnings);
-    let handles = read_named("AcDb:Handles", &mut warnings);
-    let objects = read_named("AcDb:AcDbObjects", &mut warnings);
-    let template = read_named("AcDb:Template", &mut warnings);
+    let header = read_named("AcDb:Header", &mut warnings)?;
+    let classes = read_named("AcDb:Classes", &mut warnings)?;
+    let handles = read_named("AcDb:Handles", &mut warnings)?;
+    let objects = read_named("AcDb:AcDbObjects", &mut warnings)?;
+    let template = read_named("AcDb:Template", &mut warnings)?;
 
     if objects.is_empty() {
         return Err("DWG container decoded no AcDb:AcDbObjects section.".into());
@@ -348,20 +357,20 @@ fn unpack_r2004_family(
         header,
         classes,
         handles,
-        objects,
+        objects: Cow::Owned(objects),
         template,
         warnings,
     })
 }
 
 /// R2007 (AC1021): Reed-Solomon RS(255,239)/RS(255,251) + AC21 LZ77 container.
-fn unpack_r2007(
-    bytes: &[u8],
+fn unpack_r2007<'a>(
+    bytes: &'a [u8],
     release: DwgRelease,
     maint_version: u8,
     version_code: &'static str,
     codepage: Option<u16>,
-) -> Result<UnpackedDwg, String> {
+) -> Result<UnpackedDwg<'a>, String> {
     if bytes.len() < 0x480 {
         return Err("truncated R2007 DWG header".into());
     }
@@ -397,7 +406,7 @@ fn unpack_r2007(
     // Attempt R2007 Page Map & Section Map decoding.
     let mut warnings = Vec::new();
     let mut page_map: HashMap<u32, (usize, usize)> = HashMap::new();
-    if let Some(pm_hdr) = bytes.get(page_map_off..page_map_off + 20) {
+    if let Some(pm_hdr) = bytes.get(page_map_off..).and_then(|tail| tail.get(..20)) {
         let decomp = u32_le(pm_hdr, 4).unwrap_or(0) as usize;
         let comp = u32_le(pm_hdr, 8).unwrap_or(0) as usize;
         let factor = ((comp + 250) / 251).max(1);
@@ -445,7 +454,18 @@ fn unpack_r2007(
                         .to_string();
                     p = name_end;
 
-                    let mut sec_buf = vec![0u8; data_size.min(MAX_SECTION_BYTES)];
+                    let wanted = matches!(name.as_str(),
+                        "AcDb:Header" | "AcDb:Classes" | "AcDb:Handles" | "AcDb:AcDbObjects" | "AcDb:Template"
+                    );
+                    let mut sec_buf = Vec::new();
+                    if wanted {
+                        if data_size > MAX_SECTION_BYTES {
+                            return Err(format!("DWG section {name} exceeds size limit"));
+                        }
+                        sec_buf.try_reserve_exact(data_size)
+                            .map_err(|_| format!("cannot allocate DWG section {name}"))?;
+                        sec_buf.resize(data_size, 0);
+                    }
                     for _ in 0..num_pages.min(65_536) {
                         if p + 32 > sm_data.len() {
                             break;
@@ -455,6 +475,9 @@ fn unpack_r2007(
                         let pid = u32_le(&sm_data, p + 16).unwrap_or(0);
                         let p_decomp = u64_le(&sm_data, p + 24).unwrap_or(0) as usize;
                         p += 32;
+                        if !wanted {
+                            continue;
+                        }
                         let Some(&(foff, _)) = page_map.get(&pid) else {
                             continue;
                         };
@@ -499,7 +522,7 @@ fn unpack_r2007(
         header,
         classes,
         handles,
-        objects,
+        objects: Cow::Owned(objects),
         template,
         warnings,
     })

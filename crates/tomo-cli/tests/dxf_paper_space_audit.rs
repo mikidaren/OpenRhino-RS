@@ -107,7 +107,7 @@ fn root_paper_and_layout_only_rows_retain_whitespace_without_model_or_control_da
 }
 
 #[test]
-fn malformed_or_over_budget_ledger_returns_no_partial_report() {
+fn malformed_ledger_returns_no_partial_report() {
     for (source, expected) in [
         ("0\nTEXT\n67\n1\n410\nModel\n".to_string(), "contradictory"),
         ("0\nTEXT\n67\n2\n".to_string(), "invalid model/paper flag"),
@@ -115,7 +115,6 @@ fn malformed_or_over_budget_ledger_returns_no_partial_report() {
             "0\nTEXT\n67\n1\n67\n1\n".to_string(),
             "duplicate scalar group",
         ),
-        ("0\nPOINT\n67\n1\n".repeat(513), "evidence budget"),
     ] {
         let p = Input::new(&source);
         let out = run(&p.0, &["--paper-space"]);
@@ -126,6 +125,37 @@ fn malformed_or_over_budget_ledger_returns_no_partial_report() {
             out.stderr
         );
     }
+}
+
+#[test]
+fn source_pages_pin_bytes_and_cover_paper_ledger_above_legacy_cap() {
+    let mut source = String::new();
+    use std::fmt::Write;
+    for i in 1..=730 {
+        writeln!(source, "0\nTEXT\n5\n{i:X}\n67\n1\n1\n  {i}  ").unwrap();
+    }
+    let p = Input::new(&source);
+    let full = read(run(&p.0, &["--paper-space"]));
+    assert_eq!(full["records"].as_array().unwrap().len(), 730);
+
+    let first = read(run(&p.0, &["--paper-space", "--limit", "650"]));
+    assert_eq!(first["schema"], "tomo.dxf.paper-space-source-page/1");
+    assert_eq!(first["next_offset"], 650);
+    assert_eq!(first["record_count"], 730);
+    let digest = first["source_sha256"].as_str().unwrap();
+    assert_eq!(digest.len(), 64);
+    let tail = read(run(
+        &p.0, &["--paper-space", "--offset", "650", "--limit", "650",
+                "--expect-source-sha256", digest],
+    ));
+    assert!(tail["next_offset"].is_null());
+    assert_eq!(tail["record_count"], 730);
+    let combined: Vec<_> = first["report"]["records"].as_array().unwrap().iter()
+        .chain(tail["report"]["records"].as_array().unwrap()).collect();
+    assert!(combined.into_iter().eq(full["records"].as_array().unwrap()));
+    let stale = run(&p.0, &["--limit", "128", "--expect-source-sha256", "stale"]);
+    assert!(!stale.status.success() && stale.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("SHA-256 mismatch"));
 }
 
 #[test]

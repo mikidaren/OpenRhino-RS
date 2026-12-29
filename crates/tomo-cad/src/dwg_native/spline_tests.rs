@@ -45,8 +45,14 @@ fn bl(w: &mut BitFixture, x: u32) {
     }
 }
 
-fn record(version: DwgVersion, id: u8, p: &Authored) -> Vec<u8> {
-    let mut w = BitFixture::identity(0x24, id);
+fn record(version: DwgVersion, id: u64, p: &Authored) -> Vec<u8> {
+    let mut w = BitFixture::default();
+    w.bit(2, 0);
+    w.bit(8, 0x24);
+    let bytes = id.to_be_bytes();
+    let first = bytes.iter().position(|&v| v != 0).unwrap_or(bytes.len());
+    w.bit(8, (bytes.len() - first) as u64);
+    w.bytes(&bytes[first..]);
     w.bs(0);
     w.bit(1, 0);
     w.bit(2, 2);
@@ -112,13 +118,13 @@ pub(super) fn fit_only(v: DwgVersion, id: u8) -> Vec<u8> {
     p.scenario = 2;
     p.flags = 9;
     p.knot_kind = 0;
-    record(v, id, &p)
+    record(v, u64::from(id), &p)
 }
 
 fn project(v: DwgVersion, id: u8, p: &Authored) -> (Vec<u8>, Vec<u8>, std::ops::Range<usize>) {
     let mut obj = OBJECTS_PREFIX.to_vec();
     let l = add_section(&mut obj, layer(v));
-    let s = add_section(&mut obj, record(v, id, p));
+    let s = add_section(&mut obj, record(v, u64::from(id), p));
     let h = directory(&[&[(16, l), (u64::from(id), s)]]);
     let range = s..obj.len();
     (h, obj, range)
@@ -330,4 +336,114 @@ fn dwg_logical_spline_late_malformed_data_and_budget_abort_atomically() {
             super::super::super::DwgNativeError::ResourceLimit
         ))
     ));
+}
+
+#[test]
+fn dwg_logical_large_spline_inventory_is_complete() {
+    use crate::dwg_native::{
+        read_verified_public_dwg_objects,
+        section_directory::{
+            verify_public_dwg_sections, PublicPageRow, PublicSectionAccess, PublicSectionCodec,
+            PublicSectionRow,
+        },
+        PublicDwgObjectSections,
+    };
+
+    // Distinct, authored rational spline control nets, not a padded carrier.
+    // Use a larger optional run to verify the industrial 96 MiB working set.
+    let curve_count = if std::env::var_os("TOMO_DWG_LARGE_LOGICAL_PRESSURE").is_some() {
+        5500
+    } else {
+        1024
+    };
+    let controls = 480usize;
+    let mut authored = rational_bezier();
+    authored.knots = [2.; 3]
+        .into_iter()
+        .chain((3..controls).map(|i| i as f64))
+        .chain([controls as f64; 3])
+        .collect();
+    authored.weights = (0..controls).map(|i| 0.5 + 0.25 * (i % 5) as f64).collect();
+    let version = DwgVersion::R2018;
+    let mut objects = Vec::with_capacity(curve_count * 20_000);
+    objects.extend_from_slice(&OBJECTS_PREFIX);
+    let layer_start = add_section(&mut objects, layer(version));
+    let mut rows = vec![(16, layer_start)];
+    for i in 0..curve_count {
+        let handle = (i + 1000) as u64;
+        authored.poles = (0..controls)
+            .map(|n| [n as f64 + 2., 2.25 + i as f64, 3.25 + (n % 23) as f64])
+            .collect();
+        rows.push((
+            handle,
+            add_section(&mut objects, record(version, handle, &authored)),
+        ));
+    }
+    let page_rows = rows.chunks(128).collect::<Vec<_>>();
+    let handles = directory(&page_rows);
+    assert!(objects.len() > 16 * 1024 * 1024);
+    if curve_count == 5500 {
+        assert!(objects.len() >= 96 * 1024 * 1024);
+    }
+    let object_bytes = objects.len();
+    objects.extend_from_slice(&handles);
+    let mut pages = Vec::new();
+    for (section, start, len) in [(1, 0, object_bytes), (2, object_bytes, handles.len())] {
+        for offset in (0..len).step_by(1024 * 1024) {
+            let bytes = (len - offset).min(1024 * 1024) as u64;
+            pages.push(PublicPageRow {
+                id: pages.len() as u32 + 1,
+                section,
+                stored_offset: (start + offset) as u64,
+                stored_len: bytes,
+                logical_offset: offset as u64,
+                decoded_len: bytes,
+                access: PublicSectionAccess::Plain,
+                codec: PublicSectionCodec::Stored,
+            });
+        }
+    }
+    let started = std::time::Instant::now();
+    let verified = verify_public_dwg_sections(
+        version,
+        PublicSectionAccess::Plain,
+        &objects,
+        &[
+            PublicSectionRow {
+                id: 1,
+                decoded_len: object_bytes as u64,
+            },
+            PublicSectionRow {
+                id: 2,
+                decoded_len: handles.len() as u64,
+            },
+        ],
+        &pages,
+    )
+    .unwrap();
+    verified.require_packed_payload().unwrap();
+    let read = read_verified_public_dwg_objects(
+        &verified,
+        PublicDwgObjectSections {
+            handles: 2,
+            objects: 1,
+            source_insunits: Some(6),
+        },
+        DwgUnitsPolicy::RequireInsunits,
+    )
+    .unwrap();
+    assert_eq!(read.objects.len(), curve_count + 1);
+    assert_eq!(read.selected.entities.len(), curve_count);
+    assert_eq!(read.selected.layers.len(), 1);
+    let last = read.selected.entities.last().unwrap();
+    assert_eq!(last.source.handle, (curve_count + 999) as u64);
+    let [Curve3D::NurbsCurve { curve }] = last.curves.as_slice() else {
+        panic!("native rational spline lost its exact representation");
+    };
+    assert_eq!(curve.control_points.len(), controls);
+    assert_eq!(curve.control_points[0].pos.y, 1.25 + curve_count as f64);
+    eprintln!(
+        "verified public DWG: {} source bytes, {curve_count} exact splines, {} control points, {:.3}s verify+read",
+        objects.len(), curve_count * controls, started.elapsed().as_secs_f64()
+    );
 }

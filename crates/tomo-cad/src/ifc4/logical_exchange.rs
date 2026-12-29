@@ -129,6 +129,8 @@ pub fn compose_factorized_logical_exchange_with_openings(
         .iter()
         .map(|r| (&r.source_body_id, r))
         .collect::<BTreeMap<_, _>>();
+    let occurrences = model.occurrences.iter().map(|p| (&p.body_id, p)).collect::<BTreeMap<_, _>>();
+    let spatial = model.spatial.iter().map(|s| (s.id.as_str(), s)).collect::<BTreeMap<_, _>>();
     let mut used = BTreeSet::new();
     let mut guids = BTreeSet::new();
     let mut drop = BTreeSet::new();
@@ -142,7 +144,9 @@ pub fn compose_factorized_logical_exchange_with_openings(
         });
     }
     let mut replace = BTreeMap::new();
-    let mut w = Spf::resume_generated(&local.text, doc.rows.len())?;
+    let original = local.text.strip_suffix(spf::FOOTER)
+        .ok_or(Ifc4Error::Invalid("invalid generated IFC footer"))?;
+    let mut w = Spf::continuation(original.len(), doc.rows.len());
     // Explicit nominal elevation is redundant to the actual placement, but
     // useful for standard BIM clients. It is source metadata, not a survey.
     let storeys = model
@@ -179,15 +183,11 @@ pub fn compose_factorized_logical_exchange_with_openings(
             let r = receipts
                 .get(id)
                 .ok_or(Ifc4Error::Invalid("logical body not present"))?;
-            let p = model
-                .occurrences
-                .iter()
-                .find(|p| &p.body_id == id)
+            let p = occurrences
+                .get(id)
                 .ok_or(Ifc4Error::Invalid("logical body model missing"))?;
-            let storey = model
-                .spatial
-                .iter()
-                .find(|s| s.id == p.storey_id)
+            let storey = spatial
+                .get(p.storey_id.as_str())
                 .ok_or(Ifc4Error::Invalid("logical storey missing"))?;
             let row = &doc.rows[&r.product_row];
             let placement = rf(&row.args[5])?;
@@ -400,9 +400,15 @@ pub fn compose_factorized_logical_exchange_with_openings(
             }
         }
     }
-    let full = w.finish();
+    // Do not hold the first parsed tree, a full combined copy and a second
+    // parsed tree simultaneously for a large exchange.
+    std::mem::drop(doc);
+    std::mem::drop(placements);
+    let suffix = w.finish();
     let mut out = String::new();
-    for line in full.lines() {
+    out.try_reserve_exact(original.len() + suffix.len())
+        .map_err(|_| Ifc4Error::ResourceLimit)?;
+    for line in original.lines() {
         let row = line
             .strip_prefix('#')
             .and_then(|x| x.split_once('='))
@@ -410,13 +416,21 @@ pub fn compose_factorized_logical_exchange_with_openings(
         if row.is_some_and(|n| drop.contains(&n)) {
             continue;
         }
-        out.push_str(
-            row.and_then(|n| replace.get(&n))
-                .map(String::as_str)
-                .unwrap_or(line),
-        );
+        let emitted = row.and_then(|n| replace.get(&n)).map_or(line, String::as_str);
+        if out.len() + emitted.len() + 1 + suffix.len() > MAX_IFC4_SPF_BYTES {
+            return Err(Ifc4Error::ResourceLimit);
+        }
+        if out.len() + emitted.len() + 1 + suffix.len() > out.capacity() {
+            let end = out.len() + emitted.len() + 1 + suffix.len();
+            let capacity = out.capacity().saturating_mul(2).min(MAX_IFC4_SPF_BYTES).max(end);
+            out.try_reserve_exact(capacity - out.len()).map_err(|_| Ifc4Error::ResourceLimit)?;
+        }
+        out.push_str(emitted);
         out.push('\n');
     }
+    out.push_str(&suffix);
+    std::mem::drop(replace);
+    std::mem::drop(suffix);
     parse_spf(&out)?;
     Ok((out, groups.len()))
 }
