@@ -434,7 +434,9 @@ export default function CommandBar({
     }
     // The draft belongs to the cancelled step, not to the next idle Enter.
     // Test the old value first: a draft-only Esc must not cancel a pending pick.
-    if (interactiveSession) cancelInteractive();
+    if (interactiveSession) {
+      if (!valueRef.current.trim()) cancelInteractive();
+    }
     else if (activePrompt || !valueRef.current.trim()) onCancelPrompt();
     setDraft("");
     setHighlight(-1);
@@ -497,7 +499,7 @@ export default function CommandBar({
   };
 
   const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (disabled) return;
+    if (disabled || (typeof document !== "undefined" && document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])'))) return;
     const ime = isCommandImeKey(e.nativeEvent);
     // While a native editable input is composing, Enter/Space/Esc belong to
     // the IME. In the Windows English field those keys go to the CAD command.
@@ -1057,6 +1059,7 @@ export default function CommandBar({
                     e.preventDefault();
                     if (e.button === 0) run(spec.name);
                   }}
+                  onClick={() => run(spec.name)}
                 >
                   <span className="command-suggest-item__name">
                     {highlightedName(spec.name, firstToken)}
@@ -1083,7 +1086,7 @@ export default function CommandBar({
           type="button"
           className="command-bar__repeat"
           disabled={disabled || !lastCommand}
-          onClick={onRepeatLast}
+          onClick={(e) => { e.currentTarget.blur(); onRepeatLast(); }}
           title={lastCommand ? `${tr("command.repeatTitlePrefix", "Repeat")} ${lastCommand} (Enter/Space)` : tr("command.noPrevious", "No previous command")}
         >
           <History size={12} />
@@ -1095,7 +1098,7 @@ export default function CommandBar({
           className="command-bar__icon-btn command-bar__expand-btn"
           aria-expanded={expanded}
           title={expanded ? tr("command.showFewerLines", "Show fewer history lines (2)") : tr("command.showMoreLines", "Show more history lines (6)")}
-          onClick={historyDisclosure?.toggle ?? (() => setExpanded(v => !v))}
+          onClick={(e) => { e.currentTarget.blur(); (historyDisclosure?.toggle ?? (() => setExpanded(v => !v)))(); }}
           style={iconBtnStyle}
         >
           {expanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
@@ -1105,7 +1108,7 @@ export default function CommandBar({
           className="command-bar__icon-btn command-bar__clear-btn"
           disabled={disabled || !onClearLogs || logs.length === 0}
           title={tr("command.clearTitle", "Clear command history")}
-          onClick={onClearLogs}
+          onClick={(e) => { e.currentTarget.blur(); onClearLogs?.(); }}
           style={iconBtnStyle}
         >
           <Trash2 size={14} />

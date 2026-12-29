@@ -61,7 +61,7 @@ export function routeSelection(ports: SelectionPorts, input: SelectionInput): Co
       ? planLastSelection(current, transient, candidates!, lastCreatedIdsRef.current, layersRef.current)
       : planGlobalSelection(current, transient, candidates);
     if (!plan) {
-      log("info", "SelLast: no accessible recent selection. Check hidden or locked objects.");
+      log("info", `${name}: no accessible recent selection. Check hidden or locked objects.`);
       return;
     }
     const { patch, record } = plan;
@@ -82,8 +82,12 @@ export function routeSelection(ports: SelectionPorts, input: SelectionInput): Co
   if (name === "SelCrv") {
     const hidden = new Set(hiddenCurveIdsRef.current);
     const locked = new Set(lockedCurveIdsRef.current);
+    for (const l of layersRef.current) {
+      for (const id of l.layerHidden?.curveIds ?? []) hidden.add(id);
+      for (const id of l.layerLocked?.curveIds ?? []) locked.add(id);
+    }
     const ids = sceneCurvesRef.current
-      .filter((c) => !hidden.has(c.id ?? "") && !locked.has(c.id ?? ""))
+      .filter((c) => !!c.id && !hidden.has(c.id) && !locked.has(c.id))
       .map((c) => c.id as string);
     commit({ selectedCurveIds: ids, selectedMeshIds: [] });
     log("result", `SelCrv: ${ids.length} curve(s) selected.`);

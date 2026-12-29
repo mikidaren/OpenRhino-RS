@@ -8,7 +8,7 @@ type SketchKey = Pick<KeyboardEvent, "key"> & Partial<Pick<KeyboardEvent,
 const tools: ReadonlyMap<string, string> = new Map([
   ["l", "Line"], ["r", "Rectangle"], ["c", "Circle"], ["a", "Arc"],
   ["m", "Move"], ["q", "Rotate"], ["s", "Scale"], ["f", "Offset"],
-  ["t", "Distance"], ["e", "Delete"], ["g", "Group"],
+  ["t", "Distance"], ["e", "Delete"], ["g", "Group"], ["p", "PushPull"],
 ] as const);
 const toolNames = new Set(tools.values());
 export const isSketchViewportTool = (name: string) => toolNames.has(name);

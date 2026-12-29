@@ -16,6 +16,7 @@ export interface ExactClipboardPortsV2 {
 }
 
 export interface ExactClipboardV2 {
+  hasContent(): boolean;
   copy(): boolean;
   paste(delta?: Pt): boolean;
   duplicate(delta?: Pt): boolean;
@@ -75,6 +76,10 @@ export function createExactClipboardV2(ports: () => ExactClipboardPortsV2): Exac
   }
 
   return {
+    hasContent() {
+      const lease = ports().lease();
+      return !!saved && !!lease && saved.documentId === lease.documentId && saved.targets.length > 0;
+    },
     copy() {
       const p = ports();
       const selection = resolveExactBatchSelectionV2(p.exactPicks(), p.viewV2());
@@ -88,9 +93,10 @@ export function createExactClipboardV2(ports: () => ExactClipboardPortsV2): Exac
       const p = ports();
       const lease = p.lease();
       const view = p.readView();
-      if (!saved || !lease || !view || saved.documentId !== lease.documentId) return false;
+      if (!saved) { p.log("info", "Paste: exact clipboard is empty."); return false; }
+      if (!lease || !view || saved.documentId !== lease.documentId) { p.log("info", "Paste: clipboard belongs to another document."); return false; }
       const liveTargets = saved.targets.filter(t => targetExistsInView(t, view));
-      if (!liveTargets.length) return false;
+      if (!liveTargets.length) { p.log("info", "Paste: copied exact objects are no longer available."); return false; }
       void runCopyBatch("Paste", liveTargets, lease, view, delta);
       return true;
     },
@@ -99,7 +105,7 @@ export function createExactClipboardV2(ports: () => ExactClipboardPortsV2): Exac
       const selection = resolveExactBatchSelectionV2(p.exactPicks(), p.viewV2());
       const lease = p.lease();
       const view = p.readView();
-      if (!selection || !selection.targets.length || !lease || !view) return false;
+      if (!selection || !selection.targets.length || !lease || !view) { p.log("info", "Duplicate: select editable exact objects first."); return false; }
       void runCopyBatch("Duplicate", selection.targets, lease, view, delta);
       return true;
     },

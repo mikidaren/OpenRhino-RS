@@ -756,18 +756,24 @@ export function findOsnapHit(
     }
   }
   if (enabled("Tan") && prev) {
-    /* Tangent points from prevPoint onto closed circular/elliptical loops.
-       Segments are grouped by owning curve; a closed loop contributes each
-       vertex once (its segments run a -> b in curve order). */
+    /* Tangent points from prevPoint onto closed circular/elliptical loops
+       and open circular arcs. Segments are grouped by owning curve. */
     const loops = new Map<number, [number, number, number][]>();
-    for (const seg of closedSegments(segments)) {
-      if (!seg.closedCurve) continue;
+    const openArcs = new Map<number, [number, number, number][]>();
+    for (const seg of segments) {
       const key = seg.curveIndex ?? -1;
-      const loop = loops.get(key);
-      if (loop) loop.push(seg.a);
-      else loops.set(key, [seg.a]);
+      if (seg.closedCurve) {
+        const loop = loops.get(key);
+        if (loop) loop.push(seg.a);
+        else loops.set(key, [seg.a]);
+      } else if (seg.curve && !seg.curve.cadNonCircularArc && (seg.curve.kind === "Arc" || seg.curve.kind === "Circle") && key >= 0) {
+        const pts = openArcs.get(key);
+        if (pts) pts.push(seg.b);
+        else openArcs.set(key, [seg.a, seg.b]);
+      }
     }
-    for (const loop of loops.values()) {
+    for (const loop of [...loops.values(), ...openArcs.values()]) {
+      if (loop.length < 3) continue;
       const circle = circleOfPoints(loop);
       if (!circle) continue;
       for (const tp of tangentPointsOnCircle(prev, circle.center, circle.radius, circle.normal)) {

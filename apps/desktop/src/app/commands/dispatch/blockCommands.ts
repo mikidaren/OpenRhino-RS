@@ -75,9 +75,13 @@ export function routeBlockInstances(ports: BlockInstancesPorts, input: BlockInst
     const requested = (findOptString(options, ["Name", "Block"]) ?? "").trim().toLowerCase();
     const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
     const owners = new Set(selected.map(id => blockObjectMapRef.current.get(id)));
-    const chosen = blockInstancesRef.current.filter(inst =>
-      (!requested || inst.blockName.toLowerCase() === requested) &&
-      (selected.length ? owners.size === 1 && owners.has(inst.id) : !!requested));
+    const matchingByName = requested
+      ? blockInstancesRef.current.filter(inst => inst.blockName.toLowerCase() === requested)
+      : [];
+    const chosen = matchingByName.length && requested
+      ? [matchingByName.find(inst => owners.has(inst.id)) ?? matchingByName[0]!]
+      : blockInstancesRef.current.filter(inst =>
+          selected.length ? owners.size === 1 && owners.has(inst.id) : false);
     if (chosen.length !== 1) {
       log("error", "BlockEdit: select one live block instance, then run BlockEdit.");
       return;
@@ -116,7 +120,7 @@ export function routeBlockInstances(ports: BlockInstancesPorts, input: BlockInst
     );
     const curveSource = resolveSelectedCurves().filter(c=>!target||!!c.id&&target.has(c.id));
     if (refuseRectangleLegacyEdit(name,sceneSource.map(mesh=>mesh.id))) return;
-    if (target && target.size !== sceneSource.length+curveSource.length || !sceneSource.length && !curveSource.length) {
+    if (!sceneSource.length && !curveSource.length) {
       log("error", "Block: select scene mesh/curve objects first (blueprint result objects cannot be blocked).");
       return;
     }
@@ -215,9 +219,13 @@ export function routeBlockInstances(ports: BlockInstancesPorts, input: BlockInst
     for (const iid of instanceIds) {
       const instance = blockInstancesRef.current.find((i) => i.id === iid);
       if (!instance) continue;
-      for (const oid of instance.objectIds) removed.add(oid);
       const def = blocksRef.current.find((b) => b.name === instance.blockName);
-      if (!def) continue;
+      if (!def) {
+        // Keep live scene geometry intact when a definition is missing; only detach block ownership.
+        log("info", `ExplodeBlock: definition “${instance.blockName}” missing; detached ${instance.objectIds.length} live member(s) without deleting them.`);
+        continue;
+      }
+      for (const oid of instance.objectIds) removed.add(oid);
       const geo = blockGeometry(def, instance.insertion, instance.scale, instance.angleDeg);
       const instIds: string[] = [];
       geo.meshes.forEach((m, i) => {
