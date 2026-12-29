@@ -313,13 +313,13 @@ export function dollyPaneByDragDelta(pane: PaneState, dy: number): void {
     const dist = offset.length();
     if (dist > 0.001) {
       const factor = THREE.MathUtils.clamp(Math.exp(dy * 0.005), 0.5, 2);
-      const next = THREE.MathUtils.clamp(dist * factor, 0.5, 2000);
+      const next = THREE.MathUtils.clamp(dist * factor, pane.controls.minDistance || 0.5, pane.controls.maxDistance || 2000);
       camera.position.copy(pane.target).addScaledVector(offset.normalize(), next);
       camera.lookAt(pane.target);
       pane.controls.target.copy(pane.target);
     }
   } else {
-    camera.zoom = THREE.MathUtils.clamp(camera.zoom * Math.exp(-dy * 0.005), 0.02, 200);
+    camera.zoom = THREE.MathUtils.clamp(camera.zoom * Math.exp(-dy * 0.005), pane.controls.minZoom || 0.02, pane.controls.maxZoom || 200);
     camera.updateProjectionMatrix();
   }
 }

@@ -97,7 +97,7 @@ export function createPointerPress(
     capturedProfile=viewportInteractionProfile();
     capturedGeneration=viewportInteractionGeneration();
     const canvas = rendererRef.current?.domElement;
-    if (capturedProfile === "sketchup" && e.button === 0 && canvas && e.target === canvas)
+    if (e.button === 0 && canvas && e.target === canvas)
       canvas.focus({ preventScroll: true });
     const active = panesRef.current.get(pane ?? activePaneRef.current);
     if (active) applyPaneMouseProfile(active.controls, active.preset, capturedProfile);

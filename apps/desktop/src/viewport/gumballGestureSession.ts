@@ -200,6 +200,11 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       grip={owner,start,axis,pick:sub,detach:()=>{detached=true;}};gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
     }
     if(exact){
+      if(handle.kind==="center"){
+        gumballCenterDragRef.current={startPos:pivot.position.clone()};
+        gumballDraggingRef.current=true;setGumballDraggingUi(true);setGumballCopy(false);updateControlsEnabled();
+        return;
+      }
       if(handle.kind==="extrude"){
         cancelExtrusion();
         const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize().toArray();
@@ -211,7 +216,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       const allowCurve=(id:string)=>!lockedCurveRef.current.includes(id)&&!exactUi.current.hiddenCurveIds.includes(id);
       const display=kernelDisplayRef.current;
       const targets=view&&display?.exactGumballTargetsV2(view,exact.selection,allowBody,allowCurve);
-      if(!view||!targets||(ctrlDown&&!altDown)){gumballRef.current?.cancelDrag();return;}
+      if(!view||!targets){gumballRef.current?.cancelDrag();return;}
       const drag=beginExactGumballSnapshot(exact.snapshot,handle.kind,pivot,exactUi.current.onBeginExactGumballV2,
         ()=>exactUi.current.exactGumballSelectionV2===exact&&exactBinding.current?.view===view&&
           targets.bodies.every(({id})=>allowBody(id)&&display?.isExactVisibleV2(view,id))&&
@@ -222,7 +227,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       blockDrags.current.set(drag.snapshot,drag.finish);
       staticOrbitKey.current=undefined;
       gumballDraggingRef.current=true;
-      setGumballCopy(altDown||altKeyHeldRef.current);setGumballDraggingUi(true);updateControlsEnabled();
+      setGumballCopy(ctrlDown||altDown||altKeyHeldRef.current||ctrlKeyHeldRef.current);setGumballDraggingUi(true);updateControlsEnabled();
       return;
     }
     const sub0 = subObjectRef.current;
@@ -476,8 +481,10 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         if (pivot.position.distanceToSquared(centerDrag.startPos) <= 1e-12) {
           resetCustomGumballPivot();
         } else {
-          const { picked, pickedCurves } = pickedRegularGumball();
-          const key = gumballSelectionKey(picked, pickedCurves);
+          const exact=exactUi.current.exactGumballSelectionV2;
+          const key=exact
+            ? exact.selection.targets.map(t=>`x:${t.kind}:${t.id}`).join("|")
+            : (()=>{const {picked,pickedCurves}=pickedRegularGumball();return gumballSelectionKey(picked,pickedCurves);})();
           if (key) {
             customGumballPivotRef.current = { ids: key, position: pivot.position.clone() };
           }

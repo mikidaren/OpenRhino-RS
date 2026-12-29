@@ -239,7 +239,7 @@ export function createProjectIngress({
      lazy cadIoImport parser as the file-upload handler above. */
   async function onImportDroppedFiles(files: File[], originalCount?: number) {
       const dropped = files ?? [];
-      if (dropped.length === 0) return; if(dropped.length===1&&/\.(step|stp)$/i.test(dropped[0].name)){await importStep(dropped[0]);return;}
+      if (dropped.length === 0) return; if(dropped.length===1&&/\.(step|stp)$/i.test(dropped[0].name)){await importStep(dropped[0],captureNativeRhino());return;}
       if (dropped.some(file=>isTomo3DProjectFileName(file.name)) && (dropped.length!==1 || (originalCount??1)!==1)) {
         log("error","Open: drop one project at a time. The current document was not changed.");
         return;

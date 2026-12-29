@@ -143,7 +143,7 @@ export function createExactCornerToolV2(ports:Ports){
       if(!usable())return;
       const s=raw.trim().replace(/^_/,"");
       if(!s){finish();return;}
-      if(d.explicitDrag&&/^(?:u|undo)$/i.test(s)){
+      if(/^(?:u|undo)$/i.test(s)){
         d.mode=undefined;d.second=undefined;
         candidate=undefined;clearHover();ports.setSession?.(null);prompt(d);
         return;
@@ -156,8 +156,9 @@ export function createExactCornerToolV2(ports:Ports){
         return;
       }
       const bare=bareRadius(s);
-      if(!bare&&!/^(?:radius|trim|join)\s*=/i.test(s))return;
-      const next=updateExactCornerOptionsV2(d.name,d.options,s,d.units);
+      if(!bare&&!/^(?:radius|trim|join)\s*=/i.test(s)&&!/^(?:trim|join)$/i.test(s))return;
+      const optText=/^(?:trim|join)$/i.test(s)?(s.toLowerCase()==="trim"?`Trim=${d.options.trim?"No":"Yes"}`:`Join=${d.options.join?"No":"Yes"}`):s;
+      const next=updateExactCornerOptionsV2(d.name,d.options,optText,d.units);
       if(!next){ports.report("error",d.name+": enter a positive radius (or Radius/Trim/Join value).");return;}
       d.options=next;if(specifiesRadius(s))d.fixedRadius=true;
       Object.assign(d.mode!.options,optionValues());
@@ -211,7 +212,7 @@ export function createExactCornerToolV2(ports:Ports){
     const d=draft,s=raw.trim().replace(/^_/,"");
     if(!d)return false;
     const drag=d.name==="Fillet"&&dynamicRadius(s);
-    const undo=d.name==="Fillet"&&d.first&&(!d.mode||d.explicitDrag)&&/^(?:u|undo)$/i.test(s);
+    const undo=(d.name==="Fillet"||d.name==="Chamfer")&&d.first&&(!d.mode||d.explicitDrag)&&/^(?:u|undo)$/i.test(s);
     if(!drag&&!undo&&!/^(?:[+\-.\d]|(?:radius|distances|distancea|distanceb|trim|join)\b)/i.test(s))return false;
     if(d.committing){ports.report("info",d.name+": finishing the current corner.");return true;}
     if(d.mode?.exactCurveConstruction){d.mode.exactCurveConstruction.text(s);return true;}

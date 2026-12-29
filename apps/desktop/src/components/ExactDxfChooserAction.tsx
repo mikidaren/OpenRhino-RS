@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState} from "react";
 import type {CadImportOptions} from "../cad/tomoCad";
 import type {DxfReview,DxfReviewFlow,DxfSource} from "../app/exchange/exactDxfReview";
-export function ExactDxfChooserAction({source,flow,options,disabled,zh,done}:{
-  source:DxfSource;flow:DxfReviewFlow;options:CadImportOptions;disabled:boolean;zh:boolean;done:()=>void;
+export function ExactDxfChooserAction({source,flow,options,disabled,zh,done,onFallbackOrdinary}:{
+  source:DxfSource;flow:DxfReviewFlow;options:CadImportOptions;disabled:boolean;zh:boolean;done:()=>void;onFallbackOrdinary?:()=>void;
 }){
   const key=JSON.stringify([options.unitScaleOverride,options.centerToOrigin,options.includeLayers]);
   const identity=useRef({source,key});identity.current={source,key};const live=useRef(true);
@@ -36,6 +36,7 @@ export function ExactDxfChooserAction({source,flow,options,disabled,zh,done}:{
       shown.error==="uncertainDxfPublication"?(zh?"未能确认导入结果。请检查当前工程，不要直接重试。":"The import outcome could not be confirmed. Inspect the current project before retrying."):
       (zh?"审核已失效或不可用。请重新审核。":"The review is stale or unavailable. Review the source again.")}</p>}
     {shown?.error==="nonemptyDxfDestination"&&<button type="button" onClick={flow.newProject}>{zh?"新建工程…":"New project…"}</button>}
+    {shown?.error&&onFallbackOrdinary&&<button type="button" onClick={onFallbackOrdinary}>{zh?"改用普通 CAD 导入":"Import as ordinary CAD"}</button>}
     <button type="button" disabled={busy||disabled} onClick={()=>void act()}>{busy?(zh?"处理中…":"Working…"):summary?(zh?"确认导入精确曲线":"Import reviewed exact curves"):(zh?"审核原生 DXF":"Review native DXF")}</button>
   </div>;
 }

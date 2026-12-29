@@ -89,7 +89,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
   function numericTransform(entry:GumballNumericEntry,text:string){
     const input=parseGumballNumericExpression(text);
     const move=entry.handle.kind==="move";
-    const length=entry.exactExtrusion||entry.exactSubGrip||((entry.exactComponent||entry.preview)&&move)||
+    const length=entry.exactExtrusion||entry.exactSubGrip||move||entry.handle.kind==="extrude"||
       subObjectDragRef.current.active||entry.handle.surfaceExtrude;
     const value=length?parseModelLength(input===null?text:String(input),optionsRef.current.units):input;
     return value===null?null:buildGumballNumericTransform(entry.handle,value,{axisWorld:entry.axisWorld});

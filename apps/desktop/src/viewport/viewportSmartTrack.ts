@@ -269,7 +269,7 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       return null;
     }
     const guard = resolvePrecisionGuard(options);
-    const strongSnap = core.snap && !(guard.enabled && core.snap.kind === "Near") ? core.snap : null;
+    const strongSnap = core.snap && core.snap.kind !== "Grid" && !(guard.enabled && core.snap.kind === "Near") ? core.snap : null;
     if (strongSnap) noteSmartTrackCandidate(strongSnap);
     else clearCandidate();
     const drawingFrame = commandDrawingFrame(preset, session, cp);

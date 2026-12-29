@@ -150,10 +150,10 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     }
     const next:InteractiveSessionState={commandName:name,prompt:mode==="insert"?"Select the curve or surface to insert into.":!entries.length?"Select native geometry":mode==="remove"?"Select a point or set an option; Enter applies the preview.":"Drag selected control points or set a transform.",
       options:{...options,__selecting:"Yes"},pickedPoints:[],selectedTargetIds:p.targets().map(t=>t.entity),stepIndex:0,pickConstraint:{kind:"cplane"},
-      canFinishWithEnter:true,exactTransformPostSelect:()=>p.session?.()===next,
+      canFinishWithEnter:!!staged,exactTransformPostSelect:()=>p.session?.()===next,
       exactDocumentCancel:()=>{if(p.session?.()===next)cancel(false);},
-      exactDocumentFinish:()=>{if(p.session?.()===next)finish();},
-      exactDocumentText(raw){if(p.session?.()!==next)return false;if(!raw.trim())finish();else if(!text(raw))p.report("info","Choose a control-point option or press Esc to leave control editing.");return true;}};
+      exactDocumentFinish:()=>{if(p.session?.()===next&&staged)finish();},
+      exactDocumentText(raw){if(p.session?.()!==next)return false;if(!raw.trim()){if(staged)finish();return true;}if(!text(raw))p.report("info","Choose a control-point option or press Esc to leave control editing.");return true;}};
     session=next;p.setSession(next);
   }
   const active=()=>!!mode;
@@ -453,6 +453,6 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     if(!p.targets().length)p.report("info","Select editable native curves or surfaces.");showOptions();
     return true;
   }
-  function finish(){if(!mode)return false;if(staged)void commit(staged);else if(!ready||!entries.length)refresh();return true;}
+  function finish(){if(!mode)return false;if(staged){void commit(staged);return true;}if(!ready||!entries.length)refresh();return false;}
   return {start,cancel,active,refresh,text,binding,finish};
 }

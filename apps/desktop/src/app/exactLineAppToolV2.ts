@@ -77,8 +77,15 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
     // A stale callback from a prior command step cannot authorize the next step.
     const staged:InteractiveSessionState={...session,pencilSurfaceMode:gesture.mode,pencilDirectionReady:!!gesture.direction,...(gesture.instance?{pencilInstance:gesture.instance,prompt:"Linked block · "+session.prompt}:{}),exactDocumentText(raw:string){
       if(active!==gesture||gesture.session!==staged||gesture.pending||!isLive(gesture))return true;
-      if(gesture.pencil&&!raw.trim()){clear(gesture);return true;}
+      if(!raw.trim()){clear(gesture);return true;}
       const keyword=raw.trim().toLowerCase();
+      if(!gesture.pencil&&(keyword==="u"||keyword==="undo")){
+        if(gesture.first){
+          gesture.first=undefined;
+          present(gesture,{...staged,stepIndex:0,pickedPoints:[],prompt:"Start of line:"});
+        }else ports().report("info","Line: nothing to undo.");
+        return true;
+      }
       const option=keyword==="环切"?"ring":keyword==="投影"?"project":keyword==="贴面"?"onsurface":keyword==="分面"?"splitface":keyword;
       if(gesture.pencil&&!gesture.instance&&(option==="slopesplit"||option==="direction"||option==="ring"||option==="project"||option==="onsurface"||option==="splitface")){
         gesture.mode=option;gesture.direction=undefined;
@@ -87,9 +94,9 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
         else present(gesture,{...staged,prompt:option==="ring"?"Ring: pick cylinder station":option+(gesture.first?": end point":": start point")});
         return true;
       }
-      if(gesture.pencil&&gesture.first){
+      if(gesture.first){
         const cursor=ports().hover?.(),length=parseModelLength(raw,gesture.units);
-        const last=gesture.last;
+        const last=gesture.pencil?gesture.last:undefined;
         // Typing again with the pointer still at the drop location edits
         // that segment. A new hover direction dimensions the next one.
         if(last&&length!=null&&length>0&&(!cursor||cursor.every((x,i)=>x===gesture.first![i])||
@@ -101,7 +108,7 @@ export function createExactLineAppToolV2(ports:()=>ExactLineToolPortsV2){
         if(cursor&&length!=null&&length>0){
           const start=gesture.first,delta=cursor.map((x,i)=>x-start[i]),span=Math.hypot(...delta);
           if(span>0)void acceptPoint(gesture,start.map((x,i)=>x+length*delta[i]/span) as CPlanePt);
-          else ports().report("info","SuperLine: point in the drawing direction.");
+          else ports().report("info",(gesture.pencil?"SuperLine":"Line")+": point in the drawing direction.");
           return true;
         }
       }

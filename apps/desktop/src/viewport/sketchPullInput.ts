@@ -413,7 +413,11 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       else distanceHint();
       return;
     }
-    if (e.key === "Escape" || e.key === " ") end();
+    if (e.key === "Escape") end();
+    if (e.key === " ") {
+      if (view.profile?.() === "rhino" && target) { consumedEnter = true; if (!press) confirm(); }
+      else end();
+    }
     if (e.key === "Enter") { consumedEnter = true; if (!press) confirm(); }
   }
   function down(e: PointerEvent) {
@@ -559,7 +563,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   canvas.addEventListener("pointercancel",cancel,true);
   canvas.addEventListener("lostpointercapture",cancel);
   canvas.addEventListener("dblclick",dbl,true);
-  const wheel=()=>{if(!exactV2)end();};
+  const wheel=()=>{};
   canvas.addEventListener("wheel",wheel,true);
   canvas.addEventListener("blur",end);
   window.addEventListener("blur",end);

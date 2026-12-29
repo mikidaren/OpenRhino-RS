@@ -48,7 +48,11 @@ export function useBim(
     } catch {
       /* Preserve native bodies if optional labels cannot be decoded. */
     }
-    setSource({ owner, labels, text });
+    setSource((prev) => ({
+      owner,
+      text,
+      labels: prev?.owner === owner ? new Map([...prev.labels, ...labels]) : labels,
+    }));
     setFilter(undefined);
   }, []);
   const input = owner && source?.owner === owner ? source : undefined;

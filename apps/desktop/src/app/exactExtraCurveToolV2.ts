@@ -428,7 +428,23 @@ export function createExactExtraCurveToolV2(
           if (current() && !s.committing && !s.seam) queuePreview(s, buildCommand(s));
         } : undefined,
         preview: () => null,
-        text: (raw) => { if (current() && !s.committing) { if (raw.trim()) { if (applyOptionText(s, raw)) refresh(s); } else void commit(s); } },
+        text: (raw) => {
+          if (!current() || s.committing) return;
+          const trimmed = raw.trim();
+          if (!trimmed) { void commit(s); return; }
+          if (/^(?:u|undo)$/i.test(trimmed.replace(/^_+/, ""))) {
+            if (s.selected.length > 0) {
+              s.selected.pop();
+              refresh(s);
+              p.report("info", `${s.name}: removed last selection (${s.selected.length} remaining).`);
+            } else {
+              p.report("info", `${s.name}: nothing to undo.`);
+            }
+            return;
+          }
+          if (applyOptionText(s, raw)) refresh(s);
+          else p.report("info", `${s.name}: unrecognized option "${trimmed}". Enter an option value or press Enter.`);
+        },
         finish: () => { if (current()) void commit(s); },
       },
     };
@@ -532,7 +548,8 @@ export function createExactExtraCurveToolV2(
       if (frame?.status === "retired" || !live(s)) return false;
     }
     const res = await p.execute(s.lease, cmd);
-    if (d === s) {
+    const done = res.kind === "published" || res.kind === "committed" || res.kind === "unchanged";
+    if (done && d === s) {
       d = undefined;
       if (observesResultFrame(s)) resultPreview.clear();
       else p.paint(undefined);

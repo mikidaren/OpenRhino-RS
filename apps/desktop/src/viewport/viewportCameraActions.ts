@@ -176,10 +176,11 @@ export function installViewportCameraActions(h:Host){
   }
   function down(e:PointerEvent){
     const canvas=h.canvas();
-    if(!canvas||e.target!==canvas)return;
+    if(!canvas||e.target!==canvas){if(armed)cancelWindow();return;}
+    if(armed&&e.button===2){cancelWindow();return;}
     if(advanced){eat(e);return;}
     suppressedMenu=undefined;
-    if(h.busy())return;
+    if(h.busy()){if(armed)cancelWindow();return;}
     const pane=h.paneAt(e.clientX,e.clientY);if(!pane)return;
     if(!armed&&!drag&&e.pointerType==="mouse"&&e.isPrimary&&(h.profile?.()??"rhino")==="rhino"){
       const kind=rhinoAdvancedCameraDragKind(e,pane);
