@@ -432,8 +432,18 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
       setLayers: (next) => commit({ layers: next }),
       setActiveLayer: (layerName) => commit({ activeLayer: layerName }),
       setAnnotations: (next) => {
-        annotationsRef.current = next;
-        setAnnotations(next);
+        const prev = annotationsRef.current;
+        const selectionOnly = prev.length === next.length && prev.every((a: any, i: number) => {
+          const { selected: _a, ...ra } = a as any;
+          const { selected: _b, ...rb } = next[i] as any;
+          return JSON.stringify(ra) === JSON.stringify(rb);
+        });
+        if (selectionOnly) {
+          annotationsRef.current = next;
+          setAnnotations(next);
+        } else {
+          commit({ annotations: next });
+        }
       },
       setLayoutSheet: commandLayout.write,
       setLayoutOpen: commandLayout.show,
@@ -642,8 +652,18 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
       setHiddenMeshIds: (ids) => commit({ hiddenMeshIds: ids }),
       setHiddenCurveIds: (ids) => commit({ hiddenCurveIds: ids }),
       setAnnotations: (next) => {
-        annotationsRef.current = next;
-        setAnnotations(next);
+        const prev = annotationsRef.current;
+        const selectionOnly = prev.length === next.length && prev.every((a: any, i: number) => {
+          const { selected: _a, ...ra } = a as any;
+          const { selected: _b, ...rb } = next[i] as any;
+          return JSON.stringify(ra) === JSON.stringify(rb);
+        });
+        if (selectionOnly) {
+          annotationsRef.current = next;
+          setAnnotations(next);
+        } else {
+          commit({ annotations: next });
+        }
       },
       setDisplayMode: (mode) => setDisplayMode(mode),
       setCameraPreset: (preset) => setCameraPreset(preset),

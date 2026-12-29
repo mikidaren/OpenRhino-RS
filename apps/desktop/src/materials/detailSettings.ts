@@ -39,9 +39,18 @@ export function restoreResponse(rows: readonly FinishResponse[]) {
   listeners.forEach((listener) => listener());
 }
 
-function localResponse(id: string) {
+function localResponse(id: string): [number, number] {
   const saved = typeof localStorage === "undefined" ? null : localStorage.getItem(key(id));
-  return saved ? JSON.parse(saved) : [1, 1];
+  if (!saved) return [1, 1];
+  try {
+    const parsed = JSON.parse(saved);
+    if (Array.isArray(parsed) && parsed.length === 2 && Number.isFinite(parsed[0]) && Number.isFinite(parsed[1])) {
+      return [parsed[0], parsed[1]];
+    }
+  } catch {
+    /* fall through to default */
+  }
+  return [1, 1];
 }
 
 export function finishGain(tile: FinishTexture) {

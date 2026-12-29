@@ -520,7 +520,7 @@ export default function RenderPane({
                 </label>
                 {ruler.button}
                 <form
-                  key={[hit.bodyId, hit.face, finish?.emission?.color, finish?.emission?.strength].join("/")}
+                  key={[hit.bodyId, hit.face, finish?.color, finish?.textureId, finish?.appearance?.metalness, finish?.appearance?.roughness, finish?.appearance?.opacity, finish?.emission?.color, finish?.emission?.strength].join("/")}
                   onSubmit={(e) => {
                     e.preventDefault();
                     const data = new FormData(e.currentTarget);

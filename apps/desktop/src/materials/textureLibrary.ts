@@ -45,10 +45,27 @@ export class TextureLibrary {
     return this.local.has(id);
   }
 
+  private version = 0;
+  private openCount = 0;
+  private localEdits = new Map<string, { version: number; image: LibraryTexture | null }>();
+
   async open() {
-    const images = await transact("readonly", (store) => store.getAll());
-    this.local = new Map(images.map((image: LibraryTexture) => [image.id, image]));
-    this.publish();
+    const started = this.version;
+    this.openCount += 1;
+    try {
+      const images = await transact("readonly", (store) => store.getAll());
+      const next = new Map(images.map((image: LibraryTexture) => [image.id, image]));
+      for (const [id, edit] of this.localEdits) {
+        if (edit.version <= started) continue;
+        if (edit.image) next.set(id, edit.image);
+        else next.delete(id);
+      }
+      this.local = next;
+      this.publish();
+    } finally {
+      this.openCount -= 1;
+      if (this.openCount === 0) this.localEdits.clear();
+    }
   }
 
   async add(images: readonly LibraryTexture[]) {
@@ -60,7 +77,11 @@ export class TextureLibrary {
     await transact("readwrite", (store) => {
       for (const image of additions.values()) store.put(image);
     });
-    additions.forEach((image, id) => this.local.set(id, image));
+    const version = ++this.version;
+    additions.forEach((image, id) => {
+      this.local.set(id, image);
+      if (this.openCount > 0) this.localEdits.set(id, { version, image });
+    });
     this.publish();
   }
 
@@ -68,7 +89,9 @@ export class TextureLibrary {
     await transact("readwrite", (store) => {
       store.delete(id);
     });
+    const version = ++this.version;
     this.local.delete(id);
+    if (this.openCount > 0) this.localEdits.set(id, { version, image: null });
     this.publish();
   }
 

@@ -532,10 +532,11 @@ export default function ArchInspector(props: ArchInspectorProps) {
     return Number.isFinite(v) ? v : 1;
   };
   const parseInsetRatio = (): number => {
-    const v = Number.parseFloat(insetPercent.replace(",", "."));
+    const trimmed = insetPercent.trim();
+    const v = Number.parseFloat(trimmed.replace(",", "."));
     if (!Number.isFinite(v)) return 0.2;
-    // Accept either a percent (20) or a fraction (0.2).
-    const ratio = v > 1 ? v / 100 : v;
+    // Treat values >= 1 or with explicit '%' as percent; keep 0 < v < 1 as fraction shorthand.
+    const ratio = trimmed.endsWith("%") || v >= 1 ? v / 100 : v;
     return Math.min(0.95, Math.max(0, ratio));
   };
 

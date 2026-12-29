@@ -294,7 +294,10 @@ export function generateHatchSegments(
     const cosB = Math.cos(rad);
     const sinB = Math.sin(rad);
     const out: [[number, number], [number, number]][] = [];
-    for (let y = minY + spacing * 0.5; y < maxY; y += spacing) {
+    const span = maxY - minY;
+    const step = Math.max(spacing, span / 2000);
+    if (!(step > 0) || !Number.isFinite(step)) return out;
+    for (let y = minY + step * 0.5; y < maxY; y += step) {
       const xs: number[] = [];
       for (let e = 0; e < rot.length; e++) {
         const [x1, y1] = rot[e];
@@ -930,8 +933,10 @@ export function buildSheetDxf(sheet: LayoutSheet, meshes: TriMeshData[], curves:
     dxfLine(tx, ty + titleH, tx, ty),
     dxfLine(tx, ty + titleH / 2, tx + titleW, ty + titleH / 2),
   );
-  const dxfText = (x: number, y: number, h: number, value: string): string =>
-    ["0", "TEXT", "8", "0", "10", x.toFixed(4), "20", y.toFixed(4), "30", "0", "40", h.toFixed(4), "1", value].join("\n");
+  const dxfText = (x: number, y: number, h: number, value: string): string => {
+    const clean = value.replace(/[\r\n]+/g, " ").replace(/[\x00-\x1f\x7f]/g, "");
+    return ["0", "TEXT", "8", "0", "10", x.toFixed(4), "20", y.toFixed(4), "30", "0", "40", h.toFixed(4), "1", clean].join("\n");
+  };
   extras.push(
     dxfText(tx + 2, ty + titleH - 6, 4.5, sheet.project),
     dxfText(tx + 2, ty + 3, 3.5, `Scale: see details  ${sheet.date}`),
@@ -1171,6 +1176,12 @@ export function annotationAnchorPosition(ann: DraftingAnnotation): [number, numb
       return toTuple(centroidOrZero(ann.points));
     case "centermark":
       return toTuple(ann.center);
+    case "dim_ordinate":
+      return ann.axis === "y" ? [0, ann.coordinate, 0] : ann.axis === "z" ? [0, 0, ann.coordinate] : [ann.coordinate, 0, 0];
+    case "dim_curve_length": {
+      const pts = ann.curve.points;
+      return pts.length > 0 ? toTuple(pts[Math.floor(pts.length / 2)]) : [0, 0, 0];
+    }
     default:
       return [0, 0, 0];
   }
@@ -1244,14 +1255,23 @@ export function buildDraftingGroup(
           b.segment(ann.vertex, ann.p2);
           const arc: Vec3[] = [];
           const steps = 24;
+          const cosA = Math.max(-1, Math.min(1, dot(u1, u2)));
+          const theta = Math.acos(cosA);
+          const c = cross(u1, u2);
+          const tangent = len(c) > 1e-6
+            ? norm(cross(norm(c), u1))
+            : (() => { const p = perpXY(u1); return len(p) > 1e-6 ? norm(p) : v3(1, 0, 0); })();
+          const dirAt = (t: number): Vec3 => {
+            const ang = theta * t;
+            return add(mul(u1, Math.cos(ang)), mul(tangent, Math.sin(ang)));
+          };
           for (let i = 0; i <= steps; i++) {
             const t = i / steps;
-            const p = norm(lerpVec(u1, u2, t));
-            arc.push(add(ann.vertex, mul(p, r)));
+            arc.push(add(ann.vertex, mul(dirAt(t), r)));
           }
           b.polyline(arc);
-          const midDir = norm(lerpVec(u1, u2, 0.5));
-          const angleDeg = (Math.acos(Math.max(-1, Math.min(1, dot(u1, u2)))) * 180) / Math.PI;
+          const midDir = dirAt(0.5);
+          const angleDeg = (theta * 180) / Math.PI;
           b.text(add(ann.vertex, mul(midDir, r * 1.25)), `${angleDeg.toFixed(1)}°`, textH, selected);
           b.arrow(arc[arc.length - 1], norm(sub(arc[arc.length - 1], arc[arc.length - 2])), 0.4, color);
         }

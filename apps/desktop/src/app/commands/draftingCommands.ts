@@ -222,11 +222,12 @@ export function executeDraftingCommand(
   if (name === "DimOrdinate") {
     const axisRaw = (findOptString(options, ["Axis"]) ?? "x").toLowerCase();
     const axis: "x" | "y" | "z" = axisRaw === "y" ? "y" : axisRaw === "z" ? "z" : "x";
+    const fallback = axis === "y" ? cursorPos[1] : axis === "z" ? cursorPos[2] : cursorPos[0];
     addAnnotation({
       kind: "dim_ordinate",
       id: uid("ann"),
       axis,
-      coordinate: num(["Coordinate", "Coord"], cursorPos[0]),
+      coordinate: num(["Coordinate", "Coord"], fallback),
     });
     log("result", `DimOrdinate: ordinate dimension on ${axis} added.`);
     return true;
