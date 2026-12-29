@@ -155,18 +155,15 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
   const capture:ExactLayerCreationV2={kind:"ready",authored:!!layer,...(layer&&objectId&&!provisioning?{surfaceOutput:{layer:layer.id,objectId}}:{}),current,wrap(command:Command,lease:ExactAuthoringLeaseV2){
     if(!current()||!sameLease(read().lease,lease))return refuse("The active layer or document changed. No geometry changed.");
     if(!layer)return {kind:"ready",command};
-    if(provisioning){
-      if(!supported(command.type))return refuse("Use a supported primitive to author this layer first.");
-      return {kind:"ready",command:{type:"document_edit",edit:{kind:"create_on_new_layer",edit:{layer,object_id:objectId,geometry:command}}}};
-    }
-    if(command.type==="super_line"||command.type==="super_line_ring"||command.type==="super_line_trace"||command.type==="super_line_project"||command.type==="super_line_split"||command.type==="resize_super_line")return {kind:"ready",command:{...command,layer:layer.id,object_id:objectId}};
     if(command.type==="point_batch"){
       const rows=command.points;
       if(!Array.isArray(rows)||!rows.length||rows.length>4096)return refuse("Pick at least one point before finishing.");
       const ids=new Set<string>(),objects=[];
       const graph=read().view?.documentGraph;
-      if(graph?.status!=="ready")return refuse("The current native layer graph is unavailable.");
-      const reserved=new Set([...graph.layers,...graph.objects,...graph.instances,...graph.groups,...graph.materials,...graph.definitions].map(r=>r.id));
+      if(!provisioning&&graph?.status!=="ready")return refuse("The current native layer graph is unavailable.");
+      const reserved=new Set(graph?.status==="ready"?
+        [...graph.layers,...graph.objects,...graph.instances,...graph.groups,...graph.materials,...graph.definitions].map(r=>r.id):[]);
+      reserved.add(layer.id);
       for(const value of rows){
         const point=row(value),id=point?.id;
         if(typeof id!=="string"||!id||ids.has(id))return refuse("Point identities must be distinct.");
@@ -178,8 +175,15 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
         }
         objects.push({object_id:object,geometry:{type:"point",id,point:point?.point}});
       }
-      return {kind:"ready",command:{type:"document_edit",edit:{kind:"create_on_layer_batch",edit:{layer:layer.id,objects}}}};
+      return {kind:"ready",command:{type:"document_edit",edit:provisioning?
+        {kind:"create_on_new_layer_batch",edit:{layer,objects}}:
+        {kind:"create_on_layer_batch",edit:{layer:layer.id,objects}}}};
     }
+    if(provisioning){
+      if(!supported(command.type))return refuse("Use a supported primitive to author this layer first.");
+      return {kind:"ready",command:{type:"document_edit",edit:{kind:"create_on_new_layer",edit:{layer,object_id:objectId,geometry:command}}}};
+    }
+    if(command.type==="super_line"||command.type==="super_line_ring"||command.type==="super_line_trace"||command.type==="super_line_project"||command.type==="super_line_split"||command.type==="resize_super_line")return {kind:"ready",command:{...command,layer:layer.id,object_id:objectId}};
     if(!supported(command.type))return refuse("This geometry cannot be placed on a native layer yet. Choose a supported drawing tool.");
     return {kind:"ready",command:{type:"document_edit",edit:{kind:"create_on_layer",edit:{layer:layer.id,object_id:objectId,geometry:command}}}};
   }};
@@ -189,15 +193,16 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
 /** Inspect only the native authored-layer command shape; the kernel remains
  * responsible for primitive validity and reservation. */
 export function isLayerCreationCommandV2(value:unknown):boolean {
-  const r=row(value),kind=row(r?.edit)?.kind;return r?.type==="document_edit"&&(kind==="create_on_layer"||kind==="create_on_layer_batch"||kind==="create_on_new_layer");
+  const r=row(value),kind=row(r?.edit)?.kind;return r?.type==="document_edit"&&(kind==="create_on_layer"||kind==="create_on_layer_batch"||kind==="create_on_new_layer"||kind==="create_on_new_layer_batch");
 }
 export function layerCreationIdentitiesV2(value:unknown):readonly Identity[]|undefined {
   if(!isLayerCreationCommandV2(value))return;
   const edit=row(row(value)?.edit),payload=row(edit?.edit);
-  const provision=edit?.kind==="create_on_new_layer"?row(payload?.layer) as Layer|undefined:undefined;
+  const provision=edit?.kind==="create_on_new_layer"||edit?.kind==="create_on_new_layer_batch"?
+    row(payload?.layer) as Layer|undefined:undefined;
   const layer=provision?.id??payload?.layer;
   if(!uuid(layer))return;
-  const entries=edit?.kind==="create_on_layer_batch"?payload?.objects:[payload];
+  const entries=edit?.kind==="create_on_layer_batch"||edit?.kind==="create_on_new_layer_batch"?payload?.objects:[payload];
   if(!Array.isArray(entries)||!entries.length||entries.length>16384)return;
   const result:Identity[]=[];
   for(const entry of entries){

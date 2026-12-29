@@ -470,6 +470,20 @@ fn named_new_layer_create<'de, D: Deserializer<'de>>(
     Named::<AuthoredNewLayerCreateV2>::deserialize(d).map(|n| n.0)
 }
 
+fn named_new_layer_batch<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<(DocumentLayerV2, Vec<AuthoredLayerObjectV2>), D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Batch {
+        layer: DocumentLayerV2,
+        #[serde(deserialize_with = "creation::objects")]
+        objects: Vec<AuthoredLayerObjectV2>,
+    }
+    let Named(Batch { layer, objects }) = Named::deserialize(d)?;
+    Ok((layer, objects))
+}
+
 impl Serialize for AuthoredPrimitiveV2 {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -538,6 +552,8 @@ pub enum DocumentEditV2 {
     CreateOnLayer(AuthoredLayerCreateV2),
     CreateOnNewLayer(#[serde(deserialize_with = "named_new_layer_create")] AuthoredNewLayerCreateV2),
     CreateOnLayerBatch(AuthoredLayerCreateBatchV2),
+    #[serde(deserialize_with = "named_new_layer_batch")]
+    CreateOnNewLayerBatch { layer: DocumentLayerV2, objects: Vec<AuthoredLayerObjectV2> },
     Attach(Vec<DocumentObjectV2>),
     Layer(Vec<LayerEditV2>),
     Properties(Vec<DocumentPropertyEditV2>),
@@ -749,17 +765,25 @@ impl KernelSessionV2 {
         let old = self.document.clone();
         let document_batch = matches!(
             &edit,
-            DocumentEditV2::CreateOnLayer(_) | DocumentEditV2::CreateOnLayerBatch(_) | DocumentEditV2::CreateOnNewLayer(_)
+            DocumentEditV2::CreateOnLayer(_) | DocumentEditV2::CreateOnLayerBatch(_)
+                | DocumentEditV2::CreateOnNewLayer(_) | DocumentEditV2::CreateOnNewLayerBatch { .. }
         );
         let mut records = Vec::new();
         let mut graph = match (&old, &edit) {
             (None, DocumentEditV2::Paint(PaintV2 { material: None, .. })) => return Ok(None),
             (None, DocumentEditV2::Paint(PaintV2 { initialize: Some(layer), .. }))
             | (None, DocumentEditV2::Initialize(layer))
-            | (None, DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. })) =>
+            | (None, DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
+            | (None, DocumentEditV2::CreateOnNewLayerBatch { layer, .. }) =>
                 empty_graph(layer.clone()),
             (Some(_), DocumentEditV2::Initialize(_)) => {
                 return Err(invalid("document graph already initialized").into());
+            }
+            (Some(old), DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
+            | (Some(old), DocumentEditV2::CreateOnNewLayerBatch { layer, .. }) => {
+                let mut graph = old.graph().clone();
+                graph.layers.push(layer.clone());
+                graph
             }
             (Some(old), _) => old.graph().clone(),
             (None, _) => return Err(invalid("initialize or import a document graph first").into()),
@@ -789,15 +813,12 @@ impl KernelSessionV2 {
                 )?;
             }
             DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, object_id, geometry }) => {
-                let id = layer.id.clone();
-                if old.is_some() {
-                    graph.layers.push(layer);
-                }
                 records = prepare_layer_creations(
-                    self, &mut graph, id, vec![AuthoredLayerObjectV2 { object_id, geometry }],
+                    self, &mut graph, layer.id, vec![AuthoredLayerObjectV2 { object_id, geometry }],
                 )?;
             }
-            DocumentEditV2::CreateOnLayerBatch(AuthoredLayerCreateBatchV2 { layer, objects }) => {
+            DocumentEditV2::CreateOnLayerBatch(AuthoredLayerCreateBatchV2 { layer, objects })
+            | DocumentEditV2::CreateOnNewLayerBatch { layer: DocumentLayerV2 { id: layer, .. }, objects } => {
                 records = prepare_layer_creations(self, &mut graph, layer, objects)?;
             }
             DocumentEditV2::Attach(rows) => {
