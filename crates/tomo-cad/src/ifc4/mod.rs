@@ -17,7 +17,7 @@ mod read_spf;
 pub mod workbench;
 pub use import::{
     read_ifc4, read_ifc4_planar_exchange, read_ifc_native_source, read_ifc_local_file, Ifc4Import, Ifc4ImportedQuantity,
-    Ifc4OpeningBinding, IfcSourceLabel, IfcSourceLabelSet,
+    Ifc4OpeningBinding, IfcSourceLabel, IfcSourceLabelSet, IfcSourceMetadataRow, IfcSourceMetadataValue,
 };
 pub use native_source::{
     prepare_ifc4_source, prepare_ifc_file_source, prepare_ifc_local_file_source, IfcNativeSource,

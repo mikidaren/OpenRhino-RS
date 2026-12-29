@@ -113,7 +113,11 @@ impl Serialize for CanonicalIfcSource<'_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let source = self.0;
         let mut map = serializer.serialize_map(Some(
-            12 + usize::from(!source.source_label_sets().is_empty()),
+            12 + usize::from(!source.source_label_sets().is_empty())
+                + usize::from(!source.source_metadata_rows().is_empty())
+                + usize::from(source.engineering_geometry_tolerance_m().is_some())
+                + usize::from(source.source_precision_m().is_some())
+                + usize::from(source.source_length_factor_m().is_some()),
         ))?;
         map.serialize_entry("binding", source.binding())?;
         map.serialize_entry("body_count", &source.body_count())?;
@@ -122,6 +126,9 @@ impl Serialize for CanonicalIfcSource<'_, '_> {
             "editable_geometry_requires_explicit_checkpoint_extraction",
             &source.editable_geometry_requires_explicit_checkpoint_extraction(),
         )?;
+        if let Some(tolerance) = source.engineering_geometry_tolerance_m() {
+            map.serialize_entry("engineering_geometry_tolerance_m", &tolerance)?;
+        }
         map.serialize_entry("model", &CanonicalModel(source.model()))?;
         map.serialize_entry("openings", &CanonicalRows(source.openings()))?;
         map.serialize_entry("quantities", &CanonicalRows(source.quantities()))?;
@@ -131,6 +138,11 @@ impl Serialize for CanonicalIfcSource<'_, '_> {
         if !source.source_label_sets().is_empty() {
             map.serialize_entry("source_label_sets", &CanonicalRows(source.source_label_sets()))?;
         }
+        if let Some(factor) = source.source_length_factor_m() { map.serialize_entry("source_length_factor_m", &factor)?; }
+        if !source.source_metadata_rows().is_empty() {
+            map.serialize_entry("source_metadata_rows", &CanonicalRows(source.source_metadata_rows()))?;
+        }
+        if let Some(precision) = source.source_precision_m() { map.serialize_entry("source_precision_m", &precision)?; }
         map.serialize_entry("source_products", &CanonicalRows(source.source_products()))?;
         map.serialize_entry("source_spf", source.source_spf())?;
         map.end()
@@ -294,11 +306,14 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
         write_ifc4_with_cardinal_facets, write_ifc4_with_openings, Ifc4Error, Ifc4GeometryKind,
         Ifc4OccurrenceProfile, Ifc4Opening, Ifc4ProfileBinding,
     };
-    reconcile(bundle)?;
+    let original_source = reconcile(bundle)?;
     if bundle["source_format"] != "IFC4" {
         return Err(
             "IFC2X3 re-export is not certified; the original SPF is retained in the bundle".into(),
         );
+    }
+    if !original_source.source_metadata_rows().is_empty() {
+        return Err("IFC source-only authored metadata cannot be converted to a new native-emitted file without loss; original SPF is retained in the verified bundle".into());
     }
     let (_, original, planar) = read_ifc_local_file(bundle["source_spf"].as_str().ok_or("missing IFC source")?)
         .map_err(|e| e.to_string())?;
@@ -465,13 +480,21 @@ fn verify_checkpoint(input: &Path, checkpoint: &Path) -> CliResult<Value> {
     if !original.matches_checkpoint(extracted.as_bytes()) {
         return Err("IFC checkpoint differs from the certified source binding".into());
     }
-    Ok(json!({
+    let mut receipt = json!({
         "ok":true, "command":"ifc verify-checkpoint", "schema":BUNDLE_SCHEMA,
         "body_count":bundle["body_count"], "revision":bundle["revision"],
         "source_products":bundle["source_products"], "model":bundle["model"],
         "checkpoint_matches_source_bundle":true, "binding_scope":"original_unedited_checkpoint",
         "editable_ifc_semantics":false, "geometry_only_checkpoint":true,
-    }))
+    });
+    if let Some(tolerance) = original.engineering_geometry_tolerance_m() {
+        receipt["engineering_geometry_tolerance_m"] = json!(tolerance);
+    }
+    if !original.source_metadata_rows().is_empty() {
+        receipt["source_metadata_row_count"] = json!(original.source_metadata_rows().len());
+        receipt["source_metadata_bound_to_original_spf"] = json!(true);
+    }
+    Ok(receipt)
 }
 
 pub(crate) fn run(args: &[String]) -> CliResult<Value> {
@@ -509,6 +532,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             let mut receipt = json!({"ok":true,"command":"ifc import","schema":BUNDLE_SCHEMA,"out":output,
                 "body_count":source.source_products().len(),"revision":source.revision(),"source_products":source.source_products(),"bytes":bytes,
                 "semantic_metadata_retained":true,"native_checkpoint_embedded":true});
+            if let Some(tolerance) = source.engineering_geometry_tolerance_m() {
+                receipt["engineering_geometry_tolerance_m"] = json!(tolerance);
+            }
+            if !source.source_metadata_rows().is_empty() {
+                receipt["source_metadata_row_count"] = json!(source.source_metadata_rows().len());
+                receipt["source_metadata_bound_to_original_spf"] = json!(true);
+            }
             if source.source_format() == tomo_cad::ifc4::IfcSourceSchema::Ifc2x3 {
                 receipt["source_format"] = json!(source.source_format());
                 receipt["owner_history_retained_in_source_spf"] = json!(true);

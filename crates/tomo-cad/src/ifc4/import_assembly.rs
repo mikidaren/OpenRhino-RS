@@ -49,6 +49,7 @@ pub(super) fn read_assemblies(
     relations: &mut Relations,
     frames: &SpatialFrames,
     workbench: bool,
+    local_context: &mut Option<LocalContext>,
 ) -> R<(Vec<Ifc4Assembly>, BTreeMap<usize, AssemblyPlacement>)> {
     if d.schema != IfcSourceSchema::Ifc4 {
         return Ok((Vec::new(), BTreeMap::new()));
@@ -76,8 +77,8 @@ pub(super) fn read_assemblies(
             return Err(bad());
         }
         let a = row(d, u, n, &product.keyword, 9)?;
-        let uuid = common(d, u, a, ids)?;
-        null(&a[3])?;
+        let uuid = common_with_mode(d, u, a, ids, local_context.is_some())?;
+        if local_context.is_some() {optional_text(&a[3])?;} else {null(&a[3])?;}
         let object_type = optional_text(&a[4])?;
         null(&a[6])?; // A decomposed parent is not an extra body.
         null(&a[7])?;
@@ -90,7 +91,7 @@ pub(super) fn read_assemblies(
         }
         let local_frame = match &a[5] {
             V::Null => None,
-            placement => Some(place_read(d, u, placement, Some(storey_frame), workbench)?),
+            placement => Some(if let Some(ctx)=local_context {ctx.place_read(d,u,placement)?} else {place_read(d, u, placement, Some(storey_frame), workbench)?}),
         };
         let relation = d.rows.get(&decomposition).ok_or_else(bad)?;
         let aggregation_uuid = uuid_value(&relation.args[0])?;
@@ -169,6 +170,25 @@ pub(super) fn read_product_parent(
         return Err(bad());
     }
     Ok((containment_uuid, parent, p))
+}
+
+/// Local files may place a product in a nested independent object-placement
+/// graph; spatial ownership still follows the verified explicit relations.
+pub(super) fn read_product_parent_local(
+    d:&SpfDocument,u:&mut BTreeSet<usize>,ids:&mut BTreeSet<u128>,relations:&mut Relations,
+    frames:&SpatialFrames,assembly_rows:&BTreeMap<usize,AssemblyPlacement>,n:usize,
+    class:Ifc4ElementClass,predefined_type:Option<&str>,
+)->R<(String,usize,(usize,Plane))>{
+    if relations.contains(RelationKind::Aggregates,n) {
+        let (guid,parent)=relations.consume(d,u,ids,RelationKind::Aggregates,n)?;
+        let assembly=assembly_rows.get(&parent).ok_or_else(bad)?;
+        if !assembly_member_allowed(assembly.class,class,predefined_type) || relations.contains(RelationKind::Contained,n) {return Err(bad());}
+        return Ok((guid,assembly.storey,assembly.local_frame.unwrap_or(assembly.storey_frame)));
+    }
+    let (guid,parent)=relations.consume(d,u,ids,RelationKind::Contained,n)?;
+    let (rank,p)=frames.get(&parent).copied().ok_or_else(bad)?;
+    if rank!=2{return Err(bad());}
+    Ok((guid,parent,p))
 }
 
 #[cfg(test)]

@@ -386,6 +386,7 @@ fn faceted_workbench(
     frame: Plane,
     id: BodyId,
     c: &mut BTreeSet<usize>,
+    factor: f64,
 ) -> R<BrepBodyV2> {
     let a = row(d, i, "IFCFACETEDBREP", 1, c)?;
     let a = row(d, rf(&a[0])?, "IFCCLOSEDSHELL", 1, c)?;
@@ -437,7 +438,8 @@ fn faceted_workbench(
                 if !seen.insert(q) {
                     return Err(bad());
                 }
-                let pt = vec3(coords::<3>(d, q, "IFCCARTESIANPOINT", c)?);
+                let pt = vec3(coords::<3>(d, q, "IFCCARTESIANPOINT", c)?) * factor;
+                if ![pt.x, pt.y, pt.z].into_iter().all(f64::is_finite) { return Err(bad()); }
                 points.insert(q, pt);
                 ring.push(q);
             }
@@ -622,7 +624,7 @@ pub(super) fn decode_body_mode(
     let output = if is_str(&a[2], "Brep") {
         (
             if workbench {
-                faceted_workbench(d, solid, frame, id, &mut c)?
+                faceted_workbench(d, solid, frame, id, &mut c, 1.)?
             } else {
                 faceted(d, solid, frame, id, &mut c)?
             },
@@ -648,6 +650,15 @@ pub(super) fn decode_body_mode(
     } else {
         return Err(unsupported());
     };
+    certify_native_body(&output)?;
+    if c.iter().any(|i| consumed.contains(i)) {
+        return Err(bad());
+    }
+    consumed.extend(c);
+    Ok(output)
+}
+
+fn certify_native_body(output: &(BrepBodyV2, Ifc4GeometryKind)) -> R<()> {
     // Import admission has a complete native material and analytic
     // mass/bounds certificate; never publish a partial/unmeasurable body.
     if output.1 == Ifc4GeometryKind::AdvancedBrep {
@@ -674,12 +685,12 @@ pub(super) fn decode_body_mode(
             return Err(unsupported());
         }
     }
-    if c.iter().any(|i| consumed.contains(i)) {
-        return Err(bad());
-    }
-    consumed.extend(c);
-    Ok(output)
+    Ok(())
 }
+
+#[path = "import_geometry_local.rs"]
+mod local_source;
+pub(super) use local_source::decode_body_local_source;
 
 #[cfg(test)]
 mod tests {

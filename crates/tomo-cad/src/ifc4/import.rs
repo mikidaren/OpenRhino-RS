@@ -7,6 +7,16 @@ mod legacy_source_labels;
 mod import_assembly;
 use import_assembly::*;
 pub use legacy_source_labels::{IfcSourceLabel, IfcSourceLabelSet};
+#[path = "legacy_source_metadata.rs"]
+mod legacy_source_metadata;
+pub use legacy_source_metadata::{IfcSourceMetadataRow, IfcSourceMetadataValue};
+use legacy_source_metadata::{read_local_source_metadata, source_metadata_row, LocalSourceMetadata};
+#[path = "import_local_context.rs"]
+mod import_local_context;
+use import_local_context::LocalContext;
+#[path = "import_local_openings.rs"]
+mod import_local_openings;
+use import_local_openings::{certify_local_opening, combine_local_opening_cuts};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Ifc4OpeningBinding {
@@ -35,6 +45,10 @@ pub struct Ifc4Import {
     pub openings: Vec<Ifc4OpeningBinding>,
     pub quantities: Vec<Ifc4ImportedQuantity>,
     pub source_label_sets: Vec<IfcSourceLabelSet>,
+    pub source_metadata_rows: Vec<IfcSourceMetadataRow>,
+    pub(super) local_engineering: bool,
+    pub(super) source_precision_m: Option<f64>,
+    pub(super) source_length_factor_m: Option<f64>,
     /// Actual source geometry kinds, keyed by imported occurrence BodyID.
     pub(super) workbench_groups: Vec<super::WorkbenchGroup>,
     pub(super) cad_unit_system: u32,
@@ -239,6 +253,18 @@ fn common(
     }
     Ok(g)
 }
+fn common_local(d: &SpfDocument, u: &mut BTreeSet<usize>, a: &[V], ids: &mut BTreeSet<u128>) -> R<String> {
+    let g = uuid(&a[0])?;
+    register(ids, &g)?;
+    if d.schema == IfcSourceSchema::Ifc2x3 || !matches!(a[1], V::Null) {
+        super::import_legacy::owner_history(d, u, &a[1])?;
+    }
+    Ok(g)
+}
+fn common_with_mode(d: &SpfDocument, u: &mut BTreeSet<usize>, a: &[V], ids: &mut BTreeSet<u128>, local: bool) -> R<String> {
+    if local { common_local(d,u,a,ids) } else { common(d,u,a,ids) }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum RelationKind {
     Aggregates,
@@ -274,15 +300,16 @@ struct Relations {
     pending: BTreeMap<(RelationKind, usize), usize>,
     legacy_label_relations: BTreeMap<usize, Vec<usize>>,
     validated_containment: BTreeMap<usize, (String, usize)>,
+    local: bool,
 }
 
 impl Relations {
-    fn index(d: &SpfDocument) -> R<Self> {
+    fn index(d: &SpfDocument, skip: &BTreeSet<usize>, local: bool) -> R<Self> {
         let mut by_child = BTreeMap::new();
         let mut legacy_label_relations = BTreeMap::<usize, Vec<usize>>::new();
         let mut extra_members = 0;
         for (&n, r) in &d.rows {
-            if !r.keyword.starts_with("IFCREL") {
+            if skip.contains(&n) || !r.keyword.starts_with("IFCREL") {
                 continue;
             }
             let Some(kind) = [
@@ -308,7 +335,7 @@ impl Relations {
                 list(target)?
             };
             let shared = kind == RelationKind::Contained
-                || (d.schema == IfcSourceSchema::Ifc4 && kind == RelationKind::Aggregates);
+                || ((d.schema == IfcSourceSchema::Ifc4 || local) && kind == RelationKind::Aggregates);
             if members.is_empty() || (!shared && members.len() != 1) {
                 return Err(bad());
             }
@@ -344,6 +371,7 @@ impl Relations {
             pending: by_child,
             legacy_label_relations,
             validated_containment: BTreeMap::new(),
+            local,
         })
     }
 
@@ -365,9 +393,9 @@ impl Relations {
             return Ok(binding.clone());
         }
         let a = row(d, u, n, kind.keyword(), 6)?;
-        let uuid = common(d, u, a, ids)?;
+        let uuid = common_with_mode(d, u, a, ids, self.local)?;
         for v in &a[2..4] {
-            null(v)?;
+            if self.local { optional_text(v)?; } else { null(v)?; }
         }
         let parent_slot = if kind.child_slot() == 4 { 5 } else { 4 };
         let binding = (uuid, rf(&a[parent_slot])?);
@@ -631,15 +659,19 @@ pub fn read_ifc_native_source(text: &str) -> R<(IfcSourceSchema, Ifc4Import)> {
 /// The inline IFC4/legacy readers and their existing contracts are unchanged.
 pub fn read_ifc_local_file(text: &str) -> R<(IfcSourceSchema, Ifc4Import, bool)> {
     match read_ifc_native_source(text) {
-        Ok((schema, imported)) => Ok((schema, imported, false)),
+        Ok((schema, imported)) => return Ok((schema, imported, false)),
         Err(Ifc4Error::Unsupported("unproved IFC Body geometry")) => {
-            // Legacy schema errors are typed Ifc2x3Profile by the strict
-            // reader and never enter this IFC4-only branch.
-            let imported = read_ifc4_planar_exchange(text)?;
-            Ok((IfcSourceSchema::Ifc4, imported, true))
+            if let Ok(imported) = read_ifc4_planar_exchange(text) {
+                return Ok((IfcSourceSchema::Ifc4, imported, true));
+            }
         }
-        Err(e) => Err(e),
+        Err(Ifc4Error::ResourceLimit) => return Err(Ifc4Error::ResourceLimit),
+        Err(_) => {}
     }
+    let document = parse_native_source_spf(text)?;
+    let schema = document.schema;
+    let imported = read_document_mode(document, false, true)?;
+    Ok((schema, imported, true))
 }
 
 /// Explicit cold admission of native-authored planar exchange copies.
@@ -652,12 +684,14 @@ pub(super) fn read_workbench(text: &str) -> R<Ifc4Import> {
     read_document(parse_spf(text)?, true)
 }
 fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
+    read_document_mode(d, workbench, false)
+}
+fn read_document_mode(d: SpfDocument, workbench: bool, local: bool) -> R<Ifc4Import> {
     let legacy = d.schema == IfcSourceSchema::Ifc2x3;
-    // One bounded pass over relationship rows replaces per-occurrence
-    // scans without loosening the certified profile's semantic checks.
-    let mut relations = Relations::index(&d)?;
     let mut u = BTreeSet::new();
     let mut ids = BTreeSet::new();
+    let mut metadata = if local { read_local_source_metadata(&d, &mut u, &mut ids)? } else { LocalSourceMetadata::default() };
+    let mut relations = Relations::index(&d, &metadata.consumed_relations, local)?;
     let projects: Vec<_> = d
         .rows
         .iter()
@@ -668,9 +702,12 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
     };
     let pr = **pr;
     let a = row(&d, &mut u, pr, "IFCPROJECT", 9)?;
-    let g = common(&d, &mut u, a, &mut ids)?;
+    let g = common_with_mode(&d, &mut u, a, &mut ids, local)?;
     let mut cad_unit_system = 4;
-    if workbench {
+    if local {
+        optional_text(&a[3])?;
+        metadata.rows.push(source_metadata_row(&d, pr)?);
+    } else if workbench {
         if let V::String(description) = &a[3] {
             if let Some(unit) = description
                 .strip_prefix("TOMO3D CAD display unit: ")
@@ -687,52 +724,64 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         null(&a[3])?;
     }
     for v in &a[4..7] {
-        null(v)?;
+        if local { optional_text(v)?; } else { null(v)?; }
     }
     let project = Ifc4Project {
         id: key_id(&d, pr),
         uuid: g,
         name: txt(&a[2])?,
     };
-    let [ctx] = list(&a[7])? else {
-        return Err(bad());
+    let mut local_context = if local { Some(LocalContext::read(&d, &mut u, &a[7], &a[8])?) } else { None };
+    let context = if let Some(ctx) = &local_context {
+        if ctx.length_factor == 0.001 { cad_unit_system = 2; }
+        else if ctx.length_factor == 0.01 { cad_unit_system = 3; }
+        for &r in &ctx.context_rows { metadata.rows.push(source_metadata_row(&d,r)?); }
+        metadata.rows.push(source_metadata_row(&d,rf(&a[8])?)?);
+        ctx.context
+    } else {
+        let [ctx] = list(&a[7])? else {
+            return Err(bad());
+        };
+        let context = rf(ctx)?;
+        let c = row(&d, &mut u, context, "IFCGEOMETRICREPRESENTATIONCONTEXT", 6)?;
+        null(&c[0])?;
+        exact_text(&c[1], "Model")?;
+        if num(&c[2])? != 3.
+            || num(&c[3])? != 1e-9
+            || axis_read(&d, &mut u, &c[4], workbench)? != Plane::xy()
+        {
+            return Err(bad());
+        }
+        null(&c[5])?;
+        let units = row(&d, &mut u, rf(&a[8])?, "IFCUNITASSIGNMENT", 1)?;
+        let mut names = BTreeSet::new();
+        for v in list(&units[0])? {
+            let s = row(&d, &mut u, rf(v)?, "IFCSIUNIT", 4)?;
+            if !matches!(s[0], V::Derived) {
+                return Err(bad());
+            }
+            null(&s[2])?;
+            let pairs = [
+                ("LENGTHUNIT", "METRE"),
+                ("AREAUNIT", "SQUARE_METRE"),
+                ("VOLUMEUNIT", "CUBIC_METRE"),
+                ("PLANEANGLEUNIT", "RADIAN"),
+            ];
+            let (k, _) = pairs
+                .into_iter()
+                .find(|(k, n)| en(&s[1], k).is_ok() && en(&s[3], n).is_ok())
+                .ok_or_else(bad)?;
+            if !names.insert(k) {
+                return Err(bad());
+            }
+        }
+        if names.len() != 4 {
+            return Err(bad());
+        }
+        context
     };
-    let context = rf(ctx)?;
-    let c = row(&d, &mut u, context, "IFCGEOMETRICREPRESENTATIONCONTEXT", 6)?;
-    null(&c[0])?;
-    exact_text(&c[1], "Model")?;
-    if num(&c[2])? != 3.
-        || num(&c[3])? != 1e-9
-        || axis_read(&d, &mut u, &c[4], workbench)? != Plane::xy()
-    {
-        return Err(bad());
-    }
-    null(&c[5])?;
-    let units = row(&d, &mut u, rf(&a[8])?, "IFCUNITASSIGNMENT", 1)?;
-    let mut names = BTreeSet::new();
-    for v in list(&units[0])? {
-        let s = row(&d, &mut u, rf(v)?, "IFCSIUNIT", 4)?;
-        if !matches!(s[0], V::Derived) {
-            return Err(bad());
-        }
-        null(&s[2])?;
-        let pairs = [
-            ("LENGTHUNIT", "METRE"),
-            ("AREAUNIT", "SQUARE_METRE"),
-            ("VOLUMEUNIT", "CUBIC_METRE"),
-            ("PLANEANGLEUNIT", "RADIAN"),
-        ];
-        let (k, _) = pairs
-            .into_iter()
-            .find(|(k, n)| en(&s[1], k).is_ok() && en(&s[3], n).is_ok())
-            .ok_or_else(bad)?;
-        if !names.insert(k) {
-            return Err(bad());
-        }
-    }
-    if names.len() != 4 {
-        return Err(bad());
-    }
+    let length_factor = local_context.as_ref().map_or(1., |c| c.length_factor);
+    let contexts = local_context.as_ref().map_or_else(||BTreeSet::from([context]), |c|c.context_rows.clone());
     let mut spatial = Vec::new();
     let mut frames = BTreeMap::new();
     for (kind, key, len) in [
@@ -745,14 +794,25 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
                 continue;
             }
             let a = row(&d, &mut u, n, key, len)?;
-            let uuid = common(&d, &mut u, a, &mut ids)?;
-            null(&a[3])?;
-            null(&a[4])?;
-            null(&a[6])?;
-            null(&a[7])?;
-            en(&a[8], "ELEMENT")?;
-            for v in &a[9..] {
-                null(v)?
+            let uuid = common_with_mode(&d, &mut u, a, &mut ids, local)?;
+            if local {
+                optional_text(&a[3])?;
+                optional_text(&a[4])?;
+                null(&a[6])?;
+                optional_text(&a[7])?;
+                if !matches!(&a[8], V::Enum(x) if matches!(x.as_str(),"ELEMENT"|"COMPLEX"|"PARTIAL")) { return Err(bad()); }
+                for (j,v) in a[9..].iter().enumerate() {
+                    if kind == Ifc4SpatialKind::Storey && j == 0 && !matches!(v,V::Null) { num(v)?; }
+                    else { null(v)?; }
+                }
+                metadata.rows.push(source_metadata_row(&d,n)?);
+            } else {
+                null(&a[3])?;
+                null(&a[4])?;
+                null(&a[6])?;
+                null(&a[7])?;
+                en(&a[8], "ELEMENT")?;
+                for v in &a[9..] { null(v)?; }
             }
             let (aggregation_uuid, parent) =
                 relations.consume(&d, &mut u, &mut ids, RelationKind::Aggregates, n)?;
@@ -768,7 +828,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
                 }
                 Some(p)
             };
-            let pos = place_read(&d, &mut u, &a[5], frame, workbench)?;
+            let pos = if let Some(ctx)=&mut local_context { ctx.place_read(&d,&mut u,&a[5])? } else { place_read(&d, &mut u, &a[5], frame, workbench)? };
             frames.insert(n, (spatial_rank(kind), pos));
             spatial.push(Ifc4Spatial {
                 id: key_id(&d, n),
@@ -792,13 +852,26 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             material_rows.insert(n);
             let a = row(&d, &mut u, n, "IFCMATERIAL", if legacy { 1 } else { 3 })?;
             if !legacy {
-                null(&a[1])?;
-                null(&a[2])?;
+                if local { optional_text(&a[1])?; optional_text(&a[2])?; }
+                else { null(&a[1])?; null(&a[2])?; }
             }
+            if local { metadata.rows.push(source_metadata_row(&d,n)?); }
             materials.push(Ifc4Material {
                 id: key_id(&d, n),
                 name: txt(&a[0])?,
             });
+        }
+    }
+    // IFC2X3 IfcWallStandardCase has an explicit HasMaterialLayerSetUsage
+    // EXPRESS requirement. Do not pretend a mislabeled ordinary wall is
+    // schema-conformant; valid standard-case walls with real usage are admitted.
+    let mut standard_wall_layer_usage = BTreeSet::new();
+    if local && legacy {
+        for r in d.rows.values().filter(|r| r.keyword=="IFCRELASSOCIATESMATERIAL" && r.args.len()==6) {
+            let target = rf(&r.args[5])?;
+            if d.rows.get(&target).is_some_and(|m|m.keyword=="IFCMATERIALLAYERSETUSAGE") {
+                for v in list(&r.args[4])? { standard_wall_layer_usage.insert(rf(v)?); }
+            }
         }
     }
     let mut source_label_sets = Vec::new();
@@ -810,7 +883,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
     let mut reps = BTreeMap::new();
     let mut product_refs = BTreeMap::new();
     let (assemblies, assembly_rows) = read_assemblies(
-        &d, &mut u, &mut ids, &mut relations, &frames, workbench,
+        &d, &mut u, &mut ids, &mut relations, &frames, workbench, &mut local_context,
     )?;
     for (&n, r) in &d.rows {
         if assembly_rows.contains_key(&n) {
@@ -818,6 +891,12 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         }
         let class = match r.keyword.as_str() {
             "IFCWALL" => Ifc4ElementClass::Wall,
+            "IFCWALLSTANDARDCASE" if local => {
+                if legacy && !standard_wall_layer_usage.contains(&n) {
+                    return Err(Ifc4Error::Ifc2x3Profile("IfcWallStandardCase requires its actual material layer set usage"));
+                }
+                Ifc4ElementClass::Wall
+            },
             "IFCSLAB" => Ifc4ElementClass::Slab,
             "IFCROOF" => Ifc4ElementClass::Roof,
             "IFCBUILDINGELEMENTPROXY" => Ifc4ElementClass::BuildingElementProxy,
@@ -836,7 +915,15 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             _ => continue,
         };
         let door = matches!(class, Ifc4ElementClass::Door | Ifc4ElementClass::Window);
-        let arity = if legacy {
+        let arity = if legacy && local {
+            match class {
+                Ifc4ElementClass::Door | Ifc4ElementClass::Window => 10,
+                Ifc4ElementClass::StairFlight => 12,
+                Ifc4ElementClass::BuildingElementProxy | Ifc4ElementClass::Slab | Ifc4ElementClass::Roof |
+                Ifc4ElementClass::Footing | Ifc4ElementClass::Stair | Ifc4ElementClass::Railing => 9,
+                _ => 8,
+            }
+        } else if legacy {
             match class {
                 Ifc4ElementClass::Wall => 8,
                 Ifc4ElementClass::BuildingElementProxy => 9,
@@ -852,11 +939,27 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             9
         };
         let a = row(&d, &mut u, n, &r.keyword, arity)?;
-        let uuid = common(&d, &mut u, a, &mut ids)?;
-        null(&a[3])?;
-        null(&a[7])?;
+        let uuid = common_with_mode(&d, &mut u, a, &mut ids, local)?;
+        if local {
+            optional_text(&a[3])?;
+            optional_text(&a[7])?;
+            metadata.rows.push(source_metadata_row(&d,n)?);
+        } else {
+            null(&a[3])?;
+            null(&a[7])?;
+        }
         let object_type = optional_text(&a[4])?;
-        let predefined_type = if legacy {
+        let predefined_type = if legacy && local {
+            if door {
+                for v in &a[8..10] { if !matches!(v,V::Null) && num(v)? <= 0. { return Err(bad()); } }
+                None
+            } else if class == Ifc4ElementClass::StairFlight {
+                for v in &a[8..12] { if !matches!(v,V::Null) && num(v)? <= 0. { return Err(bad()); } }
+                None
+            } else if arity == 9 {
+                read_predefined_type(class, &a[8], object_type.as_deref())?
+            } else { None }
+        } else if legacy {
             null(&a[4])?;
             if class == Ifc4ElementClass::BuildingElementProxy && !matches!(a[8], V::Null) {
                 en(&a[8], "ELEMENT")?;
@@ -864,58 +967,52 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             None
         } else {
             if door {
-                null(&a[8])?;
-                null(&a[9])?;
-                // Only metadata represented in the model is admitted here;
-                // size and operation/partition parameters are a later profile.
-                en(&a[11], "NOTDEFINED")?;
-                null(&a[12])?;
+                if local {
+                    for v in &a[8..10] { if !matches!(v,V::Null) && num(v)? <= 0. { return Err(bad()); } }
+                    if !matches!(&a[11],V::Null|V::Enum(_)) { return Err(bad()); }
+                    optional_text(&a[12])?;
+                } else {
+                    null(&a[8])?;
+                    null(&a[9])?;
+                    en(&a[11], "NOTDEFINED")?;
+                    null(&a[12])?;
+                }
             } else if class == Ifc4ElementClass::StairFlight {
                 for v in &a[8..12] {
-                    null(v)?;
+                    if local { if !matches!(v,V::Null) && num(v)? <= 0. { return Err(bad()); } }
+                    else { null(v)?; }
                 }
             }
             read_predefined_type(class, &a[if door { 10 } else if class == Ifc4ElementClass::StairFlight { 12 } else { 8 }], object_type.as_deref())?
         };
-        let (containment_uuid, parent, p) = read_product_parent(
-            &d, &mut u, &mut ids, &mut relations, &frames,
-            &assembly_rows, n, class, predefined_type.as_deref(), &a[5],
-        )?;
-        let (product_place, frame) = place_read(&d, &mut u, &a[5], Some(p), workbench)?;
-        let representation = rf(&a[6])?;
-        let prod = d.rows.get(&representation).ok_or_else(bad)?;
-        if prod.args.len() != 3 {
-            return Err(bad());
-        }
-        let [shape] = list(&prod.args[2])? else {
-            return Err(bad());
+        let (containment_uuid, parent, p) = if local {
+            read_product_parent_local(&d,&mut u,&mut ids,&mut relations,&frames,&assembly_rows,n,class,predefined_type.as_deref())?
+        } else {
+            read_product_parent(&d,&mut u,&mut ids,&mut relations,&frames,&assembly_rows,n,class,predefined_type.as_deref(),&a[5])?
         };
-        let shape = rf(shape)?;
-        let sr = d.rows.get(&shape).ok_or_else(bad)?;
-        if sr.args.first().map(rf).transpose()? != Some(context) {
-            return Err(bad());
-        }
-        if legacy {
-            exact_text(sr.args.get(2).ok_or_else(bad)?, "SweptSolid")?;
-        }
-        let body_id = BodyId(format!(
-            "{}:{}",
-            d.schema.identity_namespace(),
-            ifc_guid(&uuid)?
-        ));
-        if occurrences.len() >= MAX_OBJECTS {
-            return Err(Ifc4Error::ResourceLimit);
-        }
-        let (body, kind) = super::import_geometry::decode_body_mode(
-            &d,
-            representation,
-            frame,
-            body_id.clone(),
-            &mut u,
-            workbench,
-        )?;
+        let (product_place, frame) = if let Some(ctx)=&mut local_context {ctx.place_read(&d,&mut u,&a[5])?}
+            else {place_read(&d,&mut u,&a[5],Some(p),workbench)?};
+        let representation = rf(&a[6])?;
+        let body_id = BodyId(format!("{}:{}",d.schema.identity_namespace(),ifc_guid(&uuid)?));
+        if occurrences.len() >= MAX_OBJECTS { return Err(Ifc4Error::ResourceLimit); }
+        let (body,kind,shape) = if local {
+            super::import_geometry::decode_body_local_source(&d,representation,frame,body_id.clone(),&mut u,length_factor,&contexts)?
+        } else {
+            let prod=d.rows.get(&representation).ok_or_else(bad)?;
+            if prod.args.len()!=3 {return Err(bad());}
+            let [shape]=list(&prod.args[2])? else{return Err(bad());};
+            let shape=rf(shape)?;
+            let sr=d.rows.get(&shape).ok_or_else(bad)?;
+            if sr.args.first().map(rf).transpose()?!=Some(context){return Err(bad());}
+            if legacy{exact_text(sr.args.get(2).ok_or_else(bad)?,"SweptSolid")?;}
+            let (body,kind)=super::import_geometry::decode_body_mode(&d,representation,frame,body_id.clone(),&mut u,workbench)?;
+            (body,kind,shape)
+        };
         geometry_kinds.push((body_id.clone(), kind));
-        let material = if relations.contains(RelationKind::Material, n) {
+        let material = if let Some((relation_uuid, source_materials)) = metadata.material_usage.get(&n) {
+            for m in source_materials { if !material_rows.contains(m) {return Err(bad());} used_materials.insert(*m); }
+            if let [m]=source_materials.as_slice() { Some(Ifc4MaterialBinding { material_id:key_id(&d,*m), relation_uuid:relation_uuid.clone() }) } else { None }
+        } else if relations.contains(RelationKind::Material, n) {
             let (relation_uuid, m) =
                 relations.consume(&d, &mut u, &mut ids, RelationKind::Material, n)?;
             if !material_rows.contains(&m) {
@@ -970,7 +1067,14 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
                 null(&a[1])?;
                 null(&a[2])?;
                 null(&a[4])?;
-                let actual = num(&a[3])?;
+                let mut actual = num(&a[3])?;
+                if let Some(ctx)=&local_context {
+                    actual *= match kind.as_str() {
+                        "IFCQUANTITYVOLUME"=>ctx.volume_factor.unwrap_or(length_factor.powi(3)),
+                        "IFCQUANTITYAREA"=>ctx.area_factor.unwrap_or(length_factor.powi(2)),
+                        _=>1.,
+                    };
+                }
                 match kind.as_str() {
                     "IFCQUANTITYVOLUME" if !volume => {
                         exact_text(&a[0], "MaterialVolume")?;
@@ -1099,7 +1203,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
     for (&n, r) in &d.rows {
         if r.keyword == "IFCPRESENTATIONLAYERASSIGNMENT" {
             let a = row(&d, &mut u, n, &r.keyword, 4)?;
-            null(&a[1])?;
+            if local { optional_text(&a[1])?; } else { null(&a[1])?; }
             let name = txt(&a[0])?;
             let identifier = if matches!(a[3], V::Null) {
                 None
@@ -1143,18 +1247,17 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         if r.keyword != "IFCOPENINGELEMENT" {
             continue;
         }
-        if legacy {
-            return Err(Ifc4Error::Ifc2x3Profile(
-                "openings are not certified in the legacy profile",
-            ));
+        if legacy && !local {
+            return Err(Ifc4Error::Ifc2x3Profile("openings are not certified in the legacy profile"));
         }
-        let a = row(&d, &mut u, n, "IFCOPENINGELEMENT", 9)?;
-        let opening_uuid = common(&d, &mut u, a, &mut ids)?;
+        let a = row(&d, &mut u, n, "IFCOPENINGELEMENT", if legacy {8} else {9})?;
+        let opening_uuid = common_with_mode(&d, &mut u, a, &mut ids, local)?;
         let name = txt(&a[2])?;
         for v in [&a[3], &a[4], &a[7]] {
-            null(v)?
+            if local {optional_text(v)?;} else {null(v)?;}
         }
-        let predefined_type = if en(&a[8], "OPENING").is_ok() {
+        if local {metadata.rows.push(source_metadata_row(&d,n)?);}
+        let predefined_type = if legacy || en(&a[8], "OPENING").is_ok() {
             Ifc4OpeningType::Opening
         } else {
             en(&a[8], "NOTDEFINED")?;
@@ -1167,36 +1270,26 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         if !matches!(occ.class, Ifc4ElementClass::Wall | Ifc4ElementClass::Slab) {
             return Err(bad());
         }
-        let (_, frame) = place_read(
-            &d,
-            &mut u,
-            &a[5],
-            Some((host_place, bodies[i].placement.frame())),
-            workbench,
-        )?;
-        let representation = rf(&a[6])?;
-        let prod = d.rows.get(&representation).ok_or_else(bad)?;
-        if prod.args.len() != 3 {
-            return Err(bad());
-        }
-        let [shape] = list(&prod.args[2])? else {
-            return Err(bad());
+        let (_, frame) = if let Some(ctx)=&mut local_context {
+            ctx.place_read(&d,&mut u,&a[5])?
+        } else {
+            place_read(&d,&mut u,&a[5],Some((host_place,bodies[i].placement.frame())),workbench)?
         };
-        let sr = d.rows.get(&rf(shape)?).ok_or_else(bad)?;
-        if sr.args.first().map(rf).transpose()? != Some(context) {
-            return Err(bad());
-        }
-        let opening_body_id = BodyId(format!("ifc4:{}", ifc_guid(&opening_uuid)?));
-        let (tool, _) = super::import_geometry::decode_body_mode(
-            &d,
-            representation,
-            frame,
-            opening_body_id.clone(),
-            &mut u,
-            workbench,
-        )?;
-        let (cut, gross_volume_m3, removed_volume_m3, net_volume_m3) =
-            certify_opening(&bodies[i], &tool)?;
+        let representation = rf(&a[6])?;
+        let opening_body_id = BodyId(format!("{}:{}",d.schema.identity_namespace(),ifc_guid(&opening_uuid)?));
+        let tool = if local {
+            super::import_geometry::decode_body_local_source(&d,representation,frame,opening_body_id.clone(),&mut u,length_factor,&contexts)?.0
+        } else {
+            let prod=d.rows.get(&representation).ok_or_else(bad)?;
+            if prod.args.len()!=3{return Err(bad());}
+            let [shape]=list(&prod.args[2])? else{return Err(bad());};
+            let sr=d.rows.get(&rf(shape)?).ok_or_else(bad)?;
+            if sr.args.first().map(rf).transpose()?!=Some(context){return Err(bad());}
+            super::import_geometry::decode_body_mode(&d,representation,frame,opening_body_id.clone(),&mut u,workbench)?.0
+        };
+        let (cut,gross_volume_m3,removed_volume_m3,net_volume_m3) = if local {
+            certify_local_opening(&bodies[i],&tool)?
+        } else {certify_opening(&bodies[i],&tool)?};
         let gross_body = bodies[i].clone();
         host_cuts
             .entry(i)
@@ -1235,12 +1328,8 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             .iter()
             .map(|&index| openings[index].removed_volume_m3)
             .collect::<Vec<_>>();
-        let (net, volume) = combine_opening_cuts(
-            &bodies[i],
-            &tools,
-            openings[indices[0]].gross_volume_m3,
-            &removed,
-        )?;
+        let (net, volume) = if local {combine_local_opening_cuts(&bodies[i],&tools,openings[indices[0]].gross_volume_m3,&removed)?}
+            else {combine_opening_cuts(&bodies[i],&tools,openings[indices[0]].gross_volume_m3,&removed)?};
         bodies[i] = net;
         for index in indices {
             openings[index].combined_host_net_volume_m3 = Some(volume);
@@ -1261,7 +1350,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         let host = occurrences
             .get(opening_host_indices[opening_index])
             .ok_or_else(bad)?;
-        if legacy
+        if (legacy && !local)
             || opening.filling.is_some()
             || !matches!(
                 fill.class,
@@ -1371,10 +1460,12 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         || !relations.pending.is_empty()
         || !relations.legacy_label_relations.is_empty()
         || u.len() != d.rows.len()
-        || used_materials != material_rows
+        || (!local && used_materials != material_rows)
     {
         return Err(bad());
     }
+    metadata.rows.sort_by_key(|r| r.row);
+    metadata.rows.dedup_by_key(|r| r.row);
     Ok(Ifc4Import {
         model: Ifc4Model {
             project,
@@ -1387,6 +1478,10 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         openings,
         quantities,
         source_label_sets,
+        source_metadata_rows: metadata.rows,
+        local_engineering: local,
+        source_precision_m: local_context.as_ref().and_then(|ctx|ctx.precision_m),
+        source_length_factor_m: local_context.as_ref().map(|ctx|ctx.length_factor),
         geometry_kinds,
         workbench_groups,
         cad_unit_system,

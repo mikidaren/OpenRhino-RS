@@ -74,9 +74,17 @@ pub struct IfcNativeSource<'source> {
     checkpoint: String,
     revision: u64,
     body_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    engineering_geometry_tolerance_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_precision_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_length_factor_m: Option<f64>,
     model: Ifc4Model,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     source_label_sets: Vec<super::IfcSourceLabelSet>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    source_metadata_rows: Vec<super::IfcSourceMetadataRow>,
     openings: Vec<Ifc4OpeningBinding>,
     quantities: Vec<Ifc4ImportedQuantity>,
     source_products: Vec<IfcSourceProduct>,
@@ -96,8 +104,17 @@ impl std::fmt::Debug for IfcNativeSource<'_> {
 }
 impl IfcNativeSource<'_> {
     pub fn body_count(&self) -> usize { self.body_count }
+    pub fn engineering_geometry_tolerance_m(&self) -> Option<f64> {
+        self.engineering_geometry_tolerance_m
+    }
+    pub fn source_precision_m(&self) -> Option<f64> { self.source_precision_m }
+    pub fn source_length_factor_m(&self) -> Option<f64> { self.source_length_factor_m }
     pub fn binding(&self) -> &'static str { self.binding }
     pub fn source_label_sets(&self) -> &[super::IfcSourceLabelSet] { &self.source_label_sets }
+    /// Source-bound IFC records retained for review, not editable native geometry.
+    pub fn source_metadata_rows(&self) -> &[super::IfcSourceMetadataRow] {
+        &self.source_metadata_rows
+    }
     pub fn editable_geometry_requires_explicit_checkpoint_extraction(&self) -> bool {
         self.editable_geometry_requires_explicit_checkpoint_extraction
     }
@@ -195,6 +212,15 @@ fn certify_source<'source>(
     max_checkpoint_bytes: usize,
 ) -> Result<IfcNativeSource<'source>> {
     let namespace = schema.identity_namespace();
+    let engineering_geometry_tolerance_m = imported.local_engineering.then_some(1e-9);
+    let volume_agrees = |actual: f64, expected: f64| {
+        if let Some(tol) = engineering_geometry_tolerance_m {
+            actual.is_finite() && expected.is_finite()
+                && (actual - expected).abs() <= tol * expected.abs().max(1.0)
+        } else {
+            actual == expected
+        }
+    };
     if imported.bodies.is_empty() || imported.bodies.len() > max_bodies {
         return Err("IFC import exceeds body budget or contains no bodies".into());
     }
@@ -256,7 +282,7 @@ fn certify_source<'source>(
             .any(|v| !v.is_finite() || v <= 0.)
             || opening.removed_volume_m3 >= opening.gross_volume_m3
             || opening.net_volume_m3 >= opening.gross_volume_m3
-            || opening.gross_volume_m3 - opening.removed_volume_m3 != opening.net_volume_m3
+            || !volume_agrees(opening.gross_volume_m3 - opening.removed_volume_m3, opening.net_volume_m3)
         {
             return Err("IFC opening provenance does not reconcile with the cut host".into());
         }
@@ -288,7 +314,7 @@ fn certify_source<'source>(
         let actual = tomo_nurbs::brep::v2::measure::measure(&local)
             .map_err(|_| "missing IFC net host volume")?
             .volume;
-        if actual != net
+        if !volume_agrees(actual, net)
             || rows.iter().any(|r| {
                 r.gross_body != first.gross_body
                     || r.combined_host_net_volume_m3 != first.combined_host_net_volume_m3
@@ -363,8 +389,12 @@ fn certify_source<'source>(
         checkpoint,
         revision: cold.revision(),
         body_count: ids.len(),
+        engineering_geometry_tolerance_m,
+        source_precision_m: imported.source_precision_m,
+        source_length_factor_m: imported.source_length_factor_m,
         model: imported.model,
         source_label_sets: imported.source_label_sets,
+        source_metadata_rows: imported.source_metadata_rows,
         openings: imported.openings,
         quantities: imported.quantities,
         source_products: products,
