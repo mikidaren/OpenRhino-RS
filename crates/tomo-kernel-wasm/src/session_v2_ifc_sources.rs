@@ -92,5 +92,12 @@ pub(super) fn collect(session: &KernelSessionV2, sources: &[String]) -> Result<I
                 .clone();
         }
     }
+    // An unlayered product otherwise creates an implicit Default with the
+    // same UUID as the explicit native layer, under a different STEP key.
+    if let Some(default) = layers.get("Default") {
+        for p in &mut base.model.occurrences {
+            p.layer.get_or_insert_with(|| default.clone());
+        }
+    }
     Ok(base)
 }

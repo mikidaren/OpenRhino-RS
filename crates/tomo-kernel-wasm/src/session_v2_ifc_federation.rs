@@ -24,6 +24,9 @@ fn fragments(text: &str) -> Result<Vec<String>, String> {
         return Ok(vec![text.to_owned()]);
     }
     let (head, body) = prefix(text)?;
+    if head.len() > 8192 {
+        return Err("Oversized shared IFC prelude".into());
+    }
     let mut parts = vec![];
     for section in body.split(MARK) {
         if parts.len() >= 128 {
