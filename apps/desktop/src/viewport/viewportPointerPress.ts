@@ -64,6 +64,7 @@ export function createPointerPress(
       }
       return;
     }
+    if(rendererRef.current?.domElement&&e.target!==rendererRef.current.domElement)return;
     if(exact?.groupEdit?.doubleClick(exact.view))return;
     callbacksRef.current.onDoubleClickMesh?.(hitId);
   };

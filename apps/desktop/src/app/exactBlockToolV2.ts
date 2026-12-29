@@ -174,6 +174,7 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
       const g=graph(f);
       if(!g?.definitions.length){report("info",name+": no exact block definitions are available.");clear(state);return;}
       const hit=picked&&g.instances.find(i=>i.id===picked.instanceId);
+      if(picked&&!hit){report("info",name+": this occurrence is no longer available.");clear(state);return;}
       const def=hit?g.definitions.find(d=>d.id===hit.definition):findExactBlockDefinitionV2(g,options.Name??"");
       if(def){
         if(name==="Insert")pointPrompt(state,def);
@@ -197,7 +198,7 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
       const text=raw.trim();
       if(pointPhases.has(state.phase)){
         const point=worldPoint(text,state.frame.units);
-        if(point)void applyPoint(state,point);else report("info",state.session!.prompt);
+        if(point)void applyPoint(state,point);else report("info",`${state.name}: enter world x,y,z.`);
         return true;
       }
       switch(state.phase){

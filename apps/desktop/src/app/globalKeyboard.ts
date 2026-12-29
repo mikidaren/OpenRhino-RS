@@ -34,6 +34,7 @@ export type GlobalKeyboardPorts = {
   layoutModeRef:Current<LayoutMode>;
   rhinoOptionsRef:Current<{appearance:{language:string}}>;
   clipboardRef:Current<{meshes:readonly unknown[];curves:readonly unknown[]}>;
+  hasExactClipboard?:()=>boolean;
   subdCagesRef:Current<{size:number}>;
   sketchKeysBusy:Current<boolean>;
   interactiveSessionRef:Current<KeyboardSession|null>;
@@ -97,7 +98,7 @@ export function bindGlobalKeyboard(
   const releaseKey=(event:KeyboardEvent)=>claimedKeys.delete(physicalKey(event));
   const onKey = (e: KeyboardEvent) => {
     const {
-      actionsRef,optionsOpen,blueprintPane,documentStore,layoutModeRef,rhinoOptionsRef,clipboardRef,
+      actionsRef,optionsOpen,blueprintPane,documentStore,layoutModeRef,rhinoOptionsRef,clipboardRef,hasExactClipboard,
       subdCagesRef,sketchKeysBusy,interactiveSessionRef,viewportProfile,cancelInteractiveSession,exactPreviewCancel,log,
       nativeDesktop=false,rhinoPlatformShortcut,rhinoEditShortcut,rhinoDisplayShortcut,viewportCameraAction,viewportDirectionLock,openSketchUpMaterials,toggleSketchUpXRay,
     }=readPorts();
@@ -251,7 +252,7 @@ export function bindGlobalKeyboard(
         return;
       }
       if (objectClipboard && letter === "V" &&
-          (!isCommandInput || clipboardRef.current.meshes.length > 0 || clipboardRef.current.curves.length > 0)) {
+          (!isCommandInput || clipboardRef.current.meshes.length > 0 || clipboardRef.current.curves.length > 0 || !!hasExactClipboard?.())) {
         e.preventDefault();
         a.pasteClipboard();
         return;

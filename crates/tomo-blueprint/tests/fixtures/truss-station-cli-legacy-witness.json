@@ -1,0 +1,343 @@
+{
+  "version": "1.0",
+  "name": "McNeel Simple Truss original Divide dependency slice; CLI legacy export witness",
+  "description": "",
+  "nodes": [
+    {
+      "id": "c4a5c7d1-06c1-407f-b0f6-c07ad18b482c",
+      "kind": "curve.line",
+      "position": [
+        96,
+        513
+      ],
+      "params": {
+        "start": {
+          "kind": "Vec3",
+          "value": {
+            "x": 14.3,
+            "y": 2.1,
+            "z": 0
+          }
+        },
+        "end": {
+          "kind": "Vec3",
+          "value": {
+            "x": 78.2,
+            "y": 2.09999999999999,
+            "z": 0
+          }
+        }
+      },
+      "label": "Line"
+    },
+    {
+      "id": "f8046cbc-33b3-45a7-949a-e01204a56d19",
+      "kind": "input.float_literal",
+      "position": [
+        96,
+        593
+      ],
+      "params": {
+        "description": {
+          "kind": "String",
+          "value": "A panel for custom notes and text values"
+        },
+        "optional": {
+          "kind": "Bool",
+          "value": false
+        },
+        "scroll_ratio": {
+          "kind": "Float",
+          "value": 0
+        },
+        "source_count": {
+          "kind": "Float",
+          "value": 0
+        },
+        "user_text": {
+          "kind": "String",
+          "value": "10"
+        },
+        "bounds": {
+          "kind": "String",
+          "value": "96,593,63,20"
+        },
+        "margin_left": {
+          "kind": "Float",
+          "value": 0
+        },
+        "margin_right": {
+          "kind": "Float",
+          "value": 0
+        },
+        "margin_top": {
+          "kind": "Float",
+          "value": 0
+        },
+        "pivot": {
+          "kind": "String",
+          "value": "96.9326171875,593.47705078125"
+        },
+        "selected": {
+          "kind": "Bool",
+          "value": true
+        },
+        "colour": {
+          "kind": "String",
+          "value": "#fffffa5a"
+        },
+        "draw_indices": {
+          "kind": "Bool",
+          "value": true
+        },
+        "draw_paths": {
+          "kind": "Bool",
+          "value": true
+        },
+        "multiline": {
+          "kind": "Bool",
+          "value": true
+        },
+        "special_codes": {
+          "kind": "Bool",
+          "value": false
+        },
+        "stream": {
+          "kind": "Bool",
+          "value": false
+        },
+        "wrap": {
+          "kind": "Bool",
+          "value": true
+        },
+        "family": {
+          "kind": "String",
+          "value": "Courier New"
+        },
+        "size": {
+          "kind": "Float",
+          "value": 6.400000095367432
+        },
+        "value": {
+          "kind": "Float",
+          "value": 10
+        }
+      },
+      "label": "Panel"
+    },
+    {
+      "id": "19158677-f79d-4bde-9a17-6fe5f9b71685",
+      "kind": "list.curve_divide",
+      "position": [
+        381,
+        505
+      ],
+      "params": {
+        "count": {
+          "kind": "Int",
+          "value": 10
+        },
+        "count_is_segments": {
+          "kind": "Bool",
+          "value": true
+        },
+        "gh_divide_kinks": {
+          "kind": "Bool",
+          "value": false
+        },
+        "gh_divide_count_persistent": {
+          "kind": "String",
+          "value": "{\"tag\":\"PersistentData\",\"attrs\":{\"index\":\"-1\"},\"children\":[{\"tag\":\"Item\",\"attrs\":{\"name\":\"Count\",\"index\":\"-1\",\"type\":\"3\"},\"children\":[],\"text\":\"1\"},{\"tag\":\"Branch\",\"attrs\":{\"index\":\"0\"},\"children\":[{\"tag\":\"Item\",\"attrs\":{\"name\":\"Count\",\"index\":\"-1\",\"type\":\"3\"},\"children\":[],\"text\":\"1\"},{\"tag\":\"Item\",\"attrs\":{\"name\":\"Path\",\"index\":\"-1\",\"type\":\"10\"},\"children\":[],\"text\":\"{0}\"},{\"tag\":\"Item\",\"attrs\":{\"index\":\"0\"},\"children\":[{\"tag\":\"Item\",\"attrs\":{\"name\":\"number\",\"index\":\"-1\",\"type\":\"3\"},\"children\":[],\"text\":\"10\"}],\"text\":\"\"}],\"text\":\"\"}],\"text\":\"\"}"
+        },
+        "gh_divide_kinks_persistent": {
+          "kind": "String",
+          "value": "{\"tag\":\"PersistentData\",\"attrs\":{\"index\":\"-1\"},\"children\":[{\"tag\":\"Item\",\"attrs\":{\"name\":\"Count\",\"index\":\"-1\",\"type\":\"3\"},\"children\":[],\"text\":\"1\"},{\"tag\":\"Branch\",\"attrs\":{\"index\":\"0\"},\"children\":[{\"tag\":\"Item\",\"attrs\":{\"name\":\"Count\",\"index\":\"-1\",\"type\":\"3\"},\"children\":[],\"text\":\"1\"},{\"tag\":\"Item\",\"attrs\":{\"name\":\"Path\",\"index\":\"-1\",\"type\":\"10\"},\"children\":[],\"text\":\"{0}\"},{\"tag\":\"Item\",\"attrs\":{\"index\":\"0\"},\"children\":[{\"tag\":\"Item\",\"attrs\":{\"name\":\"boolean\",\"index\":\"-1\",\"type\":\"1\"},\"children\":[],\"text\":\"False\"}],\"text\":\"\"}],\"text\":\"\"}],\"text\":\"\"}"
+        }
+      },
+      "label": "Divide Curve"
+    },
+    {
+      "id": "e658cb2a-399f-4746-8325-3e331dc426ea",
+      "kind": "math.mul",
+      "position": [
+        300,
+        532
+      ],
+      "params": {},
+      "label": "Multiplication"
+    },
+    {
+      "id": "8aa6433a-793a-4a63-a55d-8a7a38ecb3e2",
+      "kind": "input.float_literal",
+      "position": [
+        263,
+        562
+      ],
+      "params": {
+        "description": {
+          "kind": "String",
+          "value": "A panel for custom notes and text values"
+        },
+        "optional": {
+          "kind": "Bool",
+          "value": false
+        },
+        "scroll_ratio": {
+          "kind": "Float",
+          "value": 0
+        },
+        "source_count": {
+          "kind": "Float",
+          "value": 0
+        },
+        "user_text": {
+          "kind": "String",
+          "value": "2"
+        },
+        "bounds": {
+          "kind": "String",
+          "value": "263,562,30,20"
+        },
+        "margin_left": {
+          "kind": "Float",
+          "value": 0
+        },
+        "margin_right": {
+          "kind": "Float",
+          "value": 0
+        },
+        "margin_top": {
+          "kind": "Float",
+          "value": 0
+        },
+        "pivot": {
+          "kind": "String",
+          "value": "263.9189453125,562.14599609375"
+        },
+        "selected": {
+          "kind": "Bool",
+          "value": true
+        },
+        "colour": {
+          "kind": "String",
+          "value": "#fffffa5a"
+        },
+        "draw_indices": {
+          "kind": "Bool",
+          "value": true
+        },
+        "draw_paths": {
+          "kind": "Bool",
+          "value": true
+        },
+        "multiline": {
+          "kind": "Bool",
+          "value": true
+        },
+        "special_codes": {
+          "kind": "Bool",
+          "value": false
+        },
+        "stream": {
+          "kind": "Bool",
+          "value": false
+        },
+        "wrap": {
+          "kind": "Bool",
+          "value": true
+        },
+        "family": {
+          "kind": "String",
+          "value": "Courier New"
+        },
+        "size": {
+          "kind": "Float",
+          "value": 6.400000095367432
+        },
+        "value": {
+          "kind": "Float",
+          "value": 2
+        }
+      },
+      "label": "Panel"
+    },
+    {
+      "id": "read-legacy-source",
+      "kind": "event.on_build",
+      "position": [
+        0,
+        0
+      ],
+      "params": {}
+    },
+    {
+      "id": "witness-segment-ordinals",
+      "kind": "list.polyline_from_points",
+      "position": [
+        0,
+        0
+      ],
+      "params": {}
+    },
+    {
+      "id": "witness-actual-curves",
+      "kind": "output.curve_preview",
+      "position": [
+        0,
+        0
+      ],
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "id": "gh_wire_1",
+      "from_node": "c4a5c7d1-06c1-407f-b0f6-c07ad18b482c",
+      "from_pin": "curve",
+      "to_node": "19158677-f79d-4bde-9a17-6fe5f9b71685",
+      "to_pin": "curve"
+    },
+    {
+      "id": "gh_wire_2",
+      "from_node": "e658cb2a-399f-4746-8325-3e331dc426ea",
+      "from_pin": "result",
+      "to_node": "19158677-f79d-4bde-9a17-6fe5f9b71685",
+      "to_pin": "count"
+    },
+    {
+      "id": "gh_wire_3",
+      "from_node": "f8046cbc-33b3-45a7-949a-e01204a56d19",
+      "from_pin": "value",
+      "to_node": "e658cb2a-399f-4746-8325-3e331dc426ea",
+      "to_pin": "a"
+    },
+    {
+      "id": "gh_wire_4",
+      "from_node": "8aa6433a-793a-4a63-a55d-8a7a38ecb3e2",
+      "from_pin": "value",
+      "to_node": "e658cb2a-399f-4746-8325-3e331dc426ea",
+      "to_pin": "b"
+    },
+    {
+      "id": "19158677-f79d-4bde-9a17-6fe5f9b71685-points-witness-segment-ordinals-points",
+      "from_node": "19158677-f79d-4bde-9a17-6fe5f9b71685",
+      "from_pin": "points",
+      "to_node": "witness-segment-ordinals",
+      "to_pin": "points"
+    },
+    {
+      "id": "witness-segment-ordinals-curve-witness-actual-curves-curve",
+      "from_node": "witness-segment-ordinals",
+      "from_pin": "curve",
+      "to_node": "witness-actual-curves",
+      "to_pin": "curve"
+    },
+    {
+      "id": "read-legacy-source-exec-witness-actual-curves-exec",
+      "from_node": "read-legacy-source",
+      "from_pin": "exec",
+      "to_node": "witness-actual-curves",
+      "to_pin": "exec"
+    }
+  ]
+}

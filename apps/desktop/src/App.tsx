@@ -4768,7 +4768,7 @@ export default function App() {
   const viewportDirectionLock=useCallback(()=>viewportDirectionLockRef.current?.()??false,[]);
   const keyboardBlueprintPane=useCallback(()=>blueprintPaneRef.current,[]);
   useGlobalKeyboard({
-    actionsRef, optionsOpen, blueprintPane:keyboardBlueprintPane, documentStore, layoutModeRef, rhinoOptionsRef, clipboardRef,
+    actionsRef, optionsOpen, blueprintPane:keyboardBlueprintPane, documentStore, layoutModeRef, rhinoOptionsRef, clipboardRef, hasExactClipboard: () => exactClipboard.hasContent(),
     subdCagesRef, sketchKeysBusy, interactiveSessionRef, viewportProfile:viewportInteractionProfile,
     cancelInteractiveSession, exactPreviewCancel, log, nativeDesktop:isTauri,
     viewportCameraAction:cameraShortcut, viewportDirectionLock,

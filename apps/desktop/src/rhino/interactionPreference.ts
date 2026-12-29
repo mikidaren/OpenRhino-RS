@@ -19,8 +19,8 @@ function update(next: InteractionProfile) {
   const change={before,after:next,generation:++generation};
   // A physical gesture may finish before React renders the drawer again,
   // or after switching away and back within one React batch.
-  transitions.forEach(retire=>retire(change));
-  listeners.forEach(notify=>notify());
+  transitions.forEach(retire=>{try{retire(change);}catch{/* isolate subscriber failure */}});
+  listeners.forEach(notify=>{try{notify();}catch{/* isolate subscriber failure */}});
 }
 function onStorage(event: StorageEvent) {
   if (event.key === key || event.key === null) update(read());

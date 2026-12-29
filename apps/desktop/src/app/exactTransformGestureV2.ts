@@ -338,7 +338,9 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       if(active!==state)return;
       if(result.kind==="rejected"&&valid(state)){
         state.pending=false;
-        host.report("error",name+": native kernel refused this exact edit ("+(result.message??result.code)+"). No geometry changed.");
+        host.report("error",result.code==="copyDestinationBudget"
+          ? name+": copy destination budget exceeded. No geometry changed."
+          : name+": native kernel refused this exact edit ("+(result.message??result.code)+"). No geometry changed.");
         return;
       }
       clear();
@@ -353,7 +355,11 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
   function commit(state:NonNullable<typeof active>,transform:BatchTransform,copy:boolean){
     const {documentId,revision}=state.current.frame;
     return submit(state,()=>{
-      if(state.subobject)return ports().execute({documentId,revision},exactSubobjectTransformCommandV2(state.subobject,transform,copy));
+      if(state.subobject){
+        if(copy&&transform.kind!=="move")
+          return Promise.resolve({kind:"rejected",code:"subobjectCopyMoveOnly",message:"sub-object copy currently supports Move only"});
+        return ports().execute({documentId,revision},exactSubobjectTransformCommandV2(state.subobject,transform,copy));
+      }
       const command=state.targets&&exactBatchTransformCommandV2(state.targets,state.current.binding.view,transform,copy);
       return command?ports().execute({documentId,revision},command):Promise.resolve({kind:"rejected",code:"copyDestinationBudget"});
     });

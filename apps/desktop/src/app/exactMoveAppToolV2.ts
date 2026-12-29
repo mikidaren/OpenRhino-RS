@@ -53,7 +53,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactAlignAppPortsV2){
     async explicit(name:string,raw:string){
       if(name==="Align"){ports().report("info","Align: start Align, select objects, confirm, choose a mode, then pick a reference.");return;}
       const host=ports(),current=host.readExplicit?.()??host.read();
-      if(waiting||transform.owns()||host.readSession())return;
+      if(waiting||transform.owns()||host.readSession()){host.report("info",name+": finish or Esc the active command first.");return;}
       const selection=current&&resolveExactBatchSelectionV2(current.selection,current.binding);
       const subobject=current&&!selection?resolveExactSubobjectSelectionV2(current.selection,current.binding):undefined;
       if(!current||(!selection&&!subobject)){host.report("info",name+": select objects or sub-objects before entering explicit parameters.");return;}

@@ -31,7 +31,7 @@ export function wantsSketchInferenceShift(event: ArrowEvent) {
     !event.repeat && !event.defaultPrevented && !isCommandImeKey(event);
 }
 
-const AXIS_LOCK_COMMANDS = new Set(["Line", "Polyline", "Move", "Copy", "Scale1D", "Distance"]);
+const AXIS_LOCK_COMMANDS = new Set(["Line", "Polyline", "Move", "Copy", "Scale1D", "Distance", "Rectangle", "Circle", "Arc", "PushPull"]);
 
 export function canLockAxis(session: {
   commandName: string; pickedPoints: Pt[]; options: Record<string, string>;

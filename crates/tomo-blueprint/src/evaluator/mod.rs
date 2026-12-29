@@ -268,6 +268,7 @@ struct Evaluator<'a> {
     outgoing: HashMap<(String, String), Vec<String>>,
     cache: HashMap<(String, String), PinValue>,
     visiting: HashSet<String>,
+    stock_divides: Option<Box<brep_v2_bridge::StockDivideStationSource<'a>>>,
     diagnostics: Vec<EvalDiagnostic>,
     timings: Vec<NodeTiming>,
     meshes: Vec<TriMesh>,
@@ -340,6 +341,7 @@ impl<'a> Evaluator<'a> {
             outgoing,
             cache: HashMap::new(),
             visiting: HashSet::new(),
+            stock_divides: None,
             diagnostics,
             timings: Vec::new(),
             meshes: Vec::new(),
@@ -350,6 +352,13 @@ impl<'a> Evaluator<'a> {
             exec_limit_reported: false,
             step_export_path: None,
         }
+    }
+
+    fn stock_divide_points(&mut self, node: &str) -> Result<PinValue, brep_v2_bridge::ExactNodeError> {
+        if self.stock_divides.is_none() {
+            self.stock_divides = Some(Box::new(brep_v2_bridge::StockDivideStationSource::new(self.graph)?));
+        }
+        self.stock_divides.as_mut().unwrap().points(node)
     }
 
     fn diagnose(&mut self, node_id: Option<&str>, severity: &str, message: String) {
@@ -497,6 +506,21 @@ impl<'a> Evaluator<'a> {
         }
 
         self.visiting.insert(node_id.to_string());
+        if node.kind == "list.curve_divide"
+            && matches!(pin_id, "params" | "gh_divide_parameters" | "gh_divide_tangents")
+            && self.in_bool(&node, "count_is_segments")
+        {
+            self.diagnose(Some(node_id), "error",
+                "Stock Divide returns exact points; Grasshopper tangents and source parameters are not supported.".into());
+            self.visiting.remove(node_id);
+            let unavailable = if pin_id == "gh_divide_tangents" {
+                PinValue::Vec3List(Vec::new())
+            } else {
+                PinValue::FloatList(Vec::new())
+            };
+            self.cache.insert(key, unavailable.clone());
+            return unavailable;
+        }
         let started = Instant::now();
         let outputs = self.compute_node(&node, &spec);
         self.visiting.remove(node_id);

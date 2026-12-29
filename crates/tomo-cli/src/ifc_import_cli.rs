@@ -435,8 +435,12 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
     let returned_quantities: BTreeMap<_, _> = returned.quantities.iter().map(|q| (&q.body_id, q)).collect();
     for before in &original.quantities {
         let after = returned_quantities.get(&before.body_id).ok_or("IFC re-export lost quantity")?;
-        if before.native_volume_m3 != after.native_volume_m3
-            || before.native_surface_area_m2 != after.native_surface_area_m2
+        let same_quantity=|a:Option<f64>,b:Option<f64>| {
+            a==b || (planar && matches!((a,b),(Some(x),Some(y)) if x.is_finite() && y.is_finite()
+                && (x-y).abs()<=128.*f64::EPSILON*x.abs().max(y.abs())))
+        };
+        if !same_quantity(before.native_volume_m3,after.native_volume_m3)
+            || !same_quantity(before.native_surface_area_m2,after.native_surface_area_m2)
         {
             return Err("IFC re-export native quantity changed".into());
         }

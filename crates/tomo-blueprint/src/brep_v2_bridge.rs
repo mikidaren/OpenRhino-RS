@@ -1145,6 +1145,28 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
     })
 }
 
+/// Lazy, per-graph stock Divide resolver shared by the CLI evaluator. Only
+/// authoritative source geometry and numeric dependencies enter this path.
+pub(super) struct StockDivideStationSource<'g>(Resolution<'g>);
+
+impl<'g> StockDivideStationSource<'g> {
+    pub(super) fn new(graph: &'g BlueprintGraph) -> Result<Self> {
+        resolution(graph).map(Self)
+    }
+
+    pub(super) fn points(&mut self, node: &str) -> Result<PinValue> {
+        let key = (node.to_owned(), "points".to_owned());
+        if !self.0.engine.cache.contains_key(&key) {
+            if let Err(error) = self.0.numeric_source(node) {
+                self.0.visiting.clear();
+                return Err(error);
+            }
+        }
+        self.0.engine.cache.get(&key).cloned()
+            .ok_or_else(|| bad(node, "exact Divide has no point output"))
+    }
+}
+
 fn resolve_geometry(
     r: &mut Resolution<'_>,
     node_id: &str,

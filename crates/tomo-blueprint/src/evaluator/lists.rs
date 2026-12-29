@@ -218,6 +218,16 @@ impl<'a> Evaluator<'a> {
                     .collect();
                 vec![("points".into(), PinValue::Vec3List(kept))]
             }
+            "list.curve_divide" if self.in_bool(node, "count_is_segments") => {
+                let points = match self.stock_divide_points(&node.id) {
+                    Ok(points) => points,
+                    Err(error) => {
+                        self.diagnose(Some(&node.id), "error", error.to_string());
+                        PinValue::Vec3List(Vec::new())
+                    }
+                };
+                vec![("points".into(), points)]
+            }
             "list.curve_divide" => {
                 let curve = self.in_curve(node, "curve");
                 let count = clamp_usize(self.in_i64(node, "count"), 1, MAX_LIST_COUNT as usize);
