@@ -50,7 +50,7 @@ fn encode(mm: i64) -> R<f64> {
     Ok(check_mm(mm)? as f64 / MM_PER_METRE)
 }
 
-fn decode(metres: f64) -> R<i64> {
+pub(super) fn decode(metres: f64) -> R<i64> {
     let mm = (metres * MM_PER_METRE).round();
     // Round only to locate the unique candidate preimage. There is no
     // acceptance tolerance: re-encoding must equal the stored binary64
