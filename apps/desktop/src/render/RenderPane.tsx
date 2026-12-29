@@ -530,7 +530,7 @@ export default function RenderPane({
                 </button>
               </>
             )}
-            {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch solar={solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
+            {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch body={hit?.bodyId} solar={solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
             {panel === "camera" && (
               <>
                 {views.map((v, i) => (

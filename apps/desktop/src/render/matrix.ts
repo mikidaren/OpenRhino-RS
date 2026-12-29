@@ -11,6 +11,7 @@ export type FrameTask = {
   style: number;
   label?: string;
   solar?: Solar;
+  shot?: Shot;
 };
 
 export function matrix(views: Tomo3DNamedView[], skies: number[], modes: number[], current: number) {

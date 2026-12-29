@@ -158,3 +158,5 @@
 .tr-seasons { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px; }
 .tr-seasons button { min-width: 0; padding-inline: 2px; }
 .tr-view input[type="date"] { background: var(--bg-1); color: var(--text-1); border: 1px solid var(--line); }
+.tr-motion { margin: 6px 0; padding: 0; min-width: 0; border: 0; }
+.tr-motion input { width: 6em; color: inherit; background: var(--bg-1); border: 1px solid var(--line); }
