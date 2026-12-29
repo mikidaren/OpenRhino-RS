@@ -238,7 +238,7 @@ WORLD_TOP_CPLANE
 } from "./viewport/cplane";
 import type { CPlaneState } from "./viewport/cplane";
 import { DeferredPanel } from "./components/DeferredPanel";
-import { useNativeTomoAIHost } from "./app/useNativeTomoAIHost";
+import {useDxfCaseOverlay} from "./bim/dxfCaseOverlay"; import { useNativeTomoAIHost } from "./app/useNativeTomoAIHost";
 import { useDwgFloorUnderlays } from "./app/useDwgFloorUnderlays";
 import { NativeTomoAIPanel, useNativeTomoAI } from "./components/NativeTomoAIPanel";
 import type { TomoAIPromptSignal } from "./components/TomoAIPanel";
@@ -5184,7 +5184,7 @@ export default function App() {
         setClippingSections(list=>list.map(s=>({...s,enabled:sections.enabled[s.id]??s.enabled})));
       }
     }});
-  const bimVisibility=useMemo(()=>bim.visibility(scenes.visibility),[bim.visibility,scenes.visibility]),modelVisibility=useMemo(()=>bim.mount?{...bimVisibility,mountDisplay:bim.mount}:bimVisibility,[bimVisibility,bim.mount]);
+  const dxfUnderlay=useDxfCaseOverlay(nativeAiConversation,!!viewV2,ensureAiBlank,bim.mount,lang==="zh-CN",bim.labels),bimVisibility=useMemo(()=>bim.visibility(scenes.visibility),[bim.visibility,scenes.visibility]),modelVisibility=useMemo(()=>dxfUnderlay.mount?{...bimVisibility,mountDisplay:dxfUnderlay.mount}:bimVisibility,[bimVisibility,dxfUnderlay.mount]);
   const viewportHiddenIds = useMemo(()=>Array.from(new Set([...scenes.hidden.meshes,...deletedMeshIds])),[scenes.hidden.meshes,deletedMeshIds]);
   const archPropsMapComplete = useMemo(() => {
     const next: Record<string, ArchObjectProps> = { ...archPropsMap };
@@ -5519,7 +5519,7 @@ export default function App() {
             {edgeFilter.panel}
             {revolveUI.panel}
             {knifeUI.panel}
-            {matchUI.panel}
+            {matchUI.panel}{dxfUnderlay.bar}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <ExactViewport3D selectionSource={exactPicks} onActiveModelPaneChange={preset=>{activeModelPaneRef.current=preset;}}
               kernelViewportV2={tomoAiViewport} nativeDwgReference={nativeAiConversation.referenceOverlay} readExactRootSelectionRef={readExactRootSelectionRef}
@@ -5572,7 +5572,7 @@ export default function App() {
               wallCut={wallCut}
               cplane={cplane}
               fitSignal={fitSignal}
-              importBounds={importFocus?.revision === documentStore.revision ? importFocus.bounds : undefined}
+              importBounds={dxfUnderlay.bounds??(importFocus?.revision === documentStore.revision ? importFocus.bounds : undefined)}
               fitSelectedSignal={fitSelectedSignal}
               onDisplayModeChange={setDisplayMode}
               onCameraPresetChange={setCameraPreset}

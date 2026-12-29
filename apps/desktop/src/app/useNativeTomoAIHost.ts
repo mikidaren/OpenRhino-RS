@@ -40,6 +40,7 @@ function kind(name:string):"image"|"pdf"|"dwg"|"dxf"|undefined{
 }
 export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectionV2|undefined|null,picks:Selection,ensureBlank:()=>Promise<void>,applyNative:(id:string,source:TomoAiApplySource)=>Promise<void>,readPlaneVersion:()=>number){
   const runSources=useRef(new Map<string,TomoAiApplySource>()),inspectionId=useRef<string>(),evidenceRun=useRef<string>();
+  const pollEpoch=useRef(0);
   const reviews=useRef(new Map<string,{review:NativeAppendReview;source:TomoAiApplySource;acked:boolean}>());
   const stageDelivery=useMemo(createNativeTomoAiStageDelivery,[]);
   const currentView=read();
@@ -115,9 +116,14 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
     }:{}),
     start:request=>startRun(config,request),
     startDxfCase:({case:dxfCase,...request})=>startRun(config,request,dxfCase),
-    poll:async id=>checkSource(id,await invoke<AgentRunStatus>("tomoai_desktop_status",{id})),
-    cancel:async id=>{nativeTomoAiReviewEvidence.clear(id);if(evidenceRun.current===id)evidenceRun.current=undefined;reviews.current.delete(id);const status=await invoke<AgentRunStatus>("tomoai_desktop_cancel",{id});closeNativeTomoAiInspection(id);stageDelivery.retire();return status;},
-    discard:async id=>{nativeTomoAiReviewEvidence.clear(id);if(evidenceRun.current===id)evidenceRun.current=undefined;await invoke("tomoai_desktop_discard",{id});runSources.current.delete(id);reviews.current.delete(id);closeNativeTomoAiInspection(id);stageDelivery.retire();return {id,state:"cancelled",message:"Draft discarded; no project changes."};},
+    poll:async id=>{
+      const epoch=pollEpoch.current;
+      const status=await invoke<AgentRunStatus>("tomoai_desktop_status",{id});
+      // Late replies must not re-open the inspection mask after cancellation.
+      return epoch===pollEpoch.current?checkSource(id,status):status;
+    },
+    cancel:async id=>{pollEpoch.current++;nativeTomoAiReviewEvidence.clear(id);if(evidenceRun.current===id)evidenceRun.current=undefined;reviews.current.delete(id);const status=await invoke<AgentRunStatus>("tomoai_desktop_cancel",{id});closeNativeTomoAiInspection(id);stageDelivery.retire();return status;},
+    discard:async id=>{pollEpoch.current++;nativeTomoAiReviewEvidence.clear(id);if(evidenceRun.current===id)evidenceRun.current=undefined;await invoke("tomoai_desktop_discard",{id});runSources.current.delete(id);reviews.current.delete(id);closeNativeTomoAiInspection(id);stageDelivery.retire();return {id,state:"cancelled",message:"Draft discarded; no project changes."};},
     ...(config.currentDocumentApplySupported?{apply:async(id:string)=>{const view=read();if(!view||checkSource(id,{id,state:"preview",message:""}).sourceConflict)throw Error("Current source changed");const r=reviews.current.get(id);const source=r?.source??runSources.current.get(id)!;
       if(source.selectionVersion===undefined&&!r||r&&!r.acked)throw Error("Review the rendered native selection before Apply");
       await applyNative(r?.review.id??id,source);nativeTomoAiReviewEvidence.clear(id);if(evidenceRun.current===id)evidenceRun.current=undefined;reviews.current.delete(id);closeNativeTomoAiInspection(id);stageDelivery.retire();return {id,state:"completed",nativeRevision:source.revision+1,message:r?"Native append published to current project.":"Native selected edit published to current project."};}}:{}),

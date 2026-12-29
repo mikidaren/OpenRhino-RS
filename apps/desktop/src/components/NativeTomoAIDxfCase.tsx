@@ -1,3 +1,4 @@
+import {Controls,type Display} from "../bim/dxfCaseOverlay";
 import type {AgentAttachment} from "../app/nativeTomoAiAttachments";
 import type {AppLanguage} from "../i18n";
 
@@ -6,6 +7,7 @@ export interface DxfCaseOptions {
   architectureId:string; structureId:string; sharedUnits?:(typeof units)[number]; allowLocalFallback:boolean;
 }
 export interface DxfCaseDraft extends DxfCaseOptions {
+  display?:Display;dismissed?:boolean;
   allowText:boolean; allowDerivedText:boolean;
 }
 export function newDxfCaseDraft():DxfCaseDraft {
@@ -21,7 +23,7 @@ export function NativeTomoAIDxfCase({attachments,draft,disabled,language,edit}:{
     ["architectureId","structureId",t("Architecture DXF","建筑 DXF")],
     ["structureId","architectureId",t("Structure DXF","结构 DXF")],
   ] as const;
-  return <fieldset disabled={disabled}>
+  return <>{draft.architectureId&&draft.structureId&&(draft.dismissed?<button type="button" onClick={()=>edit({dismissed:false})}>{t("Restore underlays","恢复底图")}</button>:<Controls draft={draft} edit={edit} zh={language==="zh-CN"}/>)}<fieldset disabled={disabled}>
     <legend>{t("Paired DXF case","建筑与结构 DXF 联合建模")}</legend>
     <p>{t("Quick · Whole project. Builds an isolated draft for review. No supervisor, public search, or automatic apply.","快速 · 整个项目。生成隔离草案供审核，不调用监督模型、不检索公开资料、不自动应用。")}</p>
     {roles.map(([role,other,label])=><label key={role}>{label}
@@ -48,7 +50,7 @@ export function NativeTomoAIDxfCase({attachments,draft,disabled,language,edit}:{
       <input type="checkbox" checked={draft.allowLocalFallback} onChange={e=>edit({allowLocalFallback:e.target.checked})}/>
     </label>
     <small>{t("If the model is unavailable, allow a local-only draft for review instead of stopping.","若模型不可用，允许生成纯本地草案供审核，否则停止。")}</small>
-  </fieldset>;
+  </fieldset></>;
 }
 export interface DxfCaseProgress {state:string;completedStages?:number}
 export function NativeTomoAIDxfCaseProgress({progress,language}:{progress:DxfCaseProgress;language:AppLanguage}){
@@ -71,7 +73,7 @@ export function NativeTomoAIDxfCaseProgress({progress,language}:{progress:DxfCas
     ["isolated_native_draft_verified",t("isolated native draft verified","已核验原生隔离草案")],
   ]);
   const stateLabel=labels.get(state)??t("status received","已收到状态");
-  return <small>{t("Paired DXF case","建筑与结构 DXF 联合建模")}: {stateLabel}
+  return <><small>{t("Paired DXF case","建筑与结构 DXF 联合建模")}: {stateLabel}
     {typeof completedStages==="number"&&Number.isSafeInteger(completedStages)&&completedStages>=0? ` · ${t("Completed stages","已完成阶段")}: ${completedStages}`:""}
-  </small>;
+  </small><small style={{display:"block",lineHeight:1.6}}>{t("Workflow · Registration → Levels & axes → Structure → Envelope → Openings → Stairs & rails → Independent review","流程 · 图纸配准 → 标高与轴网 → 主体结构 → 围护 → 洞口 → 楼梯栏杆 → 独立验收")}</small></>;
 }
