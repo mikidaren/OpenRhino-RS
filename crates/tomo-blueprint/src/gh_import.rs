@@ -25,6 +25,11 @@ use crate::types::{NodeSpec, PinValue};
 /// The original Grasshopper name and nickname are preserved in the
 /// node label and in the `gh_name` / `gh_nickname` params.
 pub const FALLBACK_KIND: &str = "gh.fallback";
+const STOCK_DIVIDE_GUID: &str = "2162e72e-72fc-4bf8-9459-d4d82fa8aa14";
+
+fn stock_divide_guid(guid: &str) -> bool {
+    guid.trim().trim_matches(['{', '}']).eq_ignore_ascii_case(STOCK_DIVIDE_GUID)
+}
 
 /// Summary of one Grasshopper import.
 #[derive(Debug, Clone)]
@@ -1102,6 +1107,7 @@ struct RawParam {
     nickname: String,
     instance_guid: String,
     sources: Vec<RawSource>,
+    stock_divide_scalar: Option<Result<String, &'static str>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1256,7 +1262,61 @@ fn extract_pivot(obj: &Chunk, index: usize) -> [f64; 2] {
     [index as f64 * 220.0, index as f64 * 40.0]
 }
 
-fn extract_params(obj: &Chunk, side: &str) -> Vec<RawParam> {
+fn stock_divide_input(name: &str, nick: &str, index: usize) -> Option<&'static str> {
+    [name, nick].into_iter().find_map(|label| match normalize_key(label).as_str() {
+        "curve" | "c" => Some("curve"),
+        "count" | "n" => Some("count"),
+        "kinks" | "k" => Some("gh_divide_kinks"),
+        _ => None,
+    }).or_else(|| if name.trim().is_empty() && nick.trim().is_empty() {
+        ["curve", "count", "gh_divide_kinks"].get(index).copied()
+    } else { None })
+}
+
+fn stock_divide_output(name: &str, nick: &str, index: usize) -> Option<&'static str> {
+    let by_label = |label: &str| match label.trim() {
+        "t" => Some("gh_divide_parameters"),
+        "T" => Some("gh_divide_tangents"),
+        label => match normalize_key(label).as_str() {
+            "points" | "p" => Some("points"),
+            "tangents" => Some("gh_divide_tangents"),
+            "parameters" => Some("gh_divide_parameters"),
+            _ => None,
+        },
+    };
+    by_label(name).or_else(|| by_label(nick)).or_else(|| if name.trim().is_empty() && nick.trim().is_empty() {
+        ["points", "gh_divide_tangents", "gh_divide_parameters"].get(index).copied()
+    } else { None })
+}
+
+fn stock_divide_scalar(param: &Chunk) -> Option<Result<String, &'static str>> {
+    const INVALID: &str = "Stock Divide expects one stored scalar, not a Grasshopper data tree.";
+    let scalar = |i: &Item| if i.children.is_empty() && !i.text.trim().is_empty() {
+        Ok(i.text.trim().to_owned())
+    } else { Err(INVALID) };
+    for label in ["Value", "StaticValue", "Default", "Amount", "Current", "State"] {
+        if let Some(value) = param.direct_item(label) { return Some(scalar(value)); }
+    }
+    let tree = find_chunk(param, "PersistentData")?;
+    let mut branches = Vec::new();
+    collect_chunks(tree, "Branch", &mut branches);
+    if branches.len() > 1 { return Some(Err(INVALID)); }
+    let leaf = branches.first().copied().unwrap_or(tree);
+    let mut records = Vec::new();
+    collect_chunks(leaf, "Item", &mut records);
+    if records.len() > 1 { return Some(Err(INVALID)); }
+    let declared = leaf.direct_item("Count").and_then(|i| i.text.trim().parse::<usize>().ok());
+    if declared.is_some_and(|n| n > 1) { return Some(Err(INVALID)); }
+    let mut values = Vec::new();
+    for label in ["Value", "Number", "Boolean"] { collect_items(leaf, label, &mut values); }
+    match values.as_slice() {
+        [v] => Some(scalar(v)),
+        [] if declared == Some(0) || (tree.children.is_empty() && tree.items.is_empty()) => None,
+        _ => Some(Err(INVALID)),
+    }
+}
+
+fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> {
     let Some(container) = find_chunk(obj, side) else {
         return Vec::new();
     };
@@ -1300,11 +1360,15 @@ fn extract_params(obj: &Chunk, side: &str) -> Vec<RawParam> {
                 });
             }
         }
+        let stock_divide_scalar = if stock_divide && matches!(
+            stock_divide_input(&name, &nickname, params.len()), Some("count" | "gh_divide_kinks")
+        ) { stock_divide_scalar(child) } else { None };
         params.push(RawParam {
             name,
             nickname,
             instance_guid,
             sources,
+            stock_divide_scalar,
         });
     }
     params
@@ -1432,6 +1496,7 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         .iter()
         .map(|i| (i.name.clone(), i.text.trim().to_string()))
         .collect();
+    let stock_divide = stock_divide_guid(&guid);
     RawObject {
         index,
         name: if name.is_empty() {
@@ -1443,8 +1508,8 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         guid,
         instance_guid,
         pivot: extract_pivot(obj, index),
-        inputs: extract_params(obj, "Inputs"),
-        outputs: extract_params(obj, "Outputs"),
+        inputs: extract_params(obj, "Inputs", stock_divide),
+        outputs: extract_params(obj, "Outputs", false),
         slider,
         panel_text,
         bool_value,
@@ -1909,7 +1974,9 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
         let is_toggle_name = norm.contains("booleantoggle") || norm == "toggle";
         let is_panel = norm == "panel" || norm.contains("ghpanel");
 
-        let (kind, mapped): (String, bool) = if is_slider_name && raw.slider.is_some() {
+        let (kind, mapped): (String, bool) = if stock_divide_guid(&raw.guid) {
+            ("list.curve_divide".to_string(), true)
+        } else if is_slider_name && raw.slider.is_some() {
             let slider = raw.slider.as_ref().unwrap();
             if slider.is_integer {
                 ("input.int_slider".to_string(), true)
@@ -2011,24 +2078,20 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                               param_name: &str,
                               param_nick: &str,
                               param_index: usize|
-     -> String {
+     -> Option<String> {
         let from_node = &built[from_bi];
-        if from_node.kind == FALLBACK_KIND {
+        if stock_divide_guid(&from_node.raw.guid) {
+            return stock_divide_output(param_name, param_nick, param_index).map(str::to_owned);
+        }
+        Some(if from_node.kind == FALLBACK_KIND {
             let key = snake_key(param_name);
-            if key.is_empty() {
-                return "output".to_string();
-            }
-            return key;
-        }
-        match catalog.get(&from_node.kind) {
-            Some(spec) => {
-                let pins = output_pin_ids(spec);
-                find_pin(&pins, param_name, param_nick, param_index)
-                    .or_else(|| pins.first().cloned())
-                    .unwrap_or_else(|| "output".to_string())
-            }
-            None => "output".to_string(),
-        }
+            if key.is_empty() { "output".to_string() } else { key }
+        } else if let Some(spec) = catalog.get(&from_node.kind) {
+            let pins = output_pin_ids(spec);
+            find_pin(&pins, param_name, param_nick, param_index)
+                .or_else(|| pins.first().cloned())
+                .unwrap_or_else(|| "output".to_string())
+        } else { "output".to_string() })
     };
 
     for (ti, target) in built.iter().enumerate() {
@@ -2037,7 +2100,9 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                 continue;
             }
             // Downstream pin resolution (once per input parameter).
-            let to_pin: Option<String> = if target.kind == FALLBACK_KIND {
+            let to_pin: Option<String> = if stock_divide_guid(&target.raw.guid) {
+                stock_divide_input(&param.name, &param.nickname, pi).map(str::to_owned)
+            } else if target.kind == FALLBACK_KIND {
                 let key = snake_key(&param.name);
                 Some(if key.is_empty() {
                     format!("input_{pi}")
@@ -2115,7 +2180,10 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                     ));
                     continue;
                 };
-                let from_pin = resolve_output_pin(fi, &fname, &fnick, foi);
+                let Some(from_pin) = resolve_output_pin(fi, &fname, &fnick, foi) else {
+                    warnings.push(format!("Unrecognized stock Divide source port '{fname}' ({fnick}); wire skipped"));
+                    continue;
+                };
                 let key = (
                     built[fi].node_id.clone(),
                     from_pin.clone(),
@@ -2360,6 +2428,26 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
                 continue;
             }
             params.insert(key, PinValue::String(item_val.clone()));
+        }
+    }
+    if stock_divide_guid(&raw.guid) {
+        params.insert("count_is_segments".into(), PinValue::Bool(true));
+        for (i, port) in raw.inputs.iter().enumerate() {
+            let (Some(key), Some(stored)) = (stock_divide_input(&port.name, &port.nickname, i), &port.stock_divide_scalar) else { continue; };
+            let parsed = stored.as_ref().ok().and_then(|literal| match key {
+                "count" => literal.parse::<i64>().ok().map(PinValue::Int).or_else(|| {
+                    let v = literal.parse::<f64>().ok()?;
+                    (v.is_finite() && v.fract() == 0.).then_some(PinValue::Float(v))
+                }),
+                "gh_divide_kinks" => parse_bool_text(literal).map(PinValue::Bool),
+                _ => None,
+            });
+            // A live source retains precedence over an unwired stored value.
+            // Do not replace malformed/multiple authored data with a default.
+            params.insert(key.into(), parsed.unwrap_or_else(|| PinValue::String(
+                stored.as_ref().err().map(|s| (*s).to_owned())
+                    .unwrap_or_else(|| format!("Unsupported stock Divide stored value for {key}.")),
+            )));
         }
     }
     if kind == "list.sub_list" && normalize_key(&raw.name).contains("reverse") {
