@@ -13,6 +13,7 @@ import {
 } from "./model";
 import { Content, useData, type Inputs } from "./Content";
 import { Insert } from "./Insert";
+import { Publish } from "./Publish";
 import { Paper } from "./Paper";
 import "./studio.css";
 type Snapshot = { book: Book; index: number };
@@ -155,6 +156,7 @@ export function Studio({
         <button disabled={!future.length} onClick={() => step(future, past)}>
           {t("重做", "Redo")}
         </button>
+        <Publish book={book} north={north} data={data} />
         <span style={{ marginLeft: "auto" }}>
           {w} × {h} mm · N {north}°
         </span>
