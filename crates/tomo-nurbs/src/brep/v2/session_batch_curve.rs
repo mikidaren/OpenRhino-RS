@@ -1291,15 +1291,34 @@ mod tests {
         };
         assert_eq!(frame.origin, p(0., 8., 0.));
         assert_eq!(radius, 2.);
-        assert!(transform_batch_curve(
+        let aligned_arc = transform_batch_curve(
             &arc(),
             &BatchTransformV2::Align {
                 world_axis: KernelTransformAxisV2::X,
                 anchor: BatchAlignAnchorV2::Min,
-                world_coordinate: 0.
-            }
+                world_coordinate: 0.,
+            },
         )
-        .is_err());
+        .unwrap();
+        let Curve3D::Arc {
+            frame,
+            radius,
+            angles,
+        } = aligned_arc
+        else {
+            panic!("analytic arc")
+        };
+        assert_eq!(radius, 2.);
+        assert_eq!(
+            angles,
+            ParameterRange {
+                min: 0.25,
+                max: 2.25
+            }
+        );
+        assert_eq!(frame.origin.y, 3.);
+        assert_eq!(frame.origin.z, 4.);
+        assert!((frame.origin.x + 2. * 2.25_f64.cos()).abs() <= 1e-9);
         let scaled = transform_batch_curve(
             &line(),
             &BatchTransformV2::ScaleReference {
