@@ -89,6 +89,8 @@ export interface ArchInspectorProps {
   selectedBlock?: { name: string; instanceId: string; instanceCount: number; memberCount: number } | null;
   /** Read-only kernel properties are requested only for a minted whole-body pick. */
   inspectExactMass?: InspectExactMass;
+  bim?:import("../bim/Tree").BimProps;
+  bimTree?:(enabled:boolean)=>React.ReactNode;
   nativeQuantityPanel?: React.ReactNode;
   exactV2Selection?: {
     intent: "body" | "subObject";
@@ -821,6 +823,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
         </button>
       </div>
 
+      {props.bimTree?.(bimMode)}
       {hasSelection && primary && primaryProps && dims && primaryStats && (
         <button type="button" style={S.btn} onKeyDown={quickActionKeys}
           aria-label={L("Jump to Quick Actions", "跳转到快捷操作")}

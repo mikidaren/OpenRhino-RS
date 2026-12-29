@@ -9,6 +9,7 @@ import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 
 const Viewport3D = lazy(() => import("../components/Viewport3D"));
+const Tree=lazy(()=>import("../bim/Tree").then(m=>({default:m.Tree})));
 const ArchInspector = lazy(() => import("../components/ArchInspector"));
 
 type ExactSelectionSourceV2 = Pick<ReturnType<typeof createExactInteractionSelectionV2>, "get" | "subscribe">;
@@ -85,7 +86,7 @@ export function ExactArchInspector({selectionSource,readView,quantityScope,...pr
     const total = collected.bodyIds.length + collected.curveIds.length + collected.pointIds.length;
     return total > 0 ? collected : null;
   }, [single, snapshot, readView]);
-  return <ArchInspector {...props} exactV2Selection={single} exactV2MultiSelection={multi} nativeQuantityPanel={quantityScope&&readView?<NativeQuantityInspector session={quantityScope} view={readView} snapshot={snapshot} units={props.units}/>:undefined}/>;
+  return <ArchInspector {...props} bimTree={enabled=>props.bim&&readView&&(enabled||props.bim.ifc||props.bim.hidden.size>0)?<Tree view={readView} bim={props.bim} zh={props.language==="zh-CN"} selected={single?.pick.bodyId??multi?.bodyIds[0]}/>:null} exactV2Selection={single} exactV2MultiSelection={multi} nativeQuantityPanel={quantityScope&&readView?<NativeQuantityInspector session={quantityScope} view={readView} snapshot={snapshot} units={props.units}/>:undefined}/>;
 }
 
 export function ExactRhinoStatusBar({selectionSource,readView,selectedCount,totalObjects,...props}: RhinoStatusBarProps &

@@ -9,7 +9,7 @@ type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
 const passiveRead = (op: Operation) => op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side" || op === "query_surface_curvature" || op === "query_control_lattice" || op === "query_subd_conversion_quality" || op === "inspect_definition_wall_thickness";
 const executesCommand = (op: Operation) => op==="accept_dxf" || op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
-type Header = { pencilRead?:boolean; documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
+type Header = { largeIfc?:boolean; pencilRead?:boolean; documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
 export type KernelSessionV2TransportReceipt =
@@ -27,7 +27,7 @@ const isRevision = (value: unknown): value is number =>
 
 function parseHeader(input: string): Header | undefined {
   try {
-    const { protocolVersion, documentId, op, expectedRevision, archive, feature, pencil } = JSON.parse(input);
+    const { protocolVersion, documentId, op, expectedRevision, archive, feature, pencil, export:exchange } = JSON.parse(input);
     if (protocolVersion !== 2 || typeof documentId !== "string" || !documentId.trim() ||
         !operations.includes(op) ||
         (opensDocument(op) ? expectedRevision !== undefined : !isRevision(expectedRevision)) ||
@@ -52,7 +52,11 @@ function parseHeader(input: string): Header | undefined {
       }
       return {documentId,op,expectedRevision,surface};
     }
-    return { documentId, op, expectedRevision, pencilRead:op==="read" && pencil?.type==="super_line" };
+    // Large IFC preparation validates a detached native document before publication.
+    // Keep the regular deadline on all mutations, reads and other exchange requests.
+    const largeIfc=op==="export_exact" && exchange?.format==="prepare_import" &&
+      exchange.sourceFormat==="ifc" && typeof exchange.bytesBase64==="string" && exchange.bytesBase64.length>=1024*1024;
+    return { documentId, op, expectedRevision, largeIfc, pencilRead:op==="read" && pencil?.type==="super_line" };
   } catch { return; }
 }
 
@@ -181,7 +185,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
         resolve(result);
       }
       const abort = () => settle(fault("cancelled", uncertain));
-      const timer = setTimeout(() => settle(fault("timedOut", uncertain)), options.timeoutMs ?? 30_000);
+      const timer = setTimeout(() => settle(fault("timedOut", uncertain)), options.timeoutMs ?? (h.largeIfc ? 180_000 : 30_000));
       signal?.addEventListener("abort", abort, { once: true });
       const delivery: Delivery = {
         finish: output => {
