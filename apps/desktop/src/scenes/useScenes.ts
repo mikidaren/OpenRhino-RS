@@ -331,6 +331,11 @@ export function useScenes(o: Inputs) {
     prefs,
     prefer,
     render,
+    solar: o.capture().sun?.lighting.physicalSun,
+    setSolar(physicalSun?: import("../render/solar").Solar) {
+      const sun = o.capture().sun!;
+      o.apply({ mask: ["sun"], sun: { ...sun, lighting: { ...sun.lighting, physicalSun } } });
+    },
     lights: o.capture().lights,
     setLights: (lights: NonNullable<SceneData["lights"]>) => o.apply({ mask: ["lights"], lights }),
     lastRender,

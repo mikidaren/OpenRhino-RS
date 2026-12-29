@@ -10,6 +10,8 @@ import { AtmospherePanel } from "./AtmospherePanel";
 import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
 import { sceneAtmosphere } from "./sequence";
+import { SolarPanel } from "./SolarPanel";
+import { solarAngles } from "./solar";
 import { Batch } from "./Batch";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
@@ -88,7 +90,7 @@ export default function RenderPane({
   const [scope, applyTo] = useState("shared");
   const [atmosphere, grade] = useState<Atmosphere>(neutral);
   const metres = view ? 1 : (assetContext?.unit ?? 1);
-  useEffect(() => studio?.setAtmosphere(atmosphere, metres), [studio, atmosphere, metres]);
+  const { solar, setSolar } = scenes;
   const [params, set] = useState(defaults);
   const [width, size] = useState(1920);
   const down = useRef([0, 0]);
@@ -153,8 +155,10 @@ export default function RenderPane({
   }, [view]);
   useEffect(() => studio?.sky(map), [studio, map]);
   useEffect(() => {
-    if (studio) Object.assign(studio, params, { sync: split && sync, visible, dirty: true });
-  }, [studio, params, visible, split, sync]);
+    if (!studio) return;
+    Object.assign(studio, params, solar && solarAngles(solar), { sync: split && sync, visible, dirty: true });
+    studio.setAtmosphere(atmosphere, metres);
+  }, [studio, params, visible, split, sync, solar, atmosphere, metres]);
   const [format,frame]=useState("");
   useEffect(() => {
     if (studio) studio.frameRatio = aspectOf(format);
@@ -176,7 +180,7 @@ export default function RenderPane({
         return {
           position,
           target,
-          render: { ...settings, sky, visible },
+          render: { ...settings, altitude: params.altitude, azimuth: params.azimuth, sky, visible },
           quality: trace,
           atmosphere,
           canvas: canvas.current!,
@@ -444,8 +448,11 @@ export default function RenderPane({
                   value={atmosphere.highlights ?? 0} change={highlights => grade(old => ({...old, highlights}))}/>
                 <RenderNumber label={t("饰面微倒角 mm","Edge bevel mm")} zh={zh} min={0} max={10} initial={0} step={0.5}
                   value={atmosphere.edgeBevelMm ?? 0} change={edgeBevelMm => grade(old => ({...old, edgeBevelMm}))}/>
-                {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
-                {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
+                <SolarPanel zh={zh} value={solar} change={setSolar} />
+                {!solar && <>
+                  {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
+                  {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
+                </>}
                 <RenderSky zh={zh} sky={sky} visible={visible} />
                 <AtmospherePanel zh={zh} value={atmosphere} edit={grade}
                   apply={({sky, atmosphere, ...sun}) => {
@@ -523,7 +530,7 @@ export default function RenderPane({
                 </button>
               </>
             )}
-            {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
+            {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch solar={solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
             {panel === "camera" && (
               <>
                 {views.map((v, i) => (

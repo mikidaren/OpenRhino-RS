@@ -214,7 +214,7 @@ export class Studio {
     this.metres = metres;
     this.edgeBevelMm = width;
     if (rebuild) this.refreshEdges();
-    this.grading = coefficients(value, metres);
+    this.grading = coefficients(this.altitude <= 0 ? { ...value, sun: 0 } : value, metres);
     this.gpu.grade(this.grading);
     this.dirty = true;
   }
@@ -499,7 +499,9 @@ export class Studio {
   private sunDirection() {
     const sun = new T.Vector3();
     const angle = T.MathUtils.degToRad(this.azimuth);
-    sun.set(Math.cos(angle), Math.sin(angle), Math.tan(T.MathUtils.degToRad(this.altitude))).normalize();
+    const elevation = T.MathUtils.degToRad(this.altitude);
+    const horizontal = Math.cos(elevation);
+    sun.set(horizontal * Math.cos(angle), horizontal * Math.sin(angle), Math.sin(elevation));
     return sun;
   }
   private outputHeight(width: number,ratio:number) {
