@@ -201,6 +201,23 @@ describe("a native-only current layer in an ordinary v2 file",()=>{
     const doc=await save("Default",[env]);expect(decodeKernelSessionProjectV2(doc.text)).not.toHaveProperty("pendingNativeLayer");
     const opened=await open(doc.text,[env],[]);expect(opened.projectMetadata.activeLayer).toBe("Default");expect(opened.nativeActiveLayerId).toBeUndefined();
   });
+  it("saves an active shell layer after Undo removed its native layer, preserving the checkpoint for cold Redo",async()=>{
+    const original={...metadata(),activeLayer:"QA-Empty",layers:[...shell,
+      {name:"QA-Empty",color:[48,64,80] as [number,number,number]}]};
+    const undone=view([env]);
+    const send=vi.fn(async()=>checkpoint());
+    const download=await prepareKernelSessionDownloadV2(send,active,
+      ()=>nativeLayerMetadataV2(original,undone,active),current,()=>undone);
+    expect(send.mock.calls).toHaveLength(1);
+    expect(JSON.parse(download.text)).toMatchObject({kernelCheckpoint:archive,
+      projectMetadata:{activeLayer:"QA-Empty",layers:original.layers}});
+    const calls:string[]=[],opened=await open(download.text,[env],calls);
+    expect(calls).toEqual(["stage_open","read"]);
+    expect(opened.nativeActiveLayerId).toBeUndefined();
+    expect(opened.projectMetadata.activeLayer).toBe("QA-Empty");
+    expect(opened.projection.documentGraph).toMatchObject({status:"ready",layers:[env]});
+    expect([opened.projection.undoDepth,opened.projection.redoDepth]).toEqual([2,1]);
+  });
   it.each(["missing","ambiguous","case only","invalid UUID"] as const)("never writes a checkpoint or adopts a stage with %s layer proof",async fault=>{
     const rows=fault==="ambiguous"?[env,{...glass,parent:null,name:"ENVElOPE"}]:fault==="case only"?[{...env,name:"ENVELOPE"}]:
       fault==="invalid UUID"?[{...env,id:"Envelope"}]:[];
