@@ -42,10 +42,13 @@ function cross(a: Vertex, b: Vertex) {
 export function clipBody(
   c: KernelRenderCacheV2,
   height: number,
+  axis: "x" | "y" | "z" = "z",
+  flip = false,
 ): KernelRenderCacheV2 | undefined {
   const { origin, x_axis: x, y_axis: y, normal: z } = c.placement;
   const distance = (p: V) =>
-    origin.z - height + p[0] * x.z + p[1] * y.z + p[2] * z.z;
+    (flip ? -1 : 1) *
+    (origin[axis] - height + p[0] * x[axis] + p[1] * y[axis] + p[2] * z[axis]);
   const ds = c.positions.map(distance);
   if (ds.every((d) => d <= 0)) return c;
   if (ds.every((d) => d > 0)) return;
@@ -103,10 +106,12 @@ export function clipBody(
 export function renderSlice(
   view: KernelReadProjectionV2,
   height: number,
+  axis: "x" | "y" | "z" = "z",
+  flip = false,
 ): KernelReadProjectionV2 {
   const caches: KernelRenderCacheV2[] = [];
   for (const c of view.caches) {
-    const clipped = clipBody(c, height);
+    const clipped = clipBody(c, height, axis, flip);
     if (clipped) caches.push(clipped);
   }
   return { ...view, caches };

@@ -23,6 +23,7 @@ export function SectionsPanel({
   const t = (en: string, cn: string) => (zh ? cn : en);
   const rows = useMemo(() => (show ? schedule(levels) : []), [show, levels]);
   const [selected, set] = useState(-1);
+  const [empty, warn] = useState(false);
   return (
     <div className="bim-tools">
       <div className="bim-row">
@@ -51,6 +52,32 @@ export function SectionsPanel({
           {tool.colors ? t("Restore", "原材质") : t("By class", "分类着色")}
         </button>
       </div>
+      {tool.enabled && (
+        <>
+          <div className="bim-row bim-poche">
+            <button
+              type="button"
+              aria-pressed={tool.filled}
+              onClick={() => tool.toggle(!tool.filled)}
+            >
+              {t("Cap", "封口")}
+            </button>
+            <button
+              type="button"
+              disabled={!tool.filled}
+              onClick={() => tool.style(!tool.light)}
+            >
+              {tool.light ? t("Light", "浅色") : t("Dark", "深色")}
+            </button>
+            {(["svg", "dxf"] as const).map((f) => (
+              <button type="button" key={f} onClick={() => warn(!tool.save(f))}>
+                {f.toUpperCase()}
+              </button>
+            ))}
+          </div>
+          {empty && <small>{t("No visible edges", "无可见轮廓")}</small>}
+        </>
+      )}
       {tool.height != null && (
         <button type="button" className="bim-reset" onClick={() => tool.cut()}>
           {t("Close cut", "关闭剖切")} · {tool.height} m ×

@@ -5701,7 +5701,7 @@ export default function App() {
         )}
 
         {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={{...scenes,visibility:bimVisibility}} camera={renderCamera}
-          layout={chooseWorkspaceLayoutButton} view={bim.sections.render} api={nativeMaterials} meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/>}
+          layout={chooseWorkspaceLayoutButton} view={bim.sections.render} api={nativeMaterials} meshes={bim.sections.withCaps(result?.exactBlueprint?sceneMeshes:allMeshesRender)} hidden={viewportHiddenIds}/>}
         {!inRender&&layoutMode !== "viewport" && (
           <section
             ref={blueprintPaneRef}
