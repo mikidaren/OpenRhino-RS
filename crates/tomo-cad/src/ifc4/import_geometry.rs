@@ -615,6 +615,35 @@ pub(super) fn decode_body_mode(
         return Err(unsupported());
     }
     let rep = one(&p[2])?;
+    decode_leaf_with_consumed(d, rep, frame, id, consumed, workbench, c)
+}
+pub(super) fn decode_leaf_body_mode(
+    d: &SpfDocument,
+    representation: usize,
+    frame: Plane,
+    id: BodyId,
+    consumed: &mut BTreeSet<usize>,
+    workbench: bool,
+) -> R<(BrepBodyV2, Ifc4GeometryKind)> {
+    decode_leaf_with_consumed(
+        d,
+        representation,
+        frame,
+        id,
+        consumed,
+        workbench,
+        BTreeSet::new(),
+    )
+}
+fn decode_leaf_with_consumed(
+    d: &SpfDocument,
+    rep: usize,
+    frame: Plane,
+    id: BodyId,
+    consumed: &mut BTreeSet<usize>,
+    workbench: bool,
+    mut c: BTreeSet<usize>,
+) -> R<(BrepBodyV2, Ifc4GeometryKind)> {
     let a = row(d, rep, "IFCSHAPEREPRESENTATION", 4, &mut c)?;
     if !is_str(&a[1], "Body") {
         return Err(unsupported());
