@@ -425,3 +425,49 @@ it("routes a finished Curve through native preparation before its single first-l
   }));
   expect(f.execute.mock.calls).toMatchObject([[f.initialLease,firstTemplateObject({type:"nurbs_curve",controls})]]);
 });
+
+it("keeps live Points picking on a fresh named template layer and publishes all three on one Enter",async()=>{
+  setViewportInteractionProfile("rhino");
+  const f=firstTemplateFixture();
+  const put=()=>f.interactiveSessionRef.current!.exactCurveConstruction!;
+  await f.run("Points");
+  put().point([1,2,3]);
+  put().text("w4m,5m,6m");
+  put().point([-7,8,9]);
+  put().text("Undo");
+  put().point([1,2,3]);
+  expect(f.interactiveSessionRef.current?.pickedPoints).toEqual([[1,2,3],[4,5,6],[1,2,3]]);
+  expect(put().preview([11,12,13])?.markers).toEqual([[1,2,3],[4,5,6],[1,2,3],[11,12,13]]);
+  expect(f.execute).not.toHaveBeenCalled();
+  put().finish?.();
+  await Promise.resolve();
+  expect(f.execute).toHaveBeenCalledOnce();
+  const [live,command]=f.execute.mock.calls[0];
+  expect(live).toEqual(f.initialLease);
+  const ids=layerCreationIdentitiesV2(command)!;
+  expect(ids).toMatchObject([21,22,23].map(i=>({
+    layer:objectId,objectId:uuid(i),kind:"point",provision:{name:"Layer 02",color:[17,129,201,0]},
+  })));
+  expect(new Set(ids.map(i=>i.entityId)).size).toBe(3);
+  expect(command).toMatchObject({type:"document_edit",edit:{kind:"create_on_new_layer_batch",edit:{
+    layer:{id:objectId,name:"Layer 02",color:[17,129,201,0]},
+    objects:[[1,2,3],[4,5,6],[1,2,3]].map(([x,y,z],i)=>({
+      object_id:ids[i].objectId,geometry:{type:"point",id:ids[i].entityId,point:{x,y,z}},
+    })),
+  }}});
+});
+
+it("keeps ordinary Points on Default as the existing single point_batch wire",async()=>{
+  setViewportInteractionProfile("rhino");
+  const f=dispatchFixture();
+  f.change({layerName:"Default",defaultWritable:true,view:{...f.read().view!,documentGraph:undefined}});
+  await f.run("Points");
+  const current=()=>f.interactiveSessionRef.current!.exactCurveConstruction!;
+  current().point([1,2,3]);current().point([1,2,3]);
+  expect(f.execute).not.toHaveBeenCalled();
+  current().finish?.();await Promise.resolve();
+  expect(f.execute.mock.calls).toMatchObject([[lease,{type:"point_batch",points:[
+    {id:expect.any(String),point:{x:1,y:2,z:3}},{id:expect.any(String),point:{x:1,y:2,z:3}},
+  ]}]]);
+  expect(f.mint).not.toHaveBeenCalled();
+});

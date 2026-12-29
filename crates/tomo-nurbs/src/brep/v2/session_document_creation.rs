@@ -190,7 +190,7 @@ pub struct AuthoredLayerObjectV2 {
     pub object_id: DocumentIdV2,
     pub geometry: AuthoredPrimitiveV2,
 }
-fn objects<'de, D: Deserializer<'de>>(
+pub(super) fn objects<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<AuthoredLayerObjectV2>, D::Error> {
     Ok(bounded::<D, Named<AuthoredLayerObjectV2>, MAX_OBJECTS>(d)?

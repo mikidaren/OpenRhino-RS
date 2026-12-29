@@ -258,3 +258,121 @@ fn a_first_blueprint_bake_provisions_the_selected_layer_with_all_outputs_in_one_
     assert_eq!(exec(&mut cold,"cold-bake",3,line)["revision"],4);
     assert_eq!(read(&mut cold,"cold-bake",4)["documentGraph"]["layers"],stored["documentGraph"]["layers"]);
 }
+
+const POINT_IDS: [&str; 3] = ["point-a", "point-b", "point-c"];
+const POINT_OBJECTS: [&str; 3] = [
+    "00000000-0000-0000-0000-000000000081",
+    "00000000-0000-0000-0000-000000000082",
+    "00000000-0000-0000-0000-000000000083",
+];
+const POINTS: [[f64; 3]; 3] = [[1., 2., 3.], [4., 5., 6.], [1., 2., 3.]];
+
+fn point_batch_on_new_layer(layer: &Value) -> Value {
+    let objects: Vec<_> = (0..POINT_IDS.len()).map(|i| {
+        let [x, y, z] = POINTS[i];
+        json!({"object_id":POINT_OBJECTS[i],"geometry":{
+            "type":"point","id":POINT_IDS[i],"point":{"x":x,"y":y,"z":z}
+        }})
+    }).collect();
+    json!({"type":"document_edit","edit":{"kind":"create_on_new_layer_batch","edit":{
+        "layer":layer,"objects":objects
+    }}})
+}
+
+fn assert_points_on(state: &Value, layer: &Value) {
+    let graph = &state["documentGraph"];
+    assert!(graph["layers"].as_array().unwrap().contains(layer), "{graph}");
+    for (i, entity) in POINT_IDS.iter().enumerate() {
+        let row = graph["objects"].as_array().unwrap().iter().find(|r| r["id"] == POINT_OBJECTS[i]).unwrap();
+        assert_eq!(row["entityId"], *entity);
+        assert_eq!(row["layer"], layer["id"]);
+        let view = state["views"].as_array().unwrap().iter().find(|r| r["entityId"] == *entity).unwrap();
+        let [x, y, z] = POINTS[i];
+        assert_eq!(view["display"], json!({"kind":"point","status":"ready","point":{"x":x,"y":y,"z":z}}));
+    }
+}
+
+#[test]
+fn preview_and_first_template_points_share_one_native_undo_and_cold_redo() {
+    let doc = "template-first-points";
+    let mut h = KernelDocumentRegistryV2::default();
+    open(&mut h, doc);
+    let blank = checkpoint(&mut h, doc, 0);
+    let layer = template(LAYER_02, "Layer 02", [120, 125, 135, 0]);
+    let command = point_batch_on_new_layer(&layer);
+    let staged = exec(&mut h, doc, 0, json!({"type":"preview","owner":"template-points",
+        "base_revision":0,"edit":command}));
+    let output = &staged["result"]["reply"]["output"];
+    assert_eq!(staged["revision"], 0);
+    assert_eq!(output["change"]["upserted"], json!(POINT_IDS));
+    assert_eq!(output["change"]["document_upserted"], json!(POINT_OBJECTS));
+    let lease = &output["lease"];
+    let preview = send(&mut h, doc, "read", json!({"expectedRevision":0,"chordTolerance":0.001,
+        "previewLease":lease,"entityIds":POINT_IDS}));
+    assert_eq!(preview["ok"], true, "{preview}");
+    assert_eq!(preview["result"]["views"].as_array().unwrap().len(), POINT_IDS.len());
+    assert_eq!(checkpoint(&mut h, doc, 0), blank);
+    assert_eq!(exec(&mut h, doc, 0, json!({"type":"cancel_preview","lease":lease}))["revision"], 0);
+    assert_eq!(checkpoint(&mut h, doc, 0), blank);
+
+    let mut bad_last_object = command.clone();
+    bad_last_object["edit"]["edit"]["objects"][2]["object_id"] = json!(POINT_OBJECTS[0]);
+    let rejected = send(&mut h, doc, "execute", json!({"expectedRevision":0,"command":bad_last_object}));
+    assert_eq!(rejected["ok"], false, "{rejected}");
+    assert_eq!(checkpoint(&mut h, doc, 0), blank);
+
+    let committed = exec(&mut h, doc, 0, command);
+    assert_eq!(committed["revision"], 1);
+    assert_eq!(committed["result"]["reply"]["output"]["change"]["document_upserted"], json!(POINT_OBJECTS));
+    let stored = read(&mut h, doc, 1);
+    assert_eq!(stored["documentGraph"]["layers"], json!([layer]));
+    assert_eq!(stored["documentGraph"]["objects"].as_array().unwrap().len(), POINT_IDS.len());
+    assert_eq!(stored["views"], preview["result"]["views"]);
+    assert_points_on(&stored, &layer);
+    assert_eq!(stored["undoDepth"], 1);
+    assert_eq!(exec(&mut h, doc, 1, json!({"type":"undo"}))["revision"], 2);
+    let undone = read(&mut h, doc, 2);
+    assert!(undone["documentGraph"].is_null());
+    assert_eq!(undone["views"], json!([]));
+    assert_eq!(undone["undoDepth"], 0);
+    assert_eq!(undone["redoDepth"], 1);
+
+    let saved = checkpoint(&mut h, doc, 2);
+    let mut cold = KernelDocumentRegistryV2::default();
+    let reopened = send(&mut cold, "cold-template-points", "stage_open", json!({"archive":saved}));
+    assert_eq!(reopened["revision"], 2, "{reopened}");
+    assert_eq!(exec(&mut cold, "cold-template-points", 2, json!({"type":"redo"}))["revision"], 3);
+    let restored = read(&mut cold, "cold-template-points", 3);
+    assert_eq!(restored["documentGraph"], stored["documentGraph"]);
+    assert_eq!(restored["views"], stored["views"]);
+    assert_eq!(restored["undoDepth"], 1);
+}
+
+#[test]
+fn a_template_point_batch_appends_layer_two_without_touching_the_real_layer_one() {
+    let doc = "append-points-on-template-two";
+    let mut h = KernelDocumentRegistryV2::default();
+    open(&mut h, doc);
+    let first = template(LAYER_01, "Layer 01", [140, 165, 195, 0]);
+    let second = template(LAYER_02, "Layer 02", [120, 125, 135, 0]);
+    exec(&mut h, doc, 0, create(&first, OBJECT_01, "line-on-one", 8.));
+    let original = read(&mut h, doc, 1);
+    assert_eq!(exec(&mut h, doc, 1, point_batch_on_new_layer(&second))["revision"], 2);
+    let combined = read(&mut h, doc, 2);
+    assert_eq!(combined["documentGraph"]["layers"], json!([first, second]));
+    assert_eq!(combined["documentGraph"]["objects"].as_array().unwrap().len(), 4);
+    assert!(combined["documentGraph"]["objects"].as_array().unwrap().contains(&original["documentGraph"]["objects"][0]));
+    assert!(combined["views"].as_array().unwrap().contains(&original["views"][0]));
+    assert_points_on(&combined, &second);
+    assert_eq!(combined["undoDepth"], 2);
+
+    exec(&mut h, doc, 2, json!({"type":"undo"}));
+    let undone = read(&mut h, doc, 3);
+    assert_eq!(undone["documentGraph"], original["documentGraph"]);
+    assert_eq!(undone["views"], original["views"]);
+    assert_eq!(undone["undoDepth"], 1);
+    exec(&mut h, doc, 3, json!({"type":"redo"}));
+    let restored = read(&mut h, doc, 4);
+    assert_eq!(restored["documentGraph"], combined["documentGraph"]);
+    assert_eq!(restored["views"], combined["views"]);
+}
