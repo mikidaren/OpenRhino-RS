@@ -925,6 +925,7 @@ export function computeInteractivePoint(
     osnapFilterEnabled(a.osnapFilters, "Near") &&
     session.pickConstraint.kind === "cplane" &&
     !(session.commandName === "Scale1D" && session.pickedPoints.length === 2) &&
+    !(session.commandName === "Rotate3D" && session.pickedPoints.length === 3) &&
     (session.exactPencilReset || ((preset === "perspective" || preset === "isometric") &&
     (!session.viewportPointFrame || isDefaultWorldTopCPlane(session.viewportPointFrame.plane)))) &&
     !session.centerArcPlane &&
@@ -951,7 +952,14 @@ export function computeInteractivePoint(
     orthoFlag: boolean,
   ): { point: [number, number, number]; snap: SnapHit | null } => {
     if (!guard.enabled) return { point: pt, snap: hitSnap };
-    const anchor = session.pickedPoints.length > 0 ? session.pickedPoints[session.pickedPoints.length - 1]! : null;
+    const radialStep2 = session.pickedPoints.length === 2 &&
+      (session.commandName === "Rotate" || session.commandName === "Scale" ||
+       session.commandName === "Scale1D" || session.commandName === "Scale2D");
+    const anchor = session.commandName === "Rotate3D" && session.pickedPoints.length >= 2
+      ? null
+      : radialStep2
+        ? session.pickedPoints[0]!
+        : session.pickedPoints.length > 0 ? session.pickedPoints[session.pickedPoints.length - 1]! : null;
     const effectiveFrame = frame ?? (isFrontBack ? WORLD_FRONT_CPLANE : isRightLeft ? WORLD_RIGHT_CPLANE : ctx.cplane);
     const res = stabilizePickedPoint({
       point: pt,
@@ -1078,7 +1086,8 @@ export function computeInteractivePoint(
   if (snap) return applyGuard([snap.point[0], snap.point[1], snap.point[2]], snap, pointerOrtho(a.ortho, shiftKey));
 
   const picked = session.pickedPoints;
-  const last = picked.length > 0 ? picked[picked.length - 1] : null;
+  const rotateStep2 = session.commandName === "Rotate" && picked.length === 2;
+  const last = picked.length > 0 ? (rotateStep2 ? picked[0]! : picked[picked.length - 1]!) : null;
   if (session.commandName === "Scale1D" && picked.length === 2) {
     const [base, reference] = picked;
     const dir = new THREE.Vector3(...reference!).sub(new THREE.Vector3(...base!));
@@ -1088,6 +1097,46 @@ export function computeInteractivePoint(
       const point = surfaceDistancePoint(base!, axis, ray.ray, a.gridSnap ? step : 0);
       if (point) return { point, snap: null };
       if (session.componentTransform) return null;
+    }
+  }
+  if (session.commandName === "Rotate3D" && picked.length >= 2) {
+    const p0 = new THREE.Vector3(...picked[0]!);
+    const p1 = new THREE.Vector3(...picked[1]!);
+    const axisVec = p1.clone().sub(p0);
+    if (axisVec.lengthSq() > 1e-24) {
+      const u = axisVec.normalize();
+      const hasRef = picked.length >= 3;
+      const p2 = hasRef ? new THREE.Vector3(...picked[2]!) : null;
+      const axisFoot = p2 ? p0.clone().addScaledVector(u, p2.clone().sub(p0).dot(u)) : p0.clone();
+      const planePoint = p2 ?? p0;
+      const rotPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(u, planePoint);
+      if (Math.abs(ray.ray.direction.dot(u)) > 1e-6) {
+        const rotHit = new THREE.Vector3();
+        const hitOk = ray.ray.intersectPlane(rotPlane, rotHit) !== null &&
+          rotHit.clone().sub(pane.camera.position).dot(ray.ray.direction) > 0 &&
+          rotHit.distanceTo(pane.camera.position) < 4000;
+        if (hitOk) {
+          if (hasRef && p2 && pointerOrtho(a.ortho, shiftKey)) {
+            const refVec = p2.clone().sub(axisFoot);
+            const curVec = rotHit.clone().sub(axisFoot);
+            const refLen = refVec.length();
+            const curLen = curVec.length();
+            const orthoDegRaw = finiteOr(ctx.options?.modelingAids.orthoAngleDeg, 90);
+            const orthoDeg = orthoDegRaw > 0 ? orthoDegRaw : 90;
+            if (refLen > 1e-9 && curLen > 1e-9) {
+              const e1 = refVec.clone().divideScalar(refLen);
+              const e2 = new THREE.Vector3().crossVectors(u, e1).normalize();
+              const ang = Math.atan2(curVec.dot(e2), curVec.dot(e1));
+              const snappedDeg = Math.round(THREE.MathUtils.radToDeg(ang) / orthoDeg) * orthoDeg;
+              const rad = THREE.MathUtils.degToRad(snappedDeg);
+              rotHit.copy(axisFoot)
+                .addScaledVector(e1, Math.cos(rad) * curLen)
+                .addScaledVector(e2, Math.sin(rad) * curLen);
+            }
+          }
+          return { point: [rotHit.x, rotHit.y, rotHit.z], snap: null };
+        }
+      }
     }
   }
   // Resolve the rectangular array height along its actual 3D cell normal.
@@ -1175,6 +1224,23 @@ export function computeInteractivePoint(
   if(boxBaseCorner&&shiftKey&&lastPair){
     const du=u-lastPair[0],dv=v-lastPair[1],size=Math.max(Math.abs(du),Math.abs(dv));
     u=lastPair[0]+Math.sign(du||1)*size;v=lastPair[1]+Math.sign(dv||1)*size;
+  } else if (orthoActive && rotateStep2 && lastPair) {
+    const refPair = toUV(picked[1]!);
+    const refDx = refPair[0] - lastPair[0];
+    const refDy = refPair[1] - lastPair[1];
+    const curDx = u - lastPair[0];
+    const curDy = v - lastPair[1];
+    const curLen = Math.hypot(curDx, curDy);
+    if (Math.hypot(refDx, refDy) > 1e-9 && curLen > 1e-9) {
+      const refAng = Math.atan2(refDy, refDx);
+      const curAng = Math.atan2(curDy, curDx);
+      const deltaDeg = THREE.MathUtils.radToDeg(curAng - refAng);
+      const snappedDelta = Math.round(deltaDeg / orthoAngleDeg) * orthoAngleDeg;
+      const rad = refAng + THREE.MathUtils.degToRad(snappedDelta);
+      u = lastPair[0] + Math.cos(rad) * curLen;
+      v = lastPair[1] + Math.sin(rad) * curLen;
+      orthoLockedPoint = [u, v];
+    }
   } else if (orthoActive && lastPair) {
     const [lastU, lastV] = lastPair;
     if (orthoAngleDeg >= 89) {

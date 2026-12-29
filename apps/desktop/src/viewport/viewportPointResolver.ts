@@ -1,6 +1,9 @@
 import {pickPencilReferences,resolvePencilReference} from "./exactPencilReferenceV2";
 import { makeThreeClippingPlane } from "./controlPoints";
 import { clippingSectionPlane } from "./rhino8";
+import { parseModelLength, type MeasurementUnit } from "../core/measurement";
+import { viewportInteractionGeneration } from "../rhino/interactionPreference";
+import { canToggleSketchCopy } from "./sketchCopyToggle";
 import { createRhinoDirectionLock, createRhinoElevatorLock, resolveRhinoDirectionSample, rhinoOsnapSuspended, type RhinoDirectionSample } from "./rhinoPointModifiers";
 import type { Pt } from "../core/geometry/math";
 import { canLockAxis, worldAxisPoint, type WorldAxis } from "./sketchAxis";
@@ -47,17 +50,46 @@ export function createViewportPointResolver({
       session,pane:preset,plane:cplaneRef.current,revision:referenceInputs.current.documentRevision??0,layout:layoutRef.current,
     } : undefined;
   }
+  function elevatorScope(preset:CameraPreset){
+    const session=sessionRef.current;
+    if(!session)return undefined;
+    if(interactionProfileRef.current==="sketchup"&&canToggleSketchCopy(session))return undefined;
+    return {
+      session,pane:preset,plane:cplaneRef.current,revision:referenceInputs.current.documentRevision??0,layout:layoutRef.current,
+    };
+  }
   const activeRhinoDirection=(preset:CameraPreset)=>rhinoModifiers.direction.active(directionScope(preset));
-  const activeRhinoElevator=(preset:CameraPreset)=>elevator.active(directionScope(preset));
+  const activeRhinoElevator=(preset:CameraPreset)=>elevator.active(elevatorScope(preset));
+  const currentRhinoElevator=()=>elevator.current(elevatorScope);
   function beginRhinoElevator(preset:CameraPreset,base:Pt){
-    const ok=elevator.begin(directionScope(preset),base);
+    const ok=elevator.begin(elevatorScope(preset),base);
     if(ok)lastHoverPickRef.current=null;
     return ok;
   }
   function clearRhinoElevator(){
+    const pane=elevator.pane();
     const cleared=elevator.clear();
-    if(cleared)lastHoverPickRef.current=null;
+    if(cleared){
+      lastHoverPickRef.current=null;
+      if(pane)smartTrack.clearTracking(pane);
+    }
     return cleared;
+  }
+  function commitRhinoElevatorDistance(raw:string,units:MeasurementUnit):boolean{
+    const active=currentRhinoElevator();
+    if(!active)return false;
+    const d=parseModelLength(raw,units);
+    if(d===null)return false;
+    const pt=active.pointAtOffset(d);
+    if(!pt)return false;
+    const {session,pane}=active.scope;
+    clearRhinoElevator();
+    clearPickMarker();
+    const source=session.viewportPointFrame
+      ? {session,frame:session.viewportPointFrame,generation:viewportInteractionGeneration(),pane}
+      : undefined;
+    callbacksRef.current.onViewportPickPoint?.(pt,null,undefined,source);
+    return true;
   }
   function findSurfaceHit(clientX:number,clientY:number,preset:CameraPreset):[number,number,number]|null{
     if(osnapSuspended())return null;
@@ -288,8 +320,23 @@ export function createViewportPointResolver({
       const ray = modelRayAt(clientX, clientY, preset);
       if (!ray) return null;
       const snap = findOsnapHit(clientX, clientY, preset);
-      const point = elev.resolve(ray.ray, aidsRef.current.gridSnap ? aidsRef.current.gridSnapStep : 0, snap?.point);
-      return point ? { point, snap: snap ? { ...snap, point } : null } : null;
+      const gridStep = aidsRef.current.gridSnap ? aidsRef.current.gridSnapStep : 0;
+      const units = optionsRef.current?.units ?? "m";
+      if (snap) {
+        const point = elev.resolve(ray.ray, gridStep, snap.point);
+        if (!point) return null;
+        if (snap.kind !== "Grid") smartTrack.noteCandidate(snap);
+        const delta = (point[0] - elev.base[0]) * elev.axis[0] + (point[1] - elev.base[1]) * elev.axis[1] + (point[2] - elev.base[2]) * elev.axis[2];
+        smartTrack.showElevatorHud(delta, preset, pointerLanguage.current, units, snap.kind);
+        return { point, snap: { ...snap, point, sourcePoint: snap.point } };
+      }
+      const freePoint = elev.resolve(ray.ray, gridStep);
+      if (!freePoint) return null;
+      const aligned = smartTrack.alignElevation(elev.base, elev.axis, freePoint, preset, pointerLanguage.current, units);
+      if (aligned) return { point: aligned.point, snap: null };
+      const delta = (freePoint[0] - elev.base[0]) * elev.axis[0] + (freePoint[1] - elev.base[1]) * elev.axis[1] + (freePoint[2] - elev.base[2]) * elev.axis[2];
+      smartTrack.showElevatorHud(delta, preset, pointerLanguage.current, units);
+      return { point: freePoint, snap: null };
     }
     const pencil = isSketchPencilSession(session);
     const autoAxis = (fallback: InteractivePoint | null): InteractivePoint | null => {
@@ -399,6 +446,7 @@ export function createViewportPointResolver({
     preset: CameraPreset,
     pencilAxis?: WorldAxis,
     magenta = false,
+    inElevator = false,
   ) {
     const group = previewGroupRef.current;
     if (!group) return;
@@ -425,7 +473,7 @@ export function createViewportPointResolver({
     dot.scale.setScalar(radius);
     dot.position.copy(pointVec);
 
-    if (!magenta && pencilAxis !== 2 && Math.abs(pointVec.z) > 1e-4) {
+    if (!inElevator && !magenta && pencilAxis !== 2 && Math.abs(pointVec.z) > 1e-4) {
       const ground = new THREE.Vector3(pointVec.x, pointVec.y, 0);
       const dash = THREE.MathUtils.clamp(camDist * 0.03, 0.2, 1.5);
       const dropGeo = new THREE.BufferGeometry().setFromPoints([pointVec.clone(), ground]);
@@ -482,8 +530,9 @@ export function createViewportPointResolver({
     lastHoverPickRef.current = entry;
     const pencilAxis = isSketchPencilSession(sessionRef.current)
       ? computed.pencilAxis ?? axisLock.current?.axis : undefined;
+    const elev=activeRhinoElevator(preset);
     renderPickMarker(entry.point, entry.snap, preset, pencilAxis,
-      !!computed.pencilReference || axisLock.current?.source === "reference");
+      !!computed.pencilReference || axisLock.current?.source === "reference", !!elev);
     const direction=activeRhinoDirection(preset);
     if(direction&&previewGroupRef.current){
       const len=pointDistance(entry.point,direction.origin);
@@ -498,7 +547,6 @@ export function createViewportPointResolver({
         previewGroupRef.current.add(guide);
       }
     }
-    const elev=activeRhinoElevator(preset);
     if(elev&&previewGroupRef.current){
       const len=pointDistance(entry.point,elev.base);
       const baseSphere=new THREE.Mesh(
@@ -519,12 +567,23 @@ export function createViewportPointResolver({
         guide.name="pick_point_rhino_elevator";guide.renderOrder=21;guide.computeLineDistances();
         previewGroupRef.current.add(guide);
       }
+      if(entry.snap?.sourcePoint&&pointDistance(entry.snap.sourcePoint,entry.point)>1e-4){
+        const tLen=pointDistance(entry.snap.sourcePoint,entry.point);
+        const tGeo=new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(...entry.snap.sourcePoint),new THREE.Vector3(...entry.point),
+        ]);
+        const tGuide=new THREE.Line(tGeo,new THREE.LineDashedMaterial({
+          color:0x22d3ee,depthTest:false,dashSize:Math.max(0.15,tLen/14),gapSize:Math.max(0.08,tLen/28),
+        }));
+        tGuide.name="pick_point_rhino_elevator_transfer";tGuide.renderOrder=21;tGuide.computeLineDistances();
+        previewGroupRef.current.add(tGuide);
+      }
     }
   }
   return {
     pencilDonors, referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
     clearPickMarker, computeInteractivePoint, cacheHoverPick, emitCursorMove,
     osnapSuspended,setRhinoAlt,recordRhinoDirectionSample,toggleRhinoDirection,activeRhinoDirection,clearRhinoDirection:rhinoModifiers.direction.clear,
-    activeRhinoElevator,beginRhinoElevator,clearRhinoElevator,
+    activeRhinoElevator,beginRhinoElevator,clearRhinoElevator,commitRhinoElevatorDistance,hasActiveRhinoElevator:()=>!!currentRhinoElevator(),
   };
 }

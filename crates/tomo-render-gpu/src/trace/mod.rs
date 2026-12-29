@@ -1,6 +1,7 @@
 //! Still-only CPU path integrator. The browser runs a snapshot on a worker.
 //! Each strip is deterministic, including the reconstruction filter's halo.
 mod bvh;
+mod bevel;
 mod detail;
 pub(crate) mod finish;
 use finish::Masks;
@@ -45,8 +46,10 @@ fn sunlight(sun: Vec3) -> Vec3 {
     let day = ((sun.z - 0.06) / 0.61).clamp(0., 1.);
     Vec3::new(1.48, 0.73, 0.34).lerp(Vec3::new(1.32, 1.25, 1.16), day)
 }
-fn encode(x: Vec3, settings: &[f32; 8]) -> Vec3 {
+fn encode(x: Vec3, settings: &[f32; 8], highlights: f32) -> Vec3 {
     let x = x * Vec3::from_slice(settings);
+    let excess = (x - 0.5).max(Vec3::ZERO);
+    let x = x.min(Vec3::splat(0.5)) + excess / (1. + highlights * excess);
     let film = x * (2.51 * x + Vec3::splat(0.03))
         / (x * (2.43 * x + Vec3::splat(0.59)) + Vec3::splat(0.14));
     let y = film.clamp(Vec3::ZERO, Vec3::ONE);
@@ -68,7 +71,9 @@ struct Pixel {
 const HALO: usize = 5;
 #[wasm_bindgen]
 pub struct Still {
+    region: [usize; 4],
     atmosphere: [f32; 8],
+    highlights: f32,
     scene: Scene,
     detail: detail::Detail,
     atlas: Vec<u8>,
@@ -210,7 +215,8 @@ impl Still {
             let (n, surface_rough, metal) = if self.style != 0 {
                 (hit.normal, 0.84, 0.)
             } else {
-                self.detail.shade(&hit, &self.tiles)
+                let (normal, rough, metal) = self.detail.shade(&hit, &self.tiles);
+                (self.rounded(&hit, normal), rough, metal)
             };
             let pos = p + d * hit.distance;
             let base = if self.style >= 2 && f.alpha >= 0.999 {
@@ -407,6 +413,11 @@ impl Still {
         let inverse = Mat4::from_cols_slice(&params[..16]);
         let sun = Vec3::from_slice(&params[16..]);
         Self {
+            // Keep projection and sample seeds in full-image coordinates.
+            region: if params.len() == 34 {
+                std::array::from_fn(|i| params[30 + i] as usize)
+            } else { [0, 0, params[21] as usize, params[22] as usize] },
+            highlights: 0.,
             atmosphere: [1., 1., 1., 1., 1., 1., 0., 0.],
             scene: Scene::placed(vertices, placements),
             detail: detail::Detail::default(),
@@ -433,6 +444,23 @@ impl Still {
             forward: Vec3::from_slice(&params[25..]),
         }
     }
+
+    /// Switch cameras without rebuilding the acceleration structure or texture layers.
+    pub fn set_frame(&mut self, params: &[f32], sky: Vec<u8>, stride: usize) {
+        let sky = if sky.is_empty() {
+            std::mem::take(&mut self.sky)
+        } else {
+            sky
+        };
+        let mut frame = Self::new(&[], sky, stride, params);
+        std::mem::swap(&mut self.scene, &mut frame.scene);
+        frame.asset_base = self.asset_base;
+        frame.atlas = std::mem::take(&mut self.atlas);
+        frame.tiles = std::mem::take(&mut self.tiles);
+        frame.detail = std::mem::take(&mut self.detail);
+        frame.emitters = std::mem::take(&mut self.emitters);
+        *self = frame;
+    }
     pub fn set_fixtures(&mut self, rows: &[f32]) {
         self.fixtures = rows.chunks_exact(16).map(fixtures::Light::from_row).collect();
     }
@@ -440,7 +468,8 @@ impl Still {
         self.transparent = enabled;
     }
     pub fn grade(&mut self, settings: &[f32]) {
-        self.atmosphere.copy_from_slice(settings);
+        self.atmosphere.copy_from_slice(&settings[..8]);
+        self.highlights = settings.get(8).copied().unwrap_or_default();
         self.sun_color = settings[3] * sunlight(self.sun);
     }
     pub fn surface_detail(&mut self, layers: Vec<u8>, settings: Vec<f32>) {
@@ -461,27 +490,32 @@ impl Still {
 
 impl Still {
     fn strip_until(&self, start: usize, rows: usize, spp: usize, denoise: bool, cancelled: impl Fn() -> bool) -> Option<Vec<u8>> {
+        let [left, top, width, _] = self.region;
+        let start = start + top;
         let radius = if denoise { HALO } else { 0 };
         let first = start.saturating_sub(radius);
         let last = (start + rows + radius).min(self.height);
-        let mut pixels = Vec::with_capacity((last - first) * self.width);
+        let x0 = left.saturating_sub(radius);
+        let x1 = (left + width + radius).min(self.width);
+        let pitch = x1 - x0;
+        let mut pixels = Vec::with_capacity((last - first) * pitch);
         for y in first..last {
-            for x in 0..self.width {
+            for x in x0..x1 {
                 if cancelled() { return None; }
                 pixels.push(self.pixel(x, y, spp));
             }
         }
-        let mut out = Vec::with_capacity(rows * self.width * 4);
+        let mut out = Vec::with_capacity(rows * width * 4);
         for y in start..start + rows {
-            for x in 0..self.width {
+            for x in left..left + width {
                 if cancelled() { return None; }
-                let c = &pixels[(y - first) * self.width + x];
+                let c = &pixels[(y - first) * pitch + x - x0];
                 let mut sum = c.radiance;
                 let mut total = 1.;
                 if denoise && c.depth > 0. {
                     for j in y.saturating_sub(radius)..(y + radius + 1).min(last) {
                         for i in x.saturating_sub(radius)..(x + radius + 1).min(self.width) {
-                            let q = &pixels[(j - first) * self.width + i];
+                            let q = &pixels[(j - first) * pitch + i - x0];
                             if c.normal.dot(q.normal) < 0.94
                                 || c.albedo != q.albedo
                                 || c.emission != q.emission
@@ -502,8 +536,8 @@ impl Still {
                 }
                 let a = &self.atmosphere;
                 let haze = a[7] * (1. - (-c.depth * a[6]).exp());
-                let color = encode(sum / total, a);
-                let sky = encode(Vec3::new(0.68, 0.74, 0.82) * self.exposure, a);
+                let color = encode(sum / total, a, self.highlights);
+                let sky = encode(Vec3::new(0.68, 0.74, 0.82) * self.exposure, a, self.highlights);
                 out.extend(
                     (color.lerp(sky, haze) * 255.)
                         .to_array()
@@ -523,15 +557,15 @@ fn grading_is_snapshot_local_and_reversible() {
     let mut still = Still::new(&[], vec![60, 22, 10, 255], 1, &params);
     let direct = still.sun_color;
     let original = still.atmosphere;
-    let neutral = encode(Vec3::new(0.4, 0.2, 0.1), &original);
+    let neutral = encode(Vec3::new(0.4, 0.2, 0.1), &original, 0.);
     assert!(neutral.x > neutral.z);
     still.grade(&[1., 1., 1., 0., 1., 0., 0.1, 0.6]);
-    let mono = encode(Vec3::new(0.4, 0.2, 0.1), &still.atmosphere);
+    let mono = encode(Vec3::new(0.4, 0.2, 0.1), &still.atmosphere, 0.);
     assert_eq!(mono.x, mono.z);
     assert_eq!(still.sun_color, Vec3::ZERO);
     still.grade(&original);
     assert_eq!(still.sun_color, direct);
-    assert_eq!(encode(Vec3::new(0.4, 0.2, 0.1), &still.atmosphere), neutral);
+    assert_eq!(encode(Vec3::new(0.4, 0.2, 0.1), &still.atmosphere, 0.), neutral);
 }
 
 #[test]

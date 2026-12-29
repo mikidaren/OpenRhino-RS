@@ -515,6 +515,12 @@ function turnDirection(s: InteractiveSessionState, delta: Pt): number {
   const plane = s.viewportPointFrame?.plane;
   return plane ? angleDeg([dot(delta, plane.xAxis), dot(delta, plane.yAxis), 0]) : angleDeg(delta);
 }
+function normalizeSignedAngleDeg(deg: number): number {
+  if (!Number.isFinite(deg)) return 0;
+  let d = (((deg + 180) % 360) + 360) % 360 - 180;
+  if (d <= -180 + 1e-12) d = 180;
+  return Math.abs(d) < 1e-12 ? 0 : d;
+}
 function scalePlaneLength(s:InteractiveSessionState,a:Pt,b:Pt):number{
   const plane=s.viewportPointFrame?.plane;
   if(!plane)return distXY(a,b);
@@ -744,7 +750,8 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, 
     }
     case "Rotate": {
       if (!p1) break;
-      const deg = p2 ? turnDirection(s, sub(p2, p0)) - turnDirection(s, sub(p1, p0)) : turnDirection(s, sub(p1, p0));
+      const rawDeg = p2 ? turnDirection(s, sub(p2, p0)) - turnDirection(s, sub(p1, p0)) : turnDirection(s, sub(p1, p0));
+      const deg = normalizeSignedAngleDeg(rawDeg);
       return commitOut({ transformAction: { kind: "rotate", targetIds: [...s.selectedTargetIds], rotateDegZ: deg, pivot: copyPt(p0), copy: copyYes(s) }, logMessage: `Rotate: ${fmt(deg)}° about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
     }
     case "Rotate3D": {
@@ -1438,22 +1445,26 @@ export function computeInteractivePreview(
     }
     case "Rotate": {
       if (!p0) break;
-      const turn = turnDirection(session, sub(cursor,p0));
-      const deg = p1 ? turn - turnDirection(session, sub(p1,p0)) : turn;
+      if (!p1) {
+        guide(p0, cursor);
+        break;
+      }
+      const deg = normalizeSignedAngleDeg(turnDirection(session, sub(cursor, p0)) - turnDirection(session, sub(p1, p0)));
       const plane = session.viewportPointFrame?.plane;
-      if (p1 || plane) {
-        const ids = new Set(session.selectedTargetIds);
-        for (const curve of allCurves) {
-          if (curve.id && ids.has(curve.id)) out.curves.push(rotateCurve(curve,p0,deg));
-        }
-        for (const m of targetMeshes(session, allMeshes)) {
-          const transform = plane
-            ? { scaleMatrix: polarMatrix(cplaneZAxis(plane),deg), pivot:p0 }
-            : { rotateDeg:[0,0,deg] as Pt, pivot:p0 };
-          out.meshes.push(previewGhostMesh(transformMeshLocal(m,transform)));
+      const matrix = plane ? polarMatrix(cplaneZAxis(plane), deg) : undefined;
+      const ids = new Set(session.selectedTargetIds);
+      for (const curve of allCurves) {
+        if (curve.id && ids.has(curve.id)) {
+          out.curves.push(matrix ? polarCurve(curve, { pivot: p0, scaleMatrix: matrix }) : rotateCurve(curve, p0, deg));
         }
       }
-      if (p1) guide(p0,p1);
+      for (const m of targetMeshes(session, allMeshes)) {
+        const transform = matrix
+          ? { scaleMatrix: matrix, pivot: p0 }
+          : { rotateDeg: [0, 0, deg] as Pt, pivot: p0 };
+        out.meshes.push(previewGhostMesh(transformMeshLocal(m, transform)));
+      }
+      guide(p0, p1);
       guide(p0, cursor);
       labelAt(`∠ ${fmt(deg)}°`, cursor);
       break;
@@ -1466,12 +1477,16 @@ export function computeInteractivePreview(
         break;
       }
       guide(p0, p1);
+      const u = normPt(sub(p1, p0), [0, 0, 1]);
       const p2 = picked[2];
       if (!p2) {
-        guide(p0, cursor);
+        const along = dot(sub(cursor, p0), u);
+        const foot: Pt = [p0[0] + u[0] * along, p0[1] + u[1] * along, p0[2] + u[2] * along];
+        guide(foot, cursor);
         break;
       }
-      const u = normPt(sub(p1, p0), [0, 0, 1]);
+      const along = dot(sub(p2, p0), u);
+      const axisFoot: Pt = [p0[0] + u[0] * along, p0[1] + u[1] * along, p0[2] + u[2] * along];
       const deg = axisSignedAngleDeg(p0, p1, p2, cursor) ?? 0;
       const matrix = polarMatrix(u, deg);
       const ids = new Set(session.selectedTargetIds);
@@ -1481,8 +1496,8 @@ export function computeInteractivePreview(
       for (const m of targetMeshes(session, allMeshes)) {
         out.meshes.push(previewGhostMesh(transformMeshLocal(m, { scaleMatrix: matrix, pivot: p0 })));
       }
-      guide(p0, p2);
-      guide(p0, cursor);
+      guide(axisFoot, p2);
+      guide(axisFoot, cursor);
       labelAt(`∠ ${fmt(deg)}°`, cursor);
       break;
     }

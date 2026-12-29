@@ -6,7 +6,10 @@ import { useCompare } from "./useCompare";
 import { mask } from "./display";
 import type { createExactAppSessionV2 } from "../app/exactAppSessionV2";
 import { applyAssignments } from "./assignments";
+import { distinct, ids, type SourceLint } from "./sources";
+import { projectIfcSources } from "./projectSources";
 import { readLabels } from "./ifc";
+import { guidOf } from "./mapped";
 
 import type { createExactInteractionSelectionV2 } from "../app/exactInteractionSelectionV2";
 import type { Item } from "./index";
@@ -31,31 +34,38 @@ export function useBim(
   ports: Ports,
 ) {
   const owner = session.active();
-  const [source, setSource] = useState<{
-    owner: object;
-    text: string;
-    labels: ReturnType<typeof readLabels>;
-  }>();
-  const [filter, setFilter] = useState<{
-    owner: object;
-    hidden: Set<string>;
-  }>();
-  const imported = useCallback((owner: object, bytes: Uint8Array) => {
-    let labels = new Map();
-    const text = new TextDecoder().decode(bytes);
-    try {
-      labels = readLabels(text);
-    } catch {
-      /* Preserve native bodies if optional labels cannot be decoded. */
+  const [, refresh] = useState(0);
+  const [filter, setFilter] = useState<{owner: object; hidden: Set<string>}>();
+  const entries = projectIfcSources(owner);
+  const input = useMemo(() => {
+    if (!entries.length) return undefined;
+    const texts = entries.map(row => row.attachment.sourceUtf8);
+    const reports: SourceLint[] = [];
+    let labels: ReturnType<typeof readLabels> = new Map();
+    for (const row of entries) {
+      if (row.lint) reports.push(row.lint);
+      try { labels = new Map([...labels, ...readLabels(row.attachment.sourceUtf8)]); }
+      catch { /* The native source remains retained even if optional labels fail. */ }
     }
-    setSource((prev) => ({
-      owner,
-      text,
-      labels: prev?.owner === owner ? new Map([...prev.labels, ...labels]) : labels,
-    }));
-    setFilter(undefined);
-  }, []);
-  const input = owner && source?.owner === owner ? source : undefined;
+    return {texts,reports,labels};
+  },[entries]);
+  // App import handlers can outlive a render. Query the live native owner,
+  // source registry and root identities at the actual file import boundary.
+  const prepareIfc = useCallback((target:object,bytes:Uint8Array)=>{
+    if(session.active()!==target)return bytes;
+    const used=new Set<string>();
+    for(const row of projectIfcSources(target))for(const guid of ids(row.attachment.sourceUtf8))used.add(guid);
+    const graph=session.readProjection()?.documentGraph;
+    if(graph?.status==="ready")for(const row of [...graph.objects,...graph.instances,...graph.definitions,...graph.groups]){
+      const guid=guidOf(row.id);if(guid)used.add(guid);
+    }
+    if(!used.size)return bytes;
+    const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes),rekeyed=distinct(text,used);
+    return text===rekeyed?bytes:new TextEncoder().encode(rekeyed);
+  },[session]);
+  const imported = useCallback((_owner:object,_bytes:Uint8Array,_lint?:unknown) => {
+    refresh(v=>v+1);setFilter(undefined);
+  },[]);
   const labels = useMemo(
     () => applyAssignments(view?.documentGraph, input?.labels),
     [view?.documentGraph, input],
@@ -73,11 +83,18 @@ export function useBim(
     [view, labels],
   );
   return {
+    prepareIfc,
+    reports: input?.reports,
     editor:
       owner && view && ports.binding && !ports.binding.orderedPicking
-        ? { session, owner, source: input?.text ?? "", original: input?.labels }
+        ? {
+            session,
+            owner,
+            source: input?.texts ?? [],
+            original: input?.labels,
+          }
         : undefined,
-    sections,
+    sections: { ...sections, session, view },
     mount: comparison.mount ?? sections.mount,
     comparison,
     imported,

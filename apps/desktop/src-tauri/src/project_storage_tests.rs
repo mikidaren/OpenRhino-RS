@@ -459,3 +459,48 @@ fn legacy_storage_never_overwrites_or_opens_a_reviewed_source_archive() {
         assert_eq!(fs::read_to_string(&path).unwrap(), native);
     }
 }
+
+#[test]
+fn portable_ifc_sources_survive_atomic_save_and_cold_open() {
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use sha2::{Digest,Sha256};
+    use tomo_kernel_wasm::session_v2::{KernelDocumentRegistryV2,run_session_command_v2};
+    const IFC:&str=include_str!("../../../../crates/tomo-kernel-wasm/tests/fixtures/ifc-attachments-wall.ifc");
+    let dir=Sandbox::new();
+    let mut kernel=KernelDocumentRegistryV2::default();
+    let cmd=|kernel:&mut KernelDocumentRegistryV2,doc:&str,mut input:serde_json::Value|{
+        input["protocolVersion"]=json!(2);input["documentId"]=json!(doc);
+        let reply:serde_json::Value=serde_json::from_str(&run_session_command_v2(kernel,&input.to_string())).unwrap();
+        assert_eq!(reply["ok"],true,"{}",reply["error"]);reply
+    };
+    cmd(&mut kernel,"portable-ifc",json!({"op":"open"}));
+    let prepared=cmd(&mut kernel,"portable-ifc",json!({"op":"export_exact","expectedRevision":0,"export":{"format":"prepare_import","sourceFormat":"ifc","bytesBase64":STANDARD.encode(IFC)}}));
+    let edit=&prepared["result"]["command"];
+    let graph=&edit["graph"];
+    let mut roots:Vec<_>=graph["objects"].as_array().unwrap().iter().chain(graph["instances"].as_array().unwrap())
+        .filter(|r|r["owner"]["kind"]=="model").map(|r|r["id"].as_str().unwrap()).collect();roots.sort();
+    cmd(&mut kernel,"portable-ifc",json!({"op":"execute","expectedRevision":0,"command":edit}));
+    let checkpoint=cmd(&mut kernel,"portable-ifc",json!({"op":"checkpoint","expectedRevision":1}));
+    let sha=Sha256::digest(IFC.as_bytes()).iter().map(|b|format!("{b:02x}")).collect::<String>();
+    let sources=json!([{"schema":"tomo3d.ifc-source/1","sourceUtf8":IFC,"sha256":sha,"originalSha256":sha,"rootIds":roots,"importedRevision":1}]);
+    let file=json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2","kernelRevision":1,"kernelCheckpoint":checkpoint["result"]["archive"],"projectMetadata":project(),"ifcSources":sources});
+    let bytes=file.to_string();
+    save_project(&dir.app(),&dir.project(),&bytes).unwrap();
+    let opened=open_project(&dir.app(),&dir.project()).unwrap();
+    assert_eq!(opened.project_json,bytes);
+    let mut cold=KernelDocumentRegistryV2::default();
+    let archive:serde_json::Value=serde_json::from_str(&opened.project_json).unwrap();
+    cmd(&mut cold,"ifc-cold",json!({"op":"stage_open","archive":archive["kernelCheckpoint"]}));
+    let export=cmd(&mut cold,"ifc-cold",json!({"op":"export_exact","expectedRevision":1,"export":{"format":"ifc","bimSources":[archive["ifcSources"][0]["sourceUtf8"]]}}));
+    let ifc=STANDARD.decode(export["result"]["bytesBase64"].as_str().unwrap()).unwrap();
+    let model=tomo_cad::ifc4::read_ifc4_planar_exchange(std::str::from_utf8(&ifc).unwrap()).unwrap();
+    assert_eq!(model.openings.len(),1);
+    let mut invalid=file.clone();invalid["ifcSources"][0]["sourceUtf8"]=json!("modified");
+    assert!(save_project(&dir.app(),&dir.project(),&invalid.to_string()).is_err());
+    assert_eq!(fs::read_to_string(dir.project()).unwrap(),bytes);
+    let mut duplicate=file.clone();duplicate["ifcSources"]=json!([sources[0],sources[0]]);
+    assert!(save_project(&dir.app(),&dir.project(),&duplicate.to_string()).is_err());
+    let row=&sources[0];let mut positional=file.clone();
+    positional["ifcSources"]=json!([[row["schema"],row["sourceUtf8"],row["sha256"],row["originalSha256"],row["rootIds"],row["importedRevision"]]]);
+    assert!(save_project(&dir.app(),&dir.project(),&positional.to_string()).is_err());
+}

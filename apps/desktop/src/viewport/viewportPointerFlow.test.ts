@@ -62,6 +62,7 @@ function fixture() {
     osnapSuspended:()=>altSuspended,
     activeRhinoDirection:()=>undefined,recordRhinoDirectionSample:()=>undefined,clearRhinoDirection:vi.fn(),toggleRhinoDirection:()=>false,
     activeRhinoElevator:()=>undefined,beginRhinoElevator:()=>false,clearRhinoElevator:()=>false,
+    commitRhinoElevatorDistance:()=>false,hasActiveRhinoElevator:()=>false,
     referenceInputs:ref({documentRevision:0}),
     canvasWrapRef:ref(wrap), activePaneRef:ref("top" as const), paneAtClient:vi.fn<()=>"top"|"front">(()=>"top"),
     panesRef:ref(new Map([["top" as const,pane]])), rendererRef:ref({domElement:wrap}),

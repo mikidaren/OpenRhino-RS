@@ -106,8 +106,12 @@ impl Frame {
             None
         };
         if !p.0.is_empty()
-            || params.len() != 30
-            || grading.len() != 8
+            || !matches!(params.len(), 30 | 34)
+            || (params.len() == 34 && (params[32] < 1. || params[33] < 1.
+                || params[30] < 0. || params[31] < 0.
+                || params[30] + params[32] > params[21]
+                || params[31] + params[33] > params[22]))
+            || !matches!(grading.len(), 8 | 9)
             || stride == 0
             || ((snapshot.is_some() || !sky.is_empty()) && sky.len() < stride * 4)
         {
@@ -397,6 +401,33 @@ mod tests {
         assert_eq!(shifted, read(&jobs, 4));
         jobs.close(17);
         assert!(jobs.output(17).is_err());
+    }
+
+    #[test]
+    fn region_reuses_uploaded_frame_and_sends_only_selected_pixels() {
+        let jobs = Jobs::default();
+        jobs.start(&request(true, 4, 0.)).unwrap();
+        let full = read(&jobs, 4);
+        let mut patch = request(false, 4, 0.);
+        patch[28..32].copy_from_slice(&136u32.to_le_bytes());
+        patch.splice(152..152, floats(&[3., 5., 4., 3.]));
+        jobs.start(&patch).unwrap();
+        let output = jobs.output(17).unwrap();
+        let mut count = 0;
+        loop {
+            let bytes = output.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut block = Packet(&bytes);
+            let y = block.word().unwrap() as usize;
+            let rows = block.word().unwrap() as usize;
+            if rows == 0 { break; }
+            assert_eq!(block.0.len(), rows * 16);
+            for (i,row) in block.0.chunks_exact(16).enumerate() {
+                let start = ((5+y+i)*11+3)*4;
+                assert_eq!(row, &full[start..start+16]);
+                count += 1;
+            }
+        }
+        assert_eq!(count, 3);
     }
 
     #[test]

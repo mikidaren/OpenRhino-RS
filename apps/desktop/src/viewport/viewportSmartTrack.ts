@@ -3,6 +3,7 @@ import type { CameraPreset, InteractiveSessionState, ModelingAids, RhinoOptionsS
 import type { CPlaneState } from "./cplane";
 import { cplaneZAxis } from "./cplane";
 import { disposeObject } from "./constants";
+import { formatMeasurement, type MeasurementUnit } from "../core/measurement";
 import { commandDrawingFrame } from "./osnap";
 import { resolvePrecisionGuard } from "./precisionGuard";
 import {
@@ -94,12 +95,130 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
     renderSmartTrackOverlay(null, preset);
   }
 
-  function registerHovered() {
+  function registerHovered(): string | null {
     const last = currentHover();
-    if (!last) return;
+    if (!last) return null;
+    const prevIds = new Set(points.map(p => p.id));
+    const prevLen = points.length;
     registerSmartPointLocal(last.snap?.point ?? last.point,
       last.snap ? smartPointKindForSnap(last.snap.kind) : last.gridAdjusted ? "grid" : "point");
     renderSmartTrackOverlay(winner, host.activePane());
+    if (points.length === prevLen && points.every(p => prevIds.has(p.id))) return null;
+    const added = points.find(p => !prevIds.has(p.id));
+    return added?.id ?? null;
+  }
+
+  function removePoint(id: string, preset?: CameraPreset): boolean {
+    const next = points.filter(sp => sp.id !== id);
+    if (next.length === points.length) return false;
+    points = next;
+    if (winner?.anchorIds.includes(id)) {
+      winner = null;
+      hideHud();
+    }
+    renderSmartTrackOverlay(winner, preset ?? host.activePane());
+    return true;
+  }
+
+  function noteCandidate(snap: SnapHit): void {
+    if (host.enabled()) noteSmartTrackCandidate(snap);
+  }
+
+  function formatSignedDelta(delta: number, units: MeasurementUnit = "m"): string {
+    if (!Number.isFinite(delta) || Math.abs(delta) < 1e-6) return formatMeasurement(0, 1, units);
+    return `${delta > 0 ? "+" : "-"}${formatMeasurement(Math.abs(delta), 1, units)}`;
+  }
+
+  function alignElevation(
+    base: Point,
+    axis: Point,
+    candidate: Point,
+    preset: CameraPreset,
+    language: "en" | "zh-CN",
+    units: MeasurementUnit = "m",
+  ): { point: Point; anchor: Point; delta: number } | null {
+    if (!host.enabled() || !points.length) return null;
+    const tCur = (candidate[0] - base[0]) * axis[0] + (candidate[1] - base[1]) * axis[1] + (candidate[2] - base[2]) * axis[2];
+    const tol = smartTrackToleranceFor(preset, candidate);
+    let best: { sp: SmartPoint; t: number; err: number } | null = null;
+    for (const sp of points) {
+      const distToBase = Math.hypot(sp.point[0] - base[0], sp.point[1] - base[1], sp.point[2] - base[2]);
+      if (distToBase <= 1e-6) continue;
+      const tSp = (sp.point[0] - base[0]) * axis[0] + (sp.point[1] - base[1]) * axis[1] + (sp.point[2] - base[2]) * axis[2];
+      const err = Math.abs(tCur - tSp);
+      if (err <= tol && (!best || err < best.err)) {
+        best = { sp, t: tSp, err };
+      }
+    }
+    if (!best) return null;
+    const snapped: Point = [
+      base[0] + axis[0] * best.t,
+      base[1] + axis[1] * best.t,
+      base[2] + axis[2] * best.t,
+    ];
+    const dirRaw = [snapped[0] - best.sp.point[0], snapped[1] - best.sp.point[1], snapped[2] - best.sp.point[2]];
+    const dirLen = Math.hypot(dirRaw[0]!, dirRaw[1]!, dirRaw[2]!);
+    const direction: Point = dirLen > 1e-9
+      ? [dirRaw[0]! / dirLen, dirRaw[1]! / dirLen, dirRaw[2]! / dirLen]
+      : [1, 0, 0];
+    const signed = formatSignedDelta(best.t, units);
+    const label = language === "zh-CN"
+      ? `电梯 · 智能追踪高程 (ΔZ ${signed})`
+      : `Elevator · SmartTrack Z (ΔZ ${signed})`;
+    const guideObj = {
+      id: `elevator-st-${best.sp.id}`,
+      kind: "extension" as const,
+      anchorId: best.sp.id,
+      anchor: best.sp.point,
+      direction,
+      angleDeg: 0,
+      start: best.sp.point,
+      end: snapped,
+      label,
+    };
+    const synthetic: SmartTrackSnapResult = {
+      snapped: true,
+      point: snapped,
+      snappedPoint: snapped,
+      cursor: candidate,
+      kind: "extension",
+      snapKind: "extension",
+      guides: [guideObj],
+      activeGuides: [guideObj],
+      guide: guideObj,
+      anchorId: best.sp.id,
+      anchorIds: [best.sp.id],
+      distance: best.err,
+      snapDistance: best.err,
+      angleDeg: 0,
+      badge: label,
+      badgeLabel: label,
+      label,
+    };
+    winner = synthetic;
+    host.showHud({ label });
+    renderSmartTrackOverlay(synthetic, preset);
+    return { point: snapped, anchor: best.sp.point, delta: best.t };
+  }
+
+  function showElevatorHud(
+    delta: number,
+    preset: CameraPreset,
+    language: "en" | "zh-CN",
+    units: MeasurementUnit = "m",
+    snapKind?: SnapHit["kind"],
+  ): void {
+    winner = null;
+    renderSmartTrackOverlay(null, preset);
+    const signed = formatSignedDelta(delta, units);
+    const label = snapKind
+      ? language === "zh-CN"
+        ? `电梯高程 · ${snapKind} (ΔZ ${signed})`
+        : `Elevator · ${snapKind} (ΔZ ${signed})`
+      : language === "zh-CN"
+        ? `电梯模式 · ΔZ ${signed}（点选或输入高度）`
+        : `Elevator · ΔZ ${signed} (click or type height)`;
+    host.showHud({ label });
   }
 
   function smartPointKindForSnap(kind: SnapHit["kind"]): SmartPoint["kind"] {
@@ -317,5 +436,5 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       gridAdjusted: core.gridAdjusted || (gridGuideMoved ? true : undefined) };
   }
 
-  return { guide, registerHovered, clearCandidate, clearTracking, clearPoints, resetGrid, hideHud };
+  return { guide, registerHovered, removePoint, noteCandidate, alignElevation, showElevatorHud, clearCandidate, clearTracking, clearPoints, resetGrid, hideHud };
 }

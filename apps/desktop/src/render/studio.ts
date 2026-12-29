@@ -1,7 +1,8 @@
 import { edgeLayer, inkedPng, type Stroke } from "./edgeOverlay";
 import { finishBytes } from "../materials/placement";
 import { liveDetailGains, liveDetailMaps } from "../materials/liveDetail";
-import { watchFinishDetail } from "../materials/detailSettings";
+import { bevelTiles } from "../materials/bevel";
+import { bevelWidths, watchFinishDetail } from "../materials/detailSettings";
 import { coefficients, neutral, type Atmosphere } from "./atmosphere";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -26,7 +27,7 @@ interface Module {
 }
 let loading: Promise<Module> | undefined;
 export async function start(canvas: HTMLCanvasElement) {
-  const url = import.meta.env.BASE_URL + "tomo-render/tomo_render.js";
+  const url = new URL(import.meta.env.BASE_URL + "tomo-render/tomo_render.js", document.baseURI).href;
   const moduleReady = (loading ??= import(/* @vite-ignore */ url).then(async (m: Module) => {
     await m.default();
     return m;
@@ -134,6 +135,16 @@ export class Studio {
   stroke?: Stroke;
   previewEdges = true;
   private metres = 1;
+  private edgeBevelMm = 0;
+  private widths = bevelWidths();
+  private rawTiles: Float32Array = new Float32Array();
+  private refreshEdges() {
+    if (!this.solid) return;
+    this.tiles = bevelTiles(this.vertices, this.rawTiles, this.solid, this.edgeBevelMm, this.metres, this.widths);
+    this.gpu.upload(this.vertices, this.solid, this.tiles, this.emission, this.masked ? this.assetMaps : new Uint8Array(),
+      this.masked ? this.atlas : new Uint8Array(), this.placements);
+    this.dirty = true;
+  }
   private ink?: HTMLCanvasElement;
   private inkJob?: AbortController;
   private clearInk() {
@@ -198,7 +209,11 @@ export class Studio {
     this.dirty = true;
   }
   setAtmosphere(value: Atmosphere, metres: number) {
+    const width = value.edgeBevelMm ?? 0;
+    const rebuild = width !== this.edgeBevelMm || metres !== this.metres;
     this.metres = metres;
+    this.edgeBevelMm = width;
+    if (rebuild) this.refreshEdges();
     this.grading = coefficients(value, metres);
     this.gpu.grade(this.grading);
     this.dirty = true;
@@ -215,6 +230,11 @@ export class Studio {
     this.renderAtlas = atlas;
     this.gpu.grade(this.grading);
     const syncDetail = () => {
+      const next = bevelWidths();
+      if (next.some((v,i) => this.widths[i] !== v)) {
+        this.widths = next;
+        this.refreshEdges();
+      }
       const gains = liveDetailGains();
       if (gains.length === this.gainCount) this.gpu.finish_gains(gains);
       this.dirty = true;
@@ -241,11 +261,12 @@ export class Studio {
     const { data, placements, solid, tiles, emission, assetMaps, masked } = this.scene.build(source);
     this.placements = placements;
     this.vertices = data;
-    this.tiles = tiles;
+    this.rawTiles = tiles;
+    this.tiles = bevelTiles(data, tiles, solid, this.edgeBevelMm, this.metres, this.widths);
     this.emission = emission;
     this.masked = masked;
     this.solid = solid;
-    this.gpu.upload(data, solid, tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array(), placements);
+    this.gpu.upload(data, solid, this.tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array(), placements);
     if (this.assetMaps !== assetMaps) {
       this.assetMaps = assetMaps;
       this.rebuildAtlas();

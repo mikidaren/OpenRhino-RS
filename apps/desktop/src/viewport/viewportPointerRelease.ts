@@ -5,7 +5,7 @@ import { isCurrentViewportGesture } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import { pickRectanglePencilRim } from "./rectanglePencilRim";
 import * as THREE from "three";
-import type { SnapHit } from "../types/blueprint";
+import type { CameraPreset, SnapHit } from "../types/blueprint";
 import { selectionMode } from "./selectionGesture";
 import { viewportRightAction } from "./viewportContext";
 import { opensMiddlePopup } from "./interactionProfile";
@@ -25,7 +25,7 @@ export function createPointerRelease(
     "pickLightOrAnnotationAt" | "pickComponentEdges" | "computeMarqueeSelection" |
     "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection" | "activeRhinoElevator" | "beginRhinoElevator" | "clearRhinoElevator" | "onOpenGumballMenu"
   >,
-  wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries<NativeBlockClickV2>>, refreshAfterNavigation: (event: MouseEvent) => void,
+  wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries<NativeBlockClickV2>>, refreshAfterNavigation: (event: MouseEvent) => void, onElevatorBegin?: (pane: CameraPreset) => void,
 ) {
   const {
     exactBinding, kernelBinding, panesRef, kernelDisplayRef, rendererRef, sessionRef, nativeSubDRef,
@@ -322,8 +322,9 @@ export function createPointerRelease(
               !validAxisPreview(points[points.length - 1]!, computed.point, axis)) return;
           const rect = wrap.getBoundingClientRect();
           const inElevator = !!activeRhinoElevator(down.pane);
-          if (!inElevator && (e.ctrlKey || e.metaKey || down.selectionCtrlKey) && !e.altKey && !e.shiftKey &&
+          if (!inElevator && (e.ctrlKey || e.metaKey || down.ctrlKey || down.selectionCtrlKey) && !e.altKey && !e.shiftKey &&
               beginRhinoElevator(down.pane, computed.point)) {
+            onElevatorBegin?.(down.pane);
             setHoverScreen({ x: pickX - rect.left, y: pickY - rect.top });
             setHoverSnap(computed.snap);
             cacheHoverPick(computed, pickX, pickY, down.pane, false);

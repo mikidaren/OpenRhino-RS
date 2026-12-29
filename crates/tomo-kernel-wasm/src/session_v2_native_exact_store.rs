@@ -101,6 +101,14 @@ impl NativeExactProjectRoot {
         expected_revision: u64,
         metadata_json: &str,
     ) -> Result<(NativeExactProjectFile, NativeExactProjectBinding)> {
+        self.create_live_with_ifc_sources(registry,id,document_id,expected_revision,metadata_json,None)
+    }
+    /// Same native file transaction; source data has already been verified by
+    /// the trusted desktop host. It never participates in geometry mutation.
+    pub fn create_live_with_ifc_sources(
+        &self, registry:&KernelDocumentRegistryV2,id:&NativeExactProjectId,document_id:&str,
+        expected_revision:u64, metadata_json:&str, ifc_sources:Option<&str>,
+    )->Result<(NativeExactProjectFile,NativeExactProjectBinding)> {
         let session = registry.open.get(document_id).ok_or(NativeProjectError::DocumentUnavailable)?;
         if session.managed || session.session().active_preview().is_some() {
             return Err(NativeProjectError::DocumentUnavailable);
@@ -122,7 +130,7 @@ impl NativeExactProjectRoot {
         let checkpoint = session.checkpoint().map_err(|_| NativeProjectError::InvalidProject)?;
         let archive = NativeExactProjectArchive::from_live_checkpoint(
             id.as_str(), expected_revision, checkpoint, metadata_json,
-        )?;
+        )?.with_ifc_sources(ifc_sources)?;
         let bytes = archive.encode_v3()?;
         let binding = file.binding(document_id, &archive, session)?;
         let _lock = file.lock()?;
@@ -156,6 +164,20 @@ impl NativeExactProjectRoot {
                 return Err(NativeProjectError::InvalidProject);
             }
             Ok(text.to_owned())
+        })
+    }
+
+    /// Inspect and validate attachments before installing a new incarnation,
+    /// atomically with its saved metadata and revision.
+    pub fn reopen_with_ifc_sources(
+        &self, registry:&mut KernelDocumentRegistryV2, id:&NativeExactProjectId, document_id:&str,
+        metadata_limit:usize, project_sources:impl FnOnce(&NativeExactProjectArchive)->Result<Option<String>>,
+    )->Result<(NativeExactProjectFile,NativeExactProjectBinding,(String,Option<String>))> {
+        self.reopen_inspecting(registry,id,document_id,|archive|{
+            let metadata=archive.project_metadata_json();
+            if metadata.len()>metadata_limit { return Err(NativeProjectError::InvalidProject); }
+            let sources=project_sources(archive)?;
+            Ok((metadata.to_owned(),sources))
         })
     }
 
@@ -481,6 +503,12 @@ impl NativeExactProjectFile {
         expected_revision: u64,
         metadata_json: &str,
     ) -> Result<()> {
+        self.save_ordinary_with_ifc_sources(registry,binding,expected_revision,metadata_json,None)
+    }
+    pub fn save_ordinary_with_ifc_sources(
+        &self,registry:&mut KernelDocumentRegistryV2,binding:&mut NativeExactProjectBinding,
+        expected_revision:u64, metadata_json:&str, ifc_sources:Option<&str>,
+    )->Result<()> {
         let session = self.bound_session(registry, binding)?;
         if session.session().revision() != expected_revision
             || session.session().active_preview().is_some()
@@ -503,7 +531,7 @@ impl NativeExactProjectFile {
                 .map_err(|_| NativeProjectError::InvalidProject)?;
             &exported
         };
-        let next = state.with_ordinary_checkpoint(expected_revision, checkpoint, metadata_json)?;
+        let next = state.with_ordinary_checkpoint(expected_revision, checkpoint, metadata_json)?.with_ifc_sources(ifc_sources)?;
         let generation = next
             .native_generation()
             .ok_or(NativeProjectError::InvalidProject)?;

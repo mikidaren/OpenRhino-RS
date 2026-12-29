@@ -14,7 +14,14 @@ export function watchFinishDetail(listener: () => void) {
 const gains = new Map<string, Vector3>();
 const key = (id: string) => "tomo3d.finish.detail.v1." + id;
 
-export type FinishResponse = { source: string; normal: number; variation: number };
+const widths = new Map<string, number>();
+export function edgeBevelMm(tile: FinishTexture) {
+  finishGain(tile);
+  return widths.get(tile.id) ?? 0;
+}
+export const bevelWidths = () => textures.map(edgeBevelMm);
+
+export type FinishResponse = { edgeBevelMm?: number; source: string; normal: number; variation: number };
 let edits = 0;
 export const responseRevision = () => edits;
 
@@ -23,7 +30,8 @@ export function snapshotResponse(sources: ReadonlySet<string>): FinishResponse[]
     .filter((tile) => sources.has(tile.id))
     .map((tile) => {
       const { x: normal, y: variation } = finishGain(tile);
-      return { source: tile.id, normal, variation };
+      const width = edgeBevelMm(tile);
+      return { source: tile.id, normal, variation, ...(width ? { edgeBevelMm: width } : {}) };
     });
 }
 
@@ -33,8 +41,9 @@ export function restoreResponse(rows: readonly FinishResponse[]) {
   const overrides = new Map(rows.map((row) => [row.source, row]));
   for (const tile of textures) {
     const row = overrides.get(tile.id);
-    const [x, y] = row ? [row.normal, row.variation] : localResponse(tile.id);
+    const [x, y, width = 0] = row ? [row.normal, row.variation, row.edgeBevelMm] : localResponse(tile.id);
     finishGain(tile).set(x, y, tile.roughness);
+    widths.set(tile.id, width);
   }
   listeners.forEach((listener) => listener());
 }
@@ -56,17 +65,19 @@ function localResponse(id: string): [number, number] {
 export function finishGain(tile: FinishTexture) {
   let gain = gains.get(tile.id);
   if (!gain) {
-    const [normal, roughness] = localResponse(tile.id);
+    const [normal, roughness, width = 0] = localResponse(tile.id);
+    widths.set(tile.id, width);
     gain = new Vector3(normal, roughness, tile.roughness);
     gains.set(tile.id, gain);
   }
   return gain;
 }
 
-export function tuneFinish(tile: FinishTexture, normal: number, roughness: number) {
+export function tuneFinish(tile: FinishTexture, normal: number, roughness: number, width = edgeBevelMm(tile)) {
   edits++;
   finishGain(tile).set(normal, roughness, tile.roughness);
-  if (normal === 1 && roughness === 1) localStorage.removeItem(key(tile.id));
-  else localStorage.setItem(key(tile.id), JSON.stringify([normal, roughness]));
+  widths.set(tile.id, width);
+  if (!width && normal === 1 && roughness === 1) localStorage.removeItem(key(tile.id));
+  else localStorage.setItem(key(tile.id), JSON.stringify(width ? [normal, roughness, width] : [normal, roughness]));
   listeners.forEach((listener) => listener());
 }

@@ -174,7 +174,7 @@ export default function Viewport3D({
   documentRevision,
   readPackedDxfProofLease,
   packedMixedDxfSource,
-  axisLock, viewportDirectionLockRef,
+  axisLock, viewportDirectionLockRef, viewportElevatorRef,
   wallCut,
   interactiveSession = null,
   interactivePreview: requestedInteractivePreview = null,
@@ -1390,7 +1390,7 @@ export default function Viewport3D({
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
     exactUi, paneRectForPreset, cancelHandleDrag, cancelFaceDrag, altKeyHeldRef, latchFaceCopy,
     ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput, orbitingRef, invalidateDirectAltCopy:()=>quadFrames.invalidate(), onOpenGumballMenu:setGumballMenu,
-  },viewportDirectionLockRef);
+  },viewportDirectionLockRef,viewportElevatorRef);
 
   const {handleTabDoubleClick,handlePresetPillDoubleClick}=useViewportCameraActions({
     port:cameraActionRef,wrap:()=>canvasWrapRef.current,canvas:()=>rendererRef.current?.domElement,

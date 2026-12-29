@@ -776,6 +776,7 @@ export default function App() {
   const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
   interactiveSessionRef.current = interactiveSession;
   const sketchAxisLock = useRef<SketchAxisLock | null>(null);
+  const viewportElevatorRef=useRef<import("./viewport/rhinoPointModifiers").ViewportElevatorHandle|null>(null);
   const sketchMoveDirection = useMemo(createSketchMoveDirection, []);
   const hoverPointRef = useRef<Pt>([0, 0, 0]);
   hoverPointRef.current = hoverPoint;
@@ -2344,6 +2345,7 @@ export default function App() {
   );
 
   const escapeInteractiveSession = useCallback(() => {
+    if (viewportElevatorRef.current?.cancel()) return;
     const session=interactiveSessionRef.current;
     if (!session?.exactPencilReset?.()) cancelInteractiveSession();
   },[cancelInteractiveSession]);
@@ -2914,7 +2916,7 @@ export default function App() {
   );
   const { handleInteractiveHover, handleInteractiveText, handleInteractiveOptionClick } = useInteractiveCommandInput({
     setCursorPos, documentStore, rhinoOptionsRef, setHoverPoint, activeLayerRef, interactiveSessionRef,
-    sketchAxisLock, sketchMoveDirection, hoverPointRef, log, lang, allMeshesNow,
+    sketchAxisLock, sketchMoveDirection, hoverPointRef, viewportElevatorRef, log, lang, allMeshesNow,
     applyInteractiveOutcome, exactTransformText:exactMove.text,
   });
 
@@ -3369,9 +3371,9 @@ export default function App() {
     restoreAssets:p=>assets.restore(p),
     beginOpen,beginDocumentIntent,applyTomo3DProject,importGrasshopperFile,importReferenceImage,openCadFile,openSkpFile,
     handleImportedGeometry,tomo3dmLabel,log,setStatus,
-    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log,undefined,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
-    importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log,(owner,bytes)=>{bim.imported(owner,bytes);setDockTab("properties");setRightDockOpen(true);},()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
-    importNativeRhino:(file,current)=>(exactV2.current()?.revision??0)>0?importIndustrialFileB3(exactV2,"3dm",file,exactEligible,current,log,undefined,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}):importExactNative3dmV2(exactV2,file,exactEligible,current,log,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
+    importStep:(file,current)=>importIndustrialFileB3(exactV2,"step",file,exactEligible,current??(()=>true),log,undefined,undefined,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
+    importIfc:(file,current)=>importIndustrialFileB3(exactV2,"ifc",file,exactEligible,current??(()=>true),log,(owner,bytes,lint)=>{bim.imported(owner,bytes,lint);setDockTab("properties");setRightDockOpen(true);},bim.prepareIfc,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
+    importNativeRhino:(file,current)=>(exactV2.current()?.revision??0)>0?importIndustrialFileB3(exactV2,"3dm",file,exactEligible,current,log,undefined,undefined,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}):importExactNative3dmV2(exactV2,file,exactEligible,current,log,()=>{setLayoutMode(m=>m==="blueprint"?"split":m);setFitSignal(s=>s+1);}),
     captureNativeRhino:()=>{const {session,revision}=documentStore; return ()=>documentStore.session===session&&
         documentStore.revision===revision&&!interactiveSessionRef.current&&!groupEditCtxRef.current;},
   }),[bim.imported,beginDocumentIntent, beginOpen, applyTomo3DProject, documentStore, exactEligible, exactV2, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, openSkpFile]);
@@ -5546,7 +5548,7 @@ export default function App() {
                     return {lease:packedDxfProofLease(live,curves,ids),curves,hiddenIds:mixedDxfVisibility.current.hidden};
                   },
               }:undefined}
-              assetContext={assetContext} renderCamera={renderCamera} axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
+              assetContext={assetContext} renderCamera={renderCamera} axisLock={sketchAxisLock} viewportDirectionLockRef={viewportDirectionLockRef} viewportElevatorRef={viewportElevatorRef} cameraActionRef={cameraActionRef} onFocalLengthChange={setFocalLengthMm}
               result={rhinoChrome && layoutMode === "split" ? viewportBlueprintResult : result} blueprintPreviewPick={blueprintPreviewPick}
               exactOrigins={renderRegistry?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
@@ -5722,7 +5724,7 @@ export default function App() {
         )}
 
         {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={{...scenes,visibility:bimVisibility}} camera={renderCamera}
-          layout={chooseWorkspaceLayoutButton} view={bim.sections.render} api={nativeMaterials} meshes={result?.exactBlueprint?sceneMeshes:allMeshesRender} hidden={viewportHiddenIds}/>}
+          layout={chooseWorkspaceLayoutButton} view={bim.sections.render} api={nativeMaterials} meshes={bim.sections.withCaps(result?.exactBlueprint?sceneMeshes:allMeshesRender)} hidden={viewportHiddenIds}/>}
         {!inRender&&layoutMode !== "viewport" && (
           <section
             ref={blueprintPaneRef}

@@ -171,6 +171,7 @@ fn help_text() -> &'static str {
        tomo3d section <checkpoint> --body-id ID --expect-revision N --local-axis x|y|z --offset-m M [--hatch-spacing-m M --hatch-phase-m M] [--background] [--out NEW.json|NEW.svg|NEW.dxf]\n\
        tomo3d kernel room-areas <checkpoint> --rings ID,ID --expect-revision N\n\
        tomo3d kernel context <checkpoint> --expect-revision N [--entity-id ID ...]\n\
+       tomo3d kernel checkpoint-context <checkpoint> --expect-revision N --expect-sha256 HEX [--out NEW.json]\n\
        tomo3d kernel request-store init <new-store> <checkpoint>\n\
        tomo3d kernel request-store apply|status <store> <request.json>\n\
        tomo3d kernel component-session init <checkpoint> <bindings.json> <new-archive>\n\
@@ -184,6 +185,9 @@ fn help_text() -> &'static str {
        tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N|--closed-regular --body-id ID --checkpoint-out NEW.json\n\
        tomo3d lint-ifc <path.ifc> [--json]\n\
        tomo3d ifc import <source.ifc> --out <new-bundle.json>\n\
+       tomo3d ifc import-factorized <source.ifc> --out <new-bundle.json>\n\
+       tomo3d ifc factorized-checkpoint <bundle.json> --out <new-checkpoint.json>\n\
+       tomo3d ifc factorized-reexport <bundle.json> --checkpoint <current-checkpoint.json> --out <new.ifc>\n\
        tomo3d ifc checkpoint <bundle.json> --out <new-checkpoint.json>\n\
        tomo3d ifc verify-checkpoint <bundle.json> --checkpoint <checkpoint.json>\n\
        tomo3d ifc re-export <bundle.json> --out <new.ifc>\n\
@@ -308,6 +312,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("request-store")) => durable_request::run(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("component-session")) => component_session_cli::run(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("wall-thickness")) => exact_cli::run_wall_thickness(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("checkpoint-context")) => exact_cli::run_checkpoint_context(&rest[1..]),
         "kernel" => scene::run_kernel(rest),
         "lint" => exact_cli::run_lint(rest),
         "clearance" => exact_cli::run_clearance(rest),

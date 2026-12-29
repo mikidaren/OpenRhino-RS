@@ -33,6 +33,8 @@ session-probe = ["handles"]
 
 [dev-dependencies]
 serde_json = "1"
+# Shared Tauri native-host integration tests verify exact IFC source pins.
+sha2 = { version = "=0.11.3", default-features = false }
 
 [[example]]
 name = "session_seed"

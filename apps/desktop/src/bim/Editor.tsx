@@ -44,7 +44,8 @@ export function Editor({
     report("");
     try {
       if (save) {
-        const options = { format: "ifc" as const, bimSource: source };
+        if(session.active()!==editor.owner)throw Error(t("Document changed", "文档已切换"));
+        const options = { format: "ifc" as const, bimSources: source };
         const result = await exportExactExchangeV2(
           session,
           options,

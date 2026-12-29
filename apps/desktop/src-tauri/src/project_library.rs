@@ -1,5 +1,5 @@
 //! Only the main application page may explicitly save or stage an app-owned
-//! library UUID. Neither operation accepts a path, checkpoint or CAD payload.
+//! library UUID. Neither operation accepts a path or checkpoint; IFC attachments are historical evidence only.
 use crate::kernel_session_v2_host::{
     LibrarySaved, LibraryStage, NativeExactProjectRoot, NativeKernelSessionV2,
 };
@@ -63,9 +63,10 @@ pub(crate) async fn project_library_save_v1(
     document_id: String,
     expected_revision: u64,
     metadata_json: String,
+    ifc_sources_json:Option<String>,
 ) -> Result<LibrarySaved, &'static str> {
     with_host(window, app, move |host, root| {
-        host.library_save(root, &document_id, expected_revision, &metadata_json)
+        host.library_save_with_ifc_sources(root, &document_id, expected_revision, &metadata_json,ifc_sources_json.as_deref())
     })
     .await
 }

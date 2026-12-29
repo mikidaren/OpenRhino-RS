@@ -17,6 +17,9 @@ import {nativeTomoAiReviewEvidence} from "../viewport/nativeTomoAiReviewEvidence
 import {clearStaleNativeTomoAiInspection,closeNativeTomoAiInspection,nativeTomoAiSourceMatchesV2,openNativeTomoAiInspection} from "./nativeTomoAiInspectionV2";
 
 type Selection=ReturnType<typeof createExactInteractionSelectionV2>;
+type StartRequest=Parameters<NativeTomoAIHost["start"]>[0];
+type DxfCaseRequest={architectureId:string;structureId:string;sharedUnits?:"mm"|"cm"|"m";allowLocalFallback:boolean};
+type NativeHostWithDxfCase=NativeTomoAIHost&{startDxfCase(request:StartRequest&{case:DxfCaseRequest}):Promise<AgentRunStatus>};
 type DesktopConfig={configured:boolean;dwgReferenceSetAvailable?:boolean;dwgReferenceRoiAvailable?:boolean;dwgReferenceCompareAvailable?:boolean;goCatalogAvailable?:boolean;models?:string[];professionalAvailable?:boolean;dwgArchitectureAvailable?:boolean;dwgProfessionalAvailable?:boolean;sourceContinuationAvailable?:boolean;retainedFloorReviewAvailable?:boolean;maxTimeSeconds?:number;defaultTaskSeconds?:number;maxOutputTokens?:number;defaultOutputTokens?:number;maxReviewRounds?:number;defaultReviewRounds?:number;builderOutputLimit?:number;supervisorOutputLimit?:number;builderOutputLimitBasis?:string;builderContextCompactionTokens?:number;selectedEditSupported?:boolean;builder?:string|null;supervisor?:string|null;currentDocumentApplySupported:boolean;message?:string};
 function selectionIds(view:KernelReadProjectionV2|undefined|null,picks:Selection):string[]{
   const pick=picks.get();
@@ -74,7 +77,22 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
   };
   const [config,setConfig]=useState<DesktopConfig>();
   useEffect(()=>{if(!isTauri)return;let active=true;void invoke<DesktopConfig>("tomoai_desktop_config").then(c=>{if(active)setConfig(c);},()=>{});return()=>{active=false;};},[isTauri]);
-  const host=useMemo<NativeTomoAIHost|undefined>(()=>!isTauri||!config?.configured?undefined:{
+  const startRun=async(config:DesktopConfig,{prompt,settings:{grants,...settings},attachments}:StartRequest,dxfCase?:DxfCaseRequest)=>{
+    if(!read())await ensureBlank();
+    const view=read();
+    if(!view)throw new Error("No current native document");
+    const scope=dxfCase?"project":settings.scope;
+    if(scope==="selection"&&(!config.selectedEditSupported||!selectedLooseBody(view,picks)))throw Error("Select one loose native body for a Quick edit");
+    const source:TomoAiApplySource={documentId:view.documentId,revision:view.revision,selectionIds:scope==="selection"?selectionIds(view,picks):[],...(scope==="selection"?{selectionVersion:picks.version,planeVersion:readPlaneVersion()}:{})};
+    // Paired drawings use one shared unit assumption, not the single-file card options.
+    const references=dxfCase?attachments.map(({id,name,kind})=>({id,name,kind})):attachments.map(attachmentReference);
+    const start={prompt,settings:{...settings,scope,timeSeconds:settings.timeSeconds??config.defaultTaskSeconds??1800,iterations:settings.iterations??config.defaultReviewRounds??8,...(config.maxOutputTokens!=null?{maxOutputTokens:settings.maxOutputTokens??config.defaultOutputTokens??config.maxOutputTokens}:{}),builder:settings.builder||config.builder||"",supervisor:settings.supervisor||config.supervisor||""},attachments:references,grants,source};
+    const status=dxfCase
+      ?await invoke<AgentRunStatus>("tomoai_desktop_start_dxf_case",{request:{start,architectureId:dxfCase.architectureId,structureId:dxfCase.structureId,sharedUnits:dxfCase.sharedUnits,allowLocalFallback:dxfCase.allowLocalFallback}})
+      :await invoke<AgentRunStatus>("tomoai_desktop_start",{request:start});
+    runSources.current.set(status.id,source);evidenceRun.current=status.id;return checkSource(status.id,status);
+  };
+  const host=useMemo<NativeHostWithDxfCase|undefined>(()=>!isTauri||!config?.configured?undefined:{
     readDwgReferenceProgress:(attachmentId:string)=>invoke<NativeDwgReferenceProgress|null>("tomoai_desktop_read_reference_progress",{attachmentId}),
     async readDwgOverlay(attachment:AgentAttachment){if(!attachment.sha256)throw Error("Native attachment pin unavailable");return validateDwgOverlay(await invoke<NativeDwgOverlay>("tomoai_desktop_read_dwg_overlay",{attachmentId:attachment.id}),attachment.id,attachment.sha256,attachment.kind==="dxf"?"dxf":"dwg");},
     copyDwgLayer:(attachment,layer)=>invoke("tomoai_desktop_copy_dwg_layer",{attachmentId:attachment.id,layer,units:attachment.units??null}),
@@ -95,15 +113,8 @@ export function useNativeTomoAIHost(isTauri:boolean,read:()=>KernelReadProjectio
         runSources.current.set(status.id,source);evidenceRun.current=status.id;return checkSource(status.id,status);
       },
     }:{}),
-    async start({prompt,settings:{grants,...settings},attachments}){
-      if(!read())await ensureBlank();
-      const view=read();
-      if(!view)throw new Error("No current native document");
-      if(settings.scope==="selection"&&(!config.selectedEditSupported||!selectedLooseBody(view,picks)))throw Error("Select one loose native body for a Quick edit");
-      const source:TomoAiApplySource={documentId:view.documentId,revision:view.revision,selectionIds:settings.scope==="selection"?selectionIds(view,picks):[],...(settings.scope==="selection"?{selectionVersion:picks.version,planeVersion:readPlaneVersion()}:{})};
-      const status=await invoke<AgentRunStatus>("tomoai_desktop_start",{request:{prompt,settings:{...settings,timeSeconds:settings.timeSeconds??config.defaultTaskSeconds??1800,iterations:settings.iterations??config.defaultReviewRounds??8,...(config.maxOutputTokens!=null?{maxOutputTokens:settings.maxOutputTokens??config.defaultOutputTokens??config.maxOutputTokens}:{}),builder:settings.builder||config.builder||"",supervisor:settings.supervisor||config.supervisor||""},attachments:attachments.map(attachmentReference),grants,source}});
-      runSources.current.set(status.id,source);evidenceRun.current=status.id;return checkSource(status.id,status);
-    },
+    start:request=>startRun(config,request),
+    startDxfCase:({case:dxfCase,...request})=>startRun(config,request,dxfCase),
     poll:async id=>checkSource(id,await invoke<AgentRunStatus>("tomoai_desktop_status",{id})),
     cancel:async id=>{nativeTomoAiReviewEvidence.clear(id);if(evidenceRun.current===id)evidenceRun.current=undefined;reviews.current.delete(id);const status=await invoke<AgentRunStatus>("tomoai_desktop_cancel",{id});closeNativeTomoAiInspection(id);stageDelivery.retire();return status;},
     discard:async id=>{nativeTomoAiReviewEvidence.clear(id);if(evidenceRun.current===id)evidenceRun.current=undefined;await invoke("tomoai_desktop_discard",{id});runSources.current.delete(id);reviews.current.delete(id);closeNativeTomoAiInspection(id);stageDelivery.retire();return {id,state:"cancelled",message:"Draft discarded; no project changes."};},

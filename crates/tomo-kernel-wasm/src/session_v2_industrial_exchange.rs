@@ -103,9 +103,9 @@ pub(super) fn exchange(session: &KernelSessionV2, request: ExportRequest) -> Res
                 vec![],
             )}
         }
-        ExportRequest::Ifc { ids, unit, bim_source } => {
-            if let Some(source) = bim_source {
-                if ids.is_some() || unit.is_some() || source.len()>MAX_FILE {
+        ExportRequest::Ifc { ids, unit, bim_source, bim_sources } => {
+            if let Some(source) = bim_sources.or_else(||bim_source.map(|s|vec![s])) {
+                if ids.is_some() || unit.is_some() || source.iter().map(String::len).sum::<usize>()>MAX_FILE {
                     return Err("BIM requires a bounded full-document export".into());
                 }
                 return file("ifc", bim::write(session, &source)?, vec![]);
@@ -143,14 +143,17 @@ pub(super) fn exchange(session: &KernelSessionV2, request: ExportRequest) -> Res
             if bytes.is_empty() || bytes.len() > MAX_FILE {
                 return Err("Choose a nonempty file up to 32 MiB.".into());
             }
+            let lint = if matches!(source_format,ImportFormat::Ifc) {
+                let report=tomo_cad::ifc4::lint_ifc(std::str::from_utf8(&bytes).map_err(|e|e.to_string())?);
+                Some(json!({"status":report.status,"issues":report.issues.iter().take(256).collect::<Vec<_>>(),"count":report.issues.len()}))
+            } else {None};
             let (graph, entities) = match source_format {
                 ImportFormat::Rhino => tomo_nurbs::io_3dm_v2::prepare_native_3dm_document(&bytes)
                     .map_err(|e| e.to_string())?,
                 ImportFormat::Step => {
                     step_io::read_workbench_step(&bytes).map_err(|e| e.to_string())?
                 }
-                ImportFormat::Ifc => tomo_cad::ifc4::workbench::read_workbench_ifc(&bytes)
-                    .map_err(|e| e.to_string())?,
+                ImportFormat::Ifc => bim::read(&bytes)?,
                 ImportFormat::Skp => {
                     tomo_skp::read_workbench_skp(&bytes).map_err(|e| e.to_string())?
                 }
@@ -162,7 +165,9 @@ pub(super) fn exchange(session: &KernelSessionV2, request: ExportRequest) -> Res
             probe
                 .execute_at(0, command.clone())
                 .map_err(|e| e.to_string())?;
-            Ok(json!({"op":"export_exact","format":"prepare_import","command":command}))
+            let mut prepared=json!({"op":"export_exact","format":"prepare_import","command":command});
+            if let Some(lint)=lint {prepared["lint"]=lint;}
+            Ok(prepared)
         }
         _ => unreachable!("industrial route only"),
     }

@@ -181,7 +181,11 @@ export function download(name: string, data: string) {
     new Blob([data], {
       type: name.endsWith(".csv")
         ? "text/csv;charset=utf-8"
-        : "application/json",
+        : name.endsWith(".svg")
+          ? "image/svg+xml"
+          : name.endsWith(".dxf")
+            ? "image/vnd.dxf"
+            : "application/json",
     }),
   );
   const a = document.createElement("a");

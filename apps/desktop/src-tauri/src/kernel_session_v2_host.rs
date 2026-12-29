@@ -13,6 +13,9 @@ pub use tomo_kernel_wasm::session_v2::native_project::exact_store::{
     NativeExactProjectId, NativeExactProjectRoot,
 };
 
+#[path = "project_ifc_sources.rs"]
+pub(crate) mod ifc_sources;
+
 #[path = "kernel_session_v2_project_library.rs"]
 mod project_library;
 pub(crate) use project_library::{LibrarySaved, LibraryStage};

@@ -676,3 +676,87 @@ fn actual_large_native_managed_save_and_cold_reopen() {
     assert_eq!(fs::read_to_string(&source).unwrap(),raw);
     println!("actual managed save raw_bytes={} file_bytes={bytes} revision={rev} save_elapsed={save_elapsed:.3}s cold_reopen_elapsed={:.3}s source_unchanged=true path={}",raw.len(),reopen.elapsed().as_secs_f64(),file.display());
 }
+
+/// Real IFC4 sources, native import, archived source attachments, cold native
+/// session, semantic edit, actual IFC export and a second cold open. No mesh or
+/// mocked prepare/export response; the historical source is not re-imported.
+#[test]
+fn native_exact_ifc_attachments_preserve_multi_source_opening_and_reexport() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use tomo_cad::ifc4::{read_ifc4_planar_exchange, Ifc4SpatialKind, ifc_guid, Ifc4ElementClass};
+    const WALL:&str=include_str!("../tests/fixtures/ifc-attachments-wall.ifc");
+    const OTHER:&str=include_str!("../tests/fixtures/ifc-attachments-column.ifc");
+    let input=[(WALL,"751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"),
+               (OTHER,"3f867370c09100a295fe0b7f270b85f0e3bafc007d73447c47d2b3ef0ebbbc01")];
+    let command=|registry:&mut KernelDocumentRegistryV2, document:&str, mut request:Value|->Value{
+        request["documentId"]=json!(document);request["protocolVersion"]=json!(2);
+        let reply:Value=serde_json::from_str(&run_session_command_v2(registry,&request.to_string())).unwrap();
+        assert_eq!(reply["ok"],true,"{}",reply.get("error").unwrap_or(&Value::Null));reply
+    };
+    let dir=Fixture::create();
+    let native_root=NativeExactProjectRoot::from_trusted_app_data_dir(&dir.root.join("library")).unwrap();
+    let id=NativeExactProjectId::generate();
+    let mut registry=KernelDocumentRegistryV2::default();
+    command(&mut registry,"Ifc-live",json!({"op":"open"}));
+    let mut sources=vec![];
+    for (i,(text,sha)) in input.iter().enumerate(){
+        let prepared=command(&mut registry,"Ifc-live",json!({"op":"export_exact","expectedRevision":i,
+            "export":{"format":"prepare_import","sourceFormat":"ifc","bytesBase64":STANDARD.encode(text)}}));
+        let edit=&prepared["result"]["command"];
+        let graph=&edit["graph"];
+        let mut roots:Vec<_>=graph["objects"].as_array().unwrap().iter().chain(graph["instances"].as_array().unwrap())
+            .filter(|r|r["owner"]["kind"]=="model").map(|r|r["id"].as_str().unwrap()).collect();roots.sort();
+        command(&mut registry,"Ifc-live",json!({"op":"execute","expectedRevision":i,"command":edit}));
+        sources.push(json!({"schema":"tomo3d.ifc-source/1","sourceUtf8":text,"sha256":sha,
+            "originalSha256":sha,"rootIds":roots,"importedRevision":i+1}));
+    }
+    let attachments=serde_json::to_string(&sources).unwrap();
+    let (file,binding)=native_root.create_live_with_ifc_sources(&registry,&id,"Ifc-live",2,META,Some(&attachments)).unwrap();
+    let before=fs::read(&file.path).unwrap();
+    drop(binding);drop(registry);
+    let mut cold=KernelDocumentRegistryV2::default();
+    let (file,mut binding,(_,restored))=native_root.reopen_with_ifc_sources(&mut cold,&id,"Ifc-cold",48*1024,
+        |archive| {assert_eq!(archive.revision(),2);assert_eq!(archive.ifc_sources_json(),Some(attachments.as_str()));Ok(archive.ifc_sources_json().map(str::to_owned))}).unwrap();
+    assert_eq!(restored.as_deref(),Some(attachments.as_str()));
+    let reopened=NativeExactProjectArchive::decode(&before).unwrap();
+    assert_eq!(cold.open.get("Ifc-cold").unwrap().session().history_depths(),(2,0));
+    assert_eq!(cold.open.get("Ifc-cold").unwrap().checkpoint().unwrap(),reopened.checkpoint());
+    for row in &sources {
+        let prepare=command(&mut cold,"Ifc-cold",json!({"op":"export_exact","expectedRevision":2,"export":{
+            "format":"prepare_import","sourceFormat":"ifc","bytesBase64":STANDARD.encode(row["sourceUtf8"].as_str().unwrap())}}));
+        assert_eq!(prepare["revision"],2);
+    }
+    let wall=read_ifc4_planar_exchange(WALL).unwrap();
+    let wall_id=&wall.model.occurrences.iter().find(|o|o.class==Ifc4ElementClass::Wall).unwrap().uuid;
+    let other=read_ifc4_planar_exchange(OTHER).unwrap();
+    let storey=other.model.spatial.iter().find(|s|s.kind==Ifc4SpatialKind::Storey).unwrap();
+    let storey_guid=ifc_guid(&storey.uuid).unwrap();
+    command(&mut cold,"Ifc-cold",json!({"op":"execute","expectedRevision":2,"command":{"type":"document_edit","edit":{
+        "kind":"ifc","edit":[{"id":wall_id,"class":"wall","predefined":"PARAPET","storey":storey_guid}]}}}));
+    let output=command(&mut cold,"Ifc-cold",json!({"op":"export_exact","expectedRevision":3,"export":{"format":"ifc","bimSources":[WALL,OTHER]}}));
+    let output=STANDARD.decode(output["result"]["bytesBase64"].as_str().unwrap()).unwrap();
+    if let Some(path)=std::env::var_os("TOMO_IFC_SOURCE_PROOF_OUT") {
+        use std::io::Write;
+        fs::OpenOptions::new().create_new(true).write(true).open(path).unwrap().write_all(&output).unwrap();
+    }
+    let exported=read_ifc4_planar_exchange(std::str::from_utf8(&output).unwrap()).unwrap();
+    assert_eq!(exported.model.occurrences.len(),wall.model.occurrences.len()+other.model.occurrences.len());
+    assert_eq!(exported.openings.len(),wall.openings.len());
+    let edited=exported.model.occurrences.iter().find(|o|&o.uuid==wall_id).unwrap();
+    assert_eq!(edited.predefined_type.as_deref(),Some("PARAPET"));
+    assert_eq!(exported.model.spatial.iter().find(|s|s.id==edited.storey_id).unwrap().uuid,storey.uuid);
+    command(&mut cold,"Ifc-cold",json!({"op":"execute","expectedRevision":3,"command":{"type":"undo"}}));
+    command(&mut cold,"Ifc-cold",json!({"op":"execute","expectedRevision":4,"command":{"type":"redo"}}));
+    file.save_ordinary_with_ifc_sources(&mut cold,&mut binding,5,META,Some(&attachments)).unwrap();
+    file.save_ordinary(&mut cold,&mut binding,5,META).unwrap();
+    let after=fs::read(&file.path).unwrap();
+    let saved=NativeExactProjectArchive::decode(&after).unwrap();
+    assert_eq!(saved.ifc_sources_json(),Some(attachments.as_str()));
+    drop(cold);drop(binding);
+    let mut cold2=KernelDocumentRegistryV2::default();
+    let (_,_,(_,restored2))=native_root.reopen_with_ifc_sources(&mut cold2,&id,"Ifc-cold2",48*1024,
+        |archive|{assert_eq!(archive.revision(),5);assert_eq!(archive.ifc_sources_json(),Some(attachments.as_str()));Ok(archive.ifc_sources_json().map(str::to_owned))}).unwrap();
+    assert_eq!(restored2,restored);
+    let output2=command(&mut cold2,"Ifc-cold2",json!({"op":"export_exact","expectedRevision":5,"export":{"format":"ifc","bimSources":[WALL,OTHER]}}));
+    assert_eq!(STANDARD.decode(output2["result"]["bytesBase64"].as_str().unwrap()).unwrap(),output);
+}
