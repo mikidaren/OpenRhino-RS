@@ -702,6 +702,7 @@ pub fn run() {
             tomoai_desktop::tomoai_desktop_compare_dwg_reference_sheets,
             tomoai_desktop::tomoai_desktop_forget_attachment,
             tomoai_desktop::tomoai_desktop_start,
+            tomoai_desktop::tomoai_desktop_start_dxf_case,
             tomoai_desktop::tomoai_desktop_inspect_continuation,
             tomoai_desktop::tomoai_desktop_continue_source,
             tomoai_desktop::tomoai_desktop_inspect_retained_floor,

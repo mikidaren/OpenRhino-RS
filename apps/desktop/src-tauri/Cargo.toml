@@ -26,7 +26,7 @@ tomo-kernel-wasm = { path = "../../../crates/tomo-kernel-wasm" }
 
 # Embedded TOMOAI core: optional released exact upstream revision.
 # Build pure-CAD desktop without TOMOAI using `--no-default-features`.
-tomoai-core = { git = "https://github.com/mikidaren/TOMOAI.git", rev = "ed8ceabc36cf823cf168416de61dedfc0b729eae", optional = true }
+tomoai-core = { git = "https://github.com/mikidaren/TOMOAI.git", rev = "d1eda053dc3640afae4a7a4d05a5b1761becfbd8", optional = true }
 sha2 = "=0.11.3"
 base64 = "=0.22.1"
 
