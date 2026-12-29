@@ -30,6 +30,7 @@ export type BimProps = Omit<
   "comparison" | "sections" | "mount" | "editor" | "prepareIfc" | "reports"
 > & {
   initialLint?:boolean;
+  openSheets?:()=>void;
   reports?: ReturnType<typeof useBim>["reports"];
   editor?: ReturnType<typeof useBim>["editor"];
   sections?: ReturnType<typeof useBim>["sections"];
@@ -208,6 +209,7 @@ export function Tree({
           {all.reduce((n, i) => n + Number(!bim.hidden.has(i.objectId)), 0)} /{" "}
           {index.total}
         </small>
+        {bim.openSheets && <button type="button" onClick={bim.openSheets}>{zh ? "图册" : "Sheets"}</button>}
       </div>
       {expanded && bim.editor && (
         <Editor

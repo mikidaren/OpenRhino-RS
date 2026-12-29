@@ -586,7 +586,7 @@ export default function App() {
     setSketchUpTrayClosedSections, toggleSketchUpTray, closeSketchUpTray, showSketchUpTraySection,
     pendingPushPull } = useProfileTools();
 
-  const [captureSignal, setCaptureSignal] = useState(0);
+  const [captureSignal, setCaptureSignal] = useState(0), sheetCapture = useRef<((url:string)=>void) | null>(null);
   const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
   /* Wave L: PointsOn grips, ClippingPlane section cut, Turntable orbit */
   const [pointsOn, setPointsOn] = useState(false);
@@ -1952,7 +1952,7 @@ export default function App() {
       try {
         const a = document.createElement("a");
         a.href = dataUrl;
-        a.download = "tomo3d-render.png";
+        a.download = "tomo3d-render.png"; if(sheetCapture.current){sheetCapture.current(dataUrl);return;}
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -5979,7 +5979,7 @@ export default function App() {
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:
               (visibleDockTab === "properties" || visibleDockTab === "materials") && (
                 <Suspense fallback={null}>
-                <ExactArchInspector bim={{...bim,ifc:bim.ifc||!!lintKey&&lintView===lintKey,initialLint:!!lintKey&&lintView===lintKey,focus:item=>focusBody(item,exactGroupEdit||interactiveSession?undefined:viewV2,setFitSelectedSignal)}} section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} quantityScope={quantities.inspect} selectionSource={exactPicks} readView={readV2}
+                <ExactArchInspector bim={{...bim,openSheets:()=>layoutPanelActions.show(true),ifc:bim.ifc||!!lintKey&&lintView===lintKey,initialLint:!!lintKey&&lintView===lintKey,focus:item=>focusBody(item,exactGroupEdit||interactiveSession?undefined:viewV2,setFitSelectedSignal)}} section={visibleDockTab === "materials" ? "materials" : undefined} inspectExactMass={inspectExactMass} quantityScope={quantities.inspect} selectionSource={exactPicks} readView={readV2}
                   language={lang}
                   selectedMeshes={selectedRender}
                   subdCages={subdCagesRef.current}
@@ -6171,7 +6171,7 @@ export default function App() {
       <DeferredPanel open={layoutOpen}>
         <LayoutSheetView
           open={layoutOpen}
-          sheet={layoutSheet} north={sunStudyState.northAngleDeg} zh={lang === "zh-CN"}
+          sheet={layoutSheet} source={{...bim.sections, labels:bim.labels, plane:clippingPlane, capture:sheetCapture, request:()=>setCaptureSignal(n=>n+1)}} north={sunStudyState.northAngleDeg} zh={lang === "zh-CN"}
           meshes={layoutGeometry?.meshes ?? []}
           curves={layoutGeometry?.curves ?? []}
           onSheetChange={layoutPanelActions.write}

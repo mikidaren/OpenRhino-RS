@@ -29,7 +29,7 @@
 .tomoSheets aside > * {
   flex: none;
 }
-.tomoSheets :is(button, input, select) {
+.tomoSheets :is(button, input, select, textarea) {
   color: #e4e9ee;
   background: #222d37;
   border: 1px solid #364350;
