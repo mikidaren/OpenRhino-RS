@@ -1,5 +1,5 @@
 import {expect,it,vi} from "vitest";
-import {prepareExactBlueprintBakeV2 as bake,type PublishedExactBlueprintV2} from "./exactBlueprintBakeV2";
+import {prepareExactBlueprintBakeV2 as bake,resolveExactBlueprintBakeSelectionV2,type PublishedExactBlueprintV2} from "./exactBlueprintBakeV2";
 type Graph={nodes:{id:string}[]};
 const graph={nodes:[{id:"split"},{id:"box"}]};
 const receipt:PublishedExactBlueprintV2<Graph>={
@@ -78,4 +78,72 @@ it("selects the original list port but assigns one fresh body and authored objec
   const guarded=vi.fn(mint);
   expect(bake(big,big,{kind:"all"},lease,guarded)).toEqual({kind:"rejected",reason:"limit"});
   expect(guarded).not.toHaveBeenCalled();
+});
+
+
+const selectionGraph={nodes:[
+  {id:"A",kind:"nurbs.loft"},{id:"B",kind:"solid.box"},{id:"C",kind:"solid.sphere"},
+  {id:"number",kind:"param.number"},{id:"output-a",kind:"output.nurbs_brep"},
+  {id:"second-output-a",kind:"output.viewport"},{id:"output-b",kind:"output.viewport"},
+],wires:[
+  {from_node:"A",from_pin:"geometry",to_node:"output-a",to_pin:"brep"},
+  {from_node:"A",from_pin:"brep",to_node:"second-output-a",to_pin:"geometry"},
+  {from_node:"B",from_pin:"geometry",to_node:"output-b",to_pin:"geometry"},
+]};
+const selectedPublication:PublishedExactBlueprintV2<typeof selectionGraph>={
+  graph:selectionGraph,evaluationRevision:4,complete:true,pins:[
+    {node:"A",port:"brep",status:"ready",memberCount:2},
+    {node:"B",port:"geometry",status:"ready"},
+    {node:"C",port:"geometry",status:"ready"},
+  ],
+};
+
+it("bakes only real selected owners and original list items on the active layer, once per pin",()=>{
+  const current=selectedPublication;
+  const target=resolveExactBlueprintBakeSelectionV2(selectionGraph,current.pins,["output-b","number","A","output-a","second-output-a","A"]);
+  expect(target).toBeDefined();
+  const mint=vi.fn((node:string,_port:string,item?:number)=>node+(item??""));
+  let mintedObject=0;
+  expect(bake(current,current,target!,lease,mint,{id:"GH-Walls",mintObject:()=>`object-${++mintedObject}`}))
+    .toEqual({kind:"ready",lease,request:{graph:selectionGraph,outputs:[
+      {node:"A",port:"brep",body:"A0",item:0},{node:"A",port:"brep",body:"A1",item:1},
+      {node:"B",port:"geometry",body:"B"},
+    ],layer:{id:"GH-Walls",objects:["object-1","object-2","object-3"]}}});
+  expect(mint).toHaveBeenCalledTimes(3);
+});
+
+it("preserves the one-node and Bake All meanings without using All for selection",()=>{
+  const current=selectedPublication;
+  const one=resolveExactBlueprintBakeSelectionV2(selectionGraph,current.pins,["output-b"]);
+  expect(one).toEqual({kind:"pin",node:"B",port:"geometry"});
+  const mint=(node:string,port:string,item?:number)=>`${node}/${port}/${item??""}`;
+  expect(bake(current,current,one!,lease,mint)).toMatchObject({kind:"ready",request:{outputs:[{node:"B"}]}});
+  expect(bake(current,current,{kind:"all"},lease,mint)).toMatchObject({kind:"ready",request:{outputs:[
+    {node:"A",item:0},{node:"A",item:1},{node:"B"},{node:"C"},
+  ]}});
+  expect(resolveExactBlueprintBakeSelectionV2(selectionGraph,current.pins,["number"])).toBeUndefined();
+});
+
+it("keeps a failed selected native pin in the batch and never stages partial geometry",()=>{
+  const current:typeof selectedPublication={...selectedPublication,pins:selectedPublication.pins.map(pin=>
+    pin.node==="B"?{...pin,status:"failed"}:pin)};
+  const target=resolveExactBlueprintBakeSelectionV2(selectionGraph,current.pins,["A","output-b"]);
+  expect(target).toBeDefined();
+  const mint=vi.fn(()=>"never");
+  expect(bake(current,current,target!,lease,mint)).toEqual({kind:"rejected",reason:"unavailable"});
+  expect(mint).not.toHaveBeenCalled();
+  const independent=resolveExactBlueprintBakeSelectionV2(selectionGraph,current.pins,["A","C"]);
+  expect(bake(current,current,independent!,lease,(node,_port,item)=>`${node}/${item??""}`))
+    .toMatchObject({kind:"ready",request:{outputs:[{node:"A",item:0},{node:"A",item:1},{node:"C"}]}});
+});
+
+it("keeps all output ports of actual selected owners, but does not guess a multiply routed sink",()=>{
+  const graph={...selectionGraph,wires:[...selectionGraph.wires,
+    {from_node:"C",from_pin:"geometry",to_node:"output-b",to_pin:"geometry"}]};
+  const current:typeof selectedPublication={...selectedPublication,graph,pins:[...selectedPublication.pins,
+    {node:"B",port:"secondPort",status:"ready"}]};
+  expect(resolveExactBlueprintBakeSelectionV2(graph,current.pins,["A","output-b"])).toBeUndefined();
+  const explicit=resolveExactBlueprintBakeSelectionV2(graph,current.pins,["B","number"]);
+  expect(bake(current,current,explicit!,lease,(node,port)=>`${node}/${port}`))
+    .toMatchObject({kind:"ready",request:{outputs:[{node:"B",port:"geometry"},{node:"B",port:"secondPort"}]}});
 });

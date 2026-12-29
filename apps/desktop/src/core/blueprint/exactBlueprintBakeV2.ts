@@ -8,7 +8,11 @@ export type PublishedExactBlueprintV2<Graph>=Readonly<{
   graph:Graph; evaluationRevision:number; complete:boolean; pins:readonly Pin[];
 }>;
 type Lease=Readonly<{documentId:string;revision:number}>;
-type Target=Readonly<{kind:"all"}|{kind:"node";node:string}|{kind:"pin";node:string;port:string}>;
+type Address=Pick<Pin,"node"|"port">;
+export type ExactBlueprintBakeSelectionV2=Readonly<{kind:"all"}|{kind:"selected";nodeIds:readonly string[]}>;
+type Target=Readonly<{kind:"all"}|{kind:"node";node:string}|({kind:"pin"}&Address)|{kind:"pins";pins:readonly Address[]}>;
+type RoutedGraph=Readonly<{nodes:readonly Readonly<{id:string;kind:string}>[];
+  wires:readonly Readonly<{to_node:string;to_pin:string;from_node:string;from_pin:string}>[]}>;
 type Output=Readonly<{node:string;port:string;body:string;item?:number}>;
 type AuthoredLayer=Readonly<{id:string;objects:readonly string[];create?:ExactDocumentLayerV2}>;
 type Refusal="stale"|"unavailable"|"empty"|"ambiguous"|"limit"|"invalidBodyId";
@@ -18,7 +22,7 @@ type Prepared<Graph>={
 
 const id=(text:string)=>!!text.trim()&&new TextEncoder().encode(text).length<=256&&!/\p{Cc}/u.test(text);
 const revision=(r:number)=>Number.isSafeInteger(r)&&r>=0;
-const key=({node,port}:Pick<Pin,"node"|"port">)=>JSON.stringify([node,port]);
+const key=({node,port}:Address)=>JSON.stringify([node,port]);
 
 /** The caller must recheck both live publication and document lease if it awaits
  * after preparation. Use Rust to re-evaluate the exact graph and 256-or-fewer
@@ -33,11 +37,15 @@ export function prepareExactBlueprintBakeV2<Graph>(
      !id(lease.documentId)||!revision(lease.revision))return reject("stale");
   if(!rendered.complete)return reject("unavailable");
   const seen=new Set<string>(), selected:Pin[]=[];
+  const requested=new Set(target.kind==="pins"?target.pins.map(key):[]);
   for(const pin of rendered.pins){
-    if(!id(pin.node)||!id(pin.port)||seen.has(key(pin)))return reject("ambiguous");
-    seen.add(key(pin));
-    if(target.kind==="all" || (pin.node===target.node&&(target.kind==="node"||pin.port===target.port)))selected.push(pin);
+    const address=key(pin);
+    if(!id(pin.node)||!id(pin.port)||seen.has(address))return reject("ambiguous");
+    seen.add(address);
+    if(target.kind==="all"||(target.kind==="pins"?requested.delete(address):
+      pin.node===target.node&&(target.kind==="node"||pin.port===target.port)))selected.push(pin);
   }
+  if(requested.size)return reject("unavailable");
   if(!selected.length)return reject("empty");
   if(target.kind==="node"&&selected.length!==1)return reject("ambiguous");
   if(selected.some(pin=>pin.status!=="ready"))return reject("unavailable");
@@ -62,22 +70,33 @@ export function prepareExactBlueprintBakeV2<Graph>(
 }
 
 
-/** Route an output node only through its actual unique authored source pin. */
-export function resolveExactBlueprintBakeTargetV2(
-  graph:Readonly<{nodes:readonly Readonly<{id:string;kind:string}>[];
-    wires:readonly Readonly<{to_node:string;to_pin:string;from_node:string;from_pin:string}>[]}>,
-  pins:readonly Pin[], node:string,
-):Target|undefined{
-  if(pins.some(p=>p.node===node))return {kind:"node",node};
-  const kind=graph.nodes.find(n=>n.id===node)?.kind;
-  const input=exactBlueprintOutputInputPin(kind);
-  if(!input)return;
-  const kinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
+function wiredSources(graph:RoutedGraph,kinds:ReadonlyMap<string,string>,pins:readonly Pin[],node:string):Pin[]{
+  const input=exactBlueprintOutputInputPin(kinds.get(node));
+  if(!input)return [];
   const placed=graph.wires.filter(w=>w.to_node===node&&w.to_pin===input)
-    .flatMap(w=>pins.filter(p=>p.node===w.from_node&&
-      sameExactBlueprintOutput(kinds.get(p.node),p.port,w.from_pin)));
-  const distinct=new Map(placed.map(p=>[key(p),p]));
-  if(distinct.size!==1)return;
-  const pin=distinct.values().next().value;
-  if(pin)return {kind:"pin",node:pin.node,port:pin.port};
+    .flatMap(w=>pins.filter(p=>p.node===w.from_node&&sameExactBlueprintOutput(kinds.get(p.node),p.port,w.from_pin)));
+  return [...new Map(placed.map(p=>[key(p),p])).values()];
+}
+
+/** Route an output node only through its actual unique authored source pin. */
+export function resolveExactBlueprintBakeTargetV2(graph:RoutedGraph,pins:readonly Pin[],node:string):Target|undefined{
+  if(pins.some(p=>p.node===node))return {kind:"node",node};
+  const sources=wiredSources(graph,new Map(graph.nodes.map(n=>[n.id,n.kind])),pins,node);
+  if(sources.length===1)return {kind:"pin",node:sources[0].node,port:sources[0].port};
+}
+
+/** Union the selected native owners, not the whole preview or its mesh IDs. */
+export function resolveExactBlueprintBakeSelectionV2(graph:RoutedGraph,pins:readonly Pin[],nodeIds:readonly string[]):Target|undefined{
+  const wanted=new Set(nodeIds);
+  if(wanted.size<=1)return nodeIds.length?resolveExactBlueprintBakeTargetV2(graph,pins,nodeIds[0]):undefined;
+  const kinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
+  const selected=pins.filter(p=>wanted.has(p.node));
+  const direct=new Set(selected.map(p=>p.node));
+  for(const node of wanted){
+    if(direct.has(node))continue;
+    const sources=wiredSources(graph,kinds,pins,node);
+    if(sources.length>1)return;
+    selected.push(...sources);
+  }
+  if(selected.length)return {kind:"pins",pins:[...new Map(selected.map(({node,port})=>[key({node,port}),{node,port}])).values()]};
 }

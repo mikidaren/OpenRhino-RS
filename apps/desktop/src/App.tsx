@@ -416,7 +416,7 @@ import { blockMemberIndex } from "./core/projectRelations";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
 import { translateAnnotation, translateSceneLight } from "./app/auxiliaryObjectEdit";
 import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
-import { prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2 } from "./core/blueprint/exactBlueprintBakeV2";
+import { prepareExactBlueprintBakeV2,resolveExactBlueprintBakeSelectionV2,type ExactBlueprintBakeSelectionV2 } from "./core/blueprint/exactBlueprintBakeV2";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
 import { createModelOptionsRef,optionsWithModelUnits,prepareModelOptionsUiChange } from "./app/modelUnits";
@@ -2813,7 +2813,7 @@ export default function App() {
       !d.sceneMeshes.length&&!d.sceneCurves.length&&!d.cadLineReferences.length&&!d.sketchRectangleOwners.length&&!d.exactRegistry&&!readExactGeometryExtras();
   },[documentStore,readExactGeometryExtras]);
   const bakePublication=graphRef.currentEvaluation;
-  const handleBakeBlueprintToScene=useCallback(async(target:{kind:"node";nodeId:string}|{kind:"all"})=>{
+  const handleBakeBlueprintToScene=useCallback(async(target:ExactBlueprintBakeSelectionV2)=>{
     const published=bakePublication,ready=published?.result.exactBlueprint,session=documentStore.session,layerName=activeLayerRef.current,layerVersion=activeLayerVersion.current;
     if(!published||published.result!==result||graphRef.currentEvaluation!==published||!ready?.complete||!ready.pins.length){log("info","Bake: compile a current supported exact Blueprint output first.");return;}
     const current=()=>documentStore.session===session&&graphRef.currentEvaluation===published&&!interactiveSessionRef.current&&
@@ -2823,8 +2823,8 @@ export default function App() {
     const layer=resolveExactBlueprintLayerV2(documentStore.getKernelReadProjectionV2(),layerName,layersRef.current.find(row=>row.name===layerName));
     if(layer.kind==="rejected"){log("info","Bake: "+layer.reason);return;}
     const receipt=Object.freeze({graph:published.graph,evaluationRevision:published.revision,complete:ready.complete,pins:ready.pins});
-    const destination=target.kind==="all"?target:resolveExactBlueprintBakeTargetV2(published.graph,receipt.pins,target.nodeId);
-    if(!destination){log("info","Bake: select one exact output port or use Bake All.");return;}
+    const destination=target.kind==="all"?target:resolveExactBlueprintBakeSelectionV2(published.graph,receipt.pins,target.nodeIds);
+    if(!destination){log("info","Bake: no unambiguous current exact outputs for this selection.");return;}
     const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"),layer.layer);
     if(planned.kind!=="ready"){log("error","Bake: "+planned.reason+". No geometry changed.");return;}
     const baked=await owner.controller.bakeBlueprint(planned.lease,planned.request);
