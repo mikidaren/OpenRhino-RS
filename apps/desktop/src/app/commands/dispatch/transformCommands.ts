@@ -137,18 +137,29 @@ export function routeTransforms(ports: TransformsPorts, input: TransformsInput):
         break;
       }
       case "Mirror": {
-        if ([...parsed.explicitOptions ?? []].some(key=>/^mode$/i.test(key))) {
-          log("error", "Mirror: Mode is not supported. Use Copy=Yes or Copy=No. Model unchanged.");
+        const modeMatch = /(?:^|\s)mode\s*=\s*([^\s]*)/ig;
+        const modeValues = [...parsed.rawArgs.matchAll(modeMatch)].map((m) => m[1].toLowerCase());
+        let modeNormal: Pt | undefined;
+        if (modeValues.length > 1) {
+          log("error", "Mirror: use one Mode=Horizontal or Mode=Vertical. Model unchanged.");
           return;
         }
+        if (modeValues.length === 1) {
+          if (modeValues[0] === "horizontal") modeNormal = [0, 1, 0];
+          else if (modeValues[0] === "vertical") modeNormal = [1, 0, 0];
+          else {
+            log("error", "Mirror: Mode supports Horizontal or Vertical. Model unchanged.");
+            return;
+          }
+        }
         const copy = [...parsed.rawArgs.matchAll(/(?:^|\s)copy\s*=\s*([^\s]*)/ig)].map((m) => m[1].toLowerCase());
-        if (copy.length > 1 || (copy.length && !/^(yes|no)$/.test(copy[0]))) {
+        if (copy.length > 1 || (copy.length && !/^(yes|no|on|off|true|false)$/.test(copy[0]))) {
           log("error", "Mirror: use one Copy=Yes or Copy=No. Model unchanged.");
           return;
         }
-        if (copy[0] === "yes") mode = "copy";
+        if (copy[0] === "yes" || copy[0] === "on" || copy[0] === "true") mode = "copy";
         const pivot = vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]);
-        const normal = vec(["Normal", "PlaneNormal"], [0, 0, 1]);
+        const normal = modeNormal ?? vec(["Normal", "PlaneNormal"], [0, 0, 1]);
         affine = { mirrorNormal: normal, pivot };
         fn = (m) => transformMeshLocal(m, affine!);
         verb = "Mirror";
