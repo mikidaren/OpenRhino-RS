@@ -23,6 +23,7 @@ export type TraceInput = EdgeInput & {
 // document changes or cancellation. The worker never receives the base PNG.
 export class PreviewSession extends NativeTrace {
   workers: Worker[] = [];
+  skyByWorker = new WeakMap<Worker, Uint8Array>();
   prior?: TraceInput;
   private revision = responseRevision();
   private idle?: number;
@@ -30,7 +31,7 @@ export class PreviewSession extends NativeTrace {
     clearTimeout(this.idle);
     if (
       this.revision !== responseRevision() ||
-      (this.prior && (!sameGeometry(this.prior, input) || this.prior.sky !== input.sky))
+      (this.prior && !sameGeometry(this.prior, input))
     ) {
       await this.close();
       this.revision = responseRevision();
@@ -163,7 +164,7 @@ export async function tracePng(
                   params: frame.params,
                   fixtures: input.fixtures,
                   grading: input.grading,
-                  sky: cache?.prior?.sky === input.sky ? new Uint8Array() : input.sky,
+                  sky: cache?.skyByWorker.get(worker) === input.sky ? new Uint8Array() : input.sky,
                   stride: input.stride,
                 }
               : undefined,
@@ -175,6 +176,7 @@ export async function tracePng(
             denoise,
             transparent: options.transparent,
           });
+          if (init || reuse) cache?.skyByWorker.set(worker, input.sky);
           next += rows;
         }
         for (let i = 0; i < count && next < h; i++) {
