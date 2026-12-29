@@ -1916,13 +1916,16 @@ export function exportSceneToDxf(
   const selectedCurves = toIdSet(opts.selectedCurveIds);
   const selectedOnly = !!opts.selectedOnly;
 
-  const annArr = (params.annotations ?? []).filter(a =>
-    !selectedOnly || (a.id && opts.selectedAnnotationIds?.has(a.id) && (a.kind === "text" || a.kind === "dot")));
   const layerArr = params.layers ?? [];
 
   if (opts.visibleLayersOnly) {
     for (const l of layerArr) if (l.visible === false) hidden.add(l.name);
   }
+
+  const annArr = (params.annotations ?? []).filter(a => {
+    if (hidden.has(String((a as any).layer ?? "0"))) return false;
+    return !selectedOnly || (a.id && opts.selectedAnnotationIds?.has(a.id) && (a.kind === "text" || a.kind === "dot"));
+  });
 
   // selectedOnly exports exactly the selected curves/meshes/text/points (and the layers they use).
   const curveArr = (params.curves ?? []).filter((c) => {
@@ -2132,7 +2135,8 @@ export function exportSceneToDxf(
     const layer = String(anyA.layer ?? "0");
     if (hidden.has(layer)) continue;
     const type = a.kind === "text" || a.kind === "dot" ? a.kind : anyA.type;
-    const p = ep(toP3(anyA.insertion ?? anyA.position ?? anyA.pos ?? [0, 0, 0]));
+    const rawP = toP3(anyA.insertion ?? anyA.position ?? anyA.pos ?? [0, 0, 0]);
+    const p = ep(rawP);
     if (type === "text") {
       const value = String(anyA.value ?? anyA.text ?? "");
       const multiline = /[\r\n]/.test(value);
@@ -2149,7 +2153,7 @@ export function exportSceneToDxf(
       w.p(8, layer);
       w.p(10, p[0]); w.p(20, p[1]); w.p(30, p[2]);
     } else if (type === "dim_linear" || type === "dim_aligned" || type === "leader") {
-      const end = toP3(anyA.end ?? anyA.endPoint ?? anyA.target ?? [p[0] + 1, p[1], p[2]]);
+      const end = toP3(anyA.end ?? anyA.endPoint ?? anyA.target ?? [rawP[0] + 1, rawP[1], rawP[2]]);
       const e2 = ep(end);
       w.p(0, "LINE");
       w.p(8, layer);

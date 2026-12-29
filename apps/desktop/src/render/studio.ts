@@ -503,6 +503,9 @@ export class Studio {
     return sun;
   }
   private outputHeight(width: number,ratio:number) {
+    if (!this.canvas.clientWidth || !this.canvas.clientHeight) {
+      throw Error("Render viewport is hidden or zero-sized.");
+    }
     const height = Math.max(1,Math.round(width/(ratio||this.canvas.clientWidth/this.canvas.clientHeight)));
     if (height > 8192) throw Error("PNG > 8192 px · reduce width or widen the render pane");
     return height;

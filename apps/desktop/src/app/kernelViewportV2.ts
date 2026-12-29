@@ -27,6 +27,8 @@ export function buildKernelViewportResidentV2(
   faces.setIndex([...cache.indices]); // The Three ray faceIndex is the Rust triangle ordinal.
   const edges = new BufferGeometry().setAttribute("position", segments); // Nonindexed pairs preserve segment order.
   const surface = new Mesh(faces, surfaceMaterial), wire = new LineSegments(edges, wireMaterial);
+  surface.castShadow = true;
+  surface.receiveShadow = true;
   const root = new Group();
   const {origin, x_axis: x, y_axis: y, normal: z} = cache.placement;
   root.matrixAutoUpdate = false;

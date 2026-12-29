@@ -84,7 +84,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     try{onUp(event);}finally{pressedPreview=previous;}
   };
   const cancelWithCopy=(event:PointerEvent)=>{if(!review.up(event,true)&&!controls.up(event,true)&&!directCopy.finish(event,true))onCancel(event);};
-  const blurWithCopy=()=>{review.cancel();controls.cancel();altKeyHeldRef.current=false;directCopy.cancel();onAxisBlur();};
+  const blurWithCopy=()=>{review.cancel();controls.cancel();altKeyHeldRef.current=false;directCopy.cancel();pointerOwner.cancel("canvas");finishGripDrag();downInfoRef.current=null;ctrlDollyRef.current=null;setMarquee(null);updateControlsEnabled();onAxisBlur();};
   const hide=()=>{if(wrap.ownerDocument.visibilityState==="hidden")blurWithCopy();};
   const loseCanvasFocus=(event:FocusEvent)=>{
     if(event.target===rendererRef.current?.domElement&&setRhinoAlt(false))refreshRhinoPoint();

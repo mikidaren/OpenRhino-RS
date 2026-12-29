@@ -46,7 +46,7 @@ export function ViewportDropOverlay({
               {isZh ? "拖放模型文件或图片底图" : "Drop models or reference images"}
             </div>
             <div style={{ fontSize: 12, opacity: 0.85 }}>
-              OBJ · STL · PLY · DXF · glTF / GLB · 3DM · SVG · OFF · JPG · PNG
+              OBJ · STL · PLY · DXF · DWG · SKP · STEP · IFC · glTF / GLB · 3DM · GH · SVG · OFF · JPG · PNG
             </div>
           </div>
         </div>

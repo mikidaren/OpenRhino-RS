@@ -1865,6 +1865,12 @@ export function applyInteractiveTextInput(
       delete next.options.__boxLength;
       return continueOut(next, { logMessage: "Box: base length cleared." });
     }
+    if (cmd === "Scale1D" && session.pickedPoints.length <= 1 && session.options.__scaleFactor) {
+      const next = cloneSession(session);
+      delete next.options.__scaleFactor;
+      const picked = session.pickedPoints.slice(0, -1).map(copyPt);
+      return continueOut(cloneSession(next, picked), { logMessage: "Undo: last point and scale factor cleared." });
+    }
     if (session.pickedPoints.length === 0) return continueOut(cloneSession(session), { logMessage: "Nothing to undo." });
     // Copy commits every drop; removing a point here would not remove that object.
     if (cmd === "Copy" && session.pickedPoints.length >= 2) {
@@ -2126,7 +2132,7 @@ export function applyInteractiveTextInput(
 
   // Once a first reference establishes an original size, a scalar is the
   // desired length (not a multiplier). A point still follows the path above.
-  if ((cmd==="Scale"&&session.scaleLengthMode!=="factor" || cmd==="Scale2D"&&!!session.viewportPointFrame) &&
+  if ((cmd==="Scale"&&session.scaleLengthMode!=="factor" || cmd==="Scale2D") &&
       session.pickedPoints.length===2) {
     const [pivot, reference]=session.pickedPoints as [Pt,Pt];
     const originalLength=cmd==="Scale2D"?scalePlaneLength(session,pivot,reference):dist(pivot,reference);
@@ -2165,30 +2171,29 @@ export function applyInteractiveTextInput(
   // Single number: height / rotate / scale / radius / direct distance entry.
   if (NUM_RE.test(text)) {
     const value = Number.parseFloat(text);
+    const lengthValue = parseModelLength(text, units);
     if (session.pickConstraint.kind === "height") {
+      if (lengthValue === null) return continueOut(cloneSession(session), { logMessage: "Enter a finite height." });
       const base = session.pickConstraint.basePoint;
-      const pt: Pt = [cursor[0], cursor[1], base[2] + value];
-      return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+      const pt: Pt = [cursor[0], cursor[1], base[2] + lengthValue];
+      return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
     }
     if (cmd === "Box" && session.pickedPoints.length === 1) {
+      if (lengthValue === null || Math.abs(lengthValue) <= 1e-12) {
+        return continueOut(cloneSession(session), { logMessage: `Box: enter a nonzero base ${session.options.__boxLength ? "width" : "length"}.` });
+      }
       const p0 = session.pickedPoints[0] as Pt;
       if (!session.options.__boxLength) {
-        if (Math.abs(value) <= 1e-12) {
-          return continueOut(cloneSession(session), { logMessage: "Box: enter a nonzero base length." });
-        }
         const next = cloneSession(session);
-        next.options.__boxLength = String(value);
-        return continueOut(next, { logMessage: `Box length: ${fmt(Math.abs(value))}` });
-      }
-      if (Math.abs(value) <= 1e-12) {
-        return continueOut(cloneSession(session), { logMessage: "Box: enter a nonzero base width." });
+        next.options.__boxLength = String(lengthValue);
+        return continueOut(next, { logMessage: `Box length: ${fmt(Math.abs(lengthValue))}` });
       }
       const length = Number.parseFloat(session.options.__boxLength);
       const next = cloneSession(session);
       delete next.options.__boxLength;
       const p1: Pt = centerYes(next)
-        ? [p0[0] + length / 2, p0[1] + value / 2, p0[2]]
-        : [p0[0] + length, p0[1] + value, p0[2]];
+        ? [p0[0] + length / 2, p0[1] + lengthValue / 2, p0[2]]
+        : [p0[0] + length, p0[1] + lengthValue, p0[2]];
       return applyInteractivePoint(next, p1, activeLayer, allMeshes, units);
     }
     if (cmd === "Rotate" && session.pickedPoints.length >= 1) {
@@ -2216,6 +2221,32 @@ export function applyInteractiveTextInput(
       if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
     }
     return continueOut(cloneSession(session), { logMessage: "Pick a point first, then enter a distance." });
+  }
+
+  // Polar coordinate (@r<deg or r<deg) and world coordinate prefix (wx,y[,z]).
+  const polarMatch = /^(@?)(-?(?:\d+\.?\d*|\.\d+)(?:\s*(?:mm|cm|m|in|ft))?)\s*<\s*(-?(?:\d+\.?\d*|\.\d+))$/i.exec(text);
+  if (polarMatch) {
+    const r = parseModelLength(polarMatch[2]!, units);
+    const deg = Number.parseFloat(polarMatch[3]!);
+    if (r !== null && Number.isFinite(deg)) {
+      const rad = (deg * Math.PI) / 180;
+      const base = polarMatch[1] === "@" && session.pickedPoints.length
+        ? (session.pickedPoints[session.pickedPoints.length - 1] as Pt)
+        : ([0, 0, 0] as Pt);
+      const frame = session.rectanglePlane ?? session.centerArcPlane;
+      const dx = r * Math.cos(rad), dy = r * Math.sin(rad);
+      const pt: Pt = frame
+        ? [base[0] + dx * frame.xAxis[0] + dy * frame.yAxis[0], base[1] + dx * frame.xAxis[1] + dy * frame.yAxis[1], base[2] + dx * frame.xAxis[2] + dy * frame.yAxis[2]]
+        : [base[0] + dx, base[1] + dy, base[2]];
+      return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
+    }
+  }
+  const worldMatch = /^w\s*(-?(?:\d+\.?\d*|\.\d+))\s*,\s*(-?(?:\d+\.?\d*|\.\d+))(?:\s*,\s*(-?(?:\d+\.?\d*|\.\d+)))?$/i.exec(text);
+  if (worldMatch) {
+    const wx = Number.parseFloat(worldMatch[1]!), wy = Number.parseFloat(worldMatch[2]!), wz = worldMatch[3] !== undefined ? Number.parseFloat(worldMatch[3]) : 0;
+    if (Number.isFinite(wx) && Number.isFinite(wy) && Number.isFinite(wz)) {
+      return applyInteractivePoint(session, [wx, wy, wz], activeLayer, allMeshes, units);
+    }
   }
 
   if ((cmd === "Text" || cmd === "Leader") && session.pickedPoints.length === 0) {

@@ -76,7 +76,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   /* Q-19B: inside a macro (`_Box; _SelAll`) no segment may stall on the
      interactive prompt — run it with explicit (default) args instead. */
   const isMirror = parsed.spec.name === "Mirror";
-  const copyOnly = (parsed.spec.name === "Scale1D" || isMirror) && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
+  const copyOnly = /^(Scale1D|Scale2D|Scale|Rotate|Rotate3D|Mirror)$/.test(parsed.spec.name) && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
   if (inMacro && isMirror && copyOnly) {
     log("error", "Mirror: specify the plane in a macro; no geometry changed.");
     return;

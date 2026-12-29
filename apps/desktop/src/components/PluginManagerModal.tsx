@@ -79,6 +79,25 @@ export function PluginManagerModal({
   const [errorText, setErrorText] = useState<string>("");
   const [noticeText, setNoticeText] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        e.stopPropagation();
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      prev?.focus?.({ preventScroll: true });
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return undefined;

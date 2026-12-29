@@ -290,8 +290,18 @@ export async function executeGapFillR611AndR9Command(ctx: GapFillR611AndR9Comman
       setLayers: (layers) => commit({ layers }),
       setActiveLayer: (n) => commit({ activeLayer: n }),
       setAnnotations: (next) => {
-        annotationsRef.current = next;
-        setAnnotations(next);
+        const prev = annotationsRef.current;
+        const selectionOnly = prev.length === next.length && prev.every((a: any, i: number) => {
+          const { selected: _a, ...ra } = a as any;
+          const { selected: _b, ...rb } = next[i] as any;
+          return JSON.stringify(ra) === JSON.stringify(rb);
+        });
+        if (selectionOnly) {
+          annotationsRef.current = next;
+          setAnnotations(next);
+        } else {
+          commit({ annotations: next });
+        }
       },
       setLayoutSheet: commandLayout.write,
       setLayoutOpen: commandLayout.show,

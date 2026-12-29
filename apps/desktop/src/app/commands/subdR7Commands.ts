@@ -574,7 +574,7 @@ if (name === "SelSubD") {
   if (ids.length === 0) {
     log("info", "SelSubD: no SubD objects in the scene yet.");
   } else {
-    commit({ selectedMeshIds: ids });
+    commit({ selectedMeshIds: ids, selectedCurveIds: [] });
     log("result", `SelSubD: selected ${ids.length} SubD object(s).`);
   }
   return true;

@@ -82,7 +82,12 @@ export function createProjectSave({
         } else text=snapshot.sketchRectangleOwners.length
           ? rectangleCodec!.serializeSketchRectangleProject(project,snapshot.sketchRectangleOwners)
           : serializeTomo3DProjectStrict(project);
-        if (store.session !== session) throw Error("Project changed before the download.");
+        if (store.session !== session) {
+          log("info", chinese()
+            ? "保存：工程已切换。请在当前工程重新执行保存。"
+            : "Save: the project changed. Save again from the current project.");
+          return false;
+        }
         const base = tomo3DProjectFileName(projectName);
         const filename = packaged?.()?base.replace(/\.tomo(?:3d\.json)?$/i,".tomo3d"):base;
         try {

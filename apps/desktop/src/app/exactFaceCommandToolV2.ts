@@ -154,7 +154,18 @@ function parseCommandInput(
   const s = raw.trim();
   if (!s) return {};
   const result: ParsedInput = {};
-  const tokens = s.match(/(?:[^\s=]+\s*=\s*[^\s]+|\S+)/g) ?? [];
+  const rawTokens = s.match(/(?:[^\s=]+\s*=\s*[^\s]+|\S+)/g) ?? [];
+  const tokens: string[] = [];
+  for (let i = 0; i < rawTokens.length; i++) {
+    const tok = rawTokens[i]!;
+    const next = rawTokens[i + 1];
+    if (next && /^(?:mm|cm|m|ft|in)$/i.test(next) && /[0-9.]$/.test(tok)) {
+      tokens.push(`${tok}${next}`);
+      i++;
+    } else {
+      tokens.push(tok);
+    }
+  }
 
   for (const token of tokens) {
     const kv = /^_?([a-z]+)\s*=\s*(.+)$/i.exec(token);
@@ -527,7 +538,17 @@ export function createExactFaceCommandToolV2(ports: ExactFaceCommandPortsV2) {
             },
           });
         } else if (hit.pick.kind === "face") {
-          const dist = parsed.distance ?? DEFAULT_EXTRUDE_DISTANCE;
+          let dist = parsed.distance;
+          if (dist === undefined && parsed.delta) {
+            const frame = ports.readFaceFrame(bodyId, hit.pick.id);
+            if (!frame) {
+              return { error: "ExtrudeSrf: solid face extrusion takes a signed distance (e.g. 1 or -0.5); 3D vector Delta applies to open planar sheets." };
+            }
+            const [dx, dy, dz] = parsed.delta;
+            const [nx, ny, nz] = frame.normal;
+            dist = dx * nx + dy * ny + dz * nz;
+          }
+          dist ??= DEFAULT_EXTRUDE_DISTANCE;
           if (dist === 0) {
             return { error: "ExtrudeSrf: enter a nonzero signed distance (e.g. 1 or -0.5)." };
           }
@@ -581,15 +602,14 @@ export function createExactFaceCommandToolV2(ports: ExactFaceCommandPortsV2) {
         "result",
         `${name}: ${applied} ${plan[0]!.label}${applied === 1 ? "" : "s"} updated.`,
       );
-      return true;
-    } catch {
-      ports.report("error", `${name}: could not confirm exact edit.`);
-      return true;
-    } finally {
       if (draft === d) {
         draft = undefined;
         ports.mode(undefined);
       }
+      return true;
+    } catch {
+      ports.report("error", `${name}: could not confirm exact edit.`);
+      return true;
     }
   }
 

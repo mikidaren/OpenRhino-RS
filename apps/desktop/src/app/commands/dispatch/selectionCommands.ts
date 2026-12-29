@@ -22,6 +22,7 @@ export interface SelectionPorts {
   selectedMeshIdsRef: React.MutableRefObject<string[]>;
   selectedCurveIdsRef: React.MutableRefObject<string[]>;
   lockedCurveIdsRef: React.MutableRefObject<string[]>;
+  previousSelectionRef?: React.MutableRefObject<{ meshes: string[]; curves: string[] }>;
   layersRef: React.MutableRefObject<LayerState[]>;
   annotationsRef: React.MutableRefObject<DraftingAnnotation[]>;
   subObjectRef: React.MutableRefObject<SubObjectSelection | null>;
@@ -44,6 +45,13 @@ export function routeSelection(ports: SelectionPorts, input: SelectionInput): Co
     selectedAnnotationIdRef, cadAnnotationPick, log, commit, allMeshesNow,
   } = ports;
   const { name } = input;
+  const rememberPrev = (nextMeshes: readonly string[], nextCurves: readonly string[]) => {
+    const pm = selectedMeshIdsRef.current, pc = selectedCurveIdsRef.current;
+    if (!ports.previousSelectionRef || (!pm.length && !pc.length)) return;
+    if (pm.length === nextMeshes.length && pc.length === nextCurves.length &&
+        pm.every((id, i) => id === nextMeshes[i]) && pc.every((id, i) => id === nextCurves[i])) return;
+    ports.previousSelectionRef.current = { meshes: [...pm], curves: [...pc] };
+  };
   /* ---- Selection ---- */
   if (name === "SelAll" || name === "SelNone" || name === "SelLast") {
     const annotated = annotationsRef.current.some(a => a.selected);
@@ -74,6 +82,7 @@ export function routeSelection(ports: SelectionPorts, input: SelectionInput): Co
         setAnnotations(annotationsRef.current);
       }
     }
+    rememberPrev(patch.selectedMeshIds, patch.selectedCurveIds);
     commit(patch, record);
     log("result", name === "SelNone" ? "SelNone: selection cleared." :
       `${name}: ${patch.selectedMeshIds.length + patch.selectedCurveIds.length} object(s) selected.`);
@@ -89,6 +98,7 @@ export function routeSelection(ports: SelectionPorts, input: SelectionInput): Co
     const ids = sceneCurvesRef.current
       .filter((c) => !!c.id && !hidden.has(c.id) && !locked.has(c.id))
       .map((c) => c.id as string);
+    rememberPrev([], ids);
     commit({ selectedCurveIds: ids, selectedMeshIds: [] });
     log("result", `SelCrv: ${ids.length} curve(s) selected.`);
     return;
@@ -99,6 +109,7 @@ export function routeSelection(ports: SelectionPorts, input: SelectionInput): Co
     const ids = allMeshesNow()
       .filter((m) => !hidden.has(m.id) && !locked.has(m.id))
       .map((m) => m.id);
+    rememberPrev(ids, []);
     commit({ selectedMeshIds: ids, selectedCurveIds: [] });
     log("result", `${name}: ${ids.length} surface(s) selected.`);
     return;
@@ -116,6 +127,7 @@ export function routeSelection(ports: SelectionPorts, input: SelectionInput): Co
     const curveIds = sceneCurvesRef.current
       .filter((c) => !hiddenCurves.has(c.id ?? "") && !lockedCurves.has(c.id ?? "") && !selectedCurves.has(c.id ?? ""))
       .map((c) => c.id as string);
+    rememberPrev(ids, curveIds);
     commit({ selectedMeshIds: ids, selectedCurveIds: curveIds });
     log("result", `Invert: ${ids.length + curveIds.length} object(s) now selected.`);
     return;

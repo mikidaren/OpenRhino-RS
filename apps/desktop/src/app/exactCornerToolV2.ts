@@ -295,7 +295,7 @@ export function createExactCornerToolV2(ports:Ports){
     // opportunity. An offscreen result does not require another gesture.
     const frame=final?.frame;
     if(frame?.status==="pending")await frame.done;
-    if(frame?.status==="retired")return true;
+    if(frame?.status==="retired"){if(draft===d)d.committing=false;return true;}
     if(!live(d)||!source(d,h)||!source(d,d.first!)){
       if(draft===d)cancel(false);
       return true;

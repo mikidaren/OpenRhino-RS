@@ -11,7 +11,7 @@ import type { Tomo3DProjectState } from "../core/projectIO";
 type Store=Pick<DocumentStore<unknown>,"session"|"revision"|"getSnapshot"|"getKernelReadProjection"|"getKernelReadProjectionV2">;
 
 export function useLocalProjectAutosave({
-  assets,enabled,chinese,pencilStarted,store,exactV2,readProject,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
+  assets,enabled,chinese,pencilStarted,store,exactV2,readProject,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,draftStamp,
 }:{
   assets?:import("../tomoAsset/workspace").Workspace;
   enabled:boolean;chinese:boolean;pencilStarted:boolean;store:Store;
@@ -19,12 +19,13 @@ export function useLocalProjectAutosave({
   readProject:(snapshot:ReturnType<Store["getSnapshot"]>)=>Tomo3DProjectState;
   rustProjectLocked:()=>boolean;hasProjectWork:()=>boolean;
   beginOpen:()=>OpenTicket;applyTomo3DProject:ApplyProject;log:FileNotice;
+  draftStamp?:()=>unknown;
 }) {
   const localDraft = useLocalAutosave(enabled,{
     resources:()=>assets?.resources(""),
     readStamp:()=>{
       const kernel=store.getKernelReadProjectionV2()??store.getKernelReadProjection();
-      return {assetEdit:assets?.editNumber,session:store.session,revision:store.revision,kernel:kernel?.revision ? kernel : undefined};
+      return {assetEdit:assets?.editNumber,session:store.session,revision:store.revision,kernel:kernel?.revision ? kernel : undefined,draft:draftStamp?.()};
     },
     async capture(signal,current) {
       if(!hasProjectWork())return;
@@ -95,5 +96,5 @@ export function useLocalProjectAutosave({
     } catch {
       if(opening.current())log("error",msg("RestoreAutosave：无法读取恢复副本。","RestoreAutosave: could not read the recovery snapshot."));
     }
-  },[applyTomo3DProject,beginOpen,hasProjectWork,enabled,chinese,localDraft,log]);
+  },[applyTomo3DProject,assets,beginOpen,hasProjectWork,enabled,chinese,localDraft,log]);
 }

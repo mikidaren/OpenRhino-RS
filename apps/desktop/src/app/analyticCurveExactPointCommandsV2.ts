@@ -523,7 +523,8 @@ const hyperbolaDef: ExactPointDefinitionV2 = {
             const c = dist(points[0]!, points[1]!);
             return make(points, c / ecc);
           }
-          const spanVal = parseKeyedNumber(text, ["span", "h", "height"]);
+          const spanText = /^(?:span|h|height)\s*=\s*(.+)$/i.exec(text.replace(/^_/, ""))?.[1];
+          const spanVal = spanText ? parseModelLength(spanText, context.units) : null;
           if (spanVal !== null && hasA && points.length >= 2) {
             if (spanVal <= EPS) return { error: "Hyperbola: span must be positive." };
             const cmd = buildHyperbolaCommand(context.id, context.plane, points[0]!, points[1]!, semiMajor, spanVal);

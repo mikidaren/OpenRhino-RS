@@ -313,6 +313,8 @@ function DimensionField(props: {
   const display = props.valueModel * props.factor;
   const [text, setText] = useState(() => fmt(display));
   const [focused, setFocused] = useState(false);
+  const skipBlurCommitRef = useRef(false);
+  const dirtyRef = useRef(false);
   const shown = focused ? text : fmt(display);
 
   const commit = () => {
@@ -331,12 +333,23 @@ function DimensionField(props: {
           inputMode="decimal"
           value={shown}
           disabled={props.disabled}
-          onFocus={(e) => { setFocused(true); setText(fmt(display)); e.target.select(); }}
-          onBlur={() => { setFocused(false); commit(); }}
-          onChange={(e) => setText(e.target.value)}
+          onFocus={(e) => { setFocused(true); dirtyRef.current = false; setText(fmt(display)); e.target.select(); }}
+          onBlur={() => {
+            setFocused(false);
+            if (skipBlurCommitRef.current) {
+              skipBlurCommitRef.current = false;
+              dirtyRef.current = false;
+              return;
+            }
+            if (!dirtyRef.current) return;
+            dirtyRef.current = false;
+            commit();
+          }}
+          onChange={(e) => { dirtyRef.current = true; setText(e.target.value); }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") { commit(); e.currentTarget.blur(); }
-            if (e.key === "Escape") { setText(fmt(display)); e.currentTarget.blur(); }
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); skipBlurCommitRef.current = true; if (dirtyRef.current) { dirtyRef.current = false; commit(); } e.currentTarget.blur(); }
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); skipBlurCommitRef.current = true; dirtyRef.current = false; setText(fmt(display)); e.currentTarget.blur(); }
           }}
           style={{ ...S.input, flex: 1 }}
           aria-label={props.label}
@@ -519,10 +532,11 @@ export default function ArchInspector(props: ArchInspectorProps) {
     return Number.isFinite(v) ? v : 1;
   };
   const parseInsetRatio = (): number => {
-    const v = Number.parseFloat(insetPercent.replace(",", "."));
+    const trimmed = insetPercent.trim();
+    const v = Number.parseFloat(trimmed.replace(",", "."));
     if (!Number.isFinite(v)) return 0.2;
-    // Accept either a percent (20) or a fraction (0.2).
-    const ratio = v > 1 ? v / 100 : v;
+    // Treat values >= 1 or with explicit '%' as percent; keep 0 < v < 1 as fraction shorthand.
+    const ratio = trimmed.endsWith("%") || v >= 1 ? v / 100 : v;
     return Math.min(0.95, Math.max(0, ratio));
   };
 
@@ -940,7 +954,8 @@ export default function ArchInspector(props: ArchInspectorProps) {
               value={pushDistance}
               onChange={(e) => setPushDistance(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), true);
+                if (e.key === "Enter") { onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), true); e.currentTarget.blur(); }
+                if (e.key === "Escape") { e.preventDefault(); e.currentTarget.blur(); }
               }}
               style={{ ...S.input, borderColor: "#8a6a1f" }}
               aria-label={tr("arch.pushPullDistance", "PushPull distance")}
@@ -963,6 +978,10 @@ export default function ArchInspector(props: ArchInspectorProps) {
               inputMode="decimal"
               value={insetPercent}
               onChange={(e) => setInsetPercent(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") { onSubObjectInset(parseInsetRatio()); e.currentTarget.blur(); }
+                if (e.key === "Escape") { e.preventDefault(); e.currentTarget.blur(); }
+              }}
               style={S.input}
               aria-label={tr("arch.insetPercent", "Inset percent")}
             />
@@ -1100,9 +1119,21 @@ export default function ArchInspector(props: ArchInspectorProps) {
             <label style={S.field}>
               <span style={S.fieldLabel}>{tr("arch.name", "Name")}</span>
               <input
+                key={`${primary.id}:${primary.name}`}
                 type="text"
-                value={primary.name}
-                onChange={(e) => onRenameMesh(primary.id, e.target.value)}
+                defaultValue={primary.name}
+                onBlur={(e) => {
+                  const trimmed = e.target.value.trim();
+                  if (!trimmed || trimmed === primary.name) {
+                    e.currentTarget.value = primary.name;
+                    return;
+                  }
+                  onRenameMesh(primary.id, trimmed);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+                  if (e.key === "Escape") { e.preventDefault(); e.currentTarget.value = primary.name; e.currentTarget.blur(); }
+                }}
                 style={S.input}
                 aria-label={tr("arch.name", "Object name")}
                 spellCheck={false}
@@ -1255,9 +1286,14 @@ export default function ArchInspector(props: ArchInspectorProps) {
                   <label style={S.field}>
                     <span style={S.fieldLabel}>{tr("arch.mark", "Mark")}</span>
                     <input
+                      key={`${primary.id}:mark:${primaryProps.mark}`}
                       type="text"
-                      value={primaryProps.mark}
-                      onChange={(e) => patchSelected({ mark: e.target.value })}
+                      defaultValue={primaryProps.mark}
+                      onBlur={(e) => { if (e.target.value !== primaryProps.mark) patchSelected({ mark: e.target.value }); }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+                        if (e.key === "Escape") { e.preventDefault(); e.currentTarget.value = primaryProps.mark; e.currentTarget.blur(); }
+                      }}
                       style={S.input}
                       placeholder="e.g. W-101"
                       aria-label="Mark"
@@ -1269,8 +1305,12 @@ export default function ArchInspector(props: ArchInspectorProps) {
                 <label style={{ ...S.field, marginBottom: 0 }}>
                   <span style={S.fieldLabel}>{tr("arch.comments", "Comments")}</span>
                   <textarea
-                    value={primaryProps.comments}
-                    onChange={(e) => patchSelected({ comments: e.target.value })}
+                    key={`${primary.id}:comments:${primaryProps.comments}`}
+                    defaultValue={primaryProps.comments}
+                    onBlur={(e) => { if (e.target.value !== primaryProps.comments) patchSelected({ comments: e.target.value }); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") { e.preventDefault(); e.currentTarget.value = primaryProps.comments; e.currentTarget.blur(); }
+                    }}
                     rows={2}
                     style={{ ...S.input, resize: "vertical" }}
                     aria-label="Comments"

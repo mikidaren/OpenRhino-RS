@@ -87,7 +87,7 @@ export default function RenderPane({
   const [hit, select] = useState<Hit>();
   const [scope, applyTo] = useState("shared");
   const [atmosphere, grade] = useState<Atmosphere>(neutral);
-  const metres = assetContext?.unit ?? 1;
+  const metres = view ? 1 : (assetContext?.unit ?? 1);
   useEffect(() => studio?.setAtmosphere(atmosphere, metres), [studio, atmosphere, metres]);
   const [params, set] = useState(defaults);
   const [width, size] = useState(1920);
@@ -428,8 +428,7 @@ export default function RenderPane({
         {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
         {ruler.overlay}
         {fixtures.overlay}
-        {panel && !ruler.active && (
-          <aside>
+        <aside style={{ display: panel && !ruler.active ? undefined : "none" }}>
             <button className="tr-close" aria-label={t("关闭面板", "Close panel")} onClick={() => show(null)}>
               ×
             </button>
@@ -472,21 +471,23 @@ export default function RenderPane({
                 {split && sync ? (
                   <p>{t("同步中，关闭同步可调焦距", "Unlink to change lens")}</p>
                 ) : (
-                  slider(t("焦距 mm", "Lens mm"), "mm", 14, 150)
+                  <>
+                    {slider(t("焦距 mm", "Lens mm"), "mm", 14, 150)}
+                    <label>
+                      {t("水平视角 °", "Horizontal FOV °")} {Math.round((360 / Math.PI) * Math.atan(17.5 / params.mm))}
+                      <input
+                        type="range"
+                        min="14"
+                        max="102"
+                        value={(360 / Math.PI) * Math.atan(17.5 / params.mm)}
+                        onChange={(e) => {
+                          link(false);
+                          set({ ...params, mm: Math.round(17.5 / Math.tan((+e.target.value * Math.PI) / 360)) });
+                        }}
+                      />
+                    </label>
+                  </>
                 )}
-                <label>
-                  {t("水平视角 °", "Horizontal FOV °")} {Math.round((360 / Math.PI) * Math.atan(17.5 / params.mm))}
-                  <input
-                    type="range"
-                    min="14"
-                    max="102"
-                    value={(360 / Math.PI) * Math.atan(17.5 / params.mm)}
-                    onChange={(e) => {
-                      link(false);
-                      set({ ...params, mm: Math.round(17.5 / Math.tan((+e.target.value * Math.PI) / 360)) });
-                    }}
-                  />
-                </label>
                 <label>
                   <input
                     type="checkbox"
@@ -520,7 +521,11 @@ export default function RenderPane({
                 <button disabled={!studio} onClick={() => scenes.save(undefined, true)}>
                   ＋ {t("保存机位", "Save view")}
                 </button>
-                {studio && <Batch transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} />}
+              </>
+            )}
+            {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
+            {panel === "camera" && (
+              <>
                 {views.map((v, i) => (
                   <div key={v.id} className="tr-saved">
                     <button onClick={() => scenes.visit(v, false, true)}>
@@ -548,7 +553,7 @@ export default function RenderPane({
                 </label>
                 {ruler.button}
                 <form
-                  key={[hit.bodyId, hit.face, finish?.emission?.color, finish?.emission?.strength].join("/")}
+                  key={[hit.bodyId, hit.face, finish?.color, finish?.textureId, finish?.appearance?.metalness, finish?.appearance?.roughness, finish?.appearance?.opacity, finish?.emission?.color, finish?.emission?.strength].join("/")}
                   onSubmit={(e) => {
                     e.preventDefault();
                     const data = new FormData(e.currentTarget);
@@ -595,7 +600,6 @@ export default function RenderPane({
               </>
             )}
           </aside>
-        )}
       </div>
     </div>
   );

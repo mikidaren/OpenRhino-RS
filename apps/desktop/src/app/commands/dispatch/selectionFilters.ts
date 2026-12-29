@@ -248,7 +248,7 @@ export function routeSelectionFilters(ports: SelectionFiltersPorts, input: Selec
   }
   if (name === "SelDup") {
     const bySig = new Map<string, string[]>();
-    for (const m of allMeshesNow()) {
+    for (const m of visibleMeshes()) {
       const sig = meshSignature(m);
       bySig.set(sig, [...(bySig.get(sig) ?? []), m.id]);
     }

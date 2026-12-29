@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type GumballSpace = "world" | "object";
+export type GumballSpace = "world" | "object" | "cplane";
 
 export interface GumballSettings {
   space: GumballSpace;

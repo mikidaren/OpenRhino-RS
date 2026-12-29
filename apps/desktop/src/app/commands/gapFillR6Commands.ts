@@ -11,6 +11,7 @@ import { defaultArchProps } from "../../rhino/arch";
 import { beginCell } from "../../rhino/unitCell";
 import { explicitArrayComplete } from "../../rhino/rectangularArray";
 import { namedLayerTarget } from "../../app/rhino/currentLayerMove";
+import { setGumballSettings } from "../../viewport/gumballSettings";
 import { cplaneFromNormal } from "../../viewport/cplane";
 import { clone, uid } from "../sceneHelpers";
 import type { CurveData } from "../../types/blueprint";
@@ -157,6 +158,10 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
       cursor: hoverPointRef.current as [number, number, number],
       lockedMeshIds: () => lockedMeshIdsRef.current,
       aids: aidsRef.current,
+      setGumballAlignment: (a: string) => {
+        const s = a.toLowerCase();
+        if (s === "world" || s === "object" || s === "cplane") setGumballSettings({ space: s });
+      },
       addMesh: (mesh, label) => {
         finishCreatedMesh(mesh, label);
       },
@@ -427,8 +432,18 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
       setLayers: (next) => commit({ layers: next }),
       setActiveLayer: (layerName) => commit({ activeLayer: layerName }),
       setAnnotations: (next) => {
-        annotationsRef.current = next;
-        setAnnotations(next);
+        const prev = annotationsRef.current;
+        const selectionOnly = prev.length === next.length && prev.every((a: any, i: number) => {
+          const { selected: _a, ...ra } = a as any;
+          const { selected: _b, ...rb } = next[i] as any;
+          return JSON.stringify(ra) === JSON.stringify(rb);
+        });
+        if (selectionOnly) {
+          annotationsRef.current = next;
+          setAnnotations(next);
+        } else {
+          commit({ annotations: next });
+        }
       },
       setLayoutSheet: commandLayout.write,
       setLayoutOpen: commandLayout.show,
@@ -637,8 +652,18 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
       setHiddenMeshIds: (ids) => commit({ hiddenMeshIds: ids }),
       setHiddenCurveIds: (ids) => commit({ hiddenCurveIds: ids }),
       setAnnotations: (next) => {
-        annotationsRef.current = next;
-        setAnnotations(next);
+        const prev = annotationsRef.current;
+        const selectionOnly = prev.length === next.length && prev.every((a: any, i: number) => {
+          const { selected: _a, ...ra } = a as any;
+          const { selected: _b, ...rb } = next[i] as any;
+          return JSON.stringify(ra) === JSON.stringify(rb);
+        });
+        if (selectionOnly) {
+          annotationsRef.current = next;
+          setAnnotations(next);
+        } else {
+          commit({ annotations: next });
+        }
       },
       setDisplayMode: (mode) => setDisplayMode(mode),
       setCameraPreset: (preset) => setCameraPreset(preset),

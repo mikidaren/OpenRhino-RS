@@ -117,9 +117,14 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
         : flipRaw === "false" || flipRaw === "0" || flipRaw === "no"
           ? false
           : (prevClip.flip ?? false);
+    const hasExplicitParams =
+      axisRaw !== "" ||
+      Number.isFinite(positionOpt) ||
+      pointVec[0] !== 0 || pointVec[1] !== 0 || pointVec[2] !== 0 ||
+      flipRaw !== "";
     const nextClip: ClippingPlaneConfig = {
       ...prevClip,
-      enabled: !prevClip.enabled,
+      enabled: hasExplicitParams ? true : !prevClip.enabled,
       axis,
       position,
       flip,
@@ -454,8 +459,8 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
       const meshesForDraw = allMeshesNow();
       const refreshed = refreshClippingSections(targets, meshesForDraw);
       syncClippingSections(withRefreshedSections(refreshed));
-      const sliceIds: string[] = [];
-      let sliceCount = 0;
+      const createdSlices: TriMeshData[] = [];
+      const usedNames = new Set(sceneMeshesRef.current.map((m: TriMeshData) => m.name));
       for (const sec of refreshed) {
         const slices = extractClippingSliceMeshes(
           meshesForDraw,
@@ -464,20 +469,39 @@ export async function executeWaveLAndR8Command(ctx: WaveLAndR8CommandContext, na
           `${sec.name} Slice`,
         );
         for (const slice of slices) {
-          const created = finishCreatedMesh(slice, `${sec.name} Slice`, slice.color);
-          sliceIds.push(created.id);
-          sliceCount += 1;
+          const baseName = slice.name || `${sec.name} Slice`;
+          let uniqueName = baseName;
+          let idx = 2;
+          while (usedNames.has(uniqueName)) {
+            uniqueName = `${baseName} ${idx++}`;
+          }
+          usedNames.add(uniqueName);
+          createdSlices.push({
+            ...slice,
+            id: uid("mesh"),
+            name: uniqueName,
+            layer: activeLayerRef.current,
+          });
         }
       }
-      if (sliceCount === 0) {
+      if (createdSlices.length === 0) {
         log("info", "ExtractClippingSlices: no closed cut loops to slice (open sections produce no slice meshes).");
         return true;
       }
+      const sliceIds = createdSlices.map((m) => m.id);
+      const archPropsMap = { ...archPropsMapRef.current };
+      for (const s of createdSlices) {
+        archPropsMap[s.id] = defaultArchProps(s);
+      }
+      if (ctx.lastCreatedIdsRef) {
+        ctx.lastCreatedIdsRef.current = { meshIds: sliceIds, curveIds: [] };
+      }
       commit({
-        sceneMeshes: sceneMeshesRef.current,
+        sceneMeshes: [...sceneMeshesRef.current, ...createdSlices],
         selectedMeshIds: sliceIds,
+        archPropsMap,
       });
-      log("result", `ExtractClippingSlices: ${sliceCount} slice mesh(es) created.`);
+      log("result", `ExtractClippingSlices: ${createdSlices.length} slice mesh(es) created.`);
       return true;
     }
   

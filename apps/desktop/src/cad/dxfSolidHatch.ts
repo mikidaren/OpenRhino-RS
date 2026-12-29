@@ -339,8 +339,10 @@ export function readSolidHatch(tokens: Token[]): HatchMeshData | null {
           const a0 = tokens[i]?.code === 50 ? (num(tokens[i++], 0) * Math.PI) / 180 : 0;
           const a1 = tokens[i]?.code === 51 ? (num(tokens[i++], 0) * Math.PI) / 180 : TAU;
           const ccw = tokens[i]?.code === 73 ? num(tokens[i++], 1) !== 0 : true;
-          let sweep = ccw ? a1 - a0 : a0 - a1;
-          while (sweep <= 0) sweep += TAU;
+          const rawSweep = ccw ? a1 - a0 : a0 - a1;
+          if (!Number.isFinite(rawSweep)) continue;
+          let sweep = ((rawSweep % TAU) + TAU) % TAU;
+          if (sweep < 1e-9) sweep = TAU;
           const segs = 12;
           for (let k = ring.length ? 1 : 0; k <= segs; k++) {
             const a = a0 + (ccw ? 1 : -1) * ((sweep * k) / segs);
@@ -356,8 +358,10 @@ export function readSolidHatch(tokens: Token[]): HatchMeshData | null {
           const a0 = tokens[i]?.code === 50 ? (num(tokens[i++], 0) * Math.PI) / 180 : 0;
           const a1 = tokens[i]?.code === 51 ? (num(tokens[i++], 0) * Math.PI) / 180 : TAU;
           const ccw = tokens[i]?.code === 73 ? num(tokens[i++], 1) !== 0 : true;
-          let sweep = ccw ? a1 - a0 : a0 - a1;
-          while (sweep <= 0) sweep += TAU;
+          const rawSweep = ccw ? a1 - a0 : a0 - a1;
+          if (!Number.isFinite(rawSweep)) continue;
+          let sweep = ((rawSweep % TAU) + TAU) % TAU;
+          if (sweep < 1e-9) sweep = TAU;
           const segs = 12;
           for (let k = ring.length ? 1 : 0; k <= segs; k++) {
             const t = a0 + (ccw ? 1 : -1) * ((sweep * k) / segs);

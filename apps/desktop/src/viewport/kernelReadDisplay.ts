@@ -179,6 +179,7 @@ export class KernelReadDisplay {
     styleExactPresentation(this.#curve,mode,"curve");
     styleExactPresentation(this.#selectedSurface,mode,"selectionSurface");
     styleExactPresentation(this.#selectedWire,mode,"selectionEdge");
+    styleExactPresentation(this.#selectedCurveWire,mode,"selectionEdge");
     this.#native?.setMode(mode);
     this.#surfaceAnalysis.sync(mode,this.#frameV2,this.#bodyById.values());
     if(this.#isolationScope&&this.#frameV2)this.setEditIsolationV2(this.#frameV2,this.#isolationScope);
@@ -586,7 +587,8 @@ export class KernelReadDisplay {
         if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision||componentBodies.has(selection.bodyId)) continue;
         const resident=this.#bodyById.get(selection.bodyId);
         if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
-        this.#exactSelectionResting.set(resident,{surface:resident.surface.material,wire:resident.wire.material});
+        const veiled=this.#isolationRestingBodies.get(resident);
+        this.#exactSelectionResting.set(resident,veiled?{surface:veiled.surface,wire:veiled.wire}:{surface:resident.surface.material,wire:resident.wire.material});
         resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;
       }
     }
@@ -1187,6 +1189,22 @@ export class KernelReadDisplay {
     if(this.#frameV2!==view||!this.#native)return null;
     const box=new THREE.Box3().setFromObject(this.#native.root);
     return box.isEmpty()?null:box;
+  }
+
+  nativeInstanceBoundsV2(id:string):THREE.Box3|null {
+    return this.#native?.instanceBounds(id)??null;
+  }
+
+  nativeInstanceQuaternionV2(id:string):THREE.Quaternion|undefined {
+    return this.#native?.instanceQuaternion(id);
+  }
+
+  renderNativeSurfaces(){
+    return this.#native?.renderSurfaces()??{meshes:[],instanced:[]};
+  }
+
+  renderNativeSegments(){
+    return this.#native?.renderSegments()??[];
   }
 
   setNativeBatchGhost(view?:KernelReadProjectionV2,ghost?:NativeBatchGhostV2&{trimSources?:readonly string[]}){

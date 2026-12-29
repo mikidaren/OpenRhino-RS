@@ -508,13 +508,29 @@ export function buildSceneMesh(args: {
     if (isLocked) return;
     // Heatmaps keep their exact RGB multiplier; only the perimeter is highlighted.
     if (mat instanceof THREE.MeshStandardMaterial && !useVertexColors) {
-      mat.color.copy(selected ? highlight : color);
-      mat.emissive.setHex(selected ? SELECTION_YELLOW : 0);
-      mat.emissiveIntensity = selected ? 0.22 : 0;
-      if (finishShader !== plainShader) {
-        mat.onBeforeCompile = selected ? plainShader : finishShader;
-        mat.customProgramCacheKey = selected ? plainKey : finishKey;
-        mat.needsUpdate = true;
+      if (selected) {
+        mat.color.copy(highlight);
+        mat.emissive.setHex(SELECTION_YELLOW);
+        mat.emissiveIntensity = 0.22;
+        if (finishShader !== plainShader) {
+          mat.onBeforeCompile = plainShader;
+          mat.customProgramCacheKey = plainKey;
+          mat.needsUpdate = true;
+        }
+      } else if (dimmed) {
+        mat.color.copy(color);
+        mat.emissive.setHex(0);
+        mat.emissiveIntensity = 0;
+        applyEditVeilToMaterial(mat, false);
+      } else {
+        mat.color.copy(color);
+        mat.emissive.setHex(0);
+        mat.emissiveIntensity = 0;
+        if (finishShader !== plainShader) {
+          mat.onBeforeCompile = finishShader;
+          mat.customProgramCacheKey = finishKey;
+          mat.needsUpdate = true;
+        }
       }
     }
     if (edge) {
@@ -580,7 +596,7 @@ export function buildSceneCurve(args: {
   const setSelected = (selected: boolean) => {
     if (isLockedCurve) return;
     mat.color.setHex(selected ? SELECTION_YELLOW : originalColor);
-    mat.opacity = selected ? 1 : 0.95;
+    mat.opacity = dimmed ? EDIT_VEIL_EDGE_OPACITY : selected ? 1 : 0.95;
     line.renderOrder = selected ? 6 : 1;
   };
   line.renderOrder = 1;

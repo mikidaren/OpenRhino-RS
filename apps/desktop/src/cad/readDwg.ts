@@ -105,9 +105,8 @@ function decodeEscapedText(text: string, codepage?: number | null): string {
   for (let i = 0; i < text.length; ) {
     if (text.startsWith("\\X+", i) && i + 5 <= text.length) {
       const hex = text.slice(i + 3, i + 5);
-      const val = parseInt(hex, 16);
-      if (Number.isFinite(val)) {
-        bytes.push(val);
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        bytes.push(parseInt(hex, 16));
         i += 5;
         continue;
       }

@@ -222,11 +222,12 @@ export function executeDraftingCommand(
   if (name === "DimOrdinate") {
     const axisRaw = (findOptString(options, ["Axis"]) ?? "x").toLowerCase();
     const axis: "x" | "y" | "z" = axisRaw === "y" ? "y" : axisRaw === "z" ? "z" : "x";
+    const fallback = axis === "y" ? cursorPos[1] : axis === "z" ? cursorPos[2] : cursorPos[0];
     addAnnotation({
       kind: "dim_ordinate",
       id: uid("ann"),
       axis,
-      coordinate: num(["Coordinate", "Coord"], cursorPos[0]),
+      coordinate: num(["Coordinate", "Coord"], fallback),
     });
     log("result", `DimOrdinate: ordinate dimension on ${axis} added.`);
     return true;
@@ -357,7 +358,7 @@ export function executeDraftingCommand(
       return { ...annotation, spacing: Math.max(0.01, (annotation.spacing ?? 1) * factor) };
     });
     annotationsRef.current = next;
-    setAnnotations(next);
+    commit({ annotations: next });
     log("result", `HatchScale: ${hatches} hatch pattern(s) scaled ×${fmt2(factor)}.`);
     return true;
   }
@@ -411,17 +412,21 @@ export function executeDraftingCommand(
     return true;
   }
   if (name === "Contour") {
+    const source = draftingVisibleGeometry(allMeshesNow(), sceneCurvesRef.current, layersRef.current,
+      hiddenMeshIdsRef.current, hiddenCurveIdsRef.current);
     addGeneratedCurves(
       "Contour",
-      computeContourCurves(allMeshesNow(), num(["Spacing", "Interval"], 1), vecFrom(vec(["Normal", "Direction"], [0, 0, 1]))),
+      computeContourCurves(source.meshes, num(["Spacing", "Interval"], 1), vecFrom(vec(["Normal", "Direction"], [0, 0, 1]))),
     );
     return true;
   }
   if (name === "Section") {
+    const source = draftingVisibleGeometry(allMeshesNow(), sceneCurvesRef.current, layersRef.current,
+      hiddenMeshIdsRef.current, hiddenCurveIdsRef.current);
     addGeneratedCurves(
       "Section",
       computeSectionCurves(
-        allMeshesNow(),
+        source.meshes,
         vecFrom(vec(["Origin", "Point", "Base"], [0, 0, 0])),
         vecFrom(vec(["Normal", "Direction"], [0, 0, 1])),
       ),
@@ -429,9 +434,11 @@ export function executeDraftingCommand(
     return true;
   }
   if (name === "Silhouette") {
+    const source = draftingVisibleGeometry(allMeshesNow(), sceneCurvesRef.current, layersRef.current,
+      hiddenMeshIdsRef.current, hiddenCurveIdsRef.current);
     addGeneratedCurves(
       "Silhouette",
-      computeSilhouetteCurves(allMeshesNow(), vecFrom(vec(["Direction", "Light"], [0, 0, -1]))),
+      computeSilhouetteCurves(source.meshes, vecFrom(vec(["Direction", "Light"], [0, 0, -1]))),
     );
     return true;
   }
@@ -493,7 +500,9 @@ export function executeDraftingCommand(
   }
   if (name === "ClearAnnotations") {
     annotationsRef.current = [];
-    setAnnotations([]);
+    selectedAnnotationIdRef.current = null;
+    setSelectedAnnotationId(null);
+    commit({ annotations: [] });
     log("result", "ClearAnnotations: all drafting annotations removed.");
     return true;
   }

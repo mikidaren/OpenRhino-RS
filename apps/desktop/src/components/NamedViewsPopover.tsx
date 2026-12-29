@@ -82,11 +82,18 @@ export default function NamedViewsPopover({
 
   useEffect(() => {
     if (!open) return;
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
     };
     document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      prev?.focus?.({ preventScroll: true });
+    };
   }, [open, onClose]);
 
   if (!open) return null;

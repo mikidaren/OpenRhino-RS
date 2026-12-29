@@ -874,7 +874,10 @@ function readAccessor(
   const elemSize = compSize * comps;
   const stride = bufferView.byteStride && bufferView.byteStride > 0 ? bufferView.byteStride : elemSize;
   const base = (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0);
-  const view = new DataView(buffer.buffer, buffer.byteOffset + base, Math.max(0, buffer.byteLength - base));
+  if (base < 0 || base > buffer.byteLength) return [];
+  const view = new DataView(buffer.buffer, buffer.byteOffset + base, buffer.byteLength - base);
+  const lastEnd = (count - 1) * stride + (comps - 1) * compSize + compSize;
+  if (lastEnd > view.byteLength) return [];
   const out: number[][] = [];
   for (let i = 0; i < count; i += 1) {
     const row: number[] = [];
@@ -1006,7 +1009,8 @@ export function parseGltfOrGlbBytes(bytes: Uint8Array, name?: string): CadImport
     for (const node of active.nodes ?? []) walk(node, MAT4_IDENTITY(), 0);
   } else {
     // Preserve the standalone geometry-library fallback only for scene-less assets.
-    nodes.forEach((_, i) => walk(i, MAT4_IDENTITY(), 0));
+    const referenced = new Set<number>(nodes.flatMap((n) => n.children ?? []));
+    nodes.forEach((_, i) => { if (!referenced.has(i)) walk(i, MAT4_IDENTITY(), 0); });
     gltfMeshes.forEach((_, i) => {
       if (!visitedMeshInstances.has(i)) meshesOut.push(...buildMesh(i, MAT4_IDENTITY(), undefined));
     });

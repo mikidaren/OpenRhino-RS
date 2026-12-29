@@ -1,7 +1,7 @@
 /** The fifteen native slots follow RHINO9-MENUS-AND-TOOLBARS-CATALOG Part A.
  * Tier is product priority, not proof of an implemented command. */
 export type MenuTier = "P0" | "P1" | "P2";
-export type MenuAction = "world" | "object" | "angleSnap" | "options" | "shortcuts" | "blueprint" |
+export type MenuAction = "world" | "object" | "cplane" | "angleSnap" | "options" | "shortcuts" | "blueprint" |
   "importCad" | "exportCad" | "exportSelectedCad" | "importSkp" | "exportSkp" | "productUpdates" |
   "iceHall" | "referenceImages" | "clipboardCopy" | "clipboardPaste" | "repeat" | "layers" | "properties";
 export interface MenuItemSpec {
@@ -111,7 +111,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     group("background","背景图(B)","Background Bitmap",action("图片底图…","Reference Images…","referenceImages","P1")),
     planned("格线选项(G)…","Grid Options…","P1"),cmd("截取(C)","Capture View","ViewCaptureToFile","P1"),planned("关闭工作视窗(C)","Close Viewport","P1"),sep,
     group("display","显示模式","Display Modes",cmd("线框","Wireframe","Wireframe"),cmd("着色","Shaded","Shaded"),cmd("渲染","Rendered","Rendered"),
-      cmd("半透明","Ghosted","Ghosted","P0"),cmd("X 光","X-Ray","X-Ray","P0"),cmd("工程图","Technical","Technical"),
+      cmd("半透明","Ghosted","Ghosted","P0"),cmd("X 光","X-Ray","XRay","P0"),cmd("工程图","Technical","Technical"),
       cmd("艺术风格","Artistic","Artistic","P1"),cmd("钢笔","Pen","Pen","P1"),cmd("单色","Monochrome","Monochrome"),
       cmd("概念","Concept","Concept"),cmd("极地","Arctic","Arctic"),planned("光线跟踪","Raytraced")),
     cmd("打印预览","Print Preview","PrintPreview","P1"),planned("平坦着色(F)","Flat Shade","P1"),
@@ -182,7 +182,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     cmd("从物件建立(F)","From Object","ToSubD","P1"),
     group("subdPrimitives","基础元素(P)","SubD Primitives",cmd("长方体","SubD Box","SubDBox","P1"),cmd("球体","SubD Sphere","SubDSphere","P1"),
       cmd("圆柱体","SubD Cylinder","SubDCylinder","P1"),cmd("圆环体","SubD Torus","SubDTorus","P1"),cmd("平面","SubD Plane","SubDPlane","P1"),cmd("圆锥体","SubD Cone","SubDCone","P1")),
-    cmd("放样(L)","SubD Loft","LoftSubD","P1"),cmd("单轨扫掠(1)","SubD Sweep 1","SubDSweep1","P1"),
+    cmd("放样(L)","SubD Loft","SubDLoft","P1"),cmd("单轨扫掠(1)","SubD Sweep 1","SubDSweep1","P1"),
     planned("双轨扫掠(2)","SubD Sweep 2","P1"),planned("旋转(V)","SubD Revolve","P1"),planned("圆管(P)","SubD Pipe","P1"),cmd("多管(M)","MultiPipe","MultiPipe","P1"),sep,
     cmd("偏移细分物件(O)","Offset SubD","OffsetSubD","P1"),
     group("subdExtrude","挤出曲线(X)","Extrude SubD",cmd("挤出细分物件","Extrude SubD","ExtrudeSubD","P1")),
@@ -240,7 +240,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     planned("超链接(H)","Hyperlink","P1"),planned("计算器(A)…","Calculator…","P1"),planned("软件包管理器(P)…","Package Manager…"),
     planned("缺失资源(M)…","Missing Resources…"),planned("迁移·导出·导入选项","Migrate / Export / Import Options","P1"),sep,
     cmd("TOMO AI 助手","TOMO AI Assistant","TomoAI","P1",m("AI")),
-    group("gumball","操作轴","Gumball",cmd("操作轴控制器","Gumball","Gumball"),action("世界轴","World Axes","world"),action("物体轴","Object Axes","object"),action("45° 角度捕捉","45° Angle Snap","angleSnap"))),
+    group("gumball","操作轴","Gumball",cmd("操作轴控制器","Gumball","Gumball"),action("世界轴","World Axes","world"),action("物体轴","Object Axes","object"),action("工作平面轴","CPlane Axes","cplane"),action("45° 角度捕捉","45° Angle Snap","angleSnap"))),
   menu("Analyze","分析","Analyze","A",
     planned("点(P)","Point","P0"),cmd("长度(L)","Length","Length"),cmd("距离(D)","Distance","Distance"),
     cmd("角度(A)","Angle","Angle"),planned("半径(R)","Radius","P0"),

@@ -7,6 +7,7 @@ import type { DisplayMode,ModelingAids,RhinoOptionsState } from "../../../types/
 
 export interface DisplayAidsPorts {
   setDisplayMode: React.Dispatch<React.SetStateAction<DisplayMode>>;
+  clearCurvatureGraph?: () => void;
   aids: ModelingAids;
   setRhinoOptions: React.Dispatch<React.SetStateAction<RhinoOptionsState>>;
   log: CommandLog;
@@ -27,6 +28,7 @@ export function routeDisplayAids(ports: DisplayAidsPorts, input: DisplayAidsInpu
     const modes={Zebra:"zebra",Gaussian:"curvature-gaussian",Mean:"curvature-mean",Minimum:"curvature-minimum",Maximum:"curvature-maximum",Off:"shaded"} as const satisfies Record<string,DisplayMode>;
     if(!choice){log("info","Surface analysis: choose Zebra, Gaussian, Mean, Minimum, Maximum, or Off.");return;}
     setDisplayMode(modes[choice]);
+    if(choice==="Off")ports.clearCurvatureGraph?.();
     log("result",choice==="Off"?"Surface analysis: off.":choice==="Zebra"?"Zebra surface analysis.":`Curvature analysis: ${choice.toLowerCase()}.`);
     return;
   }
@@ -42,9 +44,9 @@ export function routeDisplayAids(ports: DisplayAidsPorts, input: DisplayAidsInpu
      (Q-18B, before the lazy gap-fill packs) — see above. */
 
   /* ---- Modeling aids ---- */
-  if (name === "Grid" || name === "Ortho" || name === "Osnap" || name === "Gumball") {
+  if (name === "Grid" || name === "Ortho" || name === "Osnap" || name === "Gumball" || name === "Snap" || name === "Planar") {
     const key: AidKey =
-      name === "Grid" ? "showGrid" : name === "Ortho" ? "ortho" : name === "Osnap" ? "osnap" : "gumball";
+      name === "Grid" ? "showGrid" : name === "Ortho" ? "ortho" : name === "Osnap" ? "osnap" : name === "Snap" ? "gridSnap" : name === "Planar" ? "planar" : "gumball";
     const next = !aids[key];
     toggleAid(key);
     if (key === "showGrid") {

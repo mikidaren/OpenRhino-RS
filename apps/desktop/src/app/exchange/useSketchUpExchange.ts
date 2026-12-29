@@ -207,7 +207,7 @@ export function useSketchUpExchange({
       anchor.href = url;
       anchor.download = "tomo3d-export.skp";
       anchor.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       log("result", `ExportSKP: exported ${opts?.format === "2017" ? "SketchUp 2017" : "SketchUp 2021+ VFF"} (${skpBytes.byteLength} bytes).`);
     },
     [loadSketchUp, log],

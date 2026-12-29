@@ -382,13 +382,19 @@ export default function CommandBar({
     if (disabled) return;
     // 3D interactive session takes precedence for the command-line text.
     if (interactiveSession && onInteractiveText) {
-      submitInteractive(value);
+      const trimmed = valueRef.current.trim();
+      if (trimmed.startsWith("!")) {
+        cancelInteractive();
+        run(trimmed.slice(1).trim());
+        return;
+      }
+      submitInteractive(valueRef.current);
       return;
     }
     if (activePrompt) {
-      const text = value.trim();
+      const text = valueRef.current.trim();
       if (activePrompt.submitText || activePrompt.spec.name === "ExtrudeSrf") {
-        setValue("");
+        setDraft("");
         void onAcceptPrompt(text);
         return;
       }
@@ -399,13 +405,13 @@ export default function CommandBar({
       const kv = parseKeyValue(text);
       if (kv && kv.key) {
         onUpdatePromptOption(kv.key, kv.value);
-        setValue("");
+        setDraft("");
         return;
       }
       if (editingKey) {
         onUpdatePromptOption(editingKey, text);
         setEditingKey(null);
-        setValue("");
+        setDraft("");
         return;
       }
       run(text);
@@ -452,20 +458,28 @@ export default function CommandBar({
   const handleSpace = (e: React.KeyboardEvent<HTMLInputElement>) => {
     e.preventDefault();
     if (disabled) return;
+    const current = valueRef.current;
     const caretPos =
-      e.currentTarget?.selectionStart ?? inputRef.current?.selectionStart ?? value.length;
+      e.currentTarget?.selectionStart ?? inputRef.current?.selectionStart ?? current.length;
     if (
-      compoundExtrudePrompt || compoundExactDraft || isExactJsonCommandDraft(value) || isInsideUnclosedQuote(value, caretPos ?? undefined) ||
-      value.trimEnd().endsWith(";")
+      compoundExtrudePrompt || compoundExactDraft || isExactJsonCommandDraft(current) || isInsideUnclosedQuote(current, caretPos ?? undefined) ||
+      current.trimEnd().endsWith(";")
     ) {
       const el = e.currentTarget;
-      const start = caretPos ?? value.length;
+      const start = caretPos ?? current.length;
       replaceCommandRange(el, start, el.selectionEnd ?? start, " ");
       return;
     }
     if (interactiveSession) {
-      if (value.trim() !== "") {
-        if (onInteractiveText) submitInteractive(value);
+      const textStep = /^(Dot|Text|Leader)$/i.test(interactiveSession.commandName ?? "") && ((interactiveSession.pickedPoints?.length ?? 0) > 0 || Boolean(interactiveSession.editDotId));
+      if (textStep && current.trim() !== "") {
+        const el = e.currentTarget;
+        const start = caretPos ?? current.length;
+        replaceCommandRange(el, start, el.selectionEnd ?? start, " ");
+        return;
+      }
+      if (current.trim() !== "") {
+        if (onInteractiveText) submitInteractive(current);
         return;
       }
       if (interactiveSession.canFinishWithEnter || interactiveSession.sketchPencil) {
@@ -481,7 +495,7 @@ export default function CommandBar({
   // SubD Smooth <-> Box without losing focus; Tab with text completes the
   // highlighted autocomplete suggestion. Tab never moves focus away.
   const handleTab = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!value.trim() && !activePrompt && !interactiveSession) {
+    if (!valueRef.current.trim() && !activePrompt && !interactiveSession) {
       e.preventDefault();
       onSubDTabToggle?.();
       return;
@@ -491,6 +505,7 @@ export default function CommandBar({
       const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
       if (picked) {
         setDraft(picked.name);
+        setHistoryIndex(null);
         setHighlight(-1);
         setDismissed(true);
         inputRef.current?.focus();
@@ -513,11 +528,11 @@ export default function CommandBar({
       // Windows readonly workaround still edits any actual command draft.
       if (!ime && !e.shiftKey && isEmptyCommandDraft(el)) return;
       e.preventDefault();
-      const start = el.selectionStart ?? value.length;
+      const start = el.selectionStart ?? valueRef.current.length;
       const end = el.selectionEnd ?? start;
       if (start !== end) replaceCommandRange(el, start, end, "");
       else if (key === "Backspace" && start > 0) replaceCommandRange(el, start - 1, end, "");
-      else if (key === "Delete" && end < value.length) replaceCommandRange(el, start, end + 1, "");
+      else if (key === "Delete" && end < valueRef.current.length) replaceCommandRange(el, start, end + 1, "");
       return;
     }
 
@@ -541,20 +556,20 @@ export default function CommandBar({
       e.preventDefault();
       if (typedHistory.length === 0) return;
       if (key === "ArrowUp") {
-        if (historyIndex === null) historyDraftRef.current = value;
+        if (historyIndex === null) historyDraftRef.current = valueRef.current;
         const next = historyIndex === null ? 0 : Math.min(typedHistory.length - 1, historyIndex + 1);
         setHistoryIndex(next);
-        setValue(typedHistory[next] ?? "");
+        setDraft(typedHistory[next] ?? "");
         setHighlight(-1);
         setDismissed(true);
       } else if (historyIndex !== null) {
         const next = historyIndex - 1;
         if (next < 0) {
           setHistoryIndex(null);
-          setValue(historyDraftRef.current);
+          setDraft(historyDraftRef.current);
         } else {
           setHistoryIndex(next);
-          setValue(typedHistory[next] ?? "");
+          setDraft(typedHistory[next] ?? "");
         }
         setHighlight(-1);
         setDismissed(true);
@@ -574,12 +589,17 @@ export default function CommandBar({
       !hasInteractive &&
       !activePrompt &&
       inputRef.current &&
-      inputRef.current.selectionStart === value.length &&
-      inputRef.current.selectionEnd === value.length
+      inputRef.current.selectionStart === valueRef.current.length &&
+      inputRef.current.selectionEnd === valueRef.current.length
     ) {
       e.preventDefault();
       const top = suggestions[0];
-      if (top) setValue(top.name);
+      if (top) {
+        setDraft(top.name);
+        setHistoryIndex(null);
+        setHighlight(-1);
+        setDismissed(true);
+      }
       return;
     }
 
@@ -596,8 +616,8 @@ export default function CommandBar({
     }
 
     if (windowsCommandKeys) {
-      const el = e.currentTarget, start = el.selectionStart ?? value.length;
-      const text = commandPhysicalText(e.nativeEvent, el.value.slice(0, start));
+      const el = e.currentTarget, start = el.selectionStart ?? valueRef.current.length;
+      const text = commandPhysicalText(e.nativeEvent, valueRef.current.slice(0, start));
       if (text) {
         e.preventDefault();
         replaceCommandRange(el, start, el.selectionEnd ?? start, text);
@@ -661,7 +681,7 @@ export default function CommandBar({
       }
     }
     // Numeric / free-form option: seed the command line for editing.
-    setValue(`${key}=`);
+    setDraft(`${key}=`);
     setHighlight(-1);
     setDismissed(false);
     inputRef.current?.focus();
@@ -952,6 +972,7 @@ export default function CommandBar({
             // Tab and history recall intentionally close the list. A fresh
             // visit to the same draft must not require retyping a character.
             onFocus={() => { if (!composing.current) setDismissed(false); }}
+            onBlur={() => { composing.current = false; }}
             onClick={() => { if (!composing.current) setDismissed(false); }}
             onCompositionStart={() => { composing.current = !windowsCommandKeys; }}
             onChange={(e) => {
@@ -982,8 +1003,8 @@ export default function CommandBar({
               if (!pasted) return;
               e.preventDefault();
               const el = e.currentTarget;
-              const start = el.selectionStart ?? value.length;
-              const prefix = el.value.slice(0, start);
+              const start = el.selectionStart ?? valueRef.current.length;
+              const prefix = valueRef.current.slice(0, start);
               const normalized = /[\r\n]/.test(pasted)
                 ? normalizePastedCommandText(pasted, prefix)
                 : sanitizeCommandLine(pasted, prefix);
@@ -996,7 +1017,7 @@ export default function CommandBar({
               const end = el.selectionEnd ?? start;
               if (start === end) return;
               e.preventDefault();
-              e.clipboardData.setData("text/plain", value.slice(start, end));
+              e.clipboardData.setData("text/plain", valueRef.current.slice(start, end));
               replaceCommandRange(el, start, end, "");
             }}
             onKeyDown={onInputKeyDown}
@@ -1057,7 +1078,6 @@ export default function CommandBar({
                   disabled={disabled}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    if (e.button === 0) run(spec.name);
                   }}
                   onClick={() => run(spec.name)}
                 >

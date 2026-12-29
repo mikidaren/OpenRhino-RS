@@ -294,16 +294,18 @@ function applyOptionText(s: Draft, raw: string): boolean {
   if (kv) {
     const key = kv[1].toLowerCase();
     const val = kv[2].trim();
-    const boolVal = /^(yes|true|1|on)$/i.test(val);
+    const isBoolYes = /^(yes|true|1|on)$/i.test(val);
+    const isBoolNo = /^(no|false|0|off)$/i.test(val);
+    const boolValid = isBoolYes || isBoolNo;
     const numVal = Number(val);
     if (key === "mode") {
       const m = val.toLowerCase();
       if (m === "union" || m === "difference" || m === "intersection") { s.booleanMode = m; return true; }
     }
-    if (key === "deleteinput") { s.deleteInput = boolVal; return true; }
-    if (key === "average") { s.average = boolVal; return true; }
-    if (key === "bothsides") { s.bothSides = boolVal; return true; }
-    if (key === "combineregions") { s.combineRegions = boolVal; return true; }
+    if (key === "deleteinput" && boolValid) { s.deleteInput = isBoolYes; return true; }
+    if (key === "average" && boolValid) { s.average = isBoolYes; return true; }
+    if (key === "bothsides" && boolValid) { s.bothSides = isBoolYes; return true; }
+    if (key === "combineregions" && boolValid) { s.combineRegions = isBoolYes; return true; }
     if (key === "continuity") {
       if (val.toLowerCase() === "g0" || numVal === 0) { s.continuity = 0; return true; }
       if (val.toLowerCase() === "g1" || numVal === 1) { s.continuity = 1; s.g2 = false; return true; }
@@ -333,16 +335,20 @@ function applyOptionText(s: Draft, raw: string): boolean {
     s.degree = degree;
     return true;
   }
+  // Dimensionless bare numbers (counts, iterations, ratios, bulge factors).
+  const rawNum = Number(t);
+  if (Number.isFinite(rawNum)) {
+    if (s.name === "TweenCurves" && Number.isInteger(rawNum) && rawNum >= 1 && rawNum <= 64) { s.count = rawNum; return true; }
+    if (s.name === "Fair" && Number.isInteger(rawNum) && rawNum >= 1 && rawNum <= 20) { s.iterations = rawNum; return true; }
+    if (s.name === "ArcBlend" && rawNum > 0 && rawNum < 1) { s.ratio = rawNum; return true; }
+    if (s.name === "BlendCrv" && rawNum > 0) { s.bulgeA = rawNum; s.bulgeB = rawNum; return true; }
+  }
   // Bare numeric shortcut in active document units.
   const len = parseModelLength(t, s.units);
   if (len !== null && Number.isFinite(len)) {
     if (s.name === "OffsetMultiple" && len !== 0) { s.distance = len; return true; }
-    if (s.name === "TweenCurves" && Number.isInteger(len) && len >= 1 && len <= 64) { s.count = len; return true; }
     if (s.name === "FitCrv" && len > 0) { s.tolerance = len; return true; }
     if (s.name === "SimplifyCrv" && len > 0) { s.tolerance = len; return true; }
-    if (s.name === "Fair" && Number.isInteger(len) && len >= 1 && len <= 20) { s.iterations = len; return true; }
-    if (s.name === "ArcBlend" && len > 0 && len < 1) { s.ratio = len; return true; }
-    if (s.name === "BlendCrv" && len > 0) { s.bulgeA = len; s.bulgeB = len; return true; }
   }
   return false;
 }
@@ -547,13 +553,22 @@ export function createExactExtraCurveToolV2(
       // back to a result that is currently offscreen.
       if (frame?.status === "retired" || !live(s)) return false;
     }
-    const res = await p.execute(s.lease, cmd);
+    let res: Awaited<ReturnType<typeof p.execute>>;
+    try {
+      res = await p.execute(s.lease, cmd);
+    } catch (err) {
+      if (d === s) s.committing = false;
+      p.report("error", `${s.name}: ${err instanceof Error ? err.message : String(err)}`);
+      return true;
+    }
     const done = res.kind === "published" || res.kind === "committed" || res.kind === "unchanged";
     if (done && d === s) {
       d = undefined;
       if (observesResultFrame(s)) resultPreview.clear();
       else p.paint(undefined);
       if (s.mode && p.session() === s.mode) p.setSession(null);
+    } else if (d === s) {
+      s.committing = false;
     }
     if (res.kind === "published" || res.kind === "committed") {
       p.clear();

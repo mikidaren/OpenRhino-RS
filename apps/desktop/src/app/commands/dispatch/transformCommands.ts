@@ -76,6 +76,7 @@ export function routeTransforms(ports: TransformsPorts, input: TransformsInput):
     "Move",
     "Copy",
     "Rotate",
+    "Rotate3D",
     "Scale",
     "Scale1D",
     "Mirror",
@@ -99,7 +100,7 @@ export function routeTransforms(ports: TransformsPorts, input: TransformsInput):
     }
     if (name === "Scale1D") {
       const ids = [...sources.map(m => m.id), ...curveSources.flatMap(c => c.id ? [c.id] : [])];
-      const result = explicitScale1D(parsed.rawArgs, ids);
+      const result = explicitScale1D(parsed.rawArgs, ids, rhinoOptionsRef.current.units);
       if (result.status === "commit") applyInteractiveOutcome(result);
       else log("error", result.logMessage ?? "Scale1D: invalid arguments.");
       return;
@@ -130,11 +131,34 @@ export function routeTransforms(ports: TransformsPorts, input: TransformsInput):
           log("error",scaleRotateUsage(name,rhinoOptionsRef.current.appearance.language==="zh-CN"));
           return;
         }
-        const {value,pivot,rotateDeg}=transform;
+        const {value,pivot,rotateDeg,copy}=transform;
+        if(copy) mode="copy";
         affine=name==="Rotate" ? {rotateDeg,pivot} : {scale:[value,value,value],pivot};
         fn=m=>transformMeshLocal(m,affine!);
         verb=name==="Rotate" ? `Rotate ${fmt2(value)}°` : `Scale ×${fmt2(value)}`;
         break;
+      }
+      case "Rotate3D": {
+        const angle = num(["Angle", "AngleDeg", "Degrees"], NaN);
+        if (!Number.isFinite(angle)) {
+          log("error", "Rotate3D: enter Angle=<degrees> and optional Axis=x,y,z Center=x,y,z.");
+          return;
+        }
+        const pivot = vec(["Center", "Centre", "Origin", "Point", "Base"], [0, 0, 0]);
+        const axisRaw = vec(["Axis", "Direction"], [0, 0, 1]);
+        const len = Math.hypot(axisRaw[0], axisRaw[1], axisRaw[2]);
+        if (!(len > 1e-12)) { log("error", "Rotate3D: Axis must be nonzero."); return; }
+        const rotateAxis: Pt = [axisRaw[0] / len, axisRaw[1] / len, axisRaw[2] / len];
+        const copyVal = (options.Copy ?? options.copy ?? "").toLowerCase();
+        const copy = /^(yes|true|on|1)$/.test(copyVal);
+        applyInteractiveOutcome({
+          status: "commit", session: null, logMessage: `Rotate3D ${fmt2(angle)}°`,
+          transformAction: {
+            kind: "rotate", targetIds: [...sources.map(m => m.id), ...curveSources.flatMap(c => c.id ? [c.id] : [])],
+            rotateDegZ: angle, rotateAxis, pivot, copy,
+          },
+        });
+        return;
       }
       case "Mirror": {
         const modeMatch = /(?:^|\s)mode\s*=\s*([^\s]*)/ig;

@@ -307,19 +307,19 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
           <button
             type="button"
             style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
-            className={`rhino-gumball-pill${gumballSettings.space === "object" ? " is-active" : ""}`}
-            aria-pressed={gumballSettings.space === "object"}
-            aria-label={lang === "zh-CN" ? "切换世界坐标与对象坐标" : "Toggle world and object coordinates"}
+            className={`rhino-gumball-pill${gumballSettings.space !== "world" ? " is-active" : ""}`}
+            aria-pressed={gumballSettings.space !== "world"}
+            aria-label={lang === "zh-CN" ? "切换世界/对象/工作平面坐标" : "Cycle world, object, and CPlane coordinates"}
             data-testid="status-gumball-space"
             data-space={gumballSettings.space}
             title={
               lang === "zh-CN"
-                ? `世界轴/物体轴 — 当前：${gumballSettings.space === "world" ? "世界轴" : "物体轴"}。世界轴始终与 XYZ 对齐；单网格块实例使用插入轴，其余几何体按首个对象的边与法线定向`
-                : `World/Object axes — current: ${gumballSettings.space === "world" ? "World" : "Object"}. World stays aligned to XYZ; Object uses the insertion frame for single-mesh blocks, otherwise the first geometry's edge and normal`
+                ? `世界轴/物体轴/工作平面 — 当前：${gumballSettings.space === "world" ? "世界轴" : gumballSettings.space === "cplane" ? "工作平面" : "物体轴"}`
+                : `World/Object/CPlane axes — current: ${gumballSettings.space === "world" ? "World" : gumballSettings.space === "cplane" ? "CPlane" : "Object"}`
             }
-            onClick={() => setGumballSettings({ space: gumballSettings.space === "world" ? "object" : "world" })}
+            onClick={() => setGumballSettings({ space: gumballSettings.space === "world" ? "object" : gumballSettings.space === "object" ? "cplane" : "world" })}
           >
-            {gumballSettings.space === "world" ? (lang === "zh-CN" ? "世界轴" : "World") : (lang === "zh-CN" ? "物体轴" : "Object")}
+            {gumballSettings.space === "world" ? (lang === "zh-CN" ? "世界轴" : "World") : gumballSettings.space === "cplane" ? (lang === "zh-CN" ? "工作平面" : "CPlane") : (lang === "zh-CN" ? "物体轴" : "Object")}
           </button>
           <button
             type="button"

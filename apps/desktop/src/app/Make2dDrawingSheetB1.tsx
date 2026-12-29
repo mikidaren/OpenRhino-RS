@@ -65,7 +65,7 @@ export default function Make2dDrawingSheetB1({api,frame,zh}:{api:DrawingControll
       <input type="checkbox" checked={!!opts.extraIds?.includes(row.id)} onChange={e=>{const set=new Set(opts.extraIds);if(e.target.checked)set.add(row.id);else set.delete(row.id);change("extraIds",set.size?[...set]:undefined);}}/>{row.label}</label>)}</details>}
     {!frame.drawing&&!frame.busy&&!frame.error&&<p>{zh?"在模型中选取物件；不选则绘制全部可见物件。":"Select objects in the model, or leave the selection empty to draw all visible objects."}</p>}
     <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
-      <button type="button" aria-label="Generate drawing" disabled={frame.busy||!(Number(scale)>0)} onClick={generate}>{zh?"生成线稿":"Generate drawing"}</button>
+      <button type="button" aria-label="Generate drawing" disabled={frame.busy||!(Number(scale)>0&&Number.isFinite(Number(scale)))} onClick={generate}>{zh?"生成线稿":"Generate drawing"}</button>
       {frame.drawing&&(["svg","dxf","pdf"] as const).map(fmt=><button type="button" key={fmt} disabled={dirty} aria-label={"Export "+fmt.toUpperCase()}
         onClick={()=>void api.run({...frame.options,output:fmt},frame.inputs)}>{zh?"导出":"Export"} {fmt.toUpperCase()}</button>)}
     </div>

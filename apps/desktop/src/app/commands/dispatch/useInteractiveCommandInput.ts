@@ -63,7 +63,32 @@ export function useInteractiveCommandInput(ports: UseInteractiveCommandInputPort
   if(session.exactCurveConstruction){session.exactCurveConstruction.text(raw,hoverPointRef.current??undefined);return;}
   if(session.exactDocumentText?.(raw))return;
   if(!raw.trim()&&session.exactDocumentFinish){session.exactDocumentFinish();return;}
-  if(exactTransformText?.(raw,hoverPointRef.current))return;
+  if(exactTransformText){
+    const lock = sketchAxisLock.current;
+    const units = rhinoOptionsRef.current.units;
+    const bareLen = session.commandName === "Move" && session.pickedPoints.length >= 1 && parseModelLength(raw, units) !== null;
+    if (bareLen && lock?.session === session &&
+        !validSketchLockPreview(session.pickedPoints[session.pickedPoints.length - 1]!, hoverPointRef.current, lock)) {
+      log("info", lang === "zh-CN"
+        ? "请移动鼠标或旋转视图，沿锁定轴预览后再输入长度。"
+        : "Move the pointer or orbit to preview the locked direction before typing a length.");
+      return;
+    }
+    const scope = bareLen && viewportInteractionProfile() === "sketchup" && isSketchMoveDirectionStep(session)
+      ? getSketchMoveScope() : null;
+    let exactCursor = hoverPointRef.current;
+    if (scope) {
+      const direction = sketchMoveDirection.cursor(session, raw, units, scope, lock?.session === session ? exactCursor : undefined);
+      if (direction.kind === "need-direction") {
+        log("info", lang === "zh-CN"
+          ? "移动：先移动鼠标预览方向，再输入距离。也可输入目标坐标。"
+          : "Move: point in the intended direction before typing a distance, or enter the target coordinates.");
+        return;
+      }
+      if (direction.kind === "aimed") exactCursor = direction.cursor;
+    }
+    if(exactTransformText(raw,exactCursor))return;
+  }
   if(session.viewportPointFrame){log("info",session.commandName+": pick "+(session.commandName==="Angle"?"four":"two")+" points in the viewport, or press Esc.");return;} if(session.commandName==="ExtrudeContour"){log("info","ExtrudeContour: use the contour controls to set height and finish.");return;} if(session.commandName==="ComponentInsert"){
     log("info",lang==="zh-CN"?"请在视口拾取组件插入点，或按 Esc 取消。":"Click the insertion point in the viewport, or press Esc to cancel.");
     return;

@@ -1113,7 +1113,12 @@ export function TomoAIPanel({
   useEffect(() => {
     if (!open || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
     const cancelBox = (event:KeyboardEvent) => {
-      if (event.key==="Escape" && (creationReceipt.current?.operation==="boxV2" || pendingExactAction.current)) clearPlan();
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key==="Escape" && (creationReceipt.current?.operation==="boxV2" || pendingExactAction.current)) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearPlan();
+      }
     };
     window.addEventListener("keydown",cancelBox,true);
     return () => window.removeEventListener("keydown",cancelBox,true);
@@ -1679,6 +1684,7 @@ export function TomoAIPanel({
                   setPrompt(e.target.value);
                 }}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
                     void generatePlan();

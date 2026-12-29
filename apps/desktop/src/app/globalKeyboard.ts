@@ -22,10 +22,11 @@ const editKeys: Readonly<Partial<Record<string,RhinoEditShortcut>>> = {
 };
 const modalSelector='dialog[open], [aria-modal="true"]:not([hidden])';
 const pointDraftUndoCommands=new Set([
-  "Point","Points","Polyline","Curve","InterpCrv","NurbsCurve",
+  "Point","Points","Line","Polyline","Curve","InterpCrv","NurbsCurve",
   "LineBothSides","LineVertical","LineAngled","LineBisector","LineFourPoint","LineThroughPt",
   "Parabola","Hyperbola","Catenary","Conic","HandleCurve","CurveThroughPt",
-  "Rectangle","Polygon","Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Ellipse","Helix","Spiral",
+  "Rectangle","Polygon","Circle","CircleDiameter","Circle3Pt","Arc","ArcCenter","Arc3Pt","Ellipse","Helix","Spiral",
+  "Plane3Point","PlaneVertical","SrfPt","Cylinder","Cone","Sphere","Trim","Split",
 ]);
 
 export type GlobalKeyboardPorts = {
@@ -37,6 +38,8 @@ export type GlobalKeyboardPorts = {
   rhinoOptionsRef:Current<{appearance:{language:string}}>;
   clipboardRef:Current<{meshes:readonly unknown[];curves:readonly unknown[]}>;
   hasExactClipboard?:()=>boolean;
+  isExactDocument?:()=>boolean;
+  hasExactSubD?:()=>boolean;
   subdCagesRef:Current<{size:number}>;
   sketchKeysBusy:Current<boolean>;
   interactiveSessionRef:Current<KeyboardSession|null>;
@@ -100,7 +103,7 @@ export function bindGlobalKeyboard(
   const releaseKey=(event:KeyboardEvent)=>claimedKeys.delete(physicalKey(event));
   const onKey = (e: KeyboardEvent) => {
     const {
-      actionsRef,optionsOpen,blueprintPane,documentStore,layoutModeRef,rhinoOptionsRef,clipboardRef,hasExactClipboard,
+      actionsRef,optionsOpen,blueprintPane,documentStore,layoutModeRef,rhinoOptionsRef,clipboardRef,hasExactClipboard,isExactDocument,hasExactSubD,
       subdCagesRef,sketchKeysBusy,interactiveSessionRef,viewportProfile,cancelInteractiveSession,exactPreviewCancel,log,
       nativeDesktop=false,rhinoPlatformShortcut,rhinoEditShortcut,rhinoDisplayShortcut,viewportCameraAction,viewportDirectionLock,openSketchUpMaterials,toggleSketchUpXRay,
     }=readPorts();
@@ -255,7 +258,7 @@ export function bindGlobalKeyboard(
         return;
       }
       if (objectClipboard && letter === "V" &&
-          (!isCommandInput || clipboardRef.current.meshes.length > 0 || clipboardRef.current.curves.length > 0 || !!hasExactClipboard?.())) {
+          (!isCommandInput || !!hasExactClipboard?.() || (!isExactDocument?.() && (clipboardRef.current.meshes.length > 0 || clipboardRef.current.curves.length > 0)))) {
         e.preventDefault();
         if (!e.repeat) a.pasteClipboard();
         return;
@@ -275,7 +278,7 @@ export function bindGlobalKeyboard(
 
     const commandDelete=(isDelete||isBackspace)&&!e.shiftKey&&target===active&&tag==="INPUT"&&
       target?.classList.contains("command-bar__input")&&isEmptyCommandDraft(target as HTMLInputElement);
-    if ((inField&&!commandDelete) || e.altKey || (rhino&&graphFocus)) return;
+    if ((inField&&!commandDelete) || e.altKey || graphFocus) return;
     if(!inField&&modelFocus&&!graphFocus&&!e.shiftKey&&(key==="Home"||key==="End")){
       claim("camera:"+key,()=>viewportCameraAction?.(key==="Home"?"undoView":"redoView"));
       return;
@@ -295,7 +298,7 @@ export function bindGlobalKeyboard(
         target === doc.activeElement && viewportProfile() === "sketchup" &&
         !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {
       const session = interactiveSessionRef.current;
-      const drawing = session && !session.componentTransform && !session.facePlane && isSketchViewportTool(session.commandName);
+      const drawing = session && !session.componentTransform && !session.facePlane && (session as {options?:{__selecting?:string}}).options?.__selecting !== "Yes";
       const action = sketchKey(e, drawing ? "drawing" : sketchKeysBusy.current || session ? "busy" : "idle");
       if (action) {
         e.preventDefault();
@@ -312,7 +315,7 @@ export function bindGlobalKeyboard(
       }
     }
     if(isTab&&scopedModel&&!e.shiftKey&&claim("model:direction",()=>viewportDirectionLock?.()))return;
-    if (isTab && (rhino ? scopedModel&&!e.shiftKey&&!e.repeat : !e.repeat&&!e.shiftKey&&isCanvas(active)) && subdCagesRef.current.size > 0) {
+    if (isTab && (rhino ? scopedModel&&!e.shiftKey&&!e.repeat : !e.repeat&&!e.shiftKey&&isCanvas(active)) && (subdCagesRef.current.size > 0 || !!hasExactSubD?.())) {
       e.preventDefault();
       void a.executeRaw("SubDTab");
       return;

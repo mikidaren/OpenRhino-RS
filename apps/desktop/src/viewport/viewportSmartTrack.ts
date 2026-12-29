@@ -392,8 +392,11 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
     if (strongSnap) noteSmartTrackCandidate(strongSnap);
     else clearCandidate();
     const drawingFrame = commandDrawingFrame(preset, session, cp);
-    const lockPlane = !!drawingFrame || (session.commandName === "Box" && session.pickedPoints.length === 1 && session.pickConstraint.kind === "cplane");
-    const normal = cplaneZAxis(drawingFrame ?? fallbackPlane);
+    const lockPlane = !!drawingFrame ||
+      (host.aids().planar && session.pickedPoints.length > 0 && session.pickConstraint.kind === "cplane") ||
+      (session.commandName === "Box" && session.pickedPoints.length === 1 && session.pickConstraint.kind === "cplane");
+    const activePlane = drawingFrame ?? fallbackPlane;
+    const normal = cplaneZAxis(activePlane);
     const resolved = resolveSmartTrackPoint({
       cursor: core.point,
       osnapPoint: strongSnap?.point ?? null,
@@ -404,6 +407,8 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       polarStepDeg: session.exactPencilReset ? 0 : undefined,
       snapTolerance: smartTrackToleranceFor(preset, core.point),
       planeNormal: [normal[0], normal[1], normal[2]],
+      planeXAxis: [activePlane.xAxis[0], activePlane.xAxis[1], activePlane.xAxis[2]],
+      planeYAxis: [activePlane.yAxis[0], activePlane.yAxis[1], activePlane.yAxis[2]],
       precisionGuard: guard.enabled,
       precisionGuardAngleDeg: guard.angleDeg,
     });

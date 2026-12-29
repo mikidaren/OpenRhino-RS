@@ -5,7 +5,7 @@ export type IndustrialImportFormat="3dm"|"step"|"ifc"|"skp";
 type Session=ReturnType<typeof createExactAppSessionV2>;
 const MAX_FILE_BYTES=32*1024*1024;
 export const encode=encodeIfcSource;
-export async function importIndustrialFileB3(operation:Session,format:IndustrialImportFormat,file:File,eligible:()=>boolean,current:()=>boolean,report:CommandLog,onIfc?:(owner:object,bytes:Uint8Array,lint?:unknown)=>void,prepareIfc?:(owner:object,bytes:Uint8Array)=>Uint8Array):Promise<void>{
+export async function importIndustrialFileB3(operation:Session,format:IndustrialImportFormat,file:File,eligible:()=>boolean,current:()=>boolean,report:CommandLog,onIfc?:(owner:object,bytes:Uint8Array,lint?:unknown)=>void,prepareIfc?:(owner:object,bytes:Uint8Array)=>Uint8Array,onPublished?:()=>void):Promise<void>{
   const label=format.toUpperCase()+" import";
   if(!file.size||file.size>MAX_FILE_BYTES){report("error",label+": choose a nonempty file under 32 MiB.");return;}
   const original=operation.active(),expected=operation.current();
@@ -36,14 +36,17 @@ export async function importIndustrialFileB3(operation:Session,format:Industrial
     }
     if(!live())return;
     const outcome=await owner.controller.execute(lease,result.result.command);
-    if(source&&outcome.kind==="published"&&operation.active()===owner){
-      const projection=operation.readProjection(),graph=projection?.documentGraph;
-      const liveRoots=graph?.status==="ready"?new Set([...graph.objects,...graph.instances].filter(row=>row.owner.kind==="model").map(row=>row.id)):undefined;
-      if(!liveRoots||projection?.revision!==outcome.revision||source.attachment.rootIds.some(id=>previousRoots.has(id)||!liveRoots.has(id))){
-        report("error",label+": geometry imported, but the native source identities changed; retained IFC export requires matching source IDs.");return;
+    if(outcome.kind==="published"&&operation.active()===owner){
+      if(source){
+        const projection=operation.readProjection(),graph=projection?.documentGraph;
+        const liveRoots=graph?.status==="ready"?new Set([...graph.objects,...graph.instances].filter(row=>row.owner.kind==="model").map(row=>row.id)):undefined;
+        if(!liveRoots||projection?.revision!==outcome.revision||source.attachment.rootIds.some(id=>previousRoots.has(id)||!liveRoots.has(id))){
+          report("error",label+": geometry imported, but the native source identities changed; retained IFC export requires matching source IDs.");return;
+        }
+        appendIfcProjectSource(owner,Object.freeze({...source,attachment:Object.freeze({...source.attachment,importedRevision:outcome.revision})}));
+        onIfc?.(owner,bytes,result.result.lint);
       }
-      appendIfcProjectSource(owner,Object.freeze({...source,attachment:Object.freeze({...source.attachment,importedRevision:outcome.revision})}));
-      onIfc?.(owner,bytes,result.result.lint);
+      onPublished?.();
     }
     report(outcome.kind==="published"?"result":"error",label+": "+(outcome.kind==="published"?"native document published — "+file.name:outcome.kind==="rejected"?outcome.code:outcome.kind));
   }catch(e){if(current())report("error",label+": "+String(e));}

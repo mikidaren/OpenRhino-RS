@@ -45,7 +45,7 @@ export function useDxfExport({
       if (!data) {
         log("error", `ExportCAD: no exportable document objects on current layer “${layer}”.`); return;
       }
-      if (!(data.meshes.length || data.curves.length || (selectedOnly ? selectedRows : data.annotations).length)) {
+      if (!(data.meshes.length || data.curves.length || (selectedOnly ? data.annotations.some(a => selectedAnnotationIds.has(a.id)) : data.annotations.length > 0))) {
         log("error", "ExportCAD: no matching document geometry. Bake previews first."); return;
       }
       // Reject document, visibility or applicable selection changes during a cold load.
@@ -85,7 +85,7 @@ export function useDxfExport({
       anchor.href = url;
       anchor.download = "tomo3d-export.dxf";
       anchor.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       log("result", `ExportCAD: exported ${currentLayerOnly ? "layer " + layer : selectedOnly ? "document selection" : "document without previews"} DXF (${dxf.length} bytes).`);
     },
     [log],

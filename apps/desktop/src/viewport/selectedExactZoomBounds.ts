@@ -6,7 +6,7 @@ import type { KernelReadDisplay } from "./kernelReadDisplay";
 
 type PickState = Pick<Viewport3DProps,"exactSelectionV2"|"exactMarqueeSelectionV2"|"exactSelectionIntentV2"|
   "kernelViewportV2"|"hiddenMeshIds"|"hiddenCurveIds">;
-type BoundsSource = Pick<KernelReadDisplay,"selectedBodyBoundsV2"|"isExactVisibleV2">;
+type BoundsSource = Pick<KernelReadDisplay,"selectedBodyBoundsV2"|"isExactVisibleV2">&{nativeInstanceBoundsV2?:(id:string)=>Box3|null};
 
 /** Only frame current, displayed whole-object picks. Camera reads are not edit
  * batches: there is no 256-object cap, and no write authority is minted. */
@@ -16,9 +16,14 @@ export function selectedExactZoomBounds(view:KernelReadProjectionV2|undefined,di
   const group=picks.exactMarqueeSelectionV2, singleBody=picks.exactSelectionV2, singleCurve=picks.kernelViewportV2.curve?.selected;
   const bodies=group?.bodies ?? (singleBody && picks.exactSelectionIntentV2==="body"?[singleBody]:[]);
   const curves=group?.curves ?? (singleCurve?[singleCurve]:[]), points=group?.points??[];
-  if (!bodies.length && !curves.length && !points.length) return;
+  const occurrences=group?.drawingOccurrences??[];
+  if (!bodies.length && !curves.length && !points.length && !occurrences.length) return;
   const hiddenBodies=new Set(picks.hiddenMeshIds), hiddenCurves=new Set(picks.hiddenCurveIds);
   const result=new Box3();
+  for (const occ of occurrences) {
+    const bounds=display.nativeInstanceBoundsV2?.(occ);
+    if (bounds) result.union(bounds);
+  }
   for (const pick of bodies) {
     if (!current(pick) || hiddenBodies.has(pick.bodyId)) continue;
     const bounds=display.selectedBodyBoundsV2(view,pick.bodyId);

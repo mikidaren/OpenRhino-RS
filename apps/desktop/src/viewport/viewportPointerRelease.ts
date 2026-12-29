@@ -133,10 +133,14 @@ export function createPointerRelease(
     return hit;
   };
   const endPointer = (e: PointerEvent, cancelled: boolean) => {
-    if(!pointerOwner.end("canvas",e.pointerId)) return;
-    let down = downInfoRef.current;
-    const wasCtrlDolly = ctrlDollyRef.current !== null && (cancelled || e.button === 2);
+    const dolly = ctrlDollyRef.current;
+    const wasCtrlDolly = dolly !== null && (dolly.pointerId === undefined || dolly.pointerId === e.pointerId) && (cancelled || e.button === 2);
     if (wasCtrlDolly) ctrlDollyRef.current = null;
+    if(!pointerOwner.end("canvas",e.pointerId)) {
+      if (wasCtrlDolly) updateControlsEnabled();
+      return;
+    }
+    let down = downInfoRef.current;
     downInfoRef.current = null;
     setMarquee(null);
     if (cancelled) finishGripDrag();
@@ -391,16 +395,29 @@ export function createPointerRelease(
 
     if (!down.marquee && dist < 5) {
       if (!sessionRef.current && !selectionKeys.shiftKey && !selectionKeys.ctrlKey) {
-        const dot = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);
-        if (dot.dotOverlay && dot.annotationId) {
+        const aux = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);
+        if (aux.dotOverlay && aux.annotationId) {
           groupClicks.record(down.interactionGeneration);
           cb.onSelectMeshes?.([], "replace"); cb.onSelectCurves?.([], "replace");
-          cb.onSelectLight?.(null); cb.onSelectAnnotation?.(dot.annotationId);
+          cb.onSelectLight?.(null); cb.onSelectAnnotation?.(aux.annotationId);
+          return;
+        }
+        if (aux.lightId) {
+          groupClicks.record(down.interactionGeneration);
+          cb.onSelectMeshes?.([], "replace"); cb.onSelectCurves?.([], "replace");
+          cb.onSelectAnnotation?.(null); cb.onSelectLight?.(aux.lightId);
+          return;
+        }
+        if (aux.annotationId) {
+          groupClicks.record(down.interactionGeneration);
+          cb.onSelectMeshes?.([], "replace"); cb.onSelectCurves?.([], "replace");
+          cb.onSelectLight?.(null); cb.onSelectAnnotation?.(aux.annotationId);
           return;
         }
       }
-      if(!sessionRef.current&&!selectionKeys.shiftKey&&!selectionKeys.ctrlKey&&pickBlockClick(e,down)){
-        cb.onSelectLight?.(null);cb.onSelectAnnotation?.(null);return;
+      if(!sessionRef.current&&pickBlockClick(e,down)){
+        if(!selectionKeys.shiftKey&&!selectionKeys.ctrlKey){cb.onSelectLight?.(null);cb.onSelectAnnotation?.(null);}
+        return;
       }
       if(pickOwnedGeometry(e,down,"body")){
         if(!sessionRef.current){

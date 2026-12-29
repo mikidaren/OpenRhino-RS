@@ -145,9 +145,11 @@ export async function tracePng(
       input.vertices.byteLength > 16 * 1024 * 1024
         ? 1
         : Math.min(4, Math.max(1, navigator.hardwareConcurrency - 1));
+    let onAbort: (() => void) | undefined;
     try {
       const blob = await new Promise<Blob>((resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
         let next = 0;
         function dispatch(worker: Worker, init = false, reuse = false) {
           if (next >= h) return;
@@ -196,6 +198,7 @@ export async function tracePng(
       });
       return await finish(blob);
     } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
       if (!cache) workers.forEach((worker) => worker.terminate());
     }
   } catch (error) {

@@ -24,6 +24,7 @@ export function displaySegments(view: KernelReadProjectionV2, display: KernelRea
       xyz.push(a[0] + x, a[1] + y, a[2] + z, b[0] + x, b[1] + y, b[2] + z);
     }
   }
+  for (const seg of display.renderNativeSegments()) xyz.push(seg);
   return new Float32Array(xyz);
 }
 

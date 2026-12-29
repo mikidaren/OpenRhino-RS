@@ -74,12 +74,14 @@ export class NativeTrace {
     const prior = this.previous;
     const upload = !prior || !sameGeometry(prior, input);
     const abort = () => void this.close();
+    let started = false;
     try {
       const detail = upload ? await detailLayers(input.tiles) : undefined;
       signal.throwIfAborted();
       const id = (this.id ??= crypto.getRandomValues(new Uint32Array(1))[0]);
       const reuseSky = !upload && prior.sky === input.sky && prior.stride === input.stride;
       await invoke("render_trace_start", renderPacket(id, input, pass, upload, detail, reuseSky));
+      started = true;
       signal.throwIfAborted();
       signal.addEventListener("abort", abort, { once: true });
       let completed = 0;
@@ -101,7 +103,7 @@ export class NativeTrace {
     } catch {
       await this.close();
       signal.throwIfAborted();
-      this.unavailable = true;
+      if (!started) this.unavailable = true;
     } finally {
       signal.removeEventListener("abort", abort);
     }

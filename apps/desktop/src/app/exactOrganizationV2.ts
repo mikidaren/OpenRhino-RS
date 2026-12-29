@@ -80,8 +80,20 @@ export function useExactOrganizationV2(p:Ports){
         return true;
       }
       if(n==="SelBlockInstance"){
-        const count=graph.instances.length;
-        p.report("info",`SelBlockInstance: ${count} block instance(s) in exact document${count?": "+graph.instances.map(i=>i.name).join(", "):"."}`);
+        const layerMap=new Map(graph.layers.map(l=>[l.id,l]));
+        const isEligible=(inst:typeof graph.instances[number])=>{
+          if(inst.owner.kind!=="model"||inst.mode!=="normal")return false;
+          const seen=new Set<string>();let cur=layerMap.get(inst.layer);
+          while(cur&&!seen.has(cur.id)){
+            seen.add(cur.id);
+            if(!cur.visible||cur.locked)return false;
+            cur=cur.parent?layerMap.get(cur.parent):undefined;
+          }
+          return true;
+        };
+        const visible=graph.instances.filter(isEligible);
+        const count=visible.length;
+        p.report("info",`SelBlockInstance: ${count} visible unlocked block instance(s) in exact document${count?": "+visible.map(i=>i.name).join(", "):"."}`);
         return true;
       }
       p.report("info","ExplodeBlock: the native exact session does not support exploding block instances yet. Use BlockEdit to edit definition geometry.");

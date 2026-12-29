@@ -7,7 +7,7 @@ type Report=(level:"result"|"info"|"error",message:string)=>void;
 const MAX_FILE_BYTES=32*1024*1024;
 
 export async function importExactNative3dmV2(
-  op:Owner,file:File,eligible:()=>boolean,current:()=>boolean,report:Report,
+  op:Owner,file:File,eligible:()=>boolean,current:()=>boolean,report:Report,onPublished?:()=>void,
 ):Promise<void>{
   if(file.size===0){
     report("error","Exact Rhino .3dm: the selected file is empty.");return;
@@ -32,7 +32,7 @@ export async function importExactNative3dmV2(
   if(!owner||!lease||!current()||op.active()!==owner||
     (expected&&(lease.documentId!==expected.documentId||lease.revision!==expected.revision)))return;
   const receipt=await owner.controller.execute(lease,{type:"import_3dm_document",bytes});
-  if(receipt.kind==="published")report("result","Exact Rhino .3dm: document published to Rust history.");
+  if(receipt.kind==="published"){onPublished?.();report("result","Exact Rhino .3dm: document published to Rust history.");}
   else if(receipt.kind==="rejected")report("error","Exact Rhino .3dm: Rust refused the file ("+receipt.code+"). No geometry changed.");
   else report("error","Exact Rhino .3dm: could not confirm the import. No mesh fallback was used.");
 }

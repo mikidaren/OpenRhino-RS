@@ -32,8 +32,8 @@ export function exactDistanceInputV2(raw:string,units:RhinoUnitSystem="m") {
   return Object.freeze({kind:"distance" as const,start:world(points.from),end:world(points.to)});
 }
 
-export function explicitDistance(raw:string):{from:Point;to:Point;length:number}|null {
-  const points=explicitWorldEndpoints(raw);
+export function explicitDistance(raw:string,units:RhinoUnitSystem="m"): {from:Point;to:Point;length:number}|null {
+  const points=explicitWorldEndpoints(raw,units);
   if(!points)return null;
   const {from,to}=points;
   const length=Math.hypot(to[0]-from[0],to[1]-from[1],to[2]-from[2]);

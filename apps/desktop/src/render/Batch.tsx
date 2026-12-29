@@ -7,7 +7,7 @@ import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
 import type { Scenes } from "../scenes/useScenes";
 import { enabled } from "../scenes/model";
 import { currentEnvironment } from "../viewport/hdri";
-import { fullMeshes, type Context } from "../tomoAsset/workspace";
+import { fullMeshes, releaseProjectionCache, type Context, type ProjectionCache } from "../tomoAsset/workspace";
 import { Studio, start } from "./studio";
 import type { Source } from "./scene";
 import type { Atmosphere } from "./atmosphere";
@@ -41,11 +41,15 @@ async function sequence(
   canvas.style.cssText = `position:fixed;left:-20000px;top:0;width:${w}px;height:${h}px;visibility:hidden`;
   document.body.appendChild(canvas);
   const session = new NativeTrace();
+  const batchAssetCache: ProjectionCache = new Map();
+  let gpu: Awaited<ReturnType<typeof start>> | undefined;
   let output: Studio | undefined;
   try {
+    gpu = await start(canvas);
+    signal.throwIfAborted();
     output = new Studio(
       canvas,
-      await start(canvas),
+      gpu,
       () => undefined,
       (err) => {
         throw Error(err);
@@ -72,18 +76,34 @@ async function sequence(
       let furniture: Source["furniture"];
       if (assets) {
         const hidden = new Set(assets.hidden);
-        for (const [layer, visible] of Object.entries(layers ?? {}))
-          if (visible) hidden.delete(layer);
-          else hidden.add(layer);
+        for (const [layer, visible] of Object.entries(layers ?? {})) {
+          const key = layer.startsWith("tag:") ? layer.slice(4) : layer;
+          if (visible) hidden.delete(key);
+          else hidden.add(key);
+        }
         const ids = new Set(assets.w.instances.filter((i) => !hidden.has(i.layer)).map((i) => i.id));
         await Promise.all([...ids].map((id) => assets.w.load(id)));
         if ([...ids].some((id) => !assets.w.models.has(id))) throw Error(assets.w.message);
-        furniture = fullMeshes({ ...assets, hidden });
+        furniture = fullMeshes({ ...assets, hidden }, batchAssetCache);
       }
-      const visible = JSON.stringify([layers, objects]);
+      const meshHidden = source.hidden.slice();
+      if (enabled(v, "layers") || enabled(v, "objects")) {
+        for (const m of source.meshes) {
+          const objVis = objects?.["item:" + m.id] ?? objects?.[m.id];
+          const layerVis = m.layer ? (layers?.["tag:" + m.layer] ?? layers?.[m.layer]) : undefined;
+          const hidden = layerVis === false || objVis === false;
+          if (hidden) {
+            if (!meshHidden.includes(m.id)) meshHidden.push(m.id);
+          } else if (objVis === true) {
+            const idx = meshHidden.indexOf(m.id);
+            if (idx >= 0) meshHidden.splice(idx, 1);
+          }
+        }
+      }
+      const visible = JSON.stringify([layers, objects, meshHidden]);
       if (visible !== visibility || previous?.length !== furniture?.length ||
           furniture?.some((mesh, i) => mesh !== previous?.[i])) {
-        output.update({ ...source, sceneVisibility: { layers, objects }, furniture });
+        output.update({ ...source, hidden: meshHidden, sceneVisibility: { layers, objects }, furniture });
         visibility = visible;
         previous = furniture;
       }
@@ -99,7 +119,7 @@ async function sequence(
       }
       signal.throwIfAborted();
       output.visible = env.visible;
-      const metres = assets?.unit ?? 1;
+      const metres = source.view ? 1 : (assets?.unit ?? 1);
       output.setAtmosphere(sceneAtmosphere(v, atmosphere), metres);
       output.setFixtures(packFixtures(sceneFixtures(v, lights ?? [])));
       const shot = sceneShot(base, v, w / h);
@@ -124,9 +144,14 @@ async function sequence(
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   } finally {
-    await session.close();
-    output?.dispose();
-    canvas.remove();
+    try {
+      await session.close();
+    } finally {
+      if (output) output.dispose();
+      else gpu?.free();
+      releaseProjectionCache(batchAssetCache);
+      canvas.remove();
+    }
   }
 }
 

@@ -27,7 +27,7 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
       blueprintOpen={layoutMode !== "viewport"}
       language={language}
       profileControl={<>
-          <button type="button" onClick={onRender} aria-pressed={renderActive} style={{background:"#164d51",color:"white",border:0,borderRadius:4,padding:"4px 9px",cursor:"pointer",whiteSpace:"nowrap"}}>TOMO Render</button>
+          <button type="button" onClick={(e) => { onRender?.(); if (e?.detail) e.currentTarget.blur(); }} aria-pressed={renderActive} style={{background:"#164d51",color:"white",border:0,borderRadius:4,padding:"4px 9px",cursor:"pointer",whiteSpace:"nowrap"}}>TOMO Render</button>
           <ViewportProfileSwitch language={language} /></>}
       rightSlot={
         <>
@@ -45,14 +45,14 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
                 menu.style.left=Math.min(event.clientX,window.innerWidth-240)+"px";
                 menu.style.top=event.clientY+"px";
                 menu.showPopover();}:undefined} type="button" className={layoutMode === id && !(renderActive&&id==="viewport") ? "is-active" : ""}
-                onClick={() => chooseWorkspaceLayout(id)}>{label}</button>
+                onClick={(e) => { chooseWorkspaceLayout(id); if (e?.detail) e.currentTarget.blur(); }}>{label}</button>
             ))}
             <dialog ref={d=>d?.setAttribute("popover","auto")} style={{margin:0,position:"fixed",padding:10,borderRadius:8,border:"1px solid #8794a3"}} onClick={e=>e.currentTarget.hidePopover()}>
               <strong>Split</strong> · <button onClick={onRender}>TOMO Render</button>
               <button onClick={()=>chooseWorkspaceLayout("split")}>Blueprint</button>
             </dialog>
           </div>
-          <button type="button" className="menu-right-btn" onClick={stepExport.run}
+          <button type="button" className="menu-right-btn" onClick={(e) => { stepExport.run(); if (e?.detail) e.currentTarget.blur(); }}
             title={stepExport.exact ? "Export selected exact body as STEP AP242" : "Export current geometry as STEP AP214"}>
             <Download size={12} /> STEP
           </button>

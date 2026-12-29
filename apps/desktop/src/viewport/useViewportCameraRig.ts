@@ -8,7 +8,7 @@ import type {ConflictMarker} from "./nativeReviewConflictOverlay";
 import { selectedExactZoomBounds } from "./selectedExactZoomBounds";
 import { committedWorldFitBounds } from "./committedWorldFitBounds";
 import type { KernelViewportV2Binding } from "./kernelReadDisplay";
-import type { PaneState } from "./cameraController";
+import { settleCameraForExactPick, type PaneState } from "./cameraController";
 import { createViewportCameraHistory } from "./viewportCameraActions";
 import { FOUR_PRESETS } from "./constants";
 import type { PaneRect } from "./osnap";
@@ -117,6 +117,8 @@ export function createViewportCameraRig(
     /* Skip the React commit entirely when the pane is already active (the
        common pointerdown/hover case); the ref mirrors the state exactly. */
     if (activePaneRef.current !== preset) {
+      const outgoing = panesRef.current.get(activePaneRef.current);
+      if (outgoing) settleCameraForExactPick(outgoing);
       activePaneRef.current = preset;
       setActivePane(preset);
     }
@@ -129,7 +131,15 @@ export function createViewportCameraRig(
   function exactCommittedFitBox(): THREE.Box3|null {
     const view=exactBinding.current?.view;
     if(!view)return null;
-    if(exactFit?.view!==view)exactFit={view,box:committedWorldFitBounds([...view.caches,...(view.curveCaches??[])])};
+    if(exactFit?.view!==view){
+      const box=committedWorldFitBounds([...view.caches,...(view.curveCaches??[])]);
+      const pts=view.pointCaches??[];
+      if(pts.length){
+        const out=box?box.clone():new THREE.Box3();
+        for(const {point:{x,y,z}} of pts)out.expandByPoint(new THREE.Vector3(x,y,z));
+        exactFit={view,box:out.isEmpty()?null:out};
+      }else exactFit={view,box};
+    }
     const model=exactFit.box,blocks=kernelDisplayRef.current?.nativeBounds(view);return model&&blocks?model.clone().union(blocks):model??blocks??null;
   }
   const assetBounds=(selected=false):THREE.Box3|null=>sceneRef?.current?.userData.assetBounds?.(selected)??null;

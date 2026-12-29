@@ -167,7 +167,7 @@ function exactSelectedGroup(view:KernelReadProjectionV2,entityIds:readonly strin
   if(candidates.length===1)return {group:candidates[0],memberCount:ids.size};
 }
 export function exactGroupInspectorSummaryV2(view:KernelReadProjectionV2|undefined,entityIds:readonly string[],editingId?:string) {
-  const selected=view&&!editingId?exactSelectedGroup(view,entityIds):undefined;
+  const selected=view?exactSelectedGroup(view,entityIds,editingId):undefined;
   if(selected)return {name:selected.group.name,memberCount:selected.memberCount};
 }
 
@@ -194,7 +194,7 @@ export function createExactGroupInteractionV2(){
       context=undefined;notify();
       return [];
     }
-    if(filtered.length!==context.stack.length)context={documentId:context.documentId,stack:filtered};
+    if(filtered.length!==context.stack.length){context={documentId:context.documentId,stack:filtered};notify();}
     return filtered;
   };
   const current=(view:KernelReadProjectionV2|undefined)=>{

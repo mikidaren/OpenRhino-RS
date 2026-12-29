@@ -76,7 +76,7 @@ export interface NativeTomoAIHost {
 const defaults:AgentSettings={mode:"quick",scope:"project",builder:"",supervisor:"",totalTokens:2000000,grants:{text:false,images:false,publicResearch:false,supervisorReview:false,derivedText:false}};
 type Message={role:"user"|"assistant"; text:string};
 function createConversation(){
-  return {catalog:undefined as GoCatalog|undefined,prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],dxfCase:newDxfCaseDraft(),referenceOverlay:undefined as NativeDwgOverlayView|undefined,referenceLoading:"",referenceError:"",messages:[] as Message[],status:undefined as AgentRunStatus|undefined,busy:false,error:"",viewportRendered:false,viewportHidden:false,reviewPicking:false,viewedStage:undefined as StageGhost|undefined,stageMessage:"",progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,floorReview:undefined as RetainedFloorReviewInspection|undefined,floorReviewResult:undefined as RetainedFloorReviewResult|undefined,floorReviewModel:"",listeners:new Set<()=>void>()};
+  return {catalog:undefined as GoCatalog|undefined,prompt:"",settings:{...defaults},attachments:[] as AgentAttachment[],dxfCase:newDxfCaseDraft(),referenceOverlay:undefined as NativeDwgOverlayView|undefined,referenceLoading:"",referenceError:"",messages:[] as Message[],status:undefined as AgentRunStatus|undefined,statusEpoch:0,busy:false,error:"",viewportRendered:false,viewportHidden:false,reviewPicking:false,viewedStage:undefined as StageGhost|undefined,stageMessage:"",progressImage:undefined as FloorProgressImage|undefined,continuation:undefined as SourceContinuationStatus|undefined,floorReview:undefined as RetainedFloorReviewInspection|undefined,floorReviewResult:undefined as RetainedFloorReviewResult|undefined,floorReviewModel:"",listeners:new Set<()=>void>()};
 }
 type Conversation=ReturnType<typeof createConversation>;
 const sessions=new WeakMap<object,Conversation>();
@@ -99,12 +99,14 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   useEffect(()=>{
     if(!available||!["running","preview"].includes(state.status?.state??""))return;
     let stopped=false;
+    let polling=false;
     const timer=setInterval(()=>{
       const currentHost=hostRef.current;
-      if(!currentHost||state.busy||!state.status||!["running","preview"].includes(state.status.state))return;
+      if(!currentHost||polling||state.busy||!state.status||!["running","preview"].includes(state.status.state))return;
       const id=state.status.id;
-      state.busy=true;
-      void currentHost.poll(id).then(status=>{if(!stopped&&state.status?.id===id){const prior=state.status;state.status={...status,...(prior.appendReview?{appendReview:prior.appendReview}:{}),...(prior.previewImage?{previewImage:prior.previewImage}:{}),...(prior.viewportMessage?{viewportMessage:prior.viewportMessage}:{}),...(status.state==="preview"&&!status.sourceConflict&&prior.viewportPreview?{viewportPreview:prior.viewportPreview}:{})};state.referenceOverlay=applyDrawingReferenceProgress(state.referenceOverlay,status.referenceProgress);state.error="";if(prior.state==="running"&&status.state!=="running")state.messages.push({role:"assistant",text:status.message});}},()=>{if(!stopped)state.error="Unable to read run status. No request was repeated.";}).finally(()=>{state.busy=false;notify(state);});
+      const epoch=state.statusEpoch;
+      polling=true;
+      void currentHost.poll(id).then(status=>{if(!stopped&&!state.busy&&state.statusEpoch===epoch&&state.status?.id===id){const prior=state.status;state.status={...status,...(prior.appendReview?{appendReview:prior.appendReview}:{}),...(prior.previewImage?{previewImage:prior.previewImage}:{}),...(prior.viewportMessage?{viewportMessage:prior.viewportMessage}:{}),...(status.state==="preview"&&!status.sourceConflict&&prior.viewportPreview?{viewportPreview:prior.viewportPreview}:{})};state.referenceOverlay=applyDrawingReferenceProgress(state.referenceOverlay,status.referenceProgress);state.error="";if(prior.state==="running"&&status.state!=="running")state.messages.push({role:"assistant",text:status.message});}},()=>{if(!stopped&&!state.busy&&state.statusEpoch===epoch)state.error="Unable to read run status. No request was repeated.";}).finally(()=>{polling=false;notify(state);});
     },1000);
     return()=>{stopped=true;clearInterval(timer);};
   },[available,state,state.status?.state]);
@@ -121,10 +123,11 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
   const append=(attachments:AgentAttachment[])=>{if(attachments.some(a=>a.kind==="dwg"&&!state.attachments.some(old=>old.id===a.id)))state.settings={...state.settings,grants:{...state.settings.grants,images:false,derivedText:false}};if(attachments.some(a=>!state.attachments.some(old=>old.id===a.id)))state.dxfCase=newDxfCaseDraft();state.attachments=[...new Map([...state.attachments,...attachments.map(initializeAttachment)].map(item=>[item.id,item])).values()];notify(state);const newest=[...attachments].reverse().find(a=>a.kind==="dwg"||a.kind==="dxf");if(newest)void showDrawingReference(newest);};
   async function action(operation:()=>Promise<AgentRunStatus>){
     if(state.busy)return;
+    state.statusEpoch++;
     state.busy=true;state.error="";notify(state);
     try{const prior=state.status;const status=await operation();state.status=status.id===prior?.id&&status.state==="completed"&&prior.progressiveProgress?.completed===true&&!status.progressiveProgress?{...status,progressiveProgress:prior.progressiveProgress}:status;state.progressImage=undefined;if(prior?.id!==status.id||status.state==="cancelled"||status.nativeRevision!==undefined)state.viewedStage=undefined;state.viewportRendered=false;state.viewportHidden=false;if(!status.appendReview)state.reviewPicking=false;if(status.state!=="running")state.messages.push({role:"assistant",text:status.message});}
     catch(error){state.error=localHostMessage(error);}
-    finally{state.busy=false;notify(state);}
+    finally{state.statusEpoch++;state.busy=false;notify(state);}
   }
   const progress=state.status?.progressiveProgress,stagedId=state.status?.id,phase=state.status?.state;
   const phaseViewable=state.status?.nativeStatus!=="cancellation_requested"&&(phase==="running"||phase==="preview"||(phase==="completed"&&state.status?.nativeRevision==null));
@@ -203,7 +206,7 @@ export function useNativeTomoAI(project:object,host:NativeTomoAIHost|undefined,s
     hideViewport:()=>{state.viewportHidden=true;state.viewportRendered=false;notify(state);},
     showViewport:()=>{state.viewportHidden=false;state.viewportRendered=false;notify(state);},
     setPrompt:(prompt:string)=>{state.prompt=prompt;notify(state);},
-    removeAttachment:async(id:string)=>{try{await host?.forgetAttachment?.(id);if(state.attachments.some(a=>a.id===id&&a.kind==="dwg"))state.settings={...state.settings,grants:{...state.settings.grants,images:false,derivedText:false}};state.attachments=state.attachments.filter(a=>a.id!==id);state.dxfCase=newDxfCaseDraft();if(state.referenceOverlay?.source.attachment_id===id)state.referenceOverlay=undefined;if(state.referenceLoading===id)state.referenceLoading="";notify(state);}catch{state.error="Attachment removal failed.";notify(state);}},
+    removeAttachment:async(id:string)=>{try{await host?.forgetAttachment?.(id);if(state.attachments.some(a=>a.id===id&&a.kind==="dwg"))state.settings={...state.settings,grants:{...state.settings.grants,images:false,derivedText:false}};state.attachments=state.attachments.filter(a=>a.id!==id);state.dxfCase=newDxfCaseDraft();if(state.referenceOverlay?.source.attachment_id===id)state.referenceOverlay=undefined;if(state.referenceLoading===id){state.referenceLoading="";state.referenceError="";}notify(state);}catch{state.error="Attachment removal failed.";notify(state);}},
     pick:async()=>{try{if(host?.pickAttachments)append(await host.pickAttachments());}catch(error){state.error=localHostMessage(error);notify(state);}},
     drop:async(files:File[])=>{try{if(host?.dropAttachments)append(await host.dropAttachments(files));}catch(error){state.error=localHostMessage(error);notify(state);}},
     send:()=>{if(!host||sendBlocked)return;
@@ -222,23 +225,26 @@ export type NativeTomoAIConversation=ReturnType<typeof useNativeTomoAI>;
 export function NativeTomoAIPanel({conversation:c,language,floorPort}:{conversation:NativeTomoAIConversation;language:AppLanguage;floorPort?:FloorUnderlayPort}){
   const fileInput=useRef<HTMLInputElement>(null);
   const dropFiles=useRef(c.drop);dropFiles.current=c.drop;
-  useEffect(()=>{
-    const input=fileInput.current;if(!input)return;
-    const chosen=()=>{const files=Array.from(input.files??[]);if(files.length)void dropFiles.current(files).finally(()=>{input.value="";});};
-    input.addEventListener("change",chosen);return()=>input.removeEventListener("change",chosen);
-  },[]);
+  const [uploading,setUploading]=useState(0);
   const zh=language==="zh-CN", t=(en:string,cn:string)=>zh?cn:en;
   const {state:s,host}=c;
   const [locateMessage,setLocateMessage]=useState("");
   useEffect(()=>setLocateMessage(""),[s.status?.id,s.status?.sourceConflict]);
   const soleDwg=s.attachments.length===1&&s.attachments[0].kind==="dwg"&&host?.dwgArchitectureAvailable===true;
   const dwgConcept=soleDwg&&s.settings.grants.images;
-  const running=s.status?.state==="running", preview=s.status?.state==="preview", blocked=s.busy||running||preview;
+  const running=s.status?.state==="running", preview=s.status?.state==="preview", blocked=s.busy||running||preview||uploading>0;
+  const blockedRef=useRef(blocked);blockedRef.current=blocked;
+  const runDrop=async(files:File[])=>{if(blockedRef.current||!files.length)return;setUploading(n=>n+1);try{await dropFiles.current(files);}finally{setUploading(n=>Math.max(0,n-1));}};
+  useEffect(()=>{
+    const input=fileInput.current;if(!input)return;
+    const chosen=()=>{const files=Array.from(input.files??[]);if(files.length&&!blockedRef.current){setUploading(n=>n+1);void dropFiles.current(files).finally(()=>{setUploading(n=>Math.max(0,n-1));input.value="";});}else{input.value="";}};
+    input.addEventListener("change",chosen);return()=>input.removeEventListener("change",chosen);
+  },[]);
   const sourceContinuationRelevant=!s.status||s.status.planningOutcome==="schedule_not_ready";
   const retainedReviewRelevant=!s.status||s.status.planningOutcome==="floor_review_incomplete"||!!s.status.progressiveProgress?.preview_sha256&&s.status.progressiveProgress.completed!==true;
   return <section className="native-tomoai" aria-label="TOMOAI" onKeyDown={e=>e.stopPropagation()}
     onDragOver={e=>{if(host?.dropAttachments&&!blocked)e.preventDefault();}}
-    onDrop={e=>{if(host?.dropAttachments&&!blocked){e.preventDefault();e.stopPropagation();void c.drop(Array.from(e.dataTransfer.files));}}}>
+    onDrop={e=>{if(host?.dropAttachments&&!blocked){e.preventDefault();e.stopPropagation();void runDrop(Array.from(e.dataTransfer.files));}}}>
     <div className="native-tomoai__modes" role="group" aria-label={t("Modeling mode","建模模式")}>
       <button type="button" aria-pressed={c.mode==="quick"} disabled={blocked||c.paired} onClick={()=>c.edit({mode:"quick"})}>{t("Quick","快速")}</button>
       <button type="button" aria-pressed={c.mode==="professional"} disabled={blocked||c.paired||!c.professionalAvailable} onClick={()=>c.edit({mode:"professional"})}>{t("Professional","专业")}</button>
@@ -296,7 +302,7 @@ export function NativeTomoAIPanel({conversation:c,language,floorPort}:{conversat
     {c.selectionIssue&&<small role="status">{t("Selected edits require Quick mode, one loose native body, no attachments, and only text permission.","当前选择编辑需要快速模式、一个独立原生实体、不带附件、仅授权文字。")}</small>}
     {c.roleIssue&&<small role="status">{t("Choose a compatible model for each enabled role and image scope.","请选择适用于所启用角色及图像范围的模型。")}</small>}
     {c.drawingIssue&&<small role="status">{attachmentProblemMessage(c.drawingIssue,language)}</small>}
-    <textarea aria-label={t("Modeling prompt","建模要求")} value={s.prompt} disabled={blocked} rows={4} onChange={e=>c.setPrompt(e.target.value)} placeholder={t("Describe what to model or change…","描述要建模或修改的内容…")}/>
+    <textarea aria-label={t("Modeling prompt","建模要求")} value={s.prompt} disabled={blocked} rows={4} onChange={e=>c.setPrompt(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void c.send();}}} placeholder={t("Describe what to model or change…","描述要建模或修改的内容…")}/>
     <div className="native-tomoai__modes"><button type="button" disabled={c.sendBlocked} onClick={()=>void c.send()}>{c.paired?t("Start paired DXF case","开始 DXF 联合建模"):t("Send","发送")}</button>
     <button type="button" disabled={!host||!running||s.busy} onClick={()=>void c.runAction("cancel")}>{t("Stop","停止")}</button></div>
   </section>;

@@ -239,7 +239,11 @@ export function restoreTextures(images: TextureSource[], finishes: FinishRecord[
 async function loadThumbnails(images: LibraryTexture[]) {
   for (const image of images) {
     if (textureLibrary.snapshot().get(image.id) !== image) return;
-    const preview = await previewTexture(image);
-    textureLibrary.updatePreview(image, preview);
+    try {
+      const preview = await previewTexture(image);
+      textureLibrary.updatePreview(image, preview);
+    } catch {
+      /* skip corrupt thumbnail */
+    }
   }
 }

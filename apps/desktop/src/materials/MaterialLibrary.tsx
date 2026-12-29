@@ -36,10 +36,19 @@ const subscribe = (cb: () => void) => {
   };
 };
 let stored: Group[] | undefined;
-const snapshot = (): Group[] => (stored ??= JSON.parse(localStorage.getItem(key) ?? "[]"));
+const snapshot = (): Group[] => {
+  if (stored) return stored;
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    stored = Array.isArray(parsed) ? (parsed as Group[]) : [];
+  } catch {
+    stored = [];
+  }
+  return stored;
+};
 const empty: Group[] = [];
 function write(groups: Group[]) {
-  localStorage.setItem(key, JSON.stringify(groups));
+  try { localStorage.setItem(key, JSON.stringify(groups)); } catch { /* storage unavailable or quota full */ }
   stored = groups;
   listeners.forEach((fn) => fn());
 }

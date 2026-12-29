@@ -56,7 +56,7 @@ export function schedule(levels: Level[], map: Measures = new Map()) {
         if (v == null) sheets++;
         else volume += v;
       }
-      return {
+      return [{
         items,
         values: {
           storey: level.name,
@@ -72,7 +72,7 @@ export function schedule(levels: Level[], map: Measures = new Map()) {
           missing,
           sheets,
         },
-      };
-    }),
+      }];
+    }).flat(),
   );
 }

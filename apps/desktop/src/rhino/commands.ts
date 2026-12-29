@@ -2274,6 +2274,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "Reset", aliases: [], category: "Edit", options: [] }),
   c({ name: "Restore", aliases: [], category: "File", options: [opt("File", "string", "backup.3dm")] }),
   c({ name: "Revert", aliases: [], category: "File", options: [] }),
+  c({ name: "Open", aliases: ["OpenProject"], category: "File", options: [] }),
   c({ name: "Save", aliases: ["SaveProject"], category: "File", options: [] }),
   c({ name: "SaveACopy", aliases: [], category: "File", options: [opt("File", "string", "untitled.3dm")] }),
   c({ name: "SaveAs", aliases: [], category: "File", options: [opt("File", "string", "untitled.3dm")] }),
@@ -2795,16 +2796,18 @@ function resolveCommandToken(
   // optional parameter): keys are the typed alias, values the target command
   // name/token, e.g. { "BB": "Box", "mymove": "Move" }.
   if (customAliases) {
+    const normalizeAliasToken = (raw: string) =>
+      normalizeToken(raw.replace(/^[!_]+/, "").split(/\s+/)[0] ?? "").toLowerCase();
     for (const [alias, target] of Object.entries(customAliases)) {
       if (normalizeToken(alias).toLowerCase() !== t) continue;
-      const targetToken = normalizeToken(target).toLowerCase();
+      const targetToken = normalizeAliasToken(target);
       if (!targetToken || targetToken === t) break;
       const direct = findCatalogSpec(targetToken, context);
       if (direct) return {spec:direct,token:targetToken};
       // One hop through another custom alias, with a loop guard.
       for (const [alias2, target2] of Object.entries(customAliases)) {
         if (normalizeToken(alias2).toLowerCase() !== targetToken) continue;
-        const nextToken = normalizeToken(target2).toLowerCase();
+        const nextToken = normalizeAliasToken(target2);
         const next = findCatalogSpec(nextToken, context);
         if (next) return {spec:next,token:nextToken};
       }
@@ -2859,10 +2862,24 @@ export function resolveCommandInput(
   const explicit = new Set<string>();
 
   if (rawArgs) {
-    const tokens = rawArgs
-      .replace(/\s*=\s*/g, "=")
-      .split(/\s+/)
-      .filter(Boolean);
+    const tokens: string[] = [];
+    let cur = "", quote: string | null = null;
+    for (let i = 0; i < rawArgs.length; i++) {
+      const ch = rawArgs[i]!;
+      if (quote) {
+        if (ch === "\\" && i + 1 < rawArgs.length && (rawArgs[i + 1] === quote || rawArgs[i + 1] === "\\")) { cur += rawArgs[++i]!; }
+        else if (ch === quote) quote = null;
+        else cur += ch;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (/\s/.test(ch)) {
+        if (cur.endsWith("=") || rawArgs.slice(i).trimStart().startsWith("=")) continue;
+        if (cur) { tokens.push(cur); cur = ""; }
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur) tokens.push(cur);
     let positionalFallback = 0;
 
     for (const rawToken of tokens) {

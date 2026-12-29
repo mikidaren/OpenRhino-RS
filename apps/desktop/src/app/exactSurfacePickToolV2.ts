@@ -393,5 +393,5 @@ export function createExactSurfacePickToolV2(ports:Ports){
     }
     await submit(d);return true;
   }
-  return {start,pick,finish,cancel,selectLoft,invalidate};
+  return {start,pick,finish,cancel,selectLoft,invalidate,active:()=>!!pending};
 }

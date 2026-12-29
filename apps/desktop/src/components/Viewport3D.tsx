@@ -609,7 +609,7 @@ export default function Viewport3D({
     paintMarqueeOverlay(marqueeOverlayRef.current, next);
     if (!domOnly) quadFrames.invalidate();
   }
-  const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number } | null>(null);
+  const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number; pointerId?: number } | null>(null);
   const gumballDraggingRef = useRef(false);
   const gumballCopyRef = useRef(false);
   /* Wave P-4H2: camera-orbit flag for dynamic resolution + auxiliary
@@ -1229,7 +1229,7 @@ export default function Viewport3D({
      curves when showDrawing) and also apply as material clipping planes. */
   useEffect(() => {
     syncClippingOverlays({ applyClippingToModel, sceneRef, clipGizmoGroupRef, clippingSectionsGroupRef, clippingPlane, clippingSections, clippingExtent });
-  }, [clippingPlane, clippingSections, result, extraMeshes, extraCurves]);
+  }, [clippingPlane, clippingSections, result, extraMeshes, extraCurves, kernelViewportV2?.view]);
 
   /* PointsOn overlay: white-square grips (+ dashed control polygon) for the
      selected curves / SubDs, rebuilt on data or selection ticks. */
@@ -1288,16 +1288,22 @@ export default function Viewport3D({
   /* ================================================================== */
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
   /* ================================================================== */
+  const lastGumballRevisionRef = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
+    const rev = kernelViewportV2?.view.revision;
+    if (lastGumballRevisionRef.current !== rev) {
+      lastGumballRevisionRef.current = rev;
+      customGumballPivotRef.current = null;
+    }
     syncGumballGeometry({
       g:gumballRef.current,pivot:pivotRef.current,options:optionsRef.current,aids,interactiveSession,
       dragging:gumballDraggingRef.current,resetVersion:gumballResetVersionRef,exactSubGrip:exactSubPickV2&&kernelViewportV2&&!lockedMeshIds.includes(exactSubPickV2.bodyId)&&!hiddenMeshIds.includes(exactSubPickV2.bodyId)
         ?kernelViewportV2.view.caches.filter(c=>c.bodyId===exactSubPickV2.bodyId).map(c=>exactSubGripFrameV2(c,exactSubPickV2))[0]:undefined,customPivot:customGumballPivotRef,
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
-      records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,
+      records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,cplane,
       auxiliaryKey:exactGumballSelectionV2?exactGumballSelectionV2.selection.targets.map(t=>`x:${t.kind}:${t.id}`).join("|"):undefined,
       auxiliaryCanExtrude:!!(kernelViewportV2&&onBeginExactExtrudeV2&&canExactGumballExtrudeV2(exactGumballSelectionV2?.selection)),
-      auxiliaryQuaternion:()=>exactObjectQuaternionV2(exactGumballSelectionV2?.selection),
+      auxiliaryQuaternion:()=>exactObjectQuaternionV2(exactGumballSelectionV2?.selection,id=>kernelDisplayRef.current?.nativeInstanceQuaternionV2(id)),
       auxiliary:()=>{
         if(exactGumballSelectionV2&&kernelViewportV2&&onBeginExactGumballV2){
           const box=kernelDisplayRef.current?.exactGumballTargetsV2(kernelViewportV2.view,exactGumballSelectionV2.selection,
@@ -1319,6 +1325,8 @@ export default function Viewport3D({
     hiddenCurveIds,
     result,
     extraMeshes,
+    extraCurves,
+    cplane,
     aids.gumball,
     aids.gridSnap,
     aids.gridSnapStep,
