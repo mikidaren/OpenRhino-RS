@@ -13,6 +13,7 @@ import type { DetailViewConfig, LayoutSheet, PaperSize } from "../viewport/draft
 export interface LayoutSheetViewProps {
   open: boolean;
   north?: number;
+  source?: import('../sheets/Content').Inputs;
   zh?: boolean;
   sheet: LayoutSheet;
   meshes: TriMeshData[];
@@ -97,6 +98,7 @@ export default function LayoutSheetView({
   curves,
   onSheetChange,
   onClose,
+  source,
   north = 0,
   zh = false,
 }: LayoutSheetViewProps) {
@@ -107,9 +109,9 @@ export default function LayoutSheetView({
     return () => clearLayoutPrint();
   }, [open]);
   if (!open) return null;
-  if (album ?? ("album" in sheet)) {
+  if (album ?? ("album" in sheet || !!source?.view)) {
     return (
-      <Studio sheet={sheet} write={onSheetChange} zh={zh} north={north}
+      <Studio source={source} sheet={sheet} write={onSheetChange} zh={zh} north={north}
         close={onClose} legacy={() => setAlbum(false)} />
     );
   }

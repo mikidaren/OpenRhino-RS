@@ -11,6 +11,11 @@ export type Block = {
   w: number;
   h: number;
   text: string;
+  content?: "section" | "summary" | "structure" | "openings" | "image";
+  plane?: { axis: "x" | "y" | "z"; position: number; flip: boolean };
+  scale?: number;
+  image?: string;
+  offset?: number;
 };
 export type Page = {
   paper: keyof typeof formats;
@@ -92,6 +97,24 @@ function validBlock(b: unknown) {
   return (
     record(b) &&
     typeof b.text === "string" &&
+    (b.content === undefined ||
+      (["section", "summary", "structure", "openings", "image"].includes(
+        String(b.content),
+      ) &&
+        typeof b.content === "string")) &&
+    (b.image === undefined ||
+      (typeof b.image === "string" &&
+        /^data:image\/(jpeg|png);base64,[a-zA-Z0-9+/]+=*$/.test(b.image))) &&
+    (b.scale === undefined ||
+      (typeof b.scale === "number" && scales.includes(b.scale))) &&
+    (b.offset === undefined ||
+      (Number.isSafeInteger(b.offset) && Number(b.offset) >= 0)) &&
+    (b.plane === undefined ||
+      (record(b.plane) &&
+        typeof b.plane.axis === "string" &&
+        ["x", "y", "z"].includes(b.plane.axis) &&
+        Number.isFinite(b.plane.position) &&
+        typeof b.plane.flip === "boolean")) &&
     ["x", "y", "w", "h"].every((k) => Number.isFinite(b[k])) &&
     Number(b.w) > 0 &&
     Number(b.h) > 0

@@ -11,10 +11,13 @@ import {
   type Page,
   type Book,
 } from "./model";
+import { Content, useData, type Inputs } from "./Content";
+import { Insert } from "./Insert";
 import { Paper } from "./Paper";
 import "./studio.css";
 type Snapshot = { book: Book; index: number };
 export function Studio({
+  source,
   sheet,
   write,
   zh,
@@ -22,6 +25,7 @@ export function Studio({
   close,
   legacy,
 }: {
+  source?: Inputs;
   sheet: LayoutSheet & { album?: Book };
   write: (s: LayoutSheet) => void;
   zh: boolean;
@@ -35,6 +39,7 @@ export function Studio({
     pages: [page(1, zh, sheet.date)],
   }));
   const book = sheet.album ?? initial;
+  const data = useData(source, book.pages, zh);
   const [index, select] = useState(0),
     [active, setActive] = useState(-1);
   const i = Math.min(index, book.pages.length - 1),
@@ -184,6 +189,15 @@ export function Studio({
             {t("删除页", "Delete")}
           </button>
         </div>
+        <Insert
+          source={source}
+          data={data}
+          p={p}
+          apply={(patch, j) => {
+            change(patch);
+            setActive(j);
+          }}
+        />
       </aside>
       <svg
         viewBox={`0 0 ${w} ${h}`}
@@ -248,11 +262,7 @@ export function Studio({
                   strokeDasharray="2 1"
                   strokeWidth=".4"
                 />
-                <svg width={b.w} height={b.h}>
-                  <text x="2" y="6" fontSize="4" fill="#222">
-                    {b.text}
-                  </text>
-                </svg>
+                <Content b={b} data={data} scale={p.scale} />
                 {active === j && (
                   <rect
                     data-resize=""
@@ -318,7 +328,55 @@ export function Studio({
         </button>
         {block && (
           <>
-            <input
+            {block.content === "section" && (
+              <select
+                value={block.scale ?? 0}
+                onChange={(e) =>
+                  change({
+                    blocks: p.blocks.map((b, j) =>
+                      j === active
+                        ? { ...b, scale: +e.target.value || undefined }
+                        : b,
+                    ),
+                  })
+                }
+              >
+                <option value="0">{t("跟随图签", "Sheet scale")}</option>
+                {scales.map((n) => (
+                  <option key={n} value={n}>
+                    1:{n}
+                  </option>
+                ))}
+              </select>
+            )}
+            {block.content &&
+              ["structure", "openings", "summary"].includes(block.content) && (
+                <label>
+                  {t("起始行", "First row")}
+                  <input
+                    type="number"
+                    min="1"
+                    value={(block.offset ?? 0) + 1}
+                    onChange={(e) =>
+                      change({
+                        blocks: p.blocks.map((b, j) =>
+                          j === active
+                            ? {
+                                ...b,
+                                offset: Math.max(
+                                  0,
+                                  Math.floor(+e.target.value) - 1,
+                                ),
+                              }
+                            : b,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+              )}
+            <textarea
+              rows={3}
               key={i + "-" + active + block.text}
               defaultValue={block.text}
               onBlur={(e) => {
