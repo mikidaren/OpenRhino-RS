@@ -12,8 +12,18 @@ pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let rebuilt = read_step(&s)?;
     if &rebuilt != body && (charted_solid::planar_hint(body)||charted_solid::oblique_round_hint(body)) {
         let explicit=charted_solid::write(body,schema)?;
-        check(read_step(&explicit)?==*body,"explicit charted STEP must preserve every native record")?;
-        return Ok(explicit);
+        if read_step(&explicit)? == *body { return Ok(explicit); }
+        if charted_solid::planar_hint(body) {
+            // Opt in to a legal named axis convention only after proving the
+            // original charted representation cannot preserve every record.
+            // The reader independently verifies every marked UV endpoint.
+            if let Ok(direct) = charted_solid::write_direct_cross(body,schema) {
+                if read_step(&direct).is_ok_and(|cold| cold == *body) {
+                    return Ok(direct);
+                }
+            }
+        }
+        return Err(err("explicit charted STEP must preserve every native record"));
     }
     if rebuilt!=*body {
         // Keep the original metre/native write route byte-for-byte for all

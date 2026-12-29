@@ -75,12 +75,19 @@ fn placement(origin: [f64; 3], rotation_degrees: f64) -> Result<RigidPlacement> 
     .map_err(err)
 }
 fn certify(
-    mut body: BrepBodyV2,
+    body: BrepBodyV2,
     origin: [f64; 3],
     rotation: f64,
     expected: f64,
 ) -> Result<BrepBodyV2> {
-    body.placement = placement(origin, rotation)?;
+    certify_placed(body, placement(origin, rotation)?, expected)
+}
+fn certify_placed(
+    mut body: BrepBodyV2,
+    frame: RigidPlacement,
+    expected: f64,
+) -> Result<BrepBodyV2> {
+    body.placement = frame;
     validate(&body, T).map_err(err)?;
     let native = measure(&body).map_err(err)?.volume;
     if body.shells.len() != 1
@@ -384,6 +391,25 @@ pub fn build_roof_panel(id: BodyId, spec: &RoofPanelSpec) -> Result<BrepBodyV2> 
             [q.dot(x), q.dot(y)]
         })
         .collect();
+    // Preserve existing single-slope charts. With both slope components,
+    // baking the oblique basis into each vertex separately can round shared
+    // line endpoints differently. Author in a planar roof-local chart and
+    // carry the rigid slope/world orientation once in the placement.
+    if sx != 0. && sy != 0. {
+        let azimuth = placement(spec.origin, spec.rotation_degrees)?;
+        let world_x = azimuth.world_vector(x).map_err(err)?;
+        let world_n = azimuth.world_vector(n).map_err(err)?;
+        let roof_frame = RigidPlacement::try_from(Plane {
+            origin: azimuth.frame().origin,
+            x_axis: world_x,
+            y_axis: world_n.cross(world_x),
+            normal: world_n,
+        }).map_err(err)?;
+        let body = create_extrude_profile(
+            id, &profile(&p, Plane::xy()), -Vec3::unit_z() * spec.thickness, T,
+        ).map_err(err)?;
+        return certify_placed(body, roof_frame, area * up.length() * spec.thickness);
+    }
     let frame = Plane {
         origin: Vec3::zero(),
         x_axis: x,

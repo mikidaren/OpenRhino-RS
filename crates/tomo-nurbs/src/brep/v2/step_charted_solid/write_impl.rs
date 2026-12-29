@@ -3,10 +3,16 @@ fn circ(w: &mut Writer, fr: Plane, r: f64) -> R<u64> {
     let ax = w.axis(fr)?;
     Ok(w.put(format!("CIRCLE('',#{ax},{})", real(r))))
 }
-fn support_out(w: &mut Writer, s: &Surface3D, level: bool,cubic:bool) -> R<u64> {
+fn support_out(w: &mut Writer, s: &Surface3D, level: bool,cubic:bool,direct_uv:bool) -> R<u64> {
     match s {
         Surface3D::Plane { frame } => {
-            let ax = w.axis(*frame)?;
+            let ax = if direct_uv {
+                RigidPlacement::try_from(*frame)?;
+                let o = w.triple("CARTESIAN_POINT", frame.origin)?;
+                let z = w.triple("DIRECTION", frame.normal)?;
+                let x = w.triple("DIRECTION", frame.x_axis)?;
+                w.put(format!("AXIS2_PLACEMENT_3D({},#{o},#{z},#{x})", label(DIRECT_CROSS_UV)?))
+            } else { w.axis(*frame)? };
             Ok(w.put(format!("PLANE('',#{ax})")))
         }
         Surface3D::ExtrudedSurface {
@@ -217,11 +223,16 @@ fn master(w: &mut Writer, e: &Edge,cubic:bool) -> R<u64> {
         )),
     }
 }
-pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
+pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, direct_uv: bool) -> R<String> {
     validate::validate(body, 1e-9)?;
     let cubic=closed_cubic_hint(body);
     if cubic{super::super::super::subd_limit::periodic::certificate(body,1e-9)?;}
-    if planar_hint(body) { certify_planar(body)?; }
+    if planar_hint(body) {
+        let translated = certify_planar(body)?;
+        if direct_uv { check(!translated,"translated planar solids already use their direct-cross chart")?; }
+    } else {
+        check(!direct_uv,"direct-cross UV convention requires a certified planar shell")?;
+    }
     if section_sweep_hint(body) {
         super::super::super::section_sweep::certificate(body, 1e-9)?;
     }
@@ -272,6 +283,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     // this new exact cardinal star profile canonicalize direction zero at
     // emission, not by mutating any geometry or prior exchange profile.
     let cz=|v:Vec3|Vec3::new(if v.x==0.{0.}else{v.x},if v.y==0.{0.}else{v.y},if v.z==0.{0.}else{v.z});
+    let mut direct_count = 0;
     for f in &body.faces {
         let mut authored=f.surface.clone();
         if star {
@@ -282,7 +294,16 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
                 _=>{}
             }
         }
-        let surface = support_out(&mut w, &authored, level,cubic)?;
+        // Emit the convention only for a chart with independently witnessed
+        // raw direct-cross basis and exact persisted endpoint projections.
+        // All previously representable bodies use the unchanged first route.
+        let marked = direct_uv && matches!(&authored, Surface3D::Plane { frame }
+            if frame.normal.cross(frame.x_axis) == frame.y_axis
+            && frame.x_axis.dot(frame.normal) == 0.
+            && frame.y_axis.normalize() != frame.y_axis
+            && authored_line_projection(body,f,*frame));
+        direct_count += usize::from(marked);
+        let surface = support_out(&mut w, &authored, level,cubic,marked)?;
         surfaces.insert(&f.id, surface);
         for id in f.outer_loop.iter().chain(&f.inner_loops) {
             for cid in &loops
@@ -303,6 +324,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             }
         }
     }
+    check(!direct_uv || direct_count > 0,"no independently witnessed direct-cross UV face")?;
     let mut es = HashMap::new();
     for e in &body.edges {
         let m = master(&mut w, e,cubic)?;
