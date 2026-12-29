@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
+    io::{self, Write},
 };
 use tomo_nurbs::brep::v2::{
     command::EntityIdV2,
@@ -19,9 +20,16 @@ use tomo_nurbs::brep::v2::{
 pub const IFC_SOURCE_BUNDLE_SCHEMA: &str = "tomo.ifc-import/1";
 pub const MAX_IFC_SOURCE_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BODIES: usize = 64;
+const MAX_INLINE_SPF_BYTES: usize = 32 * 1024 * 1024;
+// Matches KernelSessionV2's native atomic import and checkpoint record limits,
+// not the number of products that the SPF reader may inspect without editing.
+const MAX_LOCAL_FILE_BODIES: usize = 32_768;
 /// Explicit selected-file exchange uses native document capacity; inline and
 /// web source-bundle admission retain their smaller profile.
-pub const MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES: usize = 128 * 1024 * 1024;
+// A local native checkpoint contains full B-Rep topology for each product,
+// not the much smaller SPF extrusion description. The 12,288-product
+// industrial regression exceeds 128 MiB even with compact /7 history.
+pub const MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES: usize = 512 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum IfcNativeSourceError {
@@ -87,6 +95,12 @@ impl std::fmt::Debug for IfcNativeSource<'_> {
     }
 }
 impl IfcNativeSource<'_> {
+    pub fn body_count(&self) -> usize { self.body_count }
+    pub fn binding(&self) -> &'static str { self.binding }
+    pub fn source_label_sets(&self) -> &[super::IfcSourceLabelSet] { &self.source_label_sets }
+    pub fn editable_geometry_requires_explicit_checkpoint_extraction(&self) -> bool {
+        self.editable_geometry_requires_explicit_checkpoint_extraction
+    }
     pub fn source_format(&self) -> IfcSourceSchema {
         self.source_format
     }
@@ -116,8 +130,8 @@ impl IfcNativeSource<'_> {
     }
 }
 
-fn check_input_len(text: &str) -> Result<()> {
-    if text.is_empty() || text.len() > MAX_IFC4_SPF_BYTES {
+fn check_input_len(text: &str, max_bytes: usize) -> Result<()> {
+    if text.is_empty() || text.len() > max_bytes {
         return Err("IFC SPF input exceeds byte budget or is empty".into());
     }
     Ok(())
@@ -128,7 +142,7 @@ pub fn prepare_ifc4_source<'source>(
     source: impl Into<Cow<'source, str>>,
 ) -> Result<IfcNativeSource<'source>> {
     let source = source.into();
-    check_input_len(&source)?;
+    check_input_len(&source, MAX_INLINE_SPF_BYTES)?;
     let imported = read_ifc4(&source)?;
     certify_source(
         source,
@@ -145,7 +159,7 @@ pub fn prepare_ifc_file_source<'source>(
     source: impl Into<Cow<'source, str>>,
 ) -> Result<IfcNativeSource<'source>> {
     let source = source.into();
-    check_input_len(&source)?;
+    check_input_len(&source, MAX_INLINE_SPF_BYTES)?;
     let (schema, imported) = read_ifc_native_source(&source)?;
     certify_source(
         source,
@@ -162,13 +176,13 @@ pub fn prepare_ifc_local_file_source<'source>(
     source: impl Into<Cow<'source, str>>,
 ) -> Result<IfcNativeSource<'source>> {
     let source = source.into();
-    check_input_len(&source)?;
+    check_input_len(&source, MAX_IFC4_SPF_BYTES)?;
     let (schema, imported) = read_ifc_native_source(&source)?;
     certify_source(
         source,
         schema,
         imported,
-        4096, // existing kernel import_bodies_atomic_at capacity, not the export occurrence count
+        MAX_LOCAL_FILE_BODIES,
         MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES,
     )
 }
@@ -258,17 +272,17 @@ fn certify_source<'source>(
             .or_default()
             .push(opening);
     }
+    let by_id = if opening_hosts.is_empty() {
+        BTreeMap::new()
+    } else {
+        imported.bodies.iter().map(|b| (b.id.0.as_str(), b)).collect()
+    };
     for (id, rows) in opening_hosts {
         let first = rows[0];
         let net = first
             .combined_host_net_volume_m3
             .unwrap_or(first.net_volume_m3);
-        let mut local = imported
-            .bodies
-            .iter()
-            .find(|b| b.id.0 == id)
-            .ok_or("missing IFC net host")?
-            .clone();
+        let mut local = (*by_id.get(id.as_str()).ok_or("missing IFC net host")?).clone();
         local.placement = tomo_nurbs::brep::v2::RigidPlacement::try_from(tomo_geom::Plane::xy())
             .map_err(|_| "invalid host placement")?;
         let actual = tomo_nurbs::brep::v2::measure::measure(&local)
@@ -320,17 +334,17 @@ fn certify_source<'source>(
     }
     let mut session = KernelSessionV2::new("cli-native-ifc-import")?;
     session.import_bodies_atomic_at(0, imported.bodies)?;
-    let checkpoint = session.export_checkpoint_json()?;
-    if checkpoint.len() > max_checkpoint_bytes {
-        return Err("IFC native checkpoint exceeds byte budget".into());
-    }
+    let checkpoint = write_bounded_checkpoint(&session, max_checkpoint_bytes)?;
     let cold = KernelSessionV2::import_checkpoint_json("cli-ifc-cold", &checkpoint)?;
     if cold.revision() != session.revision()
         || cold.history_depths() != session.history_depths()
         || !cold.entities().eq(session.entities())
         || cold.document_graph() != session.document_graph()
-        || cold.export_checkpoint_json()? != checkpoint
     {
+        return Err("IFC native checkpoint failed exact cold roundtrip".into());
+    }
+    drop(session);
+    if !checkpoint_bytes_match(&cold, checkpoint.as_bytes())? {
         return Err("IFC native checkpoint failed exact cold roundtrip".into());
     }
     for id in &ids {
@@ -357,4 +371,75 @@ fn certify_source<'source>(
         binding: "cold_reparse_complete_source_and_checkpoint",
         editable_geometry_requires_explicit_checkpoint_extraction: true,
     })
+}
+
+/// Cap growth while serializing rather than after allocating an arbitrarily
+/// large checkpoint. Rust's growable buffer may otherwise double at its cap.
+fn write_bounded_checkpoint(session: &KernelSessionV2, limit: usize) -> Result<String> {
+    struct Bounded {
+        bytes: Vec<u8>,
+        limit: usize,
+        exceeded: bool,
+    }
+    impl Write for Bounded {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            let Some(end) = self.bytes.len().checked_add(data.len()).filter(|&n| n <= self.limit)
+            else {
+                self.exceeded = true;
+                return Err(io::ErrorKind::FileTooLarge.into());
+            };
+            if end > self.bytes.capacity() {
+                let capacity = self.bytes.capacity().saturating_mul(2).min(self.limit).max(end);
+                self.bytes.try_reserve_exact(capacity - self.bytes.len())
+                    .map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
+            }
+            self.bytes.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Bounded { bytes: Vec::new(), limit, exceeded: false };
+    let result = session.write_checkpoint_json(&mut out);
+    if out.exceeded {
+        return Err("IFC native checkpoint exceeds byte budget".into());
+    }
+    result?;
+    String::from_utf8(out.bytes).map_err(|_| "IFC native checkpoint is not UTF-8".into())
+}
+
+/// Preserve byte-exact cold verification without constructing a second large
+/// checkpoint String. Non-comparison I/O/encoding errors still propagate.
+fn checkpoint_bytes_match(session: &KernelSessionV2, expected: &[u8]) -> Result<bool> {
+    struct Compare<'a> {
+        remaining: &'a [u8],
+        mismatch: bool,
+    }
+    impl Write for Compare<'_> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            match self.remaining.strip_prefix(data) {
+                Some(rest) => {
+                    self.remaining = rest;
+                    Ok(data.len())
+                }
+                None => {
+                    self.mismatch = true;
+                    Err(io::ErrorKind::InvalidData.into())
+                }
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Compare { remaining: expected, mismatch: false };
+    let result = session.write_checkpoint_json(&mut out);
+    if out.mismatch {
+        return Ok(false);
+    }
+    result?;
+    Ok(out.remaining.is_empty())
 }

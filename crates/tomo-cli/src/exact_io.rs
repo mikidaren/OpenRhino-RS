@@ -116,7 +116,11 @@ pub(crate) fn load_checkpoint(path: &Path) -> CliResult<KernelSessionV2> {
 }
 
 pub(crate) fn load_selected_checkpoint(path: &Path) -> CliResult<KernelSessionV2> {
-    import_checkpoint_with_limit(path, MAX_NATIVE_CHECKPOINT_BYTES).map_err(|e| e.to_string())
+    load_selected_checkpoint_with_limit(path, MAX_NATIVE_CHECKPOINT_BYTES)
+}
+
+pub(crate) fn load_selected_checkpoint_with_limit(path: &Path, limit: usize) -> CliResult<KernelSessionV2> {
+    import_checkpoint_with_limit(path, limit).map_err(|e| e.to_string())
 }
 pub(crate) fn flat_render_checkpoint(path: &Path) -> Result<KernelSessionV2, ExactIntakeError> {
     flat_checkpoint_with_limit(path, MAX_EXACT_READ_BYTES)

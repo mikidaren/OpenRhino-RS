@@ -507,6 +507,8 @@ pub struct ExactDxfEntity {
 pub enum ExactDxfDocumentError {
     #[error("invalid DXF document at line {line}: {reason}")]
     Syntax { line: usize, reason: &'static str },
+    #[error("exact DXF exceeds its {limit} indexed group-pair budget")]
+    GroupBudget { limit: usize },
     #[error("missing or unitless DXF $INSUNITS; provide explicit physical units")]
     UnitsRequired,
     #[error("invalid DXF $INSUNITS: {0}")]
@@ -546,6 +548,10 @@ fn syntax(line: usize, reason: &'static str) -> ExactDxfDocumentError {
 // The legacy parser deliberately drops bad code lines and odd terminal pairs.
 // The exact reader uses a separate framed view, without changing that behavior.
 fn exact_text_pairs(input: &str) -> DocResult<Vec<TextPair<'_>>> {
+    exact_text_pairs_bounded(input, usize::MAX)
+}
+
+fn exact_text_pairs_bounded(input: &str, limit: usize) -> DocResult<Vec<TextPair<'_>>> {
     let input = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut lines = input.lines().enumerate();
     let mut pairs = Vec::new();
@@ -563,6 +569,9 @@ fn exact_text_pairs(input: &str) -> DocResult<Vec<TextPair<'_>>> {
         }
         // Comment records do not delimit sections, variables, or entities.
         if code != 999 {
+            if pairs.len() == limit {
+                return Err(ExactDxfDocumentError::GroupBudget { limit });
+            }
             pairs.push(TextPair {
                 code,
                 value: value.trim(),

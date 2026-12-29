@@ -1,12 +1,13 @@
 //! Source-level native curve inspection and atomic geometry-only import.
 use super::ToolArgs;
-use crate::exact_io::{publish_new, read_limited_bytes, MAX_EXACT_READ_BYTES};
+use crate::exact_io::{publish_new, read_limited_bytes, MAX_EXACT_READ_BYTES, MAX_NATIVE_CHECKPOINT_BYTES};
 use crate::scene::CliResult;
+use serde::{Serialize, ser::{SerializeMap, SerializeSeq, Error as _}};
 use serde_json::{json, Value};
 use std::path::Path;
 use tomo_cad::{
     exact_curves::ExactDxfUnitPolicy,
-    exact_dxf_candidate::{prepare_dxf_attributed_review, prepare_reviewed_dxf, prepare_reviewed_dxf_with_source_evidence},
+    exact_dxf_candidate::{prepare_dxf_attributed_review, prepare_reviewed_dxf_local_file, prepare_reviewed_dxf_with_source_evidence_local_file, ReviewedDxfCandidate, ReviewedDxfSourceEvidence},
     exact_dxf_profile::{inspect_exact_dxf_geometry, read_exact_dxf_geometry},
     CadUnits,
 };
@@ -26,10 +27,12 @@ fn units(s: &str) -> CliResult<ExactDxfUnitPolicy> {
         _ => return Err("units must be declared|mm|cm|m|in|ft".into()),
     })
 }
-// Match the native source profile without widening ordinary diagnostic JSON,
-// strict checkpoint serialization or the legacy small source-audit route.
+// Native local file source capacity is independent of small paged responses.
+// Full local receipts and bundles have their own larger carrier limits.
 const MAX_DXF_INSPECTION_SOURCE_BYTES: usize =
     tomo_cad::exact_dxf_profile::MAX_EXACT_DXF_SOURCE_BYTES;
+const MAX_LOCAL_DXF_RECEIPT_BYTES: usize = 256 * 1024 * 1024;
+const MAX_LOCAL_DXF_BUNDLE_BYTES: usize = 512 * 1024 * 1024;
 
 pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(
@@ -42,7 +45,7 @@ pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
         return Err("native .dxf input required".into());
     }
     let paged = a.flag("--record-offset") || a.flag("--curve-offset") || a.flag("--limit");
-    let bytes = read_limited_bytes(a.path, if paged { MAX_DXF_INSPECTION_SOURCE_BYTES } else { MAX_EXACT_READ_BYTES })?;
+    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
     let r = inspect_exact_dxf_geometry(&bytes, units(a.get("--units", "declared"))?)
         .map_err(|e| e.to_string())?;
     let result = if paged {
@@ -54,13 +57,8 @@ pub(crate) fn inspect(args: &[String]) -> CliResult<Value> {
     } else {
         json!({"inspection_only":true,"profile":"exact_curve_geometry","report":r})
     };
-    if serde_json::to_vec(&result)
-        .map_err(|e| e.to_string())?
-        .len()
-        > MAX_EXACT_READ_BYTES
-    {
-        return Err("DXF diagnostic report exceeds budget".into());
-    }
+    crate::write_json_line(DxfLocalOutput::counting(if paged { MAX_EXACT_READ_BYTES } else { MAX_LOCAL_DXF_RECEIPT_BYTES }), &result)
+        .map_err(|_| "DXF diagnostic output exceeds carrier budget; use dxf-prepare-source-pages or a smaller page")?;
     Ok(result)
 }
 fn geometry_page(
@@ -126,7 +124,9 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     let nr = geometry.source_records.len();
     let nc = geometry.curves.len();
     let nl = labels.eligible;
-    let mut files = Vec::new();
+    // Source identity and both traversal reports are validated before any publication.
+    // Keep only the current encoded page; the manifest is the sole commit marker.
+    crate::arch_paths::reserve_packet_directory(out).map_err(|e|e.to_string())?;
     let mut geometry_pages = Vec::new();
     let mut label_pages = Vec::new();
     let mut packet_bytes = 0usize;
@@ -138,7 +138,7 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
         let sha = digest(&data);
         packet_bytes += data.len();
         let entry = json!({"relative_path":name,"sha256":sha,"bytes":data.len()});
-        files.push((name,data));
+        crate::arch_paths::publish_packet_part(out, &name, &data).map_err(|e|e.to_string())?;
         Ok(entry)
     };
     for offset in (0..nr.max(nc).max(1)).step_by(limit) {
@@ -176,8 +176,7 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     });
     let manifest = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
     let manifest_sha256=digest(&manifest);
-    files.push(("index.json".to_owned(),manifest));
-    crate::exact_io::publish_new_directory(out, &files).map_err(|e|e.to_string())?;
+    crate::arch_paths::publish_packet_part(out, "index.json", &manifest).map_err(|e|e.to_string())?;
     Ok(json!({"schema":"tomo.dxf-source-pages-result/1","inspection_only":true,
         "profile":profile,"source_occurrence_geometry":source_occurrence_geometry,
         "source_sha256":source_sha256,"index_sha256":manifest_sha256,"index":"index.json",
@@ -210,34 +209,59 @@ pub(crate) fn label_locators(args: &[String]) -> CliResult<Value> {
 }
 
 pub(crate) fn source_audit(args: &[String]) -> CliResult<Value> {
+    use sha2::{Digest, Sha256};
     use tomo_cad::exact_dxf_profile::source_audit::{
-        inspect_dxf_source_audit, paper_space::inspect_paper_space,
+        inspect_dxf_source_audit, inspect_dxf_source_audit_page,
+        paper_space::{inspect_paper_space, inspect_paper_space_page},
     };
     let a = ToolArgs::new(
         args,
-        &["--units"],
+        &["--units", "--offset", "--limit", "--expect-source-sha256"],
         &["--paper-space"],
-        "kernel dxf-source-audit <drawing.dxf> [--paper-space] [--units declared|mm|cm|m|in|ft]",
+        "kernel dxf-source-audit <drawing.dxf> [--paper-space] [--units declared|mm|cm|m|in|ft] [--offset N --limit N --expect-source-sha256 HEX]",
     )?;
     if crate::scene::extension(a.path) != "dxf" {
         return Err("native .dxf input required".into());
     }
-    let bytes = read_limited_bytes(a.path, 2 * 1024 * 1024)?;
+    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
     let policy = units(a.get("--units", "declared"))?;
-    let result = if a.flag("--paper-space") {
+    let paper = a.flag("--paper-space");
+    let paged = a.flag("--offset") || a.flag("--limit");
+    let source_sha256 = (paged || a.flag("--expect-source-sha256"))
+        .then(|| Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>());
+    if a.flag("--expect-source-sha256")
+        && source_sha256.as_deref() != Some(a.required("--expect-source-sha256")?)
+    {
+        return Err("DXF source SHA-256 mismatch".into());
+    }
+    let mut result = if paged {
+        let offset = a.get("--offset", "0").parse::<usize>()
+            .map_err(|_| "invalid source audit offset")?;
+        let limit = a.get("--limit", "128").parse::<usize>()
+            .map_err(|_| "invalid source audit limit")?;
+        if paper {
+            serde_json::to_value(
+                inspect_paper_space_page(&bytes, policy, offset, limit).map_err(|e| e.to_string())?,
+            )
+        } else {
+            serde_json::to_value(
+                inspect_dxf_source_audit_page(&bytes, policy, offset, limit)
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+    } else if paper {
         serde_json::to_value(inspect_paper_space(&bytes, policy).map_err(|e| e.to_string())?)
     } else {
         serde_json::to_value(inspect_dxf_source_audit(&bytes, policy).map_err(|e| e.to_string())?)
+    }.map_err(|e| e.to_string())?;
+    if paged {
+        result["source_sha256"] = json!(source_sha256);
     }
-    .map_err(|e| e.to_string())?;
-    const MAX_OUTPUT: usize = 8 * 1024 * 1024;
-    if a.flag("--paper-space") {
-        // Count exactly what main writes (pretty JSON and its trailing LF),
-        // before exposing any partial report on stdout.
-        crate::write_json_line(OutputBudget(MAX_OUTPUT), &result).map_err(|e| e.to_string())?;
-    } else if serde_json::to_vec(&result).map_err(|e| e.to_string())?.len() > MAX_OUTPUT {
-        return Err("DXF source audit output exceeds budget".into());
-    }
+    // Count the actual pretty stdout before exposing any partial report.
+    // Bounded response packets do not limit the whole drawing's evidence.
+    crate::write_json_line(OutputBudget(8 * 1024 * 1024), &result).map_err(|e| {
+        format!("{e}; request fewer rows with --offset and --limit")
+    })?;
     Ok(result)
 }
 struct OutputBudget(usize);
@@ -263,7 +287,7 @@ pub(crate) fn inspect_attributed_review(args: &[String]) -> CliResult<Value> {
     let a = ToolArgs::new(args, &["--units"], &[],
         "kernel dxf-inspect-attributed-review <drawing.dxf> [--units declared|mm|cm|m|in|ft]")?;
     if crate::scene::extension(a.path) != "dxf" { return Err("native .dxf input required".into()); }
-    let bytes = read_limited_bytes(a.path, 2 * 1024 * 1024)?;
+    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
     let (report, excluded_blocks, source_audit) =
         tomo_cad::exact_dxf_profile::source_audit::inspect_reviewed_attributed_with_source_evidence(
             &bytes, units(a.get("--units", "declared"))?,
@@ -279,9 +303,8 @@ pub(crate) fn inspect_attributed_review(args: &[String]) -> CliResult<Value> {
         "source_audit":source_audit,
         "excluded_blocks":excluded_blocks
     });
-    if serde_json::to_vec_pretty(&result).map_err(|e|e.to_string())?.len() >= MAX_EXACT_READ_BYTES {
-        return Err("attributed DXF inspection exceeds output budget".into());
-    }
+    crate::write_json_line(DxfLocalOutput::counting(MAX_LOCAL_DXF_RECEIPT_BYTES), &result)
+        .map_err(|_| "attributed DXF diagnostic output exceeds carrier budget; use the local review bundle")?;
     Ok(result)
 }
 pub(crate) fn attributed_review(args: &[String]) -> CliResult<Value> {
@@ -290,7 +313,7 @@ pub(crate) fn attributed_review(args: &[String]) -> CliResult<Value> {
     if crate::scene::extension(a.path) != "dxf" { return Err("native .dxf input required".into()); }
     let out = Path::new(a.required("--out")?);
     if crate::scene::extension(out) != "json" { return Err("attributed DXF review bundle must end in .json".into()); }
-    let source = read_limited_bytes(a.path, 2 * 1024 * 1024)?;
+    let source = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
     publish_reviewed(&source, units(a.get("--units", "declared"))?, out, ReviewMode::Attributed)
 }
 
@@ -324,7 +347,7 @@ pub(crate) fn import(args: &[String]) -> CliResult<Value> {
         }
         .into());
     }
-    let bytes = read_limited_bytes(a.path, if source_evidence{2*1024*1024}else{MAX_EXACT_READ_BYTES})?;
+    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
     let units = units(a.get("--units", "declared"))?;
     if reviewed {
         return publish_reviewed(&bytes, units, out, if source_evidence { ReviewMode::SourceEvidence } else { ReviewMode::GeometryOnly });
@@ -355,7 +378,7 @@ pub(crate) fn import(args: &[String]) -> CliResult<Value> {
     let cp = session
         .export_checkpoint_json()
         .map_err(|e| e.to_string())?;
-    if cp.len() > MAX_EXACT_READ_BYTES {
+    if cp.len() > MAX_NATIVE_CHECKPOINT_BYTES {
         return Err("DXF checkpoint exceeds output budget".into());
     }
     let cold = KernelSessionV2::import_checkpoint_json("native-dxf-cold", &cp)
@@ -366,13 +389,8 @@ pub(crate) fn import(args: &[String]) -> CliResult<Value> {
         return Err("DXF strict cold checkpoint mismatch".into());
     }
     let result = json!({"ok":true,"geometry_only":true,"revision":session.revision(),"checkpoint_out":out,"source_records":report.source_records,"source_insunits":report.source_insunits,"resolved_units":report.resolved_units,"entity_ids":ids,"unreferenced_blocks":report.unreferenced_blocks});
-    if serde_json::to_vec(&result)
-        .map_err(|e| e.to_string())?
-        .len()
-        > MAX_EXACT_READ_BYTES
-    {
-        return Err("DXF import receipt exceeds output budget".into());
-    }
+    crate::write_json_line(DxfLocalOutput::counting(MAX_LOCAL_DXF_RECEIPT_BYTES), &result)
+        .map_err(|_| "DXF import receipt exceeds local carrier budget")?;
     publish_new(out, cp.as_bytes())?;
     Ok(result)
 }
@@ -385,14 +403,14 @@ fn publish_reviewed(
 ) -> CliResult<Value> {
     let evidence = match mode {
         ReviewMode::Attributed => Some(prepare_dxf_attributed_review(bytes, units).map_err(|e| e.to_string())?),
-        ReviewMode::SourceEvidence => Some(prepare_reviewed_dxf_with_source_evidence(bytes, units).map_err(|e| e.to_string())?),
+        ReviewMode::SourceEvidence => Some(prepare_reviewed_dxf_with_source_evidence_local_file(bytes, units).map_err(|e| e.to_string())?),
         ReviewMode::GeometryOnly => None,
     };
     let candidate;
     let (geometry, schema) = match &evidence {
         Some(evidence) => (&evidence.candidate, if mode == ReviewMode::Attributed { ATTRIBUTED_REVIEW_SCHEMA } else { REVIEWED_EVIDENCE_SCHEMA }),
         None => {
-            candidate = prepare_reviewed_dxf(bytes, units).map_err(|e| e.to_string())?;
+            candidate = prepare_reviewed_dxf_local_file(bytes, units).map_err(|e| e.to_string())?;
             (&candidate, candidate.schema)
         }
     };
@@ -405,31 +423,159 @@ fn publish_reviewed(
         "admitted_segments": geometry.entity_ids.len(),
         "excluded_block_records": geometry.excluded_blocks.iter().map(|block| block.records.len()).sum::<usize>(),
     });
-    let mut bundle = serde_json::to_value(geometry).map_err(|e| e.to_string())?;
-    if let Some(evidence) = &evidence {
-        // Explicit local opt-in: the byte-preserved source and lineage are
-        // not on the geometry-only product candidate path.
-        bundle["schema"] = json!(schema);
-        bundle["source_utf8"] = json!(evidence.source_utf8);
-        bundle["source_identity"] = json!("original_utf8_bytes_preserved_local_bundle");
-        bundle["source_audit"] = json!(evidence.source_audit);
-        bundle["exact_traversal_complete"] = json!(evidence.exact_traversal_complete);
-        bundle["native_session_segments_complete"] = json!(geometry.session_omissions.is_empty());
-        bundle["source_bindings"] = json!(evidence.source_bindings);
-    }
     if mode == ReviewMode::Attributed {
-        for value in [&mut result, &mut bundle] {
-            value["review_candidate_only"] = json!(true);
-            value["project_committed"] = json!(false);
-            value["user_confirmation_required"] = json!(true);
-            value["native_geometry_profile"] = json!("attributed_insert_cardinal_v1");
-        }
+        result["review_candidate_only"] = json!(true);
+        result["project_committed"] = json!(false);
+        result["user_confirmation_required"] = json!(true);
+        result["native_geometry_profile"] = json!("attributed_insert_cardinal_v1");
     }
-    let wire = serde_json::to_vec(&bundle).map_err(|e| e.to_string())?;
-    if wire.len() > MAX_EXACT_READ_BYTES {
-        return Err("reviewed partial DXF bundle exceeds output budget".into());
-    }
-    // Preserve one no-clobber atomic publication.
-    publish_new(out, &wire)?;
+    // Write from borrowed native evidence straight to an atomic sibling file.
+    // A 96 MiB source no longer creates a duplicate Value plus a complete JSON Vec.
+    crate::arch_paths::publish_new_file_with(out, |file| {
+        let mut writer = std::io::BufWriter::new(file);
+        let mut bounded = DxfLocalOutput { remaining: MAX_LOCAL_DXF_BUNDLE_BYTES, writer: &mut writer };
+        let written = serde_json::to_writer(&mut bounded, &LocalReviewBundle {
+            geometry, evidence: evidence.as_ref(), schema, attributed: mode == ReviewMode::Attributed
+        });
+        written.map_err(std::io::Error::other)?;
+        std::io::Write::flush(&mut writer)
+    }).map_err(crate::arch_paths::publication_message)?;
     Ok(result)
+}
+
+struct DxfLocalOutput<W> {
+    remaining: usize,
+    writer: W,
+}
+impl DxfLocalOutput<std::io::Sink> {
+    fn counting(remaining: usize) -> Self {
+        Self { remaining, writer: std::io::sink() }
+    }
+}
+impl<W: std::io::Write> std::io::Write for DxfLocalOutput<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.remaining {
+            return Err(std::io::Error::other("DXF local output exceeds carrier budget"));
+        }
+        let n = self.writer.write(bytes)?;
+        self.remaining -= n;
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> { self.writer.flush() }
+}
+
+/// Keep historical serde_json::Value canonical key order without cloning
+/// the source, checkpoint or complete inventory tree. Canonicalize one row
+/// at a time so large reviewed drawings preserve the existing wire contract.
+struct CanonicalRows<'a, T>(&'a [T]);
+impl<T: Serialize> Serialize for CanonicalRows<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut rows = serializer.serialize_seq(Some(self.0.len()))?;
+        for row in self.0 {
+            let canonical = serde_json::to_value(row).map_err(S::Error::custom)?;
+            rows.serialize_element(&canonical)?;
+        }
+        rows.end()
+    }
+}
+
+struct CanonicalAudit<'a>(&'a tomo_cad::exact_dxf_profile::source_audit::DxfSourceAuditV1);
+impl Serialize for CanonicalAudit<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let a = self.0;
+        let mut m = serializer.serialize_map(None)?;
+        m.serialize_entry("attributed_root_inserts", &CanonicalRows(&a.attributed_root_inserts))?;
+        m.serialize_entry("coverage", &a.coverage)?;
+        m.serialize_entry("exact_omitted", &a.exact_omitted)?;
+        m.serialize_entry("exact_profile_complete", &a.exact_profile_complete)?;
+        m.serialize_entry("metres_per_source_unit", &a.metres_per_source_unit)?;
+        m.serialize_entry("other_model_seqend_count", &a.other_model_seqend_count)?;
+        m.serialize_entry("reachable_model_annotations", &CanonicalRows(&a.reachable_model_annotations))?;
+        m.serialize_entry("resolved_units", &a.resolved_units)?;
+        m.serialize_entry("schema", &a.schema)?;
+        m.serialize_entry("source_bytes", &a.source_bytes)?;
+        m.serialize_entry("source_insunits", &a.source_insunits)?;
+        m.end()
+    }
+}
+
+struct LocalReviewBundle<'a, 'source> {
+    geometry: &'a ReviewedDxfCandidate,
+    evidence: Option<&'a ReviewedDxfSourceEvidence<'source>>,
+    schema: &'a str,
+    attributed: bool,
+}
+impl Serialize for LocalReviewBundle<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let g = self.geometry;
+        let mut m = serializer.serialize_map(None)?;
+        m.serialize_entry("checkpoint", &g.checkpoint)?;
+        m.serialize_entry("complete_drawing", &g.complete_drawing)?;
+        m.serialize_entry("entity_ids", &CanonicalRows(&g.entity_ids))?;
+        m.serialize_entry("exact_profile_complete", &g.exact_profile_complete)?;
+        if let Some(e) = self.evidence {
+            m.serialize_entry("exact_traversal_complete", &e.exact_traversal_complete)?;
+        }
+        m.serialize_entry("excluded_blocks", &CanonicalRows(&g.excluded_blocks))?;
+        m.serialize_entry("geometry_only", &g.geometry_only)?;
+        m.serialize_entry("metres_per_source_unit", &g.metres_per_source_unit)?;
+        if self.attributed {
+            m.serialize_entry("native_geometry_profile", "attributed_insert_cardinal_v1")?;
+        }
+        if self.evidence.is_some() {
+            m.serialize_entry("native_session_segments_complete", &g.session_omissions.is_empty())?;
+        }
+        if self.attributed {
+            m.serialize_entry("project_committed", &false)?;
+        }
+        m.serialize_entry("resolved_units", &g.resolved_units)?;
+        if self.attributed {
+            m.serialize_entry("review_candidate_only", &true)?;
+        }
+        m.serialize_entry("revision", &g.revision)?;
+        m.serialize_entry("schema", self.schema)?;
+        m.serialize_entry("session_omissions", &CanonicalRows(&g.session_omissions))?;
+        if let Some(e) = self.evidence {
+            m.serialize_entry("source_audit", &CanonicalAudit(&e.source_audit))?;
+            m.serialize_entry("source_bindings", &CanonicalRows(&e.source_bindings))?;
+        }
+        m.serialize_entry("source_bytes", &g.source_bytes)?;
+        if self.evidence.is_some() {
+            m.serialize_entry("source_identity", "original_utf8_bytes_preserved_local_bundle")?;
+        }
+        m.serialize_entry("source_insunits", &g.source_insunits)?;
+        m.serialize_entry("source_records", &CanonicalRows(&g.source_records))?;
+        m.serialize_entry("source_scope", &g.source_scope)?;
+        if let Some(e) = self.evidence {
+            m.serialize_entry("source_utf8", e.source_utf8)?;
+        }
+        m.serialize_entry("unreferenced_blocks", &g.unreferenced_blocks)?;
+        if self.attributed {
+            m.serialize_entry("user_confirmation_required", &true)?;
+        }
+        m.end()
+    }
+}
+
+#[cfg(test)]
+mod carrier_tests {
+    use super::*;
+    #[test]
+    fn streamed_dxf_candidate_preserves_canonical_value_wire() {
+        let input = b"0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n5\nA0\n8\n0\n10\n1\n20\n2\n11\n3\n21\n4\n0\nTEXT\n5\nB0\n8\n0\n10\n1\n20\n1\n40\n1\n1\nRoom\n0\nENDSEC\n0\nEOF\n";
+        let e = prepare_reviewed_dxf_with_source_evidence_local_file(input, ExactDxfUnitPolicy::RequireInsunits).unwrap();
+        let g = &e.candidate;
+        let geometry = LocalReviewBundle {geometry:g,evidence:None,schema:g.schema,attributed:false};
+        assert_eq!(serde_json::to_vec(&geometry).unwrap(),serde_json::to_vec(&serde_json::to_value(g).unwrap()).unwrap());
+        let mut expected = serde_json::to_value(g).unwrap();
+        expected["schema"] = json!(REVIEWED_EVIDENCE_SCHEMA);
+        expected["source_utf8"] = json!(e.source_utf8);
+        expected["source_identity"] = json!("original_utf8_bytes_preserved_local_bundle");
+        expected["source_audit"] = json!(e.source_audit);
+        expected["exact_traversal_complete"] = json!(e.exact_traversal_complete);
+        expected["native_session_segments_complete"] = json!(g.session_omissions.is_empty());
+        expected["source_bindings"] = json!(e.source_bindings);
+        let evidence = LocalReviewBundle {geometry:g,evidence:Some(&e),schema:REVIEWED_EVIDENCE_SCHEMA,attributed:false};
+        assert_eq!(serde_json::to_vec(&evidence).unwrap(),serde_json::to_vec(&expected).unwrap());
+    }
 }

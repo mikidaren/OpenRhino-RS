@@ -277,15 +277,10 @@ impl Relations {
     fn index(d: &SpfDocument) -> R<Self> {
         let mut by_child = BTreeMap::new();
         let mut legacy_label_relations = BTreeMap::<usize, Vec<usize>>::new();
-        let mut count = 0;
         let mut extra_members = 0;
         for (&n, r) in &d.rows {
             if !r.keyword.starts_with("IFCREL") {
                 continue;
-            }
-            count += 1;
-            if count > MAX_OBJECTS {
-                return Err(Ifc4Error::ResourceLimit);
             }
             let Some(kind) = [
                 RelationKind::Aggregates,
@@ -1050,6 +1045,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
     }
     let mut openings = Vec::new();
     let mut opening_rows = BTreeMap::new();
+    let mut opening_host_indices = Vec::new();
     let mut host_cuts = BTreeMap::<usize, (BrepBodyV2, Vec<usize>)>::new();
     for (&n, r) in &d.rows {
         if r.keyword != "IFCOPENINGELEMENT" {
@@ -1116,6 +1112,7 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
             .1
             .push(openings.len());
         opening_rows.insert(n, openings.len());
+        opening_host_indices.push(i);
         openings.push(Ifc4OpeningBinding {
             opening_uuid,
             name,
@@ -1166,13 +1163,11 @@ fn read_document(d: SpfDocument, workbench: bool) -> R<Ifc4Import> {
         }
         let (relation_uuid, opening_row) =
             relations.consume(&d, &mut u, &mut ids, RelationKind::Fills, product)?;
-        let opening = openings
-            .get_mut(*opening_rows.get(&opening_row).ok_or_else(bad)?)
-            .ok_or_else(bad)?;
+        let opening_index = *opening_rows.get(&opening_row).ok_or_else(bad)?;
+        let opening = openings.get_mut(opening_index).ok_or_else(bad)?;
         let fill = occurrences.get(index).ok_or_else(bad)?;
         let host = occurrences
-            .iter()
-            .find(|o| o.uuid == opening.host_uuid)
+            .get(opening_host_indices[opening_index])
             .ok_or_else(bad)?;
         if legacy
             || opening.filling.is_some()

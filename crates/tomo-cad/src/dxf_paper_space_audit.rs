@@ -35,15 +35,51 @@ fn is_layout_block(block: &str) -> bool {
         .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
 }
 
+#[derive(Debug, Serialize)]
+pub struct PaperSpaceSourceAuditPage {
+    pub schema: &'static str,
+    pub page_offset: usize,
+    pub page_limit: usize,
+    pub record_count: usize,
+    pub next_offset: Option<usize>,
+    pub report: PaperSpaceSourceAudit,
+}
+
 /// Inspect each physical source record exactly once, never each instance.
 /// Without explicit layout markers or a named layout block, do not guess a
 /// layout from an owner ID or a viewport. Never return model-space geometry.
 pub fn inspect_paper_space(input: &[u8], policy: ExactDxfUnitPolicy) -> A<PaperSpaceSourceAudit> {
-    if input.len() > MAX_AUDIT_BYTES {
-        return Err(DxfSourceAuditError::Limit);
-    }
+    inspect_window(input, policy, Window::ALL).map(|(report, _)| report)
+}
+
+/// Return an ordered page of exact source records. The entire source is
+/// validated even when only the first page is requested.
+pub fn inspect_paper_space_page(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+) -> A<PaperSpaceSourceAuditPage> {
+    let window = Window::new(offset, limit)?;
+    let (report, record_count) = inspect_window(input, policy, window)?;
+    Ok(PaperSpaceSourceAuditPage {
+        schema: "tomo.dxf.paper-space-source-page/1",
+        page_offset: offset,
+        page_limit: limit,
+        record_count,
+        next_offset: window.next(record_count),
+        report,
+    })
+}
+
+fn inspect_window(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    window: Window,
+) -> A<(PaperSpaceSourceAudit, usize)> {
+    check_input(input)?;
     let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
-    let pairs = exact_text_pairs(text).map_err(ExactDxfProfileError::from)?;
+    let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;
     let (drawing_insunits, drawing_units) = checked_header(
         text,
@@ -53,9 +89,13 @@ pub fn inspect_paper_space(input: &[u8], policy: ExactDxfUnitPolicy) -> A<PaperS
     let lines: Vec<_> = text.lines().collect();
     let mut result = Vec::new();
     let mut names = BTreeSet::new();
-    let mut field_count = 0usize;
-    let mut repeated_block_bytes = 0usize;
-    for section in ["BLOCKS", "ENTITIES"] {
+    let mut retained = RetainedEvidence::default();
+    let mut record_count = 0;
+    let mut ordered_sections = ["BLOCKS", "ENTITIES"];
+    ordered_sections.sort_by_key(|section| {
+        sections.get(section).and_then(|rows| rows.first()).map_or(usize::MAX, |row| row.line)
+    });
+    for section in ordered_sections {
         let mut block: Option<String> = None;
         let mut in_paper_block = false;
         for (marker, raw) in records(sections.get(section).copied().unwrap_or_default())? {
@@ -108,40 +148,38 @@ pub fn inspect_paper_space(input: &[u8], policy: ExactDxfUnitPolicy) -> A<PaperS
             if block.is_none() && flag != Some(1) && paper_layout != Some(true) {
                 continue;
             }
-            field_count = field_count.saturating_add(raw.len());
-            repeated_block_bytes =
-                repeated_block_bytes.saturating_add(block.as_ref().map_or(0, String::len));
-            if result.len() >= MAX_EVIDENCE_ROWS
-                || field_count > 32768
-                || repeated_block_bytes > MAX_AUDIT_BYTES
-            {
-                return Err(DxfSourceAuditError::Limit);
+            let handle = one(&f, 5, line)?
+                .map(|v| canonical_handle(v, line))
+                .transpose()?;
+            let layer = name(&f, 8, line, Some("0"))?;
+            if window.keeps(record_count) {
+                retained.charge(raw_payload_charge(raw, &lines)?)?;
+                retained.charge(block.as_ref().map_or(0, String::len))?;
+                retained.charge(layer.len() + layout.as_ref().map_or(0, String::len))?;
+                result.push(PaperSourceRecord {
+                    line,
+                    kind: marker.value.to_owned(),
+                    handle,
+                    section,
+                    block: block.clone(),
+                    paper_flag: flag,
+                    layout,
+                    layer,
+                    fields: raw_fields(raw, &lines)?,
+                });
             }
-            result.push(PaperSourceRecord {
-                line,
-                kind: marker.value.to_owned(),
-                handle: one(&f, 5, line)?
-                    .map(|v| canonical_handle(v, line))
-                    .transpose()?,
-                section,
-                block: block.clone(),
-                paper_flag: flag,
-                layout,
-                layer: name(&f, 8, line, Some("0"))?,
-                fields: raw_fields(raw, &lines)?,
-            });
+            record_count += 1;
         }
         if block.is_some() {
             return Err(bad(lines.len(), "missing ENDBLK"));
         }
     }
-    result.sort_by_key(|row| row.line);
-    Ok(PaperSpaceSourceAudit {
+    Ok((PaperSpaceSourceAudit {
         schema: "tomo.dxf.paper-space-source/1",
         coverage: "physical_rows_in_named_paper_space_blocks_and_explicit_paper_entities_only",
         source_bytes: input.len(),
         drawing_insunits,
         drawing_units,
         records: result,
-    })
+    }, record_count))
 }

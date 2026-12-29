@@ -523,10 +523,7 @@ fn collect_dxf_label_locators(
     }
     let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
     let lines: Vec<_> = text.lines().collect();
-    let pairs = exact_text_pairs(text)?;
-    if pairs.len() > CAP * 16 {
-        return Err(ExactDxfProfileError::Limit);
-    }
+    let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;
     let header = sections.get("HEADER").copied().unwrap_or_default();
     let source_insunits = document_insunits(header)?;

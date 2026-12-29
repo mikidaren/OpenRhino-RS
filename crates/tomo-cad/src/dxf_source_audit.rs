@@ -8,10 +8,59 @@ use crate::model::{
     drawing_annotations, drawing_standard_fields, CadAnnotation, CadError, CadUnits,
 };
 
-const MAX_AUDIT_BYTES: usize = 2 * 1024 * 1024;
-const MAX_EVIDENCE_ROWS: usize = 512;
-const MAX_EXPANDED_ANNOTATION_BYTES: usize = 2 * 1024 * 1024;
-const MAX_ATTRIBUTES_PER_INSERT: usize = 64;
+use std::collections::{HashMap, HashSet};
+
+// A single source is bounded by the exact input budget, but repeated block
+// occurrences can amplify retained evidence. Limit owned output, not the
+// number of valid rows a caller can access through pages.
+const MAX_RETAINED_EVIDENCE_BYTES: usize = 384 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+struct Window {
+    offset: usize,
+    limit: usize,
+}
+
+impl Window {
+    const ALL: Self = Self { offset: 0, limit: usize::MAX };
+
+    fn new(offset: usize, limit: usize) -> A<Self> {
+        if limit == 0 {
+            return Err(DxfSourceAuditError::EmptyPage);
+        }
+        Ok(Self { offset, limit })
+    }
+
+    fn keeps(self, index: usize) -> bool {
+        index.checked_sub(self.offset).is_some_and(|i| i < self.limit)
+    }
+
+    fn next(self, eligible: usize) -> Option<usize> {
+        let end = self.offset.checked_add(self.limit)?;
+        (end < eligible).then_some(end)
+    }
+}
+
+#[derive(Default)]
+struct RetainedEvidence(usize);
+
+impl RetainedEvidence {
+    fn charge(&mut self, bytes: usize) -> A<()> {
+        self.0 = self.0.saturating_add(bytes);
+        if self.0 > MAX_RETAINED_EVIDENCE_BYTES {
+            return Err(DxfSourceAuditError::Limit);
+        }
+        Ok(())
+    }
+}
+
+fn check_input(input: &[u8]) -> A<()> {
+    if input.len() > MAX_EXACT_DXF_SOURCE_BYTES {
+        return Err(DxfSourceAuditError::Exact(ExactDxfProfileError::Limit));
+    }
+    Ok(())
+}
+
 
 #[derive(Debug, thiserror::Error)]
 pub enum DxfSourceAuditError {
@@ -21,8 +70,10 @@ pub enum DxfSourceAuditError {
     Annotation(#[from] CadError),
     #[error("source audit record on line {line}: {reason}")]
     Invalid { line: usize, reason: &'static str },
-    #[error("source audit exceeds evidence budget")]
+    #[error("source audit exceeds retained evidence budget; request fewer rows")]
     Limit,
+    #[error("source audit page limit must be positive")]
+    EmptyPage,
 }
 
 type A<T> = Result<T, DxfSourceAuditError>;
@@ -77,7 +128,7 @@ pub struct DxfSourceAuditV1 {
     pub coverage: &'static str,
 }
 
-pub(super) fn canonical_handle(raw: &str, line: usize) -> A<String> {
+fn handle_number(raw: &str, line: usize) -> A<u64> {
     if raw.is_empty() || raw.len() > 16 || !raw.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(bad(line, "invalid handle"));
     }
@@ -85,7 +136,10 @@ pub(super) fn canonical_handle(raw: &str, line: usize) -> A<String> {
     if n == 0 {
         return Err(bad(line, "zero handle"));
     }
-    Ok(format!("{n:X}"))
+    Ok(n)
+}
+pub(super) fn canonical_handle(raw: &str, line: usize) -> A<String> {
+    Ok(format!("{:X}", handle_number(raw, line)?))
 }
 fn one<'a>(f: &'a [Field], code: i32, line: usize) -> A<Option<&'a str>> {
     scalar(f, code).map_err(|_| bad(line, "duplicate scalar group"))
@@ -172,9 +226,6 @@ fn sequence_impl(
         if ar.value != "ATTRIB" {
             break;
         }
-        if attributes.len() == MAX_ATTRIBUTES_PER_INSERT {
-            return Err(DxfSourceAuditError::Limit);
-        }
         let af = exact_fields(a_raw, ar.line)?;
         if !model_scope(&af, ar.line)? {
             return Err(bad(ar.line, "ATTRIB scope differs from root INSERT"));
@@ -243,11 +294,45 @@ fn sequence_impl(
     ))
 }
 
+/// One window into each evidence stream, retaining source ordinals, original
+/// raw fields and global counts. Use the same immutable input for every page.
+#[derive(Debug, Serialize)]
+pub struct DxfSourceAuditPage {
+    pub schema: &'static str,
+    pub page_offset: usize,
+    pub page_limit: usize,
+    pub attributed_insert_count: usize,
+    pub reachable_annotation_count: usize,
+    pub next_offset: Option<usize>,
+    pub report: DxfSourceAuditV1,
+}
+
+pub fn inspect_dxf_source_audit_page(
+    input: &[u8],
+    policy: ExactDxfUnitPolicy,
+    offset: usize,
+    limit: usize,
+) -> A<DxfSourceAuditPage> {
+    let window = Window::new(offset, limit)?;
+    check_input(input)?;
+    let mut report = inspect_exact_dxf_geometry(input, policy)?;
+    report.curves = Vec::new(); // the source ledger only needs dispositions
+    let (report, inserts, annotations) = audit_window(input, &report, window)?;
+    Ok(DxfSourceAuditPage {
+        schema: "tomo.dxf.source-audit-page/1",
+        page_offset: offset,
+        page_limit: limit,
+        attributed_insert_count: inserts,
+        reachable_annotation_count: annotations,
+        next_offset: window.next(inserts.max(annotations)),
+        report,
+    })
+}
+
 pub fn inspect_dxf_source_audit(input: &[u8], policy: ExactDxfUnitPolicy) -> A<DxfSourceAuditV1> {
-    if input.len() > MAX_AUDIT_BYTES {
-        return Err(DxfSourceAuditError::Limit);
-    }
-    let report = inspect_exact_dxf_geometry(input, policy)?;
+    check_input(input)?;
+    let mut report = inspect_exact_dxf_geometry(input, policy)?;
+    report.curves = Vec::new();
     audit_from_report(input, &report)
 }
 
@@ -261,9 +346,7 @@ pub fn inspect_reviewed_with_source_evidence(
     Vec<ExactDxfExcludedBlock>,
     DxfSourceAuditV1,
 )> {
-    if input.len() > MAX_AUDIT_BYTES {
-        return Err(DxfSourceAuditError::Limit);
-    }
+    check_input(input)?;
     let (report, excluded) = inspect_exact_dxf_for_review(input, policy)?;
     let audit = audit_from_report(input, &report)?;
     Ok((report, excluded, audit))
@@ -278,47 +361,69 @@ pub fn inspect_reviewed_attributed_with_source_evidence(
     Vec<ExactDxfExcludedBlock>,
     DxfSourceAuditV1,
 )> {
-    if input.len() > MAX_AUDIT_BYTES {
-        return Err(DxfSourceAuditError::Limit);
-    }
-    let old = inspect_exact_dxf_geometry(input, policy)?;
-    let evidence = audit_from_report(input, &old)?;
-    let (report, excluded) =
-        inspect_profile(input, policy, true, &evidence.attributed_root_inserts)?;
+    check_input(input)?;
+    let inserts = {
+        let mut old = inspect_exact_dxf_geometry(input, policy)?;
+        old.curves = Vec::new();
+        audit_from_report(input, &old)?.attributed_root_inserts
+    };
+    let (report, excluded) = inspect_profile(input, policy, true, &inserts)?;
     let audit = audit_from_report(input, &report)?;
     Ok((report, excluded, audit))
 }
 fn audit_from_report(input: &[u8], report: &ExactDxfProfileReport) -> A<DxfSourceAuditV1> {
+    audit_window(input, report, Window::ALL).map(|(report, _, _)| report)
+}
+
+fn is_annotation(kind: &str) -> bool {
+    matches!(kind, "TEXT" | "MTEXT" | "DIMENSION" | "LEADER")
+}
+
+fn raw_payload_charge(raw: &[TextPair<'_>], lines: &[&str]) -> A<usize> {
+    raw.iter().try_fold(0usize, |size, p| {
+        let value = lines.get(p.line).ok_or_else(|| bad(p.line, "missing raw value"))?;
+        Ok(size.saturating_add(value.len()).saturating_add(std::mem::size_of::<Field>()))
+    })
+}
+
+fn audit_window(
+    input: &[u8],
+    report: &ExactDxfProfileReport,
+    window: Window,
+) -> A<(DxfSourceAuditV1, usize, usize)> {
     let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
     let lines: Vec<_> = text.lines().collect();
-    let pairs = exact_text_pairs(text).map_err(ExactDxfProfileError::from)?;
+    let pairs = profile_text_pairs(text)?;
     let ss = sections(&pairs)?;
     let roots = records(ss["ENTITIES"])?;
     let blocks = records(ss.get("BLOCKS").copied().unwrap_or_default())?;
-    let mut by_line = BTreeMap::new();
-    let mut known_handles = BTreeMap::new();
-    let mut block: Option<String> = None;
+    let mut annotations_by_line = HashMap::new();
+    let mut known_handles = HashSet::new();
+    let mut block: Option<std::sync::Arc<str>> = None;
     for (rows, in_blocks) in [(&roots, false), (&blocks, true)] {
         for (r, raw) in rows.iter().copied() {
             let f = exact_fields(raw, r.line)?;
             if in_blocks && r.value == "BLOCK" {
-                block = Some(name(&f, 2, r.line, None)?);
+                block = Some(name(&f, 2, r.line, None)?.into());
             }
             if let Some(h) = one(&f, 5, r.line)? {
-                let h = canonical_handle(h, r.line)?;
-                if known_handles.insert(h, r.line).is_some() {
+                let h = handle_number(h, r.line)?;
+                if !known_handles.insert(h) {
                     return Err(bad(r.line, "duplicate authored handle"));
                 }
             }
-            if by_line.insert(r.line, ((r, raw), block.clone())).is_some() {
-                return Err(bad(r.line, "duplicate physical record"));
+            if is_annotation(r.value) {
+                annotations_by_line.insert(r.line, ((r, raw), block.clone()));
             }
             if in_blocks && r.value == "ENDBLK" {
                 block = None;
             }
         }
     }
+    drop(known_handles);
+    let mut retained = RetainedEvidence::default();
     let mut attributed_root_inserts = Vec::new();
+    let mut attributed_insert_count = 0;
     let mut other_model_seqend_count = 0usize;
     let mut i = 0;
     while let Some((r, raw)) = roots.get(i).copied() {
@@ -332,10 +437,13 @@ fn audit_from_report(input: &[u8], report: &ExactDxfProfileReport) -> A<DxfSourc
                 integer(&f, 66, Some(0)).map_err(|_| bad(r.line, "invalid attribute flag"))?;
             if flag == 1 {
                 let (insert, next) = sequence(&roots, i, &lines)?;
-                attributed_root_inserts.push(insert);
-                if attributed_root_inserts.len() > MAX_EVIDENCE_ROWS {
-                    return Err(DxfSourceAuditError::Limit);
+                if window.keeps(attributed_insert_count) {
+                    for (_, fields) in &roots[i..next] {
+                        retained.charge(raw_payload_charge(fields, &lines)?)?;
+                    }
+                    attributed_root_inserts.push(insert);
                 }
+                attributed_insert_count += 1;
                 i = next;
                 continue;
             }
@@ -352,29 +460,17 @@ fn audit_from_report(input: &[u8], report: &ExactDxfProfileReport) -> A<DxfSourc
         i += 1;
     }
     let mut reachable_model_annotations = Vec::new();
-    let mut expanded_annotation_bytes = 0usize;
+    let mut reachable_annotation_count = 0;
     for row in &report.source_records {
-        if !matches!(row.kind.as_str(), "TEXT" | "MTEXT" | "DIMENSION" | "LEADER") {
+        if !is_annotation(&row.kind) {
             continue;
         }
-        let ((r, raw), block) = by_line
+        let ((r, raw), block) = annotations_by_line
             .get(&row.line)
             .ok_or_else(|| bad(row.line, "unmatched exact report line"))?;
         let f = exact_fields(raw, r.line)?;
         if !model_scope(&f, r.line)? {
             continue;
-        }
-        let charge = raw
-            .iter()
-            .try_fold(0usize, |n, p| {
-                n.checked_add(lines.get(p.line)?.len().checked_add(32)?)
-            })
-            .ok_or(DxfSourceAuditError::Limit)?;
-        expanded_annotation_bytes = expanded_annotation_bytes
-            .checked_add(charge)
-            .ok_or(DxfSourceAuditError::Limit)?;
-        if expanded_annotation_bytes > MAX_EXPANDED_ANNOTATION_BYTES {
-            return Err(DxfSourceAuditError::Limit);
         }
         if row.kind == "DIMENSION" {
             for k in [1, 42, 70] {
@@ -427,7 +523,7 @@ fn audit_from_report(input: &[u8], report: &ExactDxfProfileReport) -> A<DxfSourc
             ),
         ];
         if let Some(b) = block {
-            tokens.extend([(0, "BLOCK".into()), (2, b.clone())]);
+            tokens.extend([(0, "BLOCK".into()), (2, b.to_string())]);
         }
         tokens.push((0, r.value.into()));
         tokens.extend(normalized_annotation_fields(raw, &lines)?);
@@ -442,19 +538,24 @@ fn audit_from_report(input: &[u8], report: &ExactDxfProfileReport) -> A<DxfSourc
         let mut annotation = parsed
             .pop()
             .ok_or_else(|| bad(r.line, "missing annotation"))?;
-        annotation.fields = raw_fields(raw, &lines)?;
-        reachable_model_annotations.push(ReachableAnnotation {
-            source,
-            occurrence_path: path,
-            exact_ordinal: row.ordinal,
-            effective_layer: row.layer.clone(),
-            annotation,
-        });
-        if reachable_model_annotations.len() > MAX_EVIDENCE_ROWS {
-            return Err(DxfSourceAuditError::Limit);
+        if window.keeps(reachable_annotation_count) {
+            // Typed TEXT/MTEXT can retain raw and display text in addition
+            // to authored fields. Account for all three before retaining it.
+            retained.charge(raw_payload_charge(raw, &lines)?.saturating_mul(3))?;
+            retained.charge(block.as_ref().map_or(0, |b| b.len()))?;
+            retained.charge(row.layer.len().saturating_add(path.len() * 48))?;
+            annotation.fields = raw_fields(raw, &lines)?;
+            reachable_model_annotations.push(ReachableAnnotation {
+                source,
+                occurrence_path: path,
+                exact_ordinal: row.ordinal,
+                effective_layer: row.layer.clone(),
+                annotation,
+            });
         }
+        reachable_annotation_count += 1;
     }
-    Ok(DxfSourceAuditV1 {
+    Ok((DxfSourceAuditV1 {
         schema: "tomo.dxf.source-audit/1",
         source_bytes: input.len(),
         source_insunits: report.source_insunits,
@@ -471,5 +572,5 @@ fn audit_from_report(input: &[u8], report: &ExactDxfProfileReport) -> A<DxfSourc
         reachable_model_annotations,
         coverage:
             "root_model_attributed_inserts_and_annotations_reached_by_exact_v1_traversal_only",
-    })
+    }, attributed_insert_count, reachable_annotation_count))
 }

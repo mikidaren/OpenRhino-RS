@@ -889,7 +889,7 @@ mod tests {
             );
         }
 
-        let oversized = " ".repeat(32 * 1024 * 1024 + 1);
+        let oversized = " ".repeat(super::super::MAX_IFC4_SPF_BYTES + 1);
         assert!(matches!(
             super::super::read_ifc4(&oversized),
             Err(super::super::Ifc4Error::ResourceLimit)

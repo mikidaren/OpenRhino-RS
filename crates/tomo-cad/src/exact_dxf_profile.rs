@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 // Shared bounded native source-inspection capacity. The local paged carrier
 // retains all rows; individual response/strict checkpoint limits are separate.
 const CAP: usize = 400_000;
-pub const MAX_EXACT_DXF_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_EXACT_DXF_SOURCE_BYTES: usize = 96 * 1024 * 1024;
 const BYTES: usize = MAX_EXACT_DXF_SOURCE_BYTES;
+const MAX_PROFILE_GROUPS: usize = CAP * 16;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExactDxfProfileError {
@@ -30,6 +31,15 @@ pub enum ExactDxfProfileError {
     Incomplete(usize),
 }
 type P<T> = Result<T, ExactDxfProfileError>;
+
+// Enforce the existing index budget during framing, rather than growing the
+// entire group-pair table for a packed/malformed input before checking it.
+fn profile_text_pairs(text: &str) -> P<Vec<TextPair<'_>>> {
+    exact_text_pairs_bounded(text, MAX_PROFILE_GROUPS).map_err(|error| match error {
+        ExactDxfDocumentError::GroupBudget { .. } => ExactDxfProfileError::Limit,
+        other => other.into(),
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SourceDisposition {
@@ -896,10 +906,7 @@ fn inspect_profile_impl(
         return Err(ExactDxfProfileError::Limit);
     }
     let text = std::str::from_utf8(input).map_err(|_| ExactDxfProfileError::Encoding)?;
-    let pairs = exact_text_pairs(text)?;
-    if pairs.len() > CAP * 16 {
-        return Err(ExactDxfProfileError::Limit);
-    }
+    let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;
     let header = sections.get("HEADER").copied().unwrap_or_default();
     let (source_insunits, resolved_units) = checked_header(text, header, policy)?;

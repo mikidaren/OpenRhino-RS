@@ -287,7 +287,9 @@ fn dwg_native_duplicate_handles_empty_layer_name_and_unbounded_input_rejected() 
     );
     let layer = layer_record(v, "");
     assert!(read_plain_dwg_records(v, DwgUnits::Metres, &[rec(16, &layer)]).is_err());
-    let refs = (1..=32769).map(|h| rec(h, &[])).collect::<Vec<_>>();
+    let refs = (1..=MAX_LOGICAL_RECORDS as u64 + 1)
+        .map(|h| rec(h, &[]))
+        .collect::<Vec<_>>();
     assert_eq!(
         read_plain_dwg_records(v, DwgUnits::Metres, &refs),
         Err(DwgNativeError::ResourceLimit)

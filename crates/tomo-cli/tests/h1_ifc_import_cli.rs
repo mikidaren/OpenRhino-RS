@@ -1011,9 +1011,9 @@ fn cad2bim_shared_native_block_over_old_export_limit() {
     shared_native_ifc_capacity(36);
 }
 #[test]
-#[ignore = "actual 10k validated native shared document and full IFC export benchmark"]
+#[ignore = "actual 12k validated native shared document and full IFC export/import benchmark"]
 fn cad2bim_ten_thousand_native_shared_occurrences() {
-    shared_native_ifc_capacity(10_000);
+    shared_native_ifc_capacity(12_000);
 }
 fn shared_native_ifc_capacity(count: u64) {
     let half = count / 2;
@@ -1025,6 +1025,8 @@ fn shared_native_ifc_capacity(count: u64) {
     let layer_id = DocumentIdV2(uuid(501));
     let def_id = DocumentIdV2(uuid(502));
     let object_id = DocumentIdV2(uuid(503));
+    let floor_definitions = [DocumentIdV2(uuid(504)), DocumentIdV2(uuid(505))];
+    let floor_roots = [DocumentIdV2(uuid(506)), DocumentIdV2(uuid(507))];
     let body = create_box(
         BodyId("column-source".into()),
         RigidPlacement::try_from(Plane::xy()).unwrap(),
@@ -1068,26 +1070,29 @@ fn shared_native_ifc_capacity(count: u64) {
             entity: KernelEntityV2::Body { body }.into(),
         },
     };
+    let mut definitions = vec![definition];
+    let mut floor_members = [Vec::new(), Vec::new()];
     let mut instances = Vec::new();
     let mut bindings = Vec::new();
     let mut occurrences = Vec::new();
     let mut profiles = Vec::new();
     for i in 0..count {
-        let root = DocumentIdV2(uuid(1000 + i));
-        let z = if i < half { 0. } else { 3. };
+        let floor = usize::from(i >= half);
+        let distributed_member = DocumentIdV2(uuid(1000 + i));
         let x = ((i % half) % width) as f64 * 4.;
         let y = ((i % half) / width) as f64 * 4.;
         let matrix = [
             [1., 0., 0., x],
             [0., 1., 0., y],
-            [0., 0., 1., z],
+            [0., 0., 1., 0.],
             [0., 0., 0., 1.],
         ];
+        floor_members[floor].push(distributed_member.clone());
         instances.push(DocumentInstanceV2 {
-            id: root.clone(),
+            id: distributed_member.clone(),
             name: format!("Grid column {i}"),
-            owner: DocumentOwnerV2::Model,
-            mode: DocumentObjectModeV2::Normal,
+            owner: DocumentOwnerV2::Definition { id: floor_definitions[floor].clone() },
+            mode: DocumentObjectModeV2::DefinitionMember,
             definition: def_id.clone(),
             layer: layer_id.clone(),
             material: None,
@@ -1096,10 +1101,47 @@ fn shared_native_ifc_capacity(count: u64) {
             metre_transform: matrix,
         });
         let id = format!("exchange-column-{i}");
-        bindings.push(json!({"body_id":id,"source_body_id":"column-source","object_id":object_id.0,"instance_path":[root.0]}));
-        occurrences.push(json!({"body_id":id,"uuid":uuid(product_base+i),"name":format!("Column {i}"),
-            "storey_id":if i<half{"level0"}else{"level1"},"containment_uuid":uuid(relation_base+i),"class":"column","layer":null,"material":null,"quantity":null}));
-        profiles.push(json!({"body_id":id,"profile":"strict_default"}));
+        bindings.push(json!({"body_id":id,"source_body_id":"column-source","object_id":object_id.0,"instance_path":[floor_roots[floor].0,distributed_member.0]}));
+        occurrences.push(json!({"body_id":id,"uuid":uuid(product_base+i),"name":format!("主体结构钢筋混凝土柱 / Structural column {i}"),
+            "storey_id":if i<half{"level0"}else{"level1"},"containment_uuid":uuid(relation_base+i),"class":"column",
+            "layer":{"id":format!("structural-{floor}"),"name":format!("Structure floor {floor}"),"identifier":format!("STR-{floor}")},
+            "material":{"material_id":"concrete","relation_uuid":uuid(300000+i)},
+            "quantity":{"set_uuid":uuid(400000+i),"relation_uuid":uuid(500000+i),"volume":true,"surface_area":true}}));
+        // Certified planar closed face loops and swept solids are both
+        // legitimate, independently readable representations of these bodies.
+        let profile = if i % 5 < 3 { "cardinal_facets" } else { "strict_default" };
+        profiles.push(json!({"body_id":id,"profile":profile}));
+    }
+    for (floor, members) in floor_members.into_iter().enumerate() {
+        definitions.push(DocumentDefinitionV2 {
+            id: floor_definitions[floor].clone(),
+            name: format!("Floor {floor} column assembly"),
+            description: String::new(),
+            url: String::new(),
+            url_tag: String::new(),
+            units: 4,
+            metres_per_unit: 1.,
+            custom_unit_name: String::new(),
+            members,
+        });
+        let matrix = [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., floor as f64 * 3.],
+            [0., 0., 0., 1.],
+        ];
+        instances.push(DocumentInstanceV2 {
+            id: floor_roots[floor].clone(),
+            name: format!("Floor {floor} columns"),
+            owner: DocumentOwnerV2::Model,
+            mode: DocumentObjectModeV2::Normal,
+            definition: floor_definitions[floor].clone(),
+            layer: layer_id.clone(),
+            material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            native_transform: matrix,
+            metre_transform: matrix,
+        });
     }
     let graph = DocumentGraphV2 {
         schema: DocumentGraphSchemaV2::V1,
@@ -1109,7 +1151,7 @@ fn shared_native_ifc_capacity(count: u64) {
         layers: vec![layer],
         materials: vec![],
         groups: vec![],
-        definitions: vec![definition],
+        definitions,
         objects: vec![object],
         instances,
     };
@@ -1124,7 +1166,7 @@ fn shared_native_ifc_capacity(count: u64) {
         {"id":"building","uuid":uuid(4),"name":"Building","parent_id":"site","aggregation_uuid":uuid(5),"kind":"building","world_frame":frame(0.)},
         {"id":"level0","uuid":uuid(6),"name":"Ground","parent_id":"building","aggregation_uuid":uuid(7),"kind":"storey","world_frame":frame(0.)},
         {"id":"level1","uuid":uuid(8),"name":"Upper","parent_id":"building","aggregation_uuid":uuid(9),"kind":"storey","world_frame":frame(3.)}],
-        "materials":[],"occurrences":occurrences},"profiles":profiles,"openings":[],"source_occurrences":bindings});
+        "materials":[{"id":"concrete","name":"Reinforced concrete"}],"occurrences":occurrences},"profiles":profiles,"openings":[],"source_occurrences":bindings});
     d.write("mapping.json", serde_json::to_vec(&manifest).unwrap());
     let proof = std::env::var_os("TOMO_CAD2BIM_BLOCK_PROOF").map(PathBuf::from);
     if let Some(root) = &proof {
@@ -1132,6 +1174,10 @@ fn shared_native_ifc_capacity(count: u64) {
         for name in ["native.json", "mapping.json"] {
             fs::write(root.join(name), d.read(name)).unwrap();
         }
+    }
+    if std::env::var_os("TOMO_CAD2BIM_FIXTURE_ONLY").is_some() {
+        assert!(proof.is_some(), "fixture-only mode requires a proof directory");
+        return;
     }
     if count > 1000 {
         if let Ok(old) = std::env::var("TOMO_CAD2BIM_OLD_NATIVE_CLI") {
@@ -1179,9 +1225,32 @@ fn shared_native_ifc_capacity(count: u64) {
         start.elapsed().as_secs_f64()
     );
     assert_eq!(d.read("native.json"), cp.as_bytes());
-    let cold =
-        tomo_cad::ifc4::read_ifc4(std::str::from_utf8(&d.read("structure.ifc")).unwrap()).unwrap();
+    let spf = d.read("structure.ifc");
+    assert_eq!(r["bytes"].as_u64(), Some(spf.len() as u64));
+    if count >= 10_000 {
+        assert!(spf.len() > 25_000_000, "IFC payload was {} bytes", spf.len());
+    }
+    if let Some(root) = &proof {
+        fs::write(root.join("structure.ifc"), &spf).unwrap();
+        fs::write(root.join("receipt.json"), &out.stdout).unwrap();
+    }
+    let import_start = std::time::Instant::now();
+    let imported = d.run(&["ifc", "import", "structure.ifc", "--out", "structure.json"]);
+    let import = ok(imported);
+    assert_eq!(import["body_count"].as_u64(), Some(count));
+    assert_eq!(import["source_products"].as_array().unwrap().len(), count as usize);
+    assert_eq!(import["bytes"].as_u64(), Some(fs::metadata(d.0.join("structure.json")).unwrap().len()));
+    eprintln!(
+        "actual IFC import of {} bytes / {} products to {} byte native bundle: {:.3}s",
+        spf.len(),
+        count,
+        import["bytes"],
+        import_start.elapsed().as_secs_f64()
+    );
+    let cold = tomo_cad::ifc4::read_ifc4(std::str::from_utf8(&spf).unwrap()).unwrap();
     assert_eq!(cold.bodies.len(), count as usize);
+    assert_eq!(cold.quantities.len(), count as usize);
+    assert!(cold.quantities.iter().all(|q| q.native_volume_m3 == Some(0.75) && q.native_surface_area_m2 == Some(6.5)));
     let by_uuid = cold
         .model
         .occurrences
@@ -1212,8 +1281,7 @@ fn shared_native_ifc_capacity(count: u64) {
         );
     }
     if let Some(root) = proof {
-        fs::write(root.join("structure.ifc"), d.read("structure.ifc")).unwrap();
-        fs::write(root.join("receipt.json"), out.stdout).unwrap();
+        fs::write(root.join("import-receipt.json"), import.to_string()).unwrap();
     }
 }
 

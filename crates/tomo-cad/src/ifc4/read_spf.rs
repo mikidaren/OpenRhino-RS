@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 const MAX_BYTES: usize = super::MAX_IFC4_SPF_BYTES;
 const MAX_ROWS: usize = super::MAX_IFC4_SPF_ROWS;
-const MAX_VALUES: usize = 2_000_000;
+// Each product creates dozens of records with several parameters apiece.
+// Bound decoded allocation separately from row count and source bytes.
+const MAX_VALUES: usize = 16_000_000;
 const MAX_LIST: usize = 200_000;
 const MAX_DEPTH: usize = 32;
 const MAX_STRING_BYTES: usize = 64 * 1024;
@@ -47,7 +49,6 @@ struct Parser<'a> {
     input: &'a str,
     i: usize,
     values: usize,
-    refs: Vec<usize>,
 }
 impl<'a> Parser<'a> {
     fn b(&self) -> &'a [u8] {
@@ -163,11 +164,7 @@ impl<'a> Parser<'a> {
                 self.i += 1;
                 SpfValue::Derived
             }
-            Some(b'#') => {
-                let n = self.reference()?;
-                self.refs.push(n);
-                SpfValue::Ref(n)
-            }
+            Some(b'#') => SpfValue::Ref(self.reference()?),
             Some(b'\'') => SpfValue::String(self.string()?),
             Some(b'(') => SpfValue::List(self.list(depth + 1)?),
             Some(b'.') if matches!(self.b().get(self.i + 1), Some(b'A'..=b'Z')) => {
@@ -404,7 +401,6 @@ fn parse_spf_with_policy(input: &str, allow_ifc2x3: bool) -> R<SpfDocument> {
         input,
         i: 0,
         values: 0,
-        refs: Vec::new(),
     };
     p.eat(b"ISO-10303-21")?;
     p.eat(b";")?;
@@ -481,10 +477,26 @@ fn parse_spf_with_policy(input: &str, allow_ifc2x3: bool) -> R<SpfDocument> {
     if rows.is_empty() {
         return Err(bad("empty SPF DATA"));
     }
-    if p.refs.into_iter().any(|id| !rows.contains_key(&id)) {
+    // Check typed/nested references directly instead of retaining a duplicate
+    // side list proportional to every reference in the full-size document.
+    let valid = |value: &SpfValue| references_resolve(value, &rows);
+    if !desc.args.iter().chain(&name.args).chain(&row.args).all(valid)
+        || rows.values().any(|r| !r.args.iter().all(valid))
+    {
         return Err(bad("unresolved SPF reference"));
     }
     Ok(SpfDocument { schema, rows })
+}
+
+fn references_resolve(value: &SpfValue, rows: &BTreeMap<usize, SpfRow>) -> bool {
+    match value {
+        SpfValue::Ref(id) => rows.contains_key(id),
+        // The parser has already bounded parameter nesting to MAX_DEPTH.
+        SpfValue::List(values) | SpfValue::Typed(_, values) => values
+            .iter()
+            .all(|value| references_resolve(value, rows)),
+        _ => true,
+    }
 }
 
 #[cfg(test)]

@@ -2,24 +2,31 @@
 //! one atomically published bundle. Extraction replays the bounded SPF source
 //! and compares the complete derived archive, rather than trusting a sidecar.
 use crate::{
+    arch_paths::{publication_message, publish_new_file_with},
     exact_io::{publish_new, read_limited_utf8},
     named_json::Unique,
     scene::CliResult,
 };
+use serde::{Serialize, Serializer, ser::{Error as _, SerializeMap, SerializeSeq}};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    io::{self, BufWriter, Write},
+    path::Path,
+};
 use tomo_cad::ifc4::{
-    prepare_ifc4_source, prepare_ifc_local_file_source, IfcNativeSource,
+    prepare_ifc4_source, prepare_ifc_local_file_source, Ifc4Model, IfcNativeSource,
     IFC_SOURCE_BUNDLE_SCHEMA as BUNDLE_SCHEMA, MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES,
 };
 
 pub(crate) const MCP_SCHEMA: &str = "tomo.ifc-import-request/1";
 pub(crate) const MCP_TOOL: &str = "tomo3d_ifc_import";
 const MAX_SPF_BYTES: usize = tomo_cad::ifc4::MAX_IFC4_SPF_BYTES;
-// The IFC source is preserved inside JSON; escaping ASCII SPF can at most
-// double normal source bytes, and the independently bounded checkpoint also
-// needs room. Keep the bundle bounded without the old 1 MiB intake mismatch.
-const MAX_BUNDLE_BYTES: usize = 96 * 1024 * 1024;
+// The local bundle carries two JSON-escaped, independently bounded files,
+// plus the semantic inventory. Inline MCP's transport stays unchanged.
+const MAX_INLINE_BUNDLE_BYTES: usize = 96 * 1024 * 1024;
+const MAX_BUNDLE_BYTES: usize =
+    2 * MAX_SPF_BYTES + 2 * MAX_IFC_LOCAL_FILE_CHECKPOINT_BYTES + 64 * 1024 * 1024;
 const MAX_MCP_SPF_BYTES: usize = 48 * 1024;
 
 // Existing transcode and inline MCP contracts are still IFC4-only.
@@ -28,21 +35,121 @@ pub(crate) fn build_bundle(text: &str) -> CliResult<Value> {
     bundle_value(&source)
 }
 
-fn build_file_bundle(text: &str) -> CliResult<Value> {
-    let source = prepare_ifc_local_file_source(text).map_err(|e| e.to_string())?;
-    bundle_value(&source)
-}
-
 fn bundle_value(source: &IfcNativeSource<'_>) -> CliResult<Value> {
     let bundle = serde_json::to_value(source).map_err(|e| e.to_string())?;
     if serde_json::to_vec(&bundle)
         .map_err(|e| e.to_string())?
         .len()
-        > MAX_BUNDLE_BYTES
+        > MAX_INLINE_BUNDLE_BYTES
     {
         return Err("IFC import bundle exceeds byte budget".into());
     }
     Ok(bundle)
+}
+
+struct BoundedBundleWriter<W> {
+    inner: W,
+    bytes: usize,
+}
+
+impl<W: Write> Write for BoundedBundleWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.len() > MAX_BUNDLE_BYTES - self.bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "IFC import bundle exceeds byte budget",
+            ));
+        }
+        let n = self.inner.write(buf)?;
+        self.bytes += n;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+// The previous CLI published a serde_json::Value, whose object keys are
+// recursively sorted. Keep that byte contract, but only canonicalize one
+// semantic row at a time; never clone the escaped source or checkpoint.
+struct CanonicalRow<'a, T>(&'a T);
+impl<T: Serialize> Serialize for CanonicalRow<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serde_json::to_value(self.0)
+            .map_err(S::Error::custom)?
+            .serialize(serializer)
+    }
+}
+
+struct CanonicalRows<'a, T>(&'a [T]);
+impl<T: Serialize> Serialize for CanonicalRows<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for row in self.0 {
+            seq.serialize_element(&CanonicalRow(row))?;
+        }
+        seq.end()
+    }
+}
+
+struct CanonicalModel<'a>(&'a Ifc4Model);
+impl Serialize for CanonicalModel<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(4))?;
+        map.serialize_entry("materials", &CanonicalRows(&self.0.materials))?;
+        map.serialize_entry("occurrences", &CanonicalRows(&self.0.occurrences))?;
+        map.serialize_entry("project", &CanonicalRow(&self.0.project))?;
+        map.serialize_entry("spatial", &CanonicalRows(&self.0.spatial))?;
+        map.end()
+    }
+}
+
+struct CanonicalIfcSource<'a, 'source>(&'a IfcNativeSource<'source>);
+impl Serialize for CanonicalIfcSource<'_, '_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let source = self.0;
+        let mut map = serializer.serialize_map(Some(
+            12 + usize::from(!source.source_label_sets().is_empty()),
+        ))?;
+        map.serialize_entry("binding", source.binding())?;
+        map.serialize_entry("body_count", &source.body_count())?;
+        map.serialize_entry("checkpoint", source.checkpoint())?;
+        map.serialize_entry(
+            "editable_geometry_requires_explicit_checkpoint_extraction",
+            &source.editable_geometry_requires_explicit_checkpoint_extraction(),
+        )?;
+        map.serialize_entry("model", &CanonicalModel(source.model()))?;
+        map.serialize_entry("openings", &CanonicalRows(source.openings()))?;
+        map.serialize_entry("quantities", &CanonicalRows(source.quantities()))?;
+        map.serialize_entry("revision", &source.revision())?;
+        map.serialize_entry("schema", BUNDLE_SCHEMA)?;
+        map.serialize_entry("source_format", &source.source_format())?;
+        if !source.source_label_sets().is_empty() {
+            map.serialize_entry("source_label_sets", &CanonicalRows(source.source_label_sets()))?;
+        }
+        map.serialize_entry("source_products", &CanonicalRows(source.source_products()))?;
+        map.serialize_entry("source_spf", source.source_spf())?;
+        map.end()
+    }
+}
+
+fn publish_bundle(output: &Path, source: &IfcNativeSource<'_>) -> CliResult<usize> {
+    let mut bytes = 0;
+    publish_new_file_with(output, |file| {
+        let mut writer = BoundedBundleWriter {
+            inner: BufWriter::with_capacity(256 * 1024, file),
+            bytes: 0,
+        };
+        // Stream the certified source and checkpoint without making a JSON
+        // Value clone or a second envelope-sized encoded byte buffer.
+        serde_json::to_writer(&mut writer, &CanonicalIfcSource(source)).map_err(io::Error::from)?;
+        writer.flush()?;
+        bytes = writer.bytes;
+        Ok(())
+    })
+    .map_err(publication_message)?;
+    Ok(bytes)
 }
 
 fn reconcile(bundle: &Value) -> CliResult<IfcNativeSource<'_>> {
@@ -53,7 +160,7 @@ fn reconcile(bundle: &Value) -> CliResult<IfcNativeSource<'_>> {
         .as_str()
         .ok_or("IFC bundle needs source SPF text")?;
     let source = prepare_ifc_local_file_source(text).map_err(|e| e.to_string())?;
-    if &bundle_value(&source)? != bundle {
+    if &serde_json::to_value(&source).map_err(|e| e.to_string())? != bundle {
         return Err("IFC bundle source, metadata and native checkpoint do not reconcile".into());
     }
     Ok(source)
@@ -184,13 +291,11 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
     let original = read_ifc4(bundle["source_spf"].as_str().ok_or("missing IFC source")?)
         .map_err(|e| e.to_string())?;
     let mut bodies = original.bodies.iter().collect::<Vec<_>>();
+    let body_index: BTreeMap<_, _> = original.bodies.iter().enumerate().map(|(i, b)| (&b.id, i)).collect();
     let mut openings = Vec::new();
     for opening in &original.openings {
-        let host = bodies
-            .iter_mut()
-            .find(|b| b.id == opening.host_body_id)
-            .ok_or("missing IFC gross host")?;
-        *host = &opening.gross_body;
+        let &host = body_index.get(&opening.host_body_id).ok_or("missing IFC gross host")?;
+        bodies[host] = &opening.gross_body;
         openings.push(Ifc4Opening {
             host_body_id: opening.host_body_id.clone(),
             predefined_type: opening.predefined_type,
@@ -272,22 +377,16 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
     {
         return Err("IFC re-export did not retain complete supported semantic inventory".into());
     }
+    let returned_bodies: BTreeMap<_, _> = returned.bodies.iter().map(|b| (&b.id, b)).collect();
     for before in &original.bodies {
-        let after = returned
-            .bodies
-            .iter()
-            .find(|b| b.id == before.id)
-            .ok_or("IFC re-export lost live body")?;
+        let after = returned_bodies.get(&before.id).ok_or("IFC re-export lost live body")?;
         if body_signature(before)? != body_signature(after)? {
             return Err("IFC re-export exact body signature changed".into());
         }
     }
+    let returned_openings: BTreeMap<_, _> = returned.openings.iter().map(|o| (&o.opening_uuid, o)).collect();
     for before in &original.openings {
-        let after = returned
-            .openings
-            .iter()
-            .find(|o| o.opening_uuid == before.opening_uuid)
-            .ok_or("IFC re-export lost opening")?;
+        let after = returned_openings.get(&before.opening_uuid).ok_or("IFC re-export lost opening")?;
         if before.host_uuid != after.host_uuid
             || before.relation_uuid != after.relation_uuid
             || before.name != after.name
@@ -303,12 +402,9 @@ pub(crate) fn reexport(bundle: &Value) -> CliResult<(String, &'static str)> {
             return Err("IFC re-export lost exact gross or void binding".into());
         }
     }
+    let returned_quantities: BTreeMap<_, _> = returned.quantities.iter().map(|q| (&q.body_id, q)).collect();
     for before in &original.quantities {
-        let after = returned
-            .quantities
-            .iter()
-            .find(|q| q.body_id == before.body_id)
-            .ok_or("IFC re-export lost quantity")?;
+        let after = returned_quantities.get(&before.body_id).ok_or("IFC re-export lost quantity")?;
         if before.native_volume_m3 != after.native_volume_m3
             || before.native_surface_area_m2 != after.native_surface_area_m2
         {
@@ -395,14 +491,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
                 return Err("native IFC import requires an .ifc input".into());
             }
             let text = read_limited_utf8(input, MAX_SPF_BYTES)?;
-            let bundle = build_file_bundle(&text)?;
-            let bytes = serde_json::to_vec(&bundle).map_err(|e| e.to_string())?;
-            publish_new(output, &bytes)?;
+            let source = prepare_ifc_local_file_source(text).map_err(|e| e.to_string())?;
+            let bytes = publish_bundle(output, &source)?;
             let mut receipt = json!({"ok":true,"command":"ifc import","schema":BUNDLE_SCHEMA,"out":output,
-                "body_count":bundle["body_count"],"revision":bundle["revision"],"source_products":bundle["source_products"],"bytes":bytes.len(),
+                "body_count":source.source_products().len(),"revision":source.revision(),"source_products":source.source_products(),"bytes":bytes,
                 "semantic_metadata_retained":true,"native_checkpoint_embedded":true});
-            if bundle["source_format"] == "IFC2X3" {
-                receipt["source_format"] = bundle["source_format"].clone();
+            if source.source_format() == tomo_cad::ifc4::IfcSourceSchema::Ifc2x3 {
+                receipt["source_format"] = json!(source.source_format());
                 receipt["owner_history_retained_in_source_spf"] = json!(true);
             }
             Ok(receipt)

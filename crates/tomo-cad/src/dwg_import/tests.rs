@@ -37,7 +37,14 @@ impl BitWriter {
     }
 
     fn rc(&mut self, v: u8) {
-        self.bits(u64::from(v), 8);
+        let shift = self.bit_pos % 8;
+        if shift == 0 {
+            self.bytes.push(v);
+        } else {
+            self.bytes[self.bit_pos / 8] |= v >> shift;
+            self.bytes.push(v << (8 - shift));
+        }
+        self.bit_pos += 8;
     }
 
     fn rs(&mut self, v: u16) {
@@ -154,9 +161,12 @@ impl BitWriter {
     }
 
     fn append_bits(&mut self, other: &BitWriter) {
-        for i in 0..other.bit_pos {
-            let v = (other.bytes[i >> 3] >> (7 - (i & 7))) & 1;
-            self.b(v != 0);
+        let whole = other.bit_pos / 8;
+        for &byte in &other.bytes[..whole] {
+            self.rc(byte);
+        }
+        for i in whole * 8..other.bit_pos {
+            self.b(other.bytes[i / 8] & (128 >> (i % 8)) != 0);
         }
     }
 
@@ -332,23 +342,24 @@ fn write_common_entity(
 fn build_handles_section(entries: &[(u64, usize)]) -> Vec<u8> {
     let mut sorted = entries.to_vec();
     sorted.sort_by_key(|&(h, _)| h);
-    let mut body = Vec::new();
-    let mut prev_h = 0u64;
-    let mut prev_o = 0i64;
-    for (h, off) in sorted {
-        write_umc(&mut body, h - prev_h);
-        write_smc(&mut body, off as i64 - prev_o);
-        prev_h = h;
-        prev_o = off as i64;
-    }
     let mut out = Vec::new();
-    let page_len = (body.len() + 2) as u16;
-    out.extend_from_slice(&page_len.to_be_bytes());
-    out.extend_from_slice(&body);
-    out.extend_from_slice(&[0x00, 0x00]); // CRC placeholder
-    // Terminator page (length == 2).
-    out.extend_from_slice(&2u16.to_be_bytes());
-    out.extend_from_slice(&[0x00, 0x00]);
+    // Native Handles pages reset both delta accumulators.
+    for entries in sorted.chunks(128) {
+        let mut body = Vec::new();
+        let mut prev_h = 0u64;
+        let mut prev_o = 0i64;
+        for &(h, off) in entries {
+            write_umc(&mut body, h - prev_h);
+            write_smc(&mut body, off as i64 - prev_o);
+            prev_h = h;
+            prev_o = off as i64;
+        }
+        let page_len = (body.len() + 2) as u16;
+        out.extend_from_slice(&page_len.to_be_bytes());
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&[0x00, 0x00]); // CRC placeholder
+    }
+    out.extend_from_slice(&[0, 2, 0, 0]); // terminator page
     out
 }
 
@@ -1764,4 +1775,93 @@ fn declared_legacy_chinese_codepage_preserves_text_and_unknown_bytes() {
     assert_eq!(decode_dwg_ansi_bytes(b"ASCII", Some(255)), "ASCII");
     assert_eq!(super::objects::dwg_display_text(r"\X+B4\X+F3"), r"\X+B4\X+F3");
     assert_eq!(super::objects::dwg_display_text(r"A\PB"), "A B");
+}
+
+
+#[test]
+fn dwg_large_raw_unprotected_drawing_retains_last_indexed_polyline() {
+    let release = DwgRelease::R2000;
+    let pressure = std::env::var_os("TOMO_DWG_LARGE_RAW_FIXTURE_OUT");
+    let count = if pressure.is_some() { 12_500 } else { 1024 };
+    let controls = 512usize;
+    let mut objects = Vec::with_capacity(count * controls * 17);
+    let mut map = Vec::with_capacity(count);
+    for i in 0..count {
+        let handle = (10 + i) as u64;
+        map.push((handle, objects.len() + 0x100));
+        let mut data = BitWriter::default();
+        let mut handles = BitWriter::default();
+        write_common_entity(&mut data, &mut handles, release, handle, 2, None, 1, 256);
+        data.bs(0); // Open tangent polyline; no width, extrusion or bulge.
+        data.bl(controls as u32);
+        let mut prior = [0., 0.];
+        for n in 0..controls {
+            let point = [n as f64 * 125., i as f64 * 2500. + (n % 17) as f64 * 3.];
+            if n == 0 {
+                data.rd(point[0]);
+                data.rd(point[1]);
+            } else {
+                data.dd(point[0], prior[0]);
+                data.dd(point[1], prior[1]);
+            }
+            prior = point;
+        }
+        objects.extend_from_slice(&pack_record(release, 77, &data, None, &handles));
+    }
+    // DWG Handle pages reset both accumulators. One oversized page would
+    // be a truncated test fixture, not a valid multi-page source.
+    let handle_section = build_handles_section(&map);
+    let raw = pack_dwg_file(release, b"AC1015", objects, handle_section, false);
+    if let Some(path) = pressure {
+        assert!(raw.len() >= 96 * 1024 * 1024);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, &raw))
+            .unwrap();
+    }
+    let started = std::time::Instant::now();
+    let doc = parse_dwg_bytes(&raw).unwrap();
+    assert_eq!(doc.entities.len(), count);
+    assert!(doc.warnings.iter().all(|w| !w.contains("safety cap") && !w.contains("Truncated")));
+    let CadEntity::Polyline { points, closed, .. } = doc.entities.last().unwrap() else {
+        panic!("last DWG handle did not retain its original polyline");
+    };
+    assert!(!closed);
+    assert_eq!(points.len(), controls);
+    assert_eq!(points[0], [0., (count - 1) as f64 * 2500., 0.]);
+    assert_eq!(points[controls - 1], [(controls - 1) as f64 * 125., (count - 1) as f64 * 2500. + ((controls - 1) % 17) as f64 * 3., 0.]);
+    eprintln!(
+        "unprotected whole file: {} bytes, {count} polylines, {} authored vertices, {:.3}s read",
+        raw.len(), count * controls, started.elapsed().as_secs_f64()
+    );
+}
+
+#[test]
+fn dwg_local_copy_five_thousand_source_curves_is_one_native_edit() {
+    use crate::model::CadUnits;
+    use tomo_nurbs::brep::v2::{command::{EntityIdV2, KernelCommandV2}, session::KernelSessionV2};
+
+    let source = build_rich_drawing_with_lines(DwgRelease::R2018, b"AC1032", false, 5000);
+    let selected = (1000..6000_u64).collect::<Vec<_>>();
+    let copied = super::import_dwg_local_file_references(&source, Some(CadUnits::Millimeters), &selected).unwrap();
+    assert_eq!(copied.bindings.len(), 5000);
+    assert_eq!(copied.revision, 1);
+    let hint = copied.bindings.last().unwrap();
+    assert_eq!(hint.source_handle, 5999);
+    let mut cold = KernelSessionV2::import_checkpoint_json("dwg-local-batch-cold", &copied.checkpoint).unwrap();
+    assert_eq!(cold.entities().count(), 5000);
+    assert_eq!(cold.history_depths(), (1, 0));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 0);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.entities().count(), 5000);
+    assert!(cold.entity(&EntityIdV2("dwg-reference-176f".into())).is_some());
+
+    // A late unlisted handle is still all-or-nothing.
+    let mut unknown = selected;
+    unknown.push(10_000);
+    assert!(super::import_dwg_local_file_references(&source, Some(CadUnits::Millimeters), &unknown)
+        .unwrap_err().to_string().contains("absent"));
 }
