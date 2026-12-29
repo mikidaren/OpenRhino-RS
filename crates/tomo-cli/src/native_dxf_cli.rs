@@ -36,7 +36,7 @@ const MAX_LOCAL_DXF_BUNDLE_BYTES: usize = 512 * 1024 * 1024;
 
 pub(super) fn raw_sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    format!("{:x}", Sha256::digest(bytes))
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn attach_legacy_identity(value: &mut Value, source: &LocalDxfText<'_>) {
