@@ -2373,7 +2373,7 @@ fn fixed_window_pair_resizes_existing_native_definitions_and_retains_history() {
             row.owner = DocumentOwnerV2::Definition { id: u(def) };
             row.mode = DocumentObjectModeV2::DefinitionMember;
             row.geometry = DocumentGeometryV2::DefinitionEntity {
-                entity: KernelEntityV2::Body { body },
+                entity: Arc::new(KernelEntityV2::Body { body }),
             };
             members.push(row.id.clone());
             g.objects.push(row);
@@ -2554,6 +2554,37 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
     );
     let raw = std::fs::read_to_string(&path).unwrap();
     let mut s = KernelSessionV2::import_checkpoint_json("selected-window-source", &raw).unwrap();
+    // The public IFC assignment API currently targets authored session objects,
+    // not embedded definition members or occurrence roots. Preserve a real
+    // unrelated IFC slab while the hosted-window definitions are forked.
+    let layer = s.document_graph().unwrap().layers[0].id.clone();
+    let slab_id = u(911);
+    s.execute(KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::CreateOnLayer(AuthoredLayerCreateV2 {
+            layer,
+            object_id: slab_id.clone(),
+            geometry: AuthoredPrimitiveV2::Box {
+                id: BodyId("independent-ifc-slab".into()),
+                placement: RigidPlacement::try_from(Plane {
+                    origin: Vec3::new(30., 30., 0.),
+                    ..Plane::xy()
+                }).unwrap(),
+                width: 2., depth: 2., height: 0.2,
+            },
+        }),
+    }).unwrap();
+    s.execute(KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Ifc(vec![IfcAssignment {
+            id: slab_id.clone(), class: Some("slab".into()),
+            predefined: Some("FLOOR".into()), storey: Some("0123456789ABCDEFGHIJKL".into()),
+        }]),
+    }).unwrap();
+    let ifc = s.ifc_assignments().unwrap().clone();
+    let slab_entity = s.entity(&e("independent-ifc-slab")).unwrap().clone();
+    let seeded = s.export_checkpoint_json().unwrap();
+    let mut s = KernelSessionV2::import_checkpoint_json("selected-window-with-ifc", &seeded).unwrap();
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     let original = s.document_graph().unwrap().clone();
     let host = original
         .definitions
@@ -2649,6 +2680,8 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
     };
     let candidate = s.preview_document_graph(&lease).unwrap().unwrap().clone();
     assert_eq!(s.document_graph(), Some(&original));
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     assert_eq!(s.revision(), rev);
     assert_eq!(
         (
@@ -2656,7 +2689,7 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
             candidate.instances.len(),
             candidate.objects.len()
         ),
-        (5, 5, 19)
+        (5, 5, 20)
     );
     assert_eq!(
         &candidate.objects[..original.objects.len()],
@@ -2681,6 +2714,8 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
     s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
     assert_eq!(s.revision(), rev + 1);
     assert_eq!(s.document_graph(), Some(&candidate));
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     let remaining = s.read_definition_fixed_window(&state.binding).unwrap();
     assert_eq!(
         (
@@ -2698,10 +2733,16 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
     std::fs::create_dir(&out).unwrap();
     std::fs::write(out.join("first-selected.checkpoint.json"), &saved).unwrap();
     let mut s = KernelSessionV2::import_checkpoint_json("selected-window-cold", &saved).unwrap();
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     s.execute(KernelCommandV2::Undo {}).unwrap();
     assert_eq!(s.document_graph(), Some(&original));
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     s.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(s.document_graph(), Some(&candidate));
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     assert_eq!(
         s.read_definition_fixed_window(&first.binding).unwrap(),
         first
@@ -2736,6 +2777,8 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
     );
     s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
     assert_eq!(s.revision(), base + 1);
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     assert_eq!(
         s.read_definition_fixed_window(&second.binding).unwrap(),
         second
@@ -2746,8 +2789,12 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
         KernelSessionV2::import_checkpoint_json("selected-window-second-cold", &raw2).unwrap();
     s.execute(KernelCommandV2::Undo {}).unwrap();
     assert_eq!(s.document_graph(), Some(&candidate));
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     s.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(s.document_graph(), Some(&changed));
+    assert_eq!(s.ifc_assignments(), Some(&ifc));
+    assert_eq!(s.entity(&e("independent-ifc-slab")), Some(&slab_entity));
     assert_eq!(
         s.read_definition_fixed_window(&second.binding).unwrap(),
         second
@@ -2759,5 +2806,5 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
         vec![other]
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), raw);
-    println!("selected pair 1200x1200 ->1500x1350 ->1400x1250 mm; unselected remains 1200x1200; 19 world members, five definitions after one fork, stable root/group/material rows and cold graph; source revision {}",rev);
+    println!("selected pair 1200x1200 ->1500x1350 ->1400x1250 mm; unselected remains 1200x1200; 19 family world members + one independent IFC slab, five definitions after one fork, stable root/group/material rows and cold graph; source revision {}",rev);
 }
