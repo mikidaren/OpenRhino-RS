@@ -1622,18 +1622,15 @@ export default function App() {
     [attachAndSyncNewBlockObjects, commit, log, uniqueCurveName],
   );
 
-  /* Q-24B: Rhino 9 Plug-in Manager + MIT UNA / UCL Space Syntax official
-     plug-in commands (PlugInManager, CommercialCluster, UnaAnalyze,
-     CommercialFloorplan, SpaceSyntaxVGA). Handled in App BEFORE every
-     lazy gap-fill pack via dynamic import of ./plugins/sdk,
-     ./plugins/mitUnaPlugin and ./plugins/uclSpaceSyntaxPlugin so the
-     entry chunk stays small; the engines themselves live in the lazy
-     chunks and are shared with the blueprint evaluators. */
+  // Read the active document only when a runtime command requests a snapshot.
   const handlePluginCommand = useCallback(
     async (rawName: string, rawArgs = "", options?: Record<string, string>): Promise<boolean> => {
       const { executePluginCommand } = await import("./app/commands/pluginCommands");
       return executePluginCommand(
         {
+          sceneSource: () => ({ layers: layersRef.current, hidden: hiddenMeshIdsRef.current,
+            displayUnits: rhinoOptionsRef.current.units, lighting: rhinoOptionsRef.current.render,
+            projection: documentStore.getKernelReadProjectionV2() }),
           allMeshesNow,
           finishCreatedMesh,
           finishCreatedCurve,
@@ -1656,7 +1653,7 @@ export default function App() {
         options,
       );
     },
-    [allMeshesNow, attachAndSyncNewBlockObjects, commit, finishCreatedCurve, finishCreatedMesh, log, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, attachAndSyncNewBlockObjects, commit, documentStore, finishCreatedCurve, finishCreatedMesh, log, rhinoOptionsRef, uniqueCurveName, uniqueMeshName],
   );
 
   /* Q-24B: keep the status-bar Plugins chip count in sync with the shared
