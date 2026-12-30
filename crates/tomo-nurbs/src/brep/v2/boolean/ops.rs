@@ -1221,6 +1221,27 @@ fn cylinder_single_cut(
     finish(source, cutter, vec![kept], preserved, merged, tolerance)
 }
 
+/// Return an exact identity when the existing mixed-support world-space
+/// enclosure proof separates the original operands. No rebase is needed:
+/// identity retains the full authored records and ancestry.
+pub(in crate::brep::v2) fn try_mixed_separated_identity(
+    left: &BrepBodyV2,
+    right: &BrepBodyV2,
+    operation: BooleanOpV2,
+    tolerance: f64,
+) -> R<Option<BooleanResultV2>> {
+    if left.id == right.id
+        || !super::mixed_separation::certify_mixed_separation(left, right, tolerance)?
+    {
+        return Ok(None);
+    }
+    match operation {
+        BooleanOpV2::Union => identity(left, right, &[left, right], tolerance),
+        BooleanOpV2::Intersection => identity(left, right, &[], tolerance),
+        BooleanOpV2::Difference => identity(left, right, &[left], tolerance),
+    }.map(Some)
+}
+
 /// Boolean operations over a common body-local frame. Certified strict
 /// separation/containment support all three operations. A single transverse
 /// supporting plane supports Intersection and Difference when every other
@@ -1252,12 +1273,8 @@ pub fn boolean_op(
     if let Some(result) = super::level_graph_cone::try_boolean(left, right, operation, tolerance) {
         return result;
     }
-    if super::mixed_separation::certify_mixed_separation(left, right, tolerance)? {
-        return match operation {
-            Union => identity(left, right, &[left, right], tolerance),
-            Intersection => identity(left, right, &[], tolerance),
-            Difference => identity(left, right, &[left], tolerance),
-        };
+    if let Some(result) = try_mixed_separated_identity(left, right, operation, tolerance)? {
+        return Ok(result);
     }
     if let Some(result) = super::level_graph_cylinder::try_boolean(left, right, operation, tolerance) {
         return result;

@@ -509,6 +509,18 @@ pub(super) use analytic::{finite_open_cylinder, hemisphere_support};
 #[path = "validate/mixed_prism_proof.rs"]
 mod mixed_prism_proof;
 use mixed_prism_proof::{cap_area, mixed_prism, translated_caps};
+/// Recover a translated section using the same complete finite-edge proof
+/// as native mixed-prism validation, not a cap normal or edge-name guess.
+/// The input has already passed full native validation.
+pub(super) fn translated_edit_caps(
+    b: &BrepBodyV2,
+    base: usize,
+    t: f64,
+) -> Check<Option<(usize, Vec3)>> {
+    let links = Links::build(b)?;
+    let areas = mixed_prism_proof::mixed_prism_areas(b, &links, t)?;
+    mixed_prism_proof::translated_section(b, &links, &areas, Some(base), t)
+}
 #[path = "validate/planar_intersection.rs"]
 mod planar_intersection;
 use planar_intersection::{uv_on, planar_shell};

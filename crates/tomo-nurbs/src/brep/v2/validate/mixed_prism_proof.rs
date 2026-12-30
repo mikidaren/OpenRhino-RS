@@ -207,7 +207,7 @@ fn swept_side(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Check<()> {
     }
     Ok(())
 }
-pub(super) fn mixed_prism(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+pub(super) fn mixed_prism_areas(b: &BrepBodyV2, a: &Links, t: f64) -> Check<Vec<f64>> {
     let mut areas = vec![0.; b.faces.len()];
     for (i, f) in b.faces.iter().enumerate() {
         match f.surface {
@@ -220,6 +220,10 @@ pub(super) fn mixed_prism(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
             }
         }
     }
+    Ok(areas)
+}
+pub(super) fn mixed_prism(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
+    let areas = mixed_prism_areas(b, a, t)?;
     if translated_caps(b, a, &areas, t)? {
         Ok(())
     } else {
@@ -234,9 +238,21 @@ pub(super) fn mixed_prism(b: &BrepBodyV2, a: &Links, t: f64) -> Check<()> {
 /// non-tangent displacement. This proves injectivity of the translated
 /// section (including all holes) without a convexity or hole-count limit.
 pub(super) fn translated_caps(b: &BrepBodyV2, a: &Links, areas: &[f64], t: f64) -> Check<bool> {
+    Ok(translated_section(b, a, areas, None, t)?.is_some())
+}
+
+/// Return the opposite face and common direction of the same certificate
+/// when a caller already knows which cap owns the V=0 sides of the sweep.
+pub(super) fn translated_section(
+    b: &BrepBodyV2,
+    a: &Links,
+    areas: &[f64],
+    from: Option<usize>,
+    t: f64,
+) -> Check<Option<(usize, Vec3)>> {
     let n = b.faces.len();
     if n < 4 {
-        return Ok(false);
+        return Ok(None);
     }
     let mut cf = vec![0; b.coedges.len()];
     for (fi, ls) in a.face_rings.iter().enumerate() {
@@ -253,7 +269,7 @@ pub(super) fn translated_caps(b: &BrepBodyV2, a: &Links, areas: &[f64], t: f64) 
         }
         Some(if uses[0] == c { uses[1] } else { uses[0] })
     };
-    'candidate: for cap in 0..n {
+    'candidate: for cap in (0..n).filter(|i| from.is_none_or(|f| f == *i)) {
         let Surface3D::Plane { frame } = b.faces[cap].surface else {
             continue;
         };
@@ -392,8 +408,8 @@ pub(super) fn translated_caps(b: &BrepBodyV2, a: &Links, areas: &[f64], t: f64) 
         }
         let vol = h * areas[cap].abs();
         if vol.is_finite() && vol > t.powi(3) {
-            return Ok(true);
+            return Ok(Some((top, d)));
         }
     }
-    Ok(false)
+    Ok(None)
 }

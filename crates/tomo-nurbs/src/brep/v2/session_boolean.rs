@@ -1,7 +1,9 @@
 //! Transactional exact solid operations. No session mutation takes place
 //! until every output, its stable identity and the complete delta are known.
 use super::*;
-use crate::brep::v2::boolean::ops::{boolean_op, BooleanOpV2, BooleanResultV2};
+use crate::brep::v2::boolean::ops::{
+    boolean_op, try_mixed_separated_identity, BooleanOpV2, BooleanResultV2,
+};
 use crate::brep::v2::{CoedgeId, EdgeId, FaceId, LoopId, ShellId, VertexId};
 
 fn invalid(field: &'static str, reason: &str) -> KernelSessionErrorV2 {
@@ -415,6 +417,14 @@ fn placed_boolean(
         a, b, op, GEOMETRY_TOLERANCE,
     ) {
         return result;
+    }
+    // For independently placed solids, a proven world-space gap needs no
+    // common chart. The narrower reframe adapter can otherwise lose a
+    // low bit on an unchanged operand before the Boolean sees the gap.
+    if a.placement != b.placement {
+        if let Some(result) = try_mixed_separated_identity(a, b, op, GEOMETRY_TOLERANCE)? {
+            return Ok(result);
+        }
     }
     let strict = (|| {
         if a.placement == b.placement {

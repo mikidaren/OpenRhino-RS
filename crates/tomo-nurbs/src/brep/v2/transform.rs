@@ -677,6 +677,13 @@ fn scale_planar(
             [factor[0],0.,0.],[0.,factor[1],0.],[0.,0.,factor[2]]
         ],tolerance);
     }
+    if let Some((axis, k)) = single_axial_factor(factor) {
+        if let Some(after) = super::edit::scale_axial_mixed_prism(
+            body, local_pivot, axis, k, tolerance, operation,
+        )? {
+            return Ok(outcome(body, after));
+        }
+    }
     require_planar_lines(body, operation)?;
     let uniform = factor[0] == factor[1] && factor[1] == factor[2];
     let pivot = xyz(local_pivot);
@@ -745,6 +752,15 @@ fn scale_planar(
     }
     check_result(&after, tolerance, operation)?;
     Ok(outcome(body, after))
+}
+
+fn single_axial_factor(factors: [f64; 3]) -> Option<(Vec3, f64)> {
+    match factors {
+        [f, 1., 1.] if f != 1. => Some((Vec3::unit_x(), f)),
+        [1., f, 1.] if f != 1. => Some((Vec3::unit_y(), f)),
+        [1., 1., f] if f != 1. => Some((Vec3::unit_z(), f)),
+        _ => None,
+    }
 }
 
 /// Scale one body-local coordinate about a body-local pivot.
@@ -1188,6 +1204,15 @@ pub fn affine_scale_body(
         for p in &mut cage.vertices{*p=local_pivot+mat3_mul_vec(linear,*p-local_pivot);}
         let after=super::native_subd::rebuild_same_topology(body,&cage,meta.mode)?;
         return Ok(outcome(body,after));
+    }
+    if let [[x, 0., 0.], [0., y, 0.], [0., 0., z]] = linear {
+        if let Some((axis, factor)) = single_axial_factor([x, y, z]) {
+            if let Some(after) = super::edit::scale_axial_mixed_prism(
+                body, local_pivot, axis, factor, tolerance, OP,
+            )? {
+                return Ok(outcome(body, after));
+            }
+        }
     }
     if body.faces.iter().any(|f| {
         matches!(

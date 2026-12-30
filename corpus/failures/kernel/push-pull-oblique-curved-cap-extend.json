@@ -1,0 +1,99 @@
+{
+  "status": "open",
+  "reason": "Extend the actual curved cap of a certified oblique translated prism along its existing supporting rails. The cap's true arc and the cap/wall ownership remain intact.",
+  "baseline": {
+    "native": "unsupported geometry for push_pull_extend: only straight edges support vertex-rebuild transforms",
+    "route": "Exact target-pack2f rlib, public Preview; setup and source mass pass, candidate not published and checkpoint unchanged.",
+    "independent": "OCCT 7.8.1.1 true closed line-and-circle swept solid; analytic section/mass agree"
+  },
+  "commands": [
+    {
+      "type": "extrude_profile",
+      "id": "stock",
+      "profile": {
+        "frame": {
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "x_axis": {
+            "x": 1,
+            "y": 0,
+            "z": 0
+          },
+          "y_axis": {
+            "x": 0,
+            "y": 1,
+            "z": 0
+          },
+          "normal": {
+            "x": 0,
+            "y": 0,
+            "z": 1
+          }
+        },
+        "outer": [
+          {
+            "kind": "arc",
+            "center": [
+              0,
+              0
+            ],
+            "radius": 2,
+            "start_angle": 0,
+            "sweep_angle": 1.5707963267948966
+          },
+          {
+            "kind": "line",
+            "start": [
+              0,
+              2
+            ],
+            "end": [
+              0,
+              0
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              0,
+              0
+            ],
+            "end": [
+              2,
+              0
+            ]
+          }
+        ],
+        "holes": []
+      },
+      "displacement": {
+        "x": 1,
+        "y": 0.5,
+        "z": 2
+      }
+    },
+    {
+      "type": "push_pull_with_mode",
+      "mode": "extend",
+      "target": {
+        "body": "stock",
+        "face": "top"
+      },
+      "signed_distance": 0.75
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 8.63937979737193,
+    "area": 27.701097133739758,
+    "centroid": {
+      "x": 1.5363263631567752,
+      "y": 1.1925763631567752,
+      "z": 1.375
+    },
+    "euler": 2
+  }
+}

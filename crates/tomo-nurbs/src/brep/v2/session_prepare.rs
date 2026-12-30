@@ -666,7 +666,7 @@ impl KernelSessionV2 {
                 super::super::command::KernelPushPullModeV2::Extrude=>{
                     match edit::push_pull_partition_extrude(b,&target.face,signed_distance,GEOMETRY_TOLERANCE){
                         Ok(done)=>Ok((done,false)),
-                        Err(BrepV2Error::UnsupportedGeometry{..})=>match edit::push_pull_face(b,&target.face,signed_distance,GEOMETRY_TOLERANCE){
+                        Err(BrepV2Error::UnsupportedGeometry{..})=>match edit::push_pull_planar(b,&target.face,signed_distance,GEOMETRY_TOLERANCE){
                             Ok(done)=>Ok((done,false)),
                             Err(BrepV2Error::UnsupportedGeometry{..})=>super::super::edit_subobject::translate_face_rigid(b,&target.face,signed_distance,GEOMETRY_TOLERANCE,"push_pull_face").map(|done|(done,true)),
                             Err(err)=>Err(err),
