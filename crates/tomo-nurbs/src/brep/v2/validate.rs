@@ -707,6 +707,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         topo_invariants(b,&a)?;
         return super::rounded_corner_band::certificate(b,t).map(|_|());
     }
+    if super::ruled_tower::candidate(b) {
+        let a = Links::build(b)?;
+        topo_invariants(b, &a)?;
+        return super::ruled_tower::certify(b, t);
+    }
     if super::rounded_rectangle_loft::candidate(b) {
         let a=Links::build(b)?;
         topo_invariants(b,&a)?;
