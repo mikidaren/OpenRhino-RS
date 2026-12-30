@@ -1,0 +1,324 @@
+{
+  "schema": "tomo.pack5.program-traceability-witness/1",
+  "scope": "synthetic managed native project, actual default-feature Tauri host and actual CLI cold read; real IFC attachment, no model call or full IFCSPACE geometry import claimed",
+  "production_base": "75c22bf63dd86e2d92ca182140bee0cad062373f",
+  "managed_archive": {
+    "bytes": 131213,
+    "sha256": "0430bae92b5adecffd0d657de324c5edb1d2d15787b76e4499f98e663f8d9c72",
+    "revision": 4
+  },
+  "brief": {
+    "id": "program-cold",
+    "requirements": [
+      {
+        "bindings": [
+          {
+            "native": {
+              "id": "05ac3300-0000-4000-8000-000000000001",
+              "kind": "object"
+            }
+          }
+        ],
+        "denominatorBindings": [],
+        "id": "component-volume",
+        "label": "Native programme volume",
+        "metric": "volumeM3",
+        "target": {
+          "max": 25.0,
+          "min": 23.0,
+          "tolerance": 0.001
+        }
+      },
+      {
+        "bindings": [
+          {
+            "ifc": {
+              "class": "IFCBUILDINGSTOREY",
+              "globalId": "004I8pH5L6TuYP0000001g",
+              "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+            },
+            "native": {
+              "id": "00112233-4455-4677-8899-00000000006c",
+              "kind": "object"
+            }
+          }
+        ],
+        "denominatorBindings": [],
+        "id": "import-count",
+        "label": "Imported reference root count",
+        "metric": "count",
+        "target": {
+          "max": 1.0,
+          "min": 1.0,
+          "tolerance": 0.0
+        }
+      },
+      {
+        "bindings": [],
+        "denominatorBindings": [],
+        "id": "not-yet-modelled",
+        "label": "Future entrance volume",
+        "metric": "volumeM3",
+        "target": {
+          "min": 8.0,
+          "tolerance": 0.0
+        }
+      }
+    ],
+    "schema": "tomo.program-brief/1",
+    "spaceRegistry": [
+      {
+        "bindings": [
+          {
+            "ifc": {
+              "class": "IFCBUILDINGSTOREY",
+              "globalId": "004I8pH5L6TuYP0000001g",
+              "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+            },
+            "native": {
+              "id": "00112233-4455-4677-8899-00000000006c",
+              "kind": "object"
+            }
+          }
+        ],
+        "id": "imported-floor",
+        "label": "Imported IFC floor reference"
+      },
+      {
+        "bindings": [
+          {
+            "native": {
+              "id": "brief-unassigned-room",
+              "kind": "entity"
+            }
+          }
+        ],
+        "id": "unassigned-room",
+        "label": "Unassigned authored room"
+      }
+    ],
+    "title": "Architectural space programme"
+  },
+  "host_report": {
+    "briefId": "program-cold",
+    "revision": 4,
+    "rows": [
+      {
+        "difference": {
+          "lower": 23.0,
+          "upper": 23.0
+        },
+        "issues": [],
+        "label": "Native programme volume",
+        "measured": {
+          "lower": 48.0,
+          "upper": 48.0
+        },
+        "metric": "volumeM3",
+        "requirementId": "component-volume",
+        "rootIds": [
+          "05ac3300-0000-4000-8000-000000000001"
+        ],
+        "sourceRefs": [],
+        "status": "fail",
+        "target": {
+          "max": 25.0,
+          "min": 23.0,
+          "tolerance": 0.001
+        }
+      },
+      {
+        "difference": {
+          "lower": 0.0,
+          "upper": 0.0
+        },
+        "issues": [],
+        "label": "Imported reference root count",
+        "measured": {
+          "lower": 1.0,
+          "upper": 1.0
+        },
+        "metric": "count",
+        "requirementId": "import-count",
+        "rootIds": [
+          "00112233-4455-4677-8899-00000000006c"
+        ],
+        "sourceRefs": [
+          {
+            "class": "IFCBUILDINGSTOREY",
+            "globalId": "004I8pH5L6TuYP0000001g",
+            "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+          }
+        ],
+        "status": "pass",
+        "target": {
+          "max": 1.0,
+          "min": 1.0,
+          "tolerance": 0.0
+        }
+      },
+      {
+        "difference": null,
+        "issues": [],
+        "label": "Future entrance volume",
+        "measured": null,
+        "metric": "volumeM3",
+        "requirementId": "not-yet-modelled",
+        "rootIds": [],
+        "sourceRefs": [],
+        "status": "unlanded",
+        "target": {
+          "min": 8.0,
+          "tolerance": 0.0
+        }
+      }
+    ],
+    "schema": "tomo.program-report/1",
+    "unassignedNativeRoots": [
+      "brief-unassigned-room"
+    ],
+    "unassignedSpaces": [
+      "unassigned-room"
+    ],
+    "unassignedSpatial": [
+      {
+        "class": "IFCSITE",
+        "globalId": "004I8pH5L6TuYP0000001c",
+        "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+      },
+      {
+        "class": "IFCBUILDING",
+        "globalId": "004I8pH5L6TuYP0000001e",
+        "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+      }
+    ],
+    "unlandedRequirements": [
+      "not-yet-modelled"
+    ]
+  },
+  "cli_receipt": {
+    "briefSha256": "41f3de62a1caa3b87a1b1737382d3859dbb23c679bce2f47c996552b99fb71b6",
+    "checkpointSha256": "a491ce9186dbd4303cf4889dca36768c63e3ecd8df7eef71d2e075590fe8a57d",
+    "ifcSourceSha256": [
+      "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+    ],
+    "inputKind": "managed-project",
+    "ok": true,
+    "report": {
+      "briefId": "program-cold",
+      "revision": 4,
+      "rows": [
+        {
+          "difference": {
+            "lower": 23.0,
+            "upper": 23.0
+          },
+          "issues": [],
+          "label": "Native programme volume",
+          "measured": {
+            "lower": 48.0,
+            "upper": 48.0
+          },
+          "metric": "volumeM3",
+          "requirementId": "component-volume",
+          "rootIds": [
+            "05ac3300-0000-4000-8000-000000000001"
+          ],
+          "sourceRefs": [],
+          "status": "fail",
+          "target": {
+            "max": 25.0,
+            "min": 23.0,
+            "tolerance": 0.001
+          }
+        },
+        {
+          "difference": {
+            "lower": 0.0,
+            "upper": 0.0
+          },
+          "issues": [],
+          "label": "Imported reference root count",
+          "measured": {
+            "lower": 1.0,
+            "upper": 1.0
+          },
+          "metric": "count",
+          "requirementId": "import-count",
+          "rootIds": [
+            "00112233-4455-4677-8899-00000000006c"
+          ],
+          "sourceRefs": [
+            {
+              "class": "IFCBUILDINGSTOREY",
+              "globalId": "004I8pH5L6TuYP0000001g",
+              "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+            }
+          ],
+          "status": "pass",
+          "target": {
+            "max": 1.0,
+            "min": 1.0,
+            "tolerance": 0.0
+          }
+        },
+        {
+          "difference": null,
+          "issues": [],
+          "label": "Future entrance volume",
+          "measured": null,
+          "metric": "volumeM3",
+          "requirementId": "not-yet-modelled",
+          "rootIds": [],
+          "sourceRefs": [],
+          "status": "unlanded",
+          "target": {
+            "min": 8.0,
+            "tolerance": 0.0
+          }
+        }
+      ],
+      "schema": "tomo.program-report/1",
+      "unassignedNativeRoots": [
+        "brief-unassigned-room"
+      ],
+      "unassignedSpaces": [
+        "unassigned-room"
+      ],
+      "unassignedSpatial": [
+        {
+          "class": "IFCSITE",
+          "globalId": "004I8pH5L6TuYP0000001c",
+          "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        },
+        {
+          "class": "IFCBUILDING",
+          "globalId": "004I8pH5L6TuYP0000001e",
+          "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        }
+      ],
+      "unlandedRequirements": [
+        "not-yet-modelled"
+      ]
+    },
+    "revision": 4,
+    "schema": "tomo.program-brief-cli/1",
+    "sourceSha256": "0430bae92b5adecffd0d657de324c5edb1d2d15787b76e4499f98e663f8d9c72"
+  },
+  "host_cli_report_exactly_equal": true,
+  "packet": {
+    "files": [
+      {
+        "bytes": 2887,
+        "path": "report.json",
+        "sha256": "db0bdc85dbc21efc1d38dee284e8155733fc06e976c9adb9b5d2356d2df3ca62"
+      },
+      {
+        "bytes": 1753,
+        "path": "report.txt",
+        "sha256": "d566c6cb8b52994a966c9f5e62c4a6dc028712635d5c045405a3dd3afbca8f0f"
+      }
+    ],
+    "schema": "tomo.program-brief-report-packet/1"
+  }
+}

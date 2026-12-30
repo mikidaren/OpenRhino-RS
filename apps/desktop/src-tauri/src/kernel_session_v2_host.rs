@@ -19,6 +19,9 @@ pub(crate) mod ifc_sources;
 #[path = "kernel_session_v2_project_library.rs"]
 mod project_library;
 pub(crate) use project_library::{LibrarySaved, LibraryStage};
+#[path = "kernel_session_v2_program_brief.rs"]
+mod program_brief;
+pub(crate) use program_brief::LibraryProgramBrief;
 
 #[path = "kernel_session_v2_native_cad_review.rs"]
 mod native_cad_review;
@@ -52,6 +55,7 @@ pub struct NativeKernelSessionV2(
 pub struct NativeExactProjectHandleV2 {
     file: NativeExactProjectFile,
     binding: NativeExactProjectBinding,
+    program: program_brief::ProgramPersistence,
 }
 
 impl NativeExactProjectHandleV2 {
@@ -74,11 +78,16 @@ impl NativeKernelSessionV2 {
         expected_revision: u64,
         metadata_json: &str,
     ) -> Result<NativeExactProjectHandleV2, NativeProjectError> {
+        program_brief::ensure_no_brief(metadata_json)?;
         let registry = self.0.lock().map_err(|_| NativeProjectError::DocumentUnavailable)?;
         for _ in 0..8 {
             let id = NativeExactProjectId::generate();
             match root.create_live(&registry, &id, document_id, expected_revision, metadata_json) {
-                Ok((file, binding)) => return Ok(NativeExactProjectHandleV2 { file, binding }),
+                Ok((file, binding)) => return Ok(NativeExactProjectHandleV2 {
+                    file, binding, program: program_brief::ProgramPersistence {
+                        metadata: Some(metadata_json.to_owned()), ..Default::default()
+                    }
+                }),
                 Err(NativeProjectError::AlreadyInitialized) => continue,
                 Err(error) => return Err(error),
             }
@@ -95,8 +104,20 @@ impl NativeKernelSessionV2 {
         document_id: &str,
     ) -> Result<NativeExactProjectHandleV2, NativeProjectError> {
         let mut registry = self.0.lock().map_err(|_| NativeProjectError::DocumentUnavailable)?;
-        let (file, binding) = root.reopen(&mut registry, project, document_id)?;
-        Ok(NativeExactProjectHandleV2 { file, binding })
+        let (file, binding, (metadata, ifc_sources)) =
+            root.reopen_with_ifc_sources(&mut registry, project, document_id,
+                64 * 1024 * 1024, |archive| {
+                    program_brief::split_metadata(archive.project_metadata_json())?;
+                    let raw = archive.ifc_sources_json();
+                    if raw.is_some_and(|s| !ifc_sources::validate_managed(s, archive.revision())) {
+                        return Err(NativeProjectError::InvalidProject);
+                    }
+                    Ok(raw.map(str::to_owned))
+                })?;
+        let (metadata, brief) = program_brief::split_metadata(&metadata)?;
+        Ok(NativeExactProjectHandleV2 { file, binding, program: program_brief::ProgramPersistence {
+            metadata: Some(metadata), brief, ifc_sources,
+        } })
     }
 
     /// Called by a trusted native owner after explicit approval to adopt the
@@ -114,7 +135,7 @@ impl NativeKernelSessionV2 {
             .lock()
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
         let binding = file.adopt_live_v2(&registry, project_id, document_id, expected_revision)?;
-        Ok(NativeExactProjectHandleV2 { file, binding })
+        Ok(NativeExactProjectHandleV2 { file, binding, program: Default::default() })
     }
 
     /// Save the same ordinary document used by dispatch. No caller-supplied
@@ -129,12 +150,15 @@ impl NativeKernelSessionV2 {
             .0
             .lock()
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        let merged = program_brief::merge_metadata(metadata_json, project.program.brief.as_ref())?;
         project.file.save_ordinary(
             &mut registry,
             &mut project.binding,
             expected_revision,
-            metadata_json,
-        )
+            &merged,
+        )?;
+        project.program.metadata = Some(metadata_json.to_owned());
+        Ok(())
     }
 
     pub(crate) fn dispatch(&self, request: &str) -> Result<String, String> {

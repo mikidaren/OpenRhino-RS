@@ -15,6 +15,8 @@ pub use logical_exchange::{
     LogicalNetOpeningProof,
 };
 mod read_spf;
+mod program_spatial;
+pub use program_spatial::{read_program_spatial_catalog, ProgramSpatialCatalog, ProgramSpatialClass, ProgramSpatialEntry};
 mod lint;
 mod lint_context;
 mod lint_geometry;
