@@ -52,7 +52,7 @@ it("preserves raw unit suffixes and resolves aliases to the owner-specific metad
   expect(resolveCommandInput("Split")?.options).toEqual({ Axis: "z", Point: "0,0,0" });
 });
 
-it.each([["A","Arc"],["IC","InterpCrv"],["EXD","Extend"],["X","Explode"],["ex","Explode"],
+it.each([["A","Arc"],["IC","InterpCrv"],["EXD","Extend"],["X","Explode"],
   ["Extrude","ExtrudeCrv"],["Ext","ExtrudeCrv"],["SP","Split"],["TR","Trim"]])(
   "resolves %s to %s in legacy and exact command catalogs",
   (alias, name) => {
@@ -63,6 +63,18 @@ it.each([["A","Arc"],["IC","InterpCrv"],["EXD","Extend"],["X","Explode"],["ex","
   },
 );
 
+
+it("keeps fast exact EX and F on curve editing without changing legacy or user aliases", () => {
+  for (const [alias, name] of [["EX", "Extend"], ["F", "Fillet"], ["O", "Offset"]]) {
+    expect(resolveCommandInput(alias, undefined, exact)?.spec.name).toBe(name);
+    expect(suggestCommands(alias, 1, undefined, exact)[0]?.name).toBe(name);
+  }
+  expect(findCommandSpec("ex")?.name).toBe("Explode");
+  expect(findCommandSpec("F")).toBeNull();
+  expect(findCommandSpec("Explode", undefined, exact)?.name).toBe("Explode");
+  expect(findCommandSpec("EX", { ex: "Explode" }, exact)?.name).toBe("Explode");
+  expect(findCommandSpec("F", { f: "Flip" }, exact)?.name).toBe("Flip");
+});
 
 it("routes exact Reverse aliases to curves without changing legacy and exact Flip", () => {
   for (const token of ["Reverse", "_Reverse", "ReverseCrv", "FlipCurve"]) {

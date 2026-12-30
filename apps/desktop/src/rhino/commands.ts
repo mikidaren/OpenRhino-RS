@@ -2748,6 +2748,10 @@ export function rhinoCommandCatalog(context?: RhinoCommandContext): readonly Rhi
   return exactCatalog ??= [...RHINO_COMMAND_CATALOG.map(spec => {
     // Exact Reverse owns curve direction; the legacy Flip alias only belongs to the legacy catalog.
     if (spec.name === "Flip") return { ...spec, aliases: spec.aliases.filter(alias => alias !== "Reverse") };
+    // Keep EX for Extend in precise modeling; Explode still has X and its full name.
+    if (spec.name === "Explode") return { ...spec, aliases: spec.aliases.filter(alias => alias.toLowerCase() !== "ex") };
+    if (spec.name === "Extend") return { ...spec, aliases: [...spec.aliases, "EX"] };
+    if (spec.name === "Fillet") return { ...spec, aliases: [...spec.aliases, "F"] };
     const details = exactDetails.get(spec.name);
     if (!details) return spec;
     const { extraAliases, ...copy } = details;
