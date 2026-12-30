@@ -28,7 +28,7 @@ function fixture(initial:EditHit[]=[],pairPreview?:OffsetPairPortV2,
 }
 const tick=()=>new Promise(r=>setTimeout(r,0));
 describe("Rhino ordered exact commands",()=>{
-  it.each(["Explode","X","ex"])("previews Rhino %s on preselected curves before the usual Enter",async(command)=>{
+  it.each(["Explode","X","x"])("previews Rhino %s on preselected curves before the usual Enter",async(command)=>{
     const ghost={lease:{documentId:"d",revision:4},bodies:[],points:[],curves:[{entityId:"fresh1:0:0",
       representation:"line" as const,placement:frame,positions:[[0,0,0],[1,1,1]] as const}]};
     const preview={peek:vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["splitPreview"]>["peek"]>(async()=>ghost),paint:vi.fn()};
