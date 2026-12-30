@@ -22,7 +22,7 @@ The matching real native Rust / WASM wire and managed project-save reproduction 
 
 ## Native CLI measurements
 
-Measured production source baseline: `1baf50507fd5d7259b5d5d1bcb2d8020154cf4f7` (#1330), with the benchmark-only witness/helper code in this change; the recorded binary SHA-256 values identify the actual executables. Later production changes on rebased main are not timing-certified by these historical receipts. Linux x86-64 (kernel 6.18.64, glibc 2.41), 9 logical CPUs, Python 3.12.16, same pinned release binaries with ordinary OS page cache (not cleared). CLI SHA-256 `0c7174d30bc95db6b5b61febae8de38f6584995caedd71918a300396307e122c`; native helper SHA-256 `f7b81ad30bd015e2046ec83484ac17b10dbb9a83fd6a266215e6d0a1b7604b60`. Each non-startup row is one fresh process; wall time includes startup, parsing, I/O and checks, and peak RSS is Linux wait4 per-process maximum, not viewport/GPU memory or aggregate browser PSS.
+Measured production source baseline: `1baf50507fd5d7259b5d5d1bcb2d8020154cf4f7` (#1330), with the benchmark-only witness/helper code in this change; the recorded binary SHA-256 values identify the actual executables. Later production changes on rebased main are not timing-certified by these historical receipts. Linux x86-64 (kernel 6.18.64, glibc 2.41), 9 logical CPUs, Python 3.12.16, same pinned release binaries with ordinary OS page cache (not cleared). CLI SHA-256 `0c7174d30bc95db6b5b61febae8de38f6584995caedd71918a300396307e122c`; native helper SHA-256 `f7b81ad30bd015e2046ec83484ac17b10dbb9a83fd6a266215e6d0a1b7604b60`. Except for the 10,000-body 3DM entries labeled Pack 4, each row below is the recorded Pack 3 baseline. Each non-startup row is one fresh process; wall time includes startup, parsing, I/O and checks, and peak RSS is Linux wait4 per-process maximum, not viewport/GPU memory or aggregate browser PSS.
 
 Five fresh `tomo3d --help` invocations: median **2.30 ms**, max **3.65 ms**, peak RSS **15.5 MiB**. This is CLI startup, not an installed application launch.
 
@@ -34,20 +34,20 @@ Five fresh `tomo3d --help` invocations: median **2.30 ms**, max **3.65 ms**, pea
 | Fresh cold read of re-saved checkpoint | 0.064 / 21.7 | 0.464 / 112.7 | 3.209 / 706.1 |
 | IFC4 export | 0.112 / 31.4 | 0.965 / 121.3 | 7.287 / 719.9 |
 | IFC4 independent native lint | 0.041 / 19.4 | 0.245 / 50.2 | 1.525 / 255.5 |
-| 3DM V8 export | 0.238 / 43.8 | 1.944 / 213.0 | **Refused** (3.141 / 712.4) |
-| 3DM strict import | 0.165 / 49.8 | 1.179 / 268.5 | — |
+| 3DM V8 export | 0.238 / 43.8 | 1.944 / 213.0 | **14.447 / 972.2 (Pack 4)** |
+| 3DM strict import | 0.165 / 49.8 | 1.179 / 268.5 | **10.594 / 1232.7 (Pack 4)** |
 | AP242 STEP export + independent strict native readback | 0.507 / 63.9 | 4.770 / 414.5 | 34.049 / 2714.5 |
 
 Compact checkpoint re-save's core `saveMs` excluding open was 18.21 / 110.42 / 604.93 ms. STEP writer-only `exportMs` was 302.63 / 2,726.71 / 21,562.87 ms. These isolated operation timings are distinct from whole-process wall times.
 
-The append target is a separate one-body project at revision 1. Actual append outputs contained 201 / 1,501 / 10,001 bodies, revision 2 and Undo/Redo depth 2/0; cold read retained them. All compact re-saves matched their original source checkpoint SHA-256 exactly. The 200/1,500 3DM files cold-imported and matched native body/topology/quantity/coordinate inventories; 10,000 export returned the exact error `native 3DM: native object table outside strict writer budget` (8,192 native object-table row ceiling, no output file emitted). No 10,000 3DM import is claimed. All three IFC outputs passed `lint-ifc` with 200/1,500/10,000 products and zero issues; all three AP242 outputs independently strict-read all material B-Reps with exact record equality. The full industrial interchange gate is therefore **incomplete at the largest tier**, even though the other requested headless operations passed.
+The append target is a separate one-body project at revision 1. Actual append outputs contained 201 / 1,501 / 10,001 bodies, revision 2 and Undo/Redo depth 2/0; cold read retained them. All compact re-saves matched their original source checkpoint SHA-256 exactly. The 200/1,500 3DM files cold-imported and matched native body/topology/quantity/coordinate inventories. Pack 3 had refused 10,000 objects at the 8,192-row ceiling; Pack 4 removes that strict native IO bottleneck and independently proves the complete 10,000-body V8 file (see below). All three IFC outputs passed `lint-ifc` with 200/1,500/10,000 products and zero issues; all three AP242 outputs independently strict-read all material B-Reps with exact record equality. These are measured fixed-model interchange results, not a certificate for arbitrary external 3DM archives.
 
 | Artifact size (bytes) | 200 | 1,500 | 10,000 |
 | --- | ---: | ---: | ---: |
 | Original / re-saved compact checkpoint | 3,080,508 | 23,110,039 | 154,183,504 |
 | Appended compact checkpoint (one protected existing body + tier) | 3,101,686 | 23,182,426 | 154,590,708 |
 | IFC4 | 349,241 | 2,755,878 | 19,301,029 |
-| 3DM V8 | 3,192,886 | 23,931,847 | — |
+| 3DM V8 | 3,192,886 | 23,931,847 | 159,556,224 (Pack 4) |
 | STEP AP242 | 1,696,583 | 13,308,773 | 92,295,319 |
 
 | Fixture measurement | 200 | 1,500 | 10,000 |
@@ -105,3 +105,33 @@ The local locked Tauri default and pure-CAD checks both passed; architectureBudg
 ## Performance milestone boundary
 
 The historical [B4 measured reference budget](../bench/B4_PUBLIC_MEASUREMENTS.md) passed 9 of 14 viewport-inclusive thresholds on actual Chromium SwiftShader and missed five, including both orbit-frame P95 targets. Its declared [limits](../bench/b4_budgets.json) remain unchanged. This run's installed Chromium could not launch due to AF_UNIX sandbox permission denial, so new actual viewport cadence and process-tree PSS were not measured. No Windows/hardware-GPU performance is asserted. The new headless fixed building measurements do not establish the separate roadmap milestone that requires startup, memory, viewport frame times and save targets all met; that item remains open.
+
+
+## Pack 4: whole 10,000-body Rhino V8 exchange
+
+The fixture is byte-identical to Pack 3 (154,183,504-byte compact checkpoint, SHA-256 `efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96`). Production CLI built from main `6ae451a6` plus the Pack 4 changes, SHA-256 `55f8c85ad3eee2c6d319a41648115eaa5169aa1ac951768c836f6d5984d6bb5b`. New strict native document limits: 65,536 object rows and 256 MiB archive bytes; per-object, malformed-stream and authored identity validation remain. The reviewed metadata-only profile retains its separate narrower limits.
+
+| Actual operation, fresh process | Wall (s) | Peak RSS (MiB) |
+| --- | ---: | ---: |
+| V8 strict export | 14.447 | 972.2 |
+| Strict import + cold checkpoint proof | 10.594 | 1232.7 |
+| Independent cold checkpoint + exact quantities | 3.666 | 708.3 |
+
+Actual V8 file 159,556,224 bytes, SHA-256 `1b9383282306674ea106f3e2f5c0f19628b705a127c7d3efb1ee791aeed34905`. The strict imported document retains the exact native graph, all 10,000 stable IDs, 92,800 vertices, 139,200 edges, 66,400 faces, 10,000 closed shells; world-coordinate, area (96,812.5 m²) and volume (9,959.375 m³) errors are all zero. Independent Rhino3dm 9.2.0 reads ArchiveVersion 80, 10,000 valid closed native B-Reps, 8 layers and 100 floor groups; every vertex and linear edge endpoint agrees exactly, maximum error 0 m, read 6.669 s and verification 3.179 s. These are geometry and document-graph results; the 3DM interchange file does not claim to carry the source's native Undo history.
+
+Reproduce with `bench/fixed_architecture_cli.py --tasks 3dm --counts 10000` (retaining artifacts), `fixed_architecture_bench 3dm-proof SOURCE COLD INVENTORY.json`, and `bench/pack4_3dm_oracle.py ARCHIVE.3dm INVENTORY.json --out REPORT.json`.
+
+### Single-process ten-batch native append (same fixed project)
+
+Using the unmodified 10,000-body fixture, split into ten disjoint, source-hash-pinned 1,000-body native floor batches. Both paths use the same separately authored one-body sentinel target and explicit Compact checkpoints. Wall time sums the actual ten independent cold CLI processes; peak RSS is the maximum of those ten processes, versus the single batch process. No concurrent benchmarks or builds were running for these samples; ordinary OS caches were left intact.
+
+| Actual path | Wall (s) | Peak RSS (KiB) |
+| --- | ---: | ---: |
+| 10 cold `append-document` processes | 59.848 | 1,403,692 |
+| One `append-document-batch` process | 10.541 | 1,111,016 |
+
+**5.68× faster, 20.85% lower peak RSS.** Both paths produce the identical 154,591,736-byte compact checkpoint, SHA-256 `66a654542f8771a00ffcb003a8d44724679729a06dea7b9067dbe6ce4f62c0e3`. Fresh native strict read verifies revision 11, 10,001 bodies including the original sentinel and all source geometry; ten Undo followed by ten Redo operations restore the complete exact graph and every body at each stage. Only the final compact archive is published by the batch command. No claim of linear-time geometry editing is made. Reproduce with `bench/fixed_architecture_append_batch.py` using the actual release binaries and fixed fixture directory.
+
+### Large flat report CLI verification
+
+Same fixed 10,000-body input, fresh processes: `boq` complete, 10,000 rows, 7.033 s / 726,468 KiB peak RSS; `takeoff` complete, 10,000 rows, 4.665 s / 726,000 KiB; `lint --require-closed` verified, 10,000 bodies, zero diagnostics, 4.906 s / 726,392 KiB. This lint run is exact closed-body validation, not an all-pairs intersection certificate. Make2D's independent exact HLR work bound remains (32 complete occluder bodies), explicitly not a 10,000-body hidden-line proof. Machine receipts: [PACK4_NATIVE_MEASUREMENTS.json](../bench/PACK4_NATIVE_MEASUREMENTS.json).

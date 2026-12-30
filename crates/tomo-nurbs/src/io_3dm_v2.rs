@@ -31,7 +31,14 @@ use tomo_geom::Vec3;
 type R<T> = Result<T, BrepV2Error>;
 
 // Standard document record budget shared by strict read/write and exchange copy.
-const MAX_DOCUMENT_OBJECT_RECORDS: usize = 8192;
+const MAX_DOCUMENT_OBJECT_RECORDS: usize = 65_536;
+
+/// Strict native document I/O uses the same bounded archive size in the
+/// reader, the self-verifying writer, and the local CLI file carrier.
+pub const MAX_NATIVE_3DM_DOCUMENT_BYTES: usize = write_container::MAX_ARCHIVE_BYTES;
+// Authored labels share this independent cumulative limit. Their individual
+// user-string envelope, JSON and topology-label bounds remain unchanged.
+const MAX_NATIVE_3DM_IDENTITY_BYTES: u64 = MAX_NATIVE_3DM_DOCUMENT_BYTES as u64 / 2;
 
 #[path = "io_3dm_v2/archive_extrusion_view.rs"]
 mod archive_extrusion_view;
@@ -188,15 +195,7 @@ fn write_native_3dm_document_impl(
         Native3dmWriteVersion::V8 => ArchiveVersion::V8,
     };
     plan.set_archive_version(version.number());
-    // The writer checks its own output by decoding it back into a second
-    // canonical document. Keep that verification bounded separately from
-    // the low-level archive framing ceiling.
-    const MAX_VERIFIED_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
-    let mut writer = ArchiveWriter::new(
-        version,
-        "TOMO3D",
-        MAX_VERIFIED_ARCHIVE_BYTES.min(MAX_ARCHIVE_BYTES),
-    )?;
+    let mut writer = ArchiveWriter::new(version, "TOMO3D", MAX_NATIVE_3DM_DOCUMENT_BYTES)?;
     writer.table(PROPERTIES_TABLE, |table| {
         table.short(OPENNURBS_VERSION, NATIVE_COMPAT_VERSION)
     })?;
@@ -252,18 +251,30 @@ fn verify_encoded_native_document(session: &KernelSessionV2, bytes: &[u8]) -> R<
     // curves/points can round by a bounded unit conversion term just like
     // an authored B-Rep. Untouched canonical external curves remain strict.
     use crate::brep::v2::session_document::DocumentGeometryV2;
-    let authored_alias=|id:&EntityIdV2|expected.objects.iter().any(|o|
-        matches!(&o.geometry,DocumentGeometryV2::SessionEntity{id:i} if i==id)
-        && write_document::uuid(&o.id).is_ok_and(|raw|write_document::entity_text(raw)!=id.0));
+    let root_objects: BTreeMap<_, _> = expected
+        .objects
+        .iter()
+        .filter_map(|object| match &object.geometry {
+            DocumentGeometryV2::SessionEntity { id } => Some((id, &object.id)),
+            _ => None,
+        })
+        .collect();
+    let authored_alias = |id: &EntityIdV2| {
+        root_objects
+            .get(id)
+            .and_then(|object| write_document::uuid(object).ok())
+            .is_some_and(|raw| write_document::entity_text(raw) != id.0)
+    };
     if graph != *expected
         || entities.len() != session.entities().count()
         || entities.iter().any(|e| match session.entity(&e.id()) {
             Some(source) if source==e=>false,
             Some(KernelEntityV2::Body{body:source})=>match e {
                 KernelEntityV2::Body{body:readback}=>{
-                    let authored=expected.objects.iter().any(|o|
-                        matches!(&o.geometry,DocumentGeometryV2::SessionEntity{id} if id.0==source.id.0)
-                        && write_document::uuid(&o.id).is_ok_and(|raw|authored_identity::requires_root_identity(source,raw)));
+                    let authored = root_objects
+                        .get(&e.id())
+                        .and_then(|object| write_document::uuid(object).ok())
+                        .is_some_and(|raw| authored_identity::requires_root_identity(source, raw));
                     !authored||!authored_identity::verified_world_baked_equivalent(source,readback)
                 },
                 _=>true,
@@ -1055,6 +1066,9 @@ fn writer_version_only(c: &Chunk<'_>) -> R<bool> {
 
 /// Strict geometry import. Returns no partial scene on an unsupported object.
 pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
+    if bytes.len() > MAX_NATIVE_3DM_DOCUMENT_BYTES {
+        return Err(unsupported("native document exceeds strict archive byte budget"));
+    }
     let mut p = Read(bytes);
     let header = p.take(32)?;
     if !header.starts_with(b"3D Geometry File Format ") {
@@ -1077,7 +1091,7 @@ pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
     p.expect(1)?;
     let mut unit = None;
     let mut metadata = Native3dmMetadata::default();
-    let mut identity_budget=8u64*1024*1024;
+    let mut identity_budget = MAX_NATIVE_3DM_IDENTITY_BYTES;
     let mut metadata_tables = BTreeSet::new();
     let mut omitted_tables = Vec::new();
     let (mut sl, mut so, mut ss) = (false, false, false);
@@ -1125,6 +1139,9 @@ pub fn read_native_3dm(bytes: &[u8]) -> R<Native3dmGeometryFile> {
                             layers.push(l);
                         }
                         (0x10000013, 0x20008070) => {
+                            if objects.len() == MAX_DOCUMENT_OBJECT_RECORDS {
+                                return Err(unsupported("native object table outside strict reader budget"));
+                            }
                             let o = object(n, unit, version, &mut identity_budget)?;
                             if !ids.insert(o.id) {
                                 return Err(bad("duplicate object identity"));

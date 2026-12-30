@@ -148,27 +148,29 @@ pub(crate) struct BoqReport {
     notes: Vec<Issue>,
 }
 fn validated_ids(options: &BoqOptions) -> CliResult<BTreeSet<&str>> {
-    const LIMIT: usize = 256;
+    let limit = takeoff::MAX_QUANTITY_ENTITIES;
+    if options.entity_ids.len() > limit {
+        return Err(format!("BOQ supports at most {limit} selected entities"));
+    }
     let ids: BTreeSet<_> = options.entity_ids.iter().map(String::as_str).collect();
-    if ids.len() > LIMIT
-        || ids.len() != options.entity_ids.len()
+    if ids.len() != options.entity_ids.len()
         || ids.iter().any(|s| s.trim().is_empty() || s.len() > 256)
     {
-        return Err("BOQ requires at most 256 unique, nonempty IDs of 256 bytes or less".into());
+        return Err("BOQ IDs must be unique, nonempty and at most 256 bytes".into());
     }
     Ok(ids)
 }
 pub(crate) fn boq_report(session: &KernelSessionV2, options: &BoqOptions) -> CliResult<BoqReport> {
     let ids = validated_ids(options)?;
-    const LIMIT: usize = 256;
+    let limit = takeoff::MAX_QUANTITY_ENTITIES;
     let mut chosen = BTreeMap::new();
     let mut bodies = vec![];
     for (id, e) in session.entities() {
         if !ids.is_empty() && !ids.contains(id.0.as_str()) {
             continue;
         }
-        if chosen.len() >= LIMIT {
-            return Err("BOQ exceeds 256 model-space entities; filter with --entity-id".into());
+        if chosen.len() >= limit {
+            return Err(format!("BOQ exceeds {limit} model-space entities; filter with --entity-id"));
         }
         if matches!(e, KernelEntityV2::Body { .. }) {
             bodies.push(id.0.clone());
@@ -181,9 +183,7 @@ pub(crate) fn boq_report(session: &KernelSessionV2, options: &BoqOptions) -> Cli
     let mut links = BTreeMap::new();
     let mut notes = vec![];
     if let Some(g) = session.document_graph() {
-        if g.layers.len() + g.objects.len() + g.instances.len() + g.source_omissions.len() > 8192 {
-            return Err("BOQ document table budget exceeded".into());
-        }
+        takeoff::check_quantity_metadata(g)?;
         let layers: BTreeMap<_, _> = g.layers.iter().map(|l| (&l.id, l)).collect();
         for o in &g.objects {
             if let (DocumentOwnerV2::Model, DocumentGeometryV2::SessionEntity { id }) =
@@ -526,8 +526,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     if format == Some("csv") && output.is_none() {
         return Err("--format csv requires --out; stdout is always JSON".into());
     }
-    // Larger history carrier alone is not an increased measurement budget.
-    // Explicit limited ID selection is required for the larger native checkpoint read path.
+    // The cold checkpoint byte ceiling and quantity-work budgets are
+    // independent of the explicit selection, which never rewrites the input.
     let ids = validated_ids(&opt)?;
     let session = if ids.is_empty() {
         load_checkpoint(Path::new(file))?

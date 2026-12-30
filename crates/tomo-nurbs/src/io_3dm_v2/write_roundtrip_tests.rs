@@ -141,3 +141,68 @@ fn native_document_writer_authored_geometry_groups_and_instances_roundtrip_v7_v8
         }
     }
 }
+
+#[test]
+fn native_v8_roundtrip_admits_object_rows_above_the_former_8192_limit() {
+    // Real authored point objects make an inexpensive CI regression for the
+    // shared row ceiling. The fixed architecture benchmark separately proves
+    // the full 10,000-solid case and larger archive/identity byte budgets.
+    let count = 8_193;
+    let layer = DocumentIdV2("a1000000-0000-4000-8000-000000000001".into());
+    let mut entities = Vec::with_capacity(count);
+    let mut objects = Vec::with_capacity(count);
+    for i in 0..count {
+        let id = EntityIdV2(format!("survey-point-{i:05}"));
+        entities.push(KernelEntityV2::Point {
+            id: id.clone(),
+            point: Vec3::new((i % 100) as f64, (i / 100) as f64, 0.125),
+        });
+        objects.push(DocumentObjectV2 {
+            id: DocumentIdV2(format!("a2000000-0000-4000-8000-{i:012x}")),
+            owner: DocumentOwnerV2::Model,
+            layer: layer.clone(),
+            material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            mode: DocumentObjectModeV2::Normal,
+            name: format!("Survey point {i}"),
+            geometry: DocumentGeometryV2::SessionEntity { id },
+        });
+    }
+    let graph = DocumentGraphV2 {
+        schema: DocumentGraphSchemaV2::V1,
+        unit_system: 4,
+        metres_per_unit: 1.,
+        source_omissions: vec![],
+        layers: vec![DocumentLayerV2 {
+            id: layer,
+            name: "Survey".into(),
+            parent: None,
+            material: None,
+            color: [10, 20, 30, 0],
+            plot_color: [0; 4],
+            plot_weight_mm: 0.25,
+            visible: true,
+            locked: false,
+            expanded: true,
+        }],
+        materials: vec![],
+        groups: vec![],
+        definitions: vec![],
+        objects,
+        instances: vec![],
+    };
+    let mut original = KernelSessionV2::new("large-native-v8").unwrap();
+    original.import_document_atomic_at(0, graph, entities).unwrap();
+    let bytes = write_native_3dm_document(&original, Native3dmWriteVersion::V8).unwrap();
+    let mut cold = KernelSessionV2::new("large-native-v8-cold").unwrap();
+    let (file, receipt) = import_native_3dm_document_at(&bytes, &mut cold, 0).unwrap();
+    assert_eq!(file.version, 80);
+    assert_eq!(file.objects.len(), count);
+    assert_eq!(receipt.revision, 1);
+    assert!(cold.entities().eq(original.entities()));
+    let mut reopened_graph = cold.document_graph().unwrap().clone();
+    assert_eq!(reopened_graph.source_omissions.len(), 1); // standard empty History framing
+    reopened_graph.source_omissions.clear();
+    assert_eq!(Some(&reopened_graph), original.document_graph());
+    assert!(read_native_3dm(&bytes[..bytes.len() - 1]).is_err());
+}

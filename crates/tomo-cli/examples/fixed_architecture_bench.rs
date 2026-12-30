@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{BufReader, BufWriter, Read, Write},
     path::Path,
@@ -12,7 +12,7 @@ use std::{
 };
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
-    command::KernelEntityV2,
+    command::{KernelCommandV2, KernelEntityV2},
     measure::measure_with_tolerance,
     primitives::create_box,
     session::KernelSessionV2,
@@ -582,6 +582,248 @@ fn step(input: &Path, out: &Path) -> Result<Value> {
     r["exactBodies"] = json!(true);
     Ok(r)
 }
+// These are slices of the pre-existing fixed native graph, not newly modelled
+// stand-in bodies. Every floor group travels with its exact 100 original rows.
+fn append_sources(input: &Path, out: &Path) -> Result<Value> {
+    let source = open(input)?;
+    let graph = source
+        .document_graph()
+        .ok_or("fixed fixture graph missing")?;
+    assert_eq!(source.entities().count(), 10_000);
+    assert_eq!(graph.objects.len(), 10_000);
+    assert_eq!(graph.groups.len(), 100);
+    assert!(graph.instances.is_empty() && graph.definitions.is_empty());
+    fs::create_dir(out)?;
+    let mut sources = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (index, groups) in graph.groups.chunks_exact(10).enumerate() {
+        let members = groups
+            .iter()
+            .flat_map(|g| &g.members)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(members.len(), 1000);
+        let mut chunk = graph.clone();
+        chunk.groups = groups.to_vec();
+        chunk.objects.retain(|o| members.contains(&o.id));
+        assert_eq!(chunk.objects.len(), 1000);
+        let entities = chunk
+            .objects
+            .iter()
+            .map(|o| {
+                let DocumentGeometryV2::SessionEntity { id } = &o.geometry else {
+                    panic!("expected native session geometry in fixed fixture");
+                };
+                assert!(seen.insert(id.clone()), "batch slices overlap");
+                source.entity(id).unwrap().clone()
+            })
+            .collect::<Vec<_>>();
+        let mut stage = KernelSessionV2::new("fixed-architectural-append-stage")?;
+        stage.import_document_atomic_at(0, chunk, entities)?;
+        let file = format!("batch-{:02}.json", index + 1);
+        let path = out.join(&file);
+        compact(&stage, &path)?;
+        let (_, sha256) = hash(&path)?;
+        sources.push(json!({"path":file,"sha256":sha256,"reuse_definitions":[]}));
+    }
+    assert_eq!(sources.len(), 10);
+    assert_eq!(seen.len(), 10_000);
+    let manifest = json!({"schema":"tomo.cli.document-append-batch/1","sources":sources});
+    write_json(&out.join("manifest.json"), &manifest)?;
+    Ok(manifest)
+}
+
+fn check_append_graph(
+    actual: &KernelSessionV2,
+    initial: &KernelSessionV2,
+    source: &KernelSessionV2,
+    batches: usize,
+) {
+    let source_graph = source.document_graph().unwrap();
+    let initial_graph = initial.document_graph().unwrap();
+    let actual_graph = actual.document_graph().unwrap();
+    let n = batches * 1000;
+    assert_eq!(actual.entities().count(), n + initial.entities().count());
+    assert_eq!(
+        &actual_graph.objects[..initial_graph.objects.len()],
+        initial_graph.objects
+    );
+    assert_eq!(
+        &actual_graph.objects[initial_graph.objects.len()..],
+        &source_graph.objects[..n]
+    );
+    assert_eq!(actual_graph.groups, source_graph.groups[..batches * 10]);
+    assert_eq!(actual_graph.layers, initial_graph.layers);
+    assert_eq!(actual_graph.materials, initial_graph.materials);
+    assert_eq!(actual_graph.definitions, initial_graph.definitions);
+    assert_eq!(actual_graph.instances, initial_graph.instances);
+    assert_eq!(
+        actual_graph.source_omissions,
+        initial_graph.source_omissions
+    );
+    assert_eq!(actual_graph.schema, initial_graph.schema);
+    assert_eq!(actual_graph.unit_system, initial_graph.unit_system);
+    assert_eq!(
+        actual_graph.metres_per_unit.to_bits(),
+        initial_graph.metres_per_unit.to_bits()
+    );
+    for (id, entity) in initial.entities() {
+        assert_eq!(actual.entity(id), Some(entity));
+    }
+    for object in source_graph.objects.iter().take(n) {
+        let DocumentGeometryV2::SessionEntity { id } = &object.geometry else {
+            panic!("expected native session geometry in fixed fixture");
+        };
+        assert_eq!(
+            actual.entity(id),
+            source.entity(id),
+            "different body {}",
+            id.0
+        );
+    }
+}
+
+fn append_proof(input: &Path, target: &Path, output: &Path) -> Result<Value> {
+    let source = open(input)?;
+    let initial = open(target)?;
+    let mut result = open(output)?;
+    assert_eq!(source.entities().count(), 10_000);
+    assert_eq!(result.revision(), initial.revision() + 10);
+    let (base, redo) = initial.history_depths();
+    assert_eq!(redo, 0);
+    assert_eq!(result.history_depths(), (base + 10, 0));
+    check_append_graph(&result, &initial, &source, 10);
+    let (mut report, _) = measure_rows(&result, false)?;
+    for remaining in (0..10).rev() {
+        result.execute(KernelCommandV2::Undo {})?;
+        assert_eq!(result.history_depths(), (base + remaining, 10 - remaining));
+        check_append_graph(&result, &initial, &source, remaining);
+    }
+    for completed in 1..=10 {
+        result.execute(KernelCommandV2::Redo {})?;
+        assert_eq!(result.history_depths(), (base + completed, 10 - completed));
+        check_append_graph(&result, &initial, &source, completed);
+    }
+    report["batchesUndone"] = json!(10);
+    report["batchesRedone"] = json!(10);
+    report["exactBodiesAndObjectGraph"] = json!(true);
+    Ok(report)
+}
+
+// Portable graph and world coordinates are invariant on 3DM exchange. For
+// authored bodies the cold decoder may canonically bake placement; that's
+// not checkpoint byte identity. The strict writer separately verifies curves,
+// surfaces, orientation, pcurves and all durable topology linkage.
+fn exact_3dm_proof(input: &Path, output: &Path, inventory: &Path) -> Result<Value> {
+    let source = open(input)?;
+    let cold = open(output)?;
+    let expected = source
+        .document_graph()
+        .ok_or("source document graph missing")?;
+    let mut actual = cold
+        .document_graph()
+        .ok_or("cold document graph missing")?
+        .clone();
+    assert_eq!(
+        actual.source_omissions.len(),
+        1,
+        "unexpected 3DM opaque table"
+    );
+    let omission = &actual.source_omissions[0];
+    assert_eq!((omission.type_code, omission.byte_length), (0x10000026, 12));
+    actual.source_omissions = expected.source_omissions.clone();
+    assert_eq!(&actual, expected);
+    assert_eq!(source.entities().count(), cold.entities().count());
+
+    let (mut report, rows) = measure_rows(&source, true)?;
+    let lookup = rows
+        .iter()
+        .map(|row| (row["entityId"].as_str().unwrap(), row))
+        .collect::<BTreeMap<_, _>>();
+    let layers = expected
+        .layers
+        .iter()
+        .map(|l| (&l.id, &l.name))
+        .collect::<BTreeMap<_, _>>();
+    let (mut vertex_delta, mut volume_delta, mut area_delta): (f64, f64, f64) = (0., 0., 0.);
+    let mut objects = Vec::with_capacity(expected.objects.len());
+    for object in &expected.objects {
+        let DocumentGeometryV2::SessionEntity { id } = &object.geometry else {
+            return Err("fixed 3DM fixture requires loose native bodies".into());
+        };
+        let a = source.body(id)?;
+        let b = cold.body(id)?;
+        validate(b, 1e-9)?;
+        assert_eq!(a.id, b.id);
+        assert_eq!(a.shells, b.shells);
+        assert_eq!(a.loops, b.loops);
+        assert_eq!(topology_counts(a), topology_counts(b));
+        assert_eq!(a.coedges.len(), b.coedges.len());
+        for (av, bv) in a.vertices.iter().zip(&b.vertices) {
+            assert_eq!(av.id, bv.id);
+            let delta = a
+                .placement
+                .world_point(av.position)?
+                .distance(b.placement.world_point(bv.position)?);
+            assert!(delta <= 1e-9, "world vertex {} drifted by {}", id.0, delta);
+            vertex_delta = vertex_delta.max(delta);
+        }
+        for (ae, be) in a.edges.iter().zip(&b.edges) {
+            assert_eq!(
+                (&ae.id, &ae.start, &ae.end, ae.domain),
+                (&be.id, &be.start, &be.end, be.domain)
+            );
+        }
+        for (af, bf) in a.faces.iter().zip(&b.faces) {
+            assert_eq!(
+                (&af.id, af.orientation, &af.outer_loop, &af.inner_loops),
+                (&bf.id, bf.orientation, &bf.outer_loop, &bf.inner_loops)
+            );
+        }
+        for (ac, bc) in a.coedges.iter().zip(&b.coedges) {
+            assert_eq!(
+                (&ac.id, &ac.edge, &ac.twin, ac.orientation),
+                (&bc.id, &bc.edge, &bc.twin, bc.orientation)
+            );
+        }
+        let am = measure_with_tolerance(a, 1e-9)?;
+        let bm = measure_with_tolerance(b, 1e-9)?;
+        let area = am.area.max(bm.area).max(1.);
+        let dv = (am.volume - bm.volume).abs();
+        let da = (am.area - bm.area).abs();
+        assert!(dv <= 1e-9 * area && da <= 1e-9 * area.sqrt());
+        assert!(am.centroid.distance(bm.centroid) <= 1e-9);
+        volume_delta = volume_delta.max(dv);
+        area_delta = area_delta.max(da);
+        let positions = a
+            .vertices
+            .iter()
+            .map(|v| a.placement.world_point(v.position).map(|p| (&v.id, xyz(p))))
+            .collect::<std::result::Result<BTreeMap<_, _>, _>>()?;
+        let segments = a
+            .edges
+            .iter()
+            .map(|e| [positions[&e.start], positions[&e.end]])
+            .collect::<Vec<_>>();
+        objects.push(json!({
+            "objectId":object.id.0, "name":object.name, "layer":layers[&object.layer],
+            "measurement":lookup[id.0.as_str()], "edgeEndpointsM":segments
+        }));
+    }
+    let manifest = json!({
+        "schema":"tomo.fixed-architecture-rhino-inventory/1",
+        "units":"Meters", "layers":expected.layers.iter().map(|l| &l.name).collect::<Vec<_>>(),
+        "objects":objects, "groups":expected.groups.len(),
+        "groupRows":expected.groups.iter().map(|g|json!({"name":g.name,"members":g.members})).collect::<Vec<_>>()
+    });
+    write_json(inventory, &manifest)?;
+    report["exactDocumentGraph"] = json!(true);
+    report["verifiedObjects"] = json!(expected.objects.len());
+    report["maxWorldVertexErrorM"] = json!(vertex_delta);
+    report["maxVolumeErrorM3"] = json!(volume_delta);
+    report["maxAreaErrorM2"] = json!(area_delta);
+    Ok(report)
+}
+
 fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result =
@@ -597,11 +839,14 @@ fn main() -> Result<()> {
                 };
                 generate(Path::new(out), &counts)?
             }
+            [op, input, out] if op == "append-sources" => append_sources(Path::new(input), Path::new(out))?,
+            [op, input, initial, out] if op == "append-proof" => append_proof(Path::new(input), Path::new(initial), Path::new(out))?,
+            [op, input, cold, inventory] if op == "3dm-proof" => exact_3dm_proof(Path::new(input), Path::new(cold), Path::new(inventory))?,
             [op, input] if op == "cold" => cold(Path::new(input))?,
             [op, input, out] if op == "save" => save(Path::new(input), Path::new(out))?,
             [op, input, out] if op == "step-export" => step(Path::new(input), Path::new(out))?,
             _ => return Err(
-                "expected generate OUT [counts], cold INPUT, save INPUT OUT, step-export INPUT OUT"
+                "expected generate OUT [counts], cold INPUT, save INPUT OUT, step-export INPUT OUT, append-sources INPUT OUT, append-proof SOURCE TARGET CHECKPOINT, 3dm-proof SOURCE CHECKPOINT INVENTORY"
                     .into(),
             ),
         };

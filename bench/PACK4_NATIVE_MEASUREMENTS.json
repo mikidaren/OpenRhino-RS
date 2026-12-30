@@ -1,0 +1,552 @@
+{
+  "schema": "tomo.pack4-native-benchmark-receipts/1",
+  "scope": "Measured Pack 4 Linux release CLI only. Renderer/UI benchmarks and exact-head CI are separate.",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "logical_cpu_count": 9,
+  "production_base": "6ae451a607d2751608f10284a24e8c428c273e2c",
+  "measured_integrated_head": "9d5f05c802f9c221b2959cb962fbc4a76e75d80f",
+  "measured_integrated_tree": "b5fa5379b85b286e6b3c4512be096c98c9d9b72e",
+  "cli": {
+    "file": "tomo3d",
+    "bytes": 52429992,
+    "sha256": "55f8c85ad3eee2c6d319a41648115eaa5169aa1ac951768c836f6d5984d6bb5b"
+  },
+  "native_helper": {
+    "file": "fixed_architecture_bench",
+    "bytes": 23873400,
+    "sha256": "3fa5893a0eb4ba1b83f46c2d245138fec371544f0153fb9895c0df6fa7d9b499"
+  },
+  "source_fixture": {
+    "file": "building-10000.json",
+    "bytes": 154183504,
+    "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96",
+    "native_bodies": 10000,
+    "revision": 1,
+    "history_depths": [
+      1,
+      0
+    ]
+  },
+  "append_comparison": {
+    "reproduce": "bench/fixed_architecture_append_batch.py",
+    "raw_unabridged_receipt": {
+      "file": "measurement-summary.json",
+      "bytes": 21903,
+      "sha256": "1535512156b2bca61343e86066a70ef23e4d8afe685fe939439ac8f0eabdaa69"
+    },
+    "timing_method_note": "Fresh Linux children, ordinary OS cache; cold chain peak is max per command, not sum.",
+    "batches": 10,
+    "bodies_per_batch": 1000,
+    "run_order": [
+      "cold_chain",
+      "single_process"
+    ],
+    "setup_fixture_split": {
+      "label": "fixture-split",
+      "return_code": 0,
+      "wall_seconds": 8.156156191000036,
+      "peak_rss_kib": 724216,
+      "timing_method": "linux-wait4"
+    },
+    "immutable_inputs": [
+      {
+        "file": "manifest.json",
+        "bytes": 306626,
+        "sha256": "edb341c610309d2f41506913ddf664e6c6714c456c5905cba0d7615bba6dfcd4"
+      },
+      {
+        "file": "building-10000.json",
+        "bytes": 154183504,
+        "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96"
+      },
+      {
+        "file": "append-target.json",
+        "bytes": 14849,
+        "sha256": "01da7df8512a1b5e4da50ce6b93c80d6dd0183693030c819652ecede32d87b8b"
+      },
+      {
+        "file": "manifest.json",
+        "bytes": 1297,
+        "sha256": "8b7f04c5a3c0dd061604aae1107df3b2afd05f54a660b14809c3d87549945567"
+      },
+      {
+        "file": "batch-01.json",
+        "bytes": 15404887,
+        "sha256": "e999557d737f37f7d7deac731396acffc9a1720f7b8985c6015a8f3296722906"
+      },
+      {
+        "file": "batch-02.json",
+        "bytes": 15409056,
+        "sha256": "a50749ee403e13de624d063643cabafb416fe96b4e8716fe48b79afc1deddfff"
+      },
+      {
+        "file": "batch-03.json",
+        "bytes": 15409056,
+        "sha256": "45e19362ff767528c480b3a7c306bf2d42412b52847f018bcdf786730e1b4942"
+      },
+      {
+        "file": "batch-04.json",
+        "bytes": 15421817,
+        "sha256": "a09f3ec82a4e4260d5e9865ad0c007889619c9e966d139aba512d5146adbbf47"
+      },
+      {
+        "file": "batch-05.json",
+        "bytes": 15422846,
+        "sha256": "97064a46b2ad5ac22e71531c9b075cab05d5585cf9c71d8bb52d877618c6d66f"
+      },
+      {
+        "file": "batch-06.json",
+        "bytes": 15422846,
+        "sha256": "e6ecda74847c5e6e99d2a22f71275d4f51fb1c735051680c6567c0134d1ac801"
+      },
+      {
+        "file": "batch-07.json",
+        "bytes": 15422846,
+        "sha256": "f2b5266c465f076596d865cb3a70f9753c67b9da07e33fcc1bea6e69a0d96114"
+      },
+      {
+        "file": "batch-08.json",
+        "bytes": 15422846,
+        "sha256": "04551a7a652acd154feb1e2e3049610ee5b4eb584d446fcaa3b3a940106430e9"
+      },
+      {
+        "file": "batch-09.json",
+        "bytes": 15422846,
+        "sha256": "1eeab57799011c7935f7d57ec7032bad0ac09050c17489429c62532b9aba0d7e"
+      },
+      {
+        "file": "batch-10.json",
+        "bytes": 15422847,
+        "sha256": "36fc7b70614127bb9f02fbcdc3b9414e706ae387f9008f9d12b270a41d70178f"
+      }
+    ],
+    "all_inputs_unchanged": true,
+    "variants": {
+      "cold_chain": {
+        "measured_cli_wall_seconds": 59.847663482000144,
+        "observed_pipeline_wall_seconds_with_external_checks": 60.734822626000096,
+        "max_peak_rss_kib": 1403692,
+        "final_checkpoint": {
+          "file": "chain-10.json",
+          "bytes": 154591736,
+          "sha256": "66a654542f8771a00ffcb003a8d44724679729a06dea7b9067dbe6ce4f62c0e3"
+        },
+        "commands": [
+          {
+            "label": "cold-01",
+            "return_code": 0,
+            "wall_seconds": 0.9190586189999976,
+            "peak_rss_kib": 173676,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-01.json",
+              "bytes": 15457579,
+              "sha256": "5fccfd485ed00e622afb194afdb8e216c49da98b5363f8f21fb7cf0c119ca73c"
+            }
+          },
+          {
+            "label": "cold-02",
+            "return_code": 0,
+            "wall_seconds": 2.2180448509998314,
+            "peak_rss_kib": 300920,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-02.json",
+              "bytes": 30906318,
+              "sha256": "848657fc50cb8203f9685e22d3bf20de70a01cf89423fa62bbed563300dc1bd1"
+            }
+          },
+          {
+            "label": "cold-03",
+            "return_code": 0,
+            "wall_seconds": 4.0047525730001325,
+            "peak_rss_kib": 433100,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-03.json",
+              "bytes": 46355057,
+              "sha256": "168939472020d0aebd906a7daeaa070ad5d7bc91ce97b23bdb9db5dd06fe9b06"
+            }
+          },
+          {
+            "label": "cold-04",
+            "return_code": 0,
+            "wall_seconds": 4.42888518299992,
+            "peak_rss_kib": 568168,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-04.json",
+              "bytes": 61816557,
+              "sha256": "7f2fdc4231d41c316586fef19b28ade999c36df5543aa8f0fe79ad2afb8f1e18"
+            }
+          },
+          {
+            "label": "cold-05",
+            "return_code": 0,
+            "wall_seconds": 6.575671830000147,
+            "peak_rss_kib": 705032,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-05.json",
+              "bytes": 77279086,
+              "sha256": "9b84c9f109cfaf6c2e87e728fc407651bfa28d5511836da491ade4a8af936d9b"
+            }
+          },
+          {
+            "label": "cold-06",
+            "return_code": 0,
+            "wall_seconds": 7.359196865000058,
+            "peak_rss_kib": 841636,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-06.json",
+              "bytes": 92741615,
+              "sha256": "2d0811497e21d2598fd260a008a6ffc162a777dc23f2d3e1e7a4b386a3cfb9ee"
+            }
+          },
+          {
+            "label": "cold-07",
+            "return_code": 0,
+            "wall_seconds": 6.815217493000091,
+            "peak_rss_kib": 982716,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-07.json",
+              "bytes": 108204144,
+              "sha256": "67cc455d813918380bc95ec6f5dee45e830a4767378e8da8fa6737dfbc2093ba"
+            }
+          },
+          {
+            "label": "cold-08",
+            "return_code": 0,
+            "wall_seconds": 9.564485316999935,
+            "peak_rss_kib": 1121112,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-08.json",
+              "bytes": 123666673,
+              "sha256": "e057e945fb4af05484f7853706d6275fe519d29d0e3c95f0caa7f40f63883a26"
+            }
+          },
+          {
+            "label": "cold-09",
+            "return_code": 0,
+            "wall_seconds": 8.807478616000026,
+            "peak_rss_kib": 1258644,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-09.json",
+              "bytes": 139129204,
+              "sha256": "d95d42ba03df87a48fef7743c44edb62c3585b16b75467221bb9b48a8e29082f"
+            }
+          },
+          {
+            "label": "cold-10",
+            "return_code": 0,
+            "wall_seconds": 9.154872135000005,
+            "peak_rss_kib": 1403692,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "chain-10.json",
+              "bytes": 154591736,
+              "sha256": "66a654542f8771a00ffcb003a8d44724679729a06dea7b9067dbe6ce4f62c0e3"
+            }
+          }
+        ]
+      },
+      "single_process": {
+        "measured_cli_wall_seconds": 10.540906422000035,
+        "observed_pipeline_wall_seconds_with_external_checks": 10.655765313000074,
+        "max_peak_rss_kib": 1111016,
+        "final_checkpoint": {
+          "file": "single.json",
+          "bytes": 154591736,
+          "sha256": "66a654542f8771a00ffcb003a8d44724679729a06dea7b9067dbe6ce4f62c0e3"
+        },
+        "commands": [
+          {
+            "label": "single-batch",
+            "return_code": 0,
+            "wall_seconds": 10.540906422000035,
+            "peak_rss_kib": 1111016,
+            "timing_method": "linux-wait4",
+            "verified": true,
+            "artifact": {
+              "file": "single.json",
+              "bytes": 154591736,
+              "sha256": "66a654542f8771a00ffcb003a8d44724679729a06dea7b9067dbe6ce4f62c0e3"
+            }
+          }
+        ]
+      }
+    },
+    "byte_exact_final_checkpoint": true,
+    "cli_speedup_ratio": 5.677658171510893,
+    "independent_cold_proof": {
+      "timing": {
+        "label": "cold-integrity-proof",
+        "return_code": 0,
+        "wall_seconds": 12.477748728000051,
+        "peak_rss_kib": 1080924,
+        "timing_method": "linux-wait4"
+      },
+      "receipt": {
+        "areaM2": 96819.0,
+        "batchesRedone": 10,
+        "batchesUndone": 10,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            325.25
+          ],
+          "min": [
+            -30.0,
+            -0.75,
+            0.0
+          ]
+        },
+        "count": 10001,
+        "exactBodiesAndObjectGraph": true,
+        "historyDepths": [
+          11,
+          0
+        ],
+        "revision": 11,
+        "topology": {
+          "edges": 139212,
+          "faces": 66406,
+          "shells": 10001,
+          "vertices": 92808
+        },
+        "volumeM3": 9960.125
+      }
+    }
+  },
+  "native_3dm_v8": {
+    "reproduce": [
+      "bench/fixed_architecture_cli.py --tasks 3dm --counts 10000",
+      "fixed_architecture_bench 3dm-proof",
+      "bench/pack4_3dm_oracle.py"
+    ],
+    "raw_unabridged_receipt": {
+      "file": "measurement-summary.json",
+      "bytes": 746563,
+      "sha256": "494fe543607cac5745537b7df4aa8b7fff8eb5725947a69f3acee70c7961444a"
+    },
+    "all_fixture_sources_unchanged": true,
+    "stages": [
+      {
+        "label": "3dm-export-10000",
+        "return_code": 0,
+        "wall_seconds": 14.446834011999954,
+        "peak_rss_kib": 995532,
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "artifact": {
+          "bytes": 159556224,
+          "file": "building-10000.3dm",
+          "sha256": "1b9383282306674ea106f3e2f5c0f19628b705a127c7d3efb1ee791aeed34905"
+        },
+        "evidence": {
+          "definitions": 0,
+          "groups": 100,
+          "instances": 0,
+          "layers": 8,
+          "materials": 0,
+          "metres_per_unit": 1.0,
+          "objects": 10000,
+          "source_omissions": [],
+          "unit_system": 4,
+          "entity_id_count": 10000,
+          "unique_entity_id_count": 10000
+        }
+      },
+      {
+        "label": "3dm-import-10000",
+        "return_code": 0,
+        "wall_seconds": 10.594262694000008,
+        "peak_rss_kib": 1262248,
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "artifact": {
+          "bytes": 154984556,
+          "file": "building-10000-3dm-cold.json",
+          "sha256": "29da92c2dbac3667e1aa7affbfe96ba5f83661ffeea73c063164e5f0dca8ebe2"
+        },
+        "evidence": {
+          "definitions": 0,
+          "groups": 100,
+          "instances": 0,
+          "layers": 8,
+          "materials": 0,
+          "metres_per_unit": 1.0,
+          "objects": 10000,
+          "source_omissions": [
+            {
+              "byte_length": 12,
+              "type_code": 268435494
+            }
+          ],
+          "unit_system": 4,
+          "entity_id_count": 10000,
+          "unique_entity_id_count": 10000
+        }
+      },
+      {
+        "label": "3dm-cold-10000",
+        "return_code": 0,
+        "wall_seconds": 3.666003002000025,
+        "peak_rss_kib": 725276,
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "evidence": {
+          "areaM2": 96812.5,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              325.25
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 10000,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 369.458536,
+          "openMs": 3113.721686,
+          "revision": 1,
+          "topology": {
+            "edges": 139200,
+            "faces": 66400,
+            "shells": 10000,
+            "vertices": 92800
+          },
+          "volumeM3": 9959.375
+        }
+      }
+    ],
+    "strict_native_geometry_proof": {
+      "areaM2": 96812.5,
+      "boundsM": {
+        "max": [
+          12.5,
+          12.5,
+          325.25
+        ],
+        "min": [
+          -0.75,
+          -0.75,
+          0.0
+        ]
+      },
+      "count": 10000,
+      "exactDocumentGraph": true,
+      "historyDepths": [
+        1,
+        0
+      ],
+      "maxAreaErrorM2": 0.0,
+      "maxVolumeErrorM3": 0.0,
+      "maxWorldVertexErrorM": 0.0,
+      "revision": 1,
+      "topology": {
+        "edges": 139200,
+        "faces": 66400,
+        "shells": 10000,
+        "vertices": 92800
+      },
+      "verifiedObjects": 10000,
+      "volumeM3": 9959.375
+    },
+    "independent_rhino3dm_proof": {
+      "schema": "tomo.fixed-architecture-rhino-oracle/1",
+      "archive": {
+        "file": "building-10000.3dm",
+        "bytes": 159556224,
+        "sha256": "1b9383282306674ea106f3e2f5c0f19628b705a127c7d3efb1ee791aeed34905"
+      },
+      "sourceInventory": {
+        "file": "native-rhino-inventory.json",
+        "bytes": 11593992,
+        "sha256": "c02ead6e2d5e2128b4e366359db80319a59d2d8a294465092f452c05594bf6b6"
+      },
+      "rhino3dmVersion": "9.2.0",
+      "archiveVersion": 80,
+      "nativeBRepObjects": 10000,
+      "layerNames": [
+        "Beams",
+        "Columns",
+        "Core partitions",
+        "Envelope walls",
+        "Service ducts",
+        "Slabs",
+        "Stair flights",
+        "Window frames"
+      ],
+      "groups": 100,
+      "topology": {
+        "faces": 66400,
+        "edges": 139200,
+        "vertices": 92800
+      },
+      "maxAbsWorldVertexErrorM": 0.0,
+      "maxAbsWorldEdgeEndpointErrorM": 0.0,
+      "absoluteToleranceM": 1e-09,
+      "readWallSeconds": 6.6691021320000345,
+      "verificationWallSeconds": 3.179126672999928
+    }
+  },
+  "cliFamilyFlat10000": [
+    {
+      "task": "boq",
+      "return_code": 0,
+      "wall_seconds": 7.033040622000044,
+      "peak_rss_kib": 726468,
+      "artifactBytes": 7919791,
+      "artifactSha256": "ebd920319cfaddb2b2cfa932e089c674c60a4f0d521d5870c73d3fd05c6789a2",
+      "rows": 10000,
+      "complete": true
+    },
+    {
+      "task": "takeoff",
+      "return_code": 0,
+      "wall_seconds": 4.664965381000002,
+      "peak_rss_kib": 726000,
+      "artifactBytes": 10286955,
+      "artifactSha256": "52142f4b4deec554cdbb73495f677e1b98582b0dea6c8a7c149f74cd22d364bb",
+      "rows": 10000,
+      "complete": true
+    },
+    {
+      "task": "lint",
+      "return_code": 0,
+      "wall_seconds": 4.905561630999955,
+      "peak_rss_kib": 726392,
+      "artifactBytes": 10621687,
+      "artifactSha256": "506c9e073eaedae5ece7f451a05dc4b2469a8a2d1a447f639d9fc6f7b5070c13",
+      "rows": 10000,
+      "complete": true,
+      "diagnostics": 0,
+      "status": "verified",
+      "requireClosed": true,
+      "intersectionCheck": false
+    }
+  ]
+}

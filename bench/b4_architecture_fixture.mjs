@@ -182,6 +182,10 @@ function actualBodies(archiveText){
   const a=JSON.parse(archiveText);
   return a.current.map(i=>{
     const s=a.snapshots[i];
+    if(a.schema==="tomo.session-history/7"){
+      assert.equal(s.body?.schema,"tomo.brep/2");
+      return {raw:JSON.stringify(s.body),body:s.body};
+    }
     assert.equal(s.kind,"body");
     return {raw:s.archive,body:JSON.parse(s.archive)};
   });
@@ -210,7 +214,17 @@ function exactBBox(bodies){
 function compareGraph(a,expected){
   const p=JSON.parse(a);
   assert.equal(p.revision,1);assert.equal(p.cursor,1);assert.equal(p.edits.length,1);
-  assert.deepEqual(p.edits[0].document,expected);
+  const document=p.edits[0].document;
+  if(p.schema==="tomo.session-history/7"){
+    // Exactly one initial graph transaction, so no prior rows/removals exist.
+    const graph={...document.initial};
+    for(const name of ["layers","materials","groups","definitions","objects","instances"]){
+      const patch=document[name]??{};
+      assert(!(patch.remove?.length)&&!patch.order,"unexpected compact initial graph reorder/removal");
+      graph[name]=patch.upsert??[];
+    }
+    assert.deepEqual(graph,expected);
+  }else assert.deepEqual(document,expected);
 }
 const fixtures={};
 try{

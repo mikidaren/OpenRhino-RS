@@ -1,8 +1,12 @@
 //! Deterministic read-only diagnostics for exact TOMO B-Reps. Display
 //! buffers never enter these checks. A missing proof is not a bad model.
 
+use crate::exact_io::{flat_render_checkpoint, ExactIntakeError};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::{
     placement::PlacementError,
@@ -11,17 +15,22 @@ use tomo_nurbs::brep::{
             classify::CertifiedSolid,
             ops::{boolean_op, BooleanOpV2},
         },
+        command::KernelEntityV2,
         measure::measure_with_tolerance,
         validate::validate,
         BrepBodyV2, BrepV2Error, Curve3D, Orientation, PCurve2D, Shell, ShellKind, Surface3D,
     },
 };
 
-const MAX_BODIES: usize = 128;
+const MAX_BODIES: usize = 65_536;
 const MAX_FACES: usize = 256;
+const MAX_BODY_TOPOLOGY: usize = 65_536;
+// The explicit clearance pair retains its narrower geometric proof limit.
 const MAX_TOPOLOGY: usize = 8192;
-const MAX_TOTAL_TOPOLOGY: usize = 32768;
-const MAX_SPLINE_ITEMS: usize = 131072;
+// Large flat scenes have independent small shells. Bound aggregate scanned
+// topology and spline payload separately from nonlinear exact pair proofs.
+const MAX_TOTAL_TOPOLOGY: usize = 4 * 1024 * 1024;
+const MAX_SPLINE_ITEMS: usize = 131_072;
 const MAX_PAIRS: usize = 64;
 pub(crate) const MAX_EXPLICIT_PAIRS: usize = 128;
 // Expanding the lightweight enumeration never expands the expensive exact
@@ -529,6 +538,41 @@ fn world_measure(b: &BrepBodyV2, t: f64) -> Value {
     }
 }
 
+pub(crate) fn within_report_topology_budget<'a>(
+    bodies: impl IntoIterator<Item = &'a BrepBodyV2>,
+) -> bool {
+    let (mut rows, mut spline) = (0usize, 0usize);
+    for body in bodies {
+        rows = rows.saturating_add(topology_rows(body));
+        spline = spline.saturating_add(spline_items(body));
+        if rows > MAX_TOTAL_TOPOLOGY || spline > MAX_SPLINE_ITEMS {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn lint_checkpoint(path: &Path, options: LintOptions) -> Result<Value, ExactIntakeError> {
+    // Borrow from one native cold open. The generic small-tool intake clones
+    // bodies and imposes a 64-body limit intended for other exact operations.
+    let session = flat_render_checkpoint(path)?;
+    let mut bodies = Vec::new();
+    for (_, entity) in session.entities() {
+        let KernelEntityV2::Body { body } = entity else {
+            return Err(ExactIntakeError::UnsupportedScene(
+                "a body-only operation cannot silently omit standalone curves or points",
+            ));
+        };
+        if bodies.len() == MAX_BODIES {
+            return Err(ExactIntakeError::UnsupportedScene(
+                "flat B-Rep lint supports at most 65,536 bodies",
+            ));
+        }
+        bodies.push(body);
+    }
+    Ok(lint_bodies(&bodies, options))
+}
+
 pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value {
     if !options_ok(options) {
         return report(
@@ -551,18 +595,7 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
             "the input has no exact B-Rep bodies",
         );
     }
-    if bodies.len() > MAX_BODIES
-        || bodies
-            .iter()
-            .map(|b| topology_rows(b))
-            .fold(0, usize::saturating_add)
-            > MAX_TOTAL_TOPOLOGY
-        || bodies
-            .iter()
-            .map(|b| spline_items(b))
-            .fold(0, usize::saturating_add)
-            > MAX_SPLINE_ITEMS
-    {
+    if bodies.len() > MAX_BODIES || !within_report_topology_budget(bodies.iter().copied()) {
         return global(
             Status::Unverified,
             "document_budget",
@@ -580,12 +613,12 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
         );
     }
     let mut prepared = Vec::new();
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(sorted.len());
     let mut status = Status::Verified;
     let mut diagnostics = Vec::new();
     let mut intersections = Vec::new();
     for b in sorted {
-        let geometry = if b.faces.len() > MAX_FACES || topology_rows(b) > MAX_TOPOLOGY {
+        let geometry = if b.faces.len() > MAX_FACES || topology_rows(b) > MAX_BODY_TOPOLOGY {
             Err((
                 Status::Unverified,
                 issue(
@@ -604,7 +637,7 @@ pub(crate) fn lint_bodies(bodies: &[&BrepBodyV2], options: LintOptions) -> Value
             let pending_rect = (options.min_wall_m.is_some() || options.check_intersections)
                 .then(|| rectangular_support(b, options.tolerance_m))
                 .flatten();
-            if closed || options.pair_budget.is_some() {
+            if options.check_intersections && (closed || options.pair_budget.is_some()) {
                 prepared.push((b, pending_rect, closed));
             }
             let (width_state, width) = thickness(options, pending_rect);

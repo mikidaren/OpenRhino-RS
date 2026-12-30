@@ -340,11 +340,15 @@ pub(crate) fn run_lint(args: &[String]) -> CliResult<Value> {
         check_intersections: options.flag("--check-intersections"),
         pair_budget,
     };
-    match load_bodies(options.path, options.format()?) {
-        Ok(bodies) => {
+    let report = match options.format()? {
+        InputFormat::Checkpoint => crate::lint_v2::lint_checkpoint(options.path, lint),
+        format => load_bodies(options.path, format).map(|bodies| {
             let bodies: Vec<_> = bodies.iter().collect();
-            Ok(crate::lint_v2::lint_bodies(&bodies, lint))
-        }
+            crate::lint_v2::lint_bodies(&bodies, lint)
+        }),
+    };
+    match report {
+        Ok(report) => Ok(report),
         Err(ExactIntakeError::Geometry(error)) => {
             Ok(crate::lint_v2::lint_input_error(&error, lint))
         }
@@ -967,6 +971,9 @@ pub(crate) use wall_thickness_cli::run_wall_thickness;
 #[path = "append_document_cli.rs"]
 mod append_document_cli;
 pub(crate) use append_document_cli::run as run_append_document;
+#[path = "append_document_batch_cli.rs"]
+mod append_document_batch_cli;
+pub(crate) use append_document_batch_cli::run as run_append_document_batch;
 
 #[path = "checkpoint_context_cli.rs"]
 mod checkpoint_context_cli;

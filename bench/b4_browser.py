@@ -59,10 +59,18 @@ events.addEventListener('observe',e=>{
   const original=renderer.render.bind(renderer);
   renderer.render=(scene,camera)=>{
     if(renderer.getRenderTarget()!==null||!scene.isScene||!renderer.domElement.closest('.viewport3d'))return original(scene,camera);
-    const arm=bench.arm,probes=arm&&!arm.done?nativeResidents(scene):[],drawn=new Set(),callbacks=[];
+    const arm=bench.arm, probes=arm&&!arm.done?nativeResidents(scene):[], drawn=new Set(), callbacks=[];
+    // Temporary render-only proxies retain the original source mesh UUIDs.
+    // Verify real renderer after-draw coverage rather than counting proxies as bodies.
+    const combined=[...probes];
+    if(arm&&!arm.done)scene.traverseVisible(o=>{
+      if(o.isMesh&&o.name==='exact-cad-body-display-batch'&&Array.isArray(o.userData.exactBodyBatchSources))combined.push(o);
+    });
+    const ids=o=>o.name==='exact-cad-body-display-batch'?o.userData.exactBodyBatchSources:[o.uuid];
+    const residentCount=new Set(combined.flatMap(ids)).size;
     const moved=!arm?.prior||probes.some(o=>{const before=arm.prior[o.uuid],m=o.parent.matrix.elements;return before&&arm.delta.every((d,i)=>Math.abs(m[12+i]-before[i]-d)<1e-7);});
-    if(arm&&!arm.done&&probes.length===arm.count&&moved){
-      for(const o of probes){const prev=o.onAfterRender;callbacks.push([o,prev]);o.onAfterRender=function(...args){drawn.add(o.uuid);return prev?.apply(this,args);};}
+    if(arm&&!arm.done&&residentCount===arm.count&&moved){
+      for(const o of combined){const prev=o.onAfterRender;callbacks.push([o,prev]);o.onAfterRender=function(...args){for(const id of ids(o))drawn.add(id);return prev?.apply(this,args);};}
     }
     const start=performance.now();let result;
     try{result=original(scene,camera);}finally{for(const [o,old] of callbacks)o.onAfterRender=old;}
@@ -70,7 +78,7 @@ events.addEventListener('observe',e=>{
     renderer.getCurrentViewport(vp);
     bench.frame={scene,camera,canvas:renderer.domElement,vp,renderer};
     if(bench.firstDraw===null)bench.firstDraw=end;
-    if(arm&&!arm.done){arm.seenFrames++;if(probes.length===arm.count&&moved&&drawn.size===arm.count)arm.done={at:end,drawnCount:drawn.size,actualResidentCount:probes.length,observedFrames:arm.seenFrames};}
+    if(arm&&!arm.done){arm.seenFrames++;if(residentCount===arm.count&&moved&&drawn.size===arm.count)arm.done={at:end,drawnCount:drawn.size,actualResidentCount:residentCount,observedFrames:arm.seenFrames};}
     const orbit=bench.orbit;
     if(orbit&&camera.isPerspectiveCamera){
       if(orbit.previous!==null)orbit.frames.push(start-orbit.previous);

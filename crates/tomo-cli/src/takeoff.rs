@@ -16,9 +16,29 @@ use tomo_nurbs::brep::v2::{
 };
 
 const TOLERANCE: f64 = 1e-9;
-const MAX_ROWS: usize = 256;
+// Native documents can carry many small independent analytic members.
+// Keep the expensive interval path separately bounded, and cap actual
+// aggregate topology rather than treating an industrial body count as work.
+pub(crate) const MAX_QUANTITY_ENTITIES: usize = 65_536;
 const MAX_INTERVAL_BODIES: usize = 16;
-const MAX_DOCUMENT_ROWS: usize = 8192;
+
+pub(crate) fn check_quantity_metadata(graph: &DocumentGraphV2) -> Result<(), String> {
+    let records = [
+        graph.objects.len(),
+        graph.layers.len(),
+        graph.materials.len(),
+        graph.instances.len(),
+        graph.source_omissions.len(),
+    ]
+    .into_iter()
+    .fold(0usize, usize::saturating_add);
+    if records > MAX_QUANTITY_ENTITIES {
+        return Err(format!(
+            "quantity reports support at most {MAX_QUANTITY_ENTITIES} document metadata records"
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -482,9 +502,9 @@ fn groups(rows: &[TakeoffRow]) -> Result<Vec<TakeoffGroup>, String> {
 }
 
 fn identifiers(ids: &[String]) -> Result<BTreeSet<&str>, String> {
-    if ids.len() > MAX_ROWS {
+    if ids.len() > MAX_QUANTITY_ENTITIES {
         return Err(format!(
-            "takeoff supports at most {MAX_ROWS} selected bodies"
+            "takeoff supports at most {MAX_QUANTITY_ENTITIES} selected bodies"
         ));
     }
     let mut out = BTreeSet::new();
@@ -514,18 +534,8 @@ pub(crate) fn takeoff_report(
         return Err("curtain selection must be contained in the requested entity IDs".into());
     }
     let graph = session.document_graph();
-    if graph.is_some_and(|g| {
-        g.objects
-            .len()
-            .saturating_add(g.layers.len())
-            .saturating_add(g.materials.len())
-            .saturating_add(g.instances.len())
-            .saturating_add(g.source_omissions.len())
-            > MAX_DOCUMENT_ROWS
-    }) {
-        return Err(format!(
-            "takeoff supports at most {MAX_DOCUMENT_ROWS} document metadata records"
-        ));
+    if let Some(graph) = graph {
+        check_quantity_metadata(graph)?;
     }
     let mut notes = vec![];
     let mut omitted = false;
@@ -564,8 +574,8 @@ pub(crate) fn takeoff_report(
         }
         match entity {
             KernelEntityV2::Body { body } => {
-                if chosen.len() == MAX_ROWS {
-                    return Err(format!("takeoff supports at most {MAX_ROWS} model-space bodies; filter the selection"));
+                if chosen.len() == MAX_QUANTITY_ENTITIES {
+                    return Err(format!("takeoff supports at most {MAX_QUANTITY_ENTITIES} model-space bodies; filter the selection"));
                 }
                 chosen.insert(id.0.as_str(), body);
             }
@@ -595,6 +605,9 @@ pub(crate) fn takeoff_report(
         .find(|id| !chosen.contains_key(**id))
     {
         return Err(format!("takeoff model-space body {id} does not exist"));
+    }
+    if !crate::lint_v2::within_report_topology_budget(chosen.values().copied()) {
+        return Err("takeoff exceeds the combined topology or spline sample budget; filter the selection".into());
     }
     if chosen
         .values()

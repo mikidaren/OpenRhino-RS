@@ -1,0 +1,11 @@
+{
+  "schema": "tomo.fixed-architecture.viewport-budgets/1",
+  "scope": "Provisional fixed-project Linux SwiftShader reference targets, declared before measurements; not a Windows or hardware-GPU product SLA. These supplement, not replace or loosen, the prior 100/500-body B4 gates.",
+  "minRepeats": 3,
+  "minOrbitIntervalsPerRepeat": 30,
+  "limits": {
+    "200": {"startupMs": 5000, "loadWallMs": 4000, "orbitFrameP95Ms": 33.333, "saveWallMs": 2000, "reopenWallMs": 4000, "chromiumTreePssMiB": 1228.8},
+    "1500": {"startupMs": 5000, "loadWallMs": 12000, "orbitFrameP95Ms": 50, "saveWallMs": 7000, "reopenWallMs": 12000, "chromiumTreePssMiB": 2048},
+    "10000": {"startupMs": 5000, "loadWallMs": 30000, "orbitFrameP95Ms": 66.667, "saveWallMs": 20000, "reopenWallMs": 30000, "chromiumTreePssMiB": 3584}
+  }
+}

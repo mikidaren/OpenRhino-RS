@@ -488,3 +488,232 @@ fn default_append_uses_native_structural_compact_threshold() {
     assert_eq!(cold.document_graph().unwrap().instances.len(), 2302);
     fs::remove_dir_all(root).unwrap();
 }
+
+fn write_append_fixture(path: &Path, session: &KernelSessionV2) -> String {
+    fs::write(path, session.export_checkpoint_json_compact().unwrap()).unwrap();
+    sha(path)
+}
+
+fn run_append_series(
+    target: &Path,
+    manifest: &Path,
+    output: &Path,
+    expected_revision: &str,
+    target_sha: &str,
+) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_tomo3d"))
+        .args(["kernel", "append-document-batch"])
+        .arg(target)
+        .arg("--manifest")
+        .arg(manifest)
+        .args([
+            "--expect-revision",
+            expected_revision,
+            "--expect-target-sha256",
+            target_sha,
+            "--checkpoint-out",
+        ])
+        .arg(output)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn batch_append_cli_preserves_ten_ordered_edits_and_matches_cold_chain() {
+    let root = std::env::temp_dir().join(format!("tomo-batch-append-{}", uuid::Uuid::new_v4()));
+    let manifests = root.join("manifests");
+    fs::create_dir_all(&manifests).unwrap();
+    let initial = make_floor(1, 0.);
+    let target = root.join("start.json");
+    let target_sha = write_append_fixture(&target, &initial);
+    let mut rows = Vec::new();
+    let mut input_identities = Vec::new();
+    let mut baseline_graphs = vec![initial.document_graph().unwrap().clone()];
+    let shared_definition = uid(1, 3).0;
+    let mut prior = target.clone();
+    for (index, stage) in (2..=11).rev().enumerate() {
+        // Non-filename order, reused shared definitions, and independent
+        // definitions all travel the same ordered merge path.
+        let use_shared = index % 2 == 0;
+        let def_stage = if use_shared { 1 } else { stage };
+        let source_path = manifests.join(format!("source-{stage}.json"));
+        let source = make_floor_def(stage, def_stage, stage as f64 * 3., 0.5);
+        let source_sha = write_append_fixture(&source_path, &source);
+        let reuse = if use_shared {
+            vec![shared_definition.clone()]
+        } else {
+            Vec::new()
+        };
+        rows.push(serde_json::json!({
+            "path": source_path.file_name().unwrap().to_str().unwrap(),
+            "sha256": source_sha,
+            "reuse_definitions": reuse,
+        }));
+        let next = root.join(format!("baseline-{index}.json"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tomo3d"));
+        cmd.args(["kernel", "append-document"])
+            .arg(&prior)
+            .arg("--source")
+            .arg(&source_path)
+            .args([
+                "--expect-revision",
+                &(index + 1).to_string(),
+                "--expect-target-sha256",
+                &sha(&prior),
+                "--expect-source-sha256",
+                &source_sha,
+                "--checkpoint-schema",
+                "compact",
+                "--checkpoint-out",
+            ])
+            .arg(&next);
+        if use_shared {
+            cmd.args(["--reuse-definitions", &shared_definition]);
+        }
+        let result = cmd.output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let cold =
+            KernelSessionV2::import_checkpoint_json("step", &fs::read_to_string(&next).unwrap())
+                .unwrap();
+        baseline_graphs.push(cold.document_graph().unwrap().clone());
+        input_identities.push((source_path, source_sha));
+        prior = next;
+    }
+    let manifest = manifests.join("series.json");
+    fs::write(
+        &manifest,
+        serde_json::to_vec(&serde_json::json!({
+            "schema": "tomo.cli.document-append-batch/1",
+            "sources": rows,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let manifest_sha = sha(&manifest);
+    let output = root.join("combined.json");
+    let result = run_append_series(&target, &manifest, &output, "1", &target_sha);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        receipt["schema"],
+        "tomo.cli.document-append-batch-receipt/1"
+    );
+    assert_eq!(receipt["base_revision"], 1);
+    assert_eq!(receipt["revision"], 11);
+    assert_eq!(receipt["target_sha256"], target_sha);
+    assert_eq!(receipt["checkpoint_sha256"], sha(&output));
+    assert_eq!(
+        receipt["checkpoint_bytes"],
+        fs::metadata(&output).unwrap().len()
+    );
+    assert_eq!(receipt["undo_depth"], 11);
+    assert_eq!(receipt["redo_depth"], 0);
+    assert_eq!(receipt["document"]["instances"], 22);
+    let stages = receipt["batches"].as_array().unwrap();
+    assert_eq!(stages.len(), 10);
+    for (i, stage) in stages.iter().enumerate() {
+        assert_eq!(stage["base_revision"], i + 1);
+        assert_eq!(stage["revision"], i + 2);
+        assert_eq!(stage["source_sha256"], input_identities[i].1);
+        assert_eq!(stage["document"]["instances"], (i + 2) * 2);
+        assert_eq!(
+            stage["reused_definitions"],
+            if i % 2 == 0 {
+                serde_json::json!([shared_definition])
+            } else {
+                serde_json::json!([])
+            }
+        );
+    }
+    let archive = fs::read_to_string(&output).unwrap();
+    assert_eq!(archive, fs::read_to_string(&prior).unwrap());
+    let mut cold = KernelSessionV2::import_checkpoint_json("combined-cold", &archive).unwrap();
+    assert_eq!(cold.document_graph(), baseline_graphs.last());
+    for graph in baseline_graphs[..10].iter().rev() {
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(graph));
+    }
+    assert_eq!(cold.history_depths(), (1, 10));
+    for graph in &baseline_graphs[1..] {
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(graph));
+    }
+    assert_eq!(cold.history_depths(), (11, 0));
+    assert_eq!(sha(&target), target_sha);
+    assert_eq!(sha(&manifest), manifest_sha);
+    for (input, expected) in input_identities {
+        assert_eq!(sha(&input), expected);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn batch_append_cli_late_failure_never_publishes_and_never_replaces_files() {
+    let root = std::env::temp_dir().join(format!("tomo-batch-fail-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    let target = root.join("target.json");
+    let source = root.join("source.json");
+    let third = root.join("third.json");
+    let target_sha = write_append_fixture(&target, &make_floor(1, 0.));
+    let source_sha = write_append_fixture(&source, &make_floor(2, 3.));
+    let third_sha = write_append_fixture(&third, &make_floor(3, 6.));
+    let manifest = root.join("series.json");
+    let output = root.join("combined.json");
+    let write_manifest = |second: &str, second_sha: &str| {
+        fs::write(
+            &manifest,
+            serde_json::to_vec(&serde_json::json!({
+                "schema": "tomo.cli.document-append-batch/1",
+                "sources": [
+                    {"path": "source.json", "sha256": source_sha},
+                    {"path": second, "sha256": second_sha},
+                ],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    write_manifest("third.json", &source_sha);
+    let pin_failed = run_append_series(&target, &manifest, &output, "1", &target_sha);
+    assert!(!pin_failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&pin_failed.stderr)
+            .contains("append batch 2: source checkpoint SHA256 mismatch")
+    );
+    assert!(!output.exists());
+    write_manifest("source.json", &source_sha);
+    let collision = run_append_series(&target, &manifest, &output, "1", &target_sha);
+    assert!(!collision.status.success());
+    assert!(String::from_utf8_lossy(&collision.stderr).contains("append batch 2:"));
+    assert!(!output.exists());
+
+    write_manifest("third.json", &third_sha);
+    let stale = run_append_series(&target, &manifest, &output, "0", &target_sha);
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale target revision"));
+    assert!(!output.exists());
+
+    fs::write(&output, "protect-existing").unwrap();
+    let exists = run_append_series(&target, &manifest, &output, "1", &target_sha);
+    assert!(!exists.status.success());
+    assert_eq!(fs::read_to_string(&output).unwrap(), "protect-existing");
+    assert_eq!(sha(&target), target_sha);
+    assert_eq!(sha(&source), source_sha);
+    assert_eq!(sha(&third), third_sha);
+    assert!(fs::read_dir(&root).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".tomo-exact-")
+    }));
+    fs::remove_dir_all(root).unwrap();
+}
