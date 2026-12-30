@@ -509,6 +509,8 @@ pub enum ExactDxfDocumentError {
     Syntax { line: usize, reason: &'static str },
     #[error("exact DXF exceeds its {limit} indexed group-pair budget")]
     GroupBudget { limit: usize },
+    #[error("exact DXF group index allocation failed")]
+    GroupAllocation,
     #[error("missing or unitless DXF $INSUNITS; provide explicit physical units")]
     UnitsRequired,
     #[error("invalid DXF $INSUNITS: {0}")]
@@ -572,6 +574,7 @@ fn exact_text_pairs_bounded(input: &str, limit: usize) -> DocResult<Vec<TextPair
             if pairs.len() == limit {
                 return Err(ExactDxfDocumentError::GroupBudget { limit });
             }
+            pairs.try_reserve(1).map_err(|_| ExactDxfDocumentError::GroupAllocation)?;
             pairs.push(TextPair {
                 code,
                 value: value.trim(),

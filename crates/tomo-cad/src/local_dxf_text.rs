@@ -16,6 +16,9 @@ impl LocalDxfText<'_> {
 }
 pub(super) fn strict_dxf_text(raw: &[u8]) -> P<LocalDxfText<'_>> {
     if raw.len() > BYTES { return Err(Error::Limit); }
+    utf8_dxf_text(raw)
+}
+fn utf8_dxf_text(raw: &[u8]) -> P<LocalDxfText<'_>> {
     Ok(LocalDxfText {raw,text:Cow::Borrowed(std::str::from_utf8(raw).map_err(|_|Error::Encoding)?),codec:"UTF-8"})
 }
 
@@ -46,10 +49,13 @@ fn header(raw:&[u8])->P<(Option<&[u8]>,Option<&[u8]>)>{
 
 pub fn decode_local_dxf(raw:&[u8])->P<LocalDxfText<'_>> {
     if raw.len()>BYTES{return Err(Error::Limit);}
+    decode_local_dxf_text(raw)
+}
+fn decode_local_dxf_text(raw:&[u8])->P<LocalDxfText<'_>> {
     if raw.starts_with(b"AutoCAD Binary DXF"){return Err(Error::Encoding);}
-    if raw.is_ascii(){return strict_dxf_text(raw);}
+    if raw.is_ascii(){return utf8_dxf_text(raw);}
     let (v,p)=header(raw)?;
-    if matches!(v,Some(b"AC1021"|b"AC1024"|b"AC1027"|b"AC1032")){return strict_dxf_text(raw);}
+    if matches!(v,Some(b"AC1021"|b"AC1024"|b"AC1027"|b"AC1032")){return utf8_dxf_text(raw);}
     let page=p.ok_or(Error::Encoding)?.to_ascii_uppercase();
     let (encoding,codec)=match page.as_slice(){
         b"ANSI_936"|b"CP936"|b"GBK"=>(encoding_rs::GBK,"GBK"),
@@ -157,7 +163,7 @@ fn evidence_codec(
 /// lines must still be valid UTF-8. Neither strict DXF decode nor import has
 /// been relaxed.
 pub fn decode_local_dxf_evidence(raw: &[u8]) -> P<LocalDxfEvidence<'_>> {
-    match decode_local_dxf(raw) {
+    match decode_local_dxf_text(raw) {
         Ok(source) => {
             return Ok(LocalDxfEvidence {
                 source,
@@ -174,7 +180,7 @@ pub fn decode_local_dxf_evidence(raw: &[u8]) -> P<LocalDxfEvidence<'_>> {
     if !matches!(version, Some(b"AC1021" | b"AC1024" | b"AC1027" | b"AC1032")) {
         return Err(Error::Encoding);
     }
-    if let Ok(source) = strict_dxf_text(raw) {
+    if let Ok(source) = utf8_dxf_text(raw) {
         return Ok(LocalDxfEvidence {
             source,
             repairs: Default::default(),
@@ -185,7 +191,8 @@ pub fn decode_local_dxf_evidence(raw: &[u8]) -> P<LocalDxfEvidence<'_>> {
         .and_then(|p| std::str::from_utf8(p).ok())
         .filter(|p| p.len() <= 128)
         .map(str::to_owned);
-    let mut text = String::with_capacity(raw.len());
+    let mut text = String::new();
+    text.try_reserve(raw.len()).map_err(|_| Error::Allocation("source text projection"))?;
     let mut repairs = std::collections::BTreeMap::<usize, DxfTextEncodingEvidence>::new();
     let mut lines = raw.split_inclusive(|b| *b == b'\n').enumerate();
     let mut section_pending = false;
@@ -202,6 +209,7 @@ pub fn decode_local_dxf_evidence(raw: &[u8]) -> P<LocalDxfEvidence<'_>> {
             code_text
         };
         let code = code.trim().parse::<i32>().map_err(|_| Error::Encoding)?;
+        text.try_reserve(code_text.len()).map_err(|_| Error::Allocation("source text projection"))?;
         text.push_str(code_text);
         if let Ok(value) = std::str::from_utf8(value_line) {
             let marker = value.trim();
@@ -237,6 +245,7 @@ pub fn decode_local_dxf_evidence(raw: &[u8]) -> P<LocalDxfEvidence<'_>> {
                 // A malformed section marker must not admit later text repair.
                 return Err(Error::Encoding);
             }
+            text.try_reserve(value.len()).map_err(|_| Error::Allocation("source text projection"))?;
             text.push_str(value);
         } else {
             let (line, _) = entity
@@ -269,6 +278,7 @@ pub fn decode_local_dxf_evidence(raw: &[u8]) -> P<LocalDxfEvidence<'_>> {
             if decoded.contains(['\0', '\r', '\n']) {
                 return Err(Error::Encoding);
             }
+            text.try_reserve(decoded.len().saturating_add(suffix.len())).map_err(|_| Error::Allocation("source text projection"))?;
             text.push_str(&decoded);
             text.push_str(std::str::from_utf8(suffix).map_err(|_| Error::Encoding)?);
             let row = repairs
@@ -284,10 +294,8 @@ pub fn decode_local_dxf_evidence(raw: &[u8]) -> P<LocalDxfEvidence<'_>> {
                 row.status = "lossy_replacement";
                 row.uncertified = true;
             }
+            row.invalid_value_lines.try_reserve(1).map_err(|_| Error::Allocation("source text repairs"))?;
             row.invalid_value_lines.push(j + 1);
-        }
-        if text.len() > BYTES.saturating_mul(3) {
-            return Err(Error::Limit);
         }
     }
     if repairs.is_empty() {

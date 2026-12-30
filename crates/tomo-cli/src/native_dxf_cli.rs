@@ -31,6 +31,24 @@ pub(super) fn units(s: &str) -> CliResult<ExactDxfUnitPolicy> {
 // Full local receipts and bundles have their own larger carrier limits.
 pub(super) const MAX_DXF_INSPECTION_SOURCE_BYTES: usize =
     tomo_cad::exact_dxf_profile::MAX_EXACT_DXF_SOURCE_BYTES;
+// Source-only CAD2BIM reads a regular file in chunks, with fallible
+// allocation instead of the strict editable input's fixed byte ceiling.
+pub(super) fn read_source_evidence_bytes(path: &Path) -> CliResult<Vec<u8>> {
+    use std::{fs::File, io::Read};
+    let mut file = File::open(path).map_err(|e| format!("cannot open DXF source: {e}"))?;
+    if !file.metadata().map_err(|e| format!("cannot describe DXF source: {e}"))?.is_file() {
+        return Err("DXF source must be a regular file".into());
+    }
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut chunk).map_err(|e| format!("cannot read DXF source: {e}"))?;
+        if n == 0 { break; }
+        bytes.try_reserve(n).map_err(|_| "DXF source allocation failed")?;
+        bytes.extend_from_slice(&chunk[..n]);
+    }
+    Ok(bytes)
+}
 const MAX_LOCAL_DXF_RECEIPT_BYTES: usize = 256 * 1024 * 1024;
 const MAX_LOCAL_DXF_BUNDLE_BYTES: usize = 512 * 1024 * 1024;
 
@@ -143,7 +161,7 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     if !(1..=256).contains(&limit) {
         return Err("invalid DXF page limit".into());
     }
-    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
+    let bytes = read_source_evidence_bytes(a.path)?;
     let source = decode_local_dxf_evidence(&bytes).map_err(|e| e.to_string())?;
     let source_sha256 = raw_sha256(&bytes);
     if a.flag("--expect-source-sha256") && source_sha256 != a.required("--expect-source-sha256")? {
@@ -165,11 +183,8 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
     let mut packet_bytes = 0usize;
     let mut add = |name: String, page: Value| -> CliResult<Value> {
         let data = serde_json::to_vec(&page).map_err(|e| e.to_string())?;
-        if data.len() > MAX_EXACT_READ_BYTES {
-            return Err("DXF source page exceeds response budget; use a smaller page size".into());
-        }
         let sha = raw_sha256(&data);
-        packet_bytes += data.len();
+        packet_bytes = packet_bytes.checked_add(data.len()).ok_or("DXF packet byte count overflow")?;
         let entry = json!({"relative_path":name,"sha256":sha,"bytes":data.len()});
         crate::arch_paths::publish_packet_part(out, &name, &data).map_err(|e|e.to_string())?;
         Ok(entry)
@@ -231,7 +246,7 @@ pub(crate) fn label_locators(args: &[String]) -> CliResult<Value> {
     if crate::scene::extension(a.path) != "dxf" {
         return Err("native .dxf input required".into());
     }
-    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
+    let bytes = read_source_evidence_bytes(a.path)?;
     let source = decode_local_dxf_evidence(&bytes).map_err(|e| e.to_string())?;
     let offset = a.get("--offset", "0").parse::<usize>().map_err(|_| "invalid label offset")?;
     let limit = a.get("--limit", "128").parse::<usize>().map_err(|_| "invalid label limit")?;
