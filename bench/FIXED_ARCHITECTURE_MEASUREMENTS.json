@@ -1,0 +1,3305 @@
+{
+  "dxf": {
+    "all_fixture_sources_unchanged": true,
+    "binary": "evidence-release/release/tomo3d",
+    "binary_sha256": "0c7174d30bc95db6b5b61febae8de38f6584995caedd71918a300396307e122c",
+    "results": [
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "dxf-prepare-source-pages",
+          "pack3-fixed-dxf-source/building-source.dxf",
+          "--limit",
+          "256",
+          "--expect-source-sha256",
+          "8f814eebdb3b7a21070f9cdc93a71a8d4e7d90ec7a2c7d4c13876814d641a77b",
+          "--include-ordinary-attributed",
+          "--out",
+          "pack3-fixed-dxf-results/drawing-pages"
+        ],
+        "index_sha256": "96db07cbabc4bfb79c22ca6b1efff7bee2fcb47f2aba40b286a252fc01a7f723",
+        "label": "dxf-source-pages",
+        "native_curves": 360000,
+        "native_records": 360000,
+        "page_bytes": 280614754,
+        "return_code": 0,
+        "source_locators": 180000,
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 13.877898501000345
+      }
+    ]
+  },
+  "dxf_fixture": {
+    "bytes": 57317084,
+    "cells": 60000,
+    "columns": 40,
+    "expected_geometry_pages_256": 1407,
+    "expected_label_locators": 180000,
+    "expected_label_pages_256": 704,
+    "expected_native_line_fragments": 360000,
+    "expected_source_records": 360000,
+    "external_assets": false,
+    "floors": 50,
+    "model_space_entities": 300000,
+    "path": "building-source.dxf",
+    "rows": 30,
+    "sha256": "8f814eebdb3b7a21070f9cdc93a71a8d4e7d90ec7a2c7d4c13876814d641a77b",
+    "source_entities_including_one_block_member": 300001,
+    "source_labels": 120000
+  },
+  "dxf_independent_page_inventory": {
+    "all_geometry_and_locator_page_hashes_verified": true,
+    "curve_count": 360000,
+    "curve_kinds": {
+      "line": 360000
+    },
+    "curve_record_segment_keys_strictly_ordered": true,
+    "label_count": 180000,
+    "label_kinds": {
+      "INSERT": 60000,
+      "TEXT": 120000
+    },
+    "page_cursors_contiguous_and_terminal": true,
+    "page_files_verified": 2111,
+    "source_kinds": {
+      "INSERT": 60000,
+      "LINE": 120000,
+      "LWPOLYLINE": 60000,
+      "TEXT": 120000
+    },
+    "source_record_count": 360000,
+    "source_record_ordinals_contiguous": true
+  },
+  "dxf_peak_rss_kib": 1045680,
+  "fixtures": {
+    "fixtures": [
+      {
+        "analyticalVolumeM3": 199.1875,
+        "areaM2": 1936.25,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            6.75
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            0.0
+          ]
+        },
+        "categoryCounts": {
+          "beams": 48,
+          "columns": 32,
+          "frames": 72,
+          "partitions": 8,
+          "service": 2,
+          "slabs": 2,
+          "stairs": 12,
+          "walls": 24
+        },
+        "checkpointBytes": 3080508,
+        "checkpointSha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157",
+        "count": 200,
+        "file": "building-200.json",
+        "generationMs": 63.787515000000006,
+        "historyDepths": [
+          1,
+          0
+        ],
+        "ifcMappingFile": "building-200-ifc-mapping.json",
+        "measurementsFile": "building-200-measurements.json",
+        "revision": 1,
+        "topology": {
+          "edges": 2784,
+          "faces": 1328,
+          "shells": 200,
+          "vertices": 1856
+        },
+        "volumeM3": 199.1875
+      },
+      {
+        "analyticalVolumeM3": 1493.90625,
+        "areaM2": 14521.875,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            49.0
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            0.0
+          ]
+        },
+        "categoryCounts": {
+          "beams": 360,
+          "columns": 240,
+          "frames": 540,
+          "partitions": 60,
+          "service": 15,
+          "slabs": 15,
+          "stairs": 90,
+          "walls": 180
+        },
+        "checkpointBytes": 23110039,
+        "checkpointSha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79",
+        "count": 1500,
+        "file": "building-1500.json",
+        "generationMs": 535.2462529999999,
+        "historyDepths": [
+          1,
+          0
+        ],
+        "ifcMappingFile": "building-1500-ifc-mapping.json",
+        "measurementsFile": "building-1500-measurements.json",
+        "revision": 1,
+        "topology": {
+          "edges": 20880,
+          "faces": 9960,
+          "shells": 1500,
+          "vertices": 13920
+        },
+        "volumeM3": 1493.90625
+      },
+      {
+        "analyticalVolumeM3": 9959.375,
+        "areaM2": 96812.5,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            325.25
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            0.0
+          ]
+        },
+        "categoryCounts": {
+          "beams": 2400,
+          "columns": 1600,
+          "frames": 3600,
+          "partitions": 400,
+          "service": 100,
+          "slabs": 100,
+          "stairs": 600,
+          "walls": 1200
+        },
+        "checkpointBytes": 154183504,
+        "checkpointSha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96",
+        "count": 10000,
+        "file": "building-10000.json",
+        "generationMs": 5393.930007,
+        "historyDepths": [
+          1,
+          0
+        ],
+        "ifcMappingFile": "building-10000-ifc-mapping.json",
+        "measurementsFile": "building-10000-measurements.json",
+        "revision": 1,
+        "topology": {
+          "edges": 139200,
+          "faces": 66400,
+          "shells": 10000,
+          "vertices": 92800
+        },
+        "volumeM3": 9959.375
+      }
+    ],
+    "schema": "tomo.fixed-architecture-bench/1",
+    "target": {
+      "checkpointBytes": 14849,
+      "checkpointSha256": "01da7df8512a1b5e4da50ce6b93c80d6dd0183693030c819652ecede32d87b8b",
+      "count": 1,
+      "file": "append-target.json",
+      "revision": 1
+    }
+  },
+  "local_verification": {
+    "pack3-architecture-budget.log": {
+      "receipt": [
+        "Test Files  1 passed (1)",
+        "Tests  12 passed (12)"
+      ],
+      "sha256": "4fc844e3e77e7c0ed44a0b00dc2ad9c4994936cd80b489a6253308b660758023"
+    },
+    "pack3-tauri-default.log": {
+      "receipt": [
+        "Finished `dev` profile [unoptimized] target(s) in 1m 28s"
+      ],
+      "sha256": "c2bf07244ffc41ab48eefa88ea8b1aa13b01c49ddd27053b81ea031c03035aed"
+    },
+    "pack3-tauri-pure.log": {
+      "receipt": [
+        "Finished `dev` profile [unoptimized] target(s) in 3.67s"
+      ],
+      "sha256": "6e873f30dd4e58d1ece45ac594969e6b14e8115b3bb84cade7690e694a129718"
+    }
+  },
+  "managed_all_three_tiers_verified": true,
+  "managed_project_cold_reopen": {
+    "10000": {
+      "archiveByteExact": true,
+      "canonicalCheckpointSha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96",
+      "coldCheckpointVerificationMs": 1947.363437,
+      "inputArchiveSha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96",
+      "managedColdReopenMs": 8566.76392,
+      "managedSaveMs": 8547.485247,
+      "metadataByteExact": true,
+      "peakProcessRssKiB": 1244180,
+      "projectBytes": 185880768,
+      "projectFile": "24942476-ff95-4cf8-9cea-00922ebd3b89.tomo",
+      "revision": 1,
+      "schema": "tomo.fixed-architecture.managed-save-cold/1",
+      "scope": "real NativeExactProjectRoot create_live + fresh registry reopen_with_metadata, atomic native .tomo save",
+      "stageOpenMs": 3801.667691
+    },
+    "1500": {
+      "archiveByteExact": true,
+      "canonicalCheckpointSha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79",
+      "coldCheckpointVerificationMs": 244.440889,
+      "inputArchiveSha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79",
+      "managedColdReopenMs": 1539.0593900000001,
+      "managedSaveMs": 884.755463,
+      "metadataByteExact": true,
+      "peakProcessRssKiB": 236472,
+      "projectBytes": 27865193,
+      "projectFile": "d7edcf9b-8c97-4af1-a740-0280fec6a766.tomo",
+      "revision": 1,
+      "schema": "tomo.fixed-architecture.managed-save-cold/1",
+      "scope": "real NativeExactProjectRoot create_live + fresh registry reopen_with_metadata, atomic native .tomo save",
+      "stageOpenMs": 439.518164
+    },
+    "200": {
+      "archiveByteExact": true,
+      "canonicalCheckpointSha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157",
+      "coldCheckpointVerificationMs": 27.248892,
+      "inputArchiveSha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157",
+      "managedColdReopenMs": 123.233338,
+      "managedSaveMs": 125.71911,
+      "metadataByteExact": true,
+      "peakProcessRssKiB": 41784,
+      "projectBytes": 3715104,
+      "projectFile": "df80ff6c-6784-453b-a451-4173b29acc71.tomo",
+      "revision": 1,
+      "schema": "tomo.fixed-architecture.managed-save-cold/1",
+      "scope": "real NativeExactProjectRoot create_live + fresh registry reopen_with_metadata, atomic native .tomo save",
+      "stageOpenMs": 69.956288
+    }
+  },
+  "measured_production_source_commit": "1baf50507fd5d7259b5d5d1bcb2d8020154cf4f7",
+  "measured_source_scope": "production source at #1330, benchmark-only helper and driver code; later rebased main production changes not timing-certified",
+  "native": {
+    "all_fixture_sources_unchanged": true,
+    "cli": {
+      "bytes": 52099976,
+      "file": "evidence-release/release/tomo3d",
+      "sha256": "0c7174d30bc95db6b5b61febae8de38f6584995caedd71918a300396307e122c"
+    },
+    "complete_fixed_three_tier_gate": false,
+    "completed_all_requested_cases": false,
+    "cpu_count": 9,
+    "fixture_counts": [
+      200,
+      1500,
+      10000
+    ],
+    "native_helper": {
+      "bytes": 17904120,
+      "file": "evidence-release/release/examples/fixed_architecture_bench",
+      "sha256": "f7b81ad30bd015e2046ec83484ac17b10dbb9a83fd6a266215e6d0a1b7604b60"
+    },
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.12.16",
+    "results": [
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "--help"
+        ],
+        "evidence": {
+          "help_bytes": 9593
+        },
+        "label": "startup-1",
+        "peak_rss_kib": 15872,
+        "peak_rss_mib": 15.5,
+        "raw_receipt": "raw/startup-1.stdout.json",
+        "raw_stderr": "raw/startup-1.stderr.txt",
+        "raw_timing": "raw/startup-1.time.txt",
+        "return_code": 0,
+        "scope": "startup-1",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.003651813000033144
+      },
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "--help"
+        ],
+        "evidence": {
+          "help_bytes": 9593
+        },
+        "label": "startup-2",
+        "peak_rss_kib": 15872,
+        "peak_rss_mib": 15.5,
+        "raw_receipt": "raw/startup-2.stdout.json",
+        "raw_stderr": "raw/startup-2.stderr.txt",
+        "raw_timing": "raw/startup-2.time.txt",
+        "return_code": 0,
+        "scope": "startup-2",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.0023862120006015175
+      },
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "--help"
+        ],
+        "evidence": {
+          "help_bytes": 9593
+        },
+        "label": "startup-3",
+        "peak_rss_kib": 15872,
+        "peak_rss_mib": 15.5,
+        "raw_receipt": "raw/startup-3.stdout.json",
+        "raw_stderr": "raw/startup-3.stderr.txt",
+        "raw_timing": "raw/startup-3.time.txt",
+        "return_code": 0,
+        "scope": "startup-3",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.001712204999421374
+      },
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "--help"
+        ],
+        "evidence": {
+          "help_bytes": 9593
+        },
+        "label": "startup-4",
+        "peak_rss_kib": 15872,
+        "peak_rss_mib": 15.5,
+        "raw_receipt": "raw/startup-4.stdout.json",
+        "raw_stderr": "raw/startup-4.stderr.txt",
+        "raw_timing": "raw/startup-4.time.txt",
+        "return_code": 0,
+        "scope": "startup-4",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.0020067590003236546
+      },
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "--help"
+        ],
+        "evidence": {
+          "help_bytes": 9593
+        },
+        "label": "startup-5",
+        "peak_rss_kib": 15872,
+        "peak_rss_mib": 15.5,
+        "raw_receipt": "raw/startup-5.stdout.json",
+        "raw_stderr": "raw/startup-5.stderr.txt",
+        "raw_timing": "raw/startup-5.time.txt",
+        "return_code": 0,
+        "scope": "startup-5",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.0022989199997027754
+      },
+      {
+        "artifact": {
+          "bytes": 3101686,
+          "file": "pack3-native-results/artifacts/appended-200.json",
+          "sha256": "5dc0a4844c12da0fb03b1cb5b69bb7ebd03ffe3af30a085db9f2cf4c6b05f80f"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "append-document",
+          "pack3-fixed-fixtures/append-target.json",
+          "--source",
+          "pack3-fixed-fixtures/building-200.json",
+          "--expect-revision",
+          "1",
+          "--expect-target-sha256",
+          "01da7df8512a1b5e4da50ce6b93c80d6dd0183693030c819652ecede32d87b8b",
+          "--expect-source-sha256",
+          "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157",
+          "--checkpoint-out",
+          "pack3-native-results/artifacts/appended-200.json",
+          "--checkpoint-schema",
+          "compact"
+        ],
+        "evidence": {
+          "checkpoint_sha256": "5dc0a4844c12da0fb03b1cb5b69bb7ebd03ffe3af30a085db9f2cf4c6b05f80f",
+          "document": {
+            "definitions": 0,
+            "groups": 2,
+            "instances": 0,
+            "objects": 201
+          },
+          "redo_depth": 0,
+          "revision": 2,
+          "undo_depth": 2
+        },
+        "label": "append-200",
+        "peak_rss_kib": 47952,
+        "peak_rss_mib": 46.828125,
+        "raw_receipt": "raw/append-200.stdout.json",
+        "raw_stderr": "raw/append-200.stderr.txt",
+        "raw_timing": "raw/append-200.time.txt",
+        "return_code": 0,
+        "scope": "append-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.16147626099973422
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-native-results/artifacts/appended-200.json"
+        ],
+        "evidence": {
+          "areaM2": 1942.75,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              6.75
+            ],
+            "min": [
+              -30.0,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 201,
+          "historyDepths": [
+            2,
+            0
+          ],
+          "measureMs": 6.542917,
+          "openMs": 44.015662999999996,
+          "revision": 2,
+          "topology": {
+            "edges": 2796,
+            "faces": 1334,
+            "shells": 201,
+            "vertices": 1864
+          },
+          "volumeM3": 199.9375
+        },
+        "label": "append-cold-200",
+        "peak_rss_kib": 22412,
+        "peak_rss_mib": 21.88671875,
+        "raw_receipt": "raw/append-cold-200.stdout.json",
+        "raw_stderr": "raw/append-cold-200.stderr.txt",
+        "raw_timing": "raw/append-cold-200.time.txt",
+        "return_code": 0,
+        "scope": "append-cold-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.057029173000046285
+      },
+      {
+        "artifact": {
+          "bytes": 3080508,
+          "file": "pack3-native-results/artifacts/saved-200.json",
+          "sha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157"
+        },
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "save",
+          "pack3-fixed-fixtures/building-200.json",
+          "pack3-native-results/artifacts/saved-200.json"
+        ],
+        "evidence": {
+          "bytes": 3080508,
+          "openMs": 74.744856,
+          "revision": 1,
+          "saveMs": 18.211105,
+          "sha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157"
+        },
+        "label": "save-200",
+        "peak_rss_kib": 25060,
+        "peak_rss_mib": 24.47265625,
+        "raw_receipt": "raw/save-200.stdout.json",
+        "raw_stderr": "raw/save-200.stderr.txt",
+        "raw_timing": "raw/save-200.time.txt",
+        "return_code": 0,
+        "scope": "save-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.10192213199934486
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-native-results/artifacts/saved-200.json"
+        ],
+        "evidence": {
+          "areaM2": 1936.25,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              6.75
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 200,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 5.485580000000001,
+          "openMs": 51.523982000000004,
+          "revision": 1,
+          "topology": {
+            "edges": 2784,
+            "faces": 1328,
+            "shells": 200,
+            "vertices": 1856
+          },
+          "volumeM3": 199.1875
+        },
+        "label": "save-cold-200",
+        "peak_rss_kib": 22208,
+        "peak_rss_mib": 21.6875,
+        "raw_receipt": "raw/save-cold-200.stdout.json",
+        "raw_stderr": "raw/save-cold-200.stderr.txt",
+        "raw_timing": "raw/save-cold-200.time.txt",
+        "return_code": 0,
+        "scope": "save-cold-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.06404622999980347
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-fixed-fixtures/building-200.json"
+        ],
+        "evidence": {
+          "areaM2": 1936.25,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              6.75
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 200,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 8.24046,
+          "openMs": 57.159189999999995,
+          "revision": 1,
+          "topology": {
+            "edges": 2784,
+            "faces": 1328,
+            "shells": 200,
+            "vertices": 1856
+          },
+          "volumeM3": 199.1875
+        },
+        "label": "cold-200",
+        "peak_rss_kib": 22348,
+        "peak_rss_mib": 21.82421875,
+        "raw_receipt": "raw/cold-200.stdout.json",
+        "raw_stderr": "raw/cold-200.stderr.txt",
+        "raw_timing": "raw/cold-200.time.txt",
+        "return_code": 0,
+        "scope": "cold-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.07119247399987216
+      },
+      {
+        "artifact": {
+          "bytes": 349241,
+          "file": "pack3-native-results/artifacts/building-200.ifc",
+          "sha256": "775e66592ee395ec2a828a0625bd224a600ba61d4b12c70a332d526498733a07"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "ifc",
+          "export-model",
+          "pack3-fixed-fixtures/building-200.json",
+          "--mapping",
+          "pack3-fixed-fixtures/building-200-ifc-mapping.json",
+          "--out",
+          "pack3-native-results/artifacts/building-200.ifc"
+        ],
+        "evidence": {
+          "complete_scene_export": true,
+          "native_products": 200
+        },
+        "label": "ifc-export-200",
+        "peak_rss_kib": 32144,
+        "peak_rss_mib": 31.390625,
+        "raw_receipt": "raw/ifc-export-200.stdout.json",
+        "raw_stderr": "raw/ifc-export-200.stderr.txt",
+        "raw_timing": "raw/ifc-export-200.time.txt",
+        "return_code": 0,
+        "scope": "ifc-export-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.11226698199970997
+      },
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "lint-ifc",
+          "pack3-native-results/artifacts/building-200.ifc",
+          "--json"
+        ],
+        "evidence": {
+          "issues": 0,
+          "products": 200,
+          "status": "verified"
+        },
+        "label": "ifc-lint-200",
+        "peak_rss_kib": 19832,
+        "peak_rss_mib": 19.3671875,
+        "raw_receipt": "raw/ifc-lint-200.stdout.json",
+        "raw_stderr": "raw/ifc-lint-200.stderr.txt",
+        "raw_timing": "raw/ifc-lint-200.time.txt",
+        "return_code": 0,
+        "scope": "ifc-lint-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.04119048900065536
+      },
+      {
+        "artifact": {
+          "bytes": 3192886,
+          "file": "pack3-native-results/artifacts/building-200.3dm",
+          "sha256": "dda9a38e3b66f7908760692246dd048a62a9d7630ff8e6c944f24d4e7cc721c5"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "3dm-export",
+          "pack3-fixed-fixtures/building-200.json",
+          "--version",
+          "8",
+          "--expect-revision",
+          "1",
+          "--out",
+          "pack3-native-results/artifacts/building-200.3dm"
+        ],
+        "evidence": {
+          "definitions": 0,
+          "groups": 2,
+          "instances": 0,
+          "layers": 8,
+          "materials": 0,
+          "metres_per_unit": 1.0,
+          "objects": 200,
+          "source_omissions": [],
+          "unit_system": 4
+        },
+        "label": "3dm-export-200",
+        "peak_rss_kib": 44856,
+        "peak_rss_mib": 43.8046875,
+        "raw_receipt": "raw/3dm-export-200.stdout.json",
+        "raw_stderr": "raw/3dm-export-200.stderr.txt",
+        "raw_timing": "raw/3dm-export-200.time.txt",
+        "return_code": 0,
+        "scope": "3dm-export-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.2384493499994278
+      },
+      {
+        "artifact": {
+          "bytes": 3092146,
+          "file": "pack3-native-results/artifacts/building-200-3dm-cold.json",
+          "sha256": "8db122d643a39a64071b7a1f440b2d26efe7962a14f87f01f9ec0212a5007a66"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "3dm-import",
+          "pack3-native-results/artifacts/building-200.3dm",
+          "--checkpoint-out",
+          "pack3-native-results/artifacts/building-200-3dm-cold.json"
+        ],
+        "evidence": {
+          "definitions": 0,
+          "groups": 2,
+          "instances": 0,
+          "layers": 8,
+          "materials": 0,
+          "metres_per_unit": 1.0,
+          "objects": 200,
+          "source_omissions": [
+            {
+              "byte_length": 12,
+              "type_code": 268435494
+            }
+          ],
+          "unit_system": 4
+        },
+        "label": "3dm-import-200",
+        "peak_rss_kib": 51008,
+        "peak_rss_mib": 49.8125,
+        "raw_receipt": "raw/3dm-import-200.stdout.json",
+        "raw_stderr": "raw/3dm-import-200.stderr.txt",
+        "raw_timing": "raw/3dm-import-200.time.txt",
+        "return_code": 0,
+        "scope": "3dm-import-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.16459316199961904
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-native-results/artifacts/building-200-3dm-cold.json"
+        ],
+        "evidence": {
+          "areaM2": 1936.25,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              6.75
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 200,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 5.501465,
+          "openMs": 41.973431,
+          "revision": 1,
+          "topology": {
+            "edges": 2784,
+            "faces": 1328,
+            "shells": 200,
+            "vertices": 1856
+          },
+          "volumeM3": 199.1875
+        },
+        "label": "3dm-cold-200",
+        "peak_rss_kib": 22288,
+        "peak_rss_mib": 21.765625,
+        "raw_receipt": "raw/3dm-cold-200.stdout.json",
+        "raw_stderr": "raw/3dm-cold-200.stderr.txt",
+        "raw_timing": "raw/3dm-cold-200.time.txt",
+        "return_code": 0,
+        "scope": "3dm-cold-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.05367882100017596
+      },
+      {
+        "artifact": {
+          "bytes": 1696583,
+          "file": "pack3-native-results/artifacts/building-200.step",
+          "sha256": "e80d11b37616c7fc2c3ef80388d3fdc4b43735275c91399d8d69fe2d776d55bd"
+        },
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "step-export",
+          "pack3-fixed-fixtures/building-200.json",
+          "pack3-native-results/artifacts/building-200.step"
+        ],
+        "evidence": {
+          "areaM2": 1936.25,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              6.75
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "bytes": 1696583,
+          "count": 200,
+          "exactBodies": true,
+          "exportMs": 302.629774,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "openMs": 51.717594999999996,
+          "readbackMs": 140.15612299999998,
+          "revision": 1,
+          "sha256": "e80d11b37616c7fc2c3ef80388d3fdc4b43735275c91399d8d69fe2d776d55bd",
+          "topology": {
+            "edges": 2784,
+            "faces": 1328,
+            "shells": 200,
+            "vertices": 1856
+          },
+          "volumeM3": 199.1875
+        },
+        "label": "step-export-readback-200",
+        "peak_rss_kib": 65384,
+        "peak_rss_mib": 63.8515625,
+        "raw_receipt": "raw/step-export-readback-200.stdout.json",
+        "raw_stderr": "raw/step-export-readback-200.stderr.txt",
+        "raw_timing": "raw/step-export-readback-200.time.txt",
+        "return_code": 0,
+        "scope": "step-export-readback-200",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.5070832359997439
+      },
+      {
+        "artifact": {
+          "bytes": 23182426,
+          "file": "pack3-native-results/artifacts/appended-1500.json",
+          "sha256": "73b665eb9d701ea9ca19a9f57a2501c87db87dfa1a786d2d39415d4a078e5cde"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "append-document",
+          "pack3-fixed-fixtures/append-target.json",
+          "--source",
+          "pack3-fixed-fixtures/building-1500.json",
+          "--expect-revision",
+          "1",
+          "--expect-target-sha256",
+          "01da7df8512a1b5e4da50ce6b93c80d6dd0183693030c819652ecede32d87b8b",
+          "--expect-source-sha256",
+          "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79",
+          "--checkpoint-out",
+          "pack3-native-results/artifacts/appended-1500.json",
+          "--checkpoint-schema",
+          "compact"
+        ],
+        "evidence": {
+          "checkpoint_sha256": "73b665eb9d701ea9ca19a9f57a2501c87db87dfa1a786d2d39415d4a078e5cde",
+          "document": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "objects": 1501
+          },
+          "redo_depth": 0,
+          "revision": 2,
+          "undo_depth": 2
+        },
+        "label": "append-1500",
+        "peak_rss_kib": 242708,
+        "peak_rss_mib": 237.01953125,
+        "raw_receipt": "raw/append-1500.stdout.json",
+        "raw_stderr": "raw/append-1500.stderr.txt",
+        "raw_timing": "raw/append-1500.time.txt",
+        "return_code": 0,
+        "scope": "append-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 1.9575534850000622
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-native-results/artifacts/appended-1500.json"
+        ],
+        "evidence": {
+          "areaM2": 14528.375,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              49.0
+            ],
+            "min": [
+              -30.0,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 1501,
+          "historyDepths": [
+            2,
+            0
+          ],
+          "measureMs": 59.848944,
+          "openMs": 296.48226,
+          "revision": 2,
+          "topology": {
+            "edges": 20892,
+            "faces": 9966,
+            "shells": 1501,
+            "vertices": 13928
+          },
+          "volumeM3": 1494.65625
+        },
+        "label": "append-cold-1500",
+        "peak_rss_kib": 115756,
+        "peak_rss_mib": 113.04296875,
+        "raw_receipt": "raw/append-cold-1500.stdout.json",
+        "raw_stderr": "raw/append-cold-1500.stderr.txt",
+        "raw_timing": "raw/append-cold-1500.time.txt",
+        "return_code": 0,
+        "scope": "append-cold-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.38601341499997943
+      },
+      {
+        "artifact": {
+          "bytes": 23110039,
+          "file": "pack3-native-results/artifacts/saved-1500.json",
+          "sha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79"
+        },
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "save",
+          "pack3-fixed-fixtures/building-1500.json",
+          "pack3-native-results/artifacts/saved-1500.json"
+        ],
+        "evidence": {
+          "bytes": 23110039,
+          "openMs": 546.425175,
+          "revision": 1,
+          "saveMs": 110.41962099999999,
+          "sha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79"
+        },
+        "label": "save-1500",
+        "peak_rss_kib": 132052,
+        "peak_rss_mib": 128.95703125,
+        "raw_receipt": "raw/save-1500.stdout.json",
+        "raw_stderr": "raw/save-1500.stderr.txt",
+        "raw_timing": "raw/save-1500.time.txt",
+        "return_code": 0,
+        "scope": "save-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.7117156210006215
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-native-results/artifacts/saved-1500.json"
+        ],
+        "evidence": {
+          "areaM2": 14521.875,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              49.0
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 1500,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 41.23993,
+          "openMs": 395.95234800000003,
+          "revision": 1,
+          "topology": {
+            "edges": 20880,
+            "faces": 9960,
+            "shells": 1500,
+            "vertices": 13920
+          },
+          "volumeM3": 1493.90625
+        },
+        "label": "save-cold-1500",
+        "peak_rss_kib": 115364,
+        "peak_rss_mib": 112.66015625,
+        "raw_receipt": "raw/save-cold-1500.stdout.json",
+        "raw_stderr": "raw/save-cold-1500.stderr.txt",
+        "raw_timing": "raw/save-cold-1500.time.txt",
+        "return_code": 0,
+        "scope": "save-cold-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.4643779440002618
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-fixed-fixtures/building-1500.json"
+        ],
+        "evidence": {
+          "areaM2": 14521.875,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              49.0
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 1500,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 40.232682,
+          "openMs": 387.684977,
+          "revision": 1,
+          "topology": {
+            "edges": 20880,
+            "faces": 9960,
+            "shells": 1500,
+            "vertices": 13920
+          },
+          "volumeM3": 1493.90625
+        },
+        "label": "cold-1500",
+        "peak_rss_kib": 115236,
+        "peak_rss_mib": 112.53515625,
+        "raw_receipt": "raw/cold-1500.stdout.json",
+        "raw_stderr": "raw/cold-1500.stderr.txt",
+        "raw_timing": "raw/cold-1500.time.txt",
+        "return_code": 0,
+        "scope": "cold-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.45609742399938114
+      },
+      {
+        "artifact": {
+          "bytes": 2755878,
+          "file": "pack3-native-results/artifacts/building-1500.ifc",
+          "sha256": "5cb5318822d6225a293c86cf62749fd9e40f8fabdd675f9984e00f0c09968629"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "ifc",
+          "export-model",
+          "pack3-fixed-fixtures/building-1500.json",
+          "--mapping",
+          "pack3-fixed-fixtures/building-1500-ifc-mapping.json",
+          "--out",
+          "pack3-native-results/artifacts/building-1500.ifc"
+        ],
+        "evidence": {
+          "complete_scene_export": true,
+          "native_products": 1500
+        },
+        "label": "ifc-export-1500",
+        "peak_rss_kib": 124208,
+        "peak_rss_mib": 121.296875,
+        "raw_receipt": "raw/ifc-export-1500.stdout.json",
+        "raw_stderr": "raw/ifc-export-1500.stderr.txt",
+        "raw_timing": "raw/ifc-export-1500.time.txt",
+        "return_code": 0,
+        "scope": "ifc-export-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.964805933000207
+      },
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "lint-ifc",
+          "pack3-native-results/artifacts/building-1500.ifc",
+          "--json"
+        ],
+        "evidence": {
+          "issues": 0,
+          "products": 1500,
+          "status": "verified"
+        },
+        "label": "ifc-lint-1500",
+        "peak_rss_kib": 51452,
+        "peak_rss_mib": 50.24609375,
+        "raw_receipt": "raw/ifc-lint-1500.stdout.json",
+        "raw_stderr": "raw/ifc-lint-1500.stderr.txt",
+        "raw_timing": "raw/ifc-lint-1500.time.txt",
+        "return_code": 0,
+        "scope": "ifc-lint-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.24513474499963195
+      },
+      {
+        "artifact": {
+          "bytes": 23931847,
+          "file": "pack3-native-results/artifacts/building-1500.3dm",
+          "sha256": "e91ba176609330111ef429d5abcd2e228064d88b468bee108c0e103f928867a0"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "3dm-export",
+          "pack3-fixed-fixtures/building-1500.json",
+          "--version",
+          "8",
+          "--expect-revision",
+          "1",
+          "--out",
+          "pack3-native-results/artifacts/building-1500.3dm"
+        ],
+        "evidence": {
+          "definitions": 0,
+          "groups": 15,
+          "instances": 0,
+          "layers": 8,
+          "materials": 0,
+          "metres_per_unit": 1.0,
+          "objects": 1500,
+          "source_omissions": [],
+          "unit_system": 4
+        },
+        "label": "3dm-export-1500",
+        "peak_rss_kib": 218096,
+        "peak_rss_mib": 212.984375,
+        "raw_receipt": "raw/3dm-export-1500.stdout.json",
+        "raw_stderr": "raw/3dm-export-1500.stderr.txt",
+        "raw_timing": "raw/3dm-export-1500.time.txt",
+        "return_code": 0,
+        "scope": "3dm-export-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 1.9440340619994458
+      },
+      {
+        "artifact": {
+          "bytes": 23213594,
+          "file": "pack3-native-results/artifacts/building-1500-3dm-cold.json",
+          "sha256": "2eccfac5180670473bd3edb436f4b20f5298d90567093590f1facbcb8d1ea0ff"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "3dm-import",
+          "pack3-native-results/artifacts/building-1500.3dm",
+          "--checkpoint-out",
+          "pack3-native-results/artifacts/building-1500-3dm-cold.json"
+        ],
+        "evidence": {
+          "definitions": 0,
+          "groups": 15,
+          "instances": 0,
+          "layers": 8,
+          "materials": 0,
+          "metres_per_unit": 1.0,
+          "objects": 1500,
+          "source_omissions": [
+            {
+              "byte_length": 12,
+              "type_code": 268435494
+            }
+          ],
+          "unit_system": 4
+        },
+        "label": "3dm-import-1500",
+        "peak_rss_kib": 274960,
+        "peak_rss_mib": 268.515625,
+        "raw_receipt": "raw/3dm-import-1500.stdout.json",
+        "raw_stderr": "raw/3dm-import-1500.stderr.txt",
+        "raw_timing": "raw/3dm-import-1500.time.txt",
+        "return_code": 0,
+        "scope": "3dm-import-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 1.179369348000364
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-native-results/artifacts/building-1500-3dm-cold.json"
+        ],
+        "evidence": {
+          "areaM2": 14521.875,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              49.0
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 1500,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 47.796586000000005,
+          "openMs": 316.516661,
+          "revision": 1,
+          "topology": {
+            "edges": 20880,
+            "faces": 9960,
+            "shells": 1500,
+            "vertices": 13920
+          },
+          "volumeM3": 1493.90625
+        },
+        "label": "3dm-cold-1500",
+        "peak_rss_kib": 115260,
+        "peak_rss_mib": 112.55859375,
+        "raw_receipt": "raw/3dm-cold-1500.stdout.json",
+        "raw_stderr": "raw/3dm-cold-1500.stderr.txt",
+        "raw_timing": "raw/3dm-cold-1500.time.txt",
+        "return_code": 0,
+        "scope": "3dm-cold-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 0.39251669999976
+      },
+      {
+        "artifact": {
+          "bytes": 13308773,
+          "file": "pack3-native-results/artifacts/building-1500.step",
+          "sha256": "b9f4c5fd5e9e72e7a89076efbcef23a96cfa146b6777acd41b247747a341ebe4"
+        },
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "step-export",
+          "pack3-fixed-fixtures/building-1500.json",
+          "pack3-native-results/artifacts/building-1500.step"
+        ],
+        "evidence": {
+          "areaM2": 14521.875,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              49.0
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "bytes": 13308773,
+          "count": 1500,
+          "exactBodies": true,
+          "exportMs": 2726.714511,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "openMs": 632.310597,
+          "readbackMs": 1146.166647,
+          "revision": 1,
+          "sha256": "b9f4c5fd5e9e72e7a89076efbcef23a96cfa146b6777acd41b247747a341ebe4",
+          "topology": {
+            "edges": 20880,
+            "faces": 9960,
+            "shells": 1500,
+            "vertices": 13920
+          },
+          "volumeM3": 1493.90625
+        },
+        "label": "step-export-readback-1500",
+        "peak_rss_kib": 424468,
+        "peak_rss_mib": 414.51953125,
+        "raw_receipt": "raw/step-export-readback-1500.stdout.json",
+        "raw_stderr": "raw/step-export-readback-1500.stderr.txt",
+        "raw_timing": "raw/step-export-readback-1500.time.txt",
+        "return_code": 0,
+        "scope": "step-export-readback-1500",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 4.770294863000345
+      },
+      {
+        "artifact": {
+          "bytes": 154590708,
+          "file": "pack3-native-results/artifacts/appended-10000.json",
+          "sha256": "bcbd558733ec1af8fd63937df2c065b27dc3d929d39055c0ec2cd89f652efa1a"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "append-document",
+          "pack3-fixed-fixtures/append-target.json",
+          "--source",
+          "pack3-fixed-fixtures/building-10000.json",
+          "--expect-revision",
+          "1",
+          "--expect-target-sha256",
+          "01da7df8512a1b5e4da50ce6b93c80d6dd0183693030c819652ecede32d87b8b",
+          "--expect-source-sha256",
+          "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96",
+          "--checkpoint-out",
+          "pack3-native-results/artifacts/appended-10000.json",
+          "--checkpoint-schema",
+          "compact"
+        ],
+        "evidence": {
+          "checkpoint_sha256": "bcbd558733ec1af8fd63937df2c065b27dc3d929d39055c0ec2cd89f652efa1a",
+          "document": {
+            "definitions": 0,
+            "groups": 100,
+            "instances": 0,
+            "objects": 10001
+          },
+          "redo_depth": 0,
+          "revision": 2,
+          "undo_depth": 2
+        },
+        "label": "append-10000",
+        "peak_rss_kib": 1542764,
+        "peak_rss_mib": 1506.60546875,
+        "raw_receipt": "raw/append-10000.stdout.json",
+        "raw_stderr": "raw/append-10000.stderr.txt",
+        "raw_timing": "raw/append-10000.time.txt",
+        "return_code": 0,
+        "scope": "append-10000",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 10.848015602000487
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-native-results/artifacts/appended-10000.json"
+        ],
+        "evidence": {
+          "areaM2": 96819.0,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              325.25
+            ],
+            "min": [
+              -30.0,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 10001,
+          "historyDepths": [
+            2,
+            0
+          ],
+          "measureMs": 304.623949,
+          "openMs": 2990.2997060000002,
+          "revision": 2,
+          "topology": {
+            "edges": 139212,
+            "faces": 66406,
+            "shells": 10001,
+            "vertices": 92808
+          },
+          "volumeM3": 9960.125
+        },
+        "label": "append-cold-10000",
+        "peak_rss_kib": 725448,
+        "peak_rss_mib": 708.4453125,
+        "raw_receipt": "raw/append-cold-10000.stdout.json",
+        "raw_stderr": "raw/append-cold-10000.stderr.txt",
+        "raw_timing": "raw/append-cold-10000.time.txt",
+        "return_code": 0,
+        "scope": "append-cold-10000",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 3.469264364999617
+      },
+      {
+        "artifact": {
+          "bytes": 154183504,
+          "file": "pack3-native-results/artifacts/saved-10000.json",
+          "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96"
+        },
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "save",
+          "pack3-fixed-fixtures/building-10000.json",
+          "pack3-native-results/artifacts/saved-10000.json"
+        ],
+        "evidence": {
+          "bytes": 154183504,
+          "openMs": 2630.708266,
+          "revision": 1,
+          "saveMs": 604.930994,
+          "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96"
+        },
+        "label": "save-10000",
+        "peak_rss_kib": 723032,
+        "peak_rss_mib": 706.0859375,
+        "raw_receipt": "raw/save-10000.stdout.json",
+        "raw_stderr": "raw/save-10000.stderr.txt",
+        "raw_timing": "raw/save-10000.time.txt",
+        "return_code": 0,
+        "scope": "save-10000",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 3.6870347500007483
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-native-results/artifacts/saved-10000.json"
+        ],
+        "evidence": {
+          "areaM2": 96812.5,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              325.25
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 10000,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 274.03698199999997,
+          "openMs": 2767.104701,
+          "revision": 1,
+          "topology": {
+            "edges": 139200,
+            "faces": 66400,
+            "shells": 10000,
+            "vertices": 92800
+          },
+          "volumeM3": 9959.375
+        },
+        "label": "save-cold-10000",
+        "peak_rss_kib": 723040,
+        "peak_rss_mib": 706.09375,
+        "raw_receipt": "raw/save-cold-10000.stdout.json",
+        "raw_stderr": "raw/save-cold-10000.stderr.txt",
+        "raw_timing": "raw/save-cold-10000.time.txt",
+        "return_code": 0,
+        "scope": "save-cold-10000",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 3.2093572620005943
+      },
+      {
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "cold",
+          "pack3-fixed-fixtures/building-10000.json"
+        ],
+        "evidence": {
+          "areaM2": 96812.5,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              325.25
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "count": 10000,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "measureMs": 331.591282,
+          "openMs": 3275.260282,
+          "revision": 1,
+          "topology": {
+            "edges": 139200,
+            "faces": 66400,
+            "shells": 10000,
+            "vertices": 92800
+          },
+          "volumeM3": 9959.375
+        },
+        "label": "cold-10000",
+        "peak_rss_kib": 723312,
+        "peak_rss_mib": 706.359375,
+        "raw_receipt": "raw/cold-10000.stdout.json",
+        "raw_stderr": "raw/cold-10000.stderr.txt",
+        "raw_timing": "raw/cold-10000.time.txt",
+        "return_code": 0,
+        "scope": "cold-10000",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 3.803143985999668
+      },
+      {
+        "artifact": {
+          "bytes": 19301029,
+          "file": "pack3-native-results/artifacts/building-10000.ifc",
+          "sha256": "4dcecb7e8edca5ae0483f1926084b406a313e1c7bcddedc6a79853aaf485ba6b"
+        },
+        "command": [
+          "evidence-release/release/tomo3d",
+          "ifc",
+          "export-model",
+          "pack3-fixed-fixtures/building-10000.json",
+          "--mapping",
+          "pack3-fixed-fixtures/building-10000-ifc-mapping.json",
+          "--out",
+          "pack3-native-results/artifacts/building-10000.ifc"
+        ],
+        "evidence": {
+          "complete_scene_export": true,
+          "native_products": 10000
+        },
+        "label": "ifc-export-10000",
+        "peak_rss_kib": 737192,
+        "peak_rss_mib": 719.9140625,
+        "raw_receipt": "raw/ifc-export-10000.stdout.json",
+        "raw_stderr": "raw/ifc-export-10000.stderr.txt",
+        "raw_timing": "raw/ifc-export-10000.time.txt",
+        "return_code": 0,
+        "scope": "ifc-export-10000",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 7.286920047999956
+      },
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "lint-ifc",
+          "pack3-native-results/artifacts/building-10000.ifc",
+          "--json"
+        ],
+        "evidence": {
+          "issues": 0,
+          "products": 10000,
+          "status": "verified"
+        },
+        "label": "ifc-lint-10000",
+        "peak_rss_kib": 261588,
+        "peak_rss_mib": 255.45703125,
+        "raw_receipt": "raw/ifc-lint-10000.stdout.json",
+        "raw_stderr": "raw/ifc-lint-10000.stderr.txt",
+        "raw_timing": "raw/ifc-lint-10000.time.txt",
+        "return_code": 0,
+        "scope": "ifc-lint-10000",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 1.5252345779999814
+      },
+      {
+        "command": [
+          "evidence-release/release/tomo3d",
+          "kernel",
+          "3dm-export",
+          "pack3-fixed-fixtures/building-10000.json",
+          "--version",
+          "8",
+          "--expect-revision",
+          "1",
+          "--out",
+          "pack3-native-results/artifacts/building-10000.3dm"
+        ],
+        "failure": "{\n  \"error\": \"unsupported interchange data: native 3DM: native object table outside strict writer budget\",\n  \"ok\": false\n}\n",
+        "label": "3dm-export-10000",
+        "peak_rss_kib": 729460,
+        "peak_rss_mib": 712.36328125,
+        "raw_receipt": "raw/3dm-export-10000.stdout.json",
+        "raw_stderr": "raw/3dm-export-10000.stderr.txt",
+        "raw_timing": "raw/3dm-export-10000.time.txt",
+        "return_code": 1,
+        "scope": "3dm-export-10000",
+        "timing_method": "linux-wait4",
+        "verified": false,
+        "wall_seconds": 3.140716074000011
+      },
+      {
+        "failure": "3DM export failed",
+        "label": "3dm-import-10000",
+        "skipped": true,
+        "verified": false
+      },
+      {
+        "failure": "3DM export failed",
+        "label": "3dm-cold-10000",
+        "skipped": true,
+        "verified": false
+      },
+      {
+        "artifact": {
+          "bytes": 92295319,
+          "file": "pack3-native-results/artifacts/building-10000.step",
+          "sha256": "9ee732fa55f3326e439bcf0f21eb5bae57da51bd4953f61d11f3f5cb155af1f3"
+        },
+        "command": [
+          "evidence-release/release/examples/fixed_architecture_bench",
+          "step-export",
+          "pack3-fixed-fixtures/building-10000.json",
+          "pack3-native-results/artifacts/building-10000.step"
+        ],
+        "evidence": {
+          "areaM2": 96812.5,
+          "boundsM": {
+            "max": [
+              12.5,
+              12.5,
+              325.25
+            ],
+            "min": [
+              -0.75,
+              -0.75,
+              0.0
+            ]
+          },
+          "bytes": 92295319,
+          "count": 10000,
+          "exactBodies": true,
+          "exportMs": 21562.871158,
+          "historyDepths": [
+            1,
+            0
+          ],
+          "openMs": 3100.859182,
+          "readbackMs": 8736.699738000001,
+          "revision": 1,
+          "sha256": "9ee732fa55f3326e439bcf0f21eb5bae57da51bd4953f61d11f3f5cb155af1f3",
+          "topology": {
+            "edges": 139200,
+            "faces": 66400,
+            "shells": 10000,
+            "vertices": 92800
+          },
+          "volumeM3": 9959.375
+        },
+        "label": "step-export-readback-10000",
+        "peak_rss_kib": 2779652,
+        "peak_rss_mib": 2714.50390625,
+        "raw_receipt": "raw/step-export-readback-10000.stdout.json",
+        "raw_stderr": "raw/step-export-readback-10000.stderr.txt",
+        "raw_timing": "raw/step-export-readback-10000.time.txt",
+        "return_code": 0,
+        "scope": "step-export-readback-10000",
+        "timing_method": "linux-wait4",
+        "verified": true,
+        "wall_seconds": 34.04924279499937
+      }
+    ],
+    "schema": "tomo.fixed-native-architecture-cli/1",
+    "scope": "fresh process native headless production CLI/helper on same fixed synthetic architecture; not viewport FPS, desktop GPU or hardware timing",
+    "source_files": [
+      {
+        "bytes": 306641,
+        "file": "pack3-fixed-fixtures/manifest.json",
+        "sha256": "debd3797cc45fd317fc21ed2bbe9c798862af5d322d14e24ece569f134bcc890"
+      },
+      {
+        "bytes": 14849,
+        "file": "pack3-fixed-fixtures/append-target.json",
+        "sha256": "01da7df8512a1b5e4da50ce6b93c80d6dd0183693030c819652ecede32d87b8b"
+      },
+      {
+        "bytes": 3080508,
+        "file": "pack3-fixed-fixtures/building-200.json",
+        "sha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157"
+      },
+      {
+        "bytes": 64130,
+        "file": "pack3-fixed-fixtures/building-200-ifc-mapping.json",
+        "sha256": "e5cdfdfc8fd9850966edb2a7bc93684318c5276d793293375ab9843541ac0089"
+      },
+      {
+        "bytes": 74602,
+        "file": "pack3-fixed-fixtures/building-200-measurements.json",
+        "sha256": "b3d961b68d10c450826221b1a96db9d2c5d996f84b29cdb61a1ad2941b56bcc8"
+      },
+      {
+        "bytes": 23110039,
+        "file": "pack3-fixed-fixtures/building-1500.json",
+        "sha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79"
+      },
+      {
+        "bytes": 474849,
+        "file": "pack3-fixed-fixtures/building-1500-ifc-mapping.json",
+        "sha256": "4163e281720d252cb828351899f985757c767a59ce34712efc8abacc837ff708"
+      },
+      {
+        "bytes": 573152,
+        "file": "pack3-fixed-fixtures/building-1500-measurements.json",
+        "sha256": "d28eddcd3a77a9f82e6798de639a51ac6793cfdafcc3be2aacf676dabd423cca"
+      },
+      {
+        "bytes": 154183504,
+        "file": "pack3-fixed-fixtures/building-10000.json",
+        "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96"
+      },
+      {
+        "bytes": 3160452,
+        "file": "pack3-fixed-fixtures/building-10000-ifc-mapping.json",
+        "sha256": "8638806dfcddaade8ceb8451ab43d2cd93338fdb04569c860349f75d4411a83f"
+      },
+      {
+        "bytes": 3914842,
+        "file": "pack3-fixed-fixtures/building-10000-measurements.json",
+        "sha256": "daa9935c58aada42908d43b493f6ed1e1d70da5b3d059c7745c8c2e05f8ff7d5"
+      }
+    ],
+    "startup_summary": {
+      "max_peak_rss_kib": 15872,
+      "max_seconds": 0.003651813000033144,
+      "median_seconds": 0.0022989199997027754,
+      "repeats": 5,
+      "verified": 5
+    },
+    "status": "incomplete",
+    "tasks": [
+      "startup",
+      "append",
+      "save",
+      "cold",
+      "ifc",
+      "3dm",
+      "step"
+    ]
+  },
+  "native_wasm_parity_all_three_tiers_verified": true,
+  "schema": "tomo.fixed-architecture-published-measurements/1",
+  "synthetic_fixed_project_parity": [
+    {
+      "archiveNative": {
+        "bytes": 3080508,
+        "sha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157"
+      },
+      "archiveWasm": {
+        "bytes": 3080508,
+        "sha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157"
+      },
+      "canonicalArchiveEqualsSource": true,
+      "checkpointByteExact": true,
+      "compactSourceByteExact": true,
+      "comparisons": {
+        "fixture": {
+          "exactNumbers": 7578,
+          "maxAbs": 0,
+          "numbers": 7578
+        },
+        "nativeWasm": {
+          "exactNumbers": 1441,
+          "maxAbs": 0,
+          "numbers": 1441
+        }
+      },
+      "count": 200,
+      "coverage": {
+        "areaM2": {
+          "available": 200,
+          "notApplicable": 0,
+          "unavailable": 0
+        },
+        "lengthM": {
+          "available": 0,
+          "notApplicable": 200,
+          "unavailable": 0
+        },
+        "perimeterM": {
+          "available": 200,
+          "notApplicable": 0,
+          "unavailable": 0
+        },
+        "volumeM3": {
+          "available": 200,
+          "notApplicable": 0,
+          "unavailable": 0
+        }
+      },
+      "graph": {
+        "definitions": 0,
+        "groups": 2,
+        "instances": 0,
+        "layers": 8,
+        "metresPerUnit": 1,
+        "objects": 200,
+        "unitSystem": 4
+      },
+      "native": {
+        "clock": "native run_session_command_v2 wall time, excluding file I/O and envelope JSON encoding/decoding",
+        "peakProcessRssKiB": 36960,
+        "revision": 1,
+        "wireMs": {
+          "checkpoint": 31.450722,
+          "close": 2.63655,
+          "inspectMassProperties": 12.614861,
+          "stageOpen": 68.16526400000001
+        }
+      },
+      "nativeExecutable": {
+        "bytes": 21631064,
+        "sha256": "961518cddb1137f7ec83c7a70657cc7e7f79e222b2bd5dc699458a082f756ea9"
+      },
+      "perEntityQuantitiesVerified": 200,
+      "perEntityWorldVerticesVerified": 1856,
+      "processWallMs": {
+        "nativeTopology": 81.69770699999998,
+        "nativeWitness": 152.18141400000002,
+        "wasmArchiveStrictTopology": 150.8744479999998,
+        "wasmWitness": 701.6643199999999
+      },
+      "quantityNative": {
+        "bytes": 155106,
+        "sha256": "5677fe1402e970cc4ad5191d2b03cc33a970527f6643ad2bb0dbb2b37a85c87f"
+      },
+      "quantityTotals": {
+        "areaM2": {
+          "method": "analytic_numeric",
+          "value": 1936.25
+        },
+        "centroidM": [
+          5.965514198305616,
+          5.959121038594289,
+          2.861703796673988
+        ],
+        "lengthM": {
+          "method": "not_applicable"
+        },
+        "perimeterM": {
+          "method": "analytic_numeric",
+          "value": 3596
+        },
+        "volumeM3": {
+          "method": "analytic_numeric",
+          "value": 199.1875
+        }
+      },
+      "quantityWasm": {
+        "bytes": 251166,
+        "sha256": "acd20efa03c696f32774fb92dae0ea77cfe8058d240607b6dbbe10a87bc2e7f5"
+      },
+      "samples": [
+        {
+          "boundsM": {
+            "max": [
+              4,
+              0.1875,
+              3.25
+            ],
+            "min": [
+              0,
+              -0.1875,
+              2.75
+            ]
+          },
+          "centroidM": [
+            2,
+            0,
+            3
+          ],
+          "entityId": "floor-000-beam-x-0-0",
+          "verticesWorldM": [
+            {
+              "id": "v0",
+              "positionM": [
+                0,
+                -0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v1",
+              "positionM": [
+                4,
+                -0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v2",
+              "positionM": [
+                0,
+                0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v3",
+              "positionM": [
+                4,
+                0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v4",
+              "positionM": [
+                0,
+                -0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v5",
+              "positionM": [
+                4,
+                -0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v6",
+              "positionM": [
+                0,
+                0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v7",
+              "positionM": [
+                4,
+                0.1875,
+                3.25
+              ]
+            }
+          ]
+        },
+        {
+          "boundsM": {
+            "max": [
+              4,
+              0.1875,
+              6.5
+            ],
+            "min": [
+              0,
+              -0.1875,
+              6
+            ]
+          },
+          "centroidM": [
+            2,
+            0,
+            6.25
+          ],
+          "entityId": "floor-001-beam-x-0-0",
+          "verticesWorldM": [
+            {
+              "id": "v0",
+              "positionM": [
+                0,
+                -0.1875,
+                6
+              ]
+            },
+            {
+              "id": "v1",
+              "positionM": [
+                4,
+                -0.1875,
+                6
+              ]
+            },
+            {
+              "id": "v2",
+              "positionM": [
+                0,
+                0.1875,
+                6
+              ]
+            },
+            {
+              "id": "v3",
+              "positionM": [
+                4,
+                0.1875,
+                6
+              ]
+            },
+            {
+              "id": "v4",
+              "positionM": [
+                0,
+                -0.1875,
+                6.5
+              ]
+            },
+            {
+              "id": "v5",
+              "positionM": [
+                4,
+                -0.1875,
+                6.5
+              ]
+            },
+            {
+              "id": "v6",
+              "positionM": [
+                0,
+                0.1875,
+                6.5
+              ]
+            },
+            {
+              "id": "v7",
+              "positionM": [
+                4,
+                0.1875,
+                6.5
+              ]
+            }
+          ]
+        },
+        {
+          "boundsM": {
+            "max": [
+              -0.25,
+              4,
+              6
+            ],
+            "min": [
+              -0.5,
+              0,
+              3.5
+            ]
+          },
+          "centroidM": [
+            -0.375,
+            2,
+            4.75
+          ],
+          "entityId": "floor-001-wall-west-2",
+          "verticesWorldM": [
+            {
+              "id": "0:0:0",
+              "positionM": [
+                -0.25,
+                4,
+                3.5
+              ]
+            },
+            {
+              "id": "0:1:0",
+              "positionM": [
+                -0.25,
+                0,
+                3.5
+              ]
+            },
+            {
+              "id": "0:2:0",
+              "positionM": [
+                -0.25,
+                0,
+                6
+              ]
+            },
+            {
+              "id": "0:3:0",
+              "positionM": [
+                -0.25,
+                4,
+                6
+              ]
+            },
+            {
+              "id": "1:0:0",
+              "positionM": [
+                -0.25,
+                3,
+                5.5
+              ]
+            },
+            {
+              "id": "1:1:0",
+              "positionM": [
+                -0.25,
+                1,
+                5.5
+              ]
+            },
+            {
+              "id": "1:2:0",
+              "positionM": [
+                -0.25,
+                1,
+                4
+              ]
+            },
+            {
+              "id": "1:3:0",
+              "positionM": [
+                -0.25,
+                3,
+                4
+              ]
+            },
+            {
+              "id": "0:0:1",
+              "positionM": [
+                -0.5,
+                4,
+                3.5
+              ]
+            },
+            {
+              "id": "0:1:1",
+              "positionM": [
+                -0.5,
+                0,
+                3.5
+              ]
+            },
+            {
+              "id": "0:2:1",
+              "positionM": [
+                -0.5,
+                0,
+                6
+              ]
+            },
+            {
+              "id": "0:3:1",
+              "positionM": [
+                -0.5,
+                4,
+                6
+              ]
+            },
+            {
+              "id": "1:0:1",
+              "positionM": [
+                -0.5,
+                3,
+                5.5
+              ]
+            },
+            {
+              "id": "1:1:1",
+              "positionM": [
+                -0.5,
+                1,
+                5.5
+              ]
+            },
+            {
+              "id": "1:2:1",
+              "positionM": [
+                -0.5,
+                1,
+                4
+              ]
+            },
+            {
+              "id": "1:3:1",
+              "positionM": [
+                -0.5,
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      ],
+      "schema": "tomo.fixed-architecture.native-wasm-parity/1",
+      "scope": "actual product native/WASM session wire, full flat physical model, strict checkpoint re-import for topology; not a hardware viewport performance claim",
+      "source": {
+        "bytes": 3080508,
+        "sha256": "87b30873bfcdd1f4dbdcb60ce76875d29ff77a5daf581b101a8397eae8dc3157"
+      },
+      "sourceHistory": {
+        "redoDepth": 0,
+        "revision": 1,
+        "undoDepth": 1
+      },
+      "tolerance": "absolute 1e-9 SI plus 8 * f64 epsilon * max magnitude; IDs/counts exact",
+      "topologyAndPhysicalTotals": {
+        "areaM2": 1936.25,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            6.75
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            0
+          ]
+        },
+        "coedges": 5568,
+        "edges": 2784,
+        "faces": 1328,
+        "loops": 1380,
+        "shells": 200,
+        "vertices": 1856,
+        "volumeM3": 199.1875
+      },
+      "topologyNative": {
+        "bytes": 125739,
+        "sha256": "facae15c9cf6524877c39f132c79442b70f581b08c7133aa331b6d128513d312"
+      },
+      "topologyStrictIdentical": true,
+      "topologyWasm": {
+        "bytes": 125739,
+        "sha256": "facae15c9cf6524877c39f132c79442b70f581b08c7133aa331b6d128513d312"
+      },
+      "wasm": {
+        "clock": "WASM session_command_v2 wall time, excluding file I/O and envelope JSON encoding/decoding",
+        "peakProcessRssKiB": 115184,
+        "revision": 1,
+        "wireMs": {
+          "checkpoint": 86.34106600000001,
+          "close": 18.779533000000015,
+          "inspectMassProperties": 39.30896800000005,
+          "stageOpen": 145.533584
+        }
+      },
+      "wasmBinary": {
+        "bytes": 18385320,
+        "sha256": "05ccd40200f327302d3c3227f18b0b52c0fcaa7c9742b47e57d0cc9a970a102c"
+      },
+      "wasmGlue": {
+        "bytes": 14537,
+        "sha256": "23f0bc13bf6486ff0fb08af40d4a2581106a92331a39e56e0bc5ea1c1a333449"
+      }
+    },
+    {
+      "archiveNative": {
+        "bytes": 23110039,
+        "sha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79"
+      },
+      "archiveWasm": {
+        "bytes": 23110039,
+        "sha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79"
+      },
+      "canonicalArchiveEqualsSource": true,
+      "checkpointByteExact": true,
+      "compactSourceByteExact": true,
+      "comparisons": {
+        "fixture": {
+          "exactNumbers": 56770,
+          "maxAbs": 0,
+          "numbers": 56770
+        },
+        "nativeWasm": {
+          "exactNumbers": 9501,
+          "maxAbs": 0,
+          "numbers": 9501
+        }
+      },
+      "count": 1500,
+      "coverage": {
+        "areaM2": {
+          "available": 1500,
+          "notApplicable": 0,
+          "unavailable": 0
+        },
+        "lengthM": {
+          "available": 0,
+          "notApplicable": 1500,
+          "unavailable": 0
+        },
+        "perimeterM": {
+          "available": 1500,
+          "notApplicable": 0,
+          "unavailable": 0
+        },
+        "volumeM3": {
+          "available": 1500,
+          "notApplicable": 0,
+          "unavailable": 0
+        }
+      },
+      "graph": {
+        "definitions": 0,
+        "groups": 15,
+        "instances": 0,
+        "layers": 8,
+        "metresPerUnit": 1,
+        "objects": 1500,
+        "unitSystem": 4
+      },
+      "native": {
+        "clock": "native run_session_command_v2 wall time, excluding file I/O and envelope JSON encoding/decoding",
+        "peakProcessRssKiB": 192212,
+        "revision": 1,
+        "wireMs": {
+          "checkpoint": 252.15816800000002,
+          "close": 21.929560000000002,
+          "inspectMassProperties": 145.887346,
+          "stageOpen": 502.49891999999994
+        }
+      },
+      "nativeExecutable": {
+        "bytes": 21631064,
+        "sha256": "961518cddb1137f7ec83c7a70657cc7e7f79e222b2bd5dc699458a082f756ea9"
+      },
+      "perEntityQuantitiesVerified": 1500,
+      "perEntityWorldVerticesVerified": 13920,
+      "processWallMs": {
+        "nativeTopology": 769.7740350000001,
+        "nativeWitness": 1187.1293369999999,
+        "wasmArchiveStrictTopology": 671.7758839999997,
+        "wasmWitness": 2690.656219
+      },
+      "quantityNative": {
+        "bytes": 1123946,
+        "sha256": "7a8d5e177b5c38c455448b7203871f774b88581285d4c2f80eab3d3029d5eaf0"
+      },
+      "quantityTotals": {
+        "areaM2": {
+          "method": "analytic_numeric",
+          "value": 14521.875
+        },
+        "centroidM": [
+          5.965514198305616,
+          5.959121038594289,
+          23.98670379667399
+        ],
+        "lengthM": {
+          "method": "not_applicable"
+        },
+        "perimeterM": {
+          "method": "analytic_numeric",
+          "value": 26970
+        },
+        "volumeM3": {
+          "method": "analytic_numeric",
+          "value": 1493.90625
+        }
+      },
+      "quantityWasm": {
+        "bytes": 1812642,
+        "sha256": "e5b557908663fe0865a7665ac56728a3559c97b3f7b01b6f35b68ef8551e9b88"
+      },
+      "samples": [
+        {
+          "boundsM": {
+            "max": [
+              4,
+              0.1875,
+              3.25
+            ],
+            "min": [
+              0,
+              -0.1875,
+              2.75
+            ]
+          },
+          "centroidM": [
+            2,
+            0,
+            3
+          ],
+          "entityId": "floor-000-beam-x-0-0",
+          "verticesWorldM": [
+            {
+              "id": "v0",
+              "positionM": [
+                0,
+                -0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v1",
+              "positionM": [
+                4,
+                -0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v2",
+              "positionM": [
+                0,
+                0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v3",
+              "positionM": [
+                4,
+                0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v4",
+              "positionM": [
+                0,
+                -0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v5",
+              "positionM": [
+                4,
+                -0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v6",
+              "positionM": [
+                0,
+                0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v7",
+              "positionM": [
+                4,
+                0.1875,
+                3.25
+              ]
+            }
+          ]
+        },
+        {
+          "boundsM": {
+            "max": [
+              11,
+              12.4375,
+              25
+            ],
+            "min": [
+              10.875,
+              12.3125,
+              23.5
+            ]
+          },
+          "centroidM": [
+            10.9375,
+            12.375,
+            24.25
+          ],
+          "entityId": "floor-007-frame-north-0-left",
+          "verticesWorldM": [
+            {
+              "id": "v0",
+              "positionM": [
+                11,
+                12.3125,
+                23.5
+              ]
+            },
+            {
+              "id": "v1",
+              "positionM": [
+                10.875,
+                12.3125,
+                23.5
+              ]
+            },
+            {
+              "id": "v2",
+              "positionM": [
+                11,
+                12.3125,
+                25
+              ]
+            },
+            {
+              "id": "v3",
+              "positionM": [
+                10.875,
+                12.3125,
+                25
+              ]
+            },
+            {
+              "id": "v4",
+              "positionM": [
+                11,
+                12.4375,
+                23.5
+              ]
+            },
+            {
+              "id": "v5",
+              "positionM": [
+                10.875,
+                12.4375,
+                23.5
+              ]
+            },
+            {
+              "id": "v6",
+              "positionM": [
+                11,
+                12.4375,
+                25
+              ]
+            },
+            {
+              "id": "v7",
+              "positionM": [
+                10.875,
+                12.4375,
+                25
+              ]
+            }
+          ]
+        },
+        {
+          "boundsM": {
+            "max": [
+              -0.25,
+              4,
+              48.25
+            ],
+            "min": [
+              -0.5,
+              0,
+              45.75
+            ]
+          },
+          "centroidM": [
+            -0.375,
+            2,
+            47
+          ],
+          "entityId": "floor-014-wall-west-2",
+          "verticesWorldM": [
+            {
+              "id": "0:0:0",
+              "positionM": [
+                -0.25,
+                4,
+                45.75
+              ]
+            },
+            {
+              "id": "0:1:0",
+              "positionM": [
+                -0.25,
+                0,
+                45.75
+              ]
+            },
+            {
+              "id": "0:2:0",
+              "positionM": [
+                -0.25,
+                0,
+                48.25
+              ]
+            },
+            {
+              "id": "0:3:0",
+              "positionM": [
+                -0.25,
+                4,
+                48.25
+              ]
+            },
+            {
+              "id": "1:0:0",
+              "positionM": [
+                -0.25,
+                3,
+                47.75
+              ]
+            },
+            {
+              "id": "1:1:0",
+              "positionM": [
+                -0.25,
+                1,
+                47.75
+              ]
+            },
+            {
+              "id": "1:2:0",
+              "positionM": [
+                -0.25,
+                1,
+                46.25
+              ]
+            },
+            {
+              "id": "1:3:0",
+              "positionM": [
+                -0.25,
+                3,
+                46.25
+              ]
+            },
+            {
+              "id": "0:0:1",
+              "positionM": [
+                -0.5,
+                4,
+                45.75
+              ]
+            },
+            {
+              "id": "0:1:1",
+              "positionM": [
+                -0.5,
+                0,
+                45.75
+              ]
+            },
+            {
+              "id": "0:2:1",
+              "positionM": [
+                -0.5,
+                0,
+                48.25
+              ]
+            },
+            {
+              "id": "0:3:1",
+              "positionM": [
+                -0.5,
+                4,
+                48.25
+              ]
+            },
+            {
+              "id": "1:0:1",
+              "positionM": [
+                -0.5,
+                3,
+                47.75
+              ]
+            },
+            {
+              "id": "1:1:1",
+              "positionM": [
+                -0.5,
+                1,
+                47.75
+              ]
+            },
+            {
+              "id": "1:2:1",
+              "positionM": [
+                -0.5,
+                1,
+                46.25
+              ]
+            },
+            {
+              "id": "1:3:1",
+              "positionM": [
+                -0.5,
+                3,
+                46.25
+              ]
+            }
+          ]
+        }
+      ],
+      "schema": "tomo.fixed-architecture.native-wasm-parity/1",
+      "scope": "actual product native/WASM session wire, full flat physical model, strict checkpoint re-import for topology; not a hardware viewport performance claim",
+      "source": {
+        "bytes": 23110039,
+        "sha256": "21729d8a3b8096bb2f06ee68a23f6878d3bbca9c3d6c11531ac13236662def79"
+      },
+      "sourceHistory": {
+        "redoDepth": 0,
+        "revision": 1,
+        "undoDepth": 1
+      },
+      "tolerance": "absolute 1e-9 SI plus 8 * f64 epsilon * max magnitude; IDs/counts exact",
+      "topologyAndPhysicalTotals": {
+        "areaM2": 14521.875,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            49
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            0
+          ]
+        },
+        "coedges": 41760,
+        "edges": 20880,
+        "faces": 9960,
+        "loops": 10350,
+        "shells": 1500,
+        "vertices": 13920,
+        "volumeM3": 1493.90625
+      },
+      "topologyNative": {
+        "bytes": 953527,
+        "sha256": "8978922a77b066cf38e975358fa2dd723b7303604df22ec1c0cd146ba1128efe"
+      },
+      "topologyStrictIdentical": true,
+      "topologyWasm": {
+        "bytes": 953527,
+        "sha256": "8978922a77b066cf38e975358fa2dd723b7303604df22ec1c0cd146ba1128efe"
+      },
+      "wasm": {
+        "clock": "WASM session_command_v2 wall time, excluding file I/O and envelope JSON encoding/decoding",
+        "peakProcessRssKiB": 312088,
+        "revision": 1,
+        "wireMs": {
+          "checkpoint": 412.2319980000002,
+          "close": 18.667709999999715,
+          "inspectMassProperties": 212.11615899999993,
+          "stageOpen": 1252.515504
+        }
+      },
+      "wasmBinary": {
+        "bytes": 18385320,
+        "sha256": "05ccd40200f327302d3c3227f18b0b52c0fcaa7c9742b47e57d0cc9a970a102c"
+      },
+      "wasmGlue": {
+        "bytes": 14537,
+        "sha256": "23f0bc13bf6486ff0fb08af40d4a2581106a92331a39e56e0bc5ea1c1a333449"
+      }
+    },
+    {
+      "archiveNative": {
+        "bytes": 154183504,
+        "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96"
+      },
+      "archiveWasm": {
+        "bytes": 154183504,
+        "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96"
+      },
+      "canonicalArchiveEqualsSource": true,
+      "checkpointByteExact": true,
+      "compactSourceByteExact": true,
+      "comparisons": {
+        "fixture": {
+          "exactNumbers": 378410,
+          "maxAbs": 0,
+          "numbers": 378410
+        },
+        "nativeWasm": {
+          "exactNumbers": 62201,
+          "maxAbs": 0,
+          "numbers": 62201
+        }
+      },
+      "count": 10000,
+      "coverage": {
+        "areaM2": {
+          "available": 10000,
+          "notApplicable": 0,
+          "unavailable": 0
+        },
+        "lengthM": {
+          "available": 0,
+          "notApplicable": 10000,
+          "unavailable": 0
+        },
+        "perimeterM": {
+          "available": 10000,
+          "notApplicable": 0,
+          "unavailable": 0
+        },
+        "volumeM3": {
+          "available": 10000,
+          "notApplicable": 0,
+          "unavailable": 0
+        }
+      },
+      "graph": {
+        "definitions": 0,
+        "groups": 100,
+        "instances": 0,
+        "layers": 8,
+        "metresPerUnit": 1,
+        "objects": 10000,
+        "unitSystem": 4
+      },
+      "native": {
+        "clock": "native run_session_command_v2 wall time, excluding file I/O and envelope JSON encoding/decoding",
+        "peakProcessRssKiB": 1056236,
+        "revision": 1,
+        "wireMs": {
+          "checkpoint": 1985.736247,
+          "close": 136.971435,
+          "inspectMassProperties": 1363.34032,
+          "stageOpen": 4556.301252
+        }
+      },
+      "nativeExecutable": {
+        "bytes": 21631064,
+        "sha256": "961518cddb1137f7ec83c7a70657cc7e7f79e222b2bd5dc699458a082f756ea9"
+      },
+      "perEntityQuantitiesVerified": 10000,
+      "perEntityWorldVerticesVerified": 92800,
+      "processWallMs": {
+        "nativeTopology": 5204.791064999999,
+        "nativeWitness": 9888.881346,
+        "wasmArchiveStrictTopology": 5229.324939999999,
+        "wasmWitness": 13826.535299000001
+      },
+      "quantityNative": {
+        "bytes": 7470524,
+        "sha256": "4bc11bfe1180ffb3a573942d5e0c1e228aa3fd7c65c8eb980a92696b5353b337"
+      },
+      "quantityTotals": {
+        "areaM2": {
+          "method": "analytic_numeric",
+          "value": 96812.5
+        },
+        "centroidM": [
+          5.965514198305616,
+          5.959121038594289,
+          162.111703796674
+        ],
+        "lengthM": {
+          "method": "not_applicable"
+        },
+        "perimeterM": {
+          "method": "analytic_numeric",
+          "value": 179800
+        },
+        "volumeM3": {
+          "method": "analytic_numeric",
+          "value": 9959.375
+        }
+      },
+      "quantityWasm": {
+        "bytes": 12034400,
+        "sha256": "06c9215e06890a7396d250d606125d605196dbd33a1c780c300c965a035fde39"
+      },
+      "samples": [
+        {
+          "boundsM": {
+            "max": [
+              4,
+              0.1875,
+              3.25
+            ],
+            "min": [
+              0,
+              -0.1875,
+              2.75
+            ]
+          },
+          "centroidM": [
+            2,
+            0,
+            3
+          ],
+          "entityId": "floor-000-beam-x-0-0",
+          "verticesWorldM": [
+            {
+              "id": "v0",
+              "positionM": [
+                0,
+                -0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v1",
+              "positionM": [
+                4,
+                -0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v2",
+              "positionM": [
+                0,
+                0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v3",
+              "positionM": [
+                4,
+                0.1875,
+                2.75
+              ]
+            },
+            {
+              "id": "v4",
+              "positionM": [
+                0,
+                -0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v5",
+              "positionM": [
+                4,
+                -0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v6",
+              "positionM": [
+                0,
+                0.1875,
+                3.25
+              ]
+            },
+            {
+              "id": "v7",
+              "positionM": [
+                4,
+                0.1875,
+                3.25
+              ]
+            }
+          ]
+        },
+        {
+          "boundsM": {
+            "max": [
+              4,
+              0.1875,
+              165.75
+            ],
+            "min": [
+              0,
+              -0.1875,
+              165.25
+            ]
+          },
+          "centroidM": [
+            2,
+            0,
+            165.5
+          ],
+          "entityId": "floor-050-beam-x-0-0",
+          "verticesWorldM": [
+            {
+              "id": "v0",
+              "positionM": [
+                0,
+                -0.1875,
+                165.25
+              ]
+            },
+            {
+              "id": "v1",
+              "positionM": [
+                4,
+                -0.1875,
+                165.25
+              ]
+            },
+            {
+              "id": "v2",
+              "positionM": [
+                0,
+                0.1875,
+                165.25
+              ]
+            },
+            {
+              "id": "v3",
+              "positionM": [
+                4,
+                0.1875,
+                165.25
+              ]
+            },
+            {
+              "id": "v4",
+              "positionM": [
+                0,
+                -0.1875,
+                165.75
+              ]
+            },
+            {
+              "id": "v5",
+              "positionM": [
+                4,
+                -0.1875,
+                165.75
+              ]
+            },
+            {
+              "id": "v6",
+              "positionM": [
+                0,
+                0.1875,
+                165.75
+              ]
+            },
+            {
+              "id": "v7",
+              "positionM": [
+                4,
+                0.1875,
+                165.75
+              ]
+            }
+          ]
+        },
+        {
+          "boundsM": {
+            "max": [
+              -0.25,
+              4,
+              324.5
+            ],
+            "min": [
+              -0.5,
+              0,
+              322
+            ]
+          },
+          "centroidM": [
+            -0.375,
+            2,
+            323.25
+          ],
+          "entityId": "floor-099-wall-west-2",
+          "verticesWorldM": [
+            {
+              "id": "0:0:0",
+              "positionM": [
+                -0.25,
+                4,
+                322
+              ]
+            },
+            {
+              "id": "0:1:0",
+              "positionM": [
+                -0.25,
+                0,
+                322
+              ]
+            },
+            {
+              "id": "0:2:0",
+              "positionM": [
+                -0.25,
+                0,
+                324.5
+              ]
+            },
+            {
+              "id": "0:3:0",
+              "positionM": [
+                -0.25,
+                4,
+                324.5
+              ]
+            },
+            {
+              "id": "1:0:0",
+              "positionM": [
+                -0.25,
+                3,
+                324
+              ]
+            },
+            {
+              "id": "1:1:0",
+              "positionM": [
+                -0.25,
+                1,
+                324
+              ]
+            },
+            {
+              "id": "1:2:0",
+              "positionM": [
+                -0.25,
+                1,
+                322.5
+              ]
+            },
+            {
+              "id": "1:3:0",
+              "positionM": [
+                -0.25,
+                3,
+                322.5
+              ]
+            },
+            {
+              "id": "0:0:1",
+              "positionM": [
+                -0.5,
+                4,
+                322
+              ]
+            },
+            {
+              "id": "0:1:1",
+              "positionM": [
+                -0.5,
+                0,
+                322
+              ]
+            },
+            {
+              "id": "0:2:1",
+              "positionM": [
+                -0.5,
+                0,
+                324.5
+              ]
+            },
+            {
+              "id": "0:3:1",
+              "positionM": [
+                -0.5,
+                4,
+                324.5
+              ]
+            },
+            {
+              "id": "1:0:1",
+              "positionM": [
+                -0.5,
+                3,
+                324
+              ]
+            },
+            {
+              "id": "1:1:1",
+              "positionM": [
+                -0.5,
+                1,
+                324
+              ]
+            },
+            {
+              "id": "1:2:1",
+              "positionM": [
+                -0.5,
+                1,
+                322.5
+              ]
+            },
+            {
+              "id": "1:3:1",
+              "positionM": [
+                -0.5,
+                3,
+                322.5
+              ]
+            }
+          ]
+        }
+      ],
+      "schema": "tomo.fixed-architecture.native-wasm-parity/1",
+      "scope": "actual product native/WASM session wire, full flat physical model, strict checkpoint re-import for topology; not a hardware viewport performance claim",
+      "source": {
+        "bytes": 154183504,
+        "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96"
+      },
+      "sourceHistory": {
+        "redoDepth": 0,
+        "revision": 1,
+        "undoDepth": 1
+      },
+      "tolerance": "absolute 1e-9 SI plus 8 * f64 epsilon * max magnitude; IDs/counts exact",
+      "topologyAndPhysicalTotals": {
+        "areaM2": 96812.5,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            325.25
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            0
+          ]
+        },
+        "coedges": 278400,
+        "edges": 139200,
+        "faces": 66400,
+        "loops": 69000,
+        "shells": 10000,
+        "vertices": 92800,
+        "volumeM3": 9959.375
+      },
+      "topologyNative": {
+        "bytes": 6447848,
+        "sha256": "a7fce1f9e9cddb64060495df40cdc092466d236382d909cba4820b7c712b4ac5"
+      },
+      "topologyStrictIdentical": true,
+      "topologyWasm": {
+        "bytes": 6447848,
+        "sha256": "a7fce1f9e9cddb64060495df40cdc092466d236382d909cba4820b7c712b4ac5"
+      },
+      "wasm": {
+        "clock": "WASM session_command_v2 wall time, excluding file I/O and envelope JSON encoding/decoding",
+        "peakProcessRssKiB": 1620100,
+        "revision": 1,
+        "wireMs": {
+          "checkpoint": 3482.434943,
+          "close": 111.96583600000122,
+          "inspectMassProperties": 1470.7608279999995,
+          "stageOpen": 6235.940226
+        }
+      },
+      "wasmBinary": {
+        "bytes": 18385320,
+        "sha256": "05ccd40200f327302d3c3227f18b0b52c0fcaa7c9742b47e57d0cc9a970a102c"
+      },
+      "wasmGlue": {
+        "bytes": 14537,
+        "sha256": "23f0bc13bf6486ff0fb08af40d4a2581106a92331a39e56e0bc5ea1c1a333449"
+      }
+    }
+  ],
+  "viewport": {
+    "certified": false,
+    "reason": "actual Chromium launch failed under AF_UNIX sandbox policy; prior production B4 budgets unchanged"
+  }
+}

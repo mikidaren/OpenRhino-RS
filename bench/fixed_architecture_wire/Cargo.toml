@@ -1,0 +1,22 @@
+# An independent benchmark executable; neither production workspace resolves it.
+[workspace]
+
+[package]
+name = "fixed-architecture-wire"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tomo-kernel-wasm = { path = "../../crates/tomo-kernel-wasm" }
+tomo-nurbs = { path = "../../crates/tomo-nurbs" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = { version = "=0.11.3", default-features = false }
+
+[profile.release]
+# Match the production WASM crate optimization profile for the wire probe.
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
