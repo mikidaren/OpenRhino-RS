@@ -1270,6 +1270,14 @@ pub fn boolean_op(
             "operands need distinct stable BodyIds",
         ));
     }
+    if super::super::section_sweep::factored(left) || super::super::section_sweep::factored(right) {
+        // Strict separation uses the exact factored enclosure and retains
+        // the original law. No material intersection solver below has a
+        // homogeneous factored chart input; its Cartesian display view
+        // must not enter the arrangement.
+        return try_mixed_separated_identity(left, right, operation, tolerance)?
+            .ok_or_else(|| unsupported("overlapping factored SectionSweep requires a rational intersection arrangement"));
+    }
     if let Some(result) = super::level_graph_cone::try_boolean(left, right, operation, tolerance) {
         return result;
     }

@@ -8,6 +8,8 @@ use super::*;
 /// against the newly emitted entity graph before returning bytes.
 pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     check(!crate::brep::v2::native_subd::candidate(body),"Convert SubD limit geometry to native NURBS before STEP export.")?;
+    check(!crate::brep::v2::section_sweep::factored(body),
+        "This STEP profile cannot retain a factored SectionSweep's exact non-Cartesian masters.")?;
     match write_original_step(body, schema) {
         Ok(text) => Ok(text),
         Err(original) => match charted_solid::write_archive_if_supported(body, schema) {

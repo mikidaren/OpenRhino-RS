@@ -205,6 +205,10 @@ fn curve_box(curve: &Curve3D, budget: &mut usize) -> Option<Box3> {
 }
 
 fn enclosure(b: &BrepBodyV2, t: f64) -> Option<Box3> {
+    if super::super::section_sweep::factored(b) {
+        let aabb = super::super::spatial_bounds::factored_section_enclosure(b, t)?;
+        return Some(std::array::from_fn(|i| Interval { lo: aabb.min[i], hi: aabb.max[i] }));
+    }
     if b.faces.is_empty()
         || b.faces.len() > MAX_FACES
         || b.edges.len() > MAX_EDGES
@@ -260,7 +264,8 @@ pub(super) fn certify_mixed_separation(
             profile: Curve3D::Arc { .. } | Curve3D::Circle { .. }, ..
         })
     });
-    if !(nurbs(a) && analytic(b) || nurbs(b) && analytic(a) || arc_sweep(a) || arc_sweep(b)) {
+    let factored = super::super::section_sweep::factored(a) || super::super::section_sweep::factored(b);
+    if !(factored || nurbs(a) && analytic(b) || nurbs(b) && analytic(a) || arc_sweep(a) || arc_sweep(b)) {
         return Ok(false);
     }
     let (Some(pa), Some(pb)) = (enclosure(a, tolerance), enclosure(b, tolerance)) else {

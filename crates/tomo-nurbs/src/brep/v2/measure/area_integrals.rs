@@ -290,6 +290,18 @@ pub(super) fn bounded_rational_canopy_area(s: &crate::NurbsSurface, budget: f64)
             .map_err(|_| unsupported(OP, "cannot normalize canopy weights"))?;
     }
     let p: [[Iv; 3]; 6] = std::array::from_fn(|i| interval_vec(s.control_points[i].pos));
+    bounded_ruled_quadratic_net_area(p, w, budget)
+}
+
+/// Same rational area encloser, taking outward interval views of the exact
+/// Euclidean controls and common normalized weights rather than claiming a
+/// rounded point/weight pair is the authored tuple.
+pub(super) fn bounded_ruled_quadratic_net_area(
+    p: [[Iv; 3]; 6],
+    w: [Iv; 3],
+    budget: f64,
+) -> Result<Iv, BrepV2Error> {
+    let exact = Iv::exact;
     let difference =
         |a: usize, b: usize| std::array::from_fn::<_, 3, _>(|j| p[b][j].minus(p[a][j]));
     let ruling = std::array::from_fn::<_, 3, _>(|i| difference(i, i + 3).map(|x| x.times(w[i])));

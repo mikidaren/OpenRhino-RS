@@ -306,9 +306,25 @@ fn surface_envelope(s: &Surface3D, uv: [Iv; 2]) -> Option<WorldAabb> {
         Surface3D::Cone { .. } | Surface3D::RevolvedSurface { .. } => None,
     }
 }
+/// Broad-phase hull of the factored section law, not of its rounded
+/// Cartesian chart. For each world direction the extrema over a ruling
+/// occur at its two rail ends; cap extrema also lie on those rails.
+pub(super) fn factored_section_enclosure(b: &BrepBodyV2, t: f64) -> Option<WorldAabb> {
+    let proof = super::section_sweep::certificate(b, t).ok()?;
+    let mut local = None;
+    for p in proof.profile() {
+        for [x, y, z, w] in proof.homogeneous_row(*p) {
+            union(&mut local, WorldAabb::from_iv([x.deweight(w).ok()?, y.deweight(w).ok()?, z.deweight(w).ok()?])?);
+        }
+    }
+    affine(b.placement.frame(), local?.intervals())
+}
 /// The union encloses every authored support and master, not a display mesh.
 /// None means unknown/unbounded; caller must retain it in every query.
 pub fn body_bounds(b: &BrepBodyV2) -> Option<WorldAabb> {
+    if super::section_sweep::factored(b) {
+        return factored_section_enclosure(b, 1e-9);
+    }
     let placement = b.placement.frame();
     if !cardinal(placement)
         || b.faces.is_empty()
@@ -366,6 +382,15 @@ pub fn entity_bounds(e: &KernelEntityV2) -> Option<WorldAabb> {
 /// Exact-source per-face/edge/vertex broad-phase bounds. Unknown subentity
 /// support is retained, and no triangle or sampled curve can cull it.
 pub fn body_topology_bounds(body: &BrepBodyV2) -> Vec<(TopologyId, Option<WorldAabb>)> {
+    if super::section_sweep::factored(body) {
+        // The owner hull is conservative for each face, edge and vertex.
+        // Retain their IDs rather than culling on rounded chart entries.
+        let bounds = body_bounds(body);
+        return body.faces.iter().map(|f| TopologyId::Face(f.id.clone()))
+            .chain(body.edges.iter().map(|e| TopologyId::Edge(e.id.clone())))
+            .chain(body.vertices.iter().map(|v| TopologyId::Vertex(v.id.clone())))
+            .map(|id| (id, bounds)).collect();
+    }
     let placement = body.placement.frame();
     let world = |b: Option<WorldAabb>| {
         if cardinal(placement) {

@@ -164,6 +164,10 @@ pub fn spline_bounds(
         });
     }
     super::super::validate::validate(b, geometry_tol)?;
+    if super::super::section_sweep::factored(b) {
+        let proof = super::super::section_sweep::certificate(b, geometry_tol)?;
+        return factored_section_in_frame(&proof, b.placement.frame(), extremum_error);
+    }
     if super::super::edit::bezier_prism_candidate(b) {
         let proof = super::super::edit::certified_bezier_prism(b, geometry_tol)?;
         return super::bezier_prism_mass::bounds(b, &proof, b.placement.frame(), extremum_error);
@@ -308,18 +312,7 @@ pub(super) fn spline_bounds_in_frame(
     extremum_error: f64,
 ) -> Result<ExtremumBounds, BrepV2Error> {
     let mut stack = vec![];
-    let mut result = ExtremumBounds {
-        min_lo: [f64::INFINITY; 3],
-        min_hi: [f64::INFINITY; 3],
-        max_lo: [f64::NEG_INFINITY; 3],
-        max_hi: [f64::NEG_INFINITY; 3],
-    };
-    let update_witness = |r: &mut ExtremumBounds, p: [Iv; 3]| {
-        for (j, x) in p.iter().enumerate() {
-            r.min_hi[j] = r.min_hi[j].min(x.hi);
-            r.max_lo[j] = r.max_lo[j].max(x.lo)
-        }
-    };
+    let mut result = empty_extrema();
     for f in &b.faces {
         match &f.surface {
             Surface3D::NurbsSurface { surface: s } => {
@@ -391,6 +384,56 @@ pub(super) fn spline_bounds_in_frame(
             }
         }
     }
+    bound_hulls(stack, result, extremum_error, false)
+}
+
+fn empty_extrema() -> ExtremumBounds {
+    ExtremumBounds {
+        min_lo: [f64::INFINITY; 3],
+        min_hi: [f64::INFINITY; 3],
+        max_lo: [f64::NEG_INFINITY; 3],
+        max_hi: [f64::NEG_INFINITY; 3],
+    }
+}
+
+fn update_witness(r: &mut ExtremumBounds, p: [Iv; 3]) {
+    for (j, x) in p.iter().enumerate() {
+        r.min_hi[j] = r.min_hi[j].min(x.hi);
+        r.max_lo[j] = r.max_lo[j].max(x.lo);
+    }
+}
+
+/// Linear U rulings imply any directional extreme is attained along a
+/// true rail (cap extrema also lie at its endpoints). Enclose those exact
+/// homogeneous curves, not the rounded view's vertices, pcurves or rails.
+fn factored_section_in_frame(
+    proof: &super::super::section_sweep::Proof,
+    frame: Plane,
+    extremum_error: f64,
+) -> Result<ExtremumBounds, BrepV2Error> {
+    let origin = vec_components(frame.origin);
+    let x = vec_components(frame.x_axis);
+    let y = vec_components(frame.y_axis);
+    let z = vec_components(frame.normal);
+    let stack = proof.profile().iter().map(|p| {
+        let controls = proof.homogeneous_row(*p).into_iter().map(|[a, b, c, w]| {
+            let mut h = [w; 4];
+            for i in 0..3 {
+                h[i] = a.scale(x[i]).plus(b.scale(y[i])).plus(c.scale(z[i])).plus(w.scale(origin[i]));
+            }
+            h
+        }).collect();
+        (Hull { nu: 1, nv: 3, controls }, 0)
+    }).collect();
+    bound_hulls(stack, empty_extrema(), extremum_error, true)
+}
+
+fn bound_hulls(
+    mut stack: Vec<(Hull, usize)>,
+    mut result: ExtremumBounds,
+    extremum_error: f64,
+    rail_only: bool,
+) -> Result<ExtremumBounds, BrepV2Error> {
     let mut visited = 0;
     while let Some((node, depth)) = stack.pop() {
         visited += 1;
@@ -427,7 +470,7 @@ pub(super) fn spline_bounds_in_frame(
                 result.max_hi[j] = result.max_hi[j].max(hi[j]);
             }
         } else {
-            let (a, z) = node.split(depth % 2 == 0);
+            let (a, z) = node.split(!rail_only && depth % 2 == 0);
             stack.push((a, depth + 1));
             stack.push((z, depth + 1));
         }

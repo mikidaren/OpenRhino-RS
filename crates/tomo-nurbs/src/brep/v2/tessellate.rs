@@ -266,7 +266,15 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     }
     if super::section_sweep::candidate(body) {
         let proof = super::section_sweep::certificate(body, geometry_tol)?;
-        return section_sweep_display::display(body, tol, proof.display_hessian());
+        // A factored SectionSweep draws its checked Cartesian view. Charge
+        // the uniform bound against the existing budget, never against the
+        // model geometry or validation tolerance.
+        let geometry_drift = if super::section_sweep::factored(body) {
+            proof.view_error()?
+        } else { 0. };
+        let draw_tol = if geometry_drift == 0. { tol } else { (tol - geometry_drift).next_down() };
+        check_tol(draw_tol)?;
+        return section_sweep_display::display(body, draw_tol, proof.display_hessian());
     }
     if super::fillet::edge_fillet_rim::candidate(body) {
         return rim_display(body,tol,super::fillet::edge_fillet_rim::certificate(body,geometry_tol)?);

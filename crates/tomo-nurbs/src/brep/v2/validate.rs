@@ -617,6 +617,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         });
     }
     if super::native_subd::candidate(b) { return super::native_subd::validate_cage(b); }
+    if super::section_sweep::factored(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::section_sweep::certificate(b, t).map(|_| ());
+    }
     if finite_open_cylinder(b) {
         // A fitted or legacy shell label cannot stand in for the four
         // actual directed cylinder trims or their real 3D masters.
