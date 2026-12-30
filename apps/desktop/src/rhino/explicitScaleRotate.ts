@@ -12,14 +12,17 @@ function point(text:string):Point|null {
 
 /** Explicit operations cannot use populated catalog defaults for their required scalar. */
 export function explicitScaleRotate(name:TransformName,raw:string):Result|null {
-  let value:number|undefined,pivot:Point|undefined,axis:Point|undefined,copy=false;
+  if (typeof raw !== "string") return null;
+  let value:number|undefined,pivot:Point|undefined,axis:Point|undefined,copy=false,sawCopy=false;
   const tokens=raw.trim().replace(/\s*([=,])\s*/g,"$1").split(/\s+/);
   for(const token of tokens) {
+    if (!token) continue;
     const eq=token.indexOf("=");
     const key=eq<0 ? undefined : token.slice(0,eq).toLowerCase();
     const text=eq<0 ? token : token.slice(eq+1);
     if (key==="copy") {
-      if (!/^(yes|no|true|false|1|0)$/i.test(text)) return null;
+      if (sawCopy || !/^(yes|no|true|false|1|0)$/i.test(text)) return null;
+      sawCopy=true;
       copy=/^(yes|true|1)$/i.test(text);
     } else if (key===undefined ? !text.includes(",") : valueKeys[name].has(key)) {
       const n=Number(text);

@@ -2,7 +2,9 @@ import type {Vec3} from "../types/blueprint";
 const eps=1e-9;
 function analyze(points:Vec3[]) {
   const directions=points.map((a,i)=>{
-    const b=points[(i+1)%6]!, dx=b.x-a.x, dy=b.y-a.y;
+    const b=points[(i+1)%6];
+    if(!a || !b || !points[0]) throw Error("Expected six axis-aligned XY edges; a leg may have collapsed.");
+    const dx=b.x-a.x, dy=b.y-a.y;
     if(![a.x,a.y,a.z,dx,dy].every(Number.isFinite) || a.z!==points[0]!.z ||
        (dx===0)===(dy===0) || Math.abs(dx)+Math.abs(dy)<=eps)
       throw Error("Expected six axis-aligned XY edges; a leg may have collapsed.");
@@ -29,7 +31,7 @@ function analyze(points:Vec3[]) {
 // Positive = left. Miter distance is measured to each supporting line,
 // NOT circular-arc clearance around the concave vertex. No topology changes.
 export function lMiter(p:Vec3[],d:number) {
-  if(p.length!==6 || !Number.isFinite(d) || Math.abs(d)<=eps)
+  if(!Array.isArray(p) || p.length!==6 || !Number.isFinite(d) || Math.abs(d)<=eps)
     throw Error("Expected one closed L and a nonzero signed distance.");
   const {directions,winding}=analyze(p);
   const out=p.map(({x,y,z},i)=>{

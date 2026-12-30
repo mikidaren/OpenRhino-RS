@@ -25,7 +25,8 @@ export function useLightEditor({ zh, lights, setLights, documentId, active }: Pr
   const [id, select] = useState("");
   const [kind, setKind] = useState<Kind>("Spotlight");
   const [pick, arm] = useState<Picking>();
-  const light = lights.find((entry) => entry.id === id);
+  const eligible = lights.filter((entry) => kinds.some(([tag]) => tag === entry.kind));
+  const light = eligible.find((entry) => entry.id === id);
   const tr = (cn: string, en: string) => zh ? cn : en;
 
   useEffect(() => { select(""); arm(undefined); }, [documentId]);
@@ -48,15 +49,20 @@ export function useLightEditor({ zh, lights, setLights, documentId, active }: Pr
   function place(hit?: Placement) {
     if (!pick || !hit) return;
     const { point, normal } = hit;
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.z)) return;
+    if (!Number.isFinite(normal.x) || !Number.isFinite(normal.y) || !Number.isFinite(normal.z)) return;
+    const normalLenSq = normal.lengthSq();
+    if (!Number.isFinite(normalLenSq) || normalLenSq <= 1e-12) return;
+    const unitNormal = normal.clone().divideScalar(Math.sqrt(normalLenSq));
     if (pick.action === "add") {
       const title = kinds.find(([tag]) => tag === pick.kind)!;
       const photometry = { kelvin: 3000, lumens: 900, size: [0.6, 0.3] as [number, number] };
-      const position = point.clone().addScaledVector(normal, pick.kind === "PointLight" ? 0.2 : 0.04);
+      const position = point.clone().addScaledVector(unitNormal, pick.kind === "PointLight" ? 0.2 : 0.04);
       const next = createSceneLight(pick.kind, {
         id: crypto.randomUUID(),
         name: tr(title[1], title[2]) + " " + (lights.length + 1),
         position: position.toArray(),
-        target: position.clone().addScaledVector(normal, 1).toArray(),
+        target: position.clone().addScaledVector(unitNormal, 1).toArray(),
         color: "#" + planckColor(photometry.kelvin).getHexString(),
         intensity: 1.5,
         distance: pick.kind === "RectangularLight" ? photometry.size[0] : 0,
@@ -69,10 +75,11 @@ export function useLightEditor({ zh, lights, setLights, documentId, active }: Pr
     } else {
       const source = lights.find((row) => row.id === pick.id);
       if (source && pick.action === "aim") {
-        if (point.distanceToSquared(new Vector3(...source.position)) === 0) return;
+        const distSq = point.distanceToSquared(new Vector3(...source.position));
+        if (!Number.isFinite(distSq) || distSq <= 1e-12) return;
         update(source.id, { target: point.toArray() });
       } else if (source) {
-        const position = point.clone().addScaledVector(normal, source.kind === "PointLight" ? 0.2 : 0.04);
+        const position = point.clone().addScaledVector(unitNormal, source.kind === "PointLight" ? 0.2 : 0.04);
         const delta = position.clone().sub(new Vector3(...source.position));
         const target = new Vector3(...source.target).add(delta);
         update(source.id, { position: position.toArray(), target: target.toArray() });
@@ -85,11 +92,13 @@ export function useLightEditor({ zh, lights, setLights, documentId, active }: Pr
     const values = fixturePhotometry(source);
     const set = (change: Partial<Photometry>) => {
       const photometry = { ...values, ...change };
+      const lumens = Number.isFinite(photometry.lumens) ? Math.max(0, photometry.lumens) : 0;
+      const kelvin = change.kelvin !== undefined && Number.isFinite(change.kelvin) ? change.kelvin : undefined;
       update(source.id, {
-        photometry,
-        intensity: photometry.lumens / 600,
-        ...(change.size === undefined ? {} : { distance: change.size[0] }),
-        ...(change.kelvin === undefined ? {} : { color: "#" + planckColor(change.kelvin).getHexString() }),
+        photometry: { ...photometry, lumens },
+        intensity: lumens / 600,
+        ...(change.size === undefined ? {} : { distance: Number.isFinite(change.size[0]) ? Math.max(0.01, change.size[0]) : 0.01 }),
+        ...(kelvin === undefined ? {} : { color: "#" + planckColor(kelvin).getHexString() }),
       });
     };
     return (
@@ -109,18 +118,17 @@ export function useLightEditor({ zh, lights, setLights, documentId, active }: Pr
           <RenderNumber key={i} zh={zh} label={i===0 ? tr("宽 m", "Width m") : tr("高 m", "Height m")}
             value={value} initial={i===0 ? 0.6 : 0.3} min={0.01} max={20} step={0.01}
             change={(n) => set({ size: i === 0 ? [n, values.size[1]] : [values.size[0], n] })} />)}
-        <button onClick={() => arm({ action: "move", id: source.id })}>{tr("移动到面", "Move to surface")}</button>
+        <button type="button" onClick={() => arm({ action: "move", id: source.id })}>{tr("移动到面", "Move to surface")}</button>
         {source.kind !== "PointLight" && (
-          <button onClick={() => arm({ action: "aim", id: source.id })}>{tr("拾取照射目标", "Aim at point")}</button>
+          <button type="button" onClick={() => arm({ action: "aim", id: source.id })}>{tr("拾取照射目标", "Aim at point")}</button>
         )}
-        <button onClick={() => { setLights(lights.filter((row) => row.id !== source.id)); select(""); arm(undefined); }}>
+        <button type="button" onClick={() => { setLights(lights.filter((row) => row.id !== source.id)); select(""); arm(undefined); }}>
           {tr("删除灯具", "Delete light")}
         </button>
       </>
     );
   }
 
-  const eligible = lights.filter((entry) => kinds.some(([tag]) => tag === entry.kind));
   const panel = (
     <section className="tr-fixtures">
       <b>{tr("人工灯光", "Artificial lights")}</b>

@@ -9,6 +9,7 @@ export function distanceReport(from: Point, to: Point, length: number, units: Rh
 
 /** Named Distance endpoints are absolute world XYZ. The caller may provide document units for native named input; legacy defaults to metres. */
 function explicitWorldEndpoints(raw:string,units:RhinoUnitSystem="m"):{from:Point;to:Point}|null {
+  if (typeof raw !== "string") return null;
   const tokens=raw.trim().replace(/\s*([=,])\s*/g,"$1").split(/\s+/);
   if(tokens.length!==2) return null;
   const points=new Map<string,Point>();

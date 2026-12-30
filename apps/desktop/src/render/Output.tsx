@@ -6,10 +6,14 @@ export function SafeFrame({ format, children }: { format: string; children?: Rea
   const node = useRef<HTMLDivElement>(null);
   const [aspect, resize] = useState(1);
   useEffect(() => {
+    const el = node.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([e]) => {
-      if (e.contentRect.height) resize(e.contentRect.width / e.contentRect.height);
+      if (e && e.contentRect.width > 0 && e.contentRect.height > 0) {
+        resize(e.contentRect.width / e.contentRect.height);
+      }
     });
-    observer.observe(node.current!);
+    observer.observe(el);
     return () => observer.disconnect();
   }, []);
   const { x, y } = frame(aspect, aspectOf(format));

@@ -54,7 +54,10 @@ export function SolarPanel({
           <select
             aria-label={t("城市", "City")}
             value={cities.findIndex((c) => c[2] === s.latitude && c[3] === s.longitude)}
-            onChange={(e) => edit(site(cities[+e.target.value]))}
+            onChange={(e) => {
+              const chosen = cities[+e.target.value];
+              if (chosen) edit(site(chosen));
+            }}
           >
             <option value="-1" disabled>
               {t("自定义", "Custom")}
@@ -83,7 +86,16 @@ export function SolarPanel({
           </label>
           <div className="tr-seasons">
             {(zh ? ["春分", "夏至", "秋分", "冬至"] : ["Mar equinox", "Jun solstice", "Sep equinox", "Dec solstice"]).map((name, i) => (
-              <button key={name} onClick={() => edit({ date: seasonDate(+s.date.slice(0, 4), i, s.utc) })}>
+              <button
+                type="button"
+                key={name}
+                onClick={() => {
+                  const year = Number(s.date.slice(0, 4));
+                  if (Number.isInteger(year) && year >= 1900 && year <= 2100) {
+                    edit({ date: seasonDate(year, i, s.utc) });
+                  }
+                }}
+              >
                 {name}
               </button>
             ))}
@@ -95,12 +107,15 @@ export function SolarPanel({
               min={0}
               max={1439}
               value={s.minutes}
-              onChange={(e) => edit({ minutes: +e.target.value })}
+              onChange={(e) => {
+                const next = +e.target.value;
+                if (Number.isFinite(next)) edit({ minutes: Math.max(0, Math.min(1439, next)) });
+              }}
             />
           </label>
           <small>
-            {t("高度", "Alt")} {altitude.toFixed(1)}° · {t("方位", "Az")} {bearing.toFixed(1)}°{" "}
-            {altitude <= 0 && t("无直射", "Sun below horizon")}
+            {t("高度", "Alt")} {Number.isFinite(altitude) ? altitude.toFixed(1) : "–"}° · {t("方位", "Az")} {Number.isFinite(bearing) ? bearing.toFixed(1) : "–"}°{" "}
+            {Number.isFinite(altitude) && altitude <= 0 && t("无直射", "Sun below horizon")}
           </small>
         </>
       )}

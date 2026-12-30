@@ -88,6 +88,9 @@ export class NativeTrace {
       for (;;) {
         const data = await invoke<ArrayBuffer>("render_trace_next", { id });
         signal.throwIfAborted();
+        if (!(data instanceof ArrayBuffer) || data.byteLength < 8) {
+          throw Error("Malformed native trace strip");
+        }
         const view = new DataView(data);
         const first = view.getUint32(0, true);
         const rows = view.getUint32(4, true);

@@ -4,7 +4,7 @@ import { parseModelLength } from "../core/measurement";
  * Undefined means no named argument; null means stop, never
  * replace malformed or ambiguous named input with the catalog's 10 m. */
 export function namedTranslation(raw: string): [number,number,number] | null | undefined {
-  if (!raw.includes("=")) return undefined;
+  if (typeof raw !== "string" || !raw.includes("=")) return undefined;
   const match = /^\s*(?:Delta|Offset|Vector|Step)\s*=\s*([^=]+)$/i.exec(raw);
   if (!match) return null;
   return readDelta(match[1]);
@@ -12,6 +12,7 @@ export function namedTranslation(raw: string): [number,number,number] | null | u
 
 /** Copy requires an explicit complete vector outside the two-point tool. */
 export function explicitCopyTranslation(raw:string): [number,number,number] | null {
+  if (typeof raw !== "string") return null;
   return raw.includes("=") ? namedTranslation(raw) ?? null : readDelta(raw);
 }
 
@@ -29,6 +30,7 @@ function readDelta(raw:string): [number,number,number] | null {
 
 /** Explicit Move supports a signed world-X distance or a complete XYZ vector. */
 export function explicitMoveTranslation(raw: string): [number, number, number] | null {
+  if (typeof raw !== "string") return null;
   if (raw.includes("=")) return namedTranslation(raw) ?? null;
   const positional = raw.trim().replace(/^\(([^()]*)\)$/, "$1");
   if (positional.includes(",")) return readDelta(positional);

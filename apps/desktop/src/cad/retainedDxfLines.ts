@@ -28,7 +28,7 @@ function stroke(e:CadEntity, base:Point, metre:number) {
 
 /** Detached read-only companion: unretained roots remain whole in the legacy candidate. */
 export function planRetainedDxfLines(source:string, options:CadImportOptions={}) {
-  if (source.length>MAX_SOURCE_CHARS) throw Error("Retained DXF proof source limit");
+  if (typeof source !== "string" || source.length>MAX_SOURCE_CHARS) throw Error("Retained DXF proof source limit");
   const raw=inspectDxfLineEvidence(source), doc=parseDxfText(source);
   const metre=options.unitScaleOverride ?? insunitsToMeters(doc.insunits);
   const layers:Layer[]=[], byLayer=new Map<string,number>();
@@ -55,7 +55,7 @@ export function planRetainedDxfLines(source:string, options:CadImportOptions={})
   function definition(name:string, depth:number):number|undefined {
     if (depth>MAX_DEPTH || visiting.has(name)) return;
     if (compiled.has(name)) return compiled.get(name);
-    const block=doc.blocks[name], evidence=raw.definitions.get(name.toUpperCase());
+    const block=Object.prototype.hasOwnProperty.call(doc.blocks,name)?doc.blocks[name]:undefined, evidence=raw.definitions.get(name.toUpperCase());
     if (!block || !evidence?.ok || !block.entities.length || evidence.members!==block.entities.length ||
         !block.basePoint.every((n,i)=>n===evidence.base[i])) return;
     visiting.add(name);

@@ -7,7 +7,9 @@ import { buildIndex } from "./index";
 // Never use the workbench client. Terminating this dedicated worker also
 // releases its in-memory journal, including on cancellation or invalid input.
 export async function loadReference(file: File, signal: AbortSignal) {
+  if (signal.aborted) throw Error("Aborted");
   if (
+    !file ||
     !file.size ||
     file.size > 32 * 1024 * 1024 ||
     !file.name.toLowerCase().endsWith(".ifc")
@@ -18,7 +20,8 @@ export async function loadReference(file: File, signal: AbortSignal) {
     timeoutMs: 180000,
   });
   const documentId = "bim-reference";
-  signal.addEventListener("abort", client.dispose);
+  const onAbort = () => client.dispose();
+  signal.addEventListener("abort", onAbort);
   async function send(op: string, args = {}) {
     const wire = await client.send(
       JSON.stringify({ protocolVersion: 2, documentId, op, ...args }),
@@ -26,13 +29,13 @@ export async function loadReference(file: File, signal: AbortSignal) {
     );
     if (wire.kind !== "reply") throw Error(wire.code);
     const data = JSON.parse(wire.output);
-    if (!data.ok) throw Error(data.error?.message ?? op);
+    if (!data || typeof data !== "object" || !data.ok) throw Error(data?.error?.message ?? op);
     return data;
   }
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     await send("open");
-    const { command } = (
+    const prep = (
       await send("export_exact", {
         expectedRevision: 0,
         export: {
@@ -42,6 +45,7 @@ export async function loadReference(file: File, signal: AbortSignal) {
         },
       })
     ).result;
+    const command = prep && typeof prep === "object" ? prep.command : undefined;
     if (command?.type !== "import_exchange_document") throw Error("IFC");
     const { revision } = await send("execute", {
       expectedRevision: 0,
@@ -57,7 +61,7 @@ export async function loadReference(file: File, signal: AbortSignal) {
       index: buildIndex(view, readLabels(new TextDecoder().decode(bytes))),
     };
   } finally {
-    signal.removeEventListener("abort", client.dispose);
+    signal.removeEventListener("abort", onAbort);
     client.dispose();
   }
 }

@@ -57,6 +57,8 @@ export function useCompare(
       }
     } catch (e) {
       if (!controller.signal.aborted) setStatus(String(e));
+    } finally {
+      if (job.current === controller) job.current = undefined;
     }
   }
   const data = useMemo(() => {
@@ -80,7 +82,8 @@ export function useCompare(
         continue;
       ghosts.push(j);
     }
-    return mountOverlay(colors, ghosts, opacity);
+    const safeOpacity = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 0.68;
+    return mountOverlay(colors, ghosts, safeOpacity);
   }, [ref, data, enabled, hidden, scope, opacity, exceptions]);
   return {
     open,

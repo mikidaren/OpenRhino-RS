@@ -107,9 +107,10 @@ export function dayOfYear(month: number, day: number): number {
 export function createSunStudyState(
   partial: Partial<SunStudyState> & Record<string, unknown> = {},
 ): SunStudyState {
+  const safe = partial && typeof partial === "object" ? partial : {};
   const read = (...keys: string[]): unknown => {
     for (const key of keys) {
-      if (partial[key] !== undefined) return partial[key];
+      if (Object.prototype.hasOwnProperty.call(safe, key) && safe[key] !== undefined) return safe[key];
     }
     return undefined;
   };
@@ -151,11 +152,14 @@ export function patchSunStudyState(
   state: SunStudyState,
   patch: Partial<SunStudyState> & Record<string, unknown>,
 ): SunStudyState {
-  return createSunStudyState({ ...state, ...patch });
+  const base = state && typeof state === "object" ? state : {};
+  const delta = patch && typeof patch === "object" ? patch : {};
+  return createSunStudyState({ ...base, ...delta });
 }
 
 /** Look up a preset by city name (case-insensitive), or null. */
 export function sunSitePresetByName(name: string): SunSitePreset | null {
+  if (typeof name !== "string") return null;
   const wanted = name.trim().toLowerCase();
   if (!wanted) return null;
   return SUN_SITE_PRESETS.find((p) => p.name.toLowerCase() === wanted) ?? null;
@@ -237,7 +241,14 @@ export function computeSolarPosition(
       ? { x: raw.x / len, y: raw.y / len, z: raw.z / len }
       : { x: 0, y: 0, z: 1 };
 
-  const cosH0 = clamp(-Math.tan(phi) * Math.tan(delta), -1, 1);
+  const rawCosH0 = -Math.tan(phi) * Math.tan(delta);
+  const cosH0 = Number.isFinite(rawCosH0)
+    ? clamp(rawCosH0, -1, 1)
+    : Math.abs(delta) <= 1e-12
+      ? 0
+      : Math.sign(phi) * Math.sign(delta) >= 0
+        ? -1
+        : 1;
   const h0Deg = Math.acos(cosH0) / DEG;
   const sunriseHour = clamp(12 - h0Deg / 15, 0, 24);
   const sunsetHour = clamp(12 + h0Deg / 15, 0, 24);

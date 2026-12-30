@@ -18,6 +18,9 @@ function chunk(name: string, bytes: Uint8Array) {
   return out;
 }
 export function guidePng(width: number, height: number, channels: 1 | 2 | 3 | "gray-alpha", pixels: Uint8Array) {
+  if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
+    throw RangeError("Invalid PNG dimensions");
+  }
   const header = new Uint8Array(13),
     view = new DataView(header.buffer);
   view.setUint32(0, width);

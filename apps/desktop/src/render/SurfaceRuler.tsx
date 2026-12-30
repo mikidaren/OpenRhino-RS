@@ -49,11 +49,12 @@ export function useSurfaceRuler(
     }
     const previous = tile.placement;
     const image = textureLibrary.snapshot().get(tile.id);
-    const aspect = previous
-      ? previous.width / previous.height
-      : image?.height
-        ? image.width / image.height
-        : 1;
+    const aspect =
+      previous && Number.isFinite(previous.width) && Number.isFinite(previous.height) && previous.width > 0 && previous.height > 0
+        ? previous.width / previous.height
+        : image && image.height > 0 && image.width > 0
+          ? image.width / image.height
+          : 1;
     const placement = fromEdge(first.point, hit.point, aspect);
     placement.flipU = previous?.flipU;
     placement.flipV = previous?.flipV;

@@ -41,11 +41,14 @@ export function useBim(
     if (!entries.length) return undefined;
     const texts = entries.map(row => row.attachment.sourceUtf8);
     const reports: SourceLint[] = [];
-    let labels: ReturnType<typeof readLabels> = new Map();
+    const labels: ReturnType<typeof readLabels> = new Map();
     for (const row of entries) {
       if (row.lint) reports.push(row.lint);
-      try { labels = new Map([...labels, ...readLabels(row.attachment.sourceUtf8)]); }
-      catch { /* The native source remains retained even if optional labels fail. */ }
+      try {
+        for (const [key, value] of readLabels(row.attachment.sourceUtf8)) {
+          labels.set(key, value);
+        }
+      } catch { /* The native source remains retained even if optional labels fail. */ }
     }
     return {texts,reports,labels};
   },[entries]);
@@ -110,16 +113,27 @@ export function useBim(
         if (selection.body) ids.add(selection.body.pick.bodyId);
         for (const p of selection.subObjects ?? []) ids.add(p.bodyId);
         const graph = view.documentGraph;
-        if (
-          ids.size &&
-          (graph?.status === "ready"
-            ? [...ids].some((id) => {
-                const row = graph.objects.find((o) => o.entityId === id);
-                return hidden.has(row?.id ?? id);
-              })
-            : [...ids].some((id) => hidden.has(id)))
-        )
-          picks.clear();
+        if (ids.size) {
+          let anyHidden = false;
+          if (graph?.status === "ready") {
+            const byEntityId = new Map<string, string>();
+            for (const o of graph.objects) byEntityId.set(o.entityId, o.id);
+            for (const id of ids) {
+              if (hidden.has(byEntityId.get(id) ?? id)) {
+                anyHidden = true;
+                break;
+              }
+            }
+          } else {
+            for (const id of ids) {
+              if (hidden.has(id)) {
+                anyHidden = true;
+                break;
+              }
+            }
+          }
+          if (anyHidden) picks.clear();
+        }
       }
       setFilter({ owner, hidden });
     },
