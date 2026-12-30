@@ -123,7 +123,8 @@ function decodeEscapedText(text: string, codepage?: number | null): string {
   }
 }
 
-function mapEntity(e: RustCadEntity, codepage?: number | null): CadEntity {
+function mapEntity(e: RustCadEntity, codepage?: number | null): CadEntity | null {
+  if (!e || typeof e !== "object") return null;
   const layer = decodeEscapedText(e.layer || "0", codepage);
   const aci = typeof e.aci === "number" ? e.aci : 256;
   switch (e.kind) {
@@ -134,7 +135,7 @@ function mapEntity(e: RustCadEntity, codepage?: number | null): CadEntity {
         kind: "LWPOLYLINE",
         layer,
         aci,
-        vertices: e.points.map((p) => ({ p, bulge: 0 })),
+        vertices: (Array.isArray(e.points) ? e.points : []).map((p) => ({ p, bulge: 0 })),
         closed: e.closed,
       };
     case "circle":
@@ -165,8 +166,8 @@ function mapEntity(e: RustCadEntity, codepage?: number | null): CadEntity {
         kind: "SPLINE",
         layer,
         aci,
-        controlPoints: e.control_points,
-        fitPoints: e.fit_points,
+        controlPoints: Array.isArray(e.control_points) ? e.control_points : [],
+        fitPoints: Array.isArray(e.fit_points) ? e.fit_points : [],
         closed: e.closed,
         degree: e.degree,
       };
@@ -184,7 +185,8 @@ function mapEntity(e: RustCadEntity, codepage?: number | null): CadEntity {
       };
     case "face3_d":
     case "face3d": {
-      const [a, b, c, d] = e.vertices;
+      const verts = Array.isArray(e.vertices) ? e.vertices : [];
+      const [a, b, c, d] = verts;
       const triangles: Array<[P3, P3, P3]> = [[a, b, c]];
       if (!e.is_triangle) triangles.push([a, c, d]);
       return { kind: "3DFACE", layer, aci, triangles };
@@ -196,7 +198,7 @@ function mapEntity(e: RustCadEntity, codepage?: number | null): CadEntity {
         aci,
         blockName: decodeEscapedText(e.block_name, codepage),
         insertion: e.insertion,
-        scale: e.scale,
+        scale: Array.isArray(e.scale) ? e.scale : [1, 1, 1],
         insertRotation: e.rotation_deg,
         ...(e.insert_array
           ? {
@@ -214,28 +216,31 @@ function mapEntity(e: RustCadEntity, codepage?: number | null): CadEntity {
         kind: "HATCH",
         layer,
         aci,
-        hatchLoops: e.loops,
+        hatchLoops: Array.isArray(e.loops) ? e.loops : [],
       };
+    default:
+      return null;
   }
 }
 
 /** Convert a Rust `tomo_cad::CadDocument` JSON payload to frontend `CadParsedDocument`. */
 export function rustCadDocumentToParsedDoc(raw: RustCadDocument): CadParsedDocument {
+  if (!raw || typeof raw !== "object") raw = {} as RustCadDocument;
   const cp = raw.codepage ?? null;
   const insunits = UNITS_TO_INSUNITS[raw.units ?? "Unitless"] ?? 0;
-  const entities = (raw.entities ?? []).map((e) => mapEntity(e, cp));
+  const entities = (Array.isArray(raw.entities) ? raw.entities : []).map((e) => mapEntity(e, cp)).filter(Boolean) as CadEntity[];
 
   const blocks: Record<string, CadBlock> = Object.create(null);
   for (const [k, b] of Object.entries(raw.blocks ?? {})) {
-    const name = decodeEscapedText(b.name || k, cp);
+    const name = decodeEscapedText(b?.name || k, cp);
     blocks[name] = {
       name,
-      basePoint: b.base_point ?? [0, 0, 0],
-      entities: (b.entities ?? []).map((e) => mapEntity(e, cp)),
+      basePoint: Array.isArray(b?.base_point) ? b.base_point : [0, 0, 0],
+      entities: (Array.isArray(b?.entities) ? b.entities : []).map((e) => mapEntity(e, cp)).filter(Boolean) as CadEntity[],
     };
   }
 
-  const layers: CadLayerSummary[] = (raw.layers ?? []).map((l) => {
+  const layers: CadLayerSummary[] = (Array.isArray(raw.layers) ? raw.layers : []).map((l) => {
     const rgb = l.rgb ?? aciToRgb(l.aci_color || 7);
     return {
       name: decodeEscapedText(l.name || "0", cp),
@@ -270,9 +275,9 @@ export function rustCadDocumentToParsedDoc(raw: RustCadDocument): CadParsedDocum
   }
 
   const b = raw.bounds ?? { min: [0, 0, 0] as P3, max: [0, 0, 0] as P3, valid: false };
-  const groups = (raw.groups ?? []).map((g) => ({
-    name: decodeEscapedText(g.name, cp),
-    entityIndices: g.entity_indices,
+  const groups = (Array.isArray(raw.groups) ? raw.groups : []).map((g) => ({
+    name: decodeEscapedText(g?.name, cp),
+    entityIndices: Array.isArray(g?.entity_indices) ? g.entity_indices : [],
   }));
 
   const dimScaleFactor =
@@ -347,6 +352,9 @@ export async function readDwgWithBestEngine(
   opts: { isTauri: boolean; converterPath?: string; preferConverter?: boolean },
 ): Promise<DwgReadResult> {
   const { isTauri, converterPath, preferConverter } = opts;
+  if (!bytes || bytes.length === 0) {
+    return { ok: false, error: "DWG reader: empty file.", detectedConverters: [] };
+  }
   let detectedConverters: DetectedDwgConverter[] = [];
   if (isTauri) {
     try {
@@ -367,6 +375,9 @@ export async function readDwgWithBestEngine(
         bytes: Array.from(bytes),
         converterPath: converterPath?.trim() || null,
       });
+      if (!reply || !Array.isArray(reply.dxfBytes) || reply.dxfBytes.length === 0) {
+        throw new Error("DWG converter returned no DXF data.");
+      }
       const text = decodeDxfImport(new Uint8Array(reply.dxfBytes));
       const doc = parseDxfText(text);
       if (reply.warnings?.length) doc.warnings.push(...reply.warnings);
@@ -398,6 +409,7 @@ export async function readDwgWithBestEngine(
       const raw = await invoke<RustCadDocument>("cad_parse_dwg", {
         bytes: Array.from(bytes),
       });
+      if (!raw) throw new Error("Native parser returned no document.");
       const doc = rustCadDocumentToParsedDoc(raw);
       if (doc.entityCount > 0 || !detectedConverters.length && !converterPath?.trim()) {
         return { ok: true, doc, engine: "native", detectedConverters, warnings: doc.warnings };
@@ -410,6 +422,7 @@ export async function readDwgWithBestEngine(
         | { ok: true; document: RustCadDocument }
         | { ok: false; error: string };
       if (!reply.ok) throw new Error(reply.error);
+      if (!reply.document) throw new Error("Native parser returned no document.");
       const doc = rustCadDocumentToParsedDoc(reply.document);
       return { ok: true, doc, engine: "native", detectedConverters, warnings: doc.warnings };
     }

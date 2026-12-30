@@ -141,7 +141,7 @@ function containsPkSignature(bytes: Uint8Array, limit: number): boolean {
  * (`PK\x03\x04`) carrying a `"SketchUp"` header string.
  */
 export function isSkpBytes(bytes: Uint8Array): boolean {
-  if (!bytes || bytes.length < 4) return false;
+  if (!bytes || typeof bytes.length !== "number" || bytes.length < 4) return false;
   const classicMagic =
     bytes[0] === 0xff && bytes[1] === 0xfe && bytes[2] === 0xff && bytes[3] === 0x0e;
   if (classicMagic) {
@@ -324,8 +324,8 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
   });
 
   // Section planes have no editable TOMO3D mapping.
-  for (const definition of model.definitions.values()) {
-    for (const plane of definition.sectionPlanes ?? []) {
+  for (const definition of model.definitions?.values?.() ?? []) {
+    for (const plane of definition?.sectionPlanes ?? []) {
       recordSkip({
         kind: "section-plane",
         name: plane.name || plane.label || "SectionPlane",
@@ -345,6 +345,10 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
     if (!includeHidden && layerHidden(layer)) return;
     ensureLayer(layer);
 
+    if (!prim?.positions || typeof prim.positions.length !== "number" || !prim?.indices || typeof prim.indices.length !== "number") {
+      recordSkip({ kind: "mesh", name, reason: "Degenerate primitive: malformed vertex/index buffers." });
+      return;
+    }
     const vertexCount = Math.floor(prim.positions.length / 3);
     const triangleCount = Math.floor(prim.indices.length / 3);
     if (vertexCount === 0 || triangleCount === 0 || prim.positions.length % 3 !== 0) {
@@ -526,7 +530,7 @@ export function importSkpBytes(bytes: Uint8Array, options?: SkpImportOptions): S
     }, name => !includeHidden && layerHidden(name), emitMesh, emitCurve);
   } else {
     const { meshIndex } = scene;
-    scene.glbPrimitives.forEach((prim, index) => {
+    (scene.glbPrimitives ?? []).forEach((prim, index) => {
       const meta = prim.geomName ? meshIndex?.[prim.geomName] : undefined;
       emitMesh(prim, meta?.name || prim.geomName || `mesh-${index}`, meta?.layer || DEFAULT_LAYER_NAME);
     });
@@ -607,15 +611,21 @@ export function exportSceneToSkp(input: SkpExportInput, options?: SkpExportOptio
   }
 
   for (const mesh of meshes) {
+    if (!Array.isArray(mesh?.positions)) {
+      throw new Error(`ExportSKP: malformed mesh "${mesh?.name ?? "mesh"}".`);
+    }
     for (const p of mesh.positions) {
-      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
+      if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
         throw new Error(`ExportSKP: non-finite vertex coordinate in mesh "${mesh.name}".`);
       }
     }
   }
   for (const curve of curves) {
+    if (!Array.isArray(curve?.points)) {
+      throw new Error(`ExportSKP: malformed curve "${curve?.name ?? curve?.id ?? "curve"}".`);
+    }
     for (const p of curve.points) {
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) {
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) {
         throw new Error(`ExportSKP: non-finite curve coordinate in curve "${curve.name ?? curve.id ?? "curve"}".`);
       }
     }
@@ -631,10 +641,11 @@ export function exportSceneToSkp(input: SkpExportInput, options?: SkpExportOptio
   const usedMaterialNames = new Set<string>();
   const materialHandleFor = (mesh: TriMeshData): number => {
     const opacity = clamp01(mesh.opacity ?? 1);
+    const srcColor = Array.isArray(mesh.color) ? mesh.color : [];
     const color: Pt3 = [
-      clamp255(mesh.color[0]),
-      clamp255(mesh.color[1]),
-      clamp255(mesh.color[2]),
+      clamp255(srcColor[0]),
+      clamp255(srcColor[1]),
+      clamp255(srcColor[2]),
     ];
     const key = `${color[0]},${color[1]},${color[2]},${opacity}`;
     const existing = materialHandles.get(key);

@@ -14,32 +14,43 @@ export async function readSkp(
   signal: AbortSignal,
   options?: SkpImportOptions,
 ): Promise<SkpSceneImportResult> {
+  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0) {
+    throw new Error("SKP reader: empty or invalid file buffer.");
+  }
   signal.throwIfAborted();
-  const worker = new Worker(new URL("./skpReader.worker.ts", import.meta.url), { type: "module" });
+  let worker: Worker | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let abort: () => void = () => {};
+  let abort: (() => void) | undefined;
   try {
+    worker = new Worker(new URL("./skpReader.worker.ts", import.meta.url), { type: "module" });
     const response = await new Promise<SkpReaderResponse>((resolve, reject) => {
-      abort = () => reject(signal.reason);
-      signal.addEventListener("abort", abort);
-      timer = setTimeout(() => reject(Error("SKP reader timed out")), 30000);
-      worker.onerror = worker.onmessageerror = () => reject(Error("SKP reader failed"));
-      worker.onmessage = ({ data }: MessageEvent<SkpReaderResponse>) => resolve(data);
-      worker.postMessage({ buffer, options }, [buffer]);
+      abort = () => reject(signal.reason instanceof Error ? signal.reason : new Error("SKP import aborted."));
+      signal.addEventListener("abort", abort, { once: true });
+      timer = setTimeout(() => reject(new Error("SKP reader timed out")), 30000);
+      worker!.onerror = (e) => reject(new Error(`SKP reader failed: ${e?.message ?? ""}`.trim()));
+      worker!.onmessageerror = () => reject(new Error("SKP reader failed: malformed message."));
+      worker!.onmessage = ({ data }: MessageEvent<SkpReaderResponse>) => resolve(data);
+      worker!.postMessage({ buffer, options }, [buffer]);
     });
+    if (!response || typeof response !== "object") {
+      throw new Error("SKP reader: malformed worker response.");
+    }
     if (!response.ok) {
-      throw Error(response.error || "SKP reader failed");
+      throw new Error(response.error || "SKP reader failed");
+    }
+    if (!response.result || !Array.isArray(response.result.meshes) || !Array.isArray(response.result.curves)) {
+      throw new Error("SKP reader: malformed worker result.");
     }
     const { meshes, curves, skipped, warnings } = response.result;
     if (!meshes.length && !curves.length) {
-      const detail = skipped[0]?.reason || warnings[0] || "Check that the file contains visible faces or edges.";
-      throw Error(`No importable SketchUp geometry. ${detail}`);
+      const detail = skipped?.[0]?.reason || warnings?.[0] || "Check that the file contains visible faces or edges.";
+      throw new Error(`No importable SketchUp geometry. ${detail}`);
     }
     return response.result;
   } finally {
-    clearTimeout(timer);
-    signal.removeEventListener("abort", abort);
-    worker.terminate();
+    if (timer) clearTimeout(timer);
+    if (abort) signal.removeEventListener("abort", abort);
+    worker?.terminate();
   }
 }
 

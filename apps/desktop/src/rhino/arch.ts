@@ -1124,25 +1124,29 @@ export function resizeMeshToDimensions(
   dims: { width?: number; depth?: number; height?: number; baseElevation?: number },
 ): TriMeshData {
   const result = cloneMesh(mesh);
-  if (mesh.positions.length === 0) return result;
+  if (!mesh || !Array.isArray(mesh.positions) || mesh.positions.length === 0) return result;
 
   const min: Pt = [Infinity, Infinity, Infinity];
   const max: Pt = [-Infinity, -Infinity, -Infinity];
   for (const p of mesh.positions) {
+    if (!Array.isArray(p) || p.length < 3) continue;
     for (let axis = 0; axis < 3; axis += 1) {
       const v = p[axis] as number;
+      if (!Number.isFinite(v)) continue;
       if (v < (min[axis] as number)) min[axis] = v;
       if (v > (max[axis] as number)) max[axis] = v;
     }
   }
+  if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) return result;
   const size: Pt = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
   const centerX = (min[0] + max[0]) / 2;
   const centerY = (min[1] + max[1]) / 2;
   const baseZ = min[2];
 
   const factorFor = (target: number | undefined, old: number): number => {
-    if (target === undefined || !Number.isFinite(target) || old < 1e-12) return 1;
-    return Math.abs(target) / old;
+    if (target === undefined || !Number.isFinite(target) || target <= 0) return 1;
+    if (!Number.isFinite(old) || old <= 1e-12) return 1;
+    return target / old;
   };
   const fx = factorFor(dims.width, size[0]);
   const fy = factorFor(dims.depth, size[1]);
@@ -1190,18 +1194,22 @@ function finiteTriple(v: [number, number, number] | undefined, fallback: Pt): Pt
  * Non-finite option components fall back to identity for that part.
  */
 export function transformCurveLocal(curve: CurveData, opts: CurveTransformOptions): CurveData {
-  const translate = finiteTriple(opts.translate, [0, 0, 0]);
-  const rotateDeg = finiteTriple(opts.rotateDeg, [0, 0, 0]);
-  const scale = opts.scale && isFinitePt(opts.scale) ? [opts.scale[0], opts.scale[1], opts.scale[2]] as Pt : [1, 1, 1] as Pt;
+  const safeOpts: CurveTransformOptions = (opts && typeof opts === "object") ? opts : {};
+  const translate = finiteTriple(safeOpts.translate, [0, 0, 0]);
+  const rotateDeg = finiteTriple(safeOpts.rotateDeg, [0, 0, 0]);
+  const scale = safeOpts.scale && isFinitePt(safeOpts.scale) ? [safeOpts.scale[0], safeOpts.scale[1], safeOpts.scale[2]] as Pt : [1, 1, 1] as Pt;
 
   // Default pivot: bounding-box centre of the curve (origin when empty).
   let pivot: Pt = [0, 0, 0];
-  if (opts.pivot && isFinitePt(opts.pivot)) {
-    pivot = [opts.pivot[0], opts.pivot[1], opts.pivot[2]];
+  if (safeOpts.pivot && isFinitePt(safeOpts.pivot)) {
+    pivot = [safeOpts.pivot[0], safeOpts.pivot[1], safeOpts.pivot[2]];
   } else if (curve.points.length > 0) {
     const min: Pt = [Infinity, Infinity, Infinity];
     const max: Pt = [-Infinity, -Infinity, -Infinity];
+    let hasFinite = false;
     for (const p of curve.points) {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue;
+      hasFinite = true;
       if (p.x < min[0]) min[0] = p.x;
       if (p.y < min[1]) min[1] = p.y;
       if (p.z < min[2]) min[2] = p.z;
@@ -1209,16 +1217,18 @@ export function transformCurveLocal(curve: CurveData, opts: CurveTransformOption
       if (p.y > max[1]) max[1] = p.y;
       if (p.z > max[2]) max[2] = p.z;
     }
-    pivot = [
-      (min[0] + max[0]) / 2,
-      (min[1] + max[1]) / 2,
-      (min[2] + max[2]) / 2,
-    ];
+    if (hasFinite && min.every(Number.isFinite) && max.every(Number.isFinite)) {
+      pivot = [
+        (min[0] + max[0]) / 2,
+        (min[1] + max[1]) / 2,
+        (min[2] + max[2]) / 2,
+      ];
+    }
   }
 
   const mirrorN: Pt | null =
-    opts.mirrorNormal && isFinitePt(opts.mirrorNormal) && lengthPt(opts.mirrorNormal) > 1e-12
-      ? normalizePt([opts.mirrorNormal[0], opts.mirrorNormal[1], opts.mirrorNormal[2]], [0, 0, 1])
+    safeOpts.mirrorNormal && isFinitePt(safeOpts.mirrorNormal) && lengthPt(safeOpts.mirrorNormal) > 1e-12
+      ? normalizePt([safeOpts.mirrorNormal[0], safeOpts.mirrorNormal[1], safeOpts.mirrorNormal[2]], [0, 0, 1])
       : null;
 
   const radX = (rotateDeg[0] * Math.PI) / 180;
@@ -1229,6 +1239,7 @@ export function transformCurveLocal(curve: CurveData, opts: CurveTransformOption
   const cosZ = Math.cos(radZ); const sinZ = Math.sin(radZ);
 
   const points = curve.points.map((p) => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) return { x: p.x, y: p.y, z: p.z };
     let pt: Pt = [p.x, p.y, p.z];
     // Mirror across plane (pivot, mirrorN): p' = p - 2 * ((p-pivot)·n) * n
     if (mirrorN) {

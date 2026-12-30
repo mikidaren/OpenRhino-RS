@@ -75,27 +75,42 @@ export const presets: (Lighting & { name: [string, string] })[] = [
 ];
 
 export function validAtmosphere(value: Atmosphere) {
-  return controls.every(
+  if (!value || typeof value !== "object") return false;
+  if (!controls.every(
     ([key, , , min, max]) => Number.isFinite(value[key]) && value[key] >= min && value[key] <= max,
-  );
+  )) return false;
+  if (value.highlights !== undefined && !Number.isFinite(value.highlights)) return false;
+  if (value.edgeBevelMm !== undefined && !Number.isFinite(value.edgeBevelMm)) return false;
+  return true;
 }
 
 // A camera white-balance adjustment around D65. Normalize luminance so the
 // exposure slider stays independent. Fog distance is in project metres.
 export function coefficients(a: Atmosphere, metres: number) {
-  const shift = 1e6 * (1 / 6500 - 1 / a.kelvin);
+  const kelvin = Number.isFinite(a?.kelvin) ? a.kelvin : 6500;
+  const safeKelvin = Math.min(10000, Math.max(2800, kelvin === 0 ? 6500 : kelvin));
+  const shift = 1e6 * (1 / 6500 - 1 / safeKelvin);
   const r = Math.exp(0.005 * shift),
     b = Math.exp(-0.007 * shift);
   const y = 0.2126 * r + 0.7152 + 0.0722 * b;
+  const safeY = y === 0 ? 1 : y;
+  const sun = Number.isFinite(a?.sun) ? a.sun : 100;
+  const contrast = Number.isFinite(a?.contrast) ? a.contrast : 100;
+  const saturation = Number.isFinite(a?.saturation) ? a.saturation : 100;
+  const distance = Number.isFinite(a?.distance) && a.distance !== 0 ? a.distance : 100;
+  const safeDistance = Math.min(1000, Math.max(1, distance));
+  const density = Number.isFinite(a?.density) ? a.density : 0;
+  const safeMetres = Number.isFinite(metres) ? metres : 0;
+  const highlights = typeof a?.highlights === "number" && Number.isFinite(a.highlights) ? [a.highlights / 100] : [];
   return new Float32Array([
-    r / y,
-    1 / y,
-    b / y,
-    a.sun / 100,
-    a.contrast / 100,
-    a.saturation / 100,
-    metres / a.distance,
-    a.density / 100,
-    ...(a.highlights ? [a.highlights / 100] : []),
+    r / safeY,
+    1 / safeY,
+    b / safeY,
+    sun / 100,
+    contrast / 100,
+    saturation / 100,
+    safeMetres / safeDistance,
+    density / 100,
+    ...highlights,
   ]);
 }
