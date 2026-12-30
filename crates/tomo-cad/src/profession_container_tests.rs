@@ -260,3 +260,31 @@ fn companion_native_lock_serializes_ordinary_and_profession_publication() {
     drop(ordinary);
     assert!(lock_path.is_file());
 }
+
+#[test]
+fn immutable_version_writer_preserves_all_pinned_professional_sections() {
+    let d = Scratch::new();
+    let (original, mut manifest, files) = setup(&d);
+    create_bundle(&original, &manifest, &files, digest).unwrap();
+    let before = fs::read(&original).unwrap();
+    manifest.generation = 2;
+    let version = d.0.join("version-2.tomo");
+    assert!(create_bundle(&version, &manifest, &files, digest).is_err());
+    assert!(!version.exists());
+    create_version_bundle(&version, &manifest, &files, digest).unwrap();
+    let published = fs::read(&version).unwrap();
+    for p in Profession::ALL {
+        let (actual, data) = read_section(&version, p, digest).unwrap();
+        assert_eq!(actual, manifest);
+        assert_eq!(data, fs::read(&files[&p]).unwrap());
+    }
+    assert!(create_version_bundle(&version, &manifest, &files, digest).is_err());
+    assert_eq!(fs::read(&version).unwrap(), published);
+    let mismatched = d.0.join("invalid-version.tomo");
+    let mut bad = manifest.clone();
+    bad.sections[0].sha256 = "a".repeat(64);
+    assert!(create_version_bundle(&mismatched, &bad, &files, digest).is_err());
+    assert!(!mismatched.exists());
+    assert_eq!(fs::read(&original).unwrap(), before);
+    assert_eq!(read_manifest(&original).unwrap().generation, 1);
+}

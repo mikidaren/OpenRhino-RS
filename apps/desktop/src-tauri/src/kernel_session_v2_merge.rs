@@ -73,7 +73,10 @@ fn sha_id(id: &str) -> bool {
 
 // Preview never creates an app-owned directory, stages another working file,
 // or changes the registry. Its roots must already have been provisioned.
-fn existing_owned_directory(app_data: &Path, leaf: &str) -> Result<PathBuf, NativeProjectError> {
+pub(super) fn existing_owned_directory(
+    app_data: &Path,
+    leaf: &str,
+) -> Result<PathBuf, NativeProjectError> {
     crate::project_storage::checked_dir(app_data, false)
         .map_err(|_| NativeProjectError::InvalidProject)?;
     let root = fs::canonicalize(app_data)?;
@@ -91,7 +94,7 @@ fn existing_owned_directory(app_data: &Path, leaf: &str) -> Result<PathBuf, Nati
     }
     Ok(dir)
 }
-fn existing_bundle(app_data: &Path, id: &str) -> Result<PathBuf, NativeProjectError> {
+pub(super) fn existing_bundle(app_data: &Path, id: &str) -> Result<PathBuf, NativeProjectError> {
     NativeExactProjectId::parse(id)?;
     let path =
         existing_owned_directory(app_data, "profession-projects-v1")?.join(format!("{id}.tomo"));
@@ -190,7 +193,10 @@ fn packet_dir(root: &Path, sha: &str) -> Result<PathBuf, NativeProjectError> {
     }
     Ok(dir)
 }
-fn read_packet(root: &Path, sha: &str) -> Result<LoadedPacket, NativeProjectError> {
+pub(super) fn packet_input_for_review(
+    root: &Path,
+    sha: &str,
+) -> Result<(String, DisciplineCommit, Vec<u8>), NativeProjectError> {
     let dir = packet_dir(root, sha)?;
     let index: PacketIndex =
         serde_json::from_slice(&read_bounded(&dir.join("index.json"), INDEX_BYTES)?)
@@ -214,9 +220,14 @@ fn read_packet(root: &Path, sha: &str) -> Result<LoadedPacket, NativeProjectErro
     {
         return invalid();
     }
+    Ok((sha.to_owned(), commit, bytes))
+}
+
+fn read_packet(root: &Path, sha: &str) -> Result<LoadedPacket, NativeProjectError> {
+    let (sha256, commit, bytes) = packet_input_for_review(root, sha)?;
     let native = snapshot(commit.profession, &commit.project_id, &bytes)?;
     Ok(LoadedPacket {
-        sha256: sha.to_owned(),
+        sha256,
         commit,
         snapshot: native,
     })

@@ -27,6 +27,7 @@ mod program_brief_cli;
 mod profession_project_cli;
 mod discipline_merge_cli;
 mod reference_lineage_cli;
+mod review_release_cli;
 mod render;
 mod scene;
 mod sheet_batch;
@@ -229,6 +230,15 @@ fn help_text() -> &'static str {
        tomo3d reference-lineage resolve INPUT.tomo --decision DECISION.json --expect-source-sha256 HEX --out NEW.tomo [--bundle BUNDLE.tomo]\n\
        tomo3d discipline-merge commit BASE.tomo --profession NAME --source EDITED.tomo [--dependencies DEPS.json] [--references REFS.json] --out NEW_COMMIT_DIR\n\
        tomo3d discipline-merge preview-merge BASE.tomo --commit COMMIT_DIR [--commit COMMIT_DIR ...]\n\
+       tomo3d review-release init STORE --bundle BASE.tomo\n\
+       tomo3d review-release inspect-head STORE\n\
+       tomo3d review-release preview STORE --expect-head-sha256 HEAD [--commit DIR ...]\n\
+       tomo3d review-release merge STORE --expect-head-sha256 HEAD --minutes MINUTES.json [--commit DIR ...]\n\
+       tomo3d review-release issue-release STORE --number NUMBER --version-sha256 VERSION\n\
+       tomo3d review-release verify-release STORE --number NUMBER\n\
+       tomo3d review-release checkout-release STORE --number NUMBER --out NEW.tomo\n\
+       tomo3d review-release checkout-version STORE --version-sha256 VERSION --out NEW.tomo\n\
+       tomo3d review-release rollback STORE --expect-head-sha256 HEAD --version-sha256 VERSION\n\
        tomo3d profession-project create --planning P.tomo --architecture A.tomo --landscape L.tomo --construction C.tomo --out NEW.profession [--anchors ANCHORS.json] [--bundle-id UUID]\n\
        tomo3d profession-project manifest|verify FILE\n\
        tomo3d profession-project open|extract FILE --profession NAME [--out NEW.tomo]\n\
@@ -288,6 +298,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "profession-project" => profession_project_cli::run(rest),
         "reference-lineage" => reference_lineage_cli::run(rest),
         "discipline-merge" => discipline_merge_cli::run(rest),
+        "review-release" => review_release_cli::run(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])
         }
@@ -368,7 +379,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, program-brief, profession-project, reference-lineage, discipline-merge, boq, make2d-batch, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, program-brief, profession-project, reference-lineage, discipline-merge, review-release, boq, make2d-batch, convert or mcp"
         )),
     }
 }
