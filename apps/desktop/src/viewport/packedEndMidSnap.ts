@@ -17,9 +17,11 @@ export interface PackedSnapLease {
 }
 const NONE=0xffffffff,MAX_POINTS=2_000_000,MAX_CHUNK=8192;
 const kindOf=(tag:number):"End"|"Mid"|undefined=>tag===0?"End":tag===2?"Mid":undefined;
-const same=(a:PackedSnapLease,b:PackedSnapLease)=>a.session===b.session&&a.geometryRevision===b.geometryRevision&&
+const same=(a:any,b:any)=>!!a&&!!b&&typeof a==="object"&&typeof b==="object"&&
+  a.session===b.session&&a.geometryRevision===b.geometryRevision&&
   a.visibility===b.visibility&&a.visibilityRevision===b.visibilityRevision;
-function validLease(x:PackedSnapLease){
+function validLease(x:any){
+  if(!x||typeof x!=="object")return false;
   return !!x.session&&typeof x.session==="object"&&!!x.visibility&&typeof x.visibility==="object"&&
     Number.isSafeInteger(x.geometryRevision)&&x.geometryRevision>=0&&Number.isSafeInteger(x.visibilityRevision)&&x.visibilityRevision>=0;
 }
@@ -54,14 +56,14 @@ class PackedValidator {
       if(i===n){this.#phase++;this.#i=0;return "progress";}
       const ordinal=w.order[i];
       const xyz=i*3;
-      if(ordinal>=n||this.seen[ordinal]||w.tags[i]>4||!Number.isFinite(w.xyz[xyz])||
+      if(!Number.isInteger(ordinal)||ordinal<0||ordinal>=n||this.seen[ordinal]||w.tags[i]>4||!Number.isFinite(w.xyz[xyz])||
          !Number.isFinite(w.xyz[xyz+1])||!Number.isFinite(w.xyz[xyz+2]))return "invalid";
       this.seen[ordinal]=1;this.#i++;return "progress";
     }
     if(this.#phase===1){
       if(i===count){this.#phase++;this.#i=0;return "progress";}
       const from=w.links[k],to=w.links[k+1],l=w.links[k+2],r=w.links[k+3];
-      if(from>=to||to>n||(i===0&&(from!==0||to!==n)))return "invalid";
+      if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||from>=to||to>n||(i===0&&(from!==0||to!==n)))return "invalid";
       for(let j=0;j<3;j++)if(!Number.isFinite(w.bounds[b+j])||!Number.isFinite(w.bounds[b+3+j])||
          w.bounds[b+j]>w.bounds[b+3+j])return "invalid";
       if((l===NONE)!==(r===NONE))return "invalid";
@@ -84,7 +86,9 @@ class PackedValidator {
     if(w.links[k+2]!==NONE){this.#i++;return "progress";}
     if(this.#slot<0)this.#slot=w.links[k];
     if(this.#slot===w.links[k+1]){this.#slot=-1;this.#i++;return "progress";}
-    const point=w.order[this.#slot++]*3;
+    if(this.#slot<0||this.#slot>=n)return "invalid";
+const point=w.order[this.#slot++]*3;
+if(!Number.isInteger(point)||point<0||point+2>=w.xyz.length)return "invalid";
     for(let j=0;j<3;j++)if(w.xyz[point+j]<w.bounds[b+j]||w.xyz[point+j]>w.bounds[b+3+j])return "invalid";
     return "progress";
   }
@@ -166,19 +170,21 @@ export class PackedEndMidSnap {
     return {state:"pending",examined:budget};
   }
   query(
-    lease:PackedSnapLease,context:QueryContext,clientX:number,clientY:number,preset:CameraPreset,shift=false,
+    lease:PackedSnapLease,context:any,clientX:number,clientY:number,preset:CameraPreset,shift=false,
   ):PackedSnapResult {
     if(!this.#matchesLive(lease))return {state:"stale"};
+    if(!context||typeof context!=="object")return {state:"invalid"};
     const wire=this.#wire,request=this.#request;
     if(this.#state!=="ready"||!wire||!request)return {state:this.#state==="invalid"?"invalid":"pending"};
-    const enabled=OSNAP_ORDER.filter(kind=>osnapFilterEnabled(context.aids.osnapFilters,kind));
-    if(!context.session||!context.aids.osnap||!enabled.length||enabled.some(k=>k!=="End"&&k!=="Mid"))
+    if(!Number.isFinite(clientX)||!Number.isFinite(clientY))return {state:"pending"};
+    const enabled=OSNAP_ORDER.filter(kind=>osnapFilterEnabled(context?.aids?.osnapFilters,kind));
+    if(!context.session||!context.aids?.osnap||!enabled.length||enabled.some(k=>k!=="End"&&k!=="Mid"))
       return {state:"unsupported"};
     let nodes=0,candidatesVisited=0,pointsEmitted=0;
     const visit:NonNullable<FindOsnapHitContext["experimentalPackedDiscrete"]>=(camera,pane,x,y,radius,emit)=>{
       const planes=aperturePlanes(camera,pane,x,y,radius),stack=[0];
       while(stack.length){
-        const id=stack.pop()!,b=id*6,j=id*4;
+        const id=stack.pop()!; if(!Number.isInteger(id)||id<0||id*6+5>=wire.bounds.length)continue; const b=id*6,j=id*4;
         nodes++;
         let misses=false;
         for(const [a,d,c,w] of planes){

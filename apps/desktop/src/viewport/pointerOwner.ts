@@ -8,7 +8,8 @@ export class PointerOwner {
   private active?:{mode:Action;id:number};
   get mode(){return this.active?.mode ?? "idle";}
   begin(mode:Action,id:number){
-    if(this.active) return false;
+    if (typeof mode !== "string" || !Number.isFinite(id)) return false;
+    if (this.active) return false;
     this.active={mode,id};
     return true;
   }

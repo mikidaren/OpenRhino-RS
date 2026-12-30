@@ -11,10 +11,18 @@ const bit=(corner:number,axis:Axis)=>(corner>>axis)&1;
 /** Recognize the six oriented rectangular supports of the returned graph
  * family. A face name, a world axis, or four arbitrary corners are not evidence. */
 function orientedBoxSupport(body:CanonicalBody,faceId:string) {
+  if (!body || typeof body !== "object" || typeof faceId !== "string" || !faceId) return;
   const {vertices,edges,coedges,loops,faces,shell}=body;
+  if (!Array.isArray(vertices) || !Array.isArray(edges) || !Array.isArray(coedges) ||
+      !Array.isArray(loops) || !Array.isArray(faces) || !shell || !Array.isArray(shell.faces)) return;
   if (vertices.length!==8 || edges.length!==12 || coedges.length!==24 || loops.length!==6 ||
       faces.length!==6 || shell.faces.length!==6 || new Set(shell.faces).size!==6 ||
-      !vertices.every(v=>Array.isArray(v.point) && v.point.length===3 && v.point.every(Number.isFinite))) return;
+      !vertices.every(v=>v && typeof v.id === "string" && Array.isArray(v.point) && v.point.length===3 && v.point.every(Number.isFinite)) ||
+      !edges.every(e=>e && typeof e.id === "string") ||
+      !coedges.every(c=>c && typeof c.id === "string" && typeof c.edge === "string" && typeof c.twin === "string" && typeof c.next === "string") ||
+      !loops.every(l=>l && typeof l.id === "string") ||
+      !faces.every(f=>f && typeof f.id === "string" && Array.isArray(f.loops)) ||
+      !shell.faces.every(id=>typeof id === "string")) return;
   const lo=axes.map(k=>Math.min(...vertices.map(v=>v.point[k])));
   const hi=axes.map(k=>Math.max(...vertices.map(v=>v.point[k])));
   const codes=new Map<string,number>();
@@ -89,7 +97,7 @@ export function boxFaceSupport(body:CanonicalBody,faceId:string):Readonly<Suppor
 }
 
 export function boxSideReceipt(body:CanonicalBody,faceId:string,distance:number):Side|undefined {
-  if (!Number.isFinite(distance) || Math.abs(distance)<=tolerance) return;
+  if (typeof faceId !== "string" || !faceId || !Number.isFinite(distance) || Math.abs(distance)<=tolerance) return;
   const support=orientedBoxSupport(body,faceId);
   if (!support || support.axis===2) return;
   const {axis,upper,level,opposite}=support;

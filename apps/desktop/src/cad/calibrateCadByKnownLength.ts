@@ -73,7 +73,7 @@ const distance = (a: Point, b: Point): number => Math.hypot(b[0] - a[0], b[1] - 
 export function transformCalibratedCadPoint(
   transform: CadCalibrationTransform, point: RawCadCalibrationPoint,
 ): Point | null {
-  if (!point || point.space !== "dxf-model-wcs-raw" || !sameSource(point.source, transform.source) ||
+  if (!transform || !point || point.space !== "dxf-model-wcs-raw" || !sameSource(point.source, transform.source) ||
       !finitePoint(point.position) || !finitePoint(transform.rawOrigin) || !finitePoint(transform.worldOriginMetres) ||
       !(transform.metresPerRawUnit > 0) || !Number.isFinite(transform.metresPerRawUnit)) return null;
   const [x, y, z] = point.position;
@@ -95,7 +95,8 @@ export function calibrateCadByKnownLength(input: Readonly<{
   endpoints: readonly [RawCadCalibrationEndpoint, RawCadCalibrationEndpoint];
   known: CadKnownLength;
   mode: CadCalibrationMode;
-}>): CalibrationResult {
+}> | null | undefined): CalibrationResult {
+  if (!input || typeof input !== "object") return refuse("invalid-endpoint");
   const { source, endpoints, known, mode } = input;
   if (!Array.isArray(endpoints) || endpoints.length !== 2) return refuse("invalid-endpoint");
   const [a, b] = endpoints;

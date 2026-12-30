@@ -48,23 +48,29 @@ export function resolvePrecisionGuard(
   return { enabled: raw?.precisionGuard === true, angleDeg };
 }
 
-export function cleanCoord(v: number): number {
+export function cleanCoord(v: any): number {
+  if (v === null || v === undefined) return 0;
+  if (typeof v !== "number") return v;
   if (!Number.isFinite(v)) return v;
   if (Math.abs(v) < 1e-11) return 0;
   return v === 0 ? 0 : v;
 }
 
-export function cleanPoint(p: readonly [number, number, number]): [number, number, number] {
+export function cleanPoint(p: any): [number, number, number] {
+  if (!Array.isArray(p) || p.length < 3) return [0, 0, 0];
   return [cleanCoord(p[0]), cleanCoord(p[1]), cleanCoord(p[2])];
 }
 
 export function canonicalizeDirection(
-  dir: readonly [number, number, number],
+  dir: any,
   angleDeg: number,
   cplane?: CPlaneState,
 ): [number, number, number] {
-  const len = Math.hypot(dir[0], dir[1], dir[2]);
-  if (!Number.isFinite(len) || len <= 1e-12) return [dir[0], dir[1], dir[2]];
+  if (!Array.isArray(dir) || dir.length < 3) return [0, 0, 0];
+  const x0 = Number(dir[0]), x1 = Number(dir[1]), x2 = Number(dir[2]);
+  if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(x2)) return [dir[0], dir[1], dir[2]];
+  const len = Math.hypot(x0, x1, x2);
+  if (!Number.isFinite(len) || len <= 1e-12) return [x0, x1, x2];
   const unitDir: [number, number, number] = [dir[0] / len, dir[1] / len, dir[2] / len];
 
   const axes: Array<[number, number, number]> = [];
@@ -84,6 +90,7 @@ export function canonicalizeDirection(
     axes.push([1, 0, 0], [0, 1, 0], [0, 0, 1]);
   }
 
+  if (axes.length === 0) return cleanPoint([x0 / len, x1 / len, x2 / len]);
   let bestAxis = axes[0];
   let bestDot = dotPt(unitDir, bestAxis);
   let bestAbsDot = Math.abs(bestDot);
@@ -105,12 +112,20 @@ export function canonicalizeDirection(
   return cleanPoint(unitDir);
 }
 
-export function canonicalizeQuaternion(q: THREE.Quaternion, angleDeg: number): THREE.Quaternion {
+export function canonicalizeQuaternion(q: any, angleDeg: number): THREE.Quaternion {
+  if (!q || typeof q !== "object" || !Number.isFinite(q.x) || !Number.isFinite(q.y) || !Number.isFinite(q.z) || !Number.isFinite(q.w)) {
+    return new THREE.Quaternion();
+  }
+  if (q.lengthSq?.() < 1e-30) return new THREE.Quaternion();
   const m = new THREE.Matrix4().makeRotationFromQuaternion(q);
   const e = m.elements;
-  const x = new THREE.Vector3(e[0], e[1], e[2]).normalize();
-  const y = new THREE.Vector3(e[4], e[5], e[6]).normalize();
-  const z = new THREE.Vector3(e[8], e[9], e[10]).normalize();
+  const xRaw = new THREE.Vector3(e[0], e[1], e[2]);
+  const yRaw = new THREE.Vector3(e[4], e[5], e[6]);
+  const zRaw = new THREE.Vector3(e[8], e[9], e[10]);
+  if (!Number.isFinite(xRaw.lengthSq()) || !Number.isFinite(yRaw.lengthSq()) || !Number.isFinite(zRaw.lengthSq())) return new THREE.Quaternion(q.x, q.y, q.z, q.w);
+  const x = xRaw.lengthSq() > 1e-30 ? xRaw.clone().normalize() : new THREE.Vector3(1, 0, 0);
+  const y = yRaw.lengthSq() > 1e-30 ? yRaw.clone().normalize() : new THREE.Vector3(0, 1, 0);
+  const z = zRaw.lengthSq() > 1e-30 ? zRaw.clone().normalize() : new THREE.Vector3(0, 0, 1);
   const cosTol = Math.cos((angleDeg * Math.PI) / 180);
 
   const nearestCardinal = (v: THREE.Vector3, tol: number): THREE.Vector3 | null => {
@@ -138,7 +153,7 @@ export function canonicalizeQuaternion(q: THREE.Quaternion, angleDeg: number): T
   if (zCard) {
     const zNew = zCard.clone();
     const xNew = x.clone().addScaledVector(zNew, -x.dot(zNew));
-    if (xNew.lengthSq() <= 1e-12) return q.clone();
+    if (xNew.lengthSq() <= 1e-12) return new THREE.Quaternion(q.x, q.y, q.z, q.w);
     xNew.normalize();
     const xCard = nearestCardinal(xNew, cosTol);
     if (xCard && Math.abs(xCard.dot(zNew)) < 1e-6) xNew.copy(xCard);
@@ -159,7 +174,7 @@ export function canonicalizeQuaternion(q: THREE.Quaternion, angleDeg: number): T
   if (xCard) {
     const xNew = xCard.clone();
     const zNew = z.clone().addScaledVector(xNew, -z.dot(xNew));
-    if (zNew.lengthSq() <= 1e-12) return q.clone();
+    if (zNew.lengthSq() <= 1e-12) return new THREE.Quaternion(q.x, q.y, q.z, q.w);
     zNew.normalize();
     const yNew = new THREE.Vector3().crossVectors(zNew, xNew).normalize();
     return new THREE.Quaternion().setFromRotationMatrix(
@@ -171,7 +186,7 @@ export function canonicalizeQuaternion(q: THREE.Quaternion, angleDeg: number): T
   if (yCard) {
     const yNew = yCard.clone();
     const xNew = x.clone().addScaledVector(yNew, -x.dot(yNew));
-    if (xNew.lengthSq() <= 1e-12) return q.clone();
+    if (xNew.lengthSq() <= 1e-12) return new THREE.Quaternion(q.x, q.y, q.z, q.w);
     xNew.normalize();
     const zNew = new THREE.Vector3().crossVectors(xNew, yNew).normalize();
     return new THREE.Quaternion().setFromRotationMatrix(
@@ -179,10 +194,11 @@ export function canonicalizeQuaternion(q: THREE.Quaternion, angleDeg: number): T
     );
   }
 
-  return q.clone();
+  return new THREE.Quaternion(q.x, q.y, q.z, q.w);
 }
 
-export function snapGuardRotationAngle(rad: number, angleDeg: number): number {
+export function snapGuardRotationAngle(rad: any, angleDeg: any): number {
+  if (typeof rad !== "number") return rad;
   if (!Number.isFinite(rad)) return rad;
   const step = Math.PI / 4;
   const tol = (angleDeg * Math.PI) / 180;
@@ -191,16 +207,18 @@ export function snapGuardRotationAngle(rad: number, angleDeg: number): number {
   return Math.abs(rad - nearest) <= tol + rounding ? cleanCoord(nearest) : cleanCoord(rad);
 }
 
-export function snapGuardScaleFactor(factor: number): number {
+export function snapGuardScaleFactor(factor: any): number {
+  if (typeof factor !== "number") return factor;
   if (Number.isFinite(factor) && Math.abs(factor - 1) <= GUMBALL_SCALE_UNIT_DEADZONE) return 1;
   return factor;
 }
 
 export function snapNearSegmentParam(
-  t: number,
+  t: any,
   endEnabled: boolean,
   midEnabled: boolean,
 ): number {
+  if (typeof t !== "number") return t;
   if (!Number.isFinite(t)) return t;
   if (endEnabled && t <= NEAR_SEGMENT_END_SNAP_FRACTION) return 0;
   if (endEnabled && t >= 1 - NEAR_SEGMENT_END_SNAP_FRACTION) return 1;
@@ -208,18 +226,17 @@ export function snapNearSegmentParam(
   return t;
 }
 
-export function stabilizePickedPoint(args: {
-  point: readonly [number, number, number];
-  snap: SnapHit | null;
-  anchor: readonly [number, number, number] | null;
-  cplane?: CPlaneState;
-  commandName: string;
-  pickedCount: number;
-  guard: PrecisionGuardConfig;
-  orthoActive: boolean;
-}): { point: [number, number, number]; snap: SnapHit | null; adjusted: boolean } {
-  const { point, snap, anchor, cplane, commandName, pickedCount, guard, orthoActive } = args;
-  if (!guard.enabled) {
+export function stabilizePickedPoint(args: any): { point: [number, number, number]; snap: SnapHit | null; adjusted: boolean } {
+  const a = args ?? {};
+  const point = Array.isArray(a.point) && a.point.length >= 3 ? a.point : [0, 0, 0];
+  const snap = a.snap ?? null;
+  const anchor = Array.isArray(a.anchor) && a.anchor.length >= 3 ? a.anchor : null;
+  const cplane = a.cplane;
+  const commandName = a.commandName;
+  const pickedCount = typeof a.pickedCount === "number" ? a.pickedCount : 0;
+  const guard = a.guard ?? { enabled: false, angleDeg: DEFAULT_PRECISION_GUARD_ANGLE_DEG };
+  const orthoActive = !!a.orthoActive;
+  if (!guard || !guard.enabled) {
     return { point: [point[0], point[1], point[2]], snap, adjusted: false };
   }
 
@@ -310,7 +327,7 @@ export function stabilizePickedPoint(args: {
     }
   }
 
-  const adjusted = pt[0] !== point[0] || pt[1] !== point[1] || pt[2] !== point[2];
+  const adjusted = !Object.is(pt[0], point[0]) || !Object.is(pt[1], point[1]) || !Object.is(pt[2], point[2]);
   return {
     point: pt,
     snap: snap && adjusted ? { ...snap, point: pt } : snap,

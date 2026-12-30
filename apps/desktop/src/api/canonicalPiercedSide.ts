@@ -4,7 +4,8 @@ type Point=CanonicalBody["vertices"][number]["point"];
 const tolerance=1e-9;
 
 function rectangle(points:Point[]|undefined) {
-  if (!points || points.length!==4 || points.some(p=>!p.every(Number.isFinite))) return;
+  if (!Array.isArray(points) || points.length!==4) return;
+  if (points.some(p => !Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite))) return;
   const lo=[Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1]))];
   const hi=[Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))];
   if (hi.some((v,k)=>!(v>lo[k]!))) return;
@@ -22,8 +23,17 @@ function rectangle(points:Point[]|undefined) {
 /** The before body is Rust-certified. Correlate the chosen exterior quad
  * with the trimmed cap, not with face names or tessellated coordinates. */
 export function piercedSideReceipt(body:CanonicalBody,faceId:string,distance:number) {
-  if (!Number.isFinite(distance) || Math.abs(distance)<=tolerance ||
-      body.vertices.length!==16 || body.faces.length!==10 || body.loops.length!==12) return;
+  if (!body || typeof body !== "object" || typeof faceId !== "string" || !faceId) return;
+  if (!Number.isFinite(distance) || Math.abs(distance)<=tolerance) return;
+  if (!Array.isArray(body.vertices) || !Array.isArray(body.faces) || !Array.isArray(body.loops) ||
+      !Array.isArray(body.edges) || !Array.isArray(body.coedges) || !body.shell || !Array.isArray(body.shell.faces)) return;
+  if (body.vertices.length!==16 || body.faces.length!==10 || body.loops.length!==12) return;
+  if (!body.vertices.every(v=>v && typeof v.id === "string" && Array.isArray(v.point) && v.point.length===3 && v.point.every(Number.isFinite))) return;
+  if (!body.edges.every(e=>e && typeof e.id === "string" && typeof e.start === "string" && typeof e.end === "string")) return;
+  if (!body.coedges.every(c=>c && typeof c.id === "string" && typeof c.edge === "string")) return;
+  if (!body.loops.every(l=>l && typeof l.id === "string")) return;
+  if (!body.faces.every(f=>f && typeof f.id === "string" && Array.isArray(f.loops))) return;
+  if (!body.shell.faces.every(id=>typeof id === "string")) return;
   const vertices=new Map(body.vertices.map(v=>[v.id,v.point]));
   const edges=new Map(body.edges.map(e=>[e.id,e]));
   const coedges=new Map(body.coedges.map(c=>[c.id,c]));
@@ -79,4 +89,3 @@ export function piercedSideReceipt(body:CanonicalBody,faceId:string,distance:num
   };
   return check(0,false)??check(0,true)??check(1,false)??check(1,true);
 }
-
