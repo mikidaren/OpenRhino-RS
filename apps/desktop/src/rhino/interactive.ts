@@ -1106,6 +1106,10 @@ export function applyInteractivePoint(
         if (!(r.w > 1e-12 && r.d > 1e-12)) {
           return continueOut(cloneSession(session), { logMessage: "Box: pick a second corner with nonzero width and depth." });
         }
+        // Reject non-coplanar corners before step 2 so exact Box never previews a doomed 3D ghost.
+        if (exactPrimitiveOwner(session) && Math.abs(picked[0]![2] - picked[1]![2]) > 1e-8) {
+          return continueOut(cloneSession(session), { logMessage: "Box: pick a second corner coplanar with the first corner (same Z)." });
+        }
         const next = cloneSession(session, picked);
         delete next.options.__boxLength;
         return continueOut(next);

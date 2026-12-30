@@ -89,10 +89,18 @@ describe("v2 exact primitive picker",()=>{
   });
   it("refuses invalid Box corners, collapsed height and expired ownership without a mesh",()=>{
     let current=true;
-    const corners=(p1:Pt)=>pick(pick(begin("Box",{},()=>current),[0,0,1]).session!,p1).session!;
-    const raised=corners([4,3,2]),flat=corners([4,3,1]);
-    expect(pick(raised,[4,3,3]).status).toBe("cancel");
+    const first=pick(begin("Box",{},()=>current),[0,0,1]).session!;
+    const raisedAttempt=pick(first,[4,3,2]);
+    expect(raisedAttempt).toMatchObject({
+      status:"continue",
+      session:{pickedPoints:[[0,0,1]]},
+      logMessage:expect.stringContaining("coplanar"),
+    });
+    const flat=pick(first,[4,3,1]).session!;
     expect(pick(flat,[4,3,1]).status).toBe("cancel");
+    // Defense in depth: even a pre-populated non-coplanar session cancels at commit.
+    const forcedNonCoplanar={...flat,pickedPoints:[[0,0,1],[4,3,2]] as [Pt,Pt]};
+    expect(pick(forcedNonCoplanar,[4,3,3]).status).toBe("cancel");
     current=false;
     const stale=pick(flat,[4,3,3]);
     expect(stale.status).toBe("cancel");

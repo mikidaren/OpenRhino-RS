@@ -28,20 +28,32 @@ export function ExactKernelLockBanner({
   }, [controller]);
 
   if (!reason) return null;
+  const overlayStyle = {
+    position: "fixed" as const,
+    top: 8,
+    left: "50%",
+    transform: "translateX(-50%)",
+    zIndex: 1200,
+    maxWidth: "calc(100vw - 32px)",
+    borderRadius: 6,
+    boxShadow: "0 6px 20px rgba(0, 0, 0, 0.45)",
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    fontSize: 12,
+  };
   if (reason === "previewActive") {
     return (
       <div
         role="status"
         data-testid="exact-preview-lock-banner"
         style={{
+          ...overlayStyle,
           padding: "4px 10px",
-          fontSize: 12,
           background: "#3b2f10",
           color: "#fde68a",
-          borderBottom: "1px solid #92400e",
-          display: "flex",
-          alignItems: "center",
-          gap: 10,
+          border: "1px solid #92400e",
+          pointerEvents: "none",
         }}
       >
         <span>
@@ -57,14 +69,12 @@ export function ExactKernelLockBanner({
       role="alert"
       data-testid="exact-quarantine-banner"
       style={{
+        ...overlayStyle,
         padding: "6px 12px",
-        fontSize: 12,
+        gap: 12,
         background: "#451214",
         color: "#fecaca",
-        borderBottom: "1px solid #dc2626",
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
+        border: "1px solid #dc2626",
       }}
     >
       <span style={{ flex: 1 }}>
