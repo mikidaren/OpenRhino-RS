@@ -35,6 +35,9 @@ pub struct Hit<'a> {
     pub entering: bool,
 }
 impl Scene {
+    pub(super) fn source_faces(&self) -> usize {
+        self.faces.len() + self.groups.iter().map(|(s, _)| s.faces.len()).sum::<usize>()
+    }
     #[cfg(test)]
     pub fn new(data: &[f32]) -> Self {
         Self::placed(data, &[])
