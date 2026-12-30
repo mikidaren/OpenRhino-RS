@@ -54,6 +54,11 @@ export function buildControlPointOverlay(
   group.name = "RhinoPointsOnOverlay";
   const handles: ControlPointHandle[] = [];
 
+  const safeCurves = Array.isArray(curves) ? curves : [];
+  const safeSelectedCurves = selectedCurveIds instanceof Set ? selectedCurveIds : new Set<string>();
+  const safeSubd = (subdPoints && typeof subdPoints === "object") ? subdPoints : {};
+  const safeSelectedMeshes = selectedMeshIds instanceof Set ? selectedMeshIds : new Set<string>();
+
   /* Dashed control-polygon lines under the grips (curve CPs only). */
   const polygonSpecs: { targetId: string; closed: boolean; points: THREE.Vector3[] }[] = [];
   const gripSpecs: { targetKind: "curve" | "subd"; targetId: string; pointIndex: number; pos: THREE.Vector3 }[] = [];
@@ -67,9 +72,10 @@ export function buildControlPointOverlay(
     }
   };
 
-  curves.forEach((curve, ci) => {
-    const targetId = curve.id || `curve_${ci}`;
-    if (!selectedCurveIds.has(targetId) || !curve.points || curve.points.length === 0) return;
+  safeCurves.forEach((curve, ci) => {
+    if (!curve || typeof curve !== "object") return;
+    const targetId = (typeof curve.id === "string" && curve.id.trim().length > 0) ? curve.id : `curve_${ci}`;
+    if (!safeSelectedCurves.has(targetId) || !Array.isArray(curve.points) || curve.points.length === 0) return;
     const pts: THREE.Vector3[] = [];
     curve.points.forEach((p, pointIndex) => {
       const v = finiteVec(p);
@@ -81,9 +87,10 @@ export function buildControlPointOverlay(
     if (pts.length >= 2) polygonSpecs.push({ targetId, closed: !!curve.closed && pts.length > 2, points: pts });
   });
 
-  for (const targetId of selectedMeshIds) {
-    const pts = subdPoints[targetId];
-    if (!pts) continue;
+  for (const targetId of safeSelectedMeshes) {
+    if (typeof targetId !== "string") continue;
+    const pts = safeSubd[targetId];
+    if (!Array.isArray(pts)) continue;
     pts.forEach((p, pointIndex) => {
       const v = finiteVec(p);
       if (!v) return;
@@ -145,13 +152,15 @@ export function buildControlPointOverlay(
 }
 
 /** THREE.Plane for a Rhino section config (normal flips with `flip`). */
-export function makeThreeClippingPlane(cfg: ClippingPlaneConfig): THREE.Plane {
-  const flip = !!cfg.flip;
-  const position = Number.isFinite(cfg.position) ? cfg.position : 0;
+export function makeThreeClippingPlane(cfg: ClippingPlaneConfig | null | undefined): THREE.Plane {
+  const safe = cfg && typeof cfg === "object" ? cfg : ({} as ClippingPlaneConfig);
+  const flip = !!safe.flip;
+  const position = Number.isFinite(safe.position) ? (safe.position as number) : 0;
+  const axis = safe.axis === "x" || safe.axis === "y" || safe.axis === "z" ? safe.axis : "z";
   const normal =
-    cfg.axis === "x"
+    axis === "x"
       ? new THREE.Vector3(flip ? 1 : -1, 0, 0)
-      : cfg.axis === "y"
+      : axis === "y"
         ? new THREE.Vector3(0, flip ? 1 : -1, 0)
         : new THREE.Vector3(0, 0, flip ? 1 : -1);
   return new THREE.Plane(normal, flip ? -position : position);
@@ -163,12 +172,14 @@ export function makeThreeClippingPlane(cfg: ClippingPlaneConfig): THREE.Plane {
  * (`opacity: 0.08`, `depthWrite: false`, `clippingPlanes: []` so the
  * gizmo itself is never sectioned). Oriented per `cfg.axis`.
  */
-export function buildClippingPlaneGizmo(cfg: ClippingPlaneConfig, extent: number): THREE.Group {
+export function buildClippingPlaneGizmo(cfg: ClippingPlaneConfig | null | undefined, extent: number): THREE.Group {
   const group = new THREE.Group();
   group.name = "RhinoClippingPlaneGizmo";
+  const safe = cfg && typeof cfg === "object" ? cfg : ({} as ClippingPlaneConfig);
   const size = Number.isFinite(extent) && extent > 0 ? extent : 60;
   const half = size / 2;
-  const position = Number.isFinite(cfg.position) ? cfg.position : 0;
+  const position = Number.isFinite(safe.position) ? (safe.position as number) : 0;
+  const axis = safe.axis === "x" || safe.axis === "y" || safe.axis === "z" ? safe.axis : "z";
 
   const outline: THREE.Vector3[] = [
     new THREE.Vector3(-half, -half, 0),
@@ -206,10 +217,10 @@ export function buildClippingPlaneGizmo(cfg: ClippingPlaneConfig, extent: number
   fill.renderOrder = 25;
   group.add(fill);
 
-  if (cfg.axis === "x") {
+  if (axis === "x") {
     group.position.set(position, 0, 0);
     group.rotation.y = Math.PI / 2;
-  } else if (cfg.axis === "y") {
+  } else if (axis === "y") {
     group.position.set(0, position, 0);
     group.rotation.x = Math.PI / 2;
   } else {

@@ -7,24 +7,32 @@ export type ExactProjectPullFeatureV2=Readonly<{
 
 type Wire=Readonly<Record<string,unknown>>;
 type CurveOutput=Wire & {type:"line"|"nurbs_curve";id:string};
-const record=(v:unknown):v is Wire=>!!v&&typeof v==="object"&&!Array.isArray(v);
+const own=(obj: unknown, key: string): unknown =>
+  (obj !== null && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key))
+    ? (obj as Record<string, unknown>)[key] : undefined;
+const record=(v:unknown):v is Wire=>!!v&&typeof v==="object"&&!Array.isArray(v)&&
+  (Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
 export const isProjectedCurveV2=(v:unknown):v is CurveOutput=>record(v)&&
-  (v.type==="line"||v.type==="nurbs_curve")&&typeof v.id==="string"&&v.id.length>0;
+  (own(v,"type")==="line"||own(v,"type")==="nurbs_curve")&&typeof own(v,"id")==="string"&&(own(v,"id") as string).length>0;
 export function preparedProjectionBatchV2(command:unknown){
-  if(!record(command)||command.type!=="document_edit"||!record(command.edit)||command.edit.kind!=="create_on_layer_batch")return;
-  const edit=command.edit.edit;
-  if(!record(edit)||typeof edit.layer!=="string"||!Array.isArray(edit.objects)||!edit.objects.length)return;
+  if(!record(command)||own(command,"type")!=="document_edit"||!record(own(command,"edit"))||
+      own(own(command,"edit") as unknown, "kind")!=="create_on_layer_batch")return;
+  const edit=own(own(command,"edit") as unknown, "edit");
+  if(!record(edit)||typeof own(edit,"layer")!=="string"||!Array.isArray(own(edit,"objects"))||
+      !(own(edit,"objects") as unknown[]).length)return;
   const objects: {object_id:string;geometry:CurveOutput}[]=[];
-  for(const row of edit.objects){
-    if(!record(row)||typeof row.object_id!=="string"||!isProjectedCurveV2(row.geometry))return;
-    objects.push({object_id:row.object_id,geometry:row.geometry});
+  for(const row of own(edit,"objects") as unknown[]){
+    if(!record(row)||typeof own(row,"object_id")!=="string"||!isProjectedCurveV2(own(row,"geometry")))return;
+    objects.push({object_id:own(row,"object_id") as string,geometry:own(row,"geometry") as CurveOutput});
   }
   if(new Set(objects.map(o=>o.geometry.id)).size!==objects.length||new Set(objects.map(o=>o.object_id)).size!==objects.length)return;
-  return {layer:edit.layer,objects};
+  return {layer:own(edit,"layer") as string,objects};
 }
 export function matchesProjectionPreparationV2(bodyId:string,batch:ProjectionLayerV2|undefined,command:Wire){
-  if(!batch)return isProjectedCurveV2(command)&&command.id===bodyId;
+  if(!record(command))return false;
+  if(!batch)return isProjectedCurveV2(command)&&own(command,"id")===bodyId;
   const actual=preparedProjectionBatchV2(command);
-  return actual?.layer===batch.layer&&actual.objects.every((o,i)=>
-    o.object_id===batch.objectIds[i]&&o.geometry.id===bodyId+":"+(i+1));
+  return !!actual&&actual.layer===batch.layer&&actual.objects.length<=batch.objectIds.length&&
+    actual.objects.every((o,i)=>
+      o.object_id===batch.objectIds[i]&&o.geometry.id===bodyId+":"+(i+1));
 }

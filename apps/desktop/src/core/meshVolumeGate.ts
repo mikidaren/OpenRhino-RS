@@ -5,21 +5,23 @@ import { hasClosedSubDCage, hasClosedTopology } from "../app/subDClosure";
 /** Conservative single-shell check. Match exactly coincident copies of
  * vertices in triangle soup. Never move points or bridge a near miss.
  * A topology gate does not certify absence of geometric self-intersections. */
-export function hasClosedTriangleShell(mesh:TriMeshData):boolean {
-  const {positions,indices}=mesh;
-  const n = indices.length || positions.length;
-  if (n<12 || n%3) return false;
+export function hasClosedTriangleShell(mesh: unknown): boolean {
+  if (!mesh || typeof mesh !== 'object') return false;
+  const { positions, indices } = mesh as { positions?: unknown; indices?: unknown };
+  if (!Array.isArray(positions) || !Array.isArray(indices)) return false;
+  const n = indices.length ? indices.length : positions.length;
+  if (n < 12 || n % 3) return false;
   const vertices: TriMeshData["positions"] = [];
-  const byPoint = new Map<string,number>();
-  const remap:number[] = [];
+  const byPoint = new Map<string, number>();
+  const remap: number[] = [];
   for (const p of positions) {
-    if (!p || p.length!==3 || !p.every(Number.isFinite)) return false;
-    const key=p.join(",");
-    let id=byPoint.get(key);
-    if (id===undefined) {
-      id=vertices.length;
-      vertices.push(p);
-      byPoint.set(key,id);
+    if (!Array.isArray(p) || p.length !== 3 || !p.every((v) => typeof v === 'number' && Number.isFinite(v))) return false;
+    const key = p.join(",");
+    let id = byPoint.get(key);
+    if (id === undefined) {
+      id = vertices.length;
+      vertices.push(p as TriMeshData["positions"][number]);
+      byPoint.set(key, id);
     }
     remap.push(id);
   }
@@ -43,7 +45,9 @@ export function hasClosedTriangleShell(mesh:TriMeshData):boolean {
   return hasClosedTopology({vertices,faces});
 }
 
-export function canMeasureVolume(mesh:TriMeshData,volume:number,cage?:SubDCage):boolean {
-  if (!Number.isFinite(volume)) return false;
-  return cage ? hasClosedSubDCage(cage) : volume!==0 && hasClosedTriangleShell(mesh);
+export function canMeasureVolume(mesh: unknown, volume: unknown, cage?: SubDCage): boolean {
+  if (typeof volume !== 'number' || !Number.isFinite(volume)) return false;
+  if (volume === 0) return false;
+  if (cage) return hasClosedSubDCage(cage);
+  return hasClosedTriangleShell(mesh);
 }

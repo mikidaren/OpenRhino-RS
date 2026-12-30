@@ -14,7 +14,7 @@ const owners = new WeakMap<Object3D, Snapshot>();
 type LiveCurves = { readonly current: readonly Object3D[] };
 
 export function registerCurvePickIndex(curves: readonly Object3D[], live?: LiveCurves) {
-  if (curves.length < MIN_CURVES) return;
+  if (!Array.isArray(curves) || curves.length < MIN_CURVES) return;
   const owner: Snapshot = {};
   snapshots.set(curves, owner);
   if (live && typeof requestIdleCallback === "function") prewarm(live, owner);
@@ -24,13 +24,14 @@ function prewarm(live: LiveCurves, owner: Snapshot) {
   // Do not capture the old scene array. A rebuild or unmount publishes a
   // different array, and an immediate click may have already built this index.
   requestIdleCallback(() => {
-    const curves = live.current;
-    if (snapshots.get(curves) === owner && !owner.tree) owner.tree = build(curves, owner);
+    const curves = live && Array.isArray(live.current) ? live.current : null;
+    if (curves && snapshots.get(curves) === owner && !owner.tree) owner.tree = build(curves, owner);
   });
 }
 
 /** Gumball moves display residents before publishing a new document generation. */
-export function invalidateCurvePickBounds(object: Object3D) {
+export function invalidateCurvePickBounds(object: Object3D | null | undefined) {
+  if (!object) return;
   const owner = owners.get(object);
   if (owner) owner.tree = undefined;
 }
@@ -38,16 +39,22 @@ export function invalidateCurvePickBounds(object: Object3D) {
 function worldBounds(object: Object3D): Box3 | undefined {
   // Three's local threshold depends on Line.scale. Use the unchanged ordinary
   // picker for other raycast implementations and transformed display proxies.
-  if (!(object instanceof Line) || object.raycast !== Line.prototype.raycast ||
-      object.scale.x !== 1 || object.scale.y !== 1 || object.scale.z !== 1) return;
+  if (!object || !(object instanceof Line) || object.raycast !== Line.prototype.raycast ||
+      !object.scale || object.scale.x !== 1 || object.scale.y !== 1 || object.scale.z !== 1) return;
   object.updateWorldMatrix(true, false);
-  const m = object.matrixWorld.elements;
+  const m = object.matrixWorld && object.matrixWorld.elements;
+  if (!m || m.length < 16) return;
   if (m[0] !== 1 || m[5] !== 1 || m[10] !== 1 || m[15] !== 1 ||
       m[1] || m[2] || m[3] || m[4] || m[6] || m[7] || m[8] || m[9] || m[11]) return;
-  const position = object.geometry.getAttribute("position");
+  if (!Number.isFinite(m[12] + m[13] + m[14])) return;
+  const geometry = object.geometry;
+  if (!geometry) return;
+  const position = geometry.getAttribute ? geometry.getAttribute("position") : null;
   if (!position || !position.count) return;
-  if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
-  const box = object.geometry.boundingBox!.clone().translate(new Vector3(m[12], m[13], m[14]));
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  if (!bb) return;
+  const box = bb.clone().translate(new Vector3(m[12], m[13], m[14]));
   const { min, max } = box;
   if (!box.isEmpty() && Number.isFinite(min.x + min.y + min.z + max.x + max.y + max.z)) return box;
 }
@@ -77,7 +84,9 @@ function buildNode(rows: Row[], start = 0, end = rows.length): Node {
 
 function build(curves: readonly Object3D[], owner: Snapshot): NonNullable<Snapshot["tree"]> {
   const rows: Row[] = [], fallback: number[] = [];
+  if (!Array.isArray(curves)) return { root: null, rows, fallback };
   curves.forEach((object, order) => {
+    if (!object) { fallback.push(order); return; }
     owners.set(object, owner);
     const box = worldBounds(object);
     if (box) rows.push({ order, box });
@@ -87,20 +96,24 @@ function build(curves: readonly Object3D[], owner: Snapshot): NonNullable<Snapsh
 }
 
 export function indexedCurveCandidates<T extends Object3D>(curves: readonly T[], ray: Raycaster, radiusForBounds?: (box: Box3) => number): readonly T[] {
-  const owner = snapshots.get(curves), radius = ray.params.Line.threshold;
+  if (!Array.isArray(curves)) return curves ?? [];
+  if (!ray || !ray.ray || !ray.ray.origin || !Number.isFinite(ray.ray.origin.x + ray.ray.origin.y + ray.ray.origin.z)) return curves;
+  const owner = snapshots.get(curves), radius = ray.params && ray.params.Line ? ray.params.Line.threshold : undefined;
   if (!owner || (!radiusForBounds && (radius === undefined || !Number.isFinite(radius) || radius < 0))) return curves;
   const { root, rows, fallback } = owner.tree ??= build(curves, owner);
   if (!root) return curves;
   const orders = [...fallback], expanded = new Box3();
   const intersects = (box: Box3) => {
+    if (!box || !box.min || !box.max) return true;
     const roundoff = 16 * Number.EPSILON * Math.max(
       1, Math.abs(box.min.x), Math.abs(box.min.y), Math.abs(box.min.z),
       Math.abs(box.max.x), Math.abs(box.max.y), Math.abs(box.max.z),
       Math.abs(ray.ray.origin.x), Math.abs(ray.ray.origin.y), Math.abs(ray.ray.origin.z),
     );
-    const inflation=radiusForBounds?.(box) ?? radius!;
-    return !Number.isFinite(inflation) || inflation < 0 ||
-      ray.ray.intersectsBox(expanded.copy(box).expandByScalar(inflation + roundoff));
+    let inflation: number;
+    try { inflation = radiusForBounds ? radiusForBounds(box) : (radius as number); } catch { return true; }
+    if (!Number.isFinite(inflation) || inflation < 0) return true;
+    return ray.ray.intersectsBox(expanded.copy(box).expandByScalar(inflation + roundoff));
   };
   const visit = (node: Node) => {
     if (!intersects(node.box)) return;
@@ -112,5 +125,7 @@ export function indexedCurveCandidates<T extends Object3D>(curves: readonly T[],
     }
   };
   visit(root);
-  return orders.sort((a,b) => a-b).map(order => curves[order]);
+  const seen = new Set<number>();
+  const unique = orders.filter(o => { if (seen.has(o)) return false; seen.add(o); return true; });
+  return unique.sort((a, b) => a - b).map(order => curves[order]).filter(Boolean) as readonly T[];
 }

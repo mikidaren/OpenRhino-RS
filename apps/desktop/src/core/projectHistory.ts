@@ -2,19 +2,25 @@
  * Session-only links to previews/deleted objects have no file identity. */
 export function projectHistoryLinks(
   raw: unknown,
-  meshes: readonly {id?:string}[],
-  curves: readonly {id?:string}[],
+  meshes: readonly {id?:string}[] = [],
+  curves: readonly {id?:string}[] = [],
   mode: "save" | "open",
 ): [string,string][] {
   if (raw === undefined) return [];
+  if (raw === null) throw Error("Invalid historyLinks");
   if (!Array.isArray(raw)) throw Error("Invalid historyLinks");
   if (!raw.length) return [];
+  const safeMeshes = Array.isArray(meshes) ? meshes : [];
+  const safeCurves = Array.isArray(curves) ? curves : [];
   const kinds = new Map<string,string>();
   function index(items:readonly {id?:string}[], kind:string) {
-    for (const {id} of items) if (id) kinds.set(id,kinds.has(id) ? "ambiguous" : kind);
+    for (const item of items ?? []) {
+      const id = item && typeof item === "object" ? (item as {id?:unknown}).id : undefined;
+      if (typeof id === "string" && id.trim()) kinds.set(id, kinds.has(id) ? "ambiguous" : kind);
+    }
   }
-  index(meshes,"mesh");
-  index(curves,"curve");
+  index(safeMeshes,"mesh");
+  index(safeCurves,"curve");
   const links = new Map<string,string>();
   for (const pair of raw) {
     if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(id => typeof id === "string" && id.trim())) {

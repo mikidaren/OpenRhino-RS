@@ -22,15 +22,22 @@ const UNITS_PER_METRE: Record<RhinoUnitSystem, number> = {
   in: 1 / 0.0254,
 };
 
-function resolveUnit(unit: RhinoUnitSystem): RhinoUnitSystem {
-  return unit === 'mm' || unit === 'cm' || unit === 'ft' || unit === 'in' ? unit : 'm';
+function resolveUnit(unit: unknown): RhinoUnitSystem {
+  const normalized = typeof unit === 'string' ? unit.trim().toLowerCase() : '';
+  return normalized === 'mm' || normalized === 'cm' || normalized === 'ft' || normalized === 'in'
+    ? (normalized as RhinoUnitSystem)
+    : 'm';
 }
 
 /** Parse a direct length to internal metres. An explicit suffix overrides the document unit. */
-export function parseModelLength(text: string, unit: RhinoUnitSystem = 'm'): number | null {
-  const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|cm|m|ft|in)?$/i.exec(text.trim());
+export function parseModelLength(text: unknown, unit: RhinoUnitSystem = 'm'): number | null {
+  if (typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|cm|m|ft|in)?$/i.exec(trimmed);
   if (!match || match[1] === undefined) return null;
-  const inputUnit = resolveUnit((match[2]?.toLowerCase() ?? unit) as RhinoUnitSystem);
+  const suffix = match[2] ? match[2].toLowerCase() : undefined;
+  const inputUnit = resolveUnit(suffix ?? unit);
   const value = Number(match[1]) / UNITS_PER_METRE[inputUnit];
   return Number.isFinite(value) ? value : null;
 }

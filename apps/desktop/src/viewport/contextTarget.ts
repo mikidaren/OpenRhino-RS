@@ -17,8 +17,16 @@ export const OBJECT_CONTEXT_COMMANDS: readonly ViewportContextCommand[] = [
   "Group", "Ungroup", "Hide", "Lock", "Delete", "ZoomSelected", "SelNone",
 ];
 
+function isSelection(v: unknown): v is ContextSelection {
+  return !!v && typeof v === "object" &&
+    Array.isArray((v as ContextSelection).meshIds) &&
+    Array.isArray((v as ContextSelection).curveIds);
+}
+
 function valid(ids: readonly string[]) {
-  return ids.every(id => id.trim().length > 0) && new Set(ids).size === ids.length;
+  if (!Array.isArray(ids)) return false;
+  return ids.every(id => typeof id === "string" && id.trim().length > 0) &&
+    new Set(ids).size === ids.length;
 }
 
 function contains(selection: ContextSelection, owner: ContextSelection) {
@@ -28,8 +36,13 @@ function contains(selection: ContextSelection, owner: ContextSelection) {
 }
 
 export function planContextTarget(target: ContextTarget, selected: ContextSelection): ContextPlan {
+  if (!target || typeof target !== "object" || !("kind" in target)) return { kind: "blocked" };
   if (target.kind !== "picked") return target;
-  const { owner, type, id } = target;
+  if (!isSelection(selected)) return { kind: "blocked" };
+  const { owner, type, id } = target as { kind: "picked"; type: "mesh" | "curve"; id: string; owner: ContextSelection };
+  if (type !== "mesh" && type !== "curve") return { kind: "blocked" };
+  if (typeof id !== "string" || id.trim().length === 0) return { kind: "blocked" };
+  if (!isSelection(owner)) return { kind: "blocked" };
   const ids = type === "mesh" ? owner.meshIds : owner.curveIds;
   if (!ids.includes(id) || !valid(owner.meshIds) || !valid(owner.curveIds)
       || !valid(selected.meshIds) || !valid(selected.curveIds)) return { kind: "blocked" };
@@ -45,10 +58,13 @@ export function planContextTarget(target: ContextTarget, selected: ContextSelect
 // Check again when invoking the command. An uncommitted replacement or stale
 // selection must not silently authorize a different target. Drop plans on file change.
 export function contextTargetCommands(plan: ContextPlan, live: ContextSelection, liveExact = false): ViewportContextCommand[] {
+  if (!plan || typeof plan !== "object" || !("kind" in plan)) return [];
   if (plan.kind === "view") return [...VIEW_CONTEXT_COMMANDS];
   if (plan.kind === "exact") return liveExact ? [...OBJECT_CONTEXT_COMMANDS] : [];
   if (plan.kind !== "picked") return [];
+  if (!isSelection(live)) return [];
   const { selection } = plan;
+  if (!isSelection(selection)) return [];
   if (live.meshIds.length !== selection.meshIds.length || live.curveIds.length !== selection.curveIds.length
       || !contains(live, selection)) return [];
   return [...OBJECT_CONTEXT_COMMANDS];
