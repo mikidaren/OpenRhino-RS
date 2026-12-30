@@ -12,16 +12,17 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt::Write, path::Path};
 use tomo_cad::{
     ifc4::{MAX_IFC4_SPF_BYTES, ProgramSpatialCatalog, read_program_spatial_catalog},
-    program_brief::{ProgramBrief, evaluate_program_brief},
+    program_brief::{ProgramBrief, ProgramReport, evaluate_program_brief},
+    reference_lineage::{LineageLedger, evaluate_program_brief_with_lineage},
 };
 use tomo_nurbs::brep::v2::session::KernelSessionV2;
 
-const MANAGED_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MANAGED_BYTES: usize = 256 * 1024 * 1024;
 const BRIEF_BYTES: usize = MANAGED_BYTES;
 const ATTACHED_IFC_BYTES: usize = 32 * 1024 * 1024;
 const USAGE: &str = "tomo3d program-brief <managed.tomo|native-checkpoint.json> [--brief BRIEF.json] [--ifc-source SOURCE.ifc ...] [--out NEW_DIRECTORY]";
 
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -33,7 +34,7 @@ fn valid_hash(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn valid_uuid(value: &str) -> bool {
+pub(crate) fn valid_uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, b)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -50,13 +51,14 @@ struct Probe {
     schema: Option<String>,
     schema_version: Option<String>,
 }
-struct Intake {
-    session: KernelSessionV2,
+pub(crate) struct Intake {
+    pub(crate) session: KernelSessionV2,
     input_kind: &'static str,
-    embedded_brief: Option<Value>,
+    pub(crate) embedded_brief: Option<Value>,
+    pub(crate) lineage: Option<LineageLedger>,
     attachments: Vec<Attachment>,
-    file_sha: String,
-    checkpoint_sha: String,
+    pub(crate) file_sha: String,
+    pub(crate) checkpoint_sha: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -129,31 +131,35 @@ fn read_input(path: &Path) -> CliResult<Intake> {
             session,
             input_kind: "native-checkpoint",
             embedded_brief: None,
+            lineage: None,
             attachments: vec![],
             file_sha: file_sha.clone(),
             checkpoint_sha: file_sha,
         });
     }
-    let schema = probe.schema_version.as_deref();
-    if !matches!(
-        schema,
-        Some("tomo3d.project.kernel-session/3" | "tomo3d.project.kernel-session/4")
-    ) || probe.schema.is_some()
-    {
+    if probe.schema.is_some() {
         return Err(
             "expected a native history checkpoint or managed exact archive /3 or /4".into(),
         );
     }
-    // Reject ambiguous duplicate keys, including nested options and sources.
-    // The managed envelope only transports the committed checkpoint; no AI
-    // ledger or reviewed-source edit authority is minted by this report.
-    let Unique(mut value) = serde_json::from_slice::<Unique>(&bytes)
-        .map_err(|e| format!("invalid managed archive: {e}"))?;
+    let value = parse_envelope(&bytes)?;
     drop(bytes);
-    let map = value
-        .as_object_mut()
-        .ok_or("expected named managed archive")?;
-    if map.get("app").and_then(Value::as_str) != Some("TOMO3D")
+    decode_managed(&value, file_sha)
+}
+
+pub(crate) fn parse_envelope(bytes: &[u8]) -> CliResult<Value> {
+    let Unique(value) = serde_json::from_slice::<Unique>(bytes)
+        .map_err(|e| format!("invalid managed archive: {e}"))?;
+    Ok(value)
+}
+
+pub(crate) fn decode_managed(value: &Value, file_sha: String) -> CliResult<Intake> {
+    let map = value.as_object().ok_or("expected named managed archive")?;
+    let schema = map.get("schemaVersion").and_then(Value::as_str);
+    if !matches!(
+        schema,
+        Some("tomo3d.project.kernel-session/3" | "tomo3d.project.kernel-session/4")
+    ) || map.get("app").and_then(Value::as_str) != Some("TOMO3D")
         || !map.get("nativeAi").is_some_and(Value::is_object)
         || (if schema == Some("tomo3d.project.kernel-session/4") {
             !map.get("reviewedCadSource").is_some_and(Value::is_object)
@@ -180,39 +186,63 @@ fn read_input(path: &Path) -> CliResult<Intake> {
         .get("kernelRevision")
         .and_then(Value::as_u64)
         .ok_or("missing kernelRevision")?;
-    let embedded_brief = embedded_metadata(
-        map.get("projectMetadata")
-            .ok_or("missing projectMetadata")?,
-    )?;
-    let raw = match map.remove("kernelCheckpoint") {
-        Some(Value::String(raw)) if raw.len() <= MAX_NATIVE_CHECKPOINT_BYTES => raw,
-        _ => return Err("missing or oversized native history checkpoint".into()),
-    };
-    let attachments = if let Some(sources) = map.remove("ifcSources") {
+    let metadata = map
+        .get("projectMetadata")
+        .ok_or("missing projectMetadata")?;
+    let embedded_brief = embedded_metadata(metadata)?;
+    let lineage = crate::reference_lineage_cli::ledger_metadata(metadata)?;
+    let raw = map
+        .get("kernelCheckpoint")
+        .and_then(Value::as_str)
+        .filter(|raw| raw.len() <= MAX_NATIVE_CHECKPOINT_BYTES)
+        .ok_or("missing or oversized native history checkpoint")?;
+    let attachments = if let Some(sources) = map.get("ifcSources") {
         sources
             .as_array()
             .filter(|rows| !rows.is_empty() && rows.iter().all(Value::is_object))
             .ok_or("invalid ifcSources attachment array")?;
-        serde_json::from_value::<Vec<Attachment>>(sources)
+        serde_json::from_value::<Vec<Attachment>>(sources.clone())
             .map_err(|e| format!("invalid retained IFC source record: {e}"))?
     } else {
         vec![]
     };
-    drop(value);
     let checkpoint_sha = digest(raw.as_bytes());
-    let session = KernelSessionV2::import_checkpoint_json("program-report", &raw)
+    let session = KernelSessionV2::import_checkpoint_json("program-report", raw)
         .map_err(|e| e.to_string())?;
     if session.revision() != revision {
         return Err("archive kernelRevision disagrees with the strict native checkpoint".into());
+    }
+    if let Some(ledger) = &lineage {
+        ledger.validate_for_session(&session)?;
     }
     Ok(Intake {
         session,
         input_kind: "managed-project",
         embedded_brief,
+        lineage,
         attachments,
         file_sha,
         checkpoint_sha,
     })
+}
+
+impl Intake {
+    pub(crate) fn evaluate_embedded(
+        &mut self,
+        brief: Option<&ProgramBrief>,
+        ledger: &LineageLedger,
+    ) -> CliResult<Option<ProgramReport>> {
+        let catalog = catalogs(
+            std::mem::take(&mut self.attachments),
+            &[],
+            self.session.revision(),
+        )?;
+        brief
+            .map(|brief| {
+                evaluate_program_brief_with_lineage(&self.session, brief, &catalog, ledger)
+            })
+            .transpose()
+    }
 }
 
 fn catalogs(
@@ -269,7 +299,10 @@ fn human(receipt: &Value) -> CliResult<String> {
     writeln!(
         text,
         "Native revision: {}\nInput SHA-256: {}\nCheckpoint SHA-256: {}\nBrief SHA-256: {}\n",
-        receipt["revision"], receipt["sourceSha256"], receipt["checkpointSha256"], receipt["briefSha256"]
+        receipt["revision"],
+        receipt["sourceSha256"],
+        receipt["checkpointSha256"],
+        receipt["briefSha256"]
     )
     .map_err(|e| e.to_string())?;
     if let Some(rows) = report["rows"].as_array() {
@@ -304,6 +337,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         session,
         input_kind,
         embedded_brief,
+        lineage,
         attachments,
         file_sha,
         checkpoint_sha,
@@ -328,7 +362,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         serde_json::from_value(brief_value).map_err(|e| format!("invalid design brief: {e}"))?;
     let brief_sha = digest(&serde_json::to_vec(&brief).map_err(|e| e.to_string())?);
     let catalog = catalogs(attachments, &sources, session.revision())?;
-    let report = evaluate_program_brief(&session, &brief, &catalog)?;
+    let report = match lineage {
+        Some(ledger) => evaluate_program_brief_with_lineage(&session, &brief, &catalog, &ledger)?,
+        None => evaluate_program_brief(&session, &brief, &catalog)?,
+    };
     let receipt = json!({"ok":true,"schema":"tomo.program-brief-cli/1","inputKind":input_kind,
         "sourceSha256":file_sha,"checkpointSha256":checkpoint_sha,"briefSha256":brief_sha,"revision":session.revision(),
         "ifcSourceSha256":catalog.iter().map(|c|&c.source_sha256).collect::<Vec<_>>(),"report":report});

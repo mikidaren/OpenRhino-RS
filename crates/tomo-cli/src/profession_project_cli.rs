@@ -19,6 +19,7 @@ use tomo_cad::profession_container::{
     MANIFEST_SCHEMA, Profession, ProfessionAnchor, ProfessionManifest, ProfessionSection,
     create_bundle, read_manifest, read_section, replace_section,
 };
+use tomo_cad::reference_lineage::{LineageAnchorEndpoint, LineageLedger, LineageReference};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelEntityV2},
     session::KernelSessionV2,
@@ -42,7 +43,7 @@ fn digest(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-fn stream_sha(source: &mut dyn Read) -> io::Result<[u8; 32]> {
+pub(crate) fn stream_sha(source: &mut dyn Read) -> io::Result<[u8; 32]> {
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -148,6 +149,7 @@ struct Loaded {
     session: KernelSessionV2,
     checkpoint_sha: String,
     ifc_hashes: Vec<String>,
+    lineage: Option<LineageLedger>,
 }
 fn decode(p: Profession, bytes: &[u8]) -> CliResult<Loaded> {
     let Unique(mut value) = serde_json::from_slice::<Unique>(bytes)
@@ -228,6 +230,7 @@ fn decode(p: Profession, bytes: &[u8]) -> CliResult<Loaded> {
     {
         return Err("invalid native-only managed project metadata".into());
     }
+    let lineage = crate::reference_lineage_cli::ledger_metadata(meta)?;
     let raw = match map.remove("kernelCheckpoint") {
         Some(Value::String(raw)) if raw.len() <= MAX_NATIVE_CHECKPOINT_BYTES => raw,
         _ => return Err("missing or oversized native checkpoint".into()),
@@ -240,6 +243,9 @@ fn decode(p: Profession, bytes: &[u8]) -> CliResult<Loaded> {
     if session.revision() != revision {
         return Err("managed project revision differs from strict native history".into());
     }
+    if let Some(ledger) = &lineage {
+        ledger.validate_for_session(&session)?;
+    }
     Ok(Loaded {
         section: ProfessionSection {
             profession: p,
@@ -250,6 +256,7 @@ fn decode(p: Profession, bytes: &[u8]) -> CliResult<Loaded> {
         session,
         checkpoint_sha,
         ifc_hashes,
+        lineage,
     })
 }
 impl Loaded {
@@ -268,6 +275,13 @@ impl Loaded {
                 }
             }
         }
+        self.native_endpoint_counts(needed)
+    }
+
+    fn native_endpoint_counts<'a>(
+        &self,
+        mut needed: BTreeMap<&'a str, usize>,
+    ) -> BTreeMap<&'a str, usize> {
         for (id, count) in needed.iter_mut() {
             if self.session.entity(&EntityIdV2((*id).to_owned())).is_some() {
                 *count += 1;
@@ -380,6 +394,21 @@ impl Topology {
 }
 
 fn result(manifest: &ProfessionManifest, loaded: &[Loaded]) -> CliResult<Value> {
+    let lineage = loaded
+        .iter()
+        .filter_map(|l| {
+            l.lineage.as_ref().map(|ledger| {
+                ledger
+                    .report(
+                        l.session.history_depths().0,
+                        None,
+                        &manifest.anchors,
+                        &l.section.project_id,
+                    )
+                    .map(|report| (l.section.profession, report))
+            })
+        })
+        .collect::<CliResult<BTreeMap<_, _>>>()?;
     let resolved = loaded
         .iter()
         .map(|l| {
@@ -389,12 +418,91 @@ fn result(manifest: &ProfessionManifest, loaded: &[Loaded]) -> CliResult<Value> 
             )
         })
         .collect::<BTreeMap<_, _>>();
-    let endpoint = |p: Profession, project_id: &str, native_id: Option<&str>| {
+    let target_counts = lineage
+        .iter()
+        .map(|(p, report)| {
+            let needed = report
+                .references
+                .iter()
+                .flat_map(|state| state.targets.iter().map(|t| (t.native_id.as_str(), 0)))
+                .collect();
+            let counts = resolved[p].0.native_endpoint_counts(needed);
+            (*p, counts)
+        })
+        .collect::<BTreeMap<_, _>>();
+    let states = lineage
+        .iter()
+        .flat_map(|(p, report)| {
+            report
+                .references
+                .iter()
+                .filter_map(move |state| match &state.reference {
+                    LineageReference::Anchor { id, endpoint, .. } => Some((
+                        (*p, id.as_str(), *endpoint == LineageAnchorEndpoint::Target),
+                        state,
+                    )),
+                    LineageReference::Program { .. } | LineageReference::IfcAssignment { .. } => {
+                        None
+                    }
+                })
+        })
+        .collect::<BTreeMap<_, _>>();
+    let observation_gaps = lineage
+        .iter()
+        .map(|(profession, report)| {
+            (
+                *profession,
+                (
+                    report.gaps.iter().any(|gap| gap.touched_ids.is_empty()),
+                    report
+                        .gaps
+                        .iter()
+                        .flat_map(|gap| gap.touched_ids.iter().map(String::as_str))
+                        .collect::<BTreeSet<_>>(),
+                ),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let endpoint = |p: Profession,
+                    project_id: &str,
+                    native_id: Option<&str>,
+                    anchor_id: &str,
+                    side: LineageAnchorEndpoint| {
         let Some((l, counts)) = resolved.get(&p) else {
             return "notLoaded";
         };
         if l.section.project_id != project_id {
             return "stale";
+        }
+        if let Some(state) = states.get(&(p, anchor_id, side == LineageAnchorEndpoint::Target)) {
+            let affected_by_gap = observation_gaps.get(&p).is_some_and(|(unknown, ids)| {
+                *unknown
+                    || native_id.is_some_and(|id| ids.contains(id))
+                    || state
+                        .targets
+                        .iter()
+                        .any(|t| ids.contains(t.native_id.as_str()))
+            });
+            if !state.unresolved_revisions.is_empty() || affected_by_gap {
+                return "ambiguous";
+            }
+            let counts = &target_counts[&p];
+            if state
+                .targets
+                .iter()
+                .any(|t| counts[t.native_id.as_str()] > 1)
+            {
+                return "ambiguous";
+            }
+            if state.targets.is_empty()
+                || state
+                    .targets
+                    .iter()
+                    .any(|t| counts[t.native_id.as_str()] == 0)
+            {
+                return "stale";
+            }
+            return "verified";
         }
         match native_id
             .map(|id| counts.get(id).copied().unwrap_or(0))
@@ -410,13 +518,16 @@ fn result(manifest: &ProfessionManifest, loaded: &[Loaded]) -> CliResult<Value> 
         .iter()
         .map(|a| {
             json!({"id":a.id,
-                "source":endpoint(a.source_profession,&a.source_project_id,a.source_native_id.as_deref()),
-                "target":endpoint(a.target_profession,&a.target_project_id,Some(&a.target_native_id)),
+                "source":endpoint(a.source_profession,&a.source_project_id,a.source_native_id.as_deref(),&a.id,LineageAnchorEndpoint::Source),
+                "target":endpoint(a.target_profession,&a.target_project_id,Some(&a.target_native_id),&a.id,LineageAnchorEndpoint::Target),
             })
         })
         .collect::<Vec<_>>();
-    let value = json!({"ok":true,"schema":"tomo.profession-project-cli/1","manifestSha256":manifest_sha(manifest)?,
+    let mut value = json!({"ok":true,"schema":"tomo.profession-project-cli/1","manifestSha256":manifest_sha(manifest)?,
         "manifest":manifest,"loadedSections":loaded.iter().map(Loaded::receipt).collect::<Vec<_>>(),"anchorEndpoints":anchors});
+    if !lineage.is_empty() {
+        value["referenceLineage"] = serde_json::to_value(lineage).map_err(|e| e.to_string())?;
+    }
     // In particular verify-all keeps all four actual decoded native sessions
     // live through the combined receipt; selective open owns just one.
     std::hint::black_box(loaded);

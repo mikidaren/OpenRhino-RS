@@ -261,7 +261,8 @@ fn checked_native(
     if archive.project_id() != Some(project_id) {
         return invalid();
     }
-    program_brief::split_metadata(archive.project_metadata_json())?;
+    let (clean, _) = lineage::split_metadata(archive.project_metadata_json())?;
+    program_brief::split_metadata(&clean)?;
     if archive
         .ifc_sources_json()
         .is_some_and(|raw| !ifc_sources::validate_managed(raw, archive.revision()))
@@ -400,6 +401,91 @@ fn update_anchor_statuses(
     }
 }
 
+// Resolve the immutable authored anchors against the live lineage projection.
+// An old ID surviving as one split fragment is not a unique continuation.
+fn update_projected_anchor_statuses(
+    archive: &NativeExactProjectArchive,
+    session: Option<&KernelSessionV2>,
+    anchors: &[ProfessionAnchor],
+    profession: Profession,
+    statuses: &mut [ProfessionAnchorStatus],
+) -> Result<(), NativeProjectError> {
+    use tomo_cad::reference_lineage::{LineageAnchorEndpoint, LineageReference};
+    let (_, ledger) = lineage::split_metadata(archive.project_metadata_json())?;
+    let (Some(session), Some(ledger)) = (session, ledger) else {
+        update_anchor_statuses(session, anchors, profession, statuses);
+        return Ok(());
+    };
+    ledger.validate_for_session(session).map_err(|_| NativeProjectError::InvalidProject)?;
+    let report = ledger.report(session.history_depths().0, None, anchors,
+        archive.project_id().ok_or(NativeProjectError::InvalidProject)?)
+        .map_err(|_| NativeProjectError::InvalidProject)?;
+    let indexed: BTreeMap<_, _> = anchors.iter().enumerate()
+        .map(|(index, anchor)| (anchor.id.as_str(), index)).collect();
+    let mut projected = anchors.to_vec();
+    let mut pending = Vec::new();
+    for state in report.references {
+        let LineageReference::Anchor { id, endpoint, original_native_id } = state.reference else { continue; };
+        let Some(&index) = indexed.get(id.as_str()) else { continue; };
+        let gap = report.gaps.iter().any(|g| g.touched_ids.is_empty() || g.touched_ids.iter().any(|id|
+            id == &original_native_id || state.targets.iter().any(|target| &target.native_id == id)));
+        if !gap && state.unresolved_revisions.is_empty() {
+            if let [target] = state.targets.as_slice() {
+                if target.native_id != original_native_id {
+                    match endpoint {
+                        LineageAnchorEndpoint::Source => projected[index].source_native_id = Some(target.native_id.clone()),
+                        LineageAnchorEndpoint::Target => projected[index].target_native_id = target.native_id.clone(),
+                    }
+                }
+                continue;
+            }
+        }
+        pending.push((index, endpoint, state.targets, gap || !state.unresolved_revisions.is_empty()));
+    }
+    update_anchor_statuses(Some(session), &projected, profession, statuses);
+    // A proportional adjudication may explicitly bind several successors.
+    // It is verified only if every successor resolves uniquely. Reuse the
+    // same native namespace checks, once for all such targets.
+    let mut rows = Vec::new();
+    let mut spans = Vec::new();
+    for (index, endpoint, targets, unresolved) in pending {
+        let start = rows.len();
+        for target in targets {
+            let mut row = anchors[index].clone();
+            match endpoint {
+                LineageAnchorEndpoint::Source => row.source_native_id = Some(target.native_id),
+                LineageAnchorEndpoint::Target => row.target_native_id = target.native_id,
+            }
+            rows.push(row);
+        }
+        spans.push((index, endpoint, start..rows.len(), unresolved));
+    }
+    let mut checked = unloaded_statuses(&rows);
+    update_anchor_statuses(Some(session), &rows, profession, &mut checked);
+    for (index, endpoint, span, unresolved) in spans {
+        let mut state = if unresolved { AnchorEndpointStatus::Ambiguous }
+            else if span.is_empty() { AnchorEndpointStatus::Stale }
+            else { AnchorEndpointStatus::Verified };
+        if !unresolved {
+            for row in &checked[span] {
+                let observed = match endpoint {
+                    LineageAnchorEndpoint::Source => row.source,
+                    LineageAnchorEndpoint::Target => row.target,
+                };
+                if observed != AnchorEndpointStatus::Verified {
+                    state = observed;
+                    break;
+                }
+            }
+        }
+        match endpoint {
+            LineageAnchorEndpoint::Source => statuses[index].source = state,
+            LineageAnchorEndpoint::Target => statuses[index].target = state,
+        }
+    }
+    Ok(())
+}
+
 fn selected_anchor_statuses(
     archive: &NativeExactProjectArchive,
     anchors: &[ProfessionAnchor],
@@ -409,7 +495,7 @@ fn selected_anchor_statuses(
     let session = has_anchor(anchors, profession)
         .then(|| exact_session(archive))
         .transpose()?;
-    update_anchor_statuses(session.as_ref(), anchors, profession, &mut statuses);
+    update_projected_anchor_statuses(archive, session.as_ref(), anchors, profession, &mut statuses)?;
     Ok(statuses)
 }
 
@@ -433,6 +519,10 @@ fn require_initial_anchors(
 }
 
 impl ProfessionBinding {
+    pub(super) fn anchors(&self) -> &[tomo_cad::profession_container::ProfessionAnchor] {
+        &self.manifest.anchors
+    }
+
     pub(super) fn check_current(&self) -> Result<(), NativeProjectError> {
         if read_manifest(&self.bundle_path)? != self.manifest {
             return Err(NativeProjectError::StaleGeneration);
@@ -545,8 +635,9 @@ impl NativeKernelSessionV2 {
         let row = section_row(&manifest, profession)?;
         let archive = checked_native(&bytes, &row.project_id)?;
         let anchor_statuses = selected_anchor_statuses(&archive, &manifest.anchors, profession)?;
-        let (metadata_json, program_brief) =
-            program_brief::split_metadata(archive.project_metadata_json())?;
+        let (clean, ledger) = lineage::split_metadata(archive.project_metadata_json())?;
+        let observed_lineage = lineage::LineagePersistence::restored_archive(ledger, &archive)?;
+        let (metadata_json, program_brief) = program_brief::split_metadata(&clean)?;
         if metadata_json.len() > MAX_METADATA_BYTES {
             return invalid();
         }
@@ -587,6 +678,7 @@ impl NativeKernelSessionV2 {
                 brief: program_brief.clone(),
                 ifc_sources: ifc_sources_json.clone(),
             },
+            lineage: observed_lineage,
             profession: Some(ProfessionBinding {
                 bundle_path: path,
                 manifest: manifest.clone(),
@@ -634,6 +726,8 @@ impl NativeKernelSessionV2 {
             .get_mut(document_id)
             .filter(|h| h.binding.is_open_in(&registry))
             .ok_or(NativeProjectError::DocumentUnavailable)?;
+        handle.lineage.reconcile_save(&mut registry, document_id, expected_revision)?;
+        let merged = handle.merge_metadata(metadata_json, handle.program.brief.as_ref())?;
         let compartment = handle
             .profession
             .as_mut()
@@ -642,7 +736,6 @@ impl NativeKernelSessionV2 {
             return Err(NativeProjectError::StaleGeneration);
         }
         compartment.check_current()?;
-        let merged = program_brief::merge_metadata(metadata_json, handle.program.brief.as_ref())?;
         // This writes ONLY the disposable selected working file. If the
         // subsequent outer CAS fails, the authoritative bundle is unchanged.
         // Retain the staged binding (and metadata) so an I/O failure is retryable.
@@ -710,12 +803,13 @@ impl NativeKernelSessionV2 {
             let row = section_row(&manifest, profession)?;
             let archive = checked_native(&bytes, &row.project_id)?;
             let session = exact_session(&archive)?;
-            update_anchor_statuses(
+            update_projected_anchor_statuses(
+                &archive,
                 Some(&session),
                 &manifest.anchors,
                 profession,
                 &mut anchor_statuses,
-            );
+            )?;
             let mut inspection = ProfessionSectionInspection {
                 profession,
                 project_id: row.project_id.clone(),

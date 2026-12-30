@@ -1,0 +1,2044 @@
+{
+  "schema": "tomo.pack7.reference-lineage-witness/1",
+  "binaries": {
+    "tomo3d": "c23a95ccf70b35c1efbccd8f185148c2d8d603b5e2b1fa6fd9541d093e38fbfe",
+    "nativeTauriTest": "16efd39e89c8a09936475ababf5ea44c0b5018ffbe721dad29fda03decc4b916"
+  },
+  "observations": {
+    "native-tauri-witness": {
+      "wallSeconds": 4.326142830000208,
+      "returnCode": 0
+    },
+    "pending-first-cold": {
+      "wallSeconds": 0.03250358400009645,
+      "returnCode": 0
+    },
+    "pending-second-cold": {
+      "wallSeconds": 0.030694164000124147,
+      "returnCode": 0
+    },
+    "host-resolved-first-cold": {
+      "wallSeconds": 0.028506660999937594,
+      "returnCode": 0
+    },
+    "host-resolved-second-cold": {
+      "wallSeconds": 0.02712500600000567,
+      "returnCode": 0
+    },
+    "host-resolved-program-brief": {
+      "wallSeconds": 0.02621517199986556,
+      "returnCode": 0
+    },
+    "cli-resolve": {
+      "wallSeconds": 0.03602666300002966,
+      "returnCode": 0
+    },
+    "cli-resolved-cold": {
+      "wallSeconds": 0.023402686000281392,
+      "returnCode": 0
+    },
+    "cli-resolved-program-brief": {
+      "wallSeconds": 0.026975810000294587,
+      "returnCode": 0
+    },
+    "pending-profession-full": {
+      "wallSeconds": 0.08228727300001992,
+      "returnCode": 0
+    },
+    "pending-profession-extract": {
+      "wallSeconds": 0.046809830000256625,
+      "returnCode": 0
+    },
+    "pending-architecture-reference": {
+      "wallSeconds": 0.03732709600035378,
+      "returnCode": 0
+    },
+    "resolved-profession-full": {
+      "wallSeconds": 0.16080464600008781,
+      "returnCode": 0
+    },
+    "resolved-profession-extract": {
+      "wallSeconds": 0.040135741000085545,
+      "returnCode": 0
+    },
+    "resolved-architecture-reference": {
+      "wallSeconds": 0.044017424000230676,
+      "returnCode": 0
+    }
+  },
+  "split": {
+    "affectedReferences": [
+      {
+        "briefId": "office",
+        "ifc": null,
+        "itemId": "office-volume",
+        "kind": "program",
+        "nativeKind": "body",
+        "originalNativeId": "office",
+        "role": "numerator",
+        "sourceBodyId": null
+      }
+    ],
+    "candidates": [
+      {
+        "areaFraction": 0.4489795918367347,
+        "geometry": {
+          "areaM2": 88.0,
+          "bodyId": "office",
+          "entityId": "office",
+          "objectId": null,
+          "volumeM3": 48.0
+        },
+        "volumeFraction": 0.4
+      },
+      {
+        "areaFraction": 0.5510204081632653,
+        "geometry": {
+          "areaM2": 108.0,
+          "bodyId": "office-inside",
+          "entityId": "office-inside",
+          "objectId": null,
+          "volumeM3": 72.0
+        },
+        "volumeFraction": 0.6
+      }
+    ],
+    "component": 0,
+    "kind": "split",
+    "revision": 3
+  },
+  "hostSources": {
+    "pending.tomo": "096ffe861929b9aa843910abaee4efcb467ffde7e21078faf9883bf31bfd433e",
+    "resolved.tomo": "6f76130b77654fe1af40b734290fd79de5257461d59b2f60dddaf9c135617331",
+    "pending-profession.tomo": "8c6ad99bb91995e299ae48352b6970798d95ae37a477c18c093dcd45094c4ee9",
+    "resolved-profession.tomo": "d24c501e36c49a3374e445b8b16d032033b6d8312a7753cbc46870995b367cd6"
+  },
+  "cliOutputSha256": "d2e78e14ceadd1694cdfdbeced17aefa98020d03303d345f0036ea6166782108",
+  "unchangedCheckpointSha256": "a3c4cecb70d1c778b1a1c1378f494313bcd03cf99056757a3f83a453dd2d683d",
+  "pending": {
+    "checkpointSha256": "a3c4cecb70d1c778b1a1c1378f494313bcd03cf99056757a3f83a453dd2d683d",
+    "ledger": {
+      "abandonedRevisions": [],
+      "decisions": [],
+      "edges": [
+        {
+          "component": 0,
+          "faceLinks": [
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f0",
+              "targetBodyId": "office",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f0",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f1",
+              "targetBodyId": "office",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f1",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f2",
+              "targetBodyId": "office",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f2",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f3",
+              "targetBodyId": "office",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f3",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f4",
+              "targetBodyId": "office",
+              "targetFaceId": "f4"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f5",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f5"
+            }
+          ],
+          "kind": "split",
+          "revision": 3,
+          "sources": [
+            {
+              "areaM2": 148.0,
+              "bodyId": "office",
+              "entityId": "office",
+              "objectId": null,
+              "volumeM3": 120.0
+            }
+          ],
+          "targets": [
+            {
+              "areaM2": 88.0,
+              "bodyId": "office",
+              "entityId": "office",
+              "objectId": null,
+              "volumeM3": 48.0
+            },
+            {
+              "areaM2": 108.0,
+              "bodyId": "office-inside",
+              "entityId": "office-inside",
+              "objectId": null,
+              "volumeM3": 72.0
+            }
+          ],
+          "undoDepth": 3
+        }
+      ],
+      "programBirths": [],
+      "schema": "tomo.reference-lineage/1"
+    },
+    "lineage": {
+      "activeEdges": [
+        {
+          "component": 0,
+          "revision": 3
+        }
+      ],
+      "activeRevisions": [
+        3
+      ],
+      "ambiguities": [
+        {
+          "affectedReferences": [
+            {
+              "briefId": "office",
+              "ifc": null,
+              "itemId": "office-volume",
+              "kind": "program",
+              "nativeKind": "body",
+              "originalNativeId": "office",
+              "role": "numerator",
+              "sourceBodyId": null
+            }
+          ],
+          "candidates": [
+            {
+              "areaFraction": 0.4489795918367347,
+              "geometry": {
+                "areaM2": 88.0,
+                "bodyId": "office",
+                "entityId": "office",
+                "objectId": null,
+                "volumeM3": 48.0
+              },
+              "volumeFraction": 0.4
+            },
+            {
+              "areaFraction": 0.5510204081632653,
+              "geometry": {
+                "areaM2": 108.0,
+                "bodyId": "office-inside",
+                "entityId": "office-inside",
+                "objectId": null,
+                "volumeM3": 72.0
+              },
+              "volumeFraction": 0.6
+            }
+          ],
+          "component": 0,
+          "kind": "split",
+          "revision": 3
+        }
+      ],
+      "decisions": [],
+      "gaps": [],
+      "references": [
+        {
+          "reference": {
+            "briefId": "office",
+            "ifc": null,
+            "itemId": "office-volume",
+            "kind": "program",
+            "nativeKind": "body",
+            "originalNativeId": "office",
+            "role": "numerator",
+            "sourceBodyId": null
+          },
+          "superseded": false,
+          "targets": [],
+          "unresolvedEdges": [
+            {
+              "component": 0,
+              "revision": 3
+            }
+          ],
+          "unresolvedRevisions": [
+            3
+          ]
+        }
+      ],
+      "schema": "tomo.reference-lineage-report/1"
+    },
+    "ok": true,
+    "programReport": {
+      "briefId": "office",
+      "revision": 3,
+      "rows": [
+        {
+          "difference": null,
+          "issues": [
+            "AmbiguousReference at native edit revision 3 component 0; allocate the reference before assessing compliance"
+          ],
+          "label": "Office usable volume",
+          "measured": null,
+          "metric": "volumeM3",
+          "requirementId": "office-volume",
+          "rootIds": [],
+          "sourceRefs": [],
+          "status": "unverified",
+          "target": {
+            "max": 130.0,
+            "min": 110.0,
+            "tolerance": 0.0
+          }
+        }
+      ],
+      "schema": "tomo.program-report/1",
+      "unassignedNativeRoots": [
+        "cutter",
+        "office",
+        "office-inside"
+      ],
+      "unassignedSpaces": [],
+      "unassignedSpatial": [],
+      "unlandedRequirements": []
+    },
+    "projectId": "df24cb0f-c7c2-471c-8cd2-3786b5990e8e",
+    "redoDepth": 0,
+    "revision": 3,
+    "schema": "tomo.reference-lineage-cli/1",
+    "sourceSha256": "096ffe861929b9aa843910abaee4efcb467ffde7e21078faf9883bf31bfd433e",
+    "undoDepth": 3
+  },
+  "resolvedByHost": {
+    "checkpointSha256": "a3c4cecb70d1c778b1a1c1378f494313bcd03cf99056757a3f83a453dd2d683d",
+    "ledger": {
+      "abandonedRevisions": [],
+      "decisions": [
+        {
+          "actor": "architect",
+          "component": 0,
+          "reason": "Both fragments remain office program",
+          "resolution": {
+            "basis": "volume",
+            "kind": "splitProportionally"
+          },
+          "revision": 3
+        }
+      ],
+      "edges": [
+        {
+          "component": 0,
+          "faceLinks": [
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f0",
+              "targetBodyId": "office",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f0",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f1",
+              "targetBodyId": "office",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f1",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f2",
+              "targetBodyId": "office",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f2",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f3",
+              "targetBodyId": "office",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f3",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f4",
+              "targetBodyId": "office",
+              "targetFaceId": "f4"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f5",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f5"
+            }
+          ],
+          "kind": "split",
+          "revision": 3,
+          "sources": [
+            {
+              "areaM2": 148.0,
+              "bodyId": "office",
+              "entityId": "office",
+              "objectId": null,
+              "volumeM3": 120.0
+            }
+          ],
+          "targets": [
+            {
+              "areaM2": 88.0,
+              "bodyId": "office",
+              "entityId": "office",
+              "objectId": null,
+              "volumeM3": 48.0
+            },
+            {
+              "areaM2": 108.0,
+              "bodyId": "office-inside",
+              "entityId": "office-inside",
+              "objectId": null,
+              "volumeM3": 72.0
+            }
+          ],
+          "undoDepth": 3
+        }
+      ],
+      "programBirths": [],
+      "schema": "tomo.reference-lineage/1"
+    },
+    "lineage": {
+      "activeEdges": [
+        {
+          "component": 0,
+          "revision": 3
+        }
+      ],
+      "activeRevisions": [
+        3
+      ],
+      "ambiguities": [],
+      "decisions": [
+        {
+          "actor": "architect",
+          "component": 0,
+          "reason": "Both fragments remain office program",
+          "resolution": {
+            "basis": "volume",
+            "kind": "splitProportionally"
+          },
+          "revision": 3
+        }
+      ],
+      "gaps": [],
+      "references": [
+        {
+          "reference": {
+            "briefId": "office",
+            "ifc": null,
+            "itemId": "office-volume",
+            "kind": "program",
+            "nativeKind": "body",
+            "originalNativeId": "office",
+            "role": "numerator",
+            "sourceBodyId": null
+          },
+          "superseded": false,
+          "targets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "body",
+              "share": 0.4
+            },
+            {
+              "nativeId": "office-inside",
+              "nativeKind": "body",
+              "share": 0.6
+            }
+          ],
+          "unresolvedEdges": [],
+          "unresolvedRevisions": []
+        }
+      ],
+      "schema": "tomo.reference-lineage-report/1"
+    },
+    "ok": true,
+    "programReport": {
+      "briefId": "office",
+      "revision": 3,
+      "rows": [
+        {
+          "difference": {
+            "lower": 0.0,
+            "upper": 0.0
+          },
+          "issues": [],
+          "label": "Office usable volume",
+          "measured": {
+            "lower": 120.0,
+            "upper": 120.0
+          },
+          "metric": "volumeM3",
+          "requirementId": "office-volume",
+          "rootIds": [
+            "office",
+            "office-inside"
+          ],
+          "sourceRefs": [],
+          "status": "pass",
+          "target": {
+            "max": 130.0,
+            "min": 110.0,
+            "tolerance": 0.0
+          }
+        }
+      ],
+      "schema": "tomo.program-report/1",
+      "unassignedNativeRoots": [
+        "cutter"
+      ],
+      "unassignedSpaces": [],
+      "unassignedSpatial": [],
+      "unlandedRequirements": []
+    },
+    "projectId": "df24cb0f-c7c2-471c-8cd2-3786b5990e8e",
+    "redoDepth": 0,
+    "revision": 3,
+    "schema": "tomo.reference-lineage-cli/1",
+    "sourceSha256": "6f76130b77654fe1af40b734290fd79de5257461d59b2f60dddaf9c135617331",
+    "undoDepth": 3
+  },
+  "resolvedByCli": {
+    "checkpointSha256": "a3c4cecb70d1c778b1a1c1378f494313bcd03cf99056757a3f83a453dd2d683d",
+    "ledger": {
+      "abandonedRevisions": [],
+      "decisions": [
+        {
+          "actor": "Pack 7 independent witness",
+          "component": 0,
+          "reason": "Retain both certified parts in the split volume ledger.",
+          "resolution": {
+            "basis": "volume",
+            "kind": "splitProportionally"
+          },
+          "revision": 3
+        }
+      ],
+      "edges": [
+        {
+          "component": 0,
+          "faceLinks": [
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f0",
+              "targetBodyId": "office",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f0",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f1",
+              "targetBodyId": "office",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f1",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f2",
+              "targetBodyId": "office",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f2",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f3",
+              "targetBodyId": "office",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f3",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f4",
+              "targetBodyId": "office",
+              "targetFaceId": "f4"
+            },
+            {
+              "sourceBodyId": "office",
+              "sourceFaceId": "f5",
+              "targetBodyId": "office-inside",
+              "targetFaceId": "f5"
+            }
+          ],
+          "kind": "split",
+          "revision": 3,
+          "sources": [
+            {
+              "areaM2": 148.0,
+              "bodyId": "office",
+              "entityId": "office",
+              "objectId": null,
+              "volumeM3": 120.0
+            }
+          ],
+          "targets": [
+            {
+              "areaM2": 88.0,
+              "bodyId": "office",
+              "entityId": "office",
+              "objectId": null,
+              "volumeM3": 48.0
+            },
+            {
+              "areaM2": 108.0,
+              "bodyId": "office-inside",
+              "entityId": "office-inside",
+              "objectId": null,
+              "volumeM3": 72.0
+            }
+          ],
+          "undoDepth": 3
+        }
+      ],
+      "programBirths": [],
+      "schema": "tomo.reference-lineage/1"
+    },
+    "lineage": {
+      "activeEdges": [
+        {
+          "component": 0,
+          "revision": 3
+        }
+      ],
+      "activeRevisions": [
+        3
+      ],
+      "ambiguities": [],
+      "decisions": [
+        {
+          "actor": "Pack 7 independent witness",
+          "component": 0,
+          "reason": "Retain both certified parts in the split volume ledger.",
+          "resolution": {
+            "basis": "volume",
+            "kind": "splitProportionally"
+          },
+          "revision": 3
+        }
+      ],
+      "gaps": [],
+      "references": [
+        {
+          "reference": {
+            "briefId": "office",
+            "ifc": null,
+            "itemId": "office-volume",
+            "kind": "program",
+            "nativeKind": "body",
+            "originalNativeId": "office",
+            "role": "numerator",
+            "sourceBodyId": null
+          },
+          "superseded": false,
+          "targets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "body",
+              "share": 0.4
+            },
+            {
+              "nativeId": "office-inside",
+              "nativeKind": "body",
+              "share": 0.6
+            }
+          ],
+          "unresolvedEdges": [],
+          "unresolvedRevisions": []
+        }
+      ],
+      "schema": "tomo.reference-lineage-report/1"
+    },
+    "ok": true,
+    "programReport": {
+      "briefId": "office",
+      "revision": 3,
+      "rows": [
+        {
+          "difference": {
+            "lower": 0.0,
+            "upper": 0.0
+          },
+          "issues": [],
+          "label": "Office usable volume",
+          "measured": {
+            "lower": 120.0,
+            "upper": 120.0
+          },
+          "metric": "volumeM3",
+          "requirementId": "office-volume",
+          "rootIds": [
+            "office",
+            "office-inside"
+          ],
+          "sourceRefs": [],
+          "status": "pass",
+          "target": {
+            "max": 130.0,
+            "min": 110.0,
+            "tolerance": 0.0
+          }
+        }
+      ],
+      "schema": "tomo.program-report/1",
+      "unassignedNativeRoots": [
+        "cutter"
+      ],
+      "unassignedSpaces": [],
+      "unassignedSpatial": [],
+      "unlandedRequirements": []
+    },
+    "projectId": "df24cb0f-c7c2-471c-8cd2-3786b5990e8e",
+    "redoDepth": 0,
+    "revision": 3,
+    "schema": "tomo.reference-lineage-cli/1",
+    "sourceSha256": "d2e78e14ceadd1694cdfdbeced17aefa98020d03303d345f0036ea6166782108",
+    "undoDepth": 3
+  },
+  "professionPending": {
+    "anchorEndpoints": [
+      {
+        "id": "planning-architecture-office",
+        "source": "verified",
+        "target": "ambiguous"
+      }
+    ],
+    "loadedSections": [
+      {
+        "bytes": 120914,
+        "checkpointSha256": "8a42c05245235680add5a4c4b5153e3f43fb54d62aa61449cc79b969dc1ebd7d",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": {
+          "definitions": 0,
+          "groups": 0,
+          "instances": 0,
+          "layers": 1,
+          "materials": 0,
+          "objects": 2
+        },
+        "history": [
+          2,
+          1
+        ],
+        "ifcSourceSha256": [
+          "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        ],
+        "profession": "planning",
+        "projectId": "bba75d3c-5fe7-452d-9f77-479ac7a874ff",
+        "revision": 4,
+        "sha256": "8578729f99296a904ddfa7ed6709256a526b064096893b758097ec108dd772a4",
+        "topology": {
+          "bodies": 2,
+          "coedges": 104,
+          "curves": 0,
+          "edges": 52,
+          "faces": 24,
+          "loops": 24,
+          "points": 0,
+          "shells": 2,
+          "vertices": 32
+        }
+      },
+      {
+        "bytes": 182697,
+        "checkpointSha256": "1c1d21244b7d610c6c61bd577b5d9bc54856288a0d003b558372ee4473d9baaf",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": {
+          "definitions": 0,
+          "groups": 0,
+          "instances": 0,
+          "layers": 1,
+          "materials": 0,
+          "objects": 3
+        },
+        "history": [
+          5,
+          0
+        ],
+        "ifcSourceSha256": [
+          "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        ],
+        "profession": "architecture",
+        "projectId": "f6a7e67a-4812-4667-8ecf-c24f8a9cc449",
+        "revision": 7,
+        "sha256": "c18e99d08e39df5ca0e477dcbd8058a2cb61906e1d7f2f43b049bc8d3db92380",
+        "topology": {
+          "bodies": 4,
+          "coedges": 152,
+          "curves": 0,
+          "edges": 76,
+          "faces": 36,
+          "loops": 36,
+          "points": 0,
+          "shells": 4,
+          "vertices": 48
+        }
+      },
+      {
+        "bytes": 121098,
+        "checkpointSha256": "b3e3b58dbcb380898f9ee7eb207f441a43ab8335421dcc35de6824ae0397ed96",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": {
+          "definitions": 0,
+          "groups": 0,
+          "instances": 0,
+          "layers": 1,
+          "materials": 0,
+          "objects": 2
+        },
+        "history": [
+          2,
+          1
+        ],
+        "ifcSourceSha256": [
+          "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        ],
+        "profession": "landscape",
+        "projectId": "c77e9ad3-fed5-40d8-85ce-bae154838a0d",
+        "revision": 4,
+        "sha256": "af2e294d77e3e29c4a88421969d2c22731d16377d48a36c4e18109ff22f721e3",
+        "topology": {
+          "bodies": 2,
+          "coedges": 104,
+          "curves": 0,
+          "edges": 52,
+          "faces": 24,
+          "loops": 24,
+          "points": 0,
+          "shells": 2,
+          "vertices": 32
+        }
+      },
+      {
+        "bytes": 121650,
+        "checkpointSha256": "cb09f69b0b3b464fbce39a3a3a0ead07ff6149ef350c45876a49a0efd88a4a61",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": {
+          "definitions": 0,
+          "groups": 0,
+          "instances": 0,
+          "layers": 1,
+          "materials": 0,
+          "objects": 2
+        },
+        "history": [
+          2,
+          1
+        ],
+        "ifcSourceSha256": [
+          "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        ],
+        "profession": "construction",
+        "projectId": "c8b9f6f4-d593-4966-ab63-478ce74330ab",
+        "revision": 4,
+        "sha256": "0b8e56fdcc7b41a8df3c1634c4f1e0cf1628460a9aa310451615ccc77f3b4664",
+        "topology": {
+          "bodies": 2,
+          "coedges": 104,
+          "curves": 0,
+          "edges": 52,
+          "faces": 24,
+          "loops": 24,
+          "points": 0,
+          "shells": 2,
+          "vertices": 32
+        }
+      }
+    ],
+    "manifest": {
+      "anchors": [
+        {
+          "id": "planning-architecture-office",
+          "sourceNativeId": "a6f60000-0000-4000-8000-000000000001",
+          "sourceProfession": "planning",
+          "sourceProjectId": "bba75d3c-5fe7-452d-9f77-479ac7a874ff",
+          "targetNativeId": "Architecture-native-box",
+          "targetProfession": "architecture",
+          "targetProjectId": "f6a7e67a-4812-4667-8ecf-c24f8a9cc449"
+        }
+      ],
+      "bundleId": "756ba73a-3df5-4744-ba3a-5a99fedab0d5",
+      "generation": 3,
+      "schema": "tomo.profession-project/1",
+      "sections": [
+        {
+          "byteLength": 120914,
+          "profession": "planning",
+          "projectId": "bba75d3c-5fe7-452d-9f77-479ac7a874ff",
+          "sha256": "8578729f99296a904ddfa7ed6709256a526b064096893b758097ec108dd772a4"
+        },
+        {
+          "byteLength": 182697,
+          "profession": "architecture",
+          "projectId": "f6a7e67a-4812-4667-8ecf-c24f8a9cc449",
+          "sha256": "c18e99d08e39df5ca0e477dcbd8058a2cb61906e1d7f2f43b049bc8d3db92380"
+        },
+        {
+          "byteLength": 121098,
+          "profession": "landscape",
+          "projectId": "c77e9ad3-fed5-40d8-85ce-bae154838a0d",
+          "sha256": "af2e294d77e3e29c4a88421969d2c22731d16377d48a36c4e18109ff22f721e3"
+        },
+        {
+          "byteLength": 121650,
+          "profession": "construction",
+          "projectId": "c8b9f6f4-d593-4966-ab63-478ce74330ab",
+          "sha256": "0b8e56fdcc7b41a8df3c1634c4f1e0cf1628460a9aa310451615ccc77f3b4664"
+        }
+      ]
+    },
+    "manifestSha256": "ddabef942428b0cc8862f417b628a69b45250aabf78da138608117dad9fe60e3",
+    "ok": true,
+    "referenceLineage": {
+      "architecture": {
+        "activeEdges": [
+          {
+            "component": 0,
+            "revision": 7
+          }
+        ],
+        "activeRevisions": [
+          7
+        ],
+        "ambiguities": [
+          {
+            "affectedReferences": [
+              {
+                "assignment": {
+                  "class": "slab",
+                  "id": "a6f60000-0000-4000-8000-000000000002",
+                  "predefined": "FLOOR",
+                  "storey": "004I8pH5L6TuYP0000001g"
+                },
+                "kind": "ifcAssignment",
+                "originalNativeId": "a6f60000-0000-4000-8000-000000000002"
+              },
+              {
+                "endpoint": "target",
+                "id": "planning-architecture-office",
+                "kind": "anchor",
+                "originalNativeId": "Architecture-native-box"
+              }
+            ],
+            "candidates": [
+              {
+                "areaFraction": 0.4222222222222222,
+                "geometry": {
+                  "areaM2": 38.0,
+                  "bodyId": "Architecture-native-box",
+                  "entityId": "Architecture-native-box",
+                  "ifcAssignment": {
+                    "class": "slab",
+                    "id": "a6f60000-0000-4000-8000-000000000002",
+                    "predefined": "FLOOR",
+                    "storey": "004I8pH5L6TuYP0000001g"
+                  },
+                  "objectId": "a6f60000-0000-4000-8000-000000000002",
+                  "volumeM3": 12.0
+                },
+                "volumeFraction": 0.3333333333333333
+              },
+              {
+                "areaFraction": 0.5777777777777777,
+                "geometry": {
+                  "areaM2": 52.0,
+                  "bodyId": "architecture-office-inside",
+                  "entityId": "architecture-office-inside",
+                  "objectId": "424f4f4c-0000-0000-0006-000000000000",
+                  "volumeM3": 24.0
+                },
+                "volumeFraction": 0.6666666666666666
+              }
+            ],
+            "component": 0,
+            "kind": "split",
+            "revision": 7
+          }
+        ],
+        "decisions": [],
+        "gaps": [],
+        "references": [
+          {
+            "reference": {
+              "assignment": {
+                "class": "slab",
+                "id": "a6f60000-0000-4000-8000-000000000002",
+                "predefined": "FLOOR",
+                "storey": "004I8pH5L6TuYP0000001g"
+              },
+              "kind": "ifcAssignment",
+              "originalNativeId": "a6f60000-0000-4000-8000-000000000002"
+            },
+            "superseded": false,
+            "targets": [],
+            "unresolvedEdges": [
+              {
+                "component": 0,
+                "revision": 7
+              }
+            ],
+            "unresolvedRevisions": [
+              7
+            ]
+          },
+          {
+            "reference": {
+              "endpoint": "target",
+              "id": "planning-architecture-office",
+              "kind": "anchor",
+              "originalNativeId": "Architecture-native-box"
+            },
+            "superseded": false,
+            "targets": [],
+            "unresolvedEdges": [
+              {
+                "component": 0,
+                "revision": 7
+              }
+            ],
+            "unresolvedRevisions": [
+              7
+            ]
+          }
+        ],
+        "schema": "tomo.reference-lineage-report/1"
+      }
+    },
+    "schema": "tomo.profession-project-cli/1"
+  },
+  "professionResolved": {
+    "anchorEndpoints": [
+      {
+        "id": "planning-architecture-office",
+        "source": "verified",
+        "target": "verified"
+      }
+    ],
+    "loadedSections": [
+      {
+        "bytes": 120914,
+        "checkpointSha256": "8a42c05245235680add5a4c4b5153e3f43fb54d62aa61449cc79b969dc1ebd7d",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": {
+          "definitions": 0,
+          "groups": 0,
+          "instances": 0,
+          "layers": 1,
+          "materials": 0,
+          "objects": 2
+        },
+        "history": [
+          2,
+          1
+        ],
+        "ifcSourceSha256": [
+          "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        ],
+        "profession": "planning",
+        "projectId": "bba75d3c-5fe7-452d-9f77-479ac7a874ff",
+        "revision": 4,
+        "sha256": "8578729f99296a904ddfa7ed6709256a526b064096893b758097ec108dd772a4",
+        "topology": {
+          "bodies": 2,
+          "coedges": 104,
+          "curves": 0,
+          "edges": 52,
+          "faces": 24,
+          "loops": 24,
+          "points": 0,
+          "shells": 2,
+          "vertices": 32
+        }
+      },
+      {
+        "bytes": 182865,
+        "checkpointSha256": "1c1d21244b7d610c6c61bd577b5d9bc54856288a0d003b558372ee4473d9baaf",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": {
+          "definitions": 0,
+          "groups": 0,
+          "instances": 0,
+          "layers": 1,
+          "materials": 0,
+          "objects": 3
+        },
+        "history": [
+          5,
+          0
+        ],
+        "ifcSourceSha256": [
+          "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        ],
+        "profession": "architecture",
+        "projectId": "f6a7e67a-4812-4667-8ecf-c24f8a9cc449",
+        "revision": 7,
+        "sha256": "a4869b7a28ef88042f9d4fa5cfe9f740276786328b2b6851cc041353ac936db5",
+        "topology": {
+          "bodies": 4,
+          "coedges": 152,
+          "curves": 0,
+          "edges": 76,
+          "faces": 36,
+          "loops": 36,
+          "points": 0,
+          "shells": 4,
+          "vertices": 48
+        }
+      },
+      {
+        "bytes": 121098,
+        "checkpointSha256": "b3e3b58dbcb380898f9ee7eb207f441a43ab8335421dcc35de6824ae0397ed96",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": {
+          "definitions": 0,
+          "groups": 0,
+          "instances": 0,
+          "layers": 1,
+          "materials": 0,
+          "objects": 2
+        },
+        "history": [
+          2,
+          1
+        ],
+        "ifcSourceSha256": [
+          "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        ],
+        "profession": "landscape",
+        "projectId": "c77e9ad3-fed5-40d8-85ce-bae154838a0d",
+        "revision": 4,
+        "sha256": "af2e294d77e3e29c4a88421969d2c22731d16377d48a36c4e18109ff22f721e3",
+        "topology": {
+          "bodies": 2,
+          "coedges": 104,
+          "curves": 0,
+          "edges": 52,
+          "faces": 24,
+          "loops": 24,
+          "points": 0,
+          "shells": 2,
+          "vertices": 32
+        }
+      },
+      {
+        "bytes": 121650,
+        "checkpointSha256": "cb09f69b0b3b464fbce39a3a3a0ead07ff6149ef350c45876a49a0efd88a4a61",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": {
+          "definitions": 0,
+          "groups": 0,
+          "instances": 0,
+          "layers": 1,
+          "materials": 0,
+          "objects": 2
+        },
+        "history": [
+          2,
+          1
+        ],
+        "ifcSourceSha256": [
+          "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        ],
+        "profession": "construction",
+        "projectId": "c8b9f6f4-d593-4966-ab63-478ce74330ab",
+        "revision": 4,
+        "sha256": "0b8e56fdcc7b41a8df3c1634c4f1e0cf1628460a9aa310451615ccc77f3b4664",
+        "topology": {
+          "bodies": 2,
+          "coedges": 104,
+          "curves": 0,
+          "edges": 52,
+          "faces": 24,
+          "loops": 24,
+          "points": 0,
+          "shells": 2,
+          "vertices": 32
+        }
+      }
+    ],
+    "manifest": {
+      "anchors": [
+        {
+          "id": "planning-architecture-office",
+          "sourceNativeId": "a6f60000-0000-4000-8000-000000000001",
+          "sourceProfession": "planning",
+          "sourceProjectId": "bba75d3c-5fe7-452d-9f77-479ac7a874ff",
+          "targetNativeId": "Architecture-native-box",
+          "targetProfession": "architecture",
+          "targetProjectId": "f6a7e67a-4812-4667-8ecf-c24f8a9cc449"
+        }
+      ],
+      "bundleId": "756ba73a-3df5-4744-ba3a-5a99fedab0d5",
+      "generation": 4,
+      "schema": "tomo.profession-project/1",
+      "sections": [
+        {
+          "byteLength": 120914,
+          "profession": "planning",
+          "projectId": "bba75d3c-5fe7-452d-9f77-479ac7a874ff",
+          "sha256": "8578729f99296a904ddfa7ed6709256a526b064096893b758097ec108dd772a4"
+        },
+        {
+          "byteLength": 182865,
+          "profession": "architecture",
+          "projectId": "f6a7e67a-4812-4667-8ecf-c24f8a9cc449",
+          "sha256": "a4869b7a28ef88042f9d4fa5cfe9f740276786328b2b6851cc041353ac936db5"
+        },
+        {
+          "byteLength": 121098,
+          "profession": "landscape",
+          "projectId": "c77e9ad3-fed5-40d8-85ce-bae154838a0d",
+          "sha256": "af2e294d77e3e29c4a88421969d2c22731d16377d48a36c4e18109ff22f721e3"
+        },
+        {
+          "byteLength": 121650,
+          "profession": "construction",
+          "projectId": "c8b9f6f4-d593-4966-ab63-478ce74330ab",
+          "sha256": "0b8e56fdcc7b41a8df3c1634c4f1e0cf1628460a9aa310451615ccc77f3b4664"
+        }
+      ]
+    },
+    "manifestSha256": "07dcc40341c88e0dc3f295ace32d88cd318edb1c99a90fcc699fbe65eda4d815",
+    "ok": true,
+    "referenceLineage": {
+      "architecture": {
+        "activeEdges": [
+          {
+            "component": 0,
+            "revision": 7
+          }
+        ],
+        "activeRevisions": [
+          7
+        ],
+        "ambiguities": [],
+        "decisions": [
+          {
+            "actor": "architect",
+            "component": 0,
+            "reason": "Keep the reference on the east office",
+            "resolution": {
+              "kind": "assign",
+              "targetId": "architecture-office-inside"
+            },
+            "revision": 7
+          }
+        ],
+        "gaps": [],
+        "references": [
+          {
+            "reference": {
+              "assignment": {
+                "class": "slab",
+                "id": "a6f60000-0000-4000-8000-000000000002",
+                "predefined": "FLOOR",
+                "storey": "004I8pH5L6TuYP0000001g"
+              },
+              "kind": "ifcAssignment",
+              "originalNativeId": "a6f60000-0000-4000-8000-000000000002"
+            },
+            "superseded": false,
+            "targets": [
+              {
+                "nativeId": "424f4f4c-0000-0000-0006-000000000000",
+                "nativeKind": "object",
+                "share": 1.0
+              }
+            ],
+            "unresolvedEdges": [],
+            "unresolvedRevisions": []
+          },
+          {
+            "reference": {
+              "endpoint": "target",
+              "id": "planning-architecture-office",
+              "kind": "anchor",
+              "originalNativeId": "Architecture-native-box"
+            },
+            "superseded": false,
+            "targets": [
+              {
+                "nativeId": "architecture-office-inside",
+                "nativeKind": "entity",
+                "share": 1.0
+              }
+            ],
+            "unresolvedEdges": [],
+            "unresolvedRevisions": []
+          }
+        ],
+        "schema": "tomo.reference-lineage-report/1"
+      }
+    },
+    "schema": "tomo.profession-project-cli/1"
+  },
+  "professionArchitecturePending": {
+    "checkpointSha256": "1c1d21244b7d610c6c61bd577b5d9bc54856288a0d003b558372ee4473d9baaf",
+    "ledger": {
+      "abandonedRevisions": [],
+      "decisions": [],
+      "edges": [
+        {
+          "component": 0,
+          "faceLinks": [
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f0",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f0",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f1",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f1",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f2",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f2",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f3",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f3",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f4",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f4"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f5",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f5"
+            }
+          ],
+          "kind": "split",
+          "revision": 7,
+          "sources": [
+            {
+              "areaM2": 66.0,
+              "bodyId": "Architecture-native-box",
+              "entityId": "Architecture-native-box",
+              "ifcAssignment": {
+                "class": "slab",
+                "id": "a6f60000-0000-4000-8000-000000000002",
+                "predefined": "FLOOR",
+                "storey": "004I8pH5L6TuYP0000001g"
+              },
+              "objectId": "a6f60000-0000-4000-8000-000000000002",
+              "volumeM3": 36.0
+            }
+          ],
+          "targets": [
+            {
+              "areaM2": 38.0,
+              "bodyId": "Architecture-native-box",
+              "entityId": "Architecture-native-box",
+              "ifcAssignment": {
+                "class": "slab",
+                "id": "a6f60000-0000-4000-8000-000000000002",
+                "predefined": "FLOOR",
+                "storey": "004I8pH5L6TuYP0000001g"
+              },
+              "objectId": "a6f60000-0000-4000-8000-000000000002",
+              "volumeM3": 12.0
+            },
+            {
+              "areaM2": 52.0,
+              "bodyId": "architecture-office-inside",
+              "entityId": "architecture-office-inside",
+              "objectId": "424f4f4c-0000-0000-0006-000000000000",
+              "volumeM3": 24.0
+            }
+          ],
+          "undoDepth": 5
+        }
+      ],
+      "programBirths": [],
+      "schema": "tomo.reference-lineage/1"
+    },
+    "lineage": {
+      "activeEdges": [
+        {
+          "component": 0,
+          "revision": 7
+        }
+      ],
+      "activeRevisions": [
+        7
+      ],
+      "ambiguities": [
+        {
+          "affectedReferences": [
+            {
+              "briefId": "architecture-volume-limit",
+              "ifc": {
+                "class": "IFCBUILDINGSTOREY",
+                "globalId": "004I8pH5L6TuYP0000001g",
+                "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+              },
+              "itemId": "volume",
+              "kind": "program",
+              "nativeKind": "object",
+              "originalNativeId": "a6f60000-0000-4000-8000-000000000002",
+              "role": "numerator",
+              "sourceBodyId": null
+            },
+            {
+              "assignment": {
+                "class": "slab",
+                "id": "a6f60000-0000-4000-8000-000000000002",
+                "predefined": "FLOOR",
+                "storey": "004I8pH5L6TuYP0000001g"
+              },
+              "kind": "ifcAssignment",
+              "originalNativeId": "a6f60000-0000-4000-8000-000000000002"
+            },
+            {
+              "endpoint": "target",
+              "id": "planning-architecture-office",
+              "kind": "anchor",
+              "originalNativeId": "Architecture-native-box"
+            }
+          ],
+          "candidates": [
+            {
+              "areaFraction": 0.4222222222222222,
+              "geometry": {
+                "areaM2": 38.0,
+                "bodyId": "Architecture-native-box",
+                "entityId": "Architecture-native-box",
+                "ifcAssignment": {
+                  "class": "slab",
+                  "id": "a6f60000-0000-4000-8000-000000000002",
+                  "predefined": "FLOOR",
+                  "storey": "004I8pH5L6TuYP0000001g"
+                },
+                "objectId": "a6f60000-0000-4000-8000-000000000002",
+                "volumeM3": 12.0
+              },
+              "volumeFraction": 0.3333333333333333
+            },
+            {
+              "areaFraction": 0.5777777777777777,
+              "geometry": {
+                "areaM2": 52.0,
+                "bodyId": "architecture-office-inside",
+                "entityId": "architecture-office-inside",
+                "objectId": "424f4f4c-0000-0000-0006-000000000000",
+                "volumeM3": 24.0
+              },
+              "volumeFraction": 0.6666666666666666
+            }
+          ],
+          "component": 0,
+          "kind": "split",
+          "revision": 7
+        }
+      ],
+      "decisions": [],
+      "gaps": [],
+      "references": [
+        {
+          "reference": {
+            "briefId": "architecture-volume-limit",
+            "ifc": {
+              "class": "IFCBUILDINGSTOREY",
+              "globalId": "004I8pH5L6TuYP0000001g",
+              "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+            },
+            "itemId": "volume",
+            "kind": "program",
+            "nativeKind": "object",
+            "originalNativeId": "a6f60000-0000-4000-8000-000000000002",
+            "role": "numerator",
+            "sourceBodyId": null
+          },
+          "superseded": false,
+          "targets": [],
+          "unresolvedEdges": [
+            {
+              "component": 0,
+              "revision": 7
+            }
+          ],
+          "unresolvedRevisions": [
+            7
+          ]
+        },
+        {
+          "reference": {
+            "assignment": {
+              "class": "slab",
+              "id": "a6f60000-0000-4000-8000-000000000002",
+              "predefined": "FLOOR",
+              "storey": "004I8pH5L6TuYP0000001g"
+            },
+            "kind": "ifcAssignment",
+            "originalNativeId": "a6f60000-0000-4000-8000-000000000002"
+          },
+          "superseded": false,
+          "targets": [],
+          "unresolvedEdges": [
+            {
+              "component": 0,
+              "revision": 7
+            }
+          ],
+          "unresolvedRevisions": [
+            7
+          ]
+        },
+        {
+          "reference": {
+            "endpoint": "target",
+            "id": "planning-architecture-office",
+            "kind": "anchor",
+            "originalNativeId": "Architecture-native-box"
+          },
+          "superseded": false,
+          "targets": [],
+          "unresolvedEdges": [
+            {
+              "component": 0,
+              "revision": 7
+            }
+          ],
+          "unresolvedRevisions": [
+            7
+          ]
+        }
+      ],
+      "schema": "tomo.reference-lineage-report/1"
+    },
+    "ok": true,
+    "programReport": {
+      "briefId": "architecture-volume-limit",
+      "revision": 7,
+      "rows": [
+        {
+          "difference": null,
+          "issues": [
+            "IFC binding has no native geometry assignment",
+            "AmbiguousReference at native edit revision 7 component 0; allocate the reference before assessing compliance"
+          ],
+          "label": "Programme volume",
+          "measured": null,
+          "metric": "volumeM3",
+          "requirementId": "volume",
+          "rootIds": [],
+          "sourceRefs": [
+            {
+              "class": "IFCBUILDINGSTOREY",
+              "globalId": "004I8pH5L6TuYP0000001g",
+              "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+            }
+          ],
+          "status": "unverified",
+          "target": {
+            "max": 36.0,
+            "min": 36.0,
+            "tolerance": 0.0
+          }
+        }
+      ],
+      "schema": "tomo.program-report/1",
+      "unassignedNativeRoots": [
+        "00112233-4455-4677-8899-00000000006c",
+        "424f4f4c-0000-0000-0006-000000000000",
+        "a6f60000-0000-4000-8000-000000000002",
+        "lineage-office-cutter"
+      ],
+      "unassignedSpaces": [],
+      "unassignedSpatial": [
+        {
+          "class": "IFCSITE",
+          "globalId": "004I8pH5L6TuYP0000001c",
+          "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        },
+        {
+          "class": "IFCBUILDING",
+          "globalId": "004I8pH5L6TuYP0000001e",
+          "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        }
+      ],
+      "unlandedRequirements": []
+    },
+    "projectId": "f6a7e67a-4812-4667-8ecf-c24f8a9cc449",
+    "redoDepth": 0,
+    "revision": 7,
+    "schema": "tomo.reference-lineage-cli/1",
+    "sourceSha256": "c18e99d08e39df5ca0e477dcbd8058a2cb61906e1d7f2f43b049bc8d3db92380",
+    "undoDepth": 5
+  },
+  "professionArchitectureResolved": {
+    "checkpointSha256": "1c1d21244b7d610c6c61bd577b5d9bc54856288a0d003b558372ee4473d9baaf",
+    "ledger": {
+      "abandonedRevisions": [],
+      "decisions": [
+        {
+          "actor": "architect",
+          "component": 0,
+          "reason": "Keep the reference on the east office",
+          "resolution": {
+            "kind": "assign",
+            "targetId": "architecture-office-inside"
+          },
+          "revision": 7
+        }
+      ],
+      "edges": [
+        {
+          "component": 0,
+          "faceLinks": [
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f0",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f0",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f0"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f1",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f1",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f1"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f2",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f2",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f2"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f3",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f3",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f3"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f4",
+              "targetBodyId": "Architecture-native-box",
+              "targetFaceId": "f4"
+            },
+            {
+              "sourceBodyId": "Architecture-native-box",
+              "sourceFaceId": "f5",
+              "targetBodyId": "architecture-office-inside",
+              "targetFaceId": "f5"
+            }
+          ],
+          "kind": "split",
+          "revision": 7,
+          "sources": [
+            {
+              "areaM2": 66.0,
+              "bodyId": "Architecture-native-box",
+              "entityId": "Architecture-native-box",
+              "ifcAssignment": {
+                "class": "slab",
+                "id": "a6f60000-0000-4000-8000-000000000002",
+                "predefined": "FLOOR",
+                "storey": "004I8pH5L6TuYP0000001g"
+              },
+              "objectId": "a6f60000-0000-4000-8000-000000000002",
+              "volumeM3": 36.0
+            }
+          ],
+          "targets": [
+            {
+              "areaM2": 38.0,
+              "bodyId": "Architecture-native-box",
+              "entityId": "Architecture-native-box",
+              "ifcAssignment": {
+                "class": "slab",
+                "id": "a6f60000-0000-4000-8000-000000000002",
+                "predefined": "FLOOR",
+                "storey": "004I8pH5L6TuYP0000001g"
+              },
+              "objectId": "a6f60000-0000-4000-8000-000000000002",
+              "volumeM3": 12.0
+            },
+            {
+              "areaM2": 52.0,
+              "bodyId": "architecture-office-inside",
+              "entityId": "architecture-office-inside",
+              "objectId": "424f4f4c-0000-0000-0006-000000000000",
+              "volumeM3": 24.0
+            }
+          ],
+          "undoDepth": 5
+        }
+      ],
+      "programBirths": [],
+      "schema": "tomo.reference-lineage/1"
+    },
+    "lineage": {
+      "activeEdges": [
+        {
+          "component": 0,
+          "revision": 7
+        }
+      ],
+      "activeRevisions": [
+        7
+      ],
+      "ambiguities": [],
+      "decisions": [
+        {
+          "actor": "architect",
+          "component": 0,
+          "reason": "Keep the reference on the east office",
+          "resolution": {
+            "kind": "assign",
+            "targetId": "architecture-office-inside"
+          },
+          "revision": 7
+        }
+      ],
+      "gaps": [],
+      "references": [
+        {
+          "reference": {
+            "briefId": "architecture-volume-limit",
+            "ifc": {
+              "class": "IFCBUILDINGSTOREY",
+              "globalId": "004I8pH5L6TuYP0000001g",
+              "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+            },
+            "itemId": "volume",
+            "kind": "program",
+            "nativeKind": "object",
+            "originalNativeId": "a6f60000-0000-4000-8000-000000000002",
+            "role": "numerator",
+            "sourceBodyId": null
+          },
+          "superseded": false,
+          "targets": [
+            {
+              "nativeId": "424f4f4c-0000-0000-0006-000000000000",
+              "nativeKind": "object",
+              "share": 1.0
+            }
+          ],
+          "unresolvedEdges": [],
+          "unresolvedRevisions": []
+        },
+        {
+          "reference": {
+            "assignment": {
+              "class": "slab",
+              "id": "a6f60000-0000-4000-8000-000000000002",
+              "predefined": "FLOOR",
+              "storey": "004I8pH5L6TuYP0000001g"
+            },
+            "kind": "ifcAssignment",
+            "originalNativeId": "a6f60000-0000-4000-8000-000000000002"
+          },
+          "superseded": false,
+          "targets": [
+            {
+              "nativeId": "424f4f4c-0000-0000-0006-000000000000",
+              "nativeKind": "object",
+              "share": 1.0
+            }
+          ],
+          "unresolvedEdges": [],
+          "unresolvedRevisions": []
+        },
+        {
+          "reference": {
+            "endpoint": "target",
+            "id": "planning-architecture-office",
+            "kind": "anchor",
+            "originalNativeId": "Architecture-native-box"
+          },
+          "superseded": false,
+          "targets": [
+            {
+              "nativeId": "architecture-office-inside",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "unresolvedEdges": [],
+          "unresolvedRevisions": []
+        }
+      ],
+      "schema": "tomo.reference-lineage-report/1"
+    },
+    "ok": true,
+    "programReport": {
+      "briefId": "architecture-volume-limit",
+      "revision": 7,
+      "rows": [
+        {
+          "difference": {
+            "lower": -12.0,
+            "upper": -12.0
+          },
+          "issues": [],
+          "label": "Programme volume",
+          "measured": {
+            "lower": 24.0,
+            "upper": 24.0
+          },
+          "metric": "volumeM3",
+          "requirementId": "volume",
+          "rootIds": [
+            "424f4f4c-0000-0000-0006-000000000000"
+          ],
+          "sourceRefs": [
+            {
+              "class": "IFCBUILDINGSTOREY",
+              "globalId": "004I8pH5L6TuYP0000001g",
+              "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+            }
+          ],
+          "status": "fail",
+          "target": {
+            "max": 36.0,
+            "min": 36.0,
+            "tolerance": 0.0
+          }
+        }
+      ],
+      "schema": "tomo.program-report/1",
+      "unassignedNativeRoots": [
+        "00112233-4455-4677-8899-00000000006c",
+        "a6f60000-0000-4000-8000-000000000002",
+        "lineage-office-cutter"
+      ],
+      "unassignedSpaces": [],
+      "unassignedSpatial": [
+        {
+          "class": "IFCSITE",
+          "globalId": "004I8pH5L6TuYP0000001c",
+          "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        },
+        {
+          "class": "IFCBUILDING",
+          "globalId": "004I8pH5L6TuYP0000001e",
+          "sourceSha256": "751ccd034cb589a65ea364b151dd7f3753c31ad69c407544eef6340bbf7ae935"
+        }
+      ],
+      "unlandedRequirements": []
+    },
+    "projectId": "f6a7e67a-4812-4667-8ecf-c24f8a9cc449",
+    "redoDepth": 0,
+    "revision": 7,
+    "schema": "tomo.reference-lineage-cli/1",
+    "sourceSha256": "a4869b7a28ef88042f9d4fa5cfe9f740276786328b2b6851cc041353ac936db5",
+    "undoDepth": 5
+  }
+}

@@ -87,7 +87,7 @@ pub struct ProgramNativeSelector {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_id: Option<String>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProgramNativeKind {
     Entity,

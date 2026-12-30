@@ -22,6 +22,9 @@ pub(crate) use project_library::{LibrarySaved, LibraryStage};
 #[path = "kernel_session_v2_program_brief.rs"]
 mod program_brief;
 pub(crate) use program_brief::LibraryProgramBrief;
+#[path = "kernel_session_v2_lineage.rs"]
+mod lineage;
+pub(crate) use lineage::LibraryLineage;
 #[path = "kernel_session_v2_professions.rs"]
 mod professions;
 pub(crate) use professions::{ProfessionInspection, ProfessionStage};
@@ -60,6 +63,7 @@ pub struct NativeExactProjectHandleV2 {
     binding: NativeExactProjectBinding,
     program: program_brief::ProgramPersistence,
     profession: Option<professions::ProfessionBinding>,
+    lineage: lineage::LineagePersistence,
 }
 
 impl NativeExactProjectHandleV2 {
@@ -90,7 +94,7 @@ impl NativeKernelSessionV2 {
                 Ok((file, binding)) => return Ok(NativeExactProjectHandleV2 {
                     file, binding, program: program_brief::ProgramPersistence {
                         metadata: Some(metadata_json.to_owned()), ..Default::default()
-                    }, profession: None
+                    }, profession: None, lineage: Default::default()
                 }),
                 Err(NativeProjectError::AlreadyInitialized) => continue,
                 Err(error) => return Err(error),
@@ -108,20 +112,24 @@ impl NativeKernelSessionV2 {
         document_id: &str,
     ) -> Result<NativeExactProjectHandleV2, NativeProjectError> {
         let mut registry = self.0.lock().map_err(|_| NativeProjectError::DocumentUnavailable)?;
+        let mut observed_lineage = lineage::LineagePersistence::default();
         let (file, binding, (metadata, ifc_sources)) =
             root.reopen_with_ifc_sources(&mut registry, project, document_id,
                 64 * 1024 * 1024, |archive| {
-                    program_brief::split_metadata(archive.project_metadata_json())?;
+                    let (clean, ledger) = lineage::split_metadata(archive.project_metadata_json())?;
+                    observed_lineage = lineage::LineagePersistence::restored_archive(ledger, archive)?;
+                    program_brief::split_metadata(&clean)?;
                     let raw = archive.ifc_sources_json();
                     if raw.is_some_and(|s| !ifc_sources::validate_managed(s, archive.revision())) {
                         return Err(NativeProjectError::InvalidProject);
                     }
                     Ok(raw.map(str::to_owned))
                 })?;
-        let (metadata, brief) = program_brief::split_metadata(&metadata)?;
+        let (clean, _) = lineage::split_metadata(&metadata)?;
+        let (metadata, brief) = program_brief::split_metadata(&clean)?;
         Ok(NativeExactProjectHandleV2 { file, binding, program: program_brief::ProgramPersistence {
             metadata: Some(metadata), brief, ifc_sources,
-        }, profession: None })
+        }, profession: None, lineage: observed_lineage })
     }
 
     /// Called by a trusted native owner after explicit approval to adopt the
@@ -139,7 +147,7 @@ impl NativeKernelSessionV2 {
             .lock()
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
         let binding = file.adopt_live_v2(&registry, project_id, document_id, expected_revision)?;
-        Ok(NativeExactProjectHandleV2 { file, binding, program: Default::default(), profession: None })
+        Ok(NativeExactProjectHandleV2 { file, binding, program: Default::default(), profession: None, lineage: Default::default() })
     }
 
     /// Save the same ordinary document used by dispatch. No caller-supplied
@@ -154,7 +162,7 @@ impl NativeKernelSessionV2 {
             .0
             .lock()
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
-        let merged = program_brief::merge_metadata(metadata_json, project.program.brief.as_ref())?;
+        let merged = project.merge_metadata(metadata_json, project.program.brief.as_ref())?;
         project.file.save_ordinary(
             &mut registry,
             &mut project.binding,
@@ -167,8 +175,10 @@ impl NativeKernelSessionV2 {
 
     pub(crate) fn dispatch(&self, request: &str) -> Result<String, String> {
         // A poisoned registry may have an unknown committed revision. Do not reset it.
+        let mut handles = self.2.lock().map_err(|_| SESSION_UNAVAILABLE.to_owned())?;
         let mut registry = self.0.lock().map_err(|_| SESSION_UNAVAILABLE.to_owned())?;
-        let response = run_session_command_v2(&mut registry, request);
+        let response = lineage::dispatch(&mut registry, &mut handles, request);
+        drop(handles);
         // Preserve the existing WASM contract first. Only a missing generated
         // native block factor manifest on an otherwise valid IFC source export
         // may enter the detached, source-preserving desktop exchange route.

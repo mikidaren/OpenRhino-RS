@@ -761,6 +761,8 @@ pub fn run() {
             project_library::project_library_stage_v1,
             project_library::project_library_program_brief_set_v1,
             project_library::project_library_program_report_v1,
+            project_library::project_library_lineage_v1,
+            project_library::project_library_lineage_resolve_v1,
             project_library::project_library_profession_create_v1,
             project_library::project_library_profession_open_v1,
             project_library::project_library_profession_save_v1,

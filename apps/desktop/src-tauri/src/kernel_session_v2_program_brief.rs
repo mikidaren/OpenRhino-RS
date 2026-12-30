@@ -54,6 +54,7 @@ pub(super) fn brief_sha(brief: &ProgramBrief) -> Result<String, NativeProjectErr
 /// Reserved attachment is never accepted from ordinary renderer metadata.
 pub(super) fn ensure_no_brief(raw: &str) -> Result<(), NativeProjectError> {
     let value: Value = serde_json::from_str(raw).map_err(|_| NativeProjectError::InvalidProject)?;
+    lineage::ensure_no_lineage(&value)?;
     if value["options"].get(KEY).is_some() {
         return invalid();
     }
@@ -115,7 +116,7 @@ pub(super) fn merge_metadata(
     serde_json::to_string(&value).map_err(|_| NativeProjectError::InvalidProject)
 }
 
-fn catalogs(raw: Option<&str>) -> Result<Vec<ProgramSpatialCatalog>, NativeProjectError> {
+pub(super) fn catalogs(raw: Option<&str>) -> Result<Vec<ProgramSpatialCatalog>, NativeProjectError> {
     let Some(raw) = raw else {
         return Ok(vec![]);
     };
@@ -147,7 +148,7 @@ fn catalogs(raw: Option<&str>) -> Result<Vec<ProgramSpatialCatalog>, NativeProje
     Ok(result)
 }
 
-fn live_checkpoint(
+pub(super) fn live_checkpoint(
     registry: &mut KernelDocumentRegistryV2,
     document_id: &str,
     revision: u64,
@@ -201,7 +202,15 @@ impl NativeKernelSessionV2 {
             .metadata
             .as_deref()
             .ok_or(NativeProjectError::InvalidProject)?;
-        let merged = merge_metadata(metadata, Some(&brief))?;
+        handle.lineage.reconcile_save(&mut registry, document_id, expected_revision)?;
+        let mut ledger = handle.lineage.checked_ledger()?.cloned();
+        if let Some(ledger) = &mut ledger {
+            let cursor = lineage::exact_session(&mut registry, document_id, expected_revision)?.history_depths().0;
+            ledger.record_program_bindings(handle.program.brief.as_ref(), &brief, expected_revision, cursor)
+                .map_err(|_| NativeProjectError::InvalidProject)?;
+        }
+        let next = lineage::LineagePersistence::restored(ledger);
+        let merged = next.merge_metadata(&merge_metadata(metadata, Some(&brief))?)?;
         if let Some(compartment) = &handle.profession {
             compartment.check_current()?;
         }
@@ -218,6 +227,7 @@ impl NativeKernelSessionV2 {
             None
         };
         handle.program.brief = Some(brief.clone());
+        handle.lineage.ledger = next.ledger;
         Ok(LibraryProgramBrief {
             brief,
             brief_sha256: new_sha,
@@ -234,7 +244,7 @@ impl NativeKernelSessionV2 {
         document_id: &str,
         expected_revision: u64,
     ) -> Result<ProgramReport, NativeProjectError> {
-        let handles = self
+        let mut handles = self
             .2
             .lock()
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
@@ -243,7 +253,7 @@ impl NativeKernelSessionV2 {
             .lock()
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
         let handle = handles
-            .get(document_id)
+            .get_mut(document_id)
             .filter(|h| h.binding.is_open_in(&registry))
             .ok_or(NativeProjectError::DocumentUnavailable)?;
         let brief = handle
@@ -252,6 +262,8 @@ impl NativeKernelSessionV2 {
             .clone()
             .ok_or(NativeProjectError::InvalidProject)?;
         let sources = handle.program.ifc_sources.clone();
+        handle.lineage.reconcile_save(&mut registry, document_id, expected_revision)?;
+        let ledger = handle.lineage.checked_ledger()?.cloned();
         let archive = live_checkpoint(&mut registry, document_id, expected_revision)?;
         // The returned report is labelled with this measured revision.
         // Heavy read-only reporting must not keep interactive edits blocked.
@@ -261,7 +273,11 @@ impl NativeKernelSessionV2 {
             .map_err(|_| NativeProjectError::InvalidProject)?;
         drop(archive);
         let catalogs = catalogs(sources.as_deref())?;
-        evaluate_program_brief(&session, &brief, &catalogs)
-            .map_err(|_| NativeProjectError::InvalidProject)
+        if let Some(ledger) = ledger {
+            tomo_cad::reference_lineage::evaluate_program_brief_with_lineage(&session, &brief, &catalogs, &ledger)
+                .map_err(|_| NativeProjectError::InvalidProject)
+        } else {
+            evaluate_program_brief(&session, &brief, &catalogs).map_err(|_| NativeProjectError::InvalidProject)
+        }
     }
 }
