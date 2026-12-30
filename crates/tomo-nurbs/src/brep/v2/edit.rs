@@ -753,8 +753,13 @@ fn cap_cycle(body: &BrepBodyV2, g: &Graph, seed: &EdgeId) -> R<Vec<usize>> {
                 "the selected boundary is not straight edged",
             ));
         };
-        if start != body.vertices[g.vertices[&e.start]].position
-            || end != body.vertices[g.vertices[&e.end]].position
+        let (p, q) = if e.domain == UNIT {
+            (start, end)
+        } else {
+            dyadic_line_extent(start, end, e.domain)?
+        };
+        if p != body.vertices[g.vertices[&e.start]].position
+            || q != body.vertices[g.vertices[&e.end]].position
         {
             return Err(unstable(
                 CAP,
@@ -979,7 +984,8 @@ fn cap_with_section_plane(
         || body
             .edges
             .iter()
-            .any(|e| e.domain != UNIT || !matches!(e.curve, Curve3D::Line { .. }))
+            .any(|e| (section_plane.is_none() && e.domain != UNIT)
+                || !matches!(e.curve, Curve3D::Line { .. }))
         || body
             .coedges
             .iter()
@@ -1093,6 +1099,13 @@ fn cap_with_section_plane(
 }
 
 const SPLIT: &str = "split_plane";
+#[path = "edit_dyadic_trim.rs"]
+mod dyadic_trim;
+
+pub(super) fn dyadic_line_extent(start: Vec3, end: Vec3, domain: ParameterRange) -> R<(Vec3, Vec3)> {
+    let at = |u| dyadic_trim::line_at(start, end, u).and_then(dyadic_trim::rounded_position);
+    Ok((at(domain.min)?, at(domain.max)?))
+}
 
 /// Two closed bodies below and above the local plane's normal, respectively.
 #[derive(Debug, Clone, PartialEq)]
@@ -1216,11 +1229,9 @@ fn convex_shell(body: &BrepBodyV2, g: &Graph, t: f64) -> R<()> {
     Ok(())
 }
 
-fn rational_crossing(a: Vec3, z: Vec3, cut: Plane) -> R<Vec3> {
+fn rational_crossing_exact(a: Vec3, z: Vec3, cut: Plane) -> R<dyadic_trim::Point> {
     use super::projection::Dyadic as D;
-    let coeffs = |p: Vec3| -> R<[D; 3]> {
-        Ok([D::from_f64(p.x)?, D::from_f64(p.y)?, D::from_f64(p.z)?])
-    };
+    let coeffs = dyadic_trim::point;
     let [a, z, o, mut n] = [
         coeffs(a)?,
         coeffs(z)?,
@@ -1252,12 +1263,9 @@ fn rational_crossing(a: Vec3, z: Vec3, cut: Plane) -> R<Vec3> {
     // Each qᵢ can be binary64 even when the affine parameter da/den
     // is not dyadic. Divide the final coordinate numerator, not da.
     let q = |i: usize| {
-        z[i].mul(da)?
-            .sub(a[i].mul(dz)?)?
-            .div_exact(den)?
-            .to_f64()
+        z[i].mul(da)?.sub(a[i].mul(dz)?)?.div_exact(den)
     };
-    Ok(Vec3::new(q(0)?, q(1)?, q(2)?))
+    Ok([q(0)?, q(1)?, q(2)?])
 }
 
 pub(super) fn crossing_point(a: Vec3, z: Vec3, da: f64, dz: f64, cut: Plane) -> R<Vec3> {
@@ -1289,7 +1297,7 @@ pub(super) fn crossing_point(a: Vec3, z: Vec3, da: f64, dz: f64, cut: Plane) -> 
             }
         }
     }
-    if let Ok(q) = rational_crossing(a, z, cut) {
+    if let Ok(q) = rational_crossing_exact(a, z, cut).and_then(dyadic_trim::cartesian) {
         if certifies(q) {
             return Ok(q);
         }
@@ -1540,6 +1548,7 @@ fn clip_half(
     t: f64,
     on: Option<&BTreeSet<VertexId>>,
     section_plane: Option<Plane>,
+    exact: &BTreeMap<VertexId, dyadic_trim::Point>,
 ) -> R<BrepBodyV2> {
     let vs: BTreeMap<_, _> = source
         .vertices
@@ -1633,12 +1642,40 @@ fn clip_half(
                     q = z;
                 }
             }
+            let (curve, domain) = if exact.contains_key(&start) || exact.contains_key(&end) {
+                let point = |id: &VertexId| {
+                    exact.get(id).copied().map_or_else(|| dyadic_trim::point(vs[id]), Ok)
+                };
+                let (a, z, domain) = dyadic_trim::line(point(&start)?, point(&end)?)?;
+                for w in [a, z] {
+                    let dw = dyadic_trim::point(w)?;
+                    if !dyadic_trim::on_plane(dw, frame)? {
+                        return Err(unstable(SPLIT, "dyadic trim leaves an owned plane"));
+                    }
+                    if let Some(i) = c.author {
+                        let original = &source.edges[g.edges[&source.coedges[i].edge]];
+                        if !matches!(original.curve, Curve3D::Line { start: a, end: z }
+                            if exact_line_member(w, a, z))
+                        {
+                            return Err(unstable(SPLIT, "dyadic trim leaves its original master"));
+                        }
+                    } else {
+                        let cut = section_plane.ok_or_else(|| unstable(SPLIT, "missing exact clipping plane"))?;
+                        if !dyadic_trim::on_plane(dw, cut)? {
+                            return Err(unstable(SPLIT, "dyadic boundary leaves its clipping plane"));
+                        }
+                    }
+                }
+                (Curve3D::Line { start: a, end: z }, domain)
+            } else {
+                (Curve3D::Line { start: p, end: q }, UNIT)
+            };
             let e = Edge {
                 id: c.edge.clone(),
                 start,
                 end,
-                curve: Curve3D::Line { start: p, end: q },
-                domain: UNIT,
+                curve,
+                domain,
             };
             if let Some(old) = edges.insert(e.id.clone(), e.clone()) {
                 if e != old {
@@ -1879,6 +1916,7 @@ pub fn split_plane(
         tolerance,
         None,
         None,
+        &BTreeMap::new(),
     )?;
     let positive = clip_half(
         body,
@@ -1890,6 +1928,7 @@ pub fn split_plane(
         tolerance,
         None,
         None,
+        &BTreeMap::new(),
     )?;
     let evolution = split_lineage(body, &negative, &positive);
     Ok(SplitBody {
@@ -1962,6 +2001,27 @@ pub(super) fn clip_convex_owned_plane_allow_exact_contact(
     section: FaceId,
     t: f64,
 ) -> R<BrepBodyV2> {
+    clip_convex_owned_contact(body, cut, section, t, false)
+}
+
+/// The final three-rail bevel can carry an exact dyadic corner in its
+/// directed line domains when an absolute Cartesian cache cannot do so.
+pub(super) fn clip_convex_owned_plane_with_dyadic_trim(
+    body: &BrepBodyV2,
+    cut: Plane,
+    section: FaceId,
+    t: f64,
+) -> R<BrepBodyV2> {
+    clip_convex_owned_contact(body, cut, section, t, true)
+}
+
+fn clip_convex_owned_contact(
+    body: &BrepBodyV2,
+    cut: Plane,
+    section: FaceId,
+    t: f64,
+    allow_dyadic_trim: bool,
+) -> R<BrepBodyV2> {
     let g = Graph::build(body, t)?;
     if section.0.trim().is_empty()
         || g.faces.contains_key(&section)
@@ -2005,6 +2065,7 @@ pub(super) fn clip_convex_owned_plane_allow_exact_contact(
     let mut kept = negative;
     kept.extend(on.iter().cloned());
     let mut crossings = BTreeMap::new();
+    let mut exact = BTreeMap::new();
     for e in &body.edges {
         let a = distances[&e.start];
         let z = distances[&e.end];
@@ -2015,13 +2076,18 @@ pub(super) fn clip_convex_owned_plane_allow_exact_contact(
         if g.vertices.contains_key(&id) {
             return Err(BrepV2Error::DuplicateId(TopologyId::Vertex(id)));
         }
-        let p = crossing_point(
-            body.vertices[g.vertices[&e.start]].position,
-            body.vertices[g.vertices[&e.end]].position,
-            a,
-            z,
-            cut,
-        )?;
+        let start = body.vertices[g.vertices[&e.start]].position;
+        let end = body.vertices[g.vertices[&e.end]].position;
+        let p = match crossing_point(start, end, a, z, cut) {
+            Ok(p) => p,
+            Err(e) if allow_dyadic_trim => {
+                let q = rational_crossing_exact(start, end, cut).map_err(|_| e)?;
+                let p = dyadic_trim::rounded_position(q)?;
+                exact.insert(id.clone(), q);
+                p
+            }
+            Err(e) => return Err(e),
+        };
         on.insert(id.clone());
         crossings.insert(e.id.clone(), Vertex { id, position: p });
     }
@@ -2040,7 +2106,8 @@ pub(super) fn clip_convex_owned_plane_allow_exact_contact(
         &section,
         t,
         Some(&on),
-        None,
+        (!exact.is_empty()).then_some(cut),
+        &exact,
     )
 }
 
@@ -2143,7 +2210,7 @@ pub(super) fn clip_convex_owned_bevel(body: &BrepBodyV2, cut: Plane, section: Fa
         let id=CoedgeId(format!("{}/cap-use/{i}",section.0));
         if g.coedges.contains_key(&id) {return Err(BrepV2Error::DuplicateId(TopologyId::Coedge(id)));}
     }
-    clip_half(body,&g,body.id.clone(),&kept,&crossings,&section,t,Some(&on),Some(cut))
+    clip_half(body,&g,body.id.clone(),&kept,&crossings,&section,t,Some(&on),Some(cut),&BTreeMap::new())
 }
 
 #[cfg(test)]
