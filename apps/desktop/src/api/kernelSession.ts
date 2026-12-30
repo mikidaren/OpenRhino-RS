@@ -208,7 +208,7 @@ export function createKernelSessionTransport(documentId: string): KernelSessionT
 
   function exchange(input: string): Promise<string> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => stop(fail("kernelTimeout")), 30_000);
+      const timer = setTimeout(() => { abandon?.(); stop(fail("kernelTimeout")); }, 30_000);
       let abandon: (() => void) | undefined;
       const pending: Pending = {
         accept(output) {

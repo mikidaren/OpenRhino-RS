@@ -36,10 +36,18 @@ function parseHeader(input: string): Header | undefined {
       if(typeof feature?.type!=="string" || typeof feature.bodyId!=="string" || !feature.bodyId.trim())return;
       const {type,bodyId}=feature;
       let surface:SurfacePreparationTargetV2={type,bodyId,...(feature.authored===true?{authored:true}:{})};
-      if(isProjectPullFeatureV2(type)&&feature.batch!==undefined){
-        const {layer,objectIds}=feature.batch??{};
-        if(typeof layer!=="string"||!Array.isArray(objectIds)||!objectIds.every(id=>typeof id==="string"))return;
-        surface={type,bodyId,batch:{layer,objectIds}};
+      if(isProjectPullFeatureV2(type)){
+        if(type==="project_curve"){
+          const direction=(feature as {direction?:unknown}).direction;
+          if(!direction||typeof direction!=="object"||Array.isArray(direction)||
+              !Number.isFinite((direction as {x?:unknown}).x)||!Number.isFinite((direction as {y?:unknown}).y)||
+              !Number.isFinite((direction as {z?:unknown}).z))return;
+        }
+        if(feature.batch!==undefined){
+          const {layer,objectIds}=feature.batch??{};
+          if(typeof layer!=="string"||!Array.isArray(objectIds)||!objectIds.every(id=>typeof id==="string"))return;
+          surface={type,bodyId,batch:{layer,objectIds}};
+        }
       }
       if(type==="curve_points"){
         const {mode,degree,closed,points}=feature;
@@ -86,8 +94,8 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
     warmupPromise = undefined;
     for (const p of deliveries.values()) p.unavailable();
     worker?.terminate();
+    worker = undefined;
   }
-
   function webWorker() {
     if (!worker) {
       worker = makeWorker();

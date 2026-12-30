@@ -40,13 +40,14 @@ export function createPaneCameras(
 ): Map<CameraPreset, PaneState> {
   const panes = new Map<CameraPreset, PaneState>();
   const startCenter = new THREE.Vector3(0, 0, 10);
+  const startAspectSafe = Number.isFinite(startAspect) && startAspect > 0 ? startAspect : 1;
   for (const preset of CAMERA_PRESETS.map((p) => p.id)) {
     let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
     if (preset === "perspective") {
-      camera = new THREE.PerspectiveCamera(45, startAspect, 0.1, 5000);
+      camera = new THREE.PerspectiveCamera(45, startAspectSafe, 0.1, 5000);
     } else {
       camera = new THREE.OrthographicCamera(
-        -50 * startAspect, 50 * startAspect, 50, -50, 0.1, 5000,
+        -50 * startAspectSafe, 50 * startAspectSafe, 50, -50, 0.1, 5000,
       );
     }
     camera.up.copy(presetUp(preset));
@@ -102,14 +103,15 @@ export function applyOrthoFrustum(
   resetZoom = false,
 ): void {
   if (!(pane.camera instanceof THREE.OrthographicCamera)) return;
-  const a = Math.max(aspect, 0.0001);
-  const halfH = pane.viewHeight / 2;
+  const a = Number.isFinite(aspect) ? Math.max(aspect, 0.0001) : 0.0001;
+  const vh = Number.isFinite(pane.viewHeight) && pane.viewHeight > 0 ? pane.viewHeight : 100;
+  const halfH = vh / 2;
   const halfW = halfH * a;
   pane.camera.left = -halfW;
   pane.camera.right = halfW;
   pane.camera.top = halfH;
   pane.camera.bottom = -halfH;
-  if (resetZoom) pane.camera.zoom = 1;
+  if (resetZoom || !Number.isFinite(pane.camera.zoom) || pane.camera.zoom <= 0) pane.camera.zoom = 1;
   pane.camera.updateProjectionMatrix();
 }
 
@@ -121,9 +123,11 @@ export function syncPaneCameraSizes(
 ): void {
   panes.forEach((pane) => {
     const rect = paneRectForPreset(pane.preset, containerW, containerH);
-    const aspect = rect.width / Math.max(1, rect.height);
+    const w = Number.isFinite(rect.width) ? rect.width : 0;
+    const h = Number.isFinite(rect.height) ? rect.height : 0;
+    const aspect = w / Math.max(1, h);
     if (pane.camera instanceof THREE.PerspectiveCamera) {
-      pane.camera.aspect = aspect;
+      pane.camera.aspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
       pane.camera.updateProjectionMatrix();
     } else {
       applyOrthoFrustum(pane, aspect);
@@ -143,6 +147,9 @@ export function fitCameraToBounds(
   fit: "default" | "import" = "default",
 ): void {
   const camera = pane.camera;
+  if (!box || box.isEmpty()) return;
+  const boxCoords = [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z];
+  if (!boxCoords.every(Number.isFinite)) return;
   let dir: THREE.Vector3;
   if (usePresetDir) {
     dir = presetDirection(pane.preset);
@@ -152,8 +159,9 @@ export function fitCameraToBounds(
     dir = cur.lengthSq() > 0.0001 ? cur.normalize() : presetDirection(pane.preset);
   }
   const center = box.getCenter(new THREE.Vector3());
+  if (![center.x, center.y, center.z].every(Number.isFinite)) return;
   const sphere = box.getBoundingSphere(new THREE.Sphere());
-  const radius = Math.max(sphere.radius, 1);
+  const radius = Math.max(Number.isFinite(sphere.radius) ? sphere.radius : 0, 1);
   pane.target.copy(center);
   // A fitted CAD or survey-scale drawing may span millions of source units.
   // Fixed 2 km orbit distance / 200x orthographic zoom made its first fit
@@ -171,21 +179,26 @@ export function fitCameraToBounds(
   };
 
   if (camera instanceof THREE.PerspectiveCamera) {
-    const aspect = camera.aspect > 0 ? camera.aspect : 1;
-    const halfV = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const aspect = Number.isFinite(camera.aspect) && camera.aspect > 0 ? camera.aspect : 1;
+    const halfV = THREE.MathUtils.degToRad(Number.isFinite(camera.fov) ? camera.fov : 45) / 2;
+    if (!Number.isFinite(halfV) || halfV <= 0) return;
     const halfH = Math.atan(Math.tan(halfV) * aspect);
     const halfEff = Math.min(halfV, halfH);
+    if (!Number.isFinite(halfEff) || halfEff <= 0) return;
     // The 18 m scene overview leaves small imported components almost
     // invisible. Fit their actual extent, except for a point with no scale.
     const detail = fit === "import" && sphere.radius > 0;
     const fitRadius = detail ? sphere.radius : radius;
     const minimum = detail ? Math.max(pane.controls.minDistance, fitRadius + camera.near * 1.08) : 18;
-    const dist = Math.max((fitRadius / Math.sin(halfEff)) * 1.08, minimum);
+    const sinEff = Math.sin(halfEff);
+    if (!Number.isFinite(sinEff) || sinEff <= 0) return;
+    const dist = Math.max((fitRadius / sinEff) * 1.08, minimum);
     navigationExtent(dist);
     camera.position.copy(center).addScaledVector(dir, dist);
   } else {
-    const aspect = Math.max(orthoAspect, 0.0001);
+    const aspect = Number.isFinite(orthoAspect) && orthoAspect > 0 ? Math.max(orthoAspect, 0.0001) : 1;
     const halfH = Math.max(radius, radius / aspect) * 1.08;
+    if (!Number.isFinite(halfH) || halfH <= 0) return;
     pane.viewHeight = Math.max(halfH * 2, 2);
     const dist = Math.max(250, radius * 4 + 50);
     navigationExtent(dist);
@@ -218,7 +231,7 @@ export function orbitDeltaAngles(
   viewportHeightPx: number,
   rotateSpeed = 0.85,
 ): { theta: number; phi: number } {
-  const h = Math.max(1, viewportHeightPx);
+  const h = Number.isFinite(viewportHeightPx) && viewportHeightPx > 0 ? Math.max(1, viewportHeightPx) : 1;
   return {
     theta: -((2 * Math.PI * deltaX) / h) * rotateSpeed,
     phi: -((2 * Math.PI * deltaY) / h) * rotateSpeed,
@@ -234,6 +247,7 @@ export function applyOrbitSphericalDelta(
   rotateSpeed = 0.85,
 ): void {
   const offset = camera.position.clone().sub(target);
+  if (![camera.position.x,camera.position.y,camera.position.z,target.x,target.y,target.z].every(Number.isFinite)) return;
   if (offset.lengthSq() < 1e-12) return;
   const spherical = new THREE.Spherical().setFromVector3(offset);
   const { theta, phi } = orbitDeltaAngles(deltaX, deltaY, viewportHeightPx, rotateSpeed);
@@ -254,13 +268,20 @@ export function panCameraByDelta(
   viewportHeightPx: number,
   panSpeed = 0.9,
 ): void {
-  const h = Math.max(1, viewportHeightPx);
+  const h = Number.isFinite(viewportHeightPx) && viewportHeightPx > 0 ? viewportHeightPx : 1;
+  const hSafe = Math.max(1, h);
   let worldPerPixel: number;
   if (camera instanceof THREE.PerspectiveCamera) {
     const dist = camera.position.distanceTo(target);
-    worldPerPixel = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / h;
+    if (!Number.isFinite(dist) || dist < 1e-12) return;
+    const fov = Number.isFinite(camera.fov) ? camera.fov : 45;
+    worldPerPixel = (2 * dist * Math.tan(THREE.MathUtils.degToRad(fov) / 2)) / hSafe;
+    if (!Number.isFinite(worldPerPixel)) return;
   } else {
-    worldPerPixel = (camera.top - camera.bottom) / Math.max(camera.zoom, 1e-6) / h;
+    const span = Number.isFinite(camera.top) && Number.isFinite(camera.bottom) ? camera.top - camera.bottom : 0;
+    const zoom = Number.isFinite(camera.zoom) && camera.zoom > 0 ? camera.zoom : 1;
+    worldPerPixel = span / Math.max(zoom, 1e-6) / hSafe;
+    if (!Number.isFinite(worldPerPixel)) return;
   }
   camera.updateMatrixWorld();
   const e = camera.matrixWorld.elements;
@@ -290,16 +311,24 @@ export function zoomTowardCursor(
   maxZoom = 200,
 ): void {
   if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return;
+  if (![target.x,target.y,target.z,anchor.x,anchor.y,anchor.z].every(Number.isFinite)) return;
+  const mn = Number.isFinite(minZoom) && minZoom > 0 ? minZoom : 0.02;
+  const mx = Number.isFinite(maxZoom) && maxZoom > mn ? maxZoom : 200;
   const newTarget = anchor.clone().add(target.clone().sub(anchor).multiplyScalar(factor));
+  if (!newTarget.toArray().every(Number.isFinite)) return;
   if (camera instanceof THREE.PerspectiveCamera) {
+    if (![camera.position.x,camera.position.y,camera.position.z].every(Number.isFinite)) return;
     const offset = camera.position.clone().sub(target).multiplyScalar(factor);
+    if (!offset.toArray().every(Number.isFinite)) return;
     camera.position.copy(newTarget).add(offset);
   } else {
-    camera.zoom = THREE.MathUtils.clamp(camera.zoom / factor, minZoom, maxZoom);
+    const z = Number.isFinite(camera.zoom) && camera.zoom > 0 ? camera.zoom : 1;
+    camera.zoom = THREE.MathUtils.clamp(z / factor, mn, mx);
+    if (!Number.isFinite(camera.zoom) || camera.zoom <= 0) camera.zoom = 1;
     camera.updateProjectionMatrix();
   }
   target.copy(newTarget);
-  camera.lookAt(target);
+  if (camera.position.distanceTo(target) > 1e-12) camera.lookAt(target);
 }
 
 /**
@@ -313,15 +342,21 @@ export function dollyPaneByDragDelta(pane: PaneState, dy: number): void {
   if (camera instanceof THREE.PerspectiveCamera) {
     const offset = camera.position.clone().sub(pane.target);
     const dist = offset.length();
-    if (dist > 0.001) {
+    if (dist > 0.001 && Number.isFinite(dist)) {
       const factor = THREE.MathUtils.clamp(Math.exp(dy * 0.005), 0.5, 2);
-      const next = THREE.MathUtils.clamp(dist * factor, pane.controls.minDistance || 0.5, pane.controls.maxDistance || 2000);
+      const minD = Number.isFinite(pane.controls.minDistance) && pane.controls.minDistance > 0 ? pane.controls.minDistance : 0.5;
+      const maxD = Number.isFinite(pane.controls.maxDistance) && pane.controls.maxDistance > minD ? pane.controls.maxDistance : 2000;
+      const next = THREE.MathUtils.clamp(dist * factor, minD, maxD);
       camera.position.copy(pane.target).addScaledVector(offset.normalize(), next);
       camera.lookAt(pane.target);
       pane.controls.target.copy(pane.target);
     }
   } else {
-    camera.zoom = THREE.MathUtils.clamp(camera.zoom * Math.exp(-dy * 0.005), pane.controls.minZoom || 0.02, pane.controls.maxZoom || 200);
+    const minZ = Number.isFinite(pane.controls.minZoom) && pane.controls.minZoom > 0 ? pane.controls.minZoom : 0.02;
+    const maxZ = Number.isFinite(pane.controls.maxZoom) && pane.controls.maxZoom > minZ ? pane.controls.maxZoom : 200;
+    const z = Number.isFinite(camera.zoom) && camera.zoom > 0 ? camera.zoom : 1;
+    camera.zoom = THREE.MathUtils.clamp(z * Math.exp(-dy * 0.005), minZ, maxZ);
+    if (!Number.isFinite(camera.zoom) || camera.zoom <= 0) camera.zoom = 1;
     camera.updateProjectionMatrix();
   }
 }
@@ -333,8 +368,8 @@ export function clientToPaneNdc(
   containerRect: { left: number; top: number; width: number; height: number },
   pane: PaneRect,
 ): THREE.Vector2 | null {
-  if (containerRect.width === 0 || containerRect.height === 0) return null;
-  if (pane.width === 0 || pane.height === 0) return null;
+  if (!Number.isFinite(containerRect.width) || !Number.isFinite(containerRect.height) || containerRect.width <= 0 || containerRect.height <= 0) return null;
+  if (!Number.isFinite(pane.width) || !Number.isFinite(pane.height) || pane.width <= 0 || pane.height <= 0) return null;
   const x = clientX - containerRect.left - pane.left;
   const y = clientY - containerRect.top - pane.top;
   return new THREE.Vector2((x / pane.width) * 2 - 1, -(y / pane.height) * 2 + 1);

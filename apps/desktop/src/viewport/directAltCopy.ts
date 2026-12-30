@@ -13,9 +13,18 @@ export function installDirectAltCopy(host:PointerFlowHost,wrap:HTMLDivElement) {
     plane:THREE.Plane;cameraKey:string;snapshot:ReturnType<typeof buildGumballSnapshot>;moved:boolean}|undefined;
   let cue:HTMLSpanElement|undefined;
   const invalidate=()=>host.invalidateDirectAltCopy?.();
+  const finiteDelta=(delta:any)=>{
+    if(!delta)return true;
+    const nums=[... (delta.translate||[]), ...(delta.rotateDeg||[]), ...(delta.scale||[]), ...(delta.pivot||[])];
+    if(Array.isArray(delta.scaleMatrix))nums.push(...delta.scaleMatrix);
+    if(Array.isArray(delta.worldRotationQuaternion))nums.push(...delta.worldRotationQuaternion);
+    return nums.every((n:any)=>typeof n==="number" && Number.isFinite(n));
+  };
   const clear=()=>{
     if(!active)return;
-    preview.clear();cue?.remove();cue=undefined;active=undefined;invalidate();
+    try{preview.clear();}catch{}
+    try{cue?.remove();}catch{}
+    cue=undefined;active=undefined;invalidate();
   };
   function down(event:PointerEvent){
     const cb=host.callbacksRef.current.onBeginDirectOrdinaryCopy;
@@ -26,15 +35,21 @@ export function installDirectAltCopy(host:PointerFlowHost,wrap:HTMLDivElement) {
     const {startedOnMeshId:m,startedOnCurveId:c}=press;
     const mesh=(press.pickedMeshDistance??Infinity)<=(press.pickedCurveDistance??Infinity);
     const id=mesh?m:c,d=mesh?press.pickedMeshDistance:press.pickedCurveDistance;
-    if(!id||d===undefined||!Number.isFinite(d))return;
+    if(!id||typeof id!=="string"||d===undefined||!Number.isFinite(d))return;
     const ray=host.modelRayAt(press.startX,press.startY,press.pane), camera=host.panesRef.current.get(press.pane)?.camera;
     const lease=cb(id);
-    if(!ray||!camera||!lease)return;
-    const ids=new Set(lease.ids),pickedMeshes=host.recordsRef.current.filter(r=>ids.has(r.id));
+    if(!ray||!ray.ray||!camera||!lease||!Array.isArray(lease.ids))return;
+    const ids=new Set(lease.ids);
+    if(ids.size===0)return;
+    const pickedMeshes=host.recordsRef.current.filter(r=>ids.has(r.id));
     const pickedCurves=host.curveRecordsRef.current.filter(r=>ids.has(r.id));
     if(pickedMeshes.length+pickedCurves.length!==ids.size)return;
     const base=ray.ray.at(d,new THREE.Vector3());
-    const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()),base);
+    if(!base||!Number.isFinite(base.x+base.y+base.z))return;
+    const normal=camera.getWorldDirection(new THREE.Vector3());
+    if(!normal||!Number.isFinite(normal.x+normal.y+normal.z)||normal.lengthSq()===0)return;
+    const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(normal,base);
+    if(!plane||!Number.isFinite(plane.normal.x+plane.normal.y+plane.normal.z+plane.constant))return;
     pivot.position.copy(base);
     active={press,pointerId:event.pointerId,lease,plane,cameraKey:host.pickCameraKey(press.pane),
       snapshot:buildGumballSnapshot({mode:"translate",pivot,pickedMeshes,pickedCurves}),moved:false};
@@ -47,16 +62,17 @@ export function installDirectAltCopy(host:PointerFlowHost,wrap:HTMLDivElement) {
     }
     if(!g.moved&&Math.hypot(event.clientX-g.press.startX,event.clientY-g.press.startY)<5)return false;
     const ray=host.modelRayAt(event.clientX,event.clientY,g.press.pane);
-    const point=ray?.ray.intersectPlane(g.plane,new THREE.Vector3());
-    if(!point)return true;
+    const point=ray?.ray?.intersectPlane?.(g.plane,new THREE.Vector3());
+    if(!point||!Number.isFinite(point.x+point.y+point.z))return true;
     pivot.position.copy(point);
-    preview.show(pivot,g.snapshot);g.moved=true;
+    try{preview.show(pivot,g.snapshot);}catch{}
+    g.moved=true;
     if(!cue){
       cue=document.createElement("span");cue.textContent="+";cue.setAttribute("aria-hidden","true");
       cue.style.cssText="position:fixed;z-index:50;pointer-events:none;color:white;background:#216aba;border-radius:10px;padding:0 5px;font-weight:700";
-      wrap.append(cue);
+      try{wrap.append(cue);}catch{}
     }
-    cue.style.left=event.clientX+10+"px";cue.style.top=event.clientY+8+"px";
+    if(cue){cue.style.left=event.clientX+10+"px";cue.style.top=event.clientY+8+"px";}
     invalidate();return true;
   }
   function finish(event:PointerEvent,cancelled:boolean) {
@@ -69,14 +85,14 @@ export function installDirectAltCopy(host:PointerFlowHost,wrap:HTMLDivElement) {
     clear();
     if(consumed) {
       host.pointerOwner.end("canvas",event.pointerId);host.downInfoRef.current=null;
-      if(delta)g.lease.commit(delta);
+      if(delta && finiteDelta(delta))g.lease.commit(delta);
     }
     return consumed;
   }
   function cancel() {
     const g=active;
     if(!g)return;
-    clear(); host.pointerOwner.end("canvas",g.pointerId);host.downInfoRef.current=null;
+    clear(); try{host.pointerOwner.end("canvas",g.pointerId);}catch{};host.downInfoRef.current=null;
   }
   return {down,move,finish,cancel};
 }

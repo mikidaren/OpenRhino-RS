@@ -8,6 +8,7 @@ export type SurfacePreparationTargetV2=Readonly<{
 }> & ExactInterpolationOptionsV2;
 
 function matchesPointCurve(feature:SurfacePreparationTargetV2, command:Record<string,unknown>):boolean {
+  if(!feature.points||!Array.isArray(feature.points)||!feature.points.every(p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)))return false;
   const {degree,knots,controls,closed}=command;
   if(command.type!=="nurbs_curve" || command.id!==feature.bodyId || closed!==feature.closed ||
       typeof closed!=="boolean" || typeof degree!=="number" || !Number.isSafeInteger(degree) ||
@@ -51,7 +52,12 @@ function matchesSpiral(feature:SurfacePreparationTargetV2, command:Record<string
  * Capped extrusion is a strict B-rep archive; its body ID is inside that archive. */
 export function matchesSurfacePreparationV2(feature:SurfacePreparationTargetV2,command:Record<string,unknown>|undefined):
   command is Record<string,unknown> {
-  if(!command)return false;
+  if(!feature||typeof feature!=="object"||Array.isArray(feature))return false;
+  const fp=Object.getPrototypeOf(feature);
+  if(fp!==Object.prototype&&fp!==null)return false;
+  if(!command||typeof command!=="object"||Array.isArray(command))return false;
+  const cp=Object.getPrototypeOf(command);
+  if(cp!==Object.prototype&&cp!==null)return false;
   if(isProjectPullFeatureV2(feature.type))return matchesProjectionPreparationV2(feature.bodyId,feature.batch,command);
   if(feature.type==="curve_points")return matchesPointCurve(feature,command);
   if(feature.type==="open_interp_curve")return matchesOpenInterpPreparationV2(feature,command);

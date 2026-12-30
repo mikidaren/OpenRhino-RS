@@ -44,7 +44,7 @@ export interface ContainerElement {
 }
 
 export function containerSize(el: ContainerElement | null | undefined): { w: number; h: number } {
-  return { w: el?.clientWidth || 1, h: el?.clientHeight || 1 };
+  return { w: Math.max(1, Number.isFinite(el?.clientWidth) ? el!.clientWidth : 1) || 1, h: Math.max(1, Number.isFinite(el?.clientHeight) ? el!.clientHeight : 1) || 1 };
 }
 
 export function paneRectForPreset(
@@ -56,7 +56,10 @@ export function paneRectForPreset(
 ): PaneRect {
   if(layout==="4view"&&surface!==undefined){
     if(!surface)return {left:0,top:0,width:0,height:0};
-    const {rect,width,height}=surface,area=quadPanePixels(width,height,preset);
+    const {rect,width,height}=surface;
+    if(!Number.isFinite(width)||width<=0||!Number.isFinite(height)||height<=0||!Number.isFinite(rect?.width)||!Number.isFinite(rect?.height))return {left:0,top:0,width:0,height:0};
+    const area=quadPanePixels(width,height,preset);
+    if(!area||![area.x,area.y,area.width,area.height].every(Number.isFinite))return {left:0,top:0,width:0,height:0};
     return {left:rect.left+area.x/width*rect.width,top:rect.top+(height-area.y-area.height)/height*rect.height,
       width:area.width/width*rect.width,height:area.height/height*rect.height};
   }
@@ -76,7 +79,7 @@ export function paneAtClient(
   surface?:ViewportSurface|null,
 ): CameraPreset | null {
   if (!rect) return null;
-  if (rect.width === 0 || rect.height === 0) return null;
+  if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) return null;
   const x = clientX - rect.left;
   const y = clientY - rect.top;
   if (x < 0 || y < 0 || x >= rect.width || y >= rect.height) return null;
@@ -107,7 +110,7 @@ export function ndcForClient(
   surface?:ViewportSurface|null,
 ): THREE.Vector2 | null {
   if (!rect) return null;
-  if (rect.width === 0 || rect.height === 0) return null;
+  if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) return null;
   const pane = paneRectForPreset(layout, preset, rect.width, rect.height,surface);
   return clientToPaneNdc(clientX, clientY, rect, pane);
 }
@@ -138,11 +141,12 @@ export function computeModelBox(
   exactBounds: THREE.Box3 | null = null,
 ): THREE.Box3 | null {
   const box = model?.children.length ? new THREE.Box3().setFromObject(model) : new THREE.Box3();
-  if (includeReferences && cadBounds) box.union(cadBounds);
-  if (exactBounds && !exactBounds.isEmpty() &&
-      [exactBounds.min.x, exactBounds.min.y, exactBounds.min.z, exactBounds.max.x, exactBounds.max.y, exactBounds.max.z].every(Number.isFinite)) {
-    box.union(exactBounds);
-  }
+  const finiteBox = (b: THREE.Box3 | null | undefined) =>
+    !!b && !b.isEmpty() && [b.min.x,b.min.y,b.min.z,b.max.x,b.max.y,b.max.z].every(Number.isFinite);
+  if (includeReferences && finiteBox(cadBounds)) box.union(cadBounds!);
+  if (finiteBox(exactBounds)) box.union(exactBounds!);
+  const coords = [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z];
+  if (!coords.every(Number.isFinite)) return null;
   return box.isEmpty() ? null : box;
 }
 
@@ -166,8 +170,11 @@ export function computeSelectedBox(sources: SelectionBoxSources): THREE.Box3 | n
   const union = new THREE.Box3();
   let found = false;
   const include = (rec: BoxRecordLike) => {
+    if (!rec?.box || !rec?.object) return;
     rec.object.updateWorldMatrix(true, false);
     const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
+    const coords = [b.min.x,b.min.y,b.min.z,b.max.x,b.max.y,b.max.z];
+    if (!coords.every(Number.isFinite) || b.isEmpty()) return;
     if (!found) union.copy(b);
     else union.union(b);
     found = true;
