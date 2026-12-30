@@ -370,6 +370,12 @@ pub fn spline_area_bounds(
                             total = total.plus(bounded_rational_canopy_area(&exact, share)?);
                             continue;
                         }
+                        if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 3, 4) {
+                            total = total.plus(super::area_integrals::bounded_rational_cubic_ruled_area(
+                                s, share,
+                            )?);
+                            continue;
+                        }
                     }
                     if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 2, 3)
                         && ((b.faces.len() == 1

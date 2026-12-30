@@ -522,6 +522,38 @@ fn gordon_positive_product(
     )
 }
 
+// Each stored numerator hat must be cardinal at the section stations,
+// but the hats together must also reproduce the shared denominator.
+// Without the latter, translating the working origin changes the interior
+// by a bubble which vanishes on all the selected sections.
+fn partitioned_numerator_hats(basis: &Basis, stations: &[f64]) -> Vec<Vec<f64>> {
+    let mut hats = basis
+        .hats
+        .iter()
+        .zip(stations)
+        .map(|(hat, &t)| {
+            let w = basis.weight_at(t);
+            hat.iter().map(|&h| h * w).collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    for (k, &w) in basis.weights.iter().enumerate() {
+        if hats.len() == 3 {
+            // The middle station is fixed under reversal. The residual
+            // is zero at all nodes, so no authored curve is changed.
+            hats[1][k] = w - (hats[0][k] + hats[2][k]);
+        } else {
+            // In this single-span route there are 2 or 4 stations here.
+            // Equal dyadic shares give neither boundary preferential weight.
+            let residual = (w - hats.iter().map(|hat| hat[k]).sum::<f64>())
+                / hats.len() as f64;
+            for hat in &mut hats {
+                hat[k] += residual;
+            }
+        }
+    }
+    hats
+}
+
 fn tensor(
     u: Basis,
     v: Basis,
@@ -537,6 +569,8 @@ fn tensor(
         .ok_or_else(|| network("The shared tensor basis exceeds 65,536 control points."))?;
     let w_at_u = us.iter().map(|&t| u.weight_at(t)).collect::<Vec<_>>();
     let w_at_v = vs.iter().map(|&t| v.weight_at(t)).collect::<Vec<_>>();
+    let product_hats = certify_product
+        .then(|| (partitioned_numerator_hats(&u, us), partitioned_numerator_hats(&v, vs)));
     // Cardinal lofts of homogeneous numerator coefficients minus the
     // matching homogeneous intersection grid. Use a separable denominator
     // from the two native bases; no Greville geometry is fit or substituted.
@@ -545,15 +579,27 @@ fn tensor(
         let mut mid = vec![Vec3::zero(); vs.len()];
         for (i, row) in grid.iter().enumerate() {
             for (j, p) in row.iter().enumerate() {
-                mid[i] = mid[i] + *p * (u.hats[j][k] * w_at_u[j]);
+                let h = product_hats.as_ref().map_or_else(
+                    || u.hats[j][k] * w_at_u[j],
+                    |(u, _)| u[j][k],
+                );
+                mid[i] = mid[i] + *p * h;
             }
         }
         for (l, wv) in v.weights.iter().enumerate() {
             let from_u = u.curves.iter().enumerate().fold(Vec3::zero(), |p, (i, c)| {
-                p + (c.control_points[k].pos * *wu - mid[i]) * (v.hats[i][l] * w_at_v[i])
+                let h = product_hats.as_ref().map_or_else(
+                    || v.hats[i][l] * w_at_v[i],
+                    |(_, v)| v[i][l],
+                );
+                p + (c.control_points[k].pos * *wu - mid[i]) * h
             });
             let from_v = v.curves.iter().enumerate().fold(Vec3::zero(), |p, (j, c)| {
-                p + c.control_points[l].pos * (*wv * u.hats[j][k] * w_at_u[j])
+                let h = product_hats.as_ref().map_or_else(
+                    || *wv * u.hats[j][k] * w_at_u[j],
+                    |(u, _)| *wv * u[j][k],
+                );
+                p + c.control_points[l].pos * h
             });
             let weight = wu * wv;
             cp.push(ControlPoint::new((from_u + from_v) * (1. / weight), weight));

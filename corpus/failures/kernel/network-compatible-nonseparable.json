@@ -5,7 +5,7 @@
     "error": "Preview/commit/cold reports success but misses the six compatible authored rational sections by 4.990 mm",
     "evidence": "p3b-freeform-independent-baseline-native.json and Decimal oracle"
   },
-  "oracle": "Exact rational Gordon source traces proved by Fraction products; independently integrate complete shape by converged 16/32/64 tensor Gauss. Product charts need not equal authored edge coefficient gauges; the dedicated native oracle checks the full sections and actual output edge masters.",
+  "oracle": "Exact Fraction product Gordon with partition of unity: the middle numerator hat in each three-station family is the common denominator minus its two boundary hats. Independently integrate the resulting complete patch by converged tensor Gauss. The previous arbitrarily anchored construction had a different interior while preserving the same six traces. Product charts need not equal authored edge coefficient gauges; the dedicated native oracle checks the full sections and actual output edge masters.",
   "commands": [
     {
       "type": "nurbs_curve",
@@ -231,11 +231,11 @@
   ],
   "expected_open_sheet": {
     "body_id": "out_1",
-    "area": 35.47327180081889,
+    "area": 35.47327185141322,
     "centroid": {
-      "x": 3503.9995038203033,
-      "y": -2177.553345223959,
-      "z": 44.34025187698718
+      "x": 3503.9995038010848,
+      "y": -2177.5533451775996,
+      "z": 44.34025207876218
     },
     "euler": 1,
     "vertices": 4,

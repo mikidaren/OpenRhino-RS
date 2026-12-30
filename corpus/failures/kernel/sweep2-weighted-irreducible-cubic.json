@@ -1,5 +1,5 @@
 {
-  "status": "open",
+  "status": "fixed",
   "baseline": {
     "error": "unsupported geometry for validate: NURBS patch requires a global regularity proof",
     "checkpoint_unchanged": true

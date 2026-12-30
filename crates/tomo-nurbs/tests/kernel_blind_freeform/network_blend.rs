@@ -443,3 +443,105 @@ fn rotated_weighted_blend_matches_oriented_seam_jets_for_nonunit_bulge() {
         }
     }
 }
+
+// The six different positive weight profiles require the product route.
+// Compare physical charts rather than requiring a particular UV orientation.
+#[test]
+fn nonseparable_network_reordering_swapping_and_affine_inputs_preserve_the_interior() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../corpus/failures/kernel/network-compatible-nonseparable.json"
+    ))
+    .unwrap();
+    let setup = fixture["commands"].as_array().unwrap();
+    let datum = Vec3::new(3500.375, -2180.125, 42.625);
+    // Not rigid: two scales, two shears, and a translation. The dyadic
+    // coefficients and nearby datum keep rounding below the old budget.
+    let affine_vector = |p: Vec3| Vec3::new(1.25 * p.x + 0.25 * p.y, 0.75 * p.y, p.z + 0.125 * p.x);
+    let affine_point = |p: Vec3| {
+        datum + Vec3::new(8., -4., 2.) + affine_vector(p - datum)
+    };
+    let run = |a: [&str; 3], b: [&str; 3], reverse: bool, transform: bool| {
+        let mut s = KernelSessionV2::new("partitioned-positive-product").unwrap();
+        for row in &setup[..6] {
+            let mut cmd: Cmd = serde_json::from_value(row.clone()).unwrap();
+            let Cmd::NurbsCurve { controls, .. } = &mut cmd else {
+                panic!("expected an authored rational section");
+            };
+            if reverse {
+                // These one-span clamped charts keep their same knot interval.
+                controls.reverse();
+            }
+            if transform {
+                for c in controls {
+                    let p = affine_point(Vec3::new(c[0], c[1], c[2]));
+                    c[0] = p.x;
+                    c[1] = p.y;
+                    c[2] = p.z;
+                }
+            }
+            s.execute(cmd).unwrap();
+        }
+        let ids = ["u0", "u1", "u2", "v0", "v1", "v2"].map(id);
+        let sources = ids.each_ref().map(|name| s.entity(name).unwrap().clone());
+        let out = preview_and_commit(&mut s, exact_op(network(&a, &b), "product"), "product_1");
+        let cold = KernelSessionV2::import_checkpoint_json(
+            "partitioned-cold",
+            &s.export_checkpoint_json().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cold.body(&id("product_1")).unwrap(), &out);
+        for (name, source) in ids.iter().zip(&sources) {
+            assert_eq!(cold.entity(name).unwrap(), source);
+        }
+        let patch = surface(&out);
+        assert_eq!((patch.degree_u, patch.degree_v), (6, 6));
+        assert!(patch.control_points.iter().all(|p| p.weight > 0.));
+        out
+    };
+
+    let original = run(["u1", "u2", "u0"], ["v2", "v0", "v1"], false, false);
+    let tight = |a: Vec3, b: Vec3| {
+        assert!(a.distance(b) <= 2e-8, "{a:?} != {b:?}");
+    };
+    let eval = |b: &BrepBodyV2, u, v| {
+        b.placement.world_point(surface(b).evaluate(u, v)).unwrap()
+    };
+    // Exact Fraction, not the old fixture-datum or first-source construction.
+    tight(eval(&original, 0.5, 0.5), Vec3::new(3504., -2177.5625, 44.339286377414815));
+
+    for (a, b, reverse, transform) in [
+        (["u0", "u2", "u1"], ["v1", "v2", "v0"], false, false),
+        (["v0", "v1", "v2"], ["u2", "u0", "u1"], true, false),
+        (["v1", "v2", "v0"], ["u0", "u1", "u2"], true, true),
+    ] {
+        let candidate = run(a, b, reverse, transform);
+        let map_point = |p| if transform { affine_point(p) } else { p };
+        let map_vector = |p| if transform { affine_vector(p) } else { p };
+        let corners = [[0., 0.], [1., 0.], [0., 1.], [1., 1.]];
+        let [start, end_u, end_v, end] = corners.map(|[u, v]| {
+            let world = map_point(eval(&original, u, v));
+            let param = corners
+                .iter()
+                .find(|&&[p, q]| eval(&candidate, p, q).distance(world) <= 2e-8)
+                .unwrap();
+            *param
+        });
+        let du = [end_u[0] - start[0], end_u[1] - start[1]];
+        let dv = [end_v[0] - start[0], end_v[1] - start[1]];
+        assert_eq!(du[0] * dv[0] + du[1] * dv[1], 0.);
+        assert_eq!(end, [start[0] + du[0] + dv[0], start[1] + du[1] + dv[1]]);
+        for i in 0..=16 {
+            for j in 0..=16 {
+                let (u, v) = (f64::from(i) / 16., f64::from(j) / 16.);
+                let (q, r) = (start[0] + du[0] * u + dv[0] * v, start[1] + du[1] * u + dv[1] * v);
+                let (_, su, sv) = surface(&original).derivatives(u, v);
+                let (_, cu, cv) = surface(&candidate).derivatives(q, r);
+                let old_vec = |p| original.placement.world_vector(p).unwrap();
+                let new_vec = |p| candidate.placement.world_vector(p).unwrap();
+                tight(eval(&candidate, q, r), map_point(eval(&original, u, v)));
+                tight(new_vec(cu * du[0] + cv * du[1]), map_vector(old_vec(su)));
+                tight(new_vec(cu * dv[0] + cv * dv[1]), map_vector(old_vec(sv)));
+            }
+        }
+    }
+}
