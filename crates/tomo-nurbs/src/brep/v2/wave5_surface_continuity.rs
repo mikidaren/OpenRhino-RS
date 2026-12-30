@@ -3,7 +3,8 @@
 use crate::basis::{ders_basis_funs, find_span};
 use crate::brep::v2::{
     extra_surface_ops::{build_exact_nurbs_sheet_body, wave5_local_surface}, wave5_surface_rebuild::elevate_curve,
-    BrepBodyV2, BrepV2Error, EdgeId, Orientation, PCurve2D, RigidPlacement, ShellKind, Surface3D,
+    BodyId, BrepBodyV2, BrepV2Error, EdgeId, Orientation, PCurve2D, RigidPlacement, ShellKind,
+    Surface3D,
 };
 use crate::{ControlPoint, NurbsCurve, NurbsSurface};
 use tomo_geom::Vec3;
@@ -353,6 +354,81 @@ fn speed_ratio(a:&NurbsSurface,b:&NurbsSurface)->f64 {
 struct Pair {
     a:NurbsSurface, b:NurbsSurface, ma:Chart, mb:Chart, da:Domain, db:Domain,
     reversed_a:bool,reversed_b:bool, anchor:Vec3, edges_a:[EdgeId;4], edges_b:[EdgeId;4],
+}
+
+/// A rational Hermite ribbon in the common seam chart. Along-seam basis
+/// functions are shared, so each solved endpoint row fixes an entire jet,
+/// not just the values at a strip of sampled locations.
+fn hermite_ribbon(
+    a: &NurbsSurface,
+    b: &NurbsSurface,
+    order: usize,
+    speed: f64,
+) -> Result<NurbsSurface> {
+    let degree = 2 * order + 1;
+    let ja = scale_jet(&jets(a, true, order), 1., speed);
+    let jb = scale_jet(&jets(b, false, order), 1., speed);
+    let attempt = |knots: Vec<f64>| {
+        let rows = knots.len() - degree - 1;
+        let mut controls = Vec::with_capacity(rows * a.num_v);
+        for i in 0..rows {
+            let t = i as f64 / (rows - 1) as f64;
+            for (l, r) in ja[0].iter().zip(&jb[0]) {
+                controls.push(weighted(std::array::from_fn(|k| {
+                    (1. - t) * l[k] + t * r[k]
+                }))?);
+            }
+        }
+        let ribbon = NurbsSurface::new(
+            degree, a.degree_v, knots, a.knots_v.clone(), rows, a.num_v, controls,
+        )?;
+        apply_jet(&apply_jet(&ribbon, false, &ja)?, true, &jb)
+    };
+    let knots = |collar: Option<f64>| {
+        let mut k = vec![0.; degree + 1];
+        if let Some(t) = collar {
+            k.extend(std::iter::repeat_n(t, order));
+            k.extend(std::iter::repeat_n(1. - t, order));
+        }
+        k.extend(std::iter::repeat_n(1., degree + 1));
+        k
+    };
+    if let Ok(ribbon) = attempt(knots(None)) {
+        return Ok(ribbon);
+    }
+
+    // A single Bézier span can require nonpositive interior weights even
+    // when both prescribed endpoint jets have positive denominators. Short
+    // end spans let the affected poles converge to those endpoint weights.
+    // The endpoint speed and acceleration do not change; simple/double
+    // interior knots retain at least C1/C2 throughout the ribbon.
+    for step in 2..=36 {
+        if let Ok(ribbon) = attempt(knots(Some(2f64.powi(-step)))) {
+            return Ok(ribbon);
+        }
+    }
+    Err(invalid("The blend jets exceed the positive-weight precision of this surface."))
+}
+
+pub(super) fn blend_surfaces(
+    a: &BrepBodyV2,
+    b: &BrepBodyV2,
+    id: BodyId,
+    g2: bool,
+    bulge: f64,
+) -> Result<BrepBodyV2> {
+    if !bulge.is_finite() || bulge <= 0. {
+        return Err(invalid("Enter a positive BlendSrf bulge."));
+    }
+    let Pair { a: sa, b: sb, ma, reversed_a, anchor, .. } = pair(a, b, None, None)?;
+    let mut ribbon = transpose(hermite_ribbon(&sa, &sb, if g2 { 2 } else { 1 }, bulge)?);
+    for p in &mut ribbon.control_points {
+        p.pos = p.pos + anchor;
+    }
+    // The ribbon is transposed back to along-edge U; preserve A's winding.
+    let mut out = build_exact_nurbs_sheet_body(id, ribbon, reversed_a ^ !ma.odd())?;
+    out.placement = a.placement;
+    Ok(out)
 }
 
 fn pair(a:&BrepBodyV2,b:&BrepBodyV2,edge_a:Option<&EdgeId>,edge_b:Option<&EdgeId>) -> Result<Pair> {

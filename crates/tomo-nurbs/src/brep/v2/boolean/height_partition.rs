@@ -913,6 +913,11 @@ fn one_roof(b: &BrepBodyV2) -> Option<&NurbsSurface> {
     roof.next().is_none().then_some(s)
 }
 fn local_offset(stock: &BrepBodyV2, tool: &BrepBodyV2) -> R<Vec3> {
+    // A shared authored placement is exactly one common local frame. No
+    // floating inverse or world-axis constraint is needed for its identity.
+    if stock.placement == tool.placement {
+        return Ok(Vec3::zero());
+    }
     let a = stock.placement.frame();
     let b = tool.placement.frame();
     let cardinal = |p: Vec3| {
