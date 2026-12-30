@@ -162,6 +162,17 @@ fn separated_at_owned_edge(
 }
 
 fn pair_separated(b: &BrepBodyV2, a: &Links, left: &Patch, right: &Patch, t: f64) -> Check<()> {
+    // Full linear master/trim identity makes the extrema actual station
+    // values, not uncertain metric approximations. A strictly ordered pair
+    // of endpoint bounds separates the entire finite regions even inside
+    // the fit tolerance (a thin wall behind a blind pocket, for example).
+    if left.exact_cardinal && right.exact_cardinal
+        && (left.hi.x < right.lo.x || right.hi.x < left.lo.x
+            || left.hi.y < right.lo.y || right.hi.y < left.lo.y
+            || left.hi.z < right.lo.z || right.hi.z < left.lo.z)
+    {
+        return Ok(());
+    }
     if left.hi.x + t < right.lo.x
         || right.hi.x + t < left.lo.x
         || left.hi.y + t < right.lo.y

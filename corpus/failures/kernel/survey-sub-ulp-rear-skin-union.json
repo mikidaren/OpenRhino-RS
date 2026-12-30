@@ -1,6 +1,6 @@
 {
-  "status": "open",
-  "reason": "The serialized rotated survey datums leave a real rear skin below both the model tolerance and the input world ULP; do not regularize it away to raise the pass rate.",
+  "status": "fixed",
+  "reason": "Exact support ordering in the authored common chart preserves the real rear-skin relation. The nearest native local station retains 143 local ULPs of positive clearance in the blind Difference; Intersection and Union retain their true clipped-box and protrusion boundaries. No model tolerance change or world-space weld.",
   "baseline": {
     "commit": "d8092c18e689790ddaa7e4666d066d25888f2c5b",
     "seed": "816f33718305/0",

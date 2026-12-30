@@ -980,6 +980,10 @@ pub(super) fn verified_orthogonal_box_void(b: &BrepBodyV2, t: f64) -> bool {
 #[path = "sealed_cardinal_box_void.rs"]
 mod sealed_cardinal_box_void;
 
+pub(super) fn cardinal_outer_box_bounds(b: &BrepBodyV2, t: f64) -> Option<[[f64; 3]; 2]> {
+    sealed_cardinal_box_void::outer_box_bounds(b, t)
+}
+
 pub(super) use sealed_cardinal_box_void::SealedCardinalBoxVoidProof;
 
 /// Bounded native receipt: only two cardinal rectangular shells with exact

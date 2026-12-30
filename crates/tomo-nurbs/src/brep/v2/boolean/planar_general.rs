@@ -1359,6 +1359,12 @@ pub(in crate::brep::v2) fn try_boolean(
     if left.id == right.id || !tol.is_finite() || tol <= 0. {
         return None;
     }
+    // When the complete box supports can be ordered in their authored
+    // common chart, keep the positive clearance. The generic snap lane
+    // cannot distinguish a blind pocket from a through opening here.
+    if let Some(result) = super::aligned_opening::try_boolean(left, right, op, tol) {
+        return Some(result);
+    }
     if !is_closed_planar_linear(left, tol) || !is_closed_planar_linear(right, tol) {
         return None;
     }

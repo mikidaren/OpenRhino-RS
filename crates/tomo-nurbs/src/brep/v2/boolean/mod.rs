@@ -31,5 +31,6 @@ pub(crate) mod height_partition;
 pub(crate) mod level_graph_cylinder;
 pub(crate) mod level_graph_cone;
 pub(crate) mod planar_general;
+mod aligned_opening;
 
 pub(crate) mod oblique_cylinder;
