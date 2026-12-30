@@ -56,7 +56,8 @@ const FALLBACK_COLOR = "#aab6c2";
 const STRUCTURE_PATTERN = /struct|arch|wall|column|beam|core|foundation|slab/i;
 
 /** Normalize `#rgb`, `#rrggbb` or `rgb(r,g,b)` colors to lowercase `#rrggbb`. */
-export function normalizeLayerColor(color: string): string {
+export function normalizeLayerColor(color: unknown): string {
+  if (typeof color !== "string") return FALLBACK_COLOR;
   const v = color.trim().toLowerCase();
   if (/^#[0-9a-f]{6}$/.test(v)) return v;
   if (/^#[0-9a-f]{3}$/.test(v)) {
@@ -72,12 +73,12 @@ export function normalizeLayerColor(color: string): string {
   return FALLBACK_COLOR;
 }
 
-function cleanName(name: string): string {
-  return name.trim();
+function cleanName(name: unknown): string {
+  return typeof name === "string" ? name.trim() : "";
 }
 
-function entryKey(name: string): string {
-  return name.trim().toLowerCase();
+function entryKey(name: unknown): string {
+  return typeof name === "string" ? name.trim().toLowerCase() : "";
 }
 
 /** Deep-copy `layers` into normalized snapshot entries (first name wins). */
@@ -86,8 +87,9 @@ export function snapshotLayers(
 ): LayerStateEntry[] {
   const seen = new Set<string>();
   const out: LayerStateEntry[] = [];
-  for (const layer of layers) {
-    const name = cleanName(layer.name ?? "");
+  for (const layer of layers ?? []) {
+    if (!layer || typeof layer !== "object") continue;
+    const name = cleanName(typeof layer.name === "string" ? layer.name : "");
     if (!name) continue;
     const key = entryKey(name);
     if (seen.has(key)) continue;
@@ -104,70 +106,89 @@ export function snapshotLayers(
 
 /** Build a saved state from the current layers (empty name -> "Layer State"). */
 export function createLayerState(
-  name: string,
-  layers: readonly LayerStateEntry[],
-  createdAt: number = Date.now(),
+  name: unknown,
+  layers: readonly LayerStateEntry[] | null | undefined,
+  createdAt: unknown = Date.now(),
 ): SavedLayerState {
   return {
-    name: cleanName(name) || "Layer State",
-    createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
-    layers: snapshotLayers(layers),
+    name: cleanName(typeof name === "string" ? name : "") || "Layer State",
+    createdAt: typeof createdAt === "number" && Number.isFinite(createdAt) ? createdAt : Date.now(),
+    layers: snapshotLayers(layers ?? []),
   };
 }
 
-function cloneState(state: SavedLayerState): SavedLayerState {
+function cloneState(state: unknown): SavedLayerState {
+  if (!state || typeof state !== "object") {
+    return { name: "Layer State", createdAt: Date.now(), layers: [] };
+  }
+  const s = state as Record<string, unknown>;
   return {
-    name: state.name,
-    createdAt: state.createdAt,
-    layers: state.layers.map((l) => ({ ...l })),
+    name: typeof s["name"] === "string" ? s["name"] : "Layer State",
+    createdAt: typeof s["createdAt"] === "number" && Number.isFinite(s["createdAt"]) ? s["createdAt"] : Date.now(),
+    layers: Array.isArray(s["layers"])
+      ? (s["layers"] as unknown[]).filter((l) => l && typeof l === "object").map((l) => {
+          const e = l as Record<string, unknown>;
+          return {
+            name: typeof e["name"] === "string" ? cleanName(e["name"]) : "",
+            visible: Boolean(e["visible"]),
+            locked: Boolean(e["locked"]),
+            color: normalizeLayerColor(typeof e["color"] === "string" ? e["color"] : ""),
+          };
+        })
+      : [],
   };
 }
 
-function findStateIndex(states: readonly SavedLayerState[], name: string): number {
-  const key = entryKey(name);
-  return states.findIndex((s) => entryKey(s.name) === key);
+function findStateIndex(states: readonly SavedLayerState[] | null | undefined, name: unknown): number {
+  if (!Array.isArray(states)) return -1;
+  const key = entryKey(typeof name === "string" ? name : "");
+  return states.findIndex((s) => s && typeof s === "object" && entryKey((s as SavedLayerState).name) === key);
 }
 
 /** Upsert `state` by (case-insensitive) name; replaces in place or appends. */
 export function saveLayerState(
-  states: readonly SavedLayerState[],
-  state: SavedLayerState,
+  states: readonly SavedLayerState[] | null | undefined,
+  state: unknown,
 ): SavedLayerState[] {
+  const s = (state && typeof state === "object" ? (state as Record<string, unknown>) : {}) as Record<string, unknown>;
   const stored = cloneState({
-    name: cleanName(state.name) || "Layer State",
-    createdAt: Number.isFinite(state.createdAt) ? state.createdAt : Date.now(),
-    layers: snapshotLayers(state.layers),
+    name: cleanName(s["name"]) || "Layer State",
+    createdAt: typeof s["createdAt"] === "number" && Number.isFinite(s["createdAt"]) ? s["createdAt"] : Date.now(),
+    layers: snapshotLayers(Array.isArray(s["layers"]) ? (s["layers"] as readonly LayerStateEntry[]) : []),
   });
-  const idx = findStateIndex(states, stored.name);
-  if (idx < 0) return [...states.map(cloneState), stored];
-  return states.map((s, i) => (i === idx ? stored : cloneState(s)));
+  const list = Array.isArray(states) ? states : [];
+  const idx = findStateIndex(list, stored.name);
+  if (idx < 0) return [...list.map(cloneState), stored];
+  return list.map((x, i) => (i === idx ? stored : cloneState(x)));
 }
 
 /** Snapshot `layers` under `name` and upsert it into `states`. */
 export function saveCurrentLayerState(
-  states: readonly SavedLayerState[],
-  name: string,
-  layers: readonly LayerStateEntry[],
-  createdAt?: number,
+  states: readonly SavedLayerState[] | null | undefined,
+  name: unknown,
+  layers: readonly LayerStateEntry[] | null | undefined,
+  createdAt?: unknown,
 ): SavedLayerState[] {
   return saveLayerState(states, createLayerState(name, layers, createdAt));
 }
 
 export function getLayerState(
-  states: readonly SavedLayerState[],
-  name: string,
+  states: readonly SavedLayerState[] | null | undefined,
+  name: unknown,
 ): SavedLayerState | null {
+  if (!Array.isArray(states)) return null;
   const idx = findStateIndex(states, name);
-  return idx >= 0 ? cloneState(states[idx] as SavedLayerState) : null;
+  return idx >= 0 ? cloneState(states[idx]) : null;
 }
 
 /** Remove the named state (case-insensitive). Missing names are a no-op. */
 export function deleteLayerState(
-  states: readonly SavedLayerState[],
-  name: string,
+  states: readonly SavedLayerState[] | null | undefined,
+  name: unknown,
 ): SavedLayerState[] {
+  if (!Array.isArray(states)) return [];
   const key = entryKey(name);
-  return states.filter((s) => entryKey(s.name) !== key).map(cloneState);
+  return states.filter((s) => !s || typeof s !== "object" || entryKey((s as SavedLayerState).name) !== key).map(cloneState);
 }
 
 /**
@@ -175,15 +196,16 @@ export function deleteLayerState(
  * state leave the list unchanged (the renamed copy is returned).
  */
 export function renameLayerState(
-  states: readonly SavedLayerState[],
-  oldName: string,
-  newName: string,
+  states: readonly SavedLayerState[] | null | undefined,
+  oldName: unknown,
+  newName: unknown,
 ): SavedLayerState[] {
+  if (!Array.isArray(states)) return [];
   const next = cleanName(newName);
   const idx = findStateIndex(states, oldName);
   if (!next || idx < 0) return states.map(cloneState);
   const collision = states.some(
-    (s, i) => i !== idx && entryKey(s.name) === entryKey(next),
+    (s, i) => i !== idx && s && typeof s === "object" && entryKey((s as SavedLayerState).name) === entryKey(next),
   );
   if (collision) return states.map(cloneState);
   return states.map((s, i) => {
@@ -200,14 +222,15 @@ export function renameLayerState(
  * snapshot layers missing from the current set are appended.
  */
 export function restoreLayerState(
-  state: SavedLayerState,
-  currentLayers: readonly LayerStateEntry[],
+  state: unknown,
+  currentLayers: readonly LayerStateEntry[] | null | undefined,
 ): LayerStateEntry[] {
-  const saved = snapshotLayers(state.layers);
+  const s = (state && typeof state === "object" ? (state as Record<string, unknown>) : {}) as Record<string, unknown>;
+  const saved = snapshotLayers(Array.isArray(s["layers"]) ? (s["layers"] as readonly LayerStateEntry[]) : []);
   const byKey = new Map(saved.map((l) => [entryKey(l.name), l]));
   const out: LayerStateEntry[] = [];
   const seen = new Set<string>();
-  for (const current of snapshotLayers(currentLayers)) {
+  for (const current of snapshotLayers(currentLayers ?? [])) {
     const key = entryKey(current.name);
     seen.add(key);
     const hit = byKey.get(key);
@@ -225,9 +248,9 @@ export function restoreLayerState(
 
 /** Restore by name from `states`; returns null when the name is unknown. */
 export function restoreLayerStateByName(
-  states: readonly SavedLayerState[],
-  name: string,
-  currentLayers: readonly LayerStateEntry[],
+  states: readonly SavedLayerState[] | null | undefined,
+  name: unknown,
+  currentLayers: readonly LayerStateEntry[] | null | undefined,
 ): LayerStateEntry[] | null {
   const state = getLayerState(states, name);
   return state ? restoreLayerState(state, currentLayers) : null;
@@ -235,11 +258,11 @@ export function restoreLayerStateByName(
 
 /** Compare two snapshots; entries with no differing field are omitted. */
 export function diffLayerStates(
-  before: readonly LayerStateEntry[],
-  after: readonly LayerStateEntry[],
+  before: readonly LayerStateEntry[] | null | undefined,
+  after: readonly LayerStateEntry[] | null | undefined,
 ): LayerStateDiffEntry[] {
-  const beforeSnap = snapshotLayers(before);
-  const afterSnap = snapshotLayers(after);
+  const beforeSnap = snapshotLayers(before ?? []);
+  const afterSnap = snapshotLayers(after ?? []);
   const beforeByKey = new Map(beforeSnap.map((l) => [entryKey(l.name), l]));
   const afterByKey = new Map(afterSnap.map((l) => [entryKey(l.name), l]));
   const out: LayerStateDiffEntry[] = [];
@@ -273,13 +296,13 @@ export function diffLayerStates(
 
 /** "All Visible" preset: every layer visible + unlocked, colors kept. */
 export function allVisibleState(
-  layers: readonly LayerStateEntry[],
-  createdAt: number = Date.now(),
+  layers: readonly LayerStateEntry[] | null | undefined,
+  createdAt: unknown = Date.now(),
 ): SavedLayerState {
   return {
     name: ALL_VISIBLE_STATE_NAME,
-    createdAt,
-    layers: snapshotLayers(layers).map((l) => ({ ...l, visible: true, locked: false })),
+    createdAt: typeof createdAt === "number" && Number.isFinite(createdAt) ? createdAt : Date.now(),
+    layers: snapshotLayers(layers ?? []).map((l) => ({ ...l, visible: true, locked: false })),
   };
 }
 
@@ -290,17 +313,18 @@ export function allVisibleState(
  * "Default" layer (or the first layer) is the focus instead.
  */
 export function structureFocusState(
-  layers: readonly LayerStateEntry[],
-  createdAt: number = Date.now(),
+  layers: readonly LayerStateEntry[] | null | undefined,
+  createdAt: unknown = Date.now(),
 ): SavedLayerState {
-  const snap = snapshotLayers(layers);
+  const snap = snapshotLayers(layers ?? []);
+  const ca = typeof createdAt === "number" && Number.isFinite(createdAt) ? createdAt : Date.now();
   const hasMatch = snap.some((l) => STRUCTURE_PATTERN.test(l.name));
   const focusName = hasMatch
     ? null
     : ((snap.find((l) => entryKey(l.name) === "default") ?? snap[0])?.name ?? null);
   return {
     name: STRUCTURE_FOCUS_STATE_NAME,
-    createdAt,
+    createdAt: ca,
     layers: snap.map((l) => {
       const focused = hasMatch ? STRUCTURE_PATTERN.test(l.name) : l.name === focusName;
       return focused
@@ -312,9 +336,9 @@ export function structureFocusState(
 
 /** Built-in preset by name (case-insensitive); null for unknown names. */
 export function builtInLayerState(
-  name: string,
-  layers: readonly LayerStateEntry[],
-  createdAt?: number,
+  name: unknown,
+  layers: readonly LayerStateEntry[] | null | undefined,
+  createdAt?: unknown,
 ): SavedLayerState | null {
   const key = entryKey(name);
   if (key === entryKey(ALL_VISIBLE_STATE_NAME)) return allVisibleState(layers, createdAt);
@@ -322,7 +346,7 @@ export function builtInLayerState(
   return null;
 }
 
-export function isBuiltInLayerStateName(name: string): boolean {
+export function isBuiltInLayerStateName(name: unknown): boolean {
   return BUILT_IN_LAYER_STATE_NAMES.some((n) => entryKey(n) === entryKey(name));
 }
 
@@ -338,13 +362,14 @@ function defaultStorage(): LayerStateStorage | null {
 function sanitizeState(value: unknown): SavedLayerState | null {
   if (!value || typeof value !== "object") return null;
   const v = value as Record<string, unknown>;
+  if (!Object.prototype.hasOwnProperty.call(v, "name") || !Object.prototype.hasOwnProperty.call(v, "layers")) return null;
   const name = typeof v["name"] === "string" ? cleanName(v["name"]) : "";
   if (!name || !Array.isArray(v["layers"])) return null;
   const layers: LayerStateEntry[] = [];
   for (const raw of v["layers"] as unknown[]) {
     if (!raw || typeof raw !== "object") continue;
     const entry = raw as Record<string, unknown>;
-    if (typeof entry["name"] !== "string") continue;
+    if (!Object.prototype.hasOwnProperty.call(entry, "name") || typeof entry["name"] !== "string") continue;
     layers.push({
       name: entry["name"],
       visible: Boolean(entry["visible"]),
@@ -403,9 +428,9 @@ export class LayerStateManager {
   private states: SavedLayerState[];
   private readonly storage: LayerStateStorage | null;
 
-  constructor(storage: LayerStateStorage | null = defaultStorage(), initial?: readonly SavedLayerState[]) {
-    this.storage = storage;
-    this.states = initial ? initial.map(cloneState) : loadLayerStates(storage);
+  constructor(storage: LayerStateStorage | null = defaultStorage(), initial?: readonly SavedLayerState[] | null) {
+    this.storage = storage && typeof storage.getItem === "function" ? storage : null;
+    this.states = Array.isArray(initial) ? initial.map(cloneState) : loadLayerStates(this.storage);
   }
 
   list(): SavedLayerState[] {
@@ -413,49 +438,49 @@ export class LayerStateManager {
   }
 
   names(): string[] {
-    return this.states.map((s) => s.name);
+    return this.states.map((s) => (typeof s?.name === "string" ? s.name : ""));
   }
 
-  save(name: string, layers: readonly LayerStateEntry[], createdAt?: number): SavedLayerState[] {
-    this.states = saveCurrentLayerState(this.states, name, layers, createdAt);
+  save(name: unknown, layers: readonly LayerStateEntry[] | null | undefined, createdAt?: unknown): SavedLayerState[] {
+    this.states = saveCurrentLayerState(this.states, name, layers ?? [], createdAt);
     persistLayerStates(this.states, this.storage);
     return this.list();
   }
 
-  get(name: string): SavedLayerState | null {
+  get(name: unknown): SavedLayerState | null {
     return getLayerState(this.states, name);
   }
 
   restore(
-    name: string,
-    currentLayers: readonly LayerStateEntry[],
+    name: unknown,
+    currentLayers: readonly LayerStateEntry[] | null | undefined,
   ): LayerStateEntry[] | null {
     const saved = this.get(name);
-    if (saved) return restoreLayerState(saved, currentLayers);
-    const preset = builtInLayerState(name, currentLayers);
-    return preset ? restoreLayerState(preset, currentLayers) : null;
+    if (saved) return restoreLayerState(saved, currentLayers ?? []);
+    const preset = builtInLayerState(name, currentLayers ?? []);
+    return preset ? restoreLayerState(preset, currentLayers ?? []) : null;
   }
 
-  delete(name: string): SavedLayerState[] {
+  delete(name: unknown): SavedLayerState[] {
     this.states = deleteLayerState(this.states, name);
     persistLayerStates(this.states, this.storage);
     return this.list();
   }
 
-  rename(oldName: string, newName: string): SavedLayerState[] {
+  rename(oldName: unknown, newName: unknown): SavedLayerState[] {
     this.states = renameLayerState(this.states, oldName, newName);
     persistLayerStates(this.states, this.storage);
     return this.list();
   }
 
-  diffByName(first: string, second: string): LayerStateDiffEntry[] | null {
+  diffByName(first: unknown, second: unknown): LayerStateDiffEntry[] | null {
     const a = this.get(first);
     const b = this.get(second);
     if (!a || !b) return null;
     return diffLayerStates(a.layers, b.layers);
   }
 
-  preset(name: string, layers: readonly LayerStateEntry[]): SavedLayerState | null {
-    return builtInLayerState(name, layers);
+  preset(name: unknown, layers: readonly LayerStateEntry[] | null | undefined): SavedLayerState | null {
+    return builtInLayerState(name, layers ?? []);
   }
 }

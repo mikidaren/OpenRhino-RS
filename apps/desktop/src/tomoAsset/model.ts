@@ -30,6 +30,8 @@ function preview(root: T.Group, box: T.Box3) {
   return renderer.domElement.toDataURL("image/png");
 }
 export async function decode(bytes: ArrayBuffer): Promise<Model> {
+  if (!(bytes instanceof ArrayBuffer)) throw Error("Expected ArrayBuffer");
+  if (bytes.byteLength < 12) throw Error("GLB 2.0 required");
   const view = new DataView(bytes);
   if (
     view.getUint32(0, true) !== 0x46546c67 ||
@@ -107,7 +109,8 @@ export function display(model: Model, i: Instance, unit: number, full = false) {
   const obj = new T.Group(),
     shape = (full ? model.root : model.proxy).clone();
   pose(obj, i, unit);
-  shape.position.fromArray(i.mount.base).negate();
+  const base = Array.isArray(i?.mount?.base) && i.mount.base.length === 3 && i.mount.base.every(Number.isFinite) ? i.mount.base : [0, 0, 0];
+  shape.position.fromArray(base).negate();
   applyFinishes(shape, i, unit);
   obj.add(shape);
   obj.updateMatrixWorld(true);
@@ -115,10 +118,17 @@ export function display(model: Model, i: Instance, unit: number, full = false) {
 }
 
 export function pose<TObj extends T.Object3D>(obj: TObj, i: Instance, unit: number) {
-  obj.position.fromArray(i.point);
-  obj.quaternion.fromArray(i.plane);
-  obj.rotateZ(((i.angle + i.mount.turn) * Math.PI) / 180);
-  obj.scale.setScalar((i.scale * i.mount.size) / unit);
-  if (i.stretch) obj.scale.multiply(new T.Vector3(...i.stretch));
+  const point = Array.isArray(i?.point) && i.point.length === 3 && i.point.every(Number.isFinite) ? i.point : [0, 0, 0];
+  obj.position.fromArray(point);
+  const plane = Array.isArray(i?.plane) && i.plane.length === 4 && i.plane.every(Number.isFinite) ? i.plane : [0, 0, 0, 1];
+  obj.quaternion.fromArray(plane);
+  const angle = Number.isFinite(i?.angle) ? i.angle : 0;
+  const turn = Number.isFinite(i?.mount?.turn) ? i.mount.turn : 0;
+  obj.rotateZ(((angle + turn) * Math.PI) / 180);
+  const scale = Number.isFinite(i?.scale) && Number.isFinite(i?.mount?.size) && Number.isFinite(unit) && unit !== 0
+    ? (i.scale * i.mount.size) / unit
+    : 1;
+  obj.scale.setScalar(scale);
+  if (i?.stretch && Array.isArray(i.stretch) && i.stretch.length === 3 && i.stretch.every(Number.isFinite)) obj.scale.multiply(new T.Vector3(...i.stretch));
   return obj;
 }
