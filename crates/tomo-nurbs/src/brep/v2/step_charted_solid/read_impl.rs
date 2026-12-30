@@ -369,6 +369,7 @@ pub(super) fn read(
     let archive = plane_archive::read(d, &face_ids, scale)?;
     let archived = archive.is_some();
     let roll = archive.as_ref().is_some_and(|a| a.profile == plane_archive::Profile::ObliqueRoll);
+    let arch = archive.as_ref().is_some_and(|a| a.profile == plane_archive::Profile::ThroughArch);
     check(sealed.is_none() || !archived, "authored plane archive does not describe a sealed cavity")?;
     let annular = annular_planar::source_hint(d, &face_ids)?;
     check(sealed.is_none() || annular, "sealed void requires explicit annular charts")?;
@@ -442,9 +443,9 @@ pub(super) fn read(
                     let (_,line)=trimmed_line_refs(d,master_id)?;
                     check(strict_lines.insert(line),"reused exact master line")?;
                 } else if !(roll && matches!(curve, Curve3D::NurbsCurve { .. })) {
-                    check((star || oblique_round) && matches!(curve,Curve3D::Arc{..}),"wrong master family on explicitly charted body")?;
+                    check((star || oblique_round || arch) && matches!(curve,Curve3D::Arc{..}),"wrong master family on explicitly charted body")?;
                     let base=d.args(master_id,"TRIMMED_CURVE",6)?[1].id()?;
-                    check(strict_circles.insert(base),"shared star circle master")?;
+                    check(strict_circles.insert(base),"shared analytic circle master")?;
                 }
             }
             if matches!(curve, Curve3D::NurbsCurve { .. }) {
@@ -506,7 +507,7 @@ pub(super) fn read(
         let s = d.get(surf)?;
         spline_supports += usize::from(spline_item(s, "B_SPLINE_SURFACE_WITH_KNOTS"));
         extrusion_count += usize::from(s.is("SURFACE_OF_LINEAR_EXTRUSION"));
-        if oblique_round && s.is("SURFACE_OF_LINEAR_EXTRUSION"){
+        if (oblique_round || arch) && s.is("SURFACE_OF_LINEAR_EXTRUSION"){
             let base=d.args(surf,"SURFACE_OF_LINEAR_EXTRUSION",3)?[1].id()?;
             check(strict_circles.insert(base),"shared swept support circle")?;
         }
@@ -690,9 +691,9 @@ pub(super) fn read(
         let mut bounded = strict_masters.iter().filter(|&&id| d.get(id).is_ok_and(|v| v.is("TRIMMED_CURVE"))).copied().collect::<BTreeSet<_>>();
         for &i in &chart_items {
             if d.get(i)?.is("TRIMMED_CURVE") {
-                check((star || oblique_round) && bounded.insert(i),"shared exact chart trim")?;
+                check((star || oblique_round || arch) && bounded.insert(i),"shared exact chart trim")?;
                 let base=d.args(i,"TRIMMED_CURVE",6)?[1].id()?;
-                check(strict_circles.insert(base),"shared star chart circle")?;
+                check(strict_circles.insert(base),"shared analytic chart circle")?;
             }
         }
         check(d.0.iter().filter(|(_,v)|v.is("LINE")).map(|(&id,_)|id).collect::<BTreeSet<_>>()==strict_lines
@@ -718,7 +719,7 @@ pub(super) fn read(
             .collect::<BTreeSet<_>>();
         check(
             !shared_chart_item
-                && (level || star || oblique_round || spline_charts == chart_items)
+                && (level || star || oblique_round || arch || spline_charts == chart_items)
                 && chart_items.is_disjoint(&spline_masters)
                 && d.0
                     .iter()
