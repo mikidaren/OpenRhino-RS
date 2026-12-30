@@ -204,6 +204,111 @@ pub(in crate::brep::v2) fn strict_quad_hull(vertices:&[Vec3],rings:&[[usize;4]])
 pub(in crate::brep::v2) fn exact_quad_chart_winding(uv:[[f64;2];4],orientation:Orientation)->R<bool>{let expect=if orientation==Forward{Greater}else{Less};for j in 0..4{if uv_side(uv[j],uv[(j+1)%4],uv[(j+2)%4])?!=expect{return Ok(false);}}Ok(true)}
 pub(in crate::brep::v2) fn exact_plane_trim_point(frame:Plane,uv:[f64;2],v:Vec3)->R<bool>{Ok(lift(frame,uv)?.sub(&V::f(v)?)?.zero())}
 
+/// Convert a ratio with a positive exact denominator to nearest binary64,
+/// proving the rounding cell against exact midpoint numerators. The f64
+/// quotient here is just an initial candidate; neither it nor the rounded
+/// transpose of a represented rotation decides the station ordering.
+fn round_ratio(n: &E, d: &E) -> R<f64> {
+    if n.sign() == Equal {
+        return Ok(0.);
+    }
+    let mut q = n.0.iter().sum::<f64>() / d.0.iter().sum::<f64>();
+    let twice = n.mul(&E::f(2.)?)?;
+    for _ in 0..4 {
+        let lower = q.next_down();
+        let upper = q.next_up();
+        let midpoint = |neighbor| d.mul(&E::f(q)?.add(&E::f(neighbor)?)?);
+        let even = q.to_bits() & 1 == 0;
+        let lo = twice.sub(&midpoint(lower)?)?.sign();
+        let hi = twice.sub(&midpoint(upper)?)?.sign();
+        if lo == Less || (lo == Equal && !even) {
+            q = lower;
+        } else if hi == Greater || (hi == Equal && !even) {
+            q = upper;
+        } else {
+            return Ok(q);
+        }
+    }
+    Err(precision())
+}
+
+pub(super) struct AlignedBoxStations {
+    numerator: [[E; 2]; 3],
+    denominator: E,
+    /// Indexed `[axis][tool_side][stock_side]`, before either station is
+    /// rounded into the output's persistent local chart.
+    pub(super) order: [[[Ordering; 2]; 2]; 3],
+}
+impl AlignedBoxStations {
+    pub(super) fn represented(
+        &self,
+        stock: [[f64; 3]; 2],
+        (mouth_axis, cut_side, mouth): (usize, usize, f64),
+        keep_stock_faces: bool,
+    ) -> R<[[f64; 3]; 2]> {
+        let mut out = [[0.; 3]; 2];
+        for i in 0..3 {
+            for side in 0..2 {
+                // The unused portion of the tool is clipped by the exact
+                // stock plane; do not require its discarded endpoint to
+                // have a place in the output's carrier.
+                if i == mouth_axis && side == cut_side {
+                    out[side][i] = mouth;
+                    continue;
+                }
+                let station = round_ratio(&self.numerator[i][side], &self.denominator)?;
+                for k in 0..2 {
+                    if keep_stock_faces && station.partial_cmp(&stock[k][i]) != Some(self.order[i][side][k]) {
+                        // Neither invent clearance at real contact nor turn
+                        // different material stations into one equality.
+                        return Err(unresolved("ordered Boolean supports collapse in the local B-Rep carrier"));
+                    }
+                }
+                out[side][i] = station;
+            }
+            if out[0][i] >= out[1][i] {
+                return Err(unresolved("positive Boolean span collapses in the local B-Rep carrier"));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Order an aligned box's support stations in the stock chart. Identical
+/// authored bases leave a pure local translation. Cramer's rule on their
+/// exact represented coefficients avoids rounding the survey-space corners
+/// or assuming the rounded basis has exactly unit-length columns.
+pub(super) fn aligned_box_stations(
+    stock: Plane,
+    tool: Plane,
+    stock_bounds: [[f64; 3]; 2],
+    tool_bounds: [[f64; 3]; 2],
+) -> R<Option<AlignedBoxStations>> {
+    if [stock.x_axis, stock.y_axis, stock.normal] != [tool.x_axis, tool.y_axis, tool.normal] {
+        return Ok(None);
+    }
+    let [x, y, z] = [V::f(stock.x_axis)?, V::f(stock.y_axis)?, V::f(stock.normal)?];
+    let delta = V::f(tool.origin)?.sub(&V::f(stock.origin)?)?;
+    let dual = [y.cross(&z)?, z.cross(&x)?, x.cross(&y)?];
+    let d = x.dot(&dual[0])?;
+    if d.sign() != Greater {
+        return Err(precision());
+    }
+    let mut numerator = std::array::from_fn(|_| std::array::from_fn(|_| E(Vec::new())));
+    let mut order = [[[Equal; 2]; 2]; 3];
+    for i in 0..3 {
+        let shift = delta.dot(&dual[i])?;
+        for side in 0..2 {
+            let n = shift.add(&d.mul(&E::f(tool_bounds[side][i])?)?)?;
+            for k in 0..2 {
+                order[i][side][k] = n.sub(&d.mul(&E::f(stock_bounds[k][i])?)?)?.sign();
+            }
+            numerator[i][side] = n;
+        }
+    }
+    Ok(Some(AlignedBoxStations { numerator, denominator: d, order }))
+}
+
 #[derive(Debug)]
 enum Support {
     Plane {

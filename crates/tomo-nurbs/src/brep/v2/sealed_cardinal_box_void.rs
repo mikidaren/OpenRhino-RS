@@ -229,6 +229,20 @@ fn prove_box(b: &BrepBodyV2, a: &Links, shell: usize, t: f64) -> Option<Extents>
     (sides == 0b11_1111 && all_corners == u8::MAX).then_some(bounds)
 }
 
+pub(super) fn outer_box_bounds(b: &BrepBodyV2, t: f64) -> Option<[[f64; 3]; 2]> {
+    if !matches!(b.schema, BrepSchemaV2::V2)
+        || !matches!(b.shells.as_slice(), [s] if s.kind == ShellKind::Outer && s.faces.len() == 6)
+        || (b.faces.len(), b.loops.len(), b.coedges.len(), b.edges.len(), b.vertices.len())
+            != (6, 6, 24, 12, 8)
+    {
+        return None;
+    }
+    let links = Links::build(b).ok()?;
+    topo_invariants(b, &links).ok()?;
+    let bounds = prove_box(b, &links, 0, t)?;
+    Some([bounds.min, bounds.max])
+}
+
 pub(super) fn certify(b: &BrepBodyV2, a: &Links, t: f64) -> Check<SealedCardinalBoxVoidProof> {
     let fail = || BrepV2Error::UnsupportedGeometry {
         operation: "sealed_cardinal_box_void",
