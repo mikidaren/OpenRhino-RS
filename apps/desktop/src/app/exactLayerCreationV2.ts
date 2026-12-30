@@ -110,7 +110,9 @@ export function captureExactLayerCreationV2(read:()=>State,mint:()=>string=()=>c
   let bootstrapOwner:object|undefined;
   let provisioning=false;
   const pointObjects=new Map<string,string>();
-  const newShell=allowProvision&&start.layerName!=="Default"&&writableShellLayer(start.layerName,start.shellLayer,g);
+  // When a native document graph already exists without "Default" (e.g., first draw happened on Layer 01),
+  // allow provisioning the writable shell Default layer so users are never locked out of drawing on Default.
+  const newShell=allowProvision&&(start.layerName!=="Default"||g?.status==="ready")&&writableShellLayer(start.layerName,start.shellLayer,g);
   if(g&&!newShell){
     if(!start.owner||!start.lease)return refuse("The native layer is not bound to a current document.");
     const target=resolveLayer(g,start.layerName);

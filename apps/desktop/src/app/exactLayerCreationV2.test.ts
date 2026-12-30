@@ -471,3 +471,27 @@ it("keeps ordinary Points on Default as the existing single point_batch wire",as
   ]}]]);
   expect(f.mint).not.toHaveBeenCalled();
 });
+
+it("provisions writable shell Default when a ready native graph lacks Default",async()=>{
+  setViewportInteractionProfile("rhino");
+  const f=dispatchFixture();
+  const onlyLayer01:Graph={...graph(),layers:[row(layer,"Layer 01",null)]};
+  f.change({layerName:"Default",defaultWritable:true,view:{...f.read().view!,documentGraph:onlyLayer01}});
+  f.ports.captureLayerCreation=allow=>captureExactLayerCreationV2(
+    ()=>({...f.read(),shellLayer:{name:"Default",color:[198,110,58]}}),f.mint,allow,
+  );
+  const refused=f.ports.captureLayerCreation(false);
+  expect(refused.kind).toBe("rejected");
+  const ready=requireReady(f.ports.captureLayerCreation(true));
+  expect(ready.authored).toBe(true);
+  expect(ready.wrap(line,lease)).toEqual({kind:"ready",command:{type:"document_edit",edit:{
+    kind:"create_on_new_layer",edit:{layer:{...row(objectId,"Default"),color:[198,110,58,0]},object_id:uuid(21),geometry:line},
+  }}});
+  // Without any native document graph, Default still uses the legacy unattached command path.
+  const noGraph=captureExactLayerCreationV2(
+    ()=>({...f.read(),view:{...f.read().view!,documentGraph:undefined},shellLayer:{name:"Default",color:[198,110,58]}}),
+    vi.fn(()=>uuid(50)),true,
+  );
+  expect(requireReady(noGraph).authored).toBe(false);
+  expect(requireReady(noGraph).wrap(line,lease)).toEqual({kind:"ready",command:line});
+});
