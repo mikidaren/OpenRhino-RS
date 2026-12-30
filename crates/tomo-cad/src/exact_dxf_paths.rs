@@ -192,7 +192,7 @@ fn path_from_vertices(
         segments,
     })
 }
-fn lw(f: &[Field], scale: f64) -> R<ExactDxfPath> {
+fn lw_vertices(f: &[Field], scale: f64) -> R<(Vec<Vertex>, bool, Basis)> {
     no_thickness(f)?;
     let flags = integer(f, 70, Some(0))?;
     if flags & !129 != 0 {
@@ -243,12 +243,25 @@ fn lw(f: &[Field], scale: f64) -> R<ExactDxfPath> {
     if v.len() != count || !y {
         return Err(bad("incomplete LWPOLYLINE vertices"));
     }
-    path_from_vertices(
-        v,
-        flags & 1 != 0,
-        Basis::new(f, scale, opt(f, 38, 0.)?)?,
-        None,
-    )
+    Ok((v, flags & 1 != 0, Basis::new(f, scale, opt(f, 38, 0.)?)?))
+}
+
+fn lw(f: &[Field], scale: f64) -> R<ExactDxfPath> {
+    let (vertices, closed, frame) = lw_vertices(f, scale)?;
+    path_from_vertices(vertices, closed, frame, None)
+}
+
+/// Read-only support of an authored two-vertex retraced straight span.
+/// The strict path rejects this as a closed path. Do not fabricate a
+/// closed boundary or two coincident edges; keep the finite span once.
+pub(super) fn retraced_lwpolyline_source(f: &[Field], scale: f64) -> R<ExactDxfCurve> {
+    let (vertices, closed, frame) = lw_vertices(f, scale)?;
+    if !closed || vertices.len() != 2 || vertices.iter().any(|v| v.b != 0.) {
+        return Err(bad("not a straight two-vertex retraced source span"));
+    }
+    let a = vertices[0];
+    let b = vertices[1];
+    segment(frame.point(a.x, a.y)?, frame.point(b.x, b.y)?)
 }
 
 /// Authored OCS vertex evidence: widths and bulge apply from this vertex to

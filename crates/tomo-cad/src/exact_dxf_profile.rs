@@ -103,6 +103,10 @@ pub struct SourceDisposition {
     /// Authored group 42 on an open LWPOLYLINE's last vertex: no following segment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unused_open_terminal_bulge: Option<f64>,
+    /// Authored closed flag retraces a finite straight span. Read-only
+    /// geometry retains one support line, never a closed region or fill.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_only_retraced_span: Option<bool>,
     /// Source-only view of a width-bearing stroke; never an imported boundary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wide_polyline_evidence: Option<WidePolylineSourceEvidence>,
@@ -686,6 +690,7 @@ impl Reader<'_, '_> {
             disposition: "pending".into(),
             reason: None,
             unused_open_terminal_bulge: None,
+            source_only_retraced_span: None,
             wide_polyline_evidence: None,
             wide_polyline_evidence_unavailable: None,
             source_only_attributed_occurrence_expanded: None,
@@ -824,6 +829,26 @@ impl Reader<'_, '_> {
         })();
         match geometry {
             Err(e) => {
+                if self.expansion_mode.is_evidence() && kind == "LWPOLYLINE"
+                    && matches!(&e, ExactCurveError::InvalidGeometry("closed polyline retraces a single span"))
+                {
+                    if let Ok(curve) = super::paths::retraced_lwpolyline_source(&f, self.scale)
+                        .and_then(|curve| parent.curve(curve))
+                    {
+                        // Finite source support is preserved, but the authored
+                        // closed path still is not an exact closed boundary.
+                        reserve_profile(&mut self.report.curves, 1, "retraced source span")?;
+                        self.report.complete = false;
+                        self.report.source_records[i].source_only_retraced_span = Some(true);
+                        self.report.source_records[i].accepted_segments = 1;
+                        self.report.source_records[i].disposition = "accepted".into();
+                        self.report.curves.push(ExactDxfProfileCurve {
+                            source_record: i + 1, segment: 0, boundary: None,
+                            curve: curve.curve, domain: curve.domain,
+                        });
+                        return Ok(());
+                    }
+                }
                 if kind == "LWPOLYLINE" && matches!(&e, ExactCurveError::Unsupported("nonzero LWPOLYLINE width")) {
                     let evidence = (|| -> R<WidePolylineSourceEvidence> {
                         let (raw_source, path) = super::paths::wide_polyline_source(&f,self.scale)?;
@@ -1444,5 +1469,54 @@ mod source_expansion_budget_tests {
         assert_ne!(geometry.source_records[first.source_record-1].occurrence_path,
             geometry.source_records[last.source_record-1].occurrence_path);
         assert!(matches!((&first.curve,&last.curve),(Curve3D::Line{..},Curve3D::Line{..})));
+    }
+}
+
+#[cfg(test)]
+mod retraced_source_span_tests {
+    use super::*;
+
+    #[test]
+    fn source_only_retraced_straight_span_preserves_occurrence_and_strict_rejection() {
+        let source = concat!(
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+            "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n5\n1\n2\nSTROKE\n8\n0\n10\n0\n20\n0\n30\n0\n",
+            "0\nLWPOLYLINE\n5\n2\n8\n0\n90\n2\n70\n1\n10\n0\n20\n0\n10\n3000\n20\n4000\n",
+            "0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+            "0\nINSERT\n5\n3\n8\n0\n2\nSTROKE\n10\n1000\n20\n2000\n30\n500\n",
+            "0\nINSERT\n5\n4\n8\n0\n2\nSTROKE\n10\n6000\n20\n2000\n30\n500\n",
+            "0\nLWPOLYLINE\n5\n5\n8\n0\n90\n2\n70\n1\n10\n0\n20\n0\n42\n0.5\n10\n3000\n20\n4000\n42\n-0.5\n",
+            "0\nLWPOLYLINE\n5\n6\n8\n0\n90\n2\n70\n1\n10\n0\n20\n0\n10\n0\n20\n0\n",
+            "0\nLWPOLYLINE\n5\n7\n8\n0\n90\n2\n70\n0\n10\n0\n20\n0\n10\n3000\n20\n4000\n",
+            "0\nENDSEC\n0\nEOF\n"
+        );
+        let policy = ExactDxfUnitPolicy::RequireInsunits;
+        let strict = inspect_exact_dxf_geometry(source.as_bytes(), policy).unwrap();
+        assert_eq!(strict.curves.len(), 1);
+        assert!(read_exact_dxf_geometry(source.as_bytes(), policy).is_err());
+        let local = decode_local_dxf_evidence(source.as_bytes()).unwrap();
+        let (actual, _) = inspect_exact_dxf_source_pages_evidence(&local, policy, false).unwrap();
+        assert!(!actual.complete);
+        assert_eq!(actual.curves.len(), 3);
+        let rows: Vec<_> = actual.source_records.iter()
+            .filter(|r| r.source_only_retraced_span == Some(true)).collect();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.kind=="LWPOLYLINE" && r.handle.as_deref()==Some("2")
+            && r.accepted_segments==1 && r.disposition=="accepted" && r.reason.is_none()));
+        assert_ne!(rows[0].occurrence_path, rows[1].occurrence_path);
+        assert_eq!(rows[0].line, rows[1].line);
+        for (i, x) in [1., 6.].into_iter().enumerate() {
+            let c=actual.curves.iter().find(|c| c.source_record==rows[i].ordinal).unwrap();
+            assert_eq!(c.segment, 0);
+            assert!(c.boundary.is_none());
+            assert!(matches!(&c.curve, Curve3D::Line {start,end}
+                if *start == Vec3::new(x,2.,0.5) && *end == Vec3::new(x+3.,6.,0.5)));
+        }
+        for handle in ["5", "6"] {
+            let r=actual.source_records.iter().find(|r| r.handle.as_deref()==Some(handle)).unwrap();
+            assert_eq!(r.disposition, "omitted");
+            assert!(r.source_only_retraced_span.is_none());
+        }
+        assert_eq!(actual.curves.last().unwrap().curve, strict.curves[0].curve);
     }
 }
