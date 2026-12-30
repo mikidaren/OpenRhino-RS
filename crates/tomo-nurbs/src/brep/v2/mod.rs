@@ -25,6 +25,7 @@ pub mod extra_primitives;
 pub mod extra_curve_ops;
 mod nurbs_endpoint_clamp;
 pub mod extra_surface_ops;
+mod sheet_sew;
 mod wave5_surface_continuity;
 mod wave5_surface_rebuild;
 pub mod control_edit_types;

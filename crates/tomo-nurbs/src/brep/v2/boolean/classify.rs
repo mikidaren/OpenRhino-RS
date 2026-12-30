@@ -168,6 +168,24 @@ impl V {
     }
 }
 
+/// Exact coplanarity and strict convexity of one ordered quadrilateral.
+pub(in crate::brep::v2) fn strict_planar_quad(points: [Vec3; 4]) -> R<bool> {
+    let [a, b, c, d] = points;
+    let p = [V::f(a)?, V::f(b)?, V::f(c)?, V::f(d)?];
+    let n = p[1].sub(&p[0])?.cross(&p[3].sub(&p[0])?)?;
+    if n.zero() || p[2].sub(&p[0])?.dot(&n)?.sign() != Equal {
+        return Ok(false);
+    }
+    for i in 0..4 {
+        let a = p[(i + 1) % 4].sub(&p[i])?;
+        let b = p[(i + 2) % 4].sub(&p[(i + 1) % 4])?;
+        if a.cross(&b)?.dot(&n)?.sign() != Greater {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Exact, strictly convex quadrilateral facets of a bounded closed polyhedron.
 /// Ring order is the material-side traversal already certified by topology.
 pub(in crate::brep::v2) fn strict_quad_hull(vertices:&[Vec3],rings:&[[usize;4]])->R<()> {

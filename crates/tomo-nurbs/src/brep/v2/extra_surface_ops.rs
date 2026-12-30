@@ -1,7 +1,7 @@
 //! Pure-Rust exact NURBS surface creation, editing & analysis engine (Wave 4B).
 //!
 //! Every created NURBS sheet constructs a real topological B-Rep with:
-//! - `ShellId("extra:srf:nurbs")` (`ShellKind::Open`) or `ShellId("extra:srf:solid")` (`ShellKind::Closed`)
+//! - `ShellId("extra:srf:nurbs")` (`ShellKind::Open`)
 //! - 4 corner `Vertex`es, 4 exact boundary iso-curve `Edge`s, 4 `Coedge`s with linear UV `PCurve2D::Line` trims
 //! - 1 `Loop`, 1 `Face` with `Surface3D::NurbsSurface { surface }`
 //! - `display()` respects `face.orientation` (`Forward` vs `Reversed`) and populates `mesh.edges` + `edge_segment_ids`
@@ -21,6 +21,7 @@ use tomo_geom::{BoundingBox, Plane, TriMesh, Vec3};
 
 const TOL: f64 = 1e-9;
 pub const EXTRA_SRF_NURBS_SHELL: &str = "extra:srf:nurbs";
+// Retained for reading existing checkpoints. New sewn solids use ordinary B-Rep shells.
 pub const EXTRA_SRF_SOLID_SHELL: &str = "extra:srf:solid";
 
 type R<T> = Result<T, BrepV2Error>;
@@ -379,26 +380,6 @@ pub fn build_exact_nurbs_sheet_body(
         edges,
         vertices,
     })
-}
-
-/// Build a closed watertight axis-aligned solid B-Rep marked with `extra:srf:solid`.
-pub fn build_extra_solid_box(id: BodyId, min: Vec3, max: Vec3) -> R<BrepBodyV2> {
-    let sx = (max.x - min.x).max(0.01);
-    let sy = (max.y - min.y).max(0.01);
-    let sz = (max.z - min.z).max(0.01);
-    let center = Vec3::new(0.5 * (min.x + max.x), 0.5 * (min.y + max.y), min.z);
-    let mut body = super::primitives::create_box(
-        id,
-        RigidPlacement::try_from(Plane::from_origin_normal(center, Vec3::unit_z()))
-            .map_err(|e| invalid("placement", e.to_string()))?,
-        sx,
-        sy,
-        sz,
-    )?;
-    if let Some(shell) = body.shells.first_mut() {
-        shell.id = ShellId(EXTRA_SRF_SOLID_SHELL.into());
-    }
-    Ok(body)
 }
 
 pub fn candidate(body: &BrepBodyV2) -> bool {
@@ -1027,22 +1008,16 @@ where
             created.push(build_exact_nurbs_sheet_body(next_id(0), surf, false)?);
         }
         ExtraSurfaceOpV2::CreateSolid { sources } => {
-            if sources.len() < 2 {
-                return Err(invalid("create_solid", "select at least 2 bounding surfaces/bodies"));
+            let panels = sources.iter().map(&get_body).collect::<R<Vec<_>>>()?;
+            let parts = panels.iter().collect::<Vec<_>>();
+            let solid = super::sheet_sew::join(&parts, next_id(0), TOL)?;
+            if !matches!(solid.shells.as_slice(), [shell] if shell.kind == ShellKind::Outer) {
+                return Err(invalid(
+                    "create_solid",
+                    "The selected surfaces leave an opening; close the boundary to create a solid.",
+                ));
             }
-            let mut min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
-            let mut max = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-            for bid in sources {
-                let b = get_body(bid)?;
-                let (bmin, bmax) = body_bounds(&b);
-                min.x = min.x.min(bmin.x);
-                min.y = min.y.min(bmin.y);
-                min.z = min.z.min(bmin.z);
-                max.x = max.x.max(bmax.x);
-                max.y = max.y.max(bmax.y);
-                max.z = max.z.max(bmax.z);
-            }
-            created.push(build_extra_solid_box(next_id(0), min, max)?);
+            created.push(solid);
         }
         ExtraSurfaceOpV2::MatchSrf { a,b,edge_a,edge_b,continuity,average } => {
             updated.extend(super::wave5_surface_continuity::match_surfaces(&get_body(a)?,&get_body(b)?,edge_a.as_ref(),edge_b.as_ref(),*continuity,*average)?);

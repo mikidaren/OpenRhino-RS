@@ -171,15 +171,16 @@ fn network_patch_blend_fillet_unroll_and_create_solid() {
     }));
     assert_valid_nurbs_sheet(&body_of(&s, "unr_1"));
 
-    // CreateSolid (closed watertight shell with positive volume)
-    exec_json(&mut s, json!({
+    // Disconnected surfaces are not the faces of their bounding box.
+    let before = s.export_checkpoint_json().unwrap();
+    let cmd = serde_json::from_value::<KernelCommandV2>(json!({
         "type": "extra_surface_op",
         "output_prefix": "cs",
         "op": { "op": "create_solid", "sources": ["net_1", "cp2_1"] }
-    }));
-    let solid = body_of(&s, "cs_1");
-    let mp = measure_with_tolerance(&solid, 0.01).expect("solid measure succeeds");
-    assert!(mp.volume > 0.0, "created solid must have positive volume");
+    })).unwrap();
+    assert!(s.execute(cmd).is_err());
+    assert!(s.entity(&EntityIdV2("cs_1".into())).is_none());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
 }
 
 #[test]
