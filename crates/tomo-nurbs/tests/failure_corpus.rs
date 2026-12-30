@@ -66,6 +66,8 @@ struct KernelFailure {
     #[serde(default)]
     expected_empty: bool,
     #[serde(default)]
+    expected_rejection: bool,
+    #[serde(default)]
     retained_body_ids: Vec<String>,
 }
 
@@ -193,6 +195,15 @@ fn replay_kernel_geometry_failure_corpus() {
             })
             .collect();
         // Unwinding the public command entry also fails the test directly.
+        if case.expected_rejection {
+            assert!(matches!(case.status, RegressionStatus::Fixed), "{label}: expected rejection is a fixed regression");
+            assert!(matches!(session.execute(last), Err(KernelSessionErrorV2::Geometry(_))),
+                "{label}: nonclosed or invalid geometry was accepted");
+            assert_eq!(session.export_checkpoint_json().unwrap(), before,
+                "{label}: rejected command changed its source");
+            fixed += 1;
+            continue;
+        }
         match session.execute(last) {
             Err(e @ KernelSessionErrorV2::Geometry(_))
                 if matches!(case.status, RegressionStatus::Open) =>

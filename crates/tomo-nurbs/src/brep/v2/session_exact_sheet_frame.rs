@@ -22,7 +22,7 @@ fn axes(p: Plane) -> Result<[(usize, f64); 3]> {
     }
     Ok(a)
 }
-pub(super) fn in_frame<'a>(b: &'a BrepBodyV2, dest: RigidPlacement) -> Result<Cow<'a, BrepBodyV2>> {
+pub(in crate::brep::v2) fn in_frame<'a>(b: &'a BrepBodyV2, dest: RigidPlacement) -> Result<Cow<'a, BrepBodyV2>> {
     if b.placement == dest {
         return Ok(Cow::Borrowed(b));
     }

@@ -1,0 +1,108 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "Native Join rejects the exact planar bilinear NURBS sheets returned by native SubD ToNurbs.",
+    "reduction": "One hard-crease native box with one span per face, one native conversion, and one shuffled whole-edge Join."
+  },
+  "oracle": "Analytic rectangular prism: W*D*H; 2*(W*D+W*H+D*H); authored rigid pose applied to the midpoint; chi=2.",
+  "commands": [
+    {
+      "type": "extra_subd_op",
+      "output_prefix": "hard",
+      "op": {
+        "op": "box",
+        "placement": {
+          "origin": {
+            "x": 14.125,
+            "y": -2.25,
+            "z": 7.5
+          },
+          "x_axis": {
+            "x": 0.8,
+            "y": 0.0,
+            "z": -0.6
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": 0.6,
+            "y": 0.0,
+            "z": 0.8
+          }
+        },
+        "width": 2.5,
+        "depth": 3.25,
+        "height": 4.75,
+        "x_count": 1,
+        "y_count": 1,
+        "z_count": 1,
+        "flat": false
+      }
+    },
+    {
+      "type": "extra_subd_op",
+      "output_prefix": "patch",
+      "op": {
+        "op": "to_nurbs",
+        "sources": [
+          "hard_1"
+        ],
+        "delete_input": true,
+        "tolerance": 1e-09
+      }
+    },
+    {
+      "type": "replace_exact",
+      "edit": {
+        "operation": "join",
+        "sources": [
+          "patch_5",
+          "patch_1",
+          "patch_4",
+          "patch_2",
+          "patch_6",
+          "patch_3"
+        ],
+        "result": "sewn",
+        "chart": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        },
+        "closed": false
+      }
+    }
+  ],
+  "expected": {
+    "body_id": "sewn",
+    "volume": 38.59375,
+    "area": 70.875,
+    "centroid": {
+      "x": 16.55,
+      "y": -0.625,
+      "z": 8.65
+    },
+    "euler": 2
+  }
+}

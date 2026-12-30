@@ -1,0 +1,58 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "CreateSolid published a box from two separated planar sheets."
+  },
+  "oracle": "Two separate open planar rectangles are not a closed boundary. No solid, no mutation.",
+  "commands": [
+    {
+      "type": "extra_surface_op",
+      "output_prefix": "panel0",
+      "op": {
+        "op": "cut_plane",
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        },
+        "size": 4
+      }
+    },
+    {
+      "type": "extra_surface_op",
+      "output_prefix": "panel1",
+      "op": {
+        "op": "cut_plane",
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 3
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        },
+        "size": 4
+      }
+    },
+    {
+      "type": "extra_surface_op",
+      "output_prefix": "bad",
+      "op": {
+        "op": "create_solid",
+        "sources": [
+          "panel0_1",
+          "panel1_1"
+        ]
+      }
+    }
+  ],
+  "expected_rejection": true
+}
