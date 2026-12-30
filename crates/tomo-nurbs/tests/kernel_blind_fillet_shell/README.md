@@ -183,3 +183,29 @@ python "$proof/slanted_chamfer_boolean_occt.py" "$scratch/follow-on-index.json"
 ```
 
 Optionally compare the twelve known prior C bytes by mapping `annular-open-<odd seed>-<schema>.step` from the C replay to `annular-shell-<odd seed>-<schema>.step` from this wave's annular replay. Keep both D indices and their actual file directories for the next wave's byte-compatibility replay.
+
+## Wave E: compose explicit annular charts with sealed cavity roles
+
+The native blind census remains **318/320**. This wave adds no new native feature successes: it changes public STEP support for the six extrusion-authored sealed models (12 AP214/AP242 files). All 12 sealed models now write and reopen **24/24** exact files, and independent OCCT accepts each as one valid solid with two closed shells, actual BREP_WITH_VOIDS and four hole bounds. Existing standard PCURVEs encode the explicit directed UV data; the inward native void and the outward STEP reference are converted exactly once. No synthetic intermediate is an export success.
+
+The same 48 stock/open files still pass exact native archives and independent OCCT; that gives **72/72 selected files** at this wave, not 72 additions. All 48 stock/open and 12 previously exported Boolean-authored sealed files match their D files byte-for-byte. A new authored file is separately identified by the actual authored planar UV convention; this is not used to bypass closed shape/owner checks.
+
+This uses D's exact same native replay examples and independent comparator. Retain the two prior D JSON/JSONL indices **and their actual STEP files in place**. Run from a location where both runs' index paths resolve, or make the scratch paths absolute.
+
+```sh
+scratch="$(pwd)/target/pack2e-proof"
+previous=target/pack2d-proof # Replace with the exact retained D output location.
+mkdir -p "$scratch"
+TOMO_KERNEL_BLIND_ORACLE_ROWS=1 cargo test --locked -p tomo-nurbs -j1 \
+  --test kernel_blind_fillet_shell -- --nocapture --test-threads=1 > "$scratch/frozen.log" 2>&1
+cargo run --locked -p tomo-nurbs -j1 --example kernel_blind_annular_step -- \
+  "$scratch/frozen.log" "$scratch/annular" > "$scratch/annular-index.json"
+cargo run --locked -p tomo-nurbs -j1 --example kernel_blind_sealed_step -- \
+  "$scratch/frozen.log" "$scratch/sealed" > "$scratch/sealed-index.jsonl"
+proof=crates/tomo-nurbs/tests/kernel_blind_fillet_shell
+python "$proof/annular_step_occt.py" "$scratch/annular-index.json"
+python "$proof/sealed_step_occt.py" E "$scratch/frozen.log" "$scratch/sealed-index.jsonl"
+python "$proof/metric_shell_step_legacy_bytes.py" \
+  "$previous/annular-index.json" "$previous/sealed-index.jsonl" \
+  "$scratch/annular-index.json" "$scratch/sealed-index.jsonl"
+```

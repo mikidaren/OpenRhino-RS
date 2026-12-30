@@ -208,6 +208,34 @@ fn cardinal_planar_step_does_not_trust_a_named_axis_or_its_uv_payload() {
 }
 
 #[test]
+fn cardinal_planar_step_preserves_authored_void_charts_and_signed_shell_order() {
+    let [_, model] = annular_models(include_str!(
+        "../../../../../corpus/failures/kernel/shell-perforated-sealed.json"
+    ));
+    let mut cavity_first = model.clone();
+    cavity_first.shells.swap(0, 1);
+    for body in [model, cavity_first] {
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            let text = write_step(&body, schema).unwrap();
+            assert!(text.contains(annular_planar::AXIS_NAME));
+            assert!(text.contains("BREP_WITH_VOIDS("));
+            assert_eq!(text.matches("PCURVE(").count(), body.coedges.len());
+            assert_eq!(
+                serde_json::to_vec(&read_step(&text).unwrap()).unwrap(),
+                serde_json::to_vec(&body).unwrap()
+            );
+            let old = text
+                .lines()
+                .find(|line| line.contains("=ORIENTED_CLOSED_SHELL("))
+                .unwrap();
+            let forged = text.replacen(old, &old.replace(",.F.);", ",.T.);"), 1);
+            assert_ne!(forged, text);
+            assert!(read_step(&forged).is_err(), "the cavity role comes from its actual reverse wrapper");
+        }
+    }
+}
+
+#[test]
 fn charted_solid_nondefault_extents_and_placed_unicode_occurrence() {
     let mut body = cut_radial_opening(
         &wall(),

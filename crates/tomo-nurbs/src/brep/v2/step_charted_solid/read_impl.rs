@@ -342,15 +342,22 @@ pub(super) fn read(
     sh: u64,
     id: BodyId,
     placement: RigidPlacement,
+    sealed: Option<&sealed_box_void_plan::SealedVoidPlan>,
 ) -> R<BrepBodyV2> {
     let shell = d.args(sh, "CLOSED_SHELL", 2)?;
-    let cubic=cubic_source_hint(d,&shell[1].refs()?)?;
+    let mut face_ids = shell[1].refs()?;
+    if let Some(plan) = sealed {
+        check(face_ids == plan.outer.faces, "sealed explicit outer ownership mismatch")?;
+        face_ids.extend(plan.void_element.faces.iter().copied());
+    }
+    let annular = annular_planar::source_hint(d, &face_ids)?;
+    check(sealed.is_none() || annular, "sealed void requires explicit annular charts")?;
+    let cubic=cubic_source_hint(d,&face_ids)?;
     if cubic {check(scale==1.,"closed cubic profile requires metre geometry")?;}
-    let level = level_source_hint(d, &shell[1].refs()?)?;
-    let planar=planar_source_hint(d,&shell[1].refs()?)?;
-    let annular = annular_planar::source_hint(d, &shell[1].refs()?)?;
-    let star=spherical_star_source_hint(d,&shell[1].refs()?)?;
-    let oblique_round=oblique_round_source_hint(d,&shell[1].refs()?)?;
+    let level = level_source_hint(d, &face_ids)?;
+    let planar=planar_source_hint(d,&face_ids)?;
+    let star=spherical_star_source_hint(d,&face_ids)?;
+    let oblique_round=oblique_round_source_hint(d,&face_ids)?;
     let mut vertices = BTreeMap::new();
     let mut edges = BTreeMap::new();
     let mut cs = BTreeMap::<u64, Coedge>::new();
@@ -465,7 +472,7 @@ pub(super) fn read(
         }
     }
     let mut order = vec![];
-    for fi in shell[1].refs()? {
+    for fi in face_ids {
         let f = d.args(fi, "ADVANCED_FACE", 4)?;
         let surf = f[2].id()?;
         let fid = FaceId(name(&f[0], fi)?);
@@ -625,8 +632,10 @@ pub(super) fn read(
     check(assoc.is_empty(), "unconsumed edge to surface association")?;
     // Orphan topology cannot be silently discarded when reading one solid.
     for (k, n) in [
-        ("CLOSED_SHELL", 1),
-        ("MANIFOLD_SOLID_BREP", 1),
+        ("CLOSED_SHELL", 1 + usize::from(sealed.is_some())),
+        ("MANIFOLD_SOLID_BREP", usize::from(sealed.is_none())),
+        ("BREP_WITH_VOIDS", usize::from(sealed.is_some())),
+        ("ORIENTED_CLOSED_SHELL", usize::from(sealed.is_some())),
         ("PLANE", plane_count),
         ("SURFACE_OF_LINEAR_EXTRUSION", extrusion_count),
         ("TOROIDAL_SURFACE", torus_count),
@@ -721,15 +730,33 @@ pub(super) fn read(
     if cubic{
         check(spline_supports==faces.len()&&spline_masters.len()==edges.len()&&used_seams==0&&chart_items.len()==2*edges.len()&&d.0.values().all(|v|!v.is("LINE")&&!v.is("CIRCLE")&&!v.is("TRIMMED_CURVE")),"closed cubic requires consumed cubic masters and distinct natural charts")?;
     }
+    let cavity = sealed.map(|plan| -> R<(u64, Shell)> {
+        let vi = plan.void_element.shell;
+        let raw = d.args(vi, "CLOSED_SHELL", 2)?;
+        Ok((vi, Shell {
+            id: ShellId(name(&raw[0], vi)?),
+            kind: ShellKind::Void,
+            faces: order.split_off(plan.outer.faces.len()),
+        }))
+    }).transpose()?;
+    let mut shells = vec![Shell {
+        id: ShellId(name(&shell[0], sh)?),
+        kind: ShellKind::Outer,
+        faces: order,
+    }];
+    let cavity_id = cavity.map(|(vi, cavity)| {
+        let id = cavity.id.clone();
+        shells.push(cavity);
+        if vi < sh {
+            shells.swap(0, 1);
+        }
+        id
+    });
     let mut b = BrepBodyV2 {
         schema: BrepSchemaV2::V2,
         id,
         placement,
-        shells: vec![Shell {
-            id: ShellId(name(&shell[0], sh)?),
-            kind: ShellKind::Outer,
-            faces: order,
-        }],
+        shells,
         faces: faces.into_values().collect(),
         loops: loops.into_values().collect(),
         coedges: cs.into_values().collect(),
@@ -766,7 +793,11 @@ pub(super) fn read(
     } else {
         check(named_axes.is_empty(),"direct-cross UV axis outside certified planar shell")?;
     }
-    validate::validate(&b, 1e-9)?;
+    if let Some(id) = cavity_id {
+        nested_line_prism_void::restore_nested_annular(&mut b, &id)?;
+    } else {
+        validate::validate(&b, 1e-9)?;
+    }
     if annular {
         annular_planar::certify_records(&b)?;
     }

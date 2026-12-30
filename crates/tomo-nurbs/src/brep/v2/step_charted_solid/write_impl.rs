@@ -224,9 +224,14 @@ fn master(w: &mut Writer, e: &Edge,cubic:bool) -> R<u64> {
     }
 }
 pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, mode: WriteChart) -> R<String> {
-    validate::validate(body, 1e-9)?;
     let direct_uv = mode == WriteChart::DirectCross;
     let annular = mode == WriteChart::CardinalAnnular;
+    let void_plan = if annular && body.shells.len() == 2 {
+        Some(sealed_box_void_writer::WriterPlan::prepare_nested_prism(body)?)
+    } else {
+        validate::validate(body, 1e-9)?;
+        None
+    };
     if annular {
         annular_planar::certify_records(body)?;
     }
@@ -253,9 +258,12 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, mode: WriteChart) -> 
         super::super::super::boolean::height_partition::certificate(body, 1e-9)?;
     }
     check(
-        body.shells.len() == 1 && body.shells[0].kind == ShellKind::Outer,
+        void_plan.is_some() || matches!(body.shells.as_slice(), [s] if s.kind == ShellKind::Outer),
         "requires one closed material component",
     )?;
+    // Void topology is written from its certified outward emission view;
+    // ordinary bodies and the caller's inward native cavity are unchanged.
+    let body = void_plan.as_ref().map_or(body, |plan| plan.body());
     let mut w = Writer {
         entities: vec![],
         affine_mm: false,
@@ -403,17 +411,21 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, mode: WriteChart) -> 
             )),
         );
     }
-    let shell = &body.shells[0];
-    let face_ids = shell
-        .faces
-        .iter()
-        .map(|id| lookup(&fs, id))
-        .collect::<R<Vec<_>>>()?;
-    let sh = w.put(format!(
-        "CLOSED_SHELL({},({}))",
-        label(&shell.id.0)?,
-        refs(&face_ids)
-    ));
-    let solid = w.put(format!("MANIFOLD_SOLID_BREP({},#{sh})", label(&body.id.0)?));
+    let solid = if let Some(plan) = &void_plan {
+        plan.emit(&mut w, &fs)?
+    } else {
+        let shell = &body.shells[0];
+        let face_ids = shell
+            .faces
+            .iter()
+            .map(|id| lookup(&fs, id))
+            .collect::<R<Vec<_>>>()?;
+        let sh = w.put(format!(
+            "CLOSED_SHELL({},({}))",
+            label(&shell.id.0)?,
+            refs(&face_ids)
+        ));
+        w.put(format!("MANIFOLD_SOLID_BREP({},#{sh})", label(&body.id.0)?))
+    };
     finish_file(body, schema, w, solid, false, false)
 }

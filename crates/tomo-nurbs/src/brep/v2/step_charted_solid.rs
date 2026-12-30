@@ -450,7 +450,20 @@ pub(super) fn write_direct_cross(body:&BrepBodyV2,schema:StepSchema)->R<String>{
 pub(super) fn write_annular_planar(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     write_impl::write(body, schema, WriteChart::CardinalAnnular)
 }
-pub(super) fn read(d:&Data,scale:f64,sh:u64,id:BodyId,placement:RigidPlacement)->R<BrepBodyV2>{read_impl::read(d,scale,sh,id,placement)}
+pub(super) fn annular_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
+    annular_planar::source_hint(d, faces)
+}
+pub(super) fn read(d:&Data,scale:f64,sh:u64,id:BodyId,placement:RigidPlacement)->R<BrepBodyV2>{read_impl::read(d,scale,sh,id,placement,None)}
+pub(super) fn read_annular_void(
+    d: &Data,
+    scale: f64,
+    plan: &sealed_box_void_plan::SealedVoidPlan,
+    id: BodyId,
+    placement: RigidPlacement,
+) -> R<BrepBodyV2> {
+    check(plan.explicit_charts, "sealed explicit chart plan required")?;
+    read_impl::read(d, scale, plan.outer.shell, id, placement, Some(plan))
+}
 
 #[cfg(test)]
 #[path = "step_charted_solid_tests.rs"]

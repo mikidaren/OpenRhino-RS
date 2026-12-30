@@ -17,7 +17,8 @@ fn cardinal_frame(f: Plane) -> bool {
 }
 
 pub(in crate::brep::v2::step_io) fn candidate(b: &BrepBodyV2) -> bool {
-    matches!(b.shells.as_slice(), [s] if s.kind == ShellKind::Outer)
+    (matches!(b.shells.as_slice(), [s] if s.kind == ShellKind::Outer)
+        || nested_line_prism_void::candidate(b))
         && b.faces.iter().any(|f| !f.inner_loops.is_empty())
         && b.faces
             .iter()
