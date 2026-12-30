@@ -26,14 +26,29 @@ const DWG_VERSIONS: Record<string, DwgRelease> = {
   AC1032: { name: "AutoCAD 2018", en: "AutoCAD 2018 / 2019 / 2020 / 2021 / 2022 / 2023 / 2024 / 2025 / 2026", zh: "AutoCAD 2018–2026" },
 };
 
-function dwgSignature(bytes: Uint8Array | ArrayBuffer | number[]): string {
-  const arr: Uint8Array | number[] = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
+function dwgSignature(bytes: Uint8Array | ArrayBuffer | number[] | null | undefined): string {
+  if (!bytes) return "";
+  const arr: Uint8Array | number[] = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : Array.isArray(bytes) ? bytes : [];
   let s = "";
-  for (let i = 0; i < Math.min(6, arr.length); i++) s += String.fromCharCode(arr[i] & 0xff);
+  const n = Math.min(6, (arr as { length?: number }).length ?? 0);
+  for (let i = 0; i < n; i++) {
+    const b = (arr as number[])[i];
+    if (typeof b !== "number") return "";
+    s += String.fromCharCode(b & 0xff);
+  }
   return s;
 }
 
-export function inspectDwgBytes(bytes: Uint8Array): DwgHeaderInfo {
+export function inspectDwgBytes(bytes: Uint8Array | ArrayBuffer | number[] | null | undefined): DwgHeaderInfo {
+  if (!bytes) {
+    return {
+      isDwg: false,
+      versionCode: "",
+      releaseName: "Unknown DWG",
+      hintEn: "Unrecognized or non-DWG file signature.",
+      hintZh: "无法识别的 DWG 签名或非 DWG 文件。",
+    };
+  }
   const sig = dwgSignature(bytes).toUpperCase();
   const versionCode = DWG_VERSIONS[sig] ? sig : "";
   const release = versionCode ? DWG_VERSIONS[versionCode] : undefined;
@@ -46,6 +61,6 @@ export function inspectDwgBytes(bytes: Uint8Array): DwgHeaderInfo {
   };
 }
 
-export function isBinaryDwg(bytes: Uint8Array): boolean {
+export function isBinaryDwg(bytes: Uint8Array | ArrayBuffer | number[] | null | undefined): boolean {
   return inspectDwgBytes(bytes).isDwg;
 }

@@ -1,7 +1,8 @@
 // CAD source units and bounds classification; no DXF reader or geometry dependencies.
 export function num(v: unknown, def = 0): number {
+  const fallback = Number.isFinite(def) ? def : 0;
   const n = typeof v === "number" ? v : parseFloat(String(v ?? ""));
-  return Number.isFinite(n) ? n : def;
+  return Number.isFinite(n) ? n : fallback;
 }
 
 export type CadUnitCode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -37,7 +38,8 @@ const INSUNITS_METERS: Record<number, number> = {
 };
 
 export function insunitsToMeters(code: number): number {
-  return INSUNITS_METERS[Math.round(num(code))] ?? 1;
+  const factor = INSUNITS_METERS[Math.round(num(code))];
+  return Number.isFinite(factor) && (factor as number) > 0 ? (factor as number) : 1;
 }
 
 export function insunitsLabel(code: number): string {
@@ -68,16 +70,21 @@ export function insunitsLabel(code: number): string {
     23: "US survey yards",
     24: "US survey miles",
   };
-  return labels[Math.round(num(code))] ?? "Unitless";
+  const label = labels[Math.round(num(code))];
+  return typeof label === "string" && label.length > 0 ? label : "Unitless";
 }
 
 // Source bounds and originOffset stay in drawing units. Only the picker
 // heuristic compares their XY centre with a physical distance in metres.
 export function largeCadCoordinates({min, max, valid}: { min: readonly [number, number, number]; max: readonly [number, number, number]; valid: boolean }, metresPerUnit: number) {
   if (!valid) return false;
+  if (!Array.isArray(min) || !Array.isArray(max) || min.length < 2 || max.length < 2) return false;
+  if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) return false;
+  if (!Number.isFinite(metresPerUnit) || metresPerUnit <= 0) return false;
   const cx = (min[0] + max[0]) / 2;
   const cy = (min[1] + max[1]) / 2;
-  return Math.max(Math.abs(cx), Math.abs(cy)) * metresPerUnit > 10_000;
+  const value = Math.max(Math.abs(cx), Math.abs(cy)) * metresPerUnit;
+  return Number.isFinite(value) && value > 10_000;
 }
 
 export interface AutoUnitResolution {
@@ -121,9 +128,10 @@ export function resolveCadAutoUnit(doc: {
   bounds: { min: readonly [number, number, number]; max: readonly [number, number, number]; valid: boolean };
   entities?: readonly { kind: string; height?: number }[];
 }): AutoUnitResolution {
-  const code = Math.round(num(doc.insunits));
+  const code = Math.round(num((doc as { insunits?: unknown })?.insunits));
   const declaredLabel = insunitsLabel(code);
-  if (code > 0 && !doc.invalidUnitDeclaration && declaredLabel !== "Unitless") {
+  const invalidUnitDeclaration = (doc as { invalidUnitDeclaration?: unknown }).invalidUnitDeclaration === true;
+  if (code > 0 && !invalidUnitDeclaration && declaredLabel !== "Unitless") {
     return {
       scale: insunitsToMeters(code),
       unitCode: code,
@@ -134,10 +142,12 @@ export function resolveCadAutoUnit(doc: {
   }
 
   // Signal 1 & 2: dimension scale factor paired with metric suffix or measurement.
-  const dimLfac = doc.dimScaleFactor;
-  const dimPost = doc.dimPost ?? "";
-  if (dimLfac !== undefined && Number.isFinite(dimLfac)) {
-    if (dimLfac >= 0.0009 && dimLfac <= 0.0011 && (/m/i.test(dimPost) || doc.measurement !== 0)) {
+  const dimLfac = (doc as { dimScaleFactor?: unknown }).dimScaleFactor;
+  const dimPostRaw = (doc as { dimPost?: unknown }).dimPost;
+  const dimPost = typeof dimPostRaw === "string" ? dimPostRaw : "";
+  const measurement = (doc as { measurement?: unknown }).measurement;
+  if (typeof dimLfac === "number" && Number.isFinite(dimLfac)) {
+    if (dimLfac >= 0.0009 && dimLfac <= 0.0011 && (/m/i.test(dimPost) || measurement !== 0)) {
       return {
         scale: 0.001,
         unitCode: 4,
@@ -162,14 +172,18 @@ export function resolveCadAutoUnit(doc: {
   }
 
   // Signal 3: coordinate span, coordinate magnitude, and median text height.
-  const { min, max, valid } = doc.bounds;
+  const bounds = (doc as { bounds?: { min?: readonly [number, number, number]; max?: readonly [number, number, number]; valid?: boolean } }).bounds;
+  const min = bounds?.min ?? [0, 0, 0];
+  const max = bounds?.max ?? [0, 0, 0];
+  const valid = bounds?.valid === true && Array.isArray(min) && Array.isArray(max) && min.every(Number.isFinite) && max.every(Number.isFinite);
   const maxSpan = valid ? Math.max(Math.abs(max[0] - min[0]), Math.abs(max[1] - min[1])) : 0;
   const maxCoord = valid
     ? Math.max(Math.abs(min[0]), Math.abs(max[0]), Math.abs(min[1]), Math.abs(max[1]))
     : 0;
   const textHeights: number[] = [];
-  if (doc.entities) {
-    for (const e of doc.entities) {
+  const entities = Array.isArray((doc as { entities?: unknown }).entities) ? (doc as { entities: readonly { kind: string; height?: number }[] }).entities : [];
+  if (entities.length) {
+    for (const e of entities) {
       if ((e.kind === "TEXT" || e.kind === "MTEXT") && typeof e.height === "number" && e.height > 0 && Number.isFinite(e.height)) {
         textHeights.push(e.height);
         if (textHeights.length >= 256) break;
@@ -182,7 +196,7 @@ export function resolveCadAutoUnit(doc: {
     medianTextH = textHeights[Math.floor(textHeights.length / 2)] ?? 0;
   }
 
-  if (doc.measurement === 0) {
+  if (measurement === 0) {
     if (maxSpan >= 2000 || medianTextH >= 4) {
       return {
         scale: 0.0254,

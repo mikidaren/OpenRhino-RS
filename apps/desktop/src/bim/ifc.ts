@@ -25,16 +25,26 @@ function split(s: string) {
     start = 0;
   const fields: string[] = [];
   for (let i = 0; i < s.length; i++) {
-    if (s[i] === "'") quote = !quote;
+    if (s[i] === "'") {
+      if (quote && s[i + 1] === "'") {
+        i++;
+        continue;
+      }
+      quote = !quote;
+      continue;
+    }
     if (quote) continue;
     if (s[i] === "(") depth++;
-    if (s[i] === ")") depth--;
+    if (s[i] === ")") {
+      if (depth > 0) depth--;
+    }
     if (!depth && s[i] === ",") {
       fields.push(s.slice(start, i).trim());
       start = i + 1;
     }
   }
-  return [...fields, s.slice(start).trim()];
+  const tail = s.slice(start).trim();
+  return [...fields, tail];
 }
 import { aperture, type StepRow } from "./aperture";
 export function readLabels(source: string) {
@@ -113,7 +123,8 @@ export function readLabels(source: string) {
     }
   }
   for (const [key, floor] of levels) {
-    const a = refs.get(key)!;
+    const a = refs.get(key);
+    if (!a) continue;
     const placement = refs.get(a[5]),
       axis = placement && refs.get(placement[1]),
       point = axis && refs.get(axis[0]);
