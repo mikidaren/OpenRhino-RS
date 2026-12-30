@@ -677,6 +677,10 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         topo_invariants(b,&a)?;
         return super::subd_limit::certify_sheet(b,t);
     }
+    if super::oblique_collar::candidate(b) && super::oblique_collar::certify(b,t).is_ok() {
+        let a = Links::build(b)?;
+        return topo_invariants(b, &a);
+    }
     if super::boolean::oblique_cylinder::candidate(b)
         && super::boolean::oblique_cylinder::proof(b, t).is_ok()
     {

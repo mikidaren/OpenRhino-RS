@@ -188,6 +188,11 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
             Vec3::new(a.bounds.max.x.max(b.bounds.max.x), a.bounds.max.y.max(b.bounds.max.y), a.bounds.max.z.max(b.bounds.max.z)),
         );
     }
+    if super::oblique_collar::candidate(b) {
+        if let Ok(proof) = super::oblique_collar::certify(b,t) {
+            return super::oblique_collar::relative_mass(b,proof);
+        }
+    }
     if super::boolean::oblique_cylinder::candidate(b) {
         if let Ok(proof) = super::boolean::oblique_cylinder::proof(b, t) {
             return proof.relative_mass(b);

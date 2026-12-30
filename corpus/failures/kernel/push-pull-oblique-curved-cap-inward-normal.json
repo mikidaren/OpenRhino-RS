@@ -1,5 +1,5 @@
 {
-  "status": "open",
+  "status": "fixed",
   "reason": "Inward normal extrusion is not the positive collar or a re-slanted moved cap. The inward swept tool straddles existing oblique sides, so the exact occupied result needs an intersecting material subtraction.",
   "baseline": {
     "native": "unsupported geometry for push_pull_face: only straight edges support vertex-rebuild transforms",
