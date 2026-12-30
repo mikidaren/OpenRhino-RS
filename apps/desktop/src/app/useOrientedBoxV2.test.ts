@@ -5,7 +5,7 @@ import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE,type CPlanePt} from "../viewport/cpl
 import type {InteractiveSessionState,CameraPreset} from "../types/blueprint";
 import {viewportInteractionGeneration} from "../rhino/interactionPreference";
 const flush=async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
-function fixture(authored=false,raw= WORLD_FRONT_CPLANE){
+function fixture(capture:boolean|"default"=false,raw= WORLD_FRONT_CPLANE){
   let preset:CameraPreset="perspective";
   let layerEpoch=0;
   let session:InteractiveSessionState|null=null,revision=1,version=1,valid=true,model=true,
@@ -23,8 +23,11 @@ function fixture(authored=false,raw= WORLD_FRONT_CPLANE){
     modelAllowed:()=>model,canStart:()=>true,hoverPoint,paint,id:()=>"stable-box",report,committed,
   });
   const tool=createOrientedBoxToolV2(ports);
-  const wrap=(command:Readonly<Record<string,unknown>>)=>({kind:"ready" as const,command:{type:"document_edit",edit:{kind:"create_on_layer",edit:{object_id:"object-id",layer:"layer-id",geometry:command}}}});
-  const creation=authored?{kind:"ready" as const,authored:true,current:()=>layerEpoch===0,wrap}:undefined;
+  const authored=capture===true;
+  const wrap=(command:Readonly<Record<string,unknown>>)=>({kind:"ready" as const,command:authored
+    ?{type:"document_edit",edit:{kind:"create_on_layer",edit:{object_id:"object-id",layer:"layer-id",geometry:command}}}
+    :command});
+  const creation=capture?{kind:"ready" as const,authored,current:()=>layerEpoch===0,wrap}:undefined;
   return {tool,execute,peekM2,peekLayerBox,wrap,report,paint,committed,operation,owner,get session(){return session;},
     start(){tool.start({plane,rawPlane:plane,units:"m",valid:()=>valid&&(creation?.current()??true),creation});},
     pane(next:CameraPreset){preset=next;tool.reconcile();},
@@ -66,6 +69,21 @@ it("clears native ghost on zero-height invalid hover, but explicit numeric confi
   f.hover([3,2,6]);await flush();expect(f.paint).toHaveBeenLastCalledWith(undefined);
   expect(f.execute).not.toHaveBeenCalled();
   f.text("4m");await flush();expect(f.execute).toHaveBeenCalledTimes(1);
+});
+
+it("peeks the bare native Box returned by an unbound Default-layer capture",async()=>{
+  const f=fixture("default");f.start();await flush();
+  f.point([-2,0,-1]);f.point([2,0,2]);f.hover([2,-3,2]);await flush();
+  expect(f.peekLayerBox).not.toHaveBeenCalled();
+  expect(f.peekM2).toHaveBeenCalledOnce();
+  expect(f.peekM2).toHaveBeenCalledWith({documentId:"box-doc",revision:1},expect.objectContaining({
+    type:"box",id:"stable-box",width:4,depth:3,height:3,
+  }));
+  expect(f.paint).toHaveBeenLastCalledWith(expect.objectContaining({lease:{documentId:"box-doc",revision:1}}));
+  expect(f.execute).not.toHaveBeenCalled();
+  f.point([2,-3,2]);await flush();
+  expect(f.execute).toHaveBeenCalledOnce();
+  expect(f.execute.mock.calls[0]).toEqual(f.peekM2.mock.calls[0]);
 });
 
 it("uses the same authored object and body for native hover and confirmed write; a retired layer intent cannot be reused",async()=>{

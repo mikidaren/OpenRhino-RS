@@ -146,7 +146,10 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
           if(!current(g)||!g.owner||!g.lease)return;
           const prepared=g.creation?.wrap(command,g.lease);
           if(prepared?.kind==="rejected")return;
-          const r=prepared?await g.owner.controller.peekLayerBox(g.lease,prepared.command):await g.owner.controller.peekM2(g.lease,command);
+          // A validated Default-layer capture can still return a bare Box.
+          const r=prepared&&g.creation?.authored
+            ?await g.owner.controller.peekLayerBox(g.lease,prepared.command)
+            :await g.owner.controller.peekM2(g.lease,prepared?.command??command);
           if(!current(g)||r.kind!=="projection")return;
           const v=r.projection;return {lease:g.lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
         },
