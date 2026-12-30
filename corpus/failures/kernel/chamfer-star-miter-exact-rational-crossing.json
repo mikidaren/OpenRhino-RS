@@ -1,0 +1,74 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "seed": "0xd189275f5a96d9ba",
+    "geometry_tree": "ad5dd4b5436971190fea1e9c9771baa559471c91",
+    "family": "chamfer_equal_star_miter",
+    "index": 2,
+    "error": "unsupported degeneracy for split_plane: line/plane crossing has no certified exact binary64 witness"
+  },
+  "commands": [
+    {
+      "depth": 1.819122689471901,
+      "height": 2.8611203325718124,
+      "id": "member",
+      "placement": {
+        "normal": {
+          "x": 0.06490612589766558,
+          "y": 0.013494613409337178,
+          "z": 0.9978001253907964
+        },
+        "origin": {
+          "x": 0.030967887310333175,
+          "y": -3.1990282697494345,
+          "z": 1.9335006226688076
+        },
+        "x_axis": {
+          "x": 0.976909336856721,
+          "y": 0.20310893085251203,
+          "z": -0.06629411565222872
+        },
+        "y_axis": {
+          "x": -0.2035567301346678,
+          "y": 0.979063153027874,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 3.478405832016555
+    },
+    {
+      "body": "member",
+      "corner_face": "corner-miter",
+      "members": [
+        {
+          "edge": "e3",
+          "new_face": "edge-treatment-0",
+          "setback": 0.18275279184621257
+        },
+        {
+          "edge": "e0",
+          "new_face": "edge-treatment-1",
+          "setback": 0.18275279184621257
+        },
+        {
+          "edge": "e9",
+          "new_face": "edge-treatment-2",
+          "setback": 0.18275279184621257
+        }
+      ],
+      "type": "chamfer_edge_star"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "euler": 2,
+    "area": 42.03293391708303,
+    "centroid": {
+      "x": 1.6439133108601223,
+      "y": -1.9297605600165417,
+      "z": 3.2515730015539948
+    },
+    "volume": 17.971984877218695
+  }
+}

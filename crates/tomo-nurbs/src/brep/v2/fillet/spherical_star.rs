@@ -17,10 +17,13 @@ fn bad(reason: &str) -> BrepV2Error {
         reason: reason.into(),
     }
 }
-fn exact_add(a: f64, b: f64) -> R<f64> {
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let z = s - a;
-    let err = (a - (s - z)) + (b - z);
+    (s, (a - (s - z)) + (b - z))
+}
+fn exact_add(a: f64, b: f64) -> R<f64> {
+    let (s, err) = two_sum(a, b);
     if s.is_finite() && err == 0. {
         Ok(s)
     } else {
@@ -83,6 +86,12 @@ fn reverse(o: Orientation) -> Orientation {
 }
 
 #[derive(Clone, Copy)]
+enum AxialChart {
+    Centered,
+    SourceStation,
+}
+
+#[derive(Clone, Copy)]
 pub(in crate::brep::v2) struct Witness {
     pub(super) corner: Vec3,
     pub(super) e: [Vec3; 3],
@@ -96,8 +105,11 @@ impl Witness {
             self.e[2] * p[2],
         )
     }
-    fn delta(&self, i: usize) -> R<f64> {
-        exact_add(self.length[i], -self.r)
+    fn cylinder_stations(&self, i: usize, chart: AxialChart) -> R<ParameterRange> {
+        Ok(match chart {
+            AxialChart::Centered => range(0., exact_add(self.length[i], -self.r)?),
+            AxialChart::SourceStation => range(self.r, self.length[i]),
+        })
     }
     fn test(&self, t: f64) -> R<()> {
         if !t.is_finite()
@@ -112,13 +124,22 @@ impl Witness {
             ));
         }
         for i in 0..3 {
-            if !self.length[i].is_finite() || self.delta(i)? <= t {
+            // This is a comparison, not a control coordinate. A rounded
+            // difference can only straddle a represented t when it equals t.
+            let (span, residual) = two_sum(self.length[i], -self.r);
+            if !self.length[i].is_finite() || !(span > t || (span == t && residual > 0.)) {
                 return Err(bad("radius consumes an incident rail"));
             }
         }
         Ok(())
     }
-    fn template(&self, id: BodyId, placement: RigidPlacement, t: f64) -> R<BrepBodyV2> {
+    fn template(
+        &self,
+        id: BodyId,
+        placement: RigidPlacement,
+        charts: [AxialChart; 3],
+        t: f64,
+    ) -> R<BrepBodyV2> {
         self.test(t)?;
         let e = self.e;
         let l = self.length;
@@ -160,13 +181,11 @@ impl Witness {
         for i in 0..3 {
             let (j, k) = ((i + 1) % 3, (i + 2) % 3);
             let fr = frame(c, -e[j], -e[k]);
+            let mut far = [r; 3];
+            far[i] = l[i];
             for (a, z, fr) in [
                 (j, k, fr),
-                (
-                    f(i, j),
-                    f(i, k),
-                    frame(add(c, e[i] * self.delta(i)?)?, -e[j], -e[k]),
-                ),
+                (f(i, j), f(i, k), frame(self.lift(far)?, -e[j], -e[k])),
             ] {
                 if add(fr.origin, fr.x_axis * r)? != points[a]
                     || add(fr.origin, fr.y_axis * r)? != points[z]
@@ -238,14 +257,22 @@ impl Witness {
                 &[f(i, k), b(k), 12, b(j), f(i, j)],
                 pc,
             )?;
-            let a = self.delta(i)?;
-            let uv = [[0., 0.], [Q, 0.], [Q, a], [0., a]];
+            // An axial origin shift does not change the cylinder or its
+            // tangents. Preserve exact legacy charts where possible; an
+            // origin at source station zero uses the authored r and L
+            // directly, without first materializing their difference.
+            let v = self.cylinder_stations(i, charts[i])?;
+            let base = match charts[i] {
+                AxialChart::Centered => c,
+                AxialChart::SourceStation => points[i],
+            };
+            let uv = [[0., v.min], [Q, v.min], [Q, v.max], [0., v.max]];
             add_face(
                 Surface3D::Cylinder {
-                    frame: frame(c, -e[j], -e[k]),
+                    frame: frame(base, -e[j], -e[k]),
                     radius: r,
                 },
-                domain(ANGLE, range(0., a)),
+                domain(ANGLE, v),
                 &[j, k, f(i, k), f(i, j)],
                 linear_pc(&uv),
             )?;
@@ -320,6 +347,7 @@ pub(in crate::brep::v2) fn certificate(actual: &BrepBodyV2, t: f64) -> R<Witness
         .ok_or_else(|| bad("missing sphere"))?;
     let e = [-sf.y_axis, -sf.x_axis, -sf.normal];
     let mut length = [0.; 3];
+    let mut charts = [AxialChart::Centered; 3];
     let mut corner = sf.origin;
     for i in 0..3 {
         let fs = actual
@@ -330,7 +358,15 @@ pub(in crate::brep::v2) fn certificate(actual: &BrepBodyV2, t: f64) -> R<Witness
         let [face] = fs.as_slice() else {
             return Err(bad("missing distinct cylinder axis"));
         };
-        length[i] = exact_add(face.domain.v.max, r)?;
+        let v = face.domain.v;
+        if v.min == 0. {
+            length[i] = exact_add(v.max, r)?;
+        } else if v.min == r {
+            charts[i] = AxialChart::SourceStation;
+            length[i] = v.max;
+        } else {
+            return Err(bad("cylinder stations are not tied to the star radius"));
+        }
         corner = add(corner, -e[i] * r)?;
     }
     let proof = Witness {
@@ -339,7 +375,7 @@ pub(in crate::brep::v2) fn certificate(actual: &BrepBodyV2, t: f64) -> R<Witness
         length,
         r,
     };
-    let expected = proof.template(actual.id.clone(), actual.placement, t)?;
+    let expected = proof.template(actual.id.clone(), actual.placement, charts, t)?;
     // Unique point/curve/face correspondences plus complete directed trim
     // comparison. Persistent IDs need not use constructor-local numbering.
     let mut vm = BTreeMap::new();
@@ -723,7 +759,14 @@ pub(super) fn roll(
     t: f64,
 ) -> R<EditedBody> {
     let w = source(body, edges, r, t)?;
-    let mut result = w.template(body.id.clone(), body.placement, t)?;
+    let charts = w.length.map(|l| {
+        if two_sum(l, -r).1 == 0. {
+            AxialChart::Centered
+        } else {
+            AxialChart::SourceStation
+        }
+    });
+    let mut result = w.template(body.id.clone(), body.placement, charts, t)?;
     remap(body, &mut result, &new_face, edges)?;
     super::super::validate::validate(&result, t)?;
     let evolution = super::edge_chamfer::lineage(body, &result);
@@ -736,7 +779,7 @@ pub(super) fn roll(
 pub(in crate::brep::v2) fn properties(body: &BrepBodyV2, t: f64) -> R<measure::MassProperties> {
     let w = certificate(body, t)?;
     let pr = w.r;
-    let pa = [w.delta(0)?, w.delta(1)?, w.delta(2)?];
+    let pa = w.length.map(|l| l - pr);
     // Nondimensionalize fourth-order first moments before integration.
     // Avoid a falsely zero centroid caused by an underflowed raw moment.
     let scale = w.length.iter().copied().fold(0., f64::max);
@@ -799,8 +842,9 @@ pub(in crate::brep::v2) fn properties(body: &BrepBodyV2, t: f64) -> R<measure::M
 mod tests {
     use super::*;
     use crate::brep::v2::{
-        command::{EntityIdV2, KernelCommandV2 as Cmd},
+        command::{EntityIdV2, KernelCommandV2 as Cmd, KernelOutputV2},
         session::KernelSessionV2,
+        step_io::{read_step, write_step, StepSchema},
     };
     const T: f64 = 1e-8;
     fn stock() -> BrepBodyV2 {
@@ -853,6 +897,10 @@ mod tests {
                 .count(),
             3
         );
+        assert!(body
+            .faces
+            .iter()
+            .all(|f| { !matches!(f.surface, Surface3D::Cylinder { .. }) || f.domain.v.min == 0. }));
         assert!(before
             .faces
             .iter()
@@ -889,19 +937,8 @@ mod tests {
         assert!(validate::validate(&altered, T).is_err());
         assert!(measure::measure(&altered).is_err());
     }
-    #[test]
-    fn presentation_uses_every_exact_face_and_master() {
-        let before = stock();
-        let after = roll(
-            &before,
-            &rails(&before, Vec3::zero()),
-            1.,
-            FaceId("display-star".into()),
-            T,
-        )
-        .unwrap()
-        .body;
-        let view = super::super::super::tessellate::tessellate(&after, 0.002).unwrap();
+    fn assert_closed_presentation(after: &BrepBodyV2) {
+        let view = super::super::super::tessellate::tessellate(after, 0.002).unwrap();
         assert_eq!(
             view.triangle_face_ids
                 .iter()
@@ -934,6 +971,132 @@ mod tests {
             }
         }
         assert!(incidence.values().all(|&p| p == (1, 1)));
+    }
+    #[test]
+    fn presentation_uses_every_exact_face_and_master() {
+        let before = stock();
+        let after = roll(
+            &before,
+            &rails(&before, Vec3::zero()),
+            1.,
+            FaceId("display-star".into()),
+            T,
+        )
+        .unwrap()
+        .body;
+        assert_closed_presentation(&after);
+    }
+    #[test]
+    fn decimal_source_stations_keep_tangent_rims_preview_history_and_step() {
+        let (x, y, z) = (4.886078133288393, 3.4066739112031152, 3.1380336017795747);
+        let radius = 0.22545560754161922;
+        // All three span differences need more than one binary64, although
+        // both actual authored stations and all master points fit exactly.
+        assert!([x, y, z].iter().all(|&l| two_sum(l, -radius).1 != 0.));
+        let before = primitives::create_box(
+            BodyId("decimal-star".into()),
+            RigidPlacement::try_from(Plane::xy()).unwrap(),
+            x,
+            y,
+            z,
+        )
+        .unwrap();
+        let id = EntityIdV2::from(&before.id);
+        let mut s = KernelSessionV2::new("decimal-star-preview").unwrap();
+        s.import_bodies_atomic_at(0, vec![before.clone()]).unwrap();
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        let revision = s.revision();
+        let KernelOutputV2::Preview { lease, .. } = s
+            .execute(Cmd::Preview {
+                owner: "decimal-star".into(),
+                base_revision: revision,
+                edit: Box::new(Cmd::FilletEdgeChain {
+                    body: before.id.clone(),
+                    edges: rails(&before, Vec3::zero()),
+                    radius,
+                    new_face: FaceId("round".into()),
+                }),
+            })
+            .unwrap()
+            .output
+        else {
+            panic!("expected the native spherical star preview");
+        };
+        assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+        let after = s
+            .preview_entity(&lease, &id)
+            .unwrap()
+            .unwrap()
+            .body()
+            .unwrap()
+            .clone();
+        let center = Vec3::new(radius, radius, radius);
+        for (axis, length) in [
+            (Vec3::unit_x(), x),
+            (Vec3::unit_y(), y),
+            (Vec3::unit_z(), z),
+        ] {
+            let (face, frame) = after
+                .faces
+                .iter()
+                .find_map(|f| match f.surface {
+                    Surface3D::Cylinder { frame, radius: r }
+                        if r == radius && frame.normal == axis =>
+                    {
+                        Some((f, frame))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(face.domain.v, range(radius, length));
+            assert_eq!(frame.origin + axis * face.domain.v.min, center);
+            let far = frame.origin + axis * face.domain.v.max;
+            assert_eq!(far.dot(axis), length);
+            for origin in [center, far] {
+                let master = Curve3D::Arc {
+                    frame: Plane { origin, ..frame },
+                    radius,
+                    angles: ANGLE,
+                };
+                assert_eq!(after.edges.iter().filter(|e| e.curve == master).count(), 1);
+            }
+            let (sn, cs) = (Q * 0.37).sin_cos();
+            let radial = frame.x_axis * cs + frame.y_axis * sn;
+            let circumferential = (frame.y_axis * cs - frame.x_axis * sn) * radius;
+            let point = frame.origin + axis * face.domain.v.min + radial * radius;
+            let sphere_normal = (point - center).normalize();
+            assert!(sphere_normal.distance(radial) < 1e-14);
+            assert!(sphere_normal.dot(axis).abs() < 1e-14);
+            assert!(sphere_normal.dot(circumferential).abs() < 1e-14);
+        }
+        let mass = measure::measure(&after).unwrap();
+        assert!((mass.volume - 52.1106604161863).abs() < 1e-10);
+        assert!((mass.area - 84.19038128391163).abs() < 1e-10);
+        assert!(
+            mass.centroid.distance(Vec3::new(
+                2.446228595279714,
+                1.7060522247511611,
+                1.5715968008696601,
+            )) < 1e-10
+        );
+        assert_closed_presentation(&after);
+        s.execute(Cmd::CommitPreview { lease }).unwrap();
+        assert_eq!(s.revision(), revision + 1);
+        assert_eq!(s.body(&id).unwrap(), &after);
+        let bytes = s.export_checkpoint_json().unwrap();
+        let mut cold =
+            KernelSessionV2::import_checkpoint_json("cold-decimal-star", &bytes).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &after);
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &before);
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &after);
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            let text = write_step(&after, schema).unwrap();
+            let opened = read_step(&text).unwrap();
+            assert_eq!(opened, after);
+            assert_eq!(write_step(&opened, schema).unwrap(), text);
+        }
     }
     #[test]
     fn rotated_star_bounds_and_centroid_use_analytic_support() {

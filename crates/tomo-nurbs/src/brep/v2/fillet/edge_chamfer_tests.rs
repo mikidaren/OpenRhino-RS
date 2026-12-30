@@ -444,6 +444,84 @@ fn h3_nonbox_star_and_explicit_triangular_miter() {
     }
 }
 
+#[test]
+fn decimal_miter_preview_preserves_named_faces_and_cold_history() {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2 as Cmd, KernelOutputV2},
+        session::KernelSessionV2,
+    };
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/failures/kernel/chamfer-star-miter-exact-rational-crossing.json",
+    )))
+    .unwrap();
+    let commands: Vec<Cmd> = serde_json::from_value(fixture["commands"].clone()).unwrap();
+    let [stock, command] = commands.as_slice() else {
+        panic!("one actual box and one chamfer-star command required");
+    };
+    let mut session = KernelSessionV2::new("decimal-miter").unwrap();
+    session.execute(stock.clone()).unwrap();
+    let Cmd::ChamferEdgeStar {
+        body,
+        members,
+        corner_face: Some(miter),
+    } = command
+    else {
+        panic!("expected authored miter");
+    };
+    let id = EntityIdV2::from(body);
+    let before = session.export_checkpoint_json().unwrap();
+    let original = session.body(&id).unwrap().clone();
+    let mut reversed = members.clone();
+    reversed.reverse();
+    let expected = chamfer_edge_star_miter(&original, &reversed, miter.clone(), 1e-9).unwrap();
+    let KernelOutputV2::Preview { lease, .. } = session
+        .execute(Cmd::Preview {
+            owner: "decimal-miter-preview".into(),
+            base_revision: session.revision(),
+            edit: Box::new(command.clone()),
+        })
+        .unwrap()
+        .output
+    else {
+        panic!("expected native preview");
+    };
+    assert_eq!(session.export_checkpoint_json().unwrap(), before);
+    let preview = session.preview_entity(&lease, &id).unwrap().unwrap();
+    assert_eq!(preview.body(), Some(&expected.body));
+    let staged = preview.body().unwrap();
+    assert_eq!(staged.faces.len(), original.faces.len() + members.len() + 1);
+    for face in members.iter().map(|m| &m.new_face).chain([miter]) {
+        assert!(staged.faces.iter().any(|f| &f.id == face));
+    }
+    let result = session.execute(Cmd::CommitPreview { lease }).unwrap();
+    assert_eq!(result.revision, 2);
+    let KernelOutputV2::Edited { change } = result.output else {
+        panic!("expected one native edit");
+    };
+    assert_eq!(change.topology, expected.evolution);
+    assert_eq!(session.body(&id).unwrap(), &expected.body);
+    session.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(session.body(&id).unwrap(), &original);
+    let mut cold = KernelSessionV2::import_checkpoint_json(
+        "decimal-miter-cold",
+        &session.export_checkpoint_json().unwrap(),
+    )
+    .unwrap();
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &expected.body);
+
+    // Exchange the exact same local topology and supports without involving
+    // the fixture's unrelated oblique assembly placement serialization.
+    let mut local = expected.body;
+    local.placement = RigidPlacement::try_from(Plane::xy()).unwrap();
+    for schema in [step_io::StepSchema::Ap214, step_io::StepSchema::Ap242] {
+        let step = step_io::write_step(&local, schema).unwrap();
+        assert!(step.contains("CLOSED_SHELL") && !step.contains("FACETED_BREP"));
+        assert_eq!(step_io::read_step(&step).unwrap(), local);
+    }
+}
+
 fn bevel_set(b:&BrepBodyV2, vertical:bool, distance:f64)->Vec<(EdgeId,f64,FaceId)> {
     b.edges.iter().filter(|e|matches!(e.curve,Curve3D::Line{start,end} if
         if vertical { (start.x-end.x).abs()<1e-10 && (start.y-end.y).abs()<1e-10 && (start.z-end.z).abs()>1e-9 }

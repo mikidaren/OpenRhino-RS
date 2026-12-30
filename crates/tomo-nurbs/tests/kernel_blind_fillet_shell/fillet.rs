@@ -752,6 +752,7 @@ fn native_three_rail_corner_round_unequal_chamfer_and_miter() {
         "chamfer_unequal_rail_star",
         "chamfer_equal_star_miter",
     ];
+    let mut missed = Vec::new();
     for i in 0..CASES {
         let dim = rng.dims(i);
         let pose = rng.placement(i);
@@ -772,6 +773,7 @@ fn native_three_rail_corner_round_unequal_chamfer_and_miter() {
             } else {
                 SurfaceWitness::Bevel
             };
+            let accepted_before = counts[k].accepted;
             probe(
                 &mut counts[k],
                 labels[k],
@@ -787,11 +789,17 @@ fn native_three_rail_corner_round_unequal_chamfer_and_miter() {
                     })
                 },
             );
+            // Unequal rows 6/7 require a nonrepresentable stored corner.
+            // Keep them in the oracle but require every exact row to work.
+            if (k != 1 || i < 6) && counts[k].accepted == accepted_before {
+                missed.push((labels[k], i));
+            }
         }
     }
     for (label, c) in labels.into_iter().zip(counts) {
         report(label, SEED, c);
     }
+    assert!(missed.is_empty(), "native exact three-rail cases did not succeed: {missed:?}");
 }
 
 #[test]
@@ -842,7 +850,9 @@ fn native_variable_radius_close_to_geometric_limit() {
             },
         );
     }
+    let accepted = counts.accepted;
     report("variable_near_limit", SEED, counts);
+    assert_eq!(accepted, CASES, "all legal frozen radius ramps must close");
 }
 
 fn stock_prism(a: Vec3, b: Vec3, rail: Vec3) -> Mass {

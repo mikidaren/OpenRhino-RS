@@ -64,3 +64,42 @@ trip. The oblique affine shell cold geometry is independently correct;
 that particular exact STEP edge-projection profile remains an explicit
 interchange limit, not a falsely claimed export success. The remaining
 82 legal task refusals are recorded, not counted as successes.
+
+## Second native repair wave
+
+The same 320 seeded candidates, with no removed or changed rows:
+
+| Family | Baseline | Wave A | Wave B | Remaining refusals |
+|---|---:|---:|---:|---:|
+| Fillet/chamfer (104) | 46 | 58 | 80 | 24 |
+| Shell/OffsetSolid (216) | 168 | 180 | 192 | 24 |
+| **Total (320)** | **214** | **238** | **272 (85%)** | **48** |
+
+True spherical 3-rail star 2/8→8/8, equal miter 2/8→8/8,
+unequal corner star 1/8→6/8, variable-radius near-limit 3/8→8/8,
+skew-L opening Shell 0/12→12/12. Zero panic, wrong, unmeasured
+or setup failures. Two unequal corner seeds contain genuinely
+nonrepresentable stations and remain explicit minimized open
+regressions. The swept rational variable wall still requires independent
+surface integration for area (not a fabricated native area result).
+
+All 192 accepted Shell/OffsetSolid cases compare against independent
+OCCT solid topology, volume, surface area and centroid. The following
+replay generates the actual native AP214/AP242 bytes and then reopens
+them independently with OCP/OCCT, retaining authored placement and
+original IDs. It verifies 8 spherical, 14 chamfer/miter and 8 variable
+native cases (60 actual files), with preview/cold history coverage.
+
+```sh
+TOMO_KERNEL_BLIND_ORACLE_ROWS=1 cargo test -p tomo-nurbs --test kernel_blind_fillet_shell -- --nocapture --test-threads=1 > fillet-shell.log
+cargo run -p tomo-nurbs --example kernel_blind_spherical_step -- fillet-shell.log spherical-steps > spherical-index.json
+cargo run -p tomo-nurbs --example kernel_blind_chamfer_star_step -- fillet-shell.log chamfer-steps > chamfer-index.json
+cargo run -p tomo-nurbs --example kernel_blind_variable_step -- fillet-shell.log variable-steps > variable-index.json
+python crates/tomo-nurbs/tests/kernel_blind_fillet_shell/spherical_step_occt.py spherical-index.json
+python crates/tomo-nurbs/tests/kernel_blind_fillet_shell/chamfer_star_step_occt.py chamfer-index.json
+python crates/tomo-nurbs/tests/kernel_blind_fillet_shell/variable_step_occt.py variable-index.json
+```
+
+The skew-L native result is verified; its exact oblique STEP interchange
+remains separate. No export in a local or modified placement counts as
+world-space success.

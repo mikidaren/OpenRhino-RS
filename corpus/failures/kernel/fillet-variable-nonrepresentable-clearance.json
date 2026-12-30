@@ -1,0 +1,62 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "geometry_tree": "ad5dd4b5436971190fea1e9c9771baa559471c91",
+    "family": "variable_near_limit",
+    "seed": "0x92412bc15b83160f",
+    "index": 1,
+    "error": "unsupported degeneracy for variable section-radius fillet: authored geometry is not exactly representable in the certified chart"
+  },
+  "commands": [
+    {
+      "depth": 2.353540017330624,
+      "height": 4.879609802699156,
+      "id": "member",
+      "placement": {
+        "normal": {
+          "x": -0.08256708718974619,
+          "y": 0.03891588113347703,
+          "z": 0.9958254015180602
+        },
+        "origin": {
+          "x": 0.6692417033782743,
+          "y": 1.9667216909813954,
+          "z": -0.1999639465317946
+        },
+        "x_axis": {
+          "x": 0.9007858087536499,
+          "y": -0.4245623123366449,
+          "z": 0.09127852809611942
+        },
+        "y_axis": {
+          "x": 0.4263421195015028,
+          "y": 0.904561991871738,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 3.4255234980562337
+    },
+    {
+      "end_radius": 0.37,
+      "new_face": "edge-treatment-0",
+      "start_radius": 2.35223237862075,
+      "target": {
+        "body": "member",
+        "edge": "e9"
+      },
+      "type": "variable_fillet_edge"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "area": 68.53312641883899,
+    "centroid": {
+      "x": 2.600843566919389,
+      "y": 2.4104569771998055,
+      "z": 2.455149081787745
+    },
+    "euler": 2,
+    "volume": 37.05701903514196
+  }
+}

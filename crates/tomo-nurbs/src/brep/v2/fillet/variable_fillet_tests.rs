@@ -76,7 +76,8 @@ fn wave_b_variable_fillet_open_skin_has_three_real_varying_normal_sections_and_e
         for (u, n, (fid, eid)) in [(0., x, &out.supports[0]), (1., y, &out.supports[1])] {
             let loc = surface.evaluate(u, v);
             let face = b.faces.iter().find(|f| f.id == *fid).unwrap();
-            assert!(signed(face, loc).unwrap().abs() < 1e-14);
+            assert_eq!(support_cmp(face, loc, 1e-14).unwrap(), Ordering::Less);
+            assert_eq!(support_cmp(face, loc, -1e-14).unwrap(), Ordering::Greater);
             let (_, du, dv) = surface.derivatives(u, v);
             assert!(du.dot(n).abs() < 1e-14 && dv.dot(n).abs() < 1e-14);
             assert!(out
@@ -462,4 +463,118 @@ fn wave_b_variable_fillet_one_ulp_ramp_refuses_without_changing_stock() {
         );
     }
     assert_eq!(stock, before);
+}
+
+#[test]
+fn variable_fillet_clearance_predicate_keeps_the_sign_of_the_rounded_tie() {
+    // An exact sum on either side of a threshold can round to the same
+    // coefficient; comparison must neither move nor erase the threshold.
+    let quarter_ulp = f64::EPSILON / 4.;
+    assert_eq!(1. + quarter_ulp, 1.);
+    assert_eq!(1. - quarter_ulp, 1.);
+    assert_eq!(sum_cmp(1., quarter_ulp, 1.), Ordering::Greater);
+    assert_eq!(sum_cmp(1., -quarter_ulp, 1.), Ordering::Less);
+    assert_eq!(sum_cmp(1., 0., 1.), Ordering::Equal);
+}
+
+#[test]
+fn variable_fillet_actual_decimal_contacts_preview_exact_and_cold_redo() {
+    use crate::brep::v2::{
+        command::{EdgeTargetV2, EntityIdV2, KernelCommandV2 as Cmd, KernelOutputV2},
+        measure,
+        session::KernelSessionV2,
+        tessellate::tessellate,
+    };
+    for ([w, d, h], [r0, r1]) in [
+        (
+            [3.4255234980562337, 2.353540017330624, 4.879609802699156],
+            [2.35223237862075, 0.37],
+        ),
+        (
+            [2.293753673307942, 1.805647122034617, 3.049347405858399],
+            [0.25, 1.8053736693111904],
+        ),
+    ] {
+        let mut session = KernelSessionV2::new("variable-decimal-preview").unwrap();
+        let posed = RigidPlacement::try_from(Plane {
+            origin: p(0.44116375345707226, -0.6266809307893482, 1.4085546842631276),
+            x_axis: p(0.6207196309103092, 0.7525711005129955, -0.21987241408423291),
+            y_axis: p(-0.7714495218304283, 0.6362905274067843, 0.),
+            normal: p(0.13990273431985942, 0.1696204687089834, 0.9755286369578147),
+        })
+        .unwrap();
+        let stock = create_box(BodyId("member".into()), posed, w, d, h).unwrap();
+        let id = EntityIdV2::from(&stock.id);
+        let edge = stock
+            .edges
+            .iter()
+            .find(|e| {
+                matches!(e.curve, Curve3D::Line { start, end }
+                    if (start.x, start.y, end.x, end.y) == (0., 0., 0., 0.))
+            })
+            .unwrap();
+        session
+            .import_bodies_atomic_at(0, vec![stock.clone()])
+            .unwrap();
+        let revision = session.revision();
+        let before = session.export_checkpoint_json().unwrap();
+        let preview = |r1| Cmd::Preview {
+            owner: "variable-radius".into(),
+            base_revision: revision,
+            edit: Box::new(Cmd::VariableFilletEdge {
+                target: EdgeTargetV2 {
+                    body: stock.id.clone(),
+                    edge: edge.id.clone(),
+                },
+                start_radius: r0,
+                end_radius: r1,
+                new_face: FaceId("variable".into()),
+            }),
+        };
+        for collision in [w.min(d), w.min(d) + 1e-5] {
+            assert!(session.execute(preview(collision)).is_err());
+            assert_eq!(session.export_checkpoint_json().unwrap(), before);
+        }
+        let KernelOutputV2::Preview { lease, .. } = session.execute(preview(r1)).unwrap().output
+        else {
+            panic!("expected exact variable-radius preview");
+        };
+        let edited = session
+            .preview_entity(&lease, &id)
+            .unwrap()
+            .unwrap()
+            .body()
+            .unwrap()
+            .clone();
+        let face = edited
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, Surface3D::NurbsSurface { .. }))
+            .unwrap();
+        let net = section_net(face).unwrap();
+        assert_eq!(net.sharp[0] - net.y * r0, net.corners[0]);
+        assert_eq!(net.sharp[0] - net.x * r0, net.corners[1]);
+        assert_eq!(net.sharp[1] - net.x * r1, net.corners[2]);
+        assert_eq!(net.sharp[1] - net.y * r1, net.corners[3]);
+        let area_removed = (1. - std::f64::consts::FRAC_PI_4) * (r0 * r0 + r0 * r1 + r1 * r1) / 3.;
+        let mass = measure::volume_centroid(&edited, T).unwrap();
+        assert!((mass.volume - h * (w * d - area_removed)).abs() < 1e-10);
+        let view = tessellate(&edited, 0.001).unwrap();
+        assert!(view.triangle_face_ids.contains(&face.id));
+        assert!(edited
+            .edges
+            .iter()
+            .all(|e| view.edge_segment_ids.contains(&e.id)));
+        assert_eq!(session.export_checkpoint_json().unwrap(), before);
+        session.execute(Cmd::CommitPreview { lease }).unwrap();
+        assert_eq!(session.revision(), revision + 1);
+        assert_eq!(session.body(&id).unwrap(), &edited);
+        let checkpoint = session.export_checkpoint_json().unwrap();
+        let mut cold =
+            KernelSessionV2::import_checkpoint_json("variable-decimal-cold", &checkpoint).unwrap();
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &stock);
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &edited);
+    }
 }

@@ -165,7 +165,7 @@ fn plane(view: &mut View, f: &Face, fr: Plane, edges: &[(&Coedge, &[PolarSample]
 #[derive(Clone, Copy)]
 enum Patch {
     Sphere(Plane, f64),
-    Cylinder(Plane, f64, Vec3),
+    Cylinder(Plane, f64, [Vec3; 2]),
 }
 impl Patch {
     fn sphere(self) -> bool {
@@ -179,9 +179,9 @@ impl Patch {
                 let outward = e * c + f.normal * s;
                 (f.origin + outward * r, outward)
             }
-            Self::Cylinder(f, r, axial) => {
+            Self::Cylinder(f, r, centers) => {
                 let outward = radial(f.x_axis, f.y_axis, i, n);
-                (f.origin + outward * r + axial * j as f64, outward)
+                (centers[j] + outward * r, outward)
             }
         }
     }
@@ -367,7 +367,7 @@ pub(super) fn display(body: &BrepBodyV2, tol: f64) -> R<BodyDisplay> {
                 Patch::Cylinder(
                     frame,
                     radius,
-                    frame.normal * (f.domain.v.max - f.domain.v.min),
+                    [f.domain.v.min, f.domain.v.max].map(|v| frame.origin + frame.normal * v),
                 ),
                 &uses,
                 n,
@@ -378,7 +378,7 @@ pub(super) fn display(body: &BrepBodyV2, tol: f64) -> R<BodyDisplay> {
             } => skin(
                 &mut view,
                 f,
-                Patch::Cylinder(frame, radius, displacement),
+                Patch::Cylinder(frame, radius, [frame.origin, frame.origin + displacement]),
                 &uses,
                 n,
             )?,

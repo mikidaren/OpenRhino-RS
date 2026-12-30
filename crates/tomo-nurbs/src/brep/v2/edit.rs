@@ -1171,6 +1171,50 @@ fn convex_shell(body: &BrepBodyV2, g: &Graph, t: f64) -> R<()> {
     Ok(())
 }
 
+fn rational_crossing(a: Vec3, z: Vec3, cut: Plane) -> R<Vec3> {
+    use super::projection::Dyadic as D;
+    let coeffs = |p: Vec3| -> R<[D; 3]> {
+        Ok([D::from_f64(p.x)?, D::from_f64(p.y)?, D::from_f64(p.z)?])
+    };
+    let [a, z, o, mut n] = [
+        coeffs(a)?,
+        coeffs(z)?,
+        coeffs(cut.origin)?,
+        coeffs(cut.normal)?,
+    ];
+    // In particular, ±1/√2 and ±1/√3 are identical dyadic scale
+    // factors in the stored bevel normal. Cancel them before multiplying.
+    if let Some(&scale) = n.iter().find(|d| d.significand != 0) {
+        if let [Ok(x), Ok(y), Ok(z)] = n.map(|d| d.div_exact(scale)) {
+            n = [x, y, z];
+        }
+    }
+    let signed = |p: [D; 3]| -> R<D> {
+        (0..3).try_fold(D::ZERO, |v, i| v.add(p[i].sub(o[i])?.mul(n[i])?))
+    };
+    let da = signed(a)?;
+    let dz = signed(z)?;
+    let den = da.sub(dz)?;
+    if da.significand == 0
+        || dz.significand == 0
+        || da.significand.signum() == dz.significand.signum()
+    {
+        return Err(unstable(
+            SPLIT,
+            "crossing is not between the source endpoints",
+        ));
+    }
+    // Each qᵢ can be binary64 even when the affine parameter da/den
+    // is not dyadic. Divide the final coordinate numerator, not da.
+    let q = |i: usize| {
+        z[i].mul(da)?
+            .sub(a[i].mul(dz)?)?
+            .div_exact(den)?
+            .to_f64()
+    };
+    Ok(Vec3::new(q(0)?, q(1)?, q(2)?))
+}
+
 pub(super) fn crossing_point(a: Vec3, z: Vec3, da: f64, dz: f64, cut: Plane) -> R<Vec3> {
     let dv = z - a;
     let earlier = da / (da - dz);
@@ -1178,6 +1222,13 @@ pub(super) fn crossing_point(a: Vec3, z: Vec3, da: f64, dz: f64, cut: Plane) -> 
     // Try two numerically equivalent centered calculations; only an exact
     // binary64 witness on BOTH analytic supports can authorize a result.
     // A nearby floating candidate without both identities is not a snap.
+    let certifies = |q: Vec3| {
+        q != a
+            && q != z
+            && bounded_dyadic(q)
+            && exact_plane_member(q, cut)
+            && exact_line_member(q, a, z)
+    };
     for (p, d, w) in [(a, dv, earlier), (z, -dv, later)] {
         for w in [w, w.next_down(), w.next_up()] {
             if !(0. < w && w < 1.) {
@@ -1188,14 +1239,14 @@ pub(super) fn crossing_point(a: Vec3, z: Vec3, da: f64, dz: f64, cut: Plane) -> 
                 d.y.mul_add(w, p.y),
                 d.z.mul_add(w, p.z),
             );
-            if q != a
-                && q != z
-                && bounded_dyadic(q)
-                && exact_plane_member(q, cut)
-                && exact_line_member(q, a, z)
-            {
+            if certifies(q) {
                 return Ok(q);
             }
+        }
+    }
+    if let Ok(q) = rational_crossing(a, z, cut) {
+        if certifies(q) {
+            return Ok(q);
         }
     }
     Err(unstable(

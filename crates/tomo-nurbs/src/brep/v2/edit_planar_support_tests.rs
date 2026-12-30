@@ -532,6 +532,33 @@ fn planar_split_rejects_near_or_outside_planes_and_nonrepresentable_crossings() 
 }
 
 #[test]
+fn diagonal_cut_certifies_the_point_not_the_non_dyadic_parameter() {
+    // First cut of a native three-rail chamfer at the origin of a box.
+    // Its exact z-coordinate is the stored setback, but the quotient
+    // setback / edge_length has an odd denominator.
+    let setback = 0.18275279184621257;
+    let a = Vec3::zero();
+    let z = Vec3::new(0., 0., 2.8611203325718124);
+    let s = 1. / 2f64.sqrt();
+    let cut = Plane {
+        origin: Vec3::new(setback, 0., 0.),
+        x_axis: Vec3::unit_y(),
+        y_axis: Vec3::new(s, 0., -s),
+        normal: Vec3::new(-s, 0., -s),
+    };
+    use super::super::projection::Dyadic;
+    assert!(Dyadic::from_f64(setback)
+        .unwrap()
+        .div_exact(Dyadic::from_f64(z.z).unwrap())
+        .is_err());
+    let da = split_signed(a, cut, TOL).unwrap();
+    let dz = split_signed(z, cut, TOL).unwrap();
+    let expected = Vec3::new(0., 0., setback);
+    assert_eq!(crossing_point(a, z, da, dz, cut).unwrap(), expected);
+    assert_eq!(crossing_point(z, a, dz, da, cut).unwrap(), expected);
+}
+
+#[test]
 fn planar_split_refuses_a_valid_concave_material_shell() {
     let points = [[0., 0.], [4., 0.], [4., 1.], [1., 1.], [1., 4.], [0., 4.]];
     let body = create_extrude_profile(

@@ -1,0 +1,65 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "reference_log": "p2-dedicated-blind.log",
+    "reference_log_sha256": "df5a7a787f28360ee51efbcf2010911c2c90336ac0a872194511e5191c425115",
+    "spherical_star_source_sha256": "3bdee71758da475e670f4f5cfb6443e2c7f795323baeecb80687ae00dc227e60",
+    "family": "fillet_three_rail_sphere",
+    "seed": "0xd189275f5a96d9ba",
+    "index": 1,
+    "error": "unsupported geometry for spherical_star: nonrepresentable dyadic corner coordinate"
+  },
+  "commands": [
+    {
+      "depth": 3.4066739112031152,
+      "height": 3.1380336017795747,
+      "id": "member",
+      "placement": {
+        "normal": {
+          "x": -0.05969823705533994,
+          "y": 0.12526670882220164,
+          "z": 0.9903253870084003
+        },
+        "origin": {
+          "x": 2.933952448146031,
+          "y": -3.5270520112124677,
+          "z": -0.34117815171287347
+        },
+        "x_axis": {
+          "x": 0.4260500068895835,
+          "y": -0.8939942750279355,
+          "z": 0.13876464912455844
+        },
+        "y_axis": {
+          "x": 0.9027278172970357,
+          "y": 0.43021214287619747,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 4.886078133288393
+    },
+    {
+      "body": "member",
+      "edges": [
+        "e3",
+        "e0",
+        "e9"
+      ],
+      "new_face": "edge-treatment-0",
+      "radius": 0.22545560754161922,
+      "type": "fillet_edge_chain"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "area": 84.19038128391163,
+    "centroid": {
+      "x": 5.4224474006890855,
+      "y": -4.783133228492816,
+      "z": 1.5546641110319874
+    },
+    "euler": 2,
+    "volume": 52.1106604161863
+  }
+}

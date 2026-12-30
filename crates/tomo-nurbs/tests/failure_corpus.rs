@@ -3,6 +3,9 @@ use std::path::Path;
 use tomo_nurbs::brep::v2::command::KernelCommandV2;
 use tomo_nurbs::brep::v2::session::{KernelSessionErrorV2, KernelSessionV2};
 
+#[path = "kernel_blind_fillet_shell/fillet_actual.rs"]
+mod actual_geometry;
+
 fn fixture_bytes(name: &str) -> Vec<u8> {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/failures")
@@ -66,9 +69,17 @@ struct KernelFailure {
     retained_body_ids: Vec<String>,
 }
 
-fn check_body(session: &KernelSessionV2, want: &ExpectedKernelBody, label: &str) {
+fn check_body(
+    session: &KernelSessionV2,
+    want: &ExpectedKernelBody,
+    label: &str,
+    variable_fillet: bool,
+) {
     use tomo_nurbs::brep::v2::{
-        command::EntityIdV2, measure::measure, validate::validate, ShellKind, Surface3D,
+        command::EntityIdV2,
+        measure::{measure, volume_centroid},
+        validate::validate,
+        ShellKind, Surface3D,
     };
     let body = session
         .body(&EntityIdV2(want.body_id.clone()))
@@ -109,29 +120,35 @@ fn check_body(session: &KernelSessionV2, want: &ExpectedKernelBody, label: &str)
         .sum();
     let chi = body.vertices.len() as isize - body.edges.len() as isize + e;
     assert_eq!(chi, want.euler, "{label}: Euler characteristic");
-    let got = measure(body).unwrap_or_else(|e| panic!("{label}: measure {e}"));
+    let (volume, area, centroid) = if variable_fillet {
+        let m = volume_centroid(body, 1e-9).unwrap_or_else(|e| panic!("{label}: measure {e}"));
+        let a = actual_geometry::variable_area(body)
+            .unwrap_or_else(|e| panic!("{label}: actual section area {e}"));
+        (m.volume, a, m.centroid)
+    } else {
+        let m = measure(body).unwrap_or_else(|e| panic!("{label}: measure {e}"));
+        (m.volume, m.area, m.centroid)
+    };
     assert!(
-        got.volume.is_finite()
-            && got.area.is_finite()
-            && got.centroid.distance(want.centroid).is_finite(),
+        volume.is_finite() && area.is_finite() && centroid.distance(want.centroid).is_finite(),
         "{label}: non-finite measure"
     );
     assert!(
-        (got.volume - want.volume).abs() <= 1e-8_f64.max(want.volume.abs() * 2e-9),
+        (volume - want.volume).abs() <= 1e-8_f64.max(want.volume.abs() * 2e-9),
         "{label}: volume {} vs {}",
-        got.volume,
+        volume,
         want.volume
     );
     assert!(
-        (got.area - want.area).abs() <= 2e-8_f64.max(want.area.abs() * 2e-9),
+        (area - want.area).abs() <= 2e-8_f64.max(want.area.abs() * 2e-9),
         "{label}: area {} vs {}",
-        got.area,
+        area,
         want.area
     );
     assert!(
-        got.centroid.distance(want.centroid) <= 2e-8,
+        centroid.distance(want.centroid) <= 2e-8,
         "{label}: centroid {:?} vs {:?}",
-        got.centroid,
+        centroid,
         want.centroid
     );
 }
@@ -155,6 +172,7 @@ fn replay_kernel_geometry_failure_corpus() {
         let mut case: KernelFailure = serde_json::from_slice(&std::fs::read(&path).unwrap())
             .unwrap_or_else(|e| panic!("{label}: invalid fixture JSON: {e}"));
         let last = case.commands.pop().expect("at least one command");
+        let variable_fillet = matches!(last, KernelCommandV2::VariableFilletEdge { .. });
         let mut session = KernelSessionV2::new("kernel-corpus").unwrap();
         for cmd in case.commands {
             session
@@ -199,7 +217,7 @@ fn replay_kernel_geometry_failure_corpus() {
             "{label}: missing independent oracle"
         );
         for want in &case.expected_bodies {
-            check_body(&session, want, &label);
+            check_body(&session, want, &label, variable_fillet);
         }
         for (id, original) in retained {
             assert_eq!(

@@ -1,0 +1,74 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "seed": "0xd189275f5a96d9ba",
+    "geometry_tree": "ad5dd4b5436971190fea1e9c9771baa559471c91",
+    "family": "chamfer_unequal_rail_star",
+    "index": 1,
+    "error": "unsupported geometry for chamfer_edge_star: orthogonal rails required"
+  },
+  "commands": [
+    {
+      "depth": 3.4066739112031152,
+      "height": 3.1380336017795747,
+      "id": "member",
+      "placement": {
+        "normal": {
+          "x": -0.05969823705533994,
+          "y": 0.12526670882220164,
+          "z": 0.9903253870084003
+        },
+        "origin": {
+          "x": 2.933952448146031,
+          "y": -3.5270520112124677,
+          "z": -0.34117815171287347
+        },
+        "x_axis": {
+          "x": 0.4260500068895835,
+          "y": -0.8939942750279355,
+          "z": 0.13876464912455844
+        },
+        "y_axis": {
+          "x": 0.9027278172970357,
+          "y": 0.43021214287619747,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 4.886078133288393
+    },
+    {
+      "body": "member",
+      "corner_face": null,
+      "members": [
+        {
+          "edge": "e3",
+          "new_face": "edge-treatment-0",
+          "setback": 0.2051646028628735
+        },
+        {
+          "edge": "e0",
+          "new_face": "edge-treatment-1",
+          "setback": 0.22545560754161922
+        },
+        {
+          "edge": "e9",
+          "new_face": "edge-treatment-2",
+          "setback": 0.25251028044661356
+        }
+      ],
+      "type": "chamfer_edge_star"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "euler": 2,
+    "area": 83.7467705322075,
+    "centroid": {
+      "x": 5.427412137252766,
+      "y": -4.785735319574732,
+      "z": 1.5579436507082347
+    },
+    "volume": 51.95282803682674
+  }
+}
