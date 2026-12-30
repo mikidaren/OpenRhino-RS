@@ -19,6 +19,7 @@ use tomo_cad::profession_container::{
     MANIFEST_SCHEMA, Profession, ProfessionAnchor, ProfessionManifest, ProfessionSection,
     create_bundle, read_manifest, read_section, replace_section,
 };
+use tomo_cad::program_brief::{ProgramBrief, validate_program_brief};
 use tomo_cad::reference_lineage::{LineageAnchorEndpoint, LineageLedger, LineageReference};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelEntityV2},
@@ -72,7 +73,7 @@ fn valid_hash(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn manifest_sha(manifest: &ProfessionManifest) -> CliResult<String> {
+pub(crate) fn manifest_sha(manifest: &ProfessionManifest) -> CliResult<String> {
     Ok(digest(
         &serde_json::to_vec(manifest).map_err(|e| e.to_string())?,
     ))
@@ -85,7 +86,7 @@ fn name(p: Profession) -> &'static str {
         Profession::Construction => "construction",
     }
 }
-fn profession(value: &str) -> CliResult<Profession> {
+pub(crate) fn profession(value: &str) -> CliResult<Profession> {
     ALL.into_iter()
         .find(|&p| name(p) == value)
         .ok_or_else(|| "expected planning, architecture, landscape or construction".into())
@@ -144,14 +145,15 @@ fn verify_attachments(sources: Option<Value>, revision: u64) -> CliResult<Vec<St
     Ok(hashes.into_iter().collect())
 }
 
-struct Loaded {
-    section: ProfessionSection,
-    session: KernelSessionV2,
+pub(crate) struct Loaded {
+    pub(crate) section: ProfessionSection,
+    pub(crate) session: KernelSessionV2,
     checkpoint_sha: String,
     ifc_hashes: Vec<String>,
-    lineage: Option<LineageLedger>,
+    pub(crate) lineage: Option<LineageLedger>,
+    pub(crate) brief: Option<ProgramBrief>,
 }
-fn decode(p: Profession, bytes: &[u8]) -> CliResult<Loaded> {
+pub(crate) fn decode(p: Profession, bytes: &[u8]) -> CliResult<Loaded> {
     let Unique(mut value) = serde_json::from_slice::<Unique>(bytes)
         .map_err(|e| format!("invalid managed .tomo JSON: {e}"))?;
     let map = value
@@ -231,6 +233,21 @@ fn decode(p: Profession, bytes: &[u8]) -> CliResult<Loaded> {
         return Err("invalid native-only managed project metadata".into());
     }
     let lineage = crate::reference_lineage_cli::ledger_metadata(meta)?;
+    if meta.get("programBrief").is_some() {
+        return Err("design brief belongs in projectMetadata.options.programBrief".into());
+    }
+    let brief = meta["options"]
+        .get("programBrief")
+        .map(|v| -> CliResult<ProgramBrief> {
+            if serde_json::to_vec(v).map_err(|e| e.to_string())?.len() > 128 * 1024 {
+                return Err("program brief exceeds the native managed attachment budget".into());
+            }
+            let brief: ProgramBrief =
+                serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
+            validate_program_brief(&brief)?;
+            Ok(brief)
+        })
+        .transpose()?;
     let raw = match map.remove("kernelCheckpoint") {
         Some(Value::String(raw)) if raw.len() <= MAX_NATIVE_CHECKPOINT_BYTES => raw,
         _ => return Err("missing or oversized native checkpoint".into()),
@@ -257,6 +274,7 @@ fn decode(p: Profession, bytes: &[u8]) -> CliResult<Loaded> {
         checkpoint_sha,
         ifc_hashes,
         lineage,
+        brief,
     })
 }
 impl Loaded {

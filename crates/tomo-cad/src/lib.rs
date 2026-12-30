@@ -28,6 +28,8 @@ pub mod ifc4;
 pub mod program_brief;
 pub mod profession_container;
 pub mod reference_lineage;
+pub mod discipline_collision;
+pub mod discipline_merge;
 pub mod model;
 
 pub use aci::*;

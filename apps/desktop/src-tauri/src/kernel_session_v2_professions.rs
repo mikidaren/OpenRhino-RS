@@ -23,6 +23,9 @@ use tomo_nurbs::brep::v2::{
     command::EntityIdV2, session::KernelSessionV2, session_document::DocumentGeometryV2,
 };
 
+#[path = "kernel_session_v2_merge.rs"]
+pub(super) mod merge;
+
 const MAX_METADATA_BYTES: usize = 48 * 1024;
 const PROFESSIONS: [Profession; 4] = [
     Profession::Planning,
@@ -49,6 +52,7 @@ pub(super) struct ProfessionBinding {
     manifest: ProfessionManifest,
     profession: Profession,
     stage_path: PathBuf,
+    branch_only: bool,
     _directory: StageDirectory,
 }
 
@@ -59,6 +63,11 @@ pub(crate) struct ProfessionStage {
     pub profession: Profession,
     pub document_id: String,
     pub revision: u64,
+    /// In branch mode Save writes the disposable private working file only.
+    /// Explicit close discards this unissued stage; issue an immutable
+    /// discipline commit before close to retain a durable collaboration packet.
+    #[serde(skip_serializing_if = "is_false")]
+    pub branch_only: bool,
     pub metadata_json: String,
     pub ifc_sources_json: Option<String>,
     pub program_brief: Option<ProgramBrief>,
@@ -92,6 +101,8 @@ pub(crate) struct ProfessionAnchorStatus {
     pub source: AnchorEndpointStatus,
     pub target: AnchorEndpointStatus,
 }
+
+fn is_false(value: &bool) -> bool { !*value }
 
 fn unloaded_statuses(anchors: &[ProfessionAnchor]) -> Vec<ProfessionAnchorStatus> {
     anchors
@@ -524,6 +535,14 @@ impl ProfessionBinding {
     }
 
     pub(super) fn check_current(&self) -> Result<(), NativeProjectError> {
+        // A private branch remains safely writable even if the shared
+        // baseline advances. The independent commit route checks the pinned
+        // original baseline explicitly before accepting any commit packet.
+        if self.branch_only { return Ok(()); }
+        self.check_baseline_current()
+    }
+
+    fn check_baseline_current(&self) -> Result<(), NativeProjectError> {
         if read_manifest(&self.bundle_path)? != self.manifest {
             return Err(NativeProjectError::StaleGeneration);
         }
@@ -539,6 +558,11 @@ impl ProfessionBinding {
         let archive = checked_native(&bytes, &row.project_id)?;
         if archive.revision() != expected_revision {
             return invalid();
+        }
+        if self.branch_only {
+            // Branch metadata, history and geometry are durable only in the
+            // private stage, until an explicit immutable commit is issued.
+            return Ok(self.manifest.clone());
         }
         // Keep authored anchor metadata immutable; edits may retire a native
         // reference. Selection/full inspection diagnoses stale endpoints.
@@ -626,11 +650,28 @@ impl NativeKernelSessionV2 {
         profession: Profession,
         fresh_document_id: &str,
     ) -> Result<ProfessionStage, NativeProjectError> {
+        self.profession_open_with_mode(app_data, bundle_id, profession, fresh_document_id, None, false)
+    }
+
+    fn profession_open_with_mode(
+        &self,
+        app_data: &Path,
+        bundle_id: &str,
+        profession: Profession,
+        fresh_document_id: &str,
+        expected_manifest_sha256: Option<&str>,
+        branch_only: bool,
+    ) -> Result<ProfessionStage, NativeProjectError> {
         NativeExactProjectId::parse(fresh_document_id)?;
         let path = bundle_path(app_data, bundle_id)?;
         let (manifest, bytes) = read_section(&path, profession, hash)?;
         if manifest.bundle_id != bundle_id {
             return invalid();
+        }
+        if let Some(expected) = expected_manifest_sha256 {
+            if merge::manifest_digest(&manifest)? != expected {
+                return Err(NativeProjectError::StaleGeneration);
+            }
         }
         let row = section_row(&manifest, profession)?;
         let archive = checked_native(&bytes, &row.project_id)?;
@@ -684,6 +725,7 @@ impl NativeKernelSessionV2 {
                 manifest: manifest.clone(),
                 profession,
                 stage_path,
+                branch_only,
                 _directory: directory,
             }),
         };
@@ -693,6 +735,7 @@ impl NativeKernelSessionV2 {
             profession,
             document_id: fresh_document_id.to_owned(),
             revision,
+            branch_only,
             metadata_json,
             ifc_sources_json,
             program_brief,

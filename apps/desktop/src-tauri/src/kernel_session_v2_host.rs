@@ -28,6 +28,7 @@ pub(crate) use lineage::LibraryLineage;
 #[path = "kernel_session_v2_professions.rs"]
 mod professions;
 pub(crate) use professions::{ProfessionInspection, ProfessionStage};
+pub(crate) use professions::merge::{NativeDisciplineBaseline, NativeDisciplineCommit, NativeMergePreview};
 
 #[path = "kernel_session_v2_native_cad_review.rs"]
 mod native_cad_review;

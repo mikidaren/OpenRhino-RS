@@ -25,6 +25,7 @@ mod mcp;
 mod named_json;
 mod program_brief_cli;
 mod profession_project_cli;
+mod discipline_merge_cli;
 mod reference_lineage_cli;
 mod render;
 mod scene;
@@ -226,6 +227,8 @@ fn help_text() -> &'static str {
        tomo3d program-brief <managed.tomo|native-checkpoint.json> [--brief BRIEF.json] [--ifc-source SOURCE.ifc ...] [--out NEW_DIRECTORY]\n\
        tomo3d reference-lineage inspect INPUT.tomo [--bundle BUNDLE.tomo]\n\
        tomo3d reference-lineage resolve INPUT.tomo --decision DECISION.json --expect-source-sha256 HEX --out NEW.tomo [--bundle BUNDLE.tomo]\n\
+       tomo3d discipline-merge commit BASE.tomo --profession NAME --source EDITED.tomo [--dependencies DEPS.json] [--references REFS.json] --out NEW_COMMIT_DIR\n\
+       tomo3d discipline-merge preview-merge BASE.tomo --commit COMMIT_DIR [--commit COMMIT_DIR ...]\n\
        tomo3d profession-project create --planning P.tomo --architecture A.tomo --landscape L.tomo --construction C.tomo --out NEW.profession [--anchors ANCHORS.json] [--bundle-id UUID]\n\
        tomo3d profession-project manifest|verify FILE\n\
        tomo3d profession-project open|extract FILE --profession NAME [--out NEW.tomo]\n\
@@ -284,6 +287,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "program-brief" => program_brief_cli::run(rest),
         "profession-project" => profession_project_cli::run(rest),
         "reference-lineage" => reference_lineage_cli::run(rest),
+        "discipline-merge" => discipline_merge_cli::run(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])
         }
@@ -364,7 +368,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, program-brief, profession-project, reference-lineage, boq, make2d-batch, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, program-brief, profession-project, reference-lineage, discipline-merge, boq, make2d-batch, convert or mcp"
         )),
     }
 }
