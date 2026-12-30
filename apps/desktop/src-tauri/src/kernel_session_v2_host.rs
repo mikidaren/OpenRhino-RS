@@ -22,6 +22,9 @@ pub(crate) use project_library::{LibrarySaved, LibraryStage};
 #[path = "kernel_session_v2_program_brief.rs"]
 mod program_brief;
 pub(crate) use program_brief::LibraryProgramBrief;
+#[path = "kernel_session_v2_professions.rs"]
+mod professions;
+pub(crate) use professions::{ProfessionInspection, ProfessionStage};
 
 #[path = "kernel_session_v2_native_cad_review.rs"]
 mod native_cad_review;
@@ -56,6 +59,7 @@ pub struct NativeExactProjectHandleV2 {
     file: NativeExactProjectFile,
     binding: NativeExactProjectBinding,
     program: program_brief::ProgramPersistence,
+    profession: Option<professions::ProfessionBinding>,
 }
 
 impl NativeExactProjectHandleV2 {
@@ -86,7 +90,7 @@ impl NativeKernelSessionV2 {
                 Ok((file, binding)) => return Ok(NativeExactProjectHandleV2 {
                     file, binding, program: program_brief::ProgramPersistence {
                         metadata: Some(metadata_json.to_owned()), ..Default::default()
-                    }
+                    }, profession: None
                 }),
                 Err(NativeProjectError::AlreadyInitialized) => continue,
                 Err(error) => return Err(error),
@@ -117,7 +121,7 @@ impl NativeKernelSessionV2 {
         let (metadata, brief) = program_brief::split_metadata(&metadata)?;
         Ok(NativeExactProjectHandleV2 { file, binding, program: program_brief::ProgramPersistence {
             metadata: Some(metadata), brief, ifc_sources,
-        } })
+        }, profession: None })
     }
 
     /// Called by a trusted native owner after explicit approval to adopt the
@@ -135,7 +139,7 @@ impl NativeKernelSessionV2 {
             .lock()
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
         let binding = file.adopt_live_v2(&registry, project_id, document_id, expected_revision)?;
-        Ok(NativeExactProjectHandleV2 { file, binding, program: Default::default() })
+        Ok(NativeExactProjectHandleV2 { file, binding, program: Default::default(), profession: None })
     }
 
     /// Save the same ordinary document used by dispatch. No caller-supplied

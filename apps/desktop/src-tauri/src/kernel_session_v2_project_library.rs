@@ -71,6 +71,11 @@ impl NativeKernelSessionV2 {
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
         handles.retain(|_, h| h.binding.is_open_in(&registry));
         if let Some(handle) = handles.get_mut(document_id) {
+            // A selected compartment is an outer archive transaction, not
+            // an independently writable ordinary native project.
+            if handle.profession.is_some() {
+                return Err(NativeProjectError::DocumentUnavailable);
+            }
             let merged = program_brief::merge_metadata(metadata_json, handle.program.brief.as_ref())?;
             handle.file.save_ordinary_with_ifc_sources(
                 &mut registry,
@@ -83,7 +88,7 @@ impl NativeKernelSessionV2 {
             if let Some(raw) = ifc_sources { handle.program.ifc_sources = Some(raw.to_owned()); }
             return Ok(receipt(handle));
         }
-        if handles.len() >= 2 {
+        if handles.values().filter(|h| h.profession.is_none()).count() >= 2 {
             return Err(NativeProjectError::DocumentUnavailable);
         }
         for _ in 0..8 {
@@ -94,7 +99,7 @@ impl NativeKernelSessionV2 {
                         program: program_brief::ProgramPersistence {
                             metadata: Some(metadata_json.to_owned()), brief: None,
                             ifc_sources: ifc_sources.map(str::to_owned),
-                        },
+                        }, profession: None,
                     };
                     let saved = receipt(&handle);
                     handles.insert(document_id.to_owned(), handle);
@@ -124,7 +129,7 @@ impl NativeKernelSessionV2 {
             .lock()
             .map_err(|_| NativeProjectError::DocumentUnavailable)?;
         handles.retain(|_, h| h.binding.is_open_in(&registry));
-        if handles.len() >= 2 || handles.contains_key(fresh_document_id) {
+        if handles.values().filter(|h| h.profession.is_none()).count() >= 2 || handles.contains_key(fresh_document_id) {
             return Err(NativeProjectError::DocumentUnavailable);
         }
         let (file, binding, (metadata_json,ifc_sources_json)) =
@@ -148,7 +153,7 @@ impl NativeKernelSessionV2 {
             program: program_brief::ProgramPersistence {
                 metadata: Some(metadata_json.clone()), brief: program_brief.clone(),
                 ifc_sources: ifc_sources_json.clone(),
-            },
+            }, profession: None,
         };
         let saved = receipt(&handle);
         handles.insert(fresh_document_id.to_owned(), handle);

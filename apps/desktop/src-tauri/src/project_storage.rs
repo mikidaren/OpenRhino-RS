@@ -729,6 +729,20 @@ fn lock_native_candidate(path: &Path) -> Result<Option<File>> {
 
 fn guard_native_exact_destination(path: &Path) -> Result<()> {
     if regular(path)?.is_some() {
+        let mut prefix = [0u8; 8];
+        let mut file = File::open(path).map_err(StorageError::io)?;
+        match file.read_exact(&mut prefix) {
+            Ok(()) if &prefix == tomo_cad::profession_container::MAGIC => {
+                return Err(StorageError::new(
+                    "nativeProjectRequired",
+                    "this profession project requires a compartment save",
+                ));
+            }
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {}
+            Err(error) => return Err(StorageError::io(error)),
+        }
+        drop(file);
         let mut retries = 0;
         let bytes = loop {
             match read_bytes(path, MAX_PROJECT_BYTES) {

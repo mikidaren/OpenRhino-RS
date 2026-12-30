@@ -26,6 +26,7 @@ pub mod native_building_linear;
 pub mod native_building_solid;
 pub mod ifc4;
 pub mod program_brief;
+pub mod profession_container;
 pub mod model;
 
 pub use aci::*;

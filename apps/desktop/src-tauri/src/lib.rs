@@ -24,6 +24,10 @@ mod kernel_session_v2_host;
 mod kernel_session_v2_manual_ai_fixture;
 #[cfg(test)]
 mod kernel_session_v2_program_brief_tests;
+#[cfg(test)]
+mod kernel_session_v2_profession_tests;
+#[cfg(test)]
+mod pack6_native_bench_tests;
 #[cfg(feature = "tomoai")]
 mod tomoai_desktop;
 #[cfg(not(feature = "tomoai"))]
@@ -756,6 +760,11 @@ pub fn run() {
             project_library::project_library_stage_v1,
             project_library::project_library_program_brief_set_v1,
             project_library::project_library_program_report_v1,
+            project_library::project_library_profession_create_v1,
+            project_library::project_library_profession_open_v1,
+            project_library::project_library_profession_save_v1,
+            project_library::project_library_profession_close_v1,
+            project_library::project_library_profession_inspect_v1,
             project_storage::desktop_project_save,
             project_storage::desktop_project_open,
             project_storage::desktop_project_recent,

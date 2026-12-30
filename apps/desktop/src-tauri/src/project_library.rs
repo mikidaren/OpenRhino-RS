@@ -124,3 +124,89 @@ pub(crate) async fn project_library_program_report_v1(
     })
     .await
 }
+
+use crate::kernel_session_v2_host::{ProfessionInspection, ProfessionStage};
+use std::collections::BTreeMap;
+use tomo_cad::profession_container::{Profession, ProfessionAnchor, ProfessionManifest};
+
+/// Copy four already-managed native projects into a new owned compartment
+/// archive. No arbitrary path or geometry payload is accepted from the renderer.
+#[tauri::command]
+pub(crate) async fn project_library_profession_create_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    source_projects: BTreeMap<Profession, String>,
+    anchors: Vec<ProfessionAnchor>,
+) -> Result<ProfessionManifest, &'static str> {
+    let app_data = crate::desktop_app_data_dir(&app).map_err(|_| "projectLibraryUnavailable")?;
+    with_host(window, app, move |host, _| {
+        host.profession_create(&app_data, source_projects, anchors)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_profession_open_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    bundle_id: String,
+    profession: Profession,
+    document_id: String,
+) -> Result<ProfessionStage, &'static str> {
+    let app_data = crate::desktop_app_data_dir(&app).map_err(|_| "projectLibraryUnavailable")?;
+    with_host(window, app, move |host, _| {
+        host.profession_open(&app_data, &bundle_id, profession, &document_id)
+    })
+    .await
+}
+
+/// The outer generation and selected native revision must both match.
+#[tauri::command]
+pub(crate) async fn project_library_profession_save_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    document_id: String,
+    expected_revision: u64,
+    expected_generation: u64,
+    metadata_json: String,
+    ifc_sources_json: Option<String>,
+) -> Result<ProfessionManifest, &'static str> {
+    with_host(window, app, move |host, _| {
+        host.profession_save(
+            &document_id,
+            expected_revision,
+            expected_generation,
+            &metadata_json,
+            ifc_sources_json.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_profession_close_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    document_id: String,
+    expected_revision: u64,
+) -> Result<(), &'static str> {
+    with_host(window, app, move |host, _| {
+        host.profession_close(&document_id, expected_revision)
+    })
+    .await
+}
+
+/// Explicit full verification; the selective open route does not perform this
+/// operation and does not claim checks of unopened sections.
+#[tauri::command]
+pub(crate) async fn project_library_profession_inspect_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    bundle_id: String,
+) -> Result<ProfessionInspection, &'static str> {
+    let app_data = crate::desktop_app_data_dir(&app).map_err(|_| "projectLibraryUnavailable")?;
+    with_host(window, app, move |host, _| {
+        host.profession_inspect(&app_data, &bundle_id)
+    })
+    .await
+}

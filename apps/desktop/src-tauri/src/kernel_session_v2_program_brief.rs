@@ -27,6 +27,8 @@ pub(crate) struct LibraryProgramBrief {
     pub brief: ProgramBrief,
     pub brief_sha256: String,
     pub revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profession_manifest: Option<tomo_cad::profession_container::ProfessionManifest>,
 }
 
 fn invalid<T>() -> Result<T, NativeProjectError> {
@@ -200,17 +202,27 @@ impl NativeKernelSessionV2 {
             .as_deref()
             .ok_or(NativeProjectError::InvalidProject)?;
         let merged = merge_metadata(metadata, Some(&brief))?;
+        if let Some(compartment) = &handle.profession {
+            compartment.check_current()?;
+        }
         handle.file.save_ordinary(
             &mut registry,
             &mut handle.binding,
             expected_revision,
             &merged,
         )?;
+        let profession_manifest = if let Some(compartment) = &mut handle.profession {
+            // The typed brief is part of the outer atomic archive update.
+            Some(compartment.publish(expected_revision)?)
+        } else {
+            None
+        };
         handle.program.brief = Some(brief.clone());
         Ok(LibraryProgramBrief {
             brief,
             brief_sha256: new_sha,
             revision: expected_revision,
+            profession_manifest,
         })
     }
 
