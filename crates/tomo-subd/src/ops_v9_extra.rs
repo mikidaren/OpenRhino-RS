@@ -535,42 +535,33 @@ pub fn subd_spin_edge(
     if mesh.is_empty() {
         return Err(SubDError::EmptyMesh);
     }
-    x_check_edge(mesh, a, b)?;
-    let mut face_index = None;
-    for (i, face) in mesh.faces.iter().enumerate() {
-        let n = face.len();
-        let hit = (0..n).any(|k| {
-            (face[k] == a && face[(k + 1) % n] == b)
-                || (face[k] == b && face[(k + 1) % n] == a)
-        });
-        if hit {
-            face_index = Some(i);
-            break;
-        }
+    if a == b {
+        return Err(SubDError::InvalidEdge(a, b));
     }
-    let face_index = face_index.ok_or(SubDError::InvalidEdge(a, b))?;
+    x_check_vertex(mesh, a)?;
+    x_check_vertex(mesh, b)?;
+    let (face_index, edge_start, forward) = mesh
+        .faces
+        .iter()
+        .enumerate()
+        .find_map(|(i, face)| {
+            let n = face.len();
+            (0..n).find_map(|k| match (face[k], face[(k + 1) % n]) {
+                pair if pair == (a, b) => Some((i, k, true)),
+                pair if pair == (b, a) => Some((i, k, false)),
+                _ => None,
+            })
+        })
+        .ok_or(SubDError::InvalidEdge(a, b))?;
     let face = &mesh.faces[face_index];
-    if face.len() < 4 {
+    let n = face.len();
+    if n < 4 {
         return Err(SubDError::DegenerateFace(face_index));
     }
-    // Ordered cycle starting a -> b -> succ -> ... -> pred -> a.
-    let n = face.len();
-    let pos_a = face.iter().position(|&v| v == a).unwrap();
-    let pos_b = face.iter().position(|&v| v == b).unwrap();
-    let forward = (pos_a + 1) % n == pos_b;
-    let mut ordered: Vec<usize> = Vec::with_capacity(n);
-    for k in 0..n {
-        let idx = if forward {
-            (pos_a + k) % n
-        } else {
-            (pos_a + n - k) % n
-        };
-        ordered.push(face[idx]);
-    }
-    debug_assert_eq!(ordered[0], a);
-    debug_assert_eq!(ordered[1], b);
-    let succ = ordered[2];
-    let pred = ordered[n - 1];
+    // Keep the actual matched edge occurrence, including a wrap across the face start.
+    let after = face[(edge_start + 2) % n];
+    let before = face[(edge_start + n - 1) % n];
+    let (succ, pred) = if forward { (after, before) } else { (before, after) };
     if succ == pred || succ == b || pred == a {
         return Err(SubDError::DegenerateFace(face_index));
     }
@@ -1441,6 +1432,28 @@ mod tests {
         assert_eq!(out.vertices[2], p1);
         assert_eq!(out.vertices[1], p2);
         assert_eq!(out.vertices[3], p0);
+    }
+
+    #[test]
+    fn spin_edge_preserves_result_across_quad_start_and_edge_direction() {
+        let mut plane = subd_plane(Vec3::zero(), 2.0, 2.0, 1, 1);
+        plane.creases.insert(edge_key(0, 2), 1.25);
+        let [p0, p1, p2, p3] = plane.vertices.as_slice() else {
+            panic!("expected a single quad");
+        };
+        let expected = vec![*p3, *p2, *p1, *p0];
+
+        for shift in 0..4 {
+            let mut rotated = plane.clone();
+            rotated.faces[0].rotate_left(shift);
+            for (a, b) in [(0, 2), (2, 0)] {
+                let out = subd_spin_edge(&rotated, a, b).unwrap();
+                assert_eq!(out.vertices, expected);
+                assert_eq!(out.faces, rotated.faces);
+                assert_eq!(out.creases, rotated.creases);
+                out.validate().unwrap();
+            }
+        }
     }
 
     #[test]
