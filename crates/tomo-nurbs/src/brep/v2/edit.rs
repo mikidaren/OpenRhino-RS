@@ -20,7 +20,10 @@ pub(super) use wave5_face_boundary::move_face_to_boundary;
 
 #[path = "edit_translated_cap.rs"]
 mod translated_cap;
-pub(super) use translated_cap::scale_axial_mixed_prism;
+pub(super) use translated_cap::{scale_axial_mixed_prism, shorten_normal_end_layer};
+#[path = "edit_translated_collar.rs"]
+mod translated_collar;
+pub(super) use translated_collar::try_extrude as try_extrude_translated_collar;
 
 /// A new body revision and its body-qualified lineage. An error returns
 /// neither and leaves the borrowed input untouched.

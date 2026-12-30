@@ -341,6 +341,13 @@ fn translate(p: Vec3, shift: Vec3, t: f64, op: &'static str) -> R<Vec3> {
     Ok(q)
 }
 
+pub(super) fn is_certified_cap(body: &BrepBodyV2, id: &FaceId, t: f64) -> R<bool> {
+    let Some(section) = Section::read(body, t)? else {
+        return Ok(false);
+    };
+    Ok(section.caps.contains(&section.graph.face(id)?))
+}
+
 pub(super) fn pull(
     body: &BrepBodyV2,
     id: &FaceId,
@@ -360,8 +367,19 @@ pub(super) fn pull(
     let Some(k) = section.caps.iter().position(|&cap| cap == selected) else {
         return Ok(None);
     };
+    apply_pull(&section, k, distance, t, extend, op).map(Some)
+}
+
+fn apply_pull(
+    section: &Section<'_>,
+    k: usize,
+    distance: f64,
+    t: f64,
+    extend: bool,
+    op: &'static str,
+) -> R<EditedBody> {
     check_distance(distance, t)?;
-    let n = normal(&body.faces[selected], op)?;
+    let n = normal(&section.source.faces[section.caps[k]], op)?;
     let mut shifts = [Vec3::zero(); 2];
     let motion = if extend {
         let mut fractions = [0.; 2];
@@ -372,11 +390,72 @@ pub(super) fn pull(
         shifts[k] = n * distance;
         Motion::Pull
     };
-    let after = section.edit(shifts, motion, t, op)?;
-    Ok(Some(EditedBody {
-        body: after,
-        evolution: same_ids(body),
-    }))
+    Ok(EditedBody {
+        body: section.edit(shifts, motion, t, op)?,
+        evolution: same_ids(section.source),
+    })
+}
+
+/// With zero tangential sweep the inward normal tool occupies an entire
+/// end layer. Here its exact Difference is the original authored supports
+/// shortened to the tool's inner station. An oblique sweep is not equivalent.
+pub(in crate::brep::v2) fn shorten_normal_end_layer(
+    body: &BrepBodyV2,
+    id: &FaceId,
+    distance: f64,
+    t: f64,
+) -> R<Option<EditedBody>> {
+    const OP: &str = "push_pull_extrude";
+    if distance >= 0. {
+        return Ok(None);
+    }
+    let Some(section) = Section::read(body, t)? else {
+        return Ok(None);
+    };
+    let selected = section.graph.face(id)?;
+    let Some(k) = section.caps.iter().position(|&cap| cap == selected) else {
+        return Ok(None);
+    };
+    let n = normal(&body.faces[selected], OP)?;
+    let Some(axis) = [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()]
+        .into_iter()
+        .find(|a| n == *a || n == -*a)
+    else {
+        return Ok(None);
+    };
+    let axial = |d: Vec3| d == axis * dot(d, axis);
+    let tangent = |p: Plane| dot(p.x_axis, axis) == 0. && dot(p.y_axis, axis) == 0.;
+    if !axial(section.direction) {
+        return Ok(None);
+    }
+    for i in section.caps {
+        let f = frame(&body.faces[i], OP)?;
+        if !tangent(f) || (f.normal != axis && f.normal != -axis) {
+            return Ok(None);
+        }
+    }
+    for edge in &body.edges {
+        match edge.curve {
+            Curve3D::Arc { frame, .. } if !tangent(frame) => return Ok(None),
+            Curve3D::Line { start, end }
+                if section.level(&edge.start, OP)? != section.level(&edge.end, OP)?
+                    && !axial(end - start) =>
+            {
+                return Ok(None)
+            }
+            _ => {}
+        }
+    }
+    if body.faces.iter().any(|f| {
+        matches!(
+            f.surface,
+            Surface3D::ExtrudedSurface { profile: Curve3D::Arc { frame, .. }, displacement }
+                if !tangent(frame) || !axial(displacement)
+        )
+    }) {
+        return Ok(None);
+    }
+    apply_pull(&section, k, distance, t, true, OP).map(Some)
 }
 
 /// A scale along the actual cap normal preserves the circular masters.

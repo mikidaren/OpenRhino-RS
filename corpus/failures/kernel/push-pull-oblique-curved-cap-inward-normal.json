@@ -1,0 +1,106 @@
+{
+  "status": "open",
+  "reason": "Inward normal extrusion is not the positive collar or a re-slanted moved cap. The inward swept tool straddles existing oblique sides, so the exact occupied result needs an intersecting material subtraction.",
+  "baseline": {
+    "native": "unsupported geometry for push_pull_face: only straight edges support vertex-rebuild transforms",
+    "route": "Final exact F library, public native Preview; accepted source and unchanged checkpoint.",
+    "independent": {
+      "reference": "OCCT 7.8.1.1 exact Cut of the oblique quarter-sector sweep by true inward normal extrusion, one valid closed solid.",
+      "topology_counts": [
+        9,
+        14,
+        7
+      ]
+    }
+  },
+  "commands": [
+    {
+      "type": "extrude_profile",
+      "id": "stock",
+      "profile": {
+        "frame": {
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "x_axis": {
+            "x": 1,
+            "y": 0,
+            "z": 0
+          },
+          "y_axis": {
+            "x": 0,
+            "y": 1,
+            "z": 0
+          },
+          "normal": {
+            "x": 0,
+            "y": 0,
+            "z": 1
+          }
+        },
+        "outer": [
+          {
+            "kind": "arc",
+            "center": [
+              0,
+              0
+            ],
+            "radius": 2,
+            "start_angle": 0,
+            "sweep_angle": 1.5707963267948966
+          },
+          {
+            "kind": "line",
+            "start": [
+              0,
+              2
+            ],
+            "end": [
+              0,
+              0
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              0,
+              0
+            ],
+            "end": [
+              2,
+              0
+            ]
+          }
+        ],
+        "holes": []
+      },
+      "displacement": {
+        "x": 1,
+        "y": 0.5,
+        "z": 2
+      }
+    },
+    {
+      "type": "push_pull_with_mode",
+      "mode": "extrude",
+      "target": {
+        "body": "stock",
+        "face": "top"
+      },
+      "signed_distance": -0.75
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 4.330357705287503,
+    "area": 21.195544891727817,
+    "centroid": {
+      "x": 1.1630808601477376,
+      "y": 1.012763846001847,
+      "z": 0.706780262346803
+    },
+    "euler": 2
+  }
+}
