@@ -1,3 +1,4 @@
+import type {BlueprintTreeRange,BlueprintTreeReceipt} from "../../types/blueprint";
 import {exactBlueprintOutputInputPin,sameExactBlueprintOutput} from "./exactBlueprintOutputPins";
 
 type Pin=Readonly<{node:string;port:string;body:string}>;
@@ -23,6 +24,7 @@ export type ExactBlueprintPreviewResultV2<Display> = Readonly<{
   ready: readonly Readonly<{node:string;port:string;memberCount?:number}>[];
   diagnostics: readonly ExactBlueprintPreviewDiagnosticV2[];
   partial: boolean;
+  trees?: readonly BlueprintTreeReceipt[];
 }>;
 
 /** Derive terminal, visible body pins from declared Rust catalogue ports, not
@@ -92,6 +94,7 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
     return fail("invalidReply","Exact Blueprint response did not account for all outputs.");
   const planned=new Map(request.outputs.map(p=>[p.body,p]));
   const groups=new Map<string,readonly string[]>();
+  const trees:BlueprintTreeReceipt[]=[];
   const addresses=new Set<string>();
   if(reply.groups!==undefined){
     if(!Array.isArray(reply.groups))return fail("invalidReply","Invalid exact Blueprint output groups.");
@@ -105,6 +108,26 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
           return fail("invalidReply","Exact Blueprint response has a foreign or duplicate group item.");
         addresses.add(member);
         members.push(member);
+      }
+      if(group.branches!==undefined){
+        if(!Array.isArray(group.branches))return fail("invalidReply","Invalid exact Blueprint tree branch list.");
+        let start=0;
+        const paths=new Set<string>(),branches:BlueprintTreeRange[]=[];
+        for(const branch of group.branches){
+          if(!record(branch)||!Array.isArray(branch.path)||!branch.path.every((p:unknown)=>
+            typeof p==="number"&&Number.isInteger(p)&&p>=-2147483648&&p<=2147483647)||
+            branch.start!==start||typeof branch.count!=="number"||!Number.isInteger(branch.count)||
+            branch.count<0||branch.count>members.length-start)
+            return fail("invalidReply","Invalid exact Blueprint tree branch range.");
+          const path=branch.path as number[],key=JSON.stringify(path);
+          if(paths.has(key))return fail("invalidReply","Duplicate exact Blueprint tree path.");
+          paths.add(key);
+          branches.push(Object.freeze({path:Object.freeze([...path]),start,count:branch.count}));
+          start+=branch.count;
+        }
+        if(start!==members.length)return fail("invalidReply","Exact Blueprint tree ranges do not cover all members.");
+        const pin=planned.get(group.body)!;
+        trees.push(Object.freeze({node:pin.node,port:pin.port,branches:Object.freeze(branches)}));
       }
       groups.set(group.body,members);
     }
@@ -157,6 +180,7 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
   }
   return {ok:true,value:Object.freeze({
     items:Object.freeze(items),ready:Object.freeze(ready),diagnostics:Object.freeze(diagnostics),partial:reply.partial===true,
+    ...(trees.length&&{trees:Object.freeze(trees)}),
   })};
 }
 

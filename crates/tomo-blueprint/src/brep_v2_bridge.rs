@@ -5,9 +5,9 @@
 mod curved_wall;
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
-    math::editable_literal_pin, Evaluator,
+    math::editable_literal_pin, tree::valid_tree, Evaluator,
 };
-use crate::{BlueprintGraph, NodeInstance, PinType, PinValue};
+use crate::{BlueprintGraph, NodeInstance, PinType, PinValue, TreeBranch};
 use std::collections::{HashMap, HashSet};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
@@ -69,6 +69,9 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
         PinType::BoolList => matches!(value, PinValue::BoolList(bits) if bits.len() <= MAX_LIST_COUNT as usize)
             || matches!(value, PinValue::Bool(_)),
         PinType::Vec3List => finite_point_list(value, 4096),
+        PinType::FloatTree => matches!(value, PinValue::FloatTree(t) if valid_tree(t, |v| v.is_finite())),
+        PinType::BoolTree => matches!(value, PinValue::BoolTree(t) if valid_tree(t, |_| true)),
+        PinType::Vec3Tree => matches!(value, PinValue::Vec3Tree(t) if valid_tree(t, |p| finite_point(*p))),
         PinType::Interval => value.as_interval().is_some_and(crate::Interval::is_finite),
         PinType::Vec3 => matches!(value, PinValue::Vec3(v) if finite_point(*v)),
         PinType::Plane => matches!(value, PinValue::Plane(_)),
@@ -289,6 +292,7 @@ impl<'g> Resolution<'g> {
             .spec_clone(&n.kind)
             .ok_or_else(|| bad(id, "unknown source node kind"))?;
         let list_source = exact_list_source(&n.kind);
+        let tree_source = matches!(n.kind.as_str(), "tree.make_vec3" | "tree.cull_points");
         match n.kind.as_str() {
             kind if editable_literal_pin(kind).is_some() => {
                 // Literals read their typed stored value, not an incoming wire.
@@ -363,7 +367,7 @@ impl<'g> Resolution<'g> {
                 self.visiting.remove(id);
                 return Ok(());
             }
-            kind if list_source || domain_node(kind) || matches!(
+            kind if list_source || tree_source || domain_node(kind) || matches!(
                 kind,
                 "input.vec3" | "input.plane" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
@@ -383,6 +387,8 @@ impl<'g> Resolution<'g> {
         let before = self.engine.diagnostics.len();
         let outputs = (if domain_node(&n.kind) {
             self.engine.compute_domain_node(&n)
+        } else if tree_source {
+            self.engine.compute_tree_node(&n)
         } else if list_source {
             self.engine.compute_list_node(&n)
         } else {
@@ -1018,10 +1024,11 @@ impl RotateScale {
     }
 }
 
-/// A native geometry pin is either a scalar (the existing resolver), or one
-/// ordered branch. Shapes are matched before evaluating or assigning IDs.
+/// A native geometry pin can be scalar, an ordered flat list, or a tree.
+/// Match within each branch before assigning publication item IDs.
 enum MatchedGeometry {
     Sphere(SphereItems),
+    TreeSphere { centers: Vec<TreeBranch<Vec3>>, radius: f64, node: String },
     Move {
         node: NodeInstance,
         source: Option<Box<MatchedGeometry>>,
@@ -1035,9 +1042,55 @@ enum MatchedGeometry {
 }
 
 impl MatchedGeometry {
+    fn tree_branches(&self) -> Option<Vec<ExactPreviewBranch>> {
+        let mut branches = match self {
+            Self::TreeSphere { centers, .. } => centers.iter().map(|branch| ExactPreviewBranch {
+                path: branch.path.clone(), start: 0, count: branch.items.len(),
+            }).collect(),
+            Self::Move { source, offsets, .. } => Self::matched_branches(source.as_deref(), offsets.len())?,
+            Self::RotateScale { source, transform, .. } => Self::matched_branches(source.as_deref(), transform.len())?,
+            Self::Sphere(_) => return None,
+        };
+        let mut start = 0;
+        for branch in &mut branches {
+            branch.start = start;
+            start += branch.count;
+        }
+        Some(branches)
+    }
+
+    fn matched_branches(source: Option<&Self>, count: usize) -> Option<Vec<ExactPreviewBranch>> {
+        let mut branches = source?.tree_branches()?;
+        for branch in &mut branches {
+            branch.count = longest([branch.count, count]);
+        }
+        Some(branches)
+    }
+
+    /// Map a published index back into its branch before repeating a shorter
+    /// geometry or transform column. A transform list starts at item zero
+    /// in each branch, not at the flattened publication offset.
+    fn transform_items(source: Option<&Self>, count: usize, mut item: usize) -> Option<(usize, usize)> {
+        let Some(branches) = source.and_then(Self::tree_branches) else {
+            return Some((item, item));
+        };
+        for branch in branches {
+            let matched = longest([branch.count, count]);
+            if item < matched {
+                return Some((branch.start + item.min(branch.count - 1), item));
+            }
+            item -= matched;
+        }
+        None
+    }
+
     fn len(&self) -> usize {
+        if let Some(branches) = self.tree_branches() {
+            return branches.iter().map(|branch| branch.count).sum();
+        }
         match self {
             Self::Sphere(sphere) => sphere.len(),
+            Self::TreeSphere { centers, .. } => centers.iter().map(|b| b.items.len()).sum(),
             Self::Move { source, offsets, .. } => {
                 longest([source.as_deref().map_or(1, Self::len), offsets.len()])
             }
@@ -1061,16 +1114,27 @@ impl MatchedGeometry {
     fn body(&self, r: &mut Resolution<'_>, item: usize, id: BodyId) -> Result<BrepBodyV2> {
         match self {
             Self::Sphere(sphere) => sphere.body(item, id),
+            Self::TreeSphere { centers, radius, node } => {
+                let center = centers.iter().flat_map(|branch| branch.items.iter()).nth(item)
+                    .ok_or_else(|| bad(node, "missing Sphere tree leaf"))?;
+                let body = primitives::create_sphere(id, translation(*center)?, *radius)?;
+                validate::validate(&body, 1e-9)?;
+                Ok(body)
+            }
             Self::Move { node, source, offsets } => {
-                let offset = offsets.item(item).ok_or_else(|| bad(&node.id, "missing Move offset"))?;
-                let body = Self::operand(r, node, source.as_deref(), item, &id)?;
+                let (operand, local) = Self::transform_items(source.as_deref(), offsets.len(), item)
+                    .ok_or_else(|| bad(&node.id, "missing Move branch leaf"))?;
+                let offset = offsets.item(local).ok_or_else(|| bad(&node.id, "missing Move offset"))?;
+                let body = Self::operand(r, node, source.as_deref(), operand, &id)?;
                 let mut moved = body.moved_in_world(offset)?;
                 moved.id = id;
                 Ok(moved)
             }
             Self::RotateScale { node, source, transform } => {
-                let body = Self::operand(r, node, source.as_deref(), item, &id)?;
-                let mut after = transform.apply(&node.id, item, &body)?;
+                let (operand, local) = Self::transform_items(source.as_deref(), transform.len(), item)
+                    .ok_or_else(|| bad(&node.id, "missing transform branch leaf"))?;
+                let body = Self::operand(r, node, source.as_deref(), operand, &id)?;
+                let mut after = transform.apply(&node.id, local, &body)?;
                 after.id = id;
                 Ok(after)
             }
@@ -1095,6 +1159,13 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
     let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
     match n.kind.as_str() {
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
+        "tree.sphere" => {
+            let PinValue::Vec3Tree(centers) = r.input(&n, "centers", PinType::Vec3Tree)? else {
+                return Err(bad(node, "expected Sphere centers tree"));
+            };
+            let radius = r.dim(&n, "radius")?;
+            Ok(Some(MatchedGeometry::TreeSphere { centers, radius, node: n.id }))
+        },
         "transform.move" => {
             let offsets = r.point_column(&n, "offset")?;
             let source = matched_operand(r, &n)?;
@@ -1315,6 +1386,7 @@ fn resolve_geometry_inner(
         return Ok(body);
     }
     let body = match n.kind.as_str() {
+        "tree.sphere" => return Err(bad(node_id, "Tree Spheres are an ordered output; select its complete item list")),
         "solid.revolve" => {
             let source = r
                 .shape_source(n, "curve", "curve")?
@@ -1466,12 +1538,21 @@ pub struct ExactPreviewBatch {
     pub groups: Vec<ExactPreviewGroup>,
 }
 
-/// The members of one original output pin, including a valid empty branch.
+/// The ordered members of one original output pin, and optional tree ranges.
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExactPreviewGroup {
     pub body: BodyId,
     pub members: Vec<BodyId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branches: Option<Vec<ExactPreviewBranch>>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ExactPreviewBranch {
+    pub path: Vec<i32>,
+    pub start: usize,
+    pub count: usize,
 }
 
 fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize) -> Result<Option<(ExactPreviewGroup, Vec<BrepBodyV2>)>> {
@@ -1483,7 +1564,8 @@ fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize)
     }
     let members = (0..matched.len()).map(|i| BodyId(format!("{}:item:{i}", pin.body.0))).collect::<Vec<_>>();
     let bodies = members.iter().enumerate().map(|(i, id)| matched.body(r, i, id.clone())).collect::<Result<_>>()?;
-    Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members }, bodies)))
+    let branches = matched.tree_branches();
+    Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members, branches }, bodies)))
 }
 
 /// Evaluate preview pins independently while keeping all graph-level structural
@@ -1552,8 +1634,8 @@ pub struct ExactBakePin<'a> {
     pub item: Option<usize>,
 }
 
-/// Resolve every leaf before the session receives any edit. A list can be
-/// baked only as the whole published branch, with one distinct ID per item.
+/// Resolve every leaf before the session receives any edit. An ordered
+/// output bakes all published leaves with distinct document body IDs.
 pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<'_>]) -> Result<Vec<BrepBodyV2>> {
     if !(1..=256).contains(&outputs.len()) {
         return Err(bad("batch", "expected 1 to 256 selected exact bodies"));
@@ -2260,6 +2342,123 @@ mod tests {
         g.wires[0].from_pin = "number".into();
         g.wires.push(wire("list", "length", "num", "number"));
         assert!(read(&g).is_err(), "a sourced Number must not use the old scalar");
+    }
+
+    #[test]
+    fn exact_tree_spheres_preserve_paths_empty_branches_and_duplicate_objects() {
+        fn branch<T: Clone>(path: &[i32], items: &[T]) -> TreeBranch<T> {
+            TreeBranch { path: path.into(), items: items.into() }
+        }
+        let mut g=graph(vec![
+            node("x", "input.float_tree", &[("values", PinValue::FloatTree(vec![
+                branch(&[2,4], &[-2.,4.,4.,0.,-2.]), branch(&[3], &[]), branch(&[7,1], &[12.,0.,-1.125]),
+            ]))]),
+            node("y", "input.float_tree", &[("values", PinValue::FloatTree(vec![
+                branch(&[7,1], &[20.,24.]), branch(&[2,4], &[10.]), branch(&[3], &[]),
+            ]))]),
+            node("mask", "input.bool_tree", &[("values", PinValue::BoolTree(vec![
+                branch(&[7,1], &[true,false]), branch(&[2,4], &[true,true,true,false]), branch(&[3], &[true]),
+            ]))]),
+            node("points", "tree.make_vec3", &[]),
+            node("kept", "tree.cull_points", &[]),
+            node("radius", "input.float_slider", &[("value", PinValue::Float(0.125))]),
+            node("spheres", "tree.sphere", &[]),
+        ], vec![
+            wire("x","values","points","xs"), wire("y","values","points","ys"),
+            wire("points","points","kept","points"), wire("mask","values","kept","pattern"),
+            wire("kept","points","spheres","centers"), wire("radius","value","spheres","radius"),
+        ]);
+        let check = |g: &BlueprintGraph, first: Vec3, fourth: Vec3, radius| {
+            let preview=evaluate_exact_preview_batch(g, &[ExactOutputPin {
+                node:"spheres".into(), port:"geometry".into(), body:id("tree"),
+            }]).unwrap();
+            assert!(preview.diagnostics.is_empty(), "{:?}",preview.diagnostics);
+            assert_eq!(preview.groups.len(),1);
+            assert_eq!(serde_json::to_value(&preview.groups[0].branches).unwrap(),serde_json::json!([
+                {"path":[2,4],"start":0,"count":4}, {"path":[3],"start":4,"count":0},
+                {"path":[7,1],"start":4,"count":2},
+            ]));
+            let centers=[first,Vec3::new(4.,10.,0.),Vec3::new(4.,10.,0.),fourth,
+                Vec3::new(12.,20.,0.),Vec3::new(-1.125,24.,0.)];
+            assert_eq!(preview.bodies.iter().map(|b| b.placement.frame().origin).collect::<Vec<_>>(),centers);
+            for body in &preview.bodies {
+                assert!(body.faces.iter().all(|f| matches!(&f.surface, Surface3D::Sphere { radius: actual,.. } if *actual==radius)));
+            }
+            let ids:Vec<_>=(0..centers.len()).map(|i| id(&format!("baked-{i}"))).collect();
+            let pins:Vec<_>=ids.iter().enumerate().map(|(i,body)| ExactBakePin {
+                node:"spheres",port:"geometry",item:Some(i),body,
+            }).collect();
+            assert!(evaluate_exact_bake_pins(g,&pins[..5]).is_err());
+            let baked=evaluate_exact_bake_pins(g,&pins).unwrap();
+            for ((baked,preview),id) in baked.iter().zip(&preview.bodies).zip(&ids) {
+                assert_eq!(&baked.id,id);
+                assert_eq!(baked.placement,preview.placement);
+            }
+        };
+        check(&g,Vec3::new(-2.,10.,0.),Vec3::new(-2.,10.,0.),0.125);
+        g.nodes[2].params.insert("values".into(), PinValue::BoolTree(vec![
+            branch(&[2,4], &[true,true,true,true,false]), branch(&[3], &[]), branch(&[7,1], &[true,false]),
+        ]));
+        g.nodes[5].params.insert("value".into(), PinValue::Float(0.25));
+        let restored:BlueprintGraph=serde_json::from_value(serde_json::to_value(&g).unwrap()).unwrap();
+        check(&restored,Vec3::new(-2.,10.,0.),Vec3::new(0.,10.,0.),0.25);
+
+        let output = ExactOutputPin { node: "spheres".into(), port: "geometry".into(), body: id("tree-mask") };
+        let mut changed = restored.clone();
+        // The second nonempty points branch has an explicitly empty mask;
+        // the first has no matching mask. Neither may borrow another branch.
+        changed.nodes[2].params.insert("values".into(), PinValue::BoolTree(vec![
+            branch(&[7,1], &[]), branch(&[9], &[true]),
+        ]));
+        let empty = evaluate_exact_preview_batch(&changed, std::slice::from_ref(&output)).unwrap();
+        assert!(empty.diagnostics.is_empty(), "{:?}", empty.diagnostics);
+        assert!(empty.bodies.is_empty());
+        assert_eq!(serde_json::to_value(&empty.groups[0].branches).unwrap(), serde_json::json!([
+            {"path":[2,4],"start":0,"count":0}, {"path":[3],"start":0,"count":0},
+            {"path":[7,1],"start":0,"count":0},
+        ]));
+        let ids: Vec<_> = (0..6).map(|i| id(&format!("stale-{i}"))).collect();
+        let stale: Vec<_> = ids.iter().enumerate().map(|(i, body)| ExactBakePin {
+            node: "spheres", port: "geometry", item: Some(i), body,
+        }).collect();
+        assert!(evaluate_exact_bake_pins(&changed, &stale).is_err());
+
+        changed.nodes[2].params.insert("values".into(), PinValue::BoolTree(vec![
+            branch(&[2,4], &[true]), branch(&[2,4], &[false]),
+        ]));
+        let invalid = evaluate_exact_preview_batch(&changed, std::slice::from_ref(&output)).unwrap();
+        assert!(invalid.bodies.is_empty());
+        assert_eq!(invalid.diagnostics.len(), 1);
+        assert!(evaluate_exact_bake_pins(&changed, &stale).is_err());
+
+        // Keep an incompatible stock scalar wire attached: defaulting the
+        // radius would silently model a Sphere the authored input did not ask for.
+        let legacy = graph(vec![
+            restored.nodes[0].clone(), node("flat", "solid.sphere", &[]),
+        ], vec![wire("x","values","flat","radius")]);
+        let invalid = evaluate_exact_preview_batch(&legacy, &[ExactOutputPin {
+            node: "flat".into(), port: "geometry".into(), body: id("legacy-sphere"),
+        }]).unwrap();
+        assert!(invalid.bodies.is_empty());
+        assert_eq!(invalid.diagnostics.len(), 1);
+
+        g.nodes.extend([
+            node("offsets", "list.make_vec3", &[("xs", PinValue::FloatList(vec![-1.,1.,3.]))]),
+            node("move", "transform.move", &[]),
+        ]);
+        g.wires.extend([wire("spheres","geometry","move","geometry"), wire("offsets","points","move","offset")]);
+        let moved=evaluate_exact_preview_batch(&g,&[ExactOutputPin {
+            node:"move".into(), port:"geometry".into(), body:id("moved-tree"),
+        }]).unwrap();
+        assert!(moved.diagnostics.is_empty(), "{:?}",moved.diagnostics);
+        assert_eq!(serde_json::to_value(&moved.groups[0].branches).unwrap(),serde_json::json!([
+            {"path":[2,4],"start":0,"count":4}, {"path":[3],"start":4,"count":0},
+            {"path":[7,1],"start":4,"count":3},
+        ]));
+        assert_eq!(moved.bodies.iter().map(|b|b.placement.frame().origin).collect::<Vec<_>>(),[
+            Vec3::new(-3.,10.,0.),Vec3::new(5.,10.,0.),Vec3::new(7.,10.,0.),Vec3::new(3.,10.,0.),
+            Vec3::new(11.,20.,0.),Vec3::new(-0.125,24.,0.),Vec3::new(1.875,24.,0.),
+        ]);
     }
 
     #[test]

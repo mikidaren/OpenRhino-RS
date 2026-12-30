@@ -9,6 +9,7 @@ mod curves;
 mod domain;
 mod list_matching;
 mod lists;
+mod tree;
 mod math;
 mod math_expression;
 mod nurbs_subd;
@@ -228,6 +229,9 @@ fn default_for_pin_type(pin_type: PinType) -> PinValue {
         PinType::FloatList => PinValue::FloatList(Vec::new()),
         PinType::BoolList => PinValue::BoolList(Vec::new()),
         PinType::Vec3List => PinValue::Vec3List(Vec::new()),
+        PinType::FloatTree => PinValue::FloatTree(Vec::new()),
+        PinType::BoolTree => PinValue::BoolTree(Vec::new()),
+        PinType::Vec3Tree => PinValue::Vec3Tree(Vec::new()),
         PinType::Interval => PinValue::Interval(crate::Interval::UNIT),
         PinType::CurveList => PinValue::CurveList(Vec::new()),
         PinType::GeometryList => PinValue::GeometryList(Vec::new()),
@@ -622,6 +626,9 @@ impl<'a> Evaluator<'a> {
             return outputs;
         }
         if let Some(outputs) = self.compute_transform_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_tree_node(node) {
             return outputs;
         }
         if let Some(outputs) = self.compute_list_node(node) {

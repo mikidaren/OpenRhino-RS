@@ -20,6 +20,9 @@ pub enum PinType {
     FloatList,
     BoolList,
     Vec3List,
+    FloatTree,
+    BoolTree,
+    Vec3Tree,
     Interval,
     CurveList,
     GeometryList,
@@ -61,6 +64,15 @@ impl Interval {
     }
 }
 
+/// One authored branch, including an empty one. Both branch and item order
+/// are represented by ordered vectors, never a map or a set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TreeBranch<T> {
+    pub path: Vec<i32>,
+    pub items: Vec<T>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value")]
 pub enum PinValue {
@@ -76,6 +88,9 @@ pub enum PinValue {
     FloatList(Vec<f64>),
     BoolList(Vec<bool>),
     Vec3List(Vec<Vec3>),
+    FloatTree(Vec<TreeBranch<f64>>),
+    BoolTree(Vec<TreeBranch<bool>>),
+    Vec3Tree(Vec<TreeBranch<Vec3>>),
     Interval(Interval),
     CurveList(Vec<Curve>),
     GeometryList(Vec<TriMesh>),
@@ -100,6 +115,9 @@ impl PinValue {
             PinValue::FloatList(_) => PinType::FloatList,
             PinValue::BoolList(_) => PinType::BoolList,
             PinValue::Vec3List(_) => PinType::Vec3List,
+            PinValue::FloatTree(_) => PinType::FloatTree,
+            PinValue::BoolTree(_) => PinType::BoolTree,
+            PinValue::Vec3Tree(_) => PinType::Vec3Tree,
             PinValue::Interval(_) => PinType::Interval,
             PinValue::CurveList(_) => PinType::CurveList,
             PinValue::GeometryList(_) => PinType::GeometryList,
@@ -272,6 +290,9 @@ impl PartialEq for PinValue {
             (PinValue::FloatList(a), PinValue::FloatList(b)) => a == b,
             (PinValue::BoolList(a), PinValue::BoolList(b)) => a == b,
             (PinValue::Vec3List(a), PinValue::Vec3List(b)) => a == b,
+            (PinValue::FloatTree(a), PinValue::FloatTree(b)) => a == b,
+            (PinValue::BoolTree(a), PinValue::BoolTree(b)) => a == b,
+            (PinValue::Vec3Tree(a), PinValue::Vec3Tree(b)) => a == b,
             (PinValue::Interval(a), PinValue::Interval(b)) => a == b,
             (PinValue::CurveList(a), PinValue::CurveList(b)) => a == b,
             (PinValue::GeometryList(a), PinValue::GeometryList(b)) => a == b,

@@ -66,8 +66,11 @@ describe("real typed stock GH_Number literals", () => {
       gh_number_persistent:{kind:"String",value:expect.stringContaining("{3}")}}});
   });
 
-  it("keeps native multiple branches and the inactive data of a sourced GH_Number as non-literals", () => {
-    expect(node(proof,4)).toMatchObject({kind:"gh.unmapped",params:{gh_number_persistent:{kind:"String",value:expect.stringContaining("{7;1}")}}});
+  it("keeps authored multiple branches as a typed tree and the inactive data of a sourced GH_Number raw", () => {
+    expect(node(proof,4)).toMatchObject({kind:"input.float_tree",params:{
+      values:{kind:"FloatTree",value:[{path:[2,4],items:[8.75,-1.125]},{path:[7,1],items:[12,12]}]},
+      gh_number_persistent:{kind:"String",value:expect.stringContaining("{7;1}")},
+    }});
     expect(node(proof,6)).toMatchObject({kind:"gh.unmapped",params:{gh_number_persistent:{kind:"String",value:expect.stringContaining("-32.5")}}});
     expect(routes(proof)).toContainEqual([id(7),"value",id(6),"number"]);
   });
