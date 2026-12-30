@@ -150,10 +150,11 @@ export async function executePluginCommand(
   // Capture inputs before results enter the document. No shared "last result" across runs.
   const scene = host.readScene();
   const messages: string[] = [];
+  let calibration: import("../../plugins/experiment").MaterialCalibration | undefined;
   let data: Omit<ExperimentResult, "manifest"> | undefined;
   let error: string | undefined;
   const handled = await handler({
-    ...invocation, optNum, optBool, experiment, report: value => { data = value; },
+    ...invocation, optNum, optBool, experiment, report: (value, surfaces) => { data = value; calibration = surfaces; },
     host: { ...host, log(kind, text) {
       if (kind === "result") messages.push(text);
       if (kind === "error") error = text;
@@ -163,7 +164,7 @@ export async function executePluginCommand(
   if (error || !handled) throw new Error(error ?? "Command did not complete");
   sink({
     ...(data ?? { rows: messages.map(message => ({ message })) }),
-    manifest: experiment({ scene, algorithmVersion: manifest.version, seed: Math.trunc(Number(resolved.Seed ?? parameters.Seed ?? 0)) }),
+    manifest: experiment({ scene, calibration, algorithmVersion: manifest.version, seed: Math.trunc(Number(resolved.Seed ?? parameters.Seed ?? 0)) }),
   });
   return true;
 }

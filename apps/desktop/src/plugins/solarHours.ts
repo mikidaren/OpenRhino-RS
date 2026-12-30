@@ -19,7 +19,7 @@ export const solarFields: ParameterSchema = {
   Threshold: { type: "number", label: "评估期累计日照阈值 (h)", default: 2, min: 0 },
 };
 
-export function solarSchedule(p: ParameterValues, scene?: Solar) {
+export function resolveSite(p: ParameterValues, scene?: Solar) {
   const site = {
     latitude: Number(p.Latitude ?? scene?.latitude ?? 39.9),
     longitude: Number(p.Longitude ?? scene?.longitude ?? 116.4),
@@ -29,6 +29,11 @@ export function solarSchedule(p: ParameterValues, scene?: Solar) {
   const date = String(p.Date ?? scene?.date ?? "2026-12-21");
   if (!/^[1-9]\d{3}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date))
     || new Date(date).toISOString().slice(0, 10) !== date) throw new Error("无效日期 YYYY-MM-DD");
+  return { site, date };
+}
+
+export function solarSchedule(p: ParameterValues, scene?: Solar) {
+  const { site, date } = resolveSite(p, scene);
   const year = Number(date.slice(0, 4)), annual = p.Period === "Year";
   // Great Cold occurs at apparent longitude 300° following the previous March equinox.
   const first = annual ? year + "-01-01" : p.Period === "GreatCold" ? seasonDate(year - 1, 300 / 90, site.utc)
@@ -68,7 +73,7 @@ export const solarHours: PluginCommand = {
     try {
       const scene = host.readScene();
       const { site, dates, groups, schedule, diffuse } = solarSchedule(p, scene.sun?.site);
-      const grid = await solveGrid(host, p, schedule, scene);
+      const grid = await solveGrid(host, p, { schedule }, scene);
       const { solar, probes, factors, cols, rows } = grid;
       if (solar?.length !== 2 * cols * rows * groups) throw new Error("Incomplete solar series");
       const values: number[] = [], data = [];

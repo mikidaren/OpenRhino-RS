@@ -637,7 +637,7 @@ describe("URBAN_MICROCLIMATE_MANIFEST & plugin identity", () => {
       "WindCanyon",
       "SolarCourtyard",
       "ViewFactors",
-      "SolarHours",
+      "SolarHours", "RadiantComfort",
     ]);
     expect(URBAN_MICROCLIMATE_MANIFEST.commands).not.toContain("ShowcaseSolarCourtyard");
     expect(MICRO_KINDS).toEqual([

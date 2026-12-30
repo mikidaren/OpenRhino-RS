@@ -126,3 +126,64 @@ fn sunshine_duration_is_geometric_and_energy_is_time_weighted() {
         .solar_series(&UP, &[0., 0., 1., -1.], 1, 1, 1)
         .is_err());
 }
+
+#[test]
+fn black_cavity_mrt_and_closed_sky() {
+    let mut data = vec![];
+    for (a, b, c) in [
+        (Vec3::X, Vec3::Y, Vec3::Z),
+        (Vec3::Y, Vec3::Z, Vec3::X),
+        (Vec3::Z, Vec3::X, Vec3::Y),
+    ] {
+        for sign in [-1., 1.] {
+            wall(&mut data, sign * a - b - c, 2. * b, 2. * c);
+        }
+    }
+    let scene = snapshot(&data);
+    for t in [-10., 25., 48.] {
+        let result = scene
+            .radiant_flux(
+                &UP,
+                &[0., 1., t].repeat(12),
+                &[0., 0., 1., 900., 120., -30., 10., 0.7, 0.97],
+                2048,
+                1,
+            )
+            .unwrap();
+        for f in result[..24].chunks_exact(4) {
+            assert_eq!(&f[..3], &[0.; 3]);
+        }
+        eprintln!("Cavity {t} C error {}", result[24] - f64::from(t));
+        assert!((result[24] - f64::from(t)).abs() < 0.1);
+    }
+}
+
+#[test]
+fn lambertian_ground_and_six_planes() {
+    let mut data = vec![];
+    wall(
+        &mut data,
+        Vec3::new(-10000., -10000., -1.),
+        Vec3::X * 20000.,
+        Vec3::Y * 20000.,
+    );
+    let scene = snapshot(&data);
+    let m = [0.25, 0.75, 25.].repeat(2);
+    let e = [0., 0., 1., 800., 100., 25., 25., 0.7, 0.97];
+    let r = scene.radiant_flux(&UP, &m, &e, 4096, 1).unwrap();
+    assert_eq!(&r[16..19], &[800., 100., 0.]);
+    assert_eq!(&r[20..23], &[0., 0., 225.]);
+    for a in r[..16].chunks_exact(4) {
+        assert_eq!(a[0], 0.);
+        assert!((a[1] - 50.).abs() < 0.1 && (a[2] - 112.5).abs() < 0.2);
+    }
+    for k in 0..6 {
+        assert!((r[4 * k + 3] - 5.670374419e-8 * 298.15f64.powi(4)).abs() < 1e-8);
+    }
+    let many = scene.radiant_flux(&UP.repeat(8), &m, &e, 4096, 8).unwrap();
+    assert_eq!(many, r.repeat(8));
+    assert!(scene.radiant_flux(&UP, &m[3..], &e, 10, 1).is_err());
+    assert!(scene
+        .radiant_flux(&UP, &[1.1, 1., 20.].repeat(2), &e, 10, 1)
+        .is_err());
+}

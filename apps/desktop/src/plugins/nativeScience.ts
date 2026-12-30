@@ -2,16 +2,20 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ScienceJob, ScienceQuery, ScienceResult } from "./science";
 
 type Input = Omit<ScienceJob, "url">;
-type Output = Pick<ScienceResult, "hits" | "factors" | "beam" | "solar">;
+type Output = Pick<ScienceResult, "hits" | "factors" | "beam" | "solar" | "radiation">;
 
-// TS01 and TS02 mirror trace/science_packet.rs. Typed array slices can share larger buffers.
+// TS01–TS03 mirror trace/science_packet.rs. Typed array slices can share larger buffers.
 export function sciencePacket({ vertices, placements, labels, mask, query }: Input): Uint8Array {
   const arrays = [vertices, placements, labels, mask?.tiles, mask?.maps, query.rays, query.probes, query.sun?.direction];
+  if (query.radiation) {
+    if (query.schedule) throw new Error("Separate series and instantaneous radiation queries");
+    arrays.push(query.radiation.environment, query.radiation.surfaces);
+  }
   const extra = query.schedule ? 12 + query.schedule.weather.byteLength : 0;
   const size = arrays.reduce((sum, a) => sum + 4 + (a?.byteLength ?? 0), 20 + extra);
   const bytes = new Uint8Array(size);
   const header = new DataView(bytes.buffer);
-  bytes.set([84, 83, 48, query.schedule ? 50 : 49]);
+  bytes.set([84, 83, 48, query.radiation ? 51 : query.schedule ? 50 : 49]);
   header.setUint32(4, query.samples ?? 0, true);
   header.setUint32(8, mask?.assetBase ?? 0, true);
   header.setFloat64(12, query.sun?.dni ?? 0, true);
@@ -38,9 +42,10 @@ export function scienceReply(bytes: ArrayBuffer, query: Omit<ScienceQuery, "clas
   const points = (query.probes?.length ?? 0) / 6;
   const factors = query.samples ? points * 8 : 0;
   const beam = query.sun ? points : 0;
+  const radiation = query.radiation ? points * 25 : 0;
   const s = query.schedule;
   const solar = s ? 2 * points * (s.weather.length / (4 * s.stepsPerHour * s.groupHours)) : 0;
-  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== 8 * (hits + factors + beam + solar)) {
+  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== 8 * (hits + factors + beam + solar + radiation)) {
     throw new Error("Invalid native science result length");
   }
   const values = new Float64Array(bytes);
@@ -48,6 +53,7 @@ export function scienceReply(bytes: ArrayBuffer, query: Omit<ScienceQuery, "clas
     hits: query.rays && values.subarray(0, hits),
     factors: factors ? values.subarray(hits, hits + factors) : undefined,
     beam: beam ? values.subarray(hits + factors, hits + factors + beam) : undefined,
+    radiation: radiation ? values.subarray(hits + factors + beam) : undefined,
     solar: solar ? values.subarray(hits + factors + beam) : undefined,
   };
 }
