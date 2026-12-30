@@ -1278,6 +1278,9 @@ pub fn boolean_op(
         return try_mixed_separated_identity(left, right, operation, tolerance)?
             .ok_or_else(|| unsupported("overlapping factored SectionSweep requires a rational intersection arrangement"));
     }
+    if let Some(result) = super::axial_slice::try_boolean(left, right, operation, tolerance) {
+        return result;
+    }
     if let Some(result) = super::level_graph_cone::try_boolean(left, right, operation, tolerance) {
         return result;
     }

@@ -2,6 +2,7 @@ pub mod classify;
 pub mod cylinder_stitch;
 pub mod cylinder_trim;
 pub mod ops;
+mod axial_slice;
 pub mod ssi_analytic;
 pub mod ssi_nurbs;
 pub mod stitch;
