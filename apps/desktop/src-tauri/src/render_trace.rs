@@ -270,6 +270,25 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 }
 
 #[tauri::command]
+pub async fn render_science<R: tauri::Runtime>(
+    window: WebviewWindow<R>,
+    request: Request<'_>,
+) -> std::result::Result<Response, String> {
+    if window.label() != "main" {
+        return Err("Main window required".into());
+    }
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Binary science packet required".into());
+    };
+    let packet = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        tomo_render_gpu::trace::science_packet::solve(&packet).map(Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn render_trace_start<R: tauri::Runtime>(
     window: WebviewWindow<R>,
     jobs: State<'_, Jobs>,

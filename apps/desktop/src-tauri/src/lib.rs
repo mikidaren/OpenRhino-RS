@@ -683,6 +683,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            render_trace::render_science,
             render_trace::render_trace_start,
             render_trace::render_trace_next,
             render_trace::render_trace_close,
