@@ -1,7 +1,7 @@
 //! Read-only finite line and authored text evidence, not measured BIM facts.
 use crate::exact_dxf_profile::{
     label_locator::{DxfLabelLocatorPage, LabelSourceKey},
-    ExactDxfProfileReport,
+    ExactDxfProfileReport,DxfTextEncodingEvidence,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,7 +47,14 @@ pub struct ArchitecturalLabel {
     pub occurrence_path: Vec<LabelSourceKey>,
     pub raw_text: String,
     pub display_text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_encoding:Option<DxfTextEncodingEvidence>,
     pub anchor_m: Point,
+}
+impl ArchitecturalLabel {
+    pub(crate) fn semantic_text_certified(&self)->bool {
+        !self.text_encoding.as_ref().is_some_and(|e|e.uncertified)
+    }
 }
 #[derive(Debug, Serialize)]
 pub struct AxisCandidate {
@@ -252,6 +259,7 @@ pub fn architectural_evidence(
                 occurrence_path: row.occurrence_path.clone(),
                 raw_text: raw.clone(),
                 display_text: row.display_text.clone().unwrap_or_else(|| raw.clone()),
+                text_encoding:row.text_encoding.clone(),
                 anchor_m: p,
             });
         }
@@ -265,7 +273,7 @@ pub fn architectural_evidence(
                 .enumerate()
                 .filter_map(|(i, l)| {
                     let d = dist(p, l.anchor_m);
-                    (d <= o.label_proximity_m).then_some((i, d))
+                    (l.semantic_text_certified() && d <= o.label_proximity_m).then_some((i, d))
                 })
                 .collect::<Vec<_>>()
         });

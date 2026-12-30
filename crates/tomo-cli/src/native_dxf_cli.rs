@@ -8,7 +8,7 @@ use std::path::Path;
 use tomo_cad::{
     exact_curves::ExactDxfUnitPolicy,
     exact_dxf_candidate::{prepare_dxf_attributed_review_local_decoded, prepare_reviewed_dxf_local_decoded, prepare_reviewed_dxf_with_source_evidence_local_decoded, ReviewedDxfCandidate, ReviewedDxfSourceEvidence},
-    exact_dxf_profile::{inspect_exact_dxf_geometry_local, read_exact_dxf_geometry_local, decode_local_dxf, LocalDxfText},
+    exact_dxf_profile::{inspect_exact_dxf_geometry_local, read_exact_dxf_geometry_local, decode_local_dxf, decode_local_dxf_evidence, LocalDxfText, LocalDxfEvidence},
     CadUnits,
 };
 use tomo_nurbs::brep::v2::{
@@ -46,6 +46,26 @@ fn attach_legacy_identity(value: &mut Value, source: &LocalDxfText<'_>) {
         if value.get("source_sha256").is_none() {
             value["source_sha256"] = json!(raw_sha256(source.original_bytes()));
         }
+    }
+}
+
+
+// Evidence decoding is intentionally separate from strict local import.
+// Preserve the clean-source packet wire unchanged; mixed encodings are
+// explicit, and original byte identity always comes from the raw input.
+pub(super) fn attach_evidence_identity(value: &mut Value, source: &LocalDxfEvidence<'_>) {
+    if source.is_transcoded() {
+        value["source_bytes"] = json!(source.original_bytes().len());
+        value["source_encoding"] = json!(source.source_encoding());
+        if value.get("source_sha256").is_none() {
+            value["source_sha256"] = json!(raw_sha256(source.original_bytes()));
+        }
+    }
+    if source.legacy_decoded_text_count() != 0 || source.lossy_text_count() != 0 {
+        value["legacy_decoded_text_count"] = json!(source.legacy_decoded_text_count());
+        value["lossy_text_count"] = json!(source.lossy_text_count());
+        value["uncertified_text_count"] = json!(source.uncertified_text_count());
+        value["text_decode_policy"] = json!("local_evidence_text_only");
     }
 }
 
@@ -108,7 +128,7 @@ fn geometry_page(
 /// Publish source evidence, not geometry import. The immutable source bytes
 /// share bounded source framing while retaining independent native evidence traversals.
 pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
-    use tomo_cad::exact_dxf_profile::inspect_exact_dxf_source_pages_local;
+    use tomo_cad::exact_dxf_profile::inspect_exact_dxf_source_pages_evidence;
     let a = ToolArgs::new(
         args,
         &["--units", "--out", "--limit", "--expect-source-sha256"],
@@ -124,14 +144,14 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
         return Err("invalid DXF page limit".into());
     }
     let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
-    let source = decode_local_dxf(&bytes).map_err(|e| e.to_string())?;
+    let source = decode_local_dxf_evidence(&bytes).map_err(|e| e.to_string())?;
     let source_sha256 = raw_sha256(&bytes);
     if a.flag("--expect-source-sha256") && source_sha256 != a.required("--expect-source-sha256")? {
         return Err("DXF source SHA256 mismatch".into());
     }
     let policy = units(a.get("--units", "declared"))?;
     let source_occurrence_geometry=a.flag("--include-ordinary-attributed");
-    let (geometry,mut labels)=inspect_exact_dxf_source_pages_local(&source,policy,source_occurrence_geometry)
+    let (geometry,mut labels)=inspect_exact_dxf_source_pages_evidence(&source,policy,source_occurrence_geometry)
         .map_err(|e|e.to_string())?;
     let profile=if source_occurrence_geometry {"source_occurrence_geometry"} else {"exact_curve_geometry"};
     let nr = geometry.source_records.len();
@@ -187,7 +207,7 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
         "page_limit":limit, "page_bytes":packet_bytes,
         "geometry_pages":geometry_pages,"label_pages":label_pages
     });
-    attach_legacy_identity(&mut index, &source);
+    attach_evidence_identity(&mut index, &source);
     let manifest = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
     let manifest_sha256=raw_sha256(&manifest);
     crate::arch_paths::publish_packet_part(out, "index.json", &manifest).map_err(|e|e.to_string())?;
@@ -197,7 +217,7 @@ pub(crate) fn prepare_source_pages(args: &[String]) -> CliResult<Value> {
         "source_record_count":nr,"curve_count":nc,"label_count":nl,
         "geometry_page_count":geometry_pages.len(),"label_page_count":label_pages.len(),
         "page_bytes":packet_bytes});
-    attach_legacy_identity(&mut result, &source);
+    attach_evidence_identity(&mut result, &source);
     Ok(result)
 }
 
@@ -212,14 +232,14 @@ pub(crate) fn label_locators(args: &[String]) -> CliResult<Value> {
         return Err("native .dxf input required".into());
     }
     let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
-    let source = decode_local_dxf(&bytes).map_err(|e| e.to_string())?;
+    let source = decode_local_dxf_evidence(&bytes).map_err(|e| e.to_string())?;
     let offset = a.get("--offset", "0").parse::<usize>().map_err(|_| "invalid label offset")?;
     let limit = a.get("--limit", "128").parse::<usize>().map_err(|_| "invalid label limit")?;
-    let result = tomo_cad::exact_dxf_profile::label_locator::inspect_dxf_label_locators_local(
+    let result = tomo_cad::exact_dxf_profile::label_locator::inspect_dxf_label_locators_evidence(
         &source, units(a.get("--units", "declared"))?, offset, limit,
     ).map_err(|e| e.to_string())?;
     let mut result = serde_json::to_value(result).map_err(|e| e.to_string())?;
-    attach_legacy_identity(&mut result, &source);
+    attach_evidence_identity(&mut result, &source);
     if serde_json::to_vec(&result).map_err(|e| e.to_string())?.len() > MAX_EXACT_READ_BYTES {
         return Err("DXF label page exceeds response budget; request fewer rows".into());
     }

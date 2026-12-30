@@ -214,6 +214,7 @@ pub fn building_evidence<'a>(
                 occurrence_path: row.occurrence_path.clone(),
                 raw_text: raw.clone(),
                 display_text: row.display_text.clone().unwrap_or_else(|| raw.clone()),
+                text_encoding:row.text_encoding.clone(),
                 anchor_m,
             });
             label_pages.push(page);

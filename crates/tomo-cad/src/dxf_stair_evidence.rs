@@ -905,7 +905,7 @@ pub fn stair_evidence(
             .filter_map(|(i, s)| Some((i, Bounds::from_points(s.as_ref()?.points)))),
     );
     let label_index = SpatialIndex::new(labels.iter().enumerate().filter_map(|(i, l)| {
-        (label_direction(&l.display_text).is_some() && l.anchor_m.iter().all(|v| v.is_finite()))
+        (l.semantic_text_certified() && label_direction(&l.display_text).is_some() && l.anchor_m.iter().all(|v| v.is_finite()))
             .then_some((i, Bounds::from_points([l.anchor_m, l.anchor_m])))
     }));
     let mut data: Vec<_> = runs
@@ -985,6 +985,7 @@ mod tests {
             occurrence_path: vec![],
             raw_text: "UP".into(),
             display_text: "UP".into(),
+            text_encoding: None,
             anchor_m: rotated([0.55, 1.28], angle),
         }];
         let evidence = stair_evidence(&lines, &labels, 0.004);

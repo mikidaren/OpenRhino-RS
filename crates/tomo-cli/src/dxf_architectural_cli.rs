@@ -1,6 +1,6 @@
 //! Source-traced architecture hypotheses and explicit native repaired regions.
 use super::{
-    native_dxf_cli::{raw_sha256, units, MAX_DXF_INSPECTION_SOURCE_BYTES},
+    native_dxf_cli::{attach_evidence_identity, raw_sha256, units, MAX_DXF_INSPECTION_SOURCE_BYTES},
     ToolArgs,
 };
 use crate::{
@@ -13,8 +13,7 @@ use tomo_cad::{
     dxf_architectural_evidence::{architectural_evidence, ArchitecturalEvidenceOptions},
     dxf_line_loops::{extrude_loop_region, recover_line_loops},
     exact_dxf_profile::{
-        decode_local_dxf, inspect_exact_dxf_geometry_local,
-        label_locator::collect_all_dxf_label_locators_local,
+        decode_local_dxf, decode_local_dxf_evidence, inspect_exact_dxf_geometry_local, inspect_exact_dxf_source_pages_evidence,
     },
 };
 use tomo_nurbs::brep::v2::{measure, session::KernelSessionV2, BodyId};
@@ -58,8 +57,9 @@ pub(crate) fn building_evidence(args: &[String]) -> CliResult<Value> {
     )?;
     preflight(&a)?;
     let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
-    let decoded = decode_local_dxf(&bytes).map_err(|e| e.to_string())?;
-    let source = identity(&bytes, decoded.source_encoding());
+    let decoded = decode_local_dxf_evidence(&bytes).map_err(|e| e.to_string())?;
+    let mut source = identity(&bytes, decoded.source_encoding());
+    attach_evidence_identity(&mut source, &decoded);
     if a.flag("--expect-source-sha256")
         && source["source_sha256"] != a.required("--expect-source-sha256")?
     {
@@ -72,7 +72,7 @@ pub(crate) fn building_evidence(args: &[String]) -> CliResult<Value> {
         return Err("DXF source page size must be 1..256".into());
     }
     let attributed = a.flag("--include-ordinary-attributed");
-    let (geometry, labels) = tomo_cad::exact_dxf_profile::inspect_exact_dxf_source_pages_local(
+    let (geometry, labels) = tomo_cad::exact_dxf_profile::inspect_exact_dxf_source_pages_evidence(
         &decoded, units(a.get("--units", "declared"))?, attributed,
     ).map_err(|e| e.to_string())?;
     let report = tomo_cad::dxf_building_evidence::building_evidence(&geometry, &labels, tolerance, page_size)
@@ -105,17 +105,17 @@ pub(crate) fn source_evidence(args: &[String]) -> CliResult<Value> {
         "kernel dxf-architectural-evidence <drawing.dxf> [--out NEW.json] [--min-x X --min-y Y --max-x X --max-y Y]")?;
     preflight(&a)?;
     let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
-    let decoded = decode_local_dxf(&bytes).map_err(|e| e.to_string())?;
-    let source = identity(&bytes, decoded.source_encoding());
+    let decoded = decode_local_dxf_evidence(&bytes).map_err(|e| e.to_string())?;
+    let mut source = identity(&bytes, decoded.source_encoding());
+    attach_evidence_identity(&mut source, &decoded);
     if a.flag("--expect-source-sha256")
         && source["source_sha256"] != a.required("--expect-source-sha256")?
     {
         return Err("DXF source SHA-256 mismatch".into());
     }
     let policy = units(a.get("--units", "declared"))?;
-    let profile = inspect_exact_dxf_geometry_local(&decoded, policy).map_err(|e| e.to_string())?;
-    let labels =
-        collect_all_dxf_label_locators_local(&decoded, policy).map_err(|e| e.to_string())?;
+    let (profile, labels) = inspect_exact_dxf_source_pages_evidence(&decoded, policy, false)
+        .map_err(|e| e.to_string())?;
     let mut options = ArchitecturalEvidenceOptions::default();
     let keys = ["--min-x", "--min-y", "--max-x", "--max-y"];
     if keys.iter().any(|k| a.flag(k)) {
