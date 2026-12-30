@@ -987,7 +987,11 @@ fn unlabeled_opposed_bubble_stations(
         labels
             .iter()
             .enumerate()
-            .filter(|(_, l)| finite(l.anchor_m) && axis_name(&l.display_text).is_some())
+            .filter(|(_, l)| {
+                l.semantic_text_certified()
+                    && finite(l.anchor_m)
+                    && axis_name(&l.display_text).is_some()
+            })
             .map(|(i, l)| (l.anchor_m, i))
             .collect(),
     );
@@ -1372,6 +1376,24 @@ mod tests {
                 d.line(if inward > 0. { [p, q] } else { [q, p] });
             }
         }
+        // Uncertified textual projection does not erase true geometric evidence.
+        d.labels.push(ArchitecturalLabel {
+            source: LabelSourceKey {
+                line: 42,
+                handle: Some("2A".into()),
+            },
+            occurrence_path: vec![],
+            raw_text: "A".into(),
+            display_text: "A".into(),
+            text_encoding: Some(crate::exact_dxf_profile::DxfTextEncodingEvidence {
+                source_encoding: "mixed",
+                declared_codepage: None,
+                status: "uncertain",
+                uncertified: true,
+                invalid_value_lines: vec![42],
+            }),
+            anchor_m: d.circles[0].center_m,
+        });
         let report = d.report();
         assert!(report.families.is_empty());
         assert!(report.registrations.is_empty());
