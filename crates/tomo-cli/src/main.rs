@@ -24,6 +24,7 @@ mod make2d_exact;
 mod mcp;
 mod named_json;
 mod program_brief_cli;
+mod profession_project_cli;
 mod render;
 mod scene;
 mod sheet_batch;
@@ -222,6 +223,10 @@ fn help_text() -> &'static str {
        tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
        tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
        tomo3d program-brief <managed.tomo|native-checkpoint.json> [--brief BRIEF.json] [--ifc-source SOURCE.ifc ...] [--out NEW_DIRECTORY]\n\
+       tomo3d profession-project create --planning P.tomo --architecture A.tomo --landscape L.tomo --construction C.tomo --out NEW.profession [--anchors ANCHORS.json] [--bundle-id UUID]\n\
+       tomo3d profession-project manifest|verify FILE\n\
+       tomo3d profession-project open|extract FILE --profession NAME [--out NEW.tomo]\n\
+       tomo3d profession-project replace FILE --profession NAME --source EDITED.tomo --expect-manifest-sha256 HEX\n\
        tomo3d takeoff|mass-props <checkpoint> [--workbench --unit mm|cm|m|ft|in] [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd|exact-architecture]\n\
      \n\
@@ -274,6 +279,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "ifc" => ifc_import_cli::run(rest),
         "lint-ifc" => ifc_lint_cli::run(rest),
         "program-brief" => program_brief_cli::run(rest),
+        "profession-project" => profession_project_cli::run(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])
         }
@@ -354,7 +360,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, program-brief, boq, make2d-batch, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, program-brief, profession-project, boq, make2d-batch, convert or mcp"
         )),
     }
 }

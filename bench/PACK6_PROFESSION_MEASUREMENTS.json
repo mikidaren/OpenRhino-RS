@@ -1,0 +1,1469 @@
+{
+  "receipt_schema": "tomo.pack6-profession-measurement-receipts/1",
+  "measured_integrated_head": "43939e05276c0cae2feae38ca7cd96b71381eb9a",
+  "measured_integrated_tree": "ec1cf5bdf85aa118ec0eea5efbbd28f925c5e947",
+  "measurement_profile": "Rust actual debug CLI/helper/Tauri test binary, CARGO_PROFILE_DEV_DEBUG=0 and CARGO_PROFILE_TEST_DEBUG=0",
+  "source_scope": "Historical actual measurements on Pack6 preliminary integration 43939e05, containing already merged Pack5 source. Measurements are not reruns of the later rebased main a4ea85ef (unrelated STEP changes).",
+  "reproduce": "python3 -B bench/fixed_profession_container.py --helper HELPER --fixed FIXED_10000_JSON --host-test TAURI_LIBRARY_TEST_BINARY --cli CLI --out NEW_PRIVATE_RESULT_DIRECTORY",
+  "original_receipt": {
+    "file": "measurement-summary.json",
+    "bytes": 46052,
+    "sha256": "97c9c61fda369dcf37d32e976e32a819bddcfd725c01a8c36f19155b5d32e7d2"
+  },
+  "schema": "tomo.fixed-profession-container-benchmark/1",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "status": "verified",
+  "fixed_source": {
+    "file": "$RUN_ROOT/pack4-fixed-fixtures/building-10000.json",
+    "bytes": 154183504,
+    "sha256": "efc683b4bdb157c6791c1eda53aab1944aaf2cd8633df66b4fbdff76f3d6ea96"
+  },
+  "host_test": {
+    "file": "$RUN_ROOT/pack46-debug/debug/build/tomo-desktop/3375f23525b030ae/out/tomo_desktop_lib-3375f23525b030ae",
+    "bytes": 255142952,
+    "sha256": "beae36a0b80ad1b1e7efa7a692bdfa84ff8d06947af7e332102cccbe83e51c73"
+  },
+  "helper": {
+    "file": "$RUN_ROOT/pack46-debug/debug/examples/fixed_architecture_bench",
+    "bytes": 81550184,
+    "sha256": "e226032a174a2c12d8e4a995aa734a84650b580ec06dc7bbed0f5632a63f9980"
+  },
+  "cli": {
+    "file": "$RUN_ROOT/pack46-debug/debug/tomo3d",
+    "bytes": 164062848,
+    "sha256": "c8b25fb49e4e0ce6a90aaedabf61870cb8ef6160573249a8e87e17617c372a24"
+  },
+  "repeats": 2,
+  "method": "fresh Linux child wait4/GNU time per sample; ordinary OS cache, single native read witness after internally timed load",
+  "source_setup": {
+    "label": "profession-sources",
+    "command": [
+      "$RUN_ROOT/pack46-debug/debug/examples/fixed_architecture_bench",
+      "profession-sources",
+      "$RUN_ROOT/pack4-fixed-fixtures/building-10000.json",
+      "$RUN_ROOT/pack6-fixed-results/sources"
+    ],
+    "return_code": 0,
+    "wall_seconds": 30.76448488299866,
+    "timing_method": "linux-wait4",
+    "peak_rss_kib": 743844
+  },
+  "source_inventory": {
+    "schema": "tomo.fixed-profession-sources/1",
+    "sections": [
+      {
+        "areaM2": 14521.875,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            49.0
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            0.0
+          ]
+        },
+        "checkpointBytes": 23127543,
+        "checkpointSha256": "516cc6c95d4bb389a471cb8e5bd201a617cfdb82ce16fa1164d261dacb9cef2c",
+        "count": 1500,
+        "editBodyId": "floor-000-column-0-0",
+        "file": "planning.json",
+        "historyDepths": [
+          2,
+          0
+        ],
+        "profession": "planning",
+        "revision": 4,
+        "topology": {
+          "edges": 20880,
+          "faces": 9960,
+          "shells": 1500,
+          "vertices": 13920
+        },
+        "volumeM3": 1493.90625
+      },
+      {
+        "areaM2": 14521.875,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            97.75
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            48.75
+          ]
+        },
+        "checkpointBytes": 23130643,
+        "checkpointSha256": "fa6c65d5d497509b166af660bbe1f996446f983f4c1e278e9b97719219ab3d9a",
+        "count": 1500,
+        "editBodyId": "floor-015-column-0-0",
+        "file": "architecture.json",
+        "historyDepths": [
+          2,
+          0
+        ],
+        "profession": "architecture",
+        "revision": 4,
+        "topology": {
+          "edges": 20880,
+          "faces": 9960,
+          "shells": 1500,
+          "vertices": 13920
+        },
+        "volumeM3": 1493.90625
+      },
+      {
+        "areaM2": 14521.875,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            146.5
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            97.5
+          ]
+        },
+        "checkpointBytes": 23151369,
+        "checkpointSha256": "1d7204e40931b68d707728600ec73b66e4e56963b381957ebb06a437ded31d3c",
+        "count": 1500,
+        "editBodyId": "floor-030-column-0-0",
+        "file": "landscape.json",
+        "historyDepths": [
+          2,
+          0
+        ],
+        "profession": "landscape",
+        "revision": 4,
+        "topology": {
+          "edges": 20880,
+          "faces": 9960,
+          "shells": 1500,
+          "vertices": 13920
+        },
+        "volumeM3": 1493.90625
+      },
+      {
+        "areaM2": 14521.875,
+        "boundsM": {
+          "max": [
+            12.5,
+            12.5,
+            195.25
+          ],
+          "min": [
+            -0.75,
+            -0.75,
+            146.25
+          ]
+        },
+        "checkpointBytes": 23151329,
+        "checkpointSha256": "6300c50294ebc80be8be32f2453d5000d58c8bbfc1ed03c0ff3f85db673a4905",
+        "count": 1500,
+        "editBodyId": "floor-045-column-0-0",
+        "file": "construction.json",
+        "historyDepths": [
+          2,
+          0
+        ],
+        "profession": "construction",
+        "revision": 4,
+        "topology": {
+          "edges": 20880,
+          "faces": 9960,
+          "shells": 1500,
+          "vertices": 13920
+        },
+        "volumeM3": 1493.90625
+      }
+    ]
+  },
+  "managed_setup": {
+    "label": "fixture",
+    "command": [
+      "/usr/bin/env",
+      "TOMO_PACK6_MODE=setup",
+      "TOMO_PACK6_APP_DATA=$RUN_ROOT/pack6-fixed-results/app-data",
+      "TOMO_PACK6_SOURCES=$RUN_ROOT/pack6-fixed-results/sources",
+      "TOMO_PACK6_FIXTURE=$RUN_ROOT/pack6-fixed-results/fixture.json",
+      "TOMO_PACK6_RECEIPT=$RUN_ROOT/pack6-fixed-results/fixture.json",
+      "$RUN_ROOT/pack46-debug/debug/build/tomo-desktop/3375f23525b030ae/out/tomo_desktop_lib-3375f23525b030ae",
+      "--ignored",
+      "--exact",
+      "pack6_native_bench_tests::pack6_native_bench",
+      "--nocapture"
+    ],
+    "return_code": 0,
+    "wall_seconds": 84.24050710600022,
+    "timing_method": "linux-wait4",
+    "peak_rss_kib": 319224
+  },
+  "initial_bundle": {
+    "file": "$RUN_ROOT/pack6-fixed-results/app-data/profession-projects-v1/19750bc8-4342-47b8-a4e9-76ef05ca3f95.tomo",
+    "bytes": 111597400,
+    "sha256": "145d362faf9b418a46a89230cec25afab5dc95bec3593ec92deb7103f3542e7f"
+  },
+  "fixture": {
+    "manifest": {
+      "anchors": [
+        {
+          "id": "c6000000-0000-4000-8000-0000000003e7",
+          "sourceNativeId": "floor-015-column-0-0",
+          "sourceProfession": "architecture",
+          "sourceProjectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+          "targetNativeId": "floor-000-column-0-0",
+          "targetProfession": "planning",
+          "targetProjectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28"
+        }
+      ],
+      "bundleId": "19750bc8-4342-47b8-a4e9-76ef05ca3f95",
+      "generation": 1,
+      "schema": "tomo.profession-project/1",
+      "sections": [
+        {
+          "byteLength": 27886494,
+          "profession": "planning",
+          "projectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28",
+          "sha256": "70e381248dd40e9fd7c43ed2962aa0dc65c97f45560d589bf1fd825cc13cca2f"
+        },
+        {
+          "byteLength": 27889598,
+          "profession": "architecture",
+          "projectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+          "sha256": "6e48d24aff4718ec123f07af50720b2f8a624fb0cbb5003c8fa387f3f09e7206"
+        },
+        {
+          "byteLength": 27910321,
+          "profession": "landscape",
+          "projectId": "85776eea-4117-4e4d-a2cb-96678fcaed1a",
+          "sha256": "6bf151ede2ddcb2359c1245dc4b444e3cc5c8cf50010c3efdabb7fd7ebf144ae"
+        },
+        {
+          "byteLength": 27910284,
+          "profession": "construction",
+          "projectId": "81263bfc-494b-482f-a0b1-adda869748fa",
+          "sha256": "240c04a5e1226ef7b011bef97bff3fadd1e72912480ae1162afe5871d13d19ad"
+        }
+      ]
+    },
+    "schema": "tomo.pack6-native-fixture/1"
+  },
+  "initial_full_verification": {
+    "label": "initial-full-verification",
+    "command": [
+      "$RUN_ROOT/pack46-debug/debug/tomo3d",
+      "profession-project",
+      "verify",
+      "$RUN_ROOT/pack6-fixed-results/app-data/profession-projects-v1/19750bc8-4342-47b8-a4e9-76ef05ca3f95.tomo"
+    ],
+    "return_code": 0,
+    "wall_seconds": 14.365865300998848,
+    "timing_method": "linux-wait4",
+    "peak_rss_kib": 331176,
+    "receipt": {
+      "anchorEndpoints": [
+        {
+          "id": "c6000000-0000-4000-8000-0000000003e7",
+          "source": "verified",
+          "target": "verified"
+        }
+      ],
+      "loadedSections": [
+        {
+          "bytes": 27886494,
+          "checkpointSha256": "516cc6c95d4bb389a471cb8e5bd201a617cfdb82ce16fa1164d261dacb9cef2c",
+          "definitionGeometryTopology": {
+            "bodies": 0,
+            "coedges": 0,
+            "curves": 0,
+            "edges": 0,
+            "faces": 0,
+            "loops": 0,
+            "points": 0,
+            "shells": 0,
+            "vertices": 0
+          },
+          "graph": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "layers": 8,
+            "materials": 0,
+            "objects": 1500
+          },
+          "history": [
+            2,
+            0
+          ],
+          "ifcSourceSha256": [],
+          "profession": "planning",
+          "projectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28",
+          "revision": 4,
+          "sha256": "70e381248dd40e9fd7c43ed2962aa0dc65c97f45560d589bf1fd825cc13cca2f",
+          "topology": {
+            "bodies": 1500,
+            "coedges": 41760,
+            "curves": 0,
+            "edges": 20880,
+            "faces": 9960,
+            "loops": 10350,
+            "points": 0,
+            "shells": 1500,
+            "vertices": 13920
+          }
+        },
+        {
+          "bytes": 27889598,
+          "checkpointSha256": "fa6c65d5d497509b166af660bbe1f996446f983f4c1e278e9b97719219ab3d9a",
+          "definitionGeometryTopology": {
+            "bodies": 0,
+            "coedges": 0,
+            "curves": 0,
+            "edges": 0,
+            "faces": 0,
+            "loops": 0,
+            "points": 0,
+            "shells": 0,
+            "vertices": 0
+          },
+          "graph": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "layers": 8,
+            "materials": 0,
+            "objects": 1500
+          },
+          "history": [
+            2,
+            0
+          ],
+          "ifcSourceSha256": [],
+          "profession": "architecture",
+          "projectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+          "revision": 4,
+          "sha256": "6e48d24aff4718ec123f07af50720b2f8a624fb0cbb5003c8fa387f3f09e7206",
+          "topology": {
+            "bodies": 1500,
+            "coedges": 41760,
+            "curves": 0,
+            "edges": 20880,
+            "faces": 9960,
+            "loops": 10350,
+            "points": 0,
+            "shells": 1500,
+            "vertices": 13920
+          }
+        },
+        {
+          "bytes": 27910321,
+          "checkpointSha256": "1d7204e40931b68d707728600ec73b66e4e56963b381957ebb06a437ded31d3c",
+          "definitionGeometryTopology": {
+            "bodies": 0,
+            "coedges": 0,
+            "curves": 0,
+            "edges": 0,
+            "faces": 0,
+            "loops": 0,
+            "points": 0,
+            "shells": 0,
+            "vertices": 0
+          },
+          "graph": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "layers": 8,
+            "materials": 0,
+            "objects": 1500
+          },
+          "history": [
+            2,
+            0
+          ],
+          "ifcSourceSha256": [],
+          "profession": "landscape",
+          "projectId": "85776eea-4117-4e4d-a2cb-96678fcaed1a",
+          "revision": 4,
+          "sha256": "6bf151ede2ddcb2359c1245dc4b444e3cc5c8cf50010c3efdabb7fd7ebf144ae",
+          "topology": {
+            "bodies": 1500,
+            "coedges": 41760,
+            "curves": 0,
+            "edges": 20880,
+            "faces": 9960,
+            "loops": 10350,
+            "points": 0,
+            "shells": 1500,
+            "vertices": 13920
+          }
+        },
+        {
+          "bytes": 27910284,
+          "checkpointSha256": "6300c50294ebc80be8be32f2453d5000d58c8bbfc1ed03c0ff3f85db673a4905",
+          "definitionGeometryTopology": {
+            "bodies": 0,
+            "coedges": 0,
+            "curves": 0,
+            "edges": 0,
+            "faces": 0,
+            "loops": 0,
+            "points": 0,
+            "shells": 0,
+            "vertices": 0
+          },
+          "graph": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "layers": 8,
+            "materials": 0,
+            "objects": 1500
+          },
+          "history": [
+            2,
+            0
+          ],
+          "ifcSourceSha256": [],
+          "profession": "construction",
+          "projectId": "81263bfc-494b-482f-a0b1-adda869748fa",
+          "revision": 4,
+          "sha256": "240c04a5e1226ef7b011bef97bff3fadd1e72912480ae1162afe5871d13d19ad",
+          "topology": {
+            "bodies": 1500,
+            "coedges": 41760,
+            "curves": 0,
+            "edges": 20880,
+            "faces": 9960,
+            "loops": 10350,
+            "points": 0,
+            "shells": 1500,
+            "vertices": 13920
+          }
+        }
+      ],
+      "manifest": {
+        "anchors": [
+          {
+            "id": "c6000000-0000-4000-8000-0000000003e7",
+            "sourceNativeId": "floor-015-column-0-0",
+            "sourceProfession": "architecture",
+            "sourceProjectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+            "targetNativeId": "floor-000-column-0-0",
+            "targetProfession": "planning",
+            "targetProjectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28"
+          }
+        ],
+        "bundleId": "19750bc8-4342-47b8-a4e9-76ef05ca3f95",
+        "generation": 1,
+        "schema": "tomo.profession-project/1",
+        "sections": [
+          {
+            "byteLength": 27886494,
+            "profession": "planning",
+            "projectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28",
+            "sha256": "70e381248dd40e9fd7c43ed2962aa0dc65c97f45560d589bf1fd825cc13cca2f"
+          },
+          {
+            "byteLength": 27889598,
+            "profession": "architecture",
+            "projectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+            "sha256": "6e48d24aff4718ec123f07af50720b2f8a624fb0cbb5003c8fa387f3f09e7206"
+          },
+          {
+            "byteLength": 27910321,
+            "profession": "landscape",
+            "projectId": "85776eea-4117-4e4d-a2cb-96678fcaed1a",
+            "sha256": "6bf151ede2ddcb2359c1245dc4b444e3cc5c8cf50010c3efdabb7fd7ebf144ae"
+          },
+          {
+            "byteLength": 27910284,
+            "profession": "construction",
+            "projectId": "81263bfc-494b-482f-a0b1-adda869748fa",
+            "sha256": "240c04a5e1226ef7b011bef97bff3fadd1e72912480ae1162afe5871d13d19ad"
+          }
+        ]
+      },
+      "manifestSha256": "6dd550d51cbe9e71bd797e8447ee1d1ed6d34cd7ff9eebf42f27af63d2953441",
+      "ok": true,
+      "schema": "tomo.profession-project-cli/1"
+    }
+  },
+  "cold_host_opens": {
+    "architecture": [
+      {
+        "label": "host-architecture-1",
+        "command": [
+          "/usr/bin/env",
+          "TOMO_PACK6_MODE=architecture",
+          "TOMO_PACK6_APP_DATA=$RUN_ROOT/pack6-fixed-results/app-data",
+          "TOMO_PACK6_SOURCES=$RUN_ROOT/pack6-fixed-results/sources",
+          "TOMO_PACK6_FIXTURE=$RUN_ROOT/pack6-fixed-results/fixture.json",
+          "TOMO_PACK6_RECEIPT=$RUN_ROOT/pack6-fixed-results/host-architecture-1.json",
+          "$RUN_ROOT/pack46-debug/debug/build/tomo-desktop/3375f23525b030ae/out/tomo_desktop_lib-3375f23525b030ae",
+          "--ignored",
+          "--exact",
+          "pack6_native_bench_tests::pack6_native_bench",
+          "--nocapture"
+        ],
+        "return_code": 0,
+        "wall_seconds": 19.782536667000386,
+        "timing_method": "linux-wait4",
+        "peak_rss_kib": 216496,
+        "receipt": {
+          "coldOpenMs": 19715.262334,
+          "mode": "architecture",
+          "schema": "tomo.pack6-native-host-timing/1",
+          "simultaneousLiveSections": [
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed architecture profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "architecture",
+              "revision": 4
+            }
+          ]
+        }
+      },
+      {
+        "label": "host-architecture-2",
+        "command": [
+          "/usr/bin/env",
+          "TOMO_PACK6_MODE=architecture",
+          "TOMO_PACK6_APP_DATA=$RUN_ROOT/pack6-fixed-results/app-data",
+          "TOMO_PACK6_SOURCES=$RUN_ROOT/pack6-fixed-results/sources",
+          "TOMO_PACK6_FIXTURE=$RUN_ROOT/pack6-fixed-results/fixture.json",
+          "TOMO_PACK6_RECEIPT=$RUN_ROOT/pack6-fixed-results/host-architecture-2.json",
+          "$RUN_ROOT/pack46-debug/debug/build/tomo-desktop/3375f23525b030ae/out/tomo_desktop_lib-3375f23525b030ae",
+          "--ignored",
+          "--exact",
+          "pack6_native_bench_tests::pack6_native_bench",
+          "--nocapture"
+        ],
+        "return_code": 0,
+        "wall_seconds": 15.780172422999385,
+        "timing_method": "linux-wait4",
+        "peak_rss_kib": 217020,
+        "receipt": {
+          "coldOpenMs": 15704.029010999999,
+          "mode": "architecture",
+          "schema": "tomo.pack6-native-host-timing/1",
+          "simultaneousLiveSections": [
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed architecture profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "architecture",
+              "revision": 4
+            }
+          ]
+        }
+      }
+    ],
+    "full": [
+      {
+        "label": "host-full-1",
+        "command": [
+          "/usr/bin/env",
+          "TOMO_PACK6_MODE=full",
+          "TOMO_PACK6_APP_DATA=$RUN_ROOT/pack6-fixed-results/app-data",
+          "TOMO_PACK6_SOURCES=$RUN_ROOT/pack6-fixed-results/sources",
+          "TOMO_PACK6_FIXTURE=$RUN_ROOT/pack6-fixed-results/fixture.json",
+          "TOMO_PACK6_RECEIPT=$RUN_ROOT/pack6-fixed-results/host-full-1.json",
+          "$RUN_ROOT/pack46-debug/debug/build/tomo-desktop/3375f23525b030ae/out/tomo_desktop_lib-3375f23525b030ae",
+          "--ignored",
+          "--exact",
+          "pack6_native_bench_tests::pack6_native_bench",
+          "--nocapture"
+        ],
+        "return_code": 0,
+        "wall_seconds": 66.79094995100058,
+        "timing_method": "linux-wait4",
+        "peak_rss_kib": 393732,
+        "receipt": {
+          "coldOpenMs": 66522.453159,
+          "mode": "full",
+          "schema": "tomo.pack6-native-host-timing/1",
+          "simultaneousLiveSections": [
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed planning profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "planning",
+              "revision": 4
+            },
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed architecture profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "architecture",
+              "revision": 4
+            },
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed landscape profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "landscape",
+              "revision": 4
+            },
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed construction profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "construction",
+              "revision": 4
+            }
+          ]
+        }
+      },
+      {
+        "label": "host-full-2",
+        "command": [
+          "/usr/bin/env",
+          "TOMO_PACK6_MODE=full",
+          "TOMO_PACK6_APP_DATA=$RUN_ROOT/pack6-fixed-results/app-data",
+          "TOMO_PACK6_SOURCES=$RUN_ROOT/pack6-fixed-results/sources",
+          "TOMO_PACK6_FIXTURE=$RUN_ROOT/pack6-fixed-results/fixture.json",
+          "TOMO_PACK6_RECEIPT=$RUN_ROOT/pack6-fixed-results/host-full-2.json",
+          "$RUN_ROOT/pack46-debug/debug/build/tomo-desktop/3375f23525b030ae/out/tomo_desktop_lib-3375f23525b030ae",
+          "--ignored",
+          "--exact",
+          "pack6_native_bench_tests::pack6_native_bench",
+          "--nocapture"
+        ],
+        "return_code": 0,
+        "wall_seconds": 62.36095727599968,
+        "timing_method": "linux-wait4",
+        "peak_rss_kib": 393764,
+        "receipt": {
+          "coldOpenMs": 62155.135109,
+          "mode": "full",
+          "schema": "tomo.pack6-native-host-timing/1",
+          "simultaneousLiveSections": [
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed planning profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "planning",
+              "revision": 4
+            },
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed architecture profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "architecture",
+              "revision": 4
+            },
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed landscape profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "landscape",
+              "revision": 4
+            },
+            {
+              "metadata": {
+                "activeLayer": "Default",
+                "app": "TOMO3D",
+                "blueprint": {
+                  "nodes": [],
+                  "wires": []
+                },
+                "curves": [],
+                "layers": [],
+                "meshes": [],
+                "name": "Fixed construction profession project",
+                "savedAt": "2000-01-01T00:00:00.000Z",
+                "schemaVersion": 2
+              },
+              "profession": "construction",
+              "revision": 4
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "cold_host_medians": {
+    "architecture": {
+      "median_cold_open_ms": 17709.6456725,
+      "median_process_peak_rss_kib": 216758.0,
+      "median_process_wall_seconds": 17.781354544999886
+    },
+    "full": {
+      "median_cold_open_ms": 64338.794133999996,
+      "median_process_peak_rss_kib": 393748.0,
+      "median_process_wall_seconds": 64.57595361350013
+    }
+  },
+  "cold_open_speedup_ratio": 3.6329803161396366,
+  "process_peak_rss_reduction_fraction": 0.4495006958765505,
+  "native_edit_cycles": {
+    "measurement": {
+      "label": "two-native-edit-cycles",
+      "command": [
+        "/usr/bin/env",
+        "TOMO_PACK6_MODE=edit",
+        "TOMO_PACK6_APP_DATA=$RUN_ROOT/pack6-fixed-results/app-data",
+        "TOMO_PACK6_SOURCES=$RUN_ROOT/pack6-fixed-results/sources",
+        "TOMO_PACK6_FIXTURE=$RUN_ROOT/pack6-fixed-results/fixture.json",
+        "TOMO_PACK6_RECEIPT=$RUN_ROOT/pack6-fixed-results/two-native-edit-cycles.json",
+        "$RUN_ROOT/pack46-debug/debug/build/tomo-desktop/3375f23525b030ae/out/tomo_desktop_lib-3375f23525b030ae",
+        "--ignored",
+        "--exact",
+        "pack6_native_bench_tests::pack6_native_bench",
+        "--nocapture"
+      ],
+      "return_code": 0,
+      "wall_seconds": 84.73252666899862,
+      "timing_method": "linux-wait4",
+      "peak_rss_kib": 318992
+    },
+    "receipt": {
+      "coldFinalGeometry": {
+        "areaM2": {
+          "method": "analytic_numeric",
+          "value": 4.78125
+        },
+        "boundsM": {
+          "maxHi": [
+            1.6875,
+            0.1875,
+            52.0
+          ],
+          "maxLo": [
+            1.6875,
+            0.1875,
+            52.0
+          ],
+          "method": "analytic_numeric",
+          "minHi": [
+            1.3125,
+            -0.1875,
+            49.0
+          ],
+          "minLo": [
+            1.3125,
+            -0.1875,
+            49.0
+          ]
+        },
+        "entityId": "floor-015-column-0-0",
+        "op": "inspect_mass_properties",
+        "volumeM3": 0.421875
+      },
+      "cycles": [
+        {
+          "manifest": {
+            "anchors": [
+              {
+                "id": "c6000000-0000-4000-8000-0000000003e7",
+                "sourceNativeId": "floor-015-column-0-0",
+                "sourceProfession": "architecture",
+                "sourceProjectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+                "targetNativeId": "floor-000-column-0-0",
+                "targetProfession": "planning",
+                "targetProjectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28"
+              }
+            ],
+            "bundleId": "19750bc8-4342-47b8-a4e9-76ef05ca3f95",
+            "generation": 2,
+            "schema": "tomo.profession-project/1",
+            "sections": [
+              {
+                "byteLength": 27886494,
+                "profession": "planning",
+                "projectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28",
+                "sha256": "70e381248dd40e9fd7c43ed2962aa0dc65c97f45560d589bf1fd825cc13cca2f"
+              },
+              {
+                "byteLength": 27910894,
+                "profession": "architecture",
+                "projectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+                "sha256": "79a31f854911614e3ce66aff55d4ef333cf5ab98ced3487725271db402fd0669"
+              },
+              {
+                "byteLength": 27910321,
+                "profession": "landscape",
+                "projectId": "85776eea-4117-4e4d-a2cb-96678fcaed1a",
+                "sha256": "6bf151ede2ddcb2359c1245dc4b444e3cc5c8cf50010c3efdabb7fd7ebf144ae"
+              },
+              {
+                "byteLength": 27910284,
+                "profession": "construction",
+                "projectId": "81263bfc-494b-482f-a0b1-adda869748fa",
+                "sha256": "240c04a5e1226ef7b011bef97bff3fadd1e72912480ae1162afe5871d13d19ad"
+              }
+            ]
+          },
+          "nativeGeometryAfter": {
+            "areaM2": {
+              "method": "analytic_numeric",
+              "value": 4.78125
+            },
+            "boundsM": {
+              "maxHi": [
+                1.1875,
+                0.1875,
+                52.0
+              ],
+              "maxLo": [
+                1.1875,
+                0.1875,
+                52.0
+              ],
+              "method": "analytic_numeric",
+              "minHi": [
+                0.8125,
+                -0.1875,
+                49.0
+              ],
+              "minLo": [
+                0.8125,
+                -0.1875,
+                49.0
+              ]
+            },
+            "entityId": "floor-015-column-0-0",
+            "op": "inspect_mass_properties",
+            "volumeM3": 0.421875
+          },
+          "nativeGeometryBefore": {
+            "areaM2": {
+              "method": "analytic_numeric",
+              "value": 4.78125
+            },
+            "boundsM": {
+              "maxHi": [
+                0.6875,
+                0.1875,
+                52.0
+              ],
+              "maxLo": [
+                0.6875,
+                0.1875,
+                52.0
+              ],
+              "method": "analytic_numeric",
+              "minHi": [
+                0.3125,
+                -0.1875,
+                49.0
+              ],
+              "minLo": [
+                0.3125,
+                -0.1875,
+                49.0
+              ]
+            },
+            "entityId": "floor-015-column-0-0",
+            "op": "inspect_mass_properties",
+            "volumeM3": 0.421875
+          },
+          "openedRevision": 4,
+          "savedRevision": 5
+        },
+        {
+          "manifest": {
+            "anchors": [
+              {
+                "id": "c6000000-0000-4000-8000-0000000003e7",
+                "sourceNativeId": "floor-015-column-0-0",
+                "sourceProfession": "architecture",
+                "sourceProjectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+                "targetNativeId": "floor-000-column-0-0",
+                "targetProfession": "planning",
+                "targetProjectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28"
+              }
+            ],
+            "bundleId": "19750bc8-4342-47b8-a4e9-76ef05ca3f95",
+            "generation": 3,
+            "schema": "tomo.profession-project/1",
+            "sections": [
+              {
+                "byteLength": 27886494,
+                "profession": "planning",
+                "projectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28",
+                "sha256": "70e381248dd40e9fd7c43ed2962aa0dc65c97f45560d589bf1fd825cc13cca2f"
+              },
+              {
+                "byteLength": 27932190,
+                "profession": "architecture",
+                "projectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+                "sha256": "e87a6f1465a0e65fc8e884d780e6a5699d10fdaaa77e4e028217d311620db698"
+              },
+              {
+                "byteLength": 27910321,
+                "profession": "landscape",
+                "projectId": "85776eea-4117-4e4d-a2cb-96678fcaed1a",
+                "sha256": "6bf151ede2ddcb2359c1245dc4b444e3cc5c8cf50010c3efdabb7fd7ebf144ae"
+              },
+              {
+                "byteLength": 27910284,
+                "profession": "construction",
+                "projectId": "81263bfc-494b-482f-a0b1-adda869748fa",
+                "sha256": "240c04a5e1226ef7b011bef97bff3fadd1e72912480ae1162afe5871d13d19ad"
+              }
+            ]
+          },
+          "nativeGeometryAfter": {
+            "areaM2": {
+              "method": "analytic_numeric",
+              "value": 4.78125
+            },
+            "boundsM": {
+              "maxHi": [
+                1.6875,
+                0.1875,
+                52.0
+              ],
+              "maxLo": [
+                1.6875,
+                0.1875,
+                52.0
+              ],
+              "method": "analytic_numeric",
+              "minHi": [
+                1.3125,
+                -0.1875,
+                49.0
+              ],
+              "minLo": [
+                1.3125,
+                -0.1875,
+                49.0
+              ]
+            },
+            "entityId": "floor-015-column-0-0",
+            "op": "inspect_mass_properties",
+            "volumeM3": 0.421875
+          },
+          "nativeGeometryBefore": {
+            "areaM2": {
+              "method": "analytic_numeric",
+              "value": 4.78125
+            },
+            "boundsM": {
+              "maxHi": [
+                1.1875,
+                0.1875,
+                52.0
+              ],
+              "maxLo": [
+                1.1875,
+                0.1875,
+                52.0
+              ],
+              "method": "analytic_numeric",
+              "minHi": [
+                0.8125,
+                -0.1875,
+                49.0
+              ],
+              "minLo": [
+                0.8125,
+                -0.1875,
+                49.0
+              ]
+            },
+            "entityId": "floor-015-column-0-0",
+            "op": "inspect_mass_properties",
+            "volumeM3": 0.421875
+          },
+          "openedRevision": 5,
+          "savedRevision": 6
+        }
+      ],
+      "schema": "tomo.pack6-edit-cycles/1"
+    }
+  },
+  "final_full_verification": {
+    "label": "final-full-verification",
+    "command": [
+      "$RUN_ROOT/pack46-debug/debug/tomo3d",
+      "profession-project",
+      "verify",
+      "$RUN_ROOT/pack6-fixed-results/app-data/profession-projects-v1/19750bc8-4342-47b8-a4e9-76ef05ca3f95.tomo"
+    ],
+    "return_code": 0,
+    "wall_seconds": 13.516960330000074,
+    "timing_method": "linux-wait4",
+    "peak_rss_kib": 331416,
+    "receipt": {
+      "anchorEndpoints": [
+        {
+          "id": "c6000000-0000-4000-8000-0000000003e7",
+          "source": "verified",
+          "target": "verified"
+        }
+      ],
+      "loadedSections": [
+        {
+          "bytes": 27886494,
+          "checkpointSha256": "516cc6c95d4bb389a471cb8e5bd201a617cfdb82ce16fa1164d261dacb9cef2c",
+          "definitionGeometryTopology": {
+            "bodies": 0,
+            "coedges": 0,
+            "curves": 0,
+            "edges": 0,
+            "faces": 0,
+            "loops": 0,
+            "points": 0,
+            "shells": 0,
+            "vertices": 0
+          },
+          "graph": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "layers": 8,
+            "materials": 0,
+            "objects": 1500
+          },
+          "history": [
+            2,
+            0
+          ],
+          "ifcSourceSha256": [],
+          "profession": "planning",
+          "projectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28",
+          "revision": 4,
+          "sha256": "70e381248dd40e9fd7c43ed2962aa0dc65c97f45560d589bf1fd825cc13cca2f",
+          "topology": {
+            "bodies": 1500,
+            "coedges": 41760,
+            "curves": 0,
+            "edges": 20880,
+            "faces": 9960,
+            "loops": 10350,
+            "points": 0,
+            "shells": 1500,
+            "vertices": 13920
+          }
+        },
+        {
+          "bytes": 27932190,
+          "checkpointSha256": "4270e41586256d95717549787c8058e81e46be7ec2ff331089a78a465ba7a6b8",
+          "definitionGeometryTopology": {
+            "bodies": 0,
+            "coedges": 0,
+            "curves": 0,
+            "edges": 0,
+            "faces": 0,
+            "loops": 0,
+            "points": 0,
+            "shells": 0,
+            "vertices": 0
+          },
+          "graph": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "layers": 8,
+            "materials": 0,
+            "objects": 1500
+          },
+          "history": [
+            4,
+            0
+          ],
+          "ifcSourceSha256": [],
+          "profession": "architecture",
+          "projectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+          "revision": 6,
+          "sha256": "e87a6f1465a0e65fc8e884d780e6a5699d10fdaaa77e4e028217d311620db698",
+          "topology": {
+            "bodies": 1500,
+            "coedges": 41760,
+            "curves": 0,
+            "edges": 20880,
+            "faces": 9960,
+            "loops": 10350,
+            "points": 0,
+            "shells": 1500,
+            "vertices": 13920
+          }
+        },
+        {
+          "bytes": 27910321,
+          "checkpointSha256": "1d7204e40931b68d707728600ec73b66e4e56963b381957ebb06a437ded31d3c",
+          "definitionGeometryTopology": {
+            "bodies": 0,
+            "coedges": 0,
+            "curves": 0,
+            "edges": 0,
+            "faces": 0,
+            "loops": 0,
+            "points": 0,
+            "shells": 0,
+            "vertices": 0
+          },
+          "graph": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "layers": 8,
+            "materials": 0,
+            "objects": 1500
+          },
+          "history": [
+            2,
+            0
+          ],
+          "ifcSourceSha256": [],
+          "profession": "landscape",
+          "projectId": "85776eea-4117-4e4d-a2cb-96678fcaed1a",
+          "revision": 4,
+          "sha256": "6bf151ede2ddcb2359c1245dc4b444e3cc5c8cf50010c3efdabb7fd7ebf144ae",
+          "topology": {
+            "bodies": 1500,
+            "coedges": 41760,
+            "curves": 0,
+            "edges": 20880,
+            "faces": 9960,
+            "loops": 10350,
+            "points": 0,
+            "shells": 1500,
+            "vertices": 13920
+          }
+        },
+        {
+          "bytes": 27910284,
+          "checkpointSha256": "6300c50294ebc80be8be32f2453d5000d58c8bbfc1ed03c0ff3f85db673a4905",
+          "definitionGeometryTopology": {
+            "bodies": 0,
+            "coedges": 0,
+            "curves": 0,
+            "edges": 0,
+            "faces": 0,
+            "loops": 0,
+            "points": 0,
+            "shells": 0,
+            "vertices": 0
+          },
+          "graph": {
+            "definitions": 0,
+            "groups": 15,
+            "instances": 0,
+            "layers": 8,
+            "materials": 0,
+            "objects": 1500
+          },
+          "history": [
+            2,
+            0
+          ],
+          "ifcSourceSha256": [],
+          "profession": "construction",
+          "projectId": "81263bfc-494b-482f-a0b1-adda869748fa",
+          "revision": 4,
+          "sha256": "240c04a5e1226ef7b011bef97bff3fadd1e72912480ae1162afe5871d13d19ad",
+          "topology": {
+            "bodies": 1500,
+            "coedges": 41760,
+            "curves": 0,
+            "edges": 20880,
+            "faces": 9960,
+            "loops": 10350,
+            "points": 0,
+            "shells": 1500,
+            "vertices": 13920
+          }
+        }
+      ],
+      "manifest": {
+        "anchors": [
+          {
+            "id": "c6000000-0000-4000-8000-0000000003e7",
+            "sourceNativeId": "floor-015-column-0-0",
+            "sourceProfession": "architecture",
+            "sourceProjectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+            "targetNativeId": "floor-000-column-0-0",
+            "targetProfession": "planning",
+            "targetProjectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28"
+          }
+        ],
+        "bundleId": "19750bc8-4342-47b8-a4e9-76ef05ca3f95",
+        "generation": 3,
+        "schema": "tomo.profession-project/1",
+        "sections": [
+          {
+            "byteLength": 27886494,
+            "profession": "planning",
+            "projectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28",
+            "sha256": "70e381248dd40e9fd7c43ed2962aa0dc65c97f45560d589bf1fd825cc13cca2f"
+          },
+          {
+            "byteLength": 27932190,
+            "profession": "architecture",
+            "projectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+            "sha256": "e87a6f1465a0e65fc8e884d780e6a5699d10fdaaa77e4e028217d311620db698"
+          },
+          {
+            "byteLength": 27910321,
+            "profession": "landscape",
+            "projectId": "85776eea-4117-4e4d-a2cb-96678fcaed1a",
+            "sha256": "6bf151ede2ddcb2359c1245dc4b444e3cc5c8cf50010c3efdabb7fd7ebf144ae"
+          },
+          {
+            "byteLength": 27910284,
+            "profession": "construction",
+            "projectId": "81263bfc-494b-482f-a0b1-adda869748fa",
+            "sha256": "240c04a5e1226ef7b011bef97bff3fadd1e72912480ae1162afe5871d13d19ad"
+          }
+        ]
+      },
+      "manifestSha256": "678cb417548a0f87a2c79894234ace6e7d454d637f1a3a89934f0a9743c34474",
+      "ok": true,
+      "schema": "tomo.profession-project-cli/1"
+    }
+  },
+  "unopened_sections_exact": true,
+  "final_bundle": {
+    "file": "$RUN_ROOT/pack6-fixed-results/app-data/profession-projects-v1/19750bc8-4342-47b8-a4e9-76ef05ca3f95.tomo",
+    "bytes": 111639992,
+    "sha256": "324ad77eee3805557443e022360c7a78d53155d4f2524e3ea00410ab12fb914f"
+  },
+  "rebased_strict_verification": {
+    "tested_source": "7b9d8e9f (rebased onto a4ea85ef; unrelated STEP-only changes)",
+    "final_bundle_sha256": "324ad77eee3805557443e022360c7a78d53155d4f2524e3ea00410ab12fb914f",
+    "complete_final_receipt_equal": true,
+    "actual_cli_sha256": "aba60b33e5ff46ec9dd0656c4662ec49d798af670b10d21b0e22a66b4e9f68b7",
+    "topology": [
+      {
+        "profession": "planning",
+        "projectId": "cdb3670e-c31f-419e-b9c7-b79320f3bf28",
+        "revision": 4,
+        "sha256": "70e381248dd40e9fd7c43ed2962aa0dc65c97f45560d589bf1fd825cc13cca2f",
+        "history": [
+          2,
+          0
+        ],
+        "topology": {
+          "bodies": 1500,
+          "coedges": 41760,
+          "curves": 0,
+          "edges": 20880,
+          "faces": 9960,
+          "loops": 10350,
+          "points": 0,
+          "shells": 1500,
+          "vertices": 13920
+        }
+      },
+      {
+        "profession": "architecture",
+        "projectId": "41df4a75-02e7-4b8f-89f6-2d819f34827e",
+        "revision": 6,
+        "sha256": "e87a6f1465a0e65fc8e884d780e6a5699d10fdaaa77e4e028217d311620db698",
+        "history": [
+          4,
+          0
+        ],
+        "topology": {
+          "bodies": 1500,
+          "coedges": 41760,
+          "curves": 0,
+          "edges": 20880,
+          "faces": 9960,
+          "loops": 10350,
+          "points": 0,
+          "shells": 1500,
+          "vertices": 13920
+        }
+      },
+      {
+        "profession": "landscape",
+        "projectId": "85776eea-4117-4e4d-a2cb-96678fcaed1a",
+        "revision": 4,
+        "sha256": "6bf151ede2ddcb2359c1245dc4b444e3cc5c8cf50010c3efdabb7fd7ebf144ae",
+        "history": [
+          2,
+          0
+        ],
+        "topology": {
+          "bodies": 1500,
+          "coedges": 41760,
+          "curves": 0,
+          "edges": 20880,
+          "faces": 9960,
+          "loops": 10350,
+          "points": 0,
+          "shells": 1500,
+          "vertices": 13920
+        }
+      },
+      {
+        "profession": "construction",
+        "projectId": "81263bfc-494b-482f-a0b1-adda869748fa",
+        "revision": 4,
+        "sha256": "240c04a5e1226ef7b011bef97bff3fadd1e72912480ae1162afe5871d13d19ad",
+        "history": [
+          2,
+          0
+        ],
+        "topology": {
+          "bodies": 1500,
+          "coedges": 41760,
+          "curves": 0,
+          "edges": 20880,
+          "faces": 9960,
+          "loops": 10350,
+          "points": 0,
+          "shells": 1500,
+          "vertices": 13920
+        }
+      }
+    ],
+    "anchorEndpoints": [
+      {
+        "id": "c6000000-0000-4000-8000-0000000003e7",
+        "source": "verified",
+        "target": "verified"
+      }
+    ]
+  },
+  "local_final_tests": {
+    "core": {
+      "passed": 3,
+      "failed": 0
+    },
+    "tauri_default_initial_parallel": {
+      "passed": 109,
+      "failed": 1,
+      "ignored": 16,
+      "failure": "Existing ordinary native manual fixture transient WouldBlock during cold stage; exact targeted rerun, serial and normal parallel full reruns all passed; no production lock weakening"
+    },
+    "tauri_default_targeted_rerun": {
+      "passed": 1,
+      "failed": 0
+    },
+    "tauri_default_serial": {
+      "passed": 110,
+      "failed": 0,
+      "ignored": 16
+    },
+    "tauri_default_parallel_rerun": {
+      "passed": 110,
+      "failed": 0,
+      "ignored": 16
+    },
+    "tauri_pure_cad": {
+      "passed": 92,
+      "failed": 0,
+      "ignored": 1
+    },
+    "tauri_default_check": "pass",
+    "tauri_pure_check": "pass",
+    "architectureBudget": {
+      "passed": 12,
+      "failed": 0
+    }
+  }
+}

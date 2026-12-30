@@ -824,6 +824,71 @@ fn exact_3dm_proof(input: &Path, output: &Path, inventory: &Path) -> Result<Valu
     Ok(report)
 }
 
+// Four disjoint ranges of the fixed 100-floor benchmark: 1,500 editable
+// closed bodies per profession. Each body comes from the original native
+// archive and retains identity, exact topology, layer and floor group.
+fn profession_sources(input: &Path, out: &Path) -> Result<Value> {
+    let source = open(input)?;
+    let graph = source
+        .document_graph()
+        .ok_or("fixed fixture graph missing")?;
+    assert_eq!(source.entities().count(), 10_000);
+    assert_eq!(graph.groups.len(), 100);
+    fs::create_dir(out)?;
+    let mut sections = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (name, groups) in ["planning", "architecture", "landscape", "construction"]
+        .into_iter()
+        .zip(graph.groups.chunks_exact(15))
+    {
+        let members = groups
+            .iter()
+            .flat_map(|g| &g.members)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(members.len(), 1500);
+        let mut chunk = graph.clone();
+        chunk.groups = groups.to_vec();
+        chunk.objects.retain(|o| members.contains(&o.id));
+        assert_eq!(chunk.objects.len(), 1500);
+        let entities = chunk
+            .objects
+            .iter()
+            .map(|o| {
+                let DocumentGeometryV2::SessionEntity { id } = &o.geometry else {
+                    panic!("fixed architecture native session geometry required");
+                };
+                assert!(seen.insert(id.clone()));
+                source.entity(id).unwrap().clone()
+            })
+            .collect::<Vec<_>>();
+        let first = entities[0].id().0.clone();
+        let mut stage = KernelSessionV2::new(format!("profession-{}", name))?;
+        stage.import_document_atomic_at(0, chunk, entities)?;
+        stage.execute(KernelCommandV2::Move {
+            body: BodyId(first.clone()),
+            world_displacement: Vec3::new(0.5, 0., 0.),
+        })?;
+        stage.execute(KernelCommandV2::Undo {})?;
+        stage.execute(KernelCommandV2::Redo {})?;
+        assert_eq!(stage.history_depths(), (2, 0));
+        let path = out.join(format!("{name}.json"));
+        compact(&stage, &path)?;
+        let (mut summary, _) = measure_rows(&stage, false)?;
+        summary
+            .as_object_mut()
+            .unwrap()
+            .extend(file_fields(&path, &stage)?.as_object().unwrap().clone());
+        summary["profession"] = json!(name);
+        summary["editBodyId"] = json!(first);
+        sections.push(summary);
+    }
+    assert_eq!(sections.len(), 4);
+    assert_eq!(seen.len(), 6000);
+    let result = json!({"schema":"tomo.fixed-profession-sources/1","sections":sections});
+    write_json(&out.join("manifest.json"), &result)?;
+    Ok(result)
+}
+
 fn main() -> Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result =
@@ -839,6 +904,7 @@ fn main() -> Result<()> {
                 };
                 generate(Path::new(out), &counts)?
             }
+            [op, input, out] if op == "profession-sources" => profession_sources(Path::new(input),Path::new(out))?,
             [op, input, out] if op == "append-sources" => append_sources(Path::new(input), Path::new(out))?,
             [op, input, initial, out] if op == "append-proof" => append_proof(Path::new(input), Path::new(initial), Path::new(out))?,
             [op, input, cold, inventory] if op == "3dm-proof" => exact_3dm_proof(Path::new(input), Path::new(cold), Path::new(inventory))?,
@@ -846,7 +912,7 @@ fn main() -> Result<()> {
             [op, input, out] if op == "save" => save(Path::new(input), Path::new(out))?,
             [op, input, out] if op == "step-export" => step(Path::new(input), Path::new(out))?,
             _ => return Err(
-                "expected generate OUT [counts], cold INPUT, save INPUT OUT, step-export INPUT OUT, append-sources INPUT OUT, append-proof SOURCE TARGET CHECKPOINT, 3dm-proof SOURCE CHECKPOINT INVENTORY"
+                "expected profession-sources FIXED_10000 OUT, generate OUT [counts], cold INPUT, save INPUT OUT, step-export INPUT OUT, append-sources INPUT OUT, append-proof SOURCE TARGET CHECKPOINT, 3dm-proof SOURCE CHECKPOINT INVENTORY"
                     .into(),
             ),
         };
