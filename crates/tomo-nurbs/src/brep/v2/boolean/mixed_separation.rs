@@ -158,6 +158,15 @@ fn surface_box(f: &Face, t: f64, budget: &mut usize) -> Option<Box3> {
             let r = radial_range(extent)?;
             transform(*apex_frame, [r, r, z])
         }
+        Surface3D::ExtrudedSurface { profile, displacement } => {
+            // The full master curve hull plus the full occupied V sweep
+            // bounds a trimmed wall, including a reversed reveal surface.
+            let curve = curve_box(profile, budget)?;
+            let offset = chart_range(f.domain.v, t)?;
+            let d = xyz(*displacement);
+            let component = |i: usize| curve[i].add(Interval::point(d[i])?.mul(offset)?);
+            Some([component(0)?, component(1)?, component(2)?])
+        }
         Surface3D::NurbsSurface { surface } => {
             // Nonnegative basis × positive weights normalized by their sum:
             // every point is in the Euclidean control hull, even if trimmed.
@@ -246,7 +255,12 @@ pub(super) fn certify_mixed_separation(
             )
         })
     }
-    if !(nurbs(a) && analytic(b) || nurbs(b) && analytic(a)) {
+    let arc_sweep = |body: &BrepBodyV2| body.faces.iter().any(|f| {
+        matches!(f.surface, Surface3D::ExtrudedSurface {
+            profile: Curve3D::Arc { .. } | Curve3D::Circle { .. }, ..
+        })
+    });
+    if !(nurbs(a) && analytic(b) || nurbs(b) && analytic(a) || arc_sweep(a) || arc_sweep(b)) {
         return Ok(false);
     }
     let (Some(pa), Some(pb)) = (enclosure(a, tolerance), enclosure(b, tolerance)) else {

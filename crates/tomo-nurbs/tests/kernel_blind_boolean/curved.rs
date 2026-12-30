@@ -496,6 +496,7 @@ fn curved_through_wall_arch_opening() {
             euler: 0,
         }));
     }
+    assert_eq!(stats.solid, SAMPLES);
     stats.report("through-wall-arch");
 }
 
@@ -607,5 +608,234 @@ fn curved_decimal_seam_cold_history_and_step_keep_exact_anchors() {
         let recovered = read_step(&write_step(&out, schema).unwrap()).unwrap();
         rect.check_topology(&recovered).unwrap();
         rect.check_mass(&recovered, p).unwrap();
+    }
+}
+
+#[test]
+fn arched_cut_preview_keeps_original_boundary_and_cold_redo() {
+    use tomo_nurbs::brep::v2::{
+        command::KernelOutputV2,
+        primitives::create_box,
+        step_io::{read_step, write_step, StepSchema},
+        BrepV2Error, Curve3D, TopologyId,
+    };
+    let p = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let (width, depth, height) = (4.3, 0.3, 3.7);
+    let stock = create_box(
+        BodyId("arched-preview-wall".into()),
+        p,
+        width,
+        depth,
+        height,
+    )
+    .unwrap();
+    let (r, x, floor, spring) = (0.37, 1.7, 0.31, 1.41);
+    let left = x - r;
+    let right = x + r;
+    let tool = extrude(
+        "arched-preview-tool",
+        p,
+        Plane {
+            origin: Vec3::new(0., -1., 0.),
+            x_axis: Vec3::unit_x(),
+            y_axis: Vec3::unit_z(),
+            normal: -Vec3::unit_y(),
+        },
+        vec![
+            ProfileSegment::Line {
+                start: [left, floor],
+                end: [right, floor],
+            },
+            ProfileSegment::Line {
+                start: [right, floor],
+                end: [right, spring],
+            },
+            ProfileSegment::Arc {
+                center: [x, spring],
+                radius: r,
+                start_angle: 0.,
+                sweep_angle: PI,
+            },
+            ProfileSegment::Line {
+                start: [left, spring],
+                end: [left, floor],
+            },
+        ],
+        Vec3::new(0., depth + 2., 0.),
+    );
+    let mut session = KernelSessionV2::new("preview-arched-difference").unwrap();
+    for b in [&stock, &tool] {
+        session
+            .execute(KernelCommandV2::ImportBrep {
+                archive: serde_json::to_string(b).unwrap(),
+            })
+            .unwrap();
+    }
+    let initial = session.export_checkpoint_json().unwrap();
+    let edit = KernelCommandV2::Boolean {
+        left: stock.id.clone(),
+        right: tool.id.clone(),
+        operation: BooleanOpV2::Difference,
+    };
+    let base_revision = session.revision();
+    let stage = session
+        .execute(KernelCommandV2::Preview {
+            owner: "arched-difference".into(),
+            base_revision,
+            edit: Box::new(edit.clone()),
+        })
+        .unwrap();
+    let KernelOutputV2::Preview { lease, change } = stage.output else {
+        panic!("real preview lease")
+    };
+    let id = EntityIdV2::from(&stock.id);
+    assert_eq!(change.removed, [EntityIdV2::from(&tool.id)]);
+    assert_eq!(change.upserted, [id.clone()]);
+    let topology = change.topology;
+    let count = |b: &BrepBodyV2| {
+        1 + b.shells.len()
+            + b.faces.len()
+            + b.loops.len()
+            + b.coedges.len()
+            + b.edges.len()
+            + b.vertices.len()
+    };
+    assert_eq!(topology.preserved.len(), count(&stock));
+    assert!(topology
+        .preserved
+        .iter()
+        .all(|p| p.from.body == stock.id && p.from == p.to));
+    assert_eq!(topology.deleted.len(), count(&tool));
+    assert!(topology.deleted.iter().all(|r| r.body == tool.id));
+    assert_eq!(
+        topology
+            .created
+            .iter()
+            .filter(|r| matches!(r.entity, TopologyId::Face(_)))
+            .count(),
+        4
+    );
+    assert!(topology.split.is_empty() && topology.merged.is_empty());
+    let out = session
+        .preview_entity(&lease, &id)
+        .unwrap()
+        .unwrap()
+        .body()
+        .unwrap()
+        .clone();
+    assert_eq!(session.export_checkpoint_json().unwrap(), initial);
+    assert!(stock.vertices.iter().all(|v| out.vertices.contains(v)));
+    assert!(stock.edges.iter().all(|e| out.edges.contains(e)));
+    assert!(stock.loops.iter().all(|l| out.loops.contains(l)));
+    assert!(stock.coedges.iter().all(|c| out.coedges.contains(c)));
+    for f in &stock.faces {
+        let after = out.faces.iter().find(|after| after.id == f.id).unwrap();
+        assert_eq!(
+            (
+                &after.surface,
+                after.domain,
+                after.orientation,
+                &after.outer_loop
+            ),
+            (&f.surface, f.domain, f.orientation, &f.outer_loop)
+        );
+    }
+    assert_eq!(
+        out.faces
+            .iter()
+            .filter(|f| f.inner_loops.len() == 1)
+            .count(),
+        2
+    );
+    assert_eq!(
+        out.edges
+            .iter()
+            .filter(|e| matches!(e.curve, Curve3D::Arc { .. }))
+            .count(),
+        2
+    );
+    let rectangular = 2. * r * (spring - floor);
+    let semicircle = 0.5 * PI * r * r;
+    let opening = rectangular + semicircle;
+    let first_z = rectangular * (floor + spring) / 2. + semicircle * (spring + 4. * r / (3. * PI));
+    let stock_v = width * depth * height;
+    let removed = opening * depth;
+    let expected = Expected {
+        volume: stock_v - removed,
+        area: 2. * (width * height + width * depth + height * depth) - 2. * opening
+            + depth * (2. * r + 2. * (spring - floor) + PI * r),
+        center: Vec3::new(
+            (width * stock_v / 2. - x * removed) / (stock_v - removed),
+            depth / 2.,
+            (height * stock_v / 2. - first_z * depth) / (stock_v - removed),
+        ),
+        euler: 0,
+    };
+    expected.check_topology(&out).unwrap();
+    expected.check_mass(&out, p).unwrap();
+    session
+        .execute(KernelCommandV2::CommitPreview { lease })
+        .unwrap();
+    assert_eq!(session.revision(), base_revision + 1);
+    assert_eq!(session.body(&id).unwrap(), &out);
+    let archive = session.export_checkpoint_json().unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("cold-arched-difference", &archive).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &out);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &stock);
+    assert_eq!(cold.body(&EntityIdV2::from(&tool.id)).unwrap(), &tool);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &out);
+
+    // User-level downstream Boolean: a strictly distant stock is independent
+    // of the arch's curved reveal. No shape conversion or body rewrite.
+    let distant = extrude(
+        "arch-distant-tool",
+        p,
+        Plane::xy(),
+        polygon(&[[19.3, 0.], [20.4, 0.], [20.4, 0.6], [19.3, 0.6]]),
+        Vec3::new(0., 0., 1.7),
+    );
+    for operation in [
+        BooleanOpV2::Difference,
+        BooleanOpV2::Union,
+        BooleanOpV2::Intersection,
+    ] {
+        let mut next =
+            KernelSessionV2::import_checkpoint_json("arched-downstream", &archive).unwrap();
+        next.execute(KernelCommandV2::ImportBrep {
+            archive: serde_json::to_string(&distant).unwrap(),
+        })
+        .unwrap();
+        let revision = next.revision();
+        next.execute(KernelCommandV2::Boolean {
+            left: stock.id.clone(),
+            right: distant.id.clone(),
+            operation,
+        })
+        .unwrap();
+        if operation == BooleanOpV2::Intersection {
+            assert_eq!(next.entities().count(), 0);
+            assert_eq!(next.revision(), revision + 1);
+        } else {
+            assert_eq!(next.body(&id).unwrap(), &out);
+            assert_eq!(next.body(&EntityIdV2::from(&distant.id)).unwrap(), &distant);
+            assert_eq!(next.revision(), revision);
+        }
+    }
+
+    // Keep interchange coverage separate from native B-Rep acceptance.
+    // A later lossless STEP implementation can pass without changing this test.
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        match write_step(&out, schema) {
+            Ok(step) => assert_eq!(read_step(&step).unwrap(), out),
+            Err(BrepV2Error::UnsupportedInterchange(reason))
+                if reason.contains("finite arcs require") =>
+            {
+                println!("arched_sweep_interchange_open schema={schema:?} reason={reason}");
+            }
+            Err(e) => panic!("unexpected arch STEP error for {schema:?}: {e}"),
+        }
     }
 }

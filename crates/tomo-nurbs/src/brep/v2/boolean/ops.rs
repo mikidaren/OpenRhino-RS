@@ -167,7 +167,7 @@ fn raw_id(id: &TopologyId) -> &str {
     }
 }
 
-fn unused_prefix(body: &BrepBodyV2, kind: &str, name: &str) -> String {
+pub(super) fn unused_prefix(body: &BrepBodyV2, kind: &str, name: &str) -> String {
     let all = keys(body);
     let mut prefix = format!("boolean:{kind}:{}:{name}:", name.len());
     while all.iter().any(|(_, id)| raw_id(id).starts_with(&prefix)) {
@@ -254,23 +254,20 @@ pub(super) fn finish_with_splits(
     })
 }
 
+pub(super) fn preserve_all(body: &BrepBodyV2) -> Vec<PreservedTopology> {
+    keys(body).into_iter().map(|k| {
+        let r = to_ref(&k);
+        PreservedTopology { from: r.clone(), to: r }
+    }).collect()
+}
+
 pub(super) fn identity(
     left: &BrepBodyV2,
     right: &BrepBodyV2,
     keep: &[&BrepBodyV2],
     t: f64,
 ) -> R<BooleanResultV2> {
-    let preserved = keep
-        .iter()
-        .flat_map(|b| keys(b))
-        .map(|k| {
-            let r = to_ref(&k);
-            PreservedTopology {
-                from: r.clone(),
-                to: r,
-            }
-        })
-        .collect();
+    let preserved = keep.iter().flat_map(|body| preserve_all(body)).collect();
     finish(
         left,
         right,
@@ -1280,6 +1277,11 @@ pub fn boolean_op(
         return Err(unsupported(
             "operands do not have a common exact rigid placement",
         ));
+    }
+    if operation == Difference {
+        if let Some(result) = super::curved_through_opening::try_difference(left, right, tolerance) {
+            return result;
+        }
     }
     match (axis_wall(left), axis_wall(right)) {
         (Some(wall), None) if operation == Intersection || operation == Difference => {
