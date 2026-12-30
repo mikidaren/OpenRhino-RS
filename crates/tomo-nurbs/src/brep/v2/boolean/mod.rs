@@ -16,6 +16,7 @@ mod curved_through_opening;
 
 pub mod mixed_ssi;
 pub mod mixed_trim;
+pub(crate) mod periodic_strip_cut;
 
 #[cfg(test)]
 mod floor_doorway_workflow_tests;

@@ -1,7 +1,7 @@
 //! Re-express an already-certified planar sheet without rounding a master.
 //! World-cardinal frames use the original exact translation path. Other
 //! frames can differ by an exact signed axis permutation and an exactly
-//! reconstructed translation along one destination axis.
+//! reconstructed dyadic translation in the destination basis.
 use super::{invalid, Result};
 use crate::brep::v2::{projection::Dyadic, BrepBodyV2, Curve3D, RigidPlacement, Surface3D};
 use std::borrow::Cow;
@@ -55,7 +55,7 @@ fn relative_axes(source: Plane, target: Plane) -> Result<AxisMap> {
     Ok(map)
 }
 
-fn axial_offset(source: Plane, target: Plane) -> Result<[Dyadic; 3]> {
+fn relative_offset(source: Plane, target: Plane) -> Result<[Dyadic; 3]> {
     let mut delta = [Dyadic::ZERO; 3];
     for (i, (s, d)) in xyz(source.origin)
         .into_iter()
@@ -84,7 +84,7 @@ fn axial_offset(source: Plane, target: Plane) -> Result<[Dyadic; 3]> {
         for (a, d) in axis.into_iter().zip(delta) {
             // Verify all components against the encoded destination column.
             // A floating transpose or dot-product test cannot prove equality.
-            if Dyadic::from_f64(a)?.mul(distance)?.sub(d)?.significand != 0 {
+            if !matches!(Dyadic::from_f64(a)?.mul(distance).and_then(|x| x.sub(d)), Ok(x) if x.significand == 0) {
                 matches = false;
                 break;
             }
@@ -95,9 +95,37 @@ fn axial_offset(source: Plane, target: Plane) -> Result<[Dyadic; 3]> {
             return Ok(offset);
         }
     }
-    Err(invalid(
-        "oblique placement shift is not an exact dyadic destination-axis translation",
-    ))
+    // The stored frame columns are not assumed exactly orthonormal over
+    // the dyadics. Solve the encoded basis itself (not its transpose).
+    type DVec = [Dyadic; 3];
+    let dyadic = |v: Vec3| -> Result<DVec> {
+        Ok([Dyadic::from_f64(v.x)?, Dyadic::from_f64(v.y)?, Dyadic::from_f64(v.z)?])
+    };
+    let cross = |a: DVec, b: DVec| -> Result<DVec> {
+        Ok([
+            a[1].mul(b[2])?.sub(a[2].mul(b[1])?)?,
+            a[2].mul(b[0])?.sub(a[0].mul(b[2])?)?,
+            a[0].mul(b[1])?.sub(a[1].mul(b[0])?)?,
+        ])
+    };
+    let dot = |a: DVec, b: DVec| -> Result<Dyadic> {
+        a[0].mul(b[0])?.add(a[1].mul(b[1])?)?.add(a[2].mul(b[2])?)
+    };
+    let [a, b, c] = basis.map(dyadic);
+    let (a, b, c) = (a?, b?, c?);
+    let bc = cross(b, c)?;
+    let det = dot(a, bc)?;
+    let offset = [
+        dot(delta, bc)?.div_exact(det)?,
+        dot(delta, cross(c, a)?)?.div_exact(det)?,
+        dot(delta, cross(a, b)?)?.div_exact(det)?,
+    ];
+    for i in 0..3 {
+        if dot([a[i], b[i], c[i]], offset)?.sub(delta[i])?.significand != 0 {
+            return Err(invalid("placement shift cannot reconstruct the encoded origin"));
+        }
+    }
+    Ok(offset)
 }
 
 pub(in crate::brep::v2) fn in_frame<'a>(
@@ -123,7 +151,7 @@ pub(in crate::brep::v2) fn in_frame<'a>(
     let relative = if cardinal.is_none() {
         Some((
             relative_axes(source, target)?,
-            axial_offset(source, target)?,
+            relative_offset(source, target)?,
         ))
     } else {
         None

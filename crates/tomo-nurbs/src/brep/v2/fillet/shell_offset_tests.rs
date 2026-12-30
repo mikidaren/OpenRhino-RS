@@ -86,7 +86,7 @@ fn void_owns_new_ids_and_roundtrips_real_step() {
         .all(|r| !ids.contains(&r.entity)));
 }
 #[test]
-fn collapse_and_curvature_do_not_return_an_edit() {
+fn collapse_and_invalid_requests_do_not_return_an_edit() {
     let a = rect();
     for h in [-1., -1.5, -3., 0., f64::NAN] {
         assert!(offset_solid(&a, h, T).is_err(), "{h}");
@@ -100,11 +100,51 @@ fn collapse_and_curvature_do_not_return_an_edit() {
     }
     let x = prism(&[[0., 0.], [3., 0.], [3., 1.], [1., 1.], [1., 3.], [0., 3.]]);
     assert!(offset_solid(&x, -0.5, T).is_err());
+}
+
+#[test]
+fn cylinder_offset_moves_the_analytic_wall_and_both_caps_without_retiring_ids() {
     let c = create_cylinder(BodyId("round".into()), p(), 2., 3.).unwrap();
-    assert!(matches!(
-        offset_solid(&c, 0.1, T),
-        Err(BrepV2Error::UnsupportedGeometry { .. })
-    ));
+    let before = c.clone();
+    let edit = offset_solid(&c, 0.1, T).unwrap();
+    let b = &edit.body;
+    crate::brep::v2::validate::validate(b, T).unwrap();
+    assert_eq!(edit.evolution, same_ids(&c));
+    assert_eq!(b.id, c.id);
+    assert_eq!(b.placement, c.placement);
+    assert_eq!(b.shells, c.shells);
+    assert_eq!(b.loops, c.loops);
+    assert_eq!((b.vertices.len(), b.edges.len(), b.faces.len()), (2, 3, 3));
+    let (radius, bottom, top) = (2.1, -0.1, 3.1);
+    assert_eq!(b.faces[0].id, c.faces[0].id);
+    assert_eq!(b.faces[0].surface, Surface3D::Cylinder { frame: Plane::xy(), radius });
+    assert_eq!(b.faces[0].domain.u, c.faces[0].domain.u);
+    assert_eq!(b.faces[0].domain.v, ParameterRange { min: bottom, max: top });
+    for (i, z) in [bottom, top].into_iter().enumerate() {
+        let frame = Plane { origin: Vec3::new(0., 0., z), ..Plane::xy() };
+        assert_eq!(b.faces[i + 1].id, c.faces[i + 1].id);
+        assert_eq!(b.faces[i + 1].surface, Surface3D::Plane { frame });
+        assert_eq!(b.edges[i].id, c.edges[i].id);
+        assert_eq!(b.edges[i].curve, Curve3D::Circle { frame, radius });
+        assert_eq!(b.vertices[i].id, c.vertices[i].id);
+        assert_eq!(b.vertices[i].position, Vec3::new(radius, 0., z));
+    }
+    assert_eq!(b.edges[2].id, c.edges[2].id);
+    assert_eq!(b.edges[2].domain, c.edges[2].domain);
+    assert_eq!(b.edges[2].curve, Curve3D::Line {
+        start: Vec3::new(radius, 0., bottom),
+        end: Vec3::new(radius, 0., top),
+    });
+    let m = measure(b).unwrap();
+    let h = top - bottom;
+    let pi = std::f64::consts::PI;
+    close(m.volume, pi * radius * radius * h);
+    close(m.area, 2. * pi * radius * (radius + h));
+    close(m.centroid.x, 0.);
+    close(m.centroid.y, 0.);
+    close(m.centroid.z, 1.5);
+    assert!(offset_solid(&c, -1.5, T).is_err());
+    assert_eq!(c, before);
 }
 
 #[test]

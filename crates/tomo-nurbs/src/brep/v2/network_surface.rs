@@ -1,8 +1,8 @@
 //! Gordon surface in a common tensor basis. Every section is carried
 //! through in that basis and checked as a whole rational curve.
 use super::{
-    build_exact_nurbs_sheet_body, curve3d_to_nurbs, invalid, BodyId, BrepBodyV2, Curve3D,
-    EntityIdV2, RigidPlacement, R, TOL,
+    build_exact_nurbs_sheet_body, curve3d_to_nurbs, invalid, BodyId, BrepBodyV2, BrepV2Error,
+    Curve3D, EntityIdV2, RigidPlacement, R, TOL,
 };
 use crate::{
     basis::{basis_funs, find_span},
@@ -10,6 +10,11 @@ use crate::{
     ControlPoint, NurbsCurve, NurbsSurface,
 };
 use tomo_geom::{Plane, Vec3};
+
+#[path = "network_product.rs"]
+mod positive_product;
+
+const SOURCE_INCIDENCE: &str = "Cannot retain every section in this common rational basis.";
 
 fn network(reason: &str) -> super::BrepV2Error {
     invalid("network_srf", reason)
@@ -406,13 +411,15 @@ fn certify_iso(
     if w_min > 0. && (dn + dw * p_max) / w_min <= TOL {
         Ok(())
     } else {
-        Err(network(
-            "Cannot retain every section in this common rational basis.",
-        ))
+        Err(network(SOURCE_INCIDENCE))
     }
 }
 
-fn gordon(mut a: Vec<NurbsCurve>, mut b: Vec<NurbsCurve>) -> R<NurbsSurface> {
+fn gordon(
+    mut a: Vec<NurbsCurve>,
+    mut b: Vec<NurbsCurve>,
+    anchor_loss: Option<f64>,
+) -> R<NurbsSurface> {
     if a.len() < 2 || b.len() < 2 {
         return Err(network(
             "Select at least two crossing sections in each direction.",
@@ -437,20 +444,92 @@ fn gordon(mut a: Vec<NurbsCurve>, mut b: Vec<NurbsCurve>) -> R<NurbsSurface> {
             atb[j][i] = t;
         }
     }
-    let u = common_basis(
-        a.iter()
-            .zip(&ata)
-            .map(|(c, t)| reparameterize(c, t, &us))
-            .collect::<R<Vec<_>>>()?,
-        &us,
-    )?;
-    let v = common_basis(
-        b.iter()
-            .zip(&atb)
-            .map(|(c, t)| reparameterize(c, t, &vs))
-            .collect::<R<Vec<_>>>()?,
-        &vs,
-    )?;
+    let standard = || {
+        let u = common_basis(
+            a.iter()
+                .zip(&ata)
+                .map(|(c, t)| reparameterize(c, t, &us))
+                .collect::<R<Vec<_>>>()?,
+            &us,
+        )?;
+        let v = common_basis(
+            b.iter()
+                .zip(&atb)
+                .map(|(c, t)| reparameterize(c, t, &vs))
+                .collect::<R<Vec<_>>>()?,
+            &vs,
+        )?;
+        tensor(u, v, &grid, &us, &vs, false)
+    };
+    match (standard(), anchor_loss) {
+        (
+            Err(BrepV2Error::InvalidParameter {
+                field: "network_srf",
+                reason,
+            }),
+            Some(loss),
+        ) if reason == SOURCE_INCIDENCE => gordon_positive_product(&a, &b, &us, &vs, loss),
+        (result, _) => result,
+    }
+}
+
+fn gordon_positive_product(
+    a: &[NurbsCurve],
+    b: &[NurbsCurve],
+    us: &[f64],
+    vs: &[f64],
+    anchor_loss: f64,
+) -> R<NurbsSurface> {
+    // Global polynomial cardinal functions preserve the single Bézier span.
+    // The multispan branch must additionally certify post-refinement traces.
+    if us.len() > 4 || vs.len() > 4 {
+        return Err(network(
+            "The shared positive product requires single-span cardinal functions.",
+        ));
+    }
+    if anchor_loss > TOL / 8. {
+        return Err(network(
+            "The local placement cannot preserve the authored traces within precision.",
+        ));
+    }
+    // Keep both original section charts. A genuine change of station speed
+    // needs exact multispan subdivision, not replacing a 3D incidence.
+    // A close raw crossing is only an initial witness; the final trace
+    // certificate is evaluated on the complete stored rational output.
+    let mut grid = Vec::with_capacity(vs.len());
+    for (i, &v) in vs.iter().enumerate() {
+        let mut row = Vec::with_capacity(us.len());
+        for (j, &u) in us.iter().enumerate() {
+            let p = a[i].evaluate(u);
+            if !(p.distance(b[j].evaluate(v)) <= TOL / 4.) {
+                return Err(network(
+                    "The original charts do not share these section stations.",
+                ));
+            }
+            row.push(p);
+        }
+        grid.push(row);
+    }
+    let u = positive_product::lift_single_bezier_family(a, us.len() - 1, TOL / 4.)?;
+    let v = positive_product::lift_single_bezier_family(b, vs.len() - 1, TOL / 4.)?;
+    tensor(
+        common_basis(u, us)?,
+        common_basis(v, vs)?,
+        &grid,
+        us,
+        vs,
+        true,
+    )
+}
+
+fn tensor(
+    u: Basis,
+    v: Basis,
+    grid: &[Vec<Vec3>],
+    us: &[f64],
+    vs: &[f64],
+    certify_product: bool,
+) -> R<NurbsSurface> {
     let (nu, nv) = (u.weights.len(), v.weights.len());
     let count = nu
         .checked_mul(nv)
@@ -480,26 +559,51 @@ fn gordon(mut a: Vec<NurbsCurve>, mut b: Vec<NurbsCurve>) -> R<NurbsSurface> {
             cp.push(ControlPoint::new((from_u + from_v) * (1. / weight), weight));
         }
     }
-    for (i, &t) in vs.iter().enumerate() {
-        certify_iso(&u, &v, t, &u.curves[i], |k, l| cp[k * nv + l])?;
+    if !certify_product {
+        for (i, &t) in vs.iter().enumerate() {
+            certify_iso(&u, &v, t, &u.curves[i], |k, l| cp[k * nv + l])?;
+        }
+        for (j, &t) in us.iter().enumerate() {
+            certify_iso(&v, &u, t, &v.curves[j], |l, k| cp[k * nv + l])?;
+        }
     }
-    for (j, &t) in us.iter().enumerate() {
-        certify_iso(&v, &u, t, &v.curves[j], |l, k| cp[k * nv + l])?;
+    let surface = NurbsSurface::new(u.degree, v.degree, u.knots, v.knots, nu, nv, cp)?;
+    if certify_product {
+        // The chosen positive lift already carries a quarter of model
+        // tolerance. The output certificate uses at most half, leaving
+        // room for the certified original world-pole translation.
+        for (i, &t) in vs.iter().enumerate() {
+            positive_product::certify_single_span_iso(&surface, true, t, &u.curves[i], TOL / 2.)?;
+        }
+        for (j, &t) in us.iter().enumerate() {
+            positive_product::certify_single_span_iso(&surface, false, t, &v.curves[j], TOL / 2.)?;
+        }
     }
-    Ok(NurbsSurface::new(
-        u.degree, v.degree, u.knots, v.knots, nu, nv, cp,
-    )?)
+    Ok(surface)
 }
 
 pub(super) fn create<F>(id: BodyId, u: &[EntityIdV2], v: &[EntityIdV2], get: &F) -> R<BrepBodyV2>
 where
     F: Fn(&EntityIdV2) -> R<Curve3D>,
 {
+    let mut authored_single_span = true;
     let mut all = u
         .iter()
         .chain(v)
         .map(|id| {
-            let c = curve(&get(id)?)?;
+            let original = get(id)?;
+            let c = curve(&original)?;
+            let (lo, hi) = c.domain();
+            // Only exact authored line/single Bézier coefficient charts
+            // enter the new proof. Curves requiring endpoint insertion or
+            // analytic-to-spline conversion keep the established route.
+            authored_single_span &=
+                matches!(original, Curve3D::Line { .. } | Curve3D::NurbsCurve { .. })
+                    && !c.closed
+                    && c.control_points.len() == c.degree + 1
+                    && c.knots.len() == 2 * (c.degree + 1)
+                    && c.knots[..=c.degree].iter().all(|&x| x == lo)
+                    && c.knots[c.degree + 1..].iter().all(|&x| x == hi);
             clamp_curve_ends(&c)
         })
         .collect::<R<Vec<_>>>()?;
@@ -509,15 +613,26 @@ where
         ));
     }
     let anchor = all[0].start_point();
+    let mut anchor_loss = 0f64;
     for c in &mut all {
         remap(c, 0., 1.);
         for p in &mut c.control_points {
-            p.pos = p.pos - anchor;
+            let relative = p.pos - anchor;
+            anchor_loss = anchor_loss.max(positive_product::anchor_rounding_loss(
+                p.pos, anchor, relative,
+            ));
+            p.pos = relative;
         }
     }
-    let surface = gordon(all[..u.len()].to_vec(), all[u.len()..].to_vec()).or_else(|first| {
+    let anchor_loss = authored_single_span.then_some(anchor_loss);
+    let surface = gordon(
+        all[..u.len()].to_vec(),
+        all[u.len()..].to_vec(),
+        anchor_loss,
+    )
+    .or_else(|first| {
         let (a, b) = infer(&all)?;
-        gordon(a, b).map_err(|_| first)
+        gordon(a, b, anchor_loss).map_err(|_| first)
     })?;
     let mut body = build_exact_nurbs_sheet_body(id, surface, false)?;
     body.placement = RigidPlacement::try_from(Plane {

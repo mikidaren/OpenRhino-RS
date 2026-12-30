@@ -103,11 +103,25 @@ pub(super) fn natural<'a>(
     Ok((f, frame, geom))
 }
 
+// An analytic skin cannot get a positive solid volume through one of the
+// legacy tagged mass routes. Its explicit sheet-area query is separate.
+pub(super) fn has_open_analytic_skin(b: &BrepBodyV2) -> bool {
+    b.shells.iter().filter(|s| s.kind == ShellKind::Open).any(|s| {
+        b.faces.iter().any(|f| {
+            matches!(f.surface, Surface3D::Sphere { .. } | Surface3D::Cylinder { .. })
+                && s.faces.contains(&f.id)
+        })
+    })
+}
+
 pub fn measure(b: &BrepBodyV2) -> Result<MassProperties, BrepV2Error> {
     measure_with_tolerance(b, 1e-9)
 }
 /// Geometry-fit tolerance for checking persisted trims is separate from display tolerance.
 pub fn measure_with_tolerance(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2Error> {
+    if has_open_analytic_skin(b) {
+        return Err(unsupported("measure", "solid moments require a closed analytic support"));
+    }
     if super::native_subd::candidate(b) { return super::native_subd::measure(b); }
     if super::extra_primitives::candidate(b) {
         return super::extra_primitives::mass_properties(b);

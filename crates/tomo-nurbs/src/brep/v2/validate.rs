@@ -602,6 +602,25 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         });
     }
     if super::native_subd::candidate(b) { return super::native_subd::validate_cage(b); }
+    if finite_open_cylinder(b) {
+        // A fitted or legacy shell label cannot stand in for the four
+        // actual directed cylinder trims or their real 3D masters.
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        check_edges(b, &links, t)?;
+        let face = &b.faces[0];
+        for domain in [face.domain.u, face.domain.v] {
+            if !range(domain) {
+                return Err(aerr(face, "invalid face domain"));
+            }
+        }
+        return curved_patch(b, &links, 0, t);
+    }
+    if super::boolean::periodic_strip_cut::is_planar_product(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::boolean::periodic_strip_cut::verify_planar_product(b, t).map(|_| ());
+    }
     if super::spline_trim::candidate(b) {
         let links = Links::build(b)?;
         topo_invariants(b, &links)?;
@@ -901,9 +920,6 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     {
         return planar_shell(b, &a, 0, t);
     }
-    if finite_open_cylinder(b) {
-        return curved_patch(b, &a, 0, t);
-    }
     if b.shells[0].kind == ShellKind::Open
         && b.faces.iter().any(|f|matches!(f.surface,Surface3D::ExtrudedSurface{..}))
         && b.faces.iter().all(|f|matches!(f.surface,Surface3D::Plane{..}|Surface3D::ExtrudedSurface{..}))
@@ -1039,3 +1055,8 @@ pub(super) fn closed_ridge_exchange_proof(
     }
     closed_ridge_certificate(b, t).map(|result| result.map(ClosedRidgeExchangeProof::Unit))
 }
+
+
+#[cfg(test)]
+#[path = "validate/open_cylinder_labels.rs"]
+mod open_cylinder_labels;

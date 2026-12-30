@@ -17,3 +17,6 @@ mod sweep_offset;
 mod sheet_orientation;
 #[path = "kernel_blind_freeform/sheet_extrusion.rs"]
 mod sheet_extrusion;
+
+#[path = "kernel_blind_freeform/periodic_strip.rs"]
+mod periodic_strip;

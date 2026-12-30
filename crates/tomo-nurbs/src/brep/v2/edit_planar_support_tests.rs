@@ -164,7 +164,7 @@ fn planar_support_edge_drag_keeps_the_fixed_third_planes_and_edge_id() {
 }
 
 #[test]
-fn planar_support_wrong_ids_collapses_and_nonplanar_inputs_are_typed_and_transactional() {
+fn planar_support_wrong_ids_and_collapses_are_typed_and_transactional() {
     let body = prism(Vec3::new(0., 0., 2.));
     let snapshot = body.clone();
     let missing = FaceId("missing".into());
@@ -181,20 +181,33 @@ fn planar_support_wrong_ids_collapses_and_nonplanar_inputs_are_typed_and_transac
     assert_eq!(body, snapshot);
 
     let cylinder = create_cylinder(
-        BodyId("analytic-refusal".into()),
+        BodyId("analytic-cap-offset".into()),
         RigidPlacement::try_from(Plane::xy()).unwrap(),
         1.,
         2.,
     )
     .unwrap();
+    let cylinder_snapshot = cylinder.clone();
     let top = horizontal_face(&cylinder, 2.);
+    let after = offset_face(&cylinder, &top, 1., TOL).unwrap();
+    preserved(&cylinder, &after);
+    // Independent primitive construction: same analytic radius, unchanged
+    // base, extended generator, exact top and complete original topology IDs.
+    let expected = create_cylinder(cylinder.id.clone(), cylinder.placement, 1., 3.).unwrap();
+    assert_eq!(after.body, expected);
+    assert_eq!(horizontal_face(&after.body, 3.), top);
+    let mass = measure(&after.body).unwrap();
+    assert!((mass.volume - 3. * std::f64::consts::PI).abs() < 1e-12);
+    assert!((mass.area - 8. * std::f64::consts::PI).abs() < 1e-12);
+    assert!(mass.centroid.distance(Vec3::new(0., 0., 1.5)) < 1e-12);
     assert!(matches!(
-        offset_face(&cylinder, &top, 1., TOL),
-        Err(BrepV2Error::UnsupportedGeometry {
+        offset_face(&cylinder, &top, -2., TOL),
+        Err(BrepV2Error::UnsupportedDegeneracy {
             operation: OFFSET,
             ..
         })
     ));
+    assert_eq!(cylinder, cylinder_snapshot);
 }
 
 fn open_at(mut body: BrepBodyV2, omit: &[FaceId]) -> BrepBodyV2 {

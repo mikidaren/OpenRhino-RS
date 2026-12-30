@@ -250,7 +250,9 @@ pub(super) fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Ch
         super::super::sweep_extrude::validate_ruled_sections(&vs[0], &vs[1], t)
             .or_else(|_| super::super::sweep_extrude::validate_rational_loft_net(s, t))?
     } else if weighted_open {
-        super::super::sweep_extrude::validate_rational_loft_net(s, t)?
+        if super::super::sweep2_cubic_equivalent::quadratic_equivalent(s, t).is_none() {
+            super::super::sweep_extrude::validate_rational_loft_net(s, t)?;
+        }
     } else {
         super::super::sweep_extrude::validate_loft_net(s, t)?
     }
