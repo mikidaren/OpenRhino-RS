@@ -9,6 +9,17 @@ fn rows<const N: usize>(
     limit: usize,
     evaluate: impl Fn(Vec3, Vec3) -> [f64; N] + Sync,
 ) -> Result<Vec<f64>, String> {
+    map_rows(data, N, limit, |p, d, row| {
+        row.copy_from_slice(&evaluate(p, d))
+    })
+}
+
+fn map_rows(
+    data: &[f32],
+    width: usize,
+    limit: usize,
+    evaluate: impl Fn(Vec3, Vec3, &mut [f64]) + Sync,
+) -> Result<Vec<f64>, String> {
     if data.len() % 6 != 0
         || data.chunks_exact(6).any(|r| {
             !Vec3::from_slice(r).is_finite() || Vec3::from_slice(&r[3..]).try_normalize().is_none()
@@ -17,13 +28,18 @@ fn rows<const N: usize>(
         return Err("Expected finite xyz and a nonzero direction per row".into());
     }
     let count = data.len() / 6;
-    let mut out = vec![0.; count * N];
+    let size = count.checked_mul(width).ok_or("Too many probe values")?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(size)
+        .map_err(|_| "Probe output too large")?;
+    out.resize(size, 0.);
     let fill = |input: &[f32], output: &mut [f64]| {
-        for (r, dst) in input.chunks_exact(6).zip(output.chunks_exact_mut(N)) {
-            dst.copy_from_slice(&evaluate(
+        for (r, dst) in input.chunks_exact(6).zip(output.chunks_exact_mut(width)) {
+            evaluate(
                 Vec3::from_slice(r),
                 Vec3::from_slice(&r[3..]).normalize(),
-            ));
+                dst,
+            );
         }
     };
     #[cfg(target_arch = "wasm32")]
@@ -37,7 +53,7 @@ fn rows<const N: usize>(
     if workers > 1 {
         let chunk = count.div_ceil(workers);
         std::thread::scope(|scope| {
-            for (src, dst) in data.chunks(chunk * 6).zip(out.chunks_mut(chunk * N)) {
+            for (src, dst) in data.chunks(chunk * 6).zip(out.chunks_mut(chunk * width)) {
                 scope.spawn(move || fill(src, dst));
             }
         });
@@ -106,6 +122,55 @@ impl Still {
                 *x /= 2. * n;
             }
             sums
+        })
+    }
+
+    /// Time-ordered [sun x,y,z,DNI W/m²] midpoint samples. Return probe-major
+    /// [geometric sunshine hours, direct kWh/m²] per group of complete hours.
+    /// Cloud cover affects energy, never the geometric duration.
+    pub fn solar_series(
+        &self,
+        probes: &[f32],
+        weather: &[f32],
+        steps_per_hour: u32,
+        group_hours: u32,
+        limit: usize,
+    ) -> Result<Vec<f64>, String> {
+        let group = (steps_per_hour as usize)
+            .checked_mul(group_hours as usize)
+            .ok_or("Invalid solar group")?;
+        if group == 0
+            || weather.is_empty()
+            || weather.len() % 4 != 0
+            || (weather.len() / 4) % group != 0
+        {
+            return Err("Expected complete solar time groups".into());
+        }
+        let mut times = Vec::with_capacity(weather.len() / 4);
+        for row in weather.chunks_exact(4) {
+            let d = Vec3::from_slice(row)
+                .try_normalize()
+                .ok_or("Invalid solar vector")?;
+            if !row[3].is_finite() || row[3] < 0. {
+                return Err("Invalid hourly DNI".into());
+            }
+            times.push((d, f64::from(row[3])));
+        }
+        let dt = 1. / f64::from(steps_per_hour);
+        map_rows(probes, 2 * (times.len() / group), limit, |p, n, out| {
+            for (hour, values) in times.chunks_exact(group).zip(out.chunks_exact_mut(2)) {
+                let mut lit = 0usize;
+                let mut flux = 0.;
+                for &(d, dni) in hour {
+                    let cos = d.dot(n).min(1.);
+                    if d.z > 0. && cos > 0. && self.cast(p, d).is_none() {
+                        lit += 1;
+                        flux += dni * f64::from(cos);
+                    }
+                }
+                values[0] = lit as f64 * dt;
+                values[1] = flux * dt / 1000.;
+            }
         })
     }
 

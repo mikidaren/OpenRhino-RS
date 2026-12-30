@@ -100,3 +100,29 @@ fn invalid_input_is_not_open_sky() {
     assert!(scene.direct_beam(&UP, &[0.; 3], 900., 1).is_err());
     assert!(scene.direct_beam(&UP, &[1.; 3], -1., 1).is_err());
 }
+
+#[test]
+fn sunshine_duration_is_geometric_and_energy_is_time_weighted() {
+    let scene = snapshot(&[]);
+    let series = [
+        0., 0., 1., 800., 0., 0., -1., 700., 4., 0., 3., 1000., 0., 0., 1., 0.,
+    ];
+    let probes = UP.repeat(9);
+    let hourly = scene.solar_series(&probes, &series, 2, 1, 8).unwrap();
+    assert_eq!(
+        hourly,
+        scene.solar_series(&probes, &series, 2, 1, 1).unwrap()
+    );
+    for row in hourly.chunks_exact(4) {
+        assert_eq!(&row[..3], &[0.5, 0.4, 1.]);
+        assert!((row[3] - 0.3).abs() < 1e-7);
+    }
+    let total = scene.solar_series(&UP, &series, 2, 2, 1).unwrap();
+    assert_eq!(total[0], 1.5);
+    assert!((total[1] - 0.7).abs() < 1e-7);
+    assert!(scene.solar_series(&UP, &series, 3, 1, 1).is_err());
+    assert!(scene.solar_series(&UP, &series, 0, 1, 1).is_err());
+    assert!(scene
+        .solar_series(&UP, &[0., 0., 1., -1.], 1, 1, 1)
+        .is_err());
+}

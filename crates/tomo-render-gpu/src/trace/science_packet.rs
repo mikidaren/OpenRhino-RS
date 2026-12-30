@@ -76,9 +76,11 @@ fn validate_runs(mut data: &[f32], vertex_count: usize) -> Result<(), String> {
 
 pub fn solve(packet: &[u8]) -> Result<Vec<u8>, String> {
     let mut input = Reader(packet);
-    if input.take(4)? != b"TS01" {
-        return Err("Unsupported science packet".into());
-    }
+    let series = match input.take(4)? {
+        b"TS01" => false,
+        b"TS02" => true,
+        _ => return Err("Unsupported science packet".into()),
+    };
     let samples = input.word()?;
     let base = input.word()? as usize;
     let dni = f64::from_le_bytes(input.take(8)?.try_into().unwrap());
@@ -90,6 +92,12 @@ pub fn solve(packet: &[u8]) -> Result<Vec<u8>, String> {
     let rays = input.floats()?;
     let probes = input.floats()?;
     let sun = input.floats()?;
+    // TS02 appends the time resolution, reporting interval and sun/DNI series.
+    let schedule = if series {
+        Some((input.word()?, input.word()?, input.floats()?))
+    } else {
+        None
+    };
     let faces = vertices.len() / 36;
     if !input.0.is_empty()
         || vertices.len() % 36 != 0
@@ -98,8 +106,8 @@ pub fn solve(packet: &[u8]) -> Result<Vec<u8>, String> {
         || maps.len() % FINISH_BYTES != 0
         || base > maps.len() / FINISH_BYTES
         || (!sun.is_empty() && sun.len() != 3)
-        || (probes.is_empty() && (samples != 0 || !sun.is_empty()))
-        || (rays.is_empty() && samples == 0 && sun.is_empty())
+        || (probes.is_empty() && (samples != 0 || !sun.is_empty() || series))
+        || (rays.is_empty() && samples == 0 && sun.is_empty() && !series)
     {
         return Err("Invalid science packet dimensions".into());
     }
@@ -133,6 +141,9 @@ pub fn solve(packet: &[u8]) -> Result<Vec<u8>, String> {
     }
     if !sun.is_empty() {
         append(scene.direct_beam(&probes, &sun, dni, limit)?);
+    }
+    if let Some((steps, hours, weather)) = schedule {
+        append(scene.solar_series(&probes, &weather, steps, hours, limit)?);
     }
     Ok(output)
 }
@@ -200,6 +211,28 @@ mod tests {
             }
             assert_eq!(v[16] > 0., alpha > 0.);
         }
+    }
+
+    #[test]
+    fn schedule_extends_the_same_masked_snapshot() {
+        let mut bytes = packet(1.);
+        bytes[3] = b'2';
+        for n in [1u32, 1, 16] {
+            bytes.extend(n.to_le_bytes());
+        }
+        for n in [0f32, 0., 1., 900.] {
+            bytes.extend(n.to_le_bytes());
+        }
+        let out = solve(&bytes).unwrap();
+        let rows: Vec<_> = out[42 * 8..]
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|v| f64::from_le_bytes(*v))
+            .collect();
+        assert_eq!(rows, [0., 0., 0., 0., 1., 0.9]);
+        bytes.pop();
+        assert!(solve(&bytes).is_err());
     }
 
     #[test]
