@@ -25,6 +25,7 @@ mod area;
 pub use self::area::{affine_sheet_bounds, spline_area_bounds};
 mod quarter_sector;
 use self::quarter_sector::{right_quarter_sector};
+mod variable_fillet_mass;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use tomo_geom::{BoundingBox, Plane, Vec3};
 
@@ -153,6 +154,9 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
             reason: "must be positive and finite".into(),
         });
     }
+    if let Some(Ok(proof)) = super::fillet::variable_fillet::closed_section_proof(b, t) {
+        return variable_fillet_mass::properties(b, &proof, t);
+    }
     super::validate::validate(b, t)?;
     if super::boolean::oblique_cylinder::candidate(b) {
         if let Ok(proof) = super::boolean::oblique_cylinder::proof(b, t) {
@@ -202,7 +206,7 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         && b.shells.iter().any(|s| s.kind == ShellKind::Void)
         && b.faces
             .iter()
-            .all(|f| matches!(f.surface, Surface3D::Plane { .. }) && f.inner_loops.is_empty())
+            .all(|f| matches!(f.surface, Surface3D::Plane { .. }))
         && b.edges
             .iter()
             .all(|e| matches!(e.curve, Curve3D::Line { .. }))
@@ -210,13 +214,20 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
             .iter()
             .all(|c| matches!(c.pcurve, PCurve2D::Line { .. }))
     {
+        let finite_prism = super::validate::verified_nested_line_prism(b, t);
+        if !finite_prism && b.faces.iter().any(|f| !f.inner_loops.is_empty()) {
+            return Err(unsupported(
+                "measure",
+                "perforated cavity requires a certified nested line prism",
+            ));
+        }
         for f in &b.faces {
             certify_tight_linear_uv(b, f)?;
         }
-        // Finite concave prisms may carry very large tangential chart
-        // origins. Rebase on the certified lifted boundary before adding
-        // its small Green-integral centroid offsets.
-        return planar_shell_properties(b, super::validate::verified_nested_line_prism(b, t));
+        // Finite prisms may carry large tangential chart origins. Rebase
+        // on the lifted boundary; the same signed integrals account for
+        // the real cap holes on both exterior and cavity shells.
+        return planar_shell_properties(b, finite_prism);
     }
     if let Some((_, _, frame, r)) = super::validate::hemisphere_support(b) {
         let o = b.placement.world_vector(frame.origin)?;

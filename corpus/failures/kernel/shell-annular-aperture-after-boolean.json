@@ -1,0 +1,152 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "geometry_tree": "3f421408336339eb76b7152595e1d88a8a48a64b",
+    "family": "perforated_shell_open",
+    "index": 1,
+    "error": "unsupported geometry for shell_openings: requires singly bounded source faces"
+  },
+  "commands": [
+    {
+      "depth": 4.17,
+      "height": 0.293,
+      "id": "stock",
+      "placement": {
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        },
+        "origin": {
+          "x": 0.3,
+          "y": -1.7,
+          "z": 3.14159
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 6.28
+    },
+    {
+      "displacement": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.923
+      },
+      "id": "window",
+      "profile": {
+        "frame": {
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          },
+          "origin": {
+            "x": 0.3,
+            "y": -1.7,
+            "z": 2.83159
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          }
+        },
+        "holes": [],
+        "outer": [
+          {
+            "end": [
+              2.51,
+              0.87
+            ],
+            "kind": "line",
+            "start": [
+              1.65,
+              0.87
+            ]
+          },
+          {
+            "end": [
+              2.51,
+              2.33
+            ],
+            "kind": "line",
+            "start": [
+              2.51,
+              0.87
+            ]
+          },
+          {
+            "end": [
+              1.65,
+              2.33
+            ],
+            "kind": "line",
+            "start": [
+              2.51,
+              2.33
+            ]
+          },
+          {
+            "end": [
+              1.65,
+              0.87
+            ],
+            "kind": "line",
+            "start": [
+              1.65,
+              2.33
+            ]
+          }
+        ]
+      },
+      "type": "extrude_profile"
+    },
+    {
+      "left": "stock",
+      "operation": "difference",
+      "right": "window",
+      "type": "boolean"
+    },
+    {
+      "members": [
+        {
+          "body": "stock",
+          "boundary": {
+            "kind": "open",
+            "opening_faces": [
+              "bool-f:1"
+            ]
+          },
+          "inward_thickness": 0.027
+        }
+      ],
+      "type": "shell_solids"
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "area": 64.14086,
+    "centroid": {
+      "x": 3.4397538243515275,
+      "y": 0.38488736302877263,
+      "z": 3.186461101103081
+    },
+    "volume": 0.8565922800000001,
+    "euler": 0
+  }
+}

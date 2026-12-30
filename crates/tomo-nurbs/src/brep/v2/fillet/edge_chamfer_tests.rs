@@ -522,6 +522,117 @@ fn decimal_miter_preview_preserves_named_faces_and_cold_history() {
     }
 }
 
+#[test]
+fn segmented_bevel_preserves_every_named_patch_and_rail_descendant() {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2 as Cmd, KernelOutputV2},
+        session::KernelSessionV2,
+    };
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/failures/kernel/chamfer-segmented-owned-collinear-rail.json",
+    )))
+    .unwrap();
+    let commands: Vec<Cmd> = serde_json::from_value(fixture["commands"].clone()).unwrap();
+    let [stock, command] = commands.as_slice() else {
+        panic!("expected the actual imported segmented box and requested setback");
+    };
+    let Cmd::ChamferEdges { members } = command else {
+        panic!("expected the original chamfer batch");
+    };
+    let id = EntityIdV2::from(&members[0].target.body);
+    let mut session = KernelSessionV2::new("segmented-bevel").unwrap();
+    session.execute(stock.clone()).unwrap();
+    let original = session.body(&id).unwrap().clone();
+    let checkpoint = session.export_checkpoint_json().unwrap();
+    let inputs: Vec<_> = members.iter()
+        .map(|m| (m.target.edge.clone(), m.distance, m.new_face.clone()))
+        .collect();
+    let t = 1e-9;
+    let selected = inputs.iter().map(|m| m.0.clone()).collect();
+    let mut mixed = inputs.clone();
+    mixed[0].1 *= 0.5;
+    assert!(segmented::detect(&original, &selected, &mixed, t).is_none());
+    let partial_inputs = &inputs[..2];
+    let partial_ids = partial_inputs.iter().map(|m| m.0.clone()).collect();
+    assert!(segmented::detect(&original, &partial_ids, partial_inputs, t).is_none());
+    let expected = chamfer_edges(&original, &inputs, t).unwrap();
+    let mut permuted = inputs.clone();
+    permuted.reverse();
+    let actual = chamfer_edges(&original, &permuted, t).unwrap();
+    assert_eq!(actual, expected);
+    let out = &actual.body;
+    let measured = measure(out).unwrap();
+    assert!((measured.volume - (24. - 2. * 0.25f64.powi(2) / 2.)).abs() < t);
+    assert!((measured.area - (52. - 2. * 0.25f64.powi(2) / 2.
+        - 2. * 2. * 0.25 + 2. * 0.25 * 2f64.sqrt())).abs() < t);
+    assert_eq!(out.faces.len(), original.faces.len() + inputs.len());
+    assert_eq!(actual.evolution.split.len(), inputs.len());
+    let eulers = out.vertices.len() + out.faces.len() - out.edges.len();
+    assert_eq!(eulers, 2);
+    let range = |e: &Edge| {
+        let Curve3D::Line { start, end } = e.curve else { panic!("nonlinear bevel rail") };
+        [start.z.min(end.z), start.z.max(end.z)]
+    };
+    let mut preceding: Option<BTreeSet<EdgeId>> = None;
+    for (edge_id, _, face_id) in &inputs {
+        let face = out.faces.iter().find(|f| &f.id == face_id).unwrap();
+        let ring = out.loops.iter().find(|l| Some(&l.id) == face.outer_loop.as_ref()).unwrap();
+        let bounds: BTreeSet<_> = ring.coedges.iter().map(|id| {
+            let c = out.coedges.iter().find(|c| &c.id == id).unwrap();
+            let twin = out.coedges.iter().find(|w| Some(&w.id) == c.twin.as_ref()).unwrap();
+            assert_eq!(twin.twin.as_ref(), Some(&c.id));
+            assert_ne!(c.orientation, twin.orientation);
+            c.edge.clone()
+        }).collect();
+        assert_eq!(bounds.len(), 4);
+        if let Some(previous) = preceding.replace(bounds.clone()) {
+            assert_eq!(previous.intersection(&bounds).count(), 1);
+        }
+        let old = original.edges.iter().find(|e| &e.id == edge_id).unwrap();
+        let split = actual.evolution.split.iter().find(|s| s.from.entity == TopologyId::Edge(edge_id.clone())).unwrap();
+        assert_eq!(split.into.len(), 2);
+        for r in &split.into {
+            let TopologyId::Edge(id) = &r.entity else { panic!("non-edge descendant") };
+            assert!(bounds.contains(id));
+            let e = out.edges.iter().find(|e| &e.id == id).unwrap();
+            assert_eq!(range(e), range(old));
+        }
+    }
+    let KernelOutputV2::Preview { lease, .. } = session
+        .execute(Cmd::Preview {
+            owner: "segmented-bevel-preview".into(),
+            base_revision: session.revision(),
+            edit: Box::new(command.clone()),
+        })
+        .unwrap().output
+    else {
+        panic!("expected a native chamfer preview");
+    };
+    assert_eq!(session.export_checkpoint_json().unwrap(), checkpoint);
+    assert_eq!(session.preview_entity(&lease, &id).unwrap().unwrap().body(), Some(out));
+    let display = tessellate::tessellate(out, 0.002).unwrap();
+    assert!(inputs.iter().all(|m| display.triangle_face_ids.contains(&m.2)));
+    let receipt = session.execute(Cmd::CommitPreview { lease }).unwrap();
+    assert_eq!(receipt.revision, 2);
+    let KernelOutputV2::Edited { change } = receipt.output else {
+        panic!("expected a native chamfer edit");
+    };
+    assert_eq!(change.topology, actual.evolution);
+    session.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(session.body(&id).unwrap(), &original);
+    let mut cold = KernelSessionV2::import_checkpoint_json(
+        "segmented-bevel-cold", &session.export_checkpoint_json().unwrap(),
+    ).unwrap();
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), out);
+    for schema in [step_io::StepSchema::Ap214, step_io::StepSchema::Ap242] {
+        let bytes = step_io::write_step(out, schema).unwrap();
+        assert!(bytes.contains("CLOSED_SHELL") && !bytes.contains("FACETED_BREP"));
+        assert_eq!(&step_io::read_step(&bytes).unwrap(), out);
+    }
+}
+
 fn bevel_set(b:&BrepBodyV2, vertical:bool, distance:f64)->Vec<(EdgeId,f64,FaceId)> {
     b.edges.iter().filter(|e|matches!(e.curve,Curve3D::Line{start,end} if
         if vertical { (start.x-end.x).abs()<1e-10 && (start.y-end.y).abs()<1e-10 && (start.z-end.z).abs()>1e-9 }

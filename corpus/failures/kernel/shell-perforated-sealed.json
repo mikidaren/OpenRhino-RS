@@ -1,0 +1,164 @@
+{
+  "status": "fixed",
+  "reason": "A real through-hole line prism can contain one sealed annular wall cavity while preserving the original exterior and aperture. Both original boundary and void boundary are genus one.",
+  "baseline": {
+    "tree": "ad5dd4b5436971190fea1e9c9771baa559471c91",
+    "source_context": "Pack2B unified first gate with prepared skew-L and fillet/chamfer candidates",
+    "refusal": "unsupported geometry for nested_line_prism: requires one closed line prism with simple caps",
+    "same_class_count": 12,
+    "oracle": "Outer ring minus aperture, subtract independently inset annular cavity which expands the aperture on every retained side."
+  },
+  "commands": [
+    {
+      "displacement": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.375
+      },
+      "id": "stock",
+      "profile": {
+        "frame": {
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          },
+          "origin": {
+            "x": 0.3,
+            "y": -1.7,
+            "z": 3.14159
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          }
+        },
+        "holes": [
+          [
+            {
+              "end": [
+                2.55,
+                0.84
+              ],
+              "kind": "line",
+              "start": [
+                1.52,
+                0.84
+              ]
+            },
+            {
+              "end": [
+                2.55,
+                2.43
+              ],
+              "kind": "line",
+              "start": [
+                2.55,
+                0.84
+              ]
+            },
+            {
+              "end": [
+                1.52,
+                2.43
+              ],
+              "kind": "line",
+              "start": [
+                2.55,
+                2.43
+              ]
+            },
+            {
+              "end": [
+                1.52,
+                0.84
+              ],
+              "kind": "line",
+              "start": [
+                1.52,
+                2.43
+              ]
+            }
+          ]
+        ],
+        "outer": [
+          {
+            "end": [
+              5.87,
+              0.0
+            ],
+            "kind": "line",
+            "start": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "end": [
+              5.87,
+              3.15
+            ],
+            "kind": "line",
+            "start": [
+              5.87,
+              0.0
+            ]
+          },
+          {
+            "end": [
+              0.0,
+              3.15
+            ],
+            "kind": "line",
+            "start": [
+              5.87,
+              3.15
+            ]
+          },
+          {
+            "end": [
+              0.0,
+              0.0
+            ],
+            "kind": "line",
+            "start": [
+              0.0,
+              3.15
+            ]
+          }
+        ]
+      },
+      "type": "extrude_profile"
+    },
+    {
+      "members": [
+        {
+          "body": "stock",
+          "boundary": {
+            "kind": "sealed",
+            "void_shell": "oracle-cavity"
+          },
+          "inward_thickness": 0.033
+        }
+      ],
+      "type": "shell_solids"
+    }
+  ],
+  "expected": {
+    "area": 81.79824000000002,
+    "centroid": {
+      "x": 3.270548608380814,
+      "y": -0.12736990722538893,
+      "z": 3.3290900000000025
+    },
+    "volume": 1.349670960000001,
+    "body_id": "stock",
+    "euler": 0
+  }
+}

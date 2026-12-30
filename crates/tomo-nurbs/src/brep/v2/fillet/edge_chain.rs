@@ -76,6 +76,47 @@ struct JoinedRail {
     canonical_order: bool,
 }
 
+/// Owned straight-rail evidence for a feature which preserves individual
+/// station patches rather than publishing the joined master.
+pub(super) struct OwnedStraightRun {
+    pub rail: Edge,
+    pub order: Vec<EdgeId>,
+    pub stations: BTreeSet<VertexId>,
+    pub owner_loops: [LoopId; 2],
+}
+
+pub(super) fn certify_unordered_straight_run(
+    body: &BrepBodyV2,
+    selected: &BTreeSet<EdgeId>,
+    tolerance: f64,
+) -> ResultV2<OwnedStraightRun> {
+    let mut uses = BTreeMap::<&VertexId, Vec<&Edge>>::new();
+    for e in body.edges.iter().filter(|e| selected.contains(&e.id)) {
+        uses.entry(&e.start).or_default().push(e);
+        uses.entry(&e.end).or_default().push(e);
+    }
+    let mut current = *uses.iter().find(|(_, e)| e.len() == 1)
+        .ok_or_else(|| unsupported("selected rails have no open endpoint"))?.0;
+    let mut visited = BTreeSet::new();
+    let mut order = Vec::with_capacity(selected.len());
+    while let Some(e) = uses[current].iter().find(|e| !visited.contains(&e.id)) {
+        visited.insert(e.id.clone());
+        order.push(e.id.clone());
+        current = other_endpoint(e, current).ok_or_else(|| degeneracy("collapsed rail"))?;
+    }
+    if order.len() != selected.len() {
+        return Err(unsupported("selected rails are not one connected open run"));
+    }
+    let JoinedRail { rail, retired_vertices, splices, .. } =
+        certify_join(body, &order, tolerance)?;
+    Ok(OwnedStraightRun {
+        rail,
+        order,
+        stations: retired_vertices,
+        owner_loops: splices.map(|s| s.loop_id),
+    })
+}
+
 fn planar_support(b: &BrepBodyV2, lid: &LoopId) -> ResultV2<Supports> {
     let f = b
         .faces

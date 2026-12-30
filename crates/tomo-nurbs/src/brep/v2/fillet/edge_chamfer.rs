@@ -9,6 +9,9 @@ use crate::brep::v2::{
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "edge_chamfer_segmented.rs"]
+mod segmented;
+
 type ResultV2<T> = Result<T, BrepV2Error>;
 
 fn unsupported(op: &'static str, reason: &'static str) -> BrepV2Error {
@@ -404,6 +407,12 @@ pub fn chamfer_edges(body:&BrepBodyV2,members:&[(EdgeId,f64,FaceId)],tolerance:f
         ends.extend([rail.start.clone(),rail.end.clone()]);
         planes.push((face.clone(),bevel_plane(body,id,*setback,tolerance)?));
     }
+    let run = segmented::detect(body, &selected, members, tolerance);
+    if let Some(run) = &run {
+        // All rails carry the same true cut. Perform it once, then give
+        // each original rail its actual bevel face and boundary subspans.
+        planes.retain(|(face, _)| face == run.first_face());
+    }
     // Deterministic original support order, independently of click order.
     planes.sort_by(|a,b|a.0.cmp(&b.0));
     let mut kept=body.clone();
@@ -439,6 +448,15 @@ pub fn chamfer_edges(body:&BrepBodyV2,members:&[(EdgeId,f64,FaceId)],tolerance:f
         retired.extend(past.difference(&present).cloned());
         kept=next;
     }
+    let splits = if let Some(run) = &run {
+        let splits = segmented::partition(&mut kept, run)?;
+        if !topology_ids(&kept).is_disjoint(&retired) {
+            return Err(ill(OP, "retired staged topology cannot reappear"));
+        }
+        splits
+    } else {
+        Vec::new()
+    };
     let retained:BTreeMap<_,_>=kept.vertices.iter().map(|v|(&v.id,v.position)).collect();
     if body.vertices.iter().any(|v|if ends.contains(&v.id){retained.contains_key(&v.id)}else{retained.get(&v.id)!=Some(&v.position)})
         || kept.edges.iter().any(|e|selected.contains(&e.id))
@@ -447,7 +465,8 @@ pub fn chamfer_edges(body:&BrepBodyV2,members:&[(EdgeId,f64,FaceId)],tolerance:f
         return Err(unsupported(OP,"setbacks overlap or remove unrelated support/vertices"));
     }
     validate::validate(&kept,tolerance)?;
-    let evolution=lineage(body,&kept);
+    let mut evolution=lineage(body,&kept);
+    segmented::attach_lineage(&mut evolution, splits);
     Ok(EditedBody{body:kept,evolution})
 }
 
