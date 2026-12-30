@@ -47,6 +47,7 @@ function checkAuthorityKeys(raw:string, owned:ReadonlySet<string>, kind:string):
 // With owned keys, preserve the archive's existing compatibility scope.
 // Without them every object in the authored command is authoritative.
 function scanKeys(raw:string, owned:ReadonlySet<string>|undefined, maxDepth:number):"duplicate-key"|"input-limit"|undefined {
+  if (typeof raw !== "string") return undefined;
   const keys: (Set<string> | null)[] = [];
   let authority = false;
   for (let i = 0; i < raw.length; i++) {
@@ -67,7 +68,10 @@ function scanKeys(raw:string, owned:ReadonlySet<string>|undefined, maxDepth:numb
       let next = i + 1;
       while (raw.charCodeAt(next) <= 32) next++;
       if (raw[next] !== ":") continue; // string value, not a key
-      const key: string = JSON.parse(raw.slice(start, i + 1));
+      let key: string;
+      try { key = JSON.parse(raw.slice(start, i + 1)); }
+      catch { return "duplicate-key"; }
+      if (typeof key !== "string") return "duplicate-key";
       if (seen.has(key)) return "duplicate-key";
       seen.add(key);
       // Each top-level member owns a separate subtree.

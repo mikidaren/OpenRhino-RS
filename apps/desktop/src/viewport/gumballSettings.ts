@@ -15,7 +15,7 @@ let settings: GumballSettings = { space: "world", angleSnap: true, resetVersion:
 const listeners = new Set<() => void>();
 
 function emit(): void {
-  for (const listener of listeners) listener();
+  for (const listener of [...listeners]) listener();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -30,8 +30,10 @@ export function getGumballSettings(): GumballSettings {
 }
 
 export function setGumballSettings(patch: GumballSettingsPatch): void {
-  const space = patch.space ?? settings.space;
-  const angleSnap = patch.angleSnap ?? settings.angleSnap;
+  const space = (patch.space === "world" || patch.space === "object" || patch.space === "cplane")
+    ? patch.space
+    : settings.space;
+  const angleSnap = typeof patch.angleSnap === "boolean" ? patch.angleSnap : settings.angleSnap;
   if (space === settings.space && angleSnap === settings.angleSnap) return;
   settings = { ...settings, space, angleSnap };
   emit();

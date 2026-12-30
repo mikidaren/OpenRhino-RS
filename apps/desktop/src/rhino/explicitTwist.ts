@@ -7,18 +7,21 @@ const angleKeys = new Set(["angle", "twist", "twistdeg"]);
 const centerKeys = new Set(["center", "centre", "point", "base", "origin"]);
 
 function keyField(key: string): Field | null {
+  if (typeof key !== "string") return null;
   if (angleKeys.has(key)) return "angle";
   if (centerKeys.has(key)) return "center";
   return key === "axis" ? "axis" : null;
 }
 
 function finiteNumber(text: string): number | null {
+  if (typeof text !== "string") return null;
   if (!numberToken.test(text)) return null;
   const n = Number(text);
   return Number.isFinite(n) ? n : null;
 }
 
 function point(text: string): Point | null {
+  if (typeof text !== "string") return null;
   const items = text.trim().replace(/^\((.*)\)$/, "$1").split(",").map((item) => finiteNumber(item.trim()));
   return items.length === 3 && items.every((item) => item !== null) ? items as Point : null;
 }
@@ -27,15 +30,18 @@ function point(text: string): Point | null {
  * Nonempty console syntax owns all arguments; an empty acceptance instead reads
  * the separately held option chips (or the catalog defaults on a bare repeat). */
 export function explicitTwist(rawArgs: string, acceptedOptions: Record<string, string>): TwistInput | null {
+  const raw = typeof rawArgs === "string" ? rawArgs : "";
+  const opts = acceptedOptions && typeof acceptedOptions === "object" && !Array.isArray(acceptedOptions) ? acceptedOptions : {};
   const values = new Map<Field, string>();
   const accept = (field: Field | null, text: string) => {
     if (field === null || values.has(field)) return false;
     values.set(field, text.trim());
     return true;
   };
-  const args = rawArgs.trim();
+  const args = raw.trim();
   if (args) {
     for (const token of args.replace(/\s*([=,])\s*/g, "$1").replace(/\(\s*([^)]*?)\s*\)/g, "($1)").split(/\s+/)) {
+      if (token === "") continue;
       const eq = token.indexOf("=");
       const text = eq === -1 ? token : token.slice(eq + 1);
       const field = eq === -1
@@ -44,15 +50,15 @@ export function explicitTwist(rawArgs: string, acceptedOptions: Record<string, s
       if (!accept(field, text)) return null;
     }
   } else {
-    for (const [key, text] of Object.entries(acceptedOptions)) {
-      const field = keyField(key.toLowerCase());
+    for (const [key, text] of Object.entries(opts)) {
+      const field = keyField(String(key).toLowerCase());
       if (field === "angle" || field === "center") {
-        const normalized = text.replace(/\u2212/g, "-");
+        const normalized = String(text).replace(/\u2212/g, "-");
         const alphabet = field === "angle" ? /^[0-9.eEdDgG°+\- ]*$/ : /^[0-9.,()eE+\- ]*$/;
         // Check the entire raw value before accept() trims regular spacing.
         // Never turn unsupported punctuation/control characters into a number.
         if (!alphabet.test(normalized) || !accept(field, normalized)) return null;
-      } else if (!accept(field, text)) return null;
+      } else if (!accept(field, String(text))) return null;
     }
   }
 

@@ -92,27 +92,55 @@ interface MeshQuantities {
   volume: number;
 }
 
+function isFinitePoint(p: readonly number[] | undefined): p is [number, number, number] {
+  return !!p && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])) && Number.isFinite(Number(p[2]));
+}
+
 function meshQuantities(mesh: TriMeshData, areaFactor: number, volFactor: number, factor: number): MeshQuantities {
-  const positions = mesh.positions;
+  const positions = Array.isArray(mesh?.positions) ? mesh.positions : [];
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
   let maxZ = -Infinity;
+  let hasNonFinite = false;
   for (const p of positions) {
-    if ((p[0] as number) < minX) minX = p[0] as number;
-    if ((p[0] as number) > maxX) maxX = p[0] as number;
-    if ((p[1] as number) < minY) minY = p[1] as number;
-    if ((p[1] as number) > maxY) maxY = p[1] as number;
-    if ((p[2] as number) < minZ) minZ = p[2] as number;
-    if ((p[2] as number) > maxZ) maxZ = p[2] as number;
+    if (!isFinitePoint(p)) {
+      hasNonFinite = true;
+      continue;
+    }
+    const x = Number(p[0]);
+    const y = Number(p[1]);
+    const z = Number(p[2]);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
   }
-  if (positions.length === 0) {
+  if (minX === Infinity) {
     minX = 0; minY = 0; minZ = 0; maxX = 0; maxY = 0; maxZ = 0;
   }
+  const indices = Array.isArray(mesh?.indices) && mesh.indices.length ? mesh.indices : null;
+  let metricPositions = positions;
+  let metricIndices = indices;
+  if (hasNonFinite) {
+    const compacted: TriMeshData["positions"] = [];
+    const count = indices ? indices.length : positions.length;
+    for (let i = 0; i + 2 < count; i += 3) {
+      const a = positions[indices ? indices[i]! : i];
+      const b = positions[indices ? indices[i + 1]! : i + 1];
+      const c = positions[indices ? indices[i + 2]! : i + 2];
+      if (!isFinitePoint(a) || !isFinitePoint(b) || !isFinitePoint(c)) continue;
+      compacted.push(a, b, c);
+    }
+    metricPositions = compacted;
+    metricIndices = null;
+  }
   const { validTriangles: triangles, surfaceArea, signedVolume } = triangleMetrics(
-    positions, mesh.indices.length ? mesh.indices : null, areaFactor,
+    metricPositions, metricIndices, areaFactor,
   );
   const widthM = maxX - minX;
   const depthM = maxY - minY;
@@ -161,11 +189,13 @@ export function computeQuantityTakeoff(
   cages?: ReadonlyMap<string, SubDCage>,
   blockOwners?: ReadonlyMap<string,string>,
 ): TakeoffSummary {
-  const factor = UNIT_TO_DISPLAY[units] ?? 1;
+  const factor = Number.isFinite(UNIT_TO_DISPLAY[units]) ? UNIT_TO_DISPLAY[units] : 1;
   const areaFactor = factor * factor;
   const volFactor = areaFactor * factor;
-  const rows: TakeoffRow[] = meshes.map((mesh) => {
-    const props = archPropsMap[mesh.id];
+  const safeMeshes = Array.isArray(meshes) ? meshes.filter((m) => m && typeof m === "object") : [];
+  const safeProps = archPropsMap && typeof archPropsMap === "object" ? archPropsMap : {};
+  const rows: TakeoffRow[] = safeMeshes.map((mesh) => {
+    const props = Object.prototype.hasOwnProperty.call(safeProps, mesh.id) ? safeProps[mesh.id] : undefined;
     const cage = cages?.get(mesh.id);
     const q = meshQuantities(mesh, areaFactor, volFactor, factor);
     return {
@@ -178,7 +208,7 @@ export function computeQuantityTakeoff(
       // A block can inherit physical RGB/PBR without a named material assignment.
       material: props?.materialId || (blockOwners?.has(mesh.id) ? "unassigned" : "default"),
       triangles: q.triangles,
-      vertices: mesh.positions.length,
+      vertices: Array.isArray(mesh.positions) ? mesh.positions.length : 0,
       width: q.width,
       depth: q.depth,
       height: q.height,
@@ -196,7 +226,7 @@ export function computeQuantityTakeoff(
     triangles: rows.reduce((s, r) => s + r.triangles, 0),
     footprintArea: rows.reduce((s, r) => s + r.footprintArea, 0),
     surfaceArea: rows.reduce((s, r) => s + r.surfaceArea, 0),
-    volume: rows.length && !measured.length ? null : measured.reduce((s,r) => s + r.volume!, 0),
+    volume: rows.length && !measured.length ? null : measured.reduce((s,r) => s + (Number.isFinite(r.volume) ? r.volume! : 0), 0),
   };
   return {
     units,

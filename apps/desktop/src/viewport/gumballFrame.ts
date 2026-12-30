@@ -71,28 +71,31 @@ export function objectFrame(object: THREE.Object3D): THREE.Quaternion {
   const normalMatrix = new THREE.Matrix3().getNormalMatrix(worldMatrix);
 
   const x = sample.xBasis.clone().applyMatrix4(worldMatrix).sub(new THREE.Vector3().setFromMatrixPosition(worldMatrix));
-  if (x.lengthSq() <= EPS) return IDENTITY.clone();
+  if (!Number.isFinite(x.lengthSq()) || x.lengthSq() <= EPS) return IDENTITY.clone();
   x.normalize();
 
   let z: THREE.Vector3;
   if (sample.normalBasis) {
     z = sample.normalBasis.clone().applyMatrix3(normalMatrix).normalize();
-    if (z.lengthSq() <= EPS) return IDENTITY.clone();
+    if (!Number.isFinite(z.lengthSq()) || z.lengthSq() <= EPS) return IDENTITY.clone();
     // Horizontal face (CAD Z-up): prefer positive Z.
     if (z.z < -1 + EPS) z.negate();
   } else {
     const worldUp = new THREE.Vector3(0, 0, 1);
     z = worldUp.addScaledVector(x, -x.dot(worldUp));
-    if (z.lengthSq() <= EPS) z.set(0, 1, 0).addScaledVector(x, -x.y);
-    if (z.lengthSq() <= EPS) return IDENTITY.clone();
+    if (!Number.isFinite(z.lengthSq()) || z.lengthSq() <= EPS) z.set(0, 1, 0).addScaledVector(x, -x.y);
+    if (!Number.isFinite(z.lengthSq()) || z.lengthSq() <= EPS) return IDENTITY.clone();
     z.normalize();
   }
 
   // Orthonormalize X against Z, then derive Y.
   x.addScaledVector(z, -x.dot(z));
-  if (x.lengthSq() <= EPS) return IDENTITY.clone();
+  if (!Number.isFinite(x.lengthSq()) || x.lengthSq() <= EPS) return IDENTITY.clone();
   x.normalize();
-  const y = new THREE.Vector3().crossVectors(z, x).normalize();
+  const yVec = new THREE.Vector3().crossVectors(z, x);
+  if (!Number.isFinite(yVec.lengthSq()) || yVec.lengthSq() <= EPS) return IDENTITY.clone();
+  yVec.normalize();
+  const y = yVec;
 
   const basis = new THREE.Matrix4().makeBasis(x, y, z);
   return new THREE.Quaternion().setFromRotationMatrix(basis);
