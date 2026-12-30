@@ -13,8 +13,11 @@ type R<T> = Result<T, BrepV2Error>;
 const OP: &str = "heightfield_boolean";
 const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
 const PATCH: SurfaceDomain = SurfaceDomain { u: UNIT, v: UNIT };
+#[cfg(test)]
 const K: [f64; 6] = [0., 0., 0., 1., 1., 1.];
 const MAX_CELLS: usize = 9;
+// The existing bounded input height-graph certificate admits degrees 1–16.
+const MAX_DEGREE: usize = 16;
 fn err(r: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
         operation: OP,
@@ -42,6 +45,34 @@ fn mul(a: f64, b: f64) -> Option<f64> {
 fn div(a: f64, b: f64) -> Option<f64> {
     let q = a / b;
     (q.is_finite() && mul(q, b)? == a).then_some(q)
+}
+fn station(a: f64, b: f64, i: usize, degree: usize) -> Option<f64> {
+    if i == 0 || a == b {
+        Some(a)
+    } else if i == degree {
+        Some(b)
+    } else {
+        add(a, div(mul(sub(b, a)?, i as f64)?, degree as f64)?)
+    }
+}
+fn clamped_unit(knots: &[f64], degree: usize) -> bool {
+    let n = degree + 1;
+    knots.len() == 2 * n
+        && knots[..n].iter().all(|&v| v == 0.)
+        && knots[n..].iter().all(|&v| v == 1.)
+}
+fn clamped_knots(degree: usize) -> Vec<f64> {
+    [vec![0.; degree + 1], vec![1.; degree + 1]].concat()
+}
+fn bezier_net(s: &NurbsSurface) -> bool {
+    (1..=MAX_DEGREE).contains(&s.degree_u)
+        && (1..=MAX_DEGREE).contains(&s.degree_v)
+        && s.num_u == s.degree_u + 1
+        && s.num_v == s.degree_v + 1
+        && s.control_points.len() == s.num_u * s.num_v
+        && clamped_unit(&s.knots_u, s.degree_u)
+        && clamped_unit(&s.knots_v, s.degree_v)
+        && s.control_points.iter().all(|p| p.weight == 1.)
 }
 fn xyz(p: Vec3) -> [f64; 3] {
     [p.x, p.y, p.z]
@@ -114,33 +145,49 @@ impl Trace {
     fn line(a: Vec3, b: Vec3) -> Self {
         Self(vec![a, b])
     }
-    fn quadratic(a: Vec3, m: Vec3, b: Vec3) -> Self {
-        if lerp(a, b, 0.5) == Some(m) {
-            Self::line(a, b)
+    fn bezier(points: Vec<Vec3>) -> Self {
+        let trace = Self(points);
+        let n = trace.degree();
+        // Only collapse a boundary whose entire Bernstein control net is
+        // literally the degree elevation of the same affine master.
+        if n > 1 && trace.0.iter().enumerate().all(|(i, p)| {
+            let a = xyz(trace.start());
+            let b = xyz(trace.end());
+            xyz(*p).into_iter().enumerate().all(|(k, x)| station(a[k], b[k], i, n) == Some(x))
+        }) {
+            Self::line(trace.start(), trace.end())
         } else {
-            Self(vec![a, m, b])
+            trace
         }
     }
     fn start(&self) -> Vec3 {
         self.0[0]
     }
     fn end(&self) -> Vec3 {
-        *self.0.last().unwrap()
+        self.0[self.degree()]
+    }
+    fn degree(&self) -> usize {
+        self.0.len() - 1
     }
     fn reverse(&self) -> Self {
         Self(self.0.iter().rev().copied().collect())
     }
-    fn degree2(&self) -> R<[Vec3; 3]> {
-        if self.0.len() == 3 {
-            Ok([self.0[0], self.0[1], self.0[2]])
-        } else {
-            Ok([
-                self.start(),
-                lerp(self.start(), self.end(), 0.5)
-                    .ok_or_else(|| err("line midpoint not exactly representable"))?,
-                self.end(),
-            ])
+    fn controls_at_degree(&self, degree: usize) -> R<Vec<Vec3>> {
+        if degree == self.degree() {
+            return Ok(self.0.clone());
         }
+        if self.degree() != 1 {
+            return Err(err("neighbor trim degrees do not share the source basis"));
+        }
+        let (a, b) = (xyz(self.start()), xyz(self.end()));
+        (0..=degree).map(|i| {
+            let p = || Some(p3([
+                station(a[0], b[0], i, degree)?,
+                station(a[1], b[1], i, degree)?,
+                station(a[2], b[2], i, degree)?,
+            ]));
+            p().ok_or_else(|| err("neighbor line elevation is not exactly representable"))
+        }).collect()
     }
     fn curve(&self) -> R<Curve3D> {
         if self.0.len() == 2 {
@@ -151,8 +198,8 @@ impl Trace {
         } else {
             Ok(Curve3D::NurbsCurve {
                 curve: NurbsCurve::new(
-                    2,
-                    K.to_vec(),
+                    self.degree(),
+                    clamped_knots(self.degree()),
                     self.0.iter().map(|&p| ControlPoint::new(p, 1.)).collect(),
                     false,
                 )?,
@@ -161,46 +208,27 @@ impl Trace {
     }
 }
 fn roof_rect(s: &NurbsSurface, t: f64) -> R<Rect> {
-    if (s.degree_u, s.degree_v, s.num_u, s.num_v) != (2, 2, 3, 3)
-        || s.knots_u != K
-        || s.knots_v != K
-        || s.control_points.len() != 9
+    if !bezier_net(s)
         || s.control_points.iter().any(|c| {
-            c.weight != 1.
-                || !xyz(c.pos)
-                    .iter()
-                    .all(|x| x.is_finite() && x.abs() * 128. * f64::EPSILON < t)
+            !xyz(c.pos).iter().all(|x| x.is_finite() && x.abs() * 128. * f64::EPSILON < t)
                 || c.pos.z <= t
         })
     {
-        return Err(err(
-            "requires positive unit-weight complete quadratic Bezier height graph",
-        ));
+        return Err(err("requires a positive unit-weight clamped Bézier height graph"));
     }
     let p = s.control_points[0].pos;
-    let q = s.control_points[8].pos;
-    let r = Rect {
-        x0: p.x,
-        x1: q.x,
-        y0: p.y,
-        y1: q.y,
-    };
+    let q = s.control_points[s.num_u * s.num_v - 1].pos;
+    let r = Rect { x0: p.x, x1: q.x, y0: p.y, y1: q.y };
     if !r.valid(t) {
         return Err(err("invalid rectangular roof support"));
     }
-    let xm = lerp(Vec3::new(r.x0, 0., 0.), Vec3::new(r.x1, 0., 0.), 0.5)
-        .ok_or_else(|| err("roof coordinate midpoint is not exact"))?
-        .x;
-    let ym = lerp(Vec3::new(0., r.y0, 0.), Vec3::new(0., r.y1, 0.), 0.5)
-        .ok_or_else(|| err("roof coordinate midpoint is not exact"))?
-        .y;
-    for (i, x) in [r.x0, xm, r.x1].into_iter().enumerate() {
-        for (j, y) in [r.y0, ym, r.y1].into_iter().enumerate() {
-            let p = s.control_points[3 * i + j].pos;
-            if p.x != x || p.y != y {
-                return Err(err(
-                    "roof projection is not exactly affine cardinal rectangle",
-                ));
+    for i in 0..s.num_u {
+        for j in 0..s.num_v {
+            let p = s.control_points[i * s.num_v + j].pos;
+            if station(r.x0, r.x1, i, s.degree_u) != Some(p.x)
+                || station(r.y0, r.y1, j, s.degree_v) != Some(p.y)
+            {
+                return Err(err("roof projection is not exactly affine cardinal rectangle"));
             }
         }
     }
@@ -214,9 +242,13 @@ impl Cell {
                 std::array::from_fn(|i| Trace::line(p[i], p[(i + 1) % 4]))
             }
             Top::Roof(s) => {
-                let p = |i: usize| s.control_points[i].pos;
-                [[0, 3, 6], [6, 7, 8], [8, 5, 2], [2, 1, 0]]
-                    .map(|[a, m, b]| Trace::quadratic(p(a), p(m), p(b)))
+                let p = |i: usize, j: usize| s.control_points[i * s.num_v + j].pos;
+                [
+                    (0..s.num_u).map(|i| p(i, 0)).collect(),
+                    (0..s.num_v).map(|j| p(s.num_u - 1, j)).collect(),
+                    (0..s.num_u).rev().map(|i| p(i, s.num_v - 1)).collect(),
+                    (0..s.num_v).rev().map(|j| p(0, j)).collect(),
+                ].map(Trace::bezier)
             }
         }
     }
@@ -246,40 +278,44 @@ fn restrict(s: &NurbsSurface, source: Rect, target: Rect) -> R<NurbsSurface> {
             .ok_or_else(|| err("dyadic cell restriction parameter is not representable"))
     });
     let [a, b, c, d] = [a?, b?, c?, d?];
-    // Blossom of a quadratic: b(lo,lo), b(lo,hi), b(hi,hi).
-    // This avoids a potentially inexact secondary split parameter ratio.
-    let trim = |row: [Vec3; 3], lo, hi| -> Option<[Vec3; 3]> {
-        let bloss = |x, y| lerp(lerp(row[0], row[1], x)?, lerp(row[1], row[2], x)?, y);
-        Some([bloss(lo, lo)?, bloss(lo, hi)?, bloss(hi, hi)?])
+    // A Bézier restriction's pole i is the blossom with n-i copies
+    // of lo and i copies of hi. No second split ratio, degree elevation,
+    // resampling or interpolation enters the restricted support.
+    let trim = |row: &[Vec3], lo, hi| -> Option<Vec<Vec3>> {
+        let n = row.len() - 1;
+        (0..=n).map(|i| {
+            let mut work = row.to_vec();
+            for k in 0..n {
+                let t = if k < n - i { lo } else { hi };
+                for j in 0..n-k {
+                    work[j] = lerp(work[j], work[j+1], t)?;
+                }
+            }
+            Some(work[0])
+        }).collect()
     };
-    let mut grid = [[Vec3::zero(); 3]; 3];
-    for j in 0..3 {
-        let p = [
-            s.control_points[j].pos,
-            s.control_points[3 + j].pos,
-            s.control_points[6 + j].pos,
-        ];
-        let q = trim(p, a, b)
+    let mut grid = vec![Vec3::zero(); s.num_u * s.num_v];
+    for j in 0..s.num_v {
+        let row = (0..s.num_u).map(|i| s.control_points[i * s.num_v + j].pos).collect::<Vec<_>>();
+        let col = trim(&row, a, b)
             .ok_or_else(|| err("roof U restriction coefficients not exactly representable"))?;
-        for i in 0..3 {
-            grid[i][j] = q[i];
+        for (i, p) in col.into_iter().enumerate() {
+            grid[i * s.num_v + j] = p;
         }
     }
-    for row in &mut grid {
-        *row = trim(*row, c, d)
+    for row in grid.chunks_exact_mut(s.num_v) {
+        let col = trim(row, c, d)
             .ok_or_else(|| err("roof V restriction coefficients not exactly representable"))?;
+        row.copy_from_slice(&col);
     }
     Ok(NurbsSurface::new(
-        2,
-        2,
-        K.to_vec(),
-        K.to_vec(),
-        3,
-        3,
-        grid.into_iter()
-            .flatten()
-            .map(|p| ControlPoint::new(p, 1.))
-            .collect(),
+        s.degree_u,
+        s.degree_v,
+        s.knots_u.clone(),
+        s.knots_v.clone(),
+        s.num_u,
+        s.num_v,
+        grid.into_iter().map(|p| ControlPoint::new(p, 1.)).collect(),
     )?)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -360,8 +396,8 @@ fn planar_chart(tr: &Trace, frame: Plane) -> R<PCurve2D> {
         uv(q[0], q[1])
     } else {
         PCurve2D::NurbsCurve {
-            degree: 2,
-            knots: K.to_vec(),
+            degree: tr.degree(),
+            knots: clamped_knots(tr.degree()),
             control_points: q
                 .into_iter()
                 .map(|position| WeightedUv {
@@ -409,8 +445,9 @@ fn floor_trace(side: &Trace) -> Trace {
     Trace::line(at(side.start()), at(side.end()))
 }
 fn compare_height(a: &Trace, b: &Trace, t: f64) -> R<i8> {
-    let a = a.degree2()?;
-    let b = b.degree2()?;
+    let degree = a.degree().max(b.degree());
+    let a = a.controls_at_degree(degree)?;
+    let b = b.controls_at_degree(degree)?;
     if a == b {
         return Ok(0);
     }
@@ -541,10 +578,7 @@ fn generate(id: BodyId, pose: RigidPlacement, cells: &[Cell], t: f64) -> R<BrepB
                     .map(|i| (row[i].clone(), uv(corner[i], corner[(i + 1) % 4])))
                     .collect(),
             )?;
-        } else {
-            let Top::Constant(h) = cell.top else {
-                unreachable!()
-            };
+        } else if let Top::Constant(h) = cell.top {
             planar_face(
                 &mut b,
                 Plane {
@@ -601,8 +635,9 @@ pub(crate) fn candidate(b: &BrepBodyV2) -> bool {
     if !matches!(b.shells.as_slice(),[s] if s.kind==ShellKind::Outer) {
         return false;
     }
-    let roofs=b.faces.iter().filter(|f|matches!(&f.surface,Surface3D::NurbsSurface{surface:s}
-        if (s.degree_u,s.degree_v,s.num_u,s.num_v)==(2,2,3,3)&&s.control_points.iter().all(|p|p.weight==1.))).count();
+    let roofs = b.faces.iter().filter(|f| matches!(
+        &f.surface, Surface3D::NurbsSurface { surface } if bezier_net(surface)
+    )).count();
     let floors = b
         .faces
         .iter()
@@ -620,14 +655,17 @@ pub(crate) fn candidate(b: &BrepBodyV2) -> bool {
         if frame.normal==Vec3::unit_z()&&frame.origin.z>0.)
         })
         .count();
-    roofs > 0
-        && floors == roofs + constants
-        && (roofs > 1
-            || b.edges
-                .iter()
-                .filter(|e| matches!(e.curve, Curve3D::NurbsCurve { .. }))
-                .count()
-                >= 2)
+    roofs > 0 && floors == roofs + constants
+}
+/// Distinguish the original rectangular stock (XY floor with reverse
+/// orientation) from the partition frame. This is a dispatch hint; the
+/// closed-height-graph verifier still checks the whole volume and each use.
+pub(in crate::brep::v2) fn canonical_stock_hint(b: &BrepBodyV2, t: f64) -> bool {
+    one_roof(b).is_some_and(|s| roof_rect(s, t).is_ok())
+        && b.faces.iter().any(|f| {
+            f.orientation == Reversed
+                && matches!(f.surface, Surface3D::Plane { frame } if frame == Plane::xy())
+        })
 }
 pub(crate) struct Proof {
     cells: Vec<Cell>,
@@ -793,24 +831,32 @@ impl Proof {
                     let mut zu = 0.;
                     let mut zv = 0.;
                     let mut z2 = 0.;
-                    let c2 = [1., 2., 1.];
-                    let c4 = [1., 4., 6., 4., 1.];
-                    for i in 0..3 {
-                        for j in 0..3 {
-                            let h = s.control_points[3 * i + j].pos.z;
-                            z += h / 9.;
-                            zu += h * ((i + 1) as f64) / 36.;
-                            zv += h * ((j + 1) as f64) / 36.;
-                            for k in 0..3 {
-                                for l in 0..3 {
-                                    // Exact Bernstein product integral, not sampled
-                                    // points or display triangles. B²_i B²_k =
-                                    // choose(2,i)choose(2,k)/choose(4,i+k) B⁴_{i+k}.
-                                    z2 += h * s.control_points[3 * k + l].pos.z * c2[i] * c2[k]
-                                        / (5. * c4[i + k])
-                                        * c2[j]
-                                        * c2[l]
-                                        / (5. * c4[j + l]);
+                    fn choose(n: usize, i: usize) -> u64 {
+                        // n ≤ 32 under the source graph certificate.
+                        (1..=i.min(n - i)).fold(1, |acc, k| acc * (n + 1 - k) as u64 / k as u64)
+                    }
+                    let pair = |n: usize| {
+                        let c = (0..=n).map(|i| choose(n, i)).collect::<Vec<_>>();
+                        let d = (0..=2*n).map(|i| choose(2*n, i)).collect::<Vec<_>>();
+                        (0..=n).map(|i| (0..=n).map(|j| {
+                            (c[i] * c[j]) as f64 / ((2*n+1) as f64 * d[i+j] as f64)
+                        }).collect::<Vec<_>>()).collect::<Vec<_>>()
+                    };
+                    let uu = pair(s.degree_u);
+                    let vv = pair(s.degree_v);
+                    let n = (s.num_u * s.num_v) as f64;
+                    let p = |i: usize, j: usize| s.control_points[i * s.num_v + j].pos.z;
+                    for (i, ui) in uu.iter().enumerate() {
+                        for (j, vj) in vv.iter().enumerate() {
+                            let h = p(i, j);
+                            z += h / n;
+                            zu += h * (i + 1) as f64 / (n * (s.num_u + 1) as f64);
+                            zv += h * (j + 1) as f64 / (n * (s.num_v + 1) as f64);
+                            for (k, &u) in ui.iter().enumerate() {
+                                for (l, &v) in vj.iter().enumerate() {
+                                    // Bernstein product integral, not sampled
+                                    // points or display triangles.
+                                    z2 += h * p(k, l) * u * v;
                                 }
                             }
                         }
@@ -844,8 +890,8 @@ impl Proof {
     }
 }
 /// Exact Green integral for a verified vertical strip. Every curve has
-/// affine horizontal chart coordinate; its quadratic height mean is the
-/// mean of its three Bernstein coefficients. Outward-rounded intervals
+/// affine horizontal chart coordinate; its height mean is the
+/// mean of its Bernstein coefficients. Outward-rounded intervals
 /// bound the actual area, including curved upper/lower trim boundaries.
 pub(in crate::brep::v2) fn wall_area(b: &BrepBodyV2, f: &Face) -> R<measure::Iv> {
     use measure::Iv;
@@ -869,28 +915,22 @@ pub(in crate::brep::v2) fn wall_area(b: &BrepBodyV2, f: &Face) -> R<measure::Iv>
                 knots,
                 control_points,
                 domain,
-            } if *degree == 2
-                && knots == &K
+            } if (2..=MAX_DEGREE).contains(degree)
+                && clamped_unit(knots, *degree)
                 && *domain == UNIT
-                && control_points.len() == 3
+                && control_points.len() == *degree + 1
                 && control_points.iter().all(|p| p.weight == 1.) =>
             {
                 let p = control_points[0].position;
-                let q = control_points[1].position;
-                let z = control_points[2].position;
-                if lerp(Vec3::new(p[0], 0., 0.), Vec3::new(z[0], 0., 0.), 0.5).map(|p| p.x)
-                    != Some(q[0])
-                {
-                    return Err(err("wall trim is not an affine horizontal graph"));
+                let z = control_points[*degree].position;
+                let mut sum = Iv::exact(0.);
+                for (i, cp) in control_points.iter().enumerate() {
+                    if station(p[0], z[0], i, *degree) != Some(cp.position[0]) {
+                        return Err(err("wall trim is not an affine horizontal graph"));
+                    }
+                    sum = sum.plus(Iv::exact(cp.position[1]));
                 }
-                (
-                    p[0],
-                    z[0],
-                    Iv::exact(p[1])
-                        .plus(Iv::exact(q[1]))
-                        .plus(Iv::exact(z[1]))
-                        .deweight(Iv::exact(3.))?,
-                )
+                (p[0], z[0], sum.deweight(Iv::exact(control_points.len() as f64))?)
             }
             _ => return Err(err("unsupported strip trim")),
         };
@@ -983,7 +1023,11 @@ fn edge<'a>(b: &'a BrepBodyV2, id: &EdgeId) -> R<&'a Edge> {
 fn trace(e: &Edge) -> R<Trace> {
     Ok(match &e.curve {
         Curve3D::Line { start, end } => Trace::line(*start, *end),
-        Curve3D::NurbsCurve { curve } if curve.control_points.len() == 3 => {
+        Curve3D::NurbsCurve { curve }
+            if (2..=MAX_DEGREE).contains(&curve.degree)
+                && curve.control_points.len() == curve.degree + 1
+                && clamped_unit(&curve.knots, curve.degree) =>
+        {
             Trace(curve.control_points.iter().map(|c| c.pos).collect())
         }
         _ => return Err(err("unexpected lineage edge geometry")),
@@ -1141,8 +1185,9 @@ fn lineage(
         }
     }
     for f in &out.faces {
-        let (i, ref parent_face) = face_parent[&f.id];
-        let b = sources[i].0;
+        let (i, parent_face) = face_parent.get(&f.id)
+            .ok_or_else(|| err("missing result face lineage"))?;
+        let b = sources[*i].0;
         let pf = b
             .faces
             .iter()
@@ -1154,7 +1199,7 @@ fn lineage(
             let Some((owner, pe)) = edge_parent.get(&c.edge) else {
                 continue;
             };
-            if *owner != i {
+            if owner != i {
                 continue;
             }
             for id in &pr.coedges {
@@ -1601,3 +1646,7 @@ mod tests {
         assert!(super::super::super::validate::validate(&body, 1e-9).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "height_partition_authoring_tests.rs"]
+mod authoring_tests;
