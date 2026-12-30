@@ -7,7 +7,7 @@ export type RegionXY=readonly [number,number,number,number];
 export type DrawingUnit="mm"|"cm"|"m"|"in"|"ft"|"km"|"mi"|"us-ft";
 export const rawUnitMetres:Record<DrawingUnit,number>={mm:.001,cm:.01,m:1,in:.0254,ft:.3048,km:1000,mi:1609.344,"us-ft":1200/3937};
 const declaredUnits:Record<string,DrawingUnit>={Millimeters:"mm",Centimeters:"cm",Meters:"m",Inches:"in",Feet:"ft",Kilometers:"km",Miles:"mi",UsSurveyFeet:"us-ft"};
-export const declaredDrawingUnit=(value:unknown):DrawingUnit|undefined=>typeof value==="string"?declaredUnits[value]:undefined;
+export const declaredDrawingUnit=(value:unknown):DrawingUnit|undefined=>typeof value==="string"&&Object.prototype.hasOwnProperty.call(declaredUnits,value)?declaredUnits[value as keyof typeof declaredUnits]:undefined;
 export type DwgFloorBinding={
   sourceSha256:string;sheetId:string;pngSha256:string;rasterSha256:string;nativeReceiptSha256?:string;
   level:string;elevationM:number;sourceUnits:string;nominalUnit:DrawingUnit;
@@ -26,9 +26,12 @@ export function sourceRasterMapping(v:unknown):RasterSourceMapping|undefined{
   if(finite(m.pixels_per_source_unit)&&m.pixels_per_source_unit>0&&xy(m.pixel_offset_xy)&&xy(m.source_origin_xy)&&m.y_direction==="negative")return m as RasterSourceMapping;
 }
 export function sourcePixel(m:RasterSourceMapping,p:XY):XY{
-  return [m.source_origin_xy[0]+(p[0]-m.pixel_offset_xy[0])/m.pixels_per_source_unit,m.source_origin_xy[1]-(p[1]-m.pixel_offset_xy[1])/m.pixels_per_source_unit];
+  if(!m||!xy(p))return [NaN,NaN];
+  const ppsu=Number.isFinite(m.pixels_per_source_unit)&&m.pixels_per_source_unit>0?m.pixels_per_source_unit:NaN;
+  return [m.source_origin_xy[0]+(p[0]-m.pixel_offset_xy[0])/ppsu,m.source_origin_xy[1]-(p[1]-m.pixel_offset_xy[1])/ppsu];
 }
 export function similarityFromAnchors(source:Pair,target:Pair){
+  if(!pair(source)||!pair(target))return;
   const ds:[number,number]=[source[1][0]-source[0][0],source[1][1]-source[0][1]],dt:[number,number]=[target[1][0]-target[0][0],target[1][1]-target[0][1]];
   const span=Math.hypot(...ds),world=Math.hypot(...dt);
   if(!Number.isFinite(span)||!Number.isFinite(world)||span<=0||world<=0)return;
@@ -40,10 +43,11 @@ export function similarityFromAnchors(source:Pair,target:Pair){
 export function sanitizeDwgFloorBinding(v:unknown):DwgFloorBinding|undefined{
   if(!v||typeof v!=="object")return;
   const b=v as Partial<DwgFloorBinding>;
-  if(!sha(b.sourceSha256)||!sha(b.pngSha256)||!sha(b.rasterSha256)||b.nativeReceiptSha256!==undefined&&!sha(b.nativeReceiptSha256)||typeof b.sheetId!=="string"||!b.sheetId||typeof b.level!=="string"||!b.level.trim()||typeof b.sourceUnits!=="string"||!b.nominalUnit||!Object.prototype.hasOwnProperty.call(rawUnitMetres,b.nominalUnit)||!finite(b.elevationM)||!sourceRegionXY(b.sourceRegionXY)||!sourceRasterMapping(b.rasterMapping)||!pair(b.sourceAnchors)||!pair(b.worldAnchorsM)||!finite(b.metresPerSourceUnit)||b.metresPerSourceUnit<=0||!["user_confirmed_nominal","manual_modified"].includes(b.mappingState??"")||b.measurementVerified!==false)return;
+  if(!sha(b.sourceSha256)||!sha(b.pngSha256)||!sha(b.rasterSha256)||b.nativeReceiptSha256!==undefined&&!sha(b.nativeReceiptSha256)||typeof b.sheetId!=="string"||!b.sheetId.trim()||typeof b.level!=="string"||!b.level.trim()||typeof b.sourceUnits!=="string"||!b.sourceUnits.trim()||!b.nominalUnit||!Object.prototype.hasOwnProperty.call(rawUnitMetres,b.nominalUnit)||!finite(b.elevationM)||!sourceRegionXY(b.sourceRegionXY)||!sourceRasterMapping(b.rasterMapping)||!pair(b.sourceAnchors)||!pair(b.worldAnchorsM)||!finite(b.metresPerSourceUnit)||b.metresPerSourceUnit<=0||!["user_confirmed_nominal","manual_modified"].includes(b.mappingState??"")||b.measurementVerified!==false)return;
   return {sourceSha256:b.sourceSha256,sheetId:b.sheetId,pngSha256:b.pngSha256,rasterSha256:b.rasterSha256,...(b.nativeReceiptSha256?{nativeReceiptSha256:b.nativeReceiptSha256}:{}),level:b.level,elevationM:b.elevationM,sourceUnits:b.sourceUnits,nominalUnit:b.nominalUnit,sourceRegionXY:b.sourceRegionXY,rasterMapping:b.rasterMapping!,sourceAnchors:b.sourceAnchors,worldAnchorsM:b.worldAnchorsM,metresPerSourceUnit:b.metresPerSourceUnit,mappingState:b.mappingState!,measurementVerified:false};
 }
 export function placeDwgFloorRaster(image:ReferenceImage,mapping:RasterSourceMapping,binding:Omit<DwgFloorBinding,"metresPerSourceUnit"|"mappingState"|"measurementVerified"|"rasterMapping">):ReferenceImage|undefined{
+  if(!image||typeof image!=="object"||!Number.isFinite(image.pixelWidth)||image.pixelWidth<=0||!Number.isFinite(image.pixelHeight)||image.pixelHeight<=0||!sourceRasterMapping(mapping))return;
   const fit=similarityFromAnchors(binding.sourceAnchors,binding.worldAnchorsM);
   if(!fit||!Number.isFinite(binding.elevationM))return;
   const center=fit.transform(sourcePixel(mapping,[image.pixelWidth/2,image.pixelHeight/2]));

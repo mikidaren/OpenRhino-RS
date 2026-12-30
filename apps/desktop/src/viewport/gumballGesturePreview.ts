@@ -31,10 +31,12 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
     const { edit, copy } = dragState;
     const sub = copy?.face ?? edit?.face;
     if (!pivot || !sub) return;
+    if (!Array.isArray(sub.normal) || sub.normal.some((value) => !Number.isFinite(value))) return;
     pivot.updateMatrixWorld(true);
     const normal = new THREE.Vector3(...sub.normal);
-    if (normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
+    if (!Number.isFinite(normal.lengthSq()) || normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
     normal.normalize();
+    if (!Number.isFinite(dragState.distance)) dragState.distance = 0;
     /* Extrude-dot drags report an explicit distance (the pivot stays put);
        arrow drags keep deriving it from the pivot displacement. */
     const distance = dragState.explicit
@@ -42,7 +44,7 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
       : pivot.position.clone().sub(dragState.startCentroid).dot(normal);
     dragState.distance = distance;
     if (copy) {
-      const zh = optionsRef.current.appearance.language === "zh-CN";
+      const zh = optionsRef.current?.appearance?.language === "zh-CN";
       const label = copy.lease?.isCurrent()
         ? (zh ? "复制面 · 仅距离预览" : "Copy face · distance only")
         : (zh ? "此面不能复制" : "Face copy unavailable");
@@ -59,7 +61,7 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
   }
 
   function paintFaceShell(record: GumballPickRecordLike, mesh: TriMeshData, group: THREE.Group) {
-    const candidate = buildPushPullPreviewGroup(mesh, parseColorSafe(optionsRef.current.appearance.subObjectColor, 0xffae00));
+    const candidate = buildPushPullPreviewGroup(mesh, parseColorSafe(optionsRef.current?.appearance.subObjectColor, 0xffae00));
     group.add(candidate);
     const objects = [record.object, record.displayEdge, subObjectGroupRef.current]
       .flatMap(object => object ? [{object, visible: object.visible}] : []);
@@ -85,7 +87,7 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
         sub !== subObjectRef.current || lockedRef.current.includes(sub.meshId)) return;
     const result = edit.preview(distance);
     if (result.kind === "shell") paintFaceShell(record, result.mesh, group);
-    const zh = optionsRef.current.appearance.language === "zh-CN";
+    const zh = optionsRef.current?.appearance?.language === "zh-CN";
     const label = result.kind === "shell" ? "PushPull" : result.kind === "unverified"
       ? (zh ? "未验证 · 仅距离" : "Unverified · distance only")
       : (zh ? "不能推拉" : "Invalid distance");
@@ -94,6 +96,8 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
 
   /** A guide can state distance without rendering unverified model geometry. */
   function showFaceDistanceGuide(sub: SubObjectSelection, distance: number, normal: THREE.Vector3, label: string) {
+    if (!Number.isFinite(distance)) distance = 0;
+    if (!normal || !Number.isFinite(normal.lengthSq()) || normal.lengthSq() < 1e-14) return;
     const pane = panesRef.current.get(activePaneRef.current);
     const wrapEl = canvasWrapRef.current;
     if (pane && wrapEl) {
@@ -173,8 +177,10 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
     clearExactSubExtractGhost();
     const group = previewGroupRef.current;
     const cache = host.exactBinding.current?.view.caches.find(c => c.bodyId === pick.bodyId);
-    if (!group || !cache) return;
+    if (!group || !cache || !cache.placement) return;
     const { origin, x_axis: x, y_axis: y, normal: z } = cache.placement;
+    if (!origin || !x || !y || !z) return;
+    if ([origin, x, y, z].some((v) => !Number.isFinite(v?.x) || !Number.isFinite(v?.y) || !Number.isFinite(v?.z))) return;
     const toWorld = (p: readonly [number, number, number]) => new THREE.Vector3(
       origin.x + x.x * p[0] + y.x * p[1] + z.x * p[2] + offset.x,
       origin.y + x.y * p[0] + y.y * p[1] + z.y * p[2] + offset.y,
@@ -227,7 +233,7 @@ export function createGumballGesturePreview(host: PreviewPorts, cancelHandleDrag
       }
     }
     if (ghost.children.length) group.add(ghost);
-    const zh = optionsRef.current.appearance.language === "zh-CN";
+    const zh = optionsRef.current?.appearance?.language === "zh-CN";
     const label = pick.kind === "face" ? (zh ? "复制面" : "Copy face") : pick.kind==="vertex"?(zh?"复制顶点":"Copy vertex"):(zh ? "复制边" : "Copy edge");
     const pane = panesRef.current.get(activePaneRef.current), wrap = canvasWrapRef.current, pivot = pivotRef.current;
     if (pane && wrap && pivot) {

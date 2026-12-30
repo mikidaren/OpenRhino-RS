@@ -18,3 +18,4 @@ pub(super) mod step_fillet_cert;
 pub(super) mod spherical_star;
 
 pub(super) mod edge_fillet_rim;
+pub(super) mod oblique_edge_roll;

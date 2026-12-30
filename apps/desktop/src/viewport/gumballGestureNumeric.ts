@@ -175,7 +175,9 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     if(entry.exactSubGrip)cancelExactSubGrip();
     if(entry.exactComponent)actions.cancelSubTransform();
     const pivot = pivotRef.current;
-    const snap = gumballSnapshotRef.current;
+    const snap = entry.exactComponent
+      ? actions.subTransformSnapshot()
+      : gumballSnapshotRef.current;
     if (pivot && snap) {
       pivot.position.copy(snap.startPos);
       pivot.quaternion.copy(snap.startQuat);
@@ -184,7 +186,7 @@ export function createGumballGestureNumeric(host: NumericPorts, actions: Numeric
     if (subObjectDragRef.current.active) {
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
     }
-    gumballSnapshotRef.current = null;
+    if (!entry.exactComponent) gumballSnapshotRef.current = null;
     gumballDraggingRef.current = false;
     setGumballDraggingUi(false);
     setGumballCopy(false);

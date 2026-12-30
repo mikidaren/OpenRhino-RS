@@ -65,15 +65,17 @@ const z = new T.Vector3(0, 0, 1);
 const toGPU = new T.Matrix4().set(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 const project = (c: T.Camera) => toGPU.clone().multiply(c.projectionMatrix).multiply(c.matrixWorldInverse);
 export function lens(camera: T.PerspectiveCamera, eye: T.Vector3, target: T.Vector3, vertical: boolean) {
+  if (!camera || !eye || !target) return;
   const forward = target.clone().sub(eye);
   const horizontal = Math.hypot(forward.x, forward.y);
   camera.position.copy(eye);
   camera.up.copy(z);
   camera.updateProjectionMatrix();
-  if (vertical && horizontal > 1e-5) {
+  if (vertical && Number.isFinite(horizontal) && horizontal > 1e-5) {
     camera.lookAt(target.x, target.y, eye.z);
-    camera.projectionMatrix.elements[9] = (camera.projectionMatrix.elements[5] * forward.z) / horizontal;
-    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    const denom = horizontal;
+    camera.projectionMatrix.elements[9] = (camera.projectionMatrix.elements[5] * forward.z) / denom;
+    try { camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert(); } catch { /* ignore */ }
   } else camera.lookAt(target);
   camera.updateMatrixWorld();
 }
@@ -87,11 +89,14 @@ export function sampleCamera(
   aperture: number,
   focus: number,
 ) {
+  if (!camera) return new T.PerspectiveCamera();
   const c = camera.clone();
   const m = c.projectionMatrix.elements;
-  if (c instanceof T.PerspectiveCamera && aperture > 0) {
-    const r = aperture * 0.0005 * Math.sqrt((i + 0.5) / count),
-      angle = i * 2.39996323;
+  const idx = Number.isFinite(i) ? i : 0;
+  const n = Number.isFinite(count) && count > 0 ? count : 1;
+  if (c instanceof T.PerspectiveCamera && Number.isFinite(aperture) && aperture > 0 && Number.isFinite(focus) && focus !== 0) {
+    const r = aperture * 0.0005 * Math.sqrt((idx + 0.5) / n),
+      angle = idx * 2.39996323;
     const dx = r * Math.cos(angle),
       dy = r * Math.sin(angle);
     c.translateX(dx);
@@ -101,13 +106,28 @@ export function sampleCamera(
     c.updateMatrixWorld();
   }
   const offset = c instanceof T.PerspectiveCamera ? 8 : 12;
-  m[offset] += (((i + 0.5) / count - 0.5) * 2) / w;
-  m[offset + 1] += (((((i * (count === 4 ? 3 : 5)) % count) + 0.5) / count - 0.5) * 2) / h;
+  const sw = Number.isFinite(w) && w !== 0 ? w : 1;
+  const sh = Number.isFinite(h) && h !== 0 ? h : 1;
+  m[offset] += (((idx + 0.5) / n - 0.5) * 2) / sw;
+  m[offset + 1] += (((((idx * (n === 4 ? 3 : 5)) % n) + 0.5) / n - 0.5) * 2) / sh;
   return c;
 }
 // Interpolate magnification in stops so a telephoto cut doesn't jump at the wide end.
 export function travelLens(from: Pick<Shot, "mm" | "ev">, to: Pick<Shot, "mm" | "ev">, t: number) {
-  return { mm: from.mm * (to.mm / from.mm) ** t, ev: T.MathUtils.lerp(from.ev, to.ev, t) };
+  if (!from || !to) return { mm: 0, ev: 0 };
+  const tt = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0;
+  const fromMm = Number.isFinite(from.mm) ? from.mm : 0;
+  const toMm = Number.isFinite(to.mm) ? to.mm : 0;
+  let mm = 0;
+  if (fromMm > 0 && toMm >= 0) {
+    const ratio = toMm / fromMm;
+    if (Number.isFinite(ratio) && ratio >= 0) mm = fromMm * ratio ** tt;
+    else mm = fromMm;
+  } else {
+    mm = fromMm + (toMm - fromMm) * tt;
+  }
+  const ev = T.MathUtils.lerp(Number.isFinite(from.ev) ? from.ev : 0, Number.isFinite(to.ev) ? to.ev : 0, tt);
+  return { mm, ev };
 }
 export class Studio {
   scene = new Surfaces();
@@ -323,21 +343,28 @@ export class Studio {
   fit() {
     this.transition = undefined;
     this.controls.target.copy(this.center);
-    const aspect = this.canvas.clientWidth / Math.max(this.canvas.clientHeight, 1) || 1;
-    const distance = this.radius * 1.1 * Math.hypot(1, (2 * this.mm) / (35 / Math.max(1, aspect)));
-    this.camera.position.set(0.65, -1, 0.42).setLength(distance).add(this.center);
+    const cw = Number.isFinite(this.canvas?.clientWidth) ? this.canvas.clientWidth : 0;
+    const ch = Number.isFinite(this.canvas?.clientHeight) ? this.canvas.clientHeight : 0;
+    const aspect = (ch !== 0 ? cw / Math.max(ch, 1) : 1) || 1;
+    const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+    const safeRadius = Number.isFinite(this.radius) && this.radius > 0 ? this.radius : 1;
+    const safeMm = Number.isFinite(this.mm) && this.mm > 0 ? this.mm : 35;
+    const denom = 35 / Math.max(1, safeAspect);
+    const ratio = denom !== 0 ? (2 * safeMm) / denom : 0;
+    const distance = safeRadius * 1.1 * Math.hypot(1, ratio);
+    this.camera.position.set(0.65, -1, 0.42).setLength(Number.isFinite(distance) && distance > 0 ? distance : safeRadius).add(this.center);
     this.controls.update();
     this.dirty = true;
   }
   shot(): Shot {
+    const denom = Math.tan(T.MathUtils.degToRad(this.output.fov / 2)) * this.output.aspect;
+    const syncMm = Number.isFinite(denom) && denom !== 0 ? 17.5 / denom : this.mm;
     return {
       eye: this.camera.position.toArray(),
       target: this.controls.target.toArray(),
-      mm: this.sync
-        ? 17.5 / (Math.tan(T.MathUtils.degToRad(this.output.fov / 2)) * this.output.aspect)
-        : (this.transition?.lens.mm ?? this.mm),
+      mm: this.sync ? syncMm : (this.transition?.lens?.mm ?? this.mm),
       vertical: this.vertical,
-      ev: this.transition?.lens.ev ?? this.ev,
+      ev: this.transition?.lens?.ev ?? this.ev,
       altitude: this.altitude,
       azimuth: this.azimuth,
       aperture: this.aperture,
@@ -346,19 +373,27 @@ export class Studio {
   }
   recall(to: Shot, duration = 1500) {
     const from = this.shot();
-    this.transition = { from, to, duration, start: performance.now(), lens: from };
+    const d = Number.isFinite(duration) && duration >= 0 ? duration : 1500;
+    this.transition = { from, to, duration: d, start: performance.now(), lens: from };
   }
   animate(now: number) {
     if (!this.transition) return;
     const { from, to, start } = this.transition;
-    const t = this.transition.duration ? T.MathUtils.smoothstep(now, start, start + this.transition.duration) : 1;
+    const duration = Number.isFinite(this.transition.duration) && this.transition.duration >= 0 ? this.transition.duration : 0;
+    const t = duration ? T.MathUtils.smoothstep(now, start, start + duration) : 1;
     this.transition.lens = travelLens(from, to, t);
     this.dirty = true;
-    const a = new T.Vector3().fromArray(from.eye).sub(new T.Vector3().fromArray(from.target));
-    const b = new T.Vector3().fromArray(to.eye).sub(new T.Vector3().fromArray(to.target));
-    const distance = T.MathUtils.lerp(a.length(), b.length(), t);
-    const rotation = new T.Quaternion().setFromUnitVectors(a.normalize(), b.normalize());
-    this.controls.target.fromArray(from.target).lerp(new T.Vector3().fromArray(to.target), t);
+    const a = new T.Vector3().fromArray(Array.isArray(from.eye) ? from.eye : [0, 0, 0]).sub(new T.Vector3().fromArray(Array.isArray(from.target) ? from.target : [0, 0, 0]));
+    const b = new T.Vector3().fromArray(Array.isArray(to.eye) ? to.eye : [0, 0, 0]).sub(new T.Vector3().fromArray(Array.isArray(to.target) ? to.target : [0, 0, 0]));
+    const aLen = a.length();
+    const bLen = b.length();
+    const safeALen = aLen > 0 ? aLen : 1;
+    const safeBLen = bLen > 0 ? bLen : 1;
+    const distance = T.MathUtils.lerp(aLen, bLen, t);
+    const an = a.clone().divideScalar(safeALen);
+    const bn = b.clone().divideScalar(safeBLen);
+    const rotation = new T.Quaternion().setFromUnitVectors(an, bn);
+    this.controls.target.fromArray(Array.isArray(from.target) ? from.target : [0, 0, 0]).lerp(new T.Vector3().fromArray(Array.isArray(to.target) ? to.target : [0, 0, 0]), t);
     this.camera.position
       .copy(a)
       .applyQuaternion(new T.Quaternion().slerp(rotation, t))
@@ -378,9 +413,11 @@ export class Studio {
     }
   };
   draw(now: number, exportWidth?: number, ratio=0) {
-    const c = this.canvas,
-      aspect = c.clientWidth / c.clientHeight;
-    if (!c.clientWidth || !c.clientHeight) return;
+    const c = this.canvas;
+    const cw = Number.isFinite(c?.clientWidth) ? c.clientWidth : 0;
+    const ch = Number.isFinite(c?.clientHeight) ? c.clientHeight : 0;
+    const aspect = ch !== 0 ? cw / ch : 1;
+    if (!cw || !ch) return;
     const linked = this.sync ? this.source() : undefined;
     this.controls.enabled = !linked && !this.walking;
     if (linked) {
@@ -399,10 +436,14 @@ export class Studio {
     } else {
       const cam = this.output;
       cam.aspect = aspect;
-      cam.near = this.radius * 0.0005;
-      cam.far = this.camera.position.distanceTo(this.center) + this.radius * 4;
+      const safeRadius = Number.isFinite(this.radius) && this.radius > 0 ? this.radius : 1;
+      cam.near = safeRadius * 0.0005;
+      cam.far = this.camera.position.distanceTo(this.center) + safeRadius * 4;
       if (src instanceof T.PerspectiveCamera) cam.fov = src.getEffectiveFOV();
-      else cam.fov = T.MathUtils.radToDeg(2 * Math.atan(17.5 / (lensSettings.mm * aspect)));
+      else {
+        const denom = (Number.isFinite(lensSettings?.mm) ? lensSettings.mm : this.mm) * aspect;
+        cam.fov = Number.isFinite(denom) && denom !== 0 ? T.MathUtils.radToDeg(2 * Math.atan(17.5 / denom)) : cam.fov;
+      }
       this.camera.fov = cam.fov;
       this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
@@ -436,8 +477,10 @@ export class Studio {
     if (moving !== this.wasMoving) this.dirty = true;
     this.wasMoving = moving;
     const scale = moving ? this.motionScale : Math.min(2, devicePixelRatio);
-    const w = exportWidth ?? Math.min(3840, Math.max(1, Math.round(c.clientWidth * scale)));
-    const h = Math.max(1, Math.round(w / (ratio||aspect)));
+    const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 0;
+    const denomRatio = safeRatio || (Number.isFinite(aspect) && aspect > 0 ? aspect : 1);
+    const w = exportWidth ?? Math.min(3840, Math.max(1, Math.round(cw * scale)));
+    const h = Math.max(1, Math.round(w / denomRatio));
     const samples = this.aperture ? 16 : 4;
     if (this.dirty || exportWidth || c.width !== w || c.height !== h) this.sample = 0;
     if (this.sample >= (moving ? 1 : samples)) return;
@@ -494,8 +537,10 @@ export class Studio {
   private pointerRay(x: number, y: number) {
     const rect = this.canvas.getBoundingClientRect(),
       ray = new T.Raycaster();
+    const rw = rect.width !== 0 ? rect.width : 1;
+    const rh = rect.height !== 0 ? rect.height : 1;
     ray.setFromCamera(
-      new T.Vector2((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height),
+      new T.Vector2((2 * (x - rect.left)) / rw - 1, 1 - (2 * (y - rect.top)) / rh),
       this.current,
     );
     return ray;
@@ -508,17 +553,27 @@ export class Studio {
   }
   private sunDirection() {
     const sun = new T.Vector3();
-    const angle = T.MathUtils.degToRad(this.azimuth);
-    const elevation = T.MathUtils.degToRad(this.altitude);
+    const azimuth = Number.isFinite(this.azimuth) ? this.azimuth : 0;
+    const altitude = Number.isFinite(this.altitude) ? this.altitude : 0;
+    const angle = T.MathUtils.degToRad(azimuth);
+    const elevation = T.MathUtils.degToRad(altitude);
     const horizontal = Math.cos(elevation);
     sun.set(horizontal * Math.cos(angle), horizontal * Math.sin(angle), Math.sin(elevation));
+    if (!Number.isFinite(sun.x) || !Number.isFinite(sun.y) || !Number.isFinite(sun.z)) return new T.Vector3(0, 0, 1);
+    const len = sun.length();
+    if (len > 0) sun.divideScalar(len);
     return sun;
   }
   private outputHeight(width: number,ratio:number) {
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) {
       throw Error("Render viewport is hidden or zero-sized.");
     }
-    const height = Math.max(1,Math.round(width/(ratio||this.canvas.clientWidth/this.canvas.clientHeight)));
+    const cw = this.canvas.clientWidth;
+    const ch = this.canvas.clientHeight;
+    const baseAspect = ch !== 0 ? cw / ch : 1;
+    const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : baseAspect;
+    const denom = safeRatio !== 0 ? safeRatio : 1;
+    const height = Math.max(1,Math.round(width/denom));
     if (height > 8192) throw Error("PNG > 8192 px · reduce width or widen the render pane");
     return height;
   }

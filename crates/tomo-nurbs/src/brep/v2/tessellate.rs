@@ -263,6 +263,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     if let Some(display) = variable_fillet_display::display(body, tol) {
         return display;
     }
+    if let Some(Ok(proof)) = super::fillet::oblique_edge_roll::proof(body, geometry_tol) {
+        return variable_fillet_display::display_translated(body, &proof.wall, tol);
+    }
     if round_band::candidate(body) {
         return round_band::display(body, tol);
     }

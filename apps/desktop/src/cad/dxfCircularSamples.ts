@@ -4,9 +4,12 @@ const TAU = 2 * Math.PI;
 
 // DXF arbitrary-axis algorithm, matching the importer's OCS convention.
 export function ocsBasis(n: Pt): [Pt, Pt] {
+  if (!Array.isArray(n) || n.length < 3 || !n.every(Number.isFinite)) return [[1,0,0],[0,1,0]];
   const ref: Pt = Math.abs(n[0]) < 1/64 && Math.abs(n[1]) < 1/64 ? [0,1,0] : [0,0,1];
   const v = crossPt(ref,n);
-  const x = scalePt(v,1/lengthPt(v));
+  const len = lengthPt(v);
+  if (!Number.isFinite(len) || len <= 0) return [[1,0,0],[0,1,0]];
+  const x = scalePt(v,1/len);
   return [x,crossPt(n,x)];
 }
 
@@ -14,7 +17,9 @@ export function ocsBasis(n: Pt): [Pt, Pt] {
 // samples in local coordinates, then require every sample at its expected
 // angle in 3D. This is not a best fit for a deformed or reordered curve.
 export function circularSamples(points: Pt[], closed: boolean, outputPoint: (p: Pt) => Pt) {
-  if (points.length < 5) return null;
+  if (!Array.isArray(points) || points.length < 5) return null;
+  if (!points.every((p) => Array.isArray(p) && p.length >= 3 && p.every(Number.isFinite))) return null;
+  if (typeof outputPoint !== "function") return null;
   const first = points[0], last = points[points.length-1];
   const a = subPt(points[Math.floor(points.length/3)],first);
   const b = subPt(points[Math.floor(2*points.length/3)],first);
@@ -53,6 +58,8 @@ export function circularSamples(points: Pt[], closed: boolean, outputPoint: (p: 
 export function circularAxes(axes?: [Pt, Pt]): boolean {
   if (!axes) return true;
   const [u,v] = axes;
+  if (!Array.isArray(u) || !Array.isArray(v) || u.length < 3 || v.length < 3) return false;
+  if (![...u,...v].every(Number.isFinite)) return false;
   const a = Math.hypot(...u), b = Math.hypot(...v);
   const largest = Math.max(a,b);
   if (!Number.isFinite(largest) || a <= 0 || b <= 0) return false;

@@ -1,0 +1,113 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "reference_log": "p2b-final-blind.log",
+    "reference_log_sha256": "70de5bb171940b2c5abfdf14c20e32059b201a7ee5eb33401f6e9a475aa85509",
+    "family": "fillet_slanted_extrusion",
+    "seed": "0xb9a8de124f3805b7",
+    "index": 0,
+    "error": "unsupported geometry for fillet_edges: selected rails need compatible normal end sections or an explicit miter join"
+  },
+  "commands": [
+    {
+      "displacement": {
+        "x": 0.62,
+        "y": -0.46,
+        "z": 2.0
+      },
+      "id": "member",
+      "profile": {
+        "frame": {
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          },
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          }
+        },
+        "holes": [],
+        "outer": [
+          {
+            "end": [
+              4.0,
+              0.0
+            ],
+            "kind": "line",
+            "start": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "end": [
+              4.51,
+              3.0
+            ],
+            "kind": "line",
+            "start": [
+              4.0,
+              0.0
+            ]
+          },
+          {
+            "end": [
+              0.51,
+              3.0
+            ],
+            "kind": "line",
+            "start": [
+              4.51,
+              3.0
+            ]
+          },
+          {
+            "end": [
+              0.0,
+              0.0
+            ],
+            "kind": "line",
+            "start": [
+              0.51,
+              3.0
+            ]
+          }
+        ]
+      },
+      "type": "extrude_profile"
+    },
+    {
+      "new_face": "edge-treatment-0",
+      "radius": 0.13,
+      "target": {
+        "body": "member",
+        "edge": "0:0:rail"
+      },
+      "type": "fillet_edge"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "area": 53.076737255562435,
+    "centroid": {
+      "x": 2.566202120617644,
+      "y": 1.27079568289523,
+      "z": 1.0
+    },
+    "euler": 2,
+    "volume": 23.986945828712894
+  }
+}

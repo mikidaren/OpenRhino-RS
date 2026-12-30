@@ -3,7 +3,7 @@ import type {RhinoUnitSystem} from "../types/blueprint";
 
 export type NativeTakeoffFormat="csv"|"json";
 const factors:Record<RhinoUnitSystem,number>={mm:1000,cm:100,m:1,ft:1/0.3048,in:1/0.0254};
-export const quantityFactor=(unit:RhinoUnitSystem,power:1|2|3)=>factors[unit]**power;
+export const quantityFactor=(unit:RhinoUnitSystem,power:1|2|3)=>(factors[unit]??1)**power;
 export const quantityUnit=(unit:RhinoUnitSystem,power:1|2|3)=>unit+(power===2?"²":power===3?"³":"");
 const dimensions=[
   ["areaM2","area","Area",2],["volumeM3","volume","Volume",3],
@@ -11,15 +11,17 @@ const dimensions=[
 ] as const;
 
 function displayMetric(metric:QuantityMetric,scale:number) {
-  return {...metric,value:metric.value==null?null:metric.value*scale,
-    ...(metric.lower==null?{}:{lower:metric.lower*scale}),
-    ...(metric.upper==null?{}:{upper:metric.upper*scale})};
+  if (!metric || typeof metric !== "object") return {method:"not_applicable" as const,value:null};
+  const value = metric.value == null ? null : (typeof metric.value === "number" ? (Number.isFinite(metric.value) ? metric.value*scale : null) : metric.value);
+  return {...metric,value,
+    ...(metric.lower==null?{}:{lower:(typeof metric.lower==="number"?(Number.isFinite(metric.lower)?metric.lower*scale:null):metric.lower)}),
+    ...(metric.upper==null?{}:{upper:(typeof metric.upper==="number"?(Number.isFinite(metric.upper)?metric.upper*scale:null):metric.upper)})};
 }
 
 function displayMetrics(metrics:QuantityMetrics,unit:RhinoUnitSystem) {
   const convert=(metric:QuantityMetric,power:1|2|3)=>displayMetric(metric,quantityFactor(unit,power));
   return {area:convert(metrics.areaM2,2),volume:convert(metrics.volumeM3,3),length:convert(metrics.lengthM,1),
-    perimeter:convert(metrics.perimeterM,1),centroid:Array.isArray(metrics.centroidM)
+    perimeter:convert(metrics.perimeterM,1),centroid:Array.isArray(metrics.centroidM)&&metrics.centroidM.length===3&&metrics.centroidM.every((v:any)=>typeof v==="number"&&Number.isFinite(v))
       ?metrics.centroidM.map((v:number)=>v*quantityFactor(unit,1)):null};
 }
 
@@ -28,7 +30,7 @@ function csvField(value:Field):string{
   if(value==null)return "";
   let text=String(value);
   // Spreadsheet-safe text; numeric quantities (including signed numbers) remain numeric.
-  if(typeof value==="string"&&/^\s*[=+@-]|^[\t\r\n]/.test(text))text="'"+text;
+  if(typeof value==="string"&&(/^\s*[=+@-]/.test(text)||/^[\t\r\n]/.test(text))&&!/^\s*[+-]?\d+(?:\.\d+)?\s*$/.test(text))text="'"+text;
   return /[",\r\n]/.test(text)?'"'+text.replace(/"/g,'""')+'"':text;
 }
 const csvRow=(fields:Field[])=>fields.map(csvField).join(",");
@@ -47,13 +49,15 @@ function formatCsv(report:ExactQuantityReportV2,unit:RhinoUnitSystem):string{
   ];
   const common=(kind:string,id:string):Field[]=>[kind,report.documentId,report.revision,id];
   function values(metrics?:QuantityMetrics):Field[]{
-    if(!metrics)return Array(dimensions.length*4+3).fill(null);
+    if(!metrics||typeof metrics!=="object")return Array(dimensions.length*4+3).fill(null);
+    const centroid = Array.isArray(metrics.centroidM)&&metrics.centroidM.length===3&&metrics.centroidM.every((v:any)=>typeof v==="number"&&Number.isFinite(v))
+      ? metrics.centroidM.map((v:number)=>v*quantityFactor(unit,1)) : [null,null,null];
     return [
       ...dimensions.flatMap(([key,,,power])=>{
-        const metric=displayMetric(metrics[key],quantityFactor(unit,power));
+        const metric=displayMetric(metrics[key] as QuantityMetric,quantityFactor(unit,power));
         return [metric.value,metric.method,metric.lower,metric.upper];
       }),
-      ...(Array.isArray(metrics.centroidM)?metrics.centroidM.map((v:number)=>v*quantityFactor(unit,1)):[null,null,null]),
+      ...centroid,
     ];
   }
   const lines=[csvRow(headings)];

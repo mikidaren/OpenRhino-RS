@@ -22,6 +22,7 @@ function dot3(a: Pt, b: Pt): number {
 
 function normalizeNormal(n?: Pt): Pt | null {
   if (!n) return [0, 0, 1];
+  if (!Array.isArray(n) || n.length < 3 || !n.every(Number.isFinite)) return null;
   const len = Math.hypot(n[0], n[1], n[2]);
   if (!Number.isFinite(len) || len < 1e-12) return null;
   return [n[0] / len, n[1] / len, n[2] / len];
@@ -51,8 +52,9 @@ function pointInRing2D(pt: [number, number], ring: Array<[number, number]>): boo
 
 function dedupeRing(raw: Pt[]): Pt[] {
   const out: Pt[] = [];
+  if (!Array.isArray(raw)) return out;
   for (const p of raw) {
-    if (!p.every(Number.isFinite)) continue;
+    if (!Array.isArray(p) || p.length < 3 || !p.every(Number.isFinite)) continue;
     const prev = out[out.length - 1];
     if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]) > 1e-9) {
       out.push(p);
@@ -67,19 +69,27 @@ function dedupeRing(raw: Pt[]): Pt[] {
 }
 
 function sampleBulge(p1: [number, number], p2: [number, number], bulge: number, z: number, segs = 12): Pt[] {
+  if (!Number.isFinite(bulge) || !Number.isFinite(z)) return [];
+  if (!Array.isArray(p1) || !Array.isArray(p2) || p1.length < 2 || p2.length < 2) return [];
+  if (![p1[0], p1[1], p2[0], p2[1]].every(Number.isFinite)) return [];
   const dx = p2[0] - p1[0], dy = p2[1] - p1[1];
   const chord = Math.hypot(dx, dy);
   if (chord < 1e-12 || Math.abs(bulge) < 1e-9) return [];
   const sweep = 4 * Math.atan(bulge);
   const h = (1 / bulge - bulge) * 0.25;
+  if (!Number.isFinite(h) || !Number.isFinite(sweep)) return [];
   const cx = (p1[0] + p2[0]) * 0.5 - dy * h;
   const cy = (p1[1] + p2[1]) * 0.5 + dx * h;
   const radius = Math.hypot(chord * 0.5, chord * h);
+  if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(cx) || !Number.isFinite(cy)) return [];
   const a0 = Math.atan2(p1[1] - cy, p1[0] - cx);
   const out: Pt[] = [];
-  for (let k = 1; k < segs; k++) {
-    const a = a0 + (sweep * k) / segs;
-    out.push([cx + radius * Math.cos(a), cy + radius * Math.sin(a), z]);
+  const steps = Math.max(1, Math.min(segs, 1000));
+  for (let k = 1; k < steps; k++) {
+    const a = a0 + (sweep * k) / steps;
+    const x = cx + radius * Math.cos(a);
+    const y = cy + radius * Math.sin(a);
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) out.push([x, y, z]);
   }
   return out;
 }
@@ -90,6 +100,7 @@ function sampleBulge(p1: [number, number], p2: [number, number], bulge: number, 
  * so the hatch boundary remains visible and selectable.
  */
 export function triangulateHatchLoops(loops: Pt[][], normal?: Pt): HatchMeshData | null {
+  if (!Array.isArray(loops)) return null;
   const cleaned = loops.map(dedupeRing).filter((r) => r.length >= 3);
   if (!cleaned.length) return null;
   const totalVerts = cleaned.reduce((acc, r) => acc + r.length, 0);
@@ -211,13 +222,14 @@ export function triangulateHatchLoops(loops: Pt[][], normal?: Pt): HatchMeshData
  * and arbitrary OCS normal). Returns `null` only for genuinely empty/corrupt hatches.
  */
 export function readSolidHatch(tokens: Token[]): HatchMeshData | null {
-  const marker = tokens.findIndex((t) => t.code === 100 && t.value === "AcDbHatch");
+  if (!Array.isArray(tokens)) return null;
+  const marker = tokens.findIndex((t) => t && t.code === 100 && t.value === "AcDbHatch");
   const start = marker >= 0 ? marker + 1 : 0;
   let i = start;
 
   const findNext = (code: number, from = i): number => {
     for (let k = from; k < tokens.length; k++) {
-      if (tokens[k].code === code) return k;
+      if (tokens[k] && tokens[k].code === code) return k;
     }
     return -1;
   };
@@ -297,7 +309,8 @@ export function readSolidHatch(tokens: Token[]): HatchMeshData | null {
         }
       }
       const verts: Array<{ p: [number, number]; bulge: number }> = [];
-      for (let j = 0; j < count && i < tokens.length; j++) {
+      const safeCount = Math.max(0, Math.min(count, remaining));
+      for (let j = 0; j < safeCount && i < tokens.length; j++) {
         if (tokens[i].code !== 10) break;
         const x = num(tokens[i++], 0);
         const y = tokens[i]?.code === 20 ? num(tokens[i++], 0) : 0;
@@ -307,10 +320,17 @@ export function readSolidHatch(tokens: Token[]): HatchMeshData | null {
       }
       remaining -= verts.length;
       for (let j = 0; j < verts.length; j++) {
+        if (ring.length >= MAX_HATCH_VERTICES) break;
         const a = verts[j];
         const b = verts[(j + 1) % verts.length];
-        ring.push([a.p[0], a.p[1], z]);
-        if (a.bulge) ring.push(...sampleBulge(a.p, b.p, a.bulge, z));
+        if (ring.length < MAX_HATCH_VERTICES) ring.push([a.p[0], a.p[1], z]);
+        if (a.bulge && ring.length < MAX_HATCH_VERTICES) {
+          const samples = sampleBulge(a.p, b.p, a.bulge, z);
+          for (const s of samples) {
+            if (ring.length >= MAX_HATCH_VERTICES) break;
+            ring.push(s);
+          }
+        }
       }
     } else {
       const countIdx = findNext(93, i);
@@ -345,8 +365,11 @@ export function readSolidHatch(tokens: Token[]): HatchMeshData | null {
           if (sweep < 1e-9) sweep = TAU;
           const segs = 12;
           for (let k = ring.length ? 1 : 0; k <= segs; k++) {
+            if (ring.length >= MAX_HATCH_VERTICES) break;
             const a = a0 + (ccw ? 1 : -1) * ((sweep * k) / segs);
-            ring.push([cx + rad * Math.cos(a), cy + rad * Math.sin(a), z]);
+            const x = cx + rad * Math.cos(a);
+            const y = cy + rad * Math.sin(a);
+            if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) ring.push([x, y, z]);
           }
           remaining -= segs;
         } else if (edgeType === 3) {
@@ -364,12 +387,11 @@ export function readSolidHatch(tokens: Token[]): HatchMeshData | null {
           if (sweep < 1e-9) sweep = TAU;
           const segs = 12;
           for (let k = ring.length ? 1 : 0; k <= segs; k++) {
+            if (ring.length >= MAX_HATCH_VERTICES) break;
             const t = a0 + (ccw ? 1 : -1) * ((sweep * k) / segs);
-            ring.push([
-              cx + mx * Math.cos(t) - my * ratio * Math.sin(t),
-              cy + my * Math.cos(t) + mx * ratio * Math.sin(t),
-              z,
-            ]);
+            const x = cx + mx * Math.cos(t) - my * ratio * Math.sin(t);
+            const y = cy + my * Math.cos(t) + mx * ratio * Math.sin(t);
+            if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) ring.push([x, y, z]);
           }
           remaining -= segs;
         } else if (edgeType === 4) {

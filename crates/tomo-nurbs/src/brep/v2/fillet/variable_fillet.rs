@@ -478,6 +478,8 @@ struct SectionNet {
     x: Vec3,
     y: Vec3,
     axis: Vec3,
+    radii: [f64; 2],
+    length: f64,
 }
 fn signed_axis(d: Vec3) -> R<(Vec3, f64)> {
     let a = xyz(d);
@@ -513,7 +515,7 @@ fn section_net(f: &Face) -> R<SectionNet> {
     let (y, s0) = signed_axis(exact_add(m.pos, -a.pos, OP)?)?;
     let (xx, r1) = signed_axis(exact_add(n.pos, -d.pos, OP)?)?;
     let (yy, s1) = signed_axis(exact_add(n.pos, -b.pos, OP)?)?;
-    let (axis, _) = signed_axis(exact_add(n.pos, -m.pos, OP)?)?;
+    let (axis, length) = signed_axis(exact_add(n.pos, -m.pos, OP)?)?;
     if x != xx || y != yy || r0 != s0 || r1 != s1 || r0 == r1 || x.cross(y) != axis {
         return Err(unsupported(
             OP,
@@ -526,6 +528,8 @@ fn section_net(f: &Face) -> R<SectionNet> {
         x,
         y,
         axis,
+        radii: [r0, r1],
+        length,
     })
 }
 
@@ -863,9 +867,23 @@ fn surrogate(
     Ok(check)
 }
 
+/// Measure data reconstructed from the verified rational net and its owned
+/// planar neighbors. The chord proxy is never emitted as geometry.
+pub(in crate::brep::v2) struct ClosedVariableSection {
+    pub chord: BrepBodyV2,
+    pub curved_face: FaceId,
+    pub sharp: [Vec3; 2],
+    pub axes: [Vec3; 3],
+    pub radii: [f64; 2],
+    pub length: f64,
+}
+
 /// Recognize only our strict circular section basis amongst all closed
 /// rational models; neighboring validator domains are untouched.
-pub(crate) fn certified_closed_variable_fillet(b: &BrepBodyV2, t: f64) -> Option<R<()>> {
+pub(in crate::brep::v2) fn closed_section_proof(
+    b: &BrepBodyV2,
+    t: f64,
+) -> Option<R<ClosedVariableSection>> {
     if b.shells.len() != 1 || b.shells[0].kind != ShellKind::Outer {
         return None;
     }
@@ -922,9 +940,21 @@ pub(crate) fn certified_closed_variable_fillet(b: &BrepBodyV2, t: f64) -> Option
         // shell has positive volume and correct reciprocal topology. The
         // actual skin (not the proxy) is independently verified.
         validate::validate(&skin_copy(b, f, &ids)?, t)?;
-        let proxy = surrogate(b, f, &ids, &net, t)?;
-        validate::validate(&proxy, t)
+        let chord = surrogate(b, f, &ids, &net, t)?;
+        validate::validate(&chord, t)?;
+        Ok(ClosedVariableSection {
+            chord,
+            curved_face: f.id.clone(),
+            sharp: net.sharp,
+            axes: [net.x, net.y, net.axis],
+            radii: net.radii,
+            length: net.length,
+        })
     })())
+}
+
+pub(crate) fn certified_closed_variable_fillet(b: &BrepBodyV2, t: f64) -> Option<R<()>> {
+    closed_section_proof(b, t).map(|proof| proof.map(|_| ()))
 }
 
 /// Obtain scaffold vertex identities from the reciprocal cap/side topology.
@@ -1144,57 +1174,50 @@ pub(crate) fn certified_section_moments(
     body: &BrepBodyV2,
     tolerance: f64,
 ) -> Option<R<crate::brep::v2::measure::SolidMoments>> {
-    let proof = certified_closed_variable_fillet(body, tolerance)?;
-    Some(proof.and_then(|()| section_moments_after_proof(body, tolerance)))
+    Some(closed_section_proof(body, tolerance)?.and_then(|proof| {
+        let mut local = proof.local_moments(tolerance)?;
+        local.centroid = body.placement.world_point(local.centroid)?;
+        Ok(local)
+    }))
 }
 
-/// The portion between the chord plane and the real boundary is restored
-/// analytically. Surface area and inertia are not implied by this receipt.
-fn section_moments_after_proof(
-    body: &BrepBodyV2,
-    tolerance: f64,
-) -> R<crate::brep::v2::measure::SolidMoments> {
-    let face = body
-        .faces
-        .iter()
-        .find(|f| matches!(&f.surface, Surface3D::NurbsSurface { .. }))
-        .ok_or_else(|| unsupported(OP, "no variable section face"))?;
-    let net = section_net(face)?;
-    let ring = face_ids(body, face)?;
-    let mut chord = surrogate(body, face, &ring, &net, tolerance)?;
-    chord.placement = RigidPlacement::try_from(Plane::xy())?;
-    let reference = crate::brep::v2::measure::measure_with_tolerance(&chord, tolerance)?;
-    let a = exact_dot(exact_add(net.sharp[0], -net.corners[0], OP)?, net.y, OP)?;
-    let b = exact_dot(exact_add(net.sharp[1], -net.corners[3], OP)?, net.y, OP)?;
-    let length = exact_dot(exact_add(net.sharp[1], -net.sharp[0], OP)?, net.axis, OP)?;
-    // At each station the restored lens is quarter disk minus the right
-    // triangle. Its area is (π/4−1/2)r², and each inward first moment is
-    // (π/4−2/3)r³ about the original sharp corner. Integrate a positive
-    // Bernstein form of r², v*r² and r³ over the unit rail interval.
-    let c_area = std::f64::consts::FRAC_PI_4 - 0.5;
-    let c_moment = std::f64::consts::FRAC_PI_4 - 2. / 3.;
-    let ab = a * b;
-    let mean2 = (a * a + ab + b * b) / 3.;
-    let mean3 = (a * a + b * b) * (a + b) / 4.;
-    let vmean2 = (a * a + 2. * ab + 3. * b * b) / 12.;
-    let restored = length * c_area * mean2;
-    let axial = length * length * c_area * vmean2;
-    let lateral = length * c_moment * mean3;
-    let volume = reference.volume + restored;
-    let centroid = reference.centroid
-        + ((net.sharp[0] - reference.centroid) * restored + net.axis * axial
-            - (net.x + net.y) * lateral)
-            * (1. / volume);
-    if !(restored.is_finite()
-        && restored > 0.
-        && volume.is_finite()
-        && volume > 0.
-        && xyz(centroid).iter().all(|p| p.is_finite()))
-    {
-        return Err(precision(OP));
+impl ClosedVariableSection {
+    /// Restore the analytic volume and first moments missing in the chord proxy.
+    pub(in crate::brep::v2) fn local_moments(
+        &self,
+        tolerance: f64,
+    ) -> R<crate::brep::v2::measure::SolidMoments> {
+        let mut chord = self.chord.clone();
+        chord.placement = RigidPlacement::try_from(Plane::xy())?;
+        let reference = crate::brep::v2::measure::measure_with_tolerance(&chord, tolerance)?;
+        let [a, b] = self.radii;
+        let [x, y, axis] = self.axes;
+        let length = self.length;
+        // At each station the restored lens is quarter disk minus the right
+        // triangle. Its area is (π/4−1/2)r², and each inward first moment is
+        // (π/4−2/3)r³ about the original sharp corner. Integrate a positive
+        // Bernstein form of r², v*r² and r³ over the unit rail interval.
+        let c_area = std::f64::consts::FRAC_PI_4 - 0.5;
+        let c_moment = std::f64::consts::FRAC_PI_4 - 2. / 3.;
+        let ab = a * b;
+        let mean2 = (a * a + ab + b * b) / 3.;
+        let mean3 = (a * a + b * b) * (a + b) / 4.;
+        let vmean2 = (a * a + 2. * ab + 3. * b * b) / 12.;
+        let restored = length * c_area * mean2;
+        let axial = length * length * c_area * vmean2;
+        let lateral = length * c_moment * mean3;
+        let volume = reference.volume + restored;
+        let centroid = reference.centroid
+            + ((self.sharp[0] - reference.centroid) * restored + axis * axial - (x + y) * lateral)
+                * (1. / volume);
+        if !(restored.is_finite()
+            && restored > 0.
+            && volume.is_finite()
+            && volume > 0.
+            && xyz(centroid).iter().all(|p| p.is_finite()))
+        {
+            return Err(precision(OP));
+        }
+        Ok(crate::brep::v2::measure::SolidMoments { volume, centroid })
     }
-    Ok(crate::brep::v2::measure::SolidMoments {
-        volume,
-        centroid: body.placement.world_point(centroid)?,
-    })
 }

@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react";
 
 export const AssetZh = createContext(true);
-const en: Record<string, string> = {
+const en: Record<string, string> = Object.assign(Object.create(null), {
   "Reed · 餐椅": "Reed · Dining chair",
   "Frame · 餐桌": "Frame · Dining table",
   "Halo · 落地灯": "Halo · Floor lamp",
@@ -27,8 +27,9 @@ const en: Record<string, string> = {
   请点击可见的建筑表面: "Click a visible building surface",
   材质: "Material",
   "GLB 转换失败": "GLB conversion failed",
-};
+} as Record<string, string>);
 export function localized(value: string, zh: boolean) {
+  if (typeof value !== "string") return value as any;
   if (zh) return value;
   for (const [key, label] of Object.entries(en)) {
     if (value === key) return label;
@@ -36,7 +37,7 @@ export function localized(value: string, zh: boolean) {
   }
   return value;
 }
-const errors: Record<string, string> = {
+const errors: Record<string, string> = Object.assign(Object.create(null), {
   "GLB 2.0 required": "请选择 GLB 2.0 文件",
   "Empty GLB": "GLB 文件为空",
   "Static GLB required": "仅支持静态 GLB 模型",
@@ -45,13 +46,15 @@ const errors: Record<string, string> = {
   "Asset checksum mismatch": "资产校验失败",
   "empty or invalid mesh": "网格为空或无效",
   "cyclic or oversized assembly": "装配体循环引用或规模过大",
-};
+} as Record<string, string>);
 export function assetMessage(message: string, zh: boolean) {
+  if (typeof message !== "string") return message as any;
   return message
     .split(" · ")
     .map((part) => {
       const value = part.replace(/^Error: /, "");
-      return zh ? (errors[value] ?? value) : localized(value, false);
+      const translated = Object.prototype.hasOwnProperty.call(errors, value) ? errors[value] : undefined;
+      return zh ? (translated ?? value) : localized(value, false);
     })
     .join(" · ");
 }

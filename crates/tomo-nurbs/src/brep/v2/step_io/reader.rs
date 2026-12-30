@@ -761,16 +761,22 @@ pub(super) fn read_step_data(d: Data) -> R<BrepBodyV2> {
         body=cardinal_portal_mm::into_metric(&body)?;
     }
     if let Some((id, profile)) = flipped {
-        let convex = matches!(profile, sealed_box_void_plan::SealedVoidProfile::Convex);
-        void_orientation::orient_planar_void(&mut body, &id, convex)?;
+        use sealed_box_void_plan::SealedVoidProfile;
         match profile {
-            sealed_box_void_plan::SealedVoidProfile::Convex => {
+            SealedVoidProfile::NestedLinePrism => {
+                void_orientation::orient_nested_prism_void(&mut body, &id)?;
+                nested_line_prism_void::certify_native(&body)?;
+            }
+            SealedVoidProfile::Convex => {
+                void_orientation::orient_planar_void(&mut body, &id, true)?;
                 convex_void::certify_native(&body)?;
             }
-            sealed_box_void_plan::SealedVoidProfile::Rectangular => {
+            SealedVoidProfile::Rectangular => {
+                void_orientation::orient_planar_void(&mut body, &id, false)?;
                 sealed_box_void_writer::certify_native_box_void(&body)?;
             }
-            sealed_box_void_plan::SealedVoidProfile::OrthogonalU => {
+            SealedVoidProfile::OrthogonalU => {
+                void_orientation::orient_planar_void(&mut body, &id, false)?;
                 sealed_u_void_writer::certify_native_u_void(&body)?;
             }
         }

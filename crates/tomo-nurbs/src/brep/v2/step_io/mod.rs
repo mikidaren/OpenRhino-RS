@@ -23,6 +23,8 @@ mod revolution;
 mod sealed_box_void_writer;
 #[path = "../step_sealed_u_void_writer.rs"]
 mod sealed_u_void_writer;
+#[path = "../step_nested_line_prism_void.rs"]
+mod nested_line_prism_void;
 
 #[path = "../step_charted_solid.rs"]
 mod charted_solid;

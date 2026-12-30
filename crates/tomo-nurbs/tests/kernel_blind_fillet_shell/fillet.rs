@@ -322,23 +322,18 @@ fn check_topology(b: &BrepBodyV2, witness: SurfaceWitness) -> Result<(), String>
 }
 
 fn readback(b: &BrepBodyV2, variable: bool) -> Result<Mass, String> {
-    match measure(b) {
-        Ok(m) => Ok(Mass {
-            volume: m.volume,
-            area: m.area,
-            centroid: m.centroid,
-        }),
-        Err(_) if variable => {
-            let m = volume_centroid(b, TOL).map_err(|e| e.to_string())?;
-            let area = actual_geometry::variable_area(b)?;
-            Ok(Mass {
-                volume: m.volume,
-                area,
-                centroid: m.centroid,
-            })
+    let m = measure(b).map_err(|e| e.to_string())?;
+    if variable {
+        let old = volume_centroid(b, TOL).map_err(|e| e.to_string())?;
+        let area = actual_geometry::variable_area(b)?;
+        if (m.area - area).abs() > 2e-9 * area.max(1.)
+            || (m.volume - old.volume).abs() > 1e-10 * old.volume.max(1.)
+            || m.centroid.distance(old.centroid) > 1e-9
+        {
+            return Err("native variable mass disagrees with the actual tensor area or existing moments".into());
         }
-        Err(e) => Err(e.to_string()),
     }
+    Ok(Mass { volume: m.volume, area: m.area, centroid: m.centroid })
 }
 
 fn compare_mass(m: Mass, expected: Mass, pose: RigidPlacement) -> Result<Mass, String> {
@@ -690,8 +685,10 @@ fn native_straight_owned_chain_round_and_bevel() {
             });
         }
     }
+    let bevel_accepted = bevel_count.accepted;
     report("fillet_straight_chain", SEED, round_count);
     report("chamfer_straight_chain", SEED, bevel_count);
+    assert_eq!(bevel_accepted, CASES, "all authored three-span bevels must succeed");
 }
 
 #[test]
@@ -957,6 +954,8 @@ fn native_scale1d_and_slanted_extrusion_oblique_rails() {
         }
     }
     for (label, c) in labels.into_iter().zip(counts) {
+        let accepted = c.accepted;
         report(label, SEED, c);
+        assert_eq!(accepted, CASES, "{label}: all legal slanted or scaled source rails must close");
     }
 }

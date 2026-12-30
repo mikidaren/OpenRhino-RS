@@ -9,6 +9,9 @@ use crate::brep::v2::{
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "edge_chamfer_segmented.rs"]
+mod segmented;
+
 type ResultV2<T> = Result<T, BrepV2Error>;
 
 fn unsupported(op: &'static str, reason: &'static str) -> BrepV2Error {
@@ -347,12 +350,19 @@ fn bevel_plane(body:&BrepBodyV2, edge:&EdgeId, setback:f64, tolerance:f64)->Resu
     let other = unit(n2 * c - n1, OP)?;
     let origin = start + tangent * setback;
     let outward = unit(n1 + n2, OP)?;
-    let cut = Plane {
+    let mut cut = Plane {
         origin,
         x_axis: axis,
         y_axis: unit(outward.cross(axis), OP)?,
         normal: outward,
     };
+    if RigidPlacement::try_from(cut).is_err() {
+        // The authored rail can carry subtraction roundoff in a baked
+        // extrusion datum. Correct only the in-plane reference direction;
+        // neither the actual cut normal nor the setback origin moves.
+        cut.x_axis = unit(cut.y_axis.cross(cut.normal), OP)?;
+        RigidPlacement::try_from(cut)?;
+    }
     // Bound cancellation before using the computed tangent feet or signed
     // distances. A large placement is harmless; a large *body chart* may
     // not resolve the requested width. Fail, rather than moving the edge.
@@ -404,6 +414,12 @@ pub fn chamfer_edges(body:&BrepBodyV2,members:&[(EdgeId,f64,FaceId)],tolerance:f
         ends.extend([rail.start.clone(),rail.end.clone()]);
         planes.push((face.clone(),bevel_plane(body,id,*setback,tolerance)?));
     }
+    let run = segmented::detect(body, &selected, members, tolerance);
+    if let Some(run) = &run {
+        // All rails carry the same true cut. Perform it once, then give
+        // each original rail its actual bevel face and boundary subspans.
+        planes.retain(|(face, _)| face == run.first_face());
+    }
     // Deterministic original support order, independently of click order.
     planes.sort_by(|a,b|a.0.cmp(&b.0));
     let mut kept=body.clone();
@@ -439,6 +455,15 @@ pub fn chamfer_edges(body:&BrepBodyV2,members:&[(EdgeId,f64,FaceId)],tolerance:f
         retired.extend(past.difference(&present).cloned());
         kept=next;
     }
+    let splits = if let Some(run) = &run {
+        let splits = segmented::partition(&mut kept, run)?;
+        if !topology_ids(&kept).is_disjoint(&retired) {
+            return Err(ill(OP, "retired staged topology cannot reappear"));
+        }
+        splits
+    } else {
+        Vec::new()
+    };
     let retained:BTreeMap<_,_>=kept.vertices.iter().map(|v|(&v.id,v.position)).collect();
     if body.vertices.iter().any(|v|if ends.contains(&v.id){retained.contains_key(&v.id)}else{retained.get(&v.id)!=Some(&v.position)})
         || kept.edges.iter().any(|e|selected.contains(&e.id))
@@ -447,7 +472,8 @@ pub fn chamfer_edges(body:&BrepBodyV2,members:&[(EdgeId,f64,FaceId)],tolerance:f
         return Err(unsupported(OP,"setbacks overlap or remove unrelated support/vertices"));
     }
     validate::validate(&kept,tolerance)?;
-    let evolution=lineage(body,&kept);
+    let mut evolution=lineage(body,&kept);
+    segmented::attach_lineage(&mut evolution, splits);
     Ok(EditedBody{body:kept,evolution})
 }
 
