@@ -293,6 +293,9 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         // lattice. The display is derived only after full body validation.
         return spherical_seam::display(body, tol);
     }
+    if super::boolean::height_partition::candidate(body) {
+        return height_partition_display::display(body, tol);
+    }
     if super::validate::closed_graph_candidate(body) { return curved_graph_display::display(body,tol); }
     if let Some(display) = variable_fillet_display::display(body, tol) {
         return display;
@@ -2278,6 +2281,9 @@ mod oblique_cylinder_display;
 
 #[path = "tessellate_curved_graph.rs"]
 mod curved_graph_display;
+
+#[path = "tessellate_height_partition.rs"]
+mod height_partition_display;
 
 // Common angular stations are evaluated on each exact mitre conic exactly
 // once and shared by its two owning rolling faces.

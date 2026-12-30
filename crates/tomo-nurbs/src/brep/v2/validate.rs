@@ -928,6 +928,18 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         if let [i] = roofs.as_slice() {
             return height_graph(b, &a, *i, t);
         }
+        // A low-degree authored graph can be genuinely curved (e.g.
+        // a 2×2 Sweep2 saddle). Admit it only on the same closed-roof
+        // proof. A different low-degree family still reaches its
+        // existing affine certificate instead of inheriting this proof's
+        // narrower roof constraints.
+        if super::boolean::height_partition::canonical_stock_hint(b, t) {
+            if let Some(i) = b.faces.iter().position(|f| matches!(f.surface, Surface3D::NurbsSurface { .. })) {
+                if height_graph(b, &a, i, t).is_ok() {
+                    return Ok(());
+                }
+            }
+        }
         return affine_nurbs_certificate(b, &a, t);
     }
     check_edges(b, &a, t)?;
