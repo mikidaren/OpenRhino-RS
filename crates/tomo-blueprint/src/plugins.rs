@@ -230,6 +230,7 @@ pub fn urban_microclimate_plugin() -> PluginManifest {
             "SolarRadiation".to_string(),
             "WindCanyon".to_string(),
             "SolarCourtyard".to_string(),
+            "ViewFactors".to_string(),
         ],
         enabled_by_default: true,
     }
@@ -670,7 +671,8 @@ mod tests {
             vec![
                 "SolarRadiation".to_string(),
                 "WindCanyon".to_string(),
-                "SolarCourtyard".to_string()
+                "SolarCourtyard".to_string(),
+                "ViewFactors".to_string()
             ]
         );
     }

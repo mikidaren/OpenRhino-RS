@@ -1,0 +1,62 @@
+import type { PluginCommand, PluginCommandHandler } from "./sdk";
+import type { ParameterSchema } from "./parameters";
+
+export const factorFields: ParameterSchema = {
+  Width: { type: "number", default: 100, min: 0.001 },
+  Depth: { type: "number", default: 80, min: 0.001 },
+  OriginX: { type: "number", default: 0 },
+  OriginY: { type: "number", default: 0 },
+  Height: { type: "number", default: 1.5 },
+  Cols: { type: "number", default: 20, min: 1, max: 512 },
+  Rows: { type: "number", default: 16, min: 1, max: 512 },
+  Samples: { type: "number", default: 1024, min: 1, max: 65536 },
+  VegetationLayer: { type: "string", default: "Vegetation" },
+  GroundLayer: { type: "string", default: "Ground" },
+  Metric: { type: "string", choices: ["SVF", "GVI"], default: "SVF" },
+};
+
+const run: PluginCommandHandler = async ({ host, parameters: p, report }) => {
+  const width = Number(p.Width), depth = Number(p.Depth), z = Number(p.Height);
+  const x = Number(p.OriginX), y = Number(p.OriginY);
+  const cols = Number(p.Cols), rows = Number(p.Rows), samples = Number(p.Samples);
+  if (![cols, rows, samples].every(Number.isInteger)) throw new Error("Cols, Rows, Samples 必须是整数");
+  if (p.VegetationLayer === p.GroundLayer) throw new Error("植被、地面图层必须不同");
+  const scene = host.readScene();
+  const meshes = scene.meshes.filter(m => !m.heatmapMeta);
+  const probes = new Float32Array(rows * cols * 6);
+  for (let i = 0; i < rows * cols; i++) {
+    probes.set([x + (i % cols + 0.5) * width / cols, y + (Math.floor(i / cols) + 0.5) * depth / rows, z, 0, 0, 1], i * 6);
+  }
+  const { factors } = await host.solveScene(meshes, {
+    probes, samples, classes: meshes.map(m => m.layer === p.VegetationLayer ? "vegetation"
+      : m.layer === p.GroundLayer ? "ground" : "building"),
+  });
+  if (factors?.length !== rows * cols * 8) throw new Error("Incomplete view factors");
+  const data = Array.from({ length: rows * cols }, (_, i) => ({
+    x: probes[6*i], y: probes[6*i+1], z: probes[6*i+2],
+    SVF: factors[8*i], vegetation: factors[8*i+1], building: factors[8*i+2], ground: factors[8*i+3],
+    skySphere: factors[8*i+4], GVI: factors[8*i+5], buildingSphere: factors[8*i+6], groundSphere: factors[8*i+7],
+  }));
+  const metric = p.Metric === "GVI" ? "GVI" : "SVF";
+  const layer = "Microclimate::" + metric;
+  const { buildGridHeatmap } = await import("./urbanMicroclimatePlugin");
+  const mesh = buildGridHeatmap({ name: metric, layer, title: metric, unit: "1", width, depth, cols, rows,
+    values: data.map(row => row[metric]), turbo: false });
+  for (const point of mesh.positions) {
+    point[0] += x;
+    point[1] += y;
+    point[2] = z;
+  }
+  if (!host.publish([mesh], [], metric, layer)) throw new Error("Result geometry could not be committed");
+  report?.({ rows: data });
+  host.log("result", `ViewFactors: ${metric}, ${cols} × ${rows}, ${samples * 2} rays/probe, ${meshes.length} meshes`);
+  return true;
+};
+
+export const viewFactors: PluginCommand = {
+  fields: factorFields, schema: factorFields,
+  async handler(input) {
+    try { return await run(input); }
+    catch (error) { input.host.log("error", String(error)); return true; }
+  },
+};

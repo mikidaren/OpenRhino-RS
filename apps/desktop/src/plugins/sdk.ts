@@ -70,6 +70,7 @@ export interface PluginManifest {
 export interface PluginHostApi extends Pick<PluginCommandContext,
   "allMeshesNow" | "finishCreatedMesh" | "finishCreatedCurve" | "log"> {
   readScene(): PluginScene;
+  solveScene: typeof import("./science").solveScene;
   /** Publish all result geometry in a single document transaction. */
   publish(meshes: TriMeshData[], curves: CurveData[], label: string, resultLayer?: string): boolean;
 }
