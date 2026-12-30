@@ -33,6 +33,7 @@ function readEncodingHeader(bytes: Uint8Array) {
 }
 
 export function decodeDxfImport(bytes: Uint8Array): string {
+  if (!bytes) throw Error(DXF_ENCODING_ERROR);
   let utf8: string | undefined;
   try { utf8 = new TextDecoder("utf-8", {fatal:true}).decode(bytes); }
   catch { /* Legacy decoding requires explicit format evidence below. */ }

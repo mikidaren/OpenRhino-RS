@@ -28,6 +28,12 @@ function mix(a: V, b: V, t: number): V {
   ];
 }
 function cross(a: Vertex, b: Vertex) {
+  if (
+    !Number.isFinite(a.z) ||
+    !Number.isFinite(b.z) ||
+    a.z === b.z
+  )
+    return undefined;
   const t = a.z / (a.z - b.z);
   const n = mix(a.n, b.n, t),
     length = Math.hypot(...n) || 1;
@@ -50,6 +56,7 @@ export function clipBody(
     (flip ? -1 : 1) *
     (origin[axis] - height + p[0] * x[axis] + p[1] * y[axis] + p[2] * z[axis]);
   const ds = c.positions.map(distance);
+  if (ds.some((d) => !Number.isFinite(d))) return;
   if (ds.every((d) => d <= 0)) return c;
   if (ds.every((d) => d > 0)) return;
   const positions: V[] = [],
@@ -67,7 +74,10 @@ export function clipBody(
       const a = triangle[k],
         b = triangle[(k + 1) % 3];
       if (a.z <= 0) polygon.push(a);
-      if (a.z * b.z < 0) polygon.push(cross(a, b));
+      if (a.z * b.z < 0) {
+        const c = cross(a, b);
+        if (c) polygon.push(c);
+      }
     }
     if (polygon.length < 3) continue;
     const start = positions.length;
@@ -87,9 +97,11 @@ export function clipBody(
       u = distance(a),
       v = distance(b);
     if (u > 0 && v > 0) continue;
+    if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
+    const t = u === v ? 0 : u / (u - v);
     edges.push(
-      u <= 0 ? a : mix(a, b, u / (u - v)),
-      v <= 0 ? b : mix(a, b, u / (u - v)),
+      u <= 0 ? a : mix(a, b, t),
+      v <= 0 ? b : mix(a, b, t),
     );
     edgeSegmentIds.push(c.edgeSegmentIds[i / 2]);
   }

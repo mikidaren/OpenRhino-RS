@@ -6,24 +6,50 @@ import { finishSide, finishBytes } from "../materials/placement";
 const pixels = new WeakMap<T.Source, ImageData>();
 let canvas: HTMLCanvasElement | undefined;
 function readMap(map: T.Texture) {
+  if (!map || !map.source) return;
   let data = pixels.get(map.source);
   if (!data) {
-    canvas ??= document.createElement("canvas");
+    try {
+      canvas ??= document.createElement("canvas");
+    } catch {
+      return;
+    }
+    if (!canvas) return;
     canvas.width = canvas.height = finishSide;
-    const context = canvas.getContext("2d", { willReadFrequently: true })!;
-    context.drawImage(map.image, 0, 0, finishSide, finishSide);
-    data = context.getImageData(0, 0, finishSide, finishSide);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    try {
+      context.drawImage(map.image, 0, 0, finishSide, finishSide);
+      data = context.getImageData(0, 0, finishSide, finishSide);
+    } catch {
+      data = new ImageData(finishSide, finishSide);
+    }
     pixels.set(map.source, data);
   }
   return data;
 }
 
+function materialOf(material: unknown): T.MeshStandardMaterial | undefined {
+  if (Array.isArray(material)) material = material.find((m) => m && typeof m === "object") ?? material[0];
+  if (!material || typeof material !== "object") return;
+  return material as T.MeshStandardMaterial;
+}
+
 export function textureCoordinates(mesh: T.Mesh, material: T.MeshStandardMaterial) {
-  const map = material.map;
+  const m = materialOf(material);
+  if (!m || !mesh?.geometry?.attributes) return;
+  const map = m.map;
   if (!map) return;
-  const uv = mesh.geometry.attributes[map.channel ? "uv" + map.channel : "uv"];
+  const channel = Number.isFinite(map.channel) ? map.channel : 0;
+  const attrName = channel ? "uv" + channel : "uv";
+  const uv = mesh.geometry.attributes[attrName];
   if (!uv) return;
-  if (map.matrixAutoUpdate) map.updateMatrix();
+  try {
+    if (map.matrixAutoUpdate) map.updateMatrix();
+  } catch {
+    // keep going with the existing matrix
+  }
+  if (!map.matrix) return { map, uv, matrix: new T.Matrix3() };
   return { map, uv, matrix: map.matrix };
 }
 
@@ -41,6 +67,7 @@ export class AssetLayers {
   }
 
   add(map: T.Texture) {
+    if (!map || !map.source) return -1;
     let index = this.current.get(map.source);
     if (index === undefined) {
       readMap(map);
@@ -53,8 +80,12 @@ export class AssetLayers {
   finish() {
     const sources = [...this.current.keys()];
     if (sources.length !== this.previous.length || sources.some((source, i) => source !== this.previous[i])) {
-      this.rgba = new Uint8Array(sources.length * finishBytes);
-      sources.forEach((source, i) => this.rgba.set(pixels.get(source)!.data, i * finishBytes));
+      const rgba = new Uint8Array(sources.length * finishBytes);
+      sources.forEach((source, i) => {
+        const data = pixels.get(source);
+        if (data?.data) rgba.set(data.data, i * finishBytes);
+      });
+      this.rgba = rgba;
       this.previous = sources;
     }
     return this.rgba;
@@ -62,8 +93,37 @@ export class AssetLayers {
 }
 
 export function vertexTint(mesh: T.Mesh, m: T.MeshStandardMaterial) {
-  const colors = m.vertexColors && mesh.geometry.attributes.color;
+  const material = materialOf(m);
+  if (!material || !mesh?.geometry?.attributes) return;
+  const colors = material.vertexColors && mesh.geometry.attributes.color;
   if (!colors) return;
   const result = new T.Color();
-  return (index: number, base: T.Color) => result.fromBufferAttribute(colors, index).multiply(base);
+  const safeColor = (value: unknown, fallback: T.Color) => {
+    if (value instanceof T.Color) {
+      return [value.r, value.g, value.b].every(Number.isFinite) ? value.clone() : fallback.clone();
+    }
+    try {
+      const c = new T.Color(value as any);
+      return [c.r, c.g, c.b].every(Number.isFinite) ? c : fallback.clone();
+    } catch {
+      return fallback.clone();
+    }
+  };
+  return (index: number, base: T.Color) => {
+    const fallback = new T.Color(1, 1, 1);
+    const safeBase = safeColor(base, fallback);
+    if (!Number.isInteger(index) || index < 0 || index >= (colors.count ?? 0)) {
+      return safeBase;
+    }
+    let color: T.Color;
+    try {
+      color = result.fromBufferAttribute(colors, index).clone();
+    } catch {
+      return safeBase;
+    }
+    if (![color.r, color.g, color.b].every(Number.isFinite)) {
+      return safeBase;
+    }
+    return color.multiply(safeBase);
+  };
 }

@@ -5,13 +5,30 @@ const cross = (a: P, b: P, c: P) =>
   (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 const mm = (n: number) => +(n * 1000).toFixed(3);
 const xml = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 // Clip each edge in barycentric coordinates against nearer triangles.
 // Only projected edges need this pass, never the interactive cut.
 function visibility(parts: Panel[]) {
   const tiles = new Map<string, Set<P[]>>(),
     large = new Set<P[]>();
   function scan(pts: P[], visit: (key: string) => void) {
+    if (
+      !Array.isArray(pts) ||
+      pts.length < 2 ||
+      pts.some(
+        (p) =>
+          !Array.isArray(p) ||
+          p.length < 2 ||
+          !Number.isFinite(p[0]) ||
+          !Number.isFinite(p[1]),
+      )
+    )
+      return false;
     const x = pts.map((p) => Math.floor(p[0] / 2)),
       y = pts.map((p) => Math.floor(p[1] / 2));
     const x0 = Math.min(...x),
@@ -97,7 +114,10 @@ export function drawing(
     Y = -Infinity;
   const lines: string[] = [];
   const path = (pts: P[], closed: boolean, layer: string) => {
+    if (!Array.isArray(pts) || pts.length < (closed ? 3 : 2)) return "";
     const coords = pts.map((p) => [mm(p[0]), mm(p[1])]);
+    if (coords.some(([a, b]) => !Number.isFinite(a) || !Number.isFinite(b)))
+      return "";
     const id =
       layer +
       coords
@@ -159,7 +179,19 @@ export function drawing(
           '" fill-rule="evenodd" stroke-width="12" d="' +
           bold +
           '"/>';
-      for (const [a, b, c] of p.faces)
+      for (const [a, b, c] of p.faces) {
+        for (const v of [a, b, c]) {
+          const vx = mm(v.x),
+            vy = mm(v.y);
+          if (Number.isFinite(vx)) {
+            x = Math.min(x, vx);
+            X = Math.max(X, vx);
+          }
+          if (Number.isFinite(vy)) {
+            y = Math.min(y, -vy);
+            Y = Math.max(Y, -vy);
+          }
+        }
         lines.push(
           "0",
           "SOLID",
@@ -180,10 +212,11 @@ export function drawing(
             "0",
           ]),
         );
+      }
     }
-    return '<g id="' + layer + '">' + body + "</g>";
+    return '<g id="' + xml(layer) + '">' + body + "</g>";
   });
-  if (!Number.isFinite(x)) return "";
+  if (![x, y, X, Y].every(Number.isFinite)) return "";
   const heading = title.replace(/[\r\n]/g, " ");
   if (format === "dxf")
     return [

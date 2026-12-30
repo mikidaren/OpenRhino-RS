@@ -130,17 +130,24 @@ export function closedLineLoops(lines: readonly ModelLineEvidence[]): ClosedLine
   const scopes=new Map<string,Map<number,Scope>>();
   const idCounts=new Map<string,number>();
   for (const line of lines) {
-    idCounts.set(line.id,(idCounts.get(line.id) ?? 0)+1);
-    const elevation=line.start[2]===0 ? 0 : line.start[2];
-    if (!line.id.trim() || !line.layer || line.end[2]!==elevation ||
-        !line.start.every(Number.isFinite) || !line.end.every(Number.isFinite)) {
+    if (!line || typeof line !== "object" || typeof (line as { id?: unknown }).id !== "string" ||
+        typeof (line as { layer?: unknown }).layer !== "string" || !(line as { layer: string }).layer ||
+        !Array.isArray((line as { start?: unknown }).start) || !Array.isArray((line as { end?: unknown }).end) ||
+        (line as { start: readonly unknown[] }).start.length < 3 || (line as { end: readonly unknown[] }).end.length < 3) {
       report.ineligibleLines++;
       continue;
     }
-    let layer=scopes.get(line.layer);
-    if (!layer) scopes.set(line.layer,layer=new Map());
+    const l = line as ModelLineEvidence;
+    idCounts.set(l.id,(idCounts.get(l.id) ?? 0)+1);
+    const elevation=l.start[2]===0 ? 0 : l.start[2];
+    if (!l.id.trim() || !l.layer || !l.start.every(Number.isFinite) || !l.end.every(Number.isFinite) || l.end[2]!==elevation) {
+      report.ineligibleLines++;
+      continue;
+    }
+    let layer=scopes.get(l.layer);
+    if (!layer) scopes.set(l.layer,layer=new Map());
     let scope=layer.get(elevation);
-    if (!scope) layer.set(elevation,scope={layer:line.layer,elevation,vertices:new Map(),edges:[],overLimit:false});
+    if (!scope) layer.set(elevation,scope={layer:l.layer,elevation,vertices:new Map(),edges:[],overLimit:false});
     if (scope.overLimit) continue;
     if (scope.edges.length===MAX_LOOP_SCOPE_LINES) {
       // Refuse the whole scope and release its partial graph. An omitted
@@ -156,12 +163,12 @@ export function closedLineLoops(lines: readonly ModelLineEvidence[]): ClosedLine
       if (!v) scope.vertices.set(key,v={point:[p[0]||0,p[1]||0,elevation],edges:[]});
       return v;
     };
-    let a=vertex(line.start),b=vertex(line.end);
+    let a=vertex(l.start),b=vertex(l.end);
     if (pointOrder(a.point,b.point)>0) [a,b]=[b,a];
-    const edge={...box(a.point,b.point),id:line.id,a,b,seen:false};
+    const edge={...box(a.point,b.point),id:l.id,a,b,seen:false};
     scope.edges.push(edge);
     a.edges.push(edge);
-    b.edges.push(edge);
+    if (b !== a) b.edges.push(edge);
   }
 
   for (const elevations of scopes.values()) for (const scope of elevations.values()) {
@@ -198,7 +205,8 @@ export function closedLineLoops(lines: readonly ModelLineEvidence[]): ClosedLine
         points.push(vertex.point);
         orderedEdges.push(next);
         vertex=across(next,vertex);
-        next=vertex.edges[0]===next ? vertex.edges[1] : vertex.edges[0];
+        const other = vertex.edges.find((e) => e !== next);
+        next = other ?? vertex.edges[0];
       } while (vertex!==first && points.length<component.length);
       if (vertex!==first || points.length!==component.length) { report.rejected.topology++; continue; }
 

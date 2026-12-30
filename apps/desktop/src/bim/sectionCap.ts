@@ -77,18 +77,25 @@ function inside(p: Vector2, r: Vector2[]) {
   return hit;
 }
 export function triangulate(rings: Vector2[][]) {
-  const depths = rings.map(
-    (r) => rings.filter((s) => s !== r && inside(r[0], s)).length,
+  const safe = (rings ?? []).filter(
+    (r) => Array.isArray(r) && r.length >= 3,
   );
-  return rings.flatMap((r, i) => {
+  const depths = safe.map(
+    (r) => safe.filter((s) => s !== r && inside(r[0], s)).length,
+  );
+  return safe.flatMap((r, i) => {
     if (depths[i] % 2) return [];
-    const holes = rings.filter(
+    const holes = safe.filter(
         (s, j) => depths[j] === depths[i] + 1 && inside(s[0], r),
       ),
       points = [r, ...holes].flat();
-    return ShapeUtils.triangulateShape(r, holes).map((t) =>
-      t.map((k) => points[k]),
-    );
+    try {
+      return ShapeUtils.triangulateShape(r, holes).map((t) =>
+        t.map((k) => points[k]),
+      );
+    } catch {
+      return [];
+    }
   });
 }
 // Keep depth positive towards the viewer, independent of the cut axis.
@@ -101,12 +108,23 @@ export function panels(
   const result: Panel[] = [],
     d = "xyz".indexOf(plane.axis),
     sign = plane.flip ? -1 : 1;
+  if (d < 0 || !Number.isFinite(plane.position)) return result;
   for (const item of items) {
     const src = item.cache;
     if (!src || hidden.has(item.objectId)) continue;
     const c = clipBody(src, plane.position, plane.axis, plane.flip);
     if (!c || (!drawing && c === src)) continue;
     const { origin: o, x_axis: x, y_axis: y, normal: z } = c.placement;
+    if (
+      !o ||
+      !x ||
+      !y ||
+      !z ||
+      ![o.x, o.y, o.z, x.x, x.y, x.z, y.x, y.y, y.z, z.x, z.y, z.z].every(
+        Number.isFinite,
+      )
+    )
+      continue;
     function project([a, b, h]: readonly number[]): Point {
       const w = [
         o.x + a * x.x + b * y.x + h * z.x,
@@ -170,6 +188,7 @@ export function caps(parts: Panel[], plane: Plane, light: boolean) {
     ink = make("bim:outline", [15, 16, 17]);
   const sign = plane.flip ? -1 : 1;
   function add(m: TriMeshData, vs: Vector2[], lift = 0) {
+    if (!Array.isArray(vs) || vs.length < 3) return;
     const n = m.positions.length;
     for (const { x, y } of vs) {
       const h = plane.position + lift * sign,

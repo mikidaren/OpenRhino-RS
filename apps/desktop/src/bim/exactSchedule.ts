@@ -18,24 +18,34 @@ export type Quantity = {
 };
 export type Measures = Map<string, Quantity>;
 function value(m: QuantityMetric) {
+  if (!m || typeof m !== "object") return;
   if (Number.isFinite(m.value)) return m.value;
-  if (m.lower != null && m.upper != null) return (m.lower + m.upper) / 2;
+  if (typeof m.lower === "number" && typeof m.upper === "number" && Number.isFinite(m.lower) && Number.isFinite(m.upper))
+    return (m.lower + m.upper) / 2;
 }
 function exact(m: QuantityMetric) {
+  if (!m || typeof m !== "object") return false;
   return (
     m.method === "analytic_numeric" ||
     (m.method === "certified_interval" &&
-      m.lower != null &&
-      m.upper != null &&
+      typeof m.lower === "number" &&
+      typeof m.upper === "number" &&
+      Number.isFinite(m.lower) &&
+      Number.isFinite(m.upper) &&
       Math.abs(m.upper - m.lower) < 1e-9)
   );
 }
 export function aggregate(rows: QuantityRow[]) {
   const map: Measures = new Map();
-  for (const row of rows) {
-    if (row.kind !== "body") continue;
-    const id = row.instancePath[0] ?? row.entityId ?? row.rootId;
-    const { areaM2: a, volumeM3: v } = row.metrics;
+  const list = Array.isArray(rows) ? rows : [];
+  for (const row of list) {
+    if (!row || row.kind !== "body") continue;
+    const instancePath = Array.isArray(row.instancePath) ? row.instancePath : [];
+    const id = instancePath[0] ?? row.entityId ?? row.rootId;
+    if (id == null) continue;
+    const metrics = row.metrics ?? {};
+    const a = metrics.areaM2;
+    const v = metrics.volumeM3;
     const q = map.get(id) ?? {
       area: 0,
       volume: 0,
@@ -47,8 +57,8 @@ export function aggregate(rows: QuantityRow[]) {
     q.area = q.area != null && area != null ? q.area + area : undefined;
     q.volume =
       q.volume != null && volume != null ? q.volume + volume : undefined;
-    q.areaExact &&= exact(a);
-    q.volumeExact &&= exact(v);
+    if (a) q.areaExact &&= exact(a);
+    if (v) q.volumeExact &&= exact(v);
     map.set(id, q);
   }
   return map;
@@ -62,7 +72,7 @@ export function useQuantities({ session, view }: Source) {
     async function load(session: ExactExchangeScope, view: KernelReadLeaseV2) {
       const report = await readQuantities(session, view);
       if (!report || !live) return new Map();
-      const map = aggregate(report.rows);
+      const map = aggregate(Array.isArray(report.rows) ? report.rows : []);
       // Limit outstanding worker messages. Abandon a stale tab or revision.
       const ids = Array.from(
         new Set(
