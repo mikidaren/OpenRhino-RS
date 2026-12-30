@@ -272,6 +272,7 @@ struct LocatorReader<'a, 'b> {
     offset: usize,
     limit: usize,
     visited: usize,
+    expansion_mode: ExpansionMode,
     eligible: usize,
     omissions: usize,
     active: BTreeSet<String>,
@@ -279,11 +280,13 @@ struct LocatorReader<'a, 'b> {
 }
 
 impl LocatorReader<'_, '_> {
-    fn emit(&mut self, row: DxfLabelLocator) {
+    fn emit(&mut self, row: DxfLabelLocator) -> P<()> {
         if self.eligible >= self.offset && self.page.len() < self.limit {
+            reserve_profile(&mut self.page, 1, "expanded source label locators")?;
             self.page.push(row);
         }
-        self.eligible += 1;
+        self.eligible = self.eligible.checked_add(1).ok_or(ExactDxfProfileError::Allocation("label count overflow"))?;
+        Ok(())
     }
 
     fn locator(
@@ -373,10 +376,8 @@ impl LocatorReader<'_, '_> {
     ) -> P<()> {
         let mut index = 0;
         while let Some((r, raw)) = records.get(index).copied() {
-            self.visited += 1;
-            if self.visited > CAP {
-                return Err(ExactDxfProfileError::Limit);
-            }
+            self.visited = self.visited.checked_add(1).ok_or(ExactDxfProfileError::Allocation("source visit count overflow"))?;
+            self.expansion_mode.check_count("locator visited source records", self.visited)?;
             index += 1;
             let kind = r.value;
             if !matches!(
@@ -399,7 +400,7 @@ impl LocatorReader<'_, '_> {
             };
             let mut record = self.locator(r, raw, &f, parent, parent_layer, path, binding);
             if kind != "INSERT" {
-                self.emit(record);
+                self.emit(record)?;
                 continue;
             }
             let effective_layer = record.effective_layer.clone();
@@ -458,7 +459,7 @@ impl LocatorReader<'_, '_> {
                 self.omissions += 1;
                 "definition_expansion_unavailable"
             });
-            self.emit(record);
+            self.emit(record)?;
             if let Some((_, next, container)) = sequence {
                 for (attr, a_raw) in records[index..next - 1].iter().copied() {
                     if let Ok(af) = entity_geometry_fields(a_raw) {
@@ -474,7 +475,7 @@ impl LocatorReader<'_, '_> {
                             Some("ordered_source_attribute_sequence"),
                         );
                         if container {item.source_attribute_sequence_owner_basis=Some("same_verified_block_record_owner");}
-                        self.emit(item);
+                        self.emit(item)?;
                     }
                 }
                 index = next;
@@ -515,14 +516,16 @@ pub fn inspect_dxf_label_locators_local(
 pub fn inspect_dxf_label_locators_evidence(
     source:&LocalDxfEvidence<'_>,policy:ExactDxfUnitPolicy,offset:usize,limit:usize,
 )->P<DxfLabelLocatorPage>{
-    let mut result=inspect_dxf_label_locators_local(source.source(),policy,offset,limit)?;
+    if !(1..=256).contains(&limit) { return Err(ExactDxfProfileError::Limit); }
+    let mut result=collect_dxf_label_locators_with_mode(source.source(),policy,offset,limit,ExpansionMode::Evidence)?;
     for row in &mut result.rows { source.mark(row); }
     Ok(result)
 }
 pub fn collect_all_dxf_label_locators_evidence(
     source:&LocalDxfEvidence<'_>,policy:ExactDxfUnitPolicy,
 )->P<DxfLabelLocatorPage>{
-    let mut result=collect_all_dxf_label_locators_local(source.source(),policy)?;
+    let mut result=collect_dxf_label_locators_with_mode(source.source(),policy,0,usize::MAX,ExpansionMode::Evidence)?;
+    result.page_limit = result.eligible.max(1);
     for row in &mut result.rows { source.mark(row); }
     Ok(result)
 }
@@ -553,20 +556,30 @@ fn collect_dxf_label_locators(
     offset: usize,
     limit: usize,
 ) -> P<DxfLabelLocatorPage> {
+    collect_dxf_label_locators_with_mode(source, policy, offset, limit, ExpansionMode::Strict)
+}
+
+fn collect_dxf_label_locators_with_mode(
+    source: &LocalDxfText<'_>, policy: ExactDxfUnitPolicy, offset: usize, limit: usize,
+    mode: ExpansionMode,
+) -> P<DxfLabelLocatorPage> {
     let text = source.text();
-    let lines: Vec<_> = text.lines().collect();
-    let pairs = profile_text_pairs(text)?;
+    let lines = framed_source_lines(text)?;
+    let pairs = profile_text_pairs_mode(text, mode)?;
     let sections = sections(&pairs)?;
-    collect_dxf_label_locators_framed(policy, offset, limit, &sections, &lines)
+    collect_dxf_label_locators_framed(policy, offset, limit, &sections, &lines, mode)
 }
 
 pub(super) fn collect_all_framed(
     policy: ExactDxfUnitPolicy,
     sections: &BTreeMap<&str, &[TextPair<'_>]>,
     lines: &[&str],
+    mode: ExpansionMode,
 ) -> P<DxfLabelLocatorPage> {
-    let result=collect_dxf_label_locators_framed(policy,0,CAP,sections,lines)?;
+    let limit = if mode.is_evidence() { usize::MAX } else { CAP };
+    let mut result=collect_dxf_label_locators_framed(policy,0,limit,sections,lines,mode)?;
     if result.next_offset.is_some() { return Err(ExactDxfProfileError::Limit); }
+    if limit == usize::MAX { result.page_limit = result.eligible.max(1); }
     Ok(result)
 }
 
@@ -576,6 +589,7 @@ fn collect_dxf_label_locators_framed(
     limit: usize,
     sections: &BTreeMap<&str, &[TextPair<'_>]>,
     lines: &[&str],
+    expansion_mode: ExpansionMode,
 ) -> P<DxfLabelLocatorPage> {
     let header = sections.get("HEADER").copied().unwrap_or_default();
     let source_insunits = document_insunits(header)?;
@@ -588,10 +602,12 @@ fn collect_dxf_label_locators_framed(
     };
     let scale = resolved_units.map(|u| u.to_meters_factor());
     // A raw source-unit placement needs no physical unit assumption.
-    let blocks = block_map(sections.get("BLOCKS").copied().unwrap_or_default(), 1.)?;
-    let roots = records(sections["ENTITIES"])?;
+    let row_limit = expansion_mode.source_record_limit();
+    let blocks = block_map_limited(sections.get("BLOCKS").copied().unwrap_or_default(), 1., row_limit)?;
+    let roots = records_limited(sections["ENTITIES"], row_limit)?;
     let owners=source_block_record_handles(sections.get("TABLES").copied().unwrap_or_default());
     let mut reader = LocatorReader {
+        expansion_mode,
         blocks: &blocks,
         lines,
         block_record_handles:&owners,

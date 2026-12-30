@@ -22,6 +22,42 @@ const CAP: usize = 400_000;
 pub const MAX_EXACT_DXF_SOURCE_BYTES: usize = 96 * 1024 * 1024;
 const BYTES: usize = MAX_EXACT_DXF_SOURCE_BYTES;
 const MAX_PROFILE_GROUPS: usize = CAP * 16;
+// Local evidence inspection has no fixed source record/curve/group budget.
+// Native editing retains the original limits. Both paths validate actual
+// geometry, nesting, input framing and allocation failures.
+#[derive(Clone, Copy)]
+enum ExpansionMode {
+    Strict,
+    Evidence,
+}
+
+impl ExpansionMode {
+    fn source_record_limit(self) -> usize {
+        match self { Self::Strict => CAP, Self::Evidence => usize::MAX }
+    }
+    fn is_evidence(self) -> bool {
+        matches!(self, Self::Evidence)
+    }
+    fn check_count(self, stage: &'static str, count: usize) -> P<()> {
+        if !self.is_evidence() && count > CAP {
+            return Err(ExactDxfProfileError::ExpansionLimit { stage, count, limit: CAP, unit: "records_or_curves" });
+        }
+        Ok(())
+    }
+}
+
+fn reserve_profile<T>(v: &mut Vec<T>, additional: usize, stage: &'static str) -> P<()> {
+    v.try_reserve(additional).map_err(|_| ExactDxfProfileError::Allocation(stage))
+}
+
+fn framed_source_lines(text: &str) -> P<Vec<&str>> {
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        reserve_profile(&mut lines, 1, "source line index")?;
+        lines.push(line);
+    }
+    Ok(lines)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExactDxfProfileError {
@@ -31,6 +67,10 @@ pub enum ExactDxfProfileError {
     Encoding,
     #[error("DXF profile exceeds record or byte budget")]
     Limit,
+    #[error("DXF profile exceeds record or byte budget: {stage} ({count} > {limit} {unit})")]
+    ExpansionLimit { stage: &'static str, count: usize, limit: usize, unit: &'static str },
+    #[error("DXF source allocation failed at {0}")]
+    Allocation(&'static str),
     #[error("strict exact DXF profile omitted {0} reachable source records")]
     Incomplete(usize),
 }
@@ -39,8 +79,12 @@ type P<T> = Result<T, ExactDxfProfileError>;
 // Enforce the existing index budget during framing, rather than growing the
 // entire group-pair table for a packed/malformed input before checking it.
 fn profile_text_pairs(text: &str) -> P<Vec<TextPair<'_>>> {
-    exact_text_pairs_bounded(text, MAX_PROFILE_GROUPS).map_err(|error| match error {
-        ExactDxfDocumentError::GroupBudget { .. } => ExactDxfProfileError::Limit,
+    profile_text_pairs_mode(text, ExpansionMode::Strict)
+}
+fn profile_text_pairs_mode(text: &str, mode: ExpansionMode) -> P<Vec<TextPair<'_>>> {
+    let limit = if mode.is_evidence() { usize::MAX } else { MAX_PROFILE_GROUPS };
+    exact_text_pairs_bounded(text, limit).map_err(|error| match error {
+        ExactDxfDocumentError::GroupBudget { limit } => ExactDxfProfileError::ExpansionLimit { stage: "source group framing", count: limit.saturating_add(1), limit, unit: "groups" },
         other => other.into(),
     })
 }
@@ -251,6 +295,9 @@ fn line(a: Vec3, b: Vec3) -> R<ExactDxfCurve> {
 }
 type Record<'a, 'b> = (&'a TextPair<'b>, &'a [TextPair<'b>]);
 fn records<'a, 'b>(rows: &'a [TextPair<'b>]) -> P<Vec<Record<'a, 'b>>> {
+    records_limited(rows, CAP)
+}
+fn records_limited<'a, 'b>(rows: &'a [TextPair<'b>], limit: usize) -> P<Vec<Record<'a, 'b>>> {
     let mut out = Vec::new();
     let mut pos = 0;
     while let Some(r) = rows.get(pos) {
@@ -261,10 +308,11 @@ fn records<'a, 'b>(rows: &'a [TextPair<'b>]) -> P<Vec<Record<'a, 'b>>> {
             .iter()
             .position(|p| p.code == 0)
             .map_or(rows.len(), |i| pos + 1 + i);
+        reserve_profile(&mut out, 1, "physical source record index")?;
         out.push((r, &rows[pos + 1..end]));
         pos = end;
-        if out.len() > CAP {
-            return Err(ExactDxfProfileError::Limit);
+        if out.len() > limit {
+            return Err(ExactDxfProfileError::ExpansionLimit { stage: "physical source records", count: out.len(), limit, unit: "records" });
         }
     }
     Ok(out)
@@ -294,10 +342,10 @@ struct Block<'a, 'b> {
     external: bool,
     rows: Vec<Record<'a, 'b>>,
 }
-fn block_map<'a, 'b>(rows: &'a [TextPair<'b>], scale: f64) -> P<BTreeMap<String, Block<'a, 'b>>> {
+fn block_map_limited<'a, 'b>(rows: &'a [TextPair<'b>], scale: f64, limit: usize) -> P<BTreeMap<String, Block<'a, 'b>>> {
     let mut result = BTreeMap::new();
     let mut active: Option<(String, Block<'a, 'b>)> = None;
-    for (r, raw) in records(rows)? {
+    for (r, raw) in records_limited(rows, limit)? {
         match r.value {
             "BLOCK" => {
                 if active.is_some() {
@@ -339,12 +387,11 @@ fn block_map<'a, 'b>(rows: &'a [TextPair<'b>], scale: f64) -> P<BTreeMap<String,
                     return Err(syntax(r.line, "duplicate block name").into());
                 }
             }
-            _ => active
-                .as_mut()
-                .ok_or_else(|| syntax(r.line, "record outside block"))?
-                .1
-                .rows
-                .push((r, raw)),
+            _ => {
+                let rows = &mut active.as_mut().ok_or_else(|| syntax(r.line, "record outside block"))?.1.rows;
+                reserve_profile(rows, 1, "block definition records")?;
+                rows.push((r, raw));
+            }
         }
     }
     if active.is_some() {
@@ -359,6 +406,7 @@ struct Reader<'a, 'b> {
     active: BTreeSet<String>,
     used: BTreeSet<String>,
     report: ExactDxfProfileReport,
+    expansion_mode: ExpansionMode,
 }
 fn solid_fill_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usize)->R<SolidFillSourceEvidence>{
     let raw=[point(f,10)?,point(f,11)?,point(f,12)?,point(f,13)?];
@@ -619,10 +667,12 @@ impl Reader<'_, '_> {
         source_lines: Option<(&[&str],&BTreeSet<String>)>,
         sequence_basis: Option<&'static str>,
     ) -> P<()> {
-        if self.report.source_records.len() >= CAP || path.len() > 16 {
-            return Err(ExactDxfProfileError::Limit);
+        if path.len() > 16 {
+            return Err(ExactDxfProfileError::ExpansionLimit { stage: "INSERT recursion depth", count: path.len(), limit: 16, unit: "levels" });
         }
+        self.expansion_mode.check_count("expanded source records", self.report.source_records.len().saturating_add(1))?;
         let (r, raw) = row;
+        reserve_profile(&mut self.report.source_records, 1, "expanded source records")?;
         let i = self.report.source_records.len();
         let f = entity_geometry_fields(raw);
         let mut entry = SourceDisposition {
@@ -824,9 +874,8 @@ impl Reader<'_, '_> {
             },
             Ok((curves, unused_open_terminal_bulge)) => {
                 self.report.source_records[i].unused_open_terminal_bulge = unused_open_terminal_bulge;
-                if self.report.curves.len().saturating_add(curves.len()) > CAP {
-                    return Err(ExactDxfProfileError::Limit);
-                }
+                self.expansion_mode.check_count("expanded exact curves", self.report.curves.len().saturating_add(curves.len()))?;
+                reserve_profile(&mut self.report.curves, curves.len(), "expanded exact curves")?;
                 self.report.source_records[i].accepted_segments = curves.len();
                 self.report.source_records[i].disposition = "accepted".into();
                 self.report
@@ -910,7 +959,7 @@ fn inspect_profile_impl(
     let pairs = profile_text_pairs(text)?;
     let sections = sections(&pairs)?;
     let source_lines=include_ordinary_attributed.then(||text.lines().collect::<Vec<_>>());
-    inspect_profile_framed(source, policy, inventory_excluded_blocks, attributed, include_ordinary_attributed, &sections, source_lines.as_deref())
+    inspect_profile_framed(source, policy, inventory_excluded_blocks, attributed, include_ordinary_attributed, &sections, source_lines.as_deref(), ExpansionMode::Strict)
 }
 
 // Independent geometry and source-label evidence share only source framing.
@@ -923,6 +972,7 @@ fn inspect_profile_framed(
     include_ordinary_attributed: bool,
     sections: &BTreeMap<&str, &[TextPair<'_>]>,
     source_lines: Option<&[&str]>,
+    expansion_mode: ExpansionMode,
 ) -> P<(ExactDxfProfileReport, Vec<ExactDxfExcludedBlock>)> {
     let text=source.text();
     let header = sections.get("HEADER").copied().unwrap_or_default();
@@ -930,7 +980,8 @@ fn inspect_profile_framed(
     let scale = resolved_units.to_meters_factor();
     let mut layers = BTreeSet::from(["0".to_string()]);
     let mut authored_layers = BTreeSet::new();
-    for (r, raw) in records(sections.get("TABLES").copied().unwrap_or_default())? {
+    let row_limit = expansion_mode.source_record_limit();
+    for (r, raw) in records_limited(sections.get("TABLES").copied().unwrap_or_default(), row_limit)? {
         if r.value == "LAYER" {
             let f =
                 entity_geometry_fields(raw).map_err(|_| syntax(r.line, "invalid layer record"))?;
@@ -945,8 +996,9 @@ fn inspect_profile_framed(
             layers.insert(name);
         }
     }
-    let blocks = block_map(sections.get("BLOCKS").copied().unwrap_or_default(), scale)?;
+    let blocks = block_map_limited(sections.get("BLOCKS").copied().unwrap_or_default(), scale, row_limit)?;
     let mut reader = Reader {
+        expansion_mode,
         scale,
         blocks: &blocks,
         layers,
@@ -962,7 +1014,7 @@ fn inspect_profile_framed(
             complete: true,
         },
     };
-    let roots = records(sections["ENTITIES"])?;
+    let roots = records_limited(sections["ENTITIES"], row_limit)?;
     let owners=if include_ordinary_attributed {source_block_record_handles(sections.get("TABLES").copied().unwrap_or_default())} else {BTreeSet::new()};
     reader.visit_rows(&roots,Pose::identity(),"0",&[],source_lines.map(|lines|(lines,&owners)))?;
     if !attributed.is_empty() {
@@ -1024,13 +1076,22 @@ pub fn inspect_exact_dxf_source_pages_local(
     policy: ExactDxfUnitPolicy,
     include_ordinary_attributed: bool,
 ) -> P<(ExactDxfProfileReport, label_locator::DxfLabelLocatorPage)> {
+    inspect_source_pages_with_mode(source, policy, include_ordinary_attributed, ExpansionMode::Strict)
+}
+
+fn inspect_source_pages_with_mode(
+    source: &LocalDxfText<'_>,
+    policy: ExactDxfUnitPolicy,
+    include_ordinary_attributed: bool,
+    mode: ExpansionMode,
+) -> P<(ExactDxfProfileReport, label_locator::DxfLabelLocatorPage)> {
     let text=source.text();
-    let pairs=profile_text_pairs(text)?;
+    let pairs=profile_text_pairs_mode(text, mode)?;
     let sections=sections(&pairs)?;
-    let lines=text.lines().collect::<Vec<_>>();
+    let lines=framed_source_lines(text)?;
     let (geometry, _)=inspect_profile_framed(source,policy,false,&[],include_ordinary_attributed,
-        &sections,include_ordinary_attributed.then_some(lines.as_slice()))?;
-    let labels=label_locator::collect_all_framed(policy,&sections,&lines)?;
+        &sections,include_ordinary_attributed.then_some(lines.as_slice()),mode)?;
+    let labels=label_locator::collect_all_framed(policy,&sections,&lines,mode)?;
     Ok((geometry,labels))
 }
 
@@ -1039,7 +1100,7 @@ pub fn inspect_exact_dxf_source_pages_local(
 pub fn inspect_exact_dxf_source_pages_evidence(
     source:&LocalDxfEvidence<'_>, policy:ExactDxfUnitPolicy, include_ordinary_attributed:bool
 ) -> P<(ExactDxfProfileReport,label_locator::DxfLabelLocatorPage)> {
-    let (geometry,mut labels)=inspect_exact_dxf_source_pages_local(source.source(),policy,include_ordinary_attributed)?;
+    let (geometry,mut labels)=inspect_source_pages_with_mode(source.source(),policy,include_ordinary_attributed,ExpansionMode::Evidence)?;
     for row in &mut labels.rows { source.mark(row); }
     Ok((geometry,labels))
 }
@@ -1296,5 +1357,92 @@ mod j2_tests {
             inspect_exact_dxf_geometry(&[0xff, 0xfe], ExactDxfUnitPolicy::RequireInsunits),
             Err(ExactDxfProfileError::Encoding)
         ));
+    }
+}
+
+#[cfg(test)]
+mod source_expansion_budget_tests {
+    use super::*;
+    use std::fmt::Write;
+
+    fn repeated_blocks(leaves: usize, instances: usize) -> String {
+        let mut text = String::from("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n5\n1\n2\nREPEAT\n8\n0\n10\n0\n20\n0\n30\n0\n");
+        for i in 0..leaves {
+            write!(&mut text, "0\nLINE\n5\n{:X}\n8\n0\n10\n0\n20\n{}\n30\n0\n11\n1000\n21\n{}\n31\n0\n", i + 2, i, i).unwrap();
+        }
+        text.push_str("0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n");
+        for i in 0..instances {
+            write!(&mut text, "0\nINSERT\n5\n{:X}\n8\n0\n2\nREPEAT\n10\n{}\n20\n0\n30\n0\n", leaves+i+100, i*2000).unwrap();
+        }
+        text.push_str("0\nENDSEC\n0\nEOF\n");
+        text
+    }
+
+    #[test]
+    fn source_evidence_preserves_small_strict_profile_and_actual_allocation_errors() {
+        let authored = repeated_blocks(4, 3);
+        let source = decode_local_dxf(authored.as_bytes()).unwrap();
+        let policy = ExactDxfUnitPolicy::RequireInsunits;
+        let actual = inspect_exact_dxf_source_pages_evidence(&decode_local_dxf_evidence(authored.as_bytes()).unwrap(),policy,false).unwrap();
+        let old = inspect_exact_dxf_source_pages_local(&source,policy,false).unwrap();
+        assert_eq!(actual.0, old.0);
+        assert_eq!(actual.1.eligible, old.1.eligible);
+        assert_eq!(actual.1.rows.len(), old.1.rows.len());
+        // An actual capacity overflow is an error, never a guessed quota.
+        let mut v: Vec<u8> = Vec::new();
+        assert!(matches!(reserve_profile(&mut v, usize::MAX, "test capacity overflow"), Err(ExactDxfProfileError::Allocation("test capacity overflow"))));
+    }
+
+    #[test]
+    fn evidence_source_framing_and_file_bytes_have_no_editor_ceiling() {
+        // An actual framing traversal across the former total group count
+        // limit, independent of semantic section/geometry validation.
+        let groups = MAX_PROFILE_GROUPS + 1;
+        let framed = "40\n0\n".repeat(groups);
+        assert_eq!(profile_text_pairs_mode(&framed, ExpansionMode::Evidence).unwrap().len(), groups);
+        assert!(matches!(profile_text_pairs(&framed), Err(ExactDxfProfileError::ExpansionLimit {stage:"source group framing",..})));
+        drop(framed);
+
+        // Valid large source with many authored comments and a real repeated
+        // block occurrence. Comments do not manufacture geometric evidence.
+        let small = repeated_blocks(1, 1);
+        let comment = format!("999\n{}\n", "x".repeat(200));
+        let mut large = String::new();
+        let n = BYTES / comment.len() + 1;
+        large.try_reserve(n * comment.len() + small.len()).unwrap();
+        for _ in 0..n { large.push_str(&comment); }
+        large.push_str(&small);
+        let policy = ExactDxfUnitPolicy::RequireInsunits;
+        assert!(large.len() > BYTES);
+        assert!(matches!(decode_local_dxf(large.as_bytes()), Err(ExactDxfProfileError::Limit)));
+        let source = decode_local_dxf_evidence(large.as_bytes()).unwrap();
+        let (geometry, labels) = inspect_exact_dxf_source_pages_evidence(&source, policy, false).unwrap();
+        assert_eq!(geometry.source_records.len(), 2);
+        assert_eq!(geometry.curves.len(), 1);
+        assert_eq!(labels.eligible, 1);
+        assert!(geometry.complete);
+    }
+
+    #[test]
+    fn paged_source_expansion_exceeds_editor_record_and_curve_cap() {
+        let (leaves, instances) = (650, 620);
+        let authored = repeated_blocks(leaves, instances);
+        let policy = ExactDxfUnitPolicy::RequireInsunits;
+        let strict = read_exact_dxf_geometry(authored.as_bytes(), policy);
+        assert!(matches!(strict, Err(ExactDxfProfileError::ExpansionLimit {stage: "expanded source records" | "expanded exact curves",..})));
+        let source = decode_local_dxf_evidence(authored.as_bytes()).unwrap();
+        let (geometry, labels) = inspect_exact_dxf_source_pages_evidence(&source, policy, false).unwrap();
+        assert_eq!(geometry.source_records.len(), instances * (leaves + 1));
+        assert_eq!(geometry.curves.len(), instances * leaves);
+        assert!(geometry.complete);
+        assert_eq!(labels.eligible, instances);
+        assert_eq!(labels.rows.len(), instances);
+        assert!(labels.next_offset.is_none());
+        let first=&geometry.curves[0]; let last=geometry.curves.last().unwrap();
+        assert_eq!(first.source_record,2);
+        assert_eq!(last.source_record,geometry.source_records.len());
+        assert_ne!(geometry.source_records[first.source_record-1].occurrence_path,
+            geometry.source_records[last.source_record-1].occurrence_path);
+        assert!(matches!((&first.curve,&last.curve),(Curve3D::Line{..},Curve3D::Line{..})));
     }
 }

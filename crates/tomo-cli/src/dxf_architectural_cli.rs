@@ -1,6 +1,6 @@
 //! Source-traced architecture hypotheses and explicit native repaired regions.
 use super::{
-    native_dxf_cli::{attach_evidence_identity, raw_sha256, units, MAX_DXF_INSPECTION_SOURCE_BYTES},
+    native_dxf_cli::{attach_evidence_identity, raw_sha256, read_source_evidence_bytes, units, MAX_DXF_INSPECTION_SOURCE_BYTES},
     ToolArgs,
 };
 use crate::{
@@ -56,7 +56,7 @@ pub(crate) fn building_evidence(args: &[String]) -> CliResult<Value> {
         "kernel dxf-building-evidence <drawing.dxf> [--out NEW.json] [--units declared|mm|cm|m|in|ft] [--tolerance-mm 5] [--page-size 256]",
     )?;
     preflight(&a)?;
-    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
+    let bytes = read_source_evidence_bytes(a.path)?;
     let decoded = decode_local_dxf_evidence(&bytes).map_err(|e| e.to_string())?;
     let mut source = identity(&bytes, decoded.source_encoding());
     attach_evidence_identity(&mut source, &decoded);
@@ -104,7 +104,7 @@ pub(crate) fn source_evidence(args: &[String]) -> CliResult<Value> {
     let a=ToolArgs::new(args,&["--units","--out","--min-x","--min-y","--max-x","--max-y","--tolerance-m","--label-proximity-m","--expect-source-sha256"],&[],
         "kernel dxf-architectural-evidence <drawing.dxf> [--out NEW.json] [--min-x X --min-y Y --max-x X --max-y Y]")?;
     preflight(&a)?;
-    let bytes = read_limited_bytes(a.path, MAX_DXF_INSPECTION_SOURCE_BYTES)?;
+    let bytes = read_source_evidence_bytes(a.path)?;
     let decoded = decode_local_dxf_evidence(&bytes).map_err(|e| e.to_string())?;
     let mut source = identity(&bytes, decoded.source_encoding());
     attach_evidence_identity(&mut source, &decoded);
