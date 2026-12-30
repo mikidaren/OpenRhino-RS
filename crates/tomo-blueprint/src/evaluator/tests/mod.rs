@@ -77,6 +77,62 @@
         }
     }
 
+    #[test]
+    fn legacy_scalar_expression_uses_strict_values_without_losing_independent_outputs() {
+        let mut graph = BlueprintGraph {
+            version: "1".into(),
+            name: "Scalar Expression effects".into(),
+            description: String::new(),
+            nodes: vec![
+                node("start", "event.on_build", vec![]),
+                node("source", "input.float_literal", vec![("value", PinValue::Float(4.))]),
+                node("expression", "math.expression_scalar", vec![("expression", PinValue::String("2*x-1".into()))]),
+                node("affected", "solid.box", vec![]),
+                node("affected_output", "output.viewport", vec![("name", PinValue::String("Affected".into()))]),
+                node("independent", "solid.box", vec![]),
+                node("independent_output", "output.viewport", vec![("name", PinValue::String("Independent".into()))]),
+            ],
+            wires: vec![
+                wire("w1", "start", "exec", "affected_output", "exec"),
+                wire("w2", "affected_output", "exec", "independent_output", "exec"),
+                wire("w3", "source", "value", "expression", "v0"),
+                wire("w4", "expression", "result", "affected", "width"),
+                wire("w5", "affected", "geometry", "affected_output", "geometry"),
+                wire("w6", "independent", "geometry", "independent_output", "geometry"),
+            ],
+        };
+        let good = evaluate_graph(&graph);
+        assert_no_errors(&good);
+        assert!(has_mesh(&good, "Independent"));
+        let affected = good.meshes.iter().find(|mesh| mesh.name == "Affected").unwrap();
+        let lo = affected.positions.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+        let hi = affected.positions.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+        assert_eq!(hi - lo, 7.0);
+
+        graph.nodes.push(node("unused", "math.expression_scalar", vec![("expression", PinValue::String("1/0".into()))]));
+        graph.wires.push(wire("w7", "unused", "result", "expression", "v1"));
+        let unused = evaluate_graph(&graph);
+        assert_eq!(unused.meshes.len(), 2);
+        assert!(has_mesh(&unused, "Affected") && has_mesh(&unused, "Independent"));
+        assert!(unused.diagnostics.iter().any(|d| d.severity == "error" && d.node_id.as_deref() == Some("unused")));
+        graph.nodes.pop();
+        graph.wires.pop();
+
+        for invalid in ["x/0", "y", "1e999"] {
+            graph.nodes[2].params.insert("expression".into(), PinValue::String(invalid.into()));
+            let result = evaluate_graph(&graph);
+            assert_eq!(result.meshes.len(), 1, "{invalid}");
+            assert!(has_mesh(&result, "Independent"));
+            assert!(result.diagnostics.iter().any(|d| d.severity == "error" && d.node_id.as_deref() == Some("expression")));
+        }
+        graph.nodes[2].kind = "gh.unmapped".into();
+        graph.nodes[2].params.insert("gh_expression_original".into(), PinValue::String("original".into()));
+        let preserved = evaluate_graph(&graph);
+        assert_eq!(preserved.meshes.len(), 1);
+        assert!(has_mesh(&preserved, "Independent"));
+        assert!(preserved.diagnostics.iter().any(|d| d.severity == "error" && d.node_id.as_deref() == Some("expression") && d.message.contains("preserved")));
+    }
+
     fn branch_graph(condition: bool) -> BlueprintGraph {
         let box_mesh = || PinValue::Geometry(make_box(2.0, 2.0, 2.0, Vec3::zero()));
         BlueprintGraph {

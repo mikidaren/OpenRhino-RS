@@ -10,6 +10,7 @@ mod domain;
 mod list_matching;
 mod lists;
 mod math;
+mod math_expression;
 mod nurbs_subd;
 mod panel_arch;
 mod rhino_v9_nodes;
@@ -269,6 +270,7 @@ struct Evaluator<'a> {
     cache: HashMap<(String, String), PinValue>,
     visiting: HashSet<String>,
     stock_divides: Option<Box<brep_v2_bridge::StockDivideStationSource<'a>>>,
+    unavailable_expression_dependencies: HashSet<String>,
     diagnostics: Vec<EvalDiagnostic>,
     timings: Vec<NodeTiming>,
     meshes: Vec<TriMesh>,
@@ -342,6 +344,7 @@ impl<'a> Evaluator<'a> {
             cache: HashMap::new(),
             visiting: HashSet::new(),
             stock_divides: None,
+            unavailable_expression_dependencies: HashSet::new(),
             diagnostics,
             timings: Vec::new(),
             meshes: Vec::new(),
@@ -351,6 +354,63 @@ impl<'a> Evaluator<'a> {
             exec_steps: 0,
             exec_limit_reported: false,
             step_export_path: None,
+        }
+    }
+
+    fn prepare_scalar_expressions(&mut self) {
+        let values = brep_v2_bridge::scalar_expression_results(self.graph);
+        let preserved: HashSet<_> = self.graph.nodes.iter().filter(|node| {
+            node.kind == "gh.unmapped" && node.params.contains_key("gh_expression_original")
+        }).map(|node| node.id.as_str()).collect();
+        if values.is_empty() && preserved.is_empty() {
+            return;
+        }
+        let mut resolved = HashSet::new();
+        let mut pending = Vec::new();
+        for (id, result) in values {
+            match result {
+                Ok(value) => {
+                    resolved.insert(id.clone());
+                    self.cache.insert((id, "result".into()), value);
+                }
+                Err(error) => {
+                    self.diagnose(Some(&id), "error", error.to_string());
+                    pending.push(id);
+                }
+            }
+        }
+
+        // Legacy pins otherwise synthesize a type default; never execute an
+        // effect reached through an unavailable Expression value. Follow
+        // only effective data wires, not exec sequencing.
+        let mut consumers: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut unsupported = HashSet::new();
+        for wire in self.incoming.values().filter(|wire| wire.to_pin != "exec" && wire.from_pin != "exec") {
+            // A strict result already proved every referenced input usable.
+            // A wire into an unused variable cannot invalidate that result.
+            if resolved.contains(&wire.to_node) {
+                continue;
+            }
+            consumers.entry(&wire.from_node).or_default().push(&wire.to_node);
+            if preserved.contains(wire.from_node.as_str()) {
+                unsupported.insert(wire.from_node.clone());
+            }
+            if wire.from_pin != "result"
+                && self.nodes.get(&wire.from_node).is_some_and(|node| node.kind == "math.expression_scalar")
+            {
+                pending.push(wire.to_node.clone());
+            }
+        }
+        for id in unsupported {
+            self.diagnose(Some(&id), "error", "Imported Grasshopper expression is preserved but cannot be evaluated. Replace it with a supported scalar expression before using this output.".into());
+            pending.push(id);
+        }
+        while let Some(id) = pending.pop() {
+            if self.unavailable_expression_dependencies.insert(id.clone()) {
+                if let Some(targets) = consumers.get(id.as_str()) {
+                    pending.extend(targets.iter().map(|target| (*target).to_owned()));
+                }
+            }
         }
     }
 
@@ -470,6 +530,10 @@ impl<'a> Evaluator<'a> {
                 return PinValue::Float(0.0);
             }
         };
+        if node.kind == "math.expression_scalar" {
+            self.diagnose(Some(node_id), "error", "Scalar Expression output is unavailable.".into());
+            return PinValue::Exec;
+        }
         // Retired legacy node: old graphs may still contain it. Treat it
         // as a no-op passthrough (no diagnostic, no sync request) rather
         // than an unknown kind, so such graphs keep loading/evaluating.
@@ -578,6 +642,7 @@ impl<'a> Evaluator<'a> {
 pub fn evaluate_graph(graph: &BlueprintGraph) -> EvaluationResult {
     let started = Instant::now();
     let mut evaluator = Evaluator::new(graph);
+    evaluator.prepare_scalar_expressions();
     evaluator.run();
     EvaluationResult {
         meshes: evaluator.meshes,

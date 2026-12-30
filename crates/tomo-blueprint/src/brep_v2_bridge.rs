@@ -314,6 +314,49 @@ impl<'g> Resolution<'g> {
                 self.visiting.remove(id);
                 return Ok(());
             }
+            "math.expression_scalar" => {
+                use super::math_expression::{evaluate_expression, expression_slots};
+                let expr = n.params.get("expression").and_then(PinValue::as_str)
+                    .ok_or_else(|| bad(id, "expected an authored scalar expression"))?;
+                let saved = n.params.get("variable_slots").map(|value| value.as_str()
+                    .ok_or_else(|| bad(id, "invalid variable declarations"))).transpose()?;
+                let slots = expression_slots(saved).map_err(|message| bad(id, message))?;
+                let value = evaluate_expression(expr, &slots, |slot| {
+                    let pin = if slot == 0 { "v0" } else { "v1" };
+                    if !n.params.contains_key(pin) && !self.engine.incoming.contains_key(&(n.id.clone(), pin.into())) {
+                        return Err(format!("missing input {}", slots[slot]));
+                    }
+                    let key = (n.id.clone(), pin.into());
+                    if !self.ambiguous.contains(&key) {
+                        if let Some(&wire) = self.engine.incoming.get(&key) {
+                            if let Some(source) = self.engine.nodes.get(&wire.from_node) {
+                                if source.kind == "gh.unmapped"
+                                    && !self.engine.incoming.keys().any(|(node, _)| node == &source.id)
+                                {
+                                    if wire.from_pin == "number" {
+                                        if let Some(value) = source.params.get("gh_scalar_expression_number") {
+                                            return number(value).ok_or_else(|| format!("expected one finite scalar in Number for {}", slots[slot]));
+                                        }
+                                    }
+                                    if wire.from_pin == "panel" && matches!(source.params.get("gh_scalar_expression_panel"), Some(PinValue::Bool(true))) {
+                                        // Keep the original Panel and text for all its other consumers.
+                                        return source.params.get("user_text").and_then(PinValue::as_str)
+                                            .filter(|text| !text.contains(['\r', '\n']))
+                                            .and_then(|text| text.trim().parse::<f64>().ok())
+                                            .filter(|value| value.is_finite())
+                                            .ok_or_else(|| format!("expected one finite scalar in Panel for {}", slots[slot]));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let value = self.input_value(&n, pin).map_err(|error| error.to_string())?;
+                    number(&value).ok_or_else(|| format!("expected one finite scalar for {}", slots[slot]))
+                }).map_err(|message| bad(id, message))?;
+                self.engine.cache.insert((n.id.clone(), "result".into()), PinValue::Float(value));
+                self.visiting.remove(id);
+                return Ok(());
+            }
             "math.make_vec3" => {
                 let value = self.matched_point(&n)?;
                 self.engine.cache.insert((n.id.clone(), "vec".into()), value);
@@ -1149,6 +1192,33 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         engine: Evaluator::new(graph),
         visiting: HashSet::new(),
     })
+}
+
+/// Materialize scalar Expression results for the legacy graph runner using
+/// the same strict dependency and arithmetic rules as exact preview/Bake.
+pub(super) fn scalar_expression_results(graph: &BlueprintGraph) -> Vec<(String, Result<PinValue>)> {
+    let mut nodes = graph.nodes.iter().filter(|node| node.kind == "math.expression_scalar").peekable();
+    if nodes.peek().is_none() {
+        return Vec::new();
+    }
+    let mut context = resolution(graph);
+    nodes.map(|node| {
+        let id = &node.id;
+        let value = match context.as_mut() {
+            Ok(r) => {
+                let value = r.numeric_source(id).and_then(|()| {
+                    r.engine.cache.get(&(id.clone(), "result".into())).cloned()
+                        .ok_or_else(|| bad(id, "missing scalar expression result"))
+                });
+                // A rejected dependency must not look like a cycle when
+                // the next independent expression is evaluated.
+                r.visiting.clear();
+                value
+            }
+            Err(e) => Err(bad(id, e.to_string())),
+        };
+        (id.clone(), value)
+    }).collect()
 }
 
 /// Lazy, per-graph stock Divide resolver shared by the CLI evaluator. Only
@@ -2115,6 +2185,82 @@ mod tests {
         BodyId(s.into())
     }
 
+
+    #[test]
+    fn authored_scalar_expression_drives_exact_geometry_in_slot_order() {
+        let mut g = graph(
+            vec![
+                node("span", "input.float_literal", &[("value", PinValue::Float(9.))]),
+                node("rise", "input.float_literal", &[("value", PinValue::Float(4.))]),
+                node("formula", "math.expression_scalar", &[
+                    ("expression", PinValue::String("2*rise-span/3".into())),
+                    ("variable_slots", PinValue::String(r#"["span","rise"]"#.into())),
+                ]),
+                node("box", "solid.box", &[("depth", PinValue::Float(2.)), ("height", PinValue::Float(3.))]),
+            ],
+            vec![wire("rise", "value", "formula", "v1"), wire("span", "value", "formula", "v0"),
+                wire("formula", "result", "box", "width")],
+        );
+        let read = |g: &BlueprintGraph| measure(&evaluate_exact_node(g, "box", id("out")).unwrap()).unwrap().volume;
+        assert_eq!(read(&g), 30.);
+        g.nodes[1].params.insert("value".into(), PinValue::Float(5.));
+        assert_eq!(read(&g), 42.);
+
+        for expression in ["span/0", "span + absent", "1e999", "Format(span)"] {
+            g.nodes[2].params.insert("expression".into(), PinValue::String(expression.into()));
+            let mut scene = KernelSessionV2::new("scene").unwrap();
+            assert!(bake_exact_node(&g, "box", id("out"), &mut scene, 0).is_err());
+            assert_eq!((scene.revision(), scene.entities().count()), (0, 0));
+        }
+        g.wires.remove(0); // The declared but unused v1 need not be wired.
+        g.nodes[2].params.insert("expression".into(), PinValue::String("span".into()));
+        assert_eq!(read(&g), 54.);
+        g.nodes[2].params.insert("expression".into(), PinValue::String("rise".into()));
+        assert!(evaluate_exact_node(&g, "box", id("out")).is_err());
+    }
+
+    #[test]
+    fn a_mixed_consumer_standalone_panel_has_a_strict_scalar_view() {
+        let mut g = graph(
+            vec![
+                node("panel", "gh.unmapped", &[
+                    ("gh_scalar_expression_panel", PinValue::Bool(true)),
+                    ("user_text", PinValue::String(" 9 ".into())),
+                ]),
+                node("formula", "math.expression_scalar", &[("expression", PinValue::String("x-4".into()))]),
+                node("box", "solid.box", &[("depth", PinValue::Float(2.)), ("height", PinValue::Float(3.))]),
+            ],
+            vec![wire("panel", "panel", "formula", "v0"), wire("formula", "result", "box", "width")],
+        );
+        assert_eq!(measure(&evaluate_exact_node(&g, "box", id("out")).unwrap()).unwrap().volume, 30.);
+        for text in ["1\n2", "Infinity", "4m", "not a number"] {
+            g.nodes[0].params.insert("user_text".into(), PinValue::String(text.into()));
+            assert!(evaluate_exact_node(&g, "box", id("out")).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_mixed_number_reader_resolves_only_the_exact_scalar_socket() {
+        let mut g = graph(
+            vec![
+                node("num", "gh.unmapped", &[("gh_scalar_expression_number", PinValue::Float(3.5))]),
+                node("formula", "math.expression_scalar", &[("expression", PinValue::String("x+x".into()))]),
+                node("list", "list.length", &[]),
+                node("box", "solid.box", &[("depth", PinValue::Float(2.)), ("height", PinValue::Float(3.))]),
+            ],
+            vec![wire("num", "number", "formula", "v0"), wire("num", "number", "list", "values"),
+                 wire("formula", "result", "box", "width")],
+        );
+        let read = |g: &BlueprintGraph| evaluate_exact_node(g, "box", id("out"));
+        assert_eq!(measure(&read(&g).unwrap()).unwrap().volume, 42.0);
+        assert_eq!(g.wires[1].to_node, "list");
+        assert_eq!(g.wires[1].to_pin, "values");
+        g.wires[0].from_pin = "other".into();
+        assert!(read(&g).is_err());
+        g.wires[0].from_pin = "number".into();
+        g.wires.push(wire("list", "length", "num", "number"));
+        assert!(read(&g).is_err(), "a sourced Number must not use the old scalar");
+    }
 
     #[test]
     fn exact_chord_length_loft_preview_matches_one_persistent_bake() {

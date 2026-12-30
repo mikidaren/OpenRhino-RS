@@ -50,6 +50,9 @@ const GH_CULL_PATTERN_GUID = "008e9a6f-478a-4813-8c8a-546273bc3a6b";
 const MAX_NATIVE_SERIES_COUNT = 100_000;
 const GH_CONSTRUCT_DOMAIN_GUID = "d1a28e95-cf96-4936-bf34-8bf142d731bf";
 const GH_DECONSTRUCT_DOMAIN_GUID = "825ea536-aebb-41e9-af32-8baeb2ecb590";
+const GH_EXPRESSION_GUID = "9df5e896-552d-4c8c-b9ca-4fc147ffa022";
+const GH_EVALUATE_GUID = "cc2b626f-6eff-4d08-9829-2877560693f4";
+const SCALAR_EXPRESSION = "math.expression_scalar";
 const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
 const GH_UNIT_VECTOR_AXES = new Map<string, "x" | "y" | "z">([
   ["79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd", "x"],
@@ -461,7 +464,7 @@ function isParamElement(node: XNode): boolean {
   // param_input / param_output chunks instead. Accept both spellings.
   if (
     tag === "chunk" &&
-    /^(param|parameter)(_(input|output))?$/i.test((getAttrCI(node, ["name"]) ?? "").trim())
+    /^(?:(?:param|parameter)(?:_(?:input|output))?|(?:input|output)param)$/i.test((getAttrCI(node, ["name"]) ?? "").trim())
   ) {
     return true;
   }
@@ -665,8 +668,8 @@ function directionFromContext(
   const nk = normKey(nameAttr);
   if (tag === "chunk" && /^param_?inputs?$/i.test(nameAttr.trim())) return "Input";
   if (tag === "chunk" && /^param_?outputs?$/i.test(nameAttr.trim())) return "Output";
-  if (nk === "inputs" || nk === "inputparams" || nk === "paraminput" || nk === "paraminputs") return "Input";
-  if (nk === "outputs" || nk === "outputparams" || nk === "paramoutput" || nk === "paramoutputs") return "Output";
+  if (nk === "inputs" || nk === "inputparam" || nk === "inputparams" || nk === "paraminput" || nk === "paraminputs") return "Input";
+  if (nk === "outputs" || nk === "outputparam" || nk === "outputparams" || nk === "paramoutput" || nk === "paramoutputs") return "Output";
   if (/output/.test(tag)) return "Output";
   if (/input/.test(tag)) return "Input";
   return inherited;
@@ -725,7 +728,7 @@ function extractParams(objectElement: XNode): GhParamInfo[] {
         const lookup = itemLookup(items);
         const attrParamName = getAttrCI(child, ["name", "paramname", "caption"]);
         const name =
-          (attrParamName && !/^(param|parameter)(_(input|output))?$/i.test(attrParamName) ? attrParamName : undefined) ??
+          (attrParamName && !/^(?:(?:param|parameter)(?:_(?:input|output))?|(?:input|output)param)$/i.test(attrParamName) ? attrParamName : undefined) ??
           getNamedValue(lookup, ["Name", "ParamName", "Caption"]) ??
           "";
         const nickName =
@@ -2216,6 +2219,8 @@ function ghNumberConsumerType(
   if (!spec || !param || param.direction === "Output") return;
   const pin = spec.inputs.find(input => input.id === pinId);
   if (!pin) return;
+  if (component === GH_EXPRESSION_GUID && spec.kind === SCALAR_EXPRESSION &&
+      pinId === `v${ghIndexedParam(param)}`) return "Float";
   const keys = [normKey(param.name), normKey(param.nickName)];
   const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
   if (component === GH_REVERSE_LIST_GUID && spec.kind === "list.reverse_float" && pinId === "values" &&
@@ -2281,11 +2286,42 @@ interface WireCandidate {
   sourceGuid: string;
   relayGuid?: string;
   relaySourceIndex?: number;
+  relaySourceIndexText?: string;
   targetGuid: string;
   targetParam?: GhParamInfo;
   sourceParam?: GhParamInfo;
   sourceIndex?: number;
   targetIndex?: number;
+  sourceIndexText?: string;
+  targetIndexText?: string;
+  explicit?: boolean;
+}
+
+// SourceIndex belongs to that indexed Source record, not to the parameter
+// as a whole. Most stock archives write the source's socket GUID directly.
+function expressionEmbeddedSources(param: GhParamInfo) {
+  const entries = ghArchiveEntries(param.element);
+  const rows = entries.filter(child => ghArchiveLabel(child) === "source");
+  const indices = entries.filter(child => ghArchiveLabel(child) === "sourceindex");
+  const resolved = rows.flatMap((row, i) => {
+    const index = getAttrCI(row, ["index"]);
+    const positional = indices[i];
+    const port = index === undefined ? positional : indices.find(other => getAttrCI(other, ["index"]) === index) ??
+      (positional && getAttrCI(positional, ["index"]) === undefined ? positional : undefined);
+    return parseGuidList(textContent(row)).map(sourceGuid => ({
+      sourceGuid: cleanGuid(sourceGuid), sourceIndexText: port ? textContent(port) : undefined,
+    }));
+  });
+  const mutable = new Set(resolved.map(row => row.sourceGuid.toLowerCase()));
+  for (const sourceGuid of param.sources) {
+    if (!mutable.has(sourceGuid.toLowerCase())) resolved.push({sourceGuid, sourceIndexText: undefined});
+  }
+  return resolved;
+}
+
+function validExpressionIndex(text: string | undefined, fallback: number | undefined) {
+  if (text === undefined) return fallback === undefined || Number.isSafeInteger(fallback) && fallback >= 0;
+  return /^\d+$/.test(text.trim()) && Number.isSafeInteger(Number(text));
 }
 
 function readWireCandidates(root: XNode, componentObjects: readonly GhObjectInfo[]): WireCandidate[] {
@@ -2294,12 +2330,13 @@ function readWireCandidates(root: XNode, componentObjects: readonly GhObjectInfo
     if (!obj.instanceGuid) continue;
     for (const param of obj.params) {
       if (param.direction === "Output") continue;
-      for (const sourceGuid of param.sources) {
-        candidates.push({
-          sourceGuid,
-          targetGuid: obj.instanceGuid,
-          targetParam: param,
+      if (obj.componentGuid.toLowerCase() === GH_EXPRESSION_GUID) {
+        for (const row of expressionEmbeddedSources(param)) candidates.push({
+          ...row, sourceIndex: row.sourceIndexText === undefined ? undefined : Number(row.sourceIndexText),
+          targetGuid: obj.instanceGuid, targetParam: param,
         });
+      } else {
+        for (const sourceGuid of param.sources) candidates.push({sourceGuid, targetGuid: obj.instanceGuid, targetParam: param});
       }
     }
   }
@@ -2326,17 +2363,14 @@ function readWireCandidates(root: XNode, componentObjects: readonly GhObjectInfo
       getAttrCI(el, ["To", "Target", "TargetGuid", "ToGuid", "Destination"]) ??
       getNamedValue(lookup, ["To", "Target", "TargetGuid", "ToGuid"]);
     if (!fromGuid && !toGuid) continue;
+    const sourceIndexText = getAttrCI(el, ["SourceIndex", "FromIndex", "OutputIndex"]) ??
+      getNamedValue(lookup, ["SourceIndex", "FromIndex"]);
+    const targetIndexText = getAttrCI(el, ["TargetIndex", "ToIndex", "InputIndex"]) ??
+      getNamedValue(lookup, ["TargetIndex", "ToIndex"]);
     candidates.push({
-      sourceGuid: cleanGuid(fromGuid ?? ""),
-      targetGuid: cleanGuid(toGuid ?? ""),
-      sourceIndex: parseFirstNumber(
-        getAttrCI(el, ["SourceIndex", "FromIndex", "OutputIndex"]) ??
-          getNamedValue(lookup, ["SourceIndex", "FromIndex"]),
-      ),
-      targetIndex: parseFirstNumber(
-        getAttrCI(el, ["TargetIndex", "ToIndex", "InputIndex"]) ??
-          getNamedValue(lookup, ["TargetIndex", "ToIndex"]),
-      ),
+      sourceGuid: cleanGuid(fromGuid ?? ""), targetGuid: cleanGuid(toGuid ?? ""),
+      sourceIndex: parseFirstNumber(sourceIndexText), targetIndex: parseFirstNumber(targetIndexText),
+      sourceIndexText, targetIndexText, explicit: true,
     });
   }
 
@@ -2468,6 +2502,73 @@ function ghSingleNumber(raw: string | undefined): number | undefined {
   if (!text || !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return undefined;
   const value = Number(text);
   return Number.isFinite(value) ? value : undefined;
+}
+
+function ghIndexedParam(param: GhParamInfo): number | undefined {
+  const index = getAttrCI(param.element, ["index"]);
+  return index !== undefined && /^(0|[1-9]\d*)$/.test(index) ? Number(index) : undefined;
+}
+
+function ghScalarExpression(obj: GhObjectInfo, literal: string | undefined, hasWire: (p: GhParamInfo) => boolean) {
+  if (literal === undefined) return;
+  const { inputs, outputs } = pinListsFor(obj);
+  if (inputs.length > 2 || outputs.length !== 1 || ghIndexedParam(outputs[0]) !== 0 ||
+      !outputs[0].guid || inputs.some(p => !p.guid || ghIndexedParam(p) === undefined)) return;
+  const changesTree = (param: GhParamInfo) => {
+    const lookup = itemLookup(param.items);
+    return hasGhTreeModifiers(param.items) || !!lookup.get("expression") ||
+      ["reverse", "simplify", "flatten"].some(key => parseBoolText(lookup.get(key)) === true);
+  };
+  const outputLookup = itemLookup(outputs[0].items);
+  const outputMapping = normKey(getNamedValue(outputLookup, ["DataMapping", "Mapping"]) ?? "");
+  if (changesTree(outputs[0]) || (outputMapping && !["0", "none"].includes(outputMapping))) return;
+  const ordered = [...inputs].sort((a, b) => ghIndexedParam(a)! - ghIndexedParam(b)!);
+  if (ordered.some((p, i) => ghIndexedParam(p) !== i) ||
+      new Set([...ordered, ...outputs].map(p => p.guid.toLowerCase())).size !== ordered.length + 1) return;
+
+  const slots = ordered.map(p => (p.nickName || p.name.replace(/^Variable\s+/i, "")).trim());
+  const names = new Set(slots.map(name => name.toLowerCase()));
+  if (names.size !== slots.length || slots.some(name => !/^[A-Za-z_][A-Za-z_0-9]*$/.test(name))) return;
+  // Classify the scalar dialect only. Syntax, precedence, and numeric
+  // evaluation belong to Rust; a textual function must stay unmapped.
+  const token = /[ \t\r\n]+|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|([A-Za-z_][A-Za-z_0-9]*)|[()+*/^-]/gy;
+  const referenced = new Set<string>();
+  for (let at = 0; at < literal.length;) {
+    token.lastIndex = at;
+    const found = token.exec(literal);
+    if (!found) return;
+    at = token.lastIndex;
+    if (found[1]) {
+      const name = found[1].toLowerCase();
+      if (!names.has(name) || /^\s*\(/.test(literal.slice(at))) return;
+      referenced.add(name);
+    }
+  }
+  if (!literal.trim()) return;
+
+  const literals = ordered.map(param => {
+    if (hasWire(param) || param.sources.length || (parseFirstNumber(itemLookup(param.items).get("sourcecount")) ?? 0) > 0) return undefined;
+    const tree = ghPersistentData(param.element);
+    const branch = tree && ghArchiveEntries(tree).filter(child => ghArchiveLabel(child) === "branch");
+    const stored = branch?.length === 1 && ghArchiveEntries(branch[0]).filter(child => ghArchiveLabel(child) === "item");
+    const datum = stored && stored.length === 1 ? ghArchiveEntries(stored[0]) : undefined;
+    if (datum?.length === 1 && ghArchiveLabel(datum[0]) === "number" && datum[0].children.length === 0) {
+      const type = getAttrCI(datum[0], ["type_code", "type", "typecode"]);
+      const raw = datum[0].text.trim();
+      if (type === "4") {
+        if (!/^[+-]?\d+$/.test(raw)) return undefined;
+        const integer = BigInt(raw);
+        const value = Number(integer);
+        return Number.isFinite(value) && BigInt(value) === integer ? value : undefined;
+      }
+      if (type === "3" || type === "5" || type === "6") return ghSingleNumber(raw);
+    }
+    return undefined;
+  });
+  const used = ordered.filter((_, i) => referenced.has(slots[i].toLowerCase()));
+  if (used.some(p => changesTree(p) || (!hasWire(p) && !p.sources.length &&
+      (parseFirstNumber(itemLookup(p.items).get("sourcecount")) ?? 0) === 0 && literals[ordered.indexOf(p)] === undefined))) return;
+  return { slots, literals, used };
 }
 
 function ghLiteralInterval(
@@ -2745,8 +2846,10 @@ function buildGraphFromRoot(
       ...wire,
       relayGuid: wire.sourceGuid.toLowerCase(),
       relaySourceIndex: wire.sourceIndex,
+      relaySourceIndexText: wire.sourceIndexText,
       sourceGuid: source.sourceGuid,
       sourceIndex: source.sourceIndex,
+      sourceIndexText: source.sourceIndexText,
       sourceParam: source.sourceParam,
     } : wire];
   });
@@ -2762,6 +2865,59 @@ function buildGraphFromRoot(
 
   const paramOwner = (guid: string) => paramOwnerByGuid.get(cleanGuid(guid).toLowerCase());
   const objectOwner = (guid: string) => paramOwner(guid)?.obj ?? objectByGuid.get(cleanGuid(guid).toLowerCase());
+  const expressionTarget = (obj: GhObjectInfo, wire: WireCandidate) => {
+    const inputs = pinListsFor(obj).inputs;
+    const port = wire.targetParam ?? paramOwner(wire.targetGuid)?.param;
+    if (port && inputs.includes(port)) return port;
+    if (port) return;
+    if (wire.targetIndex === undefined) return inputs.length === 1 ? inputs[0] : undefined;
+    return inputs.find(p => ghIndexedParam(p) === wire.targetIndex);
+  };
+  const relayOutput = (raw: string | undefined, index: number | undefined) =>
+    validExpressionIndex(raw, index) && (index ?? 0) === 0;
+  // An explicit wrong intermediate Relay outlet is also lost when the
+  // transparent route exposes its final source. Keep that fact for numeric reads.
+  const wrongRelays = new Set<string>();
+  const downstreamRelays = new Map<string, string[]>();
+  for (const wire of authoredWires) {
+    const from = wire.sourceGuid.toLowerCase();
+    const to = wire.targetGuid.toLowerCase();
+    if (!relayRoots.has(from) || !relayRoots.has(to)) continue;
+    const followers = downstreamRelays.get(from) ?? [];
+    followers.push(to);
+    downstreamRelays.set(from, followers);
+    if (!relayOutput(wire.sourceIndexText, wire.sourceIndex)) wrongRelays.add(to);
+  }
+  for (const id of wrongRelays) for (const to of downstreamRelays.get(id) ?? []) wrongRelays.add(to);
+  const expressionSource = (wire: WireCandidate) => {
+    if (!validExpressionIndex(wire.sourceIndexText, wire.sourceIndex)) return false;
+    if (wire.relayGuid && (wrongRelays.has(wire.relayGuid) ||
+        !relayOutput(wire.relaySourceIndexText, wire.relaySourceIndex))) return false;
+    const owner = paramOwner(wire.sourceGuid);
+    const source = owner?.obj ?? objectOwner(wire.sourceGuid);
+    if (!source) return false;
+    const outputs = pinListsFor(source).outputs;
+    const slotOf = (param: GhParamInfo) => (param.element === source.element ? undefined : ghIndexedParam(param)) ?? outputs.indexOf(param);
+    if (owner) return outputs.includes(owner.param) &&
+      (wire.sourceIndex === undefined || wire.sourceIndex === slotOf(owner.param));
+    if (wire.sourceIndex === undefined) return outputs.length <= 1;
+    if (!outputs.length) return wire.sourceIndex === 0;
+    return outputs.some(p => slotOf(p) === wire.sourceIndex);
+  };
+  const explicitNumericWires = new Map<GhObjectInfo, WireCandidate[]>();
+  const isStandaloneNumeric = (component: string | undefined) =>
+    component === GH_NUMBER_PARAM_GUID || component === GH_PANEL_GUID;
+  for (const w of authoredWires) {
+    if (!w.explicit) continue;
+    const obj = objectOwner(w.targetGuid);
+    const component = obj?.componentGuid.toLowerCase();
+    if (!obj || (!isStandaloneNumeric(component) && component !== GH_EXPRESSION_GUID && component !== GH_EVALUATE_GUID)) continue;
+    const rows = explicitNumericWires.get(obj) ?? [];
+    rows.push(w);
+    explicitNumericWires.set(obj, rows);
+  }
+  const expressionChecks = new Map<string, { param: GhParamInfo; wires: WireCandidate[] }[]>();
+  const resolvedExpressionWires = new Map<WireCandidate, string>();
   const domainAuthoredWires = new Map<GhObjectInfo, Array<Pick<WireCandidate, "sourceGuid" | "sourceIndex" | "targetGuid" | "targetIndex">>>();
   for (const {sourceGuid, sourceIndex, targetGuid, targetIndex} of authoredWires) {
     for (const owner of new Set([objectOwner(sourceGuid), objectOwner(targetGuid)])) {
@@ -2889,6 +3045,19 @@ function buildGraphFromRoot(
     if (relayRoots.has(obj.instanceGuid.toLowerCase())) continue;
     let selected = chooseKind(obj, upstreamLiterals);
     const component = obj.componentGuid.toLowerCase();
+    const expressionObject = component === GH_EXPRESSION_GUID || component === GH_EVALUATE_GUID;
+    const literalElement = expressionObject
+      ? findItemElement(obj.element, ["Expression"], {skipParams: true, skipNestedObjects: true})
+      : undefined;
+    const expressionLiteral = literalElement && textContent(literalElement);
+    const expressionWires = expressionObject ? incoming.get(obj) ?? [] : [];
+    const wiresFor = (p: GhParamInfo) => expressionWires.filter(w => expressionTarget(obj, w) === p);
+    const scalarExpression = component === GH_EXPRESSION_GUID && specByKind.has(SCALAR_EXPRESSION)
+      ? ghScalarExpression(obj, expressionLiteral, p => wiresFor(p).length > 0)
+      : undefined;
+    if (scalarExpression) selected = {kind: SCALAR_EXPRESSION, mapped: true};
+    else if (expressionObject) selected = {kind: GH_UNMAPPED_KIND, mapped: false,
+      reason: "Only stock scalar arithmetic with up to two variable ports is evaluated; the original expression and sockets were kept"};
     const panelDomain = domainPanels.get(obj);
     if (panelDomain) selected = { kind: "math.construct_domain", mapped: true };
     const nativeReverse = component === GH_REVERSE_LIST_GUID && selected.kind === "list.reverse_float";
@@ -3004,6 +3173,27 @@ function buildGraphFromRoot(
     const params: Record<string, PinValue> = mapped
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj);
+    const explicit = explicitNumericWires.get(obj) ?? [];
+    if (explicit.length) {
+      const key = expressionObject ? "gh_expression_external_wires" : "gh_external_source_ports";
+      params[key] = sv(JSON.stringify(explicit.map(w => ({
+        sourceGuid: w.sourceGuid, sourceIndex: w.sourceIndexText, targetGuid: w.targetGuid, targetIndex: w.targetIndexText,
+      }))));
+    }
+    if (expressionObject) {
+      // Preserve the original source tree, including variable names, ordered
+      // sockets, stored branches and inactive values. Evaluate is not the
+      // same node: its expression may itself arrive over a live wire.
+      params.gh_expression_original = sv(JSON.stringify(obj.element));
+      if (expressionLiteral !== undefined) params.expression = sv(expressionLiteral);
+      if (scalarExpression && kind === SCALAR_EXPRESSION) {
+        expressionChecks.set(nodeId, scalarExpression.used.map(param => ({param, wires: wiresFor(param)})));
+        params.variable_slots = sv(JSON.stringify(scalarExpression.slots));
+        scalarExpression.literals.forEach((value, slot) => {
+          if (value !== undefined) params[`v${slot}`] = fv(value);
+        });
+      }
+    }
     if (kind === "nurbs.loft") params.chord_length = bv(nativeLoftOptions(obj).spacing === "chord");
     if (reverseTree) params.gh_reverse_persistent = sv(JSON.stringify(reverseTree));
     if (nativeReverse && mapped && reverseValues) params.values = {kind: "FloatList", value: reverseValues};
@@ -3211,6 +3401,10 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(sourceNodeId);
     if (spec) {
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === SCALAR_EXPRESSION) {
+        return sourceParam ? ghIndexedParam(sourceParam) === 0 ? "result" : undefined
+          : sourceIndex === undefined || sourceIndex === 0 ? "result" : undefined;
+      }
       if (kind === "list.reverse_float" && sourceObj.componentGuid.toLowerCase() === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(sourceParam, sourceIndex, "Output") ? "values" : undefined;
       }
@@ -3266,6 +3460,10 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === SCALAR_EXPRESSION) {
+        const index = targetParam ? ghIndexedParam(targetParam) : targetIndex;
+        return index === 0 || index === 1 ? `v${index}` : undefined;
+      }
       if (kind === "list.reverse_float" && targetComponent === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(targetParam, targetIndex, "Input") ? "values" : undefined;
       }
@@ -3380,13 +3578,21 @@ function buildGraphFromRoot(
     if (!targetNodeId) {
       targetNodeId = nodeByGuidObject(candidate.targetGuid)?.nodeId;
     }
-    const fromPin = sourceNodeId && sourceObj
-      ? resolveSourcePin(sourceNodeId, sourceObj, sourceParam, candidate.sourceIndex)
-      : undefined;
     const targetObj = targetParamOwner?.obj ?? objectByGuid.get(candidate.targetGuid.toLowerCase());
     const targetComponent = targetObj?.componentGuid.toLowerCase();
     const toSpec = targetNodeId ? specByKind.get(kindByNodeId.get(targetNodeId) ?? "") : undefined;
-    const toPin = targetNodeId ? resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex, targetComponent) : undefined;
+    const exprTarget = targetObj && toSpec?.kind === SCALAR_EXPRESSION ? expressionTarget(targetObj, candidate) : undefined;
+    const exactSlot = exprTarget && validExpressionIndex(candidate.targetIndexText, candidate.targetIndex) &&
+      (candidate.targetIndex === undefined || candidate.targetIndex === ghIndexedParam(exprTarget));
+    const authoredNumeric = candidate.explicit && isStandaloneNumeric(targetComponent);
+    const numericSlot = !authoredNumeric || validExpressionIndex(candidate.targetIndexText, candidate.targetIndex) &&
+      (candidate.targetIndex ?? 0) === 0;
+    const sourceAddress = (toSpec?.kind !== SCALAR_EXPRESSION && !authoredNumeric) || expressionSource(candidate);
+    const fromPin = sourceNodeId && sourceObj && sourceAddress
+      ? resolveSourcePin(sourceNodeId, sourceObj, sourceParam, candidate.sourceIndex)
+      : undefined;
+    const toPin = targetNodeId && numericSlot && (toSpec?.kind !== SCALAR_EXPRESSION || exactSlot)
+      ? resolveTargetPin(targetNodeId, exprTarget ?? targetParam, candidate.targetIndex, targetComponent) : undefined;
     const authoredParam = targetParam ?? (targetNodeId && candidate.targetIndex !== undefined
       ? pinListsByNodeId.get(targetNodeId)?.inputs[candidate.targetIndex] : undefined);
     const consumerType = toPin && (literal || hasPanelLiterals)
@@ -3468,7 +3674,7 @@ function buildGraphFromRoot(
     if (fromType && toType && !moveProfile && !uniformNumericFactor && !cullItem && !pinTypesCompatible(fromType, toType)) {
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
-      const retained = stockCull || (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
+      const retained = toSpec?.kind === SCALAR_EXPRESSION || stockCull || (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
         (targetComponent === GH_REVERSE_LIST_GUID && toSpec?.kind === "list.reverse_float") ||
         (targetComponent === GH_DIVIDE_CURVE_GUID && toSpec?.kind === "list.curve_divide") ||
         (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||
@@ -3483,6 +3689,7 @@ function buildGraphFromRoot(
       warnings.push(`Preserved Grasshopper wire from Divide Curve '${sourceNodeId}'; exact tangent and curve-parameter outputs are not available.`);
     }
     const key = `${sourceNodeId}\0${fromPin}\0${targetNodeId}\0${toPin}\0${candidate.relayGuid ?? ""}`;
+    if (toSpec?.kind === SCALAR_EXPRESSION) resolvedExpressionWires.set(candidate, key);
     if (wireKeys.has(key)) continue;
     wireKeys.add(key);
     if (toSpec?.kind === "list.range" && toPin === "count") {
@@ -3506,6 +3713,24 @@ function buildGraphFromRoot(
       inputs.push(wire);
       radianWires.set(targetNodeId, inputs);
     }
+  }
+
+  for (const [id, checks] of expressionChecks) {
+    const unresolved = checks.find(({param, wires: rows}) => {
+      const declared = parseFirstNumber(itemLookup(param.items).get("sourcecount")) ?? 0;
+      const archived = expressionEmbeddedSources(param).length;
+      const sources = new Set(rows.map(w => resolvedExpressionWires.get(w)));
+      return declared > archived || sources.has(undefined) || sources.size > 1;
+    });
+    if (!unresolved) continue;
+    const node = nodeById.get(id)!;
+    node.kind = GH_UNMAPPED_KIND;
+    node.params.gh_unresolved_live_input = sv(SCALAR_EXPRESSION);
+    node.label ??= "Expression";
+    kindByNodeId.set(id, GH_UNMAPPED_KIND);
+    mappedCount--;
+    unmappedCount++;
+    warnings.push(`Preserved Grasshopper Expression '${id}' without evaluating unresolved input '${unresolved.param.nickName || unresolved.param.name}'.`);
   }
 
   // Lower one ordered GH section list onto the existing Rust collector.
@@ -3566,6 +3791,8 @@ function buildGraphFromRoot(
     unmappedCount--;
     mappedCount++;
   }
+  const expressionSources = new Set(wires.filter(w => kindByNodeId.get(w.to_node) === SCALAR_EXPRESSION)
+    .map(w => socketKey(w.from_node, w.from_pin)));
   for (const [id, {values, consumers, panelLabel, warning}] of numberLiterals) {
     if (promoted.has(id)) continue;
     const panel = panelLabel !== undefined;
@@ -3578,7 +3805,24 @@ function buildGraphFromRoot(
       (!panel || !feedsMergedNumeric.has(id));
     const list = reverseNumbers || (!panel && (values.length !== 1 ||
       (consumers.length > 0 && consumers.every(type => type === "FloatList"))));
-    if (!integer && !scalar && !list) continue;
+    if (!integer && !scalar && !list) {
+      // A mixed-consumer panel is still a Panel (for example an Expression
+      // and a dynamic Evaluate use the same input in an original GH file).
+      // Only this exact scalar consumer may read its unchanged numeric text.
+      const node = nodeById.get(id);
+      const text = node?.params.user_text;
+      if (singleton && node) {
+        if (panel && text?.kind === "String" && !/[\r\n]/.test(text.value) &&
+            expressionSources.has(socketKey(id, "panel"))) {
+          node.params.gh_scalar_expression_panel = bv(true);
+        } else if (!panel && expressionSources.has(socketKey(id, "number"))) {
+          // Only Expression reads this scalar view. Leave the Number node,
+          // full typed GH archive and every other consumer exactly as imported.
+          node.params.gh_scalar_expression_number = fv(value);
+        }
+      }
+      continue;
+    }
     const kind = integer ? "input.int_literal" : scalar ? "input.float_literal" : "input.float_list";
     const port = integer || scalar ? "value" : "values";
     const literal: PinValue = integer ? iv(value) : scalar ? fv(value) : {kind: "FloatList", value: values};
@@ -4255,15 +4499,15 @@ class BinReader {
     this.pos += 4;
     return v;
   }
-  i64(): number {
+  i64(): bigint {
     const v = this.view.getBigInt64(this.pos, true);
     this.pos += 8;
-    return Number(v);
+    return v;
   }
-  u64(): number {
+  u64(): bigint {
     const v = this.view.getBigUint64(this.pos, true);
     this.pos += 8;
-    return Number(v);
+    return v;
   }
   f32(): number {
     const v = this.view.getFloat32(this.pos, true);
