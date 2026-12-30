@@ -35,6 +35,7 @@ async function library() {
       const req = typeof item === "string" ? store.delete(item) : item ? store.put(item) : store.getAll();
       tx.oncomplete = () => resolve(item ? [] : (req.result as Item[]));
       tx.onabort = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error);
     });
 }
 export class Workspace {
@@ -73,10 +74,12 @@ export class Workspace {
   future: Instance[][] = [];
   selection = new Set<string>();
   get selected() {
+    if (!(this.selection instanceof Set)) return "";
     return [...this.selection][this.selection.size - 1] ?? "";
   }
   set selected(key: string) {
-    this.selection = new Set(key ? [key] : []);
+    const safe = typeof key === "string" ? key : "";
+    this.selection = new Set(safe ? [safe] : []);
   }
   boxing = false;
   activeLayer = "";
@@ -115,9 +118,11 @@ export class Workspace {
   }
   get current() {
     const key = this.selected;
-    return this.instances.find((i) => i.key === key);
+    if (!Array.isArray(this.instances)) return undefined;
+    return this.instances.find((i) => i?.key === key);
   }
   get mount() {
+    if (!(this.mounts instanceof Map)) return defaultMount();
     return this.mounts.get(this.focus) ?? defaultMount();
   }
   start() {
@@ -154,9 +159,15 @@ export class Workspace {
     );
   }
   load(id: string) {
+    if (typeof id !== "string" || !id) return Promise.resolve();
     if (this.models.has(id)) return Promise.resolve();
+    const item = this.items.get(id);
+    if (!item || !(item.file instanceof Blob)) {
+      this.fail(new Error("Missing asset library entry"));
+      return Promise.resolve();
+    }
     if (!this.pending.has(id)) {
-      const file = this.items.get(id)!.file;
+      const file = item.file;
       this.pending.set(
         id,
         file
@@ -175,6 +186,7 @@ export class Workspace {
     return this.pending.get(id)!;
   }
   async save(item: Item) {
+    if (!item || typeof item !== "object" || typeof item.id !== "string") return;
     this.db ??= library();
     await (
       await this.db
@@ -187,8 +199,9 @@ export class Workspace {
     return this.local.has(id) && !this.builtins.has(id);
   }
   rename(id: string, value: string) {
-    const item = this.items.get(id)!;
-    const name = value.trim();
+    const item = this.items.get(id);
+    if (!item) return;
+    const name = typeof value === "string" ? value.trim() : "";
     if (name && name !== item.name) return this.save({ ...item, name });
   }
   private forget(id: string) {
@@ -201,8 +214,9 @@ export class Workspace {
     if (this.armed === id) this.armed = "";
   }
   async removeLocal(id: string) {
-    if (!this.isLocal(id) || this.instances.some((i) => i.id === id)) return false;
-    const item = this.items.get(id)!;
+    if (typeof id !== "string" || !this.isLocal(id) || this.instances.some((i) => i?.id === id)) return false;
+    const item = this.items.get(id);
+    if (!item) return false;
     this.local.delete(id);
     // Undo can bring an instance back into this document without rewriting the library.
     if ([...this.past, ...this.future].some((list) => list.some((i) => i.id === id)))
@@ -239,6 +253,7 @@ export class Workspace {
     this.notify();
   }
   async import(file: File) {
+    if (!(file instanceof File)) throw new Error("Invalid asset file");
     const bytes = await file.arrayBuffer(),
       id = await digest(bytes);
     if (!this.models.has(id)) this.models.set(id, await decode(bytes));
@@ -246,7 +261,7 @@ export class Workspace {
       this.items.get(id) ?? {
         id,
         file,
-        name: file.name.replace(/\.glb$/i, ""),
+        name: String(file?.name ?? "").replace(/\.glb$/i, ""),
         folder: "我的资产",
         favorite: false,
       },
@@ -256,17 +271,20 @@ export class Workspace {
     this.notify();
   }
   restore(p: ProjectAssets = { instances: [], items: [] }) {
+    const safe = p && typeof p === "object" ? p : ({ instances: [], items: [] } as ProjectAssets);
+    const instances = Array.isArray(safe.instances) ? safe.instances : [];
+    const items = Array.isArray(safe.items) ? safe.items : [];
     clearLocalMaps();
-    restoreTextures(p.textures ?? [], p.finishes);
-    restoreResponse(p.responses ?? []);
-    restoreEmission(p.emission ?? []);
+    restoreTextures(Array.isArray(safe.textures) ? safe.textures : (safe.textures ?? []), safe.finishes);
+    restoreResponse(Array.isArray(safe.responses) ? safe.responses : (safe.responses ?? []));
+    restoreEmission(Array.isArray(safe.emission) ? safe.emission : (safe.emission ?? []));
     prune(this, new Set());
     this.removed.clear();
     for (const id of this.items.keys()) if (!this.local.has(id) && !this.builtins.has(id)) this.forget(id);
-    for (const item of p.items) if (!this.items.has(item.id)) this.items.set(item.id, item);
+    for (const item of items) if (item && typeof item === "object" && !Array.isArray(item) && typeof item.id === "string" && !this.items.has(item.id)) this.items.set(item.id, item);
     this.recent = 0;
     this.historyRevision = -1;
-    this.instances = p.instances;
+    this.instances = instances;
     this.past = [];
     this.future = [];
     this.cancel();
@@ -278,14 +296,17 @@ export class Workspace {
     this.notify();
   }
   commit(next: Instance[]) {
+    const safe = Array.isArray(next) ? next : [];
     this.instanceEdits++;
     const revision = this.documentRevision();
     this.recent = this.historyRevision === revision ? this.recent + 1 : 1;
     this.historyRevision = revision;
     this.past.push(this.instances);
     this.future = [];
-    prune(this, new Set(next));
-    this.instances = next;
+    prune(this, new Set(safe));
+    this.instances = safe;
+    const keys = new Set(safe.map((i) => i?.key).filter((k) => typeof k === "string"));
+    this.selection = new Set([...this.selection].filter((k) => keys.has(k)));
     this.moving = this.copying = false;
     this.armed = "";
     this.notify();
@@ -298,7 +319,7 @@ export class Workspace {
   }
   history(redo: boolean) {
     const next = (redo ? this.future : this.past).pop();
-    if (!next) return false;
+    if (!next || !Array.isArray(next)) return false;
     if (this.historyRevision === this.documentRevision())
       this.recent = Math.max(0, this.recent + (redo ? 1 : -1));
     (redo ? this.past : this.future).push(this.instances);
@@ -311,11 +332,13 @@ export class Workspace {
     return true;
   }
   transform(patch: Partial<Instance>, copy: boolean) {
-    const anchor = this.current!;
+    const anchor = this.current;
+    if (!anchor) return;
+    const safePatch = patch && typeof patch === "object" ? patch : {};
     const move =
       this.selection.size > 1
-        ? relocate(anchor, { ...anchor, ...patch })
-        : (item: Instance) => ({ ...item, ...patch });
+        ? relocate(anchor, { ...anchor, ...safePatch })
+        : (item: Instance) => ({ ...item, ...safePatch });
     if (!copy) {
       this.commit(this.instances.map((i) => (this.selection.has(i.key) ? move(i) : i)));
       return;
@@ -324,16 +347,20 @@ export class Workspace {
     for (const i of this.instances) {
       if (this.selection.has(i.key)) copies.set(i.key, { ...move(i), key: crypto.randomUUID() });
     }
-    this.selection = new Set([...this.selection].map((key) => copies.get(key)!.key));
+    this.selection = new Set([...this.selection].map((key) => copies.get(key)?.key).filter((k): k is string => typeof k === "string"));
     this.commit([...this.instances, ...copies.values()]);
   }
   rotate(degrees: number) {
-    if (this.selection.size === 1) this.edit({ angle: this.current!.angle + degrees });
+    if (!Number.isFinite(degrees)) return;
+    if (this.selection.size === 1 && this.current) this.edit({ angle: this.current.angle + degrees });
     else this.commit(rotateSet(this.instances, this.selection, degrees));
   }
   line(count: number, spacing: number) {
-    const source = this.current!;
-    const copies = Array.from({ length: count - 1 }, (_, index) => ({
+    const source = this.current;
+    if (!source) return;
+    if (!Number.isFinite(count) || count < 2 || !Number.isFinite(spacing)) return;
+    const n = Math.min(Math.trunc(count) - 1, 100000);
+    const copies = Array.from({ length: n }, (_, index) => ({
       ...source,
       key: crypto.randomUUID(),
       point: arrayPoint(source, spacing * (index + 1)),
@@ -341,54 +368,63 @@ export class Workspace {
     this.commit([...this.instances, ...copies]);
   }
   edit(patch: Partial<Instance>) {
-    this.commit(this.instances.map((i) => (this.selection.has(i.key) ? { ...i, ...patch } : i)));
+    const safePatch = patch && typeof patch === "object" ? patch : {};
+    this.commit(this.instances.map((i) => (this.selection.has(i.key) ? { ...i, ...safePatch } : i)));
   }
   paint(key: string, zone: number, value: string, all: boolean) {
-    const source = this.instances.find((i) => i.key === key)!;
+    const source = this.instances.find((i) => i.key === key);
+    if (!source) return;
+    const safeValue = typeof value === "string" ? value : "";
+    const safeZone = typeof zone === "number" && Number.isFinite(zone) ? Math.trunc(zone) : -1;
     const next = this.instances.map((i) => {
       if (i !== source && (!all || i.family !== source.family || i.id !== source.id)) return i;
-      if (zone === -1)
+      if (safeZone === -1)
         return {
           ...i,
-          finish: value && !value.startsWith("#") ? value : undefined,
-          color: value.startsWith("#") ? value : undefined,
+          finish: safeValue && !safeValue.startsWith("#") ? safeValue : undefined,
+          color: safeValue.startsWith("#") ? safeValue : undefined,
         };
-      const zones = { ...i.zones };
-      if (value) zones[zone] = value;
-      else delete zones[zone];
-      return { ...i, zones: Object.keys(zones).length ? zones : undefined };
+      const zones = Object.assign(Object.create(null), i.zones && typeof i.zones === "object" && !Array.isArray(i.zones) ? i.zones : {});
+      if (safeValue) zones[safeZone] = safeValue;
+      else delete zones[safeZone];
+      return { ...i, zones: Object.keys(zones).length ? (zones as any) : undefined };
     });
     this.commit(next);
   }
   losesZones(all: boolean) {
-    const i = this.current!;
+    const i = this.current;
+    if (!i) return false;
     return this.instances.some(
-      (j) => (all ? j.family === i.family : this.selection.has(j.key)) && j.id !== this.focus && !!j.zones,
+      (j) => (all ? j?.family === i.family : this.selection.has(j?.key)) && j?.id !== this.focus && !!j?.zones,
     );
   }
   swap(all: boolean) {
-    const i = this.current!;
+    const i = this.current;
+    if (!i) return;
     this.manager = false;
     this.commit(replace(this.instances, i, this.focus, this.mount, all, this.selection));
   }
   select(key: string, extend = false) {
     this.boxing = false;
-    if (!extend) this.selected = key;
+    const safeKey = typeof key === "string" ? key : "";
+    if (!extend) this.selected = safeKey;
     else {
       this.selection = new Set(this.selection);
-      if (!this.selection.delete(key)) this.selection.add(key);
+      if (!this.selection.delete(safeKey)) this.selection.add(safeKey);
     }
     if (this.current) this.focus = this.current.id;
     this.notify();
   }
   selectMany(keys: string[], extend: boolean) {
     this.boxing = false;
-    this.selection = new Set(extend ? [...this.selection, ...keys] : keys);
+    const list = Array.isArray(keys) ? keys.filter((k): k is string => typeof k === "string") : [];
+    this.selection = new Set(extend ? [...this.selection, ...list] : list);
     if (this.current) this.focus = this.current.id;
     this.notify();
   }
   command(cmd: string) {
     if (!this.current) return false;
+    if (typeof cmd !== "string") return false;
     switch (cmd.toLowerCase()) {
       case "copy":
       case "move":
@@ -424,45 +460,54 @@ export type Context = {
   hidden: Set<string>;
 };
 export function visible({ w, hidden }: Context) {
-  return w.instances.filter((i) => !hidden.has(i.layer));
+  const instances = Array.isArray(w?.instances) ? w.instances : [];
+  const hiddenSet = hidden instanceof Set ? hidden : new Set<string>();
+  return instances.filter((i) => i && !hiddenSet.has(i.layer));
 }
 // Instance records are immutable across edits. Unchanged placements keep
 // their full-detail surfaces when a neighbouring chair changes finish.
 type Projection = { look?: import("../scenes/options").AssetLook; unit: number; model: Model; meshes: Mesh[] };
 export type ProjectionCache = Map<Instance, Projection>;
 const projected = new WeakMap<Workspace, ProjectionCache>();
-export function releaseProjectionCache(cache: ProjectionCache) {
-  cache.forEach((entry) => releaseOverrides(entry.meshes));
-  cache.clear();
+export function releaseProjectionCache(cache: ProjectionCache | null | undefined) {
+  if (!cache || typeof cache.forEach !== "function") return;
+  cache.forEach((entry) => releaseOverrides(entry?.meshes));
+  if (typeof cache.clear === "function") cache.clear();
 }
 function prune(w: Workspace, keep: Set<Instance>) {
+  if (!w) return;
+  const safeKeep = keep instanceof Set ? keep : new Set<Instance>();
   const cache = projected.get(w);
   cache?.forEach((entry, instance) => {
-    if (!keep.has(instance)) {
-      releaseOverrides(entry.meshes);
+    if (!safeKeep.has(instance)) {
+      releaseOverrides(entry?.meshes);
       cache.delete(instance);
     }
   });
 }
 export function fullMeshes(ctx: Context, isolatedCache?: ProjectionCache, looks?: Record<string, import("../scenes/options").AssetLook>) {
+  if (!ctx || !ctx.w) return [];
+  const unit = Number.isFinite(ctx.unit) && ctx.unit !== 0 ? ctx.unit : 1;
   const previous = isolatedCache ?? projected.get(ctx.w);
   const active = new Map<Instance, Projection>();
   const out: Mesh[] = [];
   for (const i of visible(ctx)) {
+    if (!i || typeof i !== "object") continue;
     const model = ctx.w.models.get(i.id);
     if (!model) continue;
     let entry = previous?.get(i);
-    const look = looks?.[i.key];
-    if (!entry || entry.model !== model || entry.unit !== ctx.unit || entry.look !== look) {
+    const look = looks && typeof looks === "object" && Object.prototype.hasOwnProperty.call(looks, i.key) ? looks[i.key] : undefined;
+    if (!entry || entry.model !== model || entry.unit !== unit || entry.look !== look) {
       const meshes: Mesh[] = [];
-      display(model, look ? { ...i, finish:look.finish, zones:look.zones, color:look.color } : i, ctx.unit, true).traverseVisible((o) => {
+      display(model, look ? { ...i, finish:look.finish, zones:look.zones, color:look.color } : i, unit, true).traverseVisible((o) => {
         if ("isMesh" in o) {
-          o.userData.tomoAsset = i.key;
-          o.userData.motionProxy = model.root !== model.proxy;
+          (o as any).userData = (o as any).userData ?? {};
+          (o as any).userData.tomoAsset = i.key;
+          (o as any).userData.motionProxy = model.root !== model.proxy;
           meshes.push(o as Mesh);
         }
       });
-      entry = { unit: ctx.unit, model, meshes, look };
+      entry = { unit, model, meshes, look };
     }
     active.set(i, entry);
     for (const mesh of entry.meshes) out.push(mesh);

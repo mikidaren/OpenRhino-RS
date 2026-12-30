@@ -48,38 +48,55 @@ export class Surfaces {
     this.bounds.makeEmpty();
     this.shadowBounds.length = 0;
   }
-  build({ sceneVisibility, view, meshes, hidden, assets, furniture }: Source) {
+  build(source?: Partial<Source> | null) {
     this.clear();
+    const safeSource = source && typeof source === "object" ? source : {};
+    const sceneVisibility = safeSource.sceneVisibility;
+    const view = safeSource.view;
+    const meshes = Array.isArray(safeSource.meshes) ? safeSource.meshes : [];
+    const hidden = Array.isArray(safeSource.hidden) ? safeSource.hidden : [];
+    const assets = safeSource.assets;
+    const furniture = Array.isArray(safeSource.furniture) ? safeSource.furniture : undefined;
     this.projection = view;
     this.display.setMode("rendered");
-    this.display.sync(undefined, view, sceneVisibility);
-    this.display.group.updateMatrixWorld(true);
+    try { this.display.sync(undefined, view, sceneVisibility); } catch { /* ignore */ }
+    try { this.display.group.updateMatrixWorld(true); } catch { /* ignore */ }
     const surfaces: T.Mesh[] = [];
-    for (const cache of view?.caches ?? []) {
-      const surface = this.display.renderSurface(cache.bodyId);
-      if (surface && view && this.display.isExactVisibleV2(view, cache.bodyId)) {
+    const caches = Array.isArray(view?.caches) ? view.caches : [];
+    for (const cache of caches) {
+      if (!cache || typeof cache.bodyId !== "string") continue;
+      let surface: T.Mesh | undefined;
+      try { surface = this.display.renderSurface(cache.bodyId); } catch { surface = undefined; }
+      if (surface && view && typeof this.display.isExactVisibleV2 === "function" && this.display.isExactVisibleV2(view, cache.bodyId)) {
         this.ids.set(surface, cache);
         surfaces.push(surface);
       }
     }
-    for (const m of assets ? [...meshes, ...assets.visibleMeshes()] : meshes) {
-      if (hidden.includes(m.id) || !m.indices.length) continue;
+    let assetMeshes: TriMeshData[] = [];
+    try { if (assets && typeof assets.visibleMeshes === "function") assetMeshes = [...assets.visibleMeshes()]; } catch { assetMeshes = []; }
+    const allMeshes = assets ? [...meshes, ...assetMeshes] : meshes;
+    for (const m of allMeshes) {
+      if (!m || typeof m !== "object") continue;
+      if (hidden.includes(m.id)) continue;
+      if (!Array.isArray(m.indices) || m.indices.length === 0) continue;
+      if (!Array.isArray(m.positions) || m.positions.length === 0) continue;
       const geometry = new T.BufferGeometry();
-      geometry.setAttribute("position", new T.Float32BufferAttribute(m.positions.flat(), 3));
-      geometry.setIndex(m.indices);
-      if (m.normals.length === m.positions.length)
-        geometry.setAttribute("normal", new T.Float32BufferAttribute(m.normals.flat(), 3));
-      else geometry.computeVertexNormals();
+      try { geometry.setAttribute("position", new T.Float32BufferAttribute(m.positions.flat(), 3)); } catch { geometry.dispose(); continue; }
+      try { geometry.setIndex(m.indices); } catch { geometry.dispose(); continue; }
+      if (Array.isArray(m.normals) && m.normals.length === m.positions.length) {
+        try { geometry.setAttribute("normal", new T.Float32BufferAttribute(m.normals.flat(), 3)); } catch { geometry.computeVertexNormals(); }
+      } else geometry.computeVertexNormals();
+      const colorArray = Array.isArray(m.color) && m.color.length >= 3 ? m.color : [255, 255, 255];
       const mesh = new T.Mesh(
         geometry,
         new T.MeshStandardMaterial({
           color: new T.Color()
-            .fromArray(m.color)
+            .fromArray(colorArray)
             .multiplyScalar(1 / 255)
             .convertSRGBToLinear(),
-          metalness: m.metalness ?? 0,
-          roughness: m.roughness ?? 0.55,
-          opacity: m.opacity ?? 1,
+          metalness: Number.isFinite(m.metalness) ? m.metalness : 0,
+          roughness: Number.isFinite(m.roughness) ? m.roughness : 0.55,
+          opacity: Number.isFinite(m.opacity) ? m.opacity : 1,
           side: T.DoubleSide,
         }),
       );
@@ -87,11 +104,19 @@ export class Surfaces {
       surfaces.push(mesh);
     }
     this.furniture = furniture ?? [];
-    const { ordinary, groups: instances } = families(this.furniture);
-    const native = this.display.renderNativeSurfaces();
-    for (const mesh of native.meshes) surfaces.push(mesh);
-    for (const entry of native.instanced) {
-      instances.set(entry.mesh, entry.matrices.map((m) => ({ matrixWorld: m } as T.Mesh)));
+    let familiesResult: { ordinary: T.Mesh[]; groups: Map<T.Mesh, { matrixWorld: T.Matrix4 }[]> };
+    try { familiesResult = families(this.furniture); } catch { familiesResult = { ordinary: [], groups: new Map() }; }
+    const ordinary = familiesResult.ordinary ?? [];
+    const instances = familiesResult.groups ?? new Map();
+    let native: { meshes: T.Mesh[]; instanced: { mesh: T.Mesh; matrices: T.Matrix4[] }[] } = { meshes: [], instanced: [] };
+    try { native = this.display.renderNativeSurfaces() as typeof native; } catch { native = { meshes: [], instanced: [] }; }
+    const nativeMeshes = Array.isArray(native?.meshes) ? native.meshes : [];
+    for (const mesh of nativeMeshes) if (mesh) surfaces.push(mesh);
+    const nativeInstanced = Array.isArray(native?.instanced) ? native.instanced : [];
+    for (const entry of nativeInstanced) {
+      if (!entry || !entry.mesh) continue;
+      const matrices = Array.isArray(entry.matrices) ? entry.matrices : [];
+      try { instances.set(entry.mesh, matrices.map((m) => ({ matrixWorld: m } as T.Mesh))); } catch { /* ignore */ }
     }
     const placements: number[] = [];
     for (const mesh of ordinary) surfaces.push(mesh);
@@ -106,7 +131,7 @@ export class Surfaces {
       return groups.map((group) => ({
         mesh,
         group,
-        m: materials[group.materialIndex ?? 0] as T.MeshStandardMaterial,
+        m: (materials[Math.min(Math.max(0, group.materialIndex ?? 0), Math.max(0, materials.length - 1))] ?? materials[0]) as T.MeshStandardMaterial,
       }));
     });
     const data = new Float32Array(parts.reduce((n, p) => n + p.group.count * 12, 0));
@@ -130,21 +155,22 @@ export class Surfaces {
         if ((cutoff === 0 && m.opacity < 0.999) !== transparent) continue;
         const tile = m.userData.tile as PlacedFinish | undefined;
         const uv = tile && projection(tile);
-        const tint = m.color.clone();
-        const asset = mesh.userData.tomoAsset;
+        const tint = m.color ? m.color.clone() : new T.Color();
+        const asset = mesh?.userData?.tomoAsset;
         const sample = asset ? vertexTint(mesh, m) : undefined;
         const texture = asset && !tile ? textureCoordinates(mesh, m) : undefined;
         const layer = texture ? -(this.assetLayers.add(texture.map) + 1) : 0;
         if (tile) {
           const mean = new T.Color(tile.color);
-          tint.r /= mean.r;
-          tint.g /= mean.g;
-          tint.b /= mean.b;
+          if (mean.r) tint.r /= mean.r;
+          if (mean.g) tint.g /= mean.g;
+          if (mean.b) tint.b /= mean.b;
         }
         const { index, attributes } = mesh.geometry;
         // Native material objects are already shared per authored binding.
         // Asset overrides are cloned, so key equivalent finishes by appearance.
-        const key=m.userData.authoredFinish?m.uuid:[m.color.getHex(),m.metalness,m.roughness,m.opacity,cutoff,tile?.id,m.map?.uuid,m.emissive?.getHex(),m.emissiveIntensity].join("/");
+        const ud = m.userData ?? {};
+        const key = ud.authoredFinish ? String(m.uuid ?? "") : [m.color?.getHex?.() ?? 0, m.metalness ?? 0, m.roughness ?? 0, m.opacity ?? 1, cutoff, tile?.id, m.map?.uuid, m.emissive?.getHex?.() ?? 0, m.emissiveIntensity ?? 0].join("/");
         if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
         this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
         if (emission.length && m.emissive) {

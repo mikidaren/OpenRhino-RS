@@ -37,8 +37,8 @@ import type { SelectionFilterState } from "../components/SelectionFilterBar";
  * Split a Rhino macro / multi-line command input into individual command
  * strings, in execution order. Returns [] for empty or comment-only input.
  */
-export function parseRhinoMacro(input: string): string[] {
-  if (!input) return [];
+export function parseRhinoMacro(input: unknown): string[] {
+  if (typeof input !== "string" || input === "") return [];
   const segments: string[] = [];
   let current = "";
   let quote: string | null = null;
@@ -99,7 +99,8 @@ export function parseRhinoMacro(input: string): string[] {
  * `!`/`_` Rhino prefixes (and whitespace after them) removed. Returns ""
  * for blank segments.
  */
-function normalizeMacroSegment(segment: string): string {
+function normalizeMacroSegment(segment: unknown): string {
+  if (typeof segment !== "string") return "";
   const trimmed = segment.trim();
   if (!trimmed) return "";
   return trimmed.replace(/^[!_\s]+/, "").trim();
@@ -140,12 +141,14 @@ const SELECTION_FILTER_COMMANDS: Record<string, SelectionFilterCommandKind> = {
  * The SelectionFilter command kind for a typed command name (leading
  * `!`/`_` prefixes and case are ignored), or null for any other command.
  */
-export function selectionFilterCommandKind(commandName: string): SelectionFilterCommandKind | null {
+export function selectionFilterCommandKind(commandName: unknown): SelectionFilterCommandKind | null {
+  if (typeof commandName !== "string") return null;
   const key = commandName
     .trim()
     .replace(/^[!_\s]+/, "")
     .toLowerCase()
     .replace(/[^a-z]+/g, "");
+  if (!Object.prototype.hasOwnProperty.call(SELECTION_FILTER_COMMANDS, key)) return null;
   return SELECTION_FILTER_COMMANDS[key] ?? null;
 }
 
@@ -210,10 +213,11 @@ function onOffWord(word: string): boolean | null {
  */
 export function applySelectionFilterCommand(
   current: SelectionFilterState,
-  commandName: string,
-  dockOpen: boolean,
-  rawArgs = "",
+  commandName: unknown,
+  dockOpen: unknown,
+  rawArgs: unknown = "",
 ): SelectionFilterCommandResult | null {
+  if (!current || typeof current !== "object") return null;
   const kind = selectionFilterCommandKind(commandName);
   if (!kind) return null;
 
@@ -233,11 +237,13 @@ export function applySelectionFilterCommand(
       filter,
       open: true,
       pointsOn: kind !== "None",
-      message: descriptions[kind],
+      message: Object.prototype.hasOwnProperty.call(descriptions, kind)
+        ? descriptions[kind as SelectionFilterSubObjectMode]
+        : "",
     };
   }
 
-  const args = rawArgs.trim();
+  const args = typeof rawArgs === "string" ? rawArgs.trim() : "";
   if (!args) {
     const open = !dockOpen;
     return {
@@ -261,7 +267,9 @@ export function applySelectionFilterCommand(
       const key = token.slice(0, eq).trim().toLowerCase().replace(/[^a-z]/g, "");
       const value = onOffWord(token.slice(eq + 1)) ?? undefined;
       if (value === undefined) continue;
-      const category = CATEGORY_TOKENS[key];
+      const category = Object.prototype.hasOwnProperty.call(CATEGORY_TOKENS, key)
+        ? CATEGORY_TOKENS[key]
+        : undefined;
       if (category) {
         filter[category] = value;
         touched.push(`${category}=${value ? "On" : "Off"}`);
@@ -271,7 +279,11 @@ export function applySelectionFilterCommand(
       continue;
     }
     const word = token.toLowerCase().replace(/[^a-z0-9-]/g, "");
-    const category = CATEGORY_TOKENS[word] ?? CATEGORY_TOKENS[word.replace(/-/g, "")];
+    const category =
+      (Object.prototype.hasOwnProperty.call(CATEGORY_TOKENS, word) ? CATEGORY_TOKENS[word] : undefined) ??
+      (Object.prototype.hasOwnProperty.call(CATEGORY_TOKENS, word.replace(/-/g, ""))
+        ? CATEGORY_TOKENS[word.replace(/-/g, "")]
+        : undefined);
     if (category) {
       pendingCategory = category;
       continue;

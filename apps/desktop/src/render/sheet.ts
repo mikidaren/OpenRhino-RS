@@ -4,16 +4,25 @@ export type Tile = { png: Blob; title: string; caption: string };
 // Fit each image inside its cell, including portrait cameras. Expand rows
 // for larger selections so a board never silently drops the last scenes.
 export function grid(count: number, format: Layout, aspect: number) {
-  const columns = format === "strip" ? count : format === "2x2" ? 2 : 3;
-  const rows = Math.ceil(count / columns);
-  const width = columns * 1800 + (columns + 1) * 64;
-  const image = Math.round(1800 / aspect);
-  const height = rows * (image + 150) + (rows + 1) * 64;
-  const scale = Math.min(1, 12000 / Math.max(width, height), Math.sqrt(36e6 / (width * height)));
-  return { columns, rows, width: Math.ceil(width * scale), height: Math.ceil(height * scale), image, scale };
+  const safeCount = Number.isFinite(count) && count > 0 ? count : 1;
+  const columns = format === "strip" ? safeCount : format === "2x2" ? 2 : 3;
+  const safeColumns = Number.isFinite(columns) && columns > 0 ? columns : 1;
+  const rows = Math.ceil(safeCount / safeColumns);
+  const safeRows = Number.isFinite(rows) && rows >= 0 ? rows : 1;
+  const width = safeColumns * 1800 + (safeColumns + 1) * 64;
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const image = Math.round(1800 / safeAspect);
+  const safeImage = Number.isFinite(image) && image > 0 ? image : 1800;
+  const height = safeRows * (safeImage + 150) + (safeRows + 1) * 64;
+  const safeWidth = width > 0 ? width : 1;
+  const safeHeight = height > 0 ? height : 1;
+  const scale = Math.min(1, 12000 / Math.max(safeWidth, safeHeight), Math.sqrt(36e6 / (safeWidth * safeHeight)));
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  return { columns: safeColumns, rows: safeRows, width: Math.ceil(safeWidth * safeScale), height: Math.ceil(safeHeight * safeScale), image: safeImage, scale: safeScale };
 }
 
 export async function contactSheet(tiles: Tile[], layout: Layout, signal: AbortSignal) {
+  if (!Array.isArray(tiles) || tiles.length === 0) throw new Error("Contact sheet requires at least one tile.");
   const first = await createImageBitmap(tiles[0].png);
   const g = grid(tiles.length, layout, first.width / first.height);
   first.close();
