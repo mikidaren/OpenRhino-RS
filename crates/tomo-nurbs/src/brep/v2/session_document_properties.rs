@@ -2,7 +2,7 @@
 //! metadata. No geometry, ownership, native affine or topology is rewritten.
 use super::*;
 
-const MAX_PROPERTY_EDITS: usize = 256;
+pub(super) const MAX_PROPERTY_EDITS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
