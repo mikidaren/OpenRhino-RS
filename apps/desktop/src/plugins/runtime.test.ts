@@ -1,3 +1,4 @@
+import * as science from "./science";
 import { describe, expect, it, vi } from "vitest";
 import { executePluginCommand } from "../app/commands/pluginCommands";
 import type { TriMeshData } from "../types/blueprint";
@@ -69,7 +70,11 @@ describe("runtime command registration", () => {
 
   it.each(Object.values(officialCommands).flat())("executes %s and preserves its output contract", async name => {
     const ctx = context();
-    expect(await executePluginCommand(ctx, "_" + name.toLowerCase())).toBe(true);
+    const bridge = name === "ViewFactors" ? vi.spyOn(science, "solveScene").mockImplementation(async (_, q) => ({
+      factors: Float64Array.from({ length: q.probes!.length / 6 * 8 }, (_, i) => i % 4 === 0 ? 1 : 0), owners: new Uint32Array(),
+    })) : undefined;
+    try { expect(await executePluginCommand(ctx, "_" + name.toLowerCase())).toBe(true); }
+    finally { bridge?.mockRestore(); }
     expect(ctx.log).toHaveBeenCalledWith("result", expect.any(String));
     const writes = ctx.commit.mock.calls.length + ctx.finishCreatedMesh.mock.calls.length + ctx.finishCreatedCurve.mock.calls.length;
     const reports = new Map<string, RegExp>([
@@ -88,7 +93,7 @@ describe("runtime command registration", () => {
     if (officialCommands.urbanMicroclimate.some(command => command === name)) {
       expect(ctx.commit).toHaveBeenCalledTimes(1);
       expect(ctx.commit).toHaveBeenCalledWith(expect.objectContaining({
-        sceneMeshes: expect.arrayContaining([expect.objectContaining({ layer: "Research" })]),
+        sceneMeshes: expect.arrayContaining([expect.objectContaining({ layer: name === "ViewFactors" ? "Microclimate::SVF" : "Research" })]),
       }));
     }
   });

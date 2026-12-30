@@ -341,7 +341,7 @@ function addColoredQuad(
   mesh.indices.push(base, base + 1, base + 2, base + 3, base + 4, base + 5);
 }
 
-function buildGridHeatmap(args: {
+export function buildGridHeatmap(args: {
   name: string; layer: string; title: string; unit: string;
   width: number; depth: number; cols: number; rows: number;
   values: readonly number[]; turbo: boolean;
@@ -891,6 +891,7 @@ export type UrbanMicroclimateManifest = PluginManifest & {
 
 export const URBAN_MICROCLIMATE_MANIFEST: UrbanMicroclimateManifest = {
   id: URBAN_MICROCLIMATE_PLUGIN_ID,
+  solverBackend: "hybrid",
   name: "Urban Microclimate & Solar",
   version: "1.0.0",
   author: "TOMO3D Environmental Lab (Ladybug / Tregenza)",
@@ -917,6 +918,8 @@ export const URBAN_MICROCLIMATE_MANIFEST: UrbanMicroclimateManifest = {
 
 export const urbanMicroclimateManifest = URBAN_MICROCLIMATE_MANIFEST;
 
-export const urbanMicroclimatePlugin: Tomo3DPlugin = { manifest: URBAN_MICROCLIMATE_MANIFEST, commands };
+export const urbanMicroclimatePlugin: Tomo3DPlugin = { manifest: URBAN_MICROCLIMATE_MANIFEST, commands,
+  selfCheck: async () => (await import("./canyonCheck")).canyonCheck(),
+};
 
 export default urbanMicroclimatePlugin;

@@ -631,11 +631,12 @@ describe("URBAN_MICROCLIMATE_MANIFEST & plugin identity", () => {
     expect(URBAN_MICROCLIMATE_MANIFEST.description).toContain("Tregenza");
   });
 
-  it("declares the three commands and all six node kinds (showcase command removed)", () => {
+  it("declares the four commands and all six node kinds (showcase command removed)", () => {
     expect(URBAN_MICROCLIMATE_MANIFEST.commands).toEqual([
       "SolarRadiation",
       "WindCanyon",
       "SolarCourtyard",
+      "ViewFactors",
     ]);
     expect(URBAN_MICROCLIMATE_MANIFEST.commands).not.toContain("ShowcaseSolarCourtyard");
     expect(MICRO_KINDS).toEqual([
