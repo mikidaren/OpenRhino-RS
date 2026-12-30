@@ -1,3 +1,6 @@
+import type { ExperimentInput, ExperimentManifest, SolverBackend } from "./experiment";
+export type { ExperimentInput, ExperimentManifest, SolverBackend, SurfacePhysics, MaterialCalibration } from "./experiment";
+export { surfacePhysics } from "./experiment";
 import { connectCommandRegistry, commandKey, isBundledCommand, isPluginManager } from "./commandNames";
 export type { PluginScene } from "./scene";
 import type { PluginScene } from "./scene";
@@ -38,6 +41,7 @@ export interface PluginCitation {
 
 /** Plain-JSON description of a plug-in. This is what `.json` imports provide. */
 export interface PluginManifest {
+  solverBackend?: SolverBackend;
   /** Stable machine id, e.g. `"mit-una"` or `"ucl-space-syntax"`. */
   id: string;
   /** Display name, e.g. `"MIT Urban Network Analysis"`. */
@@ -69,6 +73,7 @@ export interface PluginHostApi extends Pick<PluginCommandContext,
 export interface PluginInvocation {
   name: string;
   host: PluginHostApi;
+  experiment(input: ExperimentInput): ExperimentManifest;
   parameters: ParameterValues;
   options: Readonly<Record<string, string>>;
   optNum(aliases: string[], fallback: number): number;
@@ -158,6 +163,8 @@ export function normalizePluginManifest(raw: unknown): PluginManifest {
     author: typeof m.author === "string" && m.author.trim() ? m.author.trim() : undefined,
     description: typeof m.description === "string" ? m.description : undefined,
     kind: kindRaw === "official" ? "official" : "custom",
+    solverBackend: m.solverBackend === "rust-bvh" || m.solverBackend === "analytic" || m.solverBackend === "hybrid"
+      ? m.solverBackend : undefined,
     commands: stringList(m.commands),
     nodes: stringList(m.nodes),
     citations,

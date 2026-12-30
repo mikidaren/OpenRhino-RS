@@ -1,8 +1,12 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+// Capture the checked-out revision, including GitHub's synthetic PR merge commit.
+const revision = spawnSync("git", ["rev-parse", "HEAD"], { cwd: __dirname, encoding: "utf8" });
+const commit = revision.status === 0 ? revision.stdout.trim() : process.env.GITHUB_SHA;
 const prism = process.env.VITE_PRISM_WASM === "1";
 const canonical = process.env.VITE_CANONICAL_KERNEL === "1";
 const canonicalArchiveRead = process.env.VITE_CANONICAL_ARCHIVE_READ === "1";
@@ -35,6 +39,7 @@ function kernelAliases(command: "build" | "serve") {
 export default defineConfig(({command}) => ({
   // A test/developer loopback capability only, even in an opted-in build environment.
   define: {
+    __TOMO_BUILD_COMMIT__: JSON.stringify(commit && /^[a-f0-9]{40}$/i.test(commit) ? commit : null),
     // A packaged build has Session + validated archive readers, never the
     // older stateless authoring or Handles preview capability.
     __EXACT_LIVE_DRAG__: JSON.stringify(command === "serve" && liveDrag),
