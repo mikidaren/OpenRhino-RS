@@ -48,7 +48,7 @@ export class Surfaces {
     this.bounds.makeEmpty();
     this.shadowBounds.length = 0;
   }
-  build(source?: Partial<Source> | null) {
+  build(source?: Partial<Source> | null, classify?: (mesh: T.Mesh) => number) {
     this.clear();
     const safeSource = source && typeof source === "object" ? source : {};
     const sceneVisibility = safeSource.sceneVisibility;
@@ -105,7 +105,10 @@ export class Surfaces {
     }
     this.furniture = furniture ?? [];
     let familiesResult: { ordinary: T.Mesh[]; groups: Map<T.Mesh, { matrixWorld: T.Matrix4 }[]> };
-    try { familiesResult = families(this.furniture); } catch { familiesResult = { ordinary: [], groups: new Map() }; }
+    try { familiesResult = families(this.furniture, classify); } catch (error) {
+      if (classify) throw error;
+      familiesResult = { ordinary: [], groups: new Map() };
+    }
     const ordinary = familiesResult.ordinary ?? [];
     const instances = familiesResult.groups ?? new Map();
     let native: { meshes: T.Mesh[]; instanced: { mesh: T.Mesh; matrices: T.Matrix4[] }[] } = { meshes: [], instanced: [] };
@@ -172,7 +175,7 @@ export class Surfaces {
         const ud = m.userData ?? {};
         const key = ud.authoredFinish ? String(m.uuid ?? "") : [m.color?.getHex?.() ?? 0, m.metalness ?? 0, m.roughness ?? 0, m.opacity ?? 1, cutoff, tile?.id, m.map?.uuid, m.emissive?.getHex?.() ?? 0, m.emissiveIntensity ?? 0].join("/");
         if (!palette.has(key)) palette.set(key, ((palette.size+1)*0x9e3779)&0xffffff);
-        this.labels.fill(palette.get(key)!,offset/36,offset/36+group.count/3);
+        this.labels.fill(classify ? classify(mesh) : palette.get(key)!,offset/36,offset/36+group.count/3);
         if (emission.length && m.emissive) {
           const radiance = m.emissive.clone().multiplyScalar(m.emissiveIntensity);
           const start = offset / 12;

@@ -105,6 +105,7 @@ export function experimentManifest(
       documentId: scene.native?.documentId, revision: scene.native?.revision,
       worldUnits: scene.worldUnits, bounds: scene.bounds, sun: scene.sun,
       unavailable: scene.native?.unavailable,
+      ...(scene.assetInstances && { assetInstances: scene.assetInstances, displayUnits: scene.displayUnits }),
       surfaces: surfacePhysics(scene, input.calibration ?? {}),
     },
   });

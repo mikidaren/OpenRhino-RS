@@ -41,7 +41,7 @@ function createHost(ctx: PluginCommandContext): PluginHostApi {
   } = ctx;
   return {
     readScene: () => readScene(ctx),
-    solveScene: async (meshes, query) => (await import("../../plugins/science")).solveScene(meshes, query),
+    solveScene: async (meshes, query) => (await import("../../plugins/science")).solveScene(meshes, query, query.assetLayers ? ctx.sceneSource() : undefined),
     allMeshesNow: () => structuredClone(ctx.allMeshesNow()),
     finishCreatedMesh, finishCreatedCurve, log,
     publish(meshes, curves, label, resultLayer) {

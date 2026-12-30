@@ -1628,7 +1628,7 @@ export default function App() {
       const { executePluginCommand } = await import("./app/commands/pluginCommands");
       return executePluginCommand(
         {
-          sceneSource: () => ({ layers: layersRef.current, hidden: hiddenMeshIdsRef.current,
+          sceneSource: () => ({ assets, layers: layersRef.current, hidden: hiddenMeshIdsRef.current,
             displayUnits: rhinoOptionsRef.current.units, lighting: rhinoOptionsRef.current.render,
             projection: documentStore.getKernelReadProjectionV2() }),
           allMeshesNow,
@@ -1651,7 +1651,7 @@ export default function App() {
         rawName, rawArgs, options, sink,
       );
     },
-    [allMeshesNow, attachAndSyncNewBlockObjects, commit, documentStore, finishCreatedCurve, finishCreatedMesh, log, rhinoOptionsRef, uniqueCurveName, uniqueMeshName],
+    [assets, allMeshesNow, attachAndSyncNewBlockObjects, commit, documentStore, finishCreatedCurve, finishCreatedMesh, log, rhinoOptionsRef, uniqueCurveName, uniqueMeshName],
   );
 
   /* Q-24B: keep the status-bar Plugins chip count in sync with the shared

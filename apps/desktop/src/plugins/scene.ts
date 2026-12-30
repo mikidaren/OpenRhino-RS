@@ -6,6 +6,7 @@ import type { ArchObjectProps, RhinoOptionsState, RhinoUnitSystem, TriMeshData }
 import { position, type Solar } from "../render/solar";
 
 export interface SceneSource {
+  assets?: import("../tomoAsset/workspace").Workspace;
   layers: readonly LayerState[];
   hidden: readonly string[];
   displayUnits: RhinoUnitSystem;
@@ -27,6 +28,8 @@ function metadata(view: KernelReadProjectionV2 | undefined) {
 export interface PluginScene {
   readonly worldUnits: "m";
   readonly displayUnits: RhinoUnitSystem;
+  /** Detached model IDs, layer, placement and finish overrides. No file handles or live Three objects. */
+  readonly assetInstances?: readonly import("../tomoAsset/archive").Instance[];
   readonly meshes: readonly TriMeshData[];
   readonly bounds: { min: Pt; max: Pt } | null;
   readonly layers: readonly LayerState[];
@@ -88,9 +91,11 @@ export function readScene(ctx: PluginCommandContext): PluginScene {
     !hiddenLayers.has((m as { layer?: unknown }).layer as string));
   const meshes = [...structuredClone(ordinary), ...structuredClone(nativeList)];
   const site = safeLighting.physicalSun;
+  const assets = sceneSource?.assets?.instances;
   const archProps = safeCtx?.archPropsMapRef?.current;
   return {
     worldUnits: "m", displayUnits, meshes, bounds: bounds(meshes),
+    ...(assets?.length && { assetInstances: structuredClone(assets.filter(i => !hiddenLayers.has(i.layer))) }),
     layers: structuredClone(layers),
     archPropsMap: structuredClone(archProps && typeof archProps === "object" && !Array.isArray(archProps) ? archProps : {}) as Readonly<Record<string, ArchObjectProps>>,
     sun: site && typeof site === "object" ? { site: { ...site }, angles: position(site) } : undefined,
