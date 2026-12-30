@@ -50,6 +50,7 @@ pub mod sweep_extrude;
 mod sweep2_cubic_equivalent;
 pub mod extrude_options;
 mod architectural_mm;
+mod oblique_collar;
 pub(crate) mod stable_angle;
 mod deterministic_curve_angles;
 pub mod validate;

@@ -207,6 +207,8 @@ pub fn rounded_loft_display_bounds(body:&BrepBodyV2,tol:f64)->Result<Option<[usi
     }
     Ok(Some([triangles,points,wires]))
 }
+#[path = "oblique_collar/display.rs"]
+mod oblique_collar_display;
 pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
     check_tol(tol)?;
     if super::native_subd::candidate(body) { return super::native_subd::display(body,tol); }
@@ -235,6 +237,11 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         let mut ids = Vec::new();
         arc_wall(&mut mesh, &mut ids, f, frame, radius, frame.normal, tol)?;
         return finish(body, mesh, ids, tol);
+    }
+    if super::oblique_collar::candidate(body) {
+        if let Ok(proof) = super::oblique_collar::certify(body,geometry_tol) {
+            return oblique_collar_display::display(body,proof,tol);
+        }
     }
     if super::boolean::oblique_cylinder::candidate(body) {
         if let Ok(proof) = super::boolean::oblique_cylinder::proof(body, geometry_tol) {

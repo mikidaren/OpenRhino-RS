@@ -673,6 +673,11 @@ impl KernelSessionV2 {
                                 )? {
                                     return Ok((done, false));
                                 }
+                                if let Some(done) = super::super::oblique_collar::try_inward(
+                                    b, &target.face, signed_distance, GEOMETRY_TOLERANCE,
+                                )? {
+                                    return Ok((done, true));
+                                }
                             }
                             if let Some(done) = edit::try_extrude_translated_collar(
                                 b, &target.face, signed_distance, GEOMETRY_TOLERANCE,
