@@ -42,6 +42,17 @@ pub enum BrepSchemaV2 {
     V2,
     #[serde(rename = "tomo.subd/1")]
     SubD(SubdCageMetaV2),
+    /// Exact factored homogeneous SectionSweep. Together with the bottom
+    /// vertices and cap height this is the authoritative rational support
+    /// and boundary law, not metadata about a rounded solid. Its f64 B-Rep
+    /// coordinate/control records are a checked numerical view of that law.
+    #[serde(rename = "tomo.brep.cayley-section/1")]
+    CayleySectionSweep(CayleySectionSweepV2),
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CayleySectionSweepV2 {
+    pub tan_half_angle: f64,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

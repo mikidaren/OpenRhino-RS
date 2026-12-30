@@ -4,8 +4,10 @@
 //! not sampled floor plates, meshes or approximations to a helicoid.
 //!
 //! Input is a CCW polygon in local z=0 and a signed tangent-half-angle a.
-//! Admitted control weights/coordinates must be exactly representable. No
-//! tolerance welding, curve fitting or generated geometry replacement.
+//! Keep the original Cartesian NURBS encoding when it can store all
+//! coefficients. Otherwise use the same exact rational tensor in factored
+//! homogeneous form, derived from the authored binary64 inputs as exact
+//! dyadics. Its rounded Cartesian view is not the geometry authority.
 use super::{primitives::Builder, *};
 use crate::{ControlPoint, NurbsCurve, NurbsSurface};
 use tomo_geom::{Plane, Vec3};
@@ -79,6 +81,29 @@ fn control_row(p: Vec3, h: f64, a: f64) -> Option<[ControlPoint; 3]> {
     ])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Cartesian,
+    Factored,
+}
+
+/// One binary64 view of the exact factored row. The factors, not these
+/// quotient/product roundings, define the body in the factored encoding.
+fn cartesian_view(p: Vec3, h: f64, a: f64) -> Option<[ControlPoint; 3]> {
+    let a2 = a * a;
+    let w = 1. + a2;
+    let c = 1. - a2;
+    let s = 2. * a;
+    let row = [
+        ControlPoint::new(p, 1.),
+        ControlPoint::new(Vec3::new((-a).mul_add(p.y, p.x), a.mul_add(p.x, p.y), h * 0.5), 1.),
+        ControlPoint::new(Vec3::new(c.mul_add(p.x, -s * p.y) / w, c.mul_add(p.y, s * p.x) / w, h), w),
+    ];
+    (w.is_finite()
+        && row.iter().all(|p| [p.pos.x, p.pos.y, p.pos.z].into_iter().all(f64::is_finite)))
+        .then_some(row)
+}
+
 fn prove_profile(profile: &[Vec3], h: f64, a: f64, t: f64) -> R<()> {
     if !t.is_finite()
         || t <= 0.
@@ -135,15 +160,30 @@ fn generate(
     h: f64,
     a: f64,
     t: f64,
+    encoding: Option<Encoding>,
 ) -> R<BrepBodyV2> {
     prove_profile(profile, h, a, t)?;
-    let rows = profile
-        .iter()
-        .map(|p| {
-            control_row(*p, h, a)
-                .ok_or_else(|| err("rational section controls are not exactly representable"))
-        })
-        .collect::<R<Vec<_>>>()?;
+    let exact = || profile.iter().map(|p| control_row(*p, h, a)).collect::<Option<Vec<_>>>();
+    let factored = || {
+        profile
+            .iter()
+            .map(|p| cartesian_view(*p, h, a))
+            .collect::<Option<Vec<_>>>()
+    };
+    let (encoding, rows) = match encoding {
+        Some(Encoding::Cartesian) => (
+            Encoding::Cartesian,
+            exact().ok_or_else(|| err("rational section controls are not exactly representable"))?,
+        ),
+        Some(Encoding::Factored) => (
+            Encoding::Factored,
+            factored().ok_or_else(|| err("non-finite section view"))?,
+        ),
+        None => match exact() {
+            Some(rows) => (Encoding::Cartesian, rows),
+            None => (Encoding::Factored, factored().ok_or_else(|| err("non-finite section view"))?),
+        },
+    };
     let mut b = Builder::new(id, placement)?;
     let n = profile.len();
     for p in profile {
@@ -241,7 +281,11 @@ fn generate(
             .collect::<Vec<_>>();
         b.face(Surface3D::Plane { frame }, dom, Forward, cap);
     }
-    b.finish()
+    let mut body = b.finish()?;
+    if encoding == Encoding::Factored {
+        body.schema = BrepSchemaV2::CayleySectionSweep(CayleySectionSweepV2 { tan_half_angle: a });
+    }
+    Ok(body)
 }
 
 /// Closed exact rational loft of an arbitrary admitted polygon, with one
@@ -255,13 +299,17 @@ pub fn create_section_sweep(
     tan_half_angle: f64,
     tolerance: f64,
 ) -> R<BrepBodyV2> {
-    let body = generate(id, placement, profile, height, tan_half_angle, tolerance)?;
+    let body = generate(id, placement, profile, height, tan_half_angle, tolerance, None)?;
     super::validate::validate(&body, tolerance)?;
     Ok(body)
 }
 
+pub(super) fn factored(b: &BrepBodyV2) -> bool {
+    matches!(b.schema, BrepSchemaV2::CayleySectionSweep(_))
+}
+
 pub(super) fn candidate(b: &BrepBodyV2) -> bool {
-    matches!(b.shells.as_slice(),[s] if s.kind==ShellKind::Outer)
+    factored(b) || (matches!(b.shells.as_slice(),[s] if s.kind==ShellKind::Outer)
         && b.faces
             .iter()
             .filter(|f| {
@@ -275,7 +323,7 @@ pub(super) fn candidate(b: &BrepBodyV2) -> bool {
             .iter()
             .filter(|f| matches!(f.surface, Surface3D::Plane { .. }))
             .count()
-            == 2
+            == 2)
 }
 
 pub(super) struct Proof {
@@ -331,25 +379,33 @@ pub(super) fn certificate(b: &BrepBodyV2, t: f64) -> R<Proof> {
                 .position,
         );
     }
-    let a = b
-        .faces
-        .iter()
-        .find_map(|f| match &f.surface {
-            Surface3D::NurbsSurface { surface: s } if s.control_points.len() == 6 => {
-                let p = s.control_points[0].pos;
-                let q = s.control_points[1].pos;
-                if p.x.abs() >= p.y.abs() && p.x != 0. {
-                    exact_div(exact_sub(q.y, p.y)?, p.x)
-                } else if p.y != 0. {
-                    exact_div(exact_sub(p.x, q.x)?, p.y)
-                } else {
-                    None
+    let (encoding, a) = if let BrepSchemaV2::CayleySectionSweep(meta) = &b.schema {
+        (Encoding::Factored, meta.tan_half_angle)
+    } else {
+        let a = b
+            .faces
+            .iter()
+            .find_map(|f| match &f.surface {
+                Surface3D::NurbsSurface { surface: s } if s.control_points.len() == 6 => {
+                    let p = s.control_points[0].pos;
+                    let q = s.control_points[1].pos;
+                    if p.x.abs() >= p.y.abs() && p.x != 0. {
+                        exact_div(exact_sub(q.y, p.y)?, p.x)
+                    } else if p.y != 0. {
+                        exact_div(exact_sub(p.x, q.x)?, p.y)
+                    } else {
+                        None
+                    }
                 }
-            }
-            _ => None,
-        })
-        .ok_or_else(|| err("missing exactly authored rotation parameter"))?;
-    let expected = generate(b.id.clone(), b.placement, &profile, h, a, t)?;
+                _ => None,
+            })
+            .ok_or_else(|| err("missing exactly authored rotation parameter"))?;
+        (Encoding::Cartesian, a)
+    };
+    let expected = generate(b.id.clone(), b.placement, &profile, h, a, t, Some(encoding))?;
+    if expected.schema != b.schema {
+        return Err(err("section carrier does not match the proven coefficient law"));
+    }
     equivalent_shell(&expected, b, OP)?;
     // Mathematical closure is stronger than coincidence: every horizontal
     // section is R(a t) applied to the same convex simple polygon. R has
@@ -380,7 +436,7 @@ pub(super) fn equivalent_shell(e: &BrepBodyV2, b: &BrepBodyV2, operation: &'stat
         b.edges.len(),
         b.vertices.len(),
         b.shells.len(),
-    ] || b.shells[0].kind != ShellKind::Outer
+    ] || !matches!(b.shells.as_slice(), [s] if s.kind == ShellKind::Outer)
     {
         return Err(bad());
     }
@@ -402,8 +458,8 @@ pub(super) fn equivalent_shell(e: &BrepBodyV2, b: &BrepBodyV2, operation: &'stat
             .edges
             .iter()
             .filter(|x| {
-                &x.start == vm[&edge.start]
-                    && &x.end == vm[&edge.end]
+                vm.get(&edge.start).is_some_and(|v| *v == &x.start)
+                    && vm.get(&edge.end).is_some_and(|v| *v == &x.end)
                     && x.curve == edge.curve
                     && x.domain == edge.domain
             })
@@ -453,7 +509,8 @@ pub(super) fn equivalent_shell(e: &BrepBodyV2, b: &BrepBodyV2, operation: &'stat
         if !(0..ec.len()).any(|k| {
             ec.iter().enumerate().all(|(j, c)| {
                 let d = bc[(j + k) % bc.len()];
-                &d.edge == em[&c.edge] && d.orientation == c.orientation && d.pcurve == c.pcurve
+                em.get(&c.edge).is_some_and(|e| *e == &d.edge)
+                    && d.orientation == c.orientation && d.pcurve == c.pcurve
             })
         }) {
             return Err(bad());
@@ -462,6 +519,61 @@ pub(super) fn equivalent_shell(e: &BrepBodyV2, b: &BrepBodyV2, operation: &'stat
     Ok(())
 }
 impl Proof {
+    pub(super) fn profile(&self) -> &[Vec3] {
+        &self.profile
+    }
+
+    /// Outward enclosure of each exact homogeneous Bernstein coefficient.
+    /// The scalar leaves are the authored binary64 numbers interpreted as
+    /// exact dyadics; products and quotients of these leaves need not be.
+    pub(super) fn homogeneous_row(&self, p: Vec3) -> [measure::Hbox; 3] {
+        use measure::Iv;
+        let one = Iv::exact(1.);
+        let a = Iv::exact(self.a);
+        let a2 = a.times(a);
+        let c = one.minus(a2);
+        let w = one.plus(a2);
+        let s = a.scale(2.);
+        let x = Iv::exact(p.x);
+        let y = Iv::exact(p.y);
+        [
+            [x, y, Iv::exact(0.), one],
+            [x.minus(a.times(y)), y.plus(a.times(x)), Iv::exact(self.height).scale(0.5), one],
+            [c.times(x).minus(s.times(y)), c.times(y).plus(s.times(x)), w.scale(self.height), w],
+        ]
+    }
+
+    /// Uniform error between the factored rational law and the Cartesian
+    /// view used solely for drawing. For positive Bernstein basis/weights,
+    /// C-C' is bounded by the maximum Euclidean control displacement plus
+    /// 2*max|P'|*max|w-w'|/min(w). This includes rail and cap-rim samples.
+    pub(super) fn view_error(&self) -> R<f64> {
+        use measure::{interval_norm, Iv};
+        let mut positions = 0_f64;
+        let mut radius = 0_f64;
+        let mut weights = 0_f64;
+        let mut min_weight = f64::INFINITY;
+        for &p in &self.profile {
+            let view = cartesian_view(p, self.height, self.a)
+                .ok_or_else(|| err("non-finite section view"))?;
+            for (h, cp) in self.homogeneous_row(p).into_iter().zip(view) {
+                let [x, y, z] = [cp.pos.x, cp.pos.y, cp.pos.z].map(Iv::exact);
+                radius = radius.max(interval_norm([x, y, z]).hi);
+                let displacement = [
+                    h[0].deweight(h[3])?.minus(x),
+                    h[1].deweight(h[3])?.minus(y),
+                    h[2].deweight(h[3])?.minus(z),
+                ];
+                positions = positions.max(interval_norm(displacement).hi);
+                let dw = h[3].minus(Iv::exact(cp.weight));
+                weights = weights.max(dw.lo.abs().max(dw.hi.abs()));
+                min_weight = min_weight.min(h[3].lo);
+            }
+        }
+        let drift = Iv::exact(radius).scale(2.).scale(weights).deweight(Iv::exact(min_weight))?;
+        Ok(Iv::exact(positions).plus(drift).hi)
+    }
+
     /// Global Hessian norm bounds in the authored [0,1]² side charts.
     pub(super) fn display_hessian(&self) -> (f64, f64, f64) {
         let upper_add = |x: f64, y: f64| (x + y).next_up();
@@ -694,11 +806,166 @@ mod tests {
         assert!(
             create_section_sweep(BodyId("bad".into()), identity(), &star, 16., 1., 1e-9).is_err()
         );
-        assert!(
-            create_section_sweep(BodyId("bad".into()), identity(), &p, 16., 0.5, 1e-9).is_err()
-        );
+        // The old Cartesian-only encoding still correctly fails for the
+        // odd-denominator controls of this square. The public operation
+        // now retains that same exact surface law in factored form.
+        assert!(generate(
+            BodyId("old-chart".into()), identity(), &p, 16., 0.5, 1e-9,
+            Some(Encoding::Cartesian)
+        ).is_err());
+        assert!(factored(&solid(&p, 16., 0.5)));
         assert!(create_section_sweep(BodyId("bad".into()), identity(), &p, 16., 0., 1e-9).is_err());
     }
+    #[test]
+    fn decimal_section_sweep_preserves_factored_rational_law_cold() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../corpus/failures/kernel/section-sweep-decimal-cayley.json"
+        )).unwrap();
+        let cmd: KernelCommandV2 = serde_json::from_value(fixture["commands"][0].clone()).unwrap();
+        let mut session = KernelSessionV2::new("decimal-section").unwrap();
+        session.execute(cmd).unwrap();
+        let id = EntityIdV2("section-sweep-decimal".into());
+        let body = session.body(&id).unwrap();
+        let BrepSchemaV2::CayleySectionSweep(meta) = &body.schema else {
+            panic!("non-dyadic vertices must not use the rounded Cartesian view as truth");
+        };
+        assert_eq!(meta.tan_half_angle.to_bits(), 0.73_f64.to_bits());
+        assert_eq!((body.vertices.len(), body.edges.len(), body.faces.len()), (8, 12, 6));
+        let proof = certificate(body, 1e-9).unwrap();
+
+        // Independent endpoint oracle: f64(0.73)=n/d exactly. For P=(-2,-1)
+        // a rational rotation sends P to (X/W,Y/W), with integer numerator
+        // formula here; the simplified denominators have odd factors, so
+        // the endpoint is not any dyadic coordinate or a reparametrization.
+        let n = 1_643_813_863_990_231_i128;
+        let d = 2_251_799_813_685_248_i128;
+        let w = d*d + n*n;
+        let x = -2*(d*d - n*n) + 2*n*d;
+        let y = -(d*d - n*n) - 4*n*d;
+        assert_eq!(meta.tan_half_angle, n as f64 / d as f64);
+        assert_ne!(x % w, 0);
+        assert_ne!(y % w, 0);
+        assert_eq!(w & 1, 1);
+        let h = proof.homogeneous_row(Vec3::new(-2., -1., 0.))[2];
+        for (j, numerator) in [x, y].into_iter().enumerate() {
+            let actual = h[j].deweight(h[3]).unwrap();
+            let independent = numerator as f64 / w as f64;
+            assert!(actual.lo <= independent && independent <= actual.hi);
+            assert!(actual.hi - actual.lo < 1e-13);
+        }
+        assert!(proof.view_error().unwrap() < 1e-13);
+        let mass = measure::volume_centroid(body, 1e-9).unwrap();
+        assert_eq!(mass.volume, 3.496);
+        assert!(mass.centroid.distance(Vec3::new(0.13212, -0.7721, 12.48551)) < 2e-8);
+        let area = measure::spline_area_bounds(body, 1e-9, 0.05).unwrap();
+        assert!(area.lower <= 30.19432462569611 && 30.19432462569611 <= area.upper);
+        assert!(area.upper - area.lower <= 0.05);
+        let bounds = measure::spline_bounds(body, 1e-9, 1e-6).unwrap();
+        let fr = body.placement;
+        // Independent rational point evaluation, including the authored
+        // oblique placement. The hull bounds cover the entire law rather
+        // than relying on these probes to estimate its extrema.
+        for p in proof.profile() {
+            for k in 0..=32 {
+                let v = f64::from(k) / 32.;
+                let a = (n as f64 / d as f64) * v;
+                let (sn, cs) = (2. * a.atan()).sin_cos();
+                let z = 0.437 * (v + a*a) / (1. + a*a);
+                let p = fr.world_point(Vec3::new(cs*p.x - sn*p.y, sn*p.x + cs*p.y, z)).unwrap();
+                for (j, p) in [p.x, p.y, p.z].into_iter().enumerate() {
+                    assert!(p >= bounds.min_lo[j] && p <= bounds.max_hi[j]);
+                }
+            }
+        }
+
+        let view = super::super::tessellate::tessellate(body, 0.01).unwrap();
+        assert!(body.edges.iter().all(|edge| view.edge_segment_ids.contains(&edge.id)));
+        assert!(body.faces.iter().all(|face| view.triangle_face_ids.contains(&face.id)));
+        // Rigid edits and copied document records retain the factored law.
+        let moved = super::super::transform::move_body(
+            body, -body.placement.frame().origin, 1e-9,
+        ).unwrap().body;
+        assert_eq!(moved.placement.frame().origin, Vec3::zero());
+        assert_eq!(moved.faces, body.faces);
+        assert_eq!(moved.schema, body.schema);
+        let copy = super::super::transform::copy_body(&moved, BodyId("copy".into()), 1e-9)
+            .unwrap().body;
+        assert_eq!(copy.schema, moved.schema);
+        assert_eq!(measure::volume_centroid(&copy, 1e-9).unwrap().volume, 3.496);
+
+        let stock = super::super::primitives::create_box(
+            BodyId("far".into()),
+            RigidPlacement::try_from(Plane { origin: Vec3::new(100., 0., 0.), ..Plane::xy() }).unwrap(),
+            1., 1., 1.,
+        ).unwrap();
+        let far = super::super::boolean::ops::boolean_op(
+            body, &stock, super::super::boolean::ops::BooleanOpV2::Difference, 1e-9,
+        ).unwrap();
+        assert_eq!(far.bodies, vec![body.clone()]);
+        let mut replay = KernelSessionV2::new("section-strict-import").unwrap();
+        for b in [body, &stock] {
+            replay.execute(KernelCommandV2::ImportBrep {
+                archive: serde_json::to_string(b).unwrap(),
+            }).unwrap();
+        }
+        assert_eq!(replay.body(&id).unwrap(), body);
+        let untouched = replay.export_checkpoint_json().unwrap();
+        replay.execute(KernelCommandV2::Boolean {
+            operation: super::super::boolean::ops::BooleanOpV2::Difference,
+            left: body.id.clone(), right: stock.id.clone(),
+        }).unwrap();
+        assert_eq!(replay.export_checkpoint_json().unwrap(), untouched);
+
+        let bottom = body.faces.iter().find(|f| matches!(f.surface,
+            Surface3D::Plane { frame } if frame.normal == -Vec3::unit_z()
+        )).unwrap();
+        let extracted = super::super::edit_subobject::extract_face(
+            body, &bottom.id, BodyId("bottom-copy".into()), Vec3::zero(), 1e-9,
+        ).unwrap();
+        assert_eq!(extracted.schema, BrepSchemaV2::V2);
+        let rail = body.edges.iter().find(|edge| matches!(edge.curve, Curve3D::NurbsCurve { .. })).unwrap();
+        assert!(super::super::edit_subobject::extract_edge(body, &rail.id, Vec3::zero()).is_err());
+        assert!(super::super::step_io::write_step(body, super::super::step_io::StepSchema::Ap242).is_err());
+
+        // Verify native 3DM's actual cold proof also forbids silently
+        // exporting ordinary rounded NURBS, even for identity placement.
+        let mut aligned = KernelSessionV2::new("section-identity-pose").unwrap();
+        aligned.execute(KernelCommandV2::SectionSweep {
+            id: BodyId("identity-pose".into()), placement: identity(),
+            profile: proof.profile().to_vec(), height: 0.437, tan_half_angle: 0.73,
+        }).unwrap();
+        for source in [&session, &aligned] {
+            let scoped = super::super::workbench_exchange::export_scope(source, None, None).unwrap();
+            use crate::io_3dm_v2::{write_native_3dm_document, Native3dmWriteVersion};
+            for version in [Native3dmWriteVersion::V7, Native3dmWriteVersion::V8] {
+                assert!(write_native_3dm_document(&scoped, version).is_err());
+            }
+        }
+
+        let before = body.clone();
+        let archive = session.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-decimal", &archive).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &before);
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(cold.body(&id).is_err());
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &before);
+
+        // Provenance can neither be silently erased nor disagree with any
+        // rail/control/cap record, even by a sub-tolerance amount.
+        let mut changed = before.clone();
+        changed.schema = BrepSchemaV2::V2;
+        assert!(super::super::validate::validate(&changed, 1e-9).is_err());
+        changed.schema = BrepSchemaV2::CayleySectionSweep(CayleySectionSweepV2 {
+            tan_half_angle: 0.73_f64.next_up(),
+        });
+        assert!(super::super::validate::validate(&changed, 1e-9).is_err());
+        changed.schema = before.schema.clone();
+        let Surface3D::NurbsSurface { surface } = &mut changed.faces[0].surface else { panic!() };
+        surface.control_points[2].pos.x = surface.control_points[2].pos.x.next_up();
+        assert!(super::super::validate::validate(&changed, 1e-9).is_err());
+    }
+
     #[test]
     fn section_sweep_world_centroid_precision_refuses_swallowed_offset() {
         let mut body = solid(&square(), 16., 1.);

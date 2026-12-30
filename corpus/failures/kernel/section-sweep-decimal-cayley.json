@@ -57,7 +57,7 @@
       "tan_half_angle": 0.73
     }
   ],
-  "status": "open",
+  "status": "fixed",
   "expected_section_sweep": {
     "body_id": "section-sweep-decimal",
     "volume": 3.496,

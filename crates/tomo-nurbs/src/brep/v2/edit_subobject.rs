@@ -273,8 +273,20 @@ pub fn extract_face(
         normal: f.normal,
     })?;
 
+    let schema = if super::section_sweep::factored(body) {
+        super::section_sweep::certificate(body, tolerance)?;
+        if !matches!(face.surface, Surface3D::Plane { frame }
+            if frame.origin.z == 0. && frame.normal == -Vec3::unit_z())
+        {
+            return Err(invalid(OP, "standalone face format cannot retain the factored SectionSweep chart"));
+        }
+        // Bottom support and rim are original Cartesian coordinates.
+        super::BrepSchemaV2::V2
+    } else {
+        body.schema.clone()
+    };
     let extracted = BrepBodyV2 {
-        schema: body.schema.clone(),
+        schema,
         id: output_id,
         placement,
         shells: vec![Shell {
@@ -308,6 +320,12 @@ pub fn extract_edge(
         .iter()
         .find(|e| &e.id == edge_id)
         .ok_or_else(|| invalid(OP, "edge not found on body"))?;
+    if super::section_sweep::factored(body) {
+        super::section_sweep::certificate(body, 1e-9)?;
+        if !matches!(edge.curve, Curve3D::Line { start, end } if start.z == 0. && end.z == 0.) {
+            return Err(invalid(OP, "standalone curve format cannot retain the factored SectionSweep master"));
+        }
+    }
     let p = body.placement;
     let map_pt = |pt: Vec3| -> R<Vec3> { Ok(p.world_point(pt)? + world_displacement) };
     let map_frame = |f: Plane| -> R<Plane> {
@@ -1671,6 +1689,12 @@ pub fn transform_subobjects(
 pub fn extract_vertex(body: &BrepBodyV2, id: &VertexId, displacement: Vec3) -> R<Vec3> {
     let vertex = body.vertices.iter().find(|v| &v.id == id)
         .ok_or_else(|| invalid("extract_vertex", "vertex not found on body"))?;
+    if super::section_sweep::factored(body) {
+        super::section_sweep::certificate(body, 1e-9)?;
+        if vertex.position.z != 0. {
+            return Err(invalid("extract_vertex", "Cartesian point format cannot retain this rational section endpoint"));
+        }
+    }
     let point = body.placement.world_point(vertex.position)? + displacement;
     if !finite(point) { return Err(invalid("extract_vertex", "copied point is not finite")); }
     Ok(point)

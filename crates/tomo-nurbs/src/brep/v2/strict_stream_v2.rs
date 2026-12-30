@@ -78,7 +78,7 @@ fn body_schema<'de,D:Deserializer<'de>>(d:D)->Result<BrepSchemaV2,D::Error>{
     impl<'de> Visitor<'de> for Schema{
         type Value=BrepSchemaV2;
         fn expecting(&self,f:&mut fmt::Formatter<'_>)->fmt::Result {
-            f.write_str("tomo.brep/2 string or named tomo.subd/1 cage")
+            f.write_str("tomo.brep/2 string or named native cage/section schema")
         }
         fn visit_str<E:de::Error>(self,s:&str)->Result<Self::Value,E>{
             if s=="tomo.brep/2"{Ok(BrepSchemaV2::V2)}
@@ -91,11 +91,26 @@ fn body_schema<'de,D:Deserializer<'de>>(d:D)->Result<BrepSchemaV2,D::Error>{
             fn named_meta<'de,D:Deserializer<'de>>(d:D)->Result<SubdMetaWire,D::Error>{
                 SubdMetaWire::deserialize(Object(d))
             }
-            let key=m.next_key::<String>()?.ok_or_else(||de::Error::custom("missing cage schema tag"))?;
-            if key!="tomo.subd/1"{return Err(de::Error::custom("unknown cage schema tag"));}
-            let Named(meta)=m.next_value()?;
-            if m.next_key::<String>()?.is_some(){return Err(de::Error::custom("duplicate cage schema tag"));}
-            Ok(BrepSchemaV2::SubD(SubdCageMetaV2{mode:meta.mode,creases:meta.creases}))
+            #[derive(Deserialize)]
+            #[serde(transparent)]
+            struct Section(#[serde(deserialize_with="section_meta")] CayleySectionSweepV2);
+            fn section_meta<'de,D:Deserializer<'de>>(d:D)->Result<CayleySectionSweepV2,D::Error>{
+                CayleySectionSweepV2::deserialize(Object(d))
+            }
+            let key=m.next_key::<String>()?.ok_or_else(||de::Error::custom("missing body schema tag"))?;
+            let value = match key.as_str() {
+                "tomo.subd/1" => {
+                    let Named(meta)=m.next_value()?;
+                    BrepSchemaV2::SubD(SubdCageMetaV2{mode:meta.mode,creases:meta.creases})
+                }
+                "tomo.brep.cayley-section/1" => {
+                    let Section(meta)=m.next_value()?;
+                    BrepSchemaV2::CayleySectionSweep(meta)
+                }
+                _ => return Err(de::Error::custom("unknown body schema tag")),
+            };
+            if m.next_key::<String>()?.is_some(){return Err(de::Error::custom("duplicate body schema tag"));}
+            Ok(value)
         }
     }
     d.deserialize_any(Schema)

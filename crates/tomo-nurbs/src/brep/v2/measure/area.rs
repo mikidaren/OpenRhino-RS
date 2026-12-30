@@ -263,6 +263,48 @@ fn bounded_revolution_area(
     Ok(area.times(turn))
 }
 
+fn factored_section_bounds(
+    proof: &super::super::section_sweep::Proof,
+    area_error: f64,
+) -> Result<AreaBounds, BrepV2Error> {
+    const OP: &str = "spline_area";
+    let profile = proof.profile();
+    // The two congruent caps have total area exactly equal to twice the
+    // bottom polygon area. Do not integrate the rounded top rim.
+    let p0 = profile.first().ok_or_else(|| unsupported(OP, "missing certified profile"))?;
+    let delta = |p: &Vec3, q: &Vec3| {
+        [Iv::exact(p.x).minus(Iv::exact(q.x)), Iv::exact(p.y).minus(Iv::exact(q.y))]
+    };
+    let mut area = Iv::exact(0.);
+    for q in profile[1..].windows(2) {
+        let [x, y] = delta(&q[0], p0);
+        let [u, v] = delta(&q[1], p0);
+        area = area.plus(x.times(v).minus(y.times(u)));
+    }
+    let share = (0.75 * area_error / profile.len() as f64).next_down();
+    for (&p, &q) in profile.iter().zip(profile.iter().cycle().skip(1)) {
+        let lhs = proof.homogeneous_row(p);
+        let rhs = proof.homogeneous_row(q);
+        let scale = Iv::exact(lhs[2][3].hi);
+        let mut weights = [Iv::exact(0.); 3];
+        let mut controls = [[Iv::exact(0.); 3]; 6];
+        for (j, (left, right)) in lhs.into_iter().zip(rhs).enumerate() {
+            weights[j] = left[3].deweight(scale)?;
+            for axis in 0..3 {
+                controls[j][axis] = left[axis].deweight(left[3])?;
+                controls[j + 3][axis] = right[axis].deweight(right[3])?;
+            }
+        }
+        area = area.plus(super::area_integrals::bounded_ruled_quadratic_net_area(controls, weights, share)?);
+    }
+    if !area.lo.is_finite() || !area.hi.is_finite()
+        || area.lo <= 0. || (area.hi - area.lo).next_up() > area_error
+    {
+        return Err(unsupported(OP, "factored section area did not reach requested precision"));
+    }
+    Ok(AreaBounds { lower: area.lo, upper: area.hi })
+}
+
 /// Enclose the area of certified polynomial tensor faces, the bounded
 /// rational roof, ruled canopy, three-station loft and planar companions,
 /// plus a bounded cardinal-angle revolution. Unsupported shapes or precision fail closed.
@@ -282,6 +324,10 @@ pub fn spline_area_bounds(
         return closed_ridge_rational_area::closed_ridge_rational_area_bounds(proof?, area_error);
     }
     super::super::validate::validate(b, geometry_tol)?;
+    if super::super::section_sweep::factored(b) {
+        let proof = super::super::section_sweep::certificate(b, geometry_tol)?;
+        return factored_section_bounds(&proof, area_error);
+    }
     use super::super::boolean::periodic_strip_cut as periodic;
     if periodic::is_planar_product(b) {
         return periodic_rational_area::planar_bounds(b, geometry_tol, area_error);

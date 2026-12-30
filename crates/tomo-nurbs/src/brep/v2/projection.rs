@@ -459,6 +459,9 @@ pub fn project_body_edges_exact(
     }
     check_body_budget(body)?;
     validate::validate(body, tolerance)?;
+    if super::section_sweep::factored(body) {
+        return Err(unsupported("factored SectionSweep rails cannot be stored in the Cartesian projected-curve format"));
+    }
     let map = ExactMap::new(frame, &body.placement)?;
 
     let mut edges = Vec::new();
