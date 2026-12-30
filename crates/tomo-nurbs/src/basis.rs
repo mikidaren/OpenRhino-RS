@@ -212,7 +212,9 @@ pub fn validate_knots(num_ctrl: usize, degree: usize, knots: &[f64]) -> NurbsRes
             "degree {degree} must be less than control point count {num_ctrl}"
         )));
     }
-    let expected = num_ctrl + degree + 1;
+    let expected = num_ctrl
+        .checked_add(degree + 1)
+        .ok_or_else(|| invalid("knot count is not representable"))?;
     if knots.len() != expected {
         return Err(invalid(format!(
             "expected {expected} knots for {num_ctrl} control points of degree {degree}, got {}",

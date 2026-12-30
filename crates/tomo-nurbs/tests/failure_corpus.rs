@@ -1,7 +1,11 @@
 //! Zero-panic regression tests for `KernelSessionV2` driven by `corpus/failures/`.
 use std::path::Path;
-use tomo_nurbs::brep::v2::command::KernelCommandV2;
+use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::session::{KernelSessionErrorV2, KernelSessionV2};
+use tomo_nurbs::brep::v2::{
+    command::{EntityIdV2, KernelCommandV2, KernelEntityV2},
+    Curve3D,
+};
 
 #[path = "kernel_blind_fillet_shell/fillet_actual.rs"]
 mod actual_geometry;
@@ -27,12 +31,35 @@ fn step_3dm_and_extreme_command_corpus_never_panics() {
     let res_step = session.execute(KernelCommandV2::ImportStep { text: bad_step });
     assert!(res_step.is_err(), "truncated STEP must return Err");
 
-    // Extreme / degenerate Box command must fail cleanly without panicking.
-    let extreme_json =
-        String::from_utf8_lossy(&fixture_bytes("extreme_box_command.json")).into_owned();
-    if let Ok(cmd) = serde_json::from_str::<KernelCommandV2>(&extreme_json) {
-        let _ = session.execute(cmd);
-    }
+    // This malformed geometry is intentionally well-formed wire input.
+    // Don't let a decoder failure skip the native branch under test.
+    let extreme_bytes = fixture_bytes("extreme_box_command.json");
+    let cmd: KernelCommandV2 = serde_json::from_slice(&extreme_bytes)
+        .expect("extreme fixture must enter native geometry validation");
+    let before = session.export_checkpoint_json().unwrap();
+    assert!(matches!(session.execute(cmd), Err(KernelSessionErrorV2::Geometry(_))),
+        "native validation must reject a negative width and zero depth");
+    assert_eq!(session.export_checkpoint_json().unwrap(), before);
+
+    // Same public Box command and ordinary non-dyadic dimensions far from
+    // the origin: legitimate survey geometry must not be rejected.
+    let mut legal: serde_json::Value = serde_json::from_slice(&extreme_bytes).unwrap();
+    legal["id"] = serde_json::json!("legal-survey");
+    let [w,d,h] = [0.3, 1.7, 3.14159];
+    let p = Vec3::new(2034.17, -1720.61, 3.17);
+    legal["width"] = serde_json::json!(w);
+    legal["depth"] = serde_json::json!(d);
+    legal["height"] = serde_json::json!(h);
+    legal["placement"]["origin"] = serde_json::json!(p);
+    let command: KernelCommandV2 = serde_json::from_value(legal).unwrap();
+    let revision = session.revision();
+    assert_eq!(session.execute(command).unwrap().revision, revision + 1);
+    let b = session.body(&EntityIdV2("legal-survey".into())).unwrap();
+    tomo_nurbs::brep::v2::validate::validate(b, 1e-9).unwrap();
+    let mass = tomo_nurbs::brep::v2::measure::measure(b).unwrap();
+    assert!((mass.volume - w*d*h).abs() < 1e-10);
+    assert!((mass.area - 2.*(w*d+d*h+w*h)).abs() < 1e-10);
+    assert!(mass.centroid.distance(p+Vec3::new(w,d,h)*0.5) < 1e-9);
 }
 
 // Each fixture is a minimized sequence of actual session commands, with
@@ -46,6 +73,117 @@ struct ExpectedKernelBody {
     area: f64,
     centroid: tomo_geom::Vec3,
     euler: isize,
+}
+
+#[derive(serde::Deserialize)]
+struct ExpectedKernelCurve {
+    id: String,
+    #[serde(flatten)]
+    shape: ExpectedCurveShape,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ExpectedCurveShape {
+    Line { start: Vec3, end: Vec3, length: f64 },
+    LinearPolyline { vertices: Vec<Vec3>, tolerance: f64 },
+    ClampedSpline { degree: usize, knots: Vec<f64>, controls: Vec<[f64; 4]>, tolerance: f64 },
+}
+
+fn stored_curve<'a>(session: &'a KernelSessionV2, id: &str, label: &str) -> &'a Curve3D {
+    match session.entity(&EntityIdV2(id.into())) {
+        Some(KernelEntityV2::Curve { curve, .. }) => curve,
+        _ => panic!("{label}: expected native curve {id}"),
+    }
+}
+
+fn check_curve(session: &KernelSessionV2, want: &ExpectedKernelCurve, label: &str) {
+    let actual = stored_curve(session, &want.id, label);
+    match (&want.shape, actual) {
+        (ExpectedCurveShape::Line { start, end, length }, Curve3D::Line { start: a, end: b }) => {
+            assert_eq!((a, b), (start, end), "{label}: exact authored endpoints");
+            assert!(
+                (a.distance(*b) - length).abs() <= 1e-12,
+                "{label}: line length"
+            );
+        }
+        (
+            ExpectedCurveShape::LinearPolyline {
+                vertices,
+                tolerance,
+            },
+            Curve3D::NurbsCurve { curve },
+        ) => {
+            assert!(*tolerance >= 0. && tolerance.is_finite());
+            curve
+                .validate()
+                .unwrap_or_else(|e| panic!("{label}: invalid polyline: {e}"));
+            assert_eq!(curve.degree, 1, "{label}: linear polyline degree");
+            assert!(!curve.closed, "{label}: open linear polyline required");
+            let n = curve.control_points.len();
+            let (a, b) = curve.domain();
+            assert!(
+                curve.knots[..2] == [a, a]
+                    && curve.knots[n..] == [b, b]
+                    && curve.knots[1..=n].windows(2).all(|w| w[0] < w[1]),
+                "{label}: clamped, continuous linear spans"
+            );
+            assert_eq!(n, vertices.len(), "{label}: every authored corner");
+            for (p, v) in curve.control_points.iter().zip(vertices) {
+                assert!(
+                    p.pos.distance(*v) <= *tolerance,
+                    "{label}: {:?} vs {v:?}",
+                    p.pos
+                );
+            }
+        }
+        (
+            ExpectedCurveShape::ClampedSpline { degree, knots, controls, tolerance },
+            Curve3D::NurbsCurve { curve },
+        ) => {
+            curve.validate().unwrap();
+            assert!(!curve.closed, "{label}: expected an open spline");
+            assert_eq!(curve.degree, *degree, "{label}: spline degree");
+            assert_eq!(&curve.knots, knots, "{label}: exact spline span domains");
+            assert_eq!(curve.control_points.len(), controls.len(), "{label}: spline control count");
+            for (i, (cp, &[x,y,z,w])) in curve.control_points.iter().zip(controls).enumerate() {
+                let p = Vec3::new(x,y,z);
+                if i == 0 || i + 1 == controls.len() {
+                    assert_eq!(cp.pos, p, "{label}: authored spline end");
+                }
+                assert!(cp.pos.distance(p) <= *tolerance, "{label}: spline pole {i}");
+                assert_eq!(cp.weight, w, "{label}: spline pole {i} weight");
+            }
+        }
+        _ => panic!("{label}: wrong native curve kind for {}", want.id),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ExpectedPlanarSheet {
+    id: String,
+    width: f64,
+    depth: f64,
+}
+
+fn check_planar_sheet(session: &KernelSessionV2, want: &ExpectedPlanarSheet, label: &str) {
+    use tomo_nurbs::brep::v2::{validate, ShellKind, Surface3D};
+    let b = session.body(&EntityIdV2(want.id.clone())).unwrap();
+    validate::validate(b, 1e-9).unwrap();
+    assert!(matches!(b.shells.as_slice(), [s] if s.kind == ShellKind::Open));
+    assert_eq!((b.faces.len(), b.edges.len(), b.vertices.len()), (1, 4, 4));
+    let Surface3D::NurbsSurface { surface } = &b.faces[0].surface else {
+        panic!("{label}: expected exact native sheet");
+    };
+    let (u0,u1) = surface.domain_u();
+    let (v0,v1) = surface.domain_v();
+    let a = surface.evaluate(u0,v0);
+    let u = surface.evaluate(u1,v0)-a;
+    let v = surface.evaluate(u0,v1)-a;
+    assert!((u.length()-want.width).abs() <= 1e-12, "{label}: width");
+    assert!((v.length()-want.depth).abs() <= 1e-12, "{label}: depth");
+    assert!(u.dot(v).abs() <= 1e-12);
+    assert!(surface.evaluate(u1,v1).distance(a+u+v) <= 1e-12);
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -97,7 +235,13 @@ struct KernelFailure {
     #[serde(default)]
     expected_rejection: bool,
     #[serde(default)]
+    expected_planar_sheets: Vec<ExpectedPlanarSheet>,
+    #[serde(default)]
     retained_body_ids: Vec<String>,
+    #[serde(default)]
+    expected_curves: Vec<ExpectedKernelCurve>,
+    #[serde(default)]
+    retained_curve_ids: Vec<String>,
 }
 
 // Independent readback of the *emitted* rational derivatives, not a check
@@ -430,6 +574,11 @@ fn replay_kernel_geometry_failure_corpus() {
                 .unwrap()
                 .clone()
         });
+        let retained_curves: Vec<_> = case
+            .retained_curve_ids
+            .iter()
+            .map(|id| (id.as_str(), stored_curve(&session, id, &label).clone()))
+            .collect();
         let retained: Vec<_> = case
             .retained_body_ids
             .iter()
@@ -444,12 +593,14 @@ fn replay_kernel_geometry_failure_corpus() {
             .collect();
         // Unwinding the public command entry also fails the test directly.
         if case.expected_rejection {
-            assert!(matches!(case.status, RegressionStatus::Fixed), "{label}: expected rejection is a fixed regression");
             assert!(matches!(session.execute(last), Err(KernelSessionErrorV2::Geometry(_))),
-                "{label}: nonclosed or invalid geometry was accepted");
+                "{label}: invalid geometry accepted");
             assert_eq!(session.export_checkpoint_json().unwrap(), before,
-                "{label}: rejected command changed its source");
-            fixed += 1;
+                "{label}: rejection mutated input");
+            match case.status {
+                RegressionStatus::Fixed => fixed += 1,
+                RegressionStatus::Open => recovered += 1,
+            }
             continue;
         }
         match session.execute(last) {
@@ -476,7 +627,9 @@ fn replay_kernel_geometry_failure_corpus() {
                 || !case.expected_bodies.is_empty()
                 || case.expected_open_sheet.is_some()
                 || case.expected_open_cylinder.is_some()
-                || case.expected_section_sweep.is_some(),
+                || case.expected_section_sweep.is_some()
+                || !case.expected_curves.is_empty()
+                || !case.expected_planar_sheets.is_empty(),
             "{label}: missing independent oracle"
         );
         for want in &case.expected_bodies {
@@ -490,6 +643,9 @@ fn replay_kernel_geometry_failure_corpus() {
         }
         if let Some(want) = &case.expected_section_sweep {
             check_section_sweep(&session, want, &label);
+        }
+        for want in &case.expected_planar_sheets {
+            check_planar_sheet(&session, want, &label);
         }
         for (id, original) in retained {
             assert_eq!(
@@ -513,6 +669,7 @@ fn replay_kernel_geometry_failure_corpus() {
                     .iter()
                     .map(|w| w.body_id.as_str()),
             )
+            .chain(case.expected_planar_sheets.iter().map(|w| w.id.as_str()))
             .chain(case.retained_body_ids.iter().map(String::as_str))
             .collect::<std::collections::BTreeSet<_>>();
         let got_ids = session
@@ -521,6 +678,30 @@ fn replay_kernel_geometry_failure_corpus() {
             .map(|(id, _)| id.0.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(got_ids, expected_ids, "{label}: actual output identities");
+        if !case.expected_curves.is_empty() || !retained_curves.is_empty() {
+            for want in &case.expected_curves {
+                check_curve(&session, want, &label);
+            }
+            for (id, original) in &retained_curves {
+                assert_eq!(
+                    stored_curve(&session, id, &label),
+                    original,
+                    "{label}: changed retained curve"
+                );
+            }
+            let expected_ids = case
+                .expected_curves
+                .iter()
+                .map(|w| w.id.as_str())
+                .chain(retained_curves.iter().map(|(id, _)| *id))
+                .collect::<std::collections::BTreeSet<_>>();
+            let got_ids = session
+                .entities()
+                .filter(|(_, e)| matches!(e, KernelEntityV2::Curve { .. }))
+                .map(|(id, _)| id.0.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(got_ids, expected_ids, "{label}: actual curve identities");
+        }
         match case.status {
             RegressionStatus::Fixed => fixed += 1,
             RegressionStatus::Open => recovered += 1,

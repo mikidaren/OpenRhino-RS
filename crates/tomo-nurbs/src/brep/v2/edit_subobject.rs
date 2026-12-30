@@ -394,28 +394,26 @@ fn refit_face_plane(
     // Newell polygon normal over the face's CCW outer loop is already the
     // outward normal — never flip against old_plane.normal or >90 deg rotations
     // invert winding and fail validation.
+    let origin = ring[0];
     let mut n = Vec3::zero();
     for i in 0..ring.len() {
-        let a = ring[i];
-        let b = ring[(i + 1) % ring.len()];
-        n.x += (a.y - b.y) * (a.z + b.z);
-        n.y += (a.z - b.z) * (a.x + b.x);
-        n.z += (a.x - b.x) * (a.y + b.y);
+        let a = ring[i] - origin;
+        let b = ring[(i + 1) % ring.len()] - origin;
+        n = n + cross(a, b);
     }
     let mut normal = norm(n).ok_or_else(|| unstable(op, "transformed face is degenerate"))?;
     if face.orientation == Orientation::Reversed {
         normal = -normal;
     }
-    let origin = ring[0];
-    // If any vertex moves out of plane, signal triangulation instead of rejecting.
-    let plane_tol = tolerance.max(1e-6) * 16.0;
+    // Use the same model incidence tolerance as the rebuilt UV trims.
+    // A measurable warp needs the existing split into exact planar faces.
     for lid in face.outer_loop.iter().chain(face.inner_loops.iter()) {
         for cid in &body.loops[loops_by_id[lid]].coedges {
             let c = &body.coedges[coedges_by_id[cid]];
             let e = &body.edges[edges_by_id[&c.edge]];
             for vid in [&e.start, &e.end] {
                 let p = body.vertices[verts_by_id[vid]].position;
-                if dot(p - origin, normal).abs() > plane_tol {
+                if dot(p - origin, normal).abs() > tolerance {
                     return Ok(RefitFace::NonPlanar);
                 }
             }
@@ -589,7 +587,6 @@ fn collapse_coincident_topology(
     Vec<(Vec<VertexId>, VertexId)>,
     Vec<(Vec<EdgeId>, EdgeId)>,
 )> {
-    let weld_tol = tolerance.max(1e-5);
     let nv = body.vertices.len();
     let mut parent: Vec<usize> = (0..nv).collect();
     for i in 0..nv {
@@ -599,7 +596,8 @@ fn collapse_coincident_topology(
             if !moved_set.contains(vi) && !moved_set.contains(vj) {
                 continue;
             }
-            if body.vertices[i].position.distance(body.vertices[j].position) <= weld_tol {
+            // A real feature above the modelling tolerance is not coincident.
+            if body.vertices[i].position.distance(body.vertices[j].position) <= tolerance {
                 let ri = uf_find(&mut parent, i);
                 let rj = uf_find(&mut parent, j);
                 if ri != rj {
@@ -1558,7 +1556,10 @@ pub fn transform_face(
         let world_normal = body.placement.world_vector(local_n)?;
         let len = dot(*world_displacement, *world_displacement).sqrt();
         let proj = dot(*world_displacement, world_normal);
-        if len > tolerance && (proj.abs() - len).abs() <= tolerance.max(len * 1e-6) {
+        // The length difference is quadratic in the angle and can hide
+        // a real lateral move. Only the actual lateral residual may vanish.
+        let tangent = *world_displacement - world_normal * proj;
+        if len > tolerance && tangent.length() <= tolerance {
             if let Ok(done) = edit::push_pull_face(body, face_id, proj, tolerance) {
                 return Ok(done);
             }

@@ -1,0 +1,34 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "Legal 1 mm width/depth must not be inflated to 50 mm"
+  },
+  "commands": [
+    {
+      "type": "extra_surface_op",
+      "output_prefix": "s",
+      "op": {
+        "op": "cut_plane",
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        },
+        "size": 0.001
+      }
+    }
+  ],
+  "expected_planar_sheets": [
+    {
+      "id": "s_1",
+      "width": 0.001,
+      "depth": 0.001
+    }
+  ]
+}

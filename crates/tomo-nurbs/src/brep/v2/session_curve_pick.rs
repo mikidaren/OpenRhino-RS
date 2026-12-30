@@ -97,7 +97,18 @@ impl KernelSessionV2 {
                 let (sense, _, _, radial) = conic_pick(frame, source_frame, pick)?;
                 Ok(conic_side(sense, *radius, radial))
             }
-            _ => Err(unsupported("offset side certificate requires a native line, circle or arc")),
+            Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. })
+                if curve.degree == 1 =>
+            {
+                let (_, points, pick) = polyline_offset_chart(curve, frame, pick, PolylineOffsetPlane::Source)?;
+                for p in points.windows(2) {
+                    if projected(p[0], p[1], pick)?.2 <= GEOMETRY_TOLERANCE {
+                        return Ok(0);
+                    }
+                }
+                Ok(signed_side(&polyline_rails(&points), pick)? as i8)
+            }
+            _ => Err(unsupported("offset side certificate requires a native line, arc, circle or line chain")),
         }
     }
     pub(in crate::brep::v2::session) fn freeze_offset_side(&self, cmd: &KernelCommandV2) -> Option<OffsetPairSideWitness> {
@@ -219,10 +230,16 @@ fn simple_rounded_rails(parts:&[Curve2D],closed:bool)->Result<()> {
     Ok(())
 }
 
-// Use the construction plane as a rigid chart, not an axis gate.
-fn polyline_offset_chart(curve:&NurbsCurve,frame:KernelLocalPlaneV2,pick:P)
-    ->Result<(RigidPlacement,Vec<P>,P)>
-{
+#[derive(Clone, Copy)]
+enum PolylineOffsetPlane {
+    LegacyConstruction,
+    Source,
+}
+
+// Use the construction plane axes as a rigid chart, not an axis gate.
+fn polyline_offset_chart(
+    curve: &NurbsCurve, frame: KernelLocalPlaneV2, pick: P, mode: PolylineOffsetPlane,
+) -> Result<(RigidPlacement, Vec<P>, P)> {
     // For degree one, each nonempty knot interval has its own two
     // controlling poles, regardless of their positive rational weights.
     // Empty end intervals do not create rails; a full break cannot be
@@ -244,10 +261,21 @@ fn polyline_offset_chart(curve:&NurbsCurve,frame:KernelLocalPlaneV2,pick:P)
     };
     let input=rigid_plane(frame)?;
     let mut local_frame=input.frame();
-    let depth=round_plane_depth::point_plane_depth(xyz(anchor),xyz(local_frame.origin),xyz(local_frame.normal))
-        .ok_or_else(|| unsupported("offset source-to-plane depth is not representable"))?;
-    if depth.abs()>GEOMETRY_TOLERANCE {return Err(unsupported("offset rails must share the construction plane"));}
-    local_frame.origin=anchor-local_frame.normal*depth;
+    local_frame.origin = match mode {
+        PolylineOffsetPlane::LegacyConstruction => {
+            // Previously accepted Round and Cap commands must replay their
+            // exact original geometry in archived mixed document history.
+            let depth = round_plane_depth::point_plane_depth(
+                xyz(anchor), xyz(local_frame.origin), xyz(local_frame.normal),
+            ).ok_or_else(|| unsupported("offset source-to-plane depth is not representable"))?;
+            if depth.abs() > GEOMETRY_TOLERANCE {
+                return Err(unsupported("offset rails must share the construction plane"));
+            }
+            anchor - local_frame.normal * depth
+        }
+        // The supplied construction plane fixes direction, not source height.
+        PolylineOffsetPlane::Source => anchor,
+    };
     let plane=RigidPlacement::try_from(local_frame).map_err(BrepV2Error::from)?;
     // Shift the pick expressed in the old CPlane without reconstructing
     // a large world point or subtracting a metre-scale offset from its origin.
@@ -255,37 +283,76 @@ fn polyline_offset_chart(curve:&NurbsCurve,frame:KernelLocalPlaneV2,pick:P)
     let pick=delta(pick,[shift.x,shift.y]);
     let points=vertices.into_iter().map(|p| {
         let q=plane.local_point(p).map_err(BrepV2Error::from)?;
-        if q.z.abs()>GEOMETRY_TOLERANCE {return Err(unsupported("offset rails must share the construction plane"));}
+        match mode {
+            PolylineOffsetPlane::LegacyConstruction => {
+                if q.z.abs()>GEOMETRY_TOLERANCE {
+                    return Err(unsupported("offset rails must share the construction plane"));
+                }
+            }
+            PolylineOffsetPlane::Source => {
+                let depth=round_plane_depth::point_plane_depth(
+                    xyz(p),xyz(anchor),xyz(local_frame.normal),
+                ).ok_or_else(|| unsupported("offset source-to-plane depth is not representable"))?;
+                if depth.abs()>GEOMETRY_TOLERANCE {
+                    return Err(unsupported("offset rails must share a plane parallel to the construction plane"));
+                }
+            }
+        }
         Ok([q.x,q.y])
     }).collect::<Result<Vec<_>>>()?;
     Ok((plane,points,pick))
 }
 
-fn round_polyline(curve:&NurbsCurve, frame:KernelLocalPlaneV2, pick:P, offset:f64) -> Result<Curve3D> {
-    let (plane,points,pick)=polyline_offset_chart(curve,frame,pick)?;
-    let rail=|start,end|Curve2D::Line{start,end};
-    let source=points.windows(2).map(|p|rail(p[0],p[1])).collect::<Vec<_>>();
-    let d=offset*signed_side(&source,pick)?;
-    if curve.closed {
+fn picked_polyline_offset(
+    curve: &NurbsCurve, frame: KernelLocalPlaneV2, pick: P, offset: f64, corner: OffsetCorner2D,
+) -> Result<Curve3D> {
+    let build = |mode| {
+        let (plane,points,pick)=polyline_offset_chart(curve,frame,pick,mode)?;
+        let d=offset*signed_side(&polyline_rails(&points),pick)?;
+        offset_polyline_at(plane,&points,d,corner,curve.closed)
+    };
+    if corner == OffsetCorner2D::Round {
+        if let Ok(legacy) = build(PolylineOffsetPlane::LegacyConstruction) {
+            return Ok(legacy);
+        }
+    }
+    build(PolylineOffsetPlane::Source)
+}
+
+fn polyline_rails(points: &[P]) -> Vec<Curve2D> {
+    points.windows(2).map(|p| Curve2D::Line { start: p[0], end: p[1] }).collect()
+}
+
+fn offset_polyline_at(
+    plane: RigidPlacement, points: &[P], d: f64, corner: OffsetCorner2D, closed: bool,
+) -> Result<Curve3D> {
+    let parts = if closed && corner == OffsetCorner2D::Round {
         use round_closed_offset::ClosedRoundError::*;
-        let parts=round_closed_offset::closed_round_parts(&points,d,GEOMETRY_TOLERANCE)
+        round_closed_offset::closed_round_parts(points,d,GEOMETRY_TOLERANCE)
             .map_err(|e| match e {
                 InvalidRing=>invalid("closed offset needs a nonreversing native line loop"),
                 ConsumedRail=>invalid("offset consumes a source rail"),
                 IntersectingRails=>unsupported("nonadjacent offset spans intersect or touch"),
                 Unrepresentable=>unsupported("closed offset is not representable at model precision"),
-            })?;
-        return super::curve_regions::boundary(plane,parts,true);
-    }
-    let parts=open_offset_parts(&points,d,OffsetCorner2D::Round)?;
-    super::curve_regions::boundary(plane,parts,false)
+            })?
+    } else {
+        offset_polyline_parts(points,d,corner,closed)?
+    };
+    super::curve_regions::boundary(plane,parts,closed)
 }
 
 fn open_offset_parts(points:&[P],d:f64,corner:OffsetCorner2D)->Result<Vec<Curve2D>> {
+    offset_polyline_parts(points,d,corner,false)
+}
+
+fn offset_polyline_parts(points:&[P],d:f64,corner:OffsetCorner2D,closed:bool)->Result<Vec<Curve2D>> {
     use crate::brep::v2::deterministic_curve_angles as trig;
     let rail=|start,end|Curve2D::Line{start,end};
-    let source=points.windows(2).map(|p|rail(p[0],p[1])).collect::<Vec<_>>();
-    simple_rounded_rails(&source,false)?;
+    if closed && (points.len()<4 || points.first()!=points.last()) {
+        return Err(invalid("closed offset requires a continuous line ring"));
+    }
+    let source=polyline_rails(points);
+    simple_rounded_rails(&source,closed)?;
     let dot=|[x,y]:P,[u,v]:P|x.mul_add(u,y*v);
     let cross=|[x,y]:P,[u,v]:P| {
         let yu=y*u;
@@ -314,16 +381,17 @@ fn open_offset_parts(points:&[P],d:f64,corner:OffsetCorner2D)->Result<Vec<Curve2
         shifted.push([a,b]);
     }
     let mut arcs=vec![None;shifted.len()];
-    for i in 0..shifted.len()-1 {
+    for i in 0..if closed { shifted.len() } else { shifted.len()-1 } {
+        let j=(i+1)%shifted.len();
         let (u0,u,du)=directions[i];
-        let (v0,v,dv)=directions[i+1];
+        let (v0,v,dv)=directions[j];
         let (sign,sin,cos)=(cross(u0,v0).signum(),cross(u,v).abs(),dot(u,v));
         let center=points[i+1];
         if sin==0. {
             if cos<=0. {return Err(invalid("reversing rails have no simple offset corner"));}
             let seam=shifted[i][1];
             verify(seam,center,v)?;
-            shifted[i+1][0]=seam;
+            shifted[j][0]=seam;
         } else if sign*d>0. || corner==OffsetCorner2D::Sharp {
             // Inner rails trim toward each other; a sharp outer corner
             // extends to the same finite miter from the opposite side.
@@ -332,7 +400,7 @@ fn open_offset_parts(points:&[P],d:f64,corner:OffsetCorner2D)->Result<Vec<Curve2
             let seam=add(shifted[i][1],mul(u,signed*half_tan));
             verify(seam,center,u)?;verify(seam,center,v)?;
             shifted[i][1]=seam;
-            shifted[i+1][0]=seam;
+            shifted[j][0]=seam;
         } else {
             let (dir,sense)=if sign>0. {(du,CurveSense2D::Forward)} else {(dv,CurveSense2D::Reversed)};
             let phase=trig::bearing(dir[0],dir[1]).rem_euclid(TAU);
@@ -348,7 +416,7 @@ fn open_offset_parts(points:&[P],d:f64,corner:OffsetCorner2D)->Result<Vec<Curve2
         parts.push(rail(a,b));
         parts.extend(arc);
     }
-    simple_rounded_rails(&parts,false)?;
+    simple_rounded_rails(&parts,closed)?;
     Ok(parts)
 }
 
@@ -388,7 +456,7 @@ fn capped_offset(source:&Curve3D,frame:KernelLocalPlaneV2,pick:P,distance:Option
             (plane,cap::arc_cap(radius,angles.min,angles.max,d,kind,GEOMETRY_TOLERANCE).map_err(error)?.to_vec())
         }
         Curve3D::NurbsCurve {ref curve} if curve.degree==1 && !curve.closed=>{
-            let (plane,points,pick)=polyline_offset_chart(curve,frame,pick)?;
+            let (plane,points,pick)=polyline_offset_chart(curve,frame,pick,PolylineOffsetPlane::LegacyConstruction)?;
             let d=match distance {
                 Some(d)=>d,
                 None=>{
@@ -661,7 +729,20 @@ impl Staged<'_> {
                 vec![at_radius(next)?]
             }
         } else if both_sides {
-            return Err(unsupported("picked BothSides requires a native line, circle or arc"));
+            let Curve3D::NurbsCurve { curve } = source else {
+                return Err(unsupported("picked BothSides requires a native line, arc, circle or line chain"));
+            };
+            if curve.degree != 1 {
+                return Err(unsupported("picked BothSides requires a native line, arc, circle or line chain"));
+            }
+            let d=distance.ok_or_else(||invalid("BothSides requires a positive fixed distance"))?;
+            let (plane,points,_)=polyline_offset_chart(curve,frame,pick,PolylineOffsetPlane::Source)?;
+            // Compute both real offsets before creating either result.
+            // The persistent IDs follow traversal left/right, not the cursor.
+            vec![
+                offset_polyline_at(plane,&points,d,corner,curve.closed)?,
+                offset_polyline_at(plane,&points,-d,corner,curve.closed)?,
+            ]
         } else {
             let legacy = || -> Result<Vec<Curve3D>> {
                 let chart = Chart::new(frame)?;
@@ -682,10 +763,10 @@ impl Staged<'_> {
             match legacy() {
                 Ok(output) => output,
                 Err(error) => match (source, distance, corner) {
-                    (Curve3D::NurbsCurve {curve}, Some(d), OffsetCorner2D::Round)
+                    (Curve3D::NurbsCurve {curve}, Some(d), corner)
                         if curve.degree==1 && (2..=LIMIT).contains(&curve.control_points.len())
                             && curve.control_points.iter().all(|p|p.weight>0.) =>
-                        vec![round_polyline(curve,frame,pick,d)?],
+                        vec![picked_polyline_offset(curve,frame,pick,d,corner)?],
                     _ => return Err(error),
                 },
             }

@@ -1,0 +1,22 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "nu*nv overflows native usize before the cardinality check; no grid exists"
+  },
+  "commands": [
+    {
+      "type": "extra_surface_op",
+      "output_prefix": "s",
+      "op": {
+        "op": "srf_pt_grid",
+        "u_count": 9223372036854775808,
+        "v_count": 3,
+        "points": [],
+        "degree_u": 1,
+        "degree_v": 1
+      }
+    }
+  ],
+  "expected_rejection": true
+}

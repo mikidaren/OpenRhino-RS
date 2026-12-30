@@ -1,0 +1,109 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "ca42ce607689d342eff494d23bb76a226c3fd6d4",
+    "error": "expected signed cardinal chart axes",
+    "witness": "p4-sharp-offset-baseline.log"
+  },
+  "oracle": "In the actual source plane the left-hand distance .625 gives the first rail y=.625 and the second x=5.375; their miter is (5.375,.625). Lift from that source plane, never from the CPlane elevation.",
+  "commands": [
+    {
+      "type": "nurbs_curve",
+      "id": "rail",
+      "degree": 1,
+      "knots": [
+        0,
+        0,
+        0.37,
+        1,
+        1
+      ],
+      "controls": [
+        [
+          1233.911,
+          -1722.512,
+          17.1,
+          1.0
+        ],
+        [
+          1237.511,
+          -1717.712,
+          17.1,
+          1.0
+        ],
+        [
+          1237.511,
+          -1717.712,
+          21.1,
+          1.0
+        ]
+      ],
+      "closed": false
+    },
+    {
+      "type": "curve_edit",
+      "edits": [
+        {
+          "operation": "offset_picked",
+          "curve": "rail",
+          "chart": {
+            "origin": {
+              "x": 1231.375,
+              "y": -1720.61,
+              "z": 17.1
+            },
+            "x_axis": {
+              "x": 0.6,
+              "y": 0.8,
+              "z": 0.0
+            },
+            "y_axis": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            },
+            "normal": {
+              "x": 0.8,
+              "y": -0.6,
+              "z": 0.0
+            }
+          },
+          "pick": [
+            2.0,
+            1.0
+          ],
+          "distance": 0.625,
+          "corner": "sharp",
+          "output_prefix": "sharp"
+        }
+      ]
+    }
+  ],
+  "retained_curve_ids": [
+    "rail"
+  ],
+  "expected_curves": [
+    {
+      "id": "sharp:1",
+      "kind": "linear_polyline",
+      "vertices": [
+        {
+          "x": 1233.911,
+          "y": -1722.512,
+          "z": 17.725
+        },
+        {
+          "x": 1237.136,
+          "y": -1718.212,
+          "z": 17.725
+        },
+        {
+          "x": 1237.136,
+          "y": -1718.212,
+          "z": 21.1
+        }
+      ],
+      "tolerance": 1e-09
+    }
+  ]
+}

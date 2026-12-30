@@ -1,12 +1,12 @@
 use std::f64::consts::PI;
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
-    command::{EntityIdV2, FaceTargetV2, KernelCommandV2 as Cmd},
-    measure::volume_centroid,
+    command::{EntityIdV2, FaceTargetV2, KernelCommandV2 as Cmd, KernelEntityV2, KernelOutputV2},
+    measure::{measure, volume_centroid},
     session::KernelSessionV2,
     step_io::{read_step, write_step, StepSchema},
     sweep_extrude::{PlanarProfile, ProfileSegment},
-    BodyId, Curve3D, FaceId, RigidPlacement,
+    validate::validate, BodyId, Curve3D, FaceId, RigidPlacement, ShellKind,
 };
 fn capsule() -> PlanarProfile {
     let line = |start, end| ProfileSegment::Line { start, end };
@@ -64,6 +64,76 @@ fn mixed_profile_signed_extent_analytic_edges_step_and_cold_history() {
         }
         let cp = s.export_checkpoint_json().unwrap();
         let mut cold = KernelSessionV2::import_checkpoint_json("cold", &cp).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &b);
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert!(cold.body(&id).is_err());
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &b);
+    }
+}
+
+#[test]
+fn physical_diagonal_and_signed_extrusions_in_tilted_profile_charts() {
+    let tilted = Plane::from_origin_normal(
+        Vec3::new(120.317, -41.319, 13.217),
+        Vec3::new(0.327, -0.269, 1.),
+    );
+    for (frame, direction, distance, both_sides) in [
+        (Plane::xy(), Vec3::new(1., 1., 1.), 3., true),
+        (tilted, Vec3::new(1., 1., 1.), 3., true),
+        (tilted, Vec3::new(-0.31, 0.72, 0.55), -2.37, false),
+    ] {
+        let [w, h] = [4.37, 2.61];
+        let corners = [[0., 0.], [w, 0.], [w, h], [0., h]];
+        let profile = PlanarProfile {
+            frame,
+            outer: corners.iter().copied().zip(corners.iter().copied().cycle().skip(1))
+                .map(|(start, end)| ProfileSegment::Line { start, end }).collect(),
+            holes: vec![],
+        };
+        let mut s = KernelSessionV2::new("metric-direction").unwrap();
+        let id = EntityIdV2("diagonal".into());
+        let edit = Cmd::ExtrudeProfileOptions {
+            id: BodyId(id.0.clone()), profile, direction, distance, both_sides,
+        };
+        let before = s.export_checkpoint_json().unwrap();
+        let receipt = s.execute(Cmd::Preview {
+            owner: "extrude-metric".into(), base_revision: 0, edit: Box::new(edit),
+        }).unwrap();
+        let KernelOutputV2::Preview { lease, change } = receipt.output else { panic!() };
+        assert_eq!(receipt.revision, 0);
+        assert_eq!(change.upserted, vec![id.clone()]);
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        let Some(KernelEntityV2::Body { body }) = s.preview_entity(&lease, &id).unwrap() else {
+            panic!("expected exact prism in preview")
+        };
+        let b = body.clone();
+        validate(&b, 1e-9).unwrap();
+        assert!(matches!(b.shells.as_slice(), [shell] if shell.kind == ShellKind::Outer));
+        assert_eq!((b.vertices.len(), b.edges.len(), b.faces.len()), (8, 12, 6));
+        assert!(b.coedges.iter().all(|c| c.twin.is_some()));
+
+        let d = direction * (distance / direction.length());
+        let (lo, hi) = (if both_sides { -d } else { Vec3::zero() }, d);
+        let delta = hi - lo;
+        let measured = measure(&b).unwrap();
+        let expected_volume = w * h * delta.dot(frame.normal).abs();
+        let expected_area = 2. * (w * h + (frame.x_axis * w).cross(delta).length()
+            + (frame.y_axis * h).cross(delta).length());
+        let expected_center = frame.point_at(w * 0.5, h * 0.5) + (lo + hi) * 0.5;
+        assert!((measured.volume - expected_volume).abs() < 1e-8, "{measured:?}");
+        assert!((measured.area - expected_area).abs() < 1e-8, "{measured:?}");
+        assert!(measured.centroid.distance(expected_center) < 1e-8, "{measured:?}");
+        let world = b.vertices.iter().map(|v| b.placement.world_point(v.position).unwrap())
+            .collect::<Vec<_>>();
+        for [u, v] in corners {
+            for endpoint in [lo, hi] {
+                let want = frame.point_at(u, v) + endpoint;
+                assert!(world.iter().any(|p| p.distance(want) < 1e-9), "{want:?}");
+            }
+        }
+        assert_eq!(s.execute(Cmd::CommitPreview { lease }).unwrap().revision, 1);
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-metric", &s.export_checkpoint_json().unwrap()).unwrap();
         assert_eq!(cold.body(&id).unwrap(), &b);
         cold.execute(Cmd::Undo {}).unwrap();
         assert!(cold.body(&id).is_err());

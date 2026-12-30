@@ -1,0 +1,67 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "Native preview last top vertex v4: (0,0,5), expected (0.001,0,5); the 1 mm lateral component was not applied.",
+    "witness": "p4a-baseline-blind.log; same public session/preview commands"
+  },
+  "oracle": "Independent sheared rectangular prism with fixed base. Volume: 16*5. Centroid: (2+0.001/2,2,5/2). Area from the cross products of its three generating spans.",
+  "commands": [
+    {
+      "type": "box",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        },
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        }
+      },
+      "width": 4.0,
+      "depth": 4.0,
+      "height": 4.0
+    },
+    {
+      "type": "transform_subobject",
+      "target": {
+        "kind": "face",
+        "body": "stock",
+        "face": "f1"
+      },
+      "transform": {
+        "kind": "move",
+        "world_displacement": {
+          "x": 0.001,
+          "y": 0.0,
+          "z": 1.0
+        }
+      }
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 80.0,
+    "area": 112.0000008,
+    "centroid": {
+      "x": 2.0005,
+      "y": 2.0,
+      "z": 2.5
+    },
+    "euler": 2
+  }
+}

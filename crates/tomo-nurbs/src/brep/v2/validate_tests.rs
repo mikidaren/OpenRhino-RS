@@ -1004,6 +1004,8 @@ fn folded_open_sheets_and_coplanar_shared_edges() {
     let faces = [vec![0, 1, 2], vec![2, 1, 3]];
     validate(&polyhedron(&p, &faces, true), T).unwrap();
     let mut q = p;
+    q[3].z = 5e-6;
+    validate(&polyhedron(&q, &faces, true), T).unwrap();
     q[3].z = 0.;
     validate(&polyhedron(&q, &faces, true), T).unwrap();
     q[3] = Vec3::new(0.25, 0.25, 0.);

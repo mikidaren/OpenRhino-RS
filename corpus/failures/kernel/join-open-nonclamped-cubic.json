@@ -1,0 +1,166 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "ca42ce607689d342eff494d23bb76a226c3fd6d4",
+    "error": "exact Join requires clamped spline endpoints despite the true shared end (6,4,0)",
+    "witness": "p4-nonclamped-join-baseline.log"
+  },
+  "oracle": "Uniform cubic active span [0,1] has equivalent B\u00e9zier poles (3,1), (4,2), (5,4), (6,4) by the cardinal cubic basis. The authored line occupies [1,2] with degree-elevated B\u00e9zier poles (6,4), (7,4), (8,4), (9,4). All weights are one.",
+  "commands": [
+    {
+      "type": "nurbs_curve",
+      "id": "spline",
+      "degree": 3,
+      "knots": [
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "controls": [
+        [
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          3,
+          0,
+          0,
+          1
+        ],
+        [
+          6,
+          6,
+          0,
+          1
+        ],
+        [
+          9,
+          0,
+          0,
+          1
+        ]
+      ],
+      "closed": false
+    },
+    {
+      "type": "line",
+      "id": "line",
+      "start": {
+        "x": 6,
+        "y": 4,
+        "z": 0
+      },
+      "end": {
+        "x": 9,
+        "y": 4,
+        "z": 0
+      }
+    },
+    {
+      "type": "replace_exact",
+      "edit": {
+        "operation": "join",
+        "sources": [
+          "spline",
+          "line"
+        ],
+        "result": "joined",
+        "chart": {
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "x_axis": {
+            "x": 1,
+            "y": 0,
+            "z": 0
+          },
+          "y_axis": {
+            "x": 0,
+            "y": 1,
+            "z": 0
+          },
+          "normal": {
+            "x": 0,
+            "y": 0,
+            "z": 1
+          }
+        },
+        "closed": false
+      }
+    }
+  ],
+  "expected_curves": [
+    {
+      "id": "joined",
+      "kind": "clamped_spline",
+      "degree": 3,
+      "knots": [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        2
+      ],
+      "controls": [
+        [
+          3,
+          1,
+          0,
+          1
+        ],
+        [
+          4,
+          2,
+          0,
+          1
+        ],
+        [
+          5,
+          4,
+          0,
+          1
+        ],
+        [
+          6,
+          4,
+          0,
+          1
+        ],
+        [
+          7,
+          4,
+          0,
+          1
+        ],
+        [
+          8,
+          4,
+          0,
+          1
+        ],
+        [
+          9,
+          4,
+          0,
+          1
+        ]
+      ],
+      "tolerance": 1e-13
+    }
+  ]
+}

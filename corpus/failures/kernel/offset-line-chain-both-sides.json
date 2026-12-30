@@ -1,0 +1,51 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "Picked BothSides rejects a degree-one native line chain."
+  },
+  "oracle": "Signed parallel rails at y=+/-0.625 and x=6-/+0.625 meet at the exact two miter points; source remains unchanged.",
+  "commands": [
+    {
+      "type": "nurbs_curve",
+      "id": "chain",
+      "degree": 1,
+      "knots": [0, 0, 0.37, 1, 1],
+      "controls": [[0,0,0,1], [6,0,0,1], [6,4,0,1]],
+      "closed": false
+    },
+    {
+      "type": "curve_edit",
+      "edits": [{
+        "operation": "offset_picked",
+        "curve": "chain",
+        "chart": {
+          "origin": {"x": 0, "y": 0, "z": 0},
+          "x_axis": {"x": 1, "y": 0, "z": 0},
+          "y_axis": {"x": 0, "y": 1, "z": 0},
+          "normal": {"x": 0, "y": 0, "z": 1}
+        },
+        "pick": [2, 1],
+        "distance": 0.625,
+        "both_sides": true,
+        "corner": "sharp",
+        "output_prefix": "pair"
+      }]
+    }
+  ],
+  "expected_curves": [
+    {
+      "id": "pair:1",
+      "kind": "linear_polyline",
+      "vertices": [{"x": 0, "y": 0.625, "z": 0}, {"x": 5.375, "y": 0.625, "z": 0}, {"x": 5.375, "y": 4, "z": 0}],
+      "tolerance": 1e-9
+    },
+    {
+      "id": "pair:2",
+      "kind": "linear_polyline",
+      "vertices": [{"x": 0, "y": -0.625, "z": 0}, {"x": 6.625, "y": -0.625, "z": 0}, {"x": 6.625, "y": 4, "z": 0}],
+      "tolerance": 1e-9
+    }
+  ],
+  "retained_curve_ids": ["chain"]
+}

@@ -1,0 +1,67 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "ca42ce607689d342eff494d23bb76a226c3fd6d4",
+    "error": "Move vertex by 5 \u00b5m misclassified the genuinely warped top as planar; native validation refused c4: 3D edge and lifted UV trim disagree",
+    "witness": "p4-workflow-quality-baseline.log"
+  },
+  "commands": [
+    {
+      "type": "box",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        }
+      },
+      "width": 4.0,
+      "depth": 4.0,
+      "height": 4.0
+    },
+    {
+      "type": "transform_subobject",
+      "target": {
+        "kind": "vertex",
+        "body": "stock",
+        "vertex": "v4"
+      },
+      "transform": {
+        "kind": "move",
+        "world_displacement": {
+          "x": 0,
+          "y": 0,
+          "z": 5e-06
+        }
+      }
+    }
+  ],
+  "oracle": "Existing shortest-diagonal topology retains an 8 m\u00b2 base triangle as the base of the added tetrahedral wedge. The independent wedge gives dV=8*e/3 and centroid=(1,1,4+e/4).",
+  "expected": {
+    "body_id": "stock",
+    "volume": 64.00001333333333,
+    "area": 96.00002000001251,
+    "centroid": {
+      "x": 1.99999979166671,
+      "y": 1.99999979166671,
+      "z": 2.0000004166668406
+    },
+    "euler": 2
+  }
+}
