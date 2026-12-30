@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 use tomo_geom::{BoundingBox, Plane, TriMesh, Vec3};
 
+#[path = "network_surface.rs"]
+mod network_surface;
+
 const TOL: f64 = 1e-9;
 pub const EXTRA_SRF_NURBS_SHELL: &str = "extra:srf:nurbs";
 // Retained for reading existing checkpoints. New sewn solids use ordinary B-Rep shells.
@@ -737,32 +740,7 @@ where
 
     match op {
         ExtraSurfaceOpV2::NetworkSrf { u_curves, v_curves } => {
-            if u_curves.is_empty() {
-                return Err(invalid("network_srf", "provide at least 2 curves"));
-            }
-            let (us_ids, vs_ids) = if v_curves.is_empty() && u_curves.len() >= 3 {
-                let mid = u_curves.len() / 2;
-                (&u_curves[..mid], &u_curves[mid..])
-            } else {
-                (u_curves.as_slice(), v_curves.as_slice())
-            };
-            let mut us = Vec::with_capacity(us_ids.len());
-            for id in us_ids {
-                us.push(curve3d_to_nurbs(&get_curve(id)?)?);
-            }
-            let mut vs = Vec::with_capacity(vs_ids.len());
-            for id in vs_ids {
-                vs.push(curve3d_to_nurbs(&get_curve(id)?)?);
-            }
-            let surf = if us.len() >= 2 && vs.len() >= 2 {
-                NurbsSurface::network_srf(&us, &vs)
-                    .unwrap_or_else(|_| NurbsSurface::loft(&us))
-            } else if us.len() >= 2 {
-                NurbsSurface::loft(&us)
-            } else {
-                NurbsSurface::loft(&vs)
-            };
-            created.push(build_exact_nurbs_sheet_body(next_id(0), surf, false)?);
+            created.push(network_surface::create(next_id(0), u_curves, v_curves, &get_curve)?);
         }
         ExtraSurfaceOpV2::Patch { boundaries, u_spans: _, v_spans: _ } => {
             if boundaries.is_empty() {
@@ -789,15 +767,9 @@ where
         ExtraSurfaceOpV2::BlendSrf { a, b, g2, bulge } => {
             let ba = get_body(a)?;
             let bb = get_body(b)?;
-            let sa = body_first_nurbs_surface(&ba)?;
-            let sb = body_first_nurbs_surface(&bb)?;
-            let surf = NurbsSurface::blend_srf(&sa, 3, &sb, 2, bulge.max(0.05), *g2)
-                .unwrap_or_else(|_| {
-                    let c0 = ops::nurbs_surface_iso_curve(&sa, true, sa.domain_v().1, 16);
-                    let c1 = ops::nurbs_surface_iso_curve(&sb, true, sb.domain_v().0, 16);
-                    NurbsSurface::loft(&[c0, c1])
-                });
-            created.push(build_exact_nurbs_sheet_body(next_id(0), surf, false)?);
+            created.push(super::wave5_surface_continuity::blend_surfaces(
+                &ba, &bb, next_id(0), *g2, *bulge,
+            )?);
         }
         ExtraSurfaceOpV2::FilletSrf { a, b, radius } => {
             let ba = get_body(a)?;

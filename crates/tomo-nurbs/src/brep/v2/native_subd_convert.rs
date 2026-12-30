@@ -79,46 +79,66 @@ fn norm_upper(d: [f64;3]) -> R<f64> {
     Ok(q)
 }
 
-/// Restrict in homogeneous coordinates. Unit source weights stay one.
-/// Accumulate relative to the first contributing pole for survey coordinates,
-/// and independently enclose the exact rational coefficient with intervals.
-fn restricted_coordinate(grid: &[[Vec3;4];4],u:usize,v:usize,axis:usize) -> R<(f64,f64)> {
-    let anchor = component(grid[u][v],axis);
-    let mut relative = 0.0;
-    let mut lo=0.0_f64;
-    let mut hi=0.0_f64;
-    for i in 0..4 { for j in 0..4 {
-        let w=(RESTRICT[u][i]*RESTRICT[v][j]) as f64;
-        if w==0. { continue; }
-        let x=component(grid[i][j],axis);
-        relative+=(x-anchor)*w;
-        let a=x*w;
-        lo=(lo+a.next_down()).next_down();
-        hi=(hi+a.next_up()).next_up();
-    }}
-    let value=anchor+relative/36.;
-    let lo=(lo/36.).next_down();
-    let hi=(hi/36.).next_up();
-    let error=(value-lo).abs().max((value-hi).abs()).next_up();
-    if ![value,error].into_iter().all(f64::is_finite) {
-        return Err(invalid("The regular SubD surface exceeds the finite coordinate range."));
+/// Same rational stencil, same binary64 control on every incident face.
+/// Adjacent charts can reverse or exchange their axes. The actual source
+/// vertex IDs (unique in a certified regular stencil) define both the
+/// accumulation order and the common anchor, not a chart-local index.
+fn restricted_pole(patch: &RegularLimitPatch, u: usize, v: usize) -> R<(Vec3, f64)> {
+    let mut terms = [(0, 0, Vec3::zero()); 16];
+    let mut len = 0;
+    for (i, &a) in RESTRICT[u].iter().enumerate() {
+        for (j, &b) in RESTRICT[v].iter().enumerate() {
+            if a != 0 && b != 0 {
+                terms[len] = (patch.control_vertex_ids[i][j], a * b, patch.controls[i][j]);
+                len += 1;
+            }
+        }
     }
-    Ok((value,error))
+    let terms = &mut terms[..len];
+    terms.sort_unstable_by_key(|&(id, _, _)| id);
+    let anchor = terms[0].2;
+    let mut position = [0.; 3];
+    let mut error = [0.; 3];
+    for axis in 0..3 {
+        let a = component(anchor, axis);
+        let mut relative = 0.;
+        let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
+        for &(_, weight, p) in terms.iter() {
+            let x = component(p, axis);
+            let w = f64::from(weight);
+            relative += (x - a) * w;
+            let product = x * w;
+            lo = (lo + product.next_down()).next_down();
+            hi = (hi + product.next_up()).next_up();
+        }
+        // Independent outward enclosure of the exact rational coefficient.
+        let value = a + relative / 36.;
+        let lo = (lo / 36.).next_down();
+        let hi = (hi / 36.).next_up();
+        let err = (value - lo).abs().max((value - hi).abs()).next_up();
+        if ![value, err].into_iter().all(f64::is_finite) {
+            return Err(invalid("The regular SubD surface exceeds the finite coordinate range."));
+        }
+        position[axis] = value;
+        error[axis] = err;
+    }
+    let [x, y, z] = position;
+    Ok((Vec3::new(x, y, z), norm_upper(error)?))
 }
 
-fn regular_surface(patch: &RegularLimitPatch) -> R<(NurbsSurface,f64)> {
-    let mut controls=Vec::with_capacity(16);
-    let mut error=0.0_f64;
-    for u in 0..4 { for v in 0..4 {
-        let (x,dx)=restricted_coordinate(&patch.controls,u,v,0)?;
-        let (y,dy)=restricted_coordinate(&patch.controls,u,v,1)?;
-        let (z,dz)=restricted_coordinate(&patch.controls,u,v,2)?;
-        error=error.max(norm_upper([dx,dy,dz])?);
-        controls.push(ControlPoint::unweighted(Vec3::new(x,y,z)));
-    }}
-    let surface=NurbsSurface::new(3,3,CUBIC_KNOTS.to_vec(),CUBIC_KNOTS.to_vec(),4,4,controls)
-        .map_err(|e|invalid(e.to_string()))?;
-    Ok((surface,error))
+fn regular_surface(patch: &RegularLimitPatch) -> R<(NurbsSurface, f64)> {
+    let mut controls = Vec::with_capacity(16);
+    let mut error = 0.0_f64;
+    for u in 0..4 {
+        for v in 0..4 {
+            let (p, e) = restricted_pole(patch, u, v)?;
+            error = error.max(e);
+            controls.push(ControlPoint::unweighted(p));
+        }
+    }
+    let surface = NurbsSurface::new(3, 3, CUBIC_KNOTS.to_vec(), CUBIC_KNOTS.to_vec(), 4, 4, controls)
+        .map_err(|e| invalid(e.to_string()))?;
+    Ok((surface, error))
 }
 
 /// A true degree-one tensor-product surface, not a triangle presentation.

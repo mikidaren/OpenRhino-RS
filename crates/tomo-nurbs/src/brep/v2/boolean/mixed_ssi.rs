@@ -54,11 +54,16 @@ pub struct MixedPlaneSection {
     pub master: Curve3D,
     pub nurbs_pcurve: PCurve2D,
     pub plane_pcurve: PCurve2D,
-    /// In the low/high order of the cut axis. Unlike a refit these retain the
-    /// original chart, with the authored parameter interval restricted.
+    /// In the low/high order of the cut axis. Exact restrictions in
+    /// the original chart, or the disclosed affine source_cut_chart.
     pub nurbs_subpatches: [NurbsSurface; 2],
     pub axis: IsoAxis,
     pub cut_parameter: f64,
+    /// When a split has an exact spatial section but its source parameter
+    /// is not binary64, this is the exact affine chart substituted for the
+    /// original cut axis. The original chart maps affinely onto this range;
+    /// the cut parameter and source pcurve use this stated chart.
+    pub source_cut_chart: Option<ParameterRange>,
     pub plane_side: PlaneSeamDirection,
 }
 
@@ -361,6 +366,34 @@ fn root(rows: &[Vec<Dy>], sign: i128) -> Result<Dy> {
     }
     Err(precision())
 }
+// For a linear homogeneous plane numerator the common root is a
+// quotient of exact dyadics, not necessarily a dyadic itself. Retain the
+// quotient through subdivision and require representable resulting poles.
+fn linear_root(rows: &[Vec<Dy>]) -> Result<(Dy, Dy)> {
+    if rows.iter().any(|row| row.len() != 2) {
+        return Err(precision());
+    }
+    let mut n = rows[0][0].neg()?;
+    let mut d = rows[0][1].sub(rows[0][0])?;
+    if d.sign() < 0 {
+        n = n.neg()?;
+        d = d.neg()?;
+    }
+    if n.sign() <= 0 || d.sub(n)?.sign() <= 0 {
+        return Err(precision());
+    }
+    for row in rows {
+        if row[0].mul(d)?.add(row[1].sub(row[0])?.mul(n)?)? != Dy::ZERO {
+            return Err(unsupported("not one common isoparametric zero across the control net"));
+        }
+    }
+    Ok((n, d))
+}
+
+fn rational_blend(a: Dy, b: Dy, n: Dy, d: Dy) -> Result<Dy> {
+    a.mul(d)?.add(b.sub(a)?.mul(n)?)?.div(d)
+}
+
 fn plane_seam(p: &[WeightedUv], d: SurfaceDomain) -> Result<Option<PlaneSeamDirection>> {
     let bounds = [d.u, d.v];
     for k in 0..2 {
@@ -425,6 +458,25 @@ pub fn intersect_nurbs_plane(
     plane: Plane,
     domain: SurfaceDomain,
 ) -> Result<Option<MixedPlaneSection>> {
+    intersect_nurbs_plane_impl(s, plane, domain, false)
+}
+
+/// Split-only exact affine chart recovery. The input surface geometry is
+/// unchanged; only the cut-axis parameter gauge may differ in the receipt.
+pub(super) fn intersect_nurbs_plane_for_split(
+    s: &NurbsSurface,
+    plane: Plane,
+    domain: SurfaceDomain,
+) -> Result<Option<MixedPlaneSection>> {
+    intersect_nurbs_plane_impl(s, plane, domain, true)
+}
+
+fn intersect_nurbs_plane_impl(
+    s: &NurbsSurface,
+    plane: Plane,
+    domain: SurfaceDomain,
+    allow_chart_change: bool,
+) -> Result<Option<MixedPlaneSection>> {
     if !ordered(domain.u) || !ordered(domain.v) {
         return Err(BrepV2Error::InvalidParameter {
             field: "plane domain",
@@ -474,13 +526,53 @@ pub fn intersect_nurbs_plane(
             "no strictly transverse full crossing; contact or partial branch",
         ));
     };
-    let t = root(&rows, sign)?;
+    // Keep the existing dyadic certificate first. A linear ratio is
+    // needed only if it fails, so cross-products cannot regress an
+    // already-certifiable dyadic cut by overflowing the dyadic budget.
+    let t = root(&rows, sign);
     let (crossing, other) = match axis {
         IsoAxis::U => (0, 1),
         IsoAxis::V => (1, 0),
     };
-    let in_cut = authored[crossing];
-    let cut = blend(Dy::read(in_cut.min)?, Dy::read(in_cut.max)?, t)?.binary64()?;
+    let original_cut = authored[crossing];
+    let lo = Dy::read(original_cut.min)?;
+    let hi = Dy::read(original_cut.max)?;
+    let (in_cut, cut, source_cut_chart, ratio, dyadic) = match t {
+        Ok(t) => match blend(lo, hi, t).and_then(Dy::binary64) {
+            Ok(cut) => (original_cut, cut, None, None, Some(t)),
+            Err(_) if allow_chart_change => {
+                // The normalized parameter is representable even if the
+                // authored affine image of it is not.
+                let chart = ParameterRange { min: 0., max: 1. };
+                (chart, t.binary64()?, Some(chart), None, Some(t))
+            }
+            Err(err) => return Err(err),
+        },
+        Err(original_error) => {
+            if rows[0].len() != 2 {
+                return Err(original_error);
+            }
+            let (n, d) = linear_root(&rows)?;
+            let exact = rational_blend(lo, hi, n, d).and_then(Dy::binary64);
+            if let Ok(cut) = exact {
+                (original_cut, cut, None, Some((n, d)), None)
+            } else if allow_chart_change {
+                // [-n, d-n] has the exact zero at ratio n/d. In this
+                // chart the full spatial patch and all its source curves
+                // are unchanged (affine reparameterization only).
+                let chart = ParameterRange {
+                    min: n.neg()?.binary64()?,
+                    max: d.sub(n)?.binary64()?,
+                };
+                if !ordered(chart) {
+                    return Err(precision());
+                }
+                (chart, 0., Some(chart), Some((n, d)), None)
+            } else {
+                return Err(precision());
+            }
+        }
+    };
     if !(in_cut.min < cut && cut < in_cut.max) {
         return Err(precision());
     }
@@ -489,7 +581,17 @@ pub fn intersect_nurbs_plane(
     let mut hi = Vec::new();
     let mut seam = Vec::new();
     for row in rows {
-        let (l, h, p) = split_row(&row, t)?;
+        let (l, h, p) = if let Some(t) = dyadic {
+            split_row(&row, t)?
+        } else if let (Some((n, d)), [a, b]) = (ratio, row.as_slice()) {
+            let mut p = [Dy::ZERO; 4];
+            for k in 0..4 {
+                p[k] = rational_blend(a[k], b[k], n, d)?;
+            }
+            (vec![*a, p], vec![p, *b], p)
+        } else {
+            return Err(precision());
+        };
         lo.push(l);
         hi.push(h);
         seam.push(p);
@@ -558,6 +660,7 @@ pub fn intersect_nurbs_plane(
         ],
         axis,
         cut_parameter: cut,
+        source_cut_chart,
         plane_side,
     }))
 }

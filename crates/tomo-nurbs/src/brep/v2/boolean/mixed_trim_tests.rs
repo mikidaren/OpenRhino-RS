@@ -192,7 +192,7 @@ fn waveb_mixed_trim_weighted_roof_finite_plane_uses_four_true_faces_and_dual_ste
 }
 
 #[test]
-fn waveb_mixed_trim_refuses_modified_control_disjoint_or_nonendpoint_extrema_without_fake_faces() {
+fn waveb_mixed_trim_accepts_a_bow_but_refuses_modified_control_or_out_of_window() {
     let a = roof([2., 7., 10.]);
     let b = plane(2.);
     let a_snapshot = a.clone();
@@ -211,8 +211,65 @@ fn waveb_mixed_trim_refuses_modified_control_disjoint_or_nonendpoint_extrema_wit
         validate(plane_piece, TOL),
         Err(BrepV2Error::UnsupportedGeometry { operation: OP, .. })
     ));
+    let bowed = split(&roof([3., 8., 4.]), &b).unwrap().unwrap();
+    let Curve3D::NurbsCurve { curve } = &bowed.section.master else {
+        panic!("missing exact bowed section");
+    };
+    assert_eq!(
+        curve.control_points,
+        vec![
+            ControlPoint::new(Vec3::new(0., 2., 67. / 16.), 1.),
+            ControlPoint::new(Vec3::new(4., 2., 166. / 16.), 0.5),
+            ControlPoint::new(Vec3::new(8., 2., 121. / 16.), 1.),
+        ]
+    );
+    assert!((curve.evaluate(0.75).z - 827. / 104.).abs() < 2e-13);
+    assert!(curve.evaluate(0.75).z > curve.evaluate(1.).z);
+
+    // Analytic integral of z(t) x'(t) from the three rational poles.
+    let below = 41. + 8. * 3_f64.sqrt() * std::f64::consts::PI / 3.;
+    let mut sum = 0.;
+    for i in 0..=1024 {
+        let t = f64::from(i) / 1024.;
+        let w = if i == 0 || i == 1024 { 1. } else if i % 2 == 0 { 2. } else { 4. };
+        sum += w * curve.evaluate(t).z * curve.derivative(t).x;
+    }
+    assert!((sum / (3. * 1024.) - below).abs() < 2e-8);
+
+    for (op, pair) in bowed.sheets.iter().enumerate() {
+        for (side, piece) in pair.iter().enumerate() {
+            validate(piece, TOL).unwrap();
+            assert_eq!((piece.faces.len(), piece.edges.len(), piece.vertices.len()), (1, 4, 4));
+            assert_eq!(piece.shells[0].kind, ShellKind::Open);
+            let master = piece.edges.iter().find(|e| e.id == bowed.seam_edges[op][side]).unwrap();
+            assert_eq!(master.curve, bowed.section.master);
+            let coedge = piece.coedges.iter().find(|c| c.edge == master.id).unwrap();
+            assert!(coedge.twin.is_none());
+            if op == 1 {
+                assert_eq!(piece.faces[0].surface, b.faces[0].surface);
+                let display = crate::brep::v2::tessellate::tessellate(piece, 0.0001).unwrap();
+                let area = display.mesh.indices.chunks_exact(3).map(|tri| {
+                    let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i|
+                        Vec3::from_f32(display.mesh.positions[i as usize]));
+                    (b-a).cross(c-a).length() / 2.
+                }).sum::<f64>();
+                let expected = if side == 0 { below } else { 128. - below };
+                // Display triangles must cover the curved region, not its support rectangle.
+                assert!((area - expected).abs() < 0.005, "{area} vs {expected}");
+            }
+        }
+    }
+
+    let outside = roof([3., 50., 4.]);
+    let Surface3D::NurbsSurface { surface } = &outside.faces[0].surface else {
+        panic!("missing source");
+    };
+    // Real seam midpoint is outside the finite cutter, not just a remote pole.
+    let mid = surface.evaluate(0.5, 0.25);
+    assert_eq!(mid.y, 2.);
+    assert!(mid.z > b.faces[0].domain.v.max);
     assert!(matches!(
-        split(&roof([3., 8., 4.]), &b),
+        split(&outside, &b),
         Err(BrepV2Error::UnsupportedGeometry { .. })
     ));
     assert!(split(&a, &plane(12.)).unwrap().is_none());

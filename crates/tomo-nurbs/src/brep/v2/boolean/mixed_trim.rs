@@ -1,7 +1,7 @@
 //! Exact materialization of a certified NURBS/finite-plane section. This
 //! partitions two sheets; it never promotes an open face to a solid.
 use super::super::*;
-use super::mixed_ssi::{intersect_nurbs_plane, IsoAxis, MixedPlaneSection, PlaneSeamDirection};
+use super::mixed_ssi::{intersect_nurbs_plane, intersect_nurbs_plane_for_split, IsoAxis, MixedPlaneSection, PlaneSeamDirection};
 use crate::NurbsSurface;
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
@@ -215,13 +215,36 @@ pub(crate) fn certify_planar_graph_trim(b: &BrepBodyV2, t: f64) -> R<()> {
         return Err(unsupported("expected one bounded plane"));
     };
     let q = quad(b, &face.id)?;
-    certify_owned_graph_ring(b, face, q.uses, t)
+    certify_graph_ring(b, face, q.uses, t, true)
 }
 pub(crate) fn certify_owned_graph_ring(
     b: &BrepBodyV2,
     face: &Face,
     uses: [&Coedge; 4],
     t: f64,
+) -> R<()> {
+    certify_graph_ring(b, face, uses, t, false)
+}
+
+fn planar_support_domain(points: impl IntoIterator<Item = Uv>) -> SurfaceDomain {
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for p in points {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let range = |k: usize| ParameterRange { min: lo[k], max: hi[k] };
+    SurfaceDomain { u: range(0), v: range(1) }
+}
+
+fn certify_graph_ring(
+    b: &BrepBodyV2,
+    face: &Face,
+    uses: [&Coedge; 4],
+    t: f64,
+    open_support_hull: bool,
 ) -> R<()> {
     if face.orientation != Orientation::Forward || !face.inner_loops.is_empty() {
         return Err(unsupported("expected forward simple cap ring"));
@@ -332,8 +355,7 @@ pub(crate) fn certify_owned_graph_ring(
         let q = cp.position;
         if model.weight != cp.weight
             || lift(frame, q)? != model.pos
-            || q[j] < a[j].min(z[j])
-            || q[j] > a[j].max(z[j])
+            || (!open_support_hull && (q[j] < a[j].min(z[j]) || q[j] > a[j].max(z[j])))
             || (if high { q0[j] - q[j] } else { q[j] - q0[j] }) <= t
         {
             return Err(unsupported(
@@ -341,16 +363,13 @@ pub(crate) fn certify_owned_graph_ring(
             ));
         }
     }
-    // Derive the precise same finite face chart a neutral STEP reader can
-    // reconstruct. Endpoint extrema are attained; the pole hull proves it.
-    let pts = [a, z, q0, q1];
-    let uv_bounds = |n: usize| ParameterRange {
-        min: pts.iter().map(|v| v[n]).fold(f64::INFINITY, f64::min),
-        max: pts.iter().map(|v| v[n]).fold(f64::NEG_INFINITY, f64::max),
-    };
-    if face.domain.u != uv_bounds(0) || face.domain.v != uv_bounds(1) {
+    // Open sheets use the canonical positive-weight pole hull as finite
+    // support, not as the physical region. The owned pcurve above is its
+    // true boundary; the closed heightfield keeps its endpoint-extrema proof.
+    let extra = control_points.iter().filter(|_| open_support_hull).map(|p| p.position);
+    if face.domain != planar_support_domain([a, z, q0, q1].into_iter().chain(extra)) {
         return Err(unsupported(
-            "planar graph face domain is not its exact trim envelope",
+            "planar graph face domain is not its certified support envelope",
         ));
     }
     for c in [s, e0, far, e1] {
@@ -536,10 +555,10 @@ fn materialize_plane(
             pcurve: p,
         });
     }
-    let range = |k: usize| ParameterRange {
-        min: uv.iter().map(|q| q[k]).fold(f64::INFINITY, f64::min),
-        max: uv.iter().map(|q| q[k]).fold(f64::NEG_INFINITY, f64::max),
+    let PCurve2D::NurbsCurve { control_points, .. } = pc else {
+        return Err(unsupported("missing plane spline pcurve"));
     };
+    let domain = planar_support_domain(uv.into_iter().chain(control_points.iter().map(|p| p.position)));
     let f = FaceId("face:trim".into());
     let l = LoopId("loop:trim".into());
     let body = BrepBodyV2 {
@@ -554,10 +573,7 @@ fn materialize_plane(
         faces: vec![Face {
             id: f,
             surface: Surface3D::Plane { frame },
-            domain: SurfaceDomain {
-                u: range(0),
-                v: range(1),
-            },
+            domain,
             orientation: Orientation::Forward,
             outer_loop: Some(l.clone()),
             inner_loops: vec![],
@@ -662,7 +678,7 @@ pub fn split_nurbs_plane_bodies(
     let Surface3D::Plane { frame } = pq.face.surface else {
         return Err(unsupported("second operand must own a finite plane"));
     };
-    let Some(section) = intersect_nurbs_plane(surface, frame, pq.face.domain)? else {
+    let Some(section) = intersect_nurbs_plane_for_split(surface, frame, pq.face.domain)? else {
         return Ok(None);
     };
     let [lower, upper] = section.nurbs_subpatches.clone();
@@ -1354,3 +1370,69 @@ mod tests;
 
 #[path = "mixed_curved_cap.rs"]
 mod curved_cap;
+
+#[cfg(test)]
+mod open_graph_tests {
+    use super::*;
+    use crate::{ControlPoint, NurbsCurve};
+
+    #[test]
+    fn open_bowed_seam_uses_exact_master_inside_its_support_hull() {
+        let frame = Plane {
+            origin: Vec3::new(3., 0., 0.),
+            x_axis: Vec3::unit_y(),
+            y_axis: Vec3::unit_z(),
+            normal: Vec3::unit_x(),
+        };
+        let placement = RigidPlacement::try_from(Plane {
+            origin: Vec3::zero(),
+            x_axis: Vec3::unit_x(),
+            y_axis: Vec3::unit_y(),
+            normal: Vec3::unit_z(),
+        })
+        .unwrap();
+        let uv = [[0., 0.], [4., 0.], [4., 2.75], [0., 2.75]];
+        let piece = |master_middle, chart_middle| {
+            let knots = vec![0., 0., 0., 1., 1., 1.];
+            let poles = |middle| [[0., 2.75], [2., middle], [4., 2.75]];
+            let curve = NurbsCurve::new(
+                2,
+                knots.clone(),
+                poles(master_middle)
+                    .map(|q| ControlPoint::new(lift(frame, q).unwrap(), 1.))
+                    .to_vec(),
+                false,
+            )
+            .unwrap();
+            let pc = PCurve2D::NurbsCurve {
+                degree: 2,
+                knots,
+                control_points: poles(chart_middle)
+                    .map(|position| WeightedUv { position, weight: 1. })
+                    .to_vec(),
+                domain: UNIT,
+            };
+            materialize_plane(
+                BodyId("bowed".into()),
+                placement,
+                frame,
+                uv,
+                2,
+                &Curve3D::NurbsCurve { curve },
+                &pc,
+                1e-9,
+            )
+        };
+
+        let body = piece(4.75, 4.75).unwrap();
+        assert_eq!(body.faces[0].domain.v, ParameterRange { min: 0., max: 4.75 });
+        let Curve3D::NurbsCurve { curve } = &body.edges[2].curve else {
+            panic!("missing exact master");
+        };
+        assert_eq!(curve.evaluate(0.5), Vec3::new(3., 2., 3.75));
+        for (master, chart) in [(-4., -4.), (4.75, 4.5)] {
+            let err = piece(master, chart).unwrap_err();
+            assert!(err.to_string().contains("plane seam proof lost exact lift"));
+        }
+    }
+}
