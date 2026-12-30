@@ -13,6 +13,8 @@ pub(super) use annular_planar::candidate as annular_planar_hint;
 mod plane_archive;
 #[path = "step_charted_solid/metric_bevel.rs"]
 mod metric_bevel;
+#[path = "step_charted_solid/metric_line_shell.rs"]
+mod metric_line_shell;
 
 const CUBIC_K:[f64;8]=[0.,0.,0.,0.,1.,1.,1.,1.];
 fn cubic_support(s:&crate::NurbsSurface)->bool {

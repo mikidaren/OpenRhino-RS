@@ -2,7 +2,7 @@
 //! STEP geometry remains in normal PLANE, bounded LINE, NURBS and PCURVE
 //! entities. A name only carries the original third basis vector and chart
 //! extent, which ordinary STEP does not determine at binary precision.
-use super::*;
+use super::{metric_line_shell::Family, *};
 
 const PREFIX: &str = "TOMO3D chart archive ";
 const VERSION: &str = "TOMO3D chart archive v1:";
@@ -12,6 +12,7 @@ const Q: [f64; 6] = [0., 0., 0., 1., 1., 1.];
 pub(super) enum Profile {
     ObliqueRoll,
     MetricBevel,
+    MetricLine(Family),
 }
 
 impl Profile {
@@ -19,6 +20,9 @@ impl Profile {
         match self {
             Self::ObliqueRoll => "oblique-roll",
             Self::MetricBevel => "metric-bevel",
+            Self::MetricLine(Family::Offset) => "skew-l-offset",
+            Self::MetricLine(Family::Sleeve) => "skew-l-sleeve",
+            Self::MetricLine(Family::Adjacent) => "adjacent-affine-shell",
         }
     }
 
@@ -30,6 +34,7 @@ impl Profile {
                 Ok(())
             }
             Self::MetricBevel => metric_bevel::certify(body),
+            Self::MetricLine(family) => family.certify(body),
         }
     }
 }
@@ -40,7 +45,10 @@ pub(super) fn profile(b: &BrepBodyV2) -> Option<Profile> {
     } else if metric_bevel::hint(b) && Profile::MetricBevel.certify(b).is_ok() {
         Some(Profile::MetricBevel)
     } else {
-        None
+        [Family::Offset, Family::Sleeve, Family::Adjacent]
+            .into_iter()
+            .find(|&family| family.hint(b) && family.certify(b).is_ok())
+            .map(Profile::MetricLine)
     }
 }
 
@@ -67,6 +75,9 @@ fn parse(name_: &str) -> R<(Profile, Vec3, SurfaceDomain)> {
     let profile = match fields.next() {
         Some("oblique-roll") => Profile::ObliqueRoll,
         Some("metric-bevel") => Profile::MetricBevel,
+        Some("skew-l-offset") => Profile::MetricLine(Family::Offset),
+        Some("skew-l-sleeve") => Profile::MetricLine(Family::Sleeve),
+        Some("adjacent-affine-shell") => Profile::MetricLine(Family::Adjacent),
         _ => return Err(err("unknown analytic chart archive profile")),
     };
     let mut values = [0.; 7];
@@ -173,6 +184,7 @@ pub(super) fn read(d: &Data, faces: &[u64], scale: f64) -> R<Option<Archive>> {
             "unexpected explicit roll supports",
         )?,
         Profile::MetricBevel => check(nonplanar == 0, "nonplanar metric bevel archive")?,
+        Profile::MetricLine(_) => check(nonplanar == 0, "nonplanar metric line shell archive")?,
     }
     Ok(Some(Archive {
         profile,
@@ -254,19 +266,27 @@ mod tests {
                 named
             );
 
-            let plane = source.0.values().find_map(|row| {
-                let face = row.args("ADVANCED_FACE", 4).ok()?;
-                (face[0].string().ok()? == "side:0:1").then(|| face[2].id().unwrap())
-            }).expect("untouched planar side");
-            let point = source.0.values().find_map(|row| {
-                let pc = row.args("PCURVE", 3).ok()?;
-                if pc[1].id().ok()? != plane {
-                    return None;
-                }
-                let item = parametric_item(&source, pc[2].id().ok()?).ok()?;
-                let uv = source.args(item, "B_SPLINE_CURVE_WITH_KNOTS", 9).ok()?;
-                uv[2].refs().ok()?.first().copied()
-            }).expect("actual planar side pcurve endpoint");
+            let plane = source
+                .0
+                .values()
+                .find_map(|row| {
+                    let face = row.args("ADVANCED_FACE", 4).ok()?;
+                    (face[0].string().ok()? == "side:0:1").then(|| face[2].id().unwrap())
+                })
+                .expect("untouched planar side");
+            let point = source
+                .0
+                .values()
+                .find_map(|row| {
+                    let pc = row.args("PCURVE", 3).ok()?;
+                    if pc[1].id().ok()? != plane {
+                        return None;
+                    }
+                    let item = parametric_item(&source, pc[2].id().ok()?).ok()?;
+                    let uv = source.args(item, "B_SPLINE_CURVE_WITH_KNOTS", 9).ok()?;
+                    uv[2].refs().ok()?.first().copied()
+                })
+                .expect("actual planar side pcurve endpoint");
             let Val::Call(_, point) = source.0.get_mut(&point).unwrap() else {
                 panic!("missing UV point");
             };
