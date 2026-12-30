@@ -35,6 +35,9 @@ pub fn fillet_edge(
     if strict.is_ok() || !body.edges.iter().any(|e| &e.id==edge && matches!(e.curve,Curve3D::Line{..})) {
         return strict;
     }
+    if let Some(roll) = super::oblique_edge_roll::try_roll(body, edge, radius, new_face.clone(), tolerance) {
+        return roll;
+    }
     batch::round_staged(body,&[(edge.clone(),radius,new_face)],tolerance)
 }
 

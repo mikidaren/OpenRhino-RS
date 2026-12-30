@@ -10,6 +10,29 @@ fn reverse(sense: Orientation) -> Orientation {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Box,
+    Convex,
+    NestedPrism,
+}
+
+pub(super) fn orient_planar_void(body: &mut BrepBodyV2, void: &ShellId, convex: bool) -> R<()> {
+    orient(
+        body,
+        void,
+        if convex {
+            Profile::Convex
+        } else {
+            Profile::Box
+        },
+    )
+}
+
+pub(super) fn orient_nested_prism_void(body: &mut BrepBodyV2, void: &ShellId) -> R<()> {
+    orient(body, void, Profile::NestedPrism)
+}
+
 /// Reverse the actual directed boundary of one selected closed planar shell.
 ///
 /// Native V2 faces point into the cavity. A STEP ORIENTED_CLOSED_SHELL with
@@ -17,7 +40,7 @@ fn reverse(sense: Orientation) -> Orientation {
 /// The same involution translates each way; the caller resolves the void
 /// role and checks all geometry, and keeps this outward view out of public V2.
 /// There is no rotation of loop starts, parameter remapping, or arithmetic.
-pub(super) fn orient_planar_void(body: &mut BrepBodyV2, void: &ShellId, convex: bool) -> R<()> {
+fn orient(body: &mut BrepBodyV2, void: &ShellId, profile: Profile) -> R<()> {
     use super::ShellKind;
 
     // Prepare the whole edit first. In particular, stale/duplicated
@@ -28,10 +51,10 @@ pub(super) fn orient_planar_void(body: &mut BrepBodyV2, void: &ShellId, convex: 
         let shell = owners.next().ok_or_else(invalid)?;
         if owners.next().is_some()
             || shell.kind != ShellKind::Void
-            || (if convex {
-                !(4..=64).contains(&shell.faces.len())
-            } else {
+            || (if profile == Profile::Box {
                 shell.faces.len() != 6
+            } else {
+                !(4..=64).contains(&shell.faces.len())
             })
         {
             return Err(invalid());
@@ -63,39 +86,41 @@ pub(super) fn orient_planar_void(body: &mut BrepBodyV2, void: &ShellId, convex: 
             let face = &body.faces[f];
             if !faces.insert(f)
                 || !matches!(face.surface, Surface3D::Plane { .. })
-                || !face.inner_loops.is_empty()
+                || (profile != Profile::NestedPrism && !face.inner_loops.is_empty())
             {
                 return Err(invalid());
             }
-            let lid = face.outer_loop.as_ref().ok_or_else(invalid)?;
-            let l = *loop_index.get(lid).ok_or_else(invalid)?;
-            let ring = &body.loops[l];
-            if !loops.insert(l)
-                || (if convex {
-                    !(3..=64).contains(&ring.coedges.len())
-                } else {
-                    ring.coedges.len() != 4
-                })
-            {
-                return Err(invalid());
-            }
-            for id in &ring.coedges {
-                let c = *coedge_index.get(id).ok_or_else(invalid)?;
-                let coedge = &body.coedges[c];
-                let PCurve2D::Line { start, end, domain } = coedge.pcurve else {
-                    return Err(err(
-                        "STEP box cavity orientation requires straight chart segments",
-                    ));
-                };
-                let replacement = PCurve2D::Line {
-                    start: end,
-                    end: start,
-                    domain,
-                };
-                if changes.insert(c, replacement).is_some() {
+            let outer = face.outer_loop.as_ref().ok_or_else(invalid)?;
+            for lid in std::iter::once(outer).chain(&face.inner_loops) {
+                let l = *loop_index.get(lid).ok_or_else(invalid)?;
+                let ring = &body.loops[l];
+                if !loops.insert(l)
+                    || (if profile == Profile::Box {
+                        ring.coedges.len() != 4
+                    } else {
+                        !(3..=64).contains(&ring.coedges.len())
+                    })
+                {
                     return Err(invalid());
                 }
-                edges.insert(&coedge.edge);
+                for id in &ring.coedges {
+                    let c = *coedge_index.get(id).ok_or_else(invalid)?;
+                    let coedge = &body.coedges[c];
+                    let PCurve2D::Line { start, end, domain } = coedge.pcurve else {
+                        return Err(err(
+                            "STEP cavity orientation requires straight chart segments",
+                        ));
+                    };
+                    let replacement = PCurve2D::Line {
+                        start: end,
+                        end: start,
+                        domain,
+                    };
+                    if changes.insert(c, replacement).is_some() {
+                        return Err(invalid());
+                    }
+                    edges.insert(&coedge.edge);
+                }
             }
         }
 
@@ -135,7 +160,7 @@ pub(super) fn orient_planar_void(body: &mut BrepBodyV2, void: &ShellId, convex: 
             return Err(invalid());
         }
 
-        if (!convex && edges.len() != 12) || edges.len() * 2 != changes.len() {
+        if (profile == Profile::Box && edges.len() != 12) || edges.len() * 2 != changes.len() {
             return Err(invalid());
         }
         for &i in changes.keys() {

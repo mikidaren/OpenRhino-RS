@@ -107,7 +107,7 @@ fn decimal_key(s: &str) -> Option<(bool, String, i32)> {
         .checked_add(i32::try_from(significant.len() - normalized.len()).ok()?)?;
     Some((neg, normalized.to_owned(), exp))
 }
-fn model_real(v: &Val) -> R<f64> {
+pub(super) fn model_real(v: &Val) -> R<f64> {
     let x = v.real()?;
     let raw = decimal_key(v.atom()?)
         .ok_or_else(|| err("convex STEP numeric precision exceeds the interchange budget"))?;
@@ -117,7 +117,7 @@ fn model_real(v: &Val) -> R<f64> {
     )?;
     Ok(x)
 }
-fn model_triple(d: &Data, id: u64, kind: &str) -> R<Vec3> {
+pub(super) fn model_triple(d: &Data, id: u64, kind: &str) -> R<Vec3> {
     let list = d.args(id, kind, 2)?[1].list()?;
     let [x, y, z] = list else {
         return Err(err("expected three coordinates"));

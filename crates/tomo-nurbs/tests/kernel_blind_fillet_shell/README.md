@@ -146,3 +146,40 @@ The final annular exchange gate intentionally reports incomplete until
 all 24 actual files pass. For reproducing this wave's known exchange
 limit, append explicit argument 12 to its Python invocation; it certifies
 only those 12 exact files and reports the other 12 as controlled refusal.
+
+## Wave D: real slanted features and planar shell exchange
+
+The same 320 deterministic public-command tasks now construct **318/320** closed, oracle-verified native bodies: Fillet/Chamfer 102/104, Shell/OffsetSolid 216/216. Slanted extrusion round and bevel are 8/8 each. The two remaining unequal star inputs have genuinely nonrepresentable required corner records; no geometry substitution or extra tolerance was introduced.
+
+These STEP checks measure actual public exports independently of the native construction totals:
+
+| Selected source family | AP214/AP242 files, native exact and independent OCCT |
+|---|---:|
+| Twelve holed stocks and the same twelve after open-mouth annular shell | 48/48 (24 stock + 24 open) |
+| Twelve sealed perforated shells | 12/24 (both schemas for six Boolean-authored stocks); six extrusion-authored results still refuse exact sealed exchange in this wave |
+| Newly repaired slanted round/bevel families | Native-only here; their STEP support is a separate repair |
+
+Witnesses keep actual vertices, shared LINE masters and directed owner charts, not derived display geometry. Native verification includes public zero-write preview, actual face/edge picks, one commit and cold Undo/Redo. Only native archive-exact files with byte-identical STEP re-export reach the independent OCCT reader. Its geometric check uses closed shells, Euler, volume, area and world-space centroid; absence of a file is never an OCCT success. In the 48 stock/open files, the 12 previously successful open outputs are unchanged from Wave C.
+
+The follow-on Boolean check makes a real transverse cutter at half height, performs Difference on all eight authored slanted bevels and eight matching original stocks, then compares retained/removed volume and closed topology with independently constructed OCCT stock, bevel and cutter. Both groups passed 8/8; none is a STEP file.
+
+Run on one exact checkout/target, with OCP/OCCT installed for independent checks. Choose a new output directory each run; Rust tests and examples do not need OCCT.
+
+```sh
+scratch="$(pwd)/target/pack2d-proof"
+mkdir -p "$scratch"
+TOMO_KERNEL_BLIND_ORACLE_ROWS=1 cargo test --locked -p tomo-nurbs -j1 \
+  --test kernel_blind_fillet_shell -- --nocapture --test-threads=1 > "$scratch/frozen.log" 2>&1
+cargo run --locked -p tomo-nurbs -j1 --example kernel_blind_annular_step -- \
+  "$scratch/frozen.log" "$scratch/annular" > "$scratch/annular-index.json"
+cargo run --locked -p tomo-nurbs -j1 --example kernel_blind_sealed_step -- \
+  "$scratch/frozen.log" "$scratch/sealed" > "$scratch/sealed-index.jsonl"
+cargo run --locked -p tomo-nurbs -j1 --example kernel_blind_slanted_chamfer_boolean -- \
+  "$scratch/frozen.log" > "$scratch/follow-on-index.json"
+proof=crates/tomo-nurbs/tests/kernel_blind_fillet_shell
+python "$proof/annular_step_occt.py" "$scratch/annular-index.json"
+python "$proof/sealed_step_occt.py" D "$scratch/frozen.log" "$scratch/sealed-index.jsonl"
+python "$proof/slanted_chamfer_boolean_occt.py" "$scratch/follow-on-index.json"
+```
+
+Optionally compare the twelve known prior C bytes by mapping `annular-open-<odd seed>-<schema>.step` from the C replay to `annular-shell-<odd seed>-<schema>.step` from this wave's annular replay. Keep both D indices and their actual file directories for the next wave's byte-compatibility replay.

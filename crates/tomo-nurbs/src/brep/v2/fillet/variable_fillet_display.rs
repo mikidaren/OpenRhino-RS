@@ -39,6 +39,39 @@ fn render(b: &BrepBodyV2, skin: &Face, t: f64) -> Result<BodyDisplay, BrepV2Erro
     } else {
         count(1., (n as f64) * t / (16. * delta), 1)?
     };
+    render_grid(b, skin, t, n, m)
+}
+
+pub(super) fn display_translated(
+    b: &BrepBodyV2,
+    wall: &FaceId,
+    t: f64,
+) -> Result<BodyDisplay, BrepV2Error> {
+    let skin = b
+        .faces
+        .iter()
+        .find(|f| &f.id == wall)
+        .ok_or_else(|| deg("missing certified translated fillet"))?;
+    let Surface3D::NurbsSurface { surface } = &skin.surface else {
+        return Err(deg("missing translated fillet control net"));
+    };
+    let cp = &surface.control_points;
+    let bound = [0, 1].map(|j| polar_curve_bound(&[cp[j], cp[j + 2], cp[j + 4]]));
+    let n = count(1., (t / bound[0].max(bound[1])).sqrt(), 2)?;
+    // It is a true translation, so the strip has no mixed U/V error.
+    render_grid(b, skin, t, n, 1)
+}
+
+fn render_grid(
+    b: &BrepBodyV2,
+    skin: &Face,
+    t: f64,
+    n: usize,
+    m: usize,
+) -> Result<BodyDisplay, BrepV2Error> {
+    let Surface3D::NurbsSurface { surface: s } = &skin.surface else {
+        return Err(deg("missing fillet surface to display"));
+    };
 
     let mut sides = [None; 4];
     let mut intervals = vec![1usize; b.edges.len()];

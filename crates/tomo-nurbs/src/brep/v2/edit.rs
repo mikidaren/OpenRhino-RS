@@ -1124,7 +1124,7 @@ fn split_signed(p: Vec3, frame: Plane, t: f64) -> R<f64> {
     Ok(d)
 }
 
-fn convex_shell(body: &BrepBodyV2, g: &Graph, t: f64) -> R<()> {
+fn convex_shell_supports(body: &BrepBodyV2, g: &Graph, t: f64) -> R<()> {
     g.require_planar_closed(body, SPLIT)?;
     if body
         .faces
@@ -1158,6 +1158,11 @@ fn convex_shell(body: &BrepBodyV2, g: &Graph, t: f64) -> R<()> {
             }
         }
     }
+    Ok(())
+}
+
+fn convex_shell(body: &BrepBodyV2, g: &Graph, t: f64) -> R<()> {
+    convex_shell_supports(body, g, t)?;
     for e in &body.edges {
         let a = body.vertices[g.vertices[&e.start]].position;
         let z = body.vertices[g.vertices[&e.end]].position;
@@ -1394,6 +1399,7 @@ fn clip_trims(
     ring: &[ClipUse],
     frame: Plane,
     t: f64,
+    use_master: bool,
 ) -> R<Vec<PCurve2D>> {
     let source_position = |id: &VertexId| source.vertices[g.vertices[id]].position;
     let authored = ring
@@ -1425,11 +1431,19 @@ fn clip_trims(
                 }
                 _ => {
                     let cross = if keep_a { &c.end } else { &c.start };
-                    let w = clipped_trim_fraction(
-                        source_position(a),
-                        source_position(z),
-                        positions[cross],
-                    )?;
+                    let (m0, m1) = if use_master {
+                        let Curve3D::Line { start, end } = edge.curve else {
+                            unreachable!()
+                        };
+                        if old.orientation == Orientation::Forward {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        }
+                    } else {
+                        (source_position(a), source_position(z))
+                    };
+                    let w = clipped_trim_fraction(m0, m1, positions[cross])?;
                     let uv = [0, 1].map(|k| (end[k] - start[k]).mul_add(w, start[k]));
                     let (start, end) = if keep_a { (start, uv) } else { (uv, end) };
                     PCurve2D::Line { start, end, domain }
@@ -1550,7 +1564,8 @@ fn clip_half(
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
         let mut coedge_ids = Vec::with_capacity(ring.len());
-        let trims = clip_trims(source, g, &vs, &ring, frame, t)?;
+        let use_master = section_plane.is_some();
+        let trims = clip_trims(source, g, &vs, &ring, frame, t, use_master)?;
         for (c, pcurve) in ring.into_iter().zip(trims) {
             let a = vs[&c.start];
             let z = vs[&c.end];
@@ -1559,16 +1574,30 @@ fn clip_half(
                 lo[k] = lo[k].min(uv0[k]).min(uv1[k]);
                 hi[k] = hi[k].max(uv0[k]).max(uv1[k]);
             }
-            let (start, end, curve) = if c.orientation == Orientation::Forward {
-                (c.start, c.end, Curve3D::Line { start: a, end: z })
+            let (start, end, mut p, mut q) = if c.orientation == Orientation::Forward {
+                (c.start, c.end, a, z)
             } else {
-                (c.end, c.start, Curve3D::Line { start: z, end: a })
+                (c.end, c.start, z, a)
             };
+            if let Some(i) = c.author.filter(|_| use_master) {
+                // A retained endpoint belongs to the original analytic
+                // master, not to the independently rounded topology vertex.
+                let old = &source.edges[g.edges[&source.coedges[i].edge]];
+                let Curve3D::Line { start: a, end: z } = old.curve else {
+                    unreachable!()
+                };
+                if start == old.start {
+                    p = a;
+                }
+                if end == old.end {
+                    q = z;
+                }
+            }
             let e = Edge {
                 id: c.edge.clone(),
                 start,
                 end,
-                curve,
+                curve: Curve3D::Line { start: p, end: q },
                 domain: UNIT,
             };
             if let Some(old) = edges.insert(e.id.clone(), e.clone()) {
@@ -1981,7 +2010,7 @@ pub(super) fn clip_convex_owned_plane_allow_exact_contact(
 pub(super) fn clip_convex_owned_bevel(body: &BrepBodyV2, cut: Plane, section: FaceId, t: f64) -> R<BrepBodyV2> {
     let g = Graph::build(body,t)?;
     RigidPlacement::try_from(cut)?;
-    convex_shell(body,&g,t)?;
+    convex_shell_supports(body,&g,t)?;
     if section.0.trim().is_empty() || g.faces.contains_key(&section)
         || g.loops.contains_key(&LoopId(format!("{}/cap-loop",section.0))) {
         return Err(parameter("section_face","fresh nonempty bevel face required"));
@@ -2008,11 +2037,51 @@ pub(super) fn clip_convex_owned_bevel(body: &BrepBodyV2, cut: Plane, section: Fa
     if !positive || !negative {return Err(unsupported(SPLIT,"bevel does not separate positive material"));}
     let mut crossings=BTreeMap::new();
     for e in &body.edges {
-        let da=distances[&e.start];
-        let dz=distances[&e.end];
+        let Curve3D::Line { start: a, end: z } = e.curve else {
+            unreachable!()
+        };
+        let endpoint = |p: Vec3, vid: &VertexId| -> R<f64> {
+            let d = distances[vid];
+            let vertex = body.vertices[g.vertices[vid]].position;
+            if p == vertex {
+                return Ok(d);
+            }
+            // A straight line's affine deviation is bounded by its two
+            // endpoint deviations. Certify the actual master and both
+            // owned trim planes, rather than replace it with a vertex chord.
+            let gap = [(p.x, vertex.x), (p.y, vertex.y), (p.z, vertex.z)]
+                .into_iter()
+                .fold(0_f64, |eps, (x, y)| {
+                    let [hi, lo] = two_sum(x, -y);
+                    (eps + (hi.abs() + lo.abs()).next_up()).next_up()
+                });
+            if !gap.is_finite() || gap > t {
+                return Err(unstable(
+                    SPLIT,
+                    "bevel master endpoint is outside its source vertex tolerance",
+                ));
+            }
+            for face in &g.edge_faces[&e.id] {
+                let owner = frame(&body.faces[g.faces[face]], SPLIT)?;
+                if !dot_matches(p - owner.origin, owner.normal, 0., t) {
+                    return Err(unstable(SPLIT, "bevel master endpoint is outside an owned face"));
+                }
+            }
+            if d == 0. && dot_matches(p - cut.origin, cut.normal, 0., t) {
+                return Ok(0.);
+            }
+            if d != 0. {
+                if let Ok(s) = split_signed(p, cut, t) {
+                    if s.signum() == d.signum() {
+                        return Ok(s);
+                    }
+                }
+            }
+            Err(unstable(SPLIT, "bevel master and source vertex disagree on the cut side"))
+        };
+        let da=endpoint(a,&e.start)?;
+        let dz=endpoint(z,&e.end)?;
         if da==0. || dz==0. || da.signum()==dz.signum() {continue;}
-        let a=body.vertices[g.vertices[&e.start]].position;
-        let z=body.vertices[g.vertices[&e.end]].position;
         let dv=z-a;
         let w=da/(da-dz);
         if !w.is_finite() || !(0.<w && w<1.) {return Err(unstable(SPLIT,"invalid bevel crossing parameter"));}

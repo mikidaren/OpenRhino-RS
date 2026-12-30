@@ -157,6 +157,9 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
     if let Some(Ok(proof)) = super::fillet::variable_fillet::closed_section_proof(b, t) {
         return variable_fillet_mass::properties(b, &proof, t);
     }
+    if let Some(Ok(proof)) = super::fillet::oblique_edge_roll::proof(b, t) {
+        return proof.relative_mass(b, t);
+    }
     super::validate::validate(b, t)?;
     if super::boolean::oblique_cylinder::candidate(b) {
         if let Ok(proof) = super::boolean::oblique_cylinder::proof(b, t) {

@@ -1,5 +1,5 @@
 {
-  "status": "open",
+  "status": "fixed",
   "baseline": {
     "reference_log": "p2b-final-blind.log",
     "reference_log_sha256": "70de5bb171940b2c5abfdf14c20e32059b201a7ee5eb33401f6e9a475aa85509",

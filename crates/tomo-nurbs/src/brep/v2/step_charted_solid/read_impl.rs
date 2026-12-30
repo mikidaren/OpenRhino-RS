@@ -284,7 +284,7 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool,
         displacement,
     })
 }
-fn limits<'a>(pcs: impl Iterator<Item = &'a PCurve2D>) -> R<SurfaceDomain> {
+pub(super) fn limits<'a>(pcs: impl Iterator<Item = &'a PCurve2D>) -> R<SurfaceDomain> {
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for p in pcs {
         let (l, h) = match p {
@@ -348,6 +348,7 @@ pub(super) fn read(
     if cubic {check(scale==1.,"closed cubic profile requires metre geometry")?;}
     let level = level_source_hint(d, &shell[1].refs()?)?;
     let planar=planar_source_hint(d,&shell[1].refs()?)?;
+    let annular = annular_planar::source_hint(d, &shell[1].refs()?)?;
     let star=spherical_star_source_hint(d,&shell[1].refs()?)?;
     let oblique_round=oblique_round_source_hint(d,&shell[1].refs()?)?;
     let mut vertices = BTreeMap::new();
@@ -408,7 +409,7 @@ pub(super) fn read(
             if cubic {
                 check(!seam&&d.get(master_id)?.is("B_SPLINE_CURVE_WITH_KNOTS")&&matches!(&curve,Curve3D::NurbsCurve{curve:c}if cubic_curve(c)),"closed cubic requires actual independent unit cubic masters and two owners")?;
             }
-            if planar || star || oblique_round {
+            if planar || star || oblique_round || annular {
                 check(!seam && strict_masters.insert(master_id),"invalid or shared exact master")?;
                 if matches!(curve,Curve3D::Line{..}) {
                     let (_,line)=trimmed_line_refs(d,master_id)?;
@@ -586,7 +587,11 @@ pub(super) fn read(
         }
         check(outer.is_some(), "missing outside trim")?;
         let domain = limits(owned.iter().map(|i| &cs[i].pcurve))?;
-        let surface = support_in(d, surf, scale, domain, level,cubic)?;
+        let surface = if annular {
+            Surface3D::Plane { frame: annular_planar::frame_in(d, surf, scale)? }
+        } else {
+            support_in(d, surf, scale, domain, level,cubic)?
+        };
         if planar {
             planar_axes.insert(fid.clone(), d.args(surf, "PLANE", 2)?[1].id()?);
         }
@@ -647,7 +652,7 @@ pub(super) fn read(
     // Explicitly count complex and polynomial spline surface declarations.
     // Each quadratic curve master and each explicit pcurve is consumed only
     // through its own topology reference.
-    if planar || star || oblique_round {
+    if planar || star || oblique_round || annular {
         let mut bounded=strict_masters.clone();
         for &i in &chart_items {
             if d.get(i)?.is("TRIMMED_CURVE") {
@@ -661,7 +666,7 @@ pub(super) fn read(
             && d.0.iter().filter(|(_,v)|v.is("CIRCLE")).map(|(&id,_)|id).collect::<BTreeSet<_>>()==strict_circles
             && !shared_chart_item,"orphan or shared exact master/chart")?;
     }
-    if spline_supports != 0 || !spline_masters.is_empty() || planar || star || oblique_round {
+    if spline_supports != 0 || !spline_masters.is_empty() || planar || star || oblique_round || annular {
         check(
             d.0.values()
                 .filter(|v| spline_item(v, "B_SPLINE_SURFACE_WITH_KNOTS"))
@@ -762,6 +767,9 @@ pub(super) fn read(
         check(named_axes.is_empty(),"direct-cross UV axis outside certified planar shell")?;
     }
     validate::validate(&b, 1e-9)?;
+    if annular {
+        annular_planar::certify_records(&b)?;
+    }
     if star { super::super::super::fillet::spherical_star::certificate(&b,1e-9)?; }
     if oblique_round {check(oblique_round_hint(&b),"not the certified quarter-circle oblique prism profile")?;}
     if b.coedges.iter().any(|c| quadratic_uv(&c.pcurve)) {

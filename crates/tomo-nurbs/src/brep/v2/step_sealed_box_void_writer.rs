@@ -26,6 +26,17 @@ impl WriterPlan {
         Self::from_certified_body(body, roles)
     }
 
+    pub(super) fn prepare_nested_prism(body: &BrepBodyV2) -> R<Self> {
+        let (outer, cavity) = nested_line_prism_void::certify_native(body)?;
+        let mut outward = body.clone();
+        void_orientation::orient_nested_prism_void(&mut outward, &body.shells[cavity].id)?;
+        Ok(Self {
+            outward,
+            outer,
+            cavity,
+        })
+    }
+
     /// Shared outward emission view; the caller must prove the native profile.
     pub(super) fn from_certified_body(body: &BrepBodyV2, roles: (usize, usize)) -> R<Self> {
         let mut outward = body.clone();

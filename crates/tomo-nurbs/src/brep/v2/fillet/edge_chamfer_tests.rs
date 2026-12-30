@@ -633,6 +633,85 @@ fn segmented_bevel_preserves_every_named_patch_and_rail_descendant() {
     }
 }
 
+#[test]
+fn slanted_bevel_preserves_authored_masters_and_repairs_only_the_cut_chart() {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2 as Cmd, KernelOutputV2},
+        session::KernelSessionV2,
+    };
+    let files = [
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/failures/kernel/chamfer-slanted-extrusion-master-endpoint-roundoff.json",
+        )),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/failures/kernel/chamfer-slanted-extrusion-cut-chart-roundoff.json",
+        )),
+    ];
+    for (i, bytes) in files.into_iter().enumerate() {
+        let fixture: serde_json::Value = serde_json::from_str(bytes).unwrap();
+        let commands: Vec<Cmd> = serde_json::from_value(fixture["commands"].clone()).unwrap();
+        let [stock, bevel] = commands.as_slice() else { panic!("one extrusion and its actual bevel") };
+        let Cmd::ChamferEdge { target, distance, new_face } = bevel else { panic!("expected native bevel") };
+        let id = EntityIdV2::from(&target.body);
+        let mut session = KernelSessionV2::new("slanted-analytic-bevel").unwrap();
+        session.execute(stock.clone()).unwrap();
+        let original = session.body(&id).unwrap().clone();
+        let before = session.export_checkpoint_json().unwrap();
+        if i == 1 {
+            let chosen = original.edges.iter().find(|e| e.id == target.edge).unwrap();
+            let Curve3D::Line { start, end } = chosen.curve else { panic!("selected rail must be analytic line") };
+            let cut = bevel_plane(&original, &target.edge, *distance, 1e-9).unwrap();
+            let former = Plane { x_axis: unit(end - start, "test").unwrap(), ..cut };
+            assert!(RigidPlacement::try_from(former).is_err());
+            assert!(RigidPlacement::try_from(cut).is_ok());
+            assert_eq!(former.normal, cut.normal);
+            assert_eq!(former.origin, cut.origin);
+        }
+        let KernelOutputV2::Preview { lease, .. } = session.execute(Cmd::Preview {
+            owner: "slanted-bevel".into(), base_revision: session.revision(),
+            edit: Box::new(bevel.clone()),
+        }).unwrap().output else { panic!("expected real native preview") };
+        assert_eq!(session.export_checkpoint_json().unwrap(), before);
+        let preview = session.preview_entity(&lease, &id).unwrap().unwrap();
+        let out = preview.body().unwrap().clone();
+        let mut distinct_endpoint_preserved = false;
+        for old in &original.edges {
+            let Some(new) = out.edges.iter().find(|e| e.id == old.id) else { continue };
+            let Curve3D::Line { start: a, end: z } = old.curve else { panic!("planar extrusion") };
+            let Curve3D::Line { start: p, end: q } = new.curve else { panic!("planar bevel") };
+            if new.start == old.start {
+                assert_eq!(p, a);
+            }
+            if new.end == old.end {
+                assert_eq!(q, z);
+                let vertex = original.vertices.iter().find(|v| v.id == old.end).unwrap();
+                distinct_endpoint_preserved |= vertex.position != z;
+            }
+        }
+        if i == 0 {
+            assert!(distinct_endpoint_preserved, "a retained master must not become a vertex chord");
+        }
+        let properties = measure(&out).unwrap();
+        let expected = &fixture["expected"];
+        assert!((properties.volume - expected["volume"].as_f64().unwrap()).abs() < 1e-8);
+        assert!((properties.area - expected["area"].as_f64().unwrap()).abs() < 2e-8);
+        assert!(properties.centroid.distance(serde_json::from_value(expected["centroid"].clone()).unwrap()) < 2e-8);
+        let display = tessellate::tessellate(&out, 0.002).unwrap();
+        assert!(display.triangle_face_ids.contains(new_face));
+        let commit = session.execute(Cmd::CommitPreview { lease }).unwrap();
+        assert_eq!(commit.revision, 2);
+        assert_eq!(session.body(&id).unwrap(), &out);
+        let checkpoint = session.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("slanted-bevel-cold", &checkpoint).unwrap();
+        cold.execute(Cmd::Undo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &original);
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &out);
+    }
+}
+
 fn bevel_set(b:&BrepBodyV2, vertical:bool, distance:f64)->Vec<(EdgeId,f64,FaceId)> {
     b.edges.iter().filter(|e|matches!(e.curve,Curve3D::Line{start,end} if
         if vertical { (start.x-end.x).abs()<1e-10 && (start.y-end.y).abs()<1e-10 && (start.z-end.z).abs()>1e-9 }

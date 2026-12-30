@@ -350,12 +350,19 @@ fn bevel_plane(body:&BrepBodyV2, edge:&EdgeId, setback:f64, tolerance:f64)->Resu
     let other = unit(n2 * c - n1, OP)?;
     let origin = start + tangent * setback;
     let outward = unit(n1 + n2, OP)?;
-    let cut = Plane {
+    let mut cut = Plane {
         origin,
         x_axis: axis,
         y_axis: unit(outward.cross(axis), OP)?,
         normal: outward,
     };
+    if RigidPlacement::try_from(cut).is_err() {
+        // The authored rail can carry subtraction roundoff in a baked
+        // extrusion datum. Correct only the in-plane reference direction;
+        // neither the actual cut normal nor the setback origin moves.
+        cut.x_axis = unit(cut.y_axis.cross(cut.normal), OP)?;
+        RigidPlacement::try_from(cut)?;
+    }
     // Bound cancellation before using the computed tangent feet or signed
     // distances. A large placement is harmless; a large *body chart* may
     // not resolve the requested width. Fail, rather than moving the edge.
