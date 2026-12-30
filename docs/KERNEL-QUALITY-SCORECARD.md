@@ -2,7 +2,42 @@
 
 Measured synthetic cohorts and minimized regression cases for [#715](https://github.com/mikidaren/OpenRhino-RS/issues/715). This is not a general CAD compatibility rate or certification. The release column is tied to the exact PR head and hosted Windows run; native tests and exchange receipts are tied to the locally tested tree. A controlled refusal, a correct unchanged identity, and a new construction are recorded separately.
 
-**Verified release snapshot:** main `0c8c89c5` after 19 merged kernel PRs, through Pack 4D. The final tested tree and the merged tree are identical.
+**Historical Pack 4D snapshot:** main `0c8c89c5` after 19 merged kernel PRs. Its exact tested and merged trees are identical. The Beta.1 Pack A checkpoint below is newer.
+
+## Beta.1 Pack A: close the seven open corpus cases
+
+The seven open 4D fixtures listed below are all marked fixed on merged main `e6c0f077`: two unequal-star chamfers, three operators on the same survey skin, one decimal SectionSweep and one oblique inward collar. On the final merged main `97adba18`, exact integrated source tree `dc730a1d8c5c5f4d4535c2d9c4f2436ddbf844af`, the locked combined native suite reported **2239 passed, 0 failed, 32 ignored** across 29 suites (tomo-nurbs **2138/0/32**, tomo-subd **101/0/0**). The corpus reported **42 fixed, 37 formerly open recovered, 0 unresolved**. The integrated run used `CARGO_PROFILE_TEST_DEBUG=0` and `CARGO_INCREMENTAL=0` to fit the build volume; debug assertions, test sources and numeric tolerances were unchanged. The two frozen blind cohorts on that same tree were:
+
+| Frozen cohort | Pack 4D-era result | Beta.1 Pack A final merged snapshot |
+|---|---:|---:|
+| Regularized Boolean, 11 families | 471/474 | **474/474** |
+| Fillet/Chamfer, 13 families | 102/104 | **104/104** |
+| Shell/OffsetSolid, 14 families | 216/216 | **216/216** |
+| Combined feature cohort | 318/320 | **320/320** |
+
+The Boolean correct count includes unchanged identity and empty results when those are the expected answer. The three formerly refused survey tasks now create the required material outputs. No wrong answer, panic or refusal counts as a success. These figures cover the frozen cohorts only, not all possible valid geometry, all exchange paths or browser workflows. The older figures and open-case descriptions in §§1–4 document their original acceptance trees.
+
+| Merged PR | Exact CI head | Squash | Windows run | Evidence and boundary |
+|---|---|---|---|---|
+| [#1381](https://github.com/mikidaren/OpenRhino-RS/pull/1381) | `8266e9f6` | `97f6c7b4` | [52759772965](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52759772965) | 12 frozen semicircular wall-aperture solids × AP214/AP242: 24/24 native cold reopen and byte-identical re-export, plus independent OCCT re-import as valid closed solids. This covers the certified shared-translation family, not arbitrary arch geometry. |
+| [#1385](https://github.com/mikidaren/OpenRhino-RS/pull/1385) | `137d290e` | `dafbace6` | [52766419276](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52766419276) | The decimal SectionSweep retains its exact factored rational law through native cold reopen, history and supported edits. Lossless STEP/3DM representation and overlapping material Booleans on this exact support are not established. |
+| [#1388](https://github.com/mikidaren/OpenRhino-RS/pull/1388) | `9b2472fa` | `60fb414f` | [52773797628](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52773797628) | The original survey Difference, Intersection and Union pass; the Difference retains a positive rear skin of about 143 local ULPs (~6.35e−14 m). Six AP214/AP242 outputs pass native cold reopen and independent OCCT import. OCCT import of the outputs is not independent recomputation of the original Booleans. |
+| [#1390](https://github.com/mikidaren/OpenRhino-RS/pull/1390) | `026eac41` | `ca3a879c` | [52776510814](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52776510814) | Two real 14V/21E/9F chamfers retain exact affine-trimmed edge masters at the unequal stars. Rounded display coordinates are not the source of the exact joints; no lossless STEP claim. CI succeeded on a same-head rerun after a Windows temp-path collision in an unrelated CLI test. |
+| [#1392](https://github.com/mikidaren/OpenRhino-RS/pull/1392) | `b8c64b3b` | `f41847af` | [52779508371](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52779508371) | Seven malformed SubD inputs now return typed errors; four valid controls still succeed and the SubD suite is 100/0/0. This is a targeted input-path audit, not proof that all B-Rep/SubD paths are panic-free. |
+| [#1393](https://github.com/mikidaren/OpenRhino-RS/pull/1393) | `4813f19f` | `e6c0f077` | [52782244457](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52782244457) | The oblique inward collar is an exact 11V/18E/9F closed native B-Rep for the tested positive-shear quarter-sector support. Two constructions pass native history and independent OCCT reference comparisons. Not a general collar solver or a STEP claim. |
+| [#1395](https://github.com/mikidaren/OpenRhino-RS/pull/1395) | `65a307c8` | `5107ab13` | [52815947240](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52815947240) | Three axis-aligned actual material cuts: sphere/half-space intersection, lower open-tube intersection, upper open-tube difference. Native exact support, preview/cancel, cold history tested. Independent OCCT reference maximum ΔV/ΔA/ΔC 1.137e−13 / 5.684e−14 / 2.667e−14; not arbitrary sphere/tube intersections or byte-identical replay of older unavailable cutters. |
+| [#1396](https://github.com/mikidaren/OpenRhino-RS/pull/1396) | `619637a8` | `22bf685a` | [52818349957](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52818349957) | Actual Sweep2, Loft, NetworkSrf and irreducible cubic BlendSrf authored closed polynomial heightfields × Union/Intersection/Difference, 12 material results; retained exact source degrees and boundary masters plus native preview, cold history and closed display. Scope positive unit-weight single-span rectangular Bézier heightfields in a shared cardinal chart with representable cuts and vertical prism tools; not arbitrary rational/multispan/open sheets. Independent saddle OCCT Boolean ΔV ≤1.422e−14 m³; cubic Blend actual OCCT Boolean misses 1e−8 (ΔV=1.3414e−8), separately reconstructed exact clipped polynomial matches native/analytic within 7.106e−15, not a successful OCCT Boolean result. No additional STEP claim. |
+| [#1397](https://github.com/mikidaren/OpenRhino-RS/pull/1397) | `cfae8ec1` | `97adba18` | [52818688915](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52818688915) | SpinEdge reuses the actual matched directed edge occurrence, removing redundant scans, temporary ring allocation, two unwraps and unjustified debug assertions without introducing new rejection criteria. SubD 101/0/0 including eight valid quad start/direction controls. |
+
+Each listed exact-head hosted run passed its selected gates, including the Windows Rust and Tauri jobs. The `build-windows` aggregate is a release gate, not proof of a Windows installer build.
+
+The cumulative STEP ledger now contains **336 distinct actual STEP SHA-256 payloads**: 306 through Pack 3E, 24 through-arch files from #1381 and six survey files from #1388. This is deduplicated evidence across merged release trees, not a replay of all 336 files at the latest head.
+
+The touched-path code audit reviewed 17 B-Rep and eight SubD non-test unwraps: normal valid inputs have local or caller-chain invariants; #1397 removed the two redundant rescans. This is not a proof that all B-Rep/SubD paths are panic-free.
+
+Integrated full-log/receipt evidence archive SHA-256 `b254ab767da6b7749cead4e88af1aa635db214665292978bcdecadd7b1565985`, evidence manifest `953c1ae5bc86df13cac9bd0dc5a16fee4f14a7cfda0085e11b93875db96925bc`. The actual merged tree is byte-identical to the locally tested combined index.
+
+The following sections preserve the historical Pack 1–4D measurements and gaps on their original acceptance trees; the Beta.1 checkpoint above supersedes the corresponding seven open-corpus statuses.
 
 ## 1. Regularized Boolean: 474 matched tasks
 
@@ -80,7 +115,7 @@ The exact 4C local candidate is `6dbbc57a835627bf873b6fb46ad5327d93151f07` on `9
 
 The exact 4D local candidate is `6d308282f318e5a8cc40292e712553d029737f8f` on `35fe09f0`, tree `560c0e36e62191b8db839d6714a763ab5365de8b`. All 44 evidence-manifest entries and four fresh rlibs were independently rehashed (manifest SHA `b70d9457d7001c76f1342797560257117ec7e5e5b1ad865d4a9e1d338e325b13`). Full log SHA `4cd22ebd17123defb353f067bc674ee021af3b1248c156b0ccd2bf016d0087f5`; matched receipt SHA `d2c0fa9deba5a8d5c6743d3e03442d2ff2ba79462a5bd87fd6aab75371e266a5`; named-layer log SHA `97e6d0c037397aad18f1425468b52fbe9b95d46e3df668e602f1572725a49425`; native candidate artifact SHA `05b3a0b62ee86ca592be15ca3547ef884cc33b4956f7f356b69ca0eb744e6f46`. No new independent STEP receipts. The local tree matches [PR #1374](https://github.com/mikidaren/OpenRhino-RS/pull/1374) head `b44e99f279657c9c61dfb59abff42a046e070f9d`; [Windows CI 52732183199](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52732183199) passed all required jobs (`scope`, `rust-tests`, `tauri-check`, and the `build-windows` release gate; frontend jobs skipped by scope). Squash `0c8c89c53b2d1bdc5d37126d4c443b3af327a690` merged at 2026-12-30T10:58:53Z with the identical tree and parent.
 
-### Seven unresolved corpus fixtures on the exact 4D acceptance tree
+### Historical: seven unresolved fixtures on the exact 4D acceptance tree
 
 - `chamfer-star-unequal-nonrepresentable-corner-6.json`
 - `chamfer-star-unequal-nonrepresentable-corner-7.json`
