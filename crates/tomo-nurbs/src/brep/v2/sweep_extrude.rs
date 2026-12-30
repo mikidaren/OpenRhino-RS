@@ -2225,6 +2225,9 @@ pub(super) fn validate_ruled_sections(
 ) -> Result<(), BrepV2Error> {
     let op = "ruled control net";
     compatible_sections(a, b, t, op)?;
+    if sweep2_quarter_annulus::certifies(a, b) {
+        return Ok(());
+    }
     let mono_check = (|| -> Result<(), BrepV2Error> {
         let (p, q, s, r) = (
             a.start_point(),
@@ -2286,6 +2289,12 @@ pub(super) fn validate_ruled_sections(
         }),
     }
 }
+
+#[path = "sweep2_quarter_annulus.rs"]
+mod sweep2_quarter_annulus;
+
+#[path = "sweep2_align_rails.rs"]
+mod sweep2_align_rails;
 fn ruled(
     id: BodyId,
     a: &crate::NurbsCurve,
@@ -2367,6 +2376,15 @@ pub fn create_sweep2(
         || rail2.control_points.len() != 2
     {
         straight(section, tol, OP)?;
+        let aligned;
+        let (rail1, rail2) = if rail1.degree != rail2.degree || rail1.knots != rail2.knots {
+            aligned = sweep2_align_rails::align(rail1, rail2).ok_or_else(|| {
+                unsupported(OP, "cannot represent an exact common basis for the two rails")
+            })?;
+            (&aligned.0, &aligned.1)
+        } else {
+            (rail1, rail2)
+        };
         validate_ruled_sections(rail1, rail2, tol)?;
         let n = rail1.control_points.len();
         let degree = rail1.degree;

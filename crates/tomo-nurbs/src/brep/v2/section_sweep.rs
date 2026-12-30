@@ -70,7 +70,8 @@ fn control_row(p: Vec3, h: f64, a: f64) -> Option<[ControlPoint; 3]> {
     let y1 = exact_sum(p.y, exact_mul(a, p.x)?)?;
     let x2 = exact_div(exact_sub(exact_mul(c, p.x)?, exact_mul(s, p.y)?)?, w)?;
     let y2 = exact_div(exact_sum(exact_mul(c, p.y)?, exact_mul(s, p.x)?)?, w)?;
-    exact_mul(h, w)?; // finite, exact homogeneous endpoint z
+    // The exact z numerator is defined by the stored Euclidean heights and
+    // weights. H·w is not a stored control coefficient.
     Some([
         ControlPoint::new(p, 1.),
         ControlPoint::new(Vec3::new(x1, y1, exact_mul(h, 0.5)?), 1.),
@@ -84,10 +85,10 @@ fn prove_profile(profile: &[Vec3], h: f64, a: f64, t: f64) -> R<()> {
         || !h.is_finite()
         || h <= t
         || !a.is_finite()
-        || !(1. / 64. ..=1.).contains(&a.abs())
+        || a == 0.
         || !(3..=MAX_SIDES).contains(&profile.len())
     {
-        return Err(err("requires finite positive height/tolerance, a signed tangent-half-angle in [1/64,1] in magnitude, and 3–128 section vertices"));
+        return Err(err("requires finite positive height/tolerance, a finite nonzero signed tangent-half-angle, and 3–128 section vertices"));
     }
     let scale = profile
         .iter()
@@ -461,15 +462,43 @@ pub(super) fn equivalent_shell(e: &BrepBodyV2, b: &BrepBodyV2, operation: &'stat
     Ok(())
 }
 impl Proof {
+    /// Global Hessian norm bounds in the authored [0,1]² side charts.
+    pub(super) fn display_hessian(&self) -> (f64, f64, f64) {
+        let upper_add = |x: f64, y: f64| (x + y).next_up();
+        let upper_mul = |x: f64, y: f64| (x * y).next_up();
+        let a = self.a.abs();
+        let a2 = upper_mul(a, a);
+        let mut radius: f64 = 0.;
+        let mut edge: f64 = 0.;
+        for (p, q) in self.profile.iter().zip(self.profile.iter().cycle().skip(1)) {
+            radius = radius.max(upper_add(p.x.abs(), p.y.abs()));
+            edge = edge.max(upper_add((p.x - q.x).abs().next_up(), (p.y - q.y).abs().next_up()));
+        }
+        // S(u,t)=R(phi(t))((1-u)P+uQ)+z(t)Z, phi=2 atan(a*t).
+        // S_uu=0, |phi'| <= 2|a| and |phi''| <= (3sqrt(3)/4)a² < 2a².
+        // Therefore |S_ut| <= 2|a|·|Q-P| and the horizontal S_tt
+        // norm is <= (2a² + 4a²)·radius.
+        //
+        // Set y = a*t and F(y) = (1-i*y)^-1. Then z/H =
+        // 1-Re(F)+Im(F)/a and |F''|=2/(1+y²)^(3/2) <= 2.
+        // Thus |z''| <= 2H·(|a|+a²). L1 gives outward-safe radius
+        // and edge bounds without assumptions about direction or aspect.
+        let mixed = upper_mul(upper_mul(2., a), edge);
+        let vertical = upper_mul(upper_mul(2., self.height), upper_add(a, a2));
+        let station = upper_add(upper_mul(upper_mul(6., a2), radius), vertical);
+        (0., station, mixed)
+    }
+
     pub(super) fn moments(&self, b: &BrepBodyV2) -> R<measure::SolidMoments> {
         // Triangulate the polygon in its own chart about its first
         // vertex; this is an exact Green/fan integral, NOT display mesh mass.
-        // All signed triangle areas and the volume must be representable.
+        // Prove the section area exactly. Report the final area·height
+        // product with one binary64 rounding, without changing the solid.
         let origin = self.profile[0];
         let mut double_area = 0.;
         let mut mx = 0.;
         let mut my = 0.;
-        let bad = || err("section area or volume is not exactly representable");
+        let bad = || err("section area is not exactly representable");
         for i in 1..self.profile.len() - 1 {
             let p = self.profile[i];
             let q = self.profile[i + 1];
@@ -478,8 +507,7 @@ impl Proof {
             mx += ((p.x - origin.x) + (q.x - origin.x)) * cross;
             my += ((p.y - origin.y) + (q.y - origin.y)) * cross;
         }
-        let volume =
-            exact_mul(exact_mul(double_area, 0.5).ok_or_else(bad)?, self.height).ok_or_else(bad)?;
+        let volume = exact_mul(double_area, 0.5).ok_or_else(bad)? * self.height;
         let cx = origin.x + mx / (3. * double_area);
         let cy = origin.y + my / (3. * double_area);
         // Integrate the exact section centroid after rotation w.r.t. z.

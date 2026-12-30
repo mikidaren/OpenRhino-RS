@@ -1,6 +1,7 @@
-//! Re-express an already-certified planar sheet in another exact cardinal
-//! body frame. Translation is kept dyadic until source and destination origins
-//! cancel, so large survey coordinates never silently erase local offsets.
+//! Re-express an already-certified planar sheet without rounding a master.
+//! World-cardinal frames use the original exact translation path. Other
+//! frames can differ by an exact signed axis permutation and an exactly
+//! reconstructed translation along one destination axis.
 use super::{invalid, Result};
 use crate::brep::v2::{projection::Dyadic, BrepBodyV2, Curve3D, RigidPlacement, Surface3D};
 use std::borrow::Cow;
@@ -22,7 +23,87 @@ fn axes(p: Plane) -> Result<[(usize, f64); 3]> {
     }
     Ok(a)
 }
-pub(in crate::brep::v2) fn in_frame<'a>(b: &'a BrepBodyV2, dest: RigidPlacement) -> Result<Cow<'a, BrepBodyV2>> {
+type AxisMap = [(usize, f64); 3];
+
+fn relative_axes(source: Plane, target: Plane) -> Result<AxisMap> {
+    let basis = [target.x_axis, target.y_axis, target.normal];
+    let mut map = [(0, 0.); 3];
+    let mut seen = [false; 3];
+    for (i, column) in [source.x_axis, source.y_axis, source.normal]
+        .into_iter()
+        .enumerate()
+    {
+        let (j, sign) = basis
+            .iter()
+            .enumerate()
+            .find_map(|(j, &axis)| {
+                if axis == column {
+                    Some((j, 1.))
+                } else if axis * -1. == column {
+                    Some((j, -1.))
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| invalid("placements do not share an exact signed axis permutation"))?;
+        if seen[j] {
+            return Err(invalid("invalid relative placement axes"));
+        }
+        seen[j] = true;
+        map[i] = (j, sign);
+    }
+    Ok(map)
+}
+
+fn axial_offset(source: Plane, target: Plane) -> Result<[Dyadic; 3]> {
+    let mut delta = [Dyadic::ZERO; 3];
+    for (i, (s, d)) in xyz(source.origin)
+        .into_iter()
+        .zip(xyz(target.origin))
+        .enumerate()
+    {
+        delta[i] = Dyadic::from_f64(s)?.sub(Dyadic::from_f64(d)?)?;
+    }
+    if delta.iter().all(|d| d.significand == 0) {
+        return Ok(delta);
+    }
+    let basis = [target.x_axis, target.y_axis, target.normal];
+    for (j, axis) in basis.into_iter().enumerate() {
+        let axis = xyz(axis);
+        let k = axis
+            .iter()
+            .position(|&x| x != 0.)
+            .ok_or_else(|| invalid("invalid relative placement axes"))?;
+        if delta[k].significand == 0 {
+            continue;
+        }
+        let Ok(distance) = delta[k].div_exact(Dyadic::from_f64(axis[k])?) else {
+            continue;
+        };
+        let mut matches = true;
+        for (a, d) in axis.into_iter().zip(delta) {
+            // Verify all components against the encoded destination column.
+            // A floating transpose or dot-product test cannot prove equality.
+            if Dyadic::from_f64(a)?.mul(distance)?.sub(d)?.significand != 0 {
+                matches = false;
+                break;
+            }
+        }
+        if matches {
+            let mut offset = [Dyadic::ZERO; 3];
+            offset[j] = distance;
+            return Ok(offset);
+        }
+    }
+    Err(invalid(
+        "oblique placement shift is not an exact dyadic destination-axis translation",
+    ))
+}
+
+pub(in crate::brep::v2) fn in_frame<'a>(
+    b: &'a BrepBodyV2,
+    dest: RigidPlacement,
+) -> Result<Cow<'a, BrepBodyV2>> {
     if b.placement == dest {
         return Ok(Cow::Borrowed(b));
     }
@@ -38,9 +119,28 @@ pub(in crate::brep::v2) fn in_frame<'a>(b: &'a BrepBodyV2, dest: RigidPlacement)
     }
     let source = b.placement.frame();
     let target = dest.frame();
-    let from = axes(source)?;
-    let to = axes(target)?;
+    let cardinal = axes(source).ok().zip(axes(target).ok());
+    let relative = if cardinal.is_none() {
+        Some((
+            relative_axes(source, target)?,
+            axial_offset(source, target)?,
+        ))
+    } else {
+        None
+    };
     let convert = |v: Vec3, is_point: bool| -> Result<Vec3> {
+        if let Some((axes, shift)) = relative {
+            let mut out = [0.; 3];
+            for ((j, sign), value) in axes.into_iter().zip(xyz(v)) {
+                let mut local = Dyadic::from_f64(sign * value)?;
+                if is_point {
+                    local = local.add(shift[j])?;
+                }
+                out[j] = local.to_f64()?;
+            }
+            return Ok(Vec3::new(out[0], out[1], out[2]));
+        }
+        let (from, to) = cardinal.ok_or_else(|| invalid("missing exact placement change"))?;
         let mut world = [Dyadic::ZERO; 3];
         let mut out = [0.; 3];
         for (j, value) in xyz(v).into_iter().enumerate() {

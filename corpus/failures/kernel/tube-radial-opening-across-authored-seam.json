@@ -1,0 +1,66 @@
+{
+  "status": "open",
+  "reason": "Actual periodic tube has an exact radial opening across its plus-X chart seam; both halves of each concentric wall participate, while the opposite seam and the two source caps remain intact.",
+  "baseline": {
+    "native": "unsupported geometry for cut_radial_opening: opening overlaps a seam, an end trim or the tolerance band",
+    "static_gate": "cut_radial_opening::admit requires the entire interval strictly inside both one selected outer and one selected inner wall chart",
+    "independent_occt": "independent cadquery/OCP 7.8.1.1 line/circular-arc sector BRep Difference: one valid closed solid, Euler -2",
+    "native_route": "public Preview command on dedicated P2D exact native rlib (unchanged curved-opening source route), all 12 controlled refusals with checkpoint unchanged"
+  },
+  "expected": {
+    "body_id": "stock",
+    "volume": 214.9446710584651,
+    "area": 500.06300988154646,
+    "centroid": {
+      "x": -0.23221024340471727,
+      "y": -0.014532067104598857,
+      "z": 4.0
+    },
+    "euler": -2
+  },
+  "commands": [
+    {
+      "type": "tube",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        }
+      },
+      "outer_radius": 5,
+      "inner_radius": 4,
+      "height": 8
+    },
+    {
+      "type": "cut_opening",
+      "body": "stock",
+      "outer_face": "side:0:0",
+      "inner_face": "side:1:1",
+      "angle_range": {
+        "min": -0.25,
+        "max": 0.375
+      },
+      "sweep_range": {
+        "min": 0.25,
+        "max": 0.75
+      }
+    }
+  ]
+}

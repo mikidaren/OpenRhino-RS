@@ -1,0 +1,72 @@
+{
+  "baseline": {
+    "error": "unsupported geometry for section_sweep: rational section controls are not exactly representable",
+    "geometry_tree": "57925b1d3d01461066c34d97a5b378ae847e2a41"
+  },
+  "commands": [
+    {
+      "type": "section_sweep",
+      "id": "section-lattice-height",
+      "placement": {
+        "origin": {
+          "x": 0.237,
+          "y": -0.641,
+          "z": 12.34567
+        },
+        "x_axis": {
+          "x": 0.8,
+          "y": 0.0,
+          "z": 0.6
+        },
+        "y_axis": {
+          "x": -0.36,
+          "y": 0.8,
+          "z": 0.48
+        },
+        "normal": {
+          "x": -0.48,
+          "y": -0.6,
+          "z": 0.64
+        }
+      },
+      "profile": [
+        {
+          "x": -1.5625,
+          "y": -0.78125,
+          "z": 0.0
+        },
+        {
+          "x": 1.5625,
+          "y": -0.78125,
+          "z": 0.0
+        },
+        {
+          "x": 1.5625,
+          "y": 0.78125,
+          "z": 0.0
+        },
+        {
+          "x": -1.5625,
+          "y": 0.78125,
+          "z": 0.0
+        }
+      ],
+      "height": 0.437,
+      "tan_half_angle": 0.75
+    }
+  ],
+  "status": "open",
+  "expected_section_sweep": {
+    "body_id": "section-lattice-height",
+    "volume": 2.1337890625,
+    "area": 19.040111355442537,
+    "centroid": {
+      "x": 0.13212,
+      "y": -0.7721,
+      "z": 12.48551
+    },
+    "euler": 2,
+    "rotation_deg": 73.73979529168804,
+    "derivation": "All clamped Euclidean controls and positive weights are exactly binary64. Exact conceptual H*(25/16) is not stored, and is not itself binary64. Current generator refuses solely at its exact_mul(h,w) guard once all other controls have been constructed."
+  }
+}

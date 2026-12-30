@@ -1,0 +1,237 @@
+{
+  "baseline": {
+    "error": "unsupported geometry for ruled control net: sections are not a pure translation",
+    "geometry_tree": "57925b1d3d01461066c34d97a5b378ae847e2a41",
+    "family": "sweep2 quarter annulus",
+    "checkpoint_unchanged": true
+  },
+  "commands": [
+    {
+      "type": "sweep2",
+      "id": "sweep2-quarter-annulus",
+      "placement": {
+        "origin": {
+          "x": 0.237,
+          "y": -0.641,
+          "z": 12.34567
+        },
+        "x_axis": {
+          "x": 0.8,
+          "y": 0.0,
+          "z": 0.6
+        },
+        "y_axis": {
+          "x": -0.36,
+          "y": 0.8,
+          "z": 0.48
+        },
+        "normal": {
+          "x": -0.48,
+          "y": -0.6,
+          "z": 0.64
+        }
+      },
+      "rail1": {
+        "kind": "nurbs_curve",
+        "curve": {
+          "degree": 2,
+          "knots": [
+            0,
+            0,
+            0,
+            1,
+            1,
+            1
+          ],
+          "closed": false,
+          "control_points": [
+            {
+              "pos": {
+                "x": 0.17,
+                "y": 0,
+                "z": 0.0
+              },
+              "weight": 1
+            },
+            {
+              "pos": {
+                "x": 0.17,
+                "y": 0.17,
+                "z": 0.0
+              },
+              "weight": 1
+            },
+            {
+              "pos": {
+                "x": 0,
+                "y": 0.17,
+                "z": 0.0
+              },
+              "weight": 2
+            }
+          ]
+        }
+      },
+      "rail2": {
+        "kind": "nurbs_curve",
+        "curve": {
+          "degree": 2,
+          "knots": [
+            0,
+            0,
+            0,
+            1,
+            1,
+            1
+          ],
+          "closed": false,
+          "control_points": [
+            {
+              "pos": {
+                "x": 4.73,
+                "y": 0,
+                "z": 0.0
+              },
+              "weight": 1
+            },
+            {
+              "pos": {
+                "x": 4.73,
+                "y": 4.73,
+                "z": 0.0
+              },
+              "weight": 1
+            },
+            {
+              "pos": {
+                "x": 0,
+                "y": 4.73,
+                "z": 0.0
+              },
+              "weight": 2
+            }
+          ]
+        }
+      },
+      "section": {
+        "kind": "line",
+        "start": {
+          "x": 0.17,
+          "y": 0,
+          "z": 0.0
+        },
+        "end": {
+          "x": 4.73,
+          "y": 0,
+          "z": 0.0
+        }
+      }
+    }
+  ],
+  "status": "open",
+  "expected_open_sheet": {
+    "body_id": "sweep2-quarter-annulus",
+    "area": 17.548936562952587,
+    "centroid": {
+      "x": 1.121390109014604,
+      "y": 0.966982016390189,
+      "z": 14.516445722126754
+    },
+    "euler": 1,
+    "aperture_radius": 0.17,
+    "outer_radius": 4.73,
+    "boundary_length": 16.816902001294995,
+    "derivation": "F(u,t)=(r+u(R-r))[(1-t²)/(1+t²),2t/(1+t²)] on [0,1]². Positive radius & ordered phase prove embedding.",
+    "master_curves": [
+      {
+        "kind": "nurbs_curve",
+        "curve": {
+          "degree": 2,
+          "knots": [
+            0,
+            0,
+            0,
+            1,
+            1,
+            1
+          ],
+          "closed": false,
+          "control_points": [
+            {
+              "pos": {
+                "x": 0.17,
+                "y": 0,
+                "z": 0.0
+              },
+              "weight": 1
+            },
+            {
+              "pos": {
+                "x": 0.17,
+                "y": 0.17,
+                "z": 0.0
+              },
+              "weight": 1
+            },
+            {
+              "pos": {
+                "x": 0,
+                "y": 0.17,
+                "z": 0.0
+              },
+              "weight": 2
+            }
+          ]
+        }
+      },
+      {
+        "kind": "nurbs_curve",
+        "curve": {
+          "degree": 2,
+          "knots": [
+            0,
+            0,
+            0,
+            1,
+            1,
+            1
+          ],
+          "closed": false,
+          "control_points": [
+            {
+              "pos": {
+                "x": 4.73,
+                "y": 0,
+                "z": 0.0
+              },
+              "weight": 1
+            },
+            {
+              "pos": {
+                "x": 4.73,
+                "y": 4.73,
+                "z": 0.0
+              },
+              "weight": 1
+            },
+            {
+              "pos": {
+                "x": 0,
+                "y": 4.73,
+                "z": 0.0
+              },
+              "weight": 2
+            }
+          ]
+        }
+      }
+    ],
+    "surface_degree": [
+      1,
+      2
+    ],
+    "vertices": 4,
+    "edges": 4,
+    "faces": 1
+  }
+}
