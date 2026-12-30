@@ -11,7 +11,7 @@ export function readCenterArcDirection(value:string|undefined):CenterArcDirectio
 }
 
 export function arcPointOnPlane(frame:CPlaneState,p:CPlanePt) {
-  if(!isFinitePoint(p))return false;
+  if(!frame || !Array.isArray(frame.origin) || !isFinitePoint(frame.origin) || !isFinitePoint(p))return false;
   const local=delta(p,frame.origin), scale=Math.hypot(...local);
   return Number.isFinite(scale)&&Math.abs(dotPt(local,cplaneZAxis(frame)))<=Math.max(1e-9,scale*1e-12);
 }
@@ -21,7 +21,11 @@ export function arcPointOnPlane(frame:CPlaneState,p:CPlanePt) {
  * The third point chooses an angle, not a different radius. */
 export function centerArcOnPlane(frame:CPlaneState,center:CPlanePt,start:CPlanePt,end:CPlanePt,direction:CenterArcDirection,pie=false):
   {curve:CurveData;radius:number;sweepRadians:number}|null {
-  if(![center,start,end].every(p=>arcPointOnPlane(frame,p)))return null;
+  if(!frame || !Array.isArray(frame.origin) || !Array.isArray(frame.xAxis) || !Array.isArray(frame.yAxis)) return null;
+  if(!isFinitePoint(frame.origin) || !isFinitePoint(frame.xAxis) || !isFinitePoint(frame.yAxis)) return null;
+  const zAxis=cplaneZAxis(frame);
+  if(!isFinitePoint(zAxis)) return null;
+  if(![center,start,end].every(p=>isFinitePoint(p) && arcPointOnPlane(frame,p)))return null;
   const s=delta(start,center),e=delta(end,center);
   const sx=dotPt(s,frame.xAxis),sy=dotPt(s,frame.yAxis);
   const ex=dotPt(e,frame.xAxis),ey=dotPt(e,frame.yAxis);

@@ -18,15 +18,20 @@ export type FrameTask = {
 
 export function matrix(views: Tomo3DNamedView[], skies: number[], modes: number[], current: number) {
   const tasks: FrameTask[] = [];
+  const safeViews = Array.isArray(views) ? views : [];
+  const safeSkies = Array.isArray(skies) ? skies : [];
+  const safeModes = Array.isArray(modes) ? modes : [];
+  const safeCurrent = Number.isFinite(current) ? current : 0;
   // Group by environment so an HDRI only needs decoding once per preset.
-  const lights = skies.length ? presets.filter((_, i) => skies.includes(i)) : [undefined];
-  const selected = modes.length ? modes : [current];
+  const lights = safeSkies.length ? presets.filter((_, i) => safeSkies.includes(i)) : [undefined];
+  const selected = safeModes.length ? safeModes : [safeCurrent];
   for (const light of lights)
-    for (const view of views) for (const style of selected) tasks.push({ view, light, style });
+    for (const view of safeViews) for (const style of selected) tasks.push({ view, light, style });
   return tasks;
 }
 
 export function study(shot: Shot, style: number, site: Solar, zh: boolean): FrameTask[] {
+  if (!shot || !site) return [];
   return [540, 720, 900, 1050].map((minutes) => {
     const solar = { ...site, minutes };
     const { bearing, altitude } = position(solar);
@@ -48,5 +53,7 @@ export function study(shot: Shot, style: number, site: Solar, zh: boolean): Fram
 }
 
 export function designMatrix(tasks: FrameTask[], options: DesignOption[]): FrameTask[] {
-  return options.length ? tasks.flatMap((task) => options.map((option) => ({ ...task, option }))) : tasks;
+  const safeTasks = Array.isArray(tasks) ? tasks : [];
+  const safeOptions = Array.isArray(options) ? options : [];
+  return safeOptions.length ? safeTasks.flatMap((task) => safeOptions.map((option) => ({ ...task, option }))) : safeTasks;
 }

@@ -6,17 +6,21 @@ export const COMMAND_INPUT_FILTER = /[^A-Za-z0-9_.,=@:\-+/*?();!|"'#\\ ]/g;
 
 /** Strip every character outside the English-printable macro set. */
 export function sanitizeCommandInput(raw: string): string {
+  if (typeof raw !== "string") return "";
   return raw.replace(COMMAND_INPUT_FILTER, "");
 }
 
 /** These kernel commands take one literal JSON object, not Rhino macro syntax. */
 export function isExactJsonCommandDraft(text: string): boolean {
+  if (typeof text !== "string") return false;
   return /^\s*[!_]*(?:Loft|ExtrudeCrv|PlanarSrf)\s+\{/i.test(text);
 }
 
 /** Keep JSON syntax unmodified. Layout whitespace outside strings can fit on
  * the command line; a raw newline/tab inside a string is invalid JSON. */
 function singleLineJsonDraft(raw: string, prefix: string): string {
+  if (typeof raw !== "string") raw = "";
+  if (typeof prefix !== "string") prefix = "";
   let inString = false, escaped = false, result = "";
   const consume = (text: string, write: boolean) => {
     for (const ch of text) {
@@ -38,6 +42,8 @@ function singleLineJsonDraft(raw: string, prefix: string): string {
 /** Filter committed text, not live IME events. The preceding caret context
  * matters when pasting only the value after e.g. "SelName Name=". */
 export function sanitizeCommandLine(raw: string, prefix = ""): string {
+  if (typeof raw !== "string") raw = "";
+  if (typeof prefix !== "string") prefix = "";
   if (isExactJsonCommandDraft(prefix + raw)) return singleLineJsonDraft(raw, prefix);
   if (!/[^\x00-\x7f]/.test(raw)) return sanitizeCommandInput(raw);
   let started = false, args = false, escaped = false, quote = "", result = "";
@@ -67,6 +73,7 @@ export function sanitizeCommandLine(raw: string, prefix = ""): string {
 
 /** Strip unquoted `#...` and `//...` comments from a single pasted macro line. */
 function stripUnquotedComment(line: string): string {
+  if (typeof line !== "string") return "";
   let quote = "";
   let escaped = false;
   for (let i = 0; i < line.length; i += 1) {
@@ -83,6 +90,11 @@ function stripUnquotedComment(line: string): string {
     if (ch === '"' || ch === "'") {
       quote = ch;
     } else if ((i === 0 || /\s/.test(line[i - 1]!)) && (ch === "#" || (ch === "/" && line[i + 1] === "/"))) {
+      if (ch === "#") {
+        const rest = line.slice(i + 1);
+        const hexMatch = rest.match(/^([0-9a-fA-F]{6})(?![0-9a-fA-F])/);
+        if (hexMatch) continue;
+      }
       return line.slice(0, i);
     }
   }
@@ -96,6 +108,8 @@ function stripUnquotedComment(line: string): string {
  * dangling separator.
  */
 export function normalizePastedCommandText(raw: string, prefix = ""): string {
+  if (typeof raw !== "string") raw = "";
+  if (typeof prefix !== "string") prefix = "";
   if (isExactJsonCommandDraft(prefix + raw)) return singleLineJsonDraft(raw, prefix);
   const lines = raw
     .split(/\r\n|\r|\n/)
@@ -113,9 +127,11 @@ export function normalizePastedCommandText(raw: string, prefix = ""): string {
  * `caretPos` (or the whole string) is considered.
  */
 export function isInsideUnclosedQuote(text: string, caretPos?: number): boolean {
-  const end = caretPos === undefined
+  if (typeof text !== "string") return false;
+  const safeCaret = typeof caretPos === "number" && Number.isFinite(caretPos) ? caretPos : undefined;
+  const end = safeCaret === undefined
     ? text.length
-    : Math.max(0, Math.min(text.length, caretPos));
+    : Math.max(0, Math.min(text.length, safeCaret));
   let quote: string | null = null;
   let escaped = false;
   for (let i = 0; i < end; i += 1) {
@@ -140,6 +156,7 @@ export function isInsideUnclosedQuote(text: string, caretPos?: number): boolean 
 /** True for input that must be passed to the runner verbatim as a macro:
  *  it contains the `;` separator or whitespace-separated arguments. */
 export function isMacroLikeInput(text: string): boolean {
+  if (typeof text !== "string") return false;
   if (!text.trim()) return false;
   return text.includes(";") || /[\r\n]/.test(text) || /\s/.test(text.trim());
 }

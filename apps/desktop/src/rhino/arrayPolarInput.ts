@@ -9,6 +9,7 @@ export function validPolarAngle(n: number) {
 }
 
 export function polarInput(text: string, step: number) {
+  if (typeof text !== "string") return;
   const named = /^(items|count|angle)\s*=\s*(.*)$/i.exec(text);
   if (!named && (!step || !/^[+.\d-]/.test(text) || text.includes(","))) return;
   const angle = named ? named[1]!.toLowerCase() === "angle" : step === 2;
@@ -35,7 +36,7 @@ export function polarCopyAngles(count: number, fill: number, limit = count - 1):
 
 /** Preserve the original cardinal quarter-turn wire for its certified stations. */
 export function exactPolarQuarterTurn(count:number,fill:number,axis:readonly number[]):number|undefined {
-  if(count<2 || count>4 || !validPolarCount(count) || !validPolarAngle(fill) || axis.length!==3 ||
+  if(!Array.isArray(axis) || count<2 || count>4 || !validPolarCount(count) || !validPolarAngle(fill) || axis.length!==3 ||
     !axis.every(Number.isFinite) || axis.filter(v=>v!==0).length!==1)return;
   const intervals=Math.abs(fill)===360?count:count-1;
   const quarter=fill/intervals/90;
@@ -46,6 +47,7 @@ export function exactPolarQuarterTurn(count:number,fill:number,axis:readonly num
 
 /** Candidate for native polar_angle; Rust remains authoritative for geometry. */
 export function exactPolarAngleStep(count:number,fill:number,axis:readonly number[]):number|undefined {
+  if(!Array.isArray(axis)) return undefined;
   const len=Math.hypot(...axis);
   if(count>4097||!validPolarCount(count)||!validPolarAngle(fill)||axis.length!==3||
      !axis.every(Number.isFinite)||!Number.isFinite(len)||len<=1e-12)return;

@@ -22,6 +22,12 @@ export function skpPlacement(local: readonly number[], parent?: readonly number[
       local[3] !== 0 || local[7] !== 0 || local[11] !== 0 || local[15] !== 1) {
     throw Error("Invalid SketchUp affine placement.");
   }
+  if (parent) {
+    if (parent.length !== 16 || !parent.every(Number.isFinite) ||
+        parent[3] !== 0 || parent[7] !== 0 || parent[11] !== 0 || parent[15] !== 1) {
+      throw Error("Invalid SketchUp affine placement.");
+    }
+  }
   const world = [...local];
   if (parent) {
     for (let j = 0; j < 16; j += 4) {
@@ -97,8 +103,14 @@ export function emitSkpInstances(
   function charge() {
     if (--remaining < 0) throw exhausted;
   }
-  function visit(node: Node, parent?: Placement, owner?: SkpOwner, depth = 0): boolean {
+  function visit(node: Node, parent?: Placement, owner?: SkpOwner, depth = 0, ancestors?: Set<Node>): boolean {
     charge();
+    if (!node || typeof node !== "object") return true;
+    const path = ancestors ?? new Set<Node>();
+    if (path.has(node)) {
+      skip(node.name || "component", "SketchUp component cycle detected.");
+      return false;
+    }
     if (depth > 256) {
       skip(node.name, "SketchUp component nesting limit exceeded.");
       return false;
@@ -108,7 +120,6 @@ export function emitSkpInstances(
     try {
       placement = skpPlacement(node.matrix, parent?.world);
     } catch (e) {
-      if (!parent) throw e;
       skip(node.name, e instanceof Error ? e.message : "Invalid SketchUp placement.");
       return false;
     }
@@ -146,6 +157,8 @@ export function emitSkpInstances(
         else owner?.curveIndices.push(slot);
       }
     }
+    const childAncestors = new Set(path);
+    childAncestors.add(node);
     node.children.forEach((child, index) => {
       // Allocate BEFORE filtering. Same-name siblings and identical transforms
       // must never collapse. Descendants belong to the containing top-level pick.
@@ -153,7 +166,7 @@ export function emitSkpInstances(
         path: "root/" + index, name: child.name || child.definitionName || "Component",
         meshIndices: [], curveIndices: [],
       };
-      if (!visit(child, placement, top, depth + 1)) complete = false;
+      if (!visit(child, placement, top, depth + 1, childAncestors)) complete = false;
       else if (!owner && top.meshIndices.length + top.curveIndices.length > 1) owners.push(top);
     });
     return complete;

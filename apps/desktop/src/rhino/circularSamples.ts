@@ -9,7 +9,7 @@ const dist = (a:P3, b:P3) => len(sub(a,b));
 // The Circle tag survives Scale1D and SVG ellipse imports. Fit the stored
 // samples in their own plane, without assuming equal angles or XY orientation.
 export function circularSamples(pts: P3[]): boolean {
-  if (pts.length < 3 || !pts.every(p => p.every(Number.isFinite))) return false;
+  if (!Array.isArray(pts) || pts.length < 3 || !pts.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return false;
   const a = pts[0]!;
   const b = pts.reduce((best,p) => dist(p,a) > dist(best,a) ? p : best);
   const span = dist(b,a);
@@ -21,18 +21,23 @@ export function circularSamples(pts: P3[]): boolean {
   if (!(width(c) > span * 1e-9)) return false;
   const ac = mul(sub(c,a),1/span);
   const n = norm(cross(u,ac)), v = cross(n,u);
-  const y = (dot(ac,ac) - dot(ac,u)) / (2 * dot(ac,v));
+  const denom = 2 * dot(ac,v);
+  if (!Number.isFinite(denom) || Math.abs(denom) <= 1e-12) return false;
+  const y = (dot(ac,ac) - dot(ac,u)) / denom;
+  if (!Number.isFinite(y)) return false;
   const center = add(mul(u,0.5),mul(v,y));
   const radius = len(center);
-  const tol = radius * 1e-7;
-  return Number.isFinite(radius) && pts.every(p => {
+  if (!Number.isFinite(radius) || radius <= 1e-12) return false;
+  const tol = Math.max(radius * 1e-7, 1e-12);
+  return pts.every(p => {
     const q = mul(sub(p,a),1/span);
-    return Math.abs(dot(q,n)) <= tol && Math.abs(dist(q,center)-radius) <= tol;
+    return Number.isFinite(dot(q,n)) && Math.abs(dot(q,n)) <= tol && Number.isFinite(dist(q,center)) && Math.abs(dist(q,center)-radius) <= tol;
   });
 }
 
 /** Display only; never rewrite the source tag or fit an ellipse. */
 export function whatCurveLabel(curve: CurveData, zh: boolean) {
+  if (!curve || !Array.isArray(curve.points)) return { name: curve?.name || (zh ? "曲线" : "Curve"), type: (curve?.kind || "Curve") + " curve" };
   if (curve.kind === "Arc" && !curve.closed && (curve.cadNonCircularArc || !circularSamples(curve.points.map(toPt)))) {
     return { name: curve.name || (zh ? "曲线" : "Curve"),
       type: zh ? "开放采样曲线（非圆弧）" : "non-circular open sampled curve" };
