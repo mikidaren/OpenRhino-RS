@@ -1,3 +1,6 @@
+import { citationDoi, type ExportFormat, type PluginExporter, type PluginPanel } from "./contributions";
+export type { ExperimentResult, ExportFormat, PanelProps, PluginExporter, PluginPanel } from "./contributions";
+export { bibtex } from "./contributions";
 import type { ExperimentInput, ExperimentManifest, SolverBackend } from "./experiment";
 export type { ExperimentInput, ExperimentManifest, SolverBackend, SurfacePhysics, MaterialCalibration } from "./experiment";
 export { surfacePhysics } from "./experiment";
@@ -35,6 +38,7 @@ export interface PluginStorage {
 
 /** An academic / project reference attached to a plug-in. */
 export interface PluginCitation {
+  doi?: string;
   label: string;
   url?: string;
 }
@@ -94,6 +98,8 @@ interface CommandRoute extends PluginCommand {
 
 /** A registered plug-in: a manifest plus optional lifecycle hooks. */
 export interface Tomo3DPlugin {
+  panels?: Readonly<Record<string, PluginPanel>>;
+  exporters?: Readonly<Partial<Record<ExportFormat, PluginExporter>>>;
   /** Executable contributions are programmatic only. JSON commands remain metadata. */
   commands?: Readonly<Record<string, PluginCommandHandler | PluginCommand>>;
   manifest: PluginManifest;
@@ -151,7 +157,8 @@ export function normalizePluginManifest(raw: unknown): PluginManifest {
         const o = c as Record<string, unknown>;
         const label = typeof o.label === "string" ? o.label.trim() : "";
         const url = typeof o.url === "string" && o.url.trim() ? o.url.trim() : undefined;
-        if (label) citations.push(url ? { label, url } : { label });
+        const doi = citationDoi(typeof o.doi === "string" ? o.doi : undefined) ?? citationDoi(url);
+        if (label) citations.push({ label, ...(url ? { url } : {}), ...(doi ? { doi } : {}) });
       }
     }
   }
@@ -192,6 +199,14 @@ export class PluginRegistry {
 
   resolveCommand(name: string): CommandRoute | undefined {
     return this.routes.get(commandKey(name));
+  }
+
+  panels(id: string): Readonly<Record<string, PluginPanel>> {
+    return this.isEnabled(id) ? this.plugins.get(id)?.panels ?? {} : {};
+  }
+
+  exporter(id: string, format: ExportFormat): PluginExporter | undefined {
+    return this.isEnabled(id) ? this.plugins.get(id)?.exporters?.[format] : undefined;
   }
 
   private removeRoutes(id: string): void {
@@ -247,7 +262,10 @@ export class PluginRegistry {
     this.removeRoutes(manifest.id);
     for (const [key, route] of incoming) this.routes.set(key, route);
     const isNew = !existing;
-    this.plugins.set(manifest.id, { manifest, commands: plugin.commands, onEnable: plugin.onEnable, onDisable: plugin.onDisable });
+    this.plugins.set(manifest.id, {
+      manifest, commands: plugin.commands, panels: plugin.panels, exporters: plugin.exporters,
+      onEnable: plugin.onEnable, onDisable: plugin.onDisable,
+    });
     if (isNew) {
       if (this.disabled.has(manifest.id)) {
         // The user explicitly disabled this plug-in: never auto-enable it.

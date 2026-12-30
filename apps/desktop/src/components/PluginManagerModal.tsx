@@ -1,3 +1,4 @@
+import { bibtex } from "../plugins/contributions";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { ExternalLink, Puzzle, Trash2, Upload, X, Zap } from "lucide-react";
@@ -270,6 +271,12 @@ export function PluginManagerModal({
                         </li>
                       ))}
                     </ul>
+                  ) : null}
+                  {m.citations?.length ? (
+                    <button type="button" onClick={async () => {
+                      const { downloadProject } = await import("../app/projectPersistence");
+                      downloadProject(new Blob([bibtex(m)], { type: "application/x-bibtex" }), m.id + ".bib");
+                    }}>BibTeX ↓</button>
                   ) : null}
                   {m.homepage ? (
                     <div style={{ marginTop: 6, fontSize: 12 }}>
