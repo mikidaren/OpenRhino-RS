@@ -157,6 +157,7 @@ fn bevel_chart(b: &mut BrepBodyV2, id: &FaceId, cut: Plane, t: f64, exact: bool)
         let Curve3D::Line { start: p, end: q } = e.curve else {
             return Err(ill(OP, "expected linear bevel edge"));
         };
+        let (p, q) = line_extent(e, p, q)?;
         let uv = |p: Vec3| {
             let v = p - chart.origin;
             [v.dot(chart.x_axis), v.dot(chart.y_axis)]
@@ -188,6 +189,14 @@ fn bevel_chart(b: &mut BrepBodyV2, id: &FaceId, cut: Plane, t: f64, exact: bool)
     };
     b.faces[fi].surface = Surface3D::Plane { frame: chart };
     validate::validate(b, t)
+}
+
+fn line_extent(edge: &Edge, a: Vec3, z: Vec3) -> ResultV2<(Vec3, Vec3)> {
+    if edge.domain == (ParameterRange { min: 0., max: 1. }) {
+        Ok((a, z))
+    } else {
+        edit::dyadic_line_extent(a, z, edge.domain)
+    }
 }
 
 // A newly intersected vertex lies on the two exact 3D supports. Interpolating
@@ -228,6 +237,7 @@ fn retrim_new_endpoints(
                 let Curve3D::Line { start: p, end: q } = e.curve else {
                     return Err(ill("chamfer_edge", "unexpected edge type"));
                 };
+                let (p, q) = line_extent(e, p, q)?;
                 let PCurve2D::Line { start, end, .. } = &mut c.pcurve else {
                     return Err(ill("chamfer_edge", "unexpected chart trim"));
                 };
@@ -963,9 +973,13 @@ pub fn chamfer_edge_star(
     }
     let mut out = body.clone();
     let mut retired = BTreeSet::new();
-    for (face, plane) in planes {
-        let mut next =
-            edit::clip_convex_owned_plane_allow_exact_contact(&out, plane, face.clone(), t)?;
+    for (i, (face, plane)) in planes.into_iter().enumerate() {
+        let clip = if i == 2 {
+            edit::clip_convex_owned_plane_with_dyadic_trim
+        } else {
+            edit::clip_convex_owned_plane_allow_exact_contact
+        };
+        let mut next = clip(&out, plane, face.clone(), t)?;
         stable_bevel_chart(&mut next, &face, plane, t)?;
         retrim_new_endpoints(&out, &mut next, &face, t)?;
         let prior = topology_ids(&out);

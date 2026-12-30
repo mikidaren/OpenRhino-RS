@@ -793,3 +793,138 @@ fn chamfer_four_vertical_rails_after_real_rotated_scale1d() {
     let expected=measure(b).unwrap().volume-removed;
     assert_bevel_set(b,&vertical,expected);
 }
+
+#[test]
+fn unequal_star_noncartesian_corner_retains_three_exact_trimmed_masters() {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2 as Cmd, KernelOutputV2},
+        projection::Dyadic as D,
+        session::KernelSessionV2,
+        tessellate,
+    };
+    fn fixed_point(v: Vec3) -> [f64; 3] {
+        [v.x, v.y, v.z]
+    }
+    for fixture in [
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/failures/kernel/chamfer-star-unequal-nonrepresentable-corner-6.json",
+        )),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/failures/kernel/chamfer-star-unequal-nonrepresentable-corner-7.json",
+        )),
+    ] {
+        let record: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        let commands: Vec<Cmd> = serde_json::from_value(record["commands"].clone()).unwrap();
+        let [stock, chamfer] = commands.as_slice() else {
+            panic!("expected the original box and preserved three-rail operation");
+        };
+        let Cmd::ChamferEdgeStar { body, members, corner_face: None } = chamfer else {
+            panic!("expected the original unequal rail star");
+        };
+        let mut session = KernelSessionV2::new("unequal-star").unwrap();
+        session.execute(stock.clone()).unwrap();
+        let id = EntityIdV2::from(body);
+        let original = session.body(&id).unwrap().clone();
+        let before = session.export_checkpoint_json().unwrap();
+        let KernelOutputV2::Preview { lease, .. } = session.execute(Cmd::Preview {
+            owner: "unequal-star-preview".into(),
+            base_revision: session.revision(),
+            edit: Box::new(chamfer.clone()),
+        }).unwrap().output else {
+            panic!("expected native star preview");
+        };
+        assert_eq!(session.export_checkpoint_json().unwrap(), before);
+        let expected_body = session.preview_entity(&lease, &id).unwrap().unwrap()
+            .body().unwrap().clone();
+        eprintln!(
+            "TOMO3D_UNEQUAL_STAR {} {}",
+            record["baseline"]["index"],
+            serde_json::to_string(&expected_body).unwrap()
+        );
+        assert_eq!((expected_body.vertices.len(), expected_body.edges.len(), expected_body.faces.len()),
+                   (14, 21, 9));
+        assert_eq!(expected_body.placement, original.placement);
+        for m in members {
+            assert!(expected_body.faces.iter().any(|f| f.id == m.new_face));
+            assert!(!expected_body.edges.iter().any(|e| e.id == m.edge));
+        }
+        let trimmed: Vec<_> = expected_body.edges.iter().filter(|e| {
+            e.domain != (ParameterRange { min: 0., max: 1. })
+        }).collect();
+        assert_eq!(trimmed.len(), 3);
+        let [joint] = [&trimmed[0].start, &trimmed[0].end].into_iter()
+            .filter(|v| trimmed[1..].iter().all(|e| &e.start == *v || &e.end == *v))
+            .collect::<Vec<_>>()[..] else {
+            panic!("three real edge domains must share one exact triple point");
+        };
+        // Independent integer Cramer's-rule oracle in units of 2^-57 m.
+        // e3=X: y+z=a, e0=Y: x+z=b, e9=Z: x+y=c, so D=2.
+        let scale = 2_f64.powi(57);
+        let ticks = |name: &str| {
+            let x = members.iter().find(|m| m.edge.0 == name).unwrap().setback * scale;
+            assert_eq!(x.fract(), 0.);
+            x as i128
+        };
+        let (a, b, c) = (ticks("e3"), ticks("e0"), ticks("e9"));
+        let exact = [b + c - a, a + c - b, a + b - c].map(|n| {
+            assert_eq!(n % 2, 0);
+            n / 2
+        });
+        let rounded = expected_body.vertices.iter().find(|v| &v.id == joint).unwrap().position;
+        assert_ne!((rounded.x * scale) as i128, exact[0]);
+        for e in trimmed {
+            let Curve3D::Line { start, end } = e.curve else { panic!("not an analytic line"); };
+            let u = if &e.start == joint { e.domain.min } else { e.domain.max };
+            let u = D::from_f64(u).unwrap();
+            for (k, (p, z)) in fixed_point(start).into_iter().zip(fixed_point(end)).enumerate() {
+                let p = D::from_f64(p).unwrap();
+                let z = D::from_f64(z).unwrap();
+                let x = p.add(z.sub(p).unwrap().mul(u).unwrap()).unwrap();
+                let n = x.mul(D::from_f64(scale).unwrap()).unwrap();
+                assert!(n.exponent() >= 0);
+                assert_eq!(n.significand << n.exponent() as u32, exact[k]);
+            }
+            let samples = tessellate::tessellate_edge(e, 1e-3).unwrap();
+            assert_eq!(samples.len(), 2);
+            assert!(samples.iter().any(|p| p.distance(rounded) <= f64::EPSILON));
+        }
+        let display = tessellate::tessellate(&expected_body, 1e-3).unwrap();
+        assert!(!display.mesh.indices.is_empty());
+        assert_eq!(
+            display.triangle_face_ids.iter().collect::<BTreeSet<_>>(),
+            expected_body.faces.iter().map(|f| &f.id).collect(),
+        );
+        assert_eq!(
+            display.edge_segment_ids.iter().collect::<BTreeSet<_>>(),
+            expected_body.edges.iter().map(|e| &e.id).collect(),
+        );
+        let mass = measure(&expected_body).unwrap();
+        let truth = &record["expected"];
+        assert!((mass.volume - truth["volume"].as_f64().unwrap()).abs() < 2e-8);
+        assert!((mass.area - truth["area"].as_f64().unwrap()).abs() < 2e-8);
+        let want: Vec3 = serde_json::from_value(truth["centroid"].clone()).unwrap();
+        assert!(mass.centroid.distance(want) < 2e-8);
+
+        session.execute(Cmd::CommitPreview { lease }).unwrap();
+        assert_eq!(session.body(&id).unwrap(), &expected_body);
+        session.execute(Cmd::Undo {}).unwrap();
+        assert_eq!(session.body(&id).unwrap(), &original);
+        let mut cold = KernelSessionV2::import_checkpoint_json(
+            "unequal-star-cold", &session.export_checkpoint_json().unwrap(),
+        ).unwrap();
+        cold.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &expected_body);
+        let mut moved = expected_body.clone();
+        let mut frame = moved.placement.frame();
+        let displacement = frame.origin * -0.5;
+        frame.origin = frame.origin + displacement;
+        moved.placement = RigidPlacement::try_from(frame).unwrap();
+        cold.execute(Cmd::Move {
+            body: body.clone(),
+            world_displacement: displacement,
+        }).unwrap();
+        assert_eq!(cold.body(&id).unwrap(), &moved);
+    }
+}
