@@ -666,10 +666,24 @@ impl KernelSessionV2 {
                 super::super::command::KernelPushPullModeV2::Extrude=>{
                     match edit::push_pull_partition_extrude(b,&target.face,signed_distance,GEOMETRY_TOLERANCE){
                         Ok(done)=>Ok((done,false)),
-                        Err(BrepV2Error::UnsupportedGeometry{..})=>match edit::push_pull_planar(b,&target.face,signed_distance,GEOMETRY_TOLERANCE){
-                            Ok(done)=>Ok((done,false)),
-                            Err(BrepV2Error::UnsupportedGeometry{..})=>super::super::edit_subobject::translate_face_rigid(b,&target.face,signed_distance,GEOMETRY_TOLERANCE,"push_pull_face").map(|done|(done,true)),
-                            Err(err)=>Err(err),
+                        Err(BrepV2Error::UnsupportedGeometry{..})=>{
+                            if signed_distance < 0. {
+                                if let Some(done) = edit::shorten_normal_end_layer(
+                                    b, &target.face, signed_distance, GEOMETRY_TOLERANCE,
+                                )? {
+                                    return Ok((done, false));
+                                }
+                            }
+                            if let Some(done) = edit::try_extrude_translated_collar(
+                                b, &target.face, signed_distance, GEOMETRY_TOLERANCE,
+                            )? {
+                                return Ok((done, true));
+                            }
+                            match edit::push_pull_planar(b,&target.face,signed_distance,GEOMETRY_TOLERANCE) {
+                                Ok(done)=>Ok((done,false)),
+                                Err(BrepV2Error::UnsupportedGeometry{..})=>super::super::edit_subobject::translate_face_rigid(b,&target.face,signed_distance,GEOMETRY_TOLERANCE,"push_pull_face").map(|done|(done,true)),
+                                Err(err)=>Err(err),
+                            }
                         },
                         Err(err)=>Err(err),
                     }

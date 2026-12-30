@@ -509,6 +509,9 @@ pub(super) use analytic::{finite_open_cylinder, hemisphere_support};
 #[path = "validate/mixed_prism_proof.rs"]
 mod mixed_prism_proof;
 use mixed_prism_proof::{cap_area, mixed_prism, translated_caps};
+#[path = "validate_translated_collar.rs"]
+mod translated_collar;
+pub(super) use translated_collar::certificate as translated_collar_proof;
 /// Recover a translated section using the same complete finite-edge proof
 /// as native mixed-prism validation, not a cap normal or edge-name guess.
 /// The input has already passed full native validation.
@@ -947,7 +950,12 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         .iter()
         .any(|&i| matches!(b.faces[i].surface, Surface3D::ExtrudedSurface { .. }))
     {
-        return mixed_prism(b, &a, t);
+        return match mixed_prism(b, &a, t) {
+            Err(e @ BrepV2Error::UnsupportedGeometry { .. }) => {
+                if translated_collar::with_links(b, &a, t).is_some() { Ok(()) } else { Err(e) }
+            }
+            result => result,
+        };
     }
     solid_analytic(b, &a, fs, t)
 }

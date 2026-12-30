@@ -175,6 +175,19 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         return proof.relative_mass(b, t);
     }
     super::validate::validate(b, t)?;
+    if let Some(proof) = super::validate::translated_collar_proof(b, t) {
+        let a = relative_properties(&proof.stock, t)?;
+        let b = relative_properties(&proof.collar, t)?;
+        let volume = a.volume + b.volume;
+        let centroid = a.centroid + (b.centroid - a.centroid) * (b.volume / volume);
+        return checked(
+            a.area + b.area - 2. * proof.shared_area,
+            volume,
+            centroid,
+            Vec3::new(a.bounds.min.x.min(b.bounds.min.x), a.bounds.min.y.min(b.bounds.min.y), a.bounds.min.z.min(b.bounds.min.z)),
+            Vec3::new(a.bounds.max.x.max(b.bounds.max.x), a.bounds.max.y.max(b.bounds.max.y), a.bounds.max.z.max(b.bounds.max.z)),
+        );
+    }
     if super::boolean::oblique_cylinder::candidate(b) {
         if let Ok(proof) = super::boolean::oblique_cylinder::proof(b, t) {
             return proof.relative_mass(b);
