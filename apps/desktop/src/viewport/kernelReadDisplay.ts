@@ -267,8 +267,12 @@ export class KernelReadDisplay {
   }
 
   #syncExact(view:KernelReadProjectionV2|undefined,reuse:boolean,graphChanged:boolean) {
-    this.#bodyBatch.invalidate();
     if(!reuse)this.#bodyBatch.dispose();
+    else if(graphChanged)this.#bodyBatch.invalidate();
+    // Graph/style refresh and child events retain their original invalidation.
+    // Unchanged native buffers/placement need neither a second picker scan nor
+    // a draw tile preparation pass on a read-only revision.
+    const pickChanges=reuse&&this.#bodyPickIndex?new Set<string>():undefined;
     const nextBodies=new Map<string,BodyResident>(),nextCurves=new Map<string,CurveResident>();
     const planes=this.#wire.clippingPlanes;
     this.pointDisplay.sync(view,id=>this.#native?.modelStyle(id));
@@ -295,12 +299,15 @@ export class KernelReadDisplay {
         row.root.visible=!style?.hidden;
       }
       if(row!==old){
+        pickChanges?.add(id);
         row.root.updateWorldMatrix(true,true);
         this.#measureBody(id,row.surface);
       }else{
         const a=row.cache.placement,b=cache.placement;
         const basisChanged=!sameBasis(a,b);
         if(basisChanged||!samePosition(a.origin,b.origin)){
+          pickChanges?.add(id);
+          this.#bodyBatch.invalidate();
           const {origin:o,x_axis:x,y_axis:y,normal:z}=b;
           row.root.matrix.set(x.x,y.x,z.x,o.x,x.y,y.y,z.y,o.y,x.z,y.z,z.z,o.z,0,0,0,1);
           row.root.updateWorldMatrix(true,true);
@@ -312,11 +319,14 @@ export class KernelReadDisplay {
     }
     for(const [id,old] of this.#bodyById)if(nextBodies.get(id)!==old){
       old.dispose();
-      if(!nextBodies.has(id))this.#bodyBounds.delete(id);
+      if(!nextBodies.has(id)){
+        pickChanges?.add(id);
+        this.#bodyBounds.delete(id);
+      }
     }
     this.#bodyById=nextBodies;
     if(!reuse||nextBodies.size<128)this.#bodyPickIndex=undefined;
-    else this.#bodyPickIndex?.reconcile(nextBodies);
+    else if(pickChanges)this.#bodyPickIndex?.reconcile(nextBodies,pickChanges);
 
     for(const cache of view?.curveCaches??[]) {
       const id=cache.entityId, old=reuse?this.#curveById.get(id):undefined;

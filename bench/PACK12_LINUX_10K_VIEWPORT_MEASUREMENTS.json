@@ -1,0 +1,202 @@
+{
+  "schema": "tomo.pack12.linux-10k-viewport-diagnostic/1",
+  "status": "actual-draw-save-cold-reopen-verified",
+  "scope": "one real production Chromium SwiftShader open + draw + Save + fresh process cold reopen; no Windows GPU/scan-out/performance SLA",
+  "count": 10000,
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "buildHead": "3b6edc1cddd0386449ef34590bd91f33b956313c",
+    "changedTrackedFiles": [
+      "apps/desktop/src/viewport/exactCadBodyBatch.test.ts",
+      "apps/desktop/src/viewport/exactCadBodyPickIndex.ts",
+      "apps/desktop/src/viewport/kernelReadDisplay.ts",
+      "docs/BENCHMARKS.md"
+    ],
+    "nativeHelperSha256": "299fc005fdedf73025679864d898ee787fdc4fe86eb9a57c4e011c25edd49034",
+    "chromiumSha256": "fc1b1029f02f013697f519fe9b525dd97bda3114cceecabc955191223f30cd11",
+    "observerSha256": "a182d5985aefce10ba38808796a4bbe288ef3f7d71642ee3efd25f2d03827a06",
+    "viewport": {
+      "width": 1600,
+      "height": 950,
+      "dpr": 1
+    },
+    "budgetCertified": false,
+    "osCaches": "not cleared; unique browser process for initial and cold open",
+    "wasmSha256": "5e8a968d720d3c6bfbf98b1f48b1d29acc332d1d278a3af4c40d63f11ffa2f64",
+    "workerSha256": "8c62f3438940023cfc65f1bbb9f3e06c44545c965787d8d1c1c8f4ad5535ebcf",
+    "chromiumVersion": "156.0.8078.159"
+  },
+  "errors": [],
+  "fixture": {
+    "checkpointSha256": "8bc41e114b8174e1982618289f9bef60a63899e9fe1441ea4024ec587dc45884",
+    "checkpointBytes": 154184704,
+    "revision": 1,
+    "manifestSha256": "b2bdfe45c8bb938adc3aa9d2a28ddb192901b49bc25ddd719299ddb77cdcd0ee"
+  },
+  "projectEnvelope": {
+    "file": "building-10000.tomo3d.json",
+    "bytes": 185883651,
+    "sha256": "6a5cc865f560ae8f402756f0598d32fee768a8595b01a73c8ae2be91908ef8b6"
+  },
+  "initial": {
+    "renderer": {
+      "vendor": "Google Inc. (Google)",
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "pixelRatio": 1,
+      "devicePixelRatio": 1,
+      "canvasWidth": 1196,
+      "canvasHeight": 717
+    },
+    "startupMs": 17016.799916001037,
+    "pids": {
+      "browserPid": 532,
+      "all": [
+        {
+          "type": "browser",
+          "id": 532,
+          "cpuTime": 1.82
+        },
+        {
+          "type": "renderer",
+          "id": 581,
+          "cpuTime": 6.99
+        },
+        {
+          "type": "GPU",
+          "id": 560,
+          "cpuTime": 18.37
+        },
+        {
+          "type": "network.mojom.NetworkService",
+          "id": 562,
+          "cpuTime": 0.78
+        }
+      ]
+    },
+    "load": {
+      "wallMs": 140597.2364419978,
+      "toFullDrawMs": 91420.69999999925,
+      "stageRpcMs": 29362.099999999627,
+      "readRpcMs": 21953.699999999255,
+      "readReplyCodeUnits": 27324634,
+      "revision": 1,
+      "draw": {
+        "at": 108330.40000000037,
+        "drawnCount": 10000,
+        "bodyDraws": 255,
+        "batchDraws": 253,
+        "renderCalls": 520,
+        "triangles": 152672,
+        "lines": 139203
+      }
+    },
+    "save": {
+      "wallMs": 40607.909561000764,
+      "file": "actual-save.tomo3d.json",
+      "bytes": 185883673,
+      "sha256": "41d0351addf4c0dcc371f84acf0b326c849364c670a5fe246f10b47b703ffd07",
+      "archiveSha256": "8bc41e114b8174e1982618289f9bef60a63899e9fe1441ea4024ec587dc45884",
+      "archiveBytes": 154184704,
+      "compactSha256": "8bc41e114b8174e1982618289f9bef60a63899e9fe1441ea4024ec587dc45884",
+      "compactBytes": 154184704,
+      "revision": 1
+    }
+  },
+  "shortCameraGesture": {
+    "status": "observed",
+    "before": {
+      "position": [
+        303.59046787671576,
+        -291.840467876695,
+        347.2085900835501
+      ],
+      "quaternion": [
+        0.5053902542282565,
+        0.20933949759254059,
+        0.32034915975298156,
+        0.7733912861704351
+      ],
+      "orthographic": false
+    },
+    "after": {
+      "position": [
+        278.7875348386509,
+        -309.9118942765244,
+        355.3358898981896
+      ],
+      "quaternion": [
+        0.5050356034793765,
+        0.1879944727532496,
+        0.2938668113200918,
+        0.7894551378241903
+      ],
+      "orthographic": false
+    },
+    "inputSteps": 3,
+    "notTimingBenchmark": true
+  },
+  "cold": {
+    "renderer": {
+      "vendor": "Google Inc. (Google)",
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "pixelRatio": 1,
+      "devicePixelRatio": 1,
+      "canvasWidth": 1196,
+      "canvasHeight": 717
+    },
+    "startupMs": 12502.819772999734,
+    "pids": {
+      "browserPid": 642,
+      "all": [
+        {
+          "type": "browser",
+          "id": 642,
+          "cpuTime": 2.79
+        },
+        {
+          "type": "renderer",
+          "id": 673,
+          "cpuTime": 6.72
+        },
+        {
+          "type": "GPU",
+          "id": 670,
+          "cpuTime": 18.42
+        },
+        {
+          "type": "network.mojom.NetworkService",
+          "id": 672,
+          "cpuTime": 0.59
+        }
+      ]
+    },
+    "load": {
+      "wallMs": 117422.31341399997,
+      "toFullDrawMs": 86312.19999999925,
+      "stageRpcMs": 20866.200000001118,
+      "readRpcMs": 26593.60000000149,
+      "readReplyCodeUnits": 27324634,
+      "revision": 1,
+      "draw": {
+        "at": 97023.19999999925,
+        "drawnCount": 10000,
+        "bodyDraws": 255,
+        "batchDraws": 253,
+        "renderCalls": 520,
+        "triangles": 152672,
+        "lines": 139203
+      }
+    },
+    "save": {
+      "wallMs": 59964.328859999776,
+      "file": "actual-cold-save.tomo3d.json",
+      "bytes": 185883678,
+      "sha256": "61b96b6a57ebd54d152e885cfdcb04f6ac62622d712f61b9d7168b89f5c86b53",
+      "archiveSha256": "8bc41e114b8174e1982618289f9bef60a63899e9fe1441ea4024ec587dc45884",
+      "archiveBytes": 154184704,
+      "compactSha256": "8bc41e114b8174e1982618289f9bef60a63899e9fe1441ea4024ec587dc45884",
+      "compactBytes": 154184704,
+      "revision": 1
+    }
+  }
+}
