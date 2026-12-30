@@ -17,7 +17,8 @@ pub(crate) const MAX_EXACT_READ_BYTES: usize = 8 * 1024 * 1024;
 // Keep this bounded separately from standalone exact geometry and command input.
 pub(crate) const MAX_NATIVE_CHECKPOINT_BYTES: usize = 192 * 1024 * 1024;
 const MAX_TOOL_BODIES: usize = 64;
-pub(crate) const MAX_ASSEMBLY_BODIES: usize = 512;
+// Render-only assembly ceiling; ordinary exact tools retain their own caps.
+pub(crate) const MAX_ASSEMBLY_BODIES: usize = crate::render::exact::MAX_RENDER_ASSEMBLY_BODIES;
 pub(crate) use crate::arch_paths::{
     describe_output_io, output_error_code, publish_new, publish_new_directory, publish_new_file,
     PublicationError,
@@ -69,7 +70,9 @@ pub(crate) fn read_limited_bytes(path: &Path, limit: usize) -> CliResult<Vec<u8>
         return Err("exact input must be a regular file".into());
     }
     let fd = File::open(path).map_err(|err| format!("cannot open exact input: {err}"))?;
-    let metadata = fd.metadata().map_err(|err| format!("cannot describe exact input: {err}"))?;
+    let metadata = fd
+        .metadata()
+        .map_err(|err| format!("cannot describe exact input: {err}"))?;
     if !metadata.is_file() {
         return Err("exact input must be a regular file".into());
     }
@@ -119,7 +122,10 @@ pub(crate) fn load_selected_checkpoint(path: &Path) -> CliResult<KernelSessionV2
     load_selected_checkpoint_with_limit(path, MAX_NATIVE_CHECKPOINT_BYTES)
 }
 
-pub(crate) fn load_selected_checkpoint_with_limit(path: &Path, limit: usize) -> CliResult<KernelSessionV2> {
+pub(crate) fn load_selected_checkpoint_with_limit(
+    path: &Path,
+    limit: usize,
+) -> CliResult<KernelSessionV2> {
     import_checkpoint_with_limit(path, limit).map_err(|e| e.to_string())
 }
 pub(crate) fn flat_render_checkpoint(path: &Path) -> Result<KernelSessionV2, ExactIntakeError> {
@@ -148,8 +154,30 @@ pub(crate) fn checkpoint_bodies(
 
 pub(crate) fn assembly_bodies(
     session: &KernelSessionV2,
-) -> Result<Vec<BrepBodyV2>, ExactIntakeError> {
-    checkpoint_bodies_bounded(session, MAX_ASSEMBLY_BODIES)
+) -> Result<Vec<&BrepBodyV2>, ExactIntakeError> {
+    let mut bodies = Vec::new();
+    for (_, entity) in session.entities() {
+        let KernelEntityV2::Body { body } = entity else {
+            return Err(ExactIntakeError::UnsupportedScene(
+                "assembly preview cannot silently omit standalone curves or points",
+            ));
+        };
+        if bodies.len() == MAX_ASSEMBLY_BODIES {
+            return Err(ExactIntakeError::Input(format!(
+                "assembly body count {} exceeds render limit {}",
+                bodies.len() + 1,
+                MAX_ASSEMBLY_BODIES
+            )));
+        }
+        bodies.push(body);
+    }
+    if bodies.is_empty() {
+        return Err(ExactIntakeError::UnsupportedScene(
+            "no live exact bodies in the checkpoint",
+        ));
+    }
+    bodies.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(bodies)
 }
 
 fn checkpoint_bodies_bounded(

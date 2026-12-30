@@ -2,29 +2,35 @@
 //! B-Rep remains authoritative; display triangles and semantic rails are
 //! transient and are neither returned as model geometry nor written to disk.
 use super::{
-    draw_dividers, draw_label, encode_png, light_dir, studio, studio_light_rgb, to_byte, Bg, Panel,
-    PALETTE,
+    Bg, PALETTE, Panel, draw_dividers, draw_label, encode_png, light_dir, studio, studio_light_rgb,
+    to_byte,
 };
 use crate::scene::CliResult;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 #[path = "exact_occurrences.rs"]
 mod occurrences;
-pub(crate) use occurrences::render_document_assembly;
+pub(crate) use occurrences::{render_document_assembly, render_document_assembly_with_batch_limit};
 #[path = "exact_annulus.rs"]
 mod annulus;
 #[path = "exact_arc_profile.rs"]
 mod arc_profile;
+#[path = "exact_stream.rs"]
+mod stream;
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
-    command::EntityIdV2, tessellate::tessellate, BrepBodyV2, Curve3D, EdgeId, Face, Orientation,
-    PCurve2D, RigidPlacement, ShellKind, Surface3D,
+    BrepBodyV2, Curve3D, EdgeId, Face, Orientation, PCurve2D, RigidPlacement, ShellKind, Surface3D,
+    command::EntityIdV2, tessellate::tessellate,
 };
 
 const MAX_SIDE: u32 = 4096;
 // Render-specific occurrence budget; other exact CLI tools retain their own limits.
 // Allow larger exact document assemblies without relaxing the independent raster work budgets.
-const MAX_RENDER_ASSEMBLY_BODIES: usize = 4096;
+pub(crate) const MAX_RENDER_ASSEMBLY_BODIES: usize = 16_384;
+// Admission limits remain working-set bounds per partition. The global
+// raster work cap independently bounds total native assembly CPU work.
+const MAX_ASSEMBLY_PIXEL_VISITS: u64 = 768_000_000;
+const DEFAULT_ASSEMBLY_BATCH_BODIES: usize = 1024;
 const MAX_PIXELS: usize = 4_194_304;
 const MAX_BODIES: usize = 64;
 const MAX_TRIANGLES: usize = 100_000;
@@ -105,11 +111,14 @@ pub struct ExactRaster {
     /// Count of sampled authoritative edges used as crease/open rails, not
     /// generated triangle edges or a contractual hidden-line drawing.
     pub edge_segment_count: usize,
-    /// Upper bound checked before any raster frame/encoder allocation.
+    /// Raster work bound checked before publication (legacy before allocation).
     pub projection_visit_budget: u64,
     pub camera: Option<serde_json::Value>,
     /// Actual orthographic raster mapping; display coordinates, not a survey.
     pub orthographic_projection: Option<serde_json::Value>,
+    /// Bounded native assembly working-set and global depth composition
+    /// evidence. Ordinary body/curve views do not carry partition metadata.
+    pub assembly_partition: Option<serde_json::Value>,
 }
 
 fn bad(reason: &str) -> String {
@@ -129,7 +138,7 @@ fn pixels(o: ExactRasterOptions) -> CliResult<usize> {
     Ok(n)
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Admission {
     triangles: usize,
     points: usize,
@@ -141,20 +150,44 @@ struct Admission {
     convex_quad: bool,
 }
 impl Admission {
-    fn add(&mut self, b: Self) -> CliResult<()> {
-        // Each input was bounded before aggregation, and there are at most
-        // MAX_BODIES; no usize addition/multiplication is unbounded.
-        self.triangles += b.triangles;
-        self.points += b.points;
-        self.wire_segments += b.wire_segments;
-        self.ring_work += b.ring_work;
-        if self.triangles > MAX_TRIANGLES
-            || self.points > MAX_POSITIONS
-            || self.wire_segments > MAX_RAIL_SEGMENTS
-            || self.ring_work > MAX_PLANAR_RING_WORK
-        {
-            return Err(bad("display geometry budget exceeded"));
+    fn sum(self, b: Self) -> CliResult<Self> {
+        let checked = |a: usize, b: usize, dimension: &str| {
+            a.checked_add(b).ok_or_else(|| {
+                bad(&format!(
+                    "display geometry budget exceeded: {dimension} count overflow"
+                ))
+            })
+        };
+        Ok(Self {
+            triangles: checked(self.triangles, b.triangles, "triangles")?,
+            points: checked(self.points, b.points, "points")?,
+            wire_segments: checked(self.wire_segments, b.wire_segments, "wire_segments")?,
+            ring_work: checked(self.ring_work, b.ring_work, "ring_work")?,
+            // A caller may be accumulating the display budget of a single
+            // authored curved body. Retain its semantic tessellation flags;
+            // only aggregate counts, exactly as the original add() did.
+            ..self
+        })
+    }
+    fn check(self) -> CliResult<()> {
+        for (dimension, actual, limit) in [
+            ("triangles", self.triangles, MAX_TRIANGLES),
+            ("points", self.points, MAX_POSITIONS),
+            ("wire_segments", self.wire_segments, MAX_RAIL_SEGMENTS),
+            ("ring_work", self.ring_work, MAX_PLANAR_RING_WORK),
+        ] {
+            if actual > limit {
+                return Err(bad(&format!(
+                    "display geometry budget exceeded: {dimension}={actual} limit={limit}"
+                )));
+            }
         }
+        Ok(())
+    }
+    fn add(&mut self, b: Self) -> CliResult<()> {
+        let summed = self.sum(b)?;
+        summed.check()?;
+        *self = summed;
         Ok(())
     }
 }
@@ -170,20 +203,37 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
     let [shell] = b.shells.as_slice() else {
         return Err(bad("expected one supported shell per exact body"));
     };
-    if shell.kind == ShellKind::Void
-        || b.id.0.len() > 256
-        || b.faces.is_empty()
-        || b.faces.len() > 256
-        || b.edges.len() > 4096
-        || b.coedges.len() > 4096
-        || b.loops.len() > 1024
-        || b.vertices.len() > 4096
-        || b.faces
-            .iter()
-            .any(|f| f.id.0.len() > 256 || f.inner_loops.len() > 32)
-        || b.edges.iter().any(|e| e.id.0.len() > 256)
-    {
-        return Err(bad("source topology budget exceeded"));
+    if shell.kind == ShellKind::Void {
+        return Err(bad("unsupported void shell"));
+    }
+    if b.faces.is_empty() {
+        return Err(bad("source shell has no faces"));
+    }
+    let source_limit = |name: &str, actual: usize, limit: usize| -> CliResult<()> {
+        if actual > limit {
+            Err(bad(&format!(
+                "source topology budget exceeded: {name}={actual} limit={limit}"
+            )))
+        } else {
+            Ok(())
+        }
+    };
+    for (name, count, limit) in [
+        ("body_id_bytes", b.id.0.len(), 256),
+        ("faces", b.faces.len(), 256),
+        ("edges", b.edges.len(), 4096),
+        ("coedges", b.coedges.len(), 4096),
+        ("loops", b.loops.len(), 1024),
+        ("vertices", b.vertices.len(), 4096),
+    ] {
+        source_limit(name, count, limit)?;
+    }
+    for face in &b.faces {
+        source_limit("face_id_bytes", face.id.0.len(), 256)?;
+        source_limit("face_inner_loop_references", face.inner_loops.len(), 32)?;
+    }
+    for edge in &b.edges {
+        source_limit("edge_id_bytes", edge.id.0.len(), 256)?;
     }
     // Also bound submitted incidence lengths before the strict validator
     // builds its own indexes. Include a conservative pairwise shell-work
@@ -192,14 +242,15 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         .loops
         .iter()
         .try_fold(0usize, |n, l| n.checked_add(l.coedges.len()))
-        .ok_or_else(|| bad("source loop reference budget exceeded"))?;
-    if refs > 4096 || refs != b.coedges.len() {
-        return Err(bad("source loop reference budget or ownership mismatch"));
+        .ok_or_else(|| {
+            bad("source loop reference budget exceeded: loop_references count overflow")
+        })?;
+    source_limit("loop_references", refs, 4096)?;
+    if refs != b.coedges.len() {
+        return Err(bad("source loop reference ownership mismatch"));
     }
     let shell_work = b.edges.len() * b.edges.len() + b.edges.len() * b.faces.len();
-    if shell_work > MAX_PLANAR_RING_WORK {
-        return Err(bad("source shell pairwise-work budget exceeded"));
-    }
+    source_limit("shell_pairwise_work", shell_work, MAX_PLANAR_RING_WORK)?;
     if let Some([triangles, points, wire_segments]) =
         tomo_nurbs::brep::v2::tessellate::rounded_loft_display_bounds(b, tol)
             .map_err(|e| format!("exact render rounded loft: {e}"))?
@@ -472,7 +523,7 @@ fn display(input: &[&BrepBodyV2], tol: f64) -> CliResult<Display> {
     display_bounded(input, tol, MAX_BODIES)
 }
 
-fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Display> {
+fn sorted_body_rows<'a>(input: &[&'a BrepBodyV2], cap: usize) -> CliResult<Vec<DisplayBody<'a>>> {
     if !(1..=cap).contains(&input.len()) {
         return Err(bad(&format!("expected 1..={cap} exact display bodies")));
     }
@@ -481,15 +532,18 @@ fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Dis
     if bodies.windows(2).any(|b| b[0].id == b[1].id) {
         return Err(bad("duplicate body identity"));
     }
-    let rows: Vec<_> = bodies
+    Ok(bodies
         .into_iter()
         .map(|body| DisplayBody {
             body,
             translation: Vec3::zero(),
             color: None,
         })
-        .collect();
-    display_rows(&rows, tol, cap)
+        .collect())
+}
+
+fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Display> {
+    display_rows(&sorted_body_rows(input, cap)?, tol, cap)
 }
 #[derive(Clone, Copy)]
 struct DisplayBody<'a> {
@@ -507,12 +561,27 @@ fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Dis
         .iter()
         .map(|r| admitted(r.body, tol))
         .collect::<CliResult<Vec<_>>>()?;
-    let mut budget = Admission::default();
-    for plan in &plans {
-        budget.add(*plan)?;
-    }
     let first = rows[0];
     let origin = add3(first.body.placement.frame().origin, first.translation, tol)?;
+    display_planned_rows(rows, &plans, tol, origin, 0)
+}
+
+/// Render one bounded partition without changing the global scene origin or
+/// body sort index. Every emitted triangle/rail uses its real kernel owner.
+fn display_planned_rows(
+    rows: &[DisplayBody<'_>],
+    plans: &[Admission],
+    tol: f64,
+    origin: Vec3,
+    body_offset: usize,
+) -> CliResult<Display> {
+    if rows.len() != plans.len() {
+        return Err(bad("display plan/body count mismatch"));
+    }
+    let mut budget = Admission::default();
+    for plan in plans {
+        budget.add(*plan)?;
+    }
     let mut out = Display {
         world_origin: origin,
         points: reserve(budget.points)?,
@@ -561,7 +630,7 @@ fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Dis
                 color: row.color,
                 p: p(*point)?,
                 n: n.normalize(),
-                body: i,
+                body: body_offset + i,
             });
         }
         let known_faces = body.faces.iter().map(|f| &f.id).collect::<BTreeSet<_>>();
@@ -636,9 +705,9 @@ fn panel(view: ExactView, ox: u32, oy: u32, w: u32, h: u32) -> Panel {
     }
 }
 
-fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
+fn render_panels(o: ExactRasterOptions) -> Vec<Panel> {
     let (w, h) = (o.width, o.height);
-    let panels = if o.view == ExactView::Quad {
+    if o.view == ExactView::Quad {
         let (a, b) = (w / 2, h / 2);
         vec![
             panel(ExactView::Iso, 0, 0, a, b),
@@ -648,78 +717,127 @@ fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
         ]
     } else {
         vec![panel(o.view, 0, 0, w, h)]
+    }
+}
+
+struct DisplayBounds {
+    lo: [f64; 3],
+    hi: [f64; 3],
+}
+impl DisplayBounds {
+    fn new() -> Self {
+        Self {
+            lo: [f64::INFINITY; 3],
+            hi: [f64::NEG_INFINITY; 3],
+        }
+    }
+    fn observe(&mut self, v: Vec3) {
+        for (i, p) in [v.x, v.y, v.z].into_iter().enumerate() {
+            self.lo[i] = self.lo[i].min(p);
+            self.hi[i] = self.hi[i].max(p);
+        }
+    }
+}
+
+struct ViewFit {
+    panel: Panel,
+    right: Vec3,
+    up: Vec3,
+    eye: Option<Vec3>,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+impl ViewFit {
+    fn new(mut panel: Panel, ground: Option<&DisplayBounds>) -> Self {
+        // Identical finite whole-model ground camera convention. Geometry is
+        // neither moved nor hidden, and the actual physical model fixes the eye.
+        let eye = ground.map(|bounds| {
+            let lo = bounds.lo;
+            let hi = bounds.hi;
+            let span = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+            let center = Vec3::new(
+                lo[0] + span.x * 0.5,
+                lo[1] + span.y * 0.5,
+                lo[2] + span.z * 0.5,
+            );
+            let distance = 2.0 * span.x.hypot(span.y).hypot(span.z).max(0.1);
+            let pos = center + panel.eye_dir * distance;
+            let pos = Vec3::new(pos.x, pos.y, lo[2] + (span.z * 0.25).clamp(0.05, 1.7));
+            panel.eye_dir = (pos - center).normalize();
+            panel.perspective = true;
+            pos
+        });
+        let right = panel.up_hint.cross(panel.eye_dir).normalize();
+        let up = panel.eye_dir.cross(right).normalize();
+        Self {
+            panel,
+            right,
+            up,
+            eye,
+            lo: [f64::INFINITY; 2],
+            hi: [f64::NEG_INFINITY; 2],
+        }
+    }
+    fn observe(&mut self, p: Vec3) -> CliResult<()> {
+        let xy = if let Some(eye) = self.eye {
+            let rel = p - eye;
+            let depth = -rel.dot(self.panel.eye_dir);
+            if !(depth.is_finite() && depth > 0.0) {
+                return Err(bad("ground camera requires positive forward depth"));
+            }
+            [rel.dot(self.right) / depth, rel.dot(self.up) / depth]
+        } else {
+            [p.dot(self.right), p.dot(self.up)]
+        };
+        if xy.iter().any(|x| !x.is_finite()) {
+            return Err(bad("nonfinite projected bounds"));
+        }
+        for axis in 0..2 {
+            self.lo[axis] = self.lo[axis].min(xy[axis]);
+            self.hi[axis] = self.hi[axis].max(xy[axis]);
+        }
+        Ok(())
+    }
+    fn finish(self, curve_only: bool) -> CliResult<View> {
+        let dx = self.hi[0] - self.lo[0];
+        let dy = self.hi[1] - self.lo[1];
+        let scale = if curve_only && dx == 0. && dy == 0. {
+            1.
+        } else {
+            (0.90 * f64::from(self.panel.w) / dx).min(0.86 * f64::from(self.panel.h) / dy)
+        };
+        if !dx.is_finite() || !dy.is_finite() || !(scale.is_finite() && scale > 0.) {
+            return Err(bad("no finite view fit"));
+        }
+        Ok(View {
+            panel: self.panel,
+            right: self.right,
+            up: self.up,
+            mid: [self.lo[0] + 0.5 * dx, self.lo[1] + 0.5 * dy],
+            px_per_m: scale,
+            eye: self.eye,
+        })
+    }
+}
+
+fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
+    let bounds = if o.view == ExactView::Ground {
+        let mut bounds = DisplayBounds::new();
+        for vertex in &display.points {
+            bounds.observe(vertex.p);
+        }
+        Some(bounds)
+    } else {
+        None
     };
-    panels
+    render_panels(o)
         .into_iter()
-        .map(|mut panel| {
-            // For a whole-model architectural view, place a finite camera
-            // outside the actual display bounds, above the lowest Z station.
-            // No geometry is moved or hidden. All points remain in front.
-            let eye = if o.view == ExactView::Ground {
-                let mut lo = [f64::INFINITY; 3];
-                let mut hi = [f64::NEG_INFINITY; 3];
-                for v in &display.points {
-                    for (i, p) in [v.p.x, v.p.y, v.p.z].into_iter().enumerate() {
-                        lo[i] = lo[i].min(p);
-                        hi[i] = hi[i].max(p);
-                    }
-                }
-                let span = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-                let center = Vec3::new(
-                    lo[0] + span.x * 0.5,
-                    lo[1] + span.y * 0.5,
-                    lo[2] + span.z * 0.5,
-                );
-                let distance = 2.0 * span.x.hypot(span.y).hypot(span.z).max(0.1);
-                let pos = center + panel.eye_dir * distance;
-                let pos = Vec3::new(pos.x, pos.y, lo[2] + (span.z * 0.25).clamp(0.05, 1.7));
-                panel.eye_dir = (pos - center).normalize();
-                panel.perspective = true;
-                Some(pos)
-            } else {
-                None
-            };
-            let right = panel.up_hint.cross(panel.eye_dir).normalize();
-            let up = panel.eye_dir.cross(right).normalize();
-            let mut lo = [f64::INFINITY; 2];
-            let mut hi = [f64::NEG_INFINITY; 2];
-            for v in &display.points {
-                let xy = if let Some(eye) = eye {
-                    let rel = v.p - eye;
-                    let depth = -rel.dot(panel.eye_dir);
-                    if !(depth.is_finite() && depth > 0.0) {
-                        return Err(bad("ground camera requires positive forward depth"));
-                    }
-                    [rel.dot(right) / depth, rel.dot(up) / depth]
-                } else {
-                    [v.p.dot(right), v.p.dot(up)]
-                };
-                if xy.iter().any(|x| !x.is_finite()) {
-                    return Err(bad("nonfinite projected bounds"));
-                }
-                for axis in 0..2 {
-                    lo[axis] = lo[axis].min(xy[axis]);
-                    hi[axis] = hi[axis].max(xy[axis]);
-                }
+        .map(|panel| {
+            let mut fit = ViewFit::new(panel, bounds.as_ref());
+            for vertex in &display.points {
+                fit.observe(vertex.p)?;
             }
-            let dx = hi[0] - lo[0];
-            let dy = hi[1] - lo[1];
-            let scale = if display.curve_only && dx == 0. && dy == 0. {
-                1.
-            } else {
-                (0.90 * f64::from(panel.w) / dx).min(0.86 * f64::from(panel.h) / dy)
-            };
-            if !dx.is_finite() || !dy.is_finite() || !(scale.is_finite() && scale > 0.) {
-                return Err(bad("no finite view fit"));
-            }
-            Ok(View {
-                panel,
-                right,
-                up,
-                mid: [lo[0] + 0.5 * dx, lo[1] + 0.5 * dy],
-                px_per_m: scale,
-                eye,
-            })
+            fit.finish(display.curve_only)
         })
         .collect()
 }
@@ -769,11 +887,7 @@ fn determinant(a: Screen, b: Screen, x: f64, y: f64) -> f64 {
 }
 fn steps(a: Screen, b: Screen) -> u32 {
     let span = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
-    if span < 0.5 {
-        0
-    } else {
-        span.ceil() as u32
-    }
+    if span < 0.5 { 0 } else { span.ceil() as u32 }
 }
 fn project_all(view: &View, display: &Display) -> CliResult<Vec<Screen>> {
     let mut p = reserve(display.points.len())?;
@@ -789,6 +903,23 @@ fn project_all(view: &View, display: &Display) -> CliResult<Vec<Screen>> {
 
 fn work(views: &[View], display: &Display) -> CliResult<u64> {
     let mut total = 0;
+    work_into(views, display, &mut total, MAX_PIXEL_VISITS)?;
+    Ok(total)
+}
+
+fn charge_visits(total: &mut u64, visits: u64, limit: u64, dimension: &str) -> CliResult<()> {
+    *total = total
+        .checked_add(visits)
+        .ok_or_else(|| bad("projected raster visit count overflow"))?;
+    if *total > limit {
+        return Err(bad(&format!(
+            "projected {dimension} raster budget exceeded: visits={} limit={limit}",
+            *total
+        )));
+    }
+    Ok(())
+}
+fn work_into(views: &[View], display: &Display, total: &mut u64, limit: u64) -> CliResult<()> {
     for view in views {
         let p = project_all(view, display)?;
         for &tri in &display.triangles {
@@ -797,10 +928,12 @@ fn work(views: &[View], display: &Display) -> CliResult<u64> {
                 continue;
             }
             let [x, y, w, z] = view.bbox(&t);
-            total += u64::from(w - x) * u64::from(z - y);
-            if total > MAX_PIXEL_VISITS {
-                return Err(bad("projected triangle raster budget exceeded"));
-            }
+            charge_visits(
+                total,
+                u64::from(w - x) * u64::from(z - y),
+                limit,
+                "triangle",
+            )?;
         }
         for &rail in &display.rails {
             let [a, b] = rail.map(|p| view.screen(p));
@@ -809,15 +942,15 @@ fn work(views: &[View], display: &Display) -> CliResult<u64> {
             }
             let n = steps(a, b).max(u32::from(display.curve_only));
             if n > MAX_SIDE.saturating_mul(2) {
-                return Err(bad("projected rail raster budget exceeded"));
+                return Err(bad(&format!(
+                    "projected rail raster budget exceeded: steps={n} limit={}",
+                    MAX_SIDE.saturating_mul(2)
+                )));
             }
-            total += u64::from(n) + 1;
-        }
-        if total > MAX_PIXEL_VISITS {
-            return Err(bad("projected rail raster budget exceeded"));
+            charge_visits(total, u64::from(n) + 1, limit, "rail")?;
         }
     }
-    Ok(total)
+    Ok(())
 }
 
 fn shade(v: Vertex, eye: Vec3, light: Vec3) -> Rgb {
@@ -837,108 +970,119 @@ fn shade(v: Vertex, eye: Vec3, light: Vec3) -> Rgb {
     std::array::from_fn(|i| to_byte(base[i] * diff[i] + spec[i]))
 }
 
-fn paint(
+fn paint_surfaces(
     d: &Display,
-    views: &[View],
+    view: &View,
     o: ExactRasterOptions,
-    mut frame: Vec<Rgb>,
-    mut depth: Vec<f64>,
-) -> CliResult<Vec<Rgb>> {
+    frame: &mut [Rgb],
+    depth: &mut [f64],
+) -> CliResult<()> {
     let light = light_dir();
-    for view in views {
-        let p = project_all(view, d)?;
-        let mut colors = reserve(d.points.len())?;
-        colors.extend(
-            d.points
-                .iter()
-                .map(|&v| shade(v, view.panel.eye_dir, light)),
-        );
-        for &tri in &d.triangles {
-            let [a, b, c] = tri.map(|i| p[i]);
-            let area = determinant(a, b, c[0], c[1]);
-            if area.abs() <= 1e-12 {
-                continue;
-            }
-            let [x0, y0, x1, y1] = view.bbox(&[a, b, c]);
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-                    let ws = [
-                        determinant(b, c, px, py) / area,
-                        determinant(c, a, px, py) / area,
-                        determinant(a, b, px, py) / area,
-                    ];
-                    if ws.iter().any(|&w| w < -1e-9) {
-                        continue;
-                    }
-                    let z = ws[0] * a[2] + ws[1] * b[2] + ws[2] * c[2];
-                    let k = view.at(o.width, x, y);
-                    // Stable body/triangle order breaks ties independently of hash order.
-                    if z > depth[k] {
-                        let ws = if view.eye.is_some() {
-                            [ws[0] * a[2] / z, ws[1] * b[2] / z, ws[2] * c[2] / z]
-                        } else {
-                            ws
-                        };
-                        depth[k] = z;
-                        frame[k] = std::array::from_fn(|chan| {
-                            (ws[0] * f64::from(colors[tri[0]][chan])
-                                + ws[1] * f64::from(colors[tri[1]][chan])
-                                + ws[2] * f64::from(colors[tri[2]][chan]))
-                            .round()
-                            .clamp(0., 255.) as u8
-                        });
-                    }
-                }
-            }
+    let p = project_all(view, d)?;
+    let mut colors = reserve(d.points.len())?;
+    colors.extend(
+        d.points
+            .iter()
+            .map(|&v| shade(v, view.panel.eye_dir, light)),
+    );
+    for &tri in &d.triangles {
+        let [a, b, c] = tri.map(|i| p[i]);
+        let area = determinant(a, b, c[0], c[1]);
+        if area.abs() <= 1e-12 {
+            continue;
         }
-        // Pixel-depth presentation only, never a geometric HLR decision.
-        // Chord error plus a small fraction of a pixel is allowed to avoid
-        // turning coincident real rails into z-fighting noise.
-        let bias = o.chord_tolerance + 0.70 / view.px_per_m;
-        let ink = if d.curve_only {
-            o.background.text_rgb()
-        } else {
-            match o.background {
-                Bg::Dark => [33, 38, 45],
-                Bg::Light => [38, 41, 47],
-            }
-        };
-        // Shaded presentation omits only the edge overlay; surface depth and
-        // conservative work admission remain identical.
-        let rails = if o.style == ExactStyle::Edges {
-            d.rails.as_slice()
-        } else {
-            &[]
-        };
-        for &rail in rails {
-            let [a, b] = rail.map(|p| view.screen(p));
-            let n = steps(a, b).max(u32::from(d.curve_only));
-            if n == 0 {
-                continue;
-            }
-            for i in 0..=n {
-                let t = f64::from(i) / f64::from(n);
-                let x = (a[0] + (b[0] - a[0]) * t).floor();
-                let y = (a[1] + (b[1] - a[1]) * t).floor();
-                if x < 0. || y < 0. || x >= f64::from(view.panel.w) || y >= f64::from(view.panel.h)
-                {
+        let [x0, y0, x1, y1] = view.bbox(&[a, b, c]);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                let ws = [
+                    determinant(b, c, px, py) / area,
+                    determinant(c, a, px, py) / area,
+                    determinant(a, b, px, py) / area,
+                ];
+                if ws.iter().any(|&w| w < -1e-9) {
                     continue;
                 }
-                let k = view.at(o.width, x as u32, y as u32);
-                let z = a[2] + (b[2] - a[2]) * t;
-                let edge_bias = if view.eye.is_some() {
-                    (o.chord_tolerance + 0.70 / (view.px_per_m * z)) * z * z
-                } else {
-                    bias
-                };
-                if z >= depth[k] - edge_bias {
-                    frame[k] = ink;
+                let z = ws[0] * a[2] + ws[1] * b[2] + ws[2] * c[2];
+                let k = view.at(o.width, x, y);
+                // Stable body/triangle order breaks ties independently of hash order.
+                if z > depth[k] {
+                    let ws = if view.eye.is_some() {
+                        [ws[0] * a[2] / z, ws[1] * b[2] / z, ws[2] * c[2] / z]
+                    } else {
+                        ws
+                    };
+                    depth[k] = z;
+                    frame[k] = std::array::from_fn(|chan| {
+                        (ws[0] * f64::from(colors[tri[0]][chan])
+                            + ws[1] * f64::from(colors[tri[1]][chan])
+                            + ws[2] * f64::from(colors[tri[2]][chan]))
+                        .round()
+                        .clamp(0., 255.) as u8
+                    });
                 }
             }
         }
+    }
+    Ok(())
+}
+fn paint_rails(
+    rails: &[[Vec3; 2]],
+    curve_only: bool,
+    view: &View,
+    o: ExactRasterOptions,
+    frame: &mut [Rgb],
+    depth: &[f64],
+) {
+    // Pixel-depth presentation only, never a geometric HLR decision.
+    // Chord error plus a small fraction of a pixel is allowed to avoid
+    // turning coincident real rails into z-fighting noise.
+    let bias = o.chord_tolerance + 0.70 / view.px_per_m;
+    let ink = if curve_only {
+        o.background.text_rgb()
+    } else {
+        match o.background {
+            Bg::Dark => [33, 38, 45],
+            Bg::Light => [38, 41, 47],
+        }
+    };
+    // Shaded presentation omits only the edge overlay; surface depth and
+    // conservative work admission remain identical.
+    let rails = if o.style == ExactStyle::Edges {
+        rails
+    } else {
+        &[]
+    };
+    for &rail in rails {
+        let [a, b] = rail.map(|p| view.screen(p));
+        let n = steps(a, b).max(u32::from(curve_only));
+        if n == 0 {
+            continue;
+        }
+        for i in 0..=n {
+            let t = f64::from(i) / f64::from(n);
+            let x = (a[0] + (b[0] - a[0]) * t).floor();
+            let y = (a[1] + (b[1] - a[1]) * t).floor();
+            if x < 0. || y < 0. || x >= f64::from(view.panel.w) || y >= f64::from(view.panel.h) {
+                continue;
+            }
+            let k = view.at(o.width, x as u32, y as u32);
+            let z = a[2] + (b[2] - a[2]) * t;
+            let edge_bias = if view.eye.is_some() {
+                (o.chord_tolerance + 0.70 / (view.px_per_m * z)) * z * z
+            } else {
+                bias
+            };
+            if z >= depth[k] - edge_bias {
+                frame[k] = ink;
+            }
+        }
+    }
+}
+fn finish_labels(frame: &mut [Rgb], views: &[View], o: ExactRasterOptions) {
+    for view in views {
         draw_label(
-            &mut frame,
+            frame,
             o.width,
             o.height,
             &view.panel,
@@ -947,8 +1091,21 @@ fn paint(
         );
     }
     if o.view == ExactView::Quad {
-        draw_dividers(&mut frame, o.width, o.height, o.background.divider_rgb());
+        draw_dividers(frame, o.width, o.height, o.background.divider_rgb());
     }
+}
+fn paint(
+    d: &Display,
+    views: &[View],
+    o: ExactRasterOptions,
+    mut frame: Vec<Rgb>,
+    mut depth: Vec<f64>,
+) -> CliResult<Vec<Rgb>> {
+    for view in views {
+        paint_surfaces(d, view, o, &mut frame, &mut depth)?;
+        paint_rails(&d.rails, d.curve_only, view, o, &mut frame, &depth);
+    }
+    finish_labels(&mut frame, views, o);
     Ok(frame)
 }
 
@@ -969,9 +1126,16 @@ pub fn render_exact_assembly(
     bodies: &[&BrepBodyV2],
     options: ExactRasterOptions,
 ) -> CliResult<ExactRaster> {
+    render_exact_assembly_with_batch_limit(bodies, options, DEFAULT_ASSEMBLY_BATCH_BODIES)
+}
+pub fn render_exact_assembly_with_batch_limit(
+    bodies: &[&BrepBodyV2],
+    options: ExactRasterOptions,
+    max_batch_bodies: usize,
+) -> CliResult<ExactRaster> {
     let n = pixels(options)?;
-    let d = display_bounded(bodies, options.chord_tolerance, MAX_RENDER_ASSEMBLY_BODIES)?;
-    render_display(d, options, n)
+    let rows = sorted_body_rows(bodies, MAX_RENDER_ASSEMBLY_BODIES)?;
+    stream::render_rows(&rows, options, n, max_batch_bodies)
 }
 
 /// Curve-only read-only raster. Lines and sampled analytic circles are
@@ -1093,25 +1257,47 @@ fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResul
     let mut depth = reserve(n)?;
     depth.resize(n, f64::NEG_INFINITY);
     let image = paint(&d, &panels, options, frame, depth)?;
+    raster_result(
+        options,
+        &panels,
+        d.world_origin,
+        d.triangles.len(),
+        d.rails.len(),
+        visited,
+        image,
+        None,
+    )
+}
+fn raster_result(
+    options: ExactRasterOptions,
+    panels: &[View],
+    world_origin: Vec3,
+    triangles: usize,
+    rails: usize,
+    visited: u64,
+    image: Vec<Rgb>,
+    assembly_partition: Option<serde_json::Value>,
+) -> CliResult<ExactRaster> {
     let png = encode_png(options.width, options.height, &image);
     if png.len() > MAX_PNG_BYTES {
         return Err(bad("PNG byte budget exceeded"));
     }
     Ok(ExactRaster {
         png,
-        triangle_count: d.triangles.len(),
+        triangle_count: triangles,
         edge_segment_count: if options.style == ExactStyle::Edges {
-            d.rails.len()
+            rails
         } else {
             0
         },
         projection_visit_budget: visited,
+        assembly_partition,
         orthographic_projection: panels.iter().all(|v| v.eye.is_none()).then(|| {
             let xyz = |v: Vec3| [v.x, v.y, v.z];
             serde_json::json!({
                 "schema":"tomo.render-orthographic/1",
                 "coordinate_frame":"native_world_metres",
-                "renderer_world_origin_m":xyz(d.world_origin),
+                "renderer_world_origin_m":xyz(world_origin),
                 "raster_size_px":[options.width,options.height],
                 "geometry_scope":"visible_rendered_geometry",
                 "display_derived":true,
@@ -1142,9 +1328,9 @@ mod tests {
     use super::*;
     use tomo_geom::Plane;
     use tomo_nurbs::brep::v2::{
+        BodyId, RigidPlacement,
         boolean::ops::BooleanOpV2,
         primitives::{create_box, create_cylinder, create_sphere},
-        BodyId, RigidPlacement,
     };
 
     fn options(view: ExactView) -> ExactRasterOptions {
@@ -1182,15 +1368,17 @@ mod tests {
         let opts = options(ExactView::Top);
         let edges = render_exact_curves(&[(&id, &line)], opts).unwrap();
         assert_eq!(edges.edge_segment_count, 1);
-        assert!(render_exact_curves(
-            &[(&id, &line)],
-            ExactRasterOptions {
-                style: ExactStyle::Shaded,
-                ..opts
-            },
-        )
-        .unwrap_err()
-        .contains("requires body surfaces"));
+        assert!(
+            render_exact_curves(
+                &[(&id, &line)],
+                ExactRasterOptions {
+                    style: ExactStyle::Shaded,
+                    ..opts
+                },
+            )
+            .unwrap_err()
+            .contains("requires body surfaces")
+        );
     }
 
     #[test]
@@ -1288,11 +1476,12 @@ mod tests {
         .unwrap();
         let seams = semantic_rails(&body).unwrap();
         assert_eq!(seams.len(), 2);
-        assert!(body
-            .edges
-            .iter()
-            .filter(|e| seams.contains(&e.id))
-            .all(|e| matches!(e.curve, Curve3D::Circle { .. })));
+        assert!(
+            body.edges
+                .iter()
+                .filter(|e| seams.contains(&e.id))
+                .all(|e| matches!(e.curve, Curve3D::Circle { .. }))
+        );
         let result = render_exact_bodies(&[&body], options(ExactView::Iso)).unwrap();
         assert!(result.triangle_count > 100 && result.edge_segment_count > 60);
         assert_eq!(result.edge_segment_count * 2, result.triangle_count);
@@ -1438,60 +1627,74 @@ mod tests {
     fn bonus_render_exact_limits_and_unadmitted_geometry_fail_closed() {
         let b = box_at("limit", Vec3::zero(), [1.; 3]);
         let opts = options(ExactView::Top);
-        assert!(render_exact_bodies(&[], opts)
+        assert!(
+            render_exact_bodies(&[], opts)
+                .unwrap_err()
+                .contains("1..=64")
+        );
+        assert!(
+            render_exact_bodies(&[&b, &b], opts)
+                .unwrap_err()
+                .contains("duplicate")
+        );
+        assert!(
+            render_exact_bodies(
+                &[&b],
+                ExactRasterOptions {
+                    width: 4096,
+                    height: 4096,
+                    ..opts
+                }
+            )
             .unwrap_err()
-            .contains("1..=64"));
-        assert!(render_exact_bodies(&[&b, &b], opts)
+            .contains("pixel budget")
+        );
+        assert!(
+            render_exact_bodies(
+                &[&b],
+                ExactRasterOptions {
+                    chord_tolerance: f64::NAN,
+                    ..opts
+                }
+            )
             .unwrap_err()
-            .contains("duplicate"));
-        assert!(render_exact_bodies(
-            &[&b],
-            ExactRasterOptions {
-                width: 4096,
-                height: 4096,
-                ..opts
-            }
-        )
-        .unwrap_err()
-        .contains("pixel budget"));
-        assert!(render_exact_bodies(
-            &[&b],
-            ExactRasterOptions {
-                chord_tolerance: f64::NAN,
-                ..opts
-            }
-        )
-        .unwrap_err()
-        .contains("chord tolerance"));
+            .contains("chord tolerance")
+        );
         let p = RigidPlacement::try_from(Plane::xy()).unwrap();
         let s = create_sphere(BodyId("not-admitted".into()), p, 1.).unwrap();
-        assert!(render_exact_bodies(&[&s], opts)
-            .unwrap_err()
-            .contains("cylinders"));
+        assert!(
+            render_exact_bodies(&[&s], opts)
+                .unwrap_err()
+                .contains("cylinders")
+        );
         let c = create_cylinder(BodyId("too-dense".into()), p, 2e4, 1.).unwrap();
-        assert!(render_exact_bodies(
-            &[&c],
-            ExactRasterOptions {
-                chord_tolerance: 1e-6,
-                ..opts
-            }
-        )
-        .unwrap_err()
-        .contains("cylinder chord budget"));
+        assert!(
+            render_exact_bodies(
+                &[&c],
+                ExactRasterOptions {
+                    chord_tolerance: 1e-6,
+                    ..opts
+                }
+            )
+            .unwrap_err()
+            .contains("cylinder chord budget")
+        );
         let boxes = (0..32)
             .map(|i| box_at(&format!("b{i:02}"), Vec3::zero(), [1.; 3]))
             .collect::<Vec<_>>();
         let refs = boxes.iter().collect::<Vec<_>>();
-        assert!(render_exact_bodies(
-            &refs,
-            ExactRasterOptions {
-                width: 2048,
-                height: 2048,
-                ..opts
-            }
-        )
-        .unwrap_err()
-        .contains("projected triangle raster budget"));
+        assert!(
+            render_exact_bodies(
+                &refs,
+                ExactRasterOptions {
+                    width: 2048,
+                    height: 2048,
+                    ..opts
+                }
+            )
+            .unwrap_err()
+            .contains("projected triangle raster budget")
+        );
     }
     #[test]
     fn translated_occurrences_occlude_on_each_iso_pixel_not_by_input_order() {
@@ -1535,7 +1738,7 @@ mod tests {
     #[test]
     fn native_annular_display_keeps_true_hole_and_bounded_requested_tolerance() {
         use tomo_nurbs::brep::v2::sweep_extrude::{
-            create_extrude_profile, PlanarProfile, ProfileSegment,
+            PlanarProfile, ProfileSegment, create_extrude_profile,
         };
         let ring = |radius| {
             vec![ProfileSegment::Arc {
@@ -1597,7 +1800,7 @@ mod tests {
     fn rounded_profile_display_keeps_native_arc_corners_and_shaft() {
         use std::f64::consts::{FRAC_PI_2, PI};
         use tomo_nurbs::brep::v2::sweep_extrude::{
-            create_extrude_profile, PlanarProfile, ProfileSegment,
+            PlanarProfile, ProfileSegment, create_extrude_profile,
         };
         let line = |start, end| ProfileSegment::Line { start, end };
         let arc = |center, start_angle, sweep_angle| ProfileSegment::Arc {
@@ -1686,9 +1889,11 @@ mod tests {
         assert_eq!(png.png, render_exact_bodies(&[&body], o).unwrap().png);
         assert_eq!(serde_json::to_vec(&body).unwrap(), raw);
         o.chord_tolerance = 1e-6;
-        assert!(render_exact_bodies(&[&body], o)
-            .unwrap_err()
-            .contains("budget"));
+        assert!(
+            render_exact_bodies(&[&body], o)
+                .unwrap_err()
+                .contains("budget")
+        );
 
         // A genuine capsule has the same six-face/twelve-edge count as a
         // canonical annulus but has planar side faces, not four annular bands.

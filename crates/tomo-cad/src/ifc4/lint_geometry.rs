@@ -18,6 +18,10 @@ pub struct LintGeometry {
     /// are subtracted. This is never advertised as the host's net quantity.
     pub volume_basis: &'static str,
     pub bbox_basis: &'static str,
+    /// Present for a strictly admitted factorized logical product; counts
+    /// every actual native occurrence (not unique shared definitions).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_part_count: Option<usize>,
 }
 fn issue(
     issues: &mut Vec<LintIssue>,
@@ -255,13 +259,112 @@ fn invalid_sweep(d: &SpfDocument, item: usize) -> bool {
 
 /// Called only for material-bearing products or opening cutters. The root
 /// audits genuinely bodyless decomposition parents through their members.
+/// Inspect nested actual mapped material items as well as direct source
+/// geometry. Shared leaf references across distinct occurrence paths remain
+/// valid; cycles/duplicates in a single representation cannot certify a body.
+fn invalid_material_item(
+    d: &SpfDocument,
+    i: usize,
+    item: &super::read_spf::SpfRow,
+    length_factor: Option<f64>,
+    stack: &mut BTreeSet<usize>,
+    checked: &mut BTreeSet<usize>,
+    depth: usize,
+) -> Option<&'static str> {
+    match item.keyword.as_str() {
+        "IFCFACETEDBREP" => match faceted_shell(d, i, length_factor) {
+            ShellEvidence::Open => Some("non_closed_body"),
+            ShellEvidence::Zero => Some("zero_volume_body"),
+            ShellEvidence::Invalid => Some("invalid_body_orientation"),
+            _ => None,
+        },
+        "IFCEXTRUDEDAREASOLID" if invalid_sweep(d, i) => Some("invalid_swept_body"),
+        "IFCCSGSOLID"
+            if item
+                .args
+                .first()
+                .and_then(rf)
+                .and_then(|n| d.rows.get(&n))
+                .is_some_and(|primitive| {
+                    primitive.keyword == "IFCSPHERE"
+                        && primitive.args.get(1).and_then(num).is_none_or(|r| r <= 0.)
+                        || primitive.keyword == "IFCBLOCK"
+                            && (primitive.args.len() != 4
+                                || primitive.args[1..]
+                                    .iter()
+                                    .any(|v| num(v).is_none_or(|n| n <= 0.)))
+                }) =>
+        {
+            Some("zero_volume_body")
+        }
+        "IFCOPENSHELL" | "IFCPOLYLINE" | "IFCCARTESIANPOINT" | "IFCBOUNDINGBOX" => {
+            Some("body_not_solid")
+        }
+        "IFCMAPPEDITEM" => {
+            let result = (|| {
+                let map = d.rows.get(&rf(item.args.first()?)?)?;
+                if map.keyword != "IFCREPRESENTATIONMAP" || map.args.len() != 2 {
+                    return Some("invalid_representation");
+                }
+                let shape_id = rf(&map.args[1])?;
+                let shape = d.rows.get(&shape_id)?;
+                if shape.keyword != "IFCSHAPEREPRESENTATION" || shape.args.len() != 4 {
+                    return Some("invalid_representation");
+                }
+                let Some(items) = list(&shape.args[3]) else {
+                    return Some("invalid_representation");
+                };
+                if items.is_empty() {
+                    return Some("missing_body");
+                }
+                if depth >= 32 {
+                    return None;
+                }
+                if !stack.insert(shape_id) {
+                    return Some("invalid_representation");
+                }
+                if !checked.insert(shape_id) {
+                    stack.remove(&shape_id);
+                    return None;
+                }
+                let mut seen = BTreeSet::new();
+                let mut issue = None;
+                for child in items {
+                    let Some(id) = rf(child) else {
+                        issue = Some("invalid_representation");
+                        break;
+                    };
+                    if !seen.insert(id) {
+                        issue = Some("invalid_representation");
+                        break;
+                    }
+                    let Some(row) = d.rows.get(&id) else {
+                        issue = Some("invalid_representation");
+                        break;
+                    };
+                    if let Some(code) =
+                        invalid_material_item(d, id, row, length_factor, stack, checked, depth + 1)
+                    {
+                        issue = Some(code);
+                        break;
+                    }
+                }
+                stack.remove(&shape_id);
+                issue
+            })();
+            result
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn check_geometry(
     d: &SpfDocument,
     product: usize,
     length_factor: Option<f64>,
     frame: Option<Plane>,
     contexts: &BTreeSet<usize>,
-    angle_factor:Option<f64>,
+    angle_factor: Option<f64>,
     issues: &mut Vec<LintIssue>,
 ) -> Option<LintGeometry> {
     let p = d.rows.get(&product)?;
@@ -360,6 +463,8 @@ pub(super) fn check_geometry(
                 "Body item list is empty",
             );
         }
+        let mut seen_items = BTreeSet::new();
+        let mut checked_mapped_shapes = BTreeSet::new();
         for item in items {
             let Some((i, item)) = rf(item).and_then(|n| d.rows.get(&n).map(|r| (n, r))) else {
                 invalid = true;
@@ -372,37 +477,26 @@ pub(super) fn check_geometry(
                 );
                 continue;
             };
-            let code = match item.keyword.as_str() {
-                "IFCFACETEDBREP" => match faceted_shell(d, i, length_factor) {
-                    ShellEvidence::Open => Some("non_closed_body"),
-                    ShellEvidence::Zero => Some("zero_volume_body"),
-                    ShellEvidence::Invalid => Some("invalid_body_orientation"),
-                    _ => None,
-                },
-                "IFCEXTRUDEDAREASOLID" if invalid_sweep(d, i) => Some("invalid_swept_body"),
-                "IFCCSGSOLID"
-                    if item
-                        .args
-                        .first()
-                        .and_then(rf)
-                        .and_then(|n| d.rows.get(&n))
-                        .is_some_and(|primitive| {
-                            primitive.keyword == "IFCSPHERE"
-                                && primitive.args.get(1).and_then(num).is_none_or(|r| r <= 0.)
-                                || primitive.keyword == "IFCBLOCK"
-                                    && (primitive.args.len() != 4
-                                        || primitive.args[1..]
-                                            .iter()
-                                            .any(|v| num(v).is_none_or(|n| n <= 0.)))
-                        }) =>
-                {
-                    Some("zero_volume_body")
-                }
-                "IFCOPENSHELL" | "IFCPOLYLINE" | "IFCCARTESIANPOINT" | "IFCBOUNDINGBOX" => {
-                    Some("body_not_solid")
-                }
-                _ => None,
-            };
+            if !seen_items.insert(i) {
+                invalid = true;
+                issue(
+                    issues,
+                    Severity::Invalid,
+                    "invalid_representation",
+                    product,
+                    format!("Body repeats source material item #{i}"),
+                );
+                continue;
+            }
+            let code = invalid_material_item(
+                d,
+                i,
+                item,
+                length_factor,
+                &mut BTreeSet::from([shape_id]),
+                &mut checked_mapped_shapes,
+                0,
+            );
             if let Some(code) = code {
                 invalid = true;
                 issue(
@@ -478,6 +572,7 @@ pub(super) fn check_geometry(
                         bbox_m: bbox,
                         volume_basis: "represented_body_before_separate_openings",
                         bbox_basis,
+                        native_part_count: None,
                     });
                 }
                 issue(

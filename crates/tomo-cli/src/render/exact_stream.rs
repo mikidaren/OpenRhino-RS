@@ -1,0 +1,488 @@
+//! Bounded native assembly display partitions. Every occurrence is admitted
+//! and tessellated by the existing exact kernel. One global camera and one
+//! shared frame-depth buffer make batch boundaries invisible, including ties
+//! in the original stable body/triangle order. CAD rails are tested against
+//! the complete surface depth, not the depth of their own partition.
+use super::*;
+use std::ops::Range;
+
+// Independent aggregate accounting limits bound the repeated display work;
+// the existing working-set bounds remain enforced on every partition.
+const MAX_ASSEMBLY_TRIANGLES: usize = 4_000_000;
+const MAX_ASSEMBLY_POSITIONS: usize = 8_000_000;
+const MAX_ASSEMBLY_RAILS: usize = 8_000_000;
+const MAX_ASSEMBLY_RING_WORK: usize = 128_000_000;
+
+struct Partition {
+    range: Range<usize>,
+    budget: Admission,
+}
+struct Plan {
+    admissions: Vec<Admission>,
+    partitions: Vec<Partition>,
+    origin: Vec3,
+    requested_max: usize,
+}
+impl Plan {
+    fn new(rows: &[DisplayBody<'_>], tol: f64, max_batch_bodies: usize) -> CliResult<Self> {
+        if !(1..=MAX_RENDER_ASSEMBLY_BODIES).contains(&rows.len()) {
+            return Err(bad(&format!(
+                "expected 1..={MAX_RENDER_ASSEMBLY_BODIES} visible native display bodies"
+            )));
+        }
+        if !(1..=MAX_RENDER_ASSEMBLY_BODIES).contains(&max_batch_bodies) {
+            return Err(bad(&format!(
+                "assembly batch bodies must be 1..={MAX_RENDER_ASSEMBLY_BODIES}"
+            )));
+        }
+        let mut admissions = reserve(rows.len())?;
+        let mut partitions = Vec::new();
+        let mut budget = Admission::default();
+        let mut total = Admission::default();
+        let mut start = 0;
+        for (i, row) in rows.iter().enumerate() {
+            let next = admitted(row.body, tol)?;
+            next.check()
+                .map_err(|reason| format!("{} (body {})", reason, row.body.id.0))?;
+            total = total.sum(next)?;
+            for (dimension, actual, limit) in [
+                ("triangles", total.triangles, MAX_ASSEMBLY_TRIANGLES),
+                ("points", total.points, MAX_ASSEMBLY_POSITIONS),
+                ("wire_segments", total.wire_segments, MAX_ASSEMBLY_RAILS),
+                ("ring_work", total.ring_work, MAX_ASSEMBLY_RING_WORK),
+            ] {
+                if actual > limit {
+                    return Err(bad(&format!(
+                        "assembly display geometry budget exceeded: {dimension}={actual} limit={limit}"
+                    )));
+                }
+            }
+            if i > start && (i - start >= max_batch_bodies || budget.sum(next)?.check().is_err()) {
+                partitions.push(Partition {
+                    range: start..i,
+                    budget,
+                });
+                start = i;
+                budget = Admission::default();
+            }
+            budget.add(next)?;
+            admissions.push(next);
+        }
+        partitions.push(Partition {
+            range: start..rows.len(),
+            budget,
+        });
+        let first = rows[0];
+        let origin = add3(first.body.placement.frame().origin, first.translation, tol)?;
+        Ok(Self {
+            admissions,
+            partitions,
+            origin,
+            requested_max: max_batch_bodies,
+        })
+    }
+    fn display(
+        &self,
+        rows: &[DisplayBody<'_>],
+        partition: &Partition,
+        tol: f64,
+    ) -> CliResult<Display> {
+        let r = partition.range.clone();
+        display_planned_rows(
+            &rows[r.clone()],
+            &self.admissions[r],
+            tol,
+            self.origin,
+            partition.range.start,
+        )
+    }
+    fn receipt(
+        &self,
+        triangles: usize,
+        rails: usize,
+        passes: usize,
+        cached_rails: bool,
+    ) -> serde_json::Value {
+        let mut peak = Admission::default();
+        let mut max_bodies = 0;
+        for p in &self.partitions {
+            let b = p.budget;
+            peak.triangles = peak.triangles.max(b.triangles);
+            peak.points = peak.points.max(b.points);
+            peak.wire_segments = peak.wire_segments.max(b.wire_segments);
+            peak.ring_work = peak.ring_work.max(b.ring_work);
+            max_bodies = max_bodies.max(p.range.len());
+        }
+        serde_json::json!({
+            "schema":"tomo.render-assembly-partition/1",
+            "body_count":self.admissions.len(),
+            "partition_count":self.partitions.len(),
+            "requested_max_batch_bodies":self.requested_max,
+            "max_bodies_per_partition":max_bodies,
+            "peak_admitted_triangles":peak.triangles,
+            "peak_admitted_points":peak.points,
+            "peak_admitted_wire_segments":peak.wire_segments,
+            "peak_admitted_ring_work":peak.ring_work,
+            "total_triangles":triangles,
+            "total_semantic_rails":rails,
+            "native_display_passes":passes,
+            "bounded_rail_cache":cached_rails,
+            "raster_visit_budget_limit":MAX_ASSEMBLY_PIXEL_VISITS,
+            "camera_fit":"whole_model_actual_display_vertices",
+            "depth_composition":"shared_global_depth",
+            "edge_composition":"after_all_triangle_depth"
+        })
+    }
+}
+
+fn fit(rows: &[DisplayBody<'_>], plan: &Plan, o: ExactRasterOptions) -> CliResult<Vec<View>> {
+    let ground = if o.view == ExactView::Ground {
+        let mut bounds = DisplayBounds::new();
+        for partition in &plan.partitions {
+            let d = plan.display(rows, partition, o.chord_tolerance)?;
+            for p in &d.points {
+                bounds.observe(p.p);
+            }
+        }
+        Some(bounds)
+    } else {
+        None
+    };
+    let mut fits = render_panels(o)
+        .into_iter()
+        .map(|p| ViewFit::new(p, ground.as_ref()))
+        .collect::<Vec<_>>();
+    for partition in &plan.partitions {
+        let d = plan.display(rows, partition, o.chord_tolerance)?;
+        for p in &d.points {
+            for fit in &mut fits {
+                fit.observe(p.p)?;
+            }
+        }
+    }
+    fits.into_iter().map(|f| f.finish(false)).collect()
+}
+
+pub(super) fn render_rows(
+    rows: &[DisplayBody<'_>],
+    o: ExactRasterOptions,
+    n: usize,
+    max_batch_bodies: usize,
+) -> CliResult<ExactRaster> {
+    render_rows_with_rail_limit(rows, o, n, max_batch_bodies, MAX_RAIL_SEGMENTS)
+}
+fn render_rows_with_rail_limit(
+    rows: &[DisplayBody<'_>],
+    o: ExactRasterOptions,
+    n: usize,
+    max_batch_bodies: usize,
+    max_cached_rails: usize,
+) -> CliResult<ExactRaster> {
+    let plan = Plan::new(rows, o.chord_tolerance, max_batch_bodies)?;
+    if plan.partitions.len() == 1 {
+        // Preserve the exact one-shot path for small assemblies: no repeat
+        // tessellation, identical camera and painter arithmetic.
+        let d = plan.display(rows, &plan.partitions[0], o.chord_tolerance)?;
+        let panels = views(o, &d)?;
+        let mut visited = 0;
+        work_into(&panels, &d, &mut visited, MAX_ASSEMBLY_PIXEL_VISITS)?;
+        let mut frame = reserve(n)?;
+        frame.resize(n, o.background.rgb());
+        let mut depth = reserve(n)?;
+        depth.resize(n, f64::NEG_INFINITY);
+        let image = paint(&d, &panels, o, frame, depth)?;
+        let meta = plan.receipt(
+            d.triangles.len(),
+            d.rails.len(),
+            1,
+            o.style == ExactStyle::Edges,
+        );
+        return raster_result(
+            o,
+            &panels,
+            plan.origin,
+            d.triangles.len(),
+            d.rails.len(),
+            visited,
+            image,
+            Some(meta),
+        );
+    }
+    // Establish the same camera from actual tessellated native points over
+    // the complete body inventory before painting any partition.
+    let panels = fit(rows, &plan, o)?;
+    let mut frame = reserve(n)?;
+    frame.resize(n, o.background.rgb());
+    let mut depth = reserve(n)?;
+    depth.resize(n, f64::NEG_INFINITY);
+    let (mut triangles, mut rails, mut visits) = (0_usize, 0_usize, 0_u64);
+    // The common architectural case avoids a third native pass using a
+    // bounded rail-only cache. If it would exceed the working-set limit
+    // discard the entire cache and stream ALL rails in a final bounded pass.
+    let mut rail_cache = (o.style == ExactStyle::Edges).then(Vec::<[Vec3; 2]>::new);
+    for partition in &plan.partitions {
+        let d = plan.display(rows, partition, o.chord_tolerance)?;
+        triangles += d.triangles.len();
+        rails += d.rails.len();
+        work_into(&panels, &d, &mut visits, MAX_ASSEMBLY_PIXEL_VISITS)?;
+        for view in &panels {
+            paint_surfaces(&d, view, o, &mut frame, &mut depth)?;
+        }
+        if let Some(cache) = rail_cache.as_mut() {
+            if cache.len() + d.rails.len() > max_cached_rails {
+                rail_cache = None;
+            } else {
+                cache
+                    .try_reserve_exact(d.rails.len())
+                    .map_err(|_| bad("assembly bounded rail cache allocation budget"))?;
+                cache.extend_from_slice(&d.rails);
+            }
+        }
+    }
+    let mut passes = if o.view == ExactView::Ground { 3 } else { 2 };
+    let cached_rails = rail_cache.is_some();
+    if o.style == ExactStyle::Edges {
+        if let Some(cache) = rail_cache {
+            for view in &panels {
+                paint_rails(&cache, false, view, o, &mut frame, &depth);
+            }
+        } else {
+            passes += 1;
+            for partition in &plan.partitions {
+                let d = plan.display(rows, partition, o.chord_tolerance)?;
+                for view in &panels {
+                    paint_rails(&d.rails, false, view, o, &mut frame, &depth);
+                }
+            }
+        }
+    }
+    finish_labels(&mut frame, &panels, o);
+    let meta = plan.receipt(triangles, rails, passes, cached_rails);
+    raster_result(
+        o,
+        &panels,
+        plan.origin,
+        triangles,
+        rails,
+        visits,
+        frame,
+        Some(meta),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tomo_geom::Plane;
+    use tomo_nurbs::brep::v2::{BodyId, primitives::create_box};
+
+    fn box_at(id: &str, origin: Vec3) -> BrepBodyV2 {
+        create_box(
+            BodyId(id.into()),
+            RigidPlacement::try_from(Plane {
+                origin,
+                ..Plane::xy()
+            })
+            .unwrap(),
+            1.,
+            1.5,
+            2.,
+        )
+        .unwrap()
+    }
+    fn opts(view: ExactView, style: ExactStyle) -> ExactRasterOptions {
+        ExactRasterOptions {
+            width: 320,
+            height: 240,
+            view,
+            chord_tolerance: 0.001,
+            background: Bg::Light,
+            style,
+        }
+    }
+    #[test]
+    fn real_native_global_camera_depth_and_rails_are_partition_invariant() {
+        let boxes = [
+            box_at("a", Vec3::new(1., -1., 0.)),
+            box_at("b", Vec3::new(1.5, -1.5, 0.5)),
+            box_at("c", Vec3::new(9., -3., 4.)),
+            box_at("d", Vec3::new(-7., 2., 0.)),
+            box_at("e", Vec3::new(1., -1., 0.)),
+        ];
+        let refs = boxes.iter().rev().collect::<Vec<_>>();
+        for view in [
+            ExactView::Iso,
+            ExactView::Quad,
+            ExactView::Top,
+            ExactView::Ground,
+        ] {
+            for style in [ExactStyle::Edges, ExactStyle::Shaded] {
+                let o = opts(view, style);
+                let legacy = render_exact_bodies(&refs, o).unwrap();
+                let single = render_exact_assembly_with_batch_limit(&refs, o, 5).unwrap();
+                let streamed = render_exact_assembly_with_batch_limit(&refs, o, 1).unwrap();
+                assert_eq!(legacy.png, single.png, "{view:?} {style:?}");
+                assert_eq!(legacy.png, streamed.png, "{view:?} {style:?}");
+                assert_eq!(
+                    legacy.orthographic_projection,
+                    streamed.orthographic_projection
+                );
+                assert_eq!(legacy.camera, streamed.camera);
+                assert_eq!(legacy.triangle_count, streamed.triangle_count);
+                assert_eq!(legacy.edge_segment_count, streamed.edge_segment_count);
+                assert_eq!(
+                    legacy.projection_visit_budget,
+                    streamed.projection_visit_budget
+                );
+                let receipt = streamed.assembly_partition.unwrap();
+                assert_eq!(receipt["partition_count"], 5);
+                assert_eq!(receipt["body_count"], 5);
+                assert_eq!(receipt["max_bodies_per_partition"], 1);
+                assert!(receipt["total_semantic_rails"].as_u64().unwrap() > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_rail_cache_fallback_keeps_every_real_occurrence_and_depth() {
+        let definition = box_at("shared", Vec3::new(0., 0., 0.));
+        let rows = [
+            DisplayBody {
+                body: &definition,
+                translation: Vec3::new(2., 0., 0.),
+                color: Some([201, 12, 40]),
+            },
+            DisplayBody {
+                body: &definition,
+                translation: Vec3::new(2.5, -1., 0.5),
+                color: Some([13, 190, 70]),
+            },
+            DisplayBody {
+                body: &definition,
+                translation: Vec3::new(-5., 3., 0.5),
+                color: Some([20, 30, 210]),
+            },
+        ];
+        let o = opts(ExactView::Quad, ExactStyle::Edges);
+        let n = pixels(o).unwrap();
+        let legacy =
+            render_display(display_rows(&rows, o.chord_tolerance, 3).unwrap(), o, n).unwrap();
+        let cached = render_rows(&rows, o, n, 1).unwrap();
+        let fallback = render_rows_with_rail_limit(&rows, o, n, 1, 0).unwrap();
+        assert_eq!(legacy.png, cached.png);
+        assert_eq!(legacy.png, fallback.png);
+        assert_eq!(legacy.edge_segment_count, fallback.edge_segment_count);
+        assert_eq!(
+            fallback.assembly_partition.as_ref().unwrap()["bounded_rail_cache"],
+            false
+        );
+        assert_eq!(
+            fallback.assembly_partition.unwrap()["native_display_passes"],
+            3
+        );
+    }
+
+    #[test]
+    fn native_assembly_exceeds_old_body_cap_without_invented_geometry() {
+        let count = 4097;
+        let boxes = (0..count)
+            .map(|i| {
+                box_at(
+                    &format!("box-{i:05}"),
+                    Vec3::new((i % 79) as f64 * 2., (i / 79) as f64 * 2., 0.),
+                )
+            })
+            .collect::<Vec<_>>();
+        let refs = boxes.iter().collect::<Vec<_>>();
+        let o = opts(ExactView::Quad, ExactStyle::Shaded);
+        let raster = render_exact_assembly_with_batch_limit(&refs, o, 1024).unwrap();
+        assert_eq!(raster.triangle_count, 12 * count);
+        let receipt = raster.assembly_partition.unwrap();
+        assert_eq!(receipt["body_count"], count);
+        assert_eq!(receipt["partition_count"], 5);
+        assert_eq!(receipt["total_semantic_rails"], 12 * count);
+        assert_eq!(receipt["depth_composition"], "shared_global_depth");
+        assert!(raster.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn native_admission_distinguishes_each_working_set_dimension() {
+        for (value, name, limit) in [
+            (
+                Admission {
+                    triangles: MAX_TRIANGLES + 1,
+                    ..Default::default()
+                },
+                "triangles",
+                MAX_TRIANGLES,
+            ),
+            (
+                Admission {
+                    points: MAX_POSITIONS + 1,
+                    ..Default::default()
+                },
+                "points",
+                MAX_POSITIONS,
+            ),
+            (
+                Admission {
+                    wire_segments: MAX_RAIL_SEGMENTS + 1,
+                    ..Default::default()
+                },
+                "wire_segments",
+                MAX_RAIL_SEGMENTS,
+            ),
+            (
+                Admission {
+                    ring_work: MAX_PLANAR_RING_WORK + 1,
+                    ..Default::default()
+                },
+                "ring_work",
+                MAX_PLANAR_RING_WORK,
+            ),
+        ] {
+            let error = value.check().unwrap_err();
+            assert!(
+                error.contains(&format!("{name}={} limit={limit}", limit + 1)),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn admission_numeric_sum_preserves_single_body_carrier_flags() {
+        let mut budget = Admission {
+            arc_profile: true,
+            ..Default::default()
+        };
+        budget
+            .add(Admission {
+                triangles: 17,
+                points: 21,
+                annulus: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(budget.arc_profile, "native arc-profile flag lost");
+        assert!(
+            !budget.annulus,
+            "source flags must not cross body boundaries"
+        );
+        assert_eq!(budget.triangles, 17);
+        assert_eq!(budget.points, 21);
+    }
+
+    #[test]
+    fn source_topology_diagnostics_report_actual_numeric_counts() {
+        // A valid body as the source shape. Deliberately exceed the source
+        // table budget before the validator sees the malformed expansion.
+        let mut b = box_at("source", Vec3::new(0., 0., 0.));
+        b.faces.resize(257, b.faces[0].clone());
+        let err = admitted(&b, 0.01).unwrap_err();
+        assert!(err.contains("faces=257 limit=256"), "{err}");
+        let mut b = box_at("source", Vec3::new(0., 0., 0.));
+        b.edges.resize(4097, b.edges[0].clone());
+        let err = admitted(&b, 0.01).unwrap_err();
+        assert!(err.contains("edges=4097 limit=4096"), "{err}");
+    }
+}

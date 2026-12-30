@@ -555,8 +555,9 @@ pub(crate) fn run_shadow(args: &[String]) -> CliResult<Value> {
 pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     use crate::render::{
         exact::{
-            render_exact_assembly, render_exact_bodies, render_exact_curves, ExactRasterOptions,
-            ExactStyle, ExactView,
+            render_exact_assembly, render_exact_assembly_with_batch_limit, render_exact_bodies,
+            render_exact_curves,
+            ExactRasterOptions, ExactStyle, ExactView,
         },
         Bg,
     };
@@ -571,9 +572,10 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             "--chord-m",
             "--bg",
             "--style",
+            "--assembly-batch-bodies",
         ],
         &["--assembly-view"],
-        "render-exact <input> --out <new.png> [--views 4view|front|top|right|iso|low-iso|ground] [--style edges|shaded] [--assembly-view]",
+        "render-exact <input> --out <new.png> [--views 4view|front|top|right|iso|low-iso|ground] [--style edges|shaded] [--assembly-view] [--assembly-batch-bodies 1024]",
     )?;
     let output = Path::new(options.required("--out")?);
     if crate::scene::extension(output) != "png" {
@@ -607,6 +609,20 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     if assembly && options.format()? != InputFormat::Checkpoint {
         return Err("assembly view requires a native checkpoint".into());
     }
+    if !assembly && options.values.contains_key("--assembly-batch-bodies") {
+        return Err("--assembly-batch-bodies requires --assembly-view".into());
+    }
+    let batch_limit = options
+        .get("--assembly-batch-bodies", "1024")
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=crate::render::exact::MAX_RENDER_ASSEMBLY_BODIES).contains(n))
+        .ok_or_else(|| {
+            format!(
+                "--assembly-batch-bodies needs an integer from 1 to {}",
+                crate::render::exact::MAX_RENDER_ASSEMBLY_BODIES
+            )
+        })?;
     let bodies = if options.format()? == InputFormat::Checkpoint {
         let session = if assembly {
             crate::exact_io::load_selected_checkpoint(options.path)?
@@ -614,9 +630,16 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             crate::exact_io::flat_render_checkpoint(options.path).map_err(|e| e.to_string())?
         };
         if assembly && session.document_graph().is_some() {
-            let (raster, inventory) = crate::render::exact::render_document_assembly(&session, ro)?;
+            let (raster, inventory) = if options.flag("--assembly-batch-bodies") {
+                crate::render::exact::render_document_assembly_with_batch_limit(&session, ro, batch_limit)?
+            } else {
+                crate::render::exact::render_document_assembly(&session, ro)?
+            };
             publish_new(output, &raster.png)?;
             let mut receipt = json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),"body_count":inventory.model_body_count+inventory.occurrence_body_count-inventory.hidden_body_count,"profile":"bounded_native_document_translation_assembly","assembly":inventory,"chord_tolerance_m":chord_tolerance,"triangle_count_for_display":raster.triangle_count,"edge_segment_count_for_display":raster.edge_segment_count,"raster_visit_budget_used":raster.projection_visit_budget,"gpu":false});
+            if let Some(partition) = raster.assembly_partition {
+                receipt["assembly_partition"] = partition;
+            }
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
@@ -670,20 +693,45 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             return Ok(receipt);
         }
         if assembly {
-            crate::exact_io::assembly_bodies(&session)
-        } else {
-            crate::exact_io::checkpoint_bodies(&session)
+            // Keep the authoritative session live and borrow its B-Reps. The
+            // renderer materializes only its bounded display partitions.
+            let references =
+                crate::exact_io::assembly_bodies(&session).map_err(|e| e.to_string())?;
+            let raster = if options.flag("--assembly-batch-bodies") {
+                render_exact_assembly_with_batch_limit(&references, ro, batch_limit)?
+            } else {
+                render_exact_assembly(&references, ro)?
+            };
+            publish_new(output, &raster.png)?;
+            let mut receipt = json!({
+                "ok":true, "command":"render-exact", "out":output,
+                "views":view.name(), "width":width, "height":height, "bytes":raster.png.len(),
+                "body_count":references.len(), "chord_tolerance_m":chord_tolerance,
+                "triangle_count_for_display":raster.triangle_count,
+                "edge_segment_count_for_display":raster.edge_segment_count,
+                "raster_visit_budget_used":raster.projection_visit_budget,
+                "profile":"bounded_all_body_assembly", "gpu":false,
+            });
+            if let Some(partition) = raster.assembly_partition {
+                receipt["assembly_partition"] = partition;
+            }
+            if let Some(camera) = raster.camera {
+                receipt["camera"] = camera;
+            }
+            if let Some(projection) = raster.orthographic_projection {
+                receipt["orthographic_projection"] = projection;
+            }
+            if style == ExactStyle::Shaded {
+                receipt["display_style"] = json!("shaded");
+            }
+            return Ok(receipt);
         }
-        .map_err(|e| e.to_string())?
+        crate::exact_io::checkpoint_bodies(&session).map_err(|e| e.to_string())?
     } else {
         options.bodies()?
     };
     let references: Vec<_> = bodies.iter().collect();
-    let raster = if assembly {
-        render_exact_assembly(&references, ro)?
-    } else {
-        render_exact_bodies(&references, ro)?
-    };
+    let raster = render_exact_bodies(&references, ro)?;
     publish_new(output, &raster.png)?;
     let mut receipt = json!({
         "ok":true, "command":"render-exact", "out":output,
@@ -698,9 +746,6 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     }
     if let Some(projection) = raster.orthographic_projection {
         receipt["orthographic_projection"] = projection;
-    }
-    if assembly {
-        receipt["profile"] = json!("bounded_all_body_assembly");
     }
     if style == ExactStyle::Shaded {
         receipt["display_style"] = json!("shaded");
@@ -789,17 +834,23 @@ pub(crate) use native_3dm_cli::{run_export as run_3dm_export, run_import as run_
 
 #[path = "native_dwg_reference_cli.rs"]
 mod native_dwg_reference_cli;
-pub(crate) use native_dwg_reference_cli::{inspect as run_dwg_reference_inspect,import as run_dwg_reference_import,project as run_dwg_reference_project};
-#[path = "native_dxf_cli.rs"]
-mod native_dxf_cli;
+pub(crate) use native_dwg_reference_cli::{
+    import as run_dwg_reference_import, inspect as run_dwg_reference_inspect,
+    project as run_dwg_reference_project,
+};
 #[path = "dxf_architectural_cli.rs"]
 mod dxf_architectural_cli;
-pub(crate) use dxf_architectural_cli::{source_evidence as run_dxf_architectural_evidence,line_loops as run_dxf_line_loops,building_evidence as run_dxf_building_evidence};
+#[path = "native_dxf_cli.rs"]
+mod native_dxf_cli;
+pub(crate) use dxf_architectural_cli::{
+    building_evidence as run_dxf_building_evidence, line_loops as run_dxf_line_loops,
+    source_evidence as run_dxf_architectural_evidence,
+};
 pub(crate) use native_dxf_cli::{
     attributed_review as run_dxf_attributed_review, import as run_dxf_import,
     inspect as run_dxf_inspect, inspect_attributed_review as run_dxf_attributed_inspect,
-    source_audit as run_dxf_source_audit, label_locators as run_dxf_label_locators,
-    prepare_source_pages as run_dxf_prepare_source_pages,
+    label_locators as run_dxf_label_locators, prepare_source_pages as run_dxf_prepare_source_pages,
+    source_audit as run_dxf_source_audit,
 };
 
 pub(crate) fn run_3dm_metadata(args: &[String]) -> CliResult<Value> {
@@ -948,11 +999,13 @@ pub(crate) fn run_3dm_occurrences(args: &[String]) -> CliResult<Value> {
     }
     let root = DocumentIdV2(a.required("--root")?.into());
     let out = if a.get("--factorized", "false") == "true" {
-        let leaves = session.resolve_document_occurrence_factors(&root, limit)
+        let leaves = session
+            .resolve_document_occurrence_factors(&root, limit)
             .map_err(|e| e.to_string())?;
         json!({"inspection_only":true,"revision":revision,"leaves":leaves,"representation":"factorized_metre_affine_chain","source_omissions":session.document_graph().map(|g|&g.source_omissions)})
     } else {
-        let leaves = session.resolve_document_occurrence_leaves(&root, limit)
+        let leaves = session
+            .resolve_document_occurrence_leaves(&root, limit)
             .map_err(|e| e.to_string())?;
         json!({"inspection_only":true,"revision":revision,"leaves":leaves,"source_omissions":session.document_graph().map(|g|&g.source_omissions)})
     };

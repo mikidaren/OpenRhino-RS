@@ -113,8 +113,13 @@ fn leaves(
     }
     match txt(&a[2])?.as_str() {
         "MappedRepresentation" => {
+            let mut unique = BTreeSet::new();
             for item in list(&a[3])? {
-                let x = row(d, &mut local, rf(item)?, "IFCMAPPEDITEM", 2)?;
+                let item_id = rf(item)?;
+                if !unique.insert(item_id) {
+                    return Err(Ifc4Error::Invalid("duplicate mapped representation item"));
+                }
+                let x = row(d, &mut local, item_id, "IFCMAPPEDITEM", 2)?;
                 let m = row(d, &mut local, rf(&x[0])?, "IFCREPRESENTATIONMAP", 2)?;
                 // The supported authored exchange uses identity mapping origin
                 // and true unit-scale signed-cardinal transformation factors.
@@ -185,6 +190,7 @@ fn actual_opening_relations(
     ctx: usize,
     shapes: &BTreeMap<String, Vec<(usize, Vec<Plane>)>>,
     bodies: &BTreeMap<usize, BrepBodyV2>,
+    containment: &BTreeMap<usize, usize>,
     used: &mut BTreeSet<usize>,
 ) -> R<(
     Vec<FactorizedIfcOpening>,
@@ -295,7 +301,14 @@ fn actual_opening_relations(
         let (rel, host_id) = voids.remove(&id).ok_or_else(bad)?;
         let host = d.rows.get(&host_id).ok_or_else(bad)?;
         if host.keyword != "IFCWALL" || !ancestor(d, place, rf(&host.args[5])?)? {
-            return Err(unsupported_factorized());
+            return Err(Ifc4Error::Invalid(
+                "actual logical opening placement does not belong to its wall host",
+            ));
+        }
+        if containment.contains_key(&id) {
+            return Err(Ifc4Error::Invalid(
+                "actual opening has direct spatial containment",
+            ));
         }
         let host_guid = material(host_id, &mut proof_bodies, &mut groups, &mut factors)?;
         let placer = placement_chain(d, place, used)?;
@@ -345,7 +358,16 @@ fn actual_opening_relations(
                 || !ancestor(d, rf(&fill.args[5])?, place)?
                 || !linked_fills.insert(fill_id)
             {
-                return Err(unsupported_factorized());
+                return Err(Ifc4Error::Invalid(
+                    "actual logical filling placement or relationship invalid",
+                ));
+            }
+            if containment.get(&host_id).is_none()
+                || containment.get(&fill_id) != containment.get(&host_id)
+            {
+                return Err(Ifc4Error::Invalid(
+                    "actual filling and its wall host have different spatial containment",
+                ));
             }
             (
                 Some(material(
@@ -494,6 +516,15 @@ fn instance(
 /// relation is silently dropped; a separate semantic receipt binds the
 /// original logical GUID/storey/class to actual native root and part paths.
 pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
+    read_factorized_ifc_with(text, |document, _| Ok(document))
+}
+
+/// Shared strict native admission path; lint receives the already decoded
+/// B-Reps only after native document creation and strict cold readback.
+fn read_factorized_ifc_with<T>(
+    text: &str,
+    finish: impl FnOnce(FactorizedIfcDocument, &BTreeMap<usize, BrepBodyV2>) -> R<T>,
+) -> R<T> {
     let d = parse_spf(text)?;
     let mut normalized = d.clone();
     let mut n = *d.rows.keys().next_back().ok_or_else(bad)?;
@@ -646,7 +677,7 @@ pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
         }
     }
     let (openings, opening_net_proofs) =
-        actual_opening_relations(&d, *ctx, &shapes, &bodies, &mut used)?;
+        actual_opening_relations(&d, *ctx, &shapes, &bodies, &containment, &mut used)?;
     // Own factorized writer can retain unused old placement records. Decode
     // each actual orphan placement and its ancestry; never ignore geometry,
     // products, properties or relationships outside the admitted subset.
@@ -813,14 +844,152 @@ pub fn read_factorized_ifc_document(text: &str) -> R<FactorizedIfcDocument> {
     {
         return Err(bad());
     }
-    Ok(FactorizedIfcDocument {
-        checkpoint,
-        revision: cold.revision(),
-        semantic_source_model: semantic.model,
-        products,
-        leaf_body_count: bodies.len(),
-        openings,
-        opening_net_proofs,
+    finish(
+        FactorizedIfcDocument {
+            checkpoint,
+            revision: cold.revision(),
+            semantic_source_model: semantic.model,
+            products,
+            leaf_body_count: bodies.len(),
+            openings,
+            opening_net_proofs,
+        },
+        &bodies,
+    )
+}
+
+/// Independent lint witness from exactly the same admitted native source.
+/// Signed-cardinal factors map actual native analytic bounds by a permutation
+/// of axes; for spline lower/upper envelopes preserve their certified status.
+pub(in crate::ifc4) fn read_factorized_lint_geometry(
+    text: &str,
+) -> R<BTreeMap<String, super::super::lint_geometry::LintGeometry>> {
+    use super::super::lint_geometry::LintGeometry;
+    use tomo_nurbs::brep::v2::measure;
+    // Reuse native local measurements for each shared leaf. Source occurrence
+    // factors are applied individually, retaining every real part.
+    fn local(body: &BrepBodyV2) -> Option<(f64, [[f64; 3]; 2], bool)> {
+        let point = |v: Vec3| [v.x, v.y, v.z];
+        let result = measure::measure_with_tolerance(body, 1e-9)
+            .ok()
+            .map(|m| (m.volume, [point(m.bounds.min), point(m.bounds.max)], true))
+            .or_else(|| {
+                let volume = measure::volume_centroid(body, 1e-9).ok()?.volume;
+                let bounds = measure::spline_bounds(body, 1e-9, 1e-6).ok()?;
+                Some((volume, [bounds.min_lo, bounds.max_hi], false))
+            })?;
+        (result.0.is_finite() && result.0 > 0. && result.1.iter().flatten().all(|x| x.is_finite()))
+            .then_some(result)
+    }
+    fn transformed(bounds: [[f64; 3]; 2], factors: &[Plane]) -> Option<[[f64; 3]; 2]> {
+        let mut result = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        for corner in 0..8 {
+            let mut p = Vec3::new(
+                bounds[(corner & 1 != 0) as usize][0],
+                bounds[(corner & 2 != 0) as usize][1],
+                bounds[(corner & 4 != 0) as usize][2],
+            );
+            for f in factors.iter().rev() {
+                checked_frame(*f).ok()?;
+                p = f.origin + f.x_axis * p.x + f.y_axis * p.y + f.normal * p.z;
+            }
+            for (axis, value) in [p.x, p.y, p.z].into_iter().enumerate() {
+                if !value.is_finite() {
+                    return None;
+                }
+                result[0][axis] = result[0][axis].min(value);
+                result[1][axis] = result[1][axis].max(value);
+            }
+        }
+        Some(result)
+    }
+    read_factorized_ifc_with(text, |document, bodies| {
+        let mut result = BTreeMap::new();
+        let local_measures = bodies
+            .iter()
+            .map(|(rep, body)| (*rep, local(body)))
+            .collect::<BTreeMap<_, _>>();
+        let proofs = document
+            .opening_net_proofs
+            .iter()
+            .map(|p| (p.host_product_uuid.as_str(), p))
+            .collect::<BTreeMap<_, _>>();
+        for product in &document.products {
+            // Already-cut wall geometry is NET. Proof independently checks
+            // host cells + actual opening cutters partition gross material.
+            if let Some(proof) = proofs.get(product.native_root_id.0.as_str()) {
+                if proof.actual_host_parts != product.parts.len() {
+                    return Err(bad());
+                }
+                result.insert(
+                    product.global_id.clone(),
+                    LintGeometry {
+                        volume_m3: proof.net_material_volume_m3,
+                        bbox_m: proof.net_material_bbox_m,
+                        volume_basis: "native_material_after_openings",
+                        bbox_basis: "native_analytic",
+                        native_part_count: Some(proof.actual_host_parts),
+                    },
+                );
+                continue;
+            }
+            let measured = (|| {
+                let mut volume = 0.;
+                let mut bbox = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+                let mut analytic = true;
+                for part in &product.parts {
+                    let (local_volume, bounds, exact) = local_measures
+                        .get(&part.source_shape_representation_row)
+                        .copied()
+                        .flatten()?;
+                    let world = transformed(bounds, &part.ordered_factors)?;
+                    volume += local_volume;
+                    analytic &= exact;
+                    for axis in 0..3 {
+                        bbox[0][axis] = bbox[0][axis].min(world[0][axis]);
+                        bbox[1][axis] = bbox[1][axis].max(world[1][axis]);
+                    }
+                }
+                if !volume.is_finite() || volume <= 0. || product.parts.is_empty() {
+                    return None;
+                }
+                Some(LintGeometry {
+                    volume_m3: volume,
+                    bbox_m: bbox,
+                    volume_basis: "native_factorized_material_part_sum",
+                    bbox_basis: if analytic {
+                        "native_analytic"
+                    } else {
+                        "certified_outer_envelope"
+                    },
+                    native_part_count: Some(product.parts.len()),
+                })
+            })();
+            if let Some(g) = measured {
+                result.insert(product.global_id.clone(), g);
+            }
+        }
+        for opening in &document.openings {
+            if let Some((volume, bounds, analytic)) = local(&opening.native_cutter) {
+                if let Some(bbox) = transformed(bounds, &opening.original_ordered_factors) {
+                    result.insert(
+                        opening.opening_global_id.clone(),
+                        LintGeometry {
+                            volume_m3: volume,
+                            bbox_m: bbox,
+                            volume_basis: "represented_body_before_separate_openings",
+                            bbox_basis: if analytic {
+                                "native_analytic"
+                            } else {
+                                "certified_outer_envelope"
+                            },
+                            native_part_count: Some(1),
+                        },
+                    );
+                }
+            }
+        }
+        Ok(result)
     })
 }
 

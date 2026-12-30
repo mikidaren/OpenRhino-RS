@@ -38,7 +38,7 @@ pub(super) fn admit_display(b: &BrepBodyV2, tol: f64, shell_work: usize) -> CliR
             _ => {
                 return Err(bad(
                     "arc profile display requires line and circular-arc edge masters",
-                ))
+                ));
             }
         };
         result.add(Admission {
@@ -124,7 +124,7 @@ pub(super) fn admit_display(b: &BrepBodyV2, tol: f64, shell_work: usize) -> CliR
             _ => {
                 return Err(bad(
                     "arc profile display requires planar faces and straight arc extrusions",
-                ))
+                ));
             }
         }
     }
