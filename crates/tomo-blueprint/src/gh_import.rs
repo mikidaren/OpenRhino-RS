@@ -518,6 +518,15 @@ fn parse_xml(xml: &str) -> Result<Vec<XmlNode>, String> {
                 i = end;
                 continue;
             }
+            if xml[i..].starts_with("<![CDATA[") {
+                let start = i + "<![CDATA[".len();
+                let end = xml[start..].find("]]>").map(|n| start + n)
+                    .ok_or_else(|| "unterminated XML CDATA".to_string())?;
+                let node = stack.last_mut().ok_or_else(|| "XML CDATA outside an element".to_string())?;
+                node.text.push_str(&xml[start..end]);
+                i = end + 3;
+                continue;
+            }
             if xml[i..].starts_with("<?") {
                 let end = xml[i + 2..]
                     .find("?>")
@@ -955,6 +964,10 @@ fn has_native_item_header(data: &[u8], string_mode: GhStringMode) -> bool {
 }
 
 fn read_native_item_value(r: &mut BinaryReader, ty: i32) -> Result<String, String> {
+    let widened_f32_fields = |r: &mut BinaryReader, count| {
+        (0..count).map(|_| r.read_f32().map(|x| f64::from(x).to_string()))
+            .collect::<Result<Vec<_>, _>>().map(|v| v.join(","))
+    };
     macro_rules! fields {
         ($read:ident, $n:expr) => {
             (0..$n).map(|_| r.$read().map(|x| x.to_string()))
@@ -966,7 +979,7 @@ fn read_native_item_value(r: &mut BinaryReader, ty: i32) -> Result<String, Strin
         2 => r.read_u8()?.to_string(),
         3 | 36 => r.read_i32()?.to_string(),
         4 | 8 => r.read_i64()?.to_string(),
-        5 => r.read_f32()?.to_string(),
+        5 => f64::from(r.read_f32()?).to_string(),
         6 => r.read_f64()?.to_string(),
         7 => {
             // System.Decimal: unsigned 96-bit mantissa and sign/scale flags.
@@ -994,9 +1007,9 @@ fn read_native_item_value(r: &mut BinaryReader, ty: i32) -> Result<String, Strin
             String::new()
         }
         30 | 32 => fields!(read_i32, 2),
-        31 | 33 => fields!(read_f32, 2),
+        31 | 33 => widened_f32_fields(r, 2)?,
         34 => fields!(read_i32, 4),
-        35 => fields!(read_f32, 4),
+        35 => widened_f32_fields(r, 4)?,
         50 | 60 => fields!(read_f64, 2),
         51 => fields!(read_f64, 3),
         52 | 61 => fields!(read_f64, 4),
@@ -1199,12 +1212,20 @@ struct RawSource {
 
 #[derive(Debug, Clone, Default)]
 struct RawParam {
+    /// The actual archive slot, not its position in the compact Rust vector.
+    archive_index: Option<usize>,
     name: String,
     nickname: String,
     instance_guid: String,
     sources: Vec<RawSource>,
+    declared_sources: Option<usize>,
+    source_records: Vec<(String, Option<usize>, String)>,
     stock_divide_scalar: Option<Result<String, &'static str>>,
     persistent: Option<Chunk>,
+}
+
+impl RawParam {
+    fn slot(&self, position: usize) -> usize { self.archive_index.unwrap_or(position) }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1528,14 +1549,23 @@ fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> 
                 });
             }
         }
+        let archive_index = child.index.and_then(|i| usize::try_from(i).ok());
+        let declared_sources = child.direct_item("SourceCount").and_then(|i| i.text.trim().parse().ok());
+        // Keep authored record ordering *and* explicit indices; resolved
+        // executable wires may normalize identities or collapse duplicates.
+        let source_records = child.items.iter().filter(|i| matches!(i.name.to_ascii_lowercase().as_str(), "source" | "sourceindex"))
+            .map(|i| (i.name.clone(), i.index, i.text.clone())).collect();
         let stock_divide_scalar = if stock_divide && matches!(
-            stock_divide_input(&name, &nickname, params.len()), Some("count" | "gh_divide_kinks")
+            stock_divide_input(&name, &nickname, archive_index.unwrap_or(params.len())), Some("count" | "gh_divide_kinks")
         ) { stock_divide_scalar(child) } else { None };
         params.push(RawParam {
+            archive_index,
             name,
             nickname,
             instance_guid,
             sources,
+            declared_sources,
+            source_records,
             stock_divide_scalar,
             persistent: find_chunk(child, "PersistentData").cloned(),
         });
@@ -2261,6 +2291,7 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
     let mut wires: Vec<Wire> = Vec::new();
     let mut seen_wires: HashSet<(String, String, String, String)> = HashSet::new();
     let mut next_wire = 1usize;
+    let mut unresolved_stock_inputs = HashSet::new();
 
     let resolve_output_pin = |from_bi: usize,
                               param_name: &str,
@@ -2270,6 +2301,12 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
         let from_node = &built[from_bi];
         if stock_divide_guid(&from_node.raw.guid) {
             return stock_divide_output(param_name, param_nick, param_index).map(str::to_owned);
+        }
+        if same_guid(&from_node.raw.guid, STOCK_SERIES_GUID) || same_guid(&from_node.raw.guid, STOCK_RANGE_GUID) {
+            return (param_index == 0).then(|| "values".to_string());
+        }
+        if same_guid(&from_node.raw.guid, STOCK_MUL_GUID) {
+            return (param_index == 0).then(|| "result".to_string());
         }
         Some(if from_node.kind == FALLBACK_KIND {
             let key = snake_key(param_name);
@@ -2283,10 +2320,16 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
     };
 
     for (ti, target) in built.iter().enumerate() {
-        for (pi, param) in target.raw.inputs.iter().enumerate() {
-            if param.sources.is_empty() {
-                continue;
+        for (position, param) in target.raw.inputs.iter().enumerate() {
+            let pi = param.slot(position);
+            // Stock numeric nodes have scalar inputs. If an authored live
+            // source is missing, the node must not evaluate using defaults.
+            let stock_scalar = stock_pin(&target.raw.guid, pi).is_some();
+            if stock_scalar && param.declared_sources.is_some_and(|n| n > param.sources.len()) {
+                unresolved_stock_inputs.insert(ti);
+                warnings.push(format!("Grasshopper {} input {pi} declares missing sources", target.raw.name));
             }
+            if param.sources.is_empty() { continue; }
             // Downstream pin resolution (once per input parameter).
             let to_pin: Option<String> = if stock_divide_guid(&target.raw.guid) {
                 stock_divide_input(&param.name, &param.nickname, pi).map(str::to_owned)
@@ -2324,7 +2367,7 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                         let p = &built[bi].raw.outputs[oi];
                         Some((
                             bi,
-                            oi,
+                            p.slot(oi),
                             p.name.clone(),
                             p.nickname.clone(),
                         ))
@@ -2332,8 +2375,8 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                         let outs = &built[bi].raw.outputs;
                         let oi = source.source_index.unwrap_or(0);
                         let (pname, pnick) = outs
-                            .get(oi)
-                            .map(|p| (p.name.clone(), p.nickname.clone()))
+                            .iter().enumerate().find(|(position, p)| p.slot(*position) == oi)
+                            .map(|(_, p)| (p.name.clone(), p.nickname.clone()))
                             .unwrap_or_default();
                         Some((bi, oi, pname, pnick))
                     } else if let Some(bi) = built.iter().position(|n| {
@@ -2345,8 +2388,8 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                         let outs = &built[bi].raw.outputs;
                         let oi = source.source_index.unwrap_or(0);
                         let (pname, pnick) = outs
-                            .get(oi)
-                            .map(|p| (p.name.clone(), p.nickname.clone()))
+                            .iter().enumerate().find(|(position, p)| p.slot(*position) == oi)
+                            .map(|(_, p)| (p.name.clone(), p.nickname.clone()))
                             .unwrap_or_default();
                         Some((bi, oi, pname, pnick))
                     } else {
@@ -2354,6 +2397,7 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                     };
 
                 let Some((fi, foi, fname, fnick)) = resolved else {
+                    if stock_scalar { unresolved_stock_inputs.insert(ti); }
                     warnings.push(format!(
                         "Unresolved Grasshopper source GUID '{}' for input '{}' of '{}'",
                         source.guid, param.name, target.raw.name
@@ -2361,6 +2405,10 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                     continue;
                 };
                 if fi == ti {
+                    if stock_scalar {
+                        unresolved_stock_inputs.insert(ti);
+                        warnings.push(format!("Grasshopper {} input {pi} refers to its own output", target.raw.name));
+                    }
                     continue;
                 }
                 let Some(to_pin_ref) = to_pin.as_ref() else {
@@ -2371,7 +2419,8 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                     continue;
                 };
                 let Some(from_pin) = resolve_output_pin(fi, &fname, &fnick, foi) else {
-                    warnings.push(format!("Unrecognized stock Divide source port '{fname}' ({fnick}); wire skipped"));
+                    if stock_scalar { unresolved_stock_inputs.insert(ti); }
+                    warnings.push(format!("Unrecognized Grasshopper source port {foi} '{fname}' ({fnick}); wire skipped"));
                     continue;
                 };
                 let key = (
@@ -2460,15 +2509,17 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
             label: None,
         });
     }
-    for node in &built {
-        let label = node.raw.label_for(node.mapped);
-        nodes.push(NodeInstance {
-            id: node.node_id.clone(),
-            kind: node.kind.clone(),
-            position: node.raw.pivot,
-            params: built_params(&node.kind, &node.raw),
-            label,
-        });
+    for (i, node) in built.iter().enumerate() {
+        let blocked = unresolved_stock_inputs.contains(&i);
+        let label = node.raw.label_for(node.mapped && !blocked);
+        let mut params = built_params(&node.kind, &node.raw);
+        let kind = if blocked {
+            params.insert("gh_unresolved_live_input".into(), PinValue::String(node.kind.clone()));
+            FALLBACK_KIND.to_string()
+        } else {
+            node.kind.clone()
+        };
+        nodes.push(NodeInstance { id: node.node_id.clone(), kind, position: node.raw.pivot, params, label });
     }
     for (idx, term) in terminals.iter().enumerate() {
         let out_id = format!("gh_output_{}", idx + 1);
@@ -2510,8 +2561,9 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
         next_wire += 1;
     }
 
-    let mapped_components = built.iter().filter(|n| n.mapped).count();
-    let fallback_components = built.iter().filter(|n| !n.mapped).count();
+    let mapped_components = built.iter().enumerate()
+        .filter(|(i, n)| n.mapped && !unresolved_stock_inputs.contains(i)).count();
+    let fallback_components = built.len() - mapped_components;
 
     if objects.is_empty() {
         warnings.push("No Grasshopper DefinitionObjects/Object chunks found".to_string());
@@ -2652,8 +2704,17 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
             params.insert("gh_panel_persistent".into(), PinValue::String(chunk_archive(tree).to_string()));
         }
     }
-    for (index, input) in raw.inputs.iter().enumerate() {
-        let (Some(pin), Some(tree)) = (stock_pin(&raw.guid, index), &input.persistent) else { continue; };
+    let source_ports: Vec<_> = raw.inputs.iter().enumerate()
+        .filter(|(_, input)| !input.source_records.is_empty() || input.declared_sources.is_some_and(|n| n > 0))
+        .map(|(position, input)| serde_json::json!({
+            "port_index": input.slot(position), "port_guid": input.instance_guid,
+            "declared_count": input.declared_sources, "records": input.source_records,
+        })).collect();
+    if !source_ports.is_empty() {
+        params.insert("gh_source_ports".into(), PinValue::String(serde_json::Value::Array(source_ports).to_string()));
+    }
+    for (position, input) in raw.inputs.iter().enumerate() {
+        let (Some(pin), Some(tree)) = (stock_pin(&raw.guid, input.slot(position)), &input.persistent) else { continue; };
         let authored = if pin == "domain" {
             stored_interval(tree).map(PinValue::Interval)
         } else {
@@ -2675,7 +2736,7 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
     if stock_divide_guid(&raw.guid) {
         params.insert("count_is_segments".into(), PinValue::Bool(true));
         for (i, port) in raw.inputs.iter().enumerate() {
-            let (Some(key), Some(stored)) = (stock_divide_input(&port.name, &port.nickname, i), &port.stock_divide_scalar) else { continue; };
+            let (Some(key), Some(stored)) = (stock_divide_input(&port.name, &port.nickname, port.slot(i)), &port.stock_divide_scalar) else { continue; };
             let parsed = stored.as_ref().ok().and_then(|literal| match key {
                 "count" => literal.parse::<i64>().ok().map(PinValue::Int).or_else(|| {
                     let v = literal.parse::<f64>().ok()?;
@@ -2927,7 +2988,7 @@ mod tests {
         string(&mut name, "Number Slider");
         item(&mut out, "Name", -1, 10, &name);
         item(&mut out, "Image", -1, 37, &[2, 0, 0, 0, 9, 8]);
-        item(&mut out, "Field", 3, 5, &9.5f32.to_le_bytes());
+        item(&mut out, "Field", 3, 5, &0.1f32.to_le_bytes());
         chunk(&mut out, "Slider", -1, 2, 0);
         item(&mut out, "Value", -1, 6, &(-2.75f64).to_le_bytes());
         item(&mut out, "Decimals", -1, 3, &2i32.to_le_bytes());
@@ -2940,7 +3001,8 @@ mod tests {
         let chunk = parse_binary_archive(&archive).unwrap();
         let container = find_chunk(&chunk, "Container").unwrap();
         let field = container.direct_item("Field").unwrap();
-        assert_eq!((field.index, field.text.as_str()), (Some(3), "9.5"));
+        assert_eq!(field.index, Some(3));
+        assert_eq!(field.text.parse::<f64>().unwrap().to_bits(), f64::from(0.1f32).to_bits());
         let gz = gzip_store(&archive);
         for bytes in [archive.as_slice(), gz.as_slice(), &gz[10..gz.len() - 8]] {
             let report = parse_gh_bytes(bytes).unwrap();
@@ -2970,6 +3032,63 @@ mod tests {
         let node = node_by_kind(&report, FALLBACK_KIND);
         assert_eq!(node.id, "55555555-5555-5555-5555-555555555555");
         assert_eq!(node.params["text"], PinValue::String("  0\n2.75\n ".to_string()));
+    }
+
+    #[test]
+    fn ghx_cdata_is_literal_panel_text() {
+        let report = parse_ghx_str(&ghx_with(r#"<chunk name="Object"><chunk name="Container">
+          <item name="Name">Panel</item><item name="UserText">abc&amp;<![CDATA[  <x>&amp;
+42  ]]>end</item></chunk></chunk>"#)).unwrap();
+        let node = node_by_kind(&report, FALLBACK_KIND);
+        assert_eq!(node.params["text"], PinValue::String("abc&  <x>&amp;\n42  end".into()));
+    }
+
+    #[test]
+    fn sparse_native_range_slot_is_steps_not_domain_and_sources_keep_multiplicity() {
+        let panel = format!(r#"<chunk name="Object"><item name="GUID">{STOCK_PANEL_GUID}</item><chunk name="Container">
+          <item name="Name">Panel</item><item name="UserText">7</item>
+          <item name="InstanceGuid">{SLIDER_GUID}</item></chunk></chunk>"#);
+        let range = format!(r#"<chunk name="Object"><item name="GUID">{STOCK_RANGE_GUID}</item><chunk name="Container">
+          <item name="Name">Range</item><item name="InstanceGuid">{ADD_GUID}</item>
+          <chunk name="ParameterData"><chunk name="InputParam" index="1"><item name="Name">Input</item>
+          <item name="SourceCount">2</item><item name="Source" index="1">{SLIDER_GUID}</item>
+          <item name="Source" index="0"> {SLIDER_GUID} </item></chunk></chunk>
+          </chunk></chunk>"#);
+        let report = parse_ghx_str(&ghx_with(&(panel + &range))).unwrap();
+        let node = node_by_kind(&report, "list.domain_range");
+        let edges: Vec<_> = report.graph.wires.iter().filter(|w| w.to_node == ADD_GUID).collect();
+        assert_eq!(edges.len(), 1); // execution dedup is distinct from archive fidelity
+        assert_eq!(edges[0].to_pin, "steps");
+        let PinValue::String(meta) = &node.params["gh_source_ports"] else { panic!("expected archive text"); };
+        let meta: serde_json::Value = serde_json::from_str(meta).unwrap();
+        assert_eq!(meta[0]["port_index"], 1);
+        assert_eq!(meta[0]["declared_count"], 2);
+        assert_eq!(meta[0]["records"], serde_json::json!([
+            ["Source", 1, SLIDER_GUID],
+            ["Source", 0, format!(" {SLIDER_GUID} ")],
+        ]));
+    }
+
+    #[test]
+    fn missing_live_stock_source_keeps_stored_value_but_cannot_execute_it() {
+        let fixture = |source: &str| ghx_with(&format!(r#"<chunk name="Object"><item name="GUID">{STOCK_SERIES_GUID}</item>
+          <chunk name="Container"><item name="Name">Series</item><item name="InstanceGuid">{ADD_GUID}</item>
+            <chunk name="param_input" index="2">
+              <item name="SourceCount">1</item>{source}
+              <chunk name="PersistentData"><chunk name="Branch"><chunk name="Item">
+                <item name="number">19</item>
+              </chunk></chunk></chunk>
+            </chunk>
+          </chunk></chunk>"#));
+        let unknown = format!("<item name=\"Source\" index=\"0\">{BOX_GUID}</item>");
+        for source in ["", &unknown] {
+            let report = parse_ghx_str(&fixture(source)).unwrap();
+            assert_eq!((report.mapped_components, report.fallback_components), (0, 1));
+            let node = node_by_kind(&report, FALLBACK_KIND);
+            assert_eq!(node.params["gh_unresolved_live_input"], PinValue::String("list.series".into()));
+            assert_eq!(node.params["count"], PinValue::Float(19.0));
+            assert!(report.graph.wires.is_empty());
+        }
     }
 
     #[test]
