@@ -227,3 +227,54 @@ pub(crate) async fn project_library_lineage_resolve_v1(
         host.library_lineage_resolve(&document_id, expected_revision, &expected_ledger_sha256, decision)
     }).await
 }
+
+// Native branch collaboration uses only app-owned bundle/document/commit IDs.
+// Renderer-supplied file paths, checkpoints and arbitrary native payloads never
+// enter these operations.
+#[tauri::command]
+pub(crate) async fn project_library_discipline_baseline_v1(
+    window: WebviewWindow, app: AppHandle, bundle_id: String,
+) -> Result<crate::kernel_session_v2_host::NativeDisciplineBaseline, &'static str> {
+    let app_data = crate::desktop_app_data_dir(&app).map_err(|_| "projectLibraryUnavailable")?;
+    with_host(window, app, move |host, _| host.discipline_baseline(&app_data, &bundle_id)).await
+}
+
+/// Open a private edit stage pinned to the current baseline. Its ordinary
+/// Save never publishes the shared bundle. The stage is disposable on close;
+/// an issued commit is the durable immutable collaboration artifact.
+#[tauri::command]
+pub(crate) async fn project_library_discipline_open_branch_v1(
+    window: WebviewWindow, app: AppHandle, bundle_id: String, profession: Profession,
+    expected_manifest_sha256: String, document_id: String,
+) -> Result<ProfessionStage, &'static str> {
+    let app_data = crate::desktop_app_data_dir(&app).map_err(|_| "projectLibraryUnavailable")?;
+    with_host(window, app, move |host, _| {
+        host.discipline_open_branch(&app_data, &bundle_id, profession,
+            &expected_manifest_sha256, &document_id)
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_discipline_commit_v1(
+    window: WebviewWindow, app: AppHandle, document_id: String, expected_revision: u64,
+    expected_manifest_sha256: String, metadata_json: String, ifc_sources_json: Option<String>,
+    dependencies: Vec<String>, references: Vec<tomo_cad::discipline_merge::DisciplineReference>,
+) -> Result<crate::kernel_session_v2_host::NativeDisciplineCommit, &'static str> {
+    let app_data = crate::desktop_app_data_dir(&app).map_err(|_| "projectLibraryUnavailable")?;
+    with_host(window, app, move |host, _| {
+        host.discipline_commit(&app_data, &document_id, expected_revision,
+            &expected_manifest_sha256, &metadata_json, ifc_sources_json.as_deref(),
+            dependencies, references)
+    }).await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_discipline_preview_merge_v1(
+    window: WebviewWindow, app: AppHandle, bundle_id: String, expected_manifest_sha256: String,
+    candidate_ids: Vec<String>,
+) -> Result<crate::kernel_session_v2_host::NativeMergePreview, &'static str> {
+    let app_data = crate::desktop_app_data_dir(&app).map_err(|_| "projectLibraryUnavailable")?;
+    with_host(window, app, move |host, _| {
+        host.discipline_preview_merge(&app_data, &bundle_id, &expected_manifest_sha256, candidate_ids)
+    }).await
+}

@@ -1,0 +1,1640 @@
+{
+  "schema": "tomo.pack8.discipline-merge-witness/1",
+  "binaries": {
+    "tomo3d": "2bf321abb768f8788893b0a564a483c684b7c22ff38767df8a9579a9cad49527",
+    "nativeHostTest": "f3454ceea824606f32d07b822bded9da352ac6cfbb3e994b02ffe50d379c3556"
+  },
+  "observations": {
+    "native-host-witness": {
+      "wallSeconds": 2.544986563000748,
+      "returnCode": 0
+    },
+    "baseline-before": {
+      "wallSeconds": 0.03914666900072916,
+      "returnCode": 0
+    },
+    "commit-a-conflict": {
+      "wallSeconds": 0.04716044600081659,
+      "returnCode": 0
+    },
+    "commit-a-safe": {
+      "wallSeconds": 0.05302704299992911,
+      "returnCode": 0
+    },
+    "commit-a-split": {
+      "wallSeconds": 0.05215376000069227,
+      "returnCode": 0
+    },
+    "commit-c-clash": {
+      "wallSeconds": 0.05944093800007977,
+      "returnCode": 0
+    },
+    "commit-c-native-clash": {
+      "wallSeconds": 0.07356381400040846,
+      "returnCode": 0
+    },
+    "commit-c-safe": {
+      "wallSeconds": 0.07080085500001587,
+      "returnCode": 0
+    },
+    "commit-c-triangle-boundary": {
+      "wallSeconds": 0.03287199700025667,
+      "returnCode": 0
+    },
+    "commit-l-safe": {
+      "wallSeconds": 0.06397994599956291,
+      "returnCode": 0
+    },
+    "commit-p-safe": {
+      "wallSeconds": 0.04308305799986556,
+      "returnCode": 0
+    },
+    "preview-valid": {
+      "wallSeconds": 0.1051107419998516,
+      "returnCode": 0
+    },
+    "preview-valid-permuted": {
+      "wallSeconds": 0.09161296500042226,
+      "returnCode": 0
+    },
+    "preview-missing": {
+      "wallSeconds": 0.0657316400001946,
+      "returnCode": 0
+    },
+    "preview-missing-permuted": {
+      "wallSeconds": 0.06266049100031523,
+      "returnCode": 0
+    },
+    "preview-concurrent": {
+      "wallSeconds": 0.08597673700023734,
+      "returnCode": 0
+    },
+    "preview-concurrent-permuted": {
+      "wallSeconds": 0.9055791770006181,
+      "returnCode": 0
+    },
+    "preview-ambiguous": {
+      "wallSeconds": 0.18078571600017312,
+      "returnCode": 0
+    },
+    "preview-ambiguous-permuted": {
+      "wallSeconds": 0.0621052709993819,
+      "returnCode": 0
+    },
+    "preview-collision": {
+      "wallSeconds": 0.07204214600005798,
+      "returnCode": 0
+    },
+    "preview-collision-permuted": {
+      "wallSeconds": 0.0745563789996595,
+      "returnCode": 0
+    },
+    "preview-native_collision": {
+      "wallSeconds": 0.06482919399968523,
+      "returnCode": 0
+    },
+    "preview-native_collision-permuted": {
+      "wallSeconds": 0.06413017300019419,
+      "returnCode": 0
+    },
+    "preview-triangle_boundary": {
+      "wallSeconds": 0.06811730499975965,
+      "returnCode": 0
+    },
+    "preview-triangle_boundary-permuted": {
+      "wallSeconds": 0.05137611400004971,
+      "returnCode": 0
+    },
+    "baseline-after": {
+      "wallSeconds": 0.048148079000384314,
+      "returnCode": 0
+    }
+  },
+  "commitShas": {
+    "a-conflict": "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08",
+    "a-safe": "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+    "a-split": "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d",
+    "c-clash": "1991d2a0542995be15ed30e060e13115fce03f65d86326d3566ee6c638e21c6b",
+    "c-native-clash": "304769ccc6a7d90397a2631c7f0558d89d66d7ca7be45a4390dc80ec9f5c4e2f",
+    "c-safe": "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2",
+    "c-triangle-boundary": "3f4504c3721e2740a5aa8668be90fc326a30a7d5e75d7688c78c3c1603cde42f",
+    "l-safe": "8ba5dc4a2d8f67974ac56d11d94aee540db412a997de6f540e4ad0c3264a1d79",
+    "p-safe": "efa10cdeeb8678ac00c0cbde4c5d4006047fba09ba238a8d0ad31232ee6282f5"
+  },
+  "baseReceipt": {
+    "anchorEndpoints": [
+      {
+        "id": "planning-office",
+        "source": "verified",
+        "target": "verified"
+      }
+    ],
+    "loadedSections": [
+      {
+        "bytes": 18914,
+        "checkpointSha256": "64eb38fbc1c8c40902fee49f8fe37b0a05d51308cb916291195b4656edb86c87",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          1,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "planning",
+        "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+        "revision": 1,
+        "sha256": "166fb9a53caf60d45cf4cd5be9608140ed0d7ed66f29ad91a12391a6628e9fa1",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 19117,
+        "checkpointSha256": "081941a495c8aeb8487df05aecfbb6bcbb6d04a4407a7bb914e0474942366c49",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          1,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "architecture",
+        "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+        "revision": 1,
+        "sha256": "a31bf6066a8107a0bc54b9cf922dd4e7e752d888423193baba71632e7a4d8142",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 18976,
+        "checkpointSha256": "1953e90245e2e6ceb0f81e9bd51c19f443c876b5bda281b41e3bd8372d207414",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          1,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "landscape",
+        "projectId": "4dee99bb-e307-41be-8a29-425c47ff33b5",
+        "revision": 1,
+        "sha256": "708f68b398fd8e024e6eb72abec9f89f696babccadedddc7dffbc62c1e0893ac",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 19165,
+        "checkpointSha256": "3025573e5df53170f2c111b1a0e1b2672c2df904e35137d9f1ee99075baf64b6",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          1,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "construction",
+        "projectId": "2c185b79-db7d-4026-88de-d482ac069cdf",
+        "revision": 1,
+        "sha256": "32e71333de54fad70645fe71f7ee1e65717b2fbbe926c5abd078ff330bf2bb61",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      }
+    ],
+    "manifest": {
+      "anchors": [
+        {
+          "id": "planning-office",
+          "sourceNativeId": "planning",
+          "sourceProfession": "planning",
+          "sourceProjectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "targetNativeId": "office",
+          "targetProfession": "architecture",
+          "targetProjectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95"
+        }
+      ],
+      "bundleId": "1422f491-0a15-4a4a-98c2-a4548aadc567",
+      "generation": 1,
+      "schema": "tomo.profession-project/1",
+      "sections": [
+        {
+          "byteLength": 18914,
+          "profession": "planning",
+          "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "sha256": "166fb9a53caf60d45cf4cd5be9608140ed0d7ed66f29ad91a12391a6628e9fa1"
+        },
+        {
+          "byteLength": 19117,
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "sha256": "a31bf6066a8107a0bc54b9cf922dd4e7e752d888423193baba71632e7a4d8142"
+        },
+        {
+          "byteLength": 18976,
+          "profession": "landscape",
+          "projectId": "4dee99bb-e307-41be-8a29-425c47ff33b5",
+          "sha256": "708f68b398fd8e024e6eb72abec9f89f696babccadedddc7dffbc62c1e0893ac"
+        },
+        {
+          "byteLength": 19165,
+          "profession": "construction",
+          "projectId": "2c185b79-db7d-4026-88de-d482ac069cdf",
+          "sha256": "32e71333de54fad70645fe71f7ee1e65717b2fbbe926c5abd078ff330bf2bb61"
+        }
+      ]
+    },
+    "manifestSha256": "a3b53e749e511a37a73a41720ea3cb1b4c05f190511ad1524196f74542b06d9c",
+    "ok": true,
+    "schema": "tomo.profession-project-cli/1"
+  },
+  "unalteredHostBytes": {
+    "base.tomo": [
+      76828,
+      "b0df9dd8c82ea4684d912784521cf9ca2f6446f4e25079fa0bf5590010783889"
+    ],
+    "commits/a-conflict/commit.json": [
+      488,
+      "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+    ],
+    "commits/a-conflict/index.json": [
+      248,
+      "99e51749cdc838e3795e40f3395970ad9389b266ca281a6e1d2b42d58bfbbcdc"
+    ],
+    "commits/a-conflict/section.tomo": [
+      42420,
+      "dca7349721715d644accd38de37cee72096741ed01a3ffc4cf367a7ebe5cd70c"
+    ],
+    "commits/a-safe/commit.json": [
+      562,
+      "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+    ],
+    "commits/a-safe/index.json": [
+      248,
+      "025132d8b65da5c8ad3436ae22e061708ebed8a7f9c7ef9ace7fd2af508b5aa6"
+    ],
+    "commits/a-safe/section.tomo": [
+      42441,
+      "2a17bea8f5492353108629e68c8b460c8765e43130327c4671c05e688a56d1ba"
+    ],
+    "commits/a-split/commit.json": [
+      702,
+      "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d"
+    ],
+    "commits/a-split/index.json": [
+      248,
+      "0ffeded6c3ae3e4bedcf21f8fcec9320ae8c3c587060c3aedf8b111bd6536bf5"
+    ],
+    "commits/a-split/section.tomo": [
+      95444,
+      "7be40bfb232f145fd5de74c46d4b2aedb37a1babe2abfa5d51a08983d02d0bc4"
+    ],
+    "commits/c-clash/commit.json": [
+      494,
+      "1991d2a0542995be15ed30e060e13115fce03f65d86326d3566ee6c638e21c6b"
+    ],
+    "commits/c-clash/index.json": [
+      248,
+      "2783f689a62cf3dd9b2fbd9fbfa2a5edef46d664ff2b0ef1afb026de7792b615"
+    ],
+    "commits/c-clash/section.tomo": [
+      43188,
+      "d6117b8a6e037e1393305f57cd0fed8f4853e736b0abf5e56ab23a52cf454860"
+    ],
+    "commits/c-native-clash/commit.json": [
+      496,
+      "304769ccc6a7d90397a2631c7f0558d89d66d7ca7be45a4390dc80ec9f5c4e2f"
+    ],
+    "commits/c-native-clash/index.json": [
+      248,
+      "40adada6f9f5c1191c256aa1ecbc3662b279a5259dc3c7350f57da8309f57f95"
+    ],
+    "commits/c-native-clash/section.tomo": [
+      39371,
+      "eae3643c30243738bc5f2aa319849292bae0577107caa23c1785e953b13484dc"
+    ],
+    "commits/c-safe/commit.json": [
+      660,
+      "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2"
+    ],
+    "commits/c-safe/index.json": [
+      248,
+      "5df4674a800ced9c178edcb8c3a465a8af9294bfc50d7c8306a5432903e1c57e"
+    ],
+    "commits/c-safe/section.tomo": [
+      43189,
+      "251f7f41b19d9fda1eac2b98dd88b61dbbb558db2565c0ddfd0ca1c74dcc4f76"
+    ],
+    "commits/c-triangle-boundary/commit.json": [
+      495,
+      "3f4504c3721e2740a5aa8668be90fc326a30a7d5e75d7688c78c3c1603cde42f"
+    ],
+    "commits/c-triangle-boundary/index.json": [
+      248,
+      "7d8656b69ef1380266a6ee534ba8098c1b294dccb9079e6691db281ca21a409b"
+    ],
+    "commits/c-triangle-boundary/section.tomo": [
+      35063,
+      "2b62b53d0771aaf98474813e5fe084c3eeed8bc8b2e8dc6b5313953434188fad"
+    ],
+    "commits/l-safe/commit.json": [
+      488,
+      "8ba5dc4a2d8f67974ac56d11d94aee540db412a997de6f540e4ad0c3264a1d79"
+    ],
+    "commits/l-safe/index.json": [
+      248,
+      "b88ddefa5ea174266e86e19ca017fe17cda0b47137ca049a3f8a7fe3e1935c22"
+    ],
+    "commits/l-safe/section.tomo": [
+      42640,
+      "4e6130b5536c02bad74449b9964308e472119022bd04a0a9a307f638f92c0141"
+    ],
+    "commits/p-safe/commit.json": [
+      486,
+      "efa10cdeeb8678ac00c0cbde4c5d4006047fba09ba238a8d0ad31232ee6282f5"
+    ],
+    "commits/p-safe/index.json": [
+      248,
+      "8a2a35ee00849d9502fac71b8e9dcbbbcebfbe86af48f17d7ad7ee7bac4dd74d"
+    ],
+    "commits/p-safe/section.tomo": [
+      42459,
+      "e204bc05cec1edbe2b114f57d77cbd5855a70782749089a05870bd7099fb5b1a"
+    ],
+    "host-preview-shas.json": [
+      593,
+      "cacca93cbf462468f1ff7c7186211727e8516ade0758c4c61de2d7e8f4641c6f"
+    ],
+    "host-previews.json": [
+      28905,
+      "5e6a69f33298ce8b2a2e374eb8ac4383cb38f1a03ca40972c6d8d7e6d3964ce9"
+    ]
+  },
+  "unalteredCommitBytes": {
+    "a-conflict/commit.json": [
+      488,
+      "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+    ],
+    "a-conflict/index.json": [
+      248,
+      "99e51749cdc838e3795e40f3395970ad9389b266ca281a6e1d2b42d58bfbbcdc"
+    ],
+    "a-conflict/section.tomo": [
+      42420,
+      "dca7349721715d644accd38de37cee72096741ed01a3ffc4cf367a7ebe5cd70c"
+    ],
+    "a-conflict.deps.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "a-conflict.refs.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "a-safe/commit.json": [
+      562,
+      "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+    ],
+    "a-safe/index.json": [
+      248,
+      "025132d8b65da5c8ad3436ae22e061708ebed8a7f9c7ef9ace7fd2af508b5aa6"
+    ],
+    "a-safe/section.tomo": [
+      42441,
+      "2a17bea8f5492353108629e68c8b460c8765e43130327c4671c05e688a56d1ba"
+    ],
+    "a-safe.deps.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "a-safe.refs.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "a-split/commit.json": [
+      702,
+      "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d"
+    ],
+    "a-split/index.json": [
+      248,
+      "0ffeded6c3ae3e4bedcf21f8fcec9320ae8c3c587060c3aedf8b111bd6536bf5"
+    ],
+    "a-split/section.tomo": [
+      95444,
+      "7be40bfb232f145fd5de74c46d4b2aedb37a1babe2abfa5d51a08983d02d0bc4"
+    ],
+    "a-split.deps.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "a-split.refs.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "c-clash/commit.json": [
+      494,
+      "1991d2a0542995be15ed30e060e13115fce03f65d86326d3566ee6c638e21c6b"
+    ],
+    "c-clash/index.json": [
+      248,
+      "2783f689a62cf3dd9b2fbd9fbfa2a5edef46d664ff2b0ef1afb026de7792b615"
+    ],
+    "c-clash/section.tomo": [
+      43188,
+      "d6117b8a6e037e1393305f57cd0fed8f4853e736b0abf5e56ab23a52cf454860"
+    ],
+    "c-clash.deps.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "c-clash.refs.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "c-native-clash/commit.json": [
+      496,
+      "304769ccc6a7d90397a2631c7f0558d89d66d7ca7be45a4390dc80ec9f5c4e2f"
+    ],
+    "c-native-clash/index.json": [
+      248,
+      "40adada6f9f5c1191c256aa1ecbc3662b279a5259dc3c7350f57da8309f57f95"
+    ],
+    "c-native-clash/section.tomo": [
+      39371,
+      "eae3643c30243738bc5f2aa319849292bae0577107caa23c1785e953b13484dc"
+    ],
+    "c-native-clash.deps.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "c-native-clash.refs.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "c-safe/commit.json": [
+      660,
+      "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2"
+    ],
+    "c-safe/index.json": [
+      248,
+      "5df4674a800ced9c178edcb8c3a465a8af9294bfc50d7c8306a5432903e1c57e"
+    ],
+    "c-safe/section.tomo": [
+      43189,
+      "251f7f41b19d9fda1eac2b98dd88b61dbbb558db2565c0ddfd0ca1c74dcc4f76"
+    ],
+    "c-safe.deps.json": [
+      73,
+      "39964c597b357161c91f8fffa8ce3cd20e2e9ed0a442490de33edebecbd4aab9"
+    ],
+    "c-safe.refs.json": [
+      128,
+      "ae96508476897a4612915c06e12a17bc2f4cb714ccce4b875e8ce63474e49a99"
+    ],
+    "c-triangle-boundary/commit.json": [
+      495,
+      "3f4504c3721e2740a5aa8668be90fc326a30a7d5e75d7688c78c3c1603cde42f"
+    ],
+    "c-triangle-boundary/index.json": [
+      248,
+      "7d8656b69ef1380266a6ee534ba8098c1b294dccb9079e6691db281ca21a409b"
+    ],
+    "c-triangle-boundary/section.tomo": [
+      35063,
+      "2b62b53d0771aaf98474813e5fe084c3eeed8bc8b2e8dc6b5313953434188fad"
+    ],
+    "c-triangle-boundary.deps.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "c-triangle-boundary.refs.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "l-safe/commit.json": [
+      488,
+      "8ba5dc4a2d8f67974ac56d11d94aee540db412a997de6f540e4ad0c3264a1d79"
+    ],
+    "l-safe/index.json": [
+      248,
+      "b88ddefa5ea174266e86e19ca017fe17cda0b47137ca049a3f8a7fe3e1935c22"
+    ],
+    "l-safe/section.tomo": [
+      42640,
+      "4e6130b5536c02bad74449b9964308e472119022bd04a0a9a307f638f92c0141"
+    ],
+    "l-safe.deps.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "l-safe.refs.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "p-safe/commit.json": [
+      486,
+      "efa10cdeeb8678ac00c0cbde4c5d4006047fba09ba238a8d0ad31232ee6282f5"
+    ],
+    "p-safe/index.json": [
+      248,
+      "8a2a35ee00849d9502fac71b8e9dcbbbcebfbe86af48f17d7ad7ee7bac4dd74d"
+    ],
+    "p-safe/section.tomo": [
+      42459,
+      "e204bc05cec1edbe2b114f57d77cbd5855a70782749089a05870bd7099fb5b1a"
+    ],
+    "p-safe.deps.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ],
+    "p-safe.refs.json": [
+      3,
+      "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    ]
+  },
+  "previews": {
+    "valid": {
+      "baseManifestSha256": "a3b53e749e511a37a73a41720ea3cb1b4c05f190511ad1524196f74542b06d9c",
+      "conflicts": [],
+      "dependencyDag": [
+        {
+          "dependencies": [
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+          ],
+          "missing": [],
+          "profession": "construction",
+          "ready": true,
+          "sha256": "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2"
+        },
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "architecture",
+          "ready": true,
+          "sha256": "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+        },
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "landscape",
+          "ready": true,
+          "sha256": "8ba5dc4a2d8f67974ac56d11d94aee540db412a997de6f540e4ad0c3264a1d79"
+        },
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "planning",
+          "ready": true,
+          "sha256": "efa10cdeeb8678ac00c0cbde4c5d4006047fba09ba238a8d0ad31232ee6282f5"
+        }
+      ],
+      "mergeOrder": [
+        "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+        "8ba5dc4a2d8f67974ac56d11d94aee540db412a997de6f540e4ad0c3264a1d79",
+        "efa10cdeeb8678ac00c0cbde4c5d4006047fba09ba238a8d0ad31232ee6282f5",
+        "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2"
+      ],
+      "ready": true,
+      "referenceReviews": [
+        {
+          "candidateCommitSha256": "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "commit:01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2:reference:0",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": "efa10cdeeb8678ac00c0cbde4c5d4006047fba09ba238a8d0ad31232ee6282f5",
+          "effectiveTargets": [
+            {
+              "nativeId": "planning",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "source",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "planning"
+            }
+          ],
+          "originalNativeId": "planning",
+          "profession": "planning",
+          "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        }
+      ],
+      "schema": "tomo.discipline-merge-preview/1",
+      "spatial": [
+        {
+          "professions": [
+            "planning",
+            "architecture",
+            "landscape",
+            "construction"
+          ],
+          "report": {
+            "broadPhasePruned": 12,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2",
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+            "8ba5dc4a2d8f67974ac56d11d94aee540db412a997de6f540e4ad0c3264a1d79",
+            "efa10cdeeb8678ac00c0cbde4c5d4006047fba09ba238a8d0ad31232ee6282f5"
+          ]
+        }
+      ]
+    },
+    "missing": {
+      "baseManifestSha256": "a3b53e749e511a37a73a41720ea3cb1b4c05f190511ad1524196f74542b06d9c",
+      "conflicts": [
+        {
+          "commitSha256": "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2",
+          "dependencySha256": "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+          "id": "conflict-000001",
+          "kind": "missingDependency"
+        }
+      ],
+      "dependencyDag": [
+        {
+          "dependencies": [
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+          ],
+          "missing": [
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+          ],
+          "profession": "construction",
+          "ready": false,
+          "sha256": "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2"
+        }
+      ],
+      "mergeOrder": [],
+      "ready": false,
+      "referenceReviews": [
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "commit:01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2:reference:0",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "planning",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "source",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "planning"
+            }
+          ],
+          "originalNativeId": "planning",
+          "profession": "planning",
+          "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        }
+      ],
+      "schema": "tomo.discipline-merge-preview/1",
+      "spatial": [
+        {
+          "professions": [
+            "planning",
+            "architecture",
+            "landscape",
+            "construction"
+          ],
+          "report": {
+            "broadPhasePruned": 3,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "01595c2a760114b8d825535e2b7c5b41fd7f948a5d0c08a7b8064fba78ddecd2"
+          ]
+        }
+      ]
+    },
+    "concurrent": {
+      "baseManifestSha256": "a3b53e749e511a37a73a41720ea3cb1b4c05f190511ad1524196f74542b06d9c",
+      "conflicts": [
+        {
+          "commits": [
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+            "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+          ],
+          "id": "conflict-000001",
+          "kind": "sameEntity",
+          "namespace": "entity",
+          "nativeId": "office",
+          "profession": "architecture"
+        },
+        {
+          "commits": [
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+            "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+          ],
+          "id": "conflict-000002",
+          "kind": "compositionUnverified",
+          "profession": "architecture"
+        }
+      ],
+      "dependencyDag": [
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "architecture",
+          "ready": true,
+          "sha256": "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+        },
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "architecture",
+          "ready": true,
+          "sha256": "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+        }
+      ],
+      "mergeOrder": [
+        "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+        "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+      ],
+      "ready": false,
+      "referenceReviews": [
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "planning",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "source",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "planning"
+            }
+          ],
+          "originalNativeId": "planning",
+          "profession": "planning",
+          "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d",
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08",
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        }
+      ],
+      "schema": "tomo.discipline-merge-preview/1",
+      "spatial": [
+        {
+          "professions": [
+            "planning",
+            "architecture"
+          ],
+          "report": {
+            "broadPhasePruned": 1,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+          ]
+        },
+        {
+          "professions": [
+            "planning",
+            "architecture"
+          ],
+          "report": {
+            "broadPhasePruned": 1,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+          ]
+        },
+        {
+          "professions": [
+            "architecture",
+            "landscape"
+          ],
+          "report": {
+            "broadPhasePruned": 1,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+          ]
+        },
+        {
+          "professions": [
+            "architecture",
+            "landscape"
+          ],
+          "report": {
+            "broadPhasePruned": 1,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+          ]
+        },
+        {
+          "professions": [
+            "architecture",
+            "construction"
+          ],
+          "report": {
+            "broadPhasePruned": 1,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "5a651b38cf23bb755206ac9aeb694b4b948cfff219b2ee0c6bfa1a6ee77bf32d"
+          ]
+        },
+        {
+          "professions": [
+            "architecture",
+            "construction"
+          ],
+          "report": {
+            "broadPhasePruned": 1,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "b198b8dfa0be020287a635522b8e9a48e7ed55c105dc47633ffd7d2366447a08"
+          ]
+        }
+      ]
+    },
+    "ambiguous": {
+      "baseManifestSha256": "a3b53e749e511a37a73a41720ea3cb1b4c05f190511ad1524196f74542b06d9c",
+      "conflicts": [
+        {
+          "id": "conflict-000001",
+          "kind": "reference",
+          "review": {
+            "candidateCommitSha256": "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d",
+            "effectiveTargets": [],
+            "endpoint": "target",
+            "id": "planning-office",
+            "nativeNamespaceWitnesses": [],
+            "originalNativeId": "office",
+            "profession": "architecture",
+            "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+            "status": "ambiguous"
+          }
+        },
+        {
+          "candidateCommitSha256": "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d",
+          "evidence": {
+            "affectedReferences": [
+              {
+                "briefId": "office",
+                "ifc": null,
+                "itemId": "office-volume",
+                "kind": "program",
+                "nativeKind": "body",
+                "originalNativeId": "office",
+                "role": "numerator",
+                "sourceBodyId": null
+              },
+              {
+                "endpoint": "target",
+                "id": "planning-office",
+                "kind": "anchor",
+                "originalNativeId": "office"
+              }
+            ],
+            "candidates": [
+              {
+                "areaFraction": 0.4489795918367347,
+                "geometry": {
+                  "areaM2": 88.0,
+                  "bodyId": "office",
+                  "entityId": "office",
+                  "objectId": null,
+                  "volumeM3": 48.0
+                },
+                "volumeFraction": 0.4
+              },
+              {
+                "areaFraction": 0.5510204081632653,
+                "geometry": {
+                  "areaM2": 108.0,
+                  "bodyId": "office-inside",
+                  "entityId": "office-inside",
+                  "objectId": null,
+                  "volumeM3": 72.0
+                },
+                "volumeFraction": 0.6
+              }
+            ],
+            "component": 0,
+            "kind": "split",
+            "revision": 3
+          },
+          "id": "conflict-000002",
+          "kind": "ambiguousReference",
+          "profession": "architecture"
+        }
+      ],
+      "dependencyDag": [
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "architecture",
+          "ready": true,
+          "sha256": "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d"
+        }
+      ],
+      "mergeOrder": [
+        "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d"
+      ],
+      "ready": false,
+      "referenceReviews": [
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "planning",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "source",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "planning"
+            }
+          ],
+          "originalNativeId": "planning",
+          "profession": "planning",
+          "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d",
+          "effectiveTargets": [],
+          "endpoint": "target",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "ambiguous"
+        }
+      ],
+      "schema": "tomo.discipline-merge-preview/1",
+      "spatial": [
+        {
+          "professions": [
+            "planning",
+            "architecture",
+            "landscape",
+            "construction"
+          ],
+          "report": {
+            "broadPhasePruned": 9,
+            "checked": 0,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": []
+          },
+          "selectedCommits": [
+            "0e08a7fa67f46a2d9040fd17210c700601d0390387d7477e9737278dc7e9ac7d"
+          ]
+        }
+      ]
+    },
+    "collision": {
+      "baseManifestSha256": "a3b53e749e511a37a73a41720ea3cb1b4c05f190511ad1524196f74542b06d9c",
+      "conflicts": [
+        {
+          "first": {
+            "entityId": "office",
+            "instancePath": [],
+            "objectId": null,
+            "profession": "architecture",
+            "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95"
+          },
+          "firstCommitSha256": null,
+          "firstProfession": "architecture",
+          "id": "conflict-000001",
+          "kind": "spatialCollision",
+          "pair": 0,
+          "scenario": 0,
+          "second": {
+            "entityId": "construction",
+            "instancePath": [],
+            "objectId": null,
+            "profession": "construction",
+            "projectId": "2c185b79-db7d-4026-88de-d482ac069cdf"
+          },
+          "secondCommitSha256": "1991d2a0542995be15ed30e060e13115fce03f65d86326d3566ee6c638e21c6b",
+          "secondProfession": "construction",
+          "unverified": false
+        }
+      ],
+      "dependencyDag": [
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "construction",
+          "ready": true,
+          "sha256": "1991d2a0542995be15ed30e060e13115fce03f65d86326d3566ee6c638e21c6b"
+        }
+      ],
+      "mergeOrder": [
+        "1991d2a0542995be15ed30e060e13115fce03f65d86326d3566ee6c638e21c6b"
+      ],
+      "ready": false,
+      "referenceReviews": [
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "planning",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "source",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "planning"
+            }
+          ],
+          "originalNativeId": "planning",
+          "profession": "planning",
+          "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        }
+      ],
+      "schema": "tomo.discipline-merge-preview/1",
+      "spatial": [
+        {
+          "professions": [
+            "planning",
+            "architecture",
+            "landscape",
+            "construction"
+          ],
+          "report": {
+            "broadPhasePruned": 2,
+            "checked": 1,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": [
+              {
+                "first": {
+                  "entityId": "office",
+                  "instancePath": [],
+                  "objectId": null,
+                  "profession": "architecture",
+                  "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95"
+                },
+                "proof": {
+                  "intersectionVolumeM3": 4.0,
+                  "kind": "hardClash",
+                  "witness": "native_brep_intersection_solid"
+                },
+                "second": {
+                  "entityId": "construction",
+                  "instancePath": [],
+                  "objectId": null,
+                  "profession": "construction",
+                  "projectId": "2c185b79-db7d-4026-88de-d482ac069cdf"
+                }
+              }
+            ]
+          },
+          "selectedCommits": [
+            "1991d2a0542995be15ed30e060e13115fce03f65d86326d3566ee6c638e21c6b"
+          ]
+        }
+      ]
+    },
+    "native_collision": {
+      "baseManifestSha256": "a3b53e749e511a37a73a41720ea3cb1b4c05f190511ad1524196f74542b06d9c",
+      "conflicts": [
+        {
+          "first": {
+            "entityId": "office",
+            "instancePath": [],
+            "objectId": null,
+            "profession": "architecture",
+            "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95"
+          },
+          "firstCommitSha256": null,
+          "firstProfession": "architecture",
+          "id": "conflict-000001",
+          "kind": "spatialCollision",
+          "pair": 0,
+          "scenario": 0,
+          "second": {
+            "entityId": "contained-native",
+            "instancePath": [],
+            "objectId": null,
+            "profession": "construction",
+            "projectId": "2c185b79-db7d-4026-88de-d482ac069cdf"
+          },
+          "secondCommitSha256": "304769ccc6a7d90397a2631c7f0558d89d66d7ca7be45a4390dc80ec9f5c4e2f",
+          "secondProfession": "construction",
+          "unverified": false
+        }
+      ],
+      "dependencyDag": [
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "construction",
+          "ready": true,
+          "sha256": "304769ccc6a7d90397a2631c7f0558d89d66d7ca7be45a4390dc80ec9f5c4e2f"
+        }
+      ],
+      "mergeOrder": [
+        "304769ccc6a7d90397a2631c7f0558d89d66d7ca7be45a4390dc80ec9f5c4e2f"
+      ],
+      "ready": false,
+      "referenceReviews": [
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "planning",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "source",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "planning"
+            }
+          ],
+          "originalNativeId": "planning",
+          "profession": "planning",
+          "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        }
+      ],
+      "schema": "tomo.discipline-merge-preview/1",
+      "spatial": [
+        {
+          "professions": [
+            "planning",
+            "architecture",
+            "landscape",
+            "construction"
+          ],
+          "report": {
+            "broadPhasePruned": 2,
+            "checked": 1,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": [
+              {
+                "first": {
+                  "entityId": "office",
+                  "instancePath": [],
+                  "objectId": null,
+                  "profession": "architecture",
+                  "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95"
+                },
+                "proof": {
+                  "intersectionVolumeM3": 4.0,
+                  "kind": "hardClash",
+                  "witness": "native_brep_intersection_solid"
+                },
+                "second": {
+                  "entityId": "contained-native",
+                  "instancePath": [],
+                  "objectId": null,
+                  "profession": "construction",
+                  "projectId": "2c185b79-db7d-4026-88de-d482ac069cdf"
+                }
+              }
+            ]
+          },
+          "selectedCommits": [
+            "304769ccc6a7d90397a2631c7f0558d89d66d7ca7be45a4390dc80ec9f5c4e2f"
+          ]
+        }
+      ]
+    },
+    "triangle_boundary": {
+      "baseManifestSha256": "a3b53e749e511a37a73a41720ea3cb1b4c05f190511ad1524196f74542b06d9c",
+      "conflicts": [
+        {
+          "first": {
+            "entityId": "office",
+            "instancePath": [],
+            "objectId": null,
+            "profession": "architecture",
+            "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95"
+          },
+          "firstCommitSha256": null,
+          "firstProfession": "architecture",
+          "id": "conflict-000001",
+          "kind": "spatialCollision",
+          "pair": 0,
+          "scenario": 0,
+          "second": {
+            "entityId": "triangle-native",
+            "instancePath": [],
+            "objectId": null,
+            "profession": "construction",
+            "projectId": "2c185b79-db7d-4026-88de-d482ac069cdf"
+          },
+          "secondCommitSha256": "3f4504c3721e2740a5aa8668be90fc326a30a7d5e75d7688c78c3c1603cde42f",
+          "secondProfession": "construction",
+          "unverified": false
+        }
+      ],
+      "dependencyDag": [
+        {
+          "dependencies": [],
+          "missing": [],
+          "profession": "construction",
+          "ready": true,
+          "sha256": "3f4504c3721e2740a5aa8668be90fc326a30a7d5e75d7688c78c3c1603cde42f"
+        }
+      ],
+      "mergeOrder": [
+        "3f4504c3721e2740a5aa8668be90fc326a30a7d5e75d7688c78c3c1603cde42f"
+      ],
+      "ready": false,
+      "referenceReviews": [
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "planning",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "source",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "planning"
+            }
+          ],
+          "originalNativeId": "planning",
+          "profession": "planning",
+          "projectId": "5ba5350f-0cce-408a-88ca-8fd2d6917b2d",
+          "status": "verified"
+        },
+        {
+          "candidateCommitSha256": null,
+          "effectiveTargets": [
+            {
+              "nativeId": "office",
+              "nativeKind": "entity",
+              "share": 1.0
+            }
+          ],
+          "endpoint": "target",
+          "id": "planning-office",
+          "nativeNamespaceWitnesses": [
+            {
+              "namespace": "entity",
+              "nativeId": "office"
+            }
+          ],
+          "originalNativeId": "office",
+          "profession": "architecture",
+          "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95",
+          "status": "verified"
+        }
+      ],
+      "schema": "tomo.discipline-merge-preview/1",
+      "spatial": [
+        {
+          "professions": [
+            "planning",
+            "architecture",
+            "landscape",
+            "construction"
+          ],
+          "report": {
+            "broadPhasePruned": 2,
+            "checked": 1,
+            "inventoryIssues": [],
+            "nonSolidCount": 0,
+            "pairs": [
+              {
+                "first": {
+                  "entityId": "office",
+                  "instancePath": [],
+                  "objectId": null,
+                  "profession": "architecture",
+                  "projectId": "937acbfb-bda6-4d4c-a623-6084bffd9e95"
+                },
+                "proof": {
+                  "intersectionVolumeM3": 2.0000000000000004,
+                  "kind": "hardClash",
+                  "witness": "native_brep_intersection_solid"
+                },
+                "second": {
+                  "entityId": "triangle-native",
+                  "instancePath": [],
+                  "objectId": null,
+                  "profession": "construction",
+                  "projectId": "2c185b79-db7d-4026-88de-d482ac069cdf"
+                }
+              }
+            ]
+          },
+          "selectedCommits": [
+            "3f4504c3721e2740a5aa8668be90fc326a30a7d5e75d7688c78c3c1603cde42f"
+          ]
+        }
+      ]
+    }
+  },
+  "previewShas": {
+    "ambiguous": "ba9cbfc2b8bf4fd9490778d68b38bd10a54a4c0eb2cb77f64a95ef813ef3be8d",
+    "collision": "0b67d3bf49401f0860826db2ecf2f636b52a1d04e80ce6a21ba297c9d8af5bf0",
+    "concurrent": "ce3bdab2c7fe2d114dd85cc55e51e01850479f1210203e3185fde26caba35fb1",
+    "missing": "2ac364d86553c4ad88950fc2b4f9d9e9d4c1b7b53a94147fcee57fd8ab878aac",
+    "native_collision": "00a0696016e15b2f25c1cb0e64cce1921907957385912ce6334715dc8199232a",
+    "triangle_boundary": "1f2daffd99f53f121e1c068389b9a5c88585a66768097008b819e30362aefda8",
+    "valid": "c879ba16f83adc46d855c9196aabbab5cadc6b02406f1c85747bbf5c2033761e"
+  }
+}
