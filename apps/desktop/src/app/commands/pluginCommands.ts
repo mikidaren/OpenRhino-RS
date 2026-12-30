@@ -1,3 +1,4 @@
+import { experimentManifest } from "../../plugins/experiment";
 import { readScene, type SceneSource } from "../../plugins/scene";
 import type { ArchObjectProps, CommandLogEntry, CurveData, TriMeshData } from "../../types/blueprint";
 import type { DocSnapshot } from "../types";
@@ -136,5 +137,9 @@ export async function executePluginCommand(
     log("error", String(error));
     return true;
   }
-  return handler({ name, parameters, options: parsedOpts, optNum, optBool, host: createHost(ctx) });
+  const invocation = { name, parameters, options: parsedOpts };
+  return handler({
+    ...invocation, optNum, optBool, host: createHost(ctx),
+    experiment: input => experimentManifest(manifest, invocation, input),
+  });
 }
