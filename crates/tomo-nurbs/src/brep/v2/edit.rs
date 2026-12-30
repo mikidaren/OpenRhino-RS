@@ -580,14 +580,17 @@ fn edit_face(
     )
 }
 
-/// Shift one owned plane by signed distance along its outward face normal.
-/// Adjacent supports remain fixed; affected boundaries are re-intersected.
+/// Offset one owned plane or the sole natural sphere face outwards.
+/// Planar adjacent supports stay fixed; the sphere retains its center.
 pub fn offset_face(
     body: &BrepBodyV2,
     face: &FaceId,
     signed_distance: f64,
     tolerance: f64,
 ) -> R<EditedBody> {
+    if matches!(body.faces.as_slice(), [f] if &f.id == face && matches!(f.surface, Surface3D::Sphere { .. })) {
+        return super::fillet::shell_offset::offset_solid(body, signed_distance, tolerance);
+    }
     edit_face(body, face, signed_distance, tolerance, false, OFFSET)
 }
 

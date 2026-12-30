@@ -69,14 +69,97 @@ fn certify(body: &BrepBodyV2, graph: &Graph, tol: f64) -> R<()> {
     Ok(())
 }
 
+fn spherical_offset(body: &BrepBodyV2, distance: f64, tolerance: f64) -> R<Option<EditedBody>> {
+    // A normal offset of a complete sphere preserves the center. Native
+    // Sphere uses two bounded hemispheres; an imported body can instead
+    // have one boundaryless support. Both retain their authored topology.
+    let (radius, equator) = match body.faces.as_slice() {
+        [Face {
+            surface: Surface3D::Sphere { .. },
+            ..
+        }] => {
+            let (_, _, measure::Natural::Sphere(radius)) = measure::natural(body, OFFSET)? else {
+                unreachable!("natural support of a spherical face");
+            };
+            (radius, None)
+        }
+        [a, b] => {
+            let (
+                &Surface3D::Sphere { frame, radius },
+                &Surface3D::Sphere {
+                    frame: other,
+                    radius: r,
+                },
+            ) = (&a.surface, &b.surface)
+            else {
+                return Ok(None);
+            };
+            let ([edge], [anchor]) = (body.edges.as_slice(), body.vertices.as_slice()) else {
+                return Ok(None);
+            };
+            let Curve3D::Circle {
+                frame: circle,
+                radius: rail,
+            } = edge.curve
+            else {
+                return Ok(None);
+            };
+            if frame.origin != other.origin
+                || frame.origin != circle.origin
+                || radius != r
+                || radius != rail
+                || edge.start != anchor.id
+                || edge.end != anchor.id
+            {
+                return Ok(None);
+            }
+            // Full B-Rep validation proves complementary hemisphere
+            // domains and each equatorial coedge's exact ownership/lift.
+            (radius, Some((circle, edge.domain.min)))
+        }
+        _ => return Ok(None),
+    };
+    check_distance(distance, tolerance)?;
+    validate::validate(body, tolerance)?;
+    let shifted = radius + distance;
+    if !shifted.is_finite() || shifted <= tolerance || shifted == radius {
+        return Err(unstable(
+            OFFSET,
+            "spherical offset has no resolvable positive radius",
+        ));
+    }
+    let mut out = body.clone();
+    for face in &mut out.faces {
+        if let Surface3D::Sphere { radius, .. } = &mut face.surface {
+            *radius = shifted;
+        }
+    }
+    if let Some((circle, angle)) = equator {
+        let (sin, cos) = stable_angle::sin_cos(angle);
+        out.vertices[0].position = circle.point_at(shifted * cos, shifted * sin);
+        out.edges[0].curve = Curve3D::Circle {
+            frame: circle,
+            radius: shifted,
+        };
+    }
+    validate::validate(&out, tolerance)?;
+    Ok(Some(EditedBody {
+        body: out,
+        evolution: same_ids(body),
+    }))
+}
+
 /// Shift every material support simultaneously, by a normal distance rather
 /// than a centroid scale. On a void boundary the material normal points into
 /// the cavity, so a positive offset expands stock while contracting its void.
 /// Concave faces, interior loops and sealed voids retain their actual owned
 /// incidence wherever the translated supports still bound a valid solid.
-/// The native solver reconstructs actual line masters and chart trims, while
+/// The native solver reconstructs actual masters and chart trims, while
 /// full B-Rep validation checks closed components, intersections and volume.
 pub fn offset_solid(body: &BrepBodyV2, signed_distance: f64, tolerance: f64) -> R<EditedBody> {
+    if let Some(offset) = spherical_offset(body, signed_distance, tolerance)? {
+        return Ok(offset);
+    }
     offset_material_supports(body, &BTreeSet::new(), signed_distance, tolerance)
 }
 

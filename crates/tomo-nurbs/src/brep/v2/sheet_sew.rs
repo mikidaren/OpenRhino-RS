@@ -2,7 +2,7 @@
 //! A full opposite traversal shares one authored straight boundary master.
 use super::*;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, VecDeque};
 use tomo_geom::{Plane, Vec3};
 
 #[path = "session_exact_sheet_frame.rs"]
@@ -31,50 +31,128 @@ pub(super) fn join(parts: &[&BrepBodyV2], id: BodyId, tol: f64) -> Result<BrepBo
         .iter()
         .map(|b| planar_panel(b, tol))
         .collect::<Result<Vec<_>>>()?;
-    let (first, others) = normalized.split_first().unwrap();
-    let mut out = first.as_ref().clone();
+    let placement = normalized[0].placement;
+    let panels = normalized
+        .iter()
+        .map(|b| frame::in_frame(b, placement))
+        .collect::<Result<Vec<_>>>()?;
+    let order = oriented_order(&panels)?;
+
+    let mut out = panels[0].as_ref().clone();
     out.id = id;
     out.shells[0].id = ShellId("join:shell".into());
-    let mut panels = others
-        .iter()
-        .map(|b| frame::in_frame(b, first.placement))
-        .collect::<Result<Vec<_>>>()?;
-    while !panels.is_empty() {
-        // Selection order is not connectivity. Find a panel sharing a full
-        // line edge with the aggregate; each candidate is revalidated with
-        // the kernel's manifold and embedded-face tests before accepting it.
-        let mut next = None;
-        let mut sewing_error = None;
-        for (i, b) in panels.iter().enumerate() {
-            if !b.edges.iter().any(|e| {
-                out.edges.iter().any(|old| match (&e.curve, &old.curve) {
-                    (Curve3D::Line { start: a, end: z }, Curve3D::Line { start: x, end: y }) => {
-                        (a == x && z == y) || (a == y && z == x)
-                    }
-                    _ => false,
-                })
-            }) {
-                continue;
-            }
-            match stitch(&out, b, tol) {
-                Ok(joined) => {
-                    next = Some((i, joined));
-                    break;
-                }
-                Err(e) => {
-                    sewing_error.get_or_insert(e);
-                }
-            }
+    for (i, flip) in order.into_iter().skip(1) {
+        let mut panel = Cow::Borrowed(panels[i].as_ref());
+        if flip {
+            reverse_sheet_sense(panel.to_mut())?;
         }
-        let Some((i, joined)) = next else {
-            return Err(sewing_error
-                .unwrap_or_else(|| invalid("the sheets do not share a full boundary edge")));
-        };
-        panels.remove(i);
-        out = joined;
+        stitch(&mut out, &panel)?;
+    }
+    if out.coedges.iter().all(|c| c.twin.is_some()) {
+        out.shells[0].kind = ShellKind::Outer;
+    }
+    if let Err(original) = validate::validate(&out, tol) {
+        if out.shells[0].kind != ShellKind::Outer {
+            return Err(original);
+        }
+        // As for capping, the root panel's authored sense can make the
+        // whole shell inward. Reverse directed uses, not their masters;
+        // accept only a fully validated positive-volume outer shell.
+        reverse_sheet_sense(&mut out)?;
+        if validate::validate(&out, tol).is_err() {
+            return Err(original);
+        }
     }
     Ok(out)
 }
+
+fn opposite(sense: Orientation) -> Orientation {
+    match sense {
+        Orientation::Forward => Orientation::Reversed,
+        Orientation::Reversed => Orientation::Forward,
+    }
+}
+
+fn reverse_sheet_sense(body: &mut BrepBodyV2) -> Result<()> {
+    for face in &mut body.faces {
+        face.orientation = opposite(face.orientation);
+    }
+    for ring in &mut body.loops {
+        ring.coedges.reverse();
+    }
+    for usage in &mut body.coedges {
+        let PCurve2D::Line { start, end, .. } = &mut usage.pcurve else {
+            return Err(invalid("planar seam reversal requires a straight trim"));
+        };
+        std::mem::swap(start, end);
+        usage.orientation = opposite(usage.orientation);
+    }
+    Ok(())
+}
+
+fn oriented_order(panels: &[Cow<'_, BrepBodyV2>]) -> Result<Vec<(usize, bool)>> {
+    // Finite f64 equality is bitwise equality except for signed zero.
+    // Sort endpoint keys only to make opposite master directions share a key.
+    let point_key = |v: Vec3| [v.x, v.y, v.z].map(|x| if x == 0. { 0 } else { x.to_bits() });
+    let mut seams = BTreeMap::new();
+    let mut neighbors = vec![Vec::new(); panels.len()];
+    for (i, panel) in panels.iter().enumerate() {
+        let masters: BTreeMap<_, _> = panel.edges.iter().map(|e| (&e.id, e)).collect();
+        for usage in &panel.coedges {
+            let Some(edge) = masters.get(&usage.edge) else {
+                return Err(invalid("missing source edge"));
+            };
+            let Curve3D::Line { start, end } = edge.curve else {
+                return Err(invalid("sheet seam must be a whole straight edge"));
+            };
+            let (a, b) = (point_key(start), point_key(end));
+            let follows_key = (a < b) == (usage.orientation == Orientation::Forward);
+            let key = (a.min(b), a.max(b));
+            let (other, follows_other, paired) = match seams.entry(key) {
+                Entry::Vacant(slot) => {
+                    slot.insert((i, follows_key, false));
+                    continue;
+                }
+                Entry::Occupied(slot) => slot.into_mut(),
+            };
+            if *paired || *other == i {
+                return Err(invalid("whole sheet seam has repeated or nonmanifold uses"));
+            }
+            *paired = true;
+            let flip_relative = follows_key == *follows_other;
+            neighbors[i].push((*other, flip_relative));
+            neighbors[*other].push((i, flip_relative));
+        }
+    }
+
+    // Traverse the exact adjacency graph once. The first sheet anchors
+    // open-shell sense; every closed connected shell has two global senses.
+    let mut senses = vec![None; panels.len()];
+    senses[0] = Some(false);
+    let mut pending = VecDeque::from([(0, false)]);
+    let mut order = Vec::with_capacity(panels.len());
+    while let Some((i, flip)) = pending.pop_front() {
+        order.push((i, flip));
+        for &(j, relative) in &neighbors[i] {
+            let required = flip ^ relative;
+            match senses[j] {
+                Some(existing) if existing != required => {
+                    return Err(invalid("whole sheet seams are not consistently orientable"));
+                }
+                Some(_) => {}
+                None => {
+                    senses[j] = Some(required);
+                    pending.push_back((j, required));
+                }
+            }
+        }
+    }
+    if order.len() != panels.len() {
+        return Err(invalid("the sheets do not share a connected set of full boundary edges"));
+    }
+    Ok(order)
+}
+
 fn chart_unit(v: Vec3) -> Vec3 {
     // Normalizing an exact axis via a reciprocal multiplication can round
     // its sole nonzero coordinate below one, losing an exact chart lift.
@@ -89,7 +167,7 @@ fn chart_unit(v: Vec3) -> Vec3 {
 // A positive equal-weight (1,1) convex planar tensor maps its full
 // rectangle bijectively onto the four-sided polygon. Only its chart changes:
 // every natural trim pulls back to the same full, affine 3-D edge.
-fn planar_panel(body: &BrepBodyV2, tol: f64) -> Result<Cow<'_, BrepBodyV2>> {
+pub(super) fn planar_panel(body: &BrepBodyV2, tol: f64) -> Result<Cow<'_, BrepBodyV2>> {
     let [face] = body.faces.as_slice() else {
         return Err(invalid("select a single bounded face per sheet"));
     };
@@ -272,9 +350,8 @@ fn stitchable(b: &BrepBodyV2) -> Result<()> {
     }
     Ok(())
 }
-fn stitch(a: &BrepBodyV2, b: &BrepBodyV2, tol: f64) -> Result<BrepBodyV2> {
-    let k = a.faces.len();
-    let mut out = a.clone();
+fn stitch(out: &mut BrepBodyV2, b: &BrepBodyV2) -> Result<()> {
+    let k = out.faces.len();
     let mut verts = BTreeMap::new();
     for (i, v) in b.vertices.iter().enumerate() {
         let id = if let Some(existing) = out.vertices.iter().find(|x| x.position == v.position) {
@@ -303,7 +380,7 @@ fn stitch(a: &BrepBodyV2, b: &BrepBodyV2, tol: f64) -> Result<BrepBodyV2> {
             .get(&e.end)
             .ok_or_else(|| invalid("missing source vertex"))?
             .clone();
-        let (id, rev, shared) = if let Some(old) = a
+        let (id, rev, shared) = if let Some(old) = out
             .edges
             .iter()
             .find(|t| (t.start == start && t.end == end) || (t.start == end && t.end == start))
@@ -382,9 +459,5 @@ fn stitch(a: &BrepBodyV2, b: &BrepBodyV2, tol: f64) -> Result<BrepBodyV2> {
         ..b.faces[0].clone()
     });
     out.shells[0].faces.push(f);
-    if out.coedges.iter().all(|c| c.twin.is_some()) {
-        out.shells[0].kind = ShellKind::Outer;
-    }
-    validate::validate(&out, tol)?;
-    Ok(out)
+    Ok(())
 }

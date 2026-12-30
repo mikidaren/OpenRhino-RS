@@ -247,7 +247,8 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return section_sweep_display::display_homothetic(body,tol,proof.display_segments(tol)?);
     }
     if super::section_sweep::candidate(body) {
-        return section_sweep_display::display(body, tol);
+        let proof = super::section_sweep::certificate(body, geometry_tol)?;
+        return section_sweep_display::display(body, tol, proof.display_hessian());
     }
     if super::fillet::edge_fillet_rim::candidate(body) {
         return rim_display(body,tol,super::fillet::edge_fillet_rim::certificate(body,geometry_tol)?);
@@ -711,7 +712,7 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
             displacement,
         } = &f.surface
         {
-            if !f.inner_loops.is_empty() {
+            if !f.inner_loops.is_empty() || super::boolean::curved_opening::seam_candidate(b) {
                 for domain in super::boolean::curved_opening::display_cells(b, f)? {
                     let mut strip = f.clone();
                     strip.domain = domain;
@@ -1338,6 +1339,16 @@ fn spline_grid_plan(
     s: &crate::NurbsSurface,
     t: f64,
 ) -> Result<(crate::NurbsSurface, Vec3, Vec<f64>, Vec<f64>), BrepV2Error> {
+    spline_grid_plan_with_hessian(s, t, None)
+}
+
+// A caller may supply a geometry-certified Hessian for this exact chart.
+// Generic NURBS continue to use the original homogeneous net enclosure.
+fn spline_grid_plan_with_hessian(
+    s: &crate::NurbsSurface,
+    t: f64,
+    hessian: Option<(f64, f64, f64)>,
+) -> Result<(crate::NurbsSurface, Vec3, Vec<f64>, Vec<f64>), BrepV2Error> {
     check_tol(t)?;
     if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
         || s.control_points.is_empty()
@@ -1375,28 +1386,33 @@ fn spline_grid_plan(
             w: cp.weight,
         });
     }
-    let h = Net {
-        p: s.degree_u,
-        q: s.degree_v,
-        u: u.clone(),
-        v: v.clone(),
-        nu: s.num_u,
-        nv: s.num_v,
-        data,
+    let (muu, mvv, muv) = if let Some(hessian) = hessian {
+        hessian
+    } else {
+        let h = Net {
+            p: s.degree_u,
+            q: s.degree_v,
+            u: u.clone(),
+            v: v.clone(),
+            nu: s.num_u,
+            nv: s.num_v,
+            data,
+        };
+        let du = h.derivative(true)?.ok_or_else(deg_error)?;
+        let dv = h.derivative(false)?.ok_or_else(deg_error)?;
+        let bounds = |net: Option<Net>| net.map(|n| n.bounds()).unwrap_or((0., 0.));
+        let (uu, uw) = bounds(du.derivative(true)?);
+        let (vv, vw) = bounds(dv.derivative(false)?);
+        let (uv, ww) = bounds(du.derivative(false)?);
+        let (un, wu) = du.bounds();
+        let (vn, wv) = dv.bounds();
+        let su = (un + radius * wu) / wmin;
+        let sv = (vn + radius * wv) / wmin;
+        let muu = (uu + radius * uw + 2. * su * wu) / wmin;
+        let mvv = (vv + radius * vw + 2. * sv * wv) / wmin;
+        let muv = (uv + radius * ww + su * wv + sv * wu) / wmin;
+        (muu, mvv, muv)
     };
-    let du = h.derivative(true)?.ok_or_else(deg_error)?;
-    let dv = h.derivative(false)?.ok_or_else(deg_error)?;
-    let bounds = |net: Option<Net>| net.map(|n| n.bounds()).unwrap_or((0., 0.));
-    let (uu, uw) = bounds(du.derivative(true)?);
-    let (vv, vw) = bounds(dv.derivative(false)?);
-    let (uv, ww) = bounds(du.derivative(false)?);
-    let (un, wu) = du.bounds();
-    let (vn, wv) = dv.bounds();
-    let su = (un + radius * wu) / wmin;
-    let sv = (vn + radius * wv) / wmin;
-    let muu = (uu + radius * uw + 2. * su * wu) / wmin;
-    let mvv = (vv + radius * vw + 2. * sv * wv) / wmin;
-    let muv = (uv + radius * ww + su * wv + sv * wu) / wmin;
     if ![muu, mvv, muv].iter().all(|k| k.is_finite()) {
         return Err(deg_error());
     }

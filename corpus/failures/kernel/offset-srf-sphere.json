@@ -1,0 +1,56 @@
+{
+  "baseline": {
+    "error": "unsupported geometry for offset_solid: requires closed planar material boundaries with line trims",
+    "geometry_tree": "57925b1d3d01461066c34d97a5b378ae847e2a41",
+    "family": "OffsetSrf whole native two-hemisphere sphere",
+    "checkpoint_unchanged": true
+  },
+  "commands": [
+    {
+      "type": "sphere",
+      "id": "offset-sphere",
+      "placement": {
+        "origin": {
+          "x": 0.237,
+          "y": -0.641,
+          "z": 12.34567
+        },
+        "x_axis": {
+          "x": 0.8,
+          "y": 0.0,
+          "z": 0.6
+        },
+        "y_axis": {
+          "x": -0.36,
+          "y": 0.8,
+          "z": 0.48
+        },
+        "normal": {
+          "x": -0.48,
+          "y": -0.6,
+          "z": 0.64
+        }
+      },
+      "radius": 0.1875
+    },
+    {
+      "type": "offset_solid",
+      "body": "offset-sphere",
+      "signed_distance": 0.0625
+    }
+  ],
+  "expected": {
+    "body_id": "offset-sphere",
+    "volume": 0.06544984694978735,
+    "area": 0.7853981633974483,
+    "centroid": {
+      "x": 0.237,
+      "y": -0.641,
+      "z": 12.34567
+    },
+    "euler": 2,
+    "radius": 0.25,
+    "derivation": "Desktop OffsetSrf on selected closed solid routes offset_solid. A sphere's pointwise outward unit-normal offset is the concentric radius-r+d sphere. Both true analytic hemispheres keep their owned shared equator; its radius and anchor follow the new sphere. The authored radii and their sum are all exactly representable."
+  },
+  "status": "open"
+}

@@ -1,0 +1,46 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "error": "ExtrudeSourcesBatch rejected native planar bilinear NURBS sources by surface tag, even when exact planar boundary masters matched an accepted Plane.",
+    "reduction": "Native hard box, exact ToNurbs, extrude its top sheet by a nonzero normal displacement."
+  },
+  "oracle": "The top rectangle [0,4]×[0,3] at z=2 swept upward by 2.5. Volume 4×3×2.5; area 2×(4×3+4×2.5+3×2.5); centroid (2,1.5,3.25); Euler 2.",
+  "commands": [
+    {
+      "type": "extra_subd_op",
+      "output_prefix": "hard",
+      "op": {
+        "op": "box",
+        "placement": {
+          "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
+          "x_axis": {"x": 1.0, "y": 0.0, "z": 0.0},
+          "y_axis": {"x": 0.0, "y": 1.0, "z": 0.0},
+          "normal": {"x": 0.0, "y": 0.0, "z": 1.0}
+        },
+        "width": 4.0, "depth": 3.0, "height": 2.0,
+        "x_count": 1, "y_count": 1, "z_count": 1, "flat": false
+      }
+    },
+    {
+      "type": "extra_subd_op",
+      "output_prefix": "panel",
+      "op": {"op": "to_nurbs", "sources": ["hard_1"], "delete_input": true, "tolerance": 1e-9}
+    },
+    {
+      "type": "extrude_sources_batch",
+      "sources": [
+        {"source": {"kind": "sheet", "body": "panel_1"}, "entity_id": "extrusion", "object_id": null}
+      ],
+      "world_displacement": {"x": 0.0, "y": 0.0, "z": 2.5},
+      "layer": null
+    }
+  ],
+  "expected": {
+    "body_id": "extrusion",
+    "volume": 30.0,
+    "area": 59.0,
+    "centroid": {"x": 2.0, "y": 1.5, "z": 3.25},
+    "euler": 2
+  },
+  "retained_body_ids": ["panel_1", "panel_2", "panel_3", "panel_4", "panel_5", "panel_6"]
+}

@@ -49,6 +49,19 @@ struct ExpectedKernelBody {
 }
 
 #[derive(Debug, serde::Deserialize)]
+struct ExpectedOpenSheet {
+    body_id: String,
+    area: f64,
+    centroid: tomo_geom::Vec3,
+    euler: isize,
+    vertices: usize,
+    edges: usize,
+    faces: usize,
+    surface_degree: [usize; 2],
+    master_curves: Vec<tomo_nurbs::brep::v2::Curve3D>,
+}
+
+#[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum RegressionStatus {
     Open,
@@ -64,6 +77,10 @@ struct KernelFailure {
     #[serde(default)]
     expected_bodies: Vec<ExpectedKernelBody>,
     #[serde(default)]
+    expected_open_sheet: Option<ExpectedOpenSheet>,
+    #[serde(default)]
+    expected_section_sweep: Option<ExpectedKernelBody>,
+    #[serde(default)]
     expected_empty: bool,
     #[serde(default)]
     expected_rejection: bool,
@@ -71,18 +88,100 @@ struct KernelFailure {
     retained_body_ids: Vec<String>,
 }
 
-fn check_body(
-    session: &KernelSessionV2,
+// Independent readback of the *emitted* rational derivatives, not a check
+// against input coefficients alone or an integration of viewport triangles.
+fn open_sheet_moments(s: &tomo_nurbs::NurbsSurface, parts: usize) -> (f64, tomo_geom::Vec3) {
+    const GAUSS: [(f64, f64); 3] = [
+        (0.2386191860831969, 0.4679139345726910),
+        (0.6612093864662645, 0.3607615730481386),
+        (0.9324695142031521, 0.1713244923791704),
+    ];
+    let nodes = |knots: &[f64], (lo, hi): (f64, f64)| {
+        let mut out = Vec::new();
+        for p in knots
+            .windows(2)
+            .filter(|p| p[0] >= lo && p[1] <= hi && p[0] < p[1])
+        {
+            let h = (p[1] - p[0]) / (2. * parts as f64);
+            for i in 0..parts {
+                let q = p[0] + (2 * i + 1) as f64 * h;
+                for (x, w) in GAUSS {
+                    out.extend([(q - h * x, h * w), (q + h * x, h * w)]);
+                }
+            }
+        }
+        out
+    };
+    let us = nodes(&s.knots_u, s.domain_u());
+    let vs = nodes(&s.knots_v, s.domain_v());
+    let mut area = 0.;
+    let mut moment = tomo_geom::Vec3::zero();
+    for (u, wu) in us {
+        for &(v, wv) in &vs {
+            let (point, du, dv) = s.derivatives(u, v);
+            let da = wu * wv * du.cross(dv).length();
+            area += da;
+            moment = moment + point * da;
+        }
+    }
+    (area, moment * (1. / area))
+}
+
+fn check_open_sheet(session: &KernelSessionV2, want: &ExpectedOpenSheet, label: &str) {
+    use tomo_nurbs::brep::v2::{command::EntityIdV2, validate::validate, ShellKind, Surface3D};
+    let b = session.body(&EntityIdV2(want.body_id.clone())).unwrap();
+    validate(b, 1e-9).unwrap_or_else(|e| panic!("{label}: invalid open B-Rep {e}"));
+    assert!(matches!(b.shells.as_slice(), [shell] if shell.kind == ShellKind::Open));
+    assert_eq!(
+        (b.vertices.len(), b.edges.len(), b.faces.len()),
+        (want.vertices, want.edges, want.faces)
+    );
+    assert_eq!(
+        b.vertices.len() as isize - b.edges.len() as isize + b.faces.len() as isize,
+        want.euler
+    );
+    assert_eq!(b.coedges.len(), b.edges.len());
+    assert!(b.coedges.iter().all(|c| c.twin.is_none()));
+    let [face] = b.faces.as_slice() else {
+        panic!("{label}: one actual open chart required")
+    };
+    assert!(face.outer_loop.is_some() && face.inner_loops.is_empty());
+    let Surface3D::NurbsSurface { surface } = &face.surface else {
+        panic!("{label}: missing exact NURBS chart");
+    };
+    assert_eq!([surface.degree_u, surface.degree_v], want.surface_degree);
+    assert_eq!(surface.domain_u(), (face.domain.u.min, face.domain.u.max));
+    assert_eq!(surface.domain_v(), (face.domain.v.min, face.domain.v.max));
+    for master in &want.master_curves {
+        assert_eq!(
+            b.edges.iter().filter(|e| &e.curve == master).count(),
+            1,
+            "{label}: authored master must survive once"
+        );
+    }
+    let coarse = open_sheet_moments(surface, 2);
+    let (area, local) = open_sheet_moments(surface, 4);
+    assert!(
+        (area - coarse.0).abs() < 2e-9 && local.distance(coarse.1) < 2e-9,
+        "{label}: quadrature convergence"
+    );
+    let center = b.placement.world_point(local).unwrap();
+    assert!(
+        (area - want.area).abs() <= 2e-8_f64.max(want.area.abs() * 2e-9),
+        "{label}: open sheet area"
+    );
+    assert!(
+        center.distance(want.centroid) <= 2e-8,
+        "{label}: open sheet centroid"
+    );
+}
+
+fn checked_closed_body<'a>(
+    session: &'a KernelSessionV2,
     want: &ExpectedKernelBody,
     label: &str,
-    variable_fillet: bool,
-) {
-    use tomo_nurbs::brep::v2::{
-        command::EntityIdV2,
-        measure::{measure, volume_centroid},
-        validate::validate,
-        ShellKind, Surface3D,
-    };
+) -> &'a tomo_nurbs::brep::v2::BrepBodyV2 {
+    use tomo_nurbs::brep::v2::{command::EntityIdV2, validate::validate, ShellKind, Surface3D};
     let body = session
         .body(&EntityIdV2(want.body_id.clone()))
         .unwrap_or_else(|e| panic!("{label}: expected body {}: {e}", want.body_id));
@@ -122,6 +221,17 @@ fn check_body(
         .sum();
     let chi = body.vertices.len() as isize - body.edges.len() as isize + e;
     assert_eq!(chi, want.euler, "{label}: Euler characteristic");
+    body
+}
+
+fn check_body(
+    session: &KernelSessionV2,
+    want: &ExpectedKernelBody,
+    label: &str,
+    variable_fillet: bool,
+) {
+    use tomo_nurbs::brep::v2::measure::{measure, volume_centroid};
+    let body = checked_closed_body(session, want, label);
     let (volume, area, centroid) = if variable_fillet {
         let m = volume_centroid(body, 1e-9).unwrap_or_else(|e| panic!("{label}: measure {e}"));
         let a = actual_geometry::variable_area(body)
@@ -152,6 +262,39 @@ fn check_body(
         "{label}: centroid {:?} vs {:?}",
         centroid,
         want.centroid
+    );
+}
+
+fn check_section_sweep(session: &KernelSessionV2, want: &ExpectedKernelBody, label: &str) {
+    use tomo_nurbs::brep::v2::{
+        measure::{spline_area_bounds, volume_centroid},
+        Surface3D,
+    };
+    const T: f64 = 1e-9;
+    const AREA_WIDTH: f64 = 0.05;
+    let b = checked_closed_body(session, want, label);
+    assert!(
+        b.faces.iter().filter(|f| matches!(f.surface, Surface3D::Plane { .. })).count() == 2
+            && b.faces.iter().filter(|f| matches!(&f.surface, Surface3D::NurbsSurface { surface }
+                if (surface.degree_u, surface.num_u, surface.degree_v, surface.num_v) == (1, 2, 2, 3)
+                && surface.control_points.iter().any(|cp| cp.weight != 1.))).count() == b.faces.len() - 2,
+        "{label}: missing the actual rational section-sweep walls or cap faces"
+    );
+    let m = volume_centroid(b, T).unwrap_or_else(|e| panic!("{label}: section moments {e}"));
+    assert!(
+        (m.volume - want.volume).abs() <= 1e-8_f64.max(want.volume.abs() * 2e-9),
+        "{label}: section volume"
+    );
+    assert!(
+        m.centroid.distance(want.centroid) <= 2e-8,
+        "{label}: section centroid"
+    );
+    let a = spline_area_bounds(b, T, AREA_WIDTH)
+        .unwrap_or_else(|e| panic!("{label}: certified section area {e}"));
+    assert!(
+        a.lower <= want.area && want.area <= a.upper && a.upper - a.lower <= AREA_WIDTH,
+        "{label}: expected area {} not in the required certified interval {a:?}",
+        want.area
     );
 }
 
@@ -224,11 +367,20 @@ fn replay_kernel_geometry_failure_corpus() {
             case.expected_bodies.push(w);
         }
         assert!(
-            case.expected_empty || !case.expected_bodies.is_empty(),
+            case.expected_empty
+                || !case.expected_bodies.is_empty()
+                || case.expected_open_sheet.is_some()
+                || case.expected_section_sweep.is_some(),
             "{label}: missing independent oracle"
         );
         for want in &case.expected_bodies {
             check_body(&session, want, &label, variable_fillet);
+        }
+        if let Some(want) = &case.expected_open_sheet {
+            check_open_sheet(&session, want, &label);
+        }
+        if let Some(want) = &case.expected_section_sweep {
+            check_section_sweep(&session, want, &label);
         }
         for (id, original) in retained {
             assert_eq!(
@@ -241,6 +393,12 @@ fn replay_kernel_geometry_failure_corpus() {
             .expected_bodies
             .iter()
             .map(|w| w.body_id.as_str())
+            .chain(case.expected_open_sheet.iter().map(|w| w.body_id.as_str()))
+            .chain(
+                case.expected_section_sweep
+                    .iter()
+                    .map(|w| w.body_id.as_str()),
+            )
             .chain(case.retained_body_ids.iter().map(String::as_str))
             .collect::<std::collections::BTreeSet<_>>();
         let got_ids = session

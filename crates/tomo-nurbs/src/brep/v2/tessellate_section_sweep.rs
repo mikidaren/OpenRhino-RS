@@ -26,22 +26,32 @@ fn uses<'a>(b: &'a BrepBodyV2, f: &Face) -> R<Vec<&'a Coedge>> {
         .collect()
 }
 
-pub(super) fn display(b: &BrepBodyV2, t: f64) -> R<BodyDisplay> {
-    display_impl(b, t, None, false)
+pub(super) fn display(
+    b: &BrepBodyV2,
+    t: f64,
+    certified_hessian: (f64, f64, f64),
+) -> R<BodyDisplay> {
+    display_impl(b, t, None, false, Some(certified_hessian))
 }
 pub(super) fn display_homothetic(b: &BrepBodyV2, t: f64, n: usize) -> R<BodyDisplay> {
     if 32 * n > MAX_TRIANGLES || 16 * n + 8 > MAX_SEGMENTS {
         return Err(deg("rounded loft display exceeds combined budget"));
     }
-    display_impl(b, t, Some(n), false)
+    display_impl(b, t, Some(n), false, None)
 }
 pub(super) fn display_corner_band(b: &BrepBodyV2, t: f64, n: usize) -> R<BodyDisplay> {
     if 32 * n > MAX_TRIANGLES || 16 * n + 8 > MAX_SEGMENTS {
         return Err(deg("corner band display exceeds combined budget"));
     }
-    display_impl(b, t, Some(n), true)
+    display_impl(b, t, Some(n), true, None)
 }
-fn display_impl(b: &BrepBodyV2, t: f64, homothetic: Option<usize>, band: bool) -> R<BodyDisplay> {
+fn display_impl(
+    b: &BrepBodyV2,
+    t: f64,
+    homothetic: Option<usize>,
+    band: bool,
+    hessian: Option<(f64, f64, f64)>,
+) -> R<BodyDisplay> {
     // The public tessellator validates the complete closed section law
     // before selecting this path; no geometric classification by samples.
     let plans = b
@@ -64,7 +74,7 @@ fn display_impl(b: &BrepBodyV2, t: f64, homothetic: Option<usize>, band: bool) -
                     ),
                 ))
             } else {
-                spline_grid_plan(surface, t).map(|p| (f, p))
+                spline_grid_plan_with_hessian(surface, t, hessian).map(|p| (f, p))
             })
         })
         .collect::<R<Vec<_>>>()?;

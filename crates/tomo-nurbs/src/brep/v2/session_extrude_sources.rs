@@ -18,6 +18,7 @@ use crate::brep::v2::{
     Face, LoopId, PCurve2D, ShellKind, Surface3D,
 };
 use crate::NurbsCurve;
+use std::borrow::Cow;
 use tomo_geom::Plane;
 
 const MAX_PROFILE_SEGMENTS: usize = 256;
@@ -73,11 +74,94 @@ fn supported_trim(face: &Face, body: &BrepBodyV2) -> bool {
     }
     true
 }
+fn planar_extrusion_sheet(body: &BrepBodyV2) -> Result<Cow<'_, BrepBodyV2>> {
+    if !matches!(body.shells.as_slice(), [shell] if shell.kind == ShellKind::Open) {
+        return Err(unsupported("Choose a single open planar sheet."));
+    }
+    let [face] = body.faces.as_slice() else {
+        return Err(unsupported("Choose a single open planar sheet."));
+    };
+    if supported_trim(face, body) {
+        return Ok(Cow::Borrowed(body));
+    }
+    if !matches!(face.surface, Surface3D::NurbsSurface { .. }) {
+        return Err(unsupported(
+            "Choose a planar sheet bounded by native lines or arcs.",
+        ));
+    }
+    let normalized = crate::brep::v2::sheet_sew::planar_panel(body, GEOMETRY_TOLERANCE)?;
+    let Surface3D::Plane { frame } = normalized.faces[0].surface else {
+        return Err(unsupported(
+            "The sheet could not be expressed as an exact planar profile.",
+        ));
+    };
+    // The sweep constructor lifts these normalized line trims to make its
+    // base masters. Reject a chart that would round even one endpoint.
+    for c in &normalized.coedges {
+        let PCurve2D::Line { start, end, .. } = c.pcurve else {
+            return Err(unsupported(
+                "The sheet must have whole straight boundary masters.",
+            ));
+        };
+        let Some(Curve3D::Line { start: a, end: b }) = normalized
+            .edges
+            .iter()
+            .find(|e| e.id == c.edge)
+            .map(|e| &e.curve)
+        else {
+            return Err(unsupported(
+                "The sheet must have whole straight boundary masters.",
+            ));
+        };
+        let (a, b) = if c.orientation == crate::brep::v2::Orientation::Forward {
+            (*a, *b)
+        } else {
+            (*b, *a)
+        };
+        if (
+            frame.point_at(start[0], start[1]),
+            frame.point_at(end[0], end[1]),
+        ) != (a, b)
+        {
+            return Err(unsupported(
+                "This planar extrusion chart cannot lift its authored boundary exactly.",
+            ));
+        }
+    }
+    Ok(normalized)
+}
 /// Native shape classification, not execution authority: the direction,
 /// geometry certificate, document scope and revision still need validation.
 pub fn supports_planar_sheet_extrusion(body: &BrepBodyV2) -> bool {
-    matches!(body.shells.as_slice(),[shell] if shell.kind==ShellKind::Open)
-        && matches!(body.faces.as_slice(),[face] if supported_trim(face,body))
+    planar_extrusion_sheet(body).is_ok()
+}
+
+fn extrude_sheet(body: &BrepBodyV2, id: BodyId, delta: Vec3) -> Result<BrepBodyV2> {
+    let normalized = planar_extrusion_sheet(body)?;
+    let output = extrude_face(&normalized, &normalized.faces[0], id, delta)?;
+    if let Cow::Owned(normalized) = normalized {
+        for edge in &normalized.edges {
+            let Curve3D::Line { start: a, end: b } = edge.curve else {
+                return Err(unsupported(
+                    "The sheet must have whole straight boundary masters.",
+                ));
+            };
+            let preserved = output
+                .edges
+                .iter()
+                .filter(|e| {
+                    matches!(e.curve, Curve3D::Line { start, end } if
+                    (start == a && end == b) || (start == b && end == a))
+                })
+                .count();
+            if preserved != 1 {
+                return Err(unsupported(
+                    "The extrusion does not preserve an exact copy of the sheet boundary.",
+                ));
+            }
+        }
+    }
+    Ok(output)
 }
 fn ring(body: &BrepBodyV2, id: &LoopId) -> Result<Vec<ProfileSegment>> {
     let ring = body
@@ -371,10 +455,8 @@ impl KernelSessionV2 {
                 (ExtrudeSourceV2::Curve { .. }, KernelEntityV2::Curve { curve, .. }) => {
                     extrude_curve(id, curve, delta)?
                 }
-                (ExtrudeSourceV2::Sheet { .. }, KernelEntityV2::Body { body })
-                    if supports_planar_sheet_extrusion(body) =>
-                {
-                    extrude_face(body, &body.faces[0], id, delta)?
+                (ExtrudeSourceV2::Sheet { .. }, KernelEntityV2::Body { body }) => {
+                    extrude_sheet(body, id, delta)?
                 }
                 (ExtrudeSourceV2::Face { face: face_id, .. }, KernelEntityV2::Body { body }) => {
                     let face = body
@@ -382,7 +464,13 @@ impl KernelSessionV2 {
                         .iter()
                         .find(|f| &f.id == face_id)
                         .ok_or_else(|| invalid("Selected native face no longer exists."))?;
-                    extrude_face(body, face, id, delta)?
+                    if matches!(face.surface, Surface3D::NurbsSurface { .. }) {
+                        // Only the exact single-open-sheet normalization is
+                        // supported, not extraction or flattening of a solid face.
+                        extrude_sheet(body, id, delta)?
+                    } else {
+                        extrude_face(body, face, id, delta)?
+                    }
                 }
                 _ => return Err(unsupported(
                     "Choose native curves or an open planar sheet; use PushPull for solid faces.",

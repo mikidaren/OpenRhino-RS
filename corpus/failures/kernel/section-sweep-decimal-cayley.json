@@ -1,0 +1,74 @@
+{
+  "baseline": {
+    "error": "unsupported geometry for section_sweep: rational section controls are not exactly representable",
+    "geometry_tree": "57925b1d3d01461066c34d97a5b378ae847e2a41",
+    "family": "decimal Cayley SectionSweep",
+    "checkpoint_unchanged": true
+  },
+  "commands": [
+    {
+      "type": "section_sweep",
+      "id": "section-sweep-decimal",
+      "placement": {
+        "origin": {
+          "x": 0.237,
+          "y": -0.641,
+          "z": 12.34567
+        },
+        "x_axis": {
+          "x": 0.8,
+          "y": 0.0,
+          "z": 0.6
+        },
+        "y_axis": {
+          "x": -0.36,
+          "y": 0.8,
+          "z": 0.48
+        },
+        "normal": {
+          "x": -0.48,
+          "y": -0.6,
+          "z": 0.64
+        }
+      },
+      "profile": [
+        {
+          "x": -2,
+          "y": -1,
+          "z": 0.0
+        },
+        {
+          "x": 2,
+          "y": -1,
+          "z": 0.0
+        },
+        {
+          "x": 2,
+          "y": 1,
+          "z": 0.0
+        },
+        {
+          "x": -2,
+          "y": 1,
+          "z": 0.0
+        }
+      ],
+      "height": 0.437,
+      "tan_half_angle": 0.73
+    }
+  ],
+  "status": "open",
+  "expected_section_sweep": {
+    "body_id": "section-sweep-decimal",
+    "volume": 3.496,
+    "area": 30.19432462569611,
+    "centroid": {
+      "x": 0.13212,
+      "y": -0.7721,
+      "z": 12.48551
+    },
+    "euler": 2,
+    "rotation_deg": 72.25888828648172,
+    "derivation": "F(u,t)=(R(2 atan(a t))p(u), z(t)), z=h(t+a²t²)/(1+a²t²) as in the kernel homogenous quadratic; z derivative is positive. Rotation preserves each section area and point symmetry; side differential is sqrt(z'(t)²+θ'(t)²(p·unit_edge)²) ds dt."
+  }
+}

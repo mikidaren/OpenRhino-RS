@@ -8,6 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "curved_opening_seam.rs"]
+mod seam;
+pub(crate) use seam::candidate as seam_candidate;
+
 type R<T> = Result<T, BrepV2Error>;
 const TAG: &str = "radial-cut/";
 const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
@@ -531,6 +535,9 @@ pub fn cut_radial_opening(
     tolerance: f64,
 ) -> R<BooleanResultV2> {
     validate::validate(src, tolerance)?;
+    if seam::requested(src, angle) {
+        return seam::opening(src, outer, inner, angle, height, tolerance);
+    }
     let c = admit(src, outer, inner, angle, height, tolerance)?;
     let b = build(src, outer, inner, c)?;
     validate::validate(&b, tolerance)?;
@@ -556,16 +563,17 @@ pub fn cut_radial_opening(
     })
 }
 pub(crate) fn candidate(b: &BrepBodyV2) -> bool {
-    b.faces.iter().any(|f| {
-        !f.inner_loops.is_empty()
-            && matches!(
-                f.surface,
-                Surface3D::ExtrudedSurface {
-                    profile: Curve3D::Arc { .. },
-                    ..
-                }
-            )
-    })
+    seam::candidate(b)
+        || b.faces.iter().any(|f| {
+            !f.inner_loops.is_empty()
+                && matches!(
+                    f.surface,
+                    Surface3D::ExtrudedSurface {
+                        profile: Curve3D::Arc { .. },
+                        ..
+                    }
+                )
+        })
 }
 // A persisted topology ID is an opaque handle, not a semantic tag. Walk from
 // both swept skins through their actual twins to identify the local cut.
@@ -808,6 +816,9 @@ fn canonical_patch(b: &BrepBodyV2, p: &Aperture<'_>, expected: &BrepBodyV2) -> R
     Ok(actual)
 }
 fn restore(b: &BrepBodyV2, t: f64) -> R<(BrepBodyV2, Cut)> {
+    if seam::candidate(b) {
+        return seam::restore(b, t);
+    }
     if b.shells.len() != 1 {
         return Err(err("expected a single connected shell"));
     }
@@ -937,6 +948,9 @@ pub(crate) fn relative_mass(
 /// The input has already passed analytic validation. Only these four strips
 /// are sent to the existing chord-tolerance arc renderer.
 pub(crate) fn display_cells(b: &BrepBodyV2, f: &Face) -> R<Vec<SurfaceDomain>> {
+    if seam::candidate(b) {
+        return seam::cells(b, f);
+    }
     let [id] = f.inner_loops.as_slice() else {
         return Err(err("expected a single certified UV aperture"));
     };

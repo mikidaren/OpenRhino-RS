@@ -1,0 +1,73 @@
+{
+  "baseline": {
+    "error": "unsupported geometry for section_sweep: requires finite positive height/tolerance, a signed tangent-half-angle in [1/64,1] in magnitude, and 3–128 section vertices",
+    "checkpoint_unchanged": true,
+    "geometry_tree": "57925b1d3d01461066c34d97a5b378ae847e2a41"
+  },
+  "commands": [
+    {
+      "type": "section_sweep",
+      "id": "section-cayley-beyond-quarter",
+      "placement": {
+        "origin": {
+          "x": 0.237,
+          "y": -0.641,
+          "z": 12.34567
+        },
+        "x_axis": {
+          "x": 0.8,
+          "y": 0.0,
+          "z": 0.6
+        },
+        "y_axis": {
+          "x": -0.36,
+          "y": 0.8,
+          "z": 0.48
+        },
+        "normal": {
+          "x": -0.48,
+          "y": -0.6,
+          "z": 0.64
+        }
+      },
+      "profile": [
+        {
+          "x": -1.25,
+          "y": -0.625,
+          "z": 0.0
+        },
+        {
+          "x": 1.25,
+          "y": -0.625,
+          "z": 0.0
+        },
+        {
+          "x": 1.25,
+          "y": 0.625,
+          "z": 0.0
+        },
+        {
+          "x": -1.25,
+          "y": 0.625,
+          "z": 0.0
+        }
+      ],
+      "height": 0.875,
+      "tan_half_angle": 2.0
+    }
+  ],
+  "status": "open",
+  "expected_section_sweep": {
+    "body_id": "section-cayley-beyond-quarter",
+    "volume": 2.734375,
+    "area": 17.744315757741955,
+    "centroid": {
+      "x": 0.026999999999999996,
+      "y": -0.9035,
+      "z": 12.62567
+    },
+    "euler": 2,
+    "rotation_deg": 126.86989764584402,
+    "proof": "All native Euclidean controls and weights exactly binary64. z'(t)=H(1+a²(2t-t²))/(1+a²t²)^2>0 for any finite a, so no self-intersection even beyond 90°."
+  }
+}
