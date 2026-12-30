@@ -1,7 +1,7 @@
 //! Pure-Rust Grasshopper `.gh` / `.ghx` importer.
 //!
 //! `.ghx` files are Grasshopper's XML archive form; `.gh` files are the
-//! same archive gzip-compressed with a binary chunk stream.  Both are
+//! same archive in a raw-DEFLATE binary chunk stream (or gzip from some exporters).  Both are
 //! converted into the same [`BlueprintGraph`] intermediate form:
 //! component chunks become nodes (mapped onto the 220-node TOMO3D
 //! catalog where a matching kind exists, otherwise a labelled
@@ -25,10 +25,19 @@ use crate::types::{NodeSpec, PinValue};
 /// The original Grasshopper name and nickname are preserved in the
 /// node label and in the `gh_name` / `gh_nickname` params.
 pub const FALLBACK_KIND: &str = "gh.fallback";
+const STOCK_NUMBER_GUID: &str = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
+const STOCK_PANEL_GUID: &str = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
+const STOCK_SERIES_GUID: &str = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
+const STOCK_RANGE_GUID: &str = "9445ca40-cc73-4861-a455-146308676855";
+const STOCK_MUL_GUID: &str = "ce46b74e-00c9-43c4-805a-193b69ea4a11";
 const STOCK_DIVIDE_GUID: &str = "2162e72e-72fc-4bf8-9459-d4d82fa8aa14";
 
+fn same_guid(guid: &str, expected: &str) -> bool {
+    guid.trim().trim_matches(['{', '}']).eq_ignore_ascii_case(expected)
+}
+
 fn stock_divide_guid(guid: &str) -> bool {
-    guid.trim().trim_matches(['{', '}']).eq_ignore_ascii_case(STOCK_DIVIDE_GUID)
+    same_guid(guid, STOCK_DIVIDE_GUID)
 }
 
 /// Summary of one Grasshopper import.
@@ -67,28 +76,31 @@ pub fn parse_ghx_str(xml: &str) -> Result<GhImportReport, String> {
     build_report(&archive, "ghx".to_string())
 }
 
-/// Parse Grasshopper `.gh` bytes: gzip-compressed binary (or XML) archive.
+/// Parse native raw-DEFLATE, gzip-wrapped or direct archives.
 pub fn parse_gh_bytes(bytes: &[u8]) -> Result<GhImportReport, String> {
     if bytes.is_empty() {
         return Err("empty GH archive".to_string());
     }
-    let payload: Vec<u8> = if bytes.starts_with(&[0x1f, 0x8b]) {
-        gzip_decompress(bytes)?
-    } else {
-        bytes.to_vec()
-    };
-    let first = payload
-        .iter()
-        .find(|b| !b.is_ascii_whitespace())
-        .copied()
-        .ok_or_else(|| "GH archive payload is empty".to_string())?;
-    if first == b'<' {
-        let text = String::from_utf8_lossy(&payload).into_owned();
-        let mut report = parse_ghx_str(&text)?;
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        return parse_gh_payload(&gzip_decompress(bytes)?);
+    }
+    match parse_gh_payload(bytes) {
+        ok @ Ok(_) => ok,
+        Err(direct_error) => match inflate(bytes) {
+            Ok((payload, consumed)) if consumed == bytes.len() => parse_gh_payload(&payload),
+            _ => Err(direct_error),
+        },
+    }
+}
+
+fn parse_gh_payload(payload: &[u8]) -> Result<GhImportReport, String> {
+    let text_bytes = payload.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(payload);
+    if text_bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<') {
+        let mut report = parse_ghx_str(&String::from_utf8_lossy(text_bytes))?;
         report.source_format = "gh".to_string();
         return Ok(report);
     }
-    let archive = parse_binary_archive(&payload)?;
+    let archive = parse_binary_archive(payload)?;
     build_report(&archive, "gh".to_string())
 }
 
@@ -747,7 +759,14 @@ fn xml_to_chunk(node: &XmlNode) -> Chunk {
         .and_then(|(_, v)| v.trim().parse::<i32>().ok());
     let mut items = Vec::new();
     let mut children = Vec::new();
-    for child in &node.children {
+    // Grasshopper GHX uses counted wrappers; flat exporters omit them.
+    for child in node.children.iter().flat_map(|child| {
+        if child.tag.eq_ignore_ascii_case("items") || child.tag.eq_ignore_ascii_case("chunks") {
+            child.children.as_slice()
+        } else {
+            std::slice::from_ref(child)
+        }
+    }) {
         if child.tag.eq_ignore_ascii_case("item") {
             let item_name = attr_value(child, "name").unwrap_or_default().to_string();
             let type_code = attr_value(child, "type_code")
@@ -762,7 +781,7 @@ fn xml_to_chunk(node: &XmlNode) -> Chunk {
             items.push(Item {
                 name: item_name,
                 type_code,
-                text: child.text.trim().to_string(),
+                text: child.text.clone(),
                 index: item_index,
                 attrs: child.attrs.clone(),
                 children: nested,
@@ -801,6 +820,7 @@ struct BinaryReader<'a> {
     data: &'a [u8],
     pos: usize,
     string_mode: GhStringMode,
+    native_items: bool,
 }
 
 impl<'a> BinaryReader<'a> {
@@ -917,9 +937,85 @@ fn format_guid(bytes: &[u8]) -> String {
     )
 }
 
+// Native GH_IO writes item index before type. The Root ArchiveVersion
+// header distinguishes it from the legacy unindexed item layout.
+fn has_native_item_header(data: &[u8], string_mode: GhStringMode) -> bool {
+    let mut r = BinaryReader { data, pos: 0, string_mode, native_items: false };
+    (|| -> Result<bool, String> {
+        if !r.read_string()?.eq_ignore_ascii_case("Root") { return Ok(false); }
+        r.read_i32()?;
+        let item_count = r.read_i32()?;
+        r.read_i32()?;
+        if item_count <= 0 || !r.read_string()?.eq_ignore_ascii_case("ArchiveVersion") {
+            return Ok(false);
+        }
+        r.read_i32()?;
+        Ok(r.read_i32()? == 80)
+    })().unwrap_or(false)
+}
+
+fn read_native_item_value(r: &mut BinaryReader, ty: i32) -> Result<String, String> {
+    macro_rules! fields {
+        ($read:ident, $n:expr) => {
+            (0..$n).map(|_| r.$read().map(|x| x.to_string()))
+                .collect::<Result<Vec<_>, _>>()?.join(",")
+        };
+    }
+    Ok(match ty {
+        1 => if r.read_u8()? == 0 { "False" } else { "True" }.to_string(),
+        2 => r.read_u8()?.to_string(),
+        3 | 36 => r.read_i32()?.to_string(),
+        4 | 8 => r.read_i64()?.to_string(),
+        5 => r.read_f32()?.to_string(),
+        6 => r.read_f64()?.to_string(),
+        7 => {
+            // System.Decimal: unsigned 96-bit mantissa and sign/scale flags.
+            let lo = r.read_i32()? as u32;
+            let mid = r.read_i32()? as u32;
+            let hi = r.read_i32()? as u32;
+            let flags = r.read_i32()? as u32;
+            let scale = ((flags >> 16) & 0xff) as usize;
+            let digits = (u128::from(lo) | (u128::from(mid) << 32) | (u128::from(hi) << 64)).to_string();
+            let sign = if flags >> 31 != 0 { "-" } else { "" };
+            if scale == 0 {
+                format!("{sign}{digits}")
+            } else if scale >= digits.len() {
+                format!("{sign}0.{}{digits}", "0".repeat(scale - digits.len()))
+            } else {
+                let (whole, fraction) = digits.split_at(digits.len() - scale);
+                format!("{sign}{whole}.{fraction}")
+            }
+        }
+        9 => format_guid(r.read_bytes(16)?),
+        10 => r.read_string()?,
+        20 | 37 => {
+            let len = usize::try_from(r.read_i32()?).map_err(|_| "negative GH buffer length".to_string())?;
+            r.read_bytes(len)?;
+            String::new()
+        }
+        30 | 32 => fields!(read_i32, 2),
+        31 | 33 => fields!(read_f32, 2),
+        34 => fields!(read_i32, 4),
+        35 => fields!(read_f32, 4),
+        50 | 60 => fields!(read_f64, 2),
+        51 => fields!(read_f64, 3),
+        52 | 61 => fields!(read_f64, 4),
+        70 | 71 => fields!(read_f64, 6),
+        72 => fields!(read_f64, 9),
+        80 => fields!(read_i32, 3),
+        _ => return Err(format!("unsupported native GH binary item type {ty}")),
+    })
+}
+
 fn read_binary_item(reader: &mut BinaryReader) -> Result<Item, String> {
     let name = reader.read_string()?;
+    let index = if reader.native_items { usize::try_from(reader.read_i32()?).ok() } else { None };
     let type_code = reader.read_i32()?;
+    if reader.native_items {
+        let text = read_native_item_value(reader, type_code)
+            .map_err(|e| format!("{e} for item '{name}'"))?;
+        return Ok(Item { name, type_code: Some(type_code), index, text, ..Item::default() });
+    }
     let text = match type_code {
         0 => String::new(),
         1 => {
@@ -1073,10 +1169,10 @@ fn parse_binary_archive(bytes: &[u8]) -> Result<Chunk, String> {
     if bytes.is_empty() {
         return Err("empty GH binary archive".to_string());
     }
+    let string_mode = sniff_string_mode(bytes);
     let mut reader = BinaryReader {
-        data: bytes,
-        pos: 0,
-        string_mode: sniff_string_mode(bytes),
+        data: bytes, pos: 0, string_mode,
+        native_items: has_native_item_header(bytes, string_mode),
     };
     let mut children = Vec::new();
     while reader.remaining() > 0 {
@@ -1108,6 +1204,7 @@ struct RawParam {
     instance_guid: String,
     sources: Vec<RawSource>,
     stock_divide_scalar: Option<Result<String, &'static str>>,
+    persistent: Option<Chunk>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1134,9 +1231,72 @@ struct RawObject {
     outputs: Vec<RawParam>,
     slider: Option<SliderData>,
     panel_text: Option<String>,
+    persistent: Option<Chunk>,
+    has_live_source: bool,
     bool_value: Option<bool>,
     group_members: Vec<String>,
     container_items: Vec<(String, String)>,
+}
+
+fn number_values(tree: &Chunk) -> Option<Vec<f64>> {
+    let [branch] = tree.children.as_slice() else { return None; };
+    if !branch.name.eq_ignore_ascii_case("Branch") { return None; }
+    let own_count = |c: &Chunk| c.direct_item("Count").and_then(|i| i.text.trim().parse::<usize>().ok());
+    if own_count(tree).is_some_and(|n| n != 1)
+        || own_count(branch).is_some_and(|n| n != branch.children.len()) { return None; }
+    let mut items: Vec<_> = branch.children.iter().collect();
+    items.sort_by_key(|c| c.index.unwrap_or(i32::MAX));
+    for (i, item) in items.iter().enumerate() {
+        if item.index.is_some_and(|j| usize::try_from(j).ok() != Some(i)) { return None; }
+    }
+    items.into_iter().map(|c| {
+        if !c.name.eq_ignore_ascii_case("Item") || !c.children.is_empty() { return None; }
+        let [datum] = c.items.as_slice() else { return None; };
+        if !datum.name.eq_ignore_ascii_case("number") { return None; }
+        parse_float_text(&datum.text).filter(|v| v.is_finite())
+    }).collect()
+}
+
+// Retain shape and values for unsupported/multi-branch archives, not just
+// the first scalar. The structure mirrors the desktop importer's archive.
+fn chunk_archive(c: &Chunk) -> serde_json::Value {
+    let mut children: Vec<_> = c.items.iter().map(|i| serde_json::json!({
+        "tag": "Item", "attrs": {"name": i.name, "index": i.index.map(|n| n.to_string()).unwrap_or_else(|| "-1".into()),
+            "type": i.type_code.map(|t| t.to_string()).unwrap_or_default()},
+        "text": i.text,
+        "children": i.children.iter().map(|(tag, text)| serde_json::json!({"tag":tag,"attrs":{},"text":text,"children":[]})).collect::<Vec<_>>(),
+    })).collect();
+    children.extend(c.children.iter().map(chunk_archive));
+    serde_json::json!({"tag":c.name,"attrs":{"index":c.index.unwrap_or(-1).to_string()},"text":"","children":children})
+}
+
+fn as_domain(text: &str) -> Option<crate::Interval> {
+    let lower = text.trim().to_ascii_lowercase();
+    let (a,b) = lower.split_once(" to ").or_else(|| lower.split_once(','))?;
+    let d = crate::Interval { start: parse_float_text(a.trim())?, end: parse_float_text(b.trim())? };
+    d.is_finite().then_some(d)
+}
+
+fn explicit_panel_domain(text: &str) -> Option<crate::Interval> {
+    text.to_ascii_lowercase().contains(" to ").then(|| as_domain(text)).flatten()
+}
+
+fn stored_interval(tree: &Chunk) -> Option<crate::Interval> {
+    let [b] = tree.children.as_slice() else { return None; };
+    let [i] = b.children.as_slice() else { return None; };
+    let datum = i.direct_item("Interval")?;
+    if let Some(value) = as_domain(&datum.text) { return Some(value); }
+    let find = |k: &str| datum.children.iter().find(|(n, _)| n.eq_ignore_ascii_case(k))
+        .and_then(|(_, v)| parse_float_text(v));
+    let d = crate::Interval { start: find("A")?, end: find("B")? };
+    d.is_finite().then_some(d)
+}
+
+fn stock_pin(guid: &str, index: usize) -> Option<&'static str> {
+    if same_guid(guid, STOCK_SERIES_GUID) { ["start", "step", "count"].get(index).copied() }
+    else if same_guid(guid, STOCK_RANGE_GUID) { ["domain", "steps"].get(index).copied() }
+    else if same_guid(guid, STOCK_MUL_GUID) { ["a", "b"].get(index).copied() }
+    else { None }
 }
 
 fn normalize_key(text: &str) -> String {
@@ -1317,15 +1477,23 @@ fn stock_divide_scalar(param: &Chunk) -> Option<Result<String, &'static str>> {
 }
 
 fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> {
-    let Some(container) = find_chunk(obj, side) else {
-        return Vec::new();
-    };
+    let mut parts: Vec<&Chunk> = Vec::new();
+    if let Some(container) = find_chunk(obj, side) {
+        parts.extend(container.children.iter().filter(|child| matches!(
+            child.name.to_ascii_lowercase().as_str(), "param" | "parameter" | "input" | "output"
+        )));
+    }
+    if parts.is_empty() {
+        let names = if side == "Inputs" { ["param_input", "InputParam"] } else { ["param_output", "OutputParam"] };
+        let container = obj.children.iter().find(|c| c.name.eq_ignore_ascii_case("Container")).unwrap_or(obj);
+        let params = container.children.iter()
+            .find(|c| c.name.eq_ignore_ascii_case("ParameterData"))
+            .unwrap_or(container);
+        parts.extend(params.children.iter().filter(|c| names.iter().any(|n| c.name.eq_ignore_ascii_case(n))));
+    }
+    parts.sort_by_key(|c| c.index.unwrap_or(i32::MAX));
     let mut params = Vec::new();
-    for child in &container.children {
-        let lname = child.name.to_ascii_lowercase();
-        if lname != "param" && lname != "parameter" && lname != "input" && lname != "output" {
-            continue;
-        }
+    for child in parts {
         let name = item_text(child, "Name", &[]);
         let nickname = item_text(child, "NickName", &[]);
         let instance_guid = item_text(child, "InstanceGuid", &[]);
@@ -1369,6 +1537,7 @@ fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> 
             instance_guid,
             sources,
             stock_divide_scalar,
+            persistent: find_chunk(child, "PersistentData").cloned(),
         });
     }
     params
@@ -1391,17 +1560,20 @@ fn extract_slider(obj: &Chunk, container: &Chunk) -> Option<SliderData> {
     let max = get(&["MaxValue", "Max", "Maximum", "ValMax"]);
     let decimals = get(&["Decimals", "DecimalPlaces"]);
     let type_text = item_text(scope, "Type", &["Inputs", "Outputs"]);
+    let native_interval = scope.direct_item("Interval").and_then(|i| i.text.trim().parse::<i32>().ok());
     if value.is_none() && slider_chunk.is_none() {
         return None;
     }
     let low = type_text.trim().to_ascii_lowercase();
-    let is_integer = match decimals {
+    let is_integer = if let Some(interval) = native_interval {
+        interval == 1
+    } else { match decimals {
         Some(d) => d == 0.0,
         None => {
             low == "0"
                 || (low.contains("int") && !low.contains("float") && !low.contains("point"))
         }
-    };
+    }};
     Some(SliderData {
         value,
         min,
@@ -1478,14 +1650,7 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         }
     };
     let slider = extract_slider(obj, container);
-    let panel_text = {
-        let t = item_text(container, "UserText", &skip);
-        if t.is_empty() {
-            None
-        } else {
-            Some(t)
-        }
-    };
+    let panel_text = search_item(container, "UserText", &skip).map(|item| item.text.clone());
     let bool_value = {
         let toggle_scope = find_chunk(obj, "Toggle").unwrap_or(container);
         let text = item_text(toggle_scope, "Value", &skip);
@@ -1494,7 +1659,7 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
     let container_items: Vec<(String, String)> = container
         .items
         .iter()
-        .map(|i| (i.name.clone(), i.text.trim().to_string()))
+        .map(|i| (i.name.clone(), i.text.clone()))
         .collect();
     let stock_divide = stock_divide_guid(&guid);
     RawObject {
@@ -1512,6 +1677,9 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         outputs: extract_params(obj, "Outputs", false),
         slider,
         panel_text,
+        persistent: container.children.iter().find(|c| c.name.eq_ignore_ascii_case("PersistentData")).cloned(),
+        has_live_source: container.direct_item("Source").is_some()
+            || container.direct_item("SourceCount").and_then(|i| i.text.trim().parse::<usize>().ok()).is_some_and(|n| n > 0),
         bool_value,
         group_members: extract_group_members(obj),
         container_items,
@@ -1974,7 +2142,27 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
         let is_toggle_name = norm.contains("booleantoggle") || norm == "toggle";
         let is_panel = norm == "panel" || norm.contains("ghpanel");
 
-        let (kind, mapped): (String, bool) = if stock_divide_guid(&raw.guid) {
+        let number = same_guid(&raw.guid, STOCK_NUMBER_GUID);
+        let literal = if number && !raw.has_live_source {
+            raw.persistent.as_ref().and_then(number_values)
+        } else { None };
+        let panel = if same_guid(&raw.guid, STOCK_PANEL_GUID) && !raw.has_live_source && raw.persistent.is_none() {
+            raw.panel_text.as_deref()
+        } else { None };
+        let (kind, mapped): (String, bool) = if let Some(values) = &literal {
+            let kind = if values.len() == 1 { "input.float_literal" } else { "input.float_list" };
+            (kind.to_string(), true)
+        } else if panel.and_then(explicit_panel_domain).is_some() {
+            ("math.construct_domain".to_string(), true)
+        } else if panel.and_then(parse_float_text).is_some_and(|v| v.is_finite()) {
+            ("input.float_literal".to_string(), true)
+        } else if same_guid(&raw.guid, STOCK_RANGE_GUID) {
+            ("list.domain_range".to_string(), true)
+        } else if same_guid(&raw.guid, STOCK_SERIES_GUID) {
+            ("list.series".to_string(), true)
+        } else if same_guid(&raw.guid, STOCK_MUL_GUID) {
+            ("math.mul".to_string(), true)
+        } else if stock_divide_guid(&raw.guid) {
             ("list.curve_divide".to_string(), true)
         } else if is_slider_name && raw.slider.is_some() {
             let slider = raw.slider.as_ref().unwrap();
@@ -2102,6 +2290,8 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
             // Downstream pin resolution (once per input parameter).
             let to_pin: Option<String> = if stock_divide_guid(&target.raw.guid) {
                 stock_divide_input(&param.name, &param.nickname, pi).map(str::to_owned)
+            } else if let Some(pin) = stock_pin(&target.raw.guid, pi) {
+                Some(pin.to_string())
             } else if target.kind == FALLBACK_KIND {
                 let key = snake_key(&param.name);
                 Some(if key.is_empty() {
@@ -2430,6 +2620,58 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
             params.insert(key, PinValue::String(item_val.clone()));
         }
     }
+    if same_guid(&raw.guid, STOCK_NUMBER_GUID) {
+        if let Some(tree) = &raw.persistent {
+            params.insert("gh_number_persistent".into(), PinValue::String(chunk_archive(tree).to_string()));
+            if let Some(values) = number_values(tree) {
+                match kind {
+                    "input.float_literal" if values.len() == 1 => {
+                        params.insert("value".into(), PinValue::Float(values[0]));
+                    }
+                    "input.float_list" => { params.insert("values".into(), PinValue::FloatList(values)); }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if same_guid(&raw.guid, STOCK_PANEL_GUID) {
+        if let Some(text) = &raw.panel_text {
+            params.insert("user_text".into(), PinValue::String(text.clone()));
+            if kind == "input.float_literal" {
+                if let Some(v) = parse_float_text(text) {
+                    params.insert("value".into(), PinValue::Float(v));
+                }
+            } else if kind == "math.construct_domain" {
+                if let Some(d) = explicit_panel_domain(text) {
+                    params.insert("start".into(), PinValue::Float(d.start));
+                    params.insert("end".into(), PinValue::Float(d.end));
+                }
+            }
+        }
+        if let Some(tree) = &raw.persistent {
+            params.insert("gh_panel_persistent".into(), PinValue::String(chunk_archive(tree).to_string()));
+        }
+    }
+    for (index, input) in raw.inputs.iter().enumerate() {
+        let (Some(pin), Some(tree)) = (stock_pin(&raw.guid, index), &input.persistent) else { continue; };
+        let authored = if pin == "domain" {
+            stored_interval(tree).map(PinValue::Interval)
+        } else {
+            number_values(tree).and_then(|items| match items.as_slice() {
+                [v] => Some(PinValue::Float(*v)),
+                _ => None,
+            })
+        };
+        let archive = PinValue::String(chunk_archive(tree).to_string());
+        params.insert(format!("gh_{pin}_persistent"), archive.clone());
+        if let Some(value) = authored {
+            params.insert(pin.into(), value);
+        } else if input.sources.is_empty() {
+            // Preserve the incompatible literal and let exact evaluation report
+            // the type mismatch rather than silently using the catalog default.
+            params.insert(pin.into(), archive);
+        }
+    }
     if stock_divide_guid(&raw.guid) {
         params.insert("count_is_segments".into(), PinValue::Bool(true));
         for (i, port) in raw.inputs.iter().enumerate() {
@@ -2653,6 +2895,124 @@ mod tests {
         bin_item_guid(&mut out, "InstanceGuid", 0xaa);
         bin_object_slider(&mut out);
         out
+    }
+
+    // Author a tiny GH_IO wire-format fixture. No bytes from external GH files.
+    fn native_slider_archive() -> Vec<u8> {
+        fn string(out: &mut Vec<u8>, value: &str) {
+            assert!(value.len() < 128);
+            out.push(value.len() as u8);
+            out.extend_from_slice(value.as_bytes());
+        }
+        fn chunk(out: &mut Vec<u8>, name: &str, index: i32, items: i32, children: i32) {
+            string(out, name);
+            for x in [index, items, children] { out.extend_from_slice(&x.to_le_bytes()); }
+        }
+        fn item(out: &mut Vec<u8>, name: &str, index: i32, ty: i32, bytes: &[u8]) {
+            string(out, name);
+            out.extend_from_slice(&index.to_le_bytes());
+            out.extend_from_slice(&ty.to_le_bytes());
+            out.extend_from_slice(bytes);
+        }
+        let mut out = Vec::new();
+        chunk(&mut out, "Root", -1, 1, 1);
+        let version = [0i32, 2, 2].map(i32::to_le_bytes).concat();
+        item(&mut out, "ArchiveVersion", -1, 80, &version);
+        chunk(&mut out, "Definition", -1, 0, 1);
+        chunk(&mut out, "DefinitionObjects", -1, 0, 1);
+        chunk(&mut out, "Object", 0, 1, 1);
+        item(&mut out, "InstanceGuid", -1, 9, &[0x44; 16]);
+        chunk(&mut out, "Container", -1, 3, 1);
+        let mut name = Vec::new();
+        string(&mut name, "Number Slider");
+        item(&mut out, "Name", -1, 10, &name);
+        item(&mut out, "Image", -1, 37, &[2, 0, 0, 0, 9, 8]);
+        item(&mut out, "Field", 3, 5, &9.5f32.to_le_bytes());
+        chunk(&mut out, "Slider", -1, 2, 0);
+        item(&mut out, "Value", -1, 6, &(-2.75f64).to_le_bytes());
+        item(&mut out, "Decimals", -1, 3, &2i32.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn native_indexed_archive_imports_direct_and_compressed() {
+        let archive = native_slider_archive();
+        let chunk = parse_binary_archive(&archive).unwrap();
+        let container = find_chunk(&chunk, "Container").unwrap();
+        let field = container.direct_item("Field").unwrap();
+        assert_eq!((field.index, field.text.as_str()), (Some(3), "9.5"));
+        let gz = gzip_store(&archive);
+        for bytes in [archive.as_slice(), gz.as_slice(), &gz[10..gz.len() - 8]] {
+            let report = parse_gh_bytes(bytes).unwrap();
+            assert_eq!(report.total_components, 1);
+            let node = node_by_kind(&report, "input.float_slider");
+            assert_eq!(node.params["value"], PinValue::Float(-2.75));
+            assert_eq!(node.id, "44444444-4444-4444-4444-444444444444");
+        }
+    }
+
+    #[test]
+    fn counted_ghx_containers_preserve_panel_text_and_identity() {
+        let xml = r#"<Archive name="Root"><chunks count="1">
+          <chunk name="Definition"><chunks count="1">
+            <chunk name="DefinitionObjects"><chunks count="1">
+              <chunk name="Object" index="0"><chunks count="1"><chunk name="Container">
+                <items count="3"><item name="Name" type_code="10">Panel</item>
+                  <item name="InstanceGuid" type_code="9">55555555-5555-5555-5555-555555555555</item>
+                  <item name="UserText" type_code="10">  0&#10;2.75&#10; </item>
+                </items>
+              </chunk></chunks></chunk>
+            </chunks></chunk>
+          </chunks></chunk>
+        </chunks></Archive>"#;
+        let report = parse_ghx_str(xml).unwrap();
+        assert_eq!(report.total_components, 1);
+        let node = node_by_kind(&report, FALLBACK_KIND);
+        assert_eq!(node.id, "55555555-5555-5555-5555-555555555555");
+        assert_eq!(node.params["text"], PinValue::String("  0\n2.75\n ".to_string()));
+    }
+
+    #[test]
+    fn native_number_branch_uses_authored_indices_and_does_not_flatten_trees() {
+        let branch = r#"<chunk name="Branch" index="0"><items><item name="Path">{7;2}</item>
+          <item name="Count">3</item></items><chunks>
+          <chunk name="Item" index="2"><items><item name="number">-2.5</item></items></chunk>
+          <chunk name="Item" index="0"><items><item name="number">8</item></items></chunk>
+          <chunk name="Item" index="1"><items><item name="number">0</item></items></chunk>
+          </chunks></chunk>"#;
+        let one = |branches: &str| ghx_with(&format!(r#"<chunk name="Object" index="0">
+          <item name="GUID">{STOCK_NUMBER_GUID}</item><chunk name="Container">
+          <item name="Name">Number</item><item name="InstanceGuid">{ADD_GUID}</item>
+          <chunk name="PersistentData"><chunks>{branches}</chunks></chunk>
+          </chunk></chunk>"#));
+        let single = parse_ghx_str(&one(branch)).unwrap();
+        let node = node_by_kind(&single, "input.float_list");
+        assert_eq!(node.params["values"], PinValue::FloatList(vec![8.0, 0.0, -2.5]));
+        let multi = parse_ghx_str(&one(&format!("{branch}<chunk name=\"Branch\" index=\"1\"><item name=\"Path\">{{9}}</item></chunk>"))).unwrap();
+        let node = node_by_kind(&multi, FALLBACK_KIND);
+        assert!(!node.params.contains_key("values"));
+        let PinValue::String(json) = &node.params["gh_number_persistent"] else { panic!("expected archive text"); };
+        assert!(json.contains("{7;2}") && json.contains("{9}"));
+    }
+
+    #[test]
+    fn native_parameter_data_keeps_live_panel_sources_and_distinct_math_ports() {
+        let panel = |id: &str, text: &str| format!(r#"<chunk name="Object"><item name="GUID">{STOCK_PANEL_GUID}</item>
+          <chunk name="Container"><item name="Name">Panel</item><item name="InstanceGuid">{id}</item>
+          <item name="SourceCount">0</item><item name="UserText">{text}</item></chunk></chunk>"#);
+        let mul = format!(r#"<chunk name="Object"><item name="GUID">{STOCK_MUL_GUID}</item>
+          <chunk name="Container"><item name="Name">Multiplication</item><item name="InstanceGuid">{ADD_GUID}</item>
+          <chunk name="ParameterData"><chunk name="InputParam" index="1"><item name="Name">Input</item>
+            <item name="Source" index="0">{BOX_GUID}</item></chunk>
+          <chunk name="InputParam" index="0"><item name="Name">Input</item>
+            <item name="Source" index="0">{SLIDER_GUID}</item></chunk>
+          </chunk></chunk></chunk>"#);
+        let report = parse_ghx_str(&ghx_with(&(panel(SLIDER_GUID, " -2.5 ") + &panel(BOX_GUID, "4") + &mul))).unwrap();
+        let a = report.graph.node(SLIDER_GUID).unwrap();
+        assert_eq!(a.params["user_text"], PinValue::String(" -2.5 ".to_string()));
+        assert_eq!(a.params["value"], PinValue::Float(-2.5));
+        assert!(report.graph.wires.iter().any(|w| w.from_node == SLIDER_GUID && w.to_node == ADD_GUID && w.to_pin == "a"));
+        assert!(report.graph.wires.iter().any(|w| w.from_node == BOX_GUID && w.to_node == ADD_GUID && w.to_pin == "b"));
     }
 
     // -- GHX / XML tests ----------------------------------------------------
