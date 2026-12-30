@@ -954,6 +954,8 @@ fn native_scale1d_and_slanted_extrusion_oblique_rails() {
         }
     }
     for (label, c) in labels.into_iter().zip(counts) {
+        let accepted = c.accepted;
         report(label, SEED, c);
+        assert_eq!(accepted, CASES, "{label}: all legal slanted or scaled source rails must close");
     }
 }

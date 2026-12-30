@@ -34,6 +34,14 @@ pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
             check(read_step(&explicit)?==*body,"whole-mm portal STEP must preserve every native record")?;
             return Ok(explicit);
         }
+        if charted_solid::annular_planar_hint(body) {
+            let explicit = charted_solid::write_annular_planar(body, schema)?;
+            check(
+                read_step(&explicit)? == *body,
+                "explicit cardinal planar STEP must preserve every native record",
+            )?;
+            return Ok(explicit);
+        }
     }
     check(&rebuilt == body,
         "persistent IDs, curve parameters, placement or trims cannot be represented losslessly in this STEP profile")?;
@@ -178,7 +186,9 @@ fn encode_step_domain(body:&BrepBodyV2,schema:StepSchema,cardinal_mm:bool)->R<St
         return charted_solid::write(body, schema);
     }
 
-    let void_plan = if convex_void::candidate(body) {
+    let void_plan = if nested_line_prism_void::candidate(body) {
+        Some(sealed_box_void_writer::WriterPlan::prepare_nested_prism(body)?)
+    } else if convex_void::candidate(body) {
         // Oblique convex solids can have the same topology counts as a legacy
         // cardinal profile. Select the support-based route before that gate.
         Some(sealed_box_void_writer::WriterPlan::from_certified_body(

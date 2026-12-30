@@ -1,0 +1,112 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "geometry_tree": "73e02099919d9aa54ac75ea4bb0ff9505bcb3ed8",
+    "family": "chamfer_slanted_extrusion",
+    "seed": "0xb9a8de124f3805b7",
+    "index": 1,
+    "error": "unsupported degeneracy for split_plane: source line master differs from its authored endpoints"
+  },
+  "commands": [
+    {
+      "displacement": {
+        "x": 1.188602323132406,
+        "y": -0.10497172880825509,
+        "z": 2.5892226524340836
+      },
+      "id": "member",
+      "profile": {
+        "frame": {
+          "normal": {
+            "x": 0.06851214447293344,
+            "y": 0.03311182965372078,
+            "z": 0.9971006432636091
+          },
+          "origin": {
+            "x": -3.2009309449666015,
+            "y": 1.693507252891341,
+            "z": 1.431262724491834
+          },
+          "x_axis": {
+            "x": 0.8977507053000565,
+            "y": 0.43388173956730897,
+            "z": -0.07609406812161594
+          },
+          "y_axis": {
+            "x": -0.435143375444199,
+            "y": 0.9003611735337264,
+            "z": 0.0
+          }
+        },
+        "holes": [],
+        "outer": [
+          {
+            "end": [
+              3.0322333323646684,
+              0.0
+            ],
+            "kind": "line",
+            "start": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "end": [
+              3.4720563680816174,
+              2.5871943277467593
+            ],
+            "kind": "line",
+            "start": [
+              3.0322333323646684,
+              0.0
+            ]
+          },
+          {
+            "end": [
+              0.4398230357169491,
+              2.5871943277467593
+            ],
+            "kind": "line",
+            "start": [
+              3.4720563680816174,
+              2.5871943277467593
+            ]
+          },
+          {
+            "end": [
+              0.0,
+              0.0
+            ],
+            "kind": "line",
+            "start": [
+              0.4398230357169491,
+              2.5871943277467593
+            ]
+          }
+        ]
+      },
+      "type": "extrude_profile"
+    },
+    {
+      "distance": 0.149,
+      "new_face": "edge-treatment-0",
+      "target": {
+        "body": "member",
+        "edge": "0:0:rail"
+      },
+      "type": "chamfer_edge"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "area": 46.65911666848214,
+    "centroid": {
+      "x": -1.609584937156341,
+      "y": 3.561689165415288,
+      "z": 2.5935839898268
+    },
+    "euler": 2,
+    "volume": 20.834258908878738
+  }
+}

@@ -1,4 +1,4 @@
-//! Source ownership and geometry for the two bounded sealed STEP profiles.
+//! Source ownership and geometry for bounded sealed STEP profiles.
 //! A raw receipt is not admission: ingress must still preserve representation
 //! context, apply the void wrapper once and certify the resulting native solid.
 use super::*;
@@ -8,6 +8,7 @@ pub(super) struct RawBoxShell {
     pub shell: u64,
     pub faces: Vec<u64>,
     pub bounds: BTreeSet<u64>,
+    pub inner_bounds: BTreeSet<u64>,
     pub loops: BTreeSet<u64>,
     pub coedges: BTreeSet<u64>,
     pub edges: BTreeMap<u64, Vec<Orientation>>,
@@ -19,6 +20,7 @@ pub(super) enum SealedVoidProfile {
     Rectangular,
     OrthogonalU,
     Convex,
+    NestedLinePrism,
 }
 
 #[derive(Debug)]
@@ -30,18 +32,20 @@ pub(super) struct SealedVoidPlan {
     pub void_element: RawBoxShell,
 }
 
-fn box_shell(d: &Data, shell: u64, u_outer: bool, convex: bool) -> R<RawBoxShell> {
+fn box_shell(d: &Data, shell: u64, u_outer: bool, convex: bool, nested: bool) -> R<RawBoxShell> {
     let a = d.args(shell, "CLOSED_SHELL", 2)?;
     a[0].string()?;
     let faces = a[1].refs()?;
     let face_count = if u_outer { 10 } else { 6 };
     check(
-        (if convex {
+        (if convex || nested {
             (4..=64).contains(&faces.len())
         } else {
             faces.len() == face_count
         }) && faces.iter().copied().collect::<BTreeSet<_>>().len() == faces.len(),
-        if u_outer {
+        if nested {
+            "invalid sealed prism face ownership"
+        } else if u_outer {
             "sealed U shell requires ten distinct faces"
         } else {
             "sealed box shell requires six distinct faces"
@@ -52,6 +56,7 @@ fn box_shell(d: &Data, shell: u64, u_outer: bool, convex: bool) -> R<RawBoxShell
         shell,
         faces,
         bounds: BTreeSet::new(),
+        inner_bounds: BTreeSet::new(),
         loops: BTreeSet::new(),
         coedges: BTreeSet::new(),
         edges: BTreeMap::new(),
@@ -60,63 +65,80 @@ fn box_shell(d: &Data, shell: u64, u_outer: bool, convex: bool) -> R<RawBoxShell
     for &face in &plan.faces {
         let f = d.args(face, "ADVANCED_FACE", 4)?;
         let fb = f[1].refs()?;
-        let [id] = fb.as_slice() else {
-            return Err(err("sealed box face requires one outer bound"));
-        };
-        check(plan.bounds.insert(*id), "sealed box face bound is reused")?;
-        let bound = d.args(*id, "FACE_OUTER_BOUND", 3)?;
         check(
-            bound[2].sense()? == Orientation::Forward,
-            "sealed box face bound must be forward",
+            nested || fb.len() == 1,
+            "sealed box face requires one outer bound",
         )?;
         d.args(f[2].id()?, "PLANE", 2)?;
         f[3].sense()?;
-        let lid = bound[1].id()?;
-        check(plan.loops.insert(lid), "sealed box face loop is reused")?;
-        let ring = d.args(lid, "EDGE_LOOP", 2)?[1].refs()?;
-        let n = ring.len();
-        check(
-            if convex {
-                (3..=64).contains(&n)
+        let mut outer_count = 0;
+        for id in fb {
+            let inner = nested && d.get(id)?.is("FACE_BOUND");
+            let (owner, kind) = if inner {
+                (&mut plan.inner_bounds, "FACE_BOUND")
             } else {
-                n == 4 || (u_outer && n == 8)
-            },
-            if u_outer {
-                "sealed U face requires four directed uses or an eight-use cap"
-            } else {
-                "sealed box face requires four directed uses"
-            },
-        )?;
-        long_rings += usize::from(n == 8);
-        let mut directed = Vec::with_capacity(n);
-        for o in ring {
-            check(plan.coedges.insert(o), "sealed box coedge is reused")?;
-            let use_ = d.args(o, "ORIENTED_EDGE", 5)?;
+                outer_count += 1;
+                (&mut plan.bounds, "FACE_OUTER_BOUND")
+            };
+            check(owner.insert(id), "sealed box face bound is reused")?;
+            let bound = d.args(id, kind, 3)?;
             check(
-                use_[1].atom()? == "*" && use_[2].atom()? == "*",
-                "sealed box coedge requires derived endpoints",
+                bound[2].sense()? == Orientation::Forward,
+                "sealed box face bound must be forward",
             )?;
-            let ei = use_[3].id()?;
-            let sense = use_[4].sense()?;
-            let curve = d.args(ei, "EDGE_CURVE", 5)?;
-            d.args(curve[3].id()?, "LINE", 3)?;
-            curve[4].sense()?;
-            let (p, q) = (curve[1].id()?, curve[2].id()?);
-            check(p != q, "sealed box edge has identical endpoint references")?;
-            for v in [p, q] {
-                d.args(v, "VERTEX_POINT", 2)?;
-                plan.vertices.insert(v);
+            let lid = bound[1].id()?;
+            check(plan.loops.insert(lid), "sealed box face loop is reused")?;
+            let ring = d.args(lid, "EDGE_LOOP", 2)?[1].refs()?;
+            let n = ring.len();
+            check(
+                if convex || nested {
+                    (3..=64).contains(&n)
+                } else {
+                    n == 4 || (u_outer && n == 8)
+                },
+                if nested {
+                    "invalid sealed prism ring"
+                } else if u_outer {
+                    "sealed U face requires four directed uses or an eight-use cap"
+                } else {
+                    "sealed box face requires four directed uses"
+                },
+            )?;
+            long_rings += usize::from(n == 8);
+            let mut directed = Vec::with_capacity(n);
+            for o in ring {
+                check(plan.coedges.insert(o), "sealed box coedge is reused")?;
+                let use_ = d.args(o, "ORIENTED_EDGE", 5)?;
+                check(
+                    use_[1].atom()? == "*" && use_[2].atom()? == "*",
+                    "sealed box coedge requires derived endpoints",
+                )?;
+                let ei = use_[3].id()?;
+                let sense = use_[4].sense()?;
+                let curve = d.args(ei, "EDGE_CURVE", 5)?;
+                d.args(curve[3].id()?, "LINE", 3)?;
+                curve[4].sense()?;
+                let (p, q) = (curve[1].id()?, curve[2].id()?);
+                check(p != q, "sealed box edge has identical endpoint references")?;
+                for v in [p, q] {
+                    d.args(v, "VERTEX_POINT", 2)?;
+                    plan.vertices.insert(v);
+                }
+                plan.edges.entry(ei).or_default().push(sense);
+                directed.push(if sense == Orientation::Forward {
+                    (p, q)
+                } else {
+                    (q, p)
+                });
             }
-            plan.edges.entry(ei).or_default().push(sense);
-            directed.push(if sense == Orientation::Forward {
-                (p, q)
-            } else {
-                (q, p)
-            });
+            check(
+                (0..n).all(|i| directed[i].1 == directed[(i + 1) % n].0),
+                "sealed box face loop is not closed by its owned vertex references",
+            )?;
         }
         check(
-            (0..n).all(|i| directed[i].1 == directed[(i + 1) % n].0),
-            "sealed box face loop is not closed by its owned vertex references",
+            outer_count == 1,
+            "one owned outer ring required per sealed face",
         )?;
     }
     check(
@@ -182,26 +204,49 @@ fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
             .and_then(|a| a[1].refs())
             .is_ok_and(|faces| faces.len() == count)
     };
-    let has_oblique = super::convex_void::has_oblique_support(d, outer_id)?
-        || super::convex_void::has_oblique_support(d, inner_id)?;
-    let u_outer =
-        !has_oblique && shell_face_count_is(outer_id, 10) && shell_face_count_is(inner_id, 6);
-    let convex = has_oblique
-        || (!u_outer && !(shell_face_count_is(outer_id, 6) && shell_face_count_is(inner_id, 6)));
-    let profile = if convex {
+    let owns_inner_bound = |shell| {
+        d.args(shell, "CLOSED_SHELL", 2)?[1]
+            .refs()?
+            .into_iter()
+            .try_fold(false, |found, face| {
+                let bounds = d.args(face, "ADVANCED_FACE", 4)?[1].refs()?;
+                Ok::<_, BrepV2Error>(
+                    found
+                        || bounds
+                            .iter()
+                            .any(|id| d.get(*id).is_ok_and(|row| row.is("FACE_BOUND"))),
+                )
+            })
+    };
+    let nested = owns_inner_bound(outer_id)? || owns_inner_bound(inner_id)?;
+    let has_oblique = !nested
+        && (super::convex_void::has_oblique_support(d, outer_id)?
+            || super::convex_void::has_oblique_support(d, inner_id)?);
+    let u_outer = !nested
+        && !has_oblique
+        && shell_face_count_is(outer_id, 10)
+        && shell_face_count_is(inner_id, 6);
+    let convex = !nested
+        && (has_oblique
+            || (!u_outer
+                && !(shell_face_count_is(outer_id, 6) && shell_face_count_is(inner_id, 6))));
+    let profile = if nested {
+        SealedVoidProfile::NestedLinePrism
+    } else if convex {
         SealedVoidProfile::Convex
     } else if u_outer {
         SealedVoidProfile::OrthogonalU
     } else {
         SealedVoidProfile::Rectangular
     };
-    let outer = box_shell(d, outer_id, u_outer, convex)?;
-    let void_element = box_shell(d, inner_id, false, convex)?;
+    let outer = box_shell(d, outer_id, u_outer, convex, nested)?;
+    let void_element = box_shell(d, inner_id, false, convex, nested)?;
     let oa = outer.faces.iter().copied().collect::<BTreeSet<_>>();
     let va = void_element.faces.iter().copied().collect::<BTreeSet<_>>();
     check(oa.is_disjoint(&va), "face owned by both sealed box shells")?;
     check(
         outer.bounds.is_disjoint(&void_element.bounds)
+            && outer.inner_bounds.is_disjoint(&void_element.inner_bounds)
             && outer.loops.is_disjoint(&void_element.loops)
             && outer.coedges.is_disjoint(&void_element.coedges),
         "bound, loop or coedge owned by both sealed box shells",
@@ -218,7 +263,9 @@ fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
         (&void_element, (8, 12, 24)),
     ] {
         check(
-            (if convex {
+            (if nested {
+                shell.coedges.len() == 2 * shell.edges.len()
+            } else if convex {
                 shell.vertices.len() <= 128
                     && shell.vertices.len() + shell.faces.len() == shell.edges.len() + 2
                     && shell.coedges.len() == 2 * shell.edges.len()
@@ -228,7 +275,9 @@ fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
                 .edges
                 .values()
                 .all(|u| matches!(u.as_slice(), [a, b] if a != b)),
-            if u_outer {
+            if nested {
+                "sealed prism shell requires opposite owned edge pairs"
+            } else if u_outer {
                 "sealed U and box shells require their exact opposite edge pairs"
             } else {
                 "sealed box shell requires eight vertices and twelve opposite edge pairs"
@@ -261,9 +310,11 @@ fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
         outer.vertices.clone(),
         void_element.vertices.clone(),
     )?;
-    check(
-        census(d, "FACE_BOUND").is_empty(),
-        "sealed box profile has no inner face bounds",
+    exact_census(
+        d,
+        "FACE_BOUND",
+        outer.inner_bounds.clone(),
+        void_element.inner_bounds.clone(),
     )?;
     Ok(SealedVoidPlan {
         profile,
@@ -717,6 +768,9 @@ pub(super) fn certify_source_plan(d: &Data, solid: u64, scale: f64) -> R<SealedV
         SealedVoidProfile::Convex => super::convex_void::certify_raw(d, &plan, scale)?,
         SealedVoidProfile::Rectangular => certify_source_boxes(d, &plan, scale)?,
         SealedVoidProfile::OrthogonalU => certify_source_u(d, &plan, scale)?,
+        SealedVoidProfile::NestedLinePrism => {
+            super::nested_line_prism_void::certify_raw(d, &plan, scale)?
+        }
     }
     Ok(plan)
 }

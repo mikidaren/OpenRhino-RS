@@ -697,6 +697,9 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     if let Some(proof) = super::fillet::variable_fillet::certified_closed_variable_fillet(b, t) {
         return proof;
     }
+    if let Some(Ok(_)) = super::fillet::oblique_edge_roll::proof(b, t) {
+        return Ok(());
+    }
     if let Some(proof) = weighted_closed_ridge_certificate(b, t) {
         return proof.map(|_| ());
     }

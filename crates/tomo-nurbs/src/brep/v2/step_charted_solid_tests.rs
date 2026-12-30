@@ -119,6 +119,94 @@ fn charted_solid_owns_charts_by_edge_and_actual_incident_face() {
         assert!(read_step(&bad).is_err());
     }
 }
+
+fn annular_models(witness: &str) -> [BrepBodyV2; 2] {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2},
+        session::KernelSessionV2,
+    };
+    let row: serde_json::Value = serde_json::from_str(witness).unwrap();
+    let commands: Vec<KernelCommandV2> = serde_json::from_value(row["commands"].clone()).unwrap();
+    let (edit, setup) = commands.split_last().unwrap();
+    let mut session = KernelSessionV2::new("annular-step").unwrap();
+    let id = EntityIdV2("stock".into());
+    for command in setup {
+        session.execute(command.clone()).unwrap();
+    }
+    let source = session.body(&id).unwrap().clone();
+    session.execute(edit.clone()).unwrap();
+    [source, session.body(&id).unwrap().clone()]
+}
+
+const AUTHORED_ANNULUS: &str =
+    include_str!("../../../../../corpus/failures/kernel/shell-annular-single-aperture.json");
+const BOOLEAN_ANNULUS: &str =
+    include_str!("../../../../../corpus/failures/kernel/shell-annular-aperture-after-boolean.json");
+
+#[test]
+fn cardinal_planar_step_keeps_authored_annular_uv_and_legacy_byte_path() {
+    let authored = annular_models(AUTHORED_ANNULUS);
+    let legacy = annular_models(BOOLEAN_ANNULUS);
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        for model in &authored {
+            let implicit = super::super::writer::encode_step(model, schema).unwrap();
+            assert_ne!(read_step(&implicit).unwrap(), *model);
+            let exact = write_step(model, schema).unwrap();
+            assert!(exact.contains(annular_planar::AXIS_NAME));
+            assert_eq!(exact.matches("PCURVE(").count(), model.coedges.len());
+            assert!(!exact.contains("FACETED_BREP"));
+            assert_eq!(read_step(&exact).unwrap(), *model);
+        }
+        for model in &legacy {
+            let implicit = super::super::writer::encode_step(model, schema).unwrap();
+            assert_eq!(write_step(model, schema).unwrap(), implicit);
+            assert!(!implicit.contains(annular_planar::AXIS_NAME));
+            assert_eq!(read_step(&implicit).unwrap(), *model);
+        }
+    }
+}
+
+#[test]
+fn cardinal_planar_step_does_not_trust_a_named_axis_or_its_uv_payload() {
+    let [_, model] = annular_models(AUTHORED_ANNULUS);
+    let text = write_step(&model, StepSchema::Ap242).unwrap();
+    let data = parse(&text).unwrap();
+    let replace = |id, body: &str| {
+        let prefix = format!("#{id}=");
+        let old = text.lines().find(|l| l.starts_with(&prefix)).unwrap();
+        text.replacen(old, &format!("{prefix}{body};"), 1)
+    };
+    let axis = data
+        .0
+        .values()
+        .filter_map(|v| v.args("AXIS2_PLACEMENT_3D", 4).ok())
+        .find(|a| a[0].string().ok() == Some(annular_planar::AXIS_NAME))
+        .unwrap();
+    let x = axis[3].id().unwrap();
+    let raw = data.triple(x, "DIRECTION").unwrap() * 2.;
+    let forged = replace(
+        x,
+        &format!("DIRECTION('',({},{},{}))", real(raw.x), real(raw.y), real(raw.z)),
+    );
+    assert_ne!(forged, text);
+    assert!(read_step(&forged).is_err(), "do not normalize an invalid raw basis");
+
+    let pc = data
+        .0
+        .values()
+        .find_map(|v| v.args("PCURVE", 3).ok())
+        .unwrap();
+    let item = parametric_item(&data, pc[2].id().unwrap()).unwrap();
+    let control = data
+        .args(item, "B_SPLINE_CURVE_WITH_KNOTS", 9)
+        .unwrap()[2]
+        .refs()
+        .unwrap()[0];
+    let forged = replace(control, "CARTESIAN_POINT('',(1000.,1000.))");
+    assert_ne!(forged, text);
+    assert!(read_step(&forged).is_err(), "face ownership must prove the actual model-edge lift");
+}
+
 #[test]
 fn charted_solid_nondefault_extents_and_placed_unicode_occurrence() {
     let mut body = cut_radial_opening(

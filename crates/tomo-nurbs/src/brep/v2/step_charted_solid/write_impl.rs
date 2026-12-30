@@ -3,15 +3,15 @@ fn circ(w: &mut Writer, fr: Plane, r: f64) -> R<u64> {
     let ax = w.axis(fr)?;
     Ok(w.put(format!("CIRCLE('',#{ax},{})", real(r))))
 }
-fn support_out(w: &mut Writer, s: &Surface3D, level: bool,cubic:bool,direct_uv:bool) -> R<u64> {
+fn support_out(w: &mut Writer, s: &Surface3D, level: bool,cubic:bool,axis_name:Option<&str>) -> R<u64> {
     match s {
         Surface3D::Plane { frame } => {
-            let ax = if direct_uv {
+            let ax = if let Some(name) = axis_name {
                 RigidPlacement::try_from(*frame)?;
                 let o = w.triple("CARTESIAN_POINT", frame.origin)?;
                 let z = w.triple("DIRECTION", frame.normal)?;
                 let x = w.triple("DIRECTION", frame.x_axis)?;
-                w.put(format!("AXIS2_PLACEMENT_3D({},#{o},#{z},#{x})", label(DIRECT_CROSS_UV)?))
+                w.put(format!("AXIS2_PLACEMENT_3D({},#{o},#{z},#{x})", label(name)?))
             } else { w.axis(*frame)? };
             Ok(w.put(format!("PLANE('',#{ax})")))
         }
@@ -223,8 +223,13 @@ fn master(w: &mut Writer, e: &Edge,cubic:bool) -> R<u64> {
         )),
     }
 }
-pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, direct_uv: bool) -> R<String> {
+pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, mode: WriteChart) -> R<String> {
     validate::validate(body, 1e-9)?;
+    let direct_uv = mode == WriteChart::DirectCross;
+    let annular = mode == WriteChart::CardinalAnnular;
+    if annular {
+        annular_planar::certify_records(body)?;
+    }
     let cubic=closed_cubic_hint(body);
     if cubic{super::super::super::subd_limit::periodic::certificate(body,1e-9)?;}
     if planar_hint(body) {
@@ -303,7 +308,12 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, direct_uv: bool) -> R
             && frame.y_axis.normalize() != frame.y_axis
             && authored_line_projection(body,f,*frame));
         direct_count += usize::from(marked);
-        let surface = support_out(&mut w, &authored, level,cubic,marked)?;
+        let axis_name = if annular {
+            Some(annular_planar::AXIS_NAME)
+        } else {
+            marked.then_some(DIRECT_CROSS_UV)
+        };
+        let surface = support_out(&mut w, &authored, level,cubic,axis_name)?;
         surfaces.insert(&f.id, surface);
         for id in f.outer_loop.iter().chain(&f.inner_loops) {
             for cid in &loops

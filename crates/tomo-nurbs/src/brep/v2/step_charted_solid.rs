@@ -6,6 +6,10 @@
 //! traversal, analytic validation and rejects geometry outside this profile.
 use super::*;
 
+#[path = "step_charted_solid/annular_planar.rs"]
+mod annular_planar;
+pub(super) use annular_planar::candidate as annular_planar_hint;
+
 const CUBIC_K:[f64;8]=[0.,0.,0.,0.,1.,1.,1.,1.];
 fn cubic_support(s:&crate::NurbsSurface)->bool {
     (s.degree_u,s.num_u,s.degree_v,s.num_v)==(3,4,3,4)&&s.knots_u==CUBIC_K&&s.knots_v==CUBIC_K&&s.control_points.len()==16&&s.control_points.iter().all(|p|p.weight==1.)
@@ -380,7 +384,8 @@ fn section_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
     Ok(true)
 }
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
-    if cubic_source_hint(d,&shell[1].refs()?)?
+    if annular_planar::source_hint(d, &shell[1].refs()?)?
+        || cubic_source_hint(d,&shell[1].refs()?)?
         || planar_source_hint(d, &shell[1].refs()?)?
         || spherical_star_source_hint(d, &shell[1].refs()?)?
         || oblique_round_source_hint(d, &shell[1].refs()?)?
@@ -434,8 +439,17 @@ mod write_impl;
 #[path="step_charted_solid/read_impl.rs"]
 mod read_impl;
 use write_impl::reverse;
-pub(super) fn write(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema,false)}
-pub(super) fn write_direct_cross(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema,true)}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriteChart {
+    Default,
+    DirectCross,
+    CardinalAnnular,
+}
+pub(super) fn write(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema,WriteChart::Default)}
+pub(super) fn write_direct_cross(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema,WriteChart::DirectCross)}
+pub(super) fn write_annular_planar(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
+    write_impl::write(body, schema, WriteChart::CardinalAnnular)
+}
 pub(super) fn read(d:&Data,scale:f64,sh:u64,id:BodyId,placement:RigidPlacement)->R<BrepBodyV2>{read_impl::read(d,scale,sh,id,placement)}
 
 #[cfg(test)]
