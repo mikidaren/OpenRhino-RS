@@ -30,7 +30,25 @@ pub(super) fn joined(
         match *curve {
             Curve3D::Line { start, end } => Ok(NurbsCurve::line(*start, *end)),
             Curve3D::Arc { frame, radius, angles } => arc_spline(*frame, *radius, *angles),
-            Curve3D::NurbsCurve { curve } => Ok(curve.clone()),
+            Curve3D::NurbsCurve { curve } => {
+                let (a, b) = curve.domain();
+                let n = curve.control_points.len();
+                if curve.knots[..=curve.degree].iter().all(|&k| k == a)
+                    && curve.knots[n..].iter().all(|&k| k == b)
+                {
+                    Ok(curve.clone())
+                } else {
+                    // Clamp only the active boundary by knot insertion, with
+                    // its existing whole-span preservation certificate.
+                    super::clamp_spline_ends(curve).map_err(|_| {
+                        BrepV2Error::UnsupportedGeometry {
+                            operation: "Join",
+                            reason: "endpoint clamping cannot preserve the authored spline at model precision".into(),
+                        }
+                        .into()
+                    })
+                }
+            }
             _ => unreachable!(),
         }
     }).collect::<Result<_>>()?;

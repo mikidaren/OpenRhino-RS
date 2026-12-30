@@ -1,0 +1,73 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "The subobject vertex rebuild treats two genuinely distinct 5 micrometre top edges as coincident using a universal 10 micrometre minimum weld threshold.",
+    "reduction": "Centered Scale1D of the top face only, 4x4x4 native box at origin; actual model tolerance is 1e-9 metres."
+  },
+  "oracle": "Integrate the trapezoid prism's affine X-width along Z, with true top width 5 micrometres. Area from its true rectangular sloped sides and trapezoidal ends.",
+  "commands": [
+    {
+      "type": "box",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        },
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        }
+      },
+      "width": 4.0,
+      "depth": 4.0,
+      "height": 4.0
+    },
+    {
+      "type": "transform_subobject",
+      "target": {
+        "kind": "face",
+        "body": "stock",
+        "face": "f1"
+      },
+      "transform": {
+        "kind": "scale_axis",
+        "world_pivot": {
+          "x": 2.0,
+          "y": 2.0,
+          "z": 4.0
+        },
+        "world_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "factor": 1.25e-06
+      }
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 32.00004,
+    "area": 67.7771186957292,
+    "centroid": {
+      "x": 2.0,
+      "y": 2.0,
+      "z": 1.3333349999979167
+    },
+    "euler": 2
+  }
+}

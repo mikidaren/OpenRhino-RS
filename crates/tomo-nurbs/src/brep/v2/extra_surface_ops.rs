@@ -716,9 +716,15 @@ fn build_ruled_surface(c0: &NurbsCurve, c1: &NurbsCurve, samples: usize) -> R<Nu
 }
 
 fn make_plane_sheet(id: BodyId, origin: Vec3, normal: Vec3, width: f64, depth: f64) -> R<BrepBodyV2> {
-    let n = unit_or(normal, Vec3::unit_z());
+    let scale = normal.x.abs().max(normal.y.abs()).max(normal.z.abs());
+    if !finite3(origin) || !finite3(normal) || scale == 0.
+        || !width.is_finite() || !depth.is_finite() || width <= 0. || depth <= 0. {
+        return Err(invalid("plane", "expected a finite plane origin, nonzero normal and positive dimensions"));
+    }
+    let scaled = Vec3::new(normal.x / scale, normal.y / scale, normal.z / scale);
+    let n = scaled.normalize();
     let plane = Plane::from_origin_normal(origin, n);
-    let surf = NurbsSurface::plane(plane, width.max(0.05), depth.max(0.05));
+    let surf = NurbsSurface::plane(plane, width, depth);
     build_exact_nurbs_sheet_body(id, surf, false)
 }
 
@@ -845,8 +851,8 @@ where
             created.push(make_plane_sheet(next_id(0), *origin, *normal, *size, *size)?);
         }
         ExtraSurfaceOpV2::PlaneThroughPt { points } => {
-            if points.len() < 3 {
-                return Err(invalid("plane_through_pt", "provide at least 3 points"));
+            if points.len() < 3 || points.iter().any(|p| !finite3(*p)) {
+                return Err(invalid("plane_through_pt", "provide at least 3 finite points"));
             }
             let mut centroid = Vec3::zero();
             for p in points {
@@ -865,6 +871,9 @@ where
                         best_n = c * (1.0 / a);
                     }
                 }
+            }
+            if best_area == 0. || !best_area.is_finite() {
+                return Err(invalid("plane_through_pt", "points do not define a representable noncollinear plane"));
             }
             // Refine with smallest eigenvector of 3x3 covariance matrix when >= 4 points.
             let n = if points.len() >= 4 {
@@ -935,7 +944,7 @@ where
         ExtraSurfaceOpV2::SrfPtGrid { u_count, v_count, points, degree_u, degree_v } => {
             let nu = *u_count;
             let nv = *v_count;
-            if nu < 2 || nv < 2 || points.len() != nu * nv {
+            if nu < 2 || nv < 2 || nu.checked_mul(nv) != Some(points.len()) {
                 return Err(invalid("srf_pt_grid", format!("expected {nu}x{nv} points, got {}", points.len())));
             }
             let du = (*degree_u).clamp(1, (nu - 1).min(5));

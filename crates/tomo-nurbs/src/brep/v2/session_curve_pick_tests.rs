@@ -736,6 +736,88 @@ fn picked_both_sides_rejects_invalid_pairs_without_one_sided_write() {
 }
 
 #[test]
+fn picked_both_sides_line_chain_keeps_elevation_and_publishes_left_right_atomically() {
+    let chart = KernelLocalPlaneV2 {
+        origin: p(23.17, -7.21, 12.13),
+        x_axis: p(0.6, 0.8, 0.),
+        y_axis: Vec3::unit_z(),
+        normal: p(0.8, -0.6, 0.),
+    };
+    let world = |x, y| chart.origin + chart.x_axis * x + chart.y_axis * y + chart.normal * 3.17;
+    let input = [[0., 0.], [6., 0.], [6., 4.]];
+    for (corner, pick) in [("round", [2., 1.]), ("sharp", [2., -1.])] {
+        let mut s = KernelSessionV2::new("empty-line-chain").unwrap();
+        let controls = input.into_iter().zip([1., 1.3, 0.85]).map(|([u, v], w)| {
+            let p = world(u, v);
+            [p.x,p.y,p.z,w]
+        }).collect();
+        s.execute(KernelCommandV2::NurbsCurve {
+            id: id("chain"), degree: 1, knots: vec![0.,0.,0.37,1.,1.],
+            controls, closed: false,
+        }).unwrap();
+        let original = curve(&s,"chain");
+        let before = s.export_checkpoint_json().unwrap();
+        let d = 0.625;
+        let edit: KernelCommandV2 = serde_json::from_value(json!({
+            "type":"curve_edit","edits":[{
+                "operation":"offset_picked","curve":"chain","chart":chart,
+                "pick":pick,"distance":d,"both_sides":true,"corner":corner,"output_prefix":"pair"
+            }]
+        })).unwrap();
+        let revision=s.revision();
+        let preview=s.execute(KernelCommandV2::Preview {
+            owner:"line-chain-pair".into(),base_revision:revision,edit:Box::new(edit),
+        }).unwrap();
+        let KernelOutputV2::Preview {lease,change}=preview.output else {panic!("pair preview")};
+        assert_eq!(preview.revision,revision);
+        assert_eq!(change.upserted,vec![id("pair:1"),id("pair:2")]);
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+        let known_pick = |y| if pick[1]>0. { y } else { -y };
+        for (point, expected) in [
+            ([2.,known_pick(1.)],OffsetPreviewSideV2::Same),
+            ([2.,known_pick(-1.)],OffsetPreviewSideV2::Opposite),
+            ([2.,0.],OffsetPreviewSideV2::Zero),
+        ] {
+            assert_eq!(s.query_offset_preview_side(&lease,&id("chain"),point).unwrap(),expected);
+        }
+        let draft=|name| {
+            let Some(KernelEntityV2::Curve{curve:Curve3D::NurbsCurve{curve},..})=
+                s.preview_entity(&lease,&id(name)).unwrap() else {panic!("native offset line chain")};
+            curve.clone()
+        };
+        let left=draft("pair:1");
+        let right=draft("pair:2");
+        let close=|a:Vec3,b:Vec3|assert!(a.distance(b)<1e-9,"{a:?} != {b:?}");
+        assert_eq!(left.degree,1);
+        for (cp,[x,y]) in left.control_points.iter().zip([[0.,d],[6.-d,d],[6.-d,4.]]) {
+            close(cp.pos,world(x,y));
+        }
+        if corner=="round" {
+            assert_eq!(right.degree,2);
+            let t = d * 0.5f64.sqrt();
+            close(right.evaluate(1.5),world(6.+t,-t));
+            assert!((right.control_points[3].weight-0.5f64.sqrt()).abs()<1e-12);
+        } else {
+            assert_eq!(right.degree,1);
+            close(right.control_points[1].pos,world(6.+d,-d));
+        }
+        close(right.start_point(),world(0.,-d));
+        close(right.end_point(),world(6.+d,4.));
+        s.execute(KernelCommandV2::CommitPreview{lease}).unwrap();
+        assert_eq!(s.revision(),revision+1);
+        assert_eq!(curve(&s,"chain"),original);
+        let saved=s.export_checkpoint_json().unwrap();
+        let mut cold=KernelSessionV2::import_checkpoint_json("cold-line-chain-pair",&saved).unwrap();
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(cold.entity(&id("pair:1")).is_none() && cold.entity(&id("pair:2")).is_none());
+        assert_eq!(curve(&cold,"chain"),original);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(curve(&cold,"pair:1"),Curve3D::NurbsCurve{curve:left});
+        assert_eq!(curve(&cold,"pair:2"),Curve3D::NurbsCurve{curve:right});
+    }
+}
+
+#[test]
 fn picked_both_sides_refuses_whole_pair_if_only_first_side_is_representable() {
     // Below this power of two the grid is twice as fine. For a westbound
     // rail the left coordinates fit; crossing the boundary on the right
@@ -928,6 +1010,98 @@ fn conic_both_sides_preview_commits_two_analytic_curves_on_source_layer() {
             assert_eq!(cold.document_graph(), Some(&after));
             assert_eq!(curve(&cold, "pair:1"), curve(&s, "pair:1"));
             assert_eq!(curve(&cold, "pair:2"), curve(&s, "pair:2"));
+        }
+    }
+}
+
+#[test]
+fn graph_bound_line_chain_both_sides_preview_and_history_are_atomic() {
+    let source = id("source");
+    let ids = [id("pair:1"), id("pair:2")];
+    let new_session = |locked| {
+        let mut s = KernelSessionV2::new("empty-line-chain").unwrap();
+        s.execute(KernelCommandV2::NurbsCurve {
+            id: source.clone(), degree: 1, knots: vec![0., 0., 0.37, 1., 1.],
+            controls: vec![[0., 0., 3.17, 1.], [6., 0., 3.17, 1.3], [6., 4., 3.17, 0.85]],
+            closed: false,
+        }).unwrap();
+        attach_source(s, locked)
+    };
+    let edit = |corner: &str, d: f64| -> KernelCommandV2 {
+        serde_json::from_value(json!({
+            "type":"curve_edit","edits":[{
+                "operation":"offset_picked","curve":"source","chart":xy(),
+                "pick":[2.,1.],"distance":d,"both_sides":true,
+                "corner":corner,"output_prefix":"pair"
+            }]
+        })).unwrap()
+    };
+    let draft = |s: &mut KernelSessionV2, cmd: KernelCommandV2| {
+        s.execute(KernelCommandV2::Preview {
+            owner: "document-line-chain-pair".into(),
+            base_revision: s.revision(),
+            edit: Box::new(cmd),
+        })
+    };
+    let mut locked = new_session(true);
+    let before = locked.export_checkpoint_json().unwrap();
+    assert!(draft(&mut locked, edit("round", 0.625)).is_err());
+    assert_eq!(locked.export_checkpoint_json().unwrap(), before);
+
+    for (corner, right_degree) in [("sharp", 1), ("round", 2)] {
+        let mut s = new_session(false);
+        let authored = curve(&s, "source");
+        let before = s.export_checkpoint_json().unwrap();
+        let graph = s.document_graph().unwrap().clone();
+        let rev = s.revision();
+        assert!(draft(&mut s, edit(corner, 7.)).is_err(), "inner rail consumed");
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+
+        let KernelOutputV2::Preview { lease, .. } = draft(&mut s, edit(corner, 0.625)).unwrap().output
+            else { panic!("graph-bound pair preview"); };
+        s.execute(KernelCommandV2::CancelPreview { lease: lease.clone() }).unwrap();
+        assert!(s.execute(KernelCommandV2::CommitPreview { lease }).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        assert_eq!(s.revision(), rev);
+
+        let KernelOutputV2::Preview { lease, change } = draft(&mut s, edit(corner, 0.625)).unwrap().output
+            else { panic!("graph-bound pair preview"); };
+        let rows = s.bound_offset_preview_rows(&lease, &ids).unwrap().unwrap();
+        assert_eq!(rows[0], &graph.objects[0]);
+        assert_eq!(change.upserted, ids.to_vec());
+        assert_eq!(change.document_upserted, vec![rows[1].id.clone(), rows[2].id.clone()]);
+        assert_eq!(s.document_graph(), Some(&graph));
+        assert!(s.bound_offset_preview_rows(&lease, &[ids[1].clone(), ids[0].clone()]).unwrap().is_none());
+        assert!(ids.iter().all(|id| s.entity(id).is_none()));
+        let expected = ids.iter().zip([1, right_degree]).map(|(id, degree)| {
+            let Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) =
+                s.preview_entity(&lease, id).unwrap()
+                else { panic!("actual native line-chain offset"); };
+            assert_eq!(curve.degree, degree);
+            assert!(curve.control_points.iter().all(|cp| (cp.pos.z - 3.17).abs() <= 1e-9));
+            Curve3D::NurbsCurve { curve: curve.clone() }
+        }).collect::<Vec<_>>();
+        for row in &rows[1..] {
+            assert_eq!(row.layer, rows[0].layer);
+            assert_eq!(row.owner, rows[0].owner);
+            assert_eq!(row.material_source, rows[0].material_source);
+        }
+        let committed = s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+        assert_eq!(committed.revision, rev + 1);
+        let after = s.document_graph().unwrap().clone();
+        assert_eq!(after.objects.len(), 3);
+        assert_eq!(after.objects[0], graph.objects[0]);
+        assert_eq!(curve(&s, "source"), authored);
+        let mut cold = KernelSessionV2::import_checkpoint_json(
+            "document-line-chain-cold", &s.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(&graph));
+        assert_eq!(curve(&cold, "source"), authored);
+        assert!(ids.iter().all(|id| cold.entity(id).is_none()));
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(&after));
+        for (id, curve_expected) in ids.iter().zip(expected) {
+            assert_eq!(curve(&cold, &id.0), curve_expected);
         }
     }
 }

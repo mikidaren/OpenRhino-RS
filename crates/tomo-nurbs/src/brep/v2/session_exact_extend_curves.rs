@@ -1,6 +1,7 @@
 //! Analytic continuation in the native support; only a forward contact with
 //! a finite boundary can change the selected endpoint.
 use super::*;
+use crate::brep::v2::projection::Dyadic;
 
 pub(in crate::brep::v2::session) fn extend_analytic(
     source: &Curve3D,
@@ -62,8 +63,21 @@ pub(in crate::brep::v2::session) fn extend_analytic(
             for cutter in cutters {
                 match **cutter {
                     Curve3D::Line { start, end } => {
-                        if let Some(p) = line_intersection(origin, direction, start, end, 0.) {
-                            consider(origin, direction, p, &mut best, |_| Ok(true))?;
+                        match exact_terminal(origin, inside, start, end) {
+                            Some(LineTerminal::Isolated(p)) => {
+                                // Use the finite cutter's actual point even when a
+                                // rounded intersection falls within its interval.
+                                let d = (p - origin).dot(direction);
+                                if d.is_finite() && d > 0. && best.as_ref().is_none_or(|(t, _)| d < *t) {
+                                    best = Some((d, Ok(p)));
+                                }
+                            }
+                            Some(LineTerminal::Overlap) => {}
+                            None => {
+                                if let Some(p) = line_intersection(origin, direction, start, end, 0.) {
+                                    consider(origin, direction, p, &mut best, |_| Ok(true))?;
+                                }
+                            }
                         }
                     }
                     Curve3D::NurbsCurve { ref curve } =>
@@ -93,6 +107,39 @@ fn nearer_start(p: Vec3, start: Vec3, end: Vec3) -> Result<bool> {
         return Err(invalid("ambiguous endpoint: pick closer to one end"));
     }
     Ok(a < b)
+}
+
+enum LineTerminal {
+    Isolated(Vec3),
+    Overlap,
+}
+
+/// Recover an actual authored endpoint on the represented source line.
+/// Two matching endpoints describe overlap, not an isolated stop.
+fn exact_terminal(o: Vec3, inside: Vec3, start: Vec3, end: Vec3) -> Option<LineTerminal> {
+    let xyz = |p: Vec3| [p.x, p.y, p.z];
+    let (o, inside) = (xyz(o), xyz(inside));
+    let axis = (0..3).find(|&i| o[i] != inside[i])?;
+    let diff = |a, b| Dyadic::from_f64(a).ok()?.sub(Dyadic::from_f64(b).ok()?).ok();
+    let length = diff(o[axis], inside[axis])?;
+    let on_line = |p| {
+        let p = xyz(p);
+        let step = diff(p[axis], o[axis])?;
+        for i in (0..3).filter(|&i| i != axis) {
+            let a = diff(p[i], o[i])?.mul(length).ok()?;
+            let b = diff(o[i], inside[i])?.mul(step).ok()?;
+            if a.sub(b).ok()?.significand != 0 {
+                return Some(false);
+            }
+        }
+        Some(true)
+    };
+    match (on_line(start)?, on_line(end)?) {
+        (true, false) => Some(LineTerminal::Isolated(start)),
+        (false, true) => Some(LineTerminal::Isolated(end)),
+        (true, true) => Some(LineTerminal::Overlap),
+        (false, false) => None,
+    }
 }
 
 /// Intersect the ray's spatial support with a finite segment. The common

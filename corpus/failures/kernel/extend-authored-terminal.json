@@ -1,0 +1,102 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "Native preview returned Geometry(InvalidParameter { field: \"curve edit\", reason: \"no forward intersection with a finite boundary\" }). The represented finite intersection is its actual authored terminal.",
+    "witness": "p4a-baseline-blind.log; same public session/preview commands"
+  },
+  "oracle": "Exact integer line intersection on the finite cutter's end; source direction is +Z. No tolerance or computed station is required.",
+  "commands": [
+    {
+      "type": "line",
+      "id": "rail",
+      "start": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": -1.0
+      },
+      "end": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    },
+    {
+      "type": "line",
+      "id": "stop",
+      "start": {
+        "x": -2.0,
+        "y": -3.0,
+        "z": 1.0
+      },
+      "end": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 1.0
+      }
+    },
+    {
+      "type": "curve_edit",
+      "edits": [
+        {
+          "operation": "extend_picked",
+          "curve": "rail",
+          "cutters": [
+            "stop"
+          ],
+          "chart": {
+            "origin": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "x_axis": {
+              "x": 1.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "y_axis": {
+              "x": 0.0,
+              "y": 1.0,
+              "z": 0.0
+            },
+            "normal": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 1.0
+            }
+          },
+          "pick": [
+            0.0,
+            0.0
+          ],
+          "world_pick": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      ]
+    }
+  ],
+  "expected_curves": [
+    {
+      "id": "rail",
+      "kind": "line",
+      "start": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": -1.0
+      },
+      "end": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 1.0
+      },
+      "length": 2.0
+    }
+  ],
+  "retained_curve_ids": [
+    "stop"
+  ]
+}

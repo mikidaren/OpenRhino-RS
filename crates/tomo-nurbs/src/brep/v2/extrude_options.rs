@@ -196,27 +196,70 @@ pub fn extrude_direction(
     both_sides: bool,
     tol: f64,
 ) -> R<BrepBodyV2> {
-    let direct = distance_delta(direction, distance)
-        .and_then(|delta|build_options(id.clone(), profile, delta, both_sides, tol));
-    if direct.is_ok() || !both_sides || !profile.holes.is_empty() { return direct; }
-    let [ProfileSegment::Arc { center, radius, start_angle, sweep_angle }] = profile.outer.as_slice() else {
-        return direct;
-    };
-    let f=profile.frame;
-    if *center != [0.,0.] || *start_angle != 0. || sweep_angle.abs()!=std::f64::consts::TAU
-        || (direction!=f.normal && direction != -f.normal) || !radius.is_finite() || *radius<=tol {
-        return direct;
+    if let Ok(body) = distance_delta(direction, distance)
+        .and_then(|delta| build_options(id.clone(), profile, delta, both_sides, tol))
+    {
+        return Ok(body);
     }
-    let pose=RigidPlacement::try_from(f)?;
-    let scale=f.origin.x.abs().max(f.origin.y.abs()).max(f.origin.z.abs())+radius.abs()+distance.abs();
-    if !scale.is_finite() || scale*32.*f64::EPSILON>=tol { return direct; }
-    // The input is a real circle in its own rigid chart. Avoid losing the circle
-    // through non-exact world sums; no mesh, re-fitting or snapping is involved.
-    let local=PlanarProfile {frame:Plane::xy(),outer:profile.outer.clone(),holes:vec![]};
-    let signed=if direction==f.normal {distance} else {-distance};
-    let mut body=build_options(id,&local,Vec3::unit_z()*signed,true,tol)?;
-    body.placement=pose;
-    validate::validate(&body,tol)?;
+
+    // A physical direction generally has an irrational length. Resolve
+    // that direction once in the profile's rigid chart; never require an
+    // exact IEEE square root or add each local corner to a world origin.
+    let f = profile.frame;
+    let pose = RigidPlacement::try_from(f)?;
+    let components = [direction.x, direction.y, direction.z];
+    let m = components.into_iter().map(f64::abs).fold(0., f64::max);
+    if components.into_iter().any(|v| !v.is_finite())
+        || m == 0. || !distance.is_finite() || distance == 0.
+    {
+        return Err(e("expected a nonzero direction and finite signed distance"));
+    }
+    let q = Vec3::new(direction.x / m, direction.y / m, direction.z / m);
+    let unit = q * (1. / q.x.hypot(q.y).hypot(q.z));
+    let local_direction = if direction == f.normal {
+        Vec3::unit_z()
+    } else if direction == -f.normal {
+        -Vec3::unit_z()
+    } else {
+        Vec3::new(unit.dot(f.x_axis), unit.dot(f.y_axis), unit.dot(f.normal))
+    };
+    let d = local_direction * distance;
+    if !tol.is_finite() || tol <= 0. || d.z.abs() <= tol {
+        return Err(e("the extrusion direction must cross the profile plane"));
+    }
+    let mut local = PlanarProfile { frame: Plane::xy(), ..profile.clone() };
+    let curved_points = if local.outer.iter().chain(local.holes.iter().flatten())
+        .any(|part| matches!(part, ProfileSegment::Arc { .. }))
+    {
+        // Preserve the circular ring's authored phase and exact local
+        // incidence checks; the rigid world frame is not part of them.
+        source_points(&local)?
+    } else {
+        vec![]
+    };
+    let delta = if both_sides {
+        local.frame.origin = -d;
+        d * 2.
+    } else {
+        d
+    };
+    let mut body = create_extrude_profile(id, &local, delta, tol)?;
+    let check_world = |p: Vec3| -> R<()> {
+        if pose.local_point(pose.world_point(p)?)?.distance(p) > tol {
+            return Err(e("the placed extrusion exceeds model precision"));
+        }
+        Ok(())
+    };
+    for v in &body.vertices {
+        check_world(v.position)?;
+    }
+    for [u, v] in curved_points {
+        let base = local.frame.point_at(u, v);
+        check_world(base)?;
+        check_world(base + delta)?;
+    }
+    body.placement = pose;
+    validate::validate(&body, tol)?;
     Ok(body)
 }
 fn rectangle_face(body: &BrepBodyV2, id: &FaceId, tol: f64) -> R<(Plane, SurfaceDomain)> {
@@ -425,15 +468,18 @@ mod tests {
                 b
             );
         }
-        assert!(extrude_direction(
-            BodyId("bad".into()),
+        let diagonal = extrude_direction(
+            BodyId("diagonal".into()),
             &profile,
             Vec3::new(1., 1., 1.),
-            1.,
-            false,
+            3.,
+            true,
             T
         )
-        .is_err());
+        .unwrap();
+        let m = measure::volume_centroid(&diagonal, T).unwrap();
+        assert!((m.volume - 16. * 3f64.sqrt()).abs() < T);
+        assert!(m.centroid.distance(Vec3::new(2., 1., 0.)) < T);
         assert!(
             extrude_direction(BodyId("bad".into()), &profile, Vec3::unit_x(), 1., false, T)
                 .is_err()

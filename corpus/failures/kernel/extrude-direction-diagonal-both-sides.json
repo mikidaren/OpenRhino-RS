@@ -1,0 +1,39 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "Exact-coordinate square root/quotient rejects physical distance 3 along (1,1,1)."
+  },
+  "oracle": "Extrude 4 by 2 along the physical diagonal by 3 on each side, no center seam. V=16*sqrt(3), A=16+24*sqrt(6), C=(2,1,0).",
+  "commands": [
+    {
+      "type": "extrude_profile_options",
+      "id": "diagonal",
+      "profile": {
+        "frame": {
+          "origin": {"x": 0, "y": 0, "z": 0},
+          "x_axis": {"x": 1, "y": 0, "z": 0},
+          "y_axis": {"x": 0, "y": 1, "z": 0},
+          "normal": {"x": 0, "y": 0, "z": 1}
+        },
+        "outer": [
+          {"kind": "line", "start": [0, 0], "end": [4, 0]},
+          {"kind": "line", "start": [4, 0], "end": [4, 2]},
+          {"kind": "line", "start": [4, 2], "end": [0, 2]},
+          {"kind": "line", "start": [0, 2], "end": [0, 0]}
+        ],
+        "holes": []
+      },
+      "direction": {"x": 1, "y": 1, "z": 1},
+      "distance": 3,
+      "both_sides": true
+    }
+  ],
+  "expected": {
+    "body_id": "diagonal",
+    "volume": 27.712812921102035,
+    "area": 74.78775382679627,
+    "centroid": {"x": 2, "y": 1, "z": 0},
+    "euler": 2
+  }
+}

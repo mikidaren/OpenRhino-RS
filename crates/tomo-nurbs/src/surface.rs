@@ -1236,7 +1236,7 @@ impl NurbsSurface {
                 "surface control net must be non-empty".to_string(),
             ));
         }
-        if control_points.len() != num_u * num_v {
+        if num_u.checked_mul(num_v) != Some(control_points.len()) {
             return Err(NurbsError::Invalid(format!(
                 "control point count {} does not match grid {}x{}",
                 control_points.len(),

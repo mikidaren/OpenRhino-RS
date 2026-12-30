@@ -859,6 +859,24 @@ fn uv_side(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> R<Ordering> {
         .map(|s| s.sign())
 }
 
+/// Exact orientation outside a metric band about a projected line.
+pub(in crate::brep::v2) fn projected_line_side(
+    a: [f64; 2], b: [f64; 2], p: [f64; 2], tolerance: f64,
+) -> R<Ordering> {
+    let diff = |a, b| E::f(a)?.sub(&E::f(b)?);
+    let u = diff(b[0], a[0])?;
+    let v = diff(b[1], a[1])?;
+    let det = u.mul(&diff(p[1], a[1])?)?.sub(&v.mul(&diff(p[0], a[0])?)?)?;
+    let band = E::f(tolerance)?;
+    let edge_sq = u.mul(&u)?.add(&v.mul(&v)?)?;
+    let band_sq = band.mul(&band)?.mul(&edge_sq)?;
+    if det.mul(&det)?.sub(&band_sq)?.sign() == Greater {
+        Ok(det.sign())
+    } else {
+        Ok(Equal)
+    }
+}
+
 pub(super) fn certify_cardinal_rail_box(body: &BrepBodyV2, tolerance: f64) -> R<()> {
     cardinal_cutter_supports(body, tolerance).map(drop)
 }

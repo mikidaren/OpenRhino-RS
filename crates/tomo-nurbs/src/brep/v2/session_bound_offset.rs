@@ -6,6 +6,20 @@ use session_document::{DocumentGeometryV2, DocumentObjectModeV2, DocumentObjectV
 fn entity(row: &DocumentObjectV2) -> Option<&EntityIdV2> {
     match &row.geometry { DocumentGeometryV2::SessionEntity{id} => Some(id), _ => None }
 }
+// The staged edit already has the native single-command OffsetPicked
+// witness. Its line-chain branch emits degree-1 trims or degree-2 rational
+// line/arc joins; these are real editable results, not shadow graph rows.
+fn offset_geometry(entity: Option<&KernelEntityV2>) -> bool {
+    let Some(KernelEntityV2::Curve { curve, .. }) = entity else {
+        return false;
+    };
+    match curve {
+        Curve3D::Line { .. } | Curve3D::Circle { .. } | Curve3D::Arc { .. } => true,
+        Curve3D::NurbsCurve { curve } => matches!(curve.degree, 1 | 2),
+        _ => false,
+    }
+}
+
 impl EntityEdit {
     pub(super) fn bound_offset_rows(&self) -> Option<[&DocumentObjectV2;3]> {
         let (source, prefix)=self.mixed_witness.as_ref()?.bound_offset_source()?;
@@ -23,9 +37,7 @@ impl EntityEdit {
         if left.id==right.id || [left,right].iter().any(|new| a.objects.iter().any(|r|r.id==new.id)){return None;}
         for (i,(r,d)) in [left,right].into_iter().zip(&self.records).enumerate(){
             if entity(r)!=Some(&d.id) || d.id.0!=format!("{}:{}",prefix.0,i+1) || d.before.is_some()
-                || !matches!(d.after.as_deref(),Some(KernelEntityV2::Curve {
-                    curve: Curve3D::Line { .. } | Curve3D::Circle { .. } | Curve3D::Arc { .. }, ..
-                }))
+                || !offset_geometry(d.after.as_deref())
                 || r.owner!=src.owner || r.mode!=src.mode || r.name!=src.name || r.layer!=src.layer
                 || r.material!=src.material || r.material_source!=src.material_source {return None;}
         }

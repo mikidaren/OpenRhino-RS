@@ -1,0 +1,102 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "ca42ce607689d342eff494d23bb76a226c3fd6d4",
+    "error": "Surface-independent Extend produced an endpoint (0.9999999999999998,0.9999999999999998,0), not the finite cutter actual start (1,1,0).",
+    "witness": "p4-workflow-quality-baseline.log"
+  },
+  "commands": [
+    {
+      "type": "line",
+      "id": "rail",
+      "start": {
+        "x": -1,
+        "y": -1,
+        "z": 0
+      },
+      "end": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      }
+    },
+    {
+      "type": "line",
+      "id": "knife",
+      "start": {
+        "x": 1,
+        "y": 1,
+        "z": 0
+      },
+      "end": {
+        "x": 1,
+        "y": 1,
+        "z": -1
+      }
+    },
+    {
+      "type": "curve_edit",
+      "edits": [
+        {
+          "operation": "extend_picked",
+          "curve": "rail",
+          "cutters": [
+            "knife"
+          ],
+          "chart": {
+            "origin": {
+              "x": 0,
+              "y": 0,
+              "z": 0
+            },
+            "x_axis": {
+              "x": 1,
+              "y": 0,
+              "z": 0
+            },
+            "y_axis": {
+              "x": 0,
+              "y": 1,
+              "z": 0
+            },
+            "normal": {
+              "x": 0,
+              "y": 0,
+              "z": 1
+            }
+          },
+          "pick": [
+            0,
+            0
+          ],
+          "world_pick": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          }
+        }
+      ]
+    }
+  ],
+  "oracle": "The sole spatial intersection of x=y,z=0 with the vertical cutter is its exact authored first point.",
+  "expected_curves": [
+    {
+      "id": "rail",
+      "kind": "line",
+      "start": {
+        "x": -1,
+        "y": -1,
+        "z": 0
+      },
+      "end": {
+        "x": 1,
+        "y": 1,
+        "z": 0
+      },
+      "length": 2.8284271247461903
+    }
+  ],
+  "retained_curve_ids": [
+    "knife"
+  ]
+}

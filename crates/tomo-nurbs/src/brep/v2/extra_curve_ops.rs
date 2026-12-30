@@ -851,7 +851,10 @@ pub fn tween_curves(a: &Curve3D, b: &Curve3D, count: usize) -> Result<Vec<Curve3
 
 /// 9. OffsetMultiple (exact Line / Circle / Arc offset, else smooth NURBS offset).
 pub fn offset_one(curve: &Curve3D, distance: f64, samples: usize) -> Result<Curve3D, BrepV2Error> {
-    if !distance.is_finite() || distance.abs() <= TOL {
+    if !distance.is_finite() {
+        return Err(invalid("distance", "offset distance is not representable"));
+    }
+    if distance.abs() <= TOL {
         return Ok(curve.clone());
     }
     match curve {

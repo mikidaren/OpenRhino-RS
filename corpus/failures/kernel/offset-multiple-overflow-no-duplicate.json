@@ -1,0 +1,40 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "ca42ce607689d342eff494d23bb76a226c3fd6d4",
+    "error": "Native command reported success and emitted b_2 identical to the source when Count*Distance overflowed binary64.",
+    "witness": "p4-workflow-quality-baseline.log"
+  },
+  "commands": [
+    {
+      "type": "line",
+      "id": "rail",
+      "start": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "end": {
+        "x": 4,
+        "y": 0,
+        "z": 0
+      }
+    },
+    {
+      "type": "extra_curve_op",
+      "output_prefix": "b",
+      "op": {
+        "op": "offset_multiple",
+        "sources": [
+          "rail"
+        ],
+        "distance": 9e+307,
+        "count": 2,
+        "samples": 32,
+        "both_sides": false
+      }
+    }
+  ],
+  "oracle": "The first offset is representable, but the second is not. Both are one transaction: atomic rejection, not partial output or a source duplicate.",
+  "expected_rejection": true
+}

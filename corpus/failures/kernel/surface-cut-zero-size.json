@@ -1,0 +1,28 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "bbd9dc4508cdfaf74353b53f02a589afc7616601",
+    "error": "Observed baseline manufactures positive size plane from exact zero"
+  },
+  "commands": [
+    {
+      "type": "extra_surface_op",
+      "output_prefix": "s",
+      "op": {
+        "op": "cut_plane",
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        },
+        "size": 0
+      }
+    }
+  ],
+  "expected_rejection": true
+}

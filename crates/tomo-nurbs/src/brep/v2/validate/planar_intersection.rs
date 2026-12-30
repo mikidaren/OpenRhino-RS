@@ -110,6 +110,57 @@ fn patch(b: &BrepBodyV2, a: &Links, fi: usize) -> Check<Patch> {
         hi,
     })
 }
+// A line in one coordinate projection extrudes to a separating plane
+// through the shared master. Each straight-trimmed region is contained in
+// the convex hull of its rim: if every nonshared rim vertex is strictly on
+// its own side, the only common region can be the owned segment on that
+// plane. Unlike the intersection of the face supports, this certificate
+// does not divide by the sine of a shallow dihedral angle.
+fn separated_at_owned_edge(
+    b: &BrepBodyV2,
+    a: &Links,
+    left: &Patch,
+    right: &Patch,
+    shared_v: &[usize],
+    shared_e: &[usize],
+    t: f64,
+) -> bool {
+    use crate::brep::v2::boolean::classify::projected_line_side;
+    use std::cmp::Ordering::{Greater, Less};
+
+    let &[edge] = shared_e else { return false; };
+    let (x, y) = a.ends[edge];
+    if shared_v.len() != 2 || !shared_v.contains(&x) || !shared_v.contains(&y) {
+        return false;
+    }
+    let point = |i: usize| b.vertices[i].position;
+    if !left.e.union(&right.e).all(|&i| {
+        let (u, v) = a.ends[i];
+        let e = &b.edges[i];
+        matches!(e.curve, Curve3D::Line { start, end }
+            if start == point(u) && end == point(v) && e.domain.min == 0. && e.domain.max == 1.)
+    }) {
+        return false;
+    }
+    for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+        let project = |p: Vec3| {
+            let c = [p.x, p.y, p.z];
+            [c[i], c[j]]
+        };
+        let (u, v) = (project(point(x)), project(point(y)));
+        let side = |patch: &Patch, order| {
+            let mut vertices = patch.v.iter().copied().filter(|&k| k != x && k != y).peekable();
+            vertices.peek().is_some() && vertices.all(|k| {
+                projected_line_side(u, v, project(point(k)), t).ok() == Some(order)
+            })
+        };
+        if (side(left, Less) && side(right, Greater)) || (side(left, Greater) && side(right, Less)) {
+            return true;
+        }
+    }
+    false
+}
+
 fn pair_separated(b: &BrepBodyV2, a: &Links, left: &Patch, right: &Patch, t: f64) -> Check<()> {
     if left.hi.x + t < right.lo.x
         || right.hi.x + t < left.lo.x
@@ -281,7 +332,11 @@ fn pair_separated(b: &BrepBodyV2, a: &Links, left: &Patch, right: &Patch, t: f64
     let magnitude =
         (left.lo.length() + left.hi.length() + right.lo.length() + right.hi.length()).max(span);
     if 128. * f64::EPSILON * magnitude / sine > t {
-        return Err(intersect());
+        return if separated_at_owned_edge(b, a, left, right, &shared_v, &shared_e, t) {
+            Ok(())
+        } else {
+            Err(intersect())
+        };
     }
     // A line of intersection amplifies off-plane residual by 1/sin(theta).
     // If endpoint or trim fit is too loose for this pair, decline rather
