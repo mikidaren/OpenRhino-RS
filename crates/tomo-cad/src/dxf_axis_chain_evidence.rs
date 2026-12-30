@@ -53,6 +53,37 @@ pub struct AxisChainEvidence {
     pub families: Vec<AxisFamily>,
     pub registrations: Vec<AxisGridRegistration>,
     pub matched_dimension_count: usize,
+    /// Relative, unnamed station chains from opposed actual circular terminals.
+    /// Indices address the same immutable line/circle tables as named evidence.
+    pub unlabeled_opposed_bubble_stations: Vec<UnlabeledOpposedBubbleFamily>,
+    /// Individual actual unnamed terminal witnesses, including unpaired or
+    /// ambiguous circles. These are lower-confidence evidence, not a family.
+    pub unlabeled_terminal_witnesses: Vec<UnlabeledBubbleTerminal>,
+}
+
+/// These are finite source witnesses, not extended axes or a registration.
+#[derive(Debug, Serialize)]
+pub struct UnlabeledOpposedBubbleFamily {
+    pub axis_direction: Point,
+    pub station_direction: Point,
+    pub elevation_m: f64,
+    pub stations: Vec<UnlabeledOpposedBubbleStation>,
+    pub adjacent_spans_m: Vec<f64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UnlabeledOpposedBubbleStation {
+    /// Relative to the first observed paired station, not an authored origin.
+    pub relative_station_m: f64,
+    pub station_pair_residual_m: f64,
+    pub terminals: [UnlabeledBubbleTerminal; 2],
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct UnlabeledBubbleTerminal {
+    pub line: usize,
+    pub circle: usize,
+    pub endpoint: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -931,6 +962,248 @@ fn register(
     registrations
 }
 
+#[derive(Clone, Copy)]
+struct UnlabeledTerminalCandidate {
+    witness: UnlabeledBubbleTerminal,
+    center: Point,
+    inward: Point,
+    angle: f64,
+}
+
+/// The named path remains strict. A separate actual opposed-terminal path
+/// recovers ordered distances when circle labels are absent. A single bubble,
+/// one row, or a loose parallel segment never invents a station family.
+fn unlabeled_opposed_bubble_stations(
+    lines: &[ArchitecturalLine],
+    labels: &[ArchitecturalLabel],
+    circles: &[AxisCircle],
+    options: AxisChainOptions,
+) -> (
+    Vec<UnlabeledOpposedBubbleFamily>,
+    Vec<UnlabeledBubbleTerminal>,
+) {
+    let t = options.tolerance_m;
+    let label_index = PointIndex::new(
+        labels
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| finite(l.anchor_m) && axis_name(&l.display_text).is_some())
+            .map(|(i, l)| (l.anchor_m, i))
+            .collect(),
+    );
+    let circle_index = PointIndex::new(
+        circles
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                finite(c.center_m)
+                    && (options.min_bubble_radius_m..=options.max_bubble_radius_m)
+                        .contains(&c.radius_m)
+                    && label_index
+                        .nearest(c.center_m, c.radius_m + t, |j| {
+                            (labels[j].anchor_m[2] - c.center_m[2]).abs() <= t
+                        })
+                        .is_none()
+            })
+            .map(|(i, c)| (c.center_m, i))
+            .collect(),
+    );
+    let mut terminals = Vec::new();
+    for (line, item) in lines.iter().enumerate() {
+        let [a, b] = item.endpoints_m;
+        let span = diff(b, a);
+        if !finite(a)
+            || !finite(b)
+            || span[2].abs() > t
+            || span[0].hypot(span[1]) < options.min_axis_length_m
+        {
+            continue;
+        }
+        let Some(u) = unit(span) else { continue };
+        for (endpoint, p) in [a, b].into_iter().enumerate() {
+            let inward = if endpoint == 0 { u } else { [-u[0], -u[1], 0.] };
+            let Some(circle) = circle_index.nearest(p, options.max_bubble_radius_m + t, |i| {
+                let c = &circles[i];
+                let rel = diff(c.center_m, p);
+                cross(inward, rel).abs() <= t
+                    && rel[2].abs() <= t
+                    && dot(inward, rel) <= t
+                    && norm2(rel) <= (c.radius_m + t).powi(2)
+            }) else {
+                continue;
+            };
+            terminals.push(UnlabeledTerminalCandidate {
+                witness: UnlabeledBubbleTerminal {
+                    line,
+                    circle,
+                    endpoint,
+                },
+                center: circles[circle].center_m,
+                inward,
+                angle: line_angle(u),
+            });
+        }
+    }
+    // Each circle can witness at most one terminal in the unnamed path.
+    // Duplicate/branched geometry must not inflate the station count.
+    terminals.sort_unstable_by_key(|c| c.witness.circle);
+    let witnesses = terminals.iter().map(|c| c.witness).collect();
+    let mut unique = Vec::new();
+    let mut start = 0;
+    while start < terminals.len() {
+        let end = start
+            + terminals[start..]
+                .partition_point(|x| x.witness.circle == terminals[start].witness.circle);
+        if end == start + 1 {
+            unique.push(terminals[start]);
+        }
+        start = end;
+    }
+    unique.sort_unstable_by(|a, b| a.center[2].total_cmp(&b.center[2]));
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < unique.len() {
+        let elevation = unique[at].center[2];
+        let end = at + unique[at..].partition_point(|c| c.center[2] - elevation <= t);
+        let level = &mut unique[at..end];
+        level.sort_unstable_by(|a, b| a.angle.total_cmp(&b.angle));
+        if level.len() > 1 {
+            let mut gap = PI - level[level.len() - 1].angle + level[0].angle;
+            let mut cut = 0;
+            for (i, p) in level.windows(2).enumerate() {
+                if p[1].angle - p[0].angle > gap {
+                    gap = p[1].angle - p[0].angle;
+                    cut = i + 1;
+                }
+            }
+            level.rotate_left(cut);
+        }
+        let mut i = 0;
+        while i < level.len() {
+            let angle = level[i].angle;
+            let n = level[i..]
+                .partition_point(|c| (c.angle - angle).rem_euclid(PI) <= options.angular_tolerance);
+            let group = &level[i..i + n];
+            opposed_station_rows(group, lines, angle, t, &mut output);
+            i += n;
+        }
+        at = end;
+    }
+    (output, witnesses)
+}
+
+fn opposed_station_rows(
+    terminals: &[UnlabeledTerminalCandidate],
+    lines: &[ArchitecturalLine],
+    angle: f64,
+    tolerance: f64,
+    output: &mut Vec<UnlabeledOpposedBubbleFamily>,
+) {
+    let Some(first) = terminals.first() else {
+        return;
+    };
+    let direction = [angle.cos(), angle.sin(), 0.];
+    let across = [-direction[1], direction[0], 0.];
+    let origin = first.center;
+    // A station bin has at most the local actual terminals on that station.
+    let mut projected: Vec<_> = terminals
+        .iter()
+        .map(|c| {
+            let d = diff(c.center, origin);
+            (dot(d, across), dot(d, direction), c)
+        })
+        .collect();
+    projected.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut pairs = Vec::new();
+    let mut i = 0;
+    while i < projected.len() {
+        let end = i + projected[i..].partition_point(|c| c.0 - projected[i].0 <= tolerance);
+        let stations = &mut projected[i..end];
+        stations.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+        // Only neighbouring, facing terminals can describe one physical
+        // local frame. Never pair across another observed terminal row.
+        for pair in stations.windows(2) {
+            let (sa, a, ca) = pair[0];
+            let (sb, b, cb) = pair[1];
+            let wa = ca.witness;
+            let wb = cb.witness;
+            if b - a <= tolerance
+                || dot(ca.inward, direction) <= 0.
+                || dot(cb.inward, direction) >= 0.
+                || wa.line == wb.line
+                || wa.circle == wb.circle
+            {
+                continue;
+            }
+            let la = &lines[wa.line];
+            let lb = &lines[wb.line];
+            if la.ordinal == lb.ordinal
+                && la.source_line == lb.source_line
+                && la.occurrence_path == lb.occurrence_path
+            {
+                continue;
+            }
+            // Finite source stubs must actually head toward their paired
+            // terminal, without crossing beyond the opposite terminal.
+            let ea = la.endpoints_m[1 - wa.endpoint];
+            let eb = lb.endpoints_m[1 - wb.endpoint];
+            if dot(diff(ea, cb.center), direction) > tolerance
+                || dot(diff(eb, ca.center), direction) < -tolerance
+            {
+                continue;
+            }
+            pairs.push((a, b, sa, sb, wa, wb));
+        }
+        i = end;
+    }
+    // Opposite rows are separate local frames, not one global line cloud.
+    pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut i = 0;
+    while i < pairs.len() {
+        let lo = pairs[i].0;
+        let end = i + pairs[i..].partition_point(|p| p.0 - lo <= tolerance);
+        let group = &mut pairs[i..end];
+        group.sort_unstable_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)));
+        let mut j = 0;
+        while j < group.len() {
+            let upper = group[j].1;
+            let k = j + group[j..].partition_point(|p| p.1 - upper <= tolerance);
+            let slice = &mut group[j..k];
+            slice.sort_unstable_by(|a, b| a.2.total_cmp(&b.2));
+            // At least three distinct paired stations give two independent
+            // observed spacings. Repeated stations are not independent evidence.
+            if slice.len() >= 3
+                && slice
+                    .windows(2)
+                    .all(|p| p[1].2 - p[0].2 > tolerance && p[1].3 - p[0].3 > tolerance)
+            {
+                let base = slice[0].2;
+                let stations: Vec<_> = slice
+                    .iter()
+                    .map(|(_, _, a, b, wa, wb)| UnlabeledOpposedBubbleStation {
+                        relative_station_m: a - base,
+                        station_pair_residual_m: b - a,
+                        terminals: [*wa, *wb],
+                    })
+                    .collect();
+                let adjacent_spans_m = stations
+                    .windows(2)
+                    .map(|p| p[1].relative_station_m - p[0].relative_station_m)
+                    .collect();
+                output.push(UnlabeledOpposedBubbleFamily {
+                    axis_direction: direction,
+                    station_direction: across,
+                    elevation_m: origin[2],
+                    stations,
+                    adjacent_spans_m,
+                });
+            }
+            j = k;
+        }
+        i = end;
+    }
+}
+
 pub fn axis_chain_evidence(
     lines: &[ArchitecturalLine],
     labels: &[ArchitecturalLabel],
@@ -959,10 +1232,14 @@ pub fn axis_chain_evidence(
         } else {
             (0, Vec::new())
         };
+    let (unlabeled_opposed_bubble_stations, unlabeled_terminal_witnesses) =
+        unlabeled_opposed_bubble_stations(lines, labels, circles, options);
     Ok(AxisChainEvidence {
         families: families.into_iter().map(|f| f.0).collect(),
         registrations,
         matched_dimension_count,
+        unlabeled_opposed_bubble_stations,
+        unlabeled_terminal_witnesses,
     })
 }
 
@@ -1079,6 +1356,41 @@ mod tests {
         for i in 0..3 {
             near(a[i], b[i]);
         }
+    }
+
+    #[test]
+    fn unlabeled_opposed_terminal_chains_preserve_actual_relative_stations() {
+        let mut d = Drawing::new(0.37, [19., -5., 0.]);
+        for x in [0., 2.4, 7.1, 9.9] {
+            for (y, inward) in [(0., 1.), (13., -1.)] {
+                d.circles.push(AxisCircle {
+                    center_m: d.point(x, y),
+                    radius_m: 0.15,
+                });
+                let p = d.point(x, y + inward * 0.15);
+                let q = d.point(x, y + inward * 2.);
+                d.line(if inward > 0. { [p, q] } else { [q, p] });
+            }
+        }
+        let report = d.report();
+        assert!(report.families.is_empty());
+        assert!(report.registrations.is_empty());
+        let family = &report.unlabeled_opposed_bubble_stations;
+        assert_eq!(family.len(), 1);
+        assert_eq!(family[0].stations.len(), 4);
+        let spans = &family[0].adjacent_spans_m;
+        // Station ordering is canonical to the actual line direction.
+        assert!((spans.iter().sum::<f64>() - 9.9).abs() < 1e-8);
+        assert!(family[0]
+            .stations
+            .iter()
+            .all(|x| x.station_pair_residual_m.abs() < 1e-8
+                && x.terminals[0].line != x.terminals[1].line));
+        // Removing one opposed row leaves only one terminal per station.
+        d.lines.retain(|l| l.ordinal % 2 == 0);
+        let partial = d.report();
+        assert!(partial.unlabeled_opposed_bubble_stations.is_empty());
+        assert_eq!(partial.unlabeled_terminal_witnesses.len(), 4);
     }
 
     #[test]
