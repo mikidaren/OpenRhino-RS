@@ -242,41 +242,49 @@ pub fn subd_truncated_cone(
     if height_segs == 0 {
         return Err(x_invalid("truncated cone needs at least 1 height segment"));
     }
+    let count_error = || x_invalid("truncated cone output count is not representable");
+    let capacity_error = || x_invalid("truncated cone output cannot be allocated");
+    let vertices = height_segs.checked_add(1).and_then(|n| n.checked_mul(sides))
+        .ok_or_else(count_error)?;
+    let faces = height_segs.checked_mul(sides).and_then(|n| n.checked_add(2))
+        .ok_or_else(count_error)?;
     let mut mesh = SubDMesh::new("SubD Truncated Cone");
-    let mut rings: Vec<Vec<usize>> = Vec::with_capacity(height_segs + 1);
+    mesh.vertices.try_reserve_exact(vertices).map_err(|_| capacity_error())?;
+    mesh.faces.try_reserve_exact(faces).map_err(|_| capacity_error())?;
+    mesh.creases.try_reserve(2 * sides).map_err(|_| capacity_error())?;
     for level in 0..=height_segs {
         let t = level as f64 / height_segs as f64;
         let radius = radius_bottom + (radius_top - radius_bottom) * t;
         let z = height * t;
-        let mut ring = Vec::with_capacity(sides);
         for side in 0..sides {
             let angle = 2.0 * std::f64::consts::PI * side as f64 / sides as f64;
             let (sin, cos) = angle.sin_cos();
-            ring.push(mesh.add_vertex(
-                base + Vec3::new(radius * cos, radius * sin, z),
-            ));
+            mesh.add_vertex(base + Vec3::new(radius * cos, radius * sin, z));
         }
-        rings.push(ring);
     }
     for level in 0..height_segs {
+        let bottom = level * sides;
+        let top = bottom + sides;
         for side in 0..sides {
             let next = (side + 1) % sides;
-            mesh.faces.push(vec![
-                rings[level][side],
-                rings[level][next],
-                rings[level + 1][next],
-                rings[level + 1][side],
-            ]);
+            let mut quad = Vec::new();
+            quad.try_reserve_exact(4).map_err(|_| capacity_error())?;
+            quad.extend([bottom + side, bottom + next, top + next, top + side]);
+            mesh.faces.push(quad);
         }
     }
-    let mut bottom = rings[0].clone();
-    bottom.reverse();
-    mesh.faces.push(bottom);
-    mesh.faces.push(rings[height_segs].clone());
-    for ring in [&rings[0], &rings[height_segs]] {
+    let last = vertices - sides;
+    for start in [0, last] {
+        let mut cap = Vec::new();
+        cap.try_reserve_exact(sides).map_err(|_| capacity_error())?;
+        cap.extend(start..start + sides);
+        if start == 0 {
+            cap.reverse();
+        }
+        mesh.faces.push(cap);
         for side in 0..sides {
-            let a = ring[side];
-            let b = ring[(side + 1) % sides];
+            let a = start + side;
+            let b = start + (side + 1) % sides;
             mesh.creases.insert(edge_key(a, b), 1.0);
         }
     }
@@ -1150,6 +1158,9 @@ pub fn subd_to_nurbs_curves(
     if subdivisions_per_edge == 0 {
         return Err(x_invalid("nurbs curve conversion needs at least 1 subdivision"));
     }
+    let point_count = subdivisions_per_edge.checked_add(1)
+        .ok_or_else(|| x_invalid("nurbs curve point count is not representable"))?;
+    let capacity_error = || x_invalid("nurbs curve output cannot be allocated");
     let chosen: Vec<(usize, usize)> = if edges.is_empty() {
         let mut creased: Vec<(usize, usize)> = mesh
             .creases
@@ -1170,14 +1181,17 @@ pub fn subd_to_nurbs_curves(
         edges.to_vec()
     };
 
-    let mut curves: Vec<Vec<Vec3>> = Vec::with_capacity(chosen.len());
+    let mut curves = Vec::new();
+    curves.try_reserve_exact(chosen.len()).map_err(|_| capacity_error())?;
     for &(a, b) in &chosen {
         let p1 = mesh.vertices[a];
         let p2 = mesh.vertices[b];
         let p0 = x_adjacent_average(mesh, a, b);
         let p3 = x_adjacent_average(mesh, b, a);
-        let mut curve: Vec<Vec3> = Vec::with_capacity(subdivisions_per_edge + 1);
-        for i in 0..=subdivisions_per_edge {
+        let mut curve = Vec::new();
+        curve.try_reserve_exact(point_count).map_err(|_| capacity_error())?;
+        curve.push(p1);
+        for i in 1..subdivisions_per_edge {
             let t = i as f64 / subdivisions_per_edge as f64;
             let t2 = t * t;
             let t3 = t2 * t;
@@ -1188,9 +1202,7 @@ pub fn subd_to_nurbs_curves(
             .scale(0.5);
             curve.push(point);
         }
-        // Endpoints are exact by construction; pin them regardless.
-        curve[0] = p1;
-        *curve.last_mut().unwrap() = p2;
+        curve.push(p2);
         curves.push(curve);
     }
     Ok(curves)
@@ -1225,6 +1237,22 @@ mod tests {
 
     fn has_vertex_near(mesh: &SubDMesh, target: Vec3, tol: f64) -> bool {
         mesh.vertices.iter().any(|p| p.distance(target) <= tol)
+    }
+
+    #[test]
+    fn frustum_and_curve_counts_fail_only_at_runtime_representation_limits() {
+        for (sides, height_segs) in [(usize::MAX, 1), (4, usize::MAX), (usize::MAX / 4, 1)] {
+            assert!(matches!(
+                subd_truncated_cone(Vec3::zero(), 2., 1., 3., sides, height_segs),
+                Err(SubDError::InvalidParameter(_))
+            ));
+        }
+        let mesh = square_mesh();
+        for count in [usize::MAX, usize::MAX / std::mem::size_of::<Vec3>()] {
+            assert!(matches!(subd_to_nurbs_curves(&mesh, &[(0, 1)], count), Err(SubDError::InvalidParameter(_))));
+        }
+        let endpoints = subd_to_nurbs_curves(&mesh, &[(1, 0)], 1).unwrap();
+        assert_eq!(endpoints, vec![vec![mesh.vertices[1], mesh.vertices[0]]]);
     }
 
     // -- Ellipsoid ---------------------------------------------------
