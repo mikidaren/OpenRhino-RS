@@ -195,7 +195,10 @@ class Workbench:
         point=self.page.evaluate('p=>b4.world(p)',target['topPickM']);rect=self.canvas.bounding_box();assert rect['x']<=point[0]<=rect['x']+rect['width'] and rect['y']<=point[1]<=rect['y']+rect['height'],point
         self.page.mouse.click(*point);mark=self.mark();start=now();delta=target['deltaM'];self.page.evaluate('([n,p,d])=>b4.armDraw(n,p,d)',[count,{o['objectId']:o['origin'] for o in before},delta])
         self.issue('Move Delta='+','.join(f'{v}m' for v in delta))
-        execute=self.receipt(mark,'execute');assert execute['command'] in ('transform_batch','move'),execute
+        # Numeric Move now sends an actual native preview/cancel cycle before
+        # the final transform. Time from the original input through publication;
+        # never mistake the unchanged preview revision for the committed edit.
+        execute=self.wait("""m=>b4.calls.slice(m).find(c=>c.op==='execute'&&['transform_batch','move'].includes(c.command))||false""",mark);assert execute['ok'],execute
         targets=execute.get('targets') or [];ids=[x.get('id',x.get('bodyId')) for x in targets]
         assert target['entityId'] in ids or execute.get('entity')==target['entityId'],(target,execute)
         read=self.receipt(mark,'read',execute['revision']);after=self.wait("""([n,d,prior])=>{const a=b4.residents();if(a.length!==n)return false;const by=new Map(prior.map(o=>[o.objectId,o]));return a.some(o=>{const p=by.get(o.objectId);return p&&o.origin.every((v,i)=>Math.abs(v-p.origin[i]-d[i])<1e-7)})?a:false;}""",[count,delta,before])

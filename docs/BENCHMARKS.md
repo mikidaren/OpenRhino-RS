@@ -104,7 +104,7 @@ The local locked Tauri default and pure-CAD checks both passed; architectureBudg
 
 ## Performance milestone boundary
 
-The historical [B4 measured reference budget](../bench/B4_PUBLIC_MEASUREMENTS.md) passed 9 of 14 viewport-inclusive thresholds on actual Chromium SwiftShader and missed five, including both orbit-frame P95 targets. Its declared [limits](../bench/b4_budgets.json) remain unchanged. This run's installed Chromium could not launch due to AF_UNIX sandbox permission denial, so new actual viewport cadence and process-tree PSS were not measured. No Windows/hardware-GPU performance is asserted. The new headless fixed building measurements do not establish the separate roadmap milestone that requires startup, memory, viewport frame times and save targets all met; that item remains open.
+The historical [B4 measured reference budget](../bench/B4_PUBLIC_MEASUREMENTS.md) passed 9 of 14 viewport-inclusive thresholds on actual Chromium SwiftShader and missed five, including both orbit-frame P95 targets. Its declared [limits](../bench/b4_budgets.json) remain unchanged. Pack 3's installed Chromium could not launch due to AF_UNIX sandbox permission denial; the Pack 4 real Headless Shell measurements below now cover viewport cadence and process-tree PSS without satisfying all budgets. No Windows/hardware-GPU performance is asserted. The new headless fixed building measurements do not establish the separate roadmap milestone that requires startup, memory, viewport frame times and save targets all met; that item remains open.
 
 
 ## Pack 4: whole 10,000-body Rhino V8 exchange
@@ -135,3 +135,28 @@ Using the unmodified 10,000-body fixture, split into ten disjoint, source-hash-p
 ### Large flat report CLI verification
 
 Same fixed 10,000-body input, fresh processes: `boq` complete, 10,000 rows, 7.033 s / 726,468 KiB peak RSS; `takeoff` complete, 10,000 rows, 4.665 s / 726,000 KiB; `lint --require-closed` verified, 10,000 bodies, zero diagnostics, 4.906 s / 726,392 KiB. This lint run is exact closed-body validation, not an all-pairs intersection certificate. Make2D's independent exact HLR work bound remains (32 complete occluder bodies), explicitly not a 10,000-body hidden-line proof. Machine receipts: [PACK4_NATIVE_MEASUREMENTS.json](../bench/PACK4_NATIVE_MEASUREMENTS.json).
+
+### Pack 4: real production viewport, fixed source projects
+
+The earlier Pack 3 AF_UNIX launch blocker was resolved with official Debian Chromium Headless Shell **156.0.8078.159** and real ANGLE Vulkan SwiftShader WebGL2, browser viewport 1,600×950 at device DPR 1 (actual canvas 1,196×717, effective DPR 1). No mesh or project reduction. Both candidate and matched reference ship the same default-feature kernel WASM SHA-256 `180fe57ad956530af963d15f103f49ebd587ce2cbdeb8efa5ca67a91f2206cce`; the default single-codegen-unit local build was killed under the 9.7 GiB host memory limit, so the actual locked release build used `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 CARGO_PROFILE_RELEASE_LTO=false`. Vite/TypeScript, release metadata, production Worker and exact WASM verification passed. This is explicitly a measured software-renderer/profile reference, not installed Windows/GPU performance.
+
+Fresh process per repeat, actual file picker, real right-button camera gesture, actual Save download, another fresh process reopen and Save, independently strict-native compact reserialization of both saved archives. All five completed cases retained the entire original source archive SHA, native revision and history. The first tier has all three required repeats; 1,500 and 10,000 are diagnostic single repeats after the predeclared frame budget had already demonstrably failed. No claim of a full three-tier green gate.
+
+| Actual candidate browser (worst repeat unless specified) | 200 (3) | 1,500 (1) | 10,000 (1) |
+| --- | ---: | ---: | ---: |
+| Startup ms | 7,051 | 7,543 | 4,018 |
+| Cold file load ms | 7,604 | 12,065 | 52,997 |
+| Orbit render interval pooled P50 / P95 ms | 374.0 / 903.9 | 559.2 / 1,504.2 | 486.3 / 2,209.6 |
+| Worst repeat render interval P95 ms | 928.0 | 1,504.2 | 2,209.6 |
+| CPU render-submit P95 ms (not frame/GPU completion) | 6.2 | 7.2 | 16.6 |
+| Native body draw submissions on fitted full scene | 15 | 42 | 255 |
+| All drawn native bodies | 200 | 1,500 | 10,000 |
+| Save wall ms | 1,248 | 3,837 | 17,751 |
+| Reopen wall ms | 8,048 | 13,404 | 42,169 |
+| Post-load Chromium process-tree PSS MiB | 741.5 | 961.4 | 3,089.7 |
+
+The 10,000-body production Worker returned the full 27.3-million-character native display receipt; stage-open RPC alone was 16.063 s, read RPC 11.753 s. The entire original 154,183,504-byte compact history was independently reproduced after both browser saves. Geometry batching reduces CPU draw submissions without replacing the authoritative picking/editing residents. The fixed 10,000-body pick regression additionally reduced actual raycast calls from 19,999 to fewer than 20 with the identical native hit; this is a unit behavioral witness, not a GPU timing claim. Real software-rendered frame cadence and load/reopen budgets remain missed; the viewport-inclusive ROADMAP #14 remains open. Reproduce with the fixed benchmark runner and predeclared [three-tier limits](../bench/fixed_architecture_viewport_budgets.json), and the unchanged [old B4 limits](../bench/b4_budgets.json). The 100/500 B4 fixture now understands compact /7 history rather than changing its geometry recipe.
+
+Matched reference built from exactly the same sources except both viewport optimization commits reverted; same browser, canvas, source checkpoint and verified WASM. One complete 200-body reference run: 200 individual body draws / 410 total fitted draw calls (candidate 15 / 40, −90.24% total), orbit median 409 calls (candidate approximately 39), CPU-submit P95 14.8 ms (candidate worst of three 6.2 ms). Reference full orbit 188 intervals P50 296.8 ms / P95 609.9 ms; candidate pooled P95 903.9 ms. Thus the actual CPU submission and draw-count gain is established, but the measured perceptual software-rendered frame interval did **not** improve in this single-reference comparison. Reference startup/load/save/reopen were 4.289/4.865/0.657/5.395 s, PSS 724.71 MiB. Repeat counts differ; do not attribute load/frame fluctuations solely to batching. The original old B4 100/500 diagnostic runs actually missed frame P95 (366.66 ms and 1,022.62 ms vs 33.333/50 ms); their old edit witness stopped at a preview rather than a committed Move, so no completed edit/save/reopen proof from those rows. The bench-only observer now waits for the actual native commit, not the preview. Full 14-gate B4 green is not claimed.
+
+An isolated software-renderer-only orbit-sky experiment (same canvas, no geometry or resolution reduction; transient decorative cloud-noise bypass) produced one real 200-body P95 649.5 ms vs the candidate pooled 903.9 ms, but the matched no-batch reference single run was 609.9 ms. This does not establish a reliable causal cadence gain, and the targets still miss. The experiment **was not promoted**. All raw runs, including incomplete old-B4 diagnostics and the experiment, are preserved in [PACK4_VIEWPORT_MEASUREMENTS.json](../bench/PACK4_VIEWPORT_MEASUREMENTS.json). Results are pinned to the measured main revision and exact runtime artifacts; later main changes are not claimed timing-certified.
