@@ -1,0 +1,200 @@
+{
+  "schema": "tomo.pack11.independent-browser-audit/1",
+  "status": "passed",
+  "scope": "Production Chromium App with test-only stdio relay to actual native Rust host methods. No Tauri WebView2, installed Windows desktop, or GPU SLA certification.",
+  "hostBinary": {
+    "bytes": 271341376,
+    "sha256": "61e1bf8789e9fc0c286c5717147bea2558d474d98ba3c21db33e875ad2959866"
+  },
+  "productionDist": {
+    "treeSha256": "2701923ec876cbfdd9a72b5366b7629b1acb3ddbf0806518bea6487ebe4e365e",
+    "files": 229,
+    "bytes": 44407205,
+    "index": {
+      "bytes": 596,
+      "sha256": "36bdbc0125106bae22901cb567c350c66389809fcc01ad5840e7f9256f61bb85"
+    },
+    "entryScripts": {
+      "assets/index-BhxinkX9.js": {
+        "bytes": 2639159,
+        "sha256": "b11f4d2551dd88981ab42b817103daf32968a4aa8314768944fd586684b767cb"
+      }
+    },
+    "wasm": {
+      "assets/prism_bg-BVujUyJS.wasm": {
+        "bytes": 19988571,
+        "sha256": "394c118fe890a24db42967494e1fa6f0b4c90de511b758cd8498d13508a358b3"
+      },
+      "tomo-render/tomo_render_bg.wasm": {
+        "bytes": 3499110,
+        "sha256": "0490f029853b8dd53bec1a6450744e08e5ee78114e489de8898cf2adcc0d06fc"
+      }
+    }
+  },
+  "distComparedBeforeAndAfter": true,
+  "review": {
+    "bytes": 158852,
+    "sha256": "d763713e5de5b1c046b05dd87219a800ca137ce56a6d559a7e127ae705f8cd2c"
+  },
+  "nativeTranscript": {
+    "bytes": 1065257,
+    "sha256": "77b2a74da2d5958a2aca26e4ee9b65a9be72a2c22095632831459f2b2226c657"
+  },
+  "startedUtc": "2026-12-30T14:26:44.817Z",
+  "finishedUtc": "2026-12-30T14:36:34.394Z",
+  "steps": 12,
+  "stepWallSeconds": 567.70008148,
+  "nativeCalls": 68,
+  "nativeCallCounts": {
+    "get_catalog": 1,
+    "tomoai_desktop_config": 1,
+    "exact_blueprint_body_ports_v2": 1,
+    "__snapshot": 12,
+    "project_library_discipline_baseline_v1": 4,
+    "project_library_profession_inspect_v1": 1,
+    "project_library_profession_open_v1": 3,
+    "kernel_session_command_v2": 16,
+    "project_library_program_report_v1": 2,
+    "project_library_review_initialize_v1": 1,
+    "project_library_discipline_preview_merge_v1": 1,
+    "project_library_review_inspect_head_v1": 5,
+    "project_library_review_preview_v1": 6,
+    "project_library_review_merge_v1": 3,
+    "project_library_review_issue_release_v1": 2,
+    "project_library_review_verify_release_v1": 3,
+    "project_library_review_open_branch_v1": 1,
+    "project_library_discipline_commit_v1": 1,
+    "project_library_review_checkout_release_v1": 1,
+    "project_library_lineage_v1": 1,
+    "project_library_lineage_resolve_v1": 1,
+    "project_library_profession_save_v1": 1
+  },
+  "actualSnapshots": 12,
+  "zeroWritePairs": 6,
+  "originalBundleSha256": "8f0d63c65d29b9259a638a10ac8c2d2418b7c4b05d671e1459f98fd2020c3566",
+  "immutablePacketFilesBefore": 36,
+  "immutablePacketFilesAfter": 40,
+  "reviewStoreFilesBefore": 6,
+  "reviewStoreFilesAfter": 75,
+  "actualProgramVolumeM3": {
+    "lower": 120,
+    "upper": 120
+  },
+  "actualHighlight": {
+    "before": {
+      "meshId": "69d355a3-1bd4-461e-85b7-eb1175be5ee9",
+      "geometryId": "3e8c51b2-6b9e-4a20-9b07-990fb98b1fb5",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "surfaceColor": 12306394,
+      "wireColor": 3819096,
+      "surfaceDrawn": true,
+      "wireDrawn": true,
+      "triangles": 12
+    },
+    "after": {
+      "meshId": "69d355a3-1bd4-461e-85b7-eb1175be5ee9",
+      "geometryId": "3e8c51b2-6b9e-4a20-9b07-990fb98b1fb5",
+      "origin": [
+        0,
+        0,
+        0
+      ],
+      "surfaceColor": 16766011,
+      "wireColor": 16766011,
+      "surfaceDrawn": true,
+      "wireDrawn": true,
+      "triangles": 12
+    },
+    "viewportYellowPixelsBefore": 52,
+    "viewportYellowPixelsAfter": 78347
+  },
+  "initialVersionSha256": "d5f680415e44ff9248f9b54b4964d167c4f2802f7800fb4c1bd2600d97484221",
+  "publishedVersions": [
+    "4c7bb5b7261d6aa02f4850377395a40a93403999113b74b36677ad6a1887ec25",
+    "a7de33980f0dbc041488c70c893876b4fa3748c977b63d425ea9a151a128afae"
+  ],
+  "finalHeadSha256": "724ba4f3664ca32d27534c6c13ad9b6ca28216c6efd1018f6ac8c1997a613e76",
+  "actualPreviewConflicts": 21,
+  "releaseReceipts": [
+    {
+      "number": "BROWSER-R1",
+      "sha256": "fbe9418c56b149f9f7392de49d7573e2444689ba93564eb2ce5c294e365a9428",
+      "assetCount": 12,
+      "assetBytes": 100151,
+      "meetingCount": 1
+    },
+    {
+      "number": "BROWSER-R2",
+      "sha256": "84c185cb86033b0fd9b1afd9a6e328eb35b22b76d4b5cd62ee97ecb8bc83a404",
+      "assetCount": 12,
+      "assetBytes": 100151,
+      "meetingCount": 2
+    }
+  ],
+  "privateMovePlanningX": -18,
+  "historicalR1PlanningX": -19,
+  "lineageSplitVolumeM3": [
+    48,
+    72
+  ],
+  "lineageShares": [
+    0.4,
+    0.6
+  ],
+  "lineageGenerations": [
+    2,
+    3,
+    4
+  ],
+  "actualDialogCount": 4,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "scopedUnrelatedTransportErrors": [
+    {
+      "command": "tomoai_desktop_config",
+      "error": "unsupported native engineering test command: tomoai_desktop_config"
+    }
+  ],
+  "screenshots": {
+    "01-office-native-open.png": {
+      "bytes": 416792,
+      "sha256": "ab59110e069eb49ee03bd403427976f972883ae557e5f52c4542627c5f4b4cd7",
+      "width": 1600,
+      "height": 1000
+    },
+    "02-office-highlight.png": {
+      "bytes": 386146,
+      "sha256": "e01c78014aa528723240d489461c8215af284341774efc2713519298fcb97cf3",
+      "width": 1600,
+      "height": 1000
+    },
+    "03-approved-review.png": {
+      "bytes": 423917,
+      "sha256": "bb9ff18b25dd50de9ed59a3cb97735607f8039de5091b4898101cc01eaf468c4",
+      "width": 1600,
+      "height": 1000
+    },
+    "04-frozen-release.png": {
+      "bytes": 437503,
+      "sha256": "7ea80b97391da889aeadf49ec420a1450d6f1327a38c0913fe805d5f66e80095",
+      "width": 1600,
+      "height": 1000
+    },
+    "05-historical-release-copy.png": {
+      "bytes": 393165,
+      "sha256": "93455bf163b2078fc6de1a1a51d48c4aad9d726b1b858b810431e3965c6a3289",
+      "width": 1600,
+      "height": 1000
+    },
+    "06-lineage-and-saved-compartment.png": {
+      "bytes": 397391,
+      "sha256": "2ed542019204dd77bb5c9ffc9a34b1f00852bbc5c63337853fbcc63e6326b38b",
+      "width": 1600,
+      "height": 1000
+    }
+  }
+}

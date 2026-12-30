@@ -1,0 +1,79 @@
+/* Engineering-owned drawer only: existing workbench token colors.
+ * Non-modal so the architect can continue inspecting the real viewport. */
+.engineering-launcher {
+  position: fixed; right: 48px; bottom: 32px; z-index: 65;
+  border: 1px solid var(--line-strong); border-radius: 4px;
+  padding: 5px 10px; background: var(--bg-2); color: var(--text-1);
+  font: 12px var(--sans); cursor: pointer;
+}
+.engineering-launcher:hover,.engineering-launcher[aria-expanded=true] {
+  color: var(--text-0); border-color: var(--accent);
+}
+.engineering-drawer {
+  position: fixed; right: 46px; top: 94px; bottom: 68px; z-index: 66;
+  width: min(438px, calc(100vw - 58px)); display: flex; flex-direction: column;
+  overflow: hidden; color: var(--text-0); background: var(--bg-2);
+  border: 1px solid var(--line-strong); border-radius: 6px;
+  box-shadow: 0 3px 18px #0005; font: 12px/1.45 var(--sans);
+}
+.engineering-drawer__header {
+  display: flex; justify-content: space-between; align-items: start; gap: 12px;
+  padding: 12px; border-bottom: 1px solid var(--line);
+}
+.engineering-drawer__header h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.engineering-drawer__header small { display: block; margin-top: 3px; color: var(--text-2); }
+.engineering-drawer__header button { font-size: 18px; line-height: 1; }
+.engineering-drawer__tabs { display: flex; padding: 0 8px; gap: 2px; border-bottom: 1px solid var(--line); }
+.engineering-drawer__tabs button { flex: 1 1 auto; min-width: 0; padding: 7px 5px; background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; }
+.engineering-drawer__tabs button[aria-selected=true] { color: var(--text-0); border-bottom-color: var(--accent); }
+.engineering-drawer__content { min-height: 0; flex: 1; overflow: auto; padding: 10px 12px; overscroll-behavior: contain; }
+.engineering-drawer button:not(.engineering-drawer__tabs button) {
+  color: var(--text-0); border: 1px solid var(--line-strong); border-radius: 4px;
+  background: var(--bg-3); padding: 5px 8px; cursor: pointer; font-family: inherit;
+}
+.engineering-drawer button:disabled { opacity: .55; cursor: not-allowed; }
+.engineering-drawer input,.engineering-drawer textarea,.engineering-drawer select {
+  color: var(--text-0); background: var(--bg-0); border: 1px solid var(--line-strong);
+  border-radius: 3px; font-family: inherit; max-width: 100%; padding: 4px 5px;
+}
+.engineering-drawer pre,.engineering-drawer code { font-family: var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+.engineering-drawer table { border-collapse: collapse; width: 100%; font-size: 11px; }
+.engineering-drawer th,.engineering-drawer td { border-bottom: 1px solid var(--line); padding: 5px; text-align: left; vertical-align: top; }
+@media (max-height: 520px) { .engineering-drawer { top: 42px; bottom: 68px; } }
+
+.engineering-drawer[hidden],.engineering-drawer__content > [hidden] { display: none; }
+.engineering-drawer .engineering-tab { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.engineering-drawer .engineering-tab > [hidden] { display: none; }
+.engineering-drawer .engineering-tab h3 { margin: 4px 0; font-size: 13px; font-weight: 600; }
+.engineering-drawer .engineering-tab p { margin: 3px 0; }
+.engineering-drawer .engineering-card { min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-1); }
+.engineering-drawer .engineering-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; margin: 5px 0; }
+.engineering-drawer .engineering-field > input,.engineering-drawer .engineering-field > textarea,.engineering-drawer .engineering-editor { width: 100%; box-sizing: border-box; }
+.engineering-drawer .engineering-actions,.engineering-drawer .engineering-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.engineering-drawer .engineering-row > * { min-width: 0; }
+.engineering-drawer .engineering-profession-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+.engineering-drawer .engineering-note { color: var(--text-2); font-size: 11px; }
+.engineering-drawer .engineering-list { padding-left: 17px; overflow-wrap: anywhere; }
+.engineering-drawer .engineering-chip,.engineering-drawer .engineering-status { display: inline-block; padding: 2px 5px; border-radius: 3px; background: var(--bg-3); color: var(--text-1); }
+.engineering-drawer .engineering-status--error { color: var(--red); }
+.engineering-drawer .engineering-table-scroll,.engineering-drawer pre { max-height: 220px; overflow: auto; }
+.engineering-drawer fieldset { min-width: 0; border: 1px solid var(--line); padding: 7px; margin: 6px 0; }
+.engineering-drawer fieldset label { display: block; margin: 4px 0; overflow-wrap: anywhere; }
+.engineering-drawer textarea { min-height: 64px; resize: vertical; }
+.engineering-drawer code,.engineering-drawer summary { overflow-wrap: anywhere; }
+
+/* Keep the seven task-report columns legible within the real drawer, even
+ * when focus moves to the per-row highlight action. Long hashes are evidence,
+ * not a reason to hide the rest of the requirement. */
+.engineering-drawer .engineering-table { table-layout: fixed; width: 100%; }
+.engineering-drawer .engineering-table th,.engineering-drawer .engineering-table td { padding: 3px; overflow-wrap: anywhere; }
+.engineering-drawer .engineering-table th:nth-child(1) { width: 19%; }
+.engineering-drawer .engineering-table th:nth-child(2) { width: 12%; }
+.engineering-drawer .engineering-table th:nth-child(3) { width: 15%; }
+.engineering-drawer .engineering-table th:nth-child(4) { width: 13%; }
+.engineering-drawer .engineering-table th:nth-child(5) { width: 11%; }
+.engineering-drawer .engineering-table th:nth-child(6) { width: 10%; }
+.engineering-drawer .engineering-table th:nth-child(7) { width: 20%; }
+.engineering-drawer .engineering-table td button { padding: 3px 4px; max-width: 100%; font-size: 11px; }
+.engineering-drawer .engineering-table td small { display: block; color: var(--text-2); }
+.engineering-drawer li,.engineering-drawer h4,.engineering-drawer h5,.engineering-drawer p { overflow-wrap: anywhere; }

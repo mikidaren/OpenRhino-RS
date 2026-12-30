@@ -75,17 +75,13 @@ import { CadImportControls,ExchangeFilePickers } from "./app/exchange/CadImportC
 import type { CadImportState } from "./app/exchange/exchangePorts";
 import { extrudePlanarSurface,validatePlanarExtrusionSource } from "./core/geometry/extrudePlanarSurface";
 import { needsFeatureArgsV2 } from "./app/workbenchFeaturePickerV2";
-
 import { workbenchStepExportV2 } from "./app/workbenchExportOptionsV2";
-
 import type { ConfirmedExactNewV2 } from "./app/projectIngress";
 import { createExchangeExport } from "./app/projectExchangeExport";
 import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers,workspaceLayerObjectCounts } from "./app/workspaceLayers";
 import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave } from "./app/projectPersistence";
 import { useLocalProjectAutosave } from "./app/localProjectAutosave";
-
-
 import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
 import { NativeWallParametersPanelV2 } from "./components/NativeWallParametersPanelV2";
 import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
@@ -95,7 +91,6 @@ import {useExactInteractionRefV2} from "./app/exactPreviewAuthorityV2";
 import { isExactCurveV2 } from "./app/exactCurveV2";
 import { importExactNative3dmV2 } from "./app/exactNative3dmImportV2";
 import { type ColdKernelOpenV2 } from "./app/kernelSessionProjectHostV2";
-
 import { useGlobalKeyboard } from "./app/useGlobalKeyboard";
 import type {ViewportCameraActionPort} from "./viewport/viewportCameraActions";
 import { runRhinoPlatformShortcut } from "./app/rhinoPlatformShortcutActions";
@@ -114,7 +109,6 @@ import {
   buildBakedTransformedMeshes,
   buildLayerStateApplyPatch,
   collectLayerStateEntries,
-
   findCourtyardCurvePair,
   nextDefaultLayerStateName,
   nextUniqueObjectName,
@@ -182,7 +176,6 @@ ChevronRight,
 GripVertical,
 Keyboard,
 Layers,
-
 SlidersHorizontal,
 Timer,
 } from "lucide-react";
@@ -197,8 +190,6 @@ import type { SelectionFilterState } from "./components/SelectionFilterBar";
 /* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
    code) is its own lazy chunk instead of weighing down the entry chunk. */
 declare const __CANONICAL_KERNEL__:boolean;
-
-
 const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 /* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
 const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
@@ -239,6 +230,7 @@ WORLD_TOP_CPLANE
 } from "./viewport/cplane";
 import type { CPlaneState } from "./viewport/cplane";
 import { DeferredPanel } from "./components/DeferredPanel";
+import { EngineeringLauncher } from "./engineering/EngineeringLauncher";
 import {useDxfCaseOverlay} from "./bim/dxfCaseOverlay"; import { useNativeTomoAIHost } from "./app/useNativeTomoAIHost";
 import { useDwgFloorUnderlays } from "./app/useDwgFloorUnderlays";
 import { NativeTomoAIPanel, useNativeTomoAI } from "./components/NativeTomoAIPanel";
@@ -299,7 +291,6 @@ import { beginFaceCopy,captureFacePick,editableFaceSource } from "./app/rhino/pu
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
 import type { SketchPullHost } from "./viewport/sketchPullInput";
 import { formatMeasurement } from "./core/measurement";
-
 // Settings must remain accessible after an open tab outlives a deployment.
 const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
 const RhinoLayerPanel = lazy(() =>
@@ -388,7 +379,6 @@ Vec3,
 ViewportLayout
 } from "./types/blueprint";
 import { DEFAULT_OSNAP_FILTERS } from "./types/blueprint";
-
 import type {
 AidKey,
 CurveTransformOptions,
@@ -425,15 +415,12 @@ import { useRhinoOptions } from "./app/useRhinoOptions";
 import { createModelOptionsRef,optionsWithModelUnits,prepareModelOptionsUiChange } from "./app/modelUnits";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 const WorkspaceShortcutsDialog = lazy(() => import("./app/WorkspaceShortcutsDialog"));
-
 /* ------------------------------------------------------------------ */
 /* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
 /* ------------------------------------------------------------------ */
-
 /* ------------------------------------------------------------------ */
 /* Rhino 6 groups / block instances / history / named CPlanes          */
 /* ------------------------------------------------------------------ */
-
 /* ------------------------------------------------------------------ */
 /* Q-25B: cached lazy loader for the SubD engine chunk. The module is
    fetched on first SubD command (and warmed on mount below); the sync
@@ -3796,10 +3783,21 @@ export default function App() {
   /* Single-command core: `executeRaw` below owns macro splitting. */
   const wallToolBusy = useRef(false);
   wallToolBusy.current = !!(revolveUI.active || loft.active || knifeUI.active || matchUI.active || softCreasePreview || activePrompt);
+  const openEngineeringStage = async (source:import("./engineering/stageBridge").EngineeringStageSource) => {
+    const ticket=beginDocumentIntent(),view=documentStore.getKernelReadProjectionV2(),owner=exactV2.active();
+    const snapshot=()=>JSON.stringify(readCurrentSaveProject(documentStore.getSnapshot(),projectNameRef.current)),prior=view?snapshot():undefined;
+    const ready=()=>documentStore.getKernelReadProjectionV2()===view&&!exactEditSubmitting()&&![...pendingExplicitEdits.current].some(e=>!e.cancelled&&e.session===documentStore.session)&&(!view||!!owner&&owner===exactV2.active()&&owner.controller.canSave()&&snapshot()===prior);
+    return applyTomo3DProject.fromLibrary(ticket,source.managedProject,view,ready,(current,install)=>exactV2.adopt(source,current,install));
+  };
+  const saveEngineeringStage = async (expected?:{documentId:string;revision:number}) => {
+    const owner=exactV2.active(),lease=exactV2.current();if(!owner?.engineering||!lease||expected&&(lease.documentId!==expected.documentId||lease.revision!==expected.revision))throw Error("Native document changed. Select the current engineering stage.");if(refuseSaveDuringExplicitEdit())throw Error("Finish or cancel the active edit before saving.");if(assets.instances.length)throw Error("Use SaveAs to retain furniture in a portable project.");
+    return exactV2.saveManaged(()=>readCurrentSaveProject(documentStore.getSnapshot(),graphRef.current.name?.trim()||projectNameRef.current||"Untitled"));
+  };
   const executeRawSingle = useCallback((raw: string, inMacro = false, ownsAiSession?: () => boolean) =>
     dispatchRawCommand({
       repeat: repeatLast,
       guard(text, commandToken, inMacro) {
+        if(!inMacro&&!ownsAiSession&&/^_?(?:save|savetolibrary)$/i.test(text.trim())&&exactV2.active()?.engineering){const bridge=exactV2.active()!.engineering!.bridge,scope=exactV2.current();return saveEngineeringStage(scope).then(()=>log("result",bridge.mode==="releaseCheckout"?"Historical copy saved; original release is unchanged.":bridge.getStage()?.branchOnly?"Private branch saved; issue a discipline commit before closing.":"Profession saved.")).catch(e=>log("error",String(e)));}
         if(/^(?:SaveToLibrary|OpenFromLibrary)$/i.test(commandToken)){
           return import("./app/managedProjectCommand").then(({runManagedProjectCommand})=>runManagedProjectCommand(text,{
             desktop:isTauri,manual:!inMacro&&!ownsAiSession,log,
@@ -6261,6 +6259,7 @@ export default function App() {
         />
       </DeferredPanel>
 
+      {isTauri&&<EngineeringLauncher language={lang} openStage={openEngineeringStage} saveStage={saveEngineeringStage} current={()=>{const o=exactV2.active(),v=documentStore.getKernelReadProjectionV2(),lease=exactV2.current();return o&&v&&lease?.documentId===v.documentId&&lease.revision===v.revision?{documentId:v.documentId,revision:v.revision,ready:o.controller.canSave(),bridge:o.engineering?.bridge}:undefined;}} highlight={async(scope,ids)=>{const {highlightEngineering}=await import("./engineering/highlightEngineering");return !!exactV2.active()?.controller.canSave()&&highlightEngineering(scope,ids,{view:documentStore.getKernelReadProjectionV2,lease:exactV2.current,candidates:readExactRootSelectionRef.current,picks:exactPicks,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;const selected=exactPicks.get();requestAnimationFrame(()=>{const live=exactV2.current();if(exactPicks.get()===selected&&live?.documentId===scope.documentId&&live.revision===scope.revision)cameraActionRef.current?.("zoomSelected");});}});}}/>}
       <ExchangeFilePickers
         referenceFileInputRef={referenceFileInputRef} importReferenceImage={importReferenceImage}
         skpFileInputRef={skpFileInputRef} openSkpFile={openSkpFile}
