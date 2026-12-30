@@ -13,6 +13,7 @@ pub(super) enum Profile {
     ObliqueRoll,
     MetricBevel,
     MetricLine(Family),
+    ThroughArch,
 }
 
 impl Profile {
@@ -23,6 +24,7 @@ impl Profile {
             Self::MetricLine(Family::Offset) => "skew-l-offset",
             Self::MetricLine(Family::Sleeve) => "skew-l-sleeve",
             Self::MetricLine(Family::Adjacent) => "adjacent-affine-shell",
+            Self::ThroughArch => "through-arch",
         }
     }
 
@@ -35,6 +37,7 @@ impl Profile {
             }
             Self::MetricBevel => metric_bevel::certify(body),
             Self::MetricLine(family) => family.certify(body),
+            Self::ThroughArch => through_arch(body),
         }
     }
 }
@@ -44,6 +47,8 @@ pub(super) fn profile(b: &BrepBodyV2) -> Option<Profile> {
         Some(Profile::ObliqueRoll)
     } else if metric_bevel::hint(b) && Profile::MetricBevel.certify(b).is_ok() {
         Some(Profile::MetricBevel)
+    } else if arch_candidate(b) && Profile::ThroughArch.certify(b).is_ok() {
+        Some(Profile::ThroughArch)
     } else {
         [Family::Offset, Family::Sleeve, Family::Adjacent]
             .into_iter()
@@ -78,6 +83,7 @@ fn parse(name_: &str) -> R<(Profile, Vec3, SurfaceDomain)> {
         Some("skew-l-offset") => Profile::MetricLine(Family::Offset),
         Some("skew-l-sleeve") => Profile::MetricLine(Family::Sleeve),
         Some("adjacent-affine-shell") => Profile::MetricLine(Family::Adjacent),
+        Some("through-arch") => Profile::ThroughArch,
         _ => return Err(err("unknown analytic chart archive profile")),
     };
     let mut values = [0.; 7];
@@ -136,14 +142,17 @@ pub(super) fn read(d: &Data, faces: &[u64], scale: f64) -> R<Option<Archive>> {
     let mut charts = BTreeMap::new();
     let mut used = BTreeSet::new();
     let mut nonplanar = 0;
+    let mut linear_extrusions = 0;
     for &f in faces {
         let a = d.args(f, "ADVANCED_FACE", 4)?;
         let s = a[2].id()?;
         if !d.get(s)?.is("PLANE") {
-            check(
-                spline_item(d.get(s)?, "B_SPLINE_SURFACE_WITH_KNOTS"),
-                "foreign archive support",
-            )?;
+            let support = d.get(s)?;
+            if support.is("SURFACE_OF_LINEAR_EXTRUSION") {
+                linear_extrusions += 1;
+            } else {
+                check(spline_item(support, "B_SPLINE_SURFACE_WITH_KNOTS"), "foreign archive support")?;
+            }
             nonplanar += 1;
             continue;
         }
@@ -180,16 +189,80 @@ pub(super) fn read(d: &Data, faces: &[u64], scale: f64) -> R<Option<Archive>> {
     let profile = profile.ok_or_else(|| err("archive has no owned plane chart"))?;
     match profile {
         Profile::ObliqueRoll => check(
-            charts.len() == 6 && nonplanar == 1,
+            charts.len() == 6 && nonplanar == 1 && linear_extrusions == 0,
             "unexpected explicit roll supports",
         )?,
         Profile::MetricBevel => check(nonplanar == 0, "nonplanar metric bevel archive")?,
         Profile::MetricLine(_) => check(nonplanar == 0, "nonplanar metric line shell archive")?,
+        Profile::ThroughArch => check(
+            !charts.is_empty() && nonplanar > 0 && nonplanar == linear_extrusions,
+            "through-arch archive requires planar faces and owned circular extrusions",
+        )?,
     }
     Ok(Some(Archive {
         profile,
         faces: charts,
     }))
+}
+
+fn arch_candidate(b: &BrepBodyV2) -> bool {
+    matches!(b.shells.as_slice(), [s] if s.kind == ShellKind::Outer)
+        && b.faces.iter().filter(|f| !f.inner_loops.is_empty()).count() == 2
+        && b.faces.iter().any(|f| matches!(f.surface, Surface3D::ExtrudedSurface { .. }))
+}
+
+/// A translated line/semicircle section with one or more arched voids. Axis
+/// labels preserve native plane chart numbers only. Actual cap ownership,
+/// side pairing and nonintersection are proved from the kernel boundary.
+fn through_arch(b: &BrepBodyV2) -> R<()> {
+    check(arch_candidate(b), "expected closed wall with two perforated caps")?;
+    validate::validate(b, 1e-9)?;
+    let mut sweeps = 0;
+    let mut caps = Vec::with_capacity(2);
+    for (i, face) in b.faces.iter().enumerate() {
+        match &face.surface {
+            Surface3D::Plane { .. } if face.inner_loops.is_empty() => {}
+            Surface3D::Plane { .. } => caps.push(i),
+            Surface3D::ExtrudedSurface {
+                profile: Curve3D::Arc { angles, .. },
+                ..
+            } if face.inner_loops.is_empty() && face.domain.u == *angles && face.domain.v == UNIT
+                && angles.max - angles.min == std::f64::consts::PI =>
+            {
+                sweeps += 1;
+            }
+            _ => return Err(err("unexpected through-arch face support")),
+        }
+    }
+    let [base, top] = caps.as_slice() else {
+        return Err(err("through-arch caps must be planar"));
+    };
+    check(
+        sweeps > 0
+            && [*base, *top].iter().all(|&i| sweeps == b.faces[i].inner_loops.len())
+            && validate::translated_edit_caps(b, *base, 1e-9)?.is_some_and(|(other, _)| other == *top),
+        "through-arch aperture sides require one common section translation",
+    )?;
+    let loops: BTreeMap<_, _> = b.loops.iter().map(|l| (&l.id, l)).collect();
+    let coedges: BTreeMap<_, _> = b.coedges.iter().map(|c| (&c.id, c)).collect();
+    let edges: BTreeMap<_, _> = b.edges.iter().map(|e| (&e.id, e)).collect();
+    for i in [*base, *top] {
+        for inner in &b.faces[i].inner_loops {
+            let ring = loops.get(inner).ok_or_else(|| err("missing through-arch aperture ring"))?;
+            let mut arcs = 0;
+            for id in &ring.coedges {
+                let c = coedges.get(id).ok_or_else(|| err("missing through-arch aperture use"))?;
+                let e = edges.get(&c.edge).ok_or_else(|| err("missing through-arch aperture master"))?;
+                match (&c.pcurve, &e.curve) {
+                    (PCurve2D::Line { domain, .. }, Curve3D::Line { .. }) if *domain == UNIT => {}
+                    (PCurve2D::Arc { .. }, Curve3D::Arc { .. }) => arcs += 1,
+                    _ => return Err(err("invalid through-arch aperture segment")),
+                }
+            }
+            check(ring.coedges.len() == 4 && arcs == 1, "aperture requires three lines and one true arc")?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn roll_support(s: &crate::NurbsSurface) -> bool {
@@ -211,10 +284,150 @@ pub(super) fn roll_trim(p: &PCurve2D) -> bool {
 mod tests {
     use super::*;
     use crate::brep::v2::{
-        command::{EntityIdV2, KernelCommandV2},
+        boolean::ops::BooleanOpV2,
+        command::{EntityIdV2, KernelCommandV2, KernelOutputV2, KernelStepSchemaV2},
+        measure::measure,
+        primitives::create_box,
         session::KernelSessionV2,
         step_io::{read_step, write_step},
+        sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment},
     };
+
+    fn aperture(x: f64, r: f64, sill: f64, jamb: f64) -> Vec<ProfileSegment> {
+        let (lo, hi, spring) = (x - r, x + r, sill + jamb);
+        vec![
+            ProfileSegment::Line { start: [lo, sill], end: [hi, sill] },
+            ProfileSegment::Line { start: [hi, sill], end: [hi, spring] },
+            ProfileSegment::Arc {
+                center: [x, spring], radius: r, start_angle: 0., sweep_angle: std::f64::consts::PI,
+            },
+            ProfileSegment::Line { start: [lo, spring], end: [lo, sill] },
+        ]
+    }
+
+    #[test]
+    fn through_arch_step_keeps_analytic_aperture_and_cold_native_records() {
+        const PI: f64 = std::f64::consts::PI;
+        for (t, placement) in [
+            (0.25, Plane::xy()),
+            (0.23, Plane {
+                origin: Vec3::new(731.23, -209.94, 47.),
+                x_axis: Vec3::new(0.6, 0.8, 0.),
+                y_axis: Vec3::new(-0.8, 0.6, 0.),
+                normal: Vec3::unit_z(),
+            }),
+        ] {
+            let placement = RigidPlacement::try_from(placement).unwrap();
+            let (w, h, x, r, sill, jamb) = (5., 4., 1.7, 0.47, 0.35, 1.21);
+            let y = sill + jamb;
+            let stock = create_box(BodyId("wall".into()), placement, w, t, h).unwrap();
+            let mut tool = create_extrude_profile(
+                BodyId("arched-cutter".into()),
+                &PlanarProfile {
+                    frame: Plane {
+                        origin: Vec3::new(0., -1., 0.),
+                        x_axis: Vec3::unit_x(),
+                        y_axis: Vec3::unit_z(),
+                        normal: -Vec3::unit_y(),
+                    },
+                    outer: aperture(x, r, sill, jamb),
+                    holes: vec![],
+                },
+                Vec3::new(0., t + 2., 0.),
+                1e-9,
+            ).unwrap();
+            tool.placement = placement;
+            let mut live = KernelSessionV2::new("arch-wall").unwrap();
+            for b in [&stock, &tool] {
+                live.execute(KernelCommandV2::ImportBrep {
+                    archive: serde_json::to_string(b).unwrap(),
+                }).unwrap();
+            }
+            live.execute(KernelCommandV2::Boolean {
+                left: stock.id,
+                right: tool.id,
+                operation: BooleanOpV2::Difference,
+            }).unwrap();
+            let bodies = live.entities().filter_map(|(_, e)| e.body()).collect::<Vec<_>>();
+            let [arch] = bodies.as_slice() else { panic!("expected one cut wall"); };
+            let b = (*arch).clone();
+            let entity = EntityIdV2::from(&b.id);
+            assert_eq!((b.vertices.len(), b.edges.len(), b.faces.len()), (16, 24, 10));
+            assert_eq!(b.faces.iter().map(|f| f.inner_loops.len()).sum::<usize>(), 2);
+            let m = measure(&b).unwrap();
+            let rect = 2. * r * jamb;
+            let half = PI * r * r / 2.;
+            let v = (w * h - rect - half) * t;
+            let area = 2. * (w * h + (w + h) * t - rect - half)
+                + t * (2. * (r + jamb) + PI * r);
+            let moment = rect * (sill + jamb / 2.) + half * (y + 4. * r / (3. * PI));
+            let center = placement.world_point(Vec3::new(
+                t * (w * w * h / 2. - (rect + half) * x) / v,
+                t / 2.,
+                t * (w * h * h / 2. - moment) / v,
+            )).unwrap();
+            assert!((m.volume - v).abs() < 1e-12 && (m.area - area).abs() < 1e-12);
+            assert!(m.centroid.distance(center) < 1e-12);
+            let live_before = live.export_checkpoint_json().unwrap();
+            for (schema, wire) in [
+                (KernelStepSchemaV2::Ap214, StepSchema::Ap214),
+                (KernelStepSchemaV2::Ap242, StepSchema::Ap242),
+            ] {
+                let KernelOutputV2::Step { text } = live.execute(KernelCommandV2::ExportStep {
+                    entity: entity.clone(), schema,
+                }).unwrap().output else { panic!("expected actual STEP"); };
+                assert_eq!(text.matches("=SURFACE_OF_LINEAR_EXTRUSION(").count(), 1);
+                assert_eq!(text.matches("=FACE_BOUND(").count(), 2);
+                assert_eq!(text.matches("=PCURVE(").count(), 48);
+                assert!(!text.contains("TRIANGULATED_FACE_SET"));
+
+                let mut opened = KernelSessionV2::new("imported-arch").unwrap();
+                opened.execute(KernelCommandV2::ImportStep { text: text.clone() }).unwrap();
+                let cold = KernelSessionV2::import_checkpoint_json(
+                    "cold-arch", &opened.export_checkpoint_json().unwrap(),
+                ).unwrap();
+                let restored = cold.body(&entity).unwrap();
+                assert_eq!(restored, &b);
+                assert_eq!(measure(restored).unwrap(), m);
+                assert_eq!(write_step(restored, wire).unwrap(), text);
+
+                // The archive cannot authorize a forged sweep vector.
+                let mut data = super::super::super::syntax::parse(&text).unwrap();
+                let support = data.unique("SURFACE_OF_LINEAR_EXTRUSION").unwrap();
+                let vector = data.args(support, "SURFACE_OF_LINEAR_EXTRUSION", 3).unwrap()[2]
+                    .id().unwrap();
+                let Val::Call(_, fields) = data.0.get_mut(&vector).unwrap() else {
+                    panic!("expected a real STEP VECTOR");
+                };
+                fields[2] = Val::Atom(real(t * 0.5));
+                assert!(super::super::super::reader::read_step_data(data).is_err());
+            }
+            assert_eq!(live.export_checkpoint_json().unwrap(), live_before);
+        }
+    }
+
+    #[test]
+    fn through_arch_step_keeps_both_apertures_in_one_owned_wall() {
+        let (w, h, t) = (6., 3.5, 0.25);
+        let stock = [[0., 0.], [w, 0.], [w, h], [0., h]];
+        let arches = [(1.5, 0.5, 0.375, 1.125), (4.25, 0.625, 0.25, 1.5)];
+        let body = create_extrude_profile(BodyId("two-arch-wall".into()), &PlanarProfile {
+            frame: Plane::xy(),
+            outer: stock.iter().zip(stock.iter().cycle().skip(1))
+                .map(|(&start, &end)| ProfileSegment::Line { start, end }).collect(),
+            holes: arches.into_iter().map(|(x, r, sill, jamb)| aperture(x, r, sill, jamb)).collect(),
+        }, Vec3::new(0., 0., t), 1e-9).unwrap();
+        let expected = t * (w * h - arches.iter().map(|&(_, r, _, jamb)|
+            2. * r * jamb + std::f64::consts::PI * r * r / 2.).sum::<f64>());
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            let text = write_step(&body, schema).unwrap();
+            let cold = read_step(&text).unwrap();
+            assert_eq!(cold, body);
+            assert_eq!(text.matches("=SURFACE_OF_LINEAR_EXTRUSION(").count(), 2);
+            assert_eq!(text.matches("=FACE_BOUND(").count(), 4);
+            assert!((measure(&cold).unwrap().volume - expected).abs() < 1e-12);
+        }
+    }
 
     #[test]
     fn slanted_roll_step_preserves_actual_conics_and_rejects_forged_plane_archive() {
