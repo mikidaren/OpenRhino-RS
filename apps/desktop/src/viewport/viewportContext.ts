@@ -10,21 +10,28 @@ type RightRelease = Pick<PointerEvent, "timeStamp" | "altKey" | "metaKey" | "ctr
 // Measured on release, not a timer: a held button may still become an orbit.
 export const CONTEXT_HOLD_MS = 500;
 
-export function viewportContextHold(down: RightPress, up: RightRelease, distance: number) {
-  const delay = down.interactionProfile === "sketchup" ? 0 : CONTEXT_HOLD_MS;
-  return down.contextStart !== undefined && up.button === 2 &&
-    !up.altKey && !up.metaKey && !up.ctrlKey && !up.shiftKey &&
-    up.timeStamp - down.contextStart >= delay && shortNavigationClick(down, distance);
+export function viewportContextHold(down: any, up: any, distance: number) {
+  const delay = down?.interactionProfile === "sketchup" ? 0 : CONTEXT_HOLD_MS;
+  const contextStart = down?.contextStart;
+  if (!Number.isFinite(contextStart)) return false;
+  if (!up || up.button !== 2) return false;
+  if (up.altKey || up.metaKey || up.ctrlKey || up.shiftKey) return false;
+  if (!Number.isFinite(up.timeStamp)) return false;
+  if (!Number.isFinite(distance)) return false;
+  return up.timeStamp - contextStart >= delay && shortNavigationClick(down, distance);
 }
 
 // Never finish a different tool or repeat a command that ended mid-press.
 // In SketchUp mode even an unavailable context menu consumes the click.
-export function viewportRightAction(down: RightPress, up: RightRelease, distance: number, sameSession: boolean) {
-  if (!sameSession || up.button !== 2) return "none";
+export function viewportRightAction(down: any, up: any, distance: number, sameSession: boolean) {
+  if (!sameSession) return "none";
+  if (!up || up.button !== 2) return "none";
   if (viewportContextHold(down, up, distance)) return "menu";
-  if (down.interactionProfile === "sketchup") return "none";
-  if (shortNavigationClick(down, distance)) return "command";
-  return down.navigationDragged || distance >= 4 ? "refresh" : "none";
+  if (down?.interactionProfile === "sketchup") return "none";
+  if (Number.isFinite(distance) && shortNavigationClick(down ?? {}, distance)) return "command";
+  const dragged = !!down?.navigationDragged;
+  if (dragged || (Number.isFinite(distance) && distance >= 4)) return "refresh";
+  return "none";
 }
 
 export type ViewportContextCommand =

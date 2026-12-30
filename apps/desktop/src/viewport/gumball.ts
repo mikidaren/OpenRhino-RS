@@ -17,18 +17,23 @@ export interface GumballSnapshot {
 }
 
 /* Apply the live pivot delta (vs. drag start) to every original object. */
-export function applyGumballDeltaToOriginals(pivot: THREE.Object3D, snap: GumballSnapshot, finishing = false): void {
-  pivot.updateMatrixWorld(true);
-  const delta = pivot.matrixWorld.clone().multiply(new THREE.Matrix4().copy(snap.startMatrix).invert());
+export function applyGumballDeltaToOriginals(pivot: THREE.Object3D | null | undefined, snap: GumballSnapshot | null | undefined, finishing = false): void {
+  if (!pivot || !snap) return;
+  pivot.updateMatrixWorld?.(true);
+  if (!snap.startMatrix) return;
+  const startMatrix = snap.startMatrix.clone();
+  if (!Number.isFinite(startMatrix.determinant()) || Math.abs(startMatrix.determinant()) < 1e-30) return;
+  const delta = pivot.matrixWorld.clone().multiply(startMatrix.invert());
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   const scale = new THREE.Vector3();
   const preview = new THREE.Matrix4();
-  const rotatedScale = snap.mode === "scale" && Math.abs(snap.startQuat.w) < 0.999999999;
-  for (const orig of snap.originals) {
+  const rotatedScale = snap.mode === "scale" && Number.isFinite(snap.startQuat?.w ?? NaN) && Math.abs(snap.startQuat.w) < 0.999999999;
+  for (const orig of snap.originals ?? []) {
+    if (!orig?.object || !orig.matrix) continue;
     invalidateCurvePickBounds(orig.object);
     preview.multiplyMatrices(delta, orig.matrix);
-    if (rotatedScale || orig.matrixAutoUpdate===false) {
+    if (rotatedScale || orig.matrixAutoUpdate === false) {
       orig.object.matrix.copy(preview);
       orig.object.matrixAutoUpdate = false;
       orig.object.matrixWorldNeedsUpdate = true;
@@ -38,6 +43,7 @@ export function applyGumballDeltaToOriginals(pivot: THREE.Object3D, snap: Gumbal
       continue;
     }
     preview.decompose(pos, quat, scale);
+    if (!Number.isFinite(pos.x) || !Number.isFinite(quat.x) || !Number.isFinite(scale.x)) continue;
     orig.object.position.copy(pos);
     orig.object.quaternion.copy(quat);
     orig.object.scale.copy(scale);
@@ -47,25 +53,36 @@ export function applyGumballDeltaToOriginals(pivot: THREE.Object3D, snap: Gumbal
 /* Pure drag-delta computation for the Ctrl-copy-aware Gumball commit.
    Returns null when the drag was trivial (no translate/rotate/scale). */
 export function buildGumballTransformDelta(
-  snap: GumballSnapshot,
-  pivot: THREE.Object3D,
+  snap: GumballSnapshot | null | undefined,
+  pivot: THREE.Object3D | null | undefined,
   copy: boolean,
 ): GumballWorldDelta | null {
+  if (!snap || !pivot) return null;
+  if (!Number.isFinite(pivot.position.x) || !Number.isFinite(pivot.position.y) || !Number.isFinite(pivot.position.z)) return null;
+  if (!Number.isFinite(pivot.quaternion.x) || !Number.isFinite(pivot.quaternion.y) || !Number.isFinite(pivot.quaternion.z) || !Number.isFinite(pivot.quaternion.w)) return null;
+  if (!Number.isFinite(pivot.scale.x) || !Number.isFinite(pivot.scale.y) || !Number.isFinite(pivot.scale.z)) return null;
+  if (!snap.startPos || !Number.isFinite(snap.startPos.x) || !Number.isFinite(snap.startPos.y) || !Number.isFinite(snap.startPos.z)) return null;
+  if (!snap.startQuat || !Number.isFinite(snap.startQuat.x) || !Number.isFinite(snap.startQuat.y) || !Number.isFinite(snap.startQuat.z) || !Number.isFinite(snap.startQuat.w) || snap.startQuat.lengthSq() < 1e-30) return null;
+  if (!snap.startScale || !Number.isFinite(snap.startScale.x) || !Number.isFinite(snap.startScale.y) || !Number.isFinite(snap.startScale.z)) return null;
   const deltaQuat = pivot.quaternion
     .clone()
     .multiply(snap.startQuat.clone().invert());
+  if (!Number.isFinite(deltaQuat.x) || !Number.isFinite(deltaQuat.y) || !Number.isFinite(deltaQuat.z) || !Number.isFinite(deltaQuat.w)) return null;
   const euler = new THREE.Euler().setFromQuaternion(deltaQuat, "ZYX");
   const rotateDeg: [number, number, number] = [
     THREE.MathUtils.radToDeg(euler.x),
     THREE.MathUtils.radToDeg(euler.y),
     THREE.MathUtils.radToDeg(euler.z),
   ];
+  if (rotateDeg.some((v) => !Number.isFinite(v))) return null;
   const translateVec = pivot.position.clone().sub(snap.startPos);
+  if (!Number.isFinite(translateVec.x) || !Number.isFinite(translateVec.y) || !Number.isFinite(translateVec.z)) return null;
   const scale: [number, number, number] = [
     snap.startScale.x !== 0 ? pivot.scale.x / snap.startScale.x : 1,
     snap.startScale.y !== 0 ? pivot.scale.y / snap.startScale.y : 1,
     snap.startScale.z !== 0 ? pivot.scale.z / snap.startScale.z : 1,
   ];
+  if (scale.some((v) => !Number.isFinite(v))) return null;
   const nontrivial =
     translateVec.lengthSq() > 1e-12 ||
     Math.abs(rotateDeg[0]) > 1e-6 ||
@@ -108,7 +125,7 @@ export interface GumballPickRecordLike {
 /* All-in-one Rhino 9 Gumball: the reported delta mode follows the handle
    that was actually dragged (arrows/planes/center -> translate, arcs ->
    rotate, scale squares -> scale) instead of a global M/R/S toggle. */
-export function gumballModeForHandleKind(kind: RhinoGumballHandleKind): GumballMode {
+export function gumballModeForHandleKind(kind: RhinoGumballHandleKind | null | undefined): GumballMode {
   if (kind === "rotate") return "rotate";
   if (kind === "scale") return "scale";
   return "translate";
@@ -120,35 +137,47 @@ export function gumballModeForHandleKind(kind: RhinoGumballHandleKind): GumballM
  * normals (a box's top+bottom) cancel out, fanned normals (a cylinder
  * side) fail the 2° cone test.
  */
-export function planarMeshNormal(mesh: TriMeshData): THREE.Vector3 | null {
-  const pos = mesh.positions ?? [];
-  const idx = mesh.indices ?? [];
+export function planarMeshNormal(mesh: TriMeshData | null | undefined): THREE.Vector3 | null {
+  const pos = mesh?.positions ?? [];
+  const idx = mesh?.indices ?? [];
   const triCount = Math.floor(idx.length / 3);
   if (triCount < 1 || pos.length < 3) return null;
   const avg = new THREE.Vector3();
   const normals: THREE.Vector3[] = [];
   let totalArea = 0;
   for (let t = 0; t < triCount; t++) {
-    const a = pos[idx[t * 3] ?? 0];
-    const b = pos[idx[t * 3 + 1] ?? 0];
-    const c = pos[idx[t * 3 + 2] ?? 0];
+    const ai = idx[t * 3];
+    const bi = idx[t * 3 + 1];
+    const ci = idx[t * 3 + 2];
+    if (typeof ai !== "number" || typeof bi !== "number" || typeof ci !== "number") continue;
+    if (!Number.isInteger(ai) || !Number.isInteger(bi) || !Number.isInteger(ci)) continue;
+    if (ai < 0 || bi < 0 || ci < 0 || ai >= pos.length || bi >= pos.length || ci >= pos.length) continue;
+    const a = pos[ai];
+    const b = pos[bi];
+    const c = pos[ci];
     if (!a || !b || !c) continue;
+    if (!Number.isFinite(a[0]) || !Number.isFinite(a[1]) || !Number.isFinite(a[2]) ||
+        !Number.isFinite(b[0]) || !Number.isFinite(b[1]) || !Number.isFinite(b[2]) ||
+        !Number.isFinite(c[0]) || !Number.isFinite(c[1]) || !Number.isFinite(c[2])) continue;
     const ab = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     const ac = new THREE.Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
     const n = new THREE.Vector3().crossVectors(ab, ac);
     const twiceArea = n.length();
-    if (twiceArea < 1e-12) continue;
+    if (!Number.isFinite(twiceArea) || twiceArea < 1e-12) continue;
     n.multiplyScalar(1 / twiceArea);
+    if (!Number.isFinite(n.x) || !Number.isFinite(n.y) || !Number.isFinite(n.z)) continue;
     normals.push(n);
     avg.addScaledVector(n, twiceArea * 0.5);
     totalArea += twiceArea * 0.5;
   }
-  if (normals.length === 0 || totalArea < 1e-9) return null;
-  if (avg.lengthSq() < 1e-14) return null; /* degenerate: normals cancel */
+  if (normals.length === 0 || !Number.isFinite(totalArea) || totalArea < 1e-9) return null;
+  if (!Number.isFinite(avg.lengthSq()) || avg.lengthSq() < 1e-14) return null; /* degenerate: normals cancel */
   const dir = avg.clone().normalize();
+  if (!Number.isFinite(dir.x) || !Number.isFinite(dir.y) || !Number.isFinite(dir.z)) return null;
   const cosTol = Math.cos(THREE.MathUtils.degToRad(2));
   for (const n of normals) {
-    if (n.dot(dir) < cosTol) return null;
+    const d = n.dot(dir);
+    if (!Number.isFinite(d) || d < cosTol) return null;
   }
   return dir;
 }
@@ -158,26 +187,32 @@ export function planarMeshNormal(mesh: TriMeshData): THREE.Vector3 | null {
 export function buildGumballSnapshot(args: {
   mode: GumballMode;
   pivot: THREE.Object3D;
-  pickedMeshes: readonly GumballPickRecordLike[];
-  pickedCurves: readonly GumballPickRecordLike[];
+  pickedMeshes: readonly GumballPickRecordLike[] | null | undefined;
+  pickedCurves: readonly GumballPickRecordLike[] | null | undefined;
 }): GumballSnapshot {
   const { pivot, pickedMeshes, pickedCurves } = args;
-  pivot.updateMatrixWorld(true);
+  pivot?.updateMatrixWorld?.(true);
   const originals: GumballSnapshot["originals"] = [];
-  function capture(object: THREE.Object3D) {
-    if(object.matrixAutoUpdate)object.updateMatrix();
+  function capture(object: THREE.Object3D | null | undefined) {
+    if (!object) return;
+    if (object.matrixAutoUpdate) object.updateMatrix();
     originals.push({ object, matrix: object.matrix.clone(), matrixAutoUpdate: object.matrixAutoUpdate });
   }
-  for (const { object, displayEdge } of pickedMeshes) {
-    capture(object);
+  for (const rec of pickedMeshes ?? []) {
+    if (!rec) continue;
+    capture(rec.object);
+    const displayEdge = rec.displayEdge;
     // World-space edges are siblings. Anchored children already inherit the transform.
-    if (displayEdge && object.parent && displayEdge.parent === object.parent) capture(displayEdge);
+    if (displayEdge && rec.object?.parent && displayEdge.parent === rec.object.parent) capture(displayEdge);
   }
-  for (const { object } of pickedCurves) capture(object);
+  for (const rec of pickedCurves ?? []) {
+    if (!rec) continue;
+    capture(rec.object);
+  }
   return {
     mode: args.mode,
-    selectedIds: pickedMeshes.map((r) => r.id),
-    selectedCurveIds: pickedCurves.map((r) => r.id),
+    selectedIds: (pickedMeshes ?? []).map((r: any) => r?.id) as string[],
+    selectedCurveIds: (pickedCurves ?? []).map((r: any) => r?.id) as string[],
     startPos: pivot.position.clone(),
     startQuat: pivot.quaternion.clone(),
     startScale: pivot.scale.clone(),

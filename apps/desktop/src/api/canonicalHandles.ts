@@ -23,12 +23,15 @@ type Reply = HandleDisplay & {
   handles: { shellId:string; handle:string }[]; cancelled:boolean;
 };
 function display(r: Reply): HandleDisplay {
+  if (!r || typeof r !== "object") throw Error("invalidKernelReply");
   const { mesh, volume, placement, triangleFaceIds } = r;
-  if (!(mesh.positions instanceof Float32Array) || !(mesh.indices instanceof Uint32Array) ||
+  if (!(mesh && mesh.positions instanceof Float32Array) || !(mesh.indices instanceof Uint32Array) ||
       !(mesh.normals instanceof Float32Array) || !(mesh.edges instanceof Float32Array) ||
       !mesh.positions.length || mesh.positions.length % 3 || mesh.normals.length !== mesh.positions.length ||
       !mesh.indices.length || !Array.isArray(triangleFaceIds) || mesh.indices.length !== 3 * triangleFaceIds.length ||
-      !placement || !Number.isFinite(volume) || volume <= 0) throw Error("invalidKernelReply");
+      !triangleFaceIds.every(id => typeof id === "string") ||
+      !placement || typeof placement !== "object" || !Number.isFinite(volume) || volume <= 0)
+    throw Error("invalidKernelReply");
   return { mesh, volume, placement, triangleFaceIds };
 }
 
@@ -50,13 +53,14 @@ export class CanonicalHandles {
     this.port?.terminate();
     this.port = undefined;
     this.abort?.();
+    this.abort = undefined;
     this.handles.clear();
     this.active = this.base = undefined;
   }
 
   private current() {
     const doc = this.host.current();
-    return doc === this.base && doc.revision === this.revision && doc.documentId === this.documentId;
+    return !!doc && doc === this.base && doc.revision === this.revision && doc.documentId === this.documentId;
   }
 
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -75,8 +79,8 @@ export class CanonicalHandles {
       const timer = setTimeout(() => reject(Error("kernelTimeout")), 30000);
       this.abort = () => { clearTimeout(timer); reject(Error("kernelUnavailable")); };
       port.onmessage = ({data}) => {
-        if (port !== this.port) return;
         clearTimeout(timer);
+        if (port !== this.port) return;
         if (data?.protocolVersion !== 1 || data.unit !== "m" || data.id !== id || data.op !== op)
           return reject(Error("invalidKernelReply"));
         if (data.error) return reject(Error(data.error));
@@ -91,24 +95,28 @@ export class CanonicalHandles {
 
   private async ensure() {
     const base = this.host.current();
+    if (!base || typeof base !== "object") throw Error("invalidDocument");
     if (this.port && this.current()) return;
     this.close();
     const graphs = base.canonicalBodies;
     if (base.schemaVersion !== 5 || !base.documentId || !Number.isSafeInteger(base.revision) ||
         !Array.isArray(graphs) || !graphs.length || graphs.length > MAX_EXACT_BODIES) throw Error("invalidDocument");
-    this.budget = graphs.reduce((sum,b) => sum + readBytes(b),0);
+    this.budget = graphs.reduce((sum, b) => sum + readBytes(b), 0);
     checkExactBudget(this.budget);
     this.documentId = base.documentId;
     this.revision = base.revision;
     this.base = base;
     const port = this.port = new Worker(new URL("./handles.worker.ts", import.meta.url), { type:"module" });
     port.onerror = port.onmessageerror = () => { if (this.port === port) this.close(); };
-    const { handles } = await this.call("open", { snapshot:JSON.stringify(graphs) });
-    if (handles.length !== graphs.length) throw Error("invalidKernelReply");
-    handles.forEach(({shellId,handle}, i) => {
-      if (shellId !== graphId(graphs[i]) || !handle || this.handles.has(shellId)) throw Error("invalidKernelReply");
-      this.handles.set(shellId,handle);
-    });
+    const opened = await this.call("open", { snapshot: JSON.stringify(graphs) });
+    const handles = (opened as any)?.handles;
+    if (!Array.isArray(handles) || handles.length !== graphs.length) throw Error("invalidKernelReply");
+    for (let i = 0; i < handles.length; i++) {
+      const item = handles[i];
+      if (!item || typeof item.shellId !== "string" || typeof item.handle !== "string" || !item.handle) throw Error("invalidKernelReply");
+      if (item.shellId !== graphId(graphs[i]) || this.handles.has(item.shellId)) throw Error("invalidKernelReply");
+      this.handles.set(item.shellId, item.handle);
+    }
   }
 
   hydrate() { return this.exclusive(() => this.ensure()); }
@@ -118,10 +126,12 @@ export class CanonicalHandles {
       await this.ensure();
       const handle = this.handles.get(shellId);
       if (!handle || !this.current()) throw Error("staleDocument");
+      if (typeof faceId !== "string" || !faceId || !Number.isFinite(distance)) throw Error("invalidRequest");
       const r = await this.call("preview", { handle, faceId, distance });
-      if (!r.lease || r.handle !== handle) throw Error("invalidKernelReply");
-      this.active = { shellId, ticket:r.lease };
-      return { ...display(r), ticket:r.lease };
+      if (!r || typeof r !== "object" || !r.lease || r.handle !== handle) throw Error("invalidKernelReply");
+      const shown = display(r as Reply);
+      this.active = { shellId, ticket: r.lease };
+      return { ...shown, ticket: r.lease };
     });
   }
 
@@ -133,28 +143,35 @@ export class CanonicalHandles {
       const { shellId } = this.active;
       this.active = undefined;
       const handle = this.handles.get(shellId);
-      const r = await this.call(op, { handle, lease:ticket });
+      if (!handle) throw Error("staleDocument");
+      const r = await this.call(op, { handle, lease: ticket });
+      if (!r || typeof r !== "object") throw Error("invalidKernelReply");
       if (op === "cancel") {
         if (!r.cancelled) throw Error("invalidKernelReply");
         return;
       }
-      if (!r.next || r.handle !== handle || r.lease !== ticket || graphId(r.body) !== shellId)
-        throw Error("invalidKernelReply");
-      const old = base.canonicalBodies.find(b => graphId(b) === shellId)!;
+      if (!r.next || r.handle !== handle || r.lease !== ticket) throw Error("invalidKernelReply");
+      let bodyId: string;
+      try { bodyId = graphId(r.body); } catch { throw Error("invalidKernelReply"); }
+      if (bodyId !== shellId) throw Error("invalidKernelReply");
+      const old = base.canonicalBodies.find(b => {
+        try { return graphId(b) === shellId; } catch { return false; }
+      });
+      if (!old) throw Error("invalidKernelReply");
       this.budget += readBytes(r.body) - readBytes(old);
       checkExactBudget(this.budget);
-      const patch = { ...display(r), body:r.body };
-      if (!this.current() || this.host.compareAndSwap(base,shellId,patch) !== true)
+      const patch = { ...display(r as Reply), body: r.body };
+      if (!this.current() || this.host.compareAndSwap(base, shellId, patch) !== true)
         throw Error("staleDocument");
       const next = this.host.current();
       // Retain only if the host actually adopted this exact one-body replacement.
-      if (next.documentId !== base.documentId || next.revision !== base.revision+1 ||
+      if (!next || next.documentId !== base.documentId || next.revision !== base.revision + 1 ||
           next.canonicalBodies.length !== base.canonicalBodies.length ||
-          !base.canonicalBodies.every((b,i) => next.canonicalBodies[i] === (graphId(b) === shellId ? r.body : b)))
+          !base.canonicalBodies.every((b, i) => next.canonicalBodies[i] === (graphId(b) === shellId ? r.body : b)))
         return this.close();
       this.revision = next.revision;
       this.base = next;
-      this.handles.set(shellId,r.next);
+      this.handles.set(shellId, r.next);
     });
   }
 

@@ -95,7 +95,7 @@ export function projectCadTopEndpoint(view: CadRawTopView, raw: XY): XY | null {
 export function buildCadEndpointAperture(
   incoming: CadCalibrationSource, endpoints: readonly Endpoint[],
 ): CadEndpointAperture | null {
-  if (!validSource(incoming) || endpoints.length > MAX_CAD_APERTURE_ENDPOINTS) return null;
+  if (!validSource(incoming) || !Array.isArray(endpoints) || endpoints.length > MAX_CAD_APERTURE_ENDPOINTS) return null;
   const source = Object.freeze({ id: incoming.id, sha256: incoming.sha256.toLowerCase() });
   const entries: Entry[] = [], ids = new Set<string>();
   for (const input of endpoints) {
