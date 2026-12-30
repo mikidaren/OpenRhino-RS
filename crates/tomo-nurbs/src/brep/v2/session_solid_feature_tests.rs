@@ -188,6 +188,39 @@ fn old_single_offset_and_shell_routes_agree_on_native_supported_solids(){
     }
 }
 #[test]
+fn scalar_adjacent_shell_uses_actual_face_ids_and_matches_other_native_routes() {
+    let original = cuboid("wall", 17.);
+    let openings = [face(&original, Vec3::unit_z(), 2.), face(&original, Vec3::unit_x(), 4.)];
+    let scalar = json!({"type":"shell_solid","body":"wall","inward_thickness":0.2,
+        "boundary":{"kind":"open","opening_faces":openings}});
+    let batch = json!({"type":"shell_solids","members":[{"body":"wall","inward_thickness":0.2,
+        "boundary":{"kind":"open","opening_faces":openings}}]});
+    let workbench = json!({"type":"shell_with_openings","body":"wall",
+        "opening_faces":openings,"inward_thickness":0.2});
+    let products = [batch, workbench, scalar.clone()].map(|wire| {
+        let mut s = authored(vec![original.clone()], false);
+        let before = s.revision();
+        let reply = s.execute(cmd(wire.clone())).unwrap_or_else(|e| panic!("{wire}: {e}"));
+        assert_eq!(reply.revision, before + 1);
+        let KernelOutputV2::Edited { change } = reply.output else { panic!("{wire}: not an edit") };
+        let id = EntityIdV2::from(&original.id);
+        assert_eq!(change.upserted, [id.clone()]);
+        assert!(change.removed.is_empty());
+        let body = s.body(&id).unwrap();
+        validate::validate(body, GEOMETRY_TOLERANCE).unwrap();
+        let mass = measure::measure(body).unwrap();
+        // 4 x 3 x 2 stock minus 3.8 x 2.6 x 1.8 cavity; the upper Z
+        // and upper X supports are stationary, so their shared rim joins.
+        assert!((mass.volume - 6.216).abs() < 1e-9);
+        assert!((mass.area - 65.68).abs() < 1e-9);
+        body.clone()
+    });
+    assert_eq!(products[0], products[1]);
+    assert_eq!(products[0], products[2]);
+    verify(authored(vec![original.clone()], false), scalar, &[(&original, 6.216)]);
+}
+
+#[test]
 fn old_single_cap_still_accepts_original_free_edge(){
     let b=cuboid("a",0.);let top=face(&b,Vec3::unit_z(),2.);let b=open_at(b,&top);
     let edge=b.coedges.iter().find(|c|c.twin.is_none()).unwrap().edge.clone();
@@ -209,7 +242,16 @@ fn late_invalid_or_locked_target_never_partially_commits(){
 }
 
 #[test]
-fn shell_split_rim_remaps_explicit_face_paint_and_cold_witness(){
+fn shell_split_rim_remaps_explicit_face_paint_and_cold_witness() {
+    painted_split_rim(false);
+}
+
+#[test]
+fn scalar_shell_split_rim_remaps_explicit_face_paint_and_cold_witness() {
+    painted_split_rim(true);
+}
+
+fn painted_split_rim(scalar: bool) {
     use crate::brep::v2::session_document::DocumentMaterialV2;
     let a=primitives::create_box(BodyId("wall".into()),placement(0.),6.,4.,3.).unwrap();
     let sentinel=cuboid("sentinel",0.);
@@ -228,8 +270,12 @@ fn shell_split_rim_remaps_explicit_face_paint_and_cold_witness(){
     s.import_document_atomic_at(0,graph,vec![KernelEntityV2::Body{body:a.clone()},KernelEntityV2::Body{body:sentinel.clone()}]).unwrap();
     let original_graph=s.document_graph().unwrap().clone();
     let original_archive=s.export_checkpoint_json().unwrap();
-    let command=cmd(json!({"type":"shell_solids","members":[{"body":"wall","inward_thickness":0.25,
-        "boundary":{"kind":"open","opening_faces":openings}}]}));
+    let boundary=json!({"kind":"open","opening_faces":openings});
+    let command=cmd(if scalar {
+        json!({"type":"shell_solid","body":"wall","inward_thickness":0.25,"boundary":boundary})
+    } else {
+        json!({"type":"shell_solids","members":[{"body":"wall","inward_thickness":0.25,"boundary":boundary}]})
+    });
     let bad=cmd(json!({"type":"shell_solids","members":[{"body":"wall","inward_thickness":0.25,
         "boundary":{"kind":"open","opening_faces":openings}},{"body":"sentinel","inward_thickness":0.25,
         "boundary":{"kind":"open","opening_faces":["not-an-opening-face"]}}]}));

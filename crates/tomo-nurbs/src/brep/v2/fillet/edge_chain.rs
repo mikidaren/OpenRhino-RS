@@ -1,10 +1,10 @@
-//! One exact rolling surface for a maximal tangent chain of owned B-Rep edges.
-//! A straight convex run uses one roll on its two perpendicular planar
-//! owners. A certified tangent line-to-quarter-arc makes a true sphere seam. Directed trim
-//! splicing occurs before the one rolling operation. A turn, a branch, a
-//! partial run, or separate nominally coincident boundaries is not a chain
-//! that this kernel can yet blend.
-use super::{edge_chamfer::lineage, edge_fillet::fillet_edge};
+//! Native rolling blends on ordered, owned B-Rep edges. A straight convex
+//! run uses one roll on its planar supports; a complete planar rim uses the
+//! same exact mitered rolls as the multi-edge feature.
+use super::{
+    edge_chamfer::lineage,
+    edge_fillet::{fillet_edge, fillet_edges},
+};
 use crate::brep::v2::{edit::EditedBody, *};
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
@@ -112,17 +112,6 @@ fn other_endpoint<'a>(e: &'a Edge, from: &VertexId) -> Option<&'a VertexId> {
     }
 }
 
-fn lifted_uv(chart: Plane, point: Vec3) -> ResultV2<[f64; 2]> {
-    let d = point - chart.origin;
-    let uv = [d.dot(chart.x_axis), d.dot(chart.y_axis)];
-    if chart.point_at(uv[0], uv[1]) != point {
-        return Err(unsupported(
-            "an authored station does not lift exactly in its owning planar trim",
-        ));
-    }
-    Ok(uv)
-}
-
 fn trim_splice(
     ring: &Loop,
     plane: Plane,
@@ -131,6 +120,7 @@ fn trim_splice(
     vertices: &BTreeMap<&VertexId, Vec3>,
     authored_order: &[EdgeId],
     rail: &Edge,
+    tolerance: f64,
 ) -> ResultV2<TrimSplice> {
     let uses: Vec<_> = ring.coedges.iter().map(|id| rows[id]).collect();
     let len = uses.len();
@@ -176,19 +166,28 @@ fn trim_splice(
             "directed trim has a different endpoint pair from the rolling chart",
         ));
     };
-    for c in &run {
+    let mut start_uv = [0.; 2];
+    let mut end_uv = [0.; 2];
+    for (i, c) in run.iter().enumerate() {
         let (a, z) = ends(c);
-        if c.pcurve
-            != (PCurve2D::Line {
-                start: lifted_uv(plane, vertices[a])?,
-                end: lifted_uv(plane, vertices[z])?,
-                domain: UNIT,
-            })
+        let PCurve2D::Line { start, end, domain } = c.pcurve else {
+            return Err(unsupported("support trim must be an affine line"));
+        };
+        // In a planar chart the lifted trace is affine, so verifying both
+        // directed endpoints bounds the whole segment. Use the actual
+        // authored endpoints; a UV reprojection need not be bit-identical.
+        if domain != UNIT
+            || !(plane.point_at(start[0], start[1]).distance(vertices[a]) <= tolerance)
+            || !(plane.point_at(end[0], end[1]).distance(vertices[z]) <= tolerance)
         {
             return Err(unsupported(
                 "support trim does not preserve the full directed line trace",
             ));
         }
+        if i == 0 {
+            start_uv = start;
+        }
+        end_uv = end;
     }
     let retained = run
         .iter()
@@ -200,8 +199,8 @@ fn trim_splice(
         anchor: *anchor,
         orientation,
         pcurve: PCurve2D::Line {
-            start: lifted_uv(plane, vertices[from])?,
-            end: lifted_uv(plane, vertices[to])?,
+            start: start_uv,
+            end: end_uv,
             domain: UNIT,
         },
     })
@@ -355,8 +354,12 @@ fn certify_join(b: &BrepBodyV2, order: &[EdgeId], tolerance: f64) -> ResultV2<Jo
         domain: UNIT,
     };
     let splices = [
-        trim_splice(l1, sa.plane, &coedges, &members, &vertices, order, &rail)?,
-        trim_splice(l2, sb.plane, &coedges, &members, &vertices, order, &rail)?,
+        trim_splice(
+            l1, sa.plane, &coedges, &members, &vertices, order, &rail, tolerance,
+        )?,
+        trim_splice(
+            l2, sb.plane, &coedges, &members, &vertices, order, &rail, tolerance,
+        )?,
     ];
     let c0 = coedges[&splices[0].kept];
     let c1 = coedges[&splices[1].kept];
@@ -376,10 +379,74 @@ fn certify_join(b: &BrepBodyV2, order: &[EdgeId], tolerance: f64) -> ResultV2<Jo
     })
 }
 
-/// Roll a connected straight chain in one analytic chart. All selected spans
-/// participate, including those whose artificial topological station disappears.
-/// Outputs one closed B-Rep, one common rolling face, and explicit ID evolution.
-/// The selected edge list must be ordered, but either direction is equivalent.
+fn is_ordered_rim(body: &BrepBodyV2, edges: &[EdgeId]) -> bool {
+    if edges.len() < 3 {
+        return false;
+    }
+    let uses: BTreeMap<_, _> = body.coedges.iter().map(|c| (&c.id, &c.edge)).collect();
+    body.faces.iter().any(|face| {
+        if !matches!(face.surface, Surface3D::Plane { .. }) || !face.inner_loops.is_empty() {
+            return false;
+        }
+        let Some(ring) = body
+            .loops
+            .iter()
+            .find(|l| face.outer_loop.as_ref() == Some(&l.id))
+        else {
+            return false;
+        };
+        let n = ring.coedges.len();
+        n == edges.len()
+            && ring
+                .coedges
+                .iter()
+                .position(|id| uses[id] == &edges[0])
+                .is_some_and(|first| {
+                    [1, n - 1].into_iter().any(|step| {
+                        edges
+                            .iter()
+                            .enumerate()
+                            .all(|(i, edge)| uses[&ring.coedges[(first + i * step) % n]] == edge)
+                    })
+                })
+    })
+}
+
+fn fillet_ordered_rim(
+    body: &BrepBodyV2,
+    edges: &[EdgeId],
+    radius: f64,
+    new_face: FaceId,
+    tolerance: f64,
+) -> ResultV2<EditedBody> {
+    // A cyclic change of start or direction must not change which source
+    // rails get which persistent face IDs or change any other generated ID.
+    let mut rails = edges.to_vec();
+    rails.sort_unstable();
+    let mut used: BTreeSet<_> = body.faces.iter().map(|f| f.id.clone()).collect();
+    used.insert(new_face.clone());
+    let mut slot = 1;
+    let mut members = Vec::with_capacity(rails.len());
+    for (i, id) in rails.into_iter().enumerate() {
+        let face = if i == 0 {
+            new_face.clone()
+        } else {
+            loop {
+                let candidate = FaceId(format!("{}/rim-face/{slot}", new_face.0));
+                slot += 1;
+                if used.insert(candidate.clone()) {
+                    break candidate;
+                }
+            }
+        };
+        members.push((id, radius, face));
+    }
+    fillet_edges(body, &members, tolerance)
+}
+
+/// Roll an ordered chain; either direction is equivalent. Straight tangent
+/// spans share one roll after removing artificial stations. A full cap rim
+/// uses a separate exact rolling face per original rail, with shared miters.
 pub fn fillet_edge_chain(
     body: &BrepBodyV2,
     edges: &[EdgeId],
@@ -410,6 +477,9 @@ pub fn fillet_edge_chain(
     }
     if seam::picked_mixed(body, edges) {
         return seam::roll(body, edges, radius, new_face, tolerance);
+    }
+    if is_ordered_rim(body, edges) {
+        return fillet_ordered_rim(body, edges, radius, new_face, tolerance);
     }
     let joined = certify_join(body, edges, tolerance)?;
     let members: BTreeSet<_> = edges.iter().collect();

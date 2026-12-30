@@ -762,28 +762,9 @@ impl KernelSessionV2 {
                 for m in &members {valid_id(&m.edge.0,"chamfer star rail")?;valid_id(&m.new_face.0,"chamfer star face")?;}
                 if let Some(face)=corner_face {valid_id(&face.0,"chamfer miter face")?;self.edit_body(body,|b|super::super::fillet::edge_chamfer::chamfer_edge_star_miter(b,&members,face,GEOMETRY_TOLERANCE))}else{self.edit_body(body,|b|super::super::fillet::edge_chamfer::chamfer_edge_star(b,&members,GEOMETRY_TOLERANCE))}
             }
-            ShellSolid { body, inward_thickness, boundary } => {
-                use super::super::command::ShellBoundaryV2;
-                match boundary {
-                    ShellBoundaryV2::Sealed { void_shell } => {
-                        valid_id(&void_shell.0, "void shell")?;
-                        self.edit_body(body, |b| super::super::fillet::shell_offset::shell_solid(
-                            b, void_shell, inward_thickness, GEOMETRY_TOLERANCE,
-                        ))
-                    }
-                    ShellBoundaryV2::Open { opening_faces } => {
-                        if opening_faces.is_empty() {
-                            return Err(BrepV2Error::InvalidParameter {
-                                field: "opening_faces",
-                                reason: "open shelling requires at least one face".into(),
-                            }.into());
-                        }
-                        self.edit_body(body, |b| super::super::fillet::shell_open_faces::shell_open_faces(
-                            b, &opening_faces, inward_thickness, GEOMETRY_TOLERANCE,
-                        ))
-                    }
-                }
-            }
+            ShellSolid { body, inward_thickness, boundary } => self.prepare_shell_solids(vec![
+                super::super::command::ShellSolidMemberV2 { body, inward_thickness, boundary },
+            ]),
             ShellWithOpenings { body, opening_faces, inward_thickness } => {
                 if !(1..=64).contains(&opening_faces.len()) {
                     return Err(BrepV2Error::InvalidParameter {

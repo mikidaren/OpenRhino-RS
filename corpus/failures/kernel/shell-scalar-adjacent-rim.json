@@ -1,0 +1,64 @@
+{
+  "status": "fixed",
+  "reason": "A scalar Shell command with two adjacent opening faces must preserve the same real joined rim as batch Shell and ShellWithOpenings: same source face IDs and physical thickness.",
+  "baseline": {
+    "tree": "a38bcb6f9d830e283eb9ef7a4644ef603c03fda5",
+    "refusal": "unsupported geometry for shell_open_faces: selected openings touch; separate rim loops required",
+    "initial_refused_seed_family": "0x640ef1323900d00a (12 cases)",
+    "oracle": "subtract the stationary-support cavity [0.2,4]×[0.2,2.8]×[0.2,2] from the 4×3×2 box"
+  },
+  "commands": [
+    {
+      "type": "box",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        }
+      },
+      "width": 4,
+      "depth": 3,
+      "height": 2
+    },
+    {
+      "type": "shell_solid",
+      "body": "stock",
+      "inward_thickness": 0.2,
+      "boundary": {
+        "kind": "open",
+        "opening_faces": [
+          "f1",
+          "f5"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 6.216,
+    "area": 65.68,
+    "centroid": {
+      "x": 1.7138996138996139,
+      "y": 1.5,
+      "z": 0.7138996138996139
+    },
+    "euler": 2
+  }
+}
