@@ -428,9 +428,7 @@ fn curved_axial_and_eccentric_oblique_cylinder_clips() {
                 euler: 2,
             }));
         }
-        if !oblique {
-            assert_eq!(counts.solid, 2 * SAMPLES);
-        }
+        assert_eq!(counts.solid, 2 * SAMPLES);
         counts.report(if oblique { "eccentric-oblique-cylinder" } else { "axial-cylinder" });
     }
 }
@@ -837,5 +835,211 @@ fn arched_cut_preview_keeps_original_boundary_and_cold_redo() {
             }
             Err(e) => panic!("unexpected arch STEP error for {schema:?}: {e}"),
         }
+    }
+}
+
+#[test]
+fn oblique_cylinder_native_preview_display_and_cold_history() {
+    use std::collections::{BTreeMap, BTreeSet};
+    use tomo_nurbs::brep::v2::{
+        command::KernelOutputV2,
+        step_io::{read_step, write_step, StepSchema},
+        tessellate::tessellate,
+        Curve3D,
+    };
+    let r = 1.7;
+    let h = 3.14159;
+    let p = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let stock = create_cylinder(BodyId("oblique-native-stock".into()), p, r, h).unwrap();
+    let cutter = slab(p, 1.43, 0.237, -0.31, r, h + 1.7);
+    let mut session = KernelSessionV2::new("oblique-native-preview").unwrap();
+    for b in [&stock, &cutter] {
+        session
+            .execute(KernelCommandV2::ImportBrep {
+                archive: serde_json::to_string(b).unwrap(),
+            })
+            .unwrap();
+    }
+    let before = session.export_checkpoint_json().unwrap();
+    let revision = session.revision();
+    let KernelOutputV2::Preview { lease, .. } = session
+        .execute(KernelCommandV2::Preview {
+            owner: "oblique-preview".into(),
+            base_revision: revision,
+            edit: Box::new(KernelCommandV2::Boolean {
+                left: stock.id.clone(),
+                right: cutter.id.clone(),
+                operation: BooleanOpV2::Difference,
+            }),
+        })
+        .unwrap()
+        .output
+    else {
+        panic!("expected true native candidate")
+    };
+    assert_eq!(session.export_checkpoint_json().unwrap(), before);
+    let id = EntityIdV2::from(&stock.id);
+    let preview = session
+        .preview_entity(&lease, &id)
+        .unwrap()
+        .unwrap()
+        .body()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        preview
+            .faces
+            .iter()
+            .filter(|f| matches!(&f.surface, Surface3D::NurbsSurface { surface }
+        if surface.control_points.iter().map(|q| q.weight).eq([1.,1.,1.,1.,2.,2.])))
+            .count(),
+        4
+    );
+    assert_eq!(
+        preview
+            .edges
+            .iter()
+            .filter(|e| matches!(&e.curve, Curve3D::NurbsCurve { curve }
+        if curve.control_points.iter().map(|q| q.weight).eq([1.,1.,2.])))
+            .count(),
+        8
+    );
+    // This is a secondary display check, not the authoritative solid
+    // check. The four rational walls and both caps must draw all real picks,
+    // and their packed boundary chains must meet without cracks.
+    let d = tessellate(&preview, 0.011).unwrap();
+    assert_eq!(
+        d.triangle_face_ids.iter().collect::<BTreeSet<_>>(),
+        preview.faces.iter().map(|f| &f.id).collect()
+    );
+    assert_eq!(
+        d.edge_segment_ids.iter().collect::<BTreeSet<_>>(),
+        preview.edges.iter().map(|e| &e.id).collect()
+    );
+    let mut use_count = BTreeMap::new();
+    for t in d.mesh.indices.chunks_exact(3) {
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            let mut key = [t[i], t[j]].map(|idx| {
+                d.mesh.positions[idx as usize].map(|v| if v == 0. { 0 } else { v.to_bits() })
+            });
+            key.sort_unstable();
+            *use_count.entry(key).or_insert(0_u8) += 1;
+        }
+    }
+    assert!(use_count.values().all(|n| *n == 2));
+    session
+        .execute(KernelCommandV2::CommitPreview { lease })
+        .unwrap();
+    assert_eq!(session.revision(), revision + 1);
+    assert_eq!(session.body(&id).unwrap(), &preview);
+    let cp = session.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-oblique", &cp).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &preview);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &stock);
+    assert_eq!(cold.body(&EntityIdV2::from(&cutter.id)).unwrap(), &cutter);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &preview);
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        let bytes = write_step(&preview, schema).unwrap();
+        assert_eq!(read_step(&bytes).unwrap(), preview);
+    }
+
+    // A finite tool narrower than the disk introduces additional material
+    // supports; it cannot publish the same whole ellipse from the infinite
+    // cutting plane. If a future multi-support path solves it, compare the
+    // real positive strip intersection rather than pinning a refusal.
+    let (sn, cs) = 0.237_f64.sin_cos();
+    let half = 0.5_f64;
+    let narrow = extrude(
+        "oblique-narrow-tool",
+        p,
+        Plane {
+            origin: Vec3::new(-0.31, 0., 1.43),
+            x_axis: Vec3::new(cs, 0., sn),
+            y_axis: Vec3::unit_y(),
+            normal: Vec3::new(-sn, 0., cs),
+        },
+        polygon(&[[-6., -half], [6., -half], [6., half], [-6., half]]),
+        Vec3::new(0., 0., h + 1.7),
+    );
+    let mut finite = KernelSessionV2::new("finite-oblique-tool").unwrap();
+    for b in [&stock, &narrow] {
+        finite
+            .execute(KernelCommandV2::ImportBrep {
+                archive: serde_json::to_string(b).unwrap(),
+            })
+            .unwrap();
+    }
+    let before = finite.export_checkpoint_json().unwrap();
+    match finite.execute(KernelCommandV2::Boolean {
+        left: stock.id.clone(),
+        right: narrow.id.clone(),
+        operation: BooleanOpV2::Intersection,
+    }) {
+        Ok(_) => {
+            let bodies: Vec<_> = finite.entities().filter_map(|(_, e)| e.body()).collect();
+            let [body] = bodies[..] else {
+                panic!("expected one positive finite intersection")
+            };
+            validate(body, TOL).unwrap();
+            let strip = 2. * (half * (r * r - half * half).sqrt() + r * r * (half / r).asin());
+            let volume = strip * (h - (1.43 + 0.31 * sn / cs));
+            assert!((measure(body).unwrap().volume - volume).abs() < 1e-8);
+        }
+        Err(_) => assert_eq!(finite.export_checkpoint_json().unwrap(), before),
+    }
+}
+
+#[test]
+fn oblique_step_preserves_certified_encoded_axes_without_accepting_wrong_frame() {
+    use tomo_nurbs::brep::v2::step_io::{read_step, write_step, StepSchema};
+    let p = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let r = 1.23;
+    let h = 3.14159;
+    let source = create_cylinder(BodyId("one-ulp-step-stock".into()), p, r, h).unwrap();
+    // Original legal off-axis blind seed: a generic extra normalization
+    // moves the input coefficients even though this is a valid rigid frame.
+    let x = Vec3::new(0.9948955222696975, 0., 0.10091035510643012);
+    let y = Vec3::unit_y();
+    assert_eq!(x.dot(x), 1_f64.next_down());
+    let cutter = extrude(
+        "one-ulp-step-tool",
+        p,
+        Plane {
+            origin: Vec3::new(-0.37, 0., 1.47),
+            x_axis: x,
+            y_axis: y,
+            normal: x.cross(y),
+        },
+        polygon(&[[-6., -6.], [6., -6.], [6., 6.], [-6., 6.]]),
+        Vec3::new(0., 0., h + 1.7),
+    );
+    let mut session = KernelSessionV2::new("oblique-step-encoded-frame").unwrap();
+    for b in [&source, &cutter] {
+        session
+            .execute(KernelCommandV2::ImportBrep {
+                archive: serde_json::to_string(b).unwrap(),
+            })
+            .unwrap();
+    }
+    session
+        .execute(KernelCommandV2::Boolean {
+            left: source.id.clone(),
+            right: cutter.id.clone(),
+            operation: BooleanOpV2::Difference,
+        })
+        .unwrap();
+    let result = session.body(&EntityIdV2::from(&source.id)).unwrap();
+    for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+        let text = write_step(result, schema).unwrap();
+        assert_eq!(&read_step(&text).unwrap(), result);
+        let raw = "DIRECTION('',(0.9948955222696975,0.,0.10091035510643012))";
+        let wrong = text.replacen(raw, "DIRECTION('',(0.23,0.31,0.10091035510643012))", 1);
+        assert_ne!(wrong, text, "expected actual encoded cap ref-direction");
+        assert!(
+            read_step(&wrong).is_err(),
+            "invalid ratio must not authorize false cap"
+        );
     }
 }

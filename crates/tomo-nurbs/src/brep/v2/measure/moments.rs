@@ -138,6 +138,12 @@ pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, B
         return super::super::subd_limit::periodic::certificate(b,tolerance)?.moments(b,tolerance);
     }
 
+    if super::super::boolean::oblique_cylinder::candidate(b)
+        && super::super::boolean::oblique_cylinder::proof(b, tolerance).is_ok()
+    {
+        let m = measure_with_tolerance(b, tolerance)?;
+        return Ok(SolidMoments { volume: m.volume, centroid: m.centroid });
+    }
     if super::super::boolean::level_graph_cone::candidate(b) {
         super::super::validate::validate(b,tolerance)?;
         return super::super::boolean::level_graph_cone::certificate(b,tolerance)?.moments(b);
