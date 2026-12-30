@@ -1,4 +1,6 @@
 import { connectCommandRegistry, commandKey, isBundledCommand, isPluginManager } from "./commandNames";
+export type { PluginScene } from "./scene";
+import type { PluginScene } from "./scene";
 import type { PluginCommandContext } from "../app/commands/pluginCommands";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import type { ParameterSchema, ParameterValues } from "./parameters";
@@ -59,8 +61,9 @@ export interface PluginManifest {
 /** Scene reads return detached snapshots. No document refs or arbitrary commit access. */
 export interface PluginHostApi extends Pick<PluginCommandContext,
   "allMeshesNow" | "finishCreatedMesh" | "finishCreatedCurve" | "log"> {
+  readScene(): PluginScene;
   /** Publish all result geometry in a single document transaction. */
-  publish(meshes: TriMeshData[], curves: CurveData[], label: string): boolean;
+  publish(meshes: TriMeshData[], curves: CurveData[], label: string, resultLayer?: string): boolean;
 }
 
 export interface PluginInvocation {

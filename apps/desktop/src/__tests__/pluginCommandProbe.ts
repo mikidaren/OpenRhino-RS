@@ -5,6 +5,7 @@ import { submitNamedTool } from "./submitNamedTool";
 
 export function context(meshes: TriMeshData[] = []) {
   return {
+    sceneSource: () => ({ layers: [], hidden: [], displayUnits: "m", lighting: {} }),
     allMeshesNow: () => meshes, finishCreatedMesh: vi.fn(), finishCreatedCurve: vi.fn(),
     log: vi.fn(), openPluginManager: vi.fn(), setEnabledPluginCount: vi.fn(),
     commit: vi.fn(() => true), uniqueMeshName: name => name, uniqueCurveName: name => name,

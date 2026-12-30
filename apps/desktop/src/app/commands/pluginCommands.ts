@@ -1,3 +1,4 @@
+import { readScene, type SceneSource } from "../../plugins/scene";
 import type { ArchObjectProps, CommandLogEntry, CurveData, TriMeshData } from "../../types/blueprint";
 import type { DocSnapshot } from "../types";
 import { clone, findOptString, uid } from "../sceneHelpers";
@@ -7,6 +8,7 @@ import type { PluginHostApi } from "../../plugins/sdk";
 import { commandKey, isPluginManager, isBundledCommand } from "../../plugins/commandNames";
 
 export interface PluginCommandContext {
+  sceneSource: () => SceneSource;
   allMeshesNow: () => TriMeshData[];
   finishCreatedMesh: (mesh: TriMeshData, label: string, color?: [number, number, number]) => void;
   finishCreatedCurve: (curve: CurveData, label: string) => void;
@@ -35,12 +37,17 @@ function createHost(ctx: PluginCommandContext): PluginHostApi {
     sceneCurvesRef, lastCreatedIdsRef, lastCurveRef,
   } = ctx;
   return {
+    readScene: () => readScene(ctx),
     allMeshesNow: () => structuredClone(ctx.allMeshesNow()),
     finishCreatedMesh, finishCreatedCurve, log,
-    publish(meshes, curves, label) {
+    publish(meshes, curves, label, resultLayer) {
+      if (!meshes.length && !curves.length) return false;
+      const layer = resultLayer?.trim() || activeLayerRef.current;
+      const { layers } = ctx.sceneSource();
+      const addLayer = resultLayer?.trim() && !layers.some(l => l.name === layer);
       const preparedMeshes = structuredClone(meshes).map((mesh) => {
         mesh.id = uid("mesh");
-        mesh.layer = activeLayerRef.current;
+        mesh.layer = layer;
         mesh.name = uniqueMeshName(mesh.name || label);
         return mesh;
       });
@@ -48,7 +55,7 @@ function createHost(ctx: PluginCommandContext): PluginHostApi {
         const stored = clone(curve);
         stored.id = uid("crv");
         stored.name = uniqueCurveName(stored.name || label);
-        stored.layer = activeLayerRef.current;
+        stored.layer = layer;
         stored.color = stored.color || [61, 211, 245];
         return stored;
       });
@@ -59,6 +66,7 @@ function createHost(ctx: PluginCommandContext): PluginHostApi {
       }
       if (!commit({
         ...synced.patch,
+        ...(addLayer ? { layers: [...layers, { name: layer, color: [61, 211, 245] as [number, number, number] }] } : {}),
         sceneMeshes: [...sceneMeshesRef.current, ...preparedMeshes, ...synced.extraMeshes],
         sceneCurves: [...sceneCurvesRef.current, ...preparedCurves, ...synced.extraCurves],
         selectedMeshIds: preparedMeshes.map((mesh) => mesh.id),

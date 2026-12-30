@@ -673,15 +673,17 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(await probeWorkspaceCommand("OtherTool")).toEqual(["layer","plugin","pack"]);
   });
 
-  it("routes every Q-24B command token in App but no showcase tokens (removed)", () => {
-    for (const token of ["PlugInManager", "CommercialCluster", "UnaAnalyze", "CommercialFloorplan", "SpaceSyntaxVGA"]) {
-      expect(appSource).toContain(token);
+  it("routes Q-24B commands and falls through for removed showcases", async () => {
+    for (const token of ["PlugInManager", "插件管理器", "CommercialCluster", "UnaAnalyze", "CommercialFloorplan", "SpaceSyntaxVGA"]) {
+      expect(await submitNamedTool(token)).toContain("plugin:" + token + ":");
+    }
+    for (const removed of ["ShowcaseCommercialCluster", "ShowcaseCommercialFloorplan"]) {
+      expect(await submitNamedTool(removed)).toEqual(["catalog:" + removed]);
     }
     expect(appSource.split("ShowcaseCommercialCluster").length - 1).toBe(0);
     expect(appSource.split("ShowcaseCommercialFloorplan").length - 1).toBe(0);
     expect(appSource).not.toContain("ShowcaseCommercialCluster");
     expect(appSource).not.toContain("ShowcaseCommercialFloorplan");
-    expect(appSource).toContain("插件管理器");
     expect(appSource).not.toContain('"commercial_cluster"');
     expect(appSource).not.toContain('"commercial_floorplan"');
   });
