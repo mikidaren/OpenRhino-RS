@@ -89,7 +89,7 @@ impl Meridian {
 }
 
 pub(super) fn requested(body: &BrepBodyV2, a: ParameterRange) -> bool {
-    Meridian::local(a).is_some() && body.faces.iter().filter(|f| skin(f).is_ok()).count() == 4
+    Meridian::local(a).is_some() && body.faces.iter().filter(|f| skin_on_chart(f).is_ok()).count() == 4
 }
 
 fn body_cut(
@@ -117,8 +117,8 @@ fn body_cut(
             .find(|f| &f.id == id)
             .ok_or_else(|| err("selected tube skin does not exist"))
     };
-    let out = skin(find(outer)?)?;
-    let inn = skin(find(inner)?)?;
+    let out = skin_on_chart(find(outer)?)?;
+    let inn = skin_on_chart(find(inner)?)?;
     let z = out.f.normal;
     let height = out.d.dot(z);
     if !(proper(a)
@@ -129,6 +129,7 @@ fn body_cut(
         && height > t
         && out.d == z * height
         && out.d == inn.d
+        && out.v == inn.v
         && out.f.origin == inn.f.origin
         && out.f.x_axis == inn.f.x_axis
         && out.f.y_axis == -inn.f.y_axis
@@ -145,7 +146,7 @@ fn body_cut(
     if [PI + a.min, -a.min, a.max, PI - a.max]
         .into_iter()
         .any(|q| q * inn.r <= halo)
-        || [h.min, 1. - h.max, h.max - h.min]
+        || [h.min - out.v.min, out.v.max - h.max, h.max - h.min]
             .into_iter()
             .any(|q| q * height <= halo)
     {
@@ -168,9 +169,10 @@ fn faces(body: &BrepBodyV2, c: Cut, seam: Meridian) -> R<[[&Face; 2]; 2]> {
     for f in &body.faces {
         if let Surface3D::Plane { frame } = f.surface {
             let offset = (frame.origin - c.out.f.origin).dot(c.out.f.normal);
-            let level = usize::from(offset != 0.);
+            let ends = [c.out.v.min * c.height, c.out.v.max * c.height];
+            let level = usize::from(offset != ends[0]);
             if !(frame.normal == c.out.f.normal || frame.normal == -c.out.f.normal)
-                || offset != [0., c.height][level]
+                || offset != ends[level]
                 || f.inner_loops.len() != 1
                 || std::mem::replace(&mut caps[level], true)
             {
@@ -178,7 +180,7 @@ fn faces(body: &BrepBodyV2, c: Cut, seam: Meridian) -> R<[[&Face; 2]; 2]> {
             }
             continue;
         }
-        let s = skin(f)?;
+        let s = skin_on_chart(f)?;
         let radius = if s.r == c.out.r {
             0
         } else if s.r == c.inn.r {
@@ -195,7 +197,7 @@ fn faces(body: &BrepBodyV2, c: Cut, seam: Meridian) -> R<[[&Face; 2]; 2]> {
         };
         let expected = seam.frame([c.out, c.inn][radius]);
         if s.f != expected.f
-            || s.d != expected.d
+            || s.d != expected.d || s.v != expected.v
             || !f.inner_loops.is_empty()
             || skins[radius][half].replace(f).is_some()
         {
@@ -263,7 +265,7 @@ fn admit_reduced(
                 .ok_or_else(|| err("missing actual meridian on this tube chart"))?;
             let u = p[0];
             let forward = co.orientation == Orientation::Forward;
-            let window = skin(f)?.u;
+            let window = skin_on_chart(f)?.u;
             let s = if radius == 0 { 1. } else { -1. };
             let lower = u + s * c.a.min;
             let upper = u + s * c.a.max;
@@ -273,7 +275,9 @@ fn admit_reduced(
                 (false, true) => (upper, false),
                 _ => return Err(err("aperture endpoint is not owned by this half-chart")),
             };
-            if choices.next().is_some() || (p[1], q[1]) != if forward { (0., 1.) } else { (1., 0.) }
+            let v = c.out.v;
+            if choices.next().is_some()
+                || (p[1], q[1]) != if forward { (v.min, v.max) } else { (v.max, v.min) }
             {
                 return Err(err(
                     "tube chart did not retain its exact directed seam uses",
@@ -296,10 +300,12 @@ fn admit_reduced(
             return Err(err("expected original straight tube seam master"));
         };
         let frame = c.out.f;
-        let radial = frame.origin + frame.x_axis * [c.out.r, c.inn.r][radius];
+        let v = c.out.v;
+        let radial = frame.origin + frame.x_axis * [c.out.r, c.inn.r][radius] + c.out.d * v.min;
         if uses[1].coedge.edge != e.id
             || e.domain != UNIT
-            || end != start + c.out.d
+            || end != start + c.out.d * (v.max - v.min)
+            || end.distance(radial + c.out.d * (v.max - v.min)) > t
             || start.distance(radial) > t
             || vertices.get(&e.start) != Some(&start)
             || vertices.get(&e.end) != Some(&end)
@@ -381,9 +387,12 @@ fn split_reveal(b: &mut BrepBodyV2, i: usize, c: Cut, rail: &Rail) -> R<ArcSplit
     let Curve3D::Line { start, .. } = rail.edge.curve else {
         return Err(err("missing original seam master for the split vertex"));
     };
+    // The rail starts at the retained interval's first station, but the
+    // aperture station remains absolute on the original sweep chart.
+    let datum = start - c.out.d * c.out.v.min;
     b.vertices.push(Vertex {
         id: vertex.clone(),
-        position: start + c.out.d * [c.h.min, c.h.max][i % 2],
+        position: datum + c.out.d * [c.h.min, c.h.max][i % 2],
     });
     let arc = |angles| Curve3D::Arc {
         frame,
@@ -458,6 +467,7 @@ fn split_rail(
     high: &ArcSplit,
     r: usize,
     h: ParameterRange,
+    interval: ParameterRange,
 ) -> R<()> {
     let source = &rail.edge;
     let old = b
@@ -517,12 +527,12 @@ fn split_rail(
             upper.clone(),
         ];
         let mut uv = [
-            [u.u, 0.],
+            [u.u, interval.min],
             [u.u, h.min],
             [u.far, h.min],
             [u.far, h.max],
             [u.u, h.max],
-            [u.u, 1.],
+            [u.u, interval.max],
         ];
         let mut ids = [
             original.clone(),
@@ -625,8 +635,8 @@ fn build_seam(src: &BrepBodyV2, w: &Window) -> R<BrepBodyV2> {
     let oh = split_reveal(&mut b, 1, w.cut, &w.rails[0])?;
     let il = split_reveal(&mut b, 2, w.cut, &w.rails[1])?;
     let ih = split_reveal(&mut b, 3, w.cut, &w.rails[1])?;
-    split_rail(&mut b, &w.rails[0], &ol, &oh, 0, w.cut.h)?;
-    split_rail(&mut b, &w.rails[1], &il, &ih, 1, w.cut.h)?;
+    split_rail(&mut b, &w.rails[0], &ol, &oh, 0, w.cut.h, w.cut.out.v)?;
+    split_rail(&mut b, &w.rails[1], &il, &ih, 1, w.cut.h, w.cut.out.v)?;
     twins(&mut b)?;
     Ok(b)
 }
@@ -691,6 +701,11 @@ pub(super) fn opening(
 /// Recover the original tube from the retained endpoints/rims and replay
 /// the complete seam surgery; an ID prefix only dispatches this proof.
 pub(super) fn restore(b: &BrepBodyV2, t: f64) -> R<(BrepBodyV2, Cut)> {
+    let (src, window, _) = restore_owned(b, t)?;
+    Ok((src, window.cut))
+}
+
+fn restore_owned(b: &BrepBodyV2, t: f64) -> R<(BrepBodyV2, Window, Meridian)> {
     if !matches!(b.shells.as_slice(), [s] if s.kind == ShellKind::Outer) {
         return Err(err("expected one closed seam-window solid"));
     }
@@ -714,6 +729,8 @@ pub(super) fn restore(b: &BrepBodyV2, t: f64) -> R<(BrepBodyV2, Cut)> {
     };
     let a = rng(angle(arc_id(0))?.min, angle(positive_id(0))?.max);
     let mut src = b.clone();
+    let v = b.faces.iter().find_map(|f| skin_on_chart(f).ok().map(|s| s.v))
+        .ok_or_else(|| err("missing original restricted sleeve chart"))?;
     let mut h = None;
     let mut seam = None;
     let repairs = b
@@ -769,9 +786,9 @@ pub(super) fn restore(b: &BrepBodyV2, t: f64) -> R<(BrepBodyV2, Cut)> {
             }
             let reverse = old.orientation == Orientation::Reversed;
             old.pcurve = if reverse {
-                linuv([u, 1.], [u, 0.])
+                linuv([u, v.max], [u, v.min])
             } else {
-                linuv([u, 0.], [u, 1.])
+                linuv([u, v.min], [u, v.max])
             };
         }
     }
@@ -788,7 +805,7 @@ pub(super) fn restore(b: &BrepBodyV2, t: f64) -> R<(BrepBodyV2, Cut)> {
     let mut skins = src
         .faces
         .iter()
-        .filter_map(|f| skin(f).ok().map(|s| (&f.id, s.r)))
+        .filter_map(|f| skin_on_chart(f).ok().map(|s| (&f.id, s.r)))
         .collect::<Vec<_>>();
     skins.sort_by(|a, b| a.1.total_cmp(&b.1));
     let outer = skins
@@ -799,11 +816,12 @@ pub(super) fn restore(b: &BrepBodyV2, t: f64) -> R<(BrepBodyV2, Cut)> {
         .first()
         .ok_or_else(|| err("missing interior tube wall"))?
         .0;
+    let meridian = seam.ok_or_else(|| err("missing original tube meridian"))?;
     let w = admit_reduced(
         &src,
         outer,
         inner,
-        seam.ok_or_else(|| err("missing original tube meridian"))?,
+        meridian,
         a,
         h.ok_or_else(|| err("missing seam window height"))?,
         t,
@@ -828,7 +846,97 @@ pub(super) fn restore(b: &BrepBodyV2, t: f64) -> R<(BrepBodyV2, Cut)> {
             "seam opening does not reproduce its real finite tube boundaries",
         ));
     }
-    Ok((src, w.cut))
+    Ok((src, w, meridian))
+}
+
+/// Certified tube support is the untrimmed rational/analytic arc sweep;
+/// the material stock and its aperture each occupy a bounded axial subchart.
+fn z_levels(c: Cut) -> R<(ParameterRange, ParameterRange)> {
+    use crate::brep::v2::section_sweep::exact_mul;
+    if c.out.f.origin != Vec3::zero()
+        || c.out.f.normal != Vec3::unit_z()
+        || c.out.d != Vec3::new(0., 0., c.height)
+    {
+        return Err(err("axial slab requires a common Cartesian tube support frame"));
+    }
+    let z = |v| exact_mul(c.height, v)
+        .ok_or_else(|| err("tube station height is not exactly representable"));
+    Ok((rng(z(c.out.v.min)?, z(c.out.v.max)?), rng(z(c.h.min)?, z(c.h.max)?)))
+}
+
+pub(in crate::brep::v2::boolean) fn tube_span(b: &BrepBodyV2, t: f64) -> R<(f64, ParameterRange, ParameterRange)> {
+    let (_, w, _) = restore_owned(b, t)?;
+    let (active, removed) = z_levels(w.cut)?;
+    Ok((w.cut.out.r, active, removed))
+}
+
+/// Crop the *original* analytic tube on a station outside its opening,
+/// retaining the original arc frames and velocity. The post-cut chart
+/// interval is a subinterval of the same support, never a rounded
+/// normalization by the new length (e.g. 1/7 after a 1 m trim of 8 m).
+pub(in crate::brep::v2::boolean) fn sliced_tube(
+    stock: &BrepBodyV2, z: f64, keep_lower: bool, t: f64,
+) -> R<BrepBodyV2> {
+    let (mut src, w, meridian) = restore_owned(stock, t)?;
+    let c = w.cut;
+    let (active, _) = z_levels(c)?;
+    if !(active.min < z && z < active.max) {
+        return Err(err("tube cut station is outside its material support"));
+    }
+    let v = crate::brep::v2::section_sweep::exact_div(z, c.height)
+        .ok_or_else(|| err("cut station is not exactly representable in the original sweep chart"))?;
+    if (c.h.min..=c.h.max).contains(&v) {
+        return Err(err("axial plane meets the aperture and needs a trimmed annular section"));
+    }
+    let keep_aperture = if keep_lower { v > c.h.max } else { v < c.h.min };
+    let (old_v, old_z) = if keep_lower { (c.out.v.max, active.max) } else { (c.out.v.min, active.min) };
+    let mut walls = BTreeSet::new();
+    let mut caps = 0;
+    for f in &mut src.faces {
+        match &mut f.surface {
+            Surface3D::Plane { frame } if frame.origin.z == old_z => {
+                frame.origin.z = z;
+                caps += 1;
+            }
+            Surface3D::ExtrudedSurface { .. } => {
+                if keep_lower { f.domain.v.max = v; } else { f.domain.v.min = v; }
+                walls.insert(f.outer_loop.clone().ok_or_else(|| err("missing tube wall loop"))?);
+            }
+            _ => {}
+        }
+    }
+    if caps != 1 || walls.len() != 4 { return Err(err("ambiguous annular cap or sleeve owners")); }
+    let wall_uses: BTreeSet<_> = src.loops.iter().filter(|l| walls.contains(&l.id))
+        .flat_map(|l| l.coedges.iter().cloned()).collect();
+    for row in src.coedges.iter_mut().filter(|row| wall_uses.contains(&row.id)) {
+        let PCurve2D::Line { start, end, .. } = &mut row.pcurve else {
+            return Err(err("cropped natural sleeve pcurves must be linear"));
+        };
+        if start[1] == old_v { start[1] = v; }
+        if end[1] == old_v { end[1] = v; }
+    }
+    let mut points = 0;
+    for p in &mut src.vertices {
+        if p.position.z == old_z { p.position.z = z; points += 1; }
+    }
+    if points != 4 { return Err(err("annular cut needs four authored semicircle anchors")); }
+    let crop = |p: &mut Vec3| { if p.z == old_z { p.z = z; } };
+    for e in &mut src.edges {
+        match &mut e.curve {
+            Curve3D::Line { start, end } => { crop(start); crop(end); }
+            Curve3D::Arc { frame, .. } => crop(&mut frame.origin),
+            _ => return Err(err("cropped tube requires original straight rails and circular rims")),
+        }
+    }
+    validate::validate(&src, t)?;
+    if keep_aperture {
+        let admitted = admit_reduced(&src, &w.outer, &w.inner, meridian, c.a, c.h, t)?;
+        let opened = build_seam(&src, &admitted)?;
+        validate::validate(&opened, t)?;
+        Ok(opened)
+    } else {
+        Ok(src)
+    }
 }
 
 /// The native body already passed the seam certificate. Extract its actual

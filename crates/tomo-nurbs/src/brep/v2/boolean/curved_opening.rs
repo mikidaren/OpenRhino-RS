@@ -11,6 +11,7 @@ use tomo_geom::{Plane, Vec3};
 #[path = "curved_opening_seam.rs"]
 mod seam;
 pub(crate) use seam::candidate as seam_candidate;
+pub(super) use seam::{sliced_tube, tube_span};
 
 type R<T> = Result<T, BrepV2Error>;
 const TAG: &str = "radial-cut/";
@@ -71,8 +72,16 @@ struct Skin {
     r: f64,
     d: Vec3,
     u: ParameterRange,
+    v: ParameterRange,
 }
 fn skin(f: &Face) -> R<Skin> {
+    let skin = skin_on_chart(f)?;
+    if skin.v != UNIT {
+        return Err(err("expected a full circular sweep skin on [0,1]"));
+    }
+    Ok(skin)
+}
+fn skin_on_chart(f: &Face) -> R<Skin> {
     match &f.surface {
         Surface3D::ExtrudedSurface {
             profile:
@@ -83,7 +92,7 @@ fn skin(f: &Face) -> R<Skin> {
                 },
             displacement,
         } if f.domain.u == *angles
-            && f.domain.v == UNIT
+            && proper(f.domain.v) && f.domain.v.min >= 0. && f.domain.v.max <= 1.
             && f.orientation == Orientation::Forward
             && proper(*angles) =>
         {
@@ -92,6 +101,7 @@ fn skin(f: &Face) -> R<Skin> {
                 r: *radius,
                 d: *displacement,
                 u: *angles,
+                v: f.domain.v,
             })
         }
         _ => Err(err(
