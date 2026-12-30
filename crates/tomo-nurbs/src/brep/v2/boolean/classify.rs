@@ -700,6 +700,10 @@ fn uv_side(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> R<Ordering> {
         .map(|s| s.sign())
 }
 
+pub(super) fn certify_cardinal_rail_box(body: &BrepBodyV2, tolerance: f64) -> R<()> {
+    cardinal_cutter_supports(body, tolerance).map(drop)
+}
+
 fn cardinal_cutter_supports(
     body: &BrepBodyV2,
     tolerance: f64,

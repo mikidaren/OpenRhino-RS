@@ -27,7 +27,7 @@ The Rust tests generate stock and cutter dimensions from frozen independent Spli
 
 The coplanar baseline consists of 39 newly constructed solids, 9 unchanged/separated identity outcomes and 6 mathematically empty results. The chain is also reported stage-by-stage: 89 attempted Boolean stages, 88 successful mass/topology checks; the only failing task stopped at its fourth stage, not a successful full sequence.
 
-Independent OCCT 7.8.1.1 (OCP) was available on the test host. The independent three-axis holdout had 48/48 agreements; maximum native/OCCT deviations in SI: 1.07e-14 m³, 1.43e-14 m², 1.39e-15 m in centroid. The planar categories provided 144 OCCT-checked ground truths and 142 actual native agreements; the largest native/OCCT surface-area difference was 1.873e-8 m² on a shallow wedge. Independent 65-digit decimal closed-form integration agrees with the analytic oracle there to 9e-14 m². The chain, survey and thin baseline provided 197 analytically verifiable states and 166 native successful states. See the reproducible comparator for per-category results. These counts are not extrapolations to all geometry. 
+Independent OCCT 7.8.1.1 (OCP) was available on the test host. The independent three-axis holdout had 48/48 agreements; maximum native/OCCT deviations in SI: 1.07e-14 m³, 1.43e-14 m², 1.39e-15 m in centroid. The planar categories provided 144 OCCT-checked ground truths and 142 actual native agreements; the largest native/OCCT surface-area difference was 1.873e-8 m² on a shallow wedge. Independent 65-digit decimal closed-form integration agrees with the analytic oracle there to 9e-14 m². The chain, survey and thin baseline provided 197 analytically verifiable states and 166 native successful states. See the reproducible comparator for per-category results. These counts are not extrapolations to all geometry.
 
 
 ## First repair wave (same frozen 474 samples; candidate component runs)
@@ -78,3 +78,11 @@ counts are zero in these component runs.
   `python crates/tomo-nurbs/tests/kernel_blind_boolean/curved_occt.py blind.log`
   on exported oracle rows. The curved oracle additionally uses independent
   adaptive numerical integration for angled sections.
+
+### Through-wall arch follow-up
+
+All 12 original through-arch seeds now produce one closed exact B-Rep (previously 0/12). The finite tool is a verified line/arc sweep crossing both whole stock supports. The Boolean grafts two actual inner cap rings and analytic reveals without replacing the host's outer rails, faces, or persistent IDs. Partial, exterior-touching and off-wall cutters do not get misclassified as a through opening.
+
+The original failure-corpus command sequence is now a required success. Native preview, atomic commit, cold reopen and Undo/Redo are checked. Strictly separated solids can run downstream Boolean against the curved reveal; overlapping enclosures do not certify separation. The curved OCCT comparator independently validates closure, Euler characteristic, volume, area and centroid. AP214/AP242 are still a separate interchange limit: the current exact STEP profile rejects this one-swept-face arched void rather than approximating or exporting an unsupported body.
+
+After the arch follow-up, the same frozen 474-case denominator is 447 accepted (94.30%), 336 newly constructed exact B-Reps, 57 identity, 54 empty, 27 controlled refusal (5.70%), zero invalid output and zero Panic. Four of the 18 original corpus entries remain open; 14 are fixed. Curved-only accepted is 132/156, with 36 new exact solids. The 24 remaining oblique-cylinder cases require exact rational chart closure and are not treated as successful.
