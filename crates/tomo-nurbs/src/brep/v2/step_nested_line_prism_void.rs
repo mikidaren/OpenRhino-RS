@@ -39,7 +39,49 @@ pub(super) fn certify_native(body: &BrepBodyV2) -> R<(usize, usize)> {
     Ok(ids)
 }
 
-fn owned_shell(d: &Data, shell: &RawBoxShell) -> R<()> {
+pub(super) fn restore_nested_annular(body: &mut BrepBodyV2, cavity: &ShellId) -> R<()> {
+    void_orientation::orient_nested_prism_void(body, cavity)?;
+    certify_native(body).map(|_| ())
+}
+
+fn source_line(d: &Data, geom: u64, explicit: bool, endpoints: [Vec3; 2]) -> R<u64> {
+    if !explicit {
+        return Ok(geom);
+    }
+    let curve = d.args(geom, "SURFACE_CURVE", 4)?;
+    let ([p, q], line) = trimmed_line_refs(d, curve[1].id()?)?;
+    check(
+        [
+            model_triple(d, p, "CARTESIAN_POINT")?,
+            model_triple(d, q, "CARTESIAN_POINT")?,
+        ] == endpoints,
+        "explicit sealed prism model trim must retain both owned source endpoints",
+    )?;
+    let pcs = curve[2].refs()?;
+    check(
+        pcs.len() == 2 && curve[3].atom()? == ".CURVE_3D.",
+        "sealed prism rail needs one 3D master and two directed chart uses",
+    )?;
+    for i in pcs {
+        let pc = d.args(i, "PCURVE", 3)?;
+        let item = parametric_item(d, pc[2].id()?)?;
+        let uv = d.args(item, "B_SPLINE_CURVE_WITH_KNOTS", 9)?;
+        for point in uv[2].refs()? {
+            for coordinate in d.args(point, "CARTESIAN_POINT", 2)?[1].list()? {
+                model_real(coordinate)?;
+            }
+        }
+        for knot in uv[7].list()? {
+            model_real(knot)?;
+        }
+    }
+    // The explicit reader proves the actual chart owners, orientations and
+    // finite unit spans. This ingress pass retains the raw source numbers
+    // before that directed construction instead of hiding decimal losses.
+    Ok(line)
+}
+
+fn owned_shell(d: &Data, shell: &RawBoxShell, explicit: bool) -> R<()> {
     let points = shell
         .vertices
         .iter()
@@ -50,16 +92,17 @@ fn owned_shell(d: &Data, shell: &RawBoxShell) -> R<()> {
         .collect::<R<BTreeMap<_, _>>>()?;
     for &i in shell.edges.keys() {
         let edge = d.args(i, "EDGE_CURVE", 5)?;
-        let line = d.args(edge[3].id()?, "LINE", 3)?;
+        let endpoints = [points[&edge[1].id()?], points[&edge[2].id()?]];
+        let master = source_line(d, edge[3].id()?, explicit, endpoints)?;
+        let line = d.args(master, "LINE", 3)?;
         let anchor = model_triple(d, line[1].id()?, "CARTESIAN_POINT")?;
         let vector = d.args(line[2].id()?, "VECTOR", 3)?;
         let ratios = model_triple(d, vector[1].id()?, "DIRECTION")?;
         let dir = ratios.normalize();
-        let [start, end] = [points[&edge[1].id()?], points[&edge[2].id()?]];
         check(
             model_real(&vector[2])? > 0.
                 && dir.length() > 0.
-                && [start, end]
+                && endpoints
                     .into_iter()
                     .all(|v| planar_source_vertex_on_line(v, anchor, ratios, dir, 1.)),
             "sealed prism rail vertices do not belong to the source LINE",
@@ -108,8 +151,8 @@ pub(super) fn certify_raw(d: &Data, plan: &SealedVoidPlan, scale: f64) -> R<()> 
         scale == 1.,
         "sealed planar prism exchange requires metre units",
     )?;
-    owned_shell(d, &plan.outer)?;
-    owned_shell(d, &plan.void_element)
+    owned_shell(d, &plan.outer, plan.explicit_charts)?;
+    owned_shell(d, &plan.void_element, plan.explicit_charts)
 }
 
 #[cfg(test)]
@@ -184,6 +227,106 @@ mod tests {
             }
             body.shells.swap(0, 1);
         }
+    }
+
+    fn sealed_from_authored_profile() -> BrepBodyV2 {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../corpus/failures/kernel/shell-perforated-sealed.json"
+        ))
+        .unwrap();
+        let mut session = KernelSessionV2::new("authored-sealed-prism-step").unwrap();
+        for item in fixture["commands"].as_array().unwrap() {
+            session
+                .execute(serde_json::from_value(item.clone()).unwrap())
+                .unwrap();
+        }
+        session.body(&EntityIdV2("stock".into())).unwrap().clone()
+    }
+
+    #[test]
+    fn authored_sealed_annular_step_keeps_both_shells_directed_charts_bit_for_bit() {
+        let body = sealed_from_authored_profile();
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            let step = write_step(&body, schema).unwrap();
+            assert!(step.contains("BREP_WITH_VOIDS") && step.contains("ORIENTED_CLOSED_SHELL"));
+            assert!(step.contains("TOMO3D cardinal planar UV") && step.contains("PCURVE"));
+            assert!(!step.contains("FACETED_BREP"));
+            assert_eq!(step.matches("FACE_BOUND(").count(), 4);
+            assert_eq!(step.matches("PCURVE(").count(), 2 * body.edges.len());
+            let cold = read_step(&step).unwrap();
+            assert_eq!(cold, body);
+            assert_eq!(write_step(&cold, schema).unwrap(), step);
+        }
+    }
+
+    #[test]
+    fn authored_sealed_annular_step_rejects_cross_shell_chart_and_lost_source_digits() {
+        let step = write_step(&sealed_from_authored_profile(), StepSchema::Ap242).unwrap();
+        let data = parse(&step).unwrap();
+        let solid = data.unique("BREP_WITH_VOIDS").unwrap();
+        let plan =
+            super::super::sealed_box_void_plan::certify_source_plan(&data, solid, 1.).unwrap();
+        assert!(plan.explicit_charts);
+        let support = |face| {
+            data.args(face, "ADVANCED_FACE", 4).unwrap()[2]
+                .id()
+                .unwrap()
+        };
+        let outer: BTreeSet<_> = plan.outer.faces.iter().map(|&f| support(f)).collect();
+        let cavity = support(plan.void_element.faces[0]);
+        let (pc, row) = data
+            .0
+            .iter()
+            .find_map(|(&id, v)| {
+                let a = v.args("PCURVE", 3).ok()?;
+                outer.contains(&a[1].id().ok()?).then_some((id, a))
+            })
+            .unwrap();
+        let repr = row[2].id().unwrap();
+        let old = step
+            .lines()
+            .find(|l| l.starts_with(&format!("#{pc}=PCURVE(")))
+            .unwrap();
+        let changed = format!("#{pc}=PCURVE('',#{cavity},#{repr});");
+        assert!(read_step(&step.replace(old, &changed)).is_err());
+
+        let mut targets = data
+            .0
+            .values()
+            .filter_map(|v| v.args("PCURVE", 3).ok())
+            .flat_map(|v| {
+                let item = parametric_item(&data, v[2].id().unwrap()).unwrap();
+                data.args(item, "B_SPLINE_CURVE_WITH_KNOTS", 9).unwrap()[2]
+                    .refs()
+                    .unwrap()
+            });
+        let (point, mut coords, index) = targets
+            .find_map(|id| {
+                let a = data.args(id, "CARTESIAN_POINT", 2).unwrap()[1]
+                    .list()
+                    .unwrap();
+                let index = a
+                    .iter()
+                    .position(|v| v.real().is_ok_and(|x| x.abs() >= 0.5))?;
+                let coords = a
+                    .iter()
+                    .map(|v| v.atom().unwrap().to_string())
+                    .collect::<Vec<_>>();
+                Some((id, coords, index))
+            })
+            .unwrap();
+        assert!(!coords[index].contains(['E', 'e']));
+        if !coords[index].contains('.') {
+            coords[index].push('.');
+        }
+        coords[index].push_str("000000000000000000000000000001");
+        let old = step
+            .lines()
+            .find(|l| l.starts_with(&format!("#{point}=CARTESIAN_POINT(")))
+            .unwrap();
+        let changed = format!("#{point}=CARTESIAN_POINT('',({}));", coords.join(","));
+        let e = read_step(&step.replace(old, &changed)).unwrap_err();
+        assert!(e.to_string().contains("discard decimal precision"), "{e}");
     }
 
     #[test]

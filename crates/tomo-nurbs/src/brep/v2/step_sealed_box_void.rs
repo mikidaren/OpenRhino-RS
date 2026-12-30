@@ -30,9 +30,18 @@ pub(super) struct SealedVoidPlan {
     pub wrapper: u64,
     pub outer: RawBoxShell,
     pub void_element: RawBoxShell,
+    pub explicit_charts: bool,
 }
 
-fn box_shell(d: &Data, shell: u64, u_outer: bool, convex: bool, nested: bool) -> R<RawBoxShell> {
+fn box_shell(
+    d: &Data,
+    shell: u64,
+    u_outer: bool,
+    profile: SealedVoidProfile,
+    explicit_charts: bool,
+) -> R<RawBoxShell> {
+    let convex = profile == SealedVoidProfile::Convex;
+    let nested = profile == SealedVoidProfile::NestedLinePrism;
     let a = d.args(shell, "CLOSED_SHELL", 2)?;
     a[0].string()?;
     let faces = a[1].refs()?;
@@ -116,7 +125,11 @@ fn box_shell(d: &Data, shell: u64, u_outer: bool, convex: bool, nested: bool) ->
                 let ei = use_[3].id()?;
                 let sense = use_[4].sense()?;
                 let curve = d.args(ei, "EDGE_CURVE", 5)?;
-                d.args(curve[3].id()?, "LINE", 3)?;
+                if explicit_charts {
+                    d.args(curve[3].id()?, "SURFACE_CURVE", 4)?;
+                } else {
+                    d.args(curve[3].id()?, "LINE", 3)?;
+                }
                 curve[4].sense()?;
                 let (p, q) = (curve[1].id()?, curve[2].id()?);
                 check(p != q, "sealed box edge has identical endpoint references")?;
@@ -239,8 +252,15 @@ fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
     } else {
         SealedVoidProfile::Rectangular
     };
-    let outer = box_shell(d, outer_id, u_outer, convex, nested)?;
-    let void_element = box_shell(d, inner_id, false, convex, nested)?;
+    let explicit_charts = if nested {
+        let mut faces = d.args(outer_id, "CLOSED_SHELL", 2)?[1].refs()?;
+        faces.extend(d.args(inner_id, "CLOSED_SHELL", 2)?[1].refs()?);
+        charted_solid::annular_source_hint(d, &faces)?
+    } else {
+        false
+    };
+    let outer = box_shell(d, outer_id, u_outer, profile, explicit_charts)?;
+    let void_element = box_shell(d, inner_id, false, profile, explicit_charts)?;
     let oa = outer.faces.iter().copied().collect::<BTreeSet<_>>();
     let va = void_element.faces.iter().copied().collect::<BTreeSet<_>>();
     check(oa.is_disjoint(&va), "face owned by both sealed box shells")?;
@@ -322,6 +342,7 @@ fn ownership_plan(d: &Data, solid: u64) -> R<SealedVoidPlan> {
         wrapper: *wrapper,
         outer,
         void_element,
+        explicit_charts,
     })
 }
 

@@ -124,6 +124,22 @@ pub(super) fn read_step_data(d: Data) -> R<BrepBodyV2> {
         a[1].id()?
     };
     let shell = d.args(shell_id, shell_kind, 2)?;
+    if let Some(plan) = sealed_plan.as_ref().filter(|plan| plan.explicit_charts) {
+        let placement = certify_single_representation_scoped(
+            &d,
+            scale,
+            rep_kind,
+            false,
+            Some(plan.solid),
+        )?;
+        return charted_solid::read_annular_void(
+            &d,
+            scale,
+            plan,
+            BodyId(name(&a[0], solid)?),
+            placement,
+        );
+    }
     if !open && !sealed_box && charted_solid::source_candidate(&d, shell)? {
         check(!cardinal_mm,"whole-mm portal must use the ordinary native solid reader")?;
         let placement = certify_single_representation(&d, scale, rep_kind, false)?;
@@ -764,8 +780,7 @@ pub(super) fn read_step_data(d: Data) -> R<BrepBodyV2> {
         use sealed_box_void_plan::SealedVoidProfile;
         match profile {
             SealedVoidProfile::NestedLinePrism => {
-                void_orientation::orient_nested_prism_void(&mut body, &id)?;
-                nested_line_prism_void::certify_native(&body)?;
+                nested_line_prism_void::restore_nested_annular(&mut body, &id)?;
             }
             SealedVoidProfile::Convex => {
                 void_orientation::orient_planar_void(&mut body, &id, true)?;
