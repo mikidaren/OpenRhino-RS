@@ -1,6 +1,8 @@
 //! Exact, side-effect-free evaluation of a selected solid node; baking is a
 //! separate atomic KernelSession command. Body IDs come from the document,
 //! not display labels, graph-local node IDs, or random IDs.
+#[path = "brep_v2_curved_wall.rs"]
+mod curved_wall;
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
     math::editable_literal_pin, Evaluator,
@@ -1939,6 +1941,7 @@ impl Resolution<'_> {
             transform,
         };
         let mut body = match n.kind.as_str() {
+            "arch.curved_wall_opening" => curved_wall::evaluate(self, n, id)?,
             "solid.boolean_union" | "solid.boolean_difference" | "solid.boolean_intersection" => {
                 let a = self.operand_body(n, "a")?;
                 let b = self.operand_body(n, "b")?;

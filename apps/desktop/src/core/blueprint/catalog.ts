@@ -1165,6 +1165,22 @@ export function buildCatalog(): NodeSpec[] {
       ],
     ),
     spec(
+      "arch.curved_wall_opening", "Curved Wall Opening", "Solid", true,
+      "Exact annular-sector wall with one radial through-opening. Angles are radians from +X; sill and head are heights above the wall base.",
+      [
+        inp("radius", "Float", fv(5)),
+        inp("thickness", "Float", fv(1)),
+        inp("height", "Float", fv(8)),
+        inp("wall_angle_rad", "Float", fv(Math.PI / 2)),
+        inp("opening_start_rad", "Float", fv(0.3)),
+        inp("opening_end_rad", "Float", fv(0.8)),
+        inp("sill", "Float", fv(2)),
+        inp("head", "Float", fv(6)),
+        inp("origin", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
       "arch.wall_openings", "Arch Wall Openings", "Solid", true,
       "Pure node creating a wall with rectangular door/window cutouts (tomo_geom::make_wall_with_openings). openings_csv is semicolon-separated x,z,w,h tuples; empty means a solid wall.",
       [
