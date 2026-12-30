@@ -5,7 +5,7 @@ use super::*;
 mod attributed;
 #[path = "local_dxf_text.rs"]
 mod local_text;
-pub use local_text::{decode_local_dxf,LocalDxfText};
+pub use local_text::{decode_local_dxf,decode_local_dxf_evidence,LocalDxfText,LocalDxfEvidence,DxfTextEncodingEvidence};
 use local_text::strict_dxf_text;
 #[path = "exact_dxf_affine.rs"]
 mod dxfinsert;
@@ -1034,6 +1034,15 @@ pub fn inspect_exact_dxf_source_pages_local(
     Ok((geometry,labels))
 }
 
+/// Explicit source-only geometry and per-label encoding evidence; never an
+/// import candidate, even if all independent geometry rows are certifiable.
+pub fn inspect_exact_dxf_source_pages_evidence(
+    source:&LocalDxfEvidence<'_>, policy:ExactDxfUnitPolicy, include_ordinary_attributed:bool
+) -> P<(ExactDxfProfileReport,label_locator::DxfLabelLocatorPage)> {
+    let (geometry,mut labels)=inspect_exact_dxf_source_pages_local(source.source(),policy,include_ordinary_attributed)?;
+    for row in &mut labels.rows { source.mark(row); }
+    Ok((geometry,labels))
+}
 pub fn inspect_exact_dxf_geometry_local(source:&LocalDxfText<'_>,policy:ExactDxfUnitPolicy)->P<ExactDxfProfileReport>{
     inspect_profile_impl(source,policy,false,&[],false).map(|(report,_)|report)
 }

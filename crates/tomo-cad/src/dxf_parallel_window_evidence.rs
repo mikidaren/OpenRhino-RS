@@ -303,7 +303,7 @@ impl<'a> LabelIndex<'a> {
             .iter()
             .enumerate()
             .filter(|(_, l)| {
-                l.anchor_m.iter().all(|x| x.is_finite()) && annotation(&l.display_text)
+                l.semantic_text_certified() && l.anchor_m.iter().all(|x| x.is_finite()) && annotation(&l.display_text)
             })
             .map(|(i, _)| i)
             .collect();
@@ -541,6 +541,7 @@ mod tests {
             occurrence_path: vec![],
             raw_text: text.to_owned(),
             display_text: text.to_owned(),
+            text_encoding: None,
             anchor_m: p,
         }
     }

@@ -19,6 +19,8 @@ pub struct DxfLabelLocator {
     pub effective_layer: String,
     pub block_name: Option<String>,
     pub raw_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_encoding: Option<DxfTextEncodingEvidence>,
     pub display_text: Option<String>,
     pub attribute_tag: Option<String>,
     pub attribute_binding: Option<&'static str>,
@@ -336,6 +338,7 @@ impl LocatorReader<'_, '_> {
                 .as_ref()
                 .map(|s| crate::model::dxf_display_text(s, kind == "MTEXT")),
             raw_text: text,
+            text_encoding:None,
             attribute_tag: matches!(kind, "ATTRIB" | "ATTDEF")
                 .then(|| scalar(f, 2).ok().flatten().and_then(decoded_name))
                 .flatten(),
@@ -506,6 +509,22 @@ pub fn inspect_dxf_label_locators_local(
         return Err(ExactDxfProfileError::Limit);
     }
     collect_dxf_label_locators(source, policy, offset, limit)
+}
+
+/// Source-only label inspection with explicit local encoding evidence.
+pub fn inspect_dxf_label_locators_evidence(
+    source:&LocalDxfEvidence<'_>,policy:ExactDxfUnitPolicy,offset:usize,limit:usize,
+)->P<DxfLabelLocatorPage>{
+    let mut result=inspect_dxf_label_locators_local(source.source(),policy,offset,limit)?;
+    for row in &mut result.rows { source.mark(row); }
+    Ok(result)
+}
+pub fn collect_all_dxf_label_locators_evidence(
+    source:&LocalDxfEvidence<'_>,policy:ExactDxfUnitPolicy,
+)->P<DxfLabelLocatorPage>{
+    let mut result=collect_all_dxf_label_locators_local(source.source(),policy)?;
+    for row in &mut result.rows { source.mark(row); }
+    Ok(result)
 }
 
 /// Collect every admitted locator in one bounded native traversal, for a

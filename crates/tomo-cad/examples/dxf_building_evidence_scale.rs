@@ -58,6 +58,7 @@ impl Drawing {
             occurrence_path: Vec::new(),
             raw_text: label.clone(),
             display_text: label,
+            text_encoding:None,
             anchor_m,
         });
     }

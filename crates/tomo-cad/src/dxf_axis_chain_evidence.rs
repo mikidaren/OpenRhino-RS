@@ -259,7 +259,7 @@ fn labeled_lines(
     let names: Vec<_> = labels
         .iter()
         .map(|label| {
-            finite(label.anchor_m)
+            (label.semantic_text_certified() && finite(label.anchor_m))
                 .then(|| axis_name(&label.display_text))
                 .flatten()
         })
@@ -1014,6 +1014,7 @@ mod tests {
                 occurrence_path: vec![],
                 raw_text: name.into(),
                 display_text: name.into(),
+                text_encoding: None,
                 anchor_m: center_m,
             });
         }
