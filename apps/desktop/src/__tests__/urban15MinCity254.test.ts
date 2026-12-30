@@ -1,3 +1,4 @@
+import { expectPluginCard } from "./pluginCardProbe";
 import { expectPluginMesh } from "./pluginCommandProbe";
 import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error -- Vite ?raw import
@@ -300,8 +301,8 @@ describe("16th Showcase ShowcaseFifteenMinDistrict & removed UI wiring", () => {
     expect(String(rawPluginCommandsSource)).not.toContain("ShowcaseFifteenMinDistrict");
     expect(String(rawPluginCommandsSource)).not.toContain("fifteen_min_district");
   });
-  it("PluginManagerModal wires urban-15min-city but not the removed fifteen-min showcase card", () => {
-    expect(String(rawModalSource)).toContain("urban-15min-city");
+  it("PluginManagerModal wires urban-15min-city but not the removed fifteen-min showcase card", async () => {
+    await expectPluginCard("urban-15min-city", ["TodMasterplan", "TransitCorridor"]);
     expect(String(rawModalSource)).not.toContain("plugin-card-load-fifteen-min-showcase");
     expect(String(rawModalSource)).not.toContain("fifteen_min_district");
   });

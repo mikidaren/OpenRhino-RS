@@ -1,16 +1,16 @@
-import type { PluginCommandHandler } from "../sdk";
+import { study } from "../study";
 
-export const commands: Record<string, PluginCommandHandler> = {
-  async UnaAnalyze({ optNum, host: { finishCreatedMesh, log } }) {
+export const commands = {
+  UnaAnalyze: study({ Width: 240, Depth: 200, Nx: 9, Ny: 8, Radius: null, Beta: 2 }, async ({ optNum, host: { finishCreatedMesh, log } }, defaults) => {
     const mit = await import("../mitUnaPlugin");
-    const width = optNum(["Width"], 240);
-    const depth = optNum(["Depth"], 200);
-    const nx = Math.trunc(optNum(["Nx", "NX"], 9));
-    const ny = Math.trunc(optNum(["Ny", "NY"], 8));
+    const width = optNum(["Width"], defaults.Width);
+    const depth = optNum(["Depth"], defaults.Depth);
+    const nx = Math.trunc(optNum(["Nx", "NX"], defaults.Nx));
+    const ny = Math.trunc(optNum(["Ny", "NY"], defaults.Ny));
     const network = mit.unaGridNetwork(nx, ny, { width, depth });
     const summary = mit.analyzeUnaNetwork(network, {
       radius: optNum(["Radius"], Math.hypot(width, depth)),
-      beta: optNum(["Beta"], 2),
+      beta: optNum(["Beta"], defaults.Beta),
     });
     finishCreatedMesh(
       mit.unaHeatmapMesh(network, summary.gravity, { nx, ny, name: "UNA Gravity Heatmap" }),
@@ -22,19 +22,19 @@ export const commands: Record<string, PluginCommandHandler> = {
         `mean betweenness ${summary.meanBetweenness.toFixed(3)} — gravity heatmap added to the scene.`,
     );
     return true;
-  },
-  async OptimizeCluster({ optNum, host: { finishCreatedMesh, log } }) {
+  }),
+  OptimizeCluster: study({ Width: 240, Depth: 200, Far: 2.5, Candidates: 8, Seed: 42 }, async ({ optNum, host: { finishCreatedMesh, log } }, defaults) => {
     const mit = await import("../mitUnaPlugin");
-    const width = optNum(["Width"], 240);
-    const depth = optNum(["Depth"], 200);
+    const width = optNum(["Width"], defaults.Width);
+    const depth = optNum(["Depth"], defaults.Depth);
     /* Q-25B: Pareto sweep over street-spacing configurations; the
        balanced knee candidate's cluster + heatmap enter the scene. */
     const pareto = mit.optimizeCommercialClusterPareto(
       width,
       depth,
-      optNum(["Far", "TargetFar", "TargetFAR"], 2.5),
-      Math.trunc(optNum(["Candidates", "NumCandidates"], 8)),
-      Math.trunc(optNum(["Seed"], 42)),
+      optNum(["Far", "TargetFar", "TargetFAR"], defaults.Far),
+      Math.trunc(optNum(["Candidates", "NumCandidates"], defaults.Candidates)),
+      Math.trunc(optNum(["Seed"], defaults.Seed)),
     );
     const recommended = pareto.candidates[pareto.recommendedIndex];
     finishCreatedMesh(pareto.bestCluster.mesh, "Optimized Commercial Cluster");
@@ -47,21 +47,21 @@ export const commands: Record<string, PluginCommandHandler> = {
         `achieved FAR ${pareto.bestCluster.achievedFar.toFixed(2)}.`,
     );
     return true;
-  },
-  async CommercialCluster({ optNum, host: { finishCreatedMesh, log } }) {
+  }),
+  CommercialCluster: study({ Width: 240, Depth: 200, Nx: 9, Ny: 8, Anchors: 4, Far: 2.5, Beta: 1 }, async ({ optNum, host: { finishCreatedMesh, log } }, defaults) => {
     const mit = await import("../mitUnaPlugin");
-    const width = optNum(["Width"], 240);
-    const depth = optNum(["Depth"], 200);
-    const nx = Math.trunc(optNum(["Nx", "NX"], 9));
-    const ny = Math.trunc(optNum(["Ny", "NY"], 8));
+    const width = optNum(["Width"], defaults.Width);
+    const depth = optNum(["Depth"], defaults.Depth);
+    const nx = Math.trunc(optNum(["Nx", "NX"], defaults.Nx));
+    const ny = Math.trunc(optNum(["Ny", "NY"], defaults.Ny));
     const result = mit.generateCommercialCluster({
       width,
       depth,
       nx,
       ny,
-      anchorCount: Math.trunc(optNum(["Anchors", "AnchorCount"], 4)),
-      targetFar: optNum(["Far", "TargetFar", "TargetFAR"], 2.5),
-      beta: optNum(["Beta"], 1),
+      anchorCount: Math.trunc(optNum(["Anchors", "AnchorCount"], defaults.Anchors)),
+      targetFar: optNum(["Far", "TargetFar", "TargetFAR"], defaults.Far),
+      beta: optNum(["Beta"], defaults.Beta),
     });
     finishCreatedMesh(result.mesh, "Commercial Cluster");
     finishCreatedMesh(result.heatmapMesh, "Commercial Cluster Heatmap");
@@ -71,5 +71,5 @@ export const commands: Record<string, PluginCommandHandler> = {
         `achieved FAR ${result.achievedFar.toFixed(2)} (target ${result.targetFar.toFixed(2)}).`,
     );
     return true;
-  },
+  }),
 };

@@ -1,14 +1,14 @@
-import type { PluginCommandHandler } from "../sdk";
+import { study } from "../study";
 
-export const commands: Record<string, PluginCommandHandler> = {
-  async SocialForceCrowd({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }) {
+export const commands = {
+  SocialForceCrowd: study({ HallW: 42, HallD: 30, Agents: 600, ExitWidth: 3.2, Steps: 480 }, async ({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }, defaults) => {
     const cps = await import("../crowdPedsimPlugin");
     const r = cps.computeSocialForceCrowd({
-      hallW: optNum(["HallW", "Width"], 42),
-      hallD: optNum(["HallD", "Depth"], 30),
-      agentCount: Math.trunc(optNum(["Agents", "AgentCount"], 600)),
-      exitWidth: optNum(["ExitWidth"], 3.2),
-      steps: Math.trunc(optNum(["Steps"], 480)),
+      hallW: optNum(["HallW", "Width"], defaults.HallW),
+      hallD: optNum(["HallD", "Depth"], defaults.HallD),
+      agentCount: Math.trunc(optNum(["Agents", "AgentCount"], defaults.Agents)),
+      exitWidth: optNum(["ExitWidth"], defaults.ExitWidth),
+      steps: Math.trunc(optNum(["Steps"], defaults.Steps)),
     });
     finishCreatedMesh(r.heatmapMesh, "Social Force Crowd Density Heatmap");
     for (const curve of r.trajectories) finishCreatedCurve(curve, curve.name || "Agent Trajectory");
@@ -19,15 +19,15 @@ export const commands: Record<string, PluginCommandHandler> = {
         `— density heatmap and agent trajectories added to the scene.`,
     );
     return true;
-  },
-  async FruinLosAudit({ optNum, host: { log } }) {
+  }),
+  FruinLosAudit: study({ Occupants: 2400, CorridorWidth: 4.2, ExitCount: 6, ExitWidth: 1.8, ConcourseArea: 3600 }, async ({ optNum, host: { log } }, defaults) => {
     const cps = await import("../crowdPedsimPlugin");
     const r = cps.computeFruinLosAudit({
-      occupants: Math.trunc(optNum(["Occupants"], 2400)),
-      corridorWidthM: optNum(["CorridorWidth", "CorridorWidthM"], 4.2),
-      exitCount: Math.trunc(optNum(["ExitCount", "Exits"], 6)),
-      exitWidthM: optNum(["ExitWidth", "ExitWidthM"], 1.8),
-      concourseAreaM2: optNum(["ConcourseArea", "ConcourseAreaM2"], 3600),
+      occupants: Math.trunc(optNum(["Occupants"], defaults.Occupants)),
+      corridorWidthM: optNum(["CorridorWidth", "CorridorWidthM"], defaults.CorridorWidth),
+      exitCount: Math.trunc(optNum(["ExitCount", "Exits"], defaults.ExitCount)),
+      exitWidthM: optNum(["ExitWidth", "ExitWidthM"], defaults.ExitWidth),
+      concourseAreaM2: optNum(["ConcourseArea", "ConcourseAreaM2"], defaults.ConcourseArea),
     });
     log(
       "result",
@@ -35,15 +35,15 @@ export const commands: Record<string, PluginCommandHandler> = {
         `clearanceTimeMin ${r.clearanceTimeMin.toFixed(1)}, Fruin LOS ${r.fruinLosCode}, NFPA 130 compliant ${r.nfpa130Compliant}.`,
     );
     return true;
-  },
-  async TransitConcourse({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }) {
+  }),
+  TransitConcourse: study({ Length: 120, Width: 48, Height: 9, Gates: 12, Agents: 900 }, async ({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }, defaults) => {
     const cps = await import("../crowdPedsimPlugin");
     const r = cps.generateTransitConcourseHub({
-      length: optNum(["Length"], 120),
-      width: optNum(["Width"], 48),
-      height: optNum(["Height"], 9),
-      gateCount: Math.trunc(optNum(["Gates", "GateCount"], 12)),
-      agentCount: Math.trunc(optNum(["Agents", "AgentCount"], 900)),
+      length: optNum(["Length"], defaults.Length),
+      width: optNum(["Width"], defaults.Width),
+      height: optNum(["Height"], defaults.Height),
+      gateCount: Math.trunc(optNum(["Gates", "GateCount"], defaults.Gates)),
+      agentCount: Math.trunc(optNum(["Agents", "AgentCount"], defaults.Agents)),
     });
     finishCreatedMesh(r.mesh, "Transit Concourse Hub");
     finishCreatedMesh(r.heatmapMesh, "Transit Concourse Density Heatmap");
@@ -54,15 +54,15 @@ export const commands: Record<string, PluginCommandHandler> = {
         `Fruin LOS ${r.fruinLosGrade} — concourse, heatmap and trajectories added to the scene.`,
     );
     return true;
-  },
-  async StadiumVomitory({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }) {
+  }),
+  StadiumVomitory: study({ OuterRadius: 90, InnerRadius: 42, Tiers: 3, Vomitories: 16, Occupants: 6000 }, async ({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }, defaults) => {
     const cps = await import("../crowdPedsimPlugin");
     const r = cps.generateStadiumVomitoryBowl({
-      outerRadius: optNum(["OuterRadius"], 90),
-      innerRadius: optNum(["InnerRadius"], 42),
-      tiers: Math.trunc(optNum(["Tiers"], 3)),
-      vomitories: Math.trunc(optNum(["Vomitories"], 16)),
-      occupants: Math.trunc(optNum(["Occupants"], 6000)),
+      outerRadius: optNum(["OuterRadius"], defaults.OuterRadius),
+      innerRadius: optNum(["InnerRadius"], defaults.InnerRadius),
+      tiers: Math.trunc(optNum(["Tiers"], defaults.Tiers)),
+      vomitories: Math.trunc(optNum(["Vomitories"], defaults.Vomitories)),
+      occupants: Math.trunc(optNum(["Occupants"], defaults.Occupants)),
     });
     finishCreatedMesh(r.mesh, "Stadium Vomitory Bowl");
     finishCreatedMesh(r.heatmapMesh, "Stadium Egress Heatmap");
@@ -73,5 +73,5 @@ export const commands: Record<string, PluginCommandHandler> = {
         `clearanceTimeMin ${r.clearanceTimeMin.toFixed(1)} — bowl, egress heatmap and flow paths added to the scene.`,
     );
     return true;
-  },
+  }),
 };

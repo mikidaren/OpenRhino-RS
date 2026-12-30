@@ -1624,7 +1624,7 @@ export default function App() {
 
   // Read the active document only when a runtime command requests a snapshot.
   const handlePluginCommand = useCallback(
-    async (rawName: string, rawArgs = "", options?: Record<string, string>): Promise<boolean> => {
+    async (rawName: string, rawArgs = "", options?: Record<string, string>, sink?: import("./plugins/study").StudySink): Promise<boolean> => {
       const { executePluginCommand } = await import("./app/commands/pluginCommands");
       return executePluginCommand(
         {
@@ -1648,9 +1648,7 @@ export default function App() {
           lastCreatedIdsRef,
           lastCurveRef,
         },
-        rawName,
-        rawArgs,
-        options,
+        rawName, rawArgs, options, sink,
       );
     },
     [allMeshesNow, attachAndSyncNewBlockObjects, commit, documentStore, finishCreatedCurve, finishCreatedMesh, log, rhinoOptionsRef, uniqueCurveName, uniqueMeshName],
@@ -6259,7 +6257,7 @@ export default function App() {
         <PluginManagerModal
           open={pluginManagerOpen}
           onClose={() => setPluginManagerOpen(false)}
-          onRunCommand={(cmd) => runCommand(cmd)}
+          onRunCommand={(cmd) => runCommand(cmd)} onStudy={handlePluginCommand}
         />
       </DeferredPanel>
 

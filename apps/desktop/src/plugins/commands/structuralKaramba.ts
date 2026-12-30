@@ -1,15 +1,15 @@
-import type { PluginCommandHandler } from "../sdk";
+import { study } from "../study";
 
-export const commands: Record<string, PluginCommandHandler> = {
-  async TrussFEA({ optNum, host: { finishCreatedMesh, log } }) {
+export const commands = {
+  TrussFEA: study({ Span: 24, Width: 4, Depth: 2.4, Bays: 8, LoadKn: 120, MaterialCode: 0 }, async ({ optNum, host: { finishCreatedMesh, log } }, defaults) => {
     const sk = await import("../structuralKarambaPlugin");
     const out = sk.computeTrussFea3d({
-      span: optNum(["Span"], 24),
-      width: optNum(["Width"], 4),
-      depth: optNum(["Depth"], 2.4),
-      bays: Math.trunc(optNum(["Bays"], 8)),
-      loadKn: optNum(["LoadKn", "Load"], 120),
-      materialCode: Math.trunc(optNum(["MaterialCode", "Material"], 0)),
+      span: optNum(["Span"], defaults.Span),
+      width: optNum(["Width"], defaults.Width),
+      depth: optNum(["Depth"], defaults.Depth),
+      bays: Math.trunc(optNum(["Bays"], defaults.Bays)),
+      loadKn: optNum(["LoadKn", "Load"], defaults.LoadKn),
+      materialCode: Math.trunc(optNum(["MaterialCode", "Material"], defaults.MaterialCode)),
     });
     finishCreatedMesh(out.heatmapMesh, "Truss FEA Utilization Heatmap");
     log(
@@ -18,17 +18,17 @@ export const commands: Record<string, PluginCommandHandler> = {
         `totalMassKg ${out.totalMassKg.toFixed(0)} — utilization heatmap added to the scene.`,
     );
     return true;
-  },
-  async FunicularVault({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }) {
+  }),
+  FunicularVault: study({ SpanX: 28, SpanY: 24, Nx: 14, Ny: 12, LoadKnM2: 6.5, ForceDensity: 16, OculusRatio: 0.18 }, async ({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }, defaults) => {
     const sk = await import("../structuralKarambaPlugin");
     const out = sk.generateFunicularVaultShell({
-      spanX: optNum(["SpanX", "Span"], 28),
-      spanY: optNum(["SpanY"], 24),
-      nx: Math.trunc(optNum(["Nx", "NX"], 14)),
-      ny: Math.trunc(optNum(["Ny", "NY"], 12)),
-      loadKnM2: optNum(["LoadKnM2", "Load"], 6.5),
-      forceDensity: optNum(["ForceDensity"], 16),
-      oculusRatio: optNum(["OculusRatio", "Oculus"], 0.18),
+      spanX: optNum(["SpanX", "Span"], defaults.SpanX),
+      spanY: optNum(["SpanY"], defaults.SpanY),
+      nx: Math.trunc(optNum(["Nx", "NX"], defaults.Nx)),
+      ny: Math.trunc(optNum(["Ny", "NY"], defaults.Ny)),
+      loadKnM2: optNum(["LoadKnM2", "Load"], defaults.LoadKnM2),
+      forceDensity: optNum(["ForceDensity"], defaults.ForceDensity),
+      oculusRatio: optNum(["OculusRatio", "Oculus"], defaults.OculusRatio),
     });
     finishCreatedMesh(out.mesh, "Funicular Vault Shell");
     finishCreatedMesh(out.heatmapMesh, "Funicular Vault Thrust Heatmap");
@@ -39,16 +39,16 @@ export const commands: Record<string, PluginCommandHandler> = {
         `embodiedCarbonKg ${out.embodiedCarbonKg.toFixed(0)} — shell, thrust heatmap and ribs added to the scene.`,
     );
     return true;
-  },
-  async TimberGridshell({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }) {
+  }),
+  TimberGridshell: study({ SpanX: 32, SpanY: 22, Rise: 6.5, GridU: 10, GridV: 8, SectionM: 0.24 }, async ({ optNum, host: { finishCreatedMesh, finishCreatedCurve, log } }, defaults) => {
     const sk = await import("../structuralKarambaPlugin");
     const out = sk.generateTimberGridshell({
-      spanX: optNum(["SpanX", "Span"], 32),
-      spanY: optNum(["SpanY"], 22),
-      rise: optNum(["Rise"], 6.5),
-      gridU: Math.trunc(optNum(["GridU"], 10)),
-      gridV: Math.trunc(optNum(["GridV"], 8)),
-      sectionM: optNum(["SectionM", "Section"], 0.24),
+      spanX: optNum(["SpanX", "Span"], defaults.SpanX),
+      spanY: optNum(["SpanY"], defaults.SpanY),
+      rise: optNum(["Rise"], defaults.Rise),
+      gridU: Math.trunc(optNum(["GridU"], defaults.GridU)),
+      gridV: Math.trunc(optNum(["GridV"], defaults.GridV)),
+      sectionM: optNum(["SectionM", "Section"], defaults.SectionM),
     });
     finishCreatedMesh(out.mesh, "Timber Gridshell");
     finishCreatedMesh(out.heatmapMesh, "Timber Gridshell Utilization Heatmap");
@@ -59,16 +59,16 @@ export const commands: Record<string, PluginCommandHandler> = {
         `embodiedCarbonKg ${out.embodiedCarbonKg.toFixed(0)} — gridshell, utilization heatmap and lamellas added to the scene.`,
     );
     return true;
-  },
-  async TopoOptCantilever({ optNum, host: { finishCreatedMesh, log } }) {
+  }),
+  TopoOptCantilever: study({ Length: 18, Height: 6, Thickness: 1.2, Nx: 18, Ny: 6, VolumeFraction: 0.45 }, async ({ optNum, host: { finishCreatedMesh, log } }, defaults) => {
     const sk = await import("../structuralKarambaPlugin");
     const out = sk.generateTopoOptCantilever({
-      length: optNum(["Length"], 18),
-      height: optNum(["Height"], 6),
-      thickness: optNum(["Thickness"], 1.2),
-      nx: Math.trunc(optNum(["Nx", "NX"], 18)),
-      ny: Math.trunc(optNum(["Ny", "NY"], 6)),
-      volumeFraction: optNum(["VolumeFraction", "Volume"], 0.45),
+      length: optNum(["Length"], defaults.Length),
+      height: optNum(["Height"], defaults.Height),
+      thickness: optNum(["Thickness"], defaults.Thickness),
+      nx: Math.trunc(optNum(["Nx", "NX"], defaults.Nx)),
+      ny: Math.trunc(optNum(["Ny", "NY"], defaults.Ny)),
+      volumeFraction: optNum(["VolumeFraction", "Volume"], defaults.VolumeFraction),
     });
     finishCreatedMesh(out.mesh, "Topo-Opt Cantilever");
     finishCreatedMesh(out.heatmapMesh, "Topo-Opt Density Heatmap");
@@ -78,14 +78,14 @@ export const commands: Record<string, PluginCommandHandler> = {
         `massReductionPct ${out.massReductionPct.toFixed(1)}% — cantilever and density heatmap added to the scene.`,
     );
     return true;
-  },
-  async EmbodiedCarbon({ optNum, host: { log } }) {
+  }),
+  EmbodiedCarbon: study({ GfaM2: 4800, Floors: 6, SpanM: 9, SystemCode: 0 }, async ({ optNum, host: { log } }, defaults) => {
     const sk = await import("../structuralKarambaPlugin");
     const lca = sk.computeEmbodiedCarbonLca({
-      gfaM2: optNum(["GfaM2", "GFA"], 4800),
-      floors: Math.trunc(optNum(["Floors"], 6)),
-      spanM: optNum(["SpanM", "Span"], 9),
-      systemCode: Math.trunc(optNum(["SystemCode", "System"], 0)),
+      gfaM2: optNum(["GfaM2", "GFA"], defaults.GfaM2),
+      floors: Math.trunc(optNum(["Floors"], defaults.Floors)),
+      spanM: optNum(["SpanM", "Span"], defaults.SpanM),
+      systemCode: Math.trunc(optNum(["SystemCode", "System"], defaults.SystemCode)),
     });
     log(
       "result",
@@ -93,5 +93,5 @@ export const commands: Record<string, PluginCommandHandler> = {
         `timberVsRcSavingsPct ${lca.timberVsRcSavingsPct.toFixed(1)}%, riba2030Compliant ${lca.riba2030Compliant ? "yes" : "no"}.`,
     );
     return true;
-  },
+  }),
 };

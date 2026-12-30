@@ -1,3 +1,4 @@
+import { expectPluginCard } from "./pluginCardProbe";
 import { expectPluginMesh } from "./pluginCommandProbe";
 /*
  * Wave Q-27B2 — Building Core & Fire Egress Code plug-in (240-node parity).
@@ -825,12 +826,8 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
     expect(modalSource).not.toContain('from "../plugins/buildingCodePlugin"');
   });
 
-  it("renders the building-code quick actions on its plug-in card but no Tower Core showcase loader", () => {
-    expect(modalSource).toContain('"building-code-egress"');
-    expect(modalSource).toContain("Generate Tower Core Floorplan");
-    expect(modalSource).toContain('onRunCommand?.("TowerCorePlan")');
-    expect(modalSource).toContain("Generate Parking Garage");
-    expect(modalSource).toContain('onRunCommand?.("ParkingLayout")');
+  it("renders the building-code quick actions on its plug-in card but no Tower Core showcase loader", async () => {
+    await expectPluginCard("building-code-egress", ["TowerCorePlan", "ParkingLayout"]);
     expect(modalSource).not.toContain("Load Research Showcase (Tower Core)");
     expect(modalSource).not.toContain('onLoadShowcase("tower_core_plan")');
   });
