@@ -76,7 +76,8 @@ impl NativeKernelSessionV2 {
             if handle.profession.is_some() {
                 return Err(NativeProjectError::DocumentUnavailable);
             }
-            let merged = program_brief::merge_metadata(metadata_json, handle.program.brief.as_ref())?;
+            handle.lineage.reconcile_save(&mut registry, document_id, revision)?;
+            let merged = handle.merge_metadata(metadata_json, handle.program.brief.as_ref())?;
             handle.file.save_ordinary_with_ifc_sources(
                 &mut registry,
                 &mut handle.binding,
@@ -99,7 +100,7 @@ impl NativeKernelSessionV2 {
                         program: program_brief::ProgramPersistence {
                             metadata: Some(metadata_json.to_owned()), brief: None,
                             ifc_sources: ifc_sources.map(str::to_owned),
-                        }, profession: None,
+                        }, profession: None, lineage: Default::default(),
                     };
                     let saved = receipt(&handle);
                     handles.insert(document_id.to_owned(), handle);
@@ -132,10 +133,13 @@ impl NativeKernelSessionV2 {
         if handles.values().filter(|h| h.profession.is_none()).count() >= 2 || handles.contains_key(fresh_document_id) {
             return Err(NativeProjectError::DocumentUnavailable);
         }
+        let mut observed_lineage = lineage::LineagePersistence::default();
         let (file, binding, (metadata_json,ifc_sources_json)) =
-            root.reopen_with_ifc_sources(&mut registry, &id, fresh_document_id, MAX_METADATA_BYTES + program_brief::MAX_BRIEF_BYTES + 128,
+            root.reopen_with_ifc_sources(&mut registry, &id, fresh_document_id, MAX_METADATA_BYTES + program_brief::MAX_BRIEF_BYTES + lineage::MAX_LINEAGE_BYTES + 256,
                 |archive|{
-                    let (clean, _) = program_brief::split_metadata(archive.project_metadata_json())?;
+                    let (unwrapped, ledger) = lineage::split_metadata(archive.project_metadata_json())?;
+                    observed_lineage = lineage::LineagePersistence::restored_archive(ledger, archive)?;
+                    let (clean, _) = program_brief::split_metadata(&unwrapped)?;
                     if clean.len() > MAX_METADATA_BYTES { return Err(NativeProjectError::InvalidProject); }
                     if let Some(raw)=archive.ifc_sources_json(){
                         if !super::ifc_sources::validate_managed(raw,archive.revision()){
@@ -147,13 +151,14 @@ impl NativeKernelSessionV2 {
                     // It owns loose bodies, not the editable workbench IFC graph.
                     Ok(None)
                 })?;
-        let (metadata_json, program_brief) = program_brief::split_metadata(&metadata_json)?;
+        let (unwrapped, _) = lineage::split_metadata(&metadata_json)?;
+        let (metadata_json, program_brief) = program_brief::split_metadata(&unwrapped)?;
         let program_brief_sha256 = program_brief.as_ref().map(program_brief::brief_sha).transpose()?;
         let handle = NativeExactProjectHandleV2 { file, binding,
             program: program_brief::ProgramPersistence {
                 metadata: Some(metadata_json.clone()), brief: program_brief.clone(),
                 ifc_sources: ifc_sources_json.clone(),
-            }, profession: None,
+            }, profession: None, lineage: observed_lineage,
         };
         let saved = receipt(&handle);
         handles.insert(fresh_document_id.to_owned(), handle);

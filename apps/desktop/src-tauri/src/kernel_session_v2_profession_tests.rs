@@ -570,3 +570,88 @@ fn actual_four_profession_native_projects_selective_cold_edits_and_retention() {
     assert_eq!(fs::read(&bundle).unwrap(), damaged);
     sparse.profession_close(&fresh, expected_revision).unwrap();
 }
+
+#[test]
+fn pack7_profession_anchor_is_ambiguous_then_resolved_without_touching_other_bytes() {
+    let dir = Temp::new();
+    let originals: BTreeMap<_, _> = [
+        (Profession::Planning, "Planning", 1),
+        (Profession::Architecture, "Architecture", 2),
+        (Profession::Landscape, "Landscape", 3),
+        (Profession::Construction, "Construction", 4),
+    ].into_iter().map(|(p, name, n)| (p, original(&dir.0, name, n))).collect();
+    let architecture = &originals[&Profession::Architecture];
+    let planning = &originals[&Profession::Planning];
+    let source = originals.iter().map(|(p, o)| (*p, o.project_id.clone())).collect();
+    let anchor = ProfessionAnchor {
+        id: "planning-architecture-office".into(),
+        source_profession: Profession::Planning,
+        source_project_id: planning.project_id.clone(),
+        source_native_id: Some(planning.object_id.clone()),
+        target_profession: Profession::Architecture,
+        target_project_id: architecture.project_id.clone(),
+        target_native_id: architecture.body_id.clone(),
+    };
+    let host = NativeKernelSessionV2::default();
+    let initial = host.profession_create(&dir.0, source, vec![anchor]).unwrap();
+    let doc = doc_id();
+    let stage = host.profession_open(&dir.0, &initial.bundle_id, Profession::Architecture, &doc).unwrap();
+    let storey = "004I8pH5L6TuYP0000001g";
+    let attributed_revision = execute(&host, &doc, stage.revision, json!({"type":"document_edit",
+        "edit":{"kind":"ifc","edit":[{"id":architecture.object_id,"class":"slab","predefined":"FLOOR","storey":storey}]}}));
+    let mut brief = stage.program_brief.clone().unwrap();
+    brief.requirements[0].bindings[0].ifc = Some(serde_json::from_value(json!({
+        "sourceSha256": hash(IFC.as_bytes()),"class":"IFCBUILDINGSTOREY","globalId":storey,
+    })).unwrap());
+    let brief_saved = host.library_set_program_brief(&doc, attributed_revision,
+        stage.program_brief_sha256.as_deref(), brief).unwrap();
+    let generation = brief_saved.profession_manifest.unwrap().generation;
+    let cutter = "lineage-office-cutter";
+    let base = execute(&host, &doc, attributed_revision, json!({"type":"box_mm","id":cutter,
+        "origin_mm":[41000,19000,-1000],"size_mm":[5000,6000,6000]}));
+    let revision = execute(&host, &doc, base, json!({"type":"split_solid",
+        "body":architecture.body_id,"cutter":cutter,"inside_body":"architecture-office-inside"}));
+    let pending_manifest = host.profession_save(&doc, revision, generation, &stage.metadata_json, None).unwrap();
+    let pending = serde_json::to_value(host.library_lineage(&doc, revision).unwrap()).unwrap();
+    let statuses = serde_json::to_value(host.profession_inspect(&dir.0, &initial.bundle_id).unwrap()).unwrap();
+    assert_eq!(statuses["anchorEndpoints"][0]["target"], "ambiguous", "{statuses}");
+    let references = pending["report"]["ambiguities"][0]["affectedReferences"].as_array().unwrap();
+    assert!(references.iter().any(|r| r["kind"] == "anchor" && r["id"] == "planning-architecture-office"));
+    assert!(references.iter().any(|r| r["kind"] == "program" && r["itemId"] == "volume"));
+    assert!(references.iter().any(|r| r["kind"] == "ifcAssignment" && r["assignment"]["storey"] == storey));
+
+    let bundle = dir.0.join("profession-projects-v1").join(format!("{}.tomo", initial.bundle_id));
+    if let Some(out) = std::env::var_os("TOMO_PACK7_WITNESS_OUT") {
+        fs::copy(&bundle, PathBuf::from(out).join("pending-profession.tomo")).unwrap();
+    }
+    let decision = serde_json::from_value(json!({
+        "revision":revision,"actor":"architect","reason":"Keep the reference on the east office",
+        "resolution":{"kind":"assign","targetId":"architecture-office-inside"}
+    })).unwrap();
+    let resolved = serde_json::to_value(host.library_lineage_resolve(&doc, revision,
+        pending["ledgerSha256"].as_str().unwrap(), decision).unwrap()).unwrap();
+    assert_eq!(resolved["report"]["ambiguities"], json!([]));
+    assert_eq!(resolved["program"]["rows"][0]["sourceRefs"][0]["globalId"], storey);
+    assert_eq!(resolved["professionManifest"]["generation"], pending_manifest.generation + 1);
+    host.profession_close(&doc, revision).unwrap();
+    drop(host);
+    let cold_host = NativeKernelSessionV2::default();
+    let cold = doc_id();
+    let stage = cold_host.profession_open(&dir.0, &initial.bundle_id, Profession::Architecture, &cold).unwrap();
+    let endpoints = serde_json::to_value(&stage.anchor_statuses).unwrap();
+    assert_eq!(endpoints[0]["target"], "verified", "{endpoints}");
+    let cold_report = serde_json::to_value(cold_host.library_lineage(&cold, revision).unwrap()).unwrap();
+    assert_eq!(cold_report["report"], resolved["report"]);
+    for profession in [Profession::Planning, Profession::Landscape, Profession::Construction] {
+        let (_, bytes) = read_section(&bundle, profession, section_hash).unwrap();
+        assert_original(&bytes, &originals[&profession]);
+    }
+    let (_, bytes) = read_section(&bundle, Profession::Architecture, section_hash).unwrap();
+    let native = NativeExactProjectArchive::decode(&bytes).unwrap();
+    assert_eq!(native.ifc_sources_json(), Some(architecture.ifc_sources.as_str()));
+    if let Some(out) = std::env::var_os("TOMO_PACK7_WITNESS_OUT") {
+        let out = PathBuf::from(out);
+        fs::copy(&bundle, out.join("resolved-profession.tomo")).unwrap();
+        fs::write(out.join("host-profession.report.json"), serde_json::to_vec_pretty(&cold_report).unwrap()).unwrap();
+    }
+}

@@ -210,3 +210,20 @@ pub(crate) async fn project_library_profession_inspect_v1(
     })
     .await
 }
+
+#[tauri::command]
+pub(crate) async fn project_library_lineage_v1(
+    window: WebviewWindow, app: AppHandle, document_id: String, expected_revision: u64,
+) -> Result<crate::kernel_session_v2_host::LibraryLineage, &'static str> {
+    with_host(window, app, move |host, _| host.library_lineage(&document_id, expected_revision)).await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_lineage_resolve_v1(
+    window: WebviewWindow, app: AppHandle, document_id: String, expected_revision: u64,
+    expected_ledger_sha256: String, decision: tomo_cad::reference_lineage::LineageDecision,
+) -> Result<crate::kernel_session_v2_host::LibraryLineage, &'static str> {
+    with_host(window, app, move |host, _| {
+        host.library_lineage_resolve(&document_id, expected_revision, &expected_ledger_sha256, decision)
+    }).await
+}

@@ -132,10 +132,21 @@ impl NativeKernelSessionV2 {
         &self,
         draft: &NativeAgentAppendV2,
     ) -> Result<tomo_nurbs::brep::v2::command::KernelReplyV2, String> {
-        self.0
-            .lock()
-            .map_err(|_| "native document unavailable".to_owned())?
-            .confirm_native_agent_append(draft)
+        use tomo_nurbs::brep::v2::command::KernelOutputV2;
+        let mut handles = self.2.lock().map_err(|_| "native document unavailable".to_owned())?;
+        let mut registry = self.0.lock().map_err(|_| "native document unavailable".to_owned())?;
+        let preview = draft.preview_reply();
+        let observed = if let KernelOutputV2::Preview { lease, .. } = &preview.output {
+            handles.get_mut(&lease.session).filter(|h| h.binding.is_open_in(&registry)).map(|handle| {
+                let cursor = handle.lineage.external_cursor(&mut registry, &lease.session, preview.base_revision);
+                (&mut handle.lineage, cursor)
+            })
+        } else { None };
+        let reply = registry.confirm_native_agent_append(draft)?;
+        if let Some((lineage, cursor)) = observed {
+            lineage.forward_external(cursor, &reply);
+        }
+        Ok(reply)
     }
     pub(crate) fn cancel_tomoai_append(&self, draft: &NativeAgentAppendV2) -> Result<(), String> {
         self.0
