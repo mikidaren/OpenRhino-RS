@@ -344,10 +344,10 @@ function addColoredQuad(
 export function buildGridHeatmap(args: {
   name: string; layer: string; title: string; unit: string;
   width: number; depth: number; cols: number; rows: number;
-  values: readonly number[]; turbo: boolean;
+  values: readonly (number | null)[]; turbo: boolean;
 }): TriMeshData {
   const { name, layer, title, unit, width, depth, cols, rows, values, turbo } = args;
-  const [minV, maxV] = valuesMinMax(values);
+  const [minV, maxV] = valuesMinMax(values.filter((v): v is number => v !== null));
   const range = maxV - minV;
   const cellW = width / Math.max(1, cols);
   const cellD = depth / Math.max(1, rows);
@@ -357,7 +357,9 @@ export function buildGridHeatmap(args: {
   mesh.vertexColors = [];
   for (let row = 0; row < rows; row += 1) {
     for (let col = 0; col < cols; col += 1) {
-      const v = finiteOr(values[row * cols + col] ?? 0, 0);
+      const raw = values[row * cols + col];
+      if (raw === null) continue;
+      const v = finiteOr(raw ?? 0, 0);
       const norm = range > 1e-12 ? clamp((v - minV) / range, 0, 1) : 0;
       const color = turbo ? colormapTurbo(norm) : colormapViridis(norm);
       const x0 = col * cellW;
@@ -910,8 +912,9 @@ export const URBAN_MICROCLIMATE_MANIFEST: UrbanMicroclimateManifest = {
       url: "https://www.ladybug.tools/",
     },
     {
-      label: "Broede, P. et al. (2012). The Universal Thermal Climate Index (UTCI).",
-      url: "https://www.ladybug.tools/",
+      label: "Bröde, P. et al. (2012). Deriving the operational procedure for the Universal Thermal Climate Index (UTCI).",
+      doi: "10.1007/s00484-011-0454-1",
+      url: "https://doi.org/10.1007/s00484-011-0454-1",
     },
   ],
 };
