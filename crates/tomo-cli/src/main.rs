@@ -23,6 +23,7 @@ mod make2d;
 mod make2d_exact;
 mod mcp;
 mod named_json;
+mod program_brief_cli;
 mod render;
 mod scene;
 mod sheet_batch;
@@ -220,6 +221,7 @@ fn help_text() -> &'static str {
        tomo3d lint <input> [--input-format checkpoint|brep-v2|step-v2] [--tol-m metres] [--min-wall-m metres] [--require-closed] [--check-intersections [--pair-budget 1..128]]\n\
        tomo3d clearance <checkpoint> --a ID --b ID --min-m metres [--expect-revision N] [--tol-m metres]\n\
        tomo3d shadow-exact <checkpoint> --body-id ID --receiver-z-m Z --ray DX,DY,DZ [--point-xy-m X,Y] [--expect-revision N] [--tol-m metres]\n\
+       tomo3d program-brief <managed.tomo|native-checkpoint.json> [--brief BRIEF.json] [--ifc-source SOURCE.ifc ...] [--out NEW_DIRECTORY]\n\
        tomo3d takeoff|mass-props <checkpoint> [--workbench --unit mm|cm|m|ft|in] [--entity-id ID ...] [--curtain-entity-id ID ...] [--require-complete] [--area-error-m2 M2] [--bounds-error-m M] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d mcp [--profile exact-cad|exact-ifc|exact-section|exact-subd|exact-architecture]\n\
      \n\
@@ -271,6 +273,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "ifc" if matches!(rest.first().map(String::as_str),Some("export-model"))=>exact_cli::run_ifc_export_model(&rest[1..]),
         "ifc" => ifc_import_cli::run(rest),
         "lint-ifc" => ifc_lint_cli::run(rest),
+        "program-brief" => program_brief_cli::run(rest),
         "kernel" if matches!(rest.first().map(String::as_str), Some("step")) => {
             exact_cli::run_exact_step(&rest[1..])
         }
@@ -351,7 +354,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, boq, make2d-batch, convert or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, render-exact, animate, make2d, make2d-exact, kernel, ifc, lint, clearance, shadow-exact, takeoff, mass-props, program-brief, boq, make2d-batch, convert or mcp"
         )),
     }
 }
