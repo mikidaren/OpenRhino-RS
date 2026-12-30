@@ -184,7 +184,7 @@ fn chord_proxy(
             max: uv_bounds.1[1],
         },
     };
-    validate::validate(&proxy, t)?;
+    validate::validate_planar_outer_records(&proxy, t)?;
     Ok(proxy)
 }
 

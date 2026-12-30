@@ -209,3 +209,20 @@ python "$proof/metric_shell_step_legacy_bytes.py" \
   "$previous/annular-index.json" "$previous/sealed-index.jsonl" \
   "$scratch/annular-index.json" "$scratch/sealed-index.jsonl"
 ```
+
+## Wave F: slanted round and bevel STEP exchange
+
+Native construction is unchanged at 318/320 (102/104 Fillet/Chamfer, 216/216 Shell/OffsetSolid). The predecessor refused exact public exchange for the 16 slanted feature bodies in both schemas (0/32). Here all eight slanted rounds and eight slanted bevels yield AP214 and AP242 (32/32). The proof checks exact native record readback and byte-identical STEP re-export before emitting each file. Independent OCCT 7.8.1.1 checks one valid closed solid, Euler, face count, volume, area and world centroid; maximum deviations from the independent recipe were 1.361e-9 m³, 2.062e-10 m² and 1.246e-10 m respectively. The 48 stock/open plus 24 sealed ordinary Wave E files remain byte-identical.
+
+Use the same frozen log format as Wave D. Run on one exact checkout/target, with OCP installed for the independent reader:
+
+```sh
+proof=crates/tomo-nurbs/tests/kernel_blind_fillet_shell
+cargo run --locked -p tomo-nurbs -j1 --example kernel_blind_slanted_step -- \
+  "$scratch/frozen.log" "$scratch/slanted" > "$scratch/slanted-index.json"
+python "$proof/slanted_step_occt.py" "$scratch/slanted-index.json" > "$scratch/slanted-occt.json"
+# Regenerate the ordinary annular and sealed indices using the Wave D/E commands.
+python "$proof/ordinary_step_legacy_bytes.py" \
+  "$wave_e/annular-index.json" "$wave_e/sealed-index.jsonl" \
+  "$scratch/annular-index.json" "$scratch/sealed-index.jsonl"
+```

@@ -140,6 +140,9 @@ pub(super) fn read_step_data(d: Data) -> R<BrepBodyV2> {
             placement,
         );
     }
+    if charted_solid::has_plane_archive(&d) {
+        check(!open && !sealed_box, "authored plane archive needs one closed outer shell")?;
+    }
     if !open && !sealed_box && charted_solid::source_candidate(&d, shell)? {
         check(!cardinal_mm,"whole-mm portal must use the ordinary native solid reader")?;
         let placement = certify_single_representation(&d, scale, rep_kind, false)?;

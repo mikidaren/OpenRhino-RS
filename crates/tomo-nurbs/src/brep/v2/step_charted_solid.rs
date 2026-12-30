@@ -9,6 +9,10 @@ use super::*;
 #[path = "step_charted_solid/annular_planar.rs"]
 mod annular_planar;
 pub(super) use annular_planar::candidate as annular_planar_hint;
+#[path = "step_charted_solid/plane_archive.rs"]
+mod plane_archive;
+#[path = "step_charted_solid/metric_bevel.rs"]
+mod metric_bevel;
 
 const CUBIC_K:[f64;8]=[0.,0.,0.,0.,1.,1.,1.,1.];
 fn cubic_support(s:&crate::NurbsSurface)->bool {
@@ -384,7 +388,8 @@ fn section_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
     Ok(true)
 }
 pub(super) fn source_candidate(d: &Data, shell: &[Val]) -> R<bool> {
-    if annular_planar::source_hint(d, &shell[1].refs()?)?
+    if plane_archive::present(d)
+        || annular_planar::source_hint(d, &shell[1].refs()?)?
         || cubic_source_hint(d,&shell[1].refs()?)?
         || planar_source_hint(d, &shell[1].refs()?)?
         || spherical_star_source_hint(d, &shell[1].refs()?)?
@@ -444,11 +449,19 @@ enum WriteChart {
     Default,
     DirectCross,
     CardinalAnnular,
+    Authored(plane_archive::Profile),
 }
 pub(super) fn write(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema,WriteChart::Default)}
 pub(super) fn write_direct_cross(body:&BrepBodyV2,schema:StepSchema)->R<String>{write_impl::write(body,schema,WriteChart::DirectCross)}
 pub(super) fn write_annular_planar(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     write_impl::write(body, schema, WriteChart::CardinalAnnular)
+}
+pub(super) fn has_plane_archive(d: &Data) -> bool {
+    plane_archive::present(d)
+}
+pub(super) fn write_archive_if_supported(body: &BrepBodyV2, schema: StepSchema) -> Option<R<String>> {
+    let profile = plane_archive::profile(body)?;
+    Some(write_impl::write(body, schema, WriteChart::Authored(profile)))
 }
 pub(super) fn annular_source_hint(d: &Data, faces: &[u64]) -> R<bool> {
     annular_planar::source_hint(d, faces)

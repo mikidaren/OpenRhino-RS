@@ -576,6 +576,23 @@ use affine_reduction::{affine_uv, affine_3d};
 /// Certify the supported manifold/geometry subset, in body-local metres.
 /// No points are welded, no display meshes are consulted and caller data
 /// is never repaired. Unsupported geometry is distinct from malformed data.
+/// Check a planar outer shell without dispatching on legacy shell labels.
+/// A persistent STEP label is not evidence for topology or UV incidence.
+pub(super) fn validate_planar_outer_records(b: &BrepBodyV2, t: f64) -> Check<()> {
+    if !matches!(b.shells.as_slice(), [s] if s.kind == ShellKind::Outer) {
+        return Err(unsupported("requires one planar outer shell"));
+    }
+    let links = Links::build(b)?;
+    topo_invariants(b, &links)?;
+    for f in &b.faces {
+        if !range(f.domain.u) || !range(f.domain.v) {
+            return Err(aerr(f, "invalid face domain"));
+        }
+    }
+    check_edges(b, &links, t)?;
+    planar_shell(b, &links, 0, t)
+}
+
 pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
     let t = tolerance;
     if !t.is_finite() || t <= 0. {
