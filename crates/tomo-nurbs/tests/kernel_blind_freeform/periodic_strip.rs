@@ -272,28 +272,134 @@ fn periodic_rational_sheet_split_preserves_four_true_master_owners_and_cold_hist
 }
 
 #[test]
-fn periodic_split_refuses_a_finite_cutter_that_does_not_cover_its_closed_section() {
-    let mut f = fixture();
-    let rows = f["commands"].as_array_mut().unwrap();
-    for segment in rows[2]["profile"]["outer"].as_array_mut().unwrap() {
-        for endpoint in ["start", "end"] {
-            for v in segment[endpoint].as_array_mut().unwrap() {
-                *v = serde_json::json!(v.as_f64().unwrap() * 0.125);
+fn periodic_disk_step_preserves_the_four_literal_rational_masters() {
+    use tomo_nurbs::brep::v2::step_io::{read_step, write_step, StepSchema};
+
+    for (middle_weight, area) in [
+        (None, std::f64::consts::FRAC_PI_4),
+        (Some(0.5), 0.7363998587187151),
+    ] {
+        let mut f = fixture();
+        let commands = f["commands"].as_array_mut().unwrap();
+        if let Some(w) = middle_weight {
+            for i in [1, 3, 5, 7] {
+                commands[0]["controls"][i][3] = serde_json::json!(w);
             }
         }
+        let mut session = setup(&commands[..3]);
+        let expected = translated_original(session.body(&eid("stock")).unwrap());
+        let source_domain = session.body(&eid("cutter")).unwrap().faces[0].domain;
+        session.execute(serde_json::from_value::<Cmd>(commands[3].clone()).unwrap()).unwrap();
+        let disk = session.body(&eid("disk")).unwrap();
+        let surround = session.body(&eid("surround")).unwrap();
+        validate(disk, TOL).unwrap();
+        assert_eq!(surround.faces[0].domain, source_domain);
+        let d = disk.faces[0].domain;
+        assert_eq!((d.u.min, d.u.max, d.v.min, d.v.max), (-0.5, 0.5, -0.5, 0.5));
+        assert_eq!(section_masters(disk), expected);
+        assert_eq!(expected.len(), 4);
+        let bounds = spline_area_bounds(disk, TOL, 2e-8).unwrap();
+        assert!(bounds.lower <= area && area <= bounds.upper);
+        assert!(bounds.upper - bounds.lower <= 2e-8);
+
+        for schema in [StepSchema::Ap214, StepSchema::Ap242] {
+            let step = write_step(disk, schema).unwrap();
+            assert!(step.contains("RATIONAL_B_SPLINE_CURVE("));
+            assert!(!step.contains("CIRCLE(") && !step.contains("FACETED_BREP("));
+            let reopened = read_step(&step).unwrap();
+            assert_eq!(&reopened, disk);
+            assert_eq!(section_masters(&reopened), expected);
+        }
+
+        let mut legacy = disk.clone();
+        legacy.faces[0].domain = source_domain;
+        validate(&legacy, TOL).unwrap();
+        assert_eq!(section_masters(&legacy), expected);
+
+        let mut clipped = disk.clone();
+        clipped.faces[0].domain.u.max = 0.375;
+        assert!(validate(&clipped, TOL).unwrap_err().to_string().contains("section hull"));
+
+        let mut corrupt = disk.clone();
+        let PCurve2D::NurbsCurve { control_points, .. } = &mut corrupt.coedges[0].pcurve else {
+            panic!("missing owned rational pcurve")
+        };
+        control_points[1].position[1] += 0.0625;
+        assert!(validate(&corrupt, TOL).unwrap_err().to_string().contains("rational master"));
     }
-    let mut live = setup(&rows[..3]);
-    let initial = live.export_checkpoint_json().unwrap();
-    let e = live
-        .execute(Cmd::Preview {
-            owner: "finite-periodic-cutter".into(),
+}
+
+#[test]
+fn periodic_split_refuses_a_finite_cutter_that_does_not_cover_its_closed_section() {
+    // Both a strict crossing and an exactly touching cutter are invalid.
+    for scale in [0.125, 0.5] {
+        let mut f = fixture();
+        let rows = f["commands"].as_array_mut().unwrap();
+        for segment in rows[2]["profile"]["outer"].as_array_mut().unwrap() {
+            for endpoint in ["start", "end"] {
+                for v in segment[endpoint].as_array_mut().unwrap() {
+                    *v = serde_json::json!(v.as_f64().unwrap() * scale);
+                }
+            }
+        }
+        let mut live = setup(&rows[..3]);
+        let initial = live.export_checkpoint_json().unwrap();
+        let e = live
+            .execute(Cmd::Preview {
+                owner: "finite-periodic-cutter".into(),
+                base_revision: live.revision(),
+                edit: Box::new(serde_json::from_value::<Cmd>(rows[3].clone()).unwrap()),
+            })
+            .unwrap_err();
+        assert!(
+            e.to_string().contains("whole positive-weight section hull"),
+            "{e}"
+        );
+        assert_eq!(live.export_checkpoint_json().unwrap(), initial);
+    }
+}
+
+#[test]
+fn periodic_split_translated_walls_keep_fine_display_and_true_pick_ids() {
+    for noncircular in [false, true] {
+        let mut f = fixture();
+        let rows = f["commands"].as_array_mut().unwrap();
+        if noncircular {
+            for index in [1, 3, 5, 7] {
+                rows[0]["controls"][index][3] = serde_json::json!(0.5);
+            }
+        }
+        let mut live = setup(&rows[..3]);
+        let before = live.export_checkpoint_json().unwrap();
+        let outcome = live.execute(Cmd::Preview {
+            owner: "true-periodic-fine-display".into(),
             base_revision: live.revision(),
-            edit: Box::new(serde_json::from_value::<Cmd>(rows[3].clone()).unwrap()),
-        })
-        .unwrap_err();
-    assert!(
-        e.to_string().contains("whole positive-weight section hull"),
-        "{e}"
-    );
-    assert_eq!(live.export_checkpoint_json().unwrap(), initial);
+            edit: Box::new(serde_json::from_value(rows[3].clone()).unwrap()),
+        }).unwrap();
+        let KernelOutputV2::Preview { lease, .. } = outcome.output else {
+            panic!("expected true split preview");
+        };
+        for name in ["below", "above"] {
+            let preview = live.preview_entity(&lease, &eid(name)).unwrap().unwrap();
+            let body = preview.body().unwrap();
+            validate(body, TOL).unwrap();
+            owns_periodic_closure(body);
+            assert_eq!((body.faces.len(), body.edges.len()), (4, 12));
+            for chord in [0.001, 0.0001] {
+                let display = tessellate(body, chord).unwrap();
+                assert_eq!(
+                    display.triangle_face_ids.iter().collect::<BTreeSet<_>>(),
+                    body.faces.iter().map(|f| &f.id).collect()
+                );
+                assert_eq!(
+                    display.edge_segment_ids.iter().collect::<BTreeSet<_>>(),
+                    body.edges.iter().map(|e| &e.id).collect()
+                );
+                // A translated strip needs only one interval along each ruling.
+                assert!(display.mesh.triangle_count() <= 5_000);
+            }
+        }
+        live.execute(Cmd::CancelPreview { lease }).unwrap();
+        assert_eq!(live.export_checkpoint_json().unwrap(), before);
+    }
 }

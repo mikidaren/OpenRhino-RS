@@ -297,7 +297,8 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         let mut ids=Vec::new();
         for f in &body.faces{
             let Surface3D::NurbsSurface{surface}=&f.surface else {unreachable!()};
-            let part=spline_grid_mesh(surface,&body.id,f.orientation,tol)?;
+            let (local, origin, us, vs) = spline_grid_plan_impl(surface, tol, None, true)?;
+            let part = draw_spline_grid(&local, origin, &body.id, f.orientation, tol, &us, &vs, None)?;
             if ids.len()+part.triangle_count()>MAX_TRIANGLES{return Err(deg("wall display budget exceeded"));}
             ids.extend(std::iter::repeat_n(f.id.clone(),part.triangle_count()));
             let base=mesh.positions.len() as u32;
@@ -1353,6 +1354,39 @@ fn raster_rebase(a: Vec3, b: Vec3, t: f64) -> Option<Vec3> {
 #[path = "tessellate_spline_rebase_tests.rs"]
 mod spline_rebase_tests;
 
+#[cfg(test)]
+mod translated_wall_grid_tests {
+    use super::*;
+    use crate::{ControlPoint, NurbsSurface};
+
+    #[test]
+    fn translated_wall_requires_exact_paired_weights_and_displacements() {
+        let eps = f64::EPSILON / 4.;
+        let surface = |x, w| {
+            let rows = [
+                ControlPoint::new(Vec3::zero(), 1.),
+                ControlPoint::new(Vec3::unit_x(), 1.),
+                ControlPoint::new(Vec3::new(x, 1., 0.), 0.5),
+                ControlPoint::new(Vec3::new(1., 1., 0.), w),
+            ];
+            NurbsSurface::new(
+                1, 1, vec![0., 0., 1., 1.], vec![0., 0., 1., 1.], 2, 2, rows.to_vec(),
+            ).unwrap()
+        };
+        let exact = surface(0., 0.5);
+        assert!(exact_translated_rows(&exact));
+        let (_, _, _, vs) = spline_grid_plan_impl(&exact, 0.001, None, true).unwrap();
+        assert_eq!(vs, vec![0., 1.]);
+        assert_eq!(1. - eps, 1., "the unequal exact differences round equally");
+        for fallback in [surface(eps, 0.5), surface(0., 0.75)] {
+            assert!(!exact_translated_rows(&fallback));
+            let (_, _, expected_u, expected_v) = spline_grid_plan(&fallback, 0.001).unwrap();
+            let (_, _, u, v) = spline_grid_plan_impl(&fallback, 0.001, None, true).unwrap();
+            assert_eq!((u, v), (expected_u, expected_v));
+        }
+    }
+}
+
 fn spline_grid_plan(
     s: &crate::NurbsSurface,
     t: f64,
@@ -1366,6 +1400,45 @@ fn spline_grid_plan_with_hessian(
     s: &crate::NurbsSurface,
     t: f64,
     hessian: Option<(f64, f64, f64)>,
+) -> Result<(crate::NurbsSurface, Vec3, Vec<f64>, Vec<f64>), BrepV2Error> {
+    spline_grid_plan_impl(s, t, hessian, false)
+}
+
+// Work on the exact f64 controls that draw_spline_grid actually samples.
+// A recovered rounded wall translation alone is insufficient: two pairs
+// can round to the same difference while their exact residuals differ.
+fn exact_translated_rows(s: &crate::NurbsSurface) -> bool {
+    if s.degree_v != 1 || s.num_v != 2 || s.knots_v.as_slice() != [0., 0., 1., 1.] {
+        return false;
+    }
+    let displacement = |pair: &[crate::ControlPoint]| {
+        if pair[0].weight != pair[1].weight {
+            return None;
+        }
+        let a = pair[0].pos;
+        let b = pair[1].pos;
+        let exact_sub = |x: f64, y: f64| {
+            // Knuth TwoSum, with -y as the second summand (no magnitude
+            // ordering assumption). Equal (hi, lo) proves equal x-y.
+            let sum = x - y;
+            let y_virtual = sum - x;
+            let residual = (x - (sum - y_virtual)) + (-y - y_virtual);
+            (sum.is_finite() && residual.is_finite()).then_some((sum, residual))
+        };
+        Some([exact_sub(b.x, a.x)?, exact_sub(b.y, a.y)?, exact_sub(b.z, a.z)?])
+    };
+    let mut rows = s.control_points.chunks_exact(2);
+    let Some(first) = rows.next().and_then(displacement) else {
+        return false;
+    };
+    rows.all(|pair| displacement(pair) == Some(first))
+}
+
+fn spline_grid_plan_impl(
+    s: &crate::NurbsSurface,
+    t: f64,
+    hessian: Option<(f64, f64, f64)>,
+    translated_wall: bool,
 ) -> Result<(crate::NurbsSurface, Vec3, Vec<f64>, Vec<f64>), BrepV2Error> {
     check_tol(t)?;
     if s.num_u.checked_mul(s.num_v) != Some(s.control_points.len())
@@ -1406,6 +1479,27 @@ fn spline_grid_plan_with_hessian(
     }
     let (muu, mvv, muv) = if let Some(hessian) = hessian {
         hessian
+    } else if translated_wall && exact_translated_rows(&local) {
+        // The linear V basis and equal paired weights imply S(u,v) =
+        // C(u) + v * delta. Only the rational rail has curvature. Bound it
+        // with the same homogeneous derivative enclosure as the generic
+        // path, but without the artificial transverse derivative terms.
+        let radius = local.control_points.iter().step_by(2)
+            .map(|cp| cp.pos.length()).fold(0., f64::max);
+        let rail = Net {
+            p: s.degree_u,
+            q: 0,
+            u: u.clone(),
+            v: vec![0., 1.],
+            nu: s.num_u,
+            nv: 1,
+            data: data.into_iter().step_by(2).collect(),
+        };
+        let du = rail.derivative(true)?.ok_or_else(deg_error)?;
+        let (un, wu) = du.bounds();
+        let (uu, uw) = du.derivative(true)?.map_or((0., 0.), |d| d.bounds());
+        let su = (un + radius * wu) / wmin;
+        ((uu + radius * uw + 2. * su * wu) / wmin, 0., 0.)
     } else {
         let h = Net {
             p: s.degree_u,

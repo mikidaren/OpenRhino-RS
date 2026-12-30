@@ -251,7 +251,21 @@ pub(super) fn rational_patch(b: &BrepBodyV2, a: &Links, fi: usize, t: f64) -> Ch
             .or_else(|_| super::super::sweep_extrude::validate_rational_loft_net(s, t))?
     } else if weighted_open {
         if super::super::sweep2_cubic_equivalent::quadratic_equivalent(s, t).is_none() {
-            super::super::sweep_extrude::validate_rational_loft_net(s, t)?;
+            if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 3, 4) {
+                // Reuse the global rational loft certificate with the cubic
+                // station axis first. This chart is only a proof witness:
+                // the authored axes, trim checks, and masters stay unchanged.
+                let points = (0..4)
+                    .flat_map(|j| [s.control_points[j], s.control_points[4 + j]])
+                    .collect();
+                let proof = crate::NurbsSurface::new(
+                    3, 1, s.knots_v.clone(), s.knots_u.clone(), 4, 2, points,
+                )?;
+                super::super::sweep_extrude::validate_rational_loft_net(&proof, t)
+                    .or_else(|_| super::super::sweep_extrude::validate_rational_loft_net(s, t))?;
+            } else {
+                super::super::sweep_extrude::validate_rational_loft_net(s, t)?;
+            }
         }
     } else {
         super::super::sweep_extrude::validate_loft_net(s, t)?

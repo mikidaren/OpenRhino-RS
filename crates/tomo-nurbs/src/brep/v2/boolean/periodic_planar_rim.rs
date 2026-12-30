@@ -210,6 +210,10 @@ impl<'a> Rectangle<'a> {
             b.faces[0].inner_loops.push(ring.clone());
         } else {
             b.faces[0].outer_loop = Some(ring.clone());
+            // The completed disk has only the rational rim, not the
+            // cutter rectangle. Use its attained UV envelope so STEP
+            // can reconstruct the domain directly from the real trims.
+            b.faces[0].domain = q.uv_domain(self.frame)?;
         }
         b.loops.push(Loop {
             id: ring,
@@ -316,14 +320,23 @@ impl Quadrants {
         })
     }
 
-    fn enclosed(&self, frame: Plane, domain: SurfaceDomain, t: f64) -> R<()> {
+    fn uv_domain(&self, frame: Plane) -> R<SurfaceDomain> {
         let [x, y] = uv(frame, self.center)?;
         let a = self.radius;
+        let range = |center| Ok::<_, BrepV2Error>(ParameterRange {
+            min: exact_sub(center, a)?,
+            max: exact_add(center, a)?,
+        });
+        Ok(SurfaceDomain { u: range(x)?, v: range(y)? })
+    }
+
+    fn enclosed(&self, frame: Plane, domain: SurfaceDomain, t: f64) -> R<()> {
+        let rim = self.uv_domain(frame)?;
         let gaps = [
-            exact_sub(exact_sub(x, a)?, domain.u.min)?,
-            exact_sub(domain.u.max, exact_add(x, a)?)?,
-            exact_sub(exact_sub(y, a)?, domain.v.min)?,
-            exact_sub(domain.v.max, exact_add(y, a)?)?,
+            exact_sub(rim.u.min, domain.u.min)?,
+            exact_sub(domain.u.max, rim.u.max)?,
+            exact_sub(rim.v.min, domain.v.min)?,
+            exact_sub(domain.v.max, rim.v.max)?,
         ];
         if gaps.into_iter().all(|q| q > t) {
             return Ok(());
@@ -417,7 +430,13 @@ pub(crate) fn verify_planar_product(b: &BrepBodyV2, t: f64) -> R<PlanarRim> {
         ));
     }
     let q = Quadrants::read(&curves, t)?;
-    q.enclosed(frame, f.domain, t)?;
+    // A hole still needs clearance inside its inherited rectangle.
+    // A standalone disk may instead use the tight, attained rim bounds.
+    // Older checkpoints with the strictly enclosing cutter domain still
+    // validate; they are not silently normalized during STEP exchange.
+    if hole || f.domain != q.uv_domain(frame)? {
+        q.enclosed(frame, f.domain, t)?;
+    }
     Ok(PlanarRim {
         frame,
         radius: q.radius,

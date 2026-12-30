@@ -235,7 +235,8 @@ fn rational_panel_bound(h: &Hull, w: Iv, weight_v: bool) -> Result<Iv, BrepV2Err
         c3.times(d2).times(d2).times(one_minus_r),
     )?
     .hi;
-    let mut p = [Iv::exact(0.); 5];
+    let degree = if weight_v { h.nv - 1 } else { h.nu - 1 };
+    let mut p = vec![Iv::exact(0.); degree + 1];
     for (j, a) in p.iter_mut().enumerate() {
         *a = divide(
             Iv::exact(4.)
@@ -243,14 +244,14 @@ fn rational_panel_bound(h: &Hull, w: Iv, weight_v: bool) -> Result<Iv, BrepV2Err
             c3,
         )?;
     }
-    let nu = h.nu + if weight_v { 0 } else { 4 };
-    let nv = h.nv + if weight_v { 4 } else { 0 };
+    let nu = h.nu + if weight_v { 0 } else { degree };
+    let nv = h.nv + if weight_v { degree } else { 0 };
     let mut controls = vec![[Iv::exact(0.); 4]; nu * nv];
     for u in 0..h.nu {
         for v in 0..h.nv {
             let index = if weight_v { v } else { u };
             for (j, &pj) in p.iter().enumerate() {
-                let factor = pj.times(bezier_product_weight(4, index, 4, j));
+                let factor = pj.times(bezier_product_weight(degree, index, degree, j));
                 let dest = if weight_v {
                     u * nv + v + j
                 } else {
@@ -329,6 +330,67 @@ pub(super) fn bounded_rational_canopy_area(s: &crate::NurbsSurface, budget: f64)
         true,
         budget,
     )
+}
+
+/// Area of a complete degree-(1,3) ruled Bézier chart, not a fit or mesh.
+pub(super) fn bounded_rational_cubic_ruled_area(
+    s: &crate::NurbsSurface,
+    budget: f64,
+) -> Result<Iv, BrepV2Error> {
+    const OP: &str = "spline_area";
+    let exact = Iv::exact;
+    let raw = std::array::from_fn::<_, 4, _>(|i| s.control_points[i].weight);
+    let normalizer = raw.into_iter().fold(0.0, f64::max);
+    let mut w = [exact(0.); 4];
+    for (i, value) in raw.into_iter().enumerate() {
+        if value != s.control_points[4 + i].weight {
+            return Err(unsupported(OP, "weighted cubic rails do not share weights"));
+        }
+        w[i] = exact(value)
+            .deweight(exact(normalizer))
+            .map_err(|_| unsupported(OP, "cannot normalize cubic rail weights"))?;
+    }
+    let p = std::array::from_fn::<_, 8, _>(|i| interval_vec(s.control_points[i].pos));
+    let diff = |i: usize, j: usize| {
+        std::array::from_fn::<_, 3, _>(|k| p[j][k].minus(p[i][k]))
+    };
+    let ruling = std::array::from_fn::<_, 4, _>(|i| diff(i, 4 + i).map(|x| x.times(w[i])));
+    // S=(A+uR)/W, H=A'W-AW' on each rail. For i<j, the Wronskian
+    // B_i B'_j-B'_i B_j has only the degree-four Bernstein term
+    // (j-i) C(3,i) C(3,j) / C(4,i+j-1) at i+j-1.
+    // The cross numerator R × ((1-u)H0+uH1) is degree (1,7).
+    // Elevate W to degree seven to split it together with the numerator.
+    let mut controls = vec![[exact(0.); 4]; 16];
+    for side in 0..2 {
+        let mut h = [[exact(0.); 3]; 5];
+        for i in 0..4 {
+            for j in i + 1..4 {
+                let k = i + j - 1;
+                let ratio = ((j - i) as u64 * binomial(3, i) * binomial(3, j)) as f64
+                    / binomial(4, k) as f64;
+                let factor = w[i].times(w[j]).times(Iv {
+                    lo: ratio.next_down(),
+                    hi: ratio.next_up(),
+                });
+                let d = diff(side * 4 + i, side * 4 + j);
+                for xyz in 0..3 {
+                    h[k][xyz] = h[k][xyz].plus(d[xyz].times(factor));
+                }
+            }
+        }
+        for i in 0..4 {
+            for (j, derivative) in h.iter().enumerate() {
+                let factor = bezier_product_weight(3, i, 4, j);
+                let c = &mut controls[side * 8 + i + j];
+                let cross = interval_cross(ruling[i], *derivative);
+                for k in 0..3 {
+                    c[k] = c[k].plus(cross[k].times(factor));
+                }
+                c[3] = c[3].plus(w[i].times(factor));
+            }
+        }
+    }
+    integrate_rational_hull(Hull { nu: 2, nv: 8, controls }, true, budget)
 }
 
 pub(super) fn ruled_strip_panel_area(s: &crate::NurbsSurface, budget: f64) -> Result<Iv, BrepV2Error> {

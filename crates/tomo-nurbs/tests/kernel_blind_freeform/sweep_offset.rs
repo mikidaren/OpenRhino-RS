@@ -16,6 +16,8 @@ const COMMON_BASIS: &str =
     include_str!("../../../../corpus/failures/kernel/sweep2-exact-common-rail-basis.json");
 const WEIGHTED_CUBIC: &str =
     include_str!("../../../../corpus/failures/kernel/sweep2-exact-cubic-elevation.json");
+const IRREDUCIBLE_CUBIC: &str =
+    include_str!("../../../../corpus/failures/kernel/sweep2-weighted-irreducible-cubic.json");
 const OFFSET: &str = include_str!("../../../../corpus/failures/kernel/offset-srf-sphere.json");
 const LATTICE_HEIGHT: &str =
     include_str!("../../../../corpus/failures/kernel/section-sweep-exact-noninteger-height.json");
@@ -250,7 +252,21 @@ fn sweep2_elevates_and_inserts_the_exact_common_rail_basis_without_a_fit() {
 
 #[test]
 fn sweep2_weighted_cubic_keeps_original_masters_with_quadratic_equivalence_proof() {
-    let (mut cmds, expected) = witness(WEIGHTED_CUBIC);
+    check_weighted_cubic_rails(WEIGHTED_CUBIC, |v| 1.5 * v * (1. - v));
+}
+
+#[test]
+fn sweep2_weighted_irreducible_cubic_preserves_the_native_chart_and_certifies_area() {
+    // Exact homogeneous coefficients from the authored rational cubic.
+    // Its X derivative numerator has degree-four Bernstein controls
+    // [3, 7.5, 10.5, 12, 12], so X strictly increases with V globally.
+    check_weighted_cubic_rails(IRREDUCIBLE_CUBIC, |v| {
+        v * (1.5 - v * (1.125 + 0.375 * v))
+    });
+}
+
+fn check_weighted_cubic_rails(source: &str, y_numerator: impl Fn(f64) -> f64) {
+    let (mut cmds, expected) = witness(source);
     let command = cmds.pop().unwrap();
     let Cmd::Sweep2 {
         id,
@@ -299,7 +315,7 @@ fn sweep2_weighted_cubic_keeps_original_masters_with_quadratic_equivalence_proof
     for u in [0., 0.137, 0.65, 1.] {
         for v in [0., 0.29, 0.601, 0.81, 1.] {
             let w = 1. + 3. * v * v;
-            let expected = Vec3::new((3. * v + 9. * v * v) / w, 1.5 * v * (1. - v) / w, 2. * u);
+            let expected = Vec3::new((3. * v + 9. * v * v) / w, y_numerator(v) / w, 2. * u);
             assert!(surface.evaluate(u, v).distance(expected) < 2e-13);
         }
     }
@@ -322,6 +338,31 @@ fn sweep2_weighted_cubic_keeps_original_masters_with_quadratic_equivalence_proof
     };
     curve.control_points[2].pos.y += 0.1;
     assert!(validate(&bad, T).is_err());
+}
+
+#[test]
+fn sweep2_weighted_cubic_actually_folding_in_x_never_publishes() {
+    let (mut cmds, _) = witness(IRREDUCIBLE_CUBIC);
+    let mut edit = cmds.pop().unwrap();
+    let Cmd::Sweep2 { rail1, rail2, .. } = &mut edit else {
+        panic!("Sweep2 weighted cubic witness");
+    };
+    // Keep the original endpoints, weights, and Z ruling. With Y
+    // identically zero and X'(0)>0>X'(1), the same planar ruled sheet
+    // folds back onto itself and has a rank-deficient interior point.
+    for rail in [rail1, rail2] {
+        let Curve3D::NurbsCurve { curve } = rail else {
+            panic!("cubic rail");
+        };
+        for cp in &mut curve.control_points {
+            cp.pos.y = 0.;
+        }
+        curve.control_points[2].pos.x = 4.;
+    }
+    let mut session = KernelSessionV2::new("folded-weighted-cubic").unwrap();
+    let before = session.export_checkpoint_json().unwrap();
+    assert!(session.execute(edit).is_err());
+    assert_eq!(session.export_checkpoint_json().unwrap(), before);
 }
 
 #[test]
