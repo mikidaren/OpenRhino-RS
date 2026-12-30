@@ -1224,9 +1224,10 @@ fn cylinder_single_cut(
 /// Boolean operations over a common body-local frame. Certified strict
 /// separation/containment support all three operations. A single transverse
 /// supporting plane supports Intersection and Difference when every other
-/// opposing support contains the complete source hull. An axial circle
-/// in one certified finite convex planar tool also supports cylinder
-/// Intersection and cylinder-minus-tool Difference. Tangencies, support
+/// opposing support contains the complete source hull. A full interior
+/// circle or oblique ellipse in a certified finite convex planar tool
+/// supports cylinder Intersection and cylinder-minus-tool Difference.
+/// Tangencies, support
 /// uncertified coincidence and unresolved arrangements are refused. Transverse planar
 /// U/I/D additionally require a complete exact closed face partition.
 pub fn boolean_op(
@@ -1285,13 +1286,19 @@ pub fn boolean_op(
     }
     match (axis_wall(left), axis_wall(right)) {
         (Some(wall), None) if operation == Intersection || operation == Difference => {
+            if let Some(cut) = super::oblique_cylinder::try_cut(left, wall, right, operation == Intersection, tolerance) {
+                return cut;
+            }
             return cylinder_single_cut(left, wall, right, operation == Intersection, tolerance);
         }
         (None, Some(wall)) if operation == Intersection => {
+            if let Some(cut) = super::oblique_cylinder::try_cut(right, wall, left, true, tolerance) {
+                return cut;
+            }
             return cylinder_single_cut(right, wall, left, true, tolerance);
         }
         (Some(_), _) | (_, Some(_)) => {
-            return Err(unsupported("cylinder Boolean supports only axial Intersection and cylinder-minus-tool Difference"));
+            return Err(unsupported("cylinder Boolean requires a certified Intersection or cylinder-minus-tool Difference cut"));
         }
         (None, None) => {}
     }

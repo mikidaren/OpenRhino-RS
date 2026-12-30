@@ -221,6 +221,11 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::boolean::oblique_cylinder::candidate(body) {
+        if let Ok(proof) = super::boolean::oblique_cylinder::proof(body, geometry_tol) {
+            return oblique_cylinder_display::display(body, proof, tol);
+        }
+    }
     if super::spline_trim::candidate(body) || super::surface_trim::candidate(body) {
         return trimmed_patch_display(body, tol);
     }
@@ -2121,6 +2126,9 @@ fn profile_display(
         edge_segment_ids,
     })
 }
+
+#[path = "tessellate_oblique_cylinder.rs"]
+mod oblique_cylinder_display;
 
 #[path = "tessellate_curved_graph.rs"]
 mod curved_graph_display;

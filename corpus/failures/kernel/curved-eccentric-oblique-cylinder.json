@@ -1,5 +1,5 @@
 {
-  "status": "open",
+  "status": "fixed",
   "baseline": {
     "head": "d8092c18",
     "outcome": "controlled_refusal",

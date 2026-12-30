@@ -9,6 +9,59 @@ pub fn read_step(text: &str) -> R<BrepBodyV2> {
     read_step_data(parse(text)?)
 }
 
+// STEP's generic frame reader interprets DIRECTIONs as ratios and
+// orthonormalizes them. Some authored unit frames already satisfy native
+// precision but change by one ULP on a second normalization. Only recover
+// the encoded ratios when they independently form a valid rigid frame and
+// every actual conic rim/chart control, owner and twin proves that chart.
+fn retain_certified_conic_cap_axes(d: &Data, body: &mut BrepBodyV2, scale: f64) {
+    use super::super::boolean::oblique_cylinder::{candidate, proof};
+    if !candidate(body) || proof(body, 1e-9).is_ok() {
+        return;
+    }
+    let replay = || -> R<BrepBodyV2> {
+        let mut checked = body.clone();
+        for (&id, row) in &d.0 {
+            if !row.is("ADVANCED_FACE") {
+                continue;
+            }
+            let f = d.args(id, "ADVANCED_FACE", 4)?;
+            let id = FaceId(name(&f[0], id)?);
+            let Some(Face {
+                surface: Surface3D::Plane { frame },
+                ..
+            }) = checked.faces.iter_mut().find(|face| face.id == id)
+            else {
+                continue;
+            };
+            let plane = d.args(f[2].id()?, "PLANE", 2)?;
+            let axis = d.args(plane[1].id()?, "AXIS2_PLACEMENT_3D", 4)?;
+            let origin = d.triple(axis[1].id()?, "CARTESIAN_POINT")? * scale;
+            let normal = d.triple(axis[2].id()?, "DIRECTION")?;
+            let x_axis = d.triple(axis[3].id()?, "DIRECTION")?;
+            let y = normal.cross(x_axis);
+            let y_axis = match (y.x, y.y, y.z) {
+                (x, 0., 0.) if x != 0. => Vec3::new(x.signum(), 0., 0.),
+                (0., y, 0.) if y != 0. => Vec3::new(0., y.signum(), 0.),
+                (0., 0., z) if z != 0. => Vec3::new(0., 0., z.signum()),
+                _ => y.normalize(),
+            };
+            *frame = RigidPlacement::try_from(Plane {
+                origin,
+                x_axis,
+                y_axis,
+                normal,
+            })?
+            .frame();
+        }
+        proof(&checked, 1e-9)?;
+        Ok(checked)
+    };
+    if let Ok(checked) = replay() {
+        *body = checked;
+    }
+}
+
 pub(super) fn read_step_data(d: Data) -> R<BrepBodyV2> {
     let open =
         d.0.values()
@@ -722,6 +775,7 @@ pub(super) fn read_step_data(d: Data) -> R<BrepBodyV2> {
             }
         }
     } else {
+        retain_certified_conic_cap_axes(&d, &mut body, scale);
         super::super::validate::validate(&body, 1e-9)?;
     }
     if !panel_edges.is_empty() {

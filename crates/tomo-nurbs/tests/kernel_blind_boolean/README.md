@@ -86,3 +86,39 @@ All 12 original through-arch seeds now produce one closed exact B-Rep (previousl
 The original failure-corpus command sequence is now a required success. Native preview, atomic commit, cold reopen and Undo/Redo are checked. Strictly separated solids can run downstream Boolean against the curved reveal; overlapping enclosures do not certify separation. The curved OCCT comparator independently validates closure, Euler characteristic, volume, area and centroid. AP214/AP242 are still a separate interchange limit: the current exact STEP profile rejects this one-swept-face arched void rather than approximating or exporting an unsupported body.
 
 After the arch follow-up, the same frozen 474-case denominator is 447 accepted (94.30%), 336 newly constructed exact B-Reps, 57 identity, 54 empty, 27 controlled refusal (5.70%), zero invalid output and zero Panic. Four of the 18 original corpus entries remain open; 14 are fixed. Curved-only accepted is 132/156, with 36 new exact solids. The 24 remaining oblique-cylinder cases require exact rational chart closure and are not treated as successful.
+
+
+### Oblique finite cylinder follow-up
+
+The remaining 24 finite eccentric-oblique cylinder cases now construct actual
+closed exact rational NURBS B-Reps, a complete ellipse between the stock
+caps plus a certified finite tool, with four degree-2×1 rational tensor walls,
+two plane caps, eight vertices and twelve physical edges (Euler 2). The
+homogeneous quarter law has weights [1,1,2]; affine endpoint graphs and
+positive thickness are independently certified, not fitted. The old generic
+paths remain available for other shapes. Direct cold preview/commit/Undo/Redo
+and actual face/edge display are verified. STEP cap axes preserve already valid
+encoded ratios only when the complete exact conic certificate succeeds.
+
+The unchanged 474-case baseline is **285 → 471 accepted (60.13% → 99.37%)**:
+270 → 360 newly constructed exact water-tight B-Reps, 57 identity and 54 empty
+results after the three follow-ups, 3 controlled refusals from the represented
+sub-ULP survey skin, no Panic or incorrect accepted geometry. All 156 curved
+blind operations now pass (60 new solids, 48 identity, 48 empty), with four
+separate near-contact controls. All 24 oblique D/I outputs are independently
+checked with OCP 7.8.1.1; maximum errors compared to external independent
+oracle for those cases: V 7.10e-10 m³, A 2.81e-9 m², centroid 1.81e-10 m.
+Fifteen of the eighteen original minimal fixture files are now genuinely
+repaired; three represented-skin fixtures explicitly remain open.
+
+For independently checked exported STEP geometry:
+```sh
+TOMO_KERNEL_BLIND_ORACLE_ROWS=1 cargo test -p tomo-nurbs --test kernel_blind_boolean curved:: -- --nocapture --test-threads=1 > curved.log
+cargo run -p tomo-nurbs --example kernel_blind_oblique_step -- curved.log oblique-step > oblique-step-index.json
+python crates/tomo-nurbs/tests/kernel_blind_boolean/oblique_step_occt.py oblique-step-index.json
+```
+All 48 actual native exports (24 frozen oblique results × AP214/AP242)
+round-trip exactly and are independently imported as valid closed OCCT
+B-Reps; largest external STEP errors V 2.17e-10 m³, A 4.09e-10 m²,
+centroid 2.60e-12 m. This does not assert that all STEP profiles are supported:
+the independently observed arched opening interchange limitation remains open.

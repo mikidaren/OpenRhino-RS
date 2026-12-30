@@ -154,6 +154,11 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         });
     }
     super::validate::validate(b, t)?;
+    if super::boolean::oblique_cylinder::candidate(b) {
+        if let Ok(proof) = super::boolean::oblique_cylinder::proof(b, t) {
+            return proof.relative_mass(b);
+        }
+    }
     if super::edit::bezier_prism_candidate(b) {
         let proof = super::edit::certified_bezier_prism(b, t)?;
         return bezier_prism_mass::properties(b, &proof, t);

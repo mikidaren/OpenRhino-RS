@@ -512,6 +512,68 @@ impl CertifiedSolid {
         Ok(cut)
     }
 
+    /// Find the one actual cutter face that crosses every cylinder
+    /// generator. The other *finite* cutter faces must be proved clear of
+    /// the full stock, not just clear of a few sampled rim points.
+    pub(super) fn oblique_cylinder_cutter<'a>(
+        &self,
+        wall: &FaceId,
+        cutter: &'a BrepBodyV2,
+    ) -> R<Option<(&'a Face, bool)>> {
+        if self.placement != cutter.placement {
+            return Ok(None);
+        }
+        let cylinder = self.support(wall)?;
+        let Support::Cylinder { limits, .. } = cylinder else {
+            return Ok(None);
+        };
+        if !cutter.faces.iter().any(|f| {
+            matches!(f.surface, Surface3D::Plane { frame }
+                if frame.normal.z != 0. && (frame.normal.x != 0. || frame.normal.y != 0.))
+        }) {
+            return Ok(None);
+        }
+        // Already-supported convex stock is preferred. The narrow fallback
+        // proves all six full directed quad supports of the finite cutter
+        // within the same tolerance used by native source validation.
+        let supports = match Self::from_body(cutter, self.tolerance) {
+            Ok(valid) => valid.supports,
+            Err(BrepV2Error::UnsupportedGeometry { .. }) => {
+                let Some(supports) = finite_quad_cutter(cutter, self.tolerance)? else {
+                    return Ok(None);
+                };
+                supports
+            }
+            Err(e) => return Err(e),
+        };
+        let mut chosen = None;
+        for (id, support) in supports {
+            if contains_full_cylinder(&support, cylinder)? {
+                continue;
+            }
+            if chosen.is_some() {
+                return Ok(None);
+            }
+            let Some(face) = cutter.faces.iter().find(|f| f.id == id) else {
+                return Ok(None);
+            };
+            let Surface3D::Plane { frame } = face.surface else {
+                return Ok(None);
+            };
+            let n = frame.x_axis.cross(frame.y_axis);
+            if n.z == 0. || (n.x == 0. && n.y == 0.) {
+                return Ok(None);
+            }
+            let a = axial_disk_side(&support, cylinder, limits.axial.min)?;
+            let b = axial_disk_side(&support, cylinder, limits.axial.max)?;
+            if !matches!((a, b), (Less, Greater) | (Greater, Less)) {
+                return Ok(None);
+            }
+            chosen = Some((face, b == Greater));
+        }
+        Ok(chosen)
+    }
+
     fn support(&self, face: &FaceId) -> R<&Support> {
         self.supports
             .iter()
@@ -673,6 +735,85 @@ fn contains_full_cylinder(plane: &Support, cylinder: &Support) -> R<bool> {
         return Ok(false);
     }
     Ok(c.sq()?.sub(&E::f(4.)?.mul(&a2)?.mul(band)?)?.sign() == Greater)
+}
+
+// Whole disk on one side of a plane's tolerance band. The signed axis
+// endpoint and radial extremum use exact expansions and a square comparison.
+fn axial_disk_side(plane: &Support, cylinder: &Support, axial: f64) -> R<Ordering> {
+    let Support::Plane { origin, outward, band } = plane else {
+        return Ok(Equal);
+    };
+    let Support::Cylinder { origin: o, axis, radius, .. } = cylinder else {
+        return Ok(Equal);
+    };
+    let d = o.sub(origin)?.dot(outward)?.add(&axis.dot(outward)?.mul(&E::f(axial)?)?)?;
+    let radial = axis.cross(outward)?;
+    let a2 = radial.dot(&radial)?.mul(&radius.sq()?)?;
+    let c = d.sq()?.sub(&a2)?.sub(band)?;
+    if c.sign() == Greater
+        && c.sq()?.sub(&E::f(4.)?.mul(&a2)?.mul(band)?)?.sign() == Greater
+    {
+        Ok(d.sign())
+    } else {
+        Ok(Equal)
+    }
+}
+
+fn finite_quad_cutter(body: &BrepBodyV2, tolerance: f64) -> R<Option<Vec<(FaceId, Support)>>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    use PointLocation::{Boundary, Inside};
+    if !matches!(&body.shells[..], [s] if s.kind == ShellKind::Outer)
+        || body.faces.len() != 6 || body.vertices.len() != 8 || body.edges.len() != 12
+        || body.coedges.len() != 24 || body.loops.len() != 6
+        || body.edges.iter().any(|e| e.domain != range(0., 1.) || !matches!(e.curve, Curve3D::Line { .. }))
+    {
+        return Ok(None);
+    }
+    validate(body, tolerance)?;
+    let t = E::f(tolerance)?;
+    let one = E::f(1.)?;
+    let edges = body.edges.iter().map(|e| (&e.id, e)).collect::<BTreeMap<_, _>>();
+    let mut supports = Vec::with_capacity(6);
+    for face in &body.faces {
+        let Surface3D::Plane { frame } = face.surface else {
+            return Ok(None);
+        };
+        if !face.inner_loops.is_empty() {
+            return Ok(None);
+        }
+        let uses = outer(body, face)?;
+        let mut owned = BTreeSet::new();
+        let mut uv = Vec::with_capacity(4);
+        for co in uses {
+            let PCurve2D::Line { start, domain, .. } = co.pcurve else {
+                return Ok(None);
+            };
+            if domain != range(0., 1.) {
+                return Ok(None);
+            }
+            let e = edges[&co.edge];
+            let v = if co.orientation == Forward { &e.start } else { &e.end };
+            if !owned.insert(v) {
+                return Ok(None);
+            }
+            uv.push(start);
+        }
+        let Ok(quad) = uv.try_into() else {
+            return Ok(None);
+        };
+        if !exact_quad_chart_winding(quad, face.orientation)? {
+            return Ok(None);
+        }
+        let support = Support::plane(frame, face.orientation, &t)?;
+        for v in &body.vertices {
+            let want = if owned.contains(&v.id) { Boundary } else { Inside };
+            if support.classify(&V::f(v.position)?, &one)? != want {
+                return Ok(None);
+            }
+        }
+        supports.push((face.id.clone(), support));
+    }
+    Ok(Some(supports))
 }
 
 fn query(p: Vec3) -> R<V> {
