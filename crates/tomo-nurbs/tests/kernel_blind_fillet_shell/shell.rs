@@ -206,6 +206,12 @@ impl Counts {
             "wrong result in {category}"
         );
         assert!(valid > 0, "all setup shapes failed in {category}");
+        if category == "oblique_l_shell" {
+            assert_eq!(
+                self.constructed, CASES,
+                "measured oblique L shell regression"
+            );
+        }
     }
 }
 

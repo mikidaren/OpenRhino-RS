@@ -1,4 +1,4 @@
-//! Nested perpendicular translated line prisms. The finite cap contours, not
+//! Nested translated line prisms. The finite cap contours, not
 //! the infinite side support halfspaces, certify a concave material cavity.
 //! This is a verification path: no topology or chart is repaired.
 use super::*;
@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 type P = [f64; 2];
 type R<T> = Result<T, BrepV2Error>;
+
+#[path = "nested_line_prism_rails.rs"]
+mod rails;
 
 fn refused(reason: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
@@ -212,8 +215,10 @@ pub(in crate::brep::v2) fn clearance(
     if outer.placement != inner.placement {
         return Err(refused("cavity and host must share the same local frame"));
     }
-    let a = profile(outer, t)?;
-    let b = profile(inner, t)?;
+    let (a, b) = match (profile(outer, t), profile(inner, t)) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => rails::profiles(outer, inner, t).ok_or(e)?,
+    };
     let margin = (8. * t).next_up();
     let gap = |q: f64, p: f64, id: &FaceId| {
         if selected.contains(id) {

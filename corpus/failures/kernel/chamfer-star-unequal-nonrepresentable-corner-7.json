@@ -1,0 +1,75 @@
+{
+  "status": "open",
+  "baseline": {
+    "seed": "0xd189275f5a96d9ba",
+    "geometry_tree": "ad5dd4b5436971190fea1e9c9771baa559471c91",
+    "family": "chamfer_unequal_rail_star",
+    "index": 7,
+    "error": "unsupported geometry for chamfer_edge_star: orthogonal rails required",
+    "exact_incidence": "Final triple intersection local x lies between consecutive binary64 values (nearest residual −2^-56 m)."
+  },
+  "commands": [
+    {
+      "depth": 2.9217841749683133,
+      "height": 3.7749619060895023,
+      "id": "member",
+      "placement": {
+        "normal": {
+          "x": -0.28414323082208937,
+          "y": -0.04186470206827341,
+          "z": 0.9578674078904237
+        },
+        "origin": {
+          "x": -3.831766829625728,
+          "y": 0.9472032030944577,
+          "z": 0.39063411428801054
+        },
+        "x_axis": {
+          "x": 0.9476369422265404,
+          "y": 0.13962162019634355,
+          "z": 0.2872107743474824
+        },
+        "y_axis": {
+          "x": -0.1457629929217883,
+          "y": 0.9893195388217513,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 1.9231626145244787
+    },
+    {
+      "body": "member",
+      "corner_face": null,
+      "members": [
+        {
+          "edge": "e3",
+          "new_face": "edge-treatment-0",
+          "setback": 0.2004397158110281
+        },
+        {
+          "edge": "e0",
+          "new_face": "edge-treatment-1",
+          "setback": 0.22026342396816273
+        },
+        {
+          "edge": "e9",
+          "new_face": "edge-treatment-2",
+          "setback": 0.24669503484434227
+        }
+      ],
+      "type": "chamfer_edge_star"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "euler": 2,
+    "area": 46.584471206360334,
+    "centroid": {
+      "x": -3.6666076057852677,
+      "y": 2.457868570343221,
+      "z": 2.485302333058544
+    },
+    "volume": 20.99563794164796
+  }
+}

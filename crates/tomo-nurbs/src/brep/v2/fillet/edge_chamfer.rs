@@ -30,6 +30,17 @@ fn unit(v: Vec3, op: &'static str) -> ResultV2<Vec3> {
     }
     Ok(v * (1. / l))
 }
+
+fn cardinal_rail_direction(start: Vec3, end: Vec3) -> Option<Vec3> {
+    let sign = |a: f64, z: f64| if z > a { 1. } else { -1. };
+    match (start.x != end.x, start.y != end.y, start.z != end.z) {
+        (true, false, false) => Some(Vec3::unit_x() * sign(start.x, end.x)),
+        (false, true, false) => Some(Vec3::unit_y() * sign(start.y, end.y)),
+        (false, false, true) => Some(Vec3::unit_z() * sign(start.z, end.z)),
+        _ => None,
+    }
+}
+
 fn topology_ids(b: &BrepBodyV2) -> BTreeSet<TopologyId> {
     let mut ids = BTreeSet::from([TopologyId::Body(b.id.clone())]);
     macro_rules! collect {
@@ -856,10 +867,10 @@ pub fn chamfer_edge_star(
         let Curve3D::Line { start, end } = e.curve else {
             return Err(unsupported(OP, "only straight rails"));
         };
-        let axis = unit(end - start, OP)?;
-        if !cardinal(axis) {
-            return Err(unsupported(OP, "orthogonal rails required"));
-        }
+        // The authored line changes exactly one coordinate. Taking a norm
+        // and multiplying the reciprocal can round a true unit axis below 1.
+        let axis = cardinal_rail_direction(start, end)
+            .ok_or_else(|| unsupported(OP, "orthogonal rails required"))?;
         let uses: BTreeSet<_> = body
             .coedges
             .iter()
@@ -1021,14 +1032,15 @@ pub fn chamfer_edge_star_miter(
         let Curve3D::Line { start, end } = e.curve else {
             return Err(unsupported(OP, "nonlinear source rail"));
         };
-        dirs.push(unit(
-            if &e.start == c {
-                end - start
-            } else {
-                start - end
-            },
-            OP,
-        )?);
+        let (a, z) = if &e.start == c {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        dirs.push(
+            cardinal_rail_direction(a, z)
+                .ok_or_else(|| unsupported(OP, "orthogonal rails required"))?,
+        );
     }
     let a = dirs[0] + dirs[1];
     let q = super::super::projection::Dyadic::from_f64;

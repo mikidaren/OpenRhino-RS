@@ -1,0 +1,62 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "geometry_tree": "ad5dd4b5436971190fea1e9c9771baa559471c91",
+    "family": "variable_near_limit",
+    "seed": "0x92412bc15b83160f",
+    "index": 4,
+    "error": "unsupported geometry for variable section-radius fillet: scaffold vertex is not the exact expected tangent point"
+  },
+  "commands": [
+    {
+      "depth": 1.805647122034617,
+      "height": 3.049347405858399,
+      "id": "member",
+      "placement": {
+        "normal": {
+          "x": 0.13990273431985942,
+          "y": 0.1696204687089834,
+          "z": 0.9755286369578147
+        },
+        "origin": {
+          "x": 0.44116375345707226,
+          "y": -0.6266809307893482,
+          "z": 1.4085546842631276
+        },
+        "x_axis": {
+          "x": 0.6207196309103092,
+          "y": 0.7525711005129955,
+          "z": -0.21987241408423291
+        },
+        "y_axis": {
+          "x": -0.7714495218304283,
+          "y": 0.6362905274067843,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 2.293753673307942
+    },
+    {
+      "end_radius": 1.8053736693111904,
+      "new_face": "edge-treatment-0",
+      "start_radius": 0.25,
+      "target": {
+        "body": "member",
+        "edge": "e9"
+      },
+      "type": "variable_fillet_edge"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "area": 31.283747270318862,
+    "centroid": {
+      "x": 0.6678358876202539,
+      "y": 1.1327278539291643,
+      "z": 2.5868932390120523
+    },
+    "euler": 2,
+    "volume": 11.80645286792064
+  }
+}

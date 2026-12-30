@@ -1,0 +1,142 @@
+{
+  "status": "fixed",
+  "reason": "A true oblique translated L-prism has a closed inward cavity and one finite top opening. Plane clearance must follow the common rails, not a local Z axis.",
+  "baseline": {
+    "tree": "a38bcb6f9d830e283eb9ef7a4644ef603c03fda5",
+    "refusal": "unsupported geometry for nested_line_prism: requires matching planar side quads",
+    "measured_scope": "12 seeded concrete native cases; stock extrusion and signed offset verified",
+    "candidate": "ExtrudeProfile of a six-edge L, followed by ShellSolids using actual top face ID",
+    "source_context": "Pack1A+B geometry, Pack2A route candidate on the dedicated tested worktree",
+    "prepared_rebase_tree": "ad5dd4b5436971190fea1e9c9771baa559471c91"
+  },
+  "commands": [
+    {
+      "displacement": {
+        "x": 0.52,
+        "y": -0.34,
+        "z": 3.43
+      },
+      "id": "stock",
+      "profile": {
+        "frame": {
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          },
+          "origin": {
+            "x": 0.3,
+            "y": -1.7,
+            "z": 3.14159
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          }
+        },
+        "holes": [],
+        "outer": [
+          {
+            "end": [
+              6.79,
+              0.0
+            ],
+            "kind": "line",
+            "start": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "end": [
+              6.79,
+              1.33
+            ],
+            "kind": "line",
+            "start": [
+              6.79,
+              0.0
+            ]
+          },
+          {
+            "end": [
+              2.45,
+              1.33
+            ],
+            "kind": "line",
+            "start": [
+              6.79,
+              1.33
+            ]
+          },
+          {
+            "end": [
+              2.45,
+              3.8
+            ],
+            "kind": "line",
+            "start": [
+              2.45,
+              1.33
+            ]
+          },
+          {
+            "end": [
+              0.0,
+              3.8
+            ],
+            "kind": "line",
+            "start": [
+              2.45,
+              3.8
+            ]
+          },
+          {
+            "end": [
+              0.0,
+              0.0
+            ],
+            "kind": "line",
+            "start": [
+              0.0,
+              3.8
+            ]
+          }
+        ]
+      },
+      "type": "extrude_profile"
+    },
+    {
+      "members": [
+        {
+          "body": "stock",
+          "boundary": {
+            "kind": "open",
+            "opening_faces": [
+              "top"
+            ]
+          },
+          "inward_thickness": 0.213
+        }
+      ],
+      "type": "shell_solids"
+    }
+  ],
+  "expected": {
+    "area": 166.3959047470754,
+    "centroid": {
+      "x": 3.3294137079227664,
+      "y": -0.46518882003656237,
+      "z": 4.643464782462285
+    },
+    "volume": 17.23722643489444,
+    "body_id": "stock",
+    "euler": 2
+  }
+}

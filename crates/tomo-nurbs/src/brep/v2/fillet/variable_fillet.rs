@@ -4,6 +4,7 @@
 use crate::brep::v2::{sweep_extrude::create_loft, validate, *};
 use crate::{ControlPoint, NurbsCurve};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use tomo_geom::{Plane, Vec3};
 
@@ -64,13 +65,30 @@ fn precision(operation: &'static str) -> BrepV2Error {
 fn xyz(v: Vec3) -> [f64; 3] {
     [v.x, v.y, v.z]
 }
-fn exact_sum(a: f64, b: f64, op: &'static str) -> R<f64> {
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let z = s - a;
-    if s.is_finite() && ((a - (s - z)) + (b - z)) == 0. {
+    (s, (a - (s - z)) + (b - z))
+}
+fn exact_sum(a: f64, b: f64, op: &'static str) -> R<f64> {
+    let (s, residual) = two_sum(a, b);
+    if s.is_finite() && residual == 0. {
         Ok(s)
     } else {
         Err(precision(op))
+    }
+}
+// The rounded sum cannot cross a representable comparison threshold. Only
+// equality needs the error-free residual; no rounded distance is materialized
+// as a geometry coefficient.
+fn sum_cmp(a: f64, b: f64, threshold: f64) -> Ordering {
+    let (s, residual) = two_sum(a, b);
+    if s < threshold || (s == threshold && residual < 0.) {
+        Ordering::Less
+    } else if s > threshold || (s == threshold && residual > 0.) {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
     }
 }
 fn exact_mul(a: f64, b: f64, op: &'static str) -> R<f64> {
@@ -245,13 +263,17 @@ fn normal(f: &Face) -> R<Vec3> {
     }
     Ok(n)
 }
-fn signed(f: &Face, p: Vec3) -> R<f64> {
+fn support_cmp(f: &Face, p: Vec3, depth: f64) -> R<Ordering> {
     let Surface3D::Plane { frame } = f.surface else {
         return Err(unsupported(OP, "expected planar support"));
     };
     let (i, s) =
         cardinal(normal(f)?).ok_or_else(|| unsupported(OP, "uncertified support normal"))?;
-    Ok(s * exact_sum(xyz(p)[i], -xyz(frame.origin)[i], OP)?)
+    let (a, b) = (s * xyz(p)[i], -s * xyz(frame.origin)[i]);
+    if !a.is_finite() || !b.is_finite() {
+        return Err(precision(OP));
+    }
+    Ok(sum_cmp(a, b, depth))
 }
 fn owns(b: &BrepBodyV2, f: &Face, target: &EdgeId) -> bool {
     f.outer_loop.iter().chain(&f.inner_loops).any(|l| {
@@ -305,7 +327,7 @@ pub fn variable_section_fillet_skin(
             "each endpoint radius must be positive and exceed tolerance",
         ));
     }
-    if exact_sum(r1, -r0, OP)?.abs() <= tolerance {
+    if sum_cmp(r0.max(r1), -r0.min(r1), tolerance) != Ordering::Greater {
         return Err(unsupported(
             OP,
             "endpoint radii do not define a distinguishable variable law",
@@ -379,7 +401,7 @@ pub fn variable_section_fillet_skin(
         // Prove the host is the intersection of its authored outward
         // support halfspaces; no concave or disconnected support shortcut.
         for v in &host.vertices {
-            if signed(f, v.position)? > 0. {
+            if support_cmp(f, v.position, 0.)? == Ordering::Greater {
                 return Err(unsupported(
                     OP,
                     "host is not contained by its exact outward halfspaces",
@@ -388,8 +410,8 @@ pub fn variable_section_fillet_skin(
         }
         let side = f.id == fx.id || f.id == fy.id;
         for (j, c) in [&a, &b].into_iter().enumerate() {
-            let on_end =
-                cardinal(norm).unwrap().0 == axial && signed(f, c.control_points[1].pos)? == 0.;
+            let on_end = cardinal(norm).unwrap().0 == axial
+                && support_cmp(f, c.control_points[1].pos, 0.)? == Ordering::Equal;
             if on_end {
                 if caps[j] {
                     return Err(unsupported(OP, "ambiguous axial cap owner"));
@@ -397,8 +419,11 @@ pub fn variable_section_fillet_skin(
                 caps[j] = true;
             }
             for cp in &c.control_points {
-                let v = signed(f, cp.pos)?;
-                if (side && v > 0.) || (on_end && v != 0.) || (!side && !on_end && v >= -tolerance)
+                let limit = if side || on_end { 0. } else { -tolerance };
+                let at = support_cmp(f, cp.pos, limit)?;
+                if (side && at == Ordering::Greater)
+                    || (on_end && at != Ordering::Equal)
+                    || (!side && !on_end && at != Ordering::Less)
                 {
                     return Err(unsupported(
                         OP,
@@ -538,6 +563,27 @@ fn directed(points: [Vec3; 2], dir: Orientation) -> [Vec3; 2] {
         [points[1], points[0]]
     }
 }
+fn paired_owner<'a>(b: &'a BrepBodyV2, f: &Face, c: &Coedge) -> R<(&'a Face, &'a Coedge)> {
+    let t = c
+        .twin
+        .as_ref()
+        .and_then(|id| b.coedges.iter().find(|q| q.id == *id))
+        .ok_or_else(|| unsupported(OP, "open cut or unpaired tangent use"))?;
+    if t.twin.as_ref() != Some(&c.id) || t.edge != c.edge || t.orientation == c.orientation {
+        return Err(unsupported(OP, "nonreciprocal tangent use"));
+    }
+    let mut owners = b
+        .faces
+        .iter()
+        .filter(|face| face_ids(b, face).is_ok_and(|r| r.contains(&t.id)));
+    let owner = owners
+        .next()
+        .ok_or_else(|| unsupported(OP, "no actual neighboring face"))?;
+    if owners.next().is_some() || owner.id == f.id {
+        return Err(unsupported(OP, "ambiguous tangent owner"));
+    }
+    Ok((owner, t))
+}
 fn exactly_planar_uv(frame: &Plane, p: Vec3) -> R<[f64; 2]> {
     let xy = [cardinal(frame.x_axis), cardinal(frame.y_axis)];
     let [Some((i, si)), Some((j, sj))] = xy else {
@@ -667,24 +713,7 @@ fn incidence(
         {
             return Err(unsupported(OP, "vertex and natural trim endpoint mismatch"));
         }
-        let t = c
-            .twin
-            .as_ref()
-            .and_then(|id| b.coedges.iter().find(|q| q.id == *id))
-            .ok_or_else(|| unsupported(OP, "open cut or unpaired tangent use"))?;
-        if t.twin.as_ref() != Some(cid) || t.edge != c.edge || t.orientation == c.orientation {
-            return Err(unsupported(OP, "nonreciprocal tangent use"));
-        }
-        let mut owners = b
-            .faces
-            .iter()
-            .filter(|face| face_ids(b, face).is_ok_and(|r| r.contains(&t.id)));
-        let owner = owners
-            .next()
-            .ok_or_else(|| unsupported(OP, "no actual neighboring face"))?;
-        if owners.next().is_some() || owner.id == f.id {
-            return Err(unsupported(OP, "ambiguous tangent owner"));
-        }
+        let (owner, t) = paired_owner(b, f, c)?;
         let actual = normal(owner)?;
         let expected = [-net.axis, net.y, net.axis, net.x][i];
         if actual != expected {
@@ -866,7 +895,7 @@ pub(crate) fn certified_closed_variable_fillet(b: &BrepBodyV2, t: f64) -> Option
         for g in b.faces.iter().filter(|g| g.id != f.id) {
             let _ = normal(g)?;
             for v in &b.vertices {
-                if signed(g, v.position)? > 0. {
+                if support_cmp(g, v.position, 0.)? == Ordering::Greater {
                     return Err(unsupported(
                         OP,
                         "closed shell vertices escape an exact support halfspace",
@@ -875,11 +904,11 @@ pub(crate) fn certified_closed_variable_fillet(b: &BrepBodyV2, t: f64) -> Option
             }
             let role = roles.iter().find(|(_, id, _)| *id == g.id).map(|a| a.0);
             for (j, point) in net.corners.into_iter().chain(net.sharp).enumerate() {
-                let q = signed(g, point)?;
                 let cap_contact = matches!((role, j), (Some(0), 0 | 1 | 4) | (Some(2), 2 | 3 | 5));
-                if (cap_contact && q != 0.)
-                    || (!cap_contact && role.is_some() && q > 0.)
-                    || (role.is_none() && q >= -t)
+                let q = support_cmp(g, point, if role.is_none() { -t } else { 0. })?;
+                if (cap_contact && q != Ordering::Equal)
+                    || (!cap_contact && role.is_some() && q == Ordering::Greater)
+                    || (role.is_none() && q != Ordering::Less)
                 {
                     return Err(unsupported(
                         OP,
@@ -896,6 +925,68 @@ pub(crate) fn certified_closed_variable_fillet(b: &BrepBodyV2, t: f64) -> Option
         let proxy = surrogate(b, f, &ids, &net, t)?;
         validate::validate(&proxy, t)
     })())
+}
+
+/// Obtain scaffold vertex identities from the reciprocal cap/side topology.
+/// The plane-cut scaffold rounds its intersections, but none of those
+/// coordinates are carried into the authored circular section.
+fn scaffold_corners(
+    b: &BrepBodyV2,
+    face: &Face,
+    ids: &[CoedgeId],
+    net: &SectionNet,
+    old: [Vec3; 4],
+    tolerance: f64,
+) -> R<[VertexId; 4]> {
+    let mut rails: [Option<[VertexId; 2]>; 4] = Default::default();
+    for id in ids {
+        let c = b
+            .coedges
+            .iter()
+            .find(|c| c.id == *id)
+            .ok_or_else(|| unsupported(OP, "missing scaffold use"))?;
+        let (owner, _) = paired_owner(b, face, c)?;
+        let n = normal(owner)?;
+        let i = [-net.axis, net.y, net.axis, net.x]
+            .iter()
+            .position(|p| *p == n)
+            .ok_or_else(|| unsupported(OP, "scaffold lacks axial cap or tangent side"))?;
+        let e = b
+            .edges
+            .iter()
+            .find(|e| e.id == c.edge)
+            .ok_or_else(|| unsupported(OP, "missing scaffold edge"))?;
+        let mut points = eq_vertices(b, e)?;
+        let mut endpoints = [e.start.clone(), e.end.clone()];
+        if c.orientation == Orientation::Reversed {
+            endpoints.reverse();
+            points.reverse();
+        }
+        if points[0].distance(old[i]) > tolerance
+            || points[1].distance(old[(i + 1) % 4]) > tolerance
+            || rails[i].replace(endpoints).is_some()
+        {
+            return Err(unsupported(
+                OP,
+                "scaffold incidence disagrees with tangent contacts",
+            ));
+        }
+    }
+    let [Some([a, b]), Some([cb, c]), Some([cc, d]), Some([cd, ca])] = rails else {
+        return Err(unsupported(
+            OP,
+            "four axial and tangent scaffold rails are required",
+        ));
+    };
+    if (a != ca || b != cb || c != cc || d != cd)
+        || [&a, &b, &c, &d].into_iter().collect::<BTreeSet<_>>().len() != 4
+    {
+        return Err(unsupported(
+            OP,
+            "scaffold contacts do not close a four-corner ring",
+        ));
+    }
+    Ok([a, b, c, d])
 }
 
 /// Replace a certified closed convex host edge with its exact affine-radius
@@ -944,34 +1035,11 @@ pub fn variable_section_fillet_edge(
             "normal cuts require a four-sided owned incidence",
         ));
     }
-    let local_ids = shape_ids
-        .iter()
-        .filter_map(|cid| b.coedges.iter().find(|c| c.id == *cid))
-        .filter_map(|c| b.edges.iter().find(|e| e.id == c.edge))
-        .flat_map(|e| [e.start.clone(), e.end.clone()])
-        .collect::<BTreeSet<_>>();
-    if local_ids.len() != 4 {
-        return Err(unsupported(OP, "four distinct cut vertices are required"));
-    }
-    let mut found = [false; 4];
+    let local_ids = scaffold_corners(b, &b.faces[fi], &shape_ids, &net, old, tolerance)?;
     for v in &mut b.vertices {
-        if !local_ids.contains(&v.id) {
-            continue;
+        if let Some(i) = local_ids.iter().position(|id| *id == v.id) {
+            v.position = net.corners[i];
         }
-        let i = old.iter().position(|p| *p == v.position).ok_or_else(|| {
-            unsupported(
-                OP,
-                "scaffold vertex is not the exact expected tangent point",
-            )
-        })?;
-        if found[i] {
-            return Err(unsupported(OP, "ambiguous scaffold contact vertex"));
-        }
-        v.position = net.corners[i];
-        found[i] = true;
-    }
-    if found != [true; 4] {
-        return Err(unsupported(OP, "missing tangent contact vertex"));
     }
     let positions = b
         .vertices
