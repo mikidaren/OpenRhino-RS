@@ -18,6 +18,10 @@ const MOVE_EDGE: &str = "move_edge";
 mod wave5_face_boundary;
 pub(super) use wave5_face_boundary::move_face_to_boundary;
 
+#[path = "edit_translated_cap.rs"]
+mod translated_cap;
+pub(super) use translated_cap::scale_axial_mixed_prism;
+
 /// A new body revision and its body-qualified lineage. An error returns
 /// neither and leaves the borrowed input untouched.
 #[derive(Debug, Clone, PartialEq)]
@@ -251,7 +255,7 @@ fn intersection_delta(equations: [(Vec3, f64); 3], op: &'static str) -> R<Vec3> 
     Ok(delta)
 }
 
-/// Uniform material offsets may encounter authored partitions with
+/// Owned planar edits may encounter authored partitions with
 /// redundant coplanar owners (rank one), subdivided edges (rank two), or
 /// more than three supports at a polyhedral corner. Solve an independent
 /// basis, retaining tangential coordinates where unconstrained, then check
@@ -333,12 +337,11 @@ pub(super) fn displaced_supports(
         displacement,
         t,
         op,
-        false,
+        SupportIncidence::Trihedral,
     )
 }
 
-/// General rank-aware support solve for whole-material offset only. Other
-/// direct edits continue to require their existing strict trihedral stars.
+/// General rank-aware support solve for whole-material offset.
 pub(super) fn displaced_material_supports(
     original: &BrepBodyV2,
     graph: &Graph,
@@ -354,8 +357,15 @@ pub(super) fn displaced_material_supports(
         Vec3::zero(),
         t,
         op,
-        true,
+        SupportIncidence::Material,
     )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SupportIncidence {
+    Trihedral,
+    Selected,
+    Material,
 }
 
 fn displaced_supports_impl(
@@ -366,7 +376,7 @@ fn displaced_supports_impl(
     displacement: Vec3,
     t: f64,
     op: &'static str,
-    material_offset: bool,
+    incidence: SupportIncidence,
 ) -> R<EditedBody> {
     let mut body = original.clone();
     let mut moved = BTreeSet::new();
@@ -374,7 +384,7 @@ fn displaced_supports_impl(
         if !star.iter().any(|f| shifts.contains_key(f)) {
             continue;
         }
-        if !material_offset && star.len() != 3 {
+        if incidence == SupportIncidence::Trihedral && star.len() != 3 {
             return Err(unsupported(
                 op,
                 "affected vertices require exactly three distinct incident plane owners",
@@ -397,24 +407,20 @@ fn displaced_supports_impl(
 
         // Solve for displacement relative to the authored vertex; no
         // world-origin rebase, projection of old geometry, or snapping.
-        let delta = if material_offset {
-            // Preserve the original arithmetic for the usual well-conditioned
-            // trihedral case, but support genuine lower-rank coplanar owners
-            // and overdetermined compatible corner stars.
-            match eq.as_slice() {
-                [a, b, c] => intersection_delta([*a, *b, *c], op)
-                    .or_else(|_| offset_incidence_delta(&eq, op))?,
-                _ => offset_incidence_delta(&eq, op)?,
+        let delta = match eq.as_slice() {
+            [a, b, c] if incidence != SupportIncidence::Trihedral => {
+                intersection_delta([*a, *b, *c], op)
+                    .or_else(|_| offset_incidence_delta(&eq, op))?
             }
-        } else {
-            intersection_delta([eq[0], eq[1], eq[2]], op)?
+            [a, b, c] => intersection_delta([*a, *b, *c], op)?,
+            _ => offset_incidence_delta(&eq, op)?,
         };
         let q = p + delta;
         let actual = q - p;
         if !finite(q) || !eq.iter().all(|&(n, h)| dot_matches(actual, n, h, t)) {
             return Err(unstable(
                 op,
-                "edited vertex cannot retain its three support constraints",
+                "edited vertex cannot retain its owned support constraints",
             ));
         }
         if rigid_targets.contains(id) && !close(actual, displacement, t) {
@@ -569,7 +575,7 @@ fn edit_face(
     } else {
         BTreeSet::new()
     };
-    displaced_supports(
+    displaced_supports_impl(
         body,
         &graph,
         &BTreeMap::from([(face.clone(), dot(d, f.normal))]),
@@ -577,6 +583,11 @@ fn edit_face(
         d,
         tolerance,
         op,
+        if rigid {
+            SupportIncidence::Trihedral
+        } else {
+            SupportIncidence::Selected
+        },
     )
 }
 
@@ -607,6 +618,21 @@ pub fn push_pull_face(
     signed_distance: f64,
     tolerance: f64,
 ) -> R<EditedBody> {
+    if let Some(result) = translated_cap::pull(body, face, signed_distance, tolerance, false)? {
+        return Ok(result);
+    }
+    push_pull_planar(body, face, signed_distance, tolerance)
+}
+
+/// The existing whole-face fallback for explicit Extrude. Do not silently
+/// turn selected mixed-sweep Extrude into rigid cap relocation: a real
+/// collar on oblique stock has different surfaces and an owned shoulder.
+pub(super) fn push_pull_planar(
+    body: &BrepBodyV2,
+    face: &FaceId,
+    signed_distance: f64,
+    tolerance: f64,
+) -> R<EditedBody> {
     if let Some(result)=super::fillet::planar_wall_opening::try_push_pull_partition(body,face,signed_distance,tolerance)?{return Ok(result);}
     edit_face(body, face, signed_distance, tolerance, true, PUSH_PULL)
 }
@@ -620,6 +646,9 @@ pub fn push_pull_partition_extrude(body:&BrepBodyV2,face:&FaceId,signed_distance
 /// Explicit Extend mode: shift the selected support and re-intersect adjacent
 /// unchanged supports, rather than synthesizing vertical partition walls.
 pub fn push_pull_extend(body:&BrepBodyV2,face:&FaceId,signed_distance:f64,tolerance:f64)->R<EditedBody>{
+    if let Some(result) = translated_cap::pull(body, face, signed_distance, tolerance, true)? {
+        return Ok(result);
+    }
     edit_face(body,face,signed_distance,tolerance,false,"push_pull_extend")
 }
 

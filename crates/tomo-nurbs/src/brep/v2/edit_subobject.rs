@@ -111,13 +111,19 @@ fn apply_world_transform(p: Vec3, transform: &BatchTransformV2, op: &'static str
             world_axis,
             factor,
         } => {
-            if !factor.is_finite() || factor.abs() <= 1e-9 {
+            if !factor.is_finite() || *factor == 0. {
                 return Err(invalid(op, "scale factor must be finite and nonzero"));
             }
             let axis = norm(*world_axis).ok_or_else(|| invalid(op, "scale axis is zero"))?;
             let d = p - *world_pivot;
             let proj = dot(d, axis);
-            *world_pivot + d + axis * (proj * (*factor - 1.0))
+            if factor.abs() <= 1e-9 {
+                // Keep the scaled axial coordinate instead of subtracting it
+                // from the much larger unscaled projection.
+                *world_pivot + ((d - axis * proj) + axis * (proj * *factor))
+            } else {
+                *world_pivot + d + axis * (proj * (*factor - 1.0))
+            }
         }
         BatchTransformV2::ScalePlane {
             world_pivot,

@@ -1,0 +1,125 @@
+{
+  "status": "open",
+  "baseline": {
+    "commit": "d0e401448d3940334490929fa3f044a5e9220077",
+    "error": "Native success returned a rigid cap translation, moving four expected support intersections 29 to 31 mm and rotating supposedly unchanged adjacent supports.",
+    "reduction": "Twist a Box cap and unwind to retain four coplanar side diagonals; tilt cap 0.15 radians about X, then shift its support by 0.2 m."
+  },
+  "oracle": "Intersect each unchanged rail y-y_bottom=m*z with the moved top plane; take the resulting trapezoid area/centroid by shoelace and perimeter by Euclidean segment lengths; extrude along X exactly 4 m.",
+  "commands": [
+    {
+      "type": "box",
+      "id": "stock",
+      "placement": {
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        },
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        }
+      },
+      "width": 4.0,
+      "depth": 4.0,
+      "height": 4.0
+    },
+    {
+      "type": "transform_subobject",
+      "target": {
+        "kind": "face",
+        "body": "stock",
+        "face": "f1"
+      },
+      "transform": {
+        "kind": "rotate_angle",
+        "world_pivot": {
+          "x": 2,
+          "y": 2,
+          "z": 4
+        },
+        "world_axis": {
+          "x": 0,
+          "y": 0,
+          "z": 0.3
+        },
+        "radians": 0.2
+      }
+    },
+    {
+      "type": "transform_subobject",
+      "target": {
+        "kind": "face",
+        "body": "stock",
+        "face": "f1"
+      },
+      "transform": {
+        "kind": "rotate_angle",
+        "world_pivot": {
+          "x": 2,
+          "y": 2,
+          "z": 4
+        },
+        "world_axis": {
+          "x": 0,
+          "y": 0,
+          "z": 0.3
+        },
+        "radians": -0.2
+      }
+    },
+    {
+      "type": "transform_subobject",
+      "target": {
+        "kind": "face",
+        "body": "stock",
+        "face": "f1"
+      },
+      "transform": {
+        "kind": "rotate_angle",
+        "world_pivot": {
+          "x": 2,
+          "y": 2,
+          "z": 4
+        },
+        "world_axis": {
+          "x": 0.3,
+          "y": 0,
+          "z": 0
+        },
+        "radians": 0.15
+      }
+    },
+    {
+      "type": "offset_face",
+      "target": {
+        "body": "stock",
+        "face": "f1"
+      },
+      "signed_distance": 0.2
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 66.8397503839397,
+    "area": 99.02944187920473,
+    "centroid": {
+      "x": 2,
+      "y": 2.047430646301578,
+      "z": 2.100544019185703
+    },
+    "euler": 2
+  }
+}

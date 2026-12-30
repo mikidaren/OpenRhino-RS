@@ -1176,8 +1176,8 @@ fn push_pull_after_scale1d_slanted_walls_preview_commit_undo_redo() {
 }
 
 #[test]
-fn direct_edits_after_triangulated_rotate_succeed_with_fresh_topology() {
-    use crate::brep::v2::command::{EdgeTargetV2, FaceTargetV2, KernelPushPullModeV2, SubobjectTargetV2};
+fn post_pull_triangulated_star_refuses_inconsistent_support_offsets_atomically() {
+    use crate::brep::v2::command::{FaceTargetV2, KernelPushPullModeV2, SubobjectTargetV2};
     use crate::brep::v2::session::session_batch_types::BatchTransformV2;
     use crate::brep::v2::Surface3D;
 
@@ -1226,47 +1226,93 @@ fn direct_edits_after_triangulated_rotate_succeed_with_fresh_topology() {
     .unwrap();
     super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
 
+    let pulled = s.body(&id("host")).unwrap();
+    let cap = pulled.faces.iter().find(|f| f.id == top).unwrap();
+    let Surface3D::Plane { frame } = cap.surface else { panic!("planar top"); };
+    assert!((frame.origin.z - 5.).abs() < 1e-12);
+    // Inspect actual ordered edge/coedge ownership, not just the face count.
+    // At least one top corner has three independent stationary side planes:
+    // their only common displacement is zero, contradicting the cap shift.
+    assert!(pulled.vertices.iter().filter(|v| (v.position.z - 5.).abs() < 1e-12).any(|v| {
+        let sides: Vec<_> = pulled.faces.iter().filter(|f| f.id != top).filter_map(|f| {
+            let ring = pulled.loops.iter().find(|l| f.outer_loop.as_ref() == Some(&l.id)).unwrap();
+            let incident = ring.coedges.iter().any(|cid| {
+                let use_ = pulled.coedges.iter().find(|c| &c.id == cid).unwrap();
+                let edge = pulled.edges.iter().find(|e| use_.edge == e.id).unwrap();
+                edge.start == v.id || edge.end == v.id
+            });
+            let Surface3D::Plane { frame } = f.surface else { panic!("planar side"); };
+            incident.then_some(frame.normal)
+        }).collect();
+        sides.iter().enumerate().any(|(i, a)| {
+            sides.iter().enumerate().skip(i + 1).any(|(j, b)| {
+                sides.iter().skip(j + 1).any(|c| a.dot(b.cross(*c)).abs() > 0.01)
+            })
+        }) && sides.iter().any(|n| (n.z * 0.5).abs() > 0.01)
+    }));
+    let archive = s.export_checkpoint_json().unwrap();
+    let revision = s.revision();
+    for edit in [
+        KernelCommandV2::OffsetFace { target: target.clone(), signed_distance: 0.5 },
+        KernelCommandV2::PushPullWithMode {
+            target, signed_distance: -0.25, mode: KernelPushPullModeV2::Extend,
+        },
+    ] {
+        let err = s.execute(KernelCommandV2::Preview {
+            owner: "inconsistent-pulled-star".into(),
+            base_revision: revision,
+            edit: Box::new(edit),
+        }).unwrap_err();
+        assert!(err.to_string().contains("owned support constraints"), "{err}");
+        assert_eq!(s.export_checkpoint_json().unwrap(), archive);
+    }
+}
+
+#[test]
+fn direct_edits_on_a_compatible_support_star_remain_exact() {
+    use crate::brep::v2::command::{EdgeTargetV2, FaceTargetV2, KernelPushPullModeV2};
+
+    let mut s = KernelSessionV2::new("compatible-support-edits").unwrap();
+    let host = BodyId("host".into());
+    s.execute(KernelCommandV2::Box {
+        id: host.clone(),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        width: 4., depth: 4., height: 4.,
+    }).unwrap();
+    let target = FaceTargetV2 { body: host.clone(), face: crate::brep::v2::FaceId("f1".into()) };
     s.execute(KernelCommandV2::OffsetFace {
-        target: target.clone(),
-        signed_distance: 0.5,
-    })
-    .unwrap();
-    super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
-
+        target: target.clone(), signed_distance: 0.5,
+    }).unwrap();
+    let b = s.body(&id("host")).unwrap();
+    super::super::validate::validate(b, 1e-9).unwrap();
+    assert_eq!(b.vertices.iter().filter(|v| v.position.z == 4.5).count(), 4);
     s.execute(KernelCommandV2::PushPullWithMode {
-        target,
-        signed_distance: -0.25,
-        mode: KernelPushPullModeV2::Extend,
-    })
-    .unwrap();
-    super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
-
-    let edge = s
-        .body(&id("host"))
-        .unwrap()
-        .faces
-        .iter()
-        .find(|f| f.id == top)
-        .and_then(|f| f.outer_loop.as_ref())
-        .and_then(|lid| s.body(&id("host")).unwrap().loops.iter().find(|l| &l.id == lid))
-        .map(|l| {
-            let cid = &l.coedges[0];
-            s.body(&id("host"))
-                .unwrap()
-                .coedges
-                .iter()
-                .find(|c| &c.id == cid)
-                .unwrap()
-                .edge
-                .clone()
-        })
-        .unwrap();
+        target, signed_distance: -0.25, mode: KernelPushPullModeV2::Extend,
+    }).unwrap();
+    let b = s.body(&id("host")).unwrap();
+    super::super::validate::validate(b, 1e-9).unwrap();
+    assert_eq!(b.vertices.iter().filter(|v| v.position.z == 4.25).count(), 4);
+    let bottom = &b.vertices.iter().find(|v| v.position == Vec3::zero()).unwrap().id;
+    let top = &b.vertices.iter().find(|v| v.position == Vec3::new(0., 0., 4.25)).unwrap().id;
+    let edge = b.edges.iter().find(|e|
+        (&e.start == bottom && &e.end == top) || (&e.end == bottom && &e.start == top)
+    ).unwrap().id.clone();
     s.execute(KernelCommandV2::MoveEdge {
         target: EdgeTargetV2 { body: host, edge },
-        local_displacement: Vec3::new(0.2, 0.1, 0.3),
-    })
-    .unwrap();
-    super::super::validate::validate(s.body(&id("host")).unwrap(), 1e-6).unwrap();
+        local_displacement: Vec3::new(0.25, 0.125, 0.),
+    }).unwrap();
+    let b = s.body(&id("host")).unwrap();
+    super::super::validate::validate(b, 1e-9).unwrap();
+    assert_eq!((b.vertices.len(), b.edges.len(), b.faces.len()), (8, 12, 6));
+    for x in [0.25, 4.] {
+        for y in [0.125, 4.] {
+            for z in [0., 4.25] {
+                assert_eq!(b.vertices.iter().filter(|v| v.position == Vec3::new(x,y,z)).count(), 1);
+            }
+        }
+    }
+    let mass = super::super::measure::measure(b).unwrap();
+    assert!((mass.volume - 3.75 * 3.875 * 4.25).abs() < 1e-9);
 }
 
 #[test]

@@ -1,0 +1,106 @@
+{
+  "status": "open",
+  "reason": "Positive explicit Extrude on an oblique curved cap adds a normal collar. It leaves old lateral carriers and their common shoulder, not a single re-slanted prism.",
+  "baseline": {
+    "native": "unsupported geometry for push_pull_face: only straight edges support vertex-rebuild transforms",
+    "route": "Exact target-pack2f public Preview: genuine valid source and unchanged checkpoint.",
+    "independent": {
+      "reference": "OCCT exact fuse of original oblique quarter disk sweep and genuine normal collar; agrees with separate section/tangent mass integrals.",
+      "topology_counts": [
+        9,
+        15,
+        8
+      ]
+    }
+  },
+  "commands": [
+    {
+      "type": "extrude_profile",
+      "id": "stock",
+      "profile": {
+        "frame": {
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "x_axis": {
+            "x": 1,
+            "y": 0,
+            "z": 0
+          },
+          "y_axis": {
+            "x": 0,
+            "y": 1,
+            "z": 0
+          },
+          "normal": {
+            "x": 0,
+            "y": 0,
+            "z": 1
+          }
+        },
+        "outer": [
+          {
+            "kind": "arc",
+            "center": [
+              0,
+              0
+            ],
+            "radius": 2,
+            "start_angle": 0,
+            "sweep_angle": 1.5707963267948966
+          },
+          {
+            "kind": "line",
+            "start": [
+              0,
+              2
+            ],
+            "end": [
+              0,
+              0
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              0,
+              0
+            ],
+            "end": [
+              2,
+              0
+            ]
+          }
+        ],
+        "holes": []
+      },
+      "displacement": {
+        "x": 1,
+        "y": 0.5,
+        "z": 2
+      }
+    },
+    {
+      "type": "push_pull_with_mode",
+      "mode": "extrude",
+      "target": {
+        "body": "stock",
+        "face": "top"
+      },
+      "signed_distance": 0.75
+    }
+  ],
+  "expected": {
+    "body_id": "stock",
+    "volume": 8.639379797371932,
+    "area": 27.216042943961146,
+    "centroid": {
+      "x": 1.4851899995204114,
+      "y": 1.1670081813385933,
+      "z": 1.375
+    },
+    "euler": 2
+  }
+}
