@@ -12,6 +12,10 @@ self.onmessage = async ({ data }: MessageEvent<ScienceJob>) => {
       if (query.rays) result.hits = scene.science_rays(query.rays, 1);
       if (query.samples) result.factors = scene.view_factors(query.probes, labels, query.samples, 1);
       if (query.sun) result.beam = scene.direct_beam(query.probes, query.sun.direction, query.sun.dni, 1);
+      if (query.schedule) {
+        const { weather, stepsPerHour, groupHours } = query.schedule;
+        result.solar = scene.solar_series(query.probes, weather, stepsPerHour, groupHours, 1);
+      }
       self.postMessage(result, { transfer: Object.values(result).map(a => a.buffer) });
     } finally {
       scene.free();

@@ -1,4 +1,4 @@
-import type { PluginCommand, PluginCommandHandler } from "./sdk";
+import type { PluginCommand, PluginCommandHandler, PluginHostApi, ParameterValues } from "./sdk";
 import type { ParameterSchema } from "./parameters";
 
 export const factorFields: ParameterSchema = {
@@ -15,24 +15,45 @@ export const factorFields: ParameterSchema = {
   Metric: { type: "string", choices: ["SVF", "GVI"], default: "SVF" },
 };
 
-const run: PluginCommandHandler = async ({ host, parameters: p, report }) => {
+export async function solveGrid(host: PluginHostApi, p: ParameterValues, schedule?: import("./science").SolarSchedule, scene = host.readScene()) {
   const width = Number(p.Width), depth = Number(p.Depth), z = Number(p.Height);
   const x = Number(p.OriginX), y = Number(p.OriginY);
   const cols = Number(p.Cols), rows = Number(p.Rows), samples = Number(p.Samples);
   if (![cols, rows, samples].every(Number.isInteger)) throw new Error("Cols, Rows, Samples 必须是整数");
   if (p.VegetationLayer === p.GroundLayer) throw new Error("植被、地面图层必须不同");
-  const scene = host.readScene();
   const meshes = scene.meshes.filter(m => !m.heatmapMeta);
   const probes = new Float32Array(rows * cols * 6);
   for (let i = 0; i < rows * cols; i++) {
     probes.set([x + (i % cols + 0.5) * width / cols, y + (Math.floor(i / cols) + 0.5) * depth / rows, z, 0, 0, 1], i * 6);
   }
-  const { factors, assets } = await host.solveScene(meshes, {
+  const { factors, assets, solar } = await host.solveScene(meshes, {
     assetLayers: { vegetation: String(p.VegetationLayer), ground: String(p.GroundLayer) },
-    probes, samples, classes: meshes.map(m => m.layer === p.VegetationLayer ? "vegetation"
+    schedule, probes, samples, classes: meshes.map(m => m.layer === p.VegetationLayer ? "vegetation"
       : m.layer === p.GroundLayer ? "ground" : "building"),
   });
   if (factors?.length !== rows * cols * 8) throw new Error("Incomplete view factors");
+  return { factors, assets, solar, probes, width, depth, x, y, z, cols, rows, samples, meshCount: meshes.length };
+}
+
+type Grid = Awaited<ReturnType<typeof solveGrid>>;
+
+export async function publishGrid(host: PluginHostApi, grid: Grid, metric: string, unit: string, values: number[]) {
+  const { width, depth, cols, rows, x, y, z } = grid;
+  const layer = "Microclimate::" + metric;
+  const { buildGridHeatmap } = await import("./urbanMicroclimatePlugin");
+  const mesh = buildGridHeatmap({ name: metric, layer, title: metric, unit, width, depth, cols, rows,
+    values, turbo: false });
+  for (const point of mesh.positions) {
+    point[0] += x;
+    point[1] += y;
+    point[2] = z;
+  }
+  if (!host.publish([mesh], [], metric, layer)) throw new Error("Result geometry could not be committed");
+}
+
+const run: PluginCommandHandler = async ({ host, parameters: p, report }) => {
+  const grid = await solveGrid(host, p);
+  const { factors, assets, probes, cols, rows, samples, meshCount } = grid;
   const data = Array.from({ length: rows * cols }, (_, i) => ({
     ...(assets && { assetInstances: assets.instances, assetSourceFaces: assets.sourceFaces,
       assetPlacedFaces: assets.placedFaces, assetCutouts: assets.masked }),
@@ -41,18 +62,9 @@ const run: PluginCommandHandler = async ({ host, parameters: p, report }) => {
     skySphere: factors[8*i+4], GVI: factors[8*i+5], buildingSphere: factors[8*i+6], groundSphere: factors[8*i+7],
   }));
   const metric = p.Metric === "GVI" ? "GVI" : "SVF";
-  const layer = "Microclimate::" + metric;
-  const { buildGridHeatmap } = await import("./urbanMicroclimatePlugin");
-  const mesh = buildGridHeatmap({ name: metric, layer, title: metric, unit: "1", width, depth, cols, rows,
-    values: data.map(row => row[metric]), turbo: false });
-  for (const point of mesh.positions) {
-    point[0] += x;
-    point[1] += y;
-    point[2] = z;
-  }
-  if (!host.publish([mesh], [], metric, layer)) throw new Error("Result geometry could not be committed");
+  await publishGrid(host, grid, metric, "1", data.map(row => row[metric]));
   report?.({ rows: data });
-  host.log("result", `ViewFactors: ${metric}, ${cols} × ${rows}, ${samples * 2} rays/probe, ${meshes.length} meshes`);
+  host.log("result", `ViewFactors: ${metric}, ${cols} × ${rows}, ${samples * 2} rays/probe, ${meshCount} meshes`);
   return true;
 };
 

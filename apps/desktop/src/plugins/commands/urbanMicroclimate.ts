@@ -1,3 +1,4 @@
+import { solarHours } from "../solarHours";
 import { viewFactors } from "../viewFactors";
 import { study } from "../study";
 import type { PluginCommandHandler } from "../sdk";
@@ -16,6 +17,7 @@ const run: PluginCommandHandler = async ({ name, optNum, host, report }) => {
 
 export const commands = {
   ViewFactors: viewFactors,
+  SolarHours: solarHours,
   SolarRadiation: study({ Width: 100, Depth: 80, Cols: 20, Rows: 16, Latitude: 39.9 }, run),
   WindCanyon: study({ Width: 100, Depth: 80, Cols: 20, Rows: 16, WindSpeed: 4.5, WindDir: 315 }, run),
   SolarCourtyard: study({ Width: 100, Depth: 80, Far: 2.6, Latitude: 39.9, SouthStepRatio: 0.45 }, run),

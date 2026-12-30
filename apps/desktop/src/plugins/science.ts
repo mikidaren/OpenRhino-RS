@@ -4,7 +4,15 @@ import type { TriMeshData } from "../types/blueprint";
 export type SurfaceClass = "vegetation" | "building" | "ground";
 export const codes = { vegetation: 1, building: 2, ground: 3 } as const;
 
+export interface SolarSchedule {
+  /** Consecutive [sun x, y, z, DNI W/m²] midpoint samples. */
+  weather: Float32Array;
+  stepsPerHour: number;
+  groupHours: number;
+}
+
 export interface ScienceQuery {
+  schedule?: SolarSchedule;
   /** One explicit class per mesh, in snapshot order. */
   classes: readonly SurfaceClass[];
   /** Opt into visible TOMO Asset instances, classified by document layer. */
@@ -18,6 +26,8 @@ export interface ScienceQuery {
 }
 
 export interface ScienceResult {
+  /** Probe-major [sunshine hours, direct kWh/m²] pairs by reporting interval. */
+  solar?: Float64Array;
   /** Sky, vegetation, building, ground in projected hemisphere then uniform sphere. */
   factors?: Float64Array;
   /** Direct beam W/m², in probe order. */
@@ -80,8 +90,13 @@ export async function solveScene(
 ): Promise<ScienceResult> {
   if (query.samples !== undefined && (!Number.isInteger(query.samples) || query.samples < 1 || query.samples > 0xffffffff))
     throw new Error("Invalid hemisphere sample count");
-  if ((query.samples || query.sun) && !query.probes?.length) throw new Error("Missing probes");
-  if (!query.rays?.length && !query.samples && !query.sun) throw new Error("Empty BVH query");
+  if (query.schedule) {
+    const { stepsPerHour, groupHours, weather } = query.schedule;
+    if (![stepsPerHour, groupHours].every(n => Number.isInteger(n) && n >= 1 && n <= 0xffffffff)
+      || !weather.length || weather.length % (4 * stepsPerHour * groupHours)) throw new Error("Incomplete solar schedule");
+  }
+  if ((query.samples || query.sun || query.schedule) && !query.probes?.length) throw new Error("Missing probes");
+  if (!query.rays?.length && !query.samples && !query.sun && !query.schedule) throw new Error("Empty BVH query");
   const ordinary = packTriangles(meshes, classes);
   const packed = source?.assets?.instances.length && query.assetLayers
     ? await (await import("./scienceAssets")).appendAssets(ordinary, source, query.assetLayers)

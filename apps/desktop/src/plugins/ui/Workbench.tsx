@@ -39,7 +39,7 @@ function StudyForm({ plugin, registry, initial: name, study, run }: Props) {
     } catch (err) { setError(String(err)); }
   };
   return <>
-    {name === "ViewFactors" ? <small>Rust BVH · 水平网格中心采样，Height 为绝对标高（米）。包含可见资产实例和透明裁切，植被与地面按图层名匹配，其余三角网格计为建筑，忽略热力图。逃逸算天空，请显式建地面。SVF 按半球投影面积加权，GVI 取全球面占比。</small> : plugin.manifest.id === "urban-microclimate" && <small>当前为简化模型，遮挡按包围盒估算。</small>}
+    {name === "SolarHours" ? <small>NOAA · 空白站点参数沿用场景，无物理太阳时默认 39.9°N、116.4°E、UTC+8、北向 0°、2026-12-21。按当地标准时、水平网格中心和绝对标高采样。DNI 与 DHI 为日间恒定情景值（W/m²），可用逐时数据覆盖。散射采用各向同性天空，未含反射。达标率按输入阈值统计，不作规范认定。</small> : name === "ViewFactors" ? <small>Rust BVH · 水平网格中心采样，Height 为绝对标高（米）。包含可见资产实例和透明裁切，植被与地面按图层名匹配，其余三角网格计为建筑，忽略热力图。逃逸算天空，请显式建地面。SVF 按半球投影面积加权，GVI 取全球面占比。</small> : plugin.manifest.id === "urban-microclimate" && <small>当前为简化模型，遮挡按包围盒估算。</small>}
     <form onSubmit={async e => {
       e.preventDefault();
       if (!study) return run(name);

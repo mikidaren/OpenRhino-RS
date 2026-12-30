@@ -34,3 +34,18 @@ it("splits mixed queries by ray and probe counts and refuses partial output", ()
   expect(() => scienceReply(bytes.slice(0,-8),query)).toThrow(/length/);
   expect(scienceReply(bytes.slice(0,80),{ rays: query.rays }).beam).toBeUndefined();
 });
+
+it("appends TS02 time groups without changing TS01 beam offsets", () => {
+  const probes = new Float32Array([0,0,1,0,0,1]);
+  const sun = { direction: new Float32Array([0,0,1]), dni: 800 };
+  const schedule = { stepsPerHour: 1, groupHours: 1, weather: new Float32Array([0,0,1,800,0,0,-1,0]) };
+  const query = { probes, sun, schedule };
+  const packet = sciencePacket({ vertices: new Float32Array(), labels: new Uint8Array(), query });
+  const view = new DataView(packet.buffer);
+  expect(packet[3]).toBe(50);
+  expect(view.getUint32(packet.length-36,true)).toBe(32);
+  expect(view.getFloat32(packet.length-20,true)).toBe(800);
+  const r = scienceReply(new Float64Array([800,1,0.8,0,0]).buffer, query);
+  expect([...r.beam!]).toEqual([800]);
+  expect([...r.solar!]).toEqual([1,0.8,0,0]);
+});
