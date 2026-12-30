@@ -27,6 +27,10 @@ pub enum ExactNodeError {
 }
 type Result<T> = std::result::Result<T, ExactNodeError>;
 
+#[path = "exact_tower.rs"]
+mod exact_tower;
+pub use exact_tower::evaluate_exact_tower_floor_curves;
+
 fn bad(node: &str, message: impl Into<String>) -> ExactNodeError {
     ExactNodeError::Graph {
         node: node.into(),
@@ -1271,6 +1275,7 @@ fn resolve_geometry_inner(
             }
         }
         "solid.pipe" | "solid.sweep_rect" => r.straight_solid_sweep(n, body_id)?,
+        "solid.loft_tower" => exact_tower::body(r, n, body_id)?,
         "solid.loft_sections" => r.ruled_sections(n, body_id)?,
         "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.revolve" => {
             r.shape_surface(n, body_id)?

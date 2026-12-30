@@ -226,6 +226,10 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::ruled_tower::candidate(body) {
+        let (mesh, ids) = super::ruled_tower::display(body, tol, MAX_TRIANGLES)?;
+        return finish(body, mesh, ids, tol);
+    }
     if super::validate::finite_open_cylinder(body) {
         let f = &body.faces[0];
         let Surface3D::Cylinder { frame, radius } = f.surface else {
