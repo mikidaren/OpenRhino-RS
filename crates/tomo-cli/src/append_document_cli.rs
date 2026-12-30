@@ -17,13 +17,13 @@ use tomo_nurbs::brep::v2::session_document::DocumentIdV2;
 use tomo_nurbs::brep::v2::{command::KernelOutputV2, session::KernelSessionV2};
 
 const USAGE: &str = "kernel append-document <target.checkpoint.json> --source <stage.checkpoint.json> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]] [--checkpoint-schema legacy|compact]";
-fn digest(b: &[u8]) -> String {
+pub(super) fn digest(b: &[u8]) -> String {
     Sha256::digest(b)
         .iter()
         .map(|v| format!("{v:02x}"))
         .collect::<String>()
 }
-fn pinned(
+pub(super) fn pinned(
     path: &Path,
     expected: &str,
     label: &str,

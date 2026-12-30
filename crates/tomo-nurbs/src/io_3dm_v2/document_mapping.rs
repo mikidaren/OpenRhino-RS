@@ -52,9 +52,9 @@ pub(super) fn map_native_document(
     native: &Native3dmGeometryFile,
 ) -> R<(DocumentGraphV2, Vec<KernelEntityV2>)> {
     if !(1..=MAX_DOCUMENT_OBJECT_RECORDS).contains(&native.objects.len()) {
-        return Err(unsupported(
-            "native document requires 1 to 8192 geometry/occurrence records",
-        ));
+        return Err(unsupported(&format!(
+            "native document requires 1 to {MAX_DOCUMENT_OBJECT_RECORDS} geometry/occurrence records",
+        )));
     }
     let metres_per_unit = brep_import::unit_scale(native.unit_system)?;
     let layer_ids: BTreeMap<_, _> = native

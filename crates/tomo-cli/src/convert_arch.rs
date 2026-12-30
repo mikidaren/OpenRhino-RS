@@ -62,11 +62,18 @@ pub(crate) fn run(args: &[String]) -> Value {
     }
     let (input, out) = (Path::new(input), Path::new(out));
     let (from, to) = (crate::scene::extension(input), crate::scene::extension(out));
-    let b = match read_limited_bytes(input, MAX_EXACT_READ_BYTES) {
+    // Local native document re-encoding can use the verified archive byte
+    // budget, unlike the fixed-size inline converter and geometry adapters.
+    let limit = if from == "3dm" && to == "3dm" {
+        tomo_nurbs::io_3dm_v2::MAX_NATIVE_3DM_DOCUMENT_BYTES
+    } else {
+        MAX_EXACT_READ_BYTES
+    };
+    let b = match read_limited_bytes(input, limit) {
         Ok(b) => b,
         Err(e) => return refuse(report(&from, &to, 0), "input_io", e),
     };
-    match convert_bytes(&from, &to, &b) {
+    match convert_bounded(&from, &to, &b, limit) {
         Err(r) => r,
         Ok((bytes, r)) => match publish_new(out, &bytes) {
             Ok(()) => r,
@@ -83,6 +90,15 @@ pub(crate) fn run(args: &[String]) -> Value {
 }
 
 pub(crate) fn convert_bytes(from: &str, to: &str, input: &[u8]) -> Result<(Vec<u8>, Value), Value> {
+    convert_bounded(from, to, input, MAX_EXACT_READ_BYTES)
+}
+
+fn convert_bounded(
+    from: &str,
+    to: &str,
+    input: &[u8],
+    byte_limit: usize,
+) -> Result<(Vec<u8>, Value), Value> {
     let norm = |s: &str| {
         if s == "stp" {
             "step".to_owned()
@@ -92,8 +108,8 @@ pub(crate) fn convert_bytes(from: &str, to: &str, input: &[u8]) -> Result<(Vec<u
     };
     let (from, to) = (norm(from), norm(to));
     let mut r = report(&from, &to, input.len());
-    if input.is_empty() || input.len() > MAX_EXACT_READ_BYTES {
-        return Err(refuse(r, "input_limit", "input empty or over 8 MiB"));
+    if input.is_empty() || input.len() > byte_limit {
+        return Err(refuse(r, "input_limit", format!("input empty or over {byte_limit} bytes")));
     }
     if [&from, &to]
         .iter()
@@ -106,7 +122,7 @@ pub(crate) fn convert_bytes(from: &str, to: &str, input: &[u8]) -> Result<(Vec<u
         ));
     }
     match encode(&from, &to, input, &mut r) {
-        Ok(b) if !b.is_empty() && b.len() <= MAX_EXACT_READ_BYTES => {
+        Ok(b) if !b.is_empty() && b.len() <= byte_limit => {
             r["ok"] = true.into();
             r["output_bytes"] = b.len().into();
             Ok((b, r))
@@ -612,9 +628,27 @@ impl SimpleObj {
             CadSceneMesh,
         };
         self.check()?;
-        // Keep expansion bounded before the CAD writer allocates DXF text.
-        if self.faces.len() + self.lines.len() > 8192 {
-            return Err("DXF primitive budget exceeds 8192".into());
+        // Self::check already bounds the independent primitive/vertex counts.
+        // Unlike a fixed 8,192-row gate, estimate actual DXF expansion using
+        // per-coordinate decimal lengths before allocating the result. With
+        // layer 0 and default options, allow a conservative header/tag margin.
+        let coordinate_bytes: Vec<_> = self
+            .verts
+            .iter()
+            .map(|p| p.iter().map(|v| v.to_string().len()).sum::<usize>())
+            .collect();
+        let estimated = self
+            .lines
+            .iter()
+            .map(|&[a, b]| 96 + coordinate_bytes[a] + coordinate_bytes[b])
+            .chain(
+                self.faces.iter().map(|&[a, b, c]| {
+                    96 + coordinate_bytes[a] + coordinate_bytes[b] + 2 * coordinate_bytes[c]
+                }),
+            )
+            .fold(4096usize, usize::saturating_add);
+        if estimated > MAX_EXACT_READ_BYTES {
+            return Err("estimated DXF output exceeds byte budget".into());
         }
         let meshes = if self.faces.is_empty() {
             vec![]

@@ -28,10 +28,13 @@ use tomo_nurbs::brep::v2::{
 };
 
 const TOL: f64 = 1e-9;
+// These are kernel complete-occluder limits, not the size of a document
+// that can be opened or retained. Removing them would either fail in HLR
+// or allow an incomplete hidden-line proof that ignores real occluders.
 const MAX_BODIES: usize = 32;
 const MAX_EDGES: usize = 768;
 const MAX_FACES: usize = 256;
-const MAX_ROWS: usize = 8192;
+const MAX_TOPOLOGY_ROWS: usize = 65_536;
 const MAX_ID_BYTES: usize = 1 << 20;
 const SCHEMA: &str = "tomo.make2d.exact/1";
 const NATIVE_SCHEMA: &str = "tomo.make2d.native/1";
@@ -776,7 +779,7 @@ pub(crate) fn resolve_semantic_selection(
 fn checked_budget(bodies: &[&BrepBodyV2]) -> ExactResult<()> {
     if bodies.is_empty() || bodies.len() > MAX_BODIES {
         return Err(unsupported(
-            "exact scene body count is outside its bounded profile",
+            "exact hidden-line proof requires 1..=32 bodies in the complete occluder set",
         ));
     }
     let mut rows = 0usize;
@@ -819,7 +822,7 @@ fn checked_budget(bodies: &[&BrepBodyV2]) -> ExactResult<()> {
         {
             id_bytes = id_bytes.saturating_add(n);
         }
-        if rows > MAX_ROWS || edges > MAX_EDGES || faces > MAX_FACES || id_bytes > MAX_ID_BYTES {
+        if rows > MAX_TOPOLOGY_ROWS || edges > MAX_EDGES || faces > MAX_FACES || id_bytes > MAX_ID_BYTES {
             return Err(unsupported(
                 "exact scene exceeds its topology or persistent ID budget",
             ));
@@ -971,7 +974,7 @@ fn exact_scene(session: &KernelSessionV2) -> ExactResult<Vec<&BrepBodyV2>> {
             ));
         };
         if bodies.len() >= MAX_BODIES {
-            return Err(unsupported("exact scene body limit exceeded"));
+            return Err(unsupported("exact hidden-line proof supports at most 32 complete-scene bodies"));
         }
         bodies.push(body);
     }

@@ -408,8 +408,39 @@ fn explicit_measurement_and_step_admit_large_valid_history() {
     ]);
     assert!(!reject.status.success());
     assert_eq!(fs::read(scratch.path("last.step")).unwrap(), s);
+    // Large valid history now admits the complete quantity report. Check
+    // every authored identity and metric, not merely that the command exits 0.
+    let all = scratch.command(&["boq", "large.json", "--require-complete"]);
+    assert!(
+        all.status.success(),
+        "{}",
+        String::from_utf8_lossy(&all.stderr)
+    );
+    let report = json_result(&all);
+    assert_eq!(report["complete"], true);
+    let rows = report["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 800);
+    let actual: std::collections::BTreeSet<_> = rows
+        .iter()
+        .map(|row| row["entity_id"].as_str().unwrap().to_owned())
+        .collect();
+    let expected: std::collections::BTreeSet<_> =
+        (0..800).map(|i| format!("box-{i:04}")).collect();
+    assert_eq!(actual, expected);
+    for row in rows {
+        assert_eq!(row["net_volume_m3"]["value"], 2.);
+        assert_eq!(row["surface_area_m2"]["value"], 10.);
+        assert!(row["issues"].as_array().unwrap().is_empty());
+        assert!(row["bottom_area_m2"]["lower"].as_f64().unwrap() <= 1.);
+        assert!(row["bottom_area_m2"]["upper"].as_f64().unwrap() >= 1.);
+    }
+    let groups = report["layers"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["entity_count"], 800);
+    assert_eq!(groups[0]["complete"], true);
+    assert_eq!(groups[0]["net_volume_m3"]["analytic_subtotal"], 1600.);
+    assert_eq!(groups[0]["surface_area_m2"]["analytic_subtotal"], 8000.);
     for args in [
-        vec!["boq", "large.json", "--require-complete"],
         vec![
             "boq",
             "large.json",

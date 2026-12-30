@@ -101,7 +101,10 @@ export function startViewportFrames(
     annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef
   }=ports;
     const unbindGumballFrames=bindGumballPreviewFrames(scene,quadFrames.afterNextDrawOpportunity);
-    const renderPane=(preset:CameraPreset,camera:THREE.Camera)=>withPaneGrid(preset,()=>renderer.render(scene,camera));
+    const renderPane=(preset:CameraPreset,camera:THREE.Camera)=>withPaneGrid(preset,()=>{
+      const draw=()=>renderer.render(scene,camera),display=kernelDisplayRef.current;
+      if(display)display.renderBodies(draw);else draw();
+    });
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
     let lastFrameTime = performance.now();

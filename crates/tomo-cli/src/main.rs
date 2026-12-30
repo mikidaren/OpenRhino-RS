@@ -180,6 +180,7 @@ fn help_text() -> &'static str {
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file> [--checkpoint-schema legacy|compact]\n\
        tomo3d kernel wall-thickness <plan.json> --checkpoint-in <old.json> --checkpoint-out <new.json>\n\
        tomo3d kernel append-document <target> --source <draft> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]] [--checkpoint-schema legacy|compact]\n\
+       tomo3d kernel append-document-batch <target> --manifest <batch.json> --expect-revision N --expect-target-sha256 HEX --checkpoint-out NEW.json\n\
        tomo3d kernel bake-levels <plan.json> --checkpoint-out <new.json> [--checkpoint-in <old.json>] [--checkpoint-schema legacy|compact]\n\
        tomo3d kernel step <input> --out <new.step> [--schema ap214|ap242] [--body-id ID]\n\
        tomo3d kernel tonurbs <cage.json> --face-index N|--face-indices N,N|--closed-regular --body-id ID --checkpoint-out NEW.json\n\
@@ -307,6 +308,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "kernel" if matches!(rest.first().map(String::as_str), Some("subd-refinement-bound")) => exact_cli::run_subd_refinement(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("tonurbs")) => exact_cli::run_tonurbs(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("append-document")) => exact_cli::run_append_document(&rest[1..]),
+        "kernel" if matches!(rest.first().map(String::as_str), Some("append-document-batch")) => exact_cli::run_append_document_batch(&rest[1..]),
         "kernel" if matches!(rest.first().map(String::as_str), Some("bake-levels")) => {
             level_bake::run(&rest[1..])
         }

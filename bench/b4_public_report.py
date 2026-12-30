@@ -100,15 +100,44 @@ def checkpoint_inventory(path):
     require(archive['revision'] == envelope['kernelRevision'], 'wrong kernel revision')
     current = [archive['snapshots'][i] for i in archive['current']]
     require(len(current) == len(set(archive['current'])), 'duplicate snapshot references')
-    graph = next((edit['document'] for edit in reversed(archive['edits'][:archive['cursor']])
-                  if edit.get('document') is not None), None)
+    if archive['schema'] == 'tomo.session-history/7':
+        # Reconstruct the actual graph tables from native compact patches.
+        # The B4 model contains only loose session entities, not definitions.
+        graph = None
+        tables = ('layers', 'materials', 'groups', 'definitions', 'objects', 'instances')
+        for edit in archive['edits'][:archive['cursor']]:
+            patch = edit.get('document')
+            if patch is None:
+                continue
+            if 'initial' in patch:
+                require(graph is None, 'duplicate compact graph header')
+                graph = {**patch['initial'], **{name: [] for name in tables}}
+            require(graph is not None, 'compact patch lacks initial graph')
+            for name in tables:
+                delta = patch.get(name, {})
+                rows = {r['id']: r for r in graph[name]}
+                for id_ in delta.get('remove', []):
+                    require(id_ in rows, 'compact graph removes missing row')
+                    del rows[id_]
+                updates = delta.get('upsert', [])
+                require(len({r['id'] for r in updates}) == len(updates), 'duplicate compact graph upsert')
+                rows.update((r['id'], r) for r in updates)
+                order = delta.get('order', list(rows))
+                require(len(order) == len(rows) and set(order) == set(rows), 'incomplete compact graph order')
+                graph[name] = [rows[id_] for id_ in order]
+        require(graph is not None and not graph['definitions'] and not graph['instances'],
+                'B4 compact graph must contain loose source geometry')
+    else:
+        graph = next((edit['document'] for edit in reversed(archive['edits'][:archive['cursor']])
+                      if edit.get('document') is not None), None)
     require(graph is not None, 'missing native document graph')
     kinds, ids, bodies = {}, set(), {}
     for snapshot in current:
-        kind = snapshot['kind']
+        compact_body = snapshot.get('body') if archive['schema'] == 'tomo.session-history/7' else None
+        kind = 'body' if compact_body is not None else snapshot['kind']
         kinds[kind] = kinds.get(kind, 0) + 1
         if kind == 'body':
-            body = json.loads(snapshot['archive'])
+            body = compact_body if compact_body is not None else json.loads(snapshot['archive'])
             id_ = body['id']
             bodies[id_] = body
         else:
