@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import type { TriMeshData } from "../types/blueprint";
 
 export type SurfaceClass = "vegetation" | "building" | "ground";
@@ -86,6 +87,11 @@ export async function solveScene(
     ? await (await import("./scienceAssets")).appendAssets(ordinary, source, query.assetLayers)
     : { ...ordinary, placements: undefined, mask: undefined, assets: undefined };
   const { vertices, labels, owners, placements, mask, assets } = packed;
+  if (isTauri()) {
+    const { nativeScience } = await import("./nativeScience");
+    const result = await nativeScience({ vertices, labels, placements, mask, query });
+    return { ...result, owners, assets };
+  }
   const url = new URL(import.meta.env.BASE_URL + "tomo-render/tomo_render.js", document.baseURI).href;
   const worker = new Worker(new URL("./science.worker.ts", import.meta.url), { type: "module" });
   try {

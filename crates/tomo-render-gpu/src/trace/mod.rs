@@ -11,6 +11,8 @@ mod passes;
 mod science;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod parallel;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod science_packet;
 use super::FINISH_BYTES;
 use bvh::Scene;
 use glam::{Mat4, Vec2, Vec3};
