@@ -7,8 +7,10 @@ import type { SnapCandidate } from "../viewport/osnap";
 // another: consistently positive triangles sum to the winding of this one
 // strictly convex cycle, because every interior use cancels its opposite.
 function faceBoundary(source: TriMeshData, face: SubObjectSelection) {
-  const {triangleIndices: ids} = face;
-  if (ids.length < 2 || ids.length > 128) return;
+  if (!source || !face || !Array.isArray(source.positions) || !Array.isArray(source.indices)) return;
+  if (!Array.isArray(face.triangleIndices) || !Array.isArray(face.normal) || face.normal.length !== 3 || !face.normal.every(Number.isFinite)) return;
+  const { triangleIndices: ids } = face;
+  if (!Array.isArray(ids) || ids.length < 2 || ids.length > 128) return;
   const vertices = new Map<string,Pt>();
   const uses = new Map<string,Set<string>>();
   for (const id of ids) {
@@ -66,7 +68,11 @@ function faceBoundary(source: TriMeshData, face: SubObjectSelection) {
 // A transient constraint, not a CPlane change or a scene object. Convexity
 // guarantees every straight segment (including Close) stays on the face.
 export function lockFacePlane(source: TriMeshData, face: SubObjectSelection, current: () => boolean) {
-  if (!current() || face.meshId !== source.id || face.controlComponent || face.kind !== "face") return;
+  if (!source || !face || typeof current !== "function") return;
+  if (!Array.isArray(face.normal) || face.normal.length !== 3 || !face.normal.every(Number.isFinite)) return;
+  let isCurrent = false;
+  try { isCurrent = !!current(); } catch { return; }
+  if (!isCurrent || face.meshId !== source.id || face.controlComponent || face.kind !== "face") return;
   const boundary = faceBoundary(source,face);
   if (!boundary) return;
   const {corners,vertices} = boundary;
@@ -74,7 +80,9 @@ export function lockFacePlane(source: TriMeshData, face: SubObjectSelection, cur
   const edges = corners.map((p,k) => subPt(corners[(k+1)%corners.length],p));
   if (edges.some(e => lengthPt(e) <= Math.max(1e-9,eps*1024))) return;
   const u = normalizePt(edges[0]);
-  const n = normalizePt(crossPt(u,normalizePt(edges[1])),[0,0,0]);
+  const cross = crossPt(u, normalizePt(edges[1]));
+  if (lengthPt(cross) < 1e-12) return;
+  const n = normalizePt(cross, [0, 0, 0]);
   if (dotPt(n,face.normal) < 1-1e-9) return;
   const v = crossPt(n,u);
   const inside = edges.map(e => crossPt(n,normalizePt(e)));
@@ -87,7 +95,10 @@ export function lockFacePlane(source: TriMeshData, face: SubObjectSelection, cur
     { kind:"End",point }, { kind:"Mid",point:addPt(point,scalePt(edges[k],0.5)) },
   ]);
   function intersect(origin: Pt, direction: Pt, orthoFrom?: Pt) {
-    const denominator = dotPt(direction,n);
+    if (!Array.isArray(origin) || origin.length !== 3 || !origin.every(Number.isFinite)) return;
+    if (!Array.isArray(direction) || direction.length !== 3 || !direction.every(Number.isFinite)) return;
+    if (orthoFrom && (!Array.isArray(orthoFrom) || orthoFrom.length !== 3 || !orthoFrom.every(Number.isFinite))) return;
+    const denominator = dotPt(direction, n);
     if (!(denominator < -1e-8)) return; // front only; no edge-on ray
     const delta = subPt(origin,corners[0]);
     const t = -dotPt(delta,n)/denominator;
@@ -103,8 +114,9 @@ export function lockFacePlane(source: TriMeshData, face: SubObjectSelection, cur
     return contains(aligned) ? aligned : undefined;
   }
   function fourthCorner(picked: Pt[]): SnapCandidate | undefined {
-    if (picked.length !== 3) return;
-    const [p,q,r] = picked;
+    if (!Array.isArray(picked) || picked.length !== 3) return;
+    if (picked.some((p) => !Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite))) return;
+    const [p, q, r] = picked;
     const a = subPt(q,p), b = subPt(r,q);
     if (Math.min(lengthPt(a),lengthPt(b)) <= eps ||
         !((Math.abs(dotPt(a,u)) <= eps && Math.abs(dotPt(b,v)) <= eps) ||

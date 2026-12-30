@@ -11,14 +11,18 @@ type PointIndex = {order: Uint32Array; root: Node};
 const indexes = new WeakMap<readonly SnapCandidate[], PointIndex>();
 
 function build(candidates: readonly SnapCandidate[]): PointIndex {
-  const order = Uint32Array.from(candidates.keys());
+  const safe = Array.isArray(candidates) ? candidates : [];
+  const cands = safe;
+  const order = Uint32Array.from(cands.keys());
   function partition(from: number, to: number): Node {
     const min: Triple = [Infinity,Infinity,Infinity], max: Triple = [-Infinity,-Infinity,-Infinity];
     for (let i = from; i < to; i++) {
-      const p = candidates[order[i]].point;
+      const cand = cands[order[i]];
+      const p = cand && Array.isArray(cand.point) ? cand.point : [0,0,0];
       for (let axis = 0; axis < 3; axis++) {
-        min[axis] = Math.min(min[axis],p[axis]);
-        max[axis] = Math.max(max[axis],p[axis]);
+        const v = typeof p[axis] === "number" && Number.isFinite(p[axis]) ? p[axis] : 0;
+        min[axis] = Math.min(min[axis], v);
+        max[axis] = Math.max(max[axis], v);
       }
     }
     const node: Node = {min,max,from,to};
@@ -32,7 +36,10 @@ function build(candidates: readonly SnapCandidate[]): PointIndex {
     const plane = .5 * min[axis] + .5 * max[axis];
     let split = from;
     for (let i = from; i < to; i++) {
-      if (candidates[order[i]].point[axis] < plane) {
+      const cand = cands[order[i]];
+      const p = cand && Array.isArray(cand.point) ? cand.point : [0,0,0];
+      const v = typeof p[axis] === "number" && Number.isFinite(p[axis]) ? p[axis] : 0;
+      if (v < plane) {
         const id = order[i];
         order[i] = order[split];
         order[split++] = id;
@@ -41,9 +48,16 @@ function build(candidates: readonly SnapCandidate[]): PointIndex {
     if (Math.min(split - from, to - split) < (to - from) / 8) {
       // A single position (often duplicated across kinds) needs no split.
       if (min[axis] === max[axis]) return node;
-      order.subarray(from,to).sort((a,b) => candidates[a].point[axis] - candidates[b].point[axis]);
+      order.subarray(from,to).sort((a,b) => {
+        const pa = cands[a] && Array.isArray(cands[a].point) ? cands[a].point[axis] : 0;
+        const pb = cands[b] && Array.isArray(cands[b].point) ? cands[b].point[axis] : 0;
+        const va = typeof pa === "number" && Number.isFinite(pa) ? pa : 0;
+        const vb = typeof pb === "number" && Number.isFinite(pb) ? pb : 0;
+        return va - vb;
+      });
       split = from + Math.floor((to - from) / 2);
     }
+    if (split <= from || split >= to) return node;
     node.children = [partition(from,split),partition(split,to)];
     return node;
   }
@@ -51,18 +65,25 @@ function build(candidates: readonly SnapCandidate[]): PointIndex {
 }
 
 /** The geometry array is a snapshot. Camera and pointer motion never rebuild it. */
-export function prepareSnapPointIndex(candidates: readonly SnapCandidate[]) {
+export function prepareSnapPointIndex(candidates: readonly SnapCandidate[] | null | undefined) {
+  if (!Array.isArray(candidates)) return;
   if (candidates.length <= INDEX_THRESHOLD || indexes.has(candidates)) return;
-  indexes.set(candidates,build(candidates));
+  indexes.set(candidates, build(candidates));
 }
 
 /** Rectangular aperture in clip space, clipped to the active pane. The
  * caller still projects leaf points and checks the exact circular aperture. */
 export function aperturePlanes(camera: Camera, pane: PaneRect, x: number, y: number, radius: number): HalfSpace[] {
-  const left = Math.max(-1,2 * (x - radius - pane.left) / pane.width - 1);
-  const right = Math.min(1,2 * (x + radius - pane.left) / pane.width - 1);
-  const top = Math.min(1,1 - 2 * (y - radius - pane.top) / pane.height);
-  const bottom = Math.max(-1,1 - 2 * (y + radius - pane.top) / pane.height);
+  if (!camera || !pane) return [];
+  if (!Number.isFinite(pane.left) || !Number.isFinite(pane.top) ||
+      !Number.isFinite(pane.width) || pane.width <= 0 ||
+      !Number.isFinite(pane.height) || pane.height <= 0) return [];
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
+  const r = Number.isFinite(radius) && radius >= 0 ? radius : 0;
+  const left = Math.max(-1, 2 * (x - r - pane.left) / pane.width - 1);
+  const right = Math.min(1,2 * (x + r - pane.left) / pane.width - 1);
+  const top = Math.min(1,1 - 2 * (y - r - pane.top) / pane.height);
+  const bottom = Math.max(-1,1 - 2 * (y + r - pane.top) / pane.height);
   const v = new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).elements;
   const plane = (row: number, sign: number, w: number): HalfSpace =>
     [sign*v[row]+w*v[3],sign*v[row+4]+w*v[7],sign*v[row+8]+w*v[11],sign*v[row+12]+w*v[15]];
@@ -70,7 +91,14 @@ export function aperturePlanes(camera: Camera, pane: PaneRect, x: number, y: num
 }
 
 function misses(node: Node, planes: readonly HalfSpace[]) {
-  for (const [a,b,c,d] of planes) {
+  if (!node || !node.min || !node.max || !Array.isArray(planes)) return false;
+  for (let axis = 0; axis < 3; axis++) {
+    if (!Number.isFinite(node.min[axis]) || !Number.isFinite(node.max[axis])) return true;
+  }
+  for (const plane of planes) {
+    if (!Array.isArray(plane) || plane.length < 4) continue;
+    const [a,b,c,d] = plane;
+    if (![a,b,c,d].every(Number.isFinite)) continue;
     const x = a * (a < 0 ? node.min[0] : node.max[0]);
     const y = b * (b < 0 ? node.min[1] : node.max[1]);
     const z = c * (c < 0 ? node.min[2] : node.max[2]);
@@ -82,23 +110,30 @@ function misses(node: Node, planes: readonly HalfSpace[]) {
 }
 
 export function visitSnapPointAperture(
-  candidates: readonly SnapCandidate[], camera: Camera, pane: PaneRect, x: number, y: number, radius: number,
+  candidates: readonly SnapCandidate[] | null | undefined, camera: Camera, pane: PaneRect, x: number, y: number, radius: number,
   visit: (candidate: SnapCandidate) => void,
 ) {
+  if (!Array.isArray(candidates)) return;
+  if (typeof visit !== "function") return;
   const index = indexes.get(candidates);
   if (!index) {
-    candidates.forEach(visit);
+    candidates.forEach((c) => { if (c) visit(c); });
     return;
   }
   const {order,root} = index;
-  const planes = aperturePlanes(camera,pane,x,y,radius);
+  let planes: HalfSpace[] = [];
+  try { planes = aperturePlanes(camera,pane,x,y,radius); } catch { planes = []; }
   const query = (node: Node) => {
+    if (!node) return;
     if (misses(node,planes)) return;
     if (node.children) {
       query(node.children[0]);
       query(node.children[1]);
     } else {
-      for (let i = node.from; i < node.to; i++) visit(candidates[order[i]]);
+      for (let i = node.from; i < node.to; i++) {
+        const cand = candidates[order[i]];
+        if (cand) visit(cand);
+      }
     }
   };
   query(root);
@@ -108,7 +143,8 @@ export function visitSnapPointAperture(
  * Private opt-in worker boundary. Takes ownership of this worker-only index:
  * once emitted for transfer the old order must not be reused in its WeakMap.
  */
-export function takePackedSnapIndex(candidates:readonly SnapCandidate[]){
+export function takePackedSnapIndex(candidates:readonly SnapCandidate[] | null | undefined){
+  if(!Array.isArray(candidates))return null;
   const index=indexes.get(candidates);
   if(!index)return null;
   indexes.delete(candidates);

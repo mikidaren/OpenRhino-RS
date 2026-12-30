@@ -209,37 +209,43 @@ function fromUVW(q: UVW, b: PlaneBasis): Pt {
 /* ------------------------------------------------------------------ */
 
 export function activeSmartPoints(
-  points: readonly SmartPoint[],
+  points: readonly SmartPoint[] | null | undefined,
   maxSmartPoints: number = MAX_SMART_POINTS,
 ): SmartPoint[] {
   const max = Math.max(0, Math.floor(Number.isFinite(maxSmartPoints) ? maxSmartPoints : MAX_SMART_POINTS));
-  return points.filter((p) => p && p.enabled !== false && isFinitePt(p.point)).slice(0, max);
+  if (!Array.isArray(points)) return [];
+  return points.filter((p) => !!p && p.enabled !== false && isFinitePt(p?.point)).slice(0, max);
 }
 
 export function addSmartPoint(
-  points: readonly SmartPoint[],
+  points: readonly SmartPoint[] | null | undefined,
   point: SmartPoint,
   maxSmartPoints: number = MAX_SMART_POINTS,
 ): SmartPoint[] {
   const max = Math.max(1, Math.floor(Number.isFinite(maxSmartPoints) ? maxSmartPoints : MAX_SMART_POINTS));
-  const next = points.filter((p) => p.id !== point.id);
+  const base = Array.isArray(points) ? points : [];
+  if (!point || !point.id) return [...base];
+  const next = base.filter((p) => !!p && p.id !== point.id);
   next.push(point);
   return next.slice(-max);
 }
 
 export function toggleSmartPoint(
-  points: readonly SmartPoint[],
+  points: readonly SmartPoint[] | null | undefined,
   point: SmartPoint,
   maxSmartPoints: number = MAX_SMART_POINTS,
 ): SmartPoint[] {
-  if (points.some((p) => p.id === point.id)) {
-    return points.filter((p) => p.id !== point.id);
+  const base = Array.isArray(points) ? points : [];
+  if (!point || !point.id) return [...base];
+  if (base.some((p) => !!p && p.id === point.id)) {
+    return base.filter((p) => !!p && p.id !== point.id);
   }
-  return addSmartPoint(points, point, maxSmartPoints);
+  return addSmartPoint(base, point, maxSmartPoints);
 }
 
-export function removeSmartPoint(points: readonly SmartPoint[], id: string): SmartPoint[] {
-  return points.filter((p) => p.id !== id);
+export function removeSmartPoint(points: readonly SmartPoint[] | null | undefined, id: string): SmartPoint[] {
+  if (!Array.isArray(points)) return [];
+  return points.filter((p) => !!p && p.id !== id);
 }
 
 export function clearSmartPoints(): SmartPoint[] {
@@ -353,7 +359,7 @@ export function createSmartTrackTracker(options: SmartTrackTrackerOptions = {}):
 /** All angles of a polar step, e.g. step 45 -> [0, 45, 90, …, 315]. */
 export function polarGuideAngles(stepDeg: number): number[] {
   if (!Number.isFinite(stepDeg) || stepDeg <= 0 || stepDeg > 180) return [];
-  const count = Math.max(1, Math.round(360 / stepDeg));
+  const count = Math.max(1, Math.ceil(360 / stepDeg));
   return Array.from({ length: count }, (_, i) => normDeg(i * stepDeg));
 }
 
@@ -363,11 +369,11 @@ function isOrthogonalAngle(angleDeg: number): boolean {
 }
 
 export function buildSmartTrackGuides(
-  smartPoints: readonly SmartPoint[],
+  smartPoints: readonly SmartPoint[] | null | undefined,
   options: SmartTrackOptions = {},
 ): SmartTrackGuideLine[] {
   const max = options.maxSmartPoints ?? MAX_SMART_POINTS;
-  const pts = activeSmartPoints(smartPoints, max);
+  const pts = activeSmartPoints(Array.isArray(smartPoints) ? smartPoints : [], max);
   const basis = planeBasis(options.planeNormal, options.planeXAxis, options.planeYAxis);
   const { u, v, n } = basis;
   const doOrthogonal = options.orthogonal !== false;
@@ -592,9 +598,10 @@ function materializeGuide(
  */
 export function computeSmartTrackSnap(
   cursor: Pt,
-  smartPoints: readonly SmartPoint[],
+  smartPoints: readonly SmartPoint[] | null | undefined,
   options: SmartTrackOptions = {},
 ): SmartTrackSnapResult {
+  const safePoints = Array.isArray(smartPoints) ? smartPoints : [];
   if (!isFinitePt(cursor) || options.enabled === false) {
     return noSnap(isFinitePt(cursor) ? cursor : [0, 0, 0], options.language);
   }
@@ -602,7 +609,7 @@ export function computeSmartTrackSnap(
     ? options.snapTolerance
     : 0.5;
   const basis = planeBasis(options.planeNormal, options.planeXAxis, options.planeYAxis);
-  const lines = buildSmartTrackGuides(smartPoints, options);
+  const lines = buildSmartTrackGuides(safePoints, options);
   if (lines.length === 0) return noSnap(cursor, options.language);
 
   const cur = toUVW(cursor, basis);
@@ -810,21 +817,24 @@ function proximityEq(a: Pt, b: Pt, epsilon: number): boolean {
  * list keeps at most `maxSmartPoints` entries (default 8, oldest evicted).
  */
 export function registerSmartPoint(
-  points: readonly SmartPoint[],
+  points: readonly SmartPoint[] | null | undefined,
   candidate: SmartPoint,
   maxSmartPoints: number = MAX_SMART_POINTS,
   epsilon: number = 1e-4,
 ): SmartPoint[] {
-  if (!isFinitePt(candidate.point)) return [...points];
-  if (points.some((p) => isFinitePt(p.point) && proximityEq(p.point, candidate.point, epsilon))) {
-    return [...points];
+  const base = Array.isArray(points) ? points : [];
+  if (!candidate || !isFinitePt(candidate.point)) return [...base];
+  const eps = Number.isFinite(epsilon) ? Math.max(0, epsilon) : 1e-4;
+  if (base.some((p) => !!p && isFinitePt(p.point) && proximityEq(p.point, candidate.point, eps))) {
+    return [...base];
   }
-  return addSmartPoint(points, candidate, maxSmartPoints);
+  return addSmartPoint(base, candidate, maxSmartPoints);
 }
 
 /** Quantized key for a world point (dwell tracking / generated ids). */
-export function smartPointKeyFor(point: Pt, quantum: number = 1e-3): string {
-  const q = quantum > 0 ? quantum : 1e-3;
+export function smartPointKeyFor(point: Pt | null | undefined, quantum: number = 1e-3): string {
+  if (!point || !isFinitePt(point)) return "NaN,NaN,NaN";
+  const q = Number.isFinite(quantum) && quantum > 0 ? quantum : 1e-3;
   return `${Math.round(point[0] / q)},${Math.round(point[1] / q)},${Math.round(point[2] / q)}`;
 }
 
@@ -865,7 +875,7 @@ export class SmartPointDwellTracker {
    * it has been hovered for the full dwell, otherwise null.
    */
   consider(candidate: SmartPoint, now: number): SmartPoint | null {
-    if (!isFinitePt(candidate.point) || !Number.isFinite(now)) return null;
+    if (!candidate || !isFinitePt(candidate.point) || !Number.isFinite(now)) return null;
     const key = smartPointKeyFor(candidate.point);
     if (this.registeredKey === key) return null;
     if (!this.pending || this.pending.key !== key) {
@@ -891,11 +901,11 @@ export class SmartPointDwellTracker {
 export function buildSmartTrackGuideSegments(
   guides: readonly SmartTrackGuide[] | null | undefined,
 ): Array<{ start: Pt; end: Pt; kind: SmartTrackGuideKind; label: string }> {
-  if (!guides) return [];
+  if (!Array.isArray(guides)) return [];
   const out: Array<{ start: Pt; end: Pt; kind: SmartTrackGuideKind; label: string }> = [];
   for (const g of guides) {
-    if (!isFinitePt(g.start) || !isFinitePt(g.end)) continue;
-    out.push({ start: clonePt(g.start), end: clonePt(g.end), kind: g.kind, label: g.label });
+    if (!g || !isFinitePt(g.start) || !isFinitePt(g.end)) continue;
+    out.push({ start: clonePt(g.start), end: clonePt(g.end), kind: g.kind, label: typeof g.label === "string" ? g.label : "" });
   }
   return out;
 }
@@ -942,11 +952,11 @@ export interface ResolveSmartTrackPointResult {
  * when SmartTrack is toggled off the raw/osnap point passes through.
  */
 export function resolveSmartTrackPoint(args: ResolveSmartTrackPointArgs): ResolveSmartTrackPointResult {
-  if (args.osnapPoint && isFinitePt(args.osnapPoint)) {
+  const cursor = isFinitePt(args?.cursor) ? args.cursor : ([0, 0, 0] as Pt);
+  if (args?.osnapPoint && isFinitePt(args.osnapPoint)) {
     return { point: clonePt(args.osnapPoint), smartTrack: null, snapped: false };
   }
-  const cursor = isFinitePt(args.cursor) ? args.cursor : ([0, 0, 0] as Pt);
-  if (args.enabled === false || args.smartPoints.length === 0) {
+  if (args?.enabled === false || !Array.isArray(args?.smartPoints) || args.smartPoints.length === 0) {
     return { point: clonePt(cursor), smartTrack: null, snapped: false };
   }
   const r = computeSmartTrackSnap(cursor, args.smartPoints, {

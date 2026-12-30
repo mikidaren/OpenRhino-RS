@@ -178,7 +178,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         ? exactUi.current.exactSubAllPicksV2===subAll
         : exactUi.current.exactSubPickV2===sub;
       const live=()=>!!view&&exactBinding.current?.view===view&&sameSelection()&&
-        subAll.every(p=>!lockedRef.current.includes(p.bodyId)&&!exactUi.current.hiddenMeshIds.includes(p.bodyId));
+        subAll.every(p=>!lockedRef.current.includes(p.bodyId)&&!(exactUi.current.hiddenMeshIds ?? []).includes(p.bodyId));
       if(grip||subExtract||subTransform||(ctrlDown&&!altDown)||!live()){
         gumballRef.current?.cancelDrag();return;
       }
@@ -197,7 +197,9 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         // Any move arrow on a planar/straight exact sub-object first tries the live Rust grip
         // (including along an edge tangent); when the host declines, fall back
         // to the generic B-Rep sub-object transform snapshot instead of canceling.
-        const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize();
+        const axisVec=handle.axisLocal.clone().applyQuaternion(pivot.quaternion);
+        if (axisVec.lengthSq() <= 1e-18) { gumballRef.current?.cancelDrag(); return; }
+        const axis=axisVec.normalize();
         const lease=handle.kind==="move"&&host.paintGrip
           ? exactUi.current.onBeginExactSubGripV2?.(sub,axis.toArray())
           : undefined;
@@ -227,13 +229,15 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       }
       if(handle.kind==="extrude"){
         cancelExtrusion();
-        const axis=handle.axisLocal.clone().applyQuaternion(pivot.quaternion).normalize().toArray();
+        const axisVec=handle.axisLocal.clone().applyQuaternion(pivot.quaternion);
+        if (axisVec.lengthSq() <= 1e-18) { gumballRef.current?.cancelDrag(); return; }
+        const axis=axisVec.normalize().toArray();
         extrusion=exactUi.current.onBeginExactExtrudeV2?.(exact,axis);
         if(!extrusion){gumballRef.current?.cancelDrag();return;}
         gumballDraggingRef.current=true;setGumballDraggingUi(true);updateControlsEnabled();return;
       }
-      const allowBody=(id:string)=>!lockedRef.current.includes(id)&&!exactUi.current.hiddenMeshIds.includes(id);
-      const allowCurve=(id:string)=>!lockedCurveRef.current.includes(id)&&!exactUi.current.hiddenCurveIds.includes(id);
+      const allowBody=(id:string)=>!lockedRef.current.includes(id)&&!(exactUi.current.hiddenMeshIds ?? []).includes(id);
+      const allowCurve=(id:string)=>!lockedCurveRef.current.includes(id)&&!(exactUi.current.hiddenCurveIds ?? []).includes(id);
       const display=kernelDisplayRef.current;
       const targets=view&&display?.exactGumballTargetsV2(view,exact.selection,allowBody,allowCurve);
       if(!view||!targets){gumballRef.current?.cancelDrag();return;}
