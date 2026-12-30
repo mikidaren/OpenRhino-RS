@@ -8,6 +8,7 @@ use finish::Masks;
 mod fixtures;
 mod linework;
 mod passes;
+mod science;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod parallel;
 use super::FINISH_BYTES;
