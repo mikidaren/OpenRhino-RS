@@ -27,6 +27,100 @@ fn spine(b: &BrepBodyV2) -> EdgeId {
         .clone()
 }
 
+#[test]
+fn ordered_closed_rim_has_stable_splits_and_one_native_history_step() {
+    use crate::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2 as Cmd, KernelOutputV2},
+        session::KernelSessionV2,
+    };
+    use std::f64::consts::FRAC_PI_2;
+
+    let source = box_body();
+    let id = EntityIdV2::from(&source.id);
+    let edges = ["e4", "e5", "e6", "e7"].map(|id| EdgeId(id.into()));
+    let face = FaceId("ordered-rim".into());
+    let radius = 0.25;
+    let roll = |order: &[EdgeId]| fillet_edge_chain(&source, order, radius, face.clone(), 1e-9);
+    let rounded = roll(&edges).unwrap();
+    let mut shifted = edges.clone();
+    shifted.rotate_left(2);
+    shifted.reverse();
+    let reversed = roll(&shifted).unwrap();
+    assert_eq!(rounded.body, reversed.body);
+    assert_eq!(rounded.evolution, reversed.evolution);
+    assert_eq!(rounded.evolution.split.len(), 4);
+    assert!(rounded.evolution.split.iter().all(|split| {
+        matches!(&split.from.entity, TopologyId::Edge(id) if edges.contains(id))
+            && split.into.len() == 2
+    }));
+    assert!(rounded.body.faces.iter().any(|f| f.id == face));
+    let m = measure(&rounded.body).unwrap();
+    let expected_volume =
+        24. - 14. * radius.powi(2) * (1. - FRAC_PI_4) + 4. * radius.powi(3) * (5. / 3. - FRAC_PI_2);
+    let expected_area = 12.
+        + (4. - 2. * radius) * (3. - 2. * radius)
+        + 14. * (2. - radius)
+        + radius * ((14. - 8. * radius) * FRAC_PI_2 + 8. * radius);
+    assert!((m.volume - expected_volume).abs() < T);
+    assert!((m.area - expected_area).abs() < T);
+    assert!(m.centroid.distance(Vec3::new(2., 1.5, 0.9927998474694032)) < T);
+
+    let mut s = KernelSessionV2::new("ordered-rim").unwrap();
+    s.import_bodies_atomic_at(0, vec![source.clone()]).unwrap();
+    let before = s.export_checkpoint_json().unwrap();
+    let command = |edges| Cmd::FilletEdgeChain {
+        body: source.id.clone(),
+        edges,
+        radius,
+        new_face: face.clone(),
+    };
+    let mut shuffled = edges.clone();
+    shuffled.swap(1, 2);
+    assert!(s.execute(command(shuffled.to_vec())).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let KernelOutputV2::Preview { lease, .. } = s
+        .execute(Cmd::Preview {
+            owner: "ordered-loop".into(),
+            base_revision: 1,
+            edit: Box::new(command(edges.to_vec())),
+        })
+        .unwrap()
+        .output
+    else {
+        panic!("expected native preview")
+    };
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    assert_eq!(
+        s.preview_entity(&lease, &id).unwrap().unwrap().body(),
+        Some(&rounded.body)
+    );
+    let display = crate::brep::v2::tessellate::tessellate(&rounded.body, 1e-3).unwrap();
+    assert!(display.triangle_face_ids.contains(&face));
+    assert!(rounded
+        .body
+        .edges
+        .iter()
+        .all(|e| display.edge_segment_ids.contains(&e.id)));
+    assert_eq!(s.execute(Cmd::CommitPreview { lease }).unwrap().revision, 2);
+    assert_eq!(s.body(&id).unwrap(), &rounded.body);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.body(&id).unwrap(), &source);
+    let mut cold = KernelSessionV2::import_checkpoint_json(
+        "ordered-rim-cold",
+        &s.export_checkpoint_json().unwrap(),
+    )
+    .unwrap();
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &rounded.body);
+
+    for schema in [step_io::StepSchema::Ap214, step_io::StepSchema::Ap242] {
+        let step = step_io::write_step(&rounded.body, schema).unwrap();
+        assert!(step.contains("CLOSED_SHELL"));
+        assert!(!step.contains("TRIANGULATED_FACE_SET"));
+        assert_eq!(step_io::read_step(&step).unwrap(), rounded.body);
+    }
+}
+
 // Add exact topological stations to one authored line; preserve the source
 // face chart and reconstruct both corresponding directed trim uses.
 fn subdivide(

@@ -1,0 +1,63 @@
+{
+  "status": "fixed",
+  "baseline": {
+    "geometry_tree": "a38bcb6f9d830e283eb9ef7a4644ef603c03fda5",
+    "family": "fillet_ordered_perimeter",
+    "index": 0,
+    "error": "unsupported degeneracy for fillet_edge_chain: chain returns to a previously used vertex"
+  },
+  "commands": [
+    {
+      "depth": 3.0,
+      "height": 2.0,
+      "id": "member",
+      "placement": {
+        "normal": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        },
+        "origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "x_axis": {
+          "x": 1.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "y_axis": {
+          "x": 0.0,
+          "y": 1.0,
+          "z": 0.0
+        }
+      },
+      "type": "box",
+      "width": 4.0
+    },
+    {
+      "body": "member",
+      "edges": [
+        "e4",
+        "e5",
+        "e6",
+        "e7"
+      ],
+      "new_face": "edge-treatment-0",
+      "radius": 0.25,
+      "type": "fillet_edge_chain"
+    }
+  ],
+  "expected": {
+    "body_id": "member",
+    "area": 50.46238898038469,
+    "centroid": {
+      "x": 2.0,
+      "y": 1.5,
+      "z": 0.9927998474694032
+    },
+    "euler": 2,
+    "volume": 23.818215289214756
+  }
+}
