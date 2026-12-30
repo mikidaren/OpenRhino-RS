@@ -1,5 +1,6 @@
 //! Scientific queries on the immutable renderer snapshot, including UV cutouts.
 //! Keep distances in scene units and indices in the original packed triangle order.
+mod radiation;
 use super::Still;
 use glam::Vec3;
 use wasm_bindgen::prelude::*;

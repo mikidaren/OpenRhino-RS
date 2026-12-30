@@ -11,7 +11,27 @@ export interface SolarSchedule {
   groupHours: number;
 }
 
+export interface RadiationInput {
+  /** Sun xyz, DNI, DHI, sky °C, lower boundary °C, body absorptivity and emissivity. */
+  environment: Float32Array;
+  /** [albedo, emissivity, °C] per mesh then vegetation/building/ground asset defaults.
+   * At the worker boundary these are expanded per definition triangle. */
+  surfaces: Float32Array;
+}
+
+export function packRadiation(owners: Uint32Array, labels: Uint8Array, input: RadiationInput): RadiationInput {
+  const surfaces = new Float32Array(owners.length * 3);
+  const count = input.surfaces.length / 3 - 3;
+  owners.forEach((owner, i) => {
+    const idx = owner === 0xffffffff ? count + labels[i] - 1 : owner;
+    if (idx < 0 || idx >= count + 3) throw new Error("Missing surface calibration");
+    surfaces.set(input.surfaces.subarray(3*idx, 3*idx+3), 3*i);
+  });
+  return { environment: input.environment, surfaces };
+}
+
 export interface ScienceQuery {
+  radiation?: RadiationInput;
   schedule?: SolarSchedule;
   /** One explicit class per mesh, in snapshot order. */
   classes: readonly SurfaceClass[];
@@ -26,6 +46,8 @@ export interface ScienceQuery {
 }
 
 export interface ScienceResult {
+  /** Six [direct, diffuse, reflected, longwave] planes and MRT per probe. */
+  radiation?: Float64Array;
   /** Probe-major [sunshine hours, direct kWh/m²] pairs by reporting interval. */
   solar?: Float64Array;
   /** Sky, vegetation, building, ground in projected hemisphere then uniform sphere. */
@@ -90,6 +112,8 @@ export async function solveScene(
 ): Promise<ScienceResult> {
   if (query.samples !== undefined && (!Number.isInteger(query.samples) || query.samples < 1 || query.samples > 0xffffffff))
     throw new Error("Invalid hemisphere sample count");
+  if (query.radiation && (query.schedule || !query.samples || query.samples < 8
+    || query.radiation.surfaces.length !== (meshes.length + 3) * 3)) throw new Error("Invalid radiant query");
   if (query.schedule) {
     const { stepsPerHour, groupHours, weather } = query.schedule;
     if (![stepsPerHour, groupHours].every(n => Number.isInteger(n) && n >= 1 && n <= 0xffffffff)
@@ -102,6 +126,7 @@ export async function solveScene(
     ? await (await import("./scienceAssets")).appendAssets(ordinary, source, query.assetLayers)
     : { ...ordinary, placements: undefined, mask: undefined, assets: undefined };
   const { vertices, labels, owners, placements, mask, assets } = packed;
+  if (query.radiation) query.radiation = packRadiation(owners, labels, query.radiation);
   if (isTauri()) {
     const { nativeScience } = await import("./nativeScience");
     const result = await nativeScience({ vertices, labels, placements, mask, query });
@@ -116,6 +141,7 @@ export async function solveScene(
       worker.onmessage = ({ data }) => data.error !== undefined
         ? reject(new Error(data.error)) : resolve({ ...data, owners, assets });
       const transfer: Transferable[] = [vertices.buffer, labels.buffer];
+      if (query.radiation) transfer.push(query.radiation.surfaces.buffer);
       if (placements) transfer.push(placements.buffer);
       if (mask) transfer.push(mask.tiles.buffer, mask.maps.buffer);
       worker.postMessage({ url, vertices, labels, query, placements, mask } satisfies ScienceJob, transfer);

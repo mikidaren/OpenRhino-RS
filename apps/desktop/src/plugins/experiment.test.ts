@@ -59,3 +59,20 @@ it("serializes a replay record from the actual route, resolved defaults and cali
     pluginRegistry.unregister("lab");
   }
 });
+
+it("passes calibrated material and fallback temperatures to the six-plane solver in source order", async () => {
+  const { radiantFields, radiantInput } = await import("./radiantComfort");
+  const { readParameters } = await import("./parameters");
+  const { packRadiation } = await import("./science");
+  const materials = { concrete: { source: "lab A", albedo: 0.25, emissivity: 0.875, temperatureC: 33 } };
+  const params = readParameters(radiantFields, { Calibration: JSON.stringify({ materials }), Minutes: "0" });
+  const { radiation } = radiantInput(site(), params);
+  expect([...radiation.environment.slice(3,5)]).toEqual([0,0]);
+  expect([...radiation.surfaces.slice(0,3)]).toEqual([0.25,0.875,33]);
+  const packed = packRadiation(new Uint32Array([1,0,0,0xffffffff]), new Uint8Array([2,2,2,3]), radiation);
+  expect([2,5,8,11].map(i => packed.surfaces[i])).toEqual([30,33,33,30]);
+  expect(() => radiantInput(site(), { ...params, Calibration: '{"objects":{"missing":{"source":"x"}}}' })).toThrow();
+  expect(() => radiantInput(site(), { ...params, Calibration: JSON.stringify({
+    materials: { concrete: { source: "sensor", temperatureC: -300 } },
+  }) })).toThrow(/temperatureC/);
+});

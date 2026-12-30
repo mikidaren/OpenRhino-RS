@@ -8,7 +8,7 @@ export const officialCommands = {
   acousticsOdeon: ["SabineRT60", "AuditoriumRaytrace", "ConcertHall", "AcousticCanopy"],
   urban15MinCity: ["WalkshedIsochrone", "LandUseEntropy", "TodMasterplan", "TransitCorridor"],
   uclSpaceSyntax: ["CommercialFloorplan", "SpaceSyntaxVGA"],
-  urbanMicroclimate: ["SolarRadiation", "WindCanyon", "SolarCourtyard", "ViewFactors", "SolarHours"],
+  urbanMicroclimate: ["SolarRadiation", "WindCanyon", "SolarCourtyard", "ViewFactors", "SolarHours", "RadiantComfort"],
 } as const;
 
 export function commandKey(name: string): string {

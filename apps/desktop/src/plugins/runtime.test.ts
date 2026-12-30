@@ -70,7 +70,8 @@ describe("runtime command registration", () => {
 
   it.each(Object.values(officialCommands).flat())("executes %s and preserves its output contract", async name => {
     const ctx = context();
-    const bridge = name === "ViewFactors" || name === "SolarHours" ? vi.spyOn(science, "solveScene").mockImplementation(async (_, q) => ({
+    const bridge = name === "ViewFactors" || name === "SolarHours" || name === "RadiantComfort" ? vi.spyOn(science, "solveScene").mockImplementation(async (_, q) => ({
+      radiation: q.radiation ? new Float64Array(q.probes!.length / 6 * 25) : undefined,
       solar: q.schedule ? new Float64Array(q.probes!.length / 6 * 24 * 2) : undefined,
       factors: Float64Array.from({ length: q.probes!.length / 6 * 8 }, (_, i) => i % 4 === 0 ? 1 : 0), owners: new Uint32Array(),
     })) : undefined;
@@ -94,7 +95,7 @@ describe("runtime command registration", () => {
     if (officialCommands.urbanMicroclimate.some(command => command === name)) {
       expect(ctx.commit).toHaveBeenCalledTimes(1);
       expect(ctx.commit).toHaveBeenCalledWith(expect.objectContaining({
-        sceneMeshes: expect.arrayContaining([expect.objectContaining({ layer: name === "ViewFactors" ? "Microclimate::SVF" : name === "SolarHours" ? "Microclimate::SolarHours" : "Research" })]),
+        sceneMeshes: expect.arrayContaining([expect.objectContaining({ layer: name === "ViewFactors" ? "Microclimate::SVF" : name === "SolarHours" ? "Microclimate::SolarHours" : name === "RadiantComfort" ? "Microclimate::MRT" : "Research" })]),
       }));
     }
   });

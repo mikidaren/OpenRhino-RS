@@ -8,6 +8,7 @@ export type SolverBackend = "rust-bvh" | "analytic" | "hybrid";
 /** Dimensionless energy fractions. A missing measurement stays unknown. */
 export interface SurfacePhysics {
   source: string;
+  temperatureC?: number;
   albedo?: number;
   emissivity?: number;
   absorption?: number;
@@ -62,6 +63,8 @@ export function surfacePhysics(scene: PluginScene, calibration: MaterialCalibrat
     if (!sample || typeof sample !== "object") return { id: meshId, materialId, physics: null };
     const source = typeof (sample as SurfacePhysics).source === "string" ? (sample as SurfacePhysics).source : "";
     if (!source.trim()) throw new Error(`Missing calibration source for ${meshId}`);
+    if (sample.temperatureC !== undefined && (!Number.isFinite(sample.temperatureC) || sample.temperatureC <= -273.15))
+      throw new Error(meshId + ": invalid temperatureC");
     for (const key of ["albedo", "emissivity", "absorption"] as const) {
       const value = (sample as SurfacePhysics)[key];
       if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1)) {

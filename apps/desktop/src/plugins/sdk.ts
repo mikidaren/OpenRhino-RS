@@ -78,7 +78,7 @@ export interface PluginHostApi extends Pick<PluginCommandContext,
 export interface PluginInvocation {
   name: string;
   host: PluginHostApi;
-  report?: (data: Omit<ExperimentResult, "manifest">) => void;
+  report?: (data: Omit<ExperimentResult, "manifest">, calibration?: ExperimentInput["calibration"]) => void;
   experiment(input: ExperimentInput): ExperimentManifest;
   parameters: ParameterValues;
   options: Readonly<Record<string, string>>;

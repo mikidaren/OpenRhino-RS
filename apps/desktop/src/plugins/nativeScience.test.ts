@@ -49,3 +49,16 @@ it("appends TS02 time groups without changing TS01 beam offsets", () => {
   expect([...r.beam!]).toEqual([800]);
   expect([...r.solar!]).toEqual([1,0.8,0,0]);
 });
+
+it("keeps TS03 irradiance rows aligned after view factors", () => {
+  const radiation = { environment: new Float32Array(9), surfaces: new Float32Array(0) };
+  const query = { probes: new Float32Array(12), samples: 256, radiation };
+  const packet = sciencePacket({ vertices: new Float32Array(), labels: new Uint8Array(), query });
+  expect(packet[3]).toBe(51);
+  const reply = Float64Array.from({ length: 66 }, (_, i) => i);
+  const parsed = scienceReply(reply.buffer, query);
+  expect(parsed.factors).toHaveLength(16);
+  expect(parsed.radiation?.[24]).toBe(40);
+  expect(parsed.radiation?.[49]).toBe(65);
+  expect(() => scienceReply(reply.buffer.slice(8), query)).toThrow(/length/);
+});

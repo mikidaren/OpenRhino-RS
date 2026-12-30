@@ -15,7 +15,7 @@ export const factorFields: ParameterSchema = {
   Metric: { type: "string", choices: ["SVF", "GVI"], default: "SVF" },
 };
 
-export async function solveGrid(host: PluginHostApi, p: ParameterValues, schedule?: import("./science").SolarSchedule, scene = host.readScene()) {
+export async function solveGrid(host: PluginHostApi, p: ParameterValues, query: Pick<import("./science").ScienceQuery, "schedule" | "radiation"> = {}, scene = host.readScene()) {
   const width = Number(p.Width), depth = Number(p.Depth), z = Number(p.Height);
   const x = Number(p.OriginX), y = Number(p.OriginY);
   const cols = Number(p.Cols), rows = Number(p.Rows), samples = Number(p.Samples);
@@ -26,13 +26,13 @@ export async function solveGrid(host: PluginHostApi, p: ParameterValues, schedul
   for (let i = 0; i < rows * cols; i++) {
     probes.set([x + (i % cols + 0.5) * width / cols, y + (Math.floor(i / cols) + 0.5) * depth / rows, z, 0, 0, 1], i * 6);
   }
-  const { factors, assets, solar } = await host.solveScene(meshes, {
+  const { factors, assets, solar, radiation } = await host.solveScene(meshes, {
     assetLayers: { vegetation: String(p.VegetationLayer), ground: String(p.GroundLayer) },
-    schedule, probes, samples, classes: meshes.map(m => m.layer === p.VegetationLayer ? "vegetation"
+    ...query, probes, samples, classes: meshes.map(m => m.layer === p.VegetationLayer ? "vegetation"
       : m.layer === p.GroundLayer ? "ground" : "building"),
   });
   if (factors?.length !== rows * cols * 8) throw new Error("Incomplete view factors");
-  return { factors, assets, solar, probes, width, depth, x, y, z, cols, rows, samples, meshCount: meshes.length };
+  return { factors, assets, solar, radiation, probes, width, depth, x, y, z, cols, rows, samples, meshCount: meshes.length };
 }
 
 type Grid = Awaited<ReturnType<typeof solveGrid>>;

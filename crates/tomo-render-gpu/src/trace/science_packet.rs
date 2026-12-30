@@ -76,8 +76,10 @@ fn validate_runs(mut data: &[f32], vertex_count: usize) -> Result<(), String> {
 
 pub fn solve(packet: &[u8]) -> Result<Vec<u8>, String> {
     let mut input = Reader(packet);
-    let series = match input.take(4)? {
-        b"TS01" => false,
+    let version = input.take(4)?;
+    let radiation = version == b"TS03";
+    let series = match version {
+        b"TS01" | b"TS03" => false,
         b"TS02" => true,
         _ => return Err("Unsupported science packet".into()),
     };
@@ -95,6 +97,11 @@ pub fn solve(packet: &[u8]) -> Result<Vec<u8>, String> {
     // TS02 appends the time resolution, reporting interval and sun/DNI series.
     let schedule = if series {
         Some((input.word()?, input.word()?, input.floats()?))
+    } else {
+        None
+    };
+    let flux = if radiation {
+        Some((input.floats()?, input.floats()?))
     } else {
         None
     };
@@ -144,6 +151,9 @@ pub fn solve(packet: &[u8]) -> Result<Vec<u8>, String> {
     }
     if let Some((steps, hours, weather)) = schedule {
         append(scene.solar_series(&probes, &weather, steps, hours, limit)?);
+    }
+    if let Some((environment, surfaces)) = flux {
+        append(scene.radiant_flux(&probes, &surfaces, &environment, samples, limit)?);
     }
     Ok(output)
 }
@@ -211,6 +221,32 @@ mod tests {
             }
             assert_eq!(v[16] > 0., alpha > 0.);
         }
+    }
+
+    #[test]
+    fn radiation_uses_shared_cutout_and_keeps_beam_offsets() {
+        let mut bytes = packet(1.);
+        bytes[3] = b'3';
+        for data in [
+            &[0f32, 0., 1., 900., 0., 20., 20., 0.7, 0.97][..],
+            &[0., 1., 20.],
+        ] {
+            bytes.extend((data.len() as u32 * 4).to_le_bytes());
+            for x in data {
+                bytes.extend(x.to_le_bytes());
+            }
+        }
+        let out = solve(&bytes).unwrap();
+        assert_eq!(out.len(), (42 + 3 * 25) * 8);
+        for (i, expected) in [0., 0., 900.].into_iter().enumerate() {
+            let start = (42 + i * 25 + 16) * 8;
+            assert_eq!(
+                f64::from_le_bytes(out[start..start + 8].try_into().unwrap()),
+                expected
+            );
+        }
+        bytes.pop();
+        assert!(solve(&bytes).is_err());
     }
 
     #[test]
