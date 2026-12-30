@@ -10,14 +10,17 @@ const MAX_CONTEXTS=200_000, MAX_WORK=1_000_000, MAX_PACKED=32*1024*1024;
  * still visible) parent. No excluded root, stroke or layer metadata is saved.
  */
 export function pruneRetainedDxfReference(ref:DxfLineReference):DxfLineReference|null {
-  const zero=ref.layers.findIndex(l=>l.name==="0");
+  if (!ref || !Array.isArray(ref.layers) || !Array.isArray(ref.definitions) || !Array.isArray(ref.placements))
+    throw Error("Invalid retained CAD reference");
+  const zero=ref.layers.findIndex(l=>l?.name==="0");
   if (zero<0) throw Error("Missing CAD Layer 0");
-  const visible=(id:number)=>!ref.layers[id].hidden && !ref.layers[id].frozen;
+  const visible=(id:number)=>!!ref.layers[id] && !ref.layers[id].hidden && !ref.layers[id].frozen;
   const selected=ref.includeLayers ? new Set(ref.includeLayers) : null;
   const owns=(layer:number,owner:number)=>layer===zero ? owner : layer;
   const usedLayers=new Set<number>([zero]);
   const definitions:Definition[]=[], roots:Placement[]=[];
   const contexts=new Map<string,number|null>(), unique=new Map<string,number>();
+  const visiting=new Set<string>();
   const variants=new Map<number,number>();
   const names=new Set(ref.definitions.map(d=>d.name.toUpperCase()));
   let work=0,packed=0;
@@ -30,8 +33,12 @@ export function pruneRetainedDxfReference(ref:DxfLineReference):DxfLineReference
     if (!visible(owner)) return null;
     const context=id+":"+owner;
     if (contexts.has(context)) return contexts.get(context)!;
+    if (visiting.has(context)) throw Error("Cyclic retained CAD definition");
     if (contexts.size>=MAX_CONTEXTS) throw Error("Retained CAD layer context limit");
     const def=ref.definitions[id];
+    if (!def) return null;
+    visiting.add(context);
+    try {
     charge(0,1+def.strokes.length+def.children.length);
     const strokes:Stroke[]=[], children:Placement[]=[];
     const signature=[String(id)];
@@ -68,6 +75,9 @@ export function pruneRetainedDxfReference(ref:DxfLineReference):DxfLineReference
     definitions.push({name,strokes,children});
     contexts.set(context,next); unique.set(key,next);
     return next;
+    } finally {
+      visiting.delete(context);
+    }
   }
   for (const p of ref.placements) {
     charge(0,1);

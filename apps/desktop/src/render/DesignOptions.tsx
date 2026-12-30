@@ -65,15 +65,16 @@ export function OptionControls({
         placeholder={defaultName}
         onChange={(e) => setName(e.target.value)}
       />
-      <button disabled={!!left} onClick={save}>
+      <button type="button" disabled={!!left} onClick={save}>
         {items.some((i) => i.name === (name.trim() || defaultName)) ? t("更新", "Update") : t("记录", "Save")}
       </button>
       {items.map((item) => (
         <div key={item.name}>
-          <button aria-pressed={item.name === left} onClick={() => change({ items, left: item.name })}>
+          <button type="button" aria-pressed={item.name === left} onClick={() => change({ items, left: item.name })}>
             {item.name}
           </button>
           <button
+            type="button"
             disabled={!left || item.name === left}
             aria-pressed={item.name === right}
             onClick={() => change({ items, left, right: item.name === right ? undefined : item.name })}
@@ -81,6 +82,7 @@ export function OptionControls({
             {t("右屏", "Right")}
           </button>
           <button
+            type="button"
             aria-label={t("删除 ", "Remove ") + item.name}
             onClick={() => change({ items: items.filter((o) => o !== item) })}
           >
@@ -88,10 +90,10 @@ export function OptionControls({
           </button>
         </div>
       ))}
-      <button disabled={!left} onClick={() => change({ items })}>
+      <button type="button" disabled={!left} onClick={() => change({ items })}>
         {t("返回当前设计", "Live design")}
       </button>
-      <button disabled={!undo} onClick={undo}>
+      <button type="button" disabled={!undo} onClick={undo}>
         {t("撤销方案操作", "Undo option")}
       </button>
     </details>
@@ -147,7 +149,8 @@ export function OptionSplit({
   const error = useRef(report);
   error.current = report;
   useEffect(() => {
-    const el = canvas.current!;
+    const el = canvas.current;
+    if (!el) return;
     const cache: ProjectionCache = new Map();
     let live = true,
       studio: Studio | undefined,
@@ -199,7 +202,10 @@ export function OptionSplit({
         min="0"
         max="100"
         value={split}
-        onChange={(e) => move(+e.target.value)}
+        onChange={(e) => {
+          const next = +e.target.value;
+          if (Number.isFinite(next)) move(Math.max(0, Math.min(100, next)));
+        }}
       />
     </>
   );

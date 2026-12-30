@@ -61,14 +61,14 @@ export function LibraryEntry({ w, item }: { w: Workspace; item: Item }) {
             <div className="ta-notice" role="alert">
               {t("从本机资产库删除", "Delete from local library")} “{label(item.name)}”?
               <div className="ta-row">
-                <button onClick={() => ask(false)}>{t("取消", "Cancel")}</button>
-                <button onClick={() => void w.removeLocal(id).catch(w.fail)}>
+                <button type="button" onClick={() => ask(false)}>{t("取消", "Cancel")}</button>
+                <button type="button" onClick={() => void w.removeLocal(id).catch(w.fail)}>
                   {t("确认删除", "Confirm deletion")}
                 </button>
               </div>
             </div>
           ) : (
-            <button onClick={() => ask(true)}>{t("从本机资产库删除", "Delete from local library")}</button>
+            <button type="button" onClick={() => ask(true)}>{t("从本机资产库删除", "Delete from local library")}</button>
           )}
         </>
       )}

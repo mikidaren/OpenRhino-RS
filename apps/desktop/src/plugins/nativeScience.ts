@@ -38,14 +38,22 @@ export function sciencePacket({ vertices, placements, labels, mask, query }: Inp
 }
 
 export function scienceReply(bytes: ArrayBuffer, query: Omit<ScienceQuery, "classes">): Output {
-  const hits = (query.rays?.length ?? 0) / 6 * 5;
-  const points = (query.probes?.length ?? 0) / 6;
+  if (query.radiation && query.schedule) throw new Error("Separate series and instantaneous radiation queries");
+  const rayLen = query.rays?.length ?? 0;
+  const probeLen = query.probes?.length ?? 0;
+  if (rayLen % 6 !== 0 || probeLen % 6 !== 0) throw new Error("Invalid native science query shape");
+  const hits = (rayLen / 6) * 5;
+  const points = probeLen / 6;
   const factors = query.samples ? points * 8 : 0;
   const beam = query.sun ? points : 0;
   const radiation = query.radiation ? points * 25 : 0;
   const s = query.schedule;
+  if (s && (!Number.isInteger(s.stepsPerHour) || s.stepsPerHour <= 0 || !Number.isInteger(s.groupHours) || s.groupHours <= 0 || s.weather.length % (4 * s.stepsPerHour * s.groupHours) !== 0)) {
+    throw new Error("Invalid native science schedule shape");
+  }
   const solar = s ? 2 * points * (s.weather.length / (4 * s.stepsPerHour * s.groupHours)) : 0;
-  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== 8 * (hits + factors + beam + solar + radiation)) {
+  const expected = hits + factors + beam + solar + radiation;
+  if (!(bytes instanceof ArrayBuffer) || !Number.isSafeInteger(expected) || expected < 0 || bytes.byteLength !== 8 * expected) {
     throw new Error("Invalid native science result length");
   }
   const values = new Float64Array(bytes);

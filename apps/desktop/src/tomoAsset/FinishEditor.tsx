@@ -32,7 +32,10 @@ export function FinishEditor({
         style={{ width: "100%" }}
         aria-label={zh ? "材质分区" : "Material zone"}
         value={zone}
-        onChange={(e) => choose(Number(e.target.value))}
+        onChange={(e) => {
+          const next = Number(e.target.value);
+          if (Number.isFinite(next)) choose(next);
+        }}
       >
         <option value={-1}>{zh ? "整件 · 保留分区覆盖" : "Whole · retain overrides"}</option>
         {zones.map((z, j) => (
@@ -46,7 +49,10 @@ export function FinishEditor({
           type="color"
           style={{ width: 34 }}
           aria-label={zh ? "分区颜色" : "Zone color"}
-          value={color(value) ?? color(i.finish) ?? i.color ?? zones[zone]?.color ?? "#cccccc"}
+          value={(() => {
+            const candidate = color(value) ?? color(i.finish) ?? i.color ?? zones[zone]?.color ?? "#cccccc";
+            return /^#[0-9a-f]{6}$/i.test(candidate) ? candidate : "#cccccc";
+          })()}
           onChange={(e) => paint(e.target.value)}
         />
         <select

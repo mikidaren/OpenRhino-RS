@@ -19,7 +19,8 @@ export async function solveGrid(host: PluginHostApi, p: ParameterValues, query: 
   const width = Number(p.Width), depth = Number(p.Depth), z = Number(p.Height);
   const x = Number(p.OriginX), y = Number(p.OriginY);
   const cols = Number(p.Cols), rows = Number(p.Rows), samples = Number(p.Samples);
-  if (![cols, rows, samples].every(Number.isInteger)) throw new Error("Cols, Rows, Samples 必须是整数");
+  if (![cols, rows, samples].every(n => Number.isInteger(n) && n >= 1)) throw new Error("Cols, Rows, Samples 必须是正整数");
+  if (![x, y, z, width, depth].every(Number.isFinite) || width <= 0 || depth <= 0) throw new Error("Invalid grid bounds");
   if (p.VegetationLayer === p.GroundLayer) throw new Error("植被、地面图层必须不同");
   const meshes = scene.meshes.filter(m => !m.heatmapMeta);
   const probes = new Float32Array(rows * cols * 6);

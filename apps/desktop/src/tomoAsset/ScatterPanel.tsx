@@ -17,8 +17,15 @@ export function ScatterPanel({ w, selection }: { w: Workspace; selection: Scatte
           e.preventDefault();
           const fields = new FormData(e.currentTarget);
           const number = (key: string) => Number(fields.get(key));
+          const density = number("density");
+          const spacing = number("spacing");
+          const seed = number("seed");
           const minScale = number("minScale"),
             maxScale = number("maxScale");
+          if (!Number.isFinite(density) || density <= 0 || !Number.isFinite(spacing) || spacing < 0 || !Number.isFinite(seed))
+            return report(t("请输入有效的有限数值", "Enter valid finite numbers"));
+          if (!Number.isFinite(minScale) || !Number.isFinite(maxScale) || minScale <= 0 || maxScale <= 0)
+            return report(t("缩放系数必须为正的有限数值", "Scale bounds must be positive finite numbers"));
           if (minScale > maxScale)
             return report(t("最小缩放不能高于最大缩放", "Minimum scale exceeds maximum"));
           const sites = scatterSites(...selection());
@@ -28,11 +35,11 @@ export function ScatterPanel({ w, selection }: { w: Workspace; selection: Scatte
             sites,
             w.unit,
             {
-              density: number("density"),
-              spacing: number("spacing"),
+              density,
+              spacing,
               minScale,
               maxScale,
-              seed: number("seed"),
+              seed,
               spin: fields.has("spin"),
               align: w.mounting === "surface",
             },

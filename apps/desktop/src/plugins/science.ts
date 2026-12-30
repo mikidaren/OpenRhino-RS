@@ -20,10 +20,14 @@ export interface RadiationInput {
 }
 
 export function packRadiation(owners: Uint32Array, labels: Uint8Array, input: RadiationInput): RadiationInput {
+  if (!input || !input.surfaces || input.surfaces.length < 9 || input.surfaces.length % 3 !== 0) {
+    throw new Error("Missing surface calibration");
+  }
   const surfaces = new Float32Array(owners.length * 3);
   const count = input.surfaces.length / 3 - 3;
   owners.forEach((owner, i) => {
-    const idx = owner === 0xffffffff ? count + labels[i] - 1 : owner;
+    const label = labels[i];
+    const idx = owner === 0xffffffff ? (label >= 1 && label <= 3 ? count + label - 1 : -1) : owner;
     if (idx < 0 || idx >= count + 3) throw new Error("Missing surface calibration");
     surfaces.set(input.surfaces.subarray(3*idx, 3*idx+3), 3*i);
   });
@@ -69,7 +73,8 @@ export function packTriangles(meshes: readonly TriMeshData[], classes: readonly 
   const owners = new Uint32Array(count / 3);
   let offset = 0;
   meshes.forEach(({ positions, indices, id }, meshIndex) => {
-    const code = codes[classes[meshIndex]];
+    const key = classes[meshIndex];
+    const code = Object.prototype.hasOwnProperty.call(codes, key) ? codes[key] : NaN;
     if (!Number.isInteger(code) || indices.length % 3) throw new Error("Invalid triangle mesh: " + id);
     for (let i = 0; i < indices.length; i += 3) {
       const points = [positions[indices[i]], positions[indices[i + 1]], positions[indices[i + 2]]];
@@ -138,13 +143,22 @@ export async function solveScene(
     return await new Promise<ScienceResult>((resolve, reject) => {
       worker.onerror = e => reject(new Error(e.message));
       worker.onmessageerror = () => reject(new Error("Invalid BVH worker response"));
-      worker.onmessage = ({ data }) => data.error !== undefined
-        ? reject(new Error(data.error)) : resolve({ ...data, owners, assets });
-      const transfer: Transferable[] = [vertices.buffer, labels.buffer];
-      if (query.radiation) transfer.push(query.radiation.surfaces.buffer);
-      if (placements) transfer.push(placements.buffer);
-      if (mask) transfer.push(mask.tiles.buffer, mask.maps.buffer);
-      worker.postMessage({ url, vertices, labels, query, placements, mask } satisfies ScienceJob, transfer);
+      worker.onmessage = ({ data }) => {
+        if (!data || typeof data !== "object") {
+          reject(new Error("Invalid BVH worker response"));
+          return;
+        }
+        if (data.error !== undefined) reject(new Error(data.error));
+        else resolve({ ...data, owners, assets });
+      };
+      const transferSet = new Set<Transferable>([vertices.buffer, labels.buffer]);
+      if (query.radiation) transferSet.add(query.radiation.surfaces.buffer);
+      if (placements) transferSet.add(placements.buffer);
+      if (mask) {
+        transferSet.add(mask.tiles.buffer);
+        transferSet.add(mask.maps.buffer);
+      }
+      worker.postMessage({ url, vertices, labels, query, placements, mask } satisfies ScienceJob, [...transferSet]);
     });
   } finally {
     worker.terminate();

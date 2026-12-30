@@ -13,6 +13,7 @@ export function captureSelection(
   picks: Picks,
   view?: KernelReadProjectionV2,
 ) {
+  const scale = Number.isFinite(unit) && unit > 0 ? unit : 1;
   const ids = new Set<string>();
   if (picks.view && picks.view === view) {
     if (picks.body?.intent === "body") ids.add(picks.body.pick.bodyId);
@@ -21,6 +22,7 @@ export function captureSelection(
   if (!ids.size && !meshes.length) throw Error("请先选中完整实体或网格，再打开资产库");
   const display = new KernelReadDisplay();
   const group = new T.Group();
+  const ownedMaterials = new Set<T.Material>();
   try {
     if (ids.size) {
       display.setMode("rendered");
@@ -28,7 +30,7 @@ export function captureSelection(
       display.group.updateMatrixWorld(true);
       for (const id of ids) {
         const source = display.renderSurface(id);
-        if (!source) throw Error("所选实体没有可用的显示网格");
+        if (!source || !source.geometry) throw Error("所选实体没有可用的显示网格");
         const copy = new T.Mesh(source.geometry.clone(), source.material);
         copy.applyMatrix4(source.matrixWorld);
         copy.name = id;
@@ -40,7 +42,7 @@ export function captureSelection(
       g.setAttribute(
         "position",
         new T.Float32BufferAttribute(
-          mesh.positions.flat().map((v) => v * unit),
+          mesh.positions.flat().map((v) => v * scale),
           3,
         ),
       );
@@ -48,9 +50,10 @@ export function captureSelection(
       if (mesh.normals.length === mesh.positions.length)
         g.setAttribute("normal", new T.Float32BufferAttribute(mesh.normals.flat(), 3));
       else g.computeVertexNormals();
+      const rgb = Array.isArray(mesh.color) && mesh.color.length >= 3 ? mesh.color : [204, 204, 204];
       const material = new T.MeshStandardMaterial({
         color: new T.Color()
-          .fromArray(mesh.color)
+          .fromArray(rgb)
           .multiplyScalar(1 / 255)
           .convertSRGBToLinear(),
         roughness: mesh.roughness ?? 0.6,
@@ -59,21 +62,37 @@ export function captureSelection(
         transparent: (mesh.opacity ?? 1) < 1,
         side: T.DoubleSide,
       });
+      ownedMaterials.add(material);
       const obj = new T.Mesh(g, material);
       obj.name = mesh.name || mesh.id;
       group.add(obj);
     }
   } catch (error) {
+    group.traverse((obj) => {
+      if (obj instanceof T.Mesh) obj.geometry?.dispose();
+    });
+    for (const mat of ownedMaterials) mat.dispose();
     display.dispose();
     throw error;
   }
-  return serialize(group, name).finally(() => display.dispose());
+  return serialize(group, name).finally(() => {
+    group.traverse((obj) => {
+      if (obj instanceof T.Mesh) obj.geometry?.dispose();
+    });
+    for (const mat of ownedMaterials) mat.dispose();
+    display.dispose();
+  });
 }
 async function serialize(group: T.Group, name: string) {
   const box = new T.Box3().setFromObject(group);
-  const center = box.getCenter(new T.Vector3());
-  // Rebase the group before serialization so survey coordinates stay out of the definition.
-  for (const child of group.children) child.position.sub(center.setZ(box.min.z));
+  if (!box.isEmpty() && Number.isFinite(box.min.z)) {
+    const center = box.getCenter(new T.Vector3());
+    const offset = new T.Vector3(center.x, center.y, box.min.z);
+    if (Number.isFinite(offset.x) && Number.isFinite(offset.y) && Number.isFinite(offset.z)) {
+      // Rebase the group before serialization so survey coordinates stay out of the definition.
+      for (const child of group.children) child.position.sub(offset);
+    }
+  }
   group.rotation.x = -Math.PI / 2;
   group.name = name;
   const bytes = await new GLTFExporter().parseAsync(group, { binary: true });

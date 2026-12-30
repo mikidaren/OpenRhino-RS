@@ -5,7 +5,7 @@ export const MAX_MIXED_CAD_IMPORT_BYTES=4*1024*1024;
  * that could contain LINE alongside ARC/TEXT try the full worker. Scan ASCII
  * DXF tags on the already read buffer without decoding/copying the drawing. */
 export function mayRouteMixedCadImport(bytes:Uint8Array):boolean{
-  if(!bytes.length || bytes.length>MAX_MIXED_CAD_IMPORT_BYTES) return false;
+  if(!bytes || !bytes.length || bytes.length>MAX_MIXED_CAD_IMPORT_BYTES) return false;
   let at=bytes[0]===0xef && bytes[1]===0xbb && bytes[2]===0xbf ? 3 : 0;
   let a=0,b=0;
   function next():boolean{

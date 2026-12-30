@@ -89,9 +89,9 @@ export function useSections(
   function save(format: "svg" | "dxf") {
     if (!index) return false;
     const level =
-      axis === "z"
+      axis === "z" && Number.isFinite(position)
         ? index.levels
-            .filter((l) => l.elevation != null && l.elevation <= position)
+            .filter((l) => l.elevation != null && Number.isFinite(l.elevation) && l.elevation <= position)
             .pop()
         : undefined;
     const title =
@@ -121,11 +121,20 @@ export function useSections(
     const map = new Map<string, string>();
     if (colors)
       for (const i of buildIndex(view, labels).items.values())
-        map.set(i.id, palette[i.category]);
+        map.set(
+          i.id,
+          Object.prototype.hasOwnProperty.call(palette, i.category) ? palette[i.category] : palette.Other,
+        );
     const base = mountOverlay(map, [], 1);
     return (root: Parameters<typeof base>[0]) => {
-      const overlay = base(root),
+      const overlay = base(root);
+      let release: () => void;
+      try {
         release = mountCaps(root, solids);
+      } catch (err) {
+        overlay.dispose();
+        throw err;
+      }
       return {
         ...overlay,
         dispose() {
@@ -137,6 +146,7 @@ export function useSections(
   }, [colors, view, labels, solids]);
   function cut(height?: number) {
     if (!owner) return;
+    if (height != null && !Number.isFinite(height)) return;
     if (height == null || active?.height === height) {
       if (active) {
         ports.setPlane(active.before);

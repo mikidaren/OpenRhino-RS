@@ -16,7 +16,7 @@ export function AtmospherePanel({
     <section className="tr-atmosphere">
       <div>
         {presets.map(({ name, ...p }) => (
-          <button key={name[1]} onClick={() => apply(p)}>
+          <button type="button" key={name[1]} onClick={() => apply(p)}>
             {name[zh ? 0 : 1]}
           </button>
         ))}
@@ -34,12 +34,15 @@ export function AtmospherePanel({
               max={max}
               step={step}
               value={value[key]}
-              onChange={(e) => edit({ ...value, [key]: e.target.valueAsNumber })}
+              onChange={(e) => {
+                const next = e.target.valueAsNumber;
+                if (Number.isFinite(next)) edit({ ...value, [key]: next });
+              }}
             />
           </label>
         );
       })}
-      <button onClick={() => edit(neutral)}>
+      <button type="button" onClick={() => edit(neutral)}>
         {zh ? "复位调色、直射光和雾" : "Reset grading, sun intensity & fog"}
       </button>
     </section>

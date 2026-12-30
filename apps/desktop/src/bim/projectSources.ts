@@ -87,13 +87,13 @@ export async function verifyIfcProjectSources(
       throw Error("IFC source changed or project open was superseded.");
     // The existing native read-only admission is the source authority. Never
     // dispatch its prepared import command into the restored document.
-    const reply = JSON.parse(await port(JSON.stringify({protocolVersion:2,op:"export_exact",documentId:lease.documentId,
+    const reply: unknown = JSON.parse(await port(JSON.stringify({protocolVersion:2,op:"export_exact",documentId:lease.documentId,
       expectedRevision:lease.revision, export:{format:"prepare_import",sourceFormat:"ifc",bytesBase64:encodeIfcSource(bytes)}})));
-    if (!current() || !reply.ok || reply.protocolVersion !== 2 || reply.documentId !== lease.documentId ||
-      reply.revision !== lease.revision || reply.result?.op !== "export_exact" || reply.result.format !== "prepare_import" ||
+    if (!current() || !record(reply) || !reply.ok || reply.protocolVersion !== 2 || reply.documentId !== lease.documentId ||
+      reply.revision !== lease.revision || !record(reply.result) || reply.result.op !== "export_exact" || reply.result.format !== "prepare_import" ||
       JSON.stringify(importedIfcRoots(reply.result.command)) !== JSON.stringify(attachment.rootIds))
       throw Error("IFC source could not be verified against its native mapping.");
-    validated.push(Object.freeze({attachment,lint:reply.result.lint}));
+    validated.push(Object.freeze({attachment,lint:reply.result.lint as SourceLint | undefined}));
   }
   return Object.freeze(validated);
 }

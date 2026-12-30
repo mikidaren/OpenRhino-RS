@@ -71,6 +71,9 @@ export async function tracePng(
     w,
     h,
   } = patch ? regionPixels(patch.region, width, height) : { x: 0, y: 0, w: width, h: height };
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    throw Error("Invalid render region");
+  }
   const frame = patch
     ? { ...input, height: h, params: new Float32Array([...input.params, x, top, w, h]) }
     : input;
@@ -91,10 +94,13 @@ export async function tracePng(
     const inked = await inkedPng(blob, input, signal, lines);
     if (!base) return inked;
     const update = await createImageBitmap(inked);
-    context.drawImage(base, 0, 0);
-    context.clearRect(x, top, w, h);
-    context.drawImage(update, x, top, w, h, x, top, w, h);
-    update.close();
+    try {
+      context.drawImage(base, 0, 0);
+      context.clearRect(x, top, w, h);
+      context.drawImage(update, x, top, w, h, x, top, w, h);
+    } finally {
+      update.close();
+    }
     signal.throwIfAborted();
     return new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(Error("PNG")))),
@@ -142,20 +148,29 @@ export async function tracePng(
     const detail = cache?.prior || (!cache && input.params[28]) ? undefined : await detailLayers(input.tiles);
     signal.throwIfAborted();
     // Every worker has its own WASM memory and BVH. Large models share a single worker.
+    const cores =
+      typeof navigator !== "undefined" && Number.isFinite(navigator.hardwareConcurrency) && navigator.hardwareConcurrency > 0
+        ? navigator.hardwareConcurrency
+        : 2;
     const count =
       input.vertices.byteLength > 16 * 1024 * 1024
         ? 1
-        : Math.min(4, Math.max(1, navigator.hardwareConcurrency - 1));
+        : Math.min(4, Math.max(1, cores - 1));
     let onAbort: (() => void) | undefined;
     try {
       const blob = await new Promise<Blob>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
         onAbort = () => reject(signal.reason);
         signal.addEventListener("abort", onAbort, { once: true });
         let next = 0;
         function dispatch(worker: Worker, init = false, reuse = false) {
           if (next >= h) return;
+          const denom = Math.max(1, width * Math.max(1, spp));
           const rows = Math.min(
-            Math.max(8, Math.min(32, Math.ceil(h / count), Math.floor(2097152 / (width * spp)))),
+            Math.max(8, Math.min(32, Math.ceil(h / count), Math.floor(2097152 / denom))),
             h - next,
           );
           worker.postMessage({
@@ -186,8 +201,8 @@ export async function tracePng(
           if (!reuse) workers.push(worker);
           worker.onerror = (e) => reject(Error(e.message));
           worker.onmessage = ({ data }) => {
-            if (data.error) {
-              reject(Error(data.error));
+            if (!data || data.error) {
+              reject(Error(data?.error ?? "Invalid trace worker reply"));
               return;
             }
             const { rgba, start, rows } = data;

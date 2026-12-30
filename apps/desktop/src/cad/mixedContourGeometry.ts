@@ -51,7 +51,9 @@ const circlePoint=(s:NonNullable<Segment["arc"]>,angle:number)=>
   plus(s.center,scaled([Math.cos(angle),Math.sin(angle)],s.radius));
 
 function lineDomain(s:Segment,p:XY) {
-  const d=minus(s.to,s.from), length=norm(d), along=dot(minus(p,s.from),d)/length;
+  const d=minus(s.to,s.from), length=norm(d);
+  if(!(length>0 && Number.isFinite(length))) return false;
+  const along=dot(minus(p,s.from),d)/length;
   return along>=-E && along<=length+E;
 }
 function bounds(s:Segment){
@@ -79,6 +81,7 @@ function onlyShared(roots:readonly XY[],shared:readonly XY[]) {
 function lineLine(a:Segment,b:Segment,shared:readonly XY[]) {
   const d=minus(a.to,a.from),e=minus(b.to,b.from),p=minus(b.from,a.from);
   const ld=norm(d),le=norm(e), den=cross(d,e);
+  if(!(ld>0 && le>0 && Number.isFinite(ld) && Number.isFinite(le))) return false;
   if(Math.abs(den)>E*ld*le){
     const t=cross(p,e)/den,u=cross(p,d)/den;
     if(t< -E/ld || t>1+E/ld || u< -E/le || u>1+E/le) return shared.length===0;
@@ -100,8 +103,9 @@ function cardinalTangentAt(line:Segment,s:NonNullable<Segment["arc"]>,point:XY) 
     (d[1]===0 && r[0]===0 && Math.abs(Math.abs(r[1])-s.radius)<=E);
 }
 function lineArc(line:Segment,curve:Segment,shared:readonly XY[]) {
-  const s=curve.arc!,direction=minus(line.to,line.from);
-  const axis=scaled(direction,1/norm(direction)), delta=minus(s.center,line.from);
+  const s=curve.arc!,direction=minus(line.to,line.from),len=norm(direction);
+  if(!(len>0 && Number.isFinite(len) && s.radius>0 && Number.isFinite(s.radius))) return false;
+  const axis=scaled(direction,1/len), delta=minus(s.center,line.from);
   const dist=Math.abs(cross(axis,delta)), gap=s.radius-dist;
   if(gap< -E) return shared.length===0;
   const foot=plus(line.from,scaled(axis,dot(axis,delta)));
@@ -168,8 +172,9 @@ function pointSegmentDistance(p:XY,s:Segment) {
     if(onSweep(s.arc,p)) return Math.abs(norm(minus(p,s.arc.center))-s.arc.radius);
     return Math.min(norm(minus(p,s.from)),norm(minus(p,s.to)));
   }
-  const v=minus(s.to,s.from);
-  const t=clamp(dot(minus(p,s.from),v)/dot(v,v),0,1);
+  const v=minus(s.to,s.from),lenSq=dot(v,v);
+  if(!(lenSq>0 && Number.isFinite(lenSq))) return norm(minus(p,s.from));
+  const t=clamp(dot(minus(p,s.from),v)/lenSq,0,1);
   return norm(minus(p,plus(s.from,scaled(v,t))));
 }
 
@@ -190,6 +195,7 @@ export function mixedContourContains(loop:readonly DirectedSegment[],query:XY):b
       if(pointSegmentDistance(query,s)<=E) return null;
       ray(from,to);continue;
     }
+    if(!Number.isFinite(s.arc.sweep) || s.arc.sweep<=0 || !Number.isFinite(s.arc.radius) || s.arc.radius<=0) return null;
     const count=Math.ceil(s.arc.sweep/(Math.PI/16)),step=s.arc.sweep/count;
     const sagitta=s.arc.radius*(1-Math.cos(step/2));
     if(pointSegmentDistance(query,s)<=sagitta+E) return null;

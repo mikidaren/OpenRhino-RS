@@ -5,8 +5,12 @@ import type { CurveData, RhinoUnitSystem, Vec3 } from "../types/blueprint";
 
 const eps = 1e-9; // metres
 const length = (a: Vec3,b: Vec3) => Math.hypot(b.x-a.x,b.y-a.y);
-const side = (a: Vec3,b: Vec3,p: Vec3) =>
-  ((b.x-a.x)*(p.y-a.y) - (b.y-a.y)*(p.x-a.x))/length(a,b);
+const side = (a: Vec3,b: Vec3,p: Vec3) => {
+  const len = length(a,b);
+  return len > 0 && Number.isFinite(len)
+    ? ((b.x-a.x)*(p.y-a.y) - (b.y-a.y)*(p.x-a.x))/len
+    : NaN;
+};
 function crosses(a: Vec3,b: Vec3,c: Vec3,d: Vec3) {
   for (const k of ["x","y"] as const) {
     if (Math.max(a[k],b[k])+eps < Math.min(c[k],d[k]) ||
@@ -74,13 +78,16 @@ function checkRing(pts: Vec3[], out: Vec3[], winding: number, distance: number) 
 }
 
 export function openOffset(curve: CurveData, raw: string) {
-  if(curve.closed) throw Error("Expected an open polyline.");
+  if(!curve || typeof curve !== "object" || curve.closed) throw Error("Expected an open polyline.");
   return planarOffset(curve,raw);
 }
 
 /** Signed planar offset. A caller without a validated document unit must
  * provide a suffix rather than silently interpreting a bare value as metres. */
 export function planarOffset(curve: CurveData, raw: string, units?: RhinoUnitSystem) {
+  if (!curve || typeof curve !== "object" || !Array.isArray(curve.points) || typeof raw !== "string") {
+    throw Error("Select one XY rectangle or supported polyline (open, strictly convex closed or six-corner axis-aligned L; up to 512 vertices).");
+  }
   const value=raw.trim().replace(/^Distance\s*=\s*/i,"");
   const validUnit=units==="m" || units==="mm" || units==="cm" || units==="ft" || units==="in";
   if (!validUnit && !/(?:mm|cm|m|ft|in)$/i.test(value)) {

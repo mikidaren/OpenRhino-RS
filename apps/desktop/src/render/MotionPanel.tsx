@@ -61,9 +61,12 @@ export function MotionPanel({
             min="2"
             step="1"
             value={frames || ""}
-            onChange={(e) => count(+e.target.value)}
+            onChange={(e) => {
+              const next = +e.target.value;
+              if (Number.isFinite(next)) count(next);
+            }}
           />{" "}
-          · {(frames / fps).toFixed(2)} s
+          · {fps > 0 && Number.isFinite(frames / fps) ? (frames / fps).toFixed(2) : "0.00"} s
         </label>
         <select
           aria-label={t("动画格式", "Animation format")}
@@ -74,7 +77,8 @@ export function MotionPanel({
           <option value="1">WebM</option>
         </select>
         <button
-          disabled={!!hint || frames < 2 || !Number.isInteger(frames)}
+          type="button"
+          disabled={!!hint || frames < 2 || !Number.isInteger(frames) || !Number.isFinite(fps) || fps <= 0}
           onClick={() => run({ kind, frames, fps, webm })}
         >
           {t("导出动画", "Export animation")} · {quality}
