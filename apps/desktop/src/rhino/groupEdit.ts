@@ -59,18 +59,27 @@ export interface TransformDeltaLike {
 }
 
 /** Member ids of a group, whichever spelling the caller stored. */
-export function groupMemberIds(group: GroupLike): string[] {
-  return dedupeStrings([...(group.memberIds ?? []), ...(group.ids ?? [])]);
+export function groupMemberIds(group: GroupLike | null | undefined): string[] {
+  if (!group || typeof group !== "object") return [];
+  const memberIds = Array.isArray(group.memberIds) ? group.memberIds : [];
+  const ids = Array.isArray(group.ids) ? group.ids : [];
+  return dedupeStrings([...memberIds, ...ids]);
 }
 
 /** Member ids of a block instance, whichever spelling the caller stored. */
-export function blockInstanceMemberIds(instance: BlockInstanceLike): string[] {
-  return dedupeStrings([...(instance.memberIds ?? []), ...(instance.objectIds ?? [])]);
+export function blockInstanceMemberIds(instance: BlockInstanceLike | null | undefined): string[] {
+  if (!instance || typeof instance !== "object") return [];
+  const memberIds = Array.isArray(instance.memberIds) ? instance.memberIds : [];
+  const objectIds = Array.isArray(instance.objectIds) ? instance.objectIds : [];
+  return dedupeStrings([...memberIds, ...objectIds]);
 }
 
 /** Instance id of a block instance, whichever spelling the caller stored. */
-export function blockInstanceId(instance: BlockInstanceLike): string {
-  return instance.instanceId ?? instance.id ?? "";
+export function blockInstanceId(instance: BlockInstanceLike | null | undefined): string {
+  if (!instance || typeof instance !== "object") return "";
+  const instanceId = instance.instanceId;
+  const id = instance.id;
+  return (typeof instanceId === "string" && instanceId.length > 0 ? instanceId : (typeof id === "string" ? id : "")) || "";
 }
 
 function dedupeStrings(values: readonly string[]): string[] {
@@ -95,28 +104,40 @@ function dedupeStrings(values: readonly string[]): string[] {
  * nested child groups / block instances inside `editCtx`.
  */
 export function expandSelectionForGroupsAndBlocks(
-  clickedIds: readonly string[],
-  groups: readonly GroupLike[],
-  blockInstances: readonly BlockInstanceLike[],
-  editCtx: GroupEditContext,
+  clickedIds: readonly string[] | null | undefined,
+  groups: readonly GroupLike[] | null | undefined,
+  blockInstances: readonly BlockInstanceLike[] | null | undefined,
+  editCtx: GroupEditContext | null | undefined,
 ): string[] {
-  const clicked = dedupeStrings(clickedIds);
-  if (editCtx) {
-    const allowed = new Set(editCtx.memberIds);
+  const safeGroups = Array.isArray(groups) ? groups : [];
+  const safeInstances = Array.isArray(blockInstances) ? blockInstances : [];
+  const clicked = dedupeStrings(Array.isArray(clickedIds) ? clickedIds : []);
+  const ctx = editCtx && typeof editCtx === "object" ? editCtx : null;
+  if (ctx) {
+    const allowedMembers = Array.isArray(ctx.memberIds) ? ctx.memberIds : [];
+    const allowed = new Set(allowedMembers.filter((v) => typeof v === "string"));
     const result = clicked.filter((id) => allowed.has(id));
     const present = new Set(result);
     const isStrictChild = (members: readonly string[]) =>
       members.length > 0 &&
       members.length <= allowed.size &&
       members.every((id) => allowed.has(id)) &&
-      !(members.length === allowed.size && editCtx.kind === "group");
+      !(members.length === allowed.size && ctx.kind === "group");
     const containers: string[][] = [
-      ...groups.filter(g => !(editCtx.kind === "group" && g.name === editCtx.name)).map(groupMemberIds).filter(m => m.length > 0 && m.length < allowed.size && m.every(id => allowed.has(id))),
-      ...blockInstances.filter(b => !(editCtx.kind === "block" && blockInstanceId(b) === editCtx.instanceId)).map(blockInstanceMemberIds).filter(isStrictChild),
+      ...safeGroups
+        .filter((g) => !(ctx.kind === "group" && typeof g?.name === "string" && g.name === (ctx as { name?: string }).name))
+        .map(groupMemberIds)
+        .filter((m) => m.length > 0 && m.length < allowed.size && m.every((id) => allowed.has(id))),
+      ...safeInstances
+        .filter((b) => !(ctx.kind === "block" && blockInstanceId(b) === (ctx as { instanceId?: string }).instanceId))
+        .map(blockInstanceMemberIds)
+        .filter(isStrictChild),
     ];
     let changed = true;
-    while (changed) {
+    let guard = 0;
+    while (changed && guard < allowed.size + 1) {
       changed = false;
+      guard += 1;
       for (const members of containers) {
         if (!members.some((id) => present.has(id))) continue;
         for (const id of members) {
@@ -133,12 +154,14 @@ export function expandSelectionForGroupsAndBlocks(
   const result = [...clicked];
   const present = new Set(result);
   const containers: string[][] = [
-    ...groups.map(groupMemberIds),
-    ...blockInstances.map(blockInstanceMemberIds),
+    ...safeGroups.map(groupMemberIds),
+    ...safeInstances.map(blockInstanceMemberIds),
   ];
   let changed = true;
-  while (changed) {
+  let guard = 0;
+  while (changed && guard < 10000) {
     changed = false;
+    guard += 1;
     for (const members of containers) {
       if (!members.some((id) => present.has(id))) continue;
       for (const id of members) {
@@ -162,17 +185,24 @@ export function expandSelectionForGroupsAndBlocks(
  * double-clicking empty space (`hitId === null`) or outside exits edit mode.
  */
 export function resolveDoubleClickTarget(
-  hitId: string | null,
-  groups: readonly GroupLike[],
-  blockInstances: readonly BlockInstanceLike[],
-  currentEdit: GroupEditContext,
+  hitId: string | null | undefined,
+  groups: readonly GroupLike[] | null | undefined,
+  blockInstances: readonly BlockInstanceLike[] | null | undefined,
+  currentEdit: GroupEditContext | null | undefined,
 ): GroupEditContext {
-  if (hitId === null) return null;
-  if (currentEdit && !currentEdit.memberIds.includes(hitId)) return null;
+  if (typeof hitId !== "string" || hitId.length === 0) return null;
+  const safeGroups = Array.isArray(groups) ? groups : [];
+  const safeInstances = Array.isArray(blockInstances) ? blockInstances : [];
+  const ctx = currentEdit && typeof currentEdit === "object" ? currentEdit : null;
+  if (ctx) {
+    const members = Array.isArray(ctx.memberIds) ? ctx.memberIds : [];
+    if (!members.includes(hitId)) return null;
+  }
 
   type Candidate = { ctx: Exclude<GroupEditContext, null>; size: number; kindRank: number };
   const candidates: Candidate[] = [];
-  for (const g of groups) {
+  for (const g of safeGroups) {
+    if (!g) continue;
     const members = groupMemberIds(g);
     if (!members.includes(hitId)) continue;
     candidates.push({
@@ -181,7 +211,8 @@ export function resolveDoubleClickTarget(
       kindRank: 0, // groups wrap blocks at equal size
     });
   }
-  for (const i of blockInstances) {
+  for (const i of safeInstances) {
+    if (!i) continue;
     const members = blockInstanceMemberIds(i);
     if (!members.includes(hitId)) continue;
     candidates.push({
@@ -196,17 +227,17 @@ export function resolveDoubleClickTarget(
     });
   }
 
-  if (!currentEdit) {
+  if (!ctx) {
     candidates.sort((a, b) => b.size - a.size || a.kindRank - b.kindRank);
     return candidates[0]?.ctx ?? null;
   }
 
-  const allowed = new Set(currentEdit.memberIds);
+  const allowed = new Set(Array.isArray(ctx.memberIds) ? ctx.memberIds : []);
   const sameContext = (c: Exclude<GroupEditContext, null>) =>
-    c.kind === currentEdit.kind &&
+    c.kind === ctx.kind &&
     (c.kind === "group"
-      ? c.name === (currentEdit as Extract<GroupEditContext, { kind: "group" }>).name
-      : c.instanceId === (currentEdit as Extract<GroupEditContext, { kind: "block" }>).instanceId);
+      ? c.name === (ctx as Extract<GroupEditContext, { kind: "group" }>).name
+      : c.instanceId === (ctx as Extract<GroupEditContext, { kind: "block" }>).instanceId);
 
   const inner = candidates
     .filter(
@@ -219,10 +250,10 @@ export function resolveDoubleClickTarget(
     .sort((a, b) => b.size - a.size || a.kindRank - b.kindRank);
 
   if (inner.length) {
-    return { ...inner[0]!.ctx, parent: currentEdit };
+    return { ...inner[0]!.ctx, parent: ctx };
   }
   // Inside the active context with no deeper nested container: stay.
-  return currentEdit;
+  return ctx;
 }
 
 /**

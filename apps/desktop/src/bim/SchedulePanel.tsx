@@ -15,11 +15,13 @@ export function SchedulePanel({
   const t = (en: string, cn: string) => (zh ? cn : en);
   const [mode, change] = useState<Mode>("summary"),
     [selected, set] = useState<Item[]>();
-  const map = useQuantities(tool);
+  const map = useQuantities(((tool ?? {}) as unknown) as Source);
+  const safeLevels = Array.isArray(levels) ? levels : [];
   const rows = useMemo(
-    () => (map ? details(levels, mode, map) : []),
-    [levels, mode, map],
+    () => (map ? details(safeLevels, mode, map) : []),
+    [safeLevels, mode, map],
   );
+  const safeRows = Array.isArray(rows) ? rows : [];
   const source = (s: string) =>
     s === "Exact" ? t("Exact", "精确") : t("Est.", "估算");
   return (
@@ -43,8 +45,8 @@ export function SchedulePanel({
         ))}
         <button
           type="button"
-          disabled={!rows.length}
-          onClick={() => download("BIM-" + mode + ".csv", exportRows(rows))}
+          disabled={!safeRows.length}
+          onClick={() => download("BIM-" + mode + ".csv", exportRows(safeRows))}
         >
           CSV
         </button>
@@ -52,56 +54,69 @@ export function SchedulePanel({
       <small>
         {!map
           ? t("Reading kernel…", "读取内核中…")
-          : !rows.length
+          : !safeRows.length
             ? t("No items", "无构件")
             : t("Exact / Est. · mm, m², m³", "精确 / 估算 · mm、m²、m³")}
       </small>
       <div className="bim-schedule">
-        {rows.map(({ items, values: v, spec: s }, i) => (
-          <button
-            type="button"
-            key={i}
-            aria-pressed={selected === items}
-            onClick={() => {
-              set(items);
-              tool.select(items);
-            }}
-          >
-            <span>
-              {v.storey} ·{" "}
-              {s?.kind === "CurtainWall"
+        {safeRows
+          .filter((r) => r && typeof r === "object")
+          .map(({ items, values: v, spec: s }, i) => {
+            const safeItems = Array.isArray(items) ? items : [];
+            const ci =
+              categories.indexOf((v as any)?.category as (typeof categories)[number]);
+            const catLabel =
+              (s as any)?.kind === "CurtainWall"
                 ? t("Curtain wall", "幕墙")
-                : zh
-                  ? chinese[categories.indexOf(v.category)]
-                  : v.category}{" "}
-              <b>× {v.count}</b>
-            </span>
-            {s && (
-              <small>
-                {s.thicknessMm != null
-                  ? "t " + s.thicknessMm
-                  : (s.widthMm ?? "—") + " × " + (s.heightMm ?? "—")}{" "}
-                mm · {source(s.dimensionSource)}
-              </small>
-            )}
-            {s && mode === "openings" && (
-              <small>
-                {t("Base", "底标高")} {s.baseMm ?? "—"} · {t("Sill", "窗台高")}{" "}
-                {s.sillMm ?? "—"} mm
-              </small>
-            )}
-            <small>
-              {v.areaM2 ?? "—"} m² {source(v.areaSource)} · {v.volumeM3 ?? "—"}{" "}
-              m³ {source(v.volumeSource)}
-            </small>
-            {mode === "summary" && (
-              <small>
-                Z {v.minZM ?? "—"} → {v.maxZM ?? "—"} m {source(v.boundsSource)}{" "}
-                {v.missing > 0 && "? " + v.missing}
-              </small>
-            )}
-          </button>
-        ))}
+                : zh && ci >= 0
+                  ? chinese[ci]
+                  : ((v as any)?.category ?? "");
+            return (
+              <button
+                type="button"
+                key={i}
+                aria-pressed={selected === items}
+                onClick={() => {
+                  set(safeItems);
+                  tool?.select?.(safeItems);
+                }}
+              >
+                <span>
+                  {(v as any)?.storey ?? ""} · {catLabel}{" "}
+                  <b>× {(v as any)?.count ?? ""}</b>
+                </span>
+                {s && (
+                  <small>
+                    {(s as any).thicknessMm != null
+                      ? "t " + (s as any).thicknessMm
+                      : ((s as any).widthMm ?? "—") +
+                        " × " +
+                        ((s as any).heightMm ?? "—")}{" "}
+                    mm · {source((s as any).dimensionSource ?? "")}
+                  </small>
+                )}
+                {s && mode === "openings" && (
+                  <small>
+                    {t("Base", "底标高")} {(s as any).baseMm ?? "—"} ·{" "}
+                    {t("Sill", "窗台高")} {(s as any).sillMm ?? "—"} mm
+                  </small>
+                )}
+                <small>
+                  {(v as any)?.areaM2 ?? "—"} m²{" "}
+                  {source((v as any)?.areaSource ?? "")} ·{" "}
+                  {(v as any)?.volumeM3 ?? "—"} m³{" "}
+                  {source((v as any)?.volumeSource ?? "")}
+                </small>
+                {mode === "summary" && (
+                  <small>
+                    Z {(v as any)?.minZM ?? "—"} → {(v as any)?.maxZM ?? "—"} m{" "}
+                    {source((v as any)?.boundsSource ?? "")}{" "}
+                    {(v as any)?.missing > 0 && "? " + (v as any).missing}
+                  </small>
+                )}
+              </button>
+            );
+          })}
       </div>
     </>
   );

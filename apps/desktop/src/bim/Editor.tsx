@@ -27,38 +27,45 @@ export function Editor({
   const [busy, lock] = useState(false),
     [notice, report] = useState("");
   useEffect(() => {
+    if (!editor) return;
     choose("");
     setKind("");
     setFloor("");
     report("");
     lock(false);
-  }, [editor.owner]);
-  const graph = view.documentGraph;
-  const items = selected.flatMap((id) => index.items.get(id) ?? []);
-  const other = index.levels.flatMap((l) => l.groups.get("Other") ?? []);
-  const levels = storeys(editor.original);
-  const { session } = editor;
+  }, [editor?.owner]);
+  const graph = view?.documentGraph;
+  const safeSelected = Array.isArray(selected) ? selected : [];
+  const items = safeSelected.flatMap((id) =>
+    index?.items?.get?.(id) ? [index.items.get(id) as Item] : [],
+  );
+  const other = (index?.levels ?? []).flatMap((l) =>
+    l?.groups?.get?.("Other") ?? [],
+  );
+  const levels = storeys(editor?.original);
+  const session = editor?.session;
   async function run(save: boolean) {
     if (busy) return;
     lock(true);
     report("");
     try {
       if (save) {
-        if(session.active()!==editor.owner)throw Error(t("Document changed", "文档已切换"));
-        const result = await exportResult(session, "ifc");
-        if (session.active() !== editor.owner) return;
-        report(result.ok ? result.filename : result.message);
+        if (session?.active?.() !== editor?.owner)
+          throw Error(t("Document changed", "文档已切换"));
+        const result = await exportResult(session as any, "ifc");
+        if (session?.active?.() !== editor?.owner) return;
+        report(result?.ok ? result.filename : result?.message ?? "");
       } else if (graph?.status === "ready") {
-        const owner = session.active();
-        if (!owner || owner !== editor.owner || !owner.controller.canSave())
+        const owner = session?.active?.();
+        if (!owner || owner !== editor?.owner || !owner?.controller?.canSave?.())
           throw Error(t("Document busy", "文档忙"));
         const rows = assignments(items, graph.ifc, cls, kind, floor);
         const result = await owner.controller.execute(
-          { documentId: view.documentId, revision: view.revision },
+          { documentId: view?.documentId, revision: view?.revision },
           { type: "document_edit", edit: { kind: "ifc", edit: rows } },
         );
-        if (session.active() !== editor.owner) return;
-        if (result.kind === "published" || result.kind === "unchanged") {
+        if (session?.active?.() !== editor?.owner) return;
+        if (result?.kind === "published" || result?.kind === "unchanged") {
           report(
             result.kind === "published"
               ? t("Updated ", "已更新 ") + rows.length
@@ -69,16 +76,18 @@ export function Editor({
           setFloor("");
         } else
           report(
-            (result.kind === "rejected" && result.message) ||
+            (result?.kind === "rejected" && result?.message) ||
               t("Edit rejected", "未能提交"),
           );
       }
     } catch (e) {
-      if (session.active() === editor.owner) report(String(e));
+      if (session?.active?.() === editor?.owner) report(String(e));
     } finally {
-      if (session.active() === editor.owner) lock(false);
+      if (session?.active?.() === editor?.owner) lock(false);
     }
   }
+  if (!editor) return null;
+  const kinds = (types as Record<string, string>)[cls];
   return (
     <div className="bim-edit">
       <div className="bim-row">
@@ -104,8 +113,8 @@ export function Editor({
             >
               <option value="">{t("Keep storey", "保留楼层")}</option>
               {[...levels.values()].map((l) => (
-                <option key={l.key} value={l.key}>
-                  {l.name} · {l.elevation ?? "—"} m
+                <option key={l?.key} value={l?.key}>
+                  {l?.name} · {l?.elevation ?? "—"} m
                 </option>
               ))}
             </select>
@@ -134,7 +143,7 @@ export function Editor({
               <option value="">PredefinedType —</option>
               {[
                 "NOTDEFINED",
-                ...types[cls as keyof typeof types].split(" ").filter(Boolean),
+                ...(kinds ? kinds.split(" ").filter(Boolean) : []),
               ].map((k) => (
                 <option key={k}>{k}</option>
               ))}
@@ -155,7 +164,7 @@ export function Editor({
               disabled={
                 (!cls && !floor) ||
                 items.length !== selected.length ||
-                items.some((i) => i.locked)
+                items.some((i) => i?.locked)
               }
               onClick={() => run(false)}
             >

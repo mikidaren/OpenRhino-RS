@@ -12,7 +12,7 @@ export function Compare({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const t = (en: string, cn: string) => (zh ? cn : en);
-  const rows = tool.rows;
+  const rows = Array.isArray(tool?.rows) ? tool.rows : undefined;
   return (
     <div className="bim-compare">
       <input
@@ -33,25 +33,25 @@ export function Compare({
         {rows && (
           <button
             type="button"
-            aria-pressed={tool.enabled}
-            onClick={() => tool.enable(!tool.enabled)}
+            aria-pressed={tool?.enabled}
+            onClick={() => tool?.enable?.(!tool?.enabled)}
           >
-            {tool.enabled ? t("Hide", "暂停") : t("Resume", "叠加")}
+            {tool?.enabled ? t("Hide", "暂停") : t("Resume", "叠加")}
           </button>
         )}
-        {(rows || tool.status) && (
-          <button type="button" onClick={tool.clear}>
+        {(rows || tool?.status) && (
+          <button type="button" onClick={() => tool?.clear?.()}>
             {t("Clear", "清除")}
           </button>
         )}
       </div>
-      {tool.status && <small role="status">{tool.status}</small>}
+      {tool?.status && <small role="status">{tool.status}</small>}
       {rows && (
         <>
-          <small>{tool.name}</small>
+          <small>{tool?.name ?? ""}</small>
           <div className="bim-row">
             {[neutral, added, removed].map((color, i) => (
-              <small key={color} style={{ color }}>
+              <small key={i} style={{ color }}>
                 {
                   (zh ? ["吻合", "当前", "参照"] : ["Match", "Current", "Ref"])[
                     i
@@ -65,8 +65,8 @@ export function Compare({
               min=".15"
               max="1"
               step=".01"
-              value={tool.opacity}
-              onChange={(e) => tool.fade(+e.target.value)}
+              value={Number.isFinite(tool?.opacity as number) ? (tool?.opacity as number) : 0.68}
+              onChange={(e) => tool?.fade?.(+e.target.value)}
             />
           </div>
           <div className="bim-row">
@@ -96,34 +96,35 @@ export function Compare({
                   {(zh
                     ? ["楼层", "类别", "Δ件", "ΔZ mm", "吻合%"]
                     : ["Level", "Class", "ΔN", "ΔZ mm", "Fit %"]
-                  ).map((h) => (
-                    <th key={h}>{h}</th>
+                  ).map((h, i) => (
+                    <th key={i}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, i) => (
-                  <tr key={i}>
-                    <td>{r.storey}</td>
-                    <td>
-                      {zh
-                        ? chinese[categories.indexOf(r.category)]
-                        : r.category}
-                    </td>
-                    <td title={r.current + " / " + r.reference}>{r.delta}</td>
-                    <td
-                      style={{
-                        color:
-                          Math.abs(r.medianZmm ?? 0) >= 50
-                            ? removed
-                            : undefined,
-                      }}
-                    >
-                      {r.medianZmm ?? "—"}
-                    </td>
-                    <td>{r.matchPercent}</td>
-                  </tr>
-                ))}
+                {rows.map((r, i) => {
+                  const ci = categories.indexOf(r?.category as any);
+                  const catLabel =
+                    zh && ci >= 0 ? chinese[ci] : (r?.category ?? "");
+                  return (
+                    <tr key={i}>
+                      <td>{r?.storey ?? ""}</td>
+                      <td>{catLabel}</td>
+                      <td title={r?.current + " / " + r?.reference}>{r?.delta}</td>
+                      <td
+                        style={{
+                          color:
+                            Math.abs(Number(r?.medianZmm) || 0) >= 50
+                              ? removed
+                              : undefined,
+                        }}
+                      >
+                        {Number.isFinite(r?.medianZmm as number) ? r.medianZmm : "—"}
+                      </td>
+                      <td>{r?.matchPercent ?? ""}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

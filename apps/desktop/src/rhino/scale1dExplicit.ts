@@ -12,12 +12,12 @@ function point(text: string, units: MeasurementUnit = "m"): Point | null {
   return [values[0]!, values[1]!, values[2]!];
 }
 
-function parseAxis(text: string): Point | null {
+function parseAxis(text: string, units: MeasurementUnit): Point | null {
   const low = text.trim().toLowerCase();
   if (low === "x") return [1, 0, 0];
   if (low === "y") return [0, 1, 0];
   if (low === "z") return [0, 0, 1];
-  return point(text, "m");
+  return point(text, units);
 }
 
 const fail = (reason: string): SessionStepOutcome => ({
@@ -27,17 +27,19 @@ const fail = (reason: string): SessionStepOutcome => ({
 /** Read raw arguments: the general command parser pre-populates Factor=1.5 and
  * Axis=X, even when a user mistypes a field or supplies three coordinates. */
 export function explicitScale1D(raw: string, targetIds: string[], units: MeasurementUnit = "m"): SessionStepOutcome {
+  if (typeof raw !== "string") return fail("Expected arguments.");
   const options = new Map<string, string>();
   const positional: string[] = [];
-  const aliases: Record<string,string> = {
+  const aliases: Record<string, string> = {
     direction: "axis", scale: "factor", scalefactor: "factor",
     base: "center", centre: "center", point: "center", origin: "center",
   };
   for (const token of raw.trim().replace(/\s*=\s*/g, "=").replace(/\s*,\s*/g, ",").split(/\s+/)) {
+    if (!token) continue;
     if (!token.includes("=")) { positional.push(token); continue; }
     const [key, value, extra] = token.split("=");
     const k = aliases[key.toLowerCase()] ?? key.toLowerCase();
-    if (!["copy","axis","center","factor"].includes(k) || options.has(k) || !value || extra !== undefined)
+    if (!["copy", "axis", "center", "factor"].includes(k) || options.has(k) || !value || extra !== undefined)
       return fail("Invalid or duplicate option: " + token);
     options.set(k, value);
   }
@@ -67,10 +69,10 @@ export function explicitScale1D(raw: string, targetIds: string[], units: Measure
   }
   const factor = options.get("factor") ?? "";
   const pivot = point(options.get("center") ?? "0,0,0", units);
-  const axis = parseAxis(options.get("axis") ?? "");
+  const axis = parseAxis(options.get("axis") ?? "", units);
   if (!decimal.test(factor) || !Number.isFinite(Number(factor)) || !pivot || !axis)
     return fail("Supply Factor and Axis=x,y,z with optional Center=x,y,z, or three points.");
-  const length = Math.hypot(...axis);
+  const length = Math.hypot(axis[0], axis[1], axis[2]);
   if (length < 1e-12 || !Number.isFinite(length)) return fail("Supply a finite nonzero axis.");
   return {
     status: "commit", session: null, logMessage: `Scale1D ×${factor}`,

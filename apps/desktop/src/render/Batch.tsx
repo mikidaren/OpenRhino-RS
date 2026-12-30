@@ -117,7 +117,10 @@ async function sequence(
       const source = option ? projectOption(original, option) : original;
       const mode = styles(zh)[style];
       const skyName = light?.name[zh ? 0 : 1];
-      const name = pngName(index, [v.name, option?.name, skyName, mode].filter(Boolean).join(" - "));
+      const safeNameParts = [v?.name, option?.name, skyName, mode].filter(
+        (x): x is string => typeof x === "string" && x.trim().length > 0,
+      );
+      const name = pngName(index, safeNameParts.length > 0 ? safeNameParts.join(" - ") : `render-${index + 1}`);
       const progress = (percent: number) =>
         status(
           `${index + 1}/${tasks.length} · ${v.name} · ${Math.floor((index * 100 + percent) / tasks.length)}%`,
