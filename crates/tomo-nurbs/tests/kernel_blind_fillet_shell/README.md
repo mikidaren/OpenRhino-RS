@@ -226,3 +226,17 @@ python "$proof/ordinary_step_legacy_bytes.py" \
   "$wave_e/annular-index.json" "$wave_e/sealed-index.jsonl" \
   "$scratch/annular-index.json" "$scratch/sealed-index.jsonl"
 ```
+
+## Wave G: metric LINE planar shell exchange
+
+Separate the native and exchange counts: predecessor Wave F constructs all 25 selected native bodies but refuses all 50 AP214/AP242 files. The selected bodies are twelve skew-L whole offsets, twelve skew-L open sleeves, and one affine adjacent-open shell (faces f1/f5). The exchange target is 24 + 24 + 2 files. The candidate preflight measured 50/50 actual public files with independent OCCT and preserved all 104 prior payloads byte-for-byte; the fresh release repeats the same gate. No native construction increment is claimed.
+
+Only files that recover the exact native record and re-export with byte-identical STEP reach the independent reader. It checks one valid closed solid, Euler, face count, preserved sleeve inner loop, volume, area and world-space centroid against the native and recipe records. Missing or refused files fail the comparator. Run the Wave F slanted exchange and ordinary Wave E byte comparisons again on this checkout; retain the Wave F slanted index and artifacts to test unchanged bytes as well.
+
+```sh
+proof=crates/tomo-nurbs/tests/kernel_blind_fillet_shell
+cargo run --locked -p tomo-nurbs -j1 --example kernel_blind_metric_shell_step -- \
+  "$scratch/frozen.log" "$scratch/metric-shell" > "$scratch/metric-shell-index.json"
+python "$proof/metric_line_shell_step_occt.py" "$scratch/metric-shell-index.json" > "$scratch/metric-shell-occt.json"
+python "$proof/slanted_step_legacy_bytes.py" "$wave_f/slanted-index.json" "$scratch/slanted-index.json"
+```

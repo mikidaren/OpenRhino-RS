@@ -1,0 +1,3183 @@
+{
+  "rows": [
+    {
+      "family": "adjacent-affine-shell",
+      "index": 0,
+      "commands": [
+        {
+          "depth": 3.47,
+          "height": 2.05,
+          "id": "stock",
+          "placement": {
+            "normal": {
+              "x": 0.3682252139317521,
+              "y": -0.40863337716341064,
+              "z": 0.8351221197483285
+            },
+            "origin": {
+              "x": 3500.37,
+              "y": -2180.13,
+              "z": 42.6
+            },
+            "x_axis": {
+              "x": 0.9077758055611578,
+              "y": 0.35209279401963595,
+              "z": -0.2279775235351884
+            },
+            "y_axis": {
+              "x": -0.20088125513025495,
+              "y": 0.8420507273718563,
+              "z": 0.5005969375354002
+            }
+          },
+          "type": "box",
+          "width": 7.11
+        },
+        {
+          "targets": [
+            {
+              "id": "stock",
+              "kind": "entity"
+            }
+          ],
+          "transform": {
+            "factor": 1.3,
+            "kind": "scale_axis",
+            "world_axis": {
+              "x": 0.2672612419124244,
+              "y": 0.5345224838248488,
+              "z": 0.8017837257372732
+            },
+            "world_pivot": {
+              "x": 3500.37,
+              "y": -2180.13,
+              "z": 42.6
+            }
+          },
+          "type": "transform_batch"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "f1",
+                  "f5"
+                ]
+              },
+              "inward_thickness": 0.141
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 140.83144037658693,
+        "centroid": {
+          "x": 3503.31963287222,
+          "y": -2177.418080104576,
+          "z": 43.89170891566333
+        },
+        "volume": 9.655574475384483
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 0,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.52,
+            "y": -0.34,
+            "z": 3.43
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.79,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.79,
+                  1.33
+                ],
+                "kind": "line",
+                "start": [
+                  6.79,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.45,
+                  1.33
+                ],
+                "kind": "line",
+                "start": [
+                  6.79,
+                  1.33
+                ]
+              },
+              {
+                "end": [
+                  2.45,
+                  3.8
+                ],
+                "kind": "line",
+                "start": [
+                  2.45,
+                  1.33
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.8
+                ],
+                "kind": "line",
+                "start": [
+                  2.45,
+                  3.8
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.8
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": 0.213
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 128.56117331233258,
+        "centroid": {
+          "x": 3.175563029736664,
+          "y": -0.44566176611786734,
+          "z": 4.85659
+        },
+        "volume": 76.38991475545575
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 0,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.52,
+            "y": -0.34,
+            "z": 3.43
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.79,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.79,
+                  1.33
+                ],
+                "kind": "line",
+                "start": [
+                  6.79,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.45,
+                  1.33
+                ],
+                "kind": "line",
+                "start": [
+                  6.79,
+                  1.33
+                ]
+              },
+              {
+                "end": [
+                  2.45,
+                  3.8
+                ],
+                "kind": "line",
+                "start": [
+                  2.45,
+                  1.33
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.8
+                ],
+                "kind": "line",
+                "start": [
+                  2.45,
+                  3.8
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.8
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.213
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 166.3959047470754,
+        "centroid": {
+          "x": 3.3294137079227664,
+          "y": -0.46518882003656237,
+          "z": 4.643464782462285
+        },
+        "volume": 17.23722643489444
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 1,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.31,
+            "y": -0.4,
+            "z": 2.79
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.15,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.15,
+                  1.39
+                ],
+                "kind": "line",
+                "start": [
+                  6.15,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.44,
+                  1.39
+                ],
+                "kind": "line",
+                "start": [
+                  6.15,
+                  1.39
+                ]
+              },
+              {
+                "end": [
+                  2.44,
+                  3.92
+                ],
+                "kind": "line",
+                "start": [
+                  2.44,
+                  1.39
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.92
+                ],
+                "kind": "line",
+                "start": [
+                  2.44,
+                  3.92
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.92
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": -0.256
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 61.108807862956965,
+        "centroid": {
+          "x": 2.6070513131602904,
+          "y": -0.3584832172375308,
+          "z": 4.53659
+        },
+        "volume": 22.296531567565246
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 1,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.31,
+            "y": -0.4,
+            "z": 2.79
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.15,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.15,
+                  1.39
+                ],
+                "kind": "line",
+                "start": [
+                  6.15,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.44,
+                  1.39
+                ],
+                "kind": "line",
+                "start": [
+                  6.15,
+                  1.39
+                ]
+              },
+              {
+                "end": [
+                  2.44,
+                  3.92
+                ],
+                "kind": "line",
+                "start": [
+                  2.44,
+                  1.39
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.92
+                ],
+                "kind": "line",
+                "start": [
+                  2.44,
+                  3.92
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.92
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.256
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 132.32025714867723,
+        "centroid": {
+          "x": 2.951641317043769,
+          "y": -0.39270074365263496,
+          "z": 4.341481242610284
+        },
+        "volume": 16.27134326680846
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 2,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.44,
+            "y": -0.42,
+            "z": 2.86
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.13,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.13,
+                  1.54
+                ],
+                "kind": "line",
+                "start": [
+                  6.13,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.7,
+                  1.54
+                ],
+                "kind": "line",
+                "start": [
+                  6.13,
+                  1.54
+                ]
+              },
+              {
+                "end": [
+                  2.7,
+                  4.55
+                ],
+                "kind": "line",
+                "start": [
+                  2.7,
+                  1.54
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  4.55
+                ],
+                "kind": "line",
+                "start": [
+                  2.7,
+                  4.55
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  4.55
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": 0.185
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 118.0577108890642,
+        "centroid": {
+          "x": 2.853749773505535,
+          "y": -0.09024693645279583,
+          "z": 4.57159
+        },
+        "volume": 70.10046094158092
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 2,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.44,
+            "y": -0.42,
+            "z": 2.86
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.13,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.13,
+                  1.54
+                ],
+                "kind": "line",
+                "start": [
+                  6.13,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.7,
+                  1.54
+                ],
+                "kind": "line",
+                "start": [
+                  6.13,
+                  1.54
+                ]
+              },
+              {
+                "end": [
+                  2.7,
+                  4.55
+                ],
+                "kind": "line",
+                "start": [
+                  2.7,
+                  1.54
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  4.55
+                ],
+                "kind": "line",
+                "start": [
+                  2.7,
+                  4.55
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  4.55
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.185
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 150.63386786103106,
+        "centroid": {
+          "x": 2.975313744226788,
+          "y": -0.08740987949113505,
+          "z": 4.321462947365993
+        },
+        "volume": 13.564027487824617
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 3,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.43,
+            "y": -0.31,
+            "z": 2.91
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.19,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.19,
+                  1.49
+                ],
+                "kind": "line",
+                "start": [
+                  6.19,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.15,
+                  1.49
+                ],
+                "kind": "line",
+                "start": [
+                  6.19,
+                  1.49
+                ]
+              },
+              {
+                "end": [
+                  2.15,
+                  3.61
+                ],
+                "kind": "line",
+                "start": [
+                  2.15,
+                  1.49
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.61
+                ],
+                "kind": "line",
+                "start": [
+                  2.15,
+                  3.61
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.61
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": -0.172
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 68.09449475924933,
+        "centroid": {
+          "x": 2.8752770601112756,
+          "y": -0.5163923182012793,
+          "z": 4.59659
+        },
+        "volume": 26.95497008375884
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 3,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.43,
+            "y": -0.31,
+            "z": 2.91
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.19,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.19,
+                  1.49
+                ],
+                "kind": "line",
+                "start": [
+                  6.19,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.15,
+                  1.49
+                ],
+                "kind": "line",
+                "start": [
+                  6.19,
+                  1.49
+                ]
+              },
+              {
+                "end": [
+                  2.15,
+                  3.61
+                ],
+                "kind": "line",
+                "start": [
+                  2.15,
+                  1.49
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.61
+                ],
+                "kind": "line",
+                "start": [
+                  2.15,
+                  3.61
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.61
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.172
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 135.2714835723515,
+        "centroid": {
+          "x": 3.078628693912115,
+          "y": -0.48119553459086367,
+          "z": 4.378490839248877
+        },
+        "volume": 11.341228556768623
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 4,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.55,
+            "y": -0.61,
+            "z": 2.9
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  5.89,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  5.89,
+                  1.55
+                ],
+                "kind": "line",
+                "start": [
+                  5.89,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.48,
+                  1.55
+                ],
+                "kind": "line",
+                "start": [
+                  5.89,
+                  1.55
+                ]
+              },
+              {
+                "end": [
+                  2.48,
+                  3.87
+                ],
+                "kind": "line",
+                "start": [
+                  2.48,
+                  1.55
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.87
+                ],
+                "kind": "line",
+                "start": [
+                  2.48,
+                  3.87
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.87
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": 0.106
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 98.80445061294162,
+        "centroid": {
+          "x": 2.8942458695787625,
+          "y": -0.4800787795650377,
+          "z": 4.59159
+        },
+        "volume": 53.0313305988455
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 4,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.55,
+            "y": -0.61,
+            "z": 2.9
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  5.89,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  5.89,
+                  1.55
+                ],
+                "kind": "line",
+                "start": [
+                  5.89,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.48,
+                  1.55
+                ],
+                "kind": "line",
+                "start": [
+                  5.89,
+                  1.55
+                ]
+              },
+              {
+                "end": [
+                  2.48,
+                  3.87
+                ],
+                "kind": "line",
+                "start": [
+                  2.48,
+                  1.55
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.87
+                ],
+                "kind": "line",
+                "start": [
+                  2.48,
+                  3.87
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.87
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.106
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 140.70217821516943,
+        "centroid": {
+          "x": 3.004756121755857,
+          "y": -0.43008015088603346,
+          "z": 4.3331631668191575
+        },
+        "volume": 7.345328745874788
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 5,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.27,
+            "y": -0.51,
+            "z": 2.88
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  5.93,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  5.93,
+                  1.42
+                ],
+                "kind": "line",
+                "start": [
+                  5.93,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.52,
+                  1.42
+                ],
+                "kind": "line",
+                "start": [
+                  5.93,
+                  1.42
+                ]
+              },
+              {
+                "end": [
+                  2.52,
+                  3.7
+                ],
+                "kind": "line",
+                "start": [
+                  2.52,
+                  1.42
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.7
+                ],
+                "kind": "line",
+                "start": [
+                  2.52,
+                  3.7
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.7
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": -0.12
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 72.60951394110975,
+        "centroid": {
+          "x": 2.654761748025286,
+          "y": -0.4896505420231866,
+          "z": 4.58159
+        },
+        "volume": 31.383571251024794
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 5,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.27,
+            "y": -0.51,
+            "z": 2.88
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  5.93,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  5.93,
+                  1.42
+                ],
+                "kind": "line",
+                "start": [
+                  5.93,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.52,
+                  1.42
+                ],
+                "kind": "line",
+                "start": [
+                  5.93,
+                  1.42
+                ]
+              },
+              {
+                "end": [
+                  2.52,
+                  3.7
+                ],
+                "kind": "line",
+                "start": [
+                  2.52,
+                  1.42
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.7
+                ],
+                "kind": "line",
+                "start": [
+                  2.52,
+                  3.7
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.7
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.12
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 135.47988265522272,
+        "centroid": {
+          "x": 2.9059920510153785,
+          "y": -0.4716346030963934,
+          "z": 4.335161841118166
+        },
+        "volume": 7.988558783019521
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 6,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.36,
+            "y": -0.37,
+            "z": 3.09
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.76,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.76,
+                  1.49
+                ],
+                "kind": "line",
+                "start": [
+                  6.76,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.2,
+                  1.49
+                ],
+                "kind": "line",
+                "start": [
+                  6.76,
+                  1.49
+                ]
+              },
+              {
+                "end": [
+                  2.2,
+                  4.15
+                ],
+                "kind": "line",
+                "start": [
+                  2.2,
+                  1.49
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  4.15
+                ],
+                "kind": "line",
+                "start": [
+                  2.2,
+                  4.15
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  4.15
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": 0.248
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 129.25425082095663,
+        "centroid": {
+          "x": 3.1028902564449736,
+          "y": -0.36802315279197767,
+          "z": 4.68659
+        },
+        "volume": 77.54037793849483
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 6,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.36,
+            "y": -0.37,
+            "z": 3.09
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.76,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.76,
+                  1.49
+                ],
+                "kind": "line",
+                "start": [
+                  6.76,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.2,
+                  1.49
+                ],
+                "kind": "line",
+                "start": [
+                  6.76,
+                  1.49
+                ]
+              },
+              {
+                "end": [
+                  2.2,
+                  4.15
+                ],
+                "kind": "line",
+                "start": [
+                  2.2,
+                  1.49
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  4.15
+                ],
+                "kind": "line",
+                "start": [
+                  2.2,
+                  4.15
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  4.15
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.248
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 156.47375293542603,
+        "centroid": {
+          "x": 3.2001926447128315,
+          "y": -0.36527819128331895,
+          "z": 4.484772732319759
+        },
+        "volume": 18.72704030526757
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 7,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.32,
+            "y": -0.37,
+            "z": 2.93
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.13,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.13,
+                  1.5
+                ],
+                "kind": "line",
+                "start": [
+                  6.13,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.38,
+                  1.5
+                ],
+                "kind": "line",
+                "start": [
+                  6.13,
+                  1.5
+                ]
+              },
+              {
+                "end": [
+                  2.38,
+                  4.5
+                ],
+                "kind": "line",
+                "start": [
+                  2.38,
+                  1.5
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  4.5
+                ],
+                "kind": "line",
+                "start": [
+                  2.38,
+                  4.5
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  4.5
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": -0.187
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 75.79513485584661,
+        "centroid": {
+          "x": 2.621348160274235,
+          "y": -0.14145774787790127,
+          "z": 4.60659
+        },
+        "volume": 31.88096286791136
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 7,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.32,
+            "y": -0.37,
+            "z": 2.93
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.13,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.13,
+                  1.5
+                ],
+                "kind": "line",
+                "start": [
+                  6.13,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.38,
+                  1.5
+                ],
+                "kind": "line",
+                "start": [
+                  6.13,
+                  1.5
+                ]
+              },
+              {
+                "end": [
+                  2.38,
+                  4.5
+                ],
+                "kind": "line",
+                "start": [
+                  2.38,
+                  1.5
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  4.5
+                ],
+                "kind": "line",
+                "start": [
+                  2.38,
+                  4.5
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  4.5
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.187
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 149.97322510438693,
+        "centroid": {
+          "x": 2.8906470858195563,
+          "y": -0.147177114116408,
+          "z": 4.372202420421
+        },
+        "volume": 13.648137970782145
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 8,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.53,
+            "y": -0.44,
+            "z": 2.96
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.46,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.46,
+                  1.39
+                ],
+                "kind": "line",
+                "start": [
+                  6.46,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.44,
+                  1.39
+                ],
+                "kind": "line",
+                "start": [
+                  6.46,
+                  1.39
+                ]
+              },
+              {
+                "end": [
+                  2.44,
+                  3.91
+                ],
+                "kind": "line",
+                "start": [
+                  2.44,
+                  1.39
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.91
+                ],
+                "kind": "line",
+                "start": [
+                  2.44,
+                  3.91
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.91
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": 0.219
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 117.34518454662754,
+        "centroid": {
+          "x": 3.0616262395261034,
+          "y": -0.4309107958704792,
+          "z": 4.621589999999999
+        },
+        "volume": 67.70726618602778
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 8,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.53,
+            "y": -0.44,
+            "z": 2.96
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.46,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.46,
+                  1.39
+                ],
+                "kind": "line",
+                "start": [
+                  6.46,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.44,
+                  1.39
+                ],
+                "kind": "line",
+                "start": [
+                  6.46,
+                  1.39
+                ]
+              },
+              {
+                "end": [
+                  2.44,
+                  3.91
+                ],
+                "kind": "line",
+                "start": [
+                  2.44,
+                  1.39
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.91
+                ],
+                "kind": "line",
+                "start": [
+                  2.44,
+                  3.91
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.91
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.219
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 145.08127654773617,
+        "centroid": {
+          "x": 3.1799707400972927,
+          "y": -0.43379344383201257,
+          "z": 4.412331541748872
+        },
+        "volume": 15.382657485866709
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 9,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.37,
+            "y": -0.63,
+            "z": 2.94
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.37,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.37,
+                  1.54
+                ],
+                "kind": "line",
+                "start": [
+                  6.37,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.43,
+                  1.54
+                ],
+                "kind": "line",
+                "start": [
+                  6.37,
+                  1.54
+                ]
+              },
+              {
+                "end": [
+                  2.43,
+                  3.75
+                ],
+                "kind": "line",
+                "start": [
+                  2.43,
+                  1.54
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.75
+                ],
+                "kind": "line",
+                "start": [
+                  2.43,
+                  3.75
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.75
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": -0.219
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 68.73172633412824,
+        "centroid": {
+          "x": 2.873465377028085,
+          "y": -0.5774359083145901,
+          "z": 4.61159
+        },
+        "volume": 27.19421824365305
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 9,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.37,
+            "y": -0.63,
+            "z": 2.94
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.37,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.37,
+                  1.54
+                ],
+                "kind": "line",
+                "start": [
+                  6.37,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.43,
+                  1.54
+                ],
+                "kind": "line",
+                "start": [
+                  6.37,
+                  1.54
+                ]
+              },
+              {
+                "end": [
+                  2.43,
+                  3.75
+                ],
+                "kind": "line",
+                "start": [
+                  2.43,
+                  1.54
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.75
+                ],
+                "kind": "line",
+                "start": [
+                  2.43,
+                  3.75
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.75
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.219
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 141.99713307853733,
+        "centroid": {
+          "x": 3.141661161095247,
+          "y": -0.5439136623863087,
+          "z": 4.396484189839743
+        },
+        "volume": 15.054966485619527
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 10,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.37,
+            "y": -0.46,
+            "z": 2.88
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.66,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.66,
+                  1.58
+                ],
+                "kind": "line",
+                "start": [
+                  6.66,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.58,
+                  1.58
+                ],
+                "kind": "line",
+                "start": [
+                  6.66,
+                  1.58
+                ]
+              },
+              {
+                "end": [
+                  2.58,
+                  3.89
+                ],
+                "kind": "line",
+                "start": [
+                  2.58,
+                  1.58
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.89
+                ],
+                "kind": "line",
+                "start": [
+                  2.58,
+                  3.89
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.89
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": 0.204
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 117.62975408595852,
+        "centroid": {
+          "x": 3.1438824091136794,
+          "y": -0.43217301589467083,
+          "z": 4.58159
+        },
+        "volume": 69.06261805082164
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 10,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.37,
+            "y": -0.46,
+            "z": 2.88
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.66,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.66,
+                  1.58
+                ],
+                "kind": "line",
+                "start": [
+                  6.66,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.58,
+                  1.58
+                ],
+                "kind": "line",
+                "start": [
+                  6.66,
+                  1.58
+                ]
+              },
+              {
+                "end": [
+                  2.58,
+                  3.89
+                ],
+                "kind": "line",
+                "start": [
+                  2.58,
+                  1.58
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  3.89
+                ],
+                "kind": "line",
+                "start": [
+                  2.58,
+                  3.89
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  3.89
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.204
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 147.03117083074855,
+        "centroid": {
+          "x": 3.2585005001964484,
+          "y": -0.4105317150671698,
+          "z": 4.350886565160969
+        },
+        "volume": 14.553287008721774
+      }
+    },
+    {
+      "family": "skew-l-offset",
+      "index": 11,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.36,
+            "y": -0.65,
+            "z": 3.22
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.3,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.3,
+                  1.62
+                ],
+                "kind": "line",
+                "start": [
+                  6.3,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.55,
+                  1.62
+                ],
+                "kind": "line",
+                "start": [
+                  6.3,
+                  1.62
+                ]
+              },
+              {
+                "end": [
+                  2.55,
+                  4.13
+                ],
+                "kind": "line",
+                "start": [
+                  2.55,
+                  1.62
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  4.13
+                ],
+                "kind": "line",
+                "start": [
+                  2.55,
+                  4.13
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  4.13
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "signed_distance": -0.258
+            }
+          ],
+          "type": "offset_solids"
+        }
+      ],
+      "expected": {
+        "area": 74.34090318408064,
+        "centroid": {
+          "x": 2.7930346437131344,
+          "y": -0.41071160628687303,
+          "z": 4.75159
+        },
+        "volume": 30.877218815206472
+      }
+    },
+    {
+      "family": "skew-l-sleeve",
+      "index": 11,
+      "commands": [
+        {
+          "displacement": {
+            "x": 0.36,
+            "y": -0.65,
+            "z": 3.22
+          },
+          "id": "stock",
+          "profile": {
+            "frame": {
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.3,
+                "y": -1.7,
+                "z": 3.14159
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            },
+            "holes": [],
+            "outer": [
+              {
+                "end": [
+                  6.3,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  6.3,
+                  1.62
+                ],
+                "kind": "line",
+                "start": [
+                  6.3,
+                  0.0
+                ]
+              },
+              {
+                "end": [
+                  2.55,
+                  1.62
+                ],
+                "kind": "line",
+                "start": [
+                  6.3,
+                  1.62
+                ]
+              },
+              {
+                "end": [
+                  2.55,
+                  4.13
+                ],
+                "kind": "line",
+                "start": [
+                  2.55,
+                  1.62
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  4.13
+                ],
+                "kind": "line",
+                "start": [
+                  2.55,
+                  4.13
+                ]
+              },
+              {
+                "end": [
+                  0.0,
+                  0.0
+                ],
+                "kind": "line",
+                "start": [
+                  0.0,
+                  4.13
+                ]
+              }
+            ]
+          },
+          "type": "extrude_profile"
+        },
+        {
+          "members": [
+            {
+              "body": "stock",
+              "boundary": {
+                "kind": "open",
+                "opening_faces": [
+                  "top"
+                ]
+              },
+              "inward_thickness": 0.258
+            }
+          ],
+          "type": "shell_solids"
+        }
+      ],
+      "expected": {
+        "area": 157.78310139618446,
+        "centroid": {
+          "x": 3.07925740192382,
+          "y": -0.3887284380362628,
+          "z": 4.529538941514022
+        },
+        "volume": 19.64958601677457
+      }
+    }
+  ]
+}
