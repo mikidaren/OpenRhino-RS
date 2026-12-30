@@ -27,12 +27,15 @@ const run: PluginCommandHandler = async ({ host, parameters: p, report }) => {
   for (let i = 0; i < rows * cols; i++) {
     probes.set([x + (i % cols + 0.5) * width / cols, y + (Math.floor(i / cols) + 0.5) * depth / rows, z, 0, 0, 1], i * 6);
   }
-  const { factors } = await host.solveScene(meshes, {
+  const { factors, assets } = await host.solveScene(meshes, {
+    assetLayers: { vegetation: String(p.VegetationLayer), ground: String(p.GroundLayer) },
     probes, samples, classes: meshes.map(m => m.layer === p.VegetationLayer ? "vegetation"
       : m.layer === p.GroundLayer ? "ground" : "building"),
   });
   if (factors?.length !== rows * cols * 8) throw new Error("Incomplete view factors");
   const data = Array.from({ length: rows * cols }, (_, i) => ({
+    ...(assets && { assetInstances: assets.instances, assetSourceFaces: assets.sourceFaces,
+      assetPlacedFaces: assets.placedFaces, assetCutouts: assets.masked }),
     x: probes[6*i], y: probes[6*i+1], z: probes[6*i+2],
     SVF: factors[8*i], vegetation: factors[8*i+1], building: factors[8*i+2], ground: factors[8*i+3],
     skySphere: factors[8*i+4], GVI: factors[8*i+5], buildingSphere: factors[8*i+6], groundSphere: factors[8*i+7],

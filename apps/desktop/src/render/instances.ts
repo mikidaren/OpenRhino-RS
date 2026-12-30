@@ -2,7 +2,7 @@ import * as T from "three";
 
 // World-projected finishes, luminous patches and sorted glass need world vertices.
 // Imported UVs and cutouts are local, so all occurrences can use one stream.
-export function families(meshes: T.Mesh[]) {
+export function families(meshes: T.Mesh[], partition?: (mesh: T.Mesh) => number) {
   const shared = new Map<string, T.Mesh[]>();
   const groups = new Map<T.Mesh, T.Mesh[]>();
   const ordinary: T.Mesh[] = [];
@@ -13,7 +13,7 @@ export function families(meshes: T.Mesh[]) {
       ordinary.push(mesh);
       continue;
     }
-    const key = [mesh.geometry.uuid, m.uuid, mesh.userData.motionProxy].join("/");
+    const key = [mesh.geometry.uuid, m.uuid, mesh.userData.motionProxy, partition?.(mesh)].join("/");
     const list = shared.get(key) ?? [];
     list.push(mesh);
     shared.set(key, list);

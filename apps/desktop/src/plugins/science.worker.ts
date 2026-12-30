@@ -5,9 +5,10 @@ self.onmessage = async ({ data }: MessageEvent<ScienceJob>) => {
     const { url, vertices, labels, query } = data;
     const api = await import(/* @vite-ignore */ url);
     await api.default();
-    const scene = new api.Still(vertices, new Uint8Array(4), 1, new Float32Array(28));
+    const scene = api.Still.placed(vertices, new Uint8Array(4), 1, new Float32Array(28), data.placements ?? new Float32Array());
     try {
-      const result: Omit<ScienceResult, "owners"> = {};
+      if (data.mask) scene.textures(data.mask.tiles, data.mask.maps, data.mask.assetBase);
+      const result: Omit<ScienceResult, "owners" | "assets"> = {};
       if (query.rays) result.hits = scene.science_rays(query.rays, 1);
       if (query.samples) result.factors = scene.view_factors(query.probes, labels, query.samples, 1);
       if (query.sun) result.beam = scene.direct_beam(query.probes, query.sun.direction, query.sun.dni, 1);
