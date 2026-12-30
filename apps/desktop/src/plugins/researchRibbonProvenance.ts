@@ -14,10 +14,12 @@ export async function resolveResearchRibbonProvenance(
   const manifests = await Promise.all(entries.map(async entry => {
     const { manifest } = await entry.load();
     if (manifest.id !== entry.id || manifest.kind !== "official" ||
-        !manifest.nodes?.length || manifest.nodes.some(kind => !kind || kind.trim() !== kind)) {
+        typeof manifest.name !== "string" || !manifest.name.trim() ||
+        !Array.isArray(manifest.nodes) || !manifest.nodes.length ||
+        manifest.nodes.some(kind => typeof kind !== "string" || !kind || kind.trim() !== kind)) {
       throw new Error(`Invalid official node manifest: ${entry.id}`);
     }
-    return { id: entry.id, label: manifest.name, kinds: [...manifest.nodes] };
+    return { id: entry.id, label: manifest.name.trim(), kinds: [...new Set(manifest.nodes)] };
   }));
   const ids = new Set<string>();
   const assigned = new Set<string>();

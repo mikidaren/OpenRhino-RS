@@ -20,7 +20,8 @@ const landing = (b: Bounds, s: Bounds) => {
     Math.min(Math.abs(b.hi[2] - s.hi[2]), Math.abs(b.hi[2] - s.lo[2])) <= 0.12
   );
 };
-export function lint(items: Item[]) {
+export function lint(items: Item[] = []) {
+  const safeItems = Array.isArray(items) ? items : [];
   const reported = new Set<Item>();
   const groups = new Map<Issue, Item[]>(),
     stairs = new Map<string, Bounds[]>(),
@@ -30,20 +31,24 @@ export function lint(items: Item[]) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(i);
   }
-  for (const i of items) {
-    if (i.category === "Wall" && i.semantic) hosts.add(i.semantic.guid);
+  for (const i of safeItems) {
+    if (!i) continue;
+    const floorKey = i.floor?.key ?? "";
+    if (i.category === "Wall" && i.semantic?.guid) hosts.add(i.semantic.guid);
     if (i.category === "Stair" && i.semantic?.subtype !== "LANDING") {
       const b = bounds(i);
       if (!b) continue;
-      if (!stairs.has(i.floor.key)) stairs.set(i.floor.key, []);
-      stairs.get(i.floor.key)!.push(b);
+      if (!stairs.has(floorKey)) stairs.set(floorKey, []);
+      stairs.get(floorKey)!.push(b);
     }
   }
-  for (const i of items) {
+  for (const i of safeItems) {
+    if (!i) continue;
     const b = bounds(i),
       m = metrics(i),
       a = i.semantic;
-    if (!i.floor.key) flag("storey", i);
+    const floorKey = i.floor?.key ?? "";
+    if (!floorKey) flag("storey", i);
     if (i.category === "Other") flag("other", i);
     if (
       (i.category === "Door" ||
@@ -56,20 +61,23 @@ export function lint(items: Item[]) {
       continue;
     }
     if (i.cache?.planarSheet || i.cache?.openShell) flag("open", i);
-    else if (!m.volume || m.volume < 1e-12) flag("zero", i);
+    else if (!m.volume || (typeof m.volume === "number" && m.volume < 1e-12))
+      flag("zero", i);
     const size = b.hi.map((v, k) => v - b.lo[k]);
     if (
       i.category === "Slab" &&
       (!a || a.type === "IFCSLAB") &&
       !["ROOF", "BASESLAB"].includes(a?.subtype ?? "") &&
       (a?.parentType === "IFCSTAIR" ||
-        (size[2] <= 0.45 &&
+        (size.length === 3 &&
+          size[2] <= 0.45 &&
           Math.max(...size) <= 5 &&
-          stairs.get(i.floor.key)?.some((s) => landing(b, s))))
+          (stairs.get(floorKey) ?? []).some((s) => landing(b, s))))
     )
       flag("landing", i);
-    const key = [...b.lo, ...b.hi, m.volume ?? 0]
-      .map((n) => Math.round(n * 1e5))
+    const vol = Number.isFinite(m.volume as number) ? (m.volume as number) : 0;
+    const key = [...b.lo, ...b.hi, vol]
+      .map((n) => (Number.isFinite(n) ? Math.round(n * 1e5) : 0))
       .join(",");
     const first = seen.get(key);
     if (!first) seen.set(key, i);

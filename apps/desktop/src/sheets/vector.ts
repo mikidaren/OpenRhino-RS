@@ -1,5 +1,6 @@
 // Only the straight-line subset emitted by Paper and the BIM section exporter.
 export function lines(path: string) {
+  if (typeof path !== "string") throw Error("path");
   const tokens =
     path.match(/[a-zA-Z]|[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/gi) ?? [];
   let x = 0,
@@ -11,12 +12,20 @@ export function lines(path: string) {
     if (!Number.isFinite(v)) throw Error("path");
     return v;
   };
+  let current = "";
   while (i < tokens.length) {
-    const cmd = tokens[i++];
+    if (/[a-zA-Z]/.test(tokens[i])) current = tokens[i++];
+    else {
+      if (!current) throw Error("path");
+      if (current === "M") current = "L";
+      else if (current === "m") current = "l";
+    }
+    const cmd = current;
     switch (cmd) {
       case "Z":
       case "z":
         out.push("h");
+        current = "";
         continue;
       case "M":
       case "L":
@@ -49,11 +58,16 @@ export function lines(path: string) {
 }
 export function num(n: number) {
   if (!Number.isFinite(n)) throw Error("coordinate");
-  return n.toFixed(7).replace(/\.?0+$/, "");
+  const value = Object.is(n, -0) ? 0 : n;
+  const out = value.toFixed(7).replace(/\.?0+$/, "");
+  return out === "" || out === "-" || out === "." ? "0" : out;
 }
 // Extract reusable glyph outlines from the local browser font. Each oriented
 // edge borders ink on exactly one side. Even-odd fill retains counters.
 export function outline(a: Uint8ClampedArray, w: number, h: number) {
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 0 || h < 0)
+    throw Error("outline size");
+  if (a.length < w * h * 4) throw Error("outline buffer");
   const edges = new Map<number, number[]>(),
     stride = w + 1;
   function edge(u: number, v: number) {
@@ -80,12 +94,14 @@ export function outline(a: Uint8ClampedArray, w: number, h: number) {
         dir = 0;
       result += xy(p) + " m ";
       do {
-        const q = edges.get(p)!.pop()!;
+        const row = edges.get(p);
+        const q = row?.pop();
+        if (q === undefined) break;
         if (dir && q - p !== dir) result += xy(p) + " l ";
         dir = q - p;
         p = q;
       } while (p !== start);
       result += "h\n";
     }
-  return result + "f*";
+  return result ? result + "f*" : "";
 }

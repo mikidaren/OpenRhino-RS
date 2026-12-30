@@ -29,6 +29,7 @@ export type ProjectAssets = {
   emission?: EmissionStrength[];
 };
 const magic = 0x31415354; // TSA1, little endian
+const isSafeLength = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 export function pack(
   text: string,
   instances: Instance[],
@@ -40,14 +41,20 @@ export function pack(
 ) {
   const project = new Blob([text]),
     files: Blob[] = [];
-  const items = [...new Set(instances.map((i) => i.id))].map((id) => {
-    const { file, name, folder } = library.get(id)!;
+  const ids = [...new Set(instances.map((i) => i.id))];
+  const items = ids.map((id) => {
+    const entry = library.get(id);
+    if (!entry || typeof entry !== "object") throw Error("Missing asset library entry");
+    const { file, name, folder } = entry;
+    if (!(file instanceof Blob)) throw Error("Invalid asset file");
+    if (typeof name !== "string" || typeof folder !== "string") throw Error("Invalid asset metadata");
     files.push(file);
     return { id, name, folder, length: file.size };
   });
   const unique = new Map<string, TextureSource>();
-  for (const texture of usedTextures) if (!unique.has(texture.hash)) unique.set(texture.hash, texture);
+  for (const texture of usedTextures) if (texture && !unique.has(texture.hash)) unique.set(texture.hash, texture);
   const textures = Array.from(unique.values(), ({ hash, name, file }) => {
+    if (typeof hash !== "string" || typeof name !== "string" || !(file instanceof Blob)) throw Error("Invalid texture source");
     files.push(file);
     return { hash, name, type: file.type, length: file.size };
   });
@@ -68,10 +75,30 @@ export function pack(
 }
 const vector = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every(Number.isFinite);
 export async function unpack(blob: Blob) {
-  const h = new DataView(await blob.slice(0, 12).arrayBuffer());
+  if (!(blob instanceof Blob)) throw Error("Invalid asset blob");
+  if (blob.size < 12) throw Error("Truncated TOMO Asset");
+  const headerBuffer = await blob.slice(0, 12).arrayBuffer();
+  const h = new DataView(headerBuffer);
   if (h.getUint32(0, true) !== magic) throw Error("Unknown TOMO Asset format");
-  const end = 12 + h.getUint32(4, true);
-  let offset = end + h.getUint32(8, true);
+  const indexLength = h.getUint32(4, true);
+  const projectLength = h.getUint32(8, true);
+  if (indexLength <= 0 || 12 + indexLength > blob.size) throw Error("Invalid asset index length");
+  const indexEnd = 12 + indexLength;
+  if (projectLength < 0 || indexEnd + projectLength > blob.size) throw Error("Invalid project length");
+  const filesStart = indexEnd + projectLength;
+  let indexText: string;
+  try {
+    indexText = new TextDecoder("utf-8", { fatal: true }).decode(await blob.slice(12, indexEnd).arrayBuffer());
+  } catch {
+    throw Error("Invalid UTF-8 asset index");
+  }
+  let parsed: any;
+  try {
+    parsed = JSON.parse(indexText);
+  } catch {
+    throw Error("Invalid JSON asset index");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("Invalid asset index");
   const {
     items: entries,
     instances,
@@ -79,42 +106,48 @@ export async function unpack(blob: Blob) {
     finishes = [],
     responses = [],
     emission = [],
-  } = JSON.parse(await blob.slice(12, end).text()) as {
-    items: (Omit<Item, "file" | "favorite"> & { length: number })[];
-    instances: Instance[];
-    finishes?: FinishRecord[];
-    responses?: FinishResponse[];
-    emission?: EmissionStrength[];
-    textures?: { hash: string; name: string; type: string; length: number }[];
-  };
+  } = parsed;
+  if (!Array.isArray(entries)) throw Error("Invalid asset items");
+  if (!Array.isArray(instances)) throw Error("Invalid asset instances");
+  if (!Array.isArray(images)) throw Error("Invalid asset textures");
+  if (!Array.isArray(finishes)) throw Error("Invalid asset finishes");
+  if (!Array.isArray(responses)) throw Error("Invalid finish responses");
+  if (!Array.isArray(emission)) throw Error("Invalid emission strengths");
   const ids = new Set<string>(),
     keys = new Set<string>();
-  const items = entries.map(({ id, name, folder, length }) => {
+  let offset = filesStart;
+  const items = entries.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw Error("Invalid resource");
+    const { id, name, folder, length } = entry as any;
     if (
       !/^[a-f0-9]{64}$/.test(id) ||
       ids.has(id) ||
       typeof name !== "string" ||
       typeof folder !== "string" ||
-      !Number.isSafeInteger(length) ||
+      !isSafeLength(length) ||
       length < 20
     )
       throw Error("Invalid resource");
+    if (offset + length > blob.size) throw Error("Incomplete asset package");
     ids.add(id);
     const file = blob.slice(offset, offset + length);
     offset += length;
     return { id, name, folder, file, favorite: false };
   });
   const imageIds = new Set<string>();
-  const textures = images.map(({ hash, name, type, length }) => {
+  const textures = images.map((image) => {
+    if (!image || typeof image !== "object" || Array.isArray(image)) throw Error("Invalid texture resource");
+    const { hash, name, type, length } = image as any;
     if (
       !/^[a-f0-9]{64}$/.test(hash) ||
       imageIds.has(hash) ||
       typeof name !== "string" ||
       !["image/jpeg", "image/png", "image/webp"].includes(type) ||
-      !Number.isSafeInteger(length) ||
+      !isSafeLength(length) ||
       length <= 0
     )
       throw Error("Invalid texture resource");
+    if (offset + length > blob.size) throw Error("Incomplete asset package");
     imageIds.add(hash);
     const file = blob.slice(offset, offset + length, type);
     offset += length;
@@ -122,16 +155,20 @@ export async function unpack(blob: Blob) {
   });
   if (offset !== blob.size || !Array.isArray(instances)) throw Error("Incomplete asset package");
   for (const i of instances) {
+    if (!i || typeof i !== "object" || Array.isArray(i)) throw Error("Invalid instance");
     if (
       !ids.has(i.id) ||
       keys.has(i.key) ||
       ![i.family, i.layer, i.key].every((s) => typeof s === "string") ||
       !vector(i.point, 3) ||
       !vector(i.plane, 4) ||
+      !i.mount ||
+      typeof i.mount !== "object" ||
+      Array.isArray(i.mount) ||
       !vector(i.mount.base, 3) ||
       ![i.angle, i.scale, i.mount.size, i.mount.turn].every(Number.isFinite) ||
       i.scale <= 0 ||
-      (i.stretch !== undefined && (!vector(i.stretch, 3) || i.stretch.some((n) => n <= 0))) ||
+      (i.stretch !== undefined && (!vector(i.stretch, 3) || i.stretch.some((n: number) => n <= 0))) ||
       i.mount.size <= 0 ||
       (i.zones !== undefined &&
         (!i.zones ||
@@ -148,20 +185,23 @@ export async function unpack(blob: Blob) {
   if (
     !Array.isArray(responses) ||
     responses.some(
-      ({ source, normal, variation }) =>
-        typeof source !== "string" ||
-        ![normal, variation].every((v) => Number.isFinite(v) && v >= 0 && v <= 2),
+      (r) =>
+        !r ||
+        typeof r !== "object" ||
+        Array.isArray(r) ||
+        typeof r.source !== "string" ||
+        ![r.normal, r.variation].every((v) => Number.isFinite(v) && v >= 0 && v <= 2),
     )
   )
     throw Error("Invalid finish response");
   if (
     emission.some(
-      ({ material, strength }) => typeof material !== "string" || !Number.isFinite(strength) || strength <= 0,
+      (e) => !e || typeof e !== "object" || Array.isArray(e) || typeof e.material !== "string" || !Number.isFinite(e.strength) || e.strength <= 0,
     )
   )
     throw Error("Invalid emission strength");
   return {
-    project: blob.slice(end, end + h.getUint32(8, true)),
+    project: blob.slice(indexEnd, indexEnd + projectLength),
     assets: { items, instances, textures, finishes, responses, emission },
   };
 }

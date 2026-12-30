@@ -2,6 +2,20 @@ import * as T from "three";
 import { display, pose, type Model } from "./model";
 import type { Instance } from "./archive";
 
+function validInstance(i: Instance, unit: number) {
+  if (!i || typeof i !== "object") throw Error("Invalid instance");
+  if (!Number.isFinite(unit) || unit === 0) throw Error("Invalid unit");
+  if (typeof i.id !== "string" || typeof i.key !== "string" || typeof i.family !== "string" || typeof i.layer !== "string")
+    throw Error("Invalid instance");
+  if (!Array.isArray(i.point) || i.point.length !== 3 || !i.point.every(Number.isFinite)) throw Error("Invalid instance point");
+  if (!Array.isArray(i.plane) || i.plane.length !== 4 || !i.plane.every(Number.isFinite)) throw Error("Invalid instance plane");
+  if (!i.mount || typeof i.mount !== "object" || !Array.isArray(i.mount.base) || i.mount.base.length !== 3 || !i.mount.base.every(Number.isFinite))
+    throw Error("Invalid instance mount");
+  if (!Number.isFinite(i.angle) || !Number.isFinite(i.scale) || i.scale <= 0 || !Number.isFinite(i.mount.size) || i.mount.size <= 0 || !Number.isFinite(i.mount.turn))
+    throw Error("Invalid instance transform");
+  return true;
+}
+
 // Each draw keeps an occurrence-to-project lookup. Only unselected, opaque
 // instances can share a draw without changing drag previews or alpha sorting.
 export function batch(
@@ -10,6 +24,9 @@ export function batch(
   unit: number,
   full = false,
 ): { object: T.Object3D; owners: Instance[] }[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  if (!model || !model.root) throw Error("Invalid model");
+  for (const i of items) validInstance(i, unit);
   const sample = display(model, items[0], unit, full);
   const members: T.Mesh[] = [];
   sample.traverseVisible((o) => {
@@ -48,6 +65,7 @@ export function batch(
         owners.push(items[i]);
       }
     }
+    object.instanceMatrix.needsUpdate = true;
     object.computeBoundingBox();
     return { object, owners };
   });
@@ -61,10 +79,16 @@ export class CellBatches {
     { members: Instance[]; draws: ReturnType<typeof batch>; model: Model; unit: number }
   >();
   update(items: Instance[], models: Map<string, Model>, unit: number, full = false) {
+    if (!Array.isArray(items)) throw Error("Invalid items");
+    if (!models) throw Error("Invalid models");
+    if (!Number.isFinite(unit) || unit === 0) throw Error("Invalid unit");
     const buckets = new Map<string, Instance[]>();
     for (const i of items) {
+      validInstance(i, unit);
+      const model = models.get(i.id);
+      if (!model || !model.root) throw Error("Missing model");
       const cell = i.point.map((v) => Math.floor((v * unit) / 16));
-      const key = JSON.stringify([cell, i.id, i.finish, i.color, i.zones, full && models.get(i.id)!.root !== models.get(i.id)!.proxy]);
+      const key = JSON.stringify([cell, i.id, i.finish, i.color, i.zones, full && model.root !== model.proxy]);
       const list = buckets.get(key) ?? [];
       list.push(i);
       buckets.set(key, list);

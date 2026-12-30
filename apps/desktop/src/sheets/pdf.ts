@@ -32,6 +32,7 @@ const utf16 = (s: string) =>
     .map((c) => c.charCodeAt(0).toString(16).padStart(4, "0"))
     .join("");
 export async function pdf(roots: SVGSVGElement[]) {
+  const list = Array.isArray(roots) ? roots : [];
   const file = new Pdf(),
     pages: number[] = [];
   const cache = new Map<string, { id: number; advance: number }>();
@@ -39,8 +40,15 @@ export async function pdf(roots: SVGSVGElement[]) {
   canvas.width = 180;
   canvas.height = 160;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
-  for (const root of roots) {
-    const { width, height } = root.viewBox.baseVal;
+  for (const root of list) {
+    const { width, height } = root.viewBox?.baseVal ?? { width: 0, height: 0 };
+    if (
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width <= 0 ||
+      height <= 0
+    )
+      throw Error("page size");
     const ops = [
       numbers(points, 0, 0, -points, 0, height * points) + " cm",
       "1 j",
@@ -72,8 +80,11 @@ export async function pdf(roots: SVGSVGElement[]) {
       const total = chars.reduce((v, g) => v + g.advance, 0);
       if (!total) return;
       const w = read(e, "textLength") || e.getComputedTextLength();
+      const fontSize = parseFloat(style.fontSize);
+      if (!Number.isFinite(w) || !Number.isFinite(fontSize) || fontSize <= 0)
+        return;
       const sx = w / total,
-        sy = parseFloat(style.fontSize) / em;
+        sy = fontSize / em;
       let x =
         read(e, "x") -
         (style.textAnchor === "end"
@@ -116,10 +127,12 @@ export async function pdf(roots: SVGSVGElement[]) {
             await visit(child as SVGGraphicsElement);
           break;
         case "image": {
-          const src = e.getAttribute("href")!;
+          const src = e.getAttribute("href");
+          if (typeof src !== "string" || !src) throw Error("image");
           const img = new Image();
           img.src = src;
           await img.decode();
+          if (!img.width || !img.height) throw Error("image");
           const scale = Math.min(w / img.width, h / img.height);
           const iw = img.width * scale,
             ih = img.height * scale;
@@ -131,7 +144,9 @@ export async function pdf(roots: SVGSVGElement[]) {
             surface.getContext("2d")!.drawImage(img, 0, 0);
             data = surface.toDataURL("image/jpeg", 0.95);
           }
-          const bytes = Uint8Array.from(atob(data.split(",")[1]), (c) =>
+          const encoded = data.split(",")[1];
+          if (typeof encoded !== "string") throw Error("image");
+          const bytes = Uint8Array.from(atob(encoded), (c) =>
             c.charCodeAt(0),
           );
           const id = file.stream(
@@ -166,7 +181,7 @@ export async function pdf(roots: SVGSVGElement[]) {
               ? numbers(read(e, "x"), read(e, "y"), w, h) + " re"
               : e.localName === "circle"
                 ? ring(read(e, "r"))
-                : lines(e.getAttribute("d")!),
+                : lines(e.getAttribute("d") ?? ""),
           );
           ops.push(
             fill

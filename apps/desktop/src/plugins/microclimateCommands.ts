@@ -6,7 +6,7 @@ import {
   generateWindStreamlines,
 } from "./urbanMicroclimatePlugin";
 
-const fmt = (value: number, digits = 2): string => Number(value).toFixed(digits);
+const fmt = (value: number, digits = 2): string => Number.isFinite(value) ? Number(value).toFixed(digits) : "n/a";
 
 export function runMicroclimateCommand(
   cmd: string,
@@ -14,6 +14,8 @@ export function runMicroclimateCommand(
   optNum: (aliases: string[], fallback: number) => number,
   obstacles: TriMeshData[] = [],
 ): { meshes: TriMeshData[]; curves: CurveData[]; message: string; disabled: boolean } | null {
+  if (typeof cmd !== "string") return null;
+  const safeObstacles = Array.isArray(obstacles) ? obstacles.filter(Boolean) : [];
   const key = cmd.trim().toLowerCase();
   if (key !== "solarradiation" && key !== "windcanyon" && key !== "solarcourtyard") return null;
 
@@ -36,7 +38,7 @@ export function runMicroclimateCommand(
       cols: Math.round(optNum(["Cols", "cols"], 20)),
       rows: Math.round(optNum(["Rows", "rows"], 16)),
       latitude: optNum(["Latitude", "latitude"], 39.9),
-      obstacles,
+      obstacles: safeObstacles,
     });
     return {
       meshes: [report.heatmapMesh],
@@ -58,9 +60,9 @@ export function runMicroclimateCommand(
       rows: Math.round(optNum(["Rows", "rows"], 16)),
       windSpeed,
       windDirDeg,
-      obstacles,
+      obstacles: safeObstacles,
     });
-    const streamlines = generateWindStreamlines({ width, depth, windDirDeg, windSpeed, obstacles });
+    const streamlines = generateWindStreamlines({ width, depth, windDirDeg, windSpeed, obstacles: safeObstacles });
     const { meanSpeedMs, venturiPeakMs, comfortRatio, eligibleCells, excludedCells, qualifyingCells } = report;
     const grid = `WindCanyon: ${report.cols}x${report.rows} grid`;
     const metrics = meanSpeedMs === null || venturiPeakMs === null || comfortRatio === null
