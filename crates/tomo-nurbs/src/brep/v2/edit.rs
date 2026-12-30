@@ -591,6 +591,11 @@ pub fn offset_face(
     if matches!(body.faces.as_slice(), [f] if &f.id == face && matches!(f.surface, Surface3D::Sphere { .. })) {
         return super::fillet::shell_offset::offset_solid(body, signed_distance, tolerance);
     }
+    if let Some(offset) =
+        super::cylinder_offset::offset(body, Some(face), signed_distance, tolerance, OFFSET)?
+    {
+        return Ok(offset);
+    }
     edit_face(body, face, signed_distance, tolerance, false, OFFSET)
 }
 

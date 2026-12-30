@@ -1,0 +1,214 @@
+{
+  "status": "open",
+  "reason": "true open rational NURBS periodic ruled sheet; horizontal finite cutter crosses all four real charts and the +U closure seam",
+  "commands": [
+    {
+      "type": "nurbs_curve",
+      "id": "ring",
+      "degree": 2,
+      "knots": [
+        0,
+        0,
+        0,
+        0.25,
+        0.25,
+        0.5,
+        0.5,
+        0.75,
+        0.75,
+        1,
+        1,
+        1
+      ],
+      "controls": [
+        [
+          0,
+          0,
+          0.0,
+          1.0
+        ],
+        [
+          0,
+          0.5,
+          0.0,
+          0.7071067811865476
+        ],
+        [
+          -0.5,
+          0.5,
+          0.0,
+          1.0
+        ],
+        [
+          -1.0,
+          0.5,
+          0.0,
+          0.7071067811865476
+        ],
+        [
+          -1.0,
+          0,
+          0.0,
+          1.0
+        ],
+        [
+          -1.0,
+          -0.5,
+          0.0,
+          0.7071067811865476
+        ],
+        [
+          -0.5,
+          -0.5,
+          0.0,
+          1.0
+        ],
+        [
+          0,
+          -0.5,
+          0.0,
+          0.7071067811865476
+        ],
+        [
+          0,
+          0,
+          0.0,
+          1.0
+        ]
+      ],
+      "closed": true
+    },
+    {
+      "type": "extrude_sources_batch",
+      "sources": [
+        {
+          "source": {
+            "kind": "curve",
+            "id": "ring"
+          },
+          "entity_id": "stock",
+          "object_id": null
+        }
+      ],
+      "world_displacement": {
+        "x": 0,
+        "y": 0,
+        "z": 2
+      },
+      "layer": null
+    },
+    {
+      "type": "planar_srf",
+      "id": "cutter",
+      "profile": {
+        "frame": {
+          "origin": {
+            "x": -0.5,
+            "y": 0,
+            "z": 0.75
+          },
+          "normal": {
+            "x": 0,
+            "y": 0,
+            "z": 1
+          },
+          "x_axis": {
+            "x": 1,
+            "y": 0,
+            "z": 0
+          },
+          "y_axis": {
+            "x": 0,
+            "y": 1,
+            "z": 0
+          }
+        },
+        "outer": [
+          {
+            "kind": "line",
+            "start": [
+              -1,
+              -1
+            ],
+            "end": [
+              1,
+              -1
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              1,
+              -1
+            ],
+            "end": [
+              1,
+              1
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              1,
+              1
+            ],
+            "end": [
+              -1,
+              1
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              -1,
+              1
+            ],
+            "end": [
+              -1,
+              -1
+            ]
+          }
+        ],
+        "holes": []
+      }
+    },
+    {
+      "type": "split_mixed_surfaces",
+      "patch": {
+        "body": "stock",
+        "face": "wall:0"
+      },
+      "plane": {
+        "body": "cutter",
+        "face": "base"
+      },
+      "outputs": [
+        [
+          "below",
+          "above"
+        ],
+        [
+          "disk",
+          "surround"
+        ]
+      ]
+    }
+  ],
+  "expected": {
+    "source_type": "Surface3D::NurbsSurface four actual natural rational ruled patches around one open annulus",
+    "master_degree": 2,
+    "master_closed_loop_length": 3.141592653589793,
+    "areas": {
+      "below": 2.356194490192345,
+      "above": 3.9269908169872414,
+      "disk": 0.7853981633974483,
+      "surround": 3.2146018366025517
+    }
+  },
+  "baseline": {
+    "route": "public four-command sequence and native Preview on existing verified P2D rlib; mixed_trim route unchanged in P3 baseline",
+    "refusal": "unsupported geometry for boolean.mixed_trim: requires one isolated open quadrilateral face",
+    "validations": "all three authentic creation commands succeeded; refused preview did not mutate checkpoint; one distinct case",
+    "independent": "OCP 7.8.1.1 loads the same original rational poles, weights and knots, restricts the same master at its original four knot spans, builds two exact extrusions and planar disk/with-hole remainder. Geometric area integration agrees with analytic oracle within 3.66e-11 m2."
+  }
+}

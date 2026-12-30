@@ -6,6 +6,9 @@ use super::{
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use tomo_geom::{Plane, TriMesh, Vec3};
 
+#[path = "tessellate_periodic_planar.rs"]
+mod periodic_planar_display;
+
 #[path = "display_surface_curvature.rs"]
 pub mod curvature;
 
@@ -221,10 +224,25 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::validate::finite_open_cylinder(body) {
+        let f = &body.faces[0];
+        let Surface3D::Cylinder { frame, radius } = f.surface else {
+            return Err(unsupported("tessellate", "missing certified open cylinder"));
+        };
+        // This sheet has four free edges, not two end caps. Use its actual
+        // finite angular/axial trim and the original edge masters for picks.
+        let mut mesh = display_mesh(&body.id);
+        let mut ids = Vec::new();
+        arc_wall(&mut mesh, &mut ids, f, frame, radius, frame.normal, tol)?;
+        return finish(body, mesh, ids, tol);
+    }
     if super::boolean::oblique_cylinder::candidate(body) {
         if let Ok(proof) = super::boolean::oblique_cylinder::proof(body, geometry_tol) {
             return oblique_cylinder_display::display(body, proof, tol);
         }
+    }
+    if super::boolean::periodic_strip_cut::is_planar_product(body) {
+        return periodic_planar_display::display_periodic_planar(body, geometry_tol, tol);
     }
     if super::spline_trim::candidate(body) || super::surface_trim::candidate(body) {
         return trimmed_patch_display(body, tol);

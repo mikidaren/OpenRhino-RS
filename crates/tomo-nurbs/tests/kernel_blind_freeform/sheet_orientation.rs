@@ -7,6 +7,7 @@ use tomo_nurbs::brep::v2::{
     extra_surface_ops::{build_exact_nurbs_sheet_body, ExtraSurfaceOpV2},
     measure,
     session::{ExactReplacementV2, KernelSessionV2},
+    sweep_extrude::{create_planar_srf, PlanarProfile, ProfileSegment},
     validate, BodyId, BrepBodyV2, Curve3D, RigidPlacement, ShellKind,
 };
 use tomo_nurbs::{ControlPoint, NurbsSurface};
@@ -269,9 +270,111 @@ fn shuffled_oblique_relative_placements_close_without_rounding_any_master() {
     assert_eq!(cold.body(&id).unwrap(), &body);
     cold.execute(Cmd::Undo {}).unwrap();
     assert!(cold.entity(&id).is_none());
-    for b in panels {
-        assert_eq!(cold.body(&EntityIdV2::from(&b.id)).unwrap(), &b);
+    for b in &panels {
+        assert_eq!(cold.body(&EntityIdV2::from(&b.id)).unwrap(), b);
     }
     cold.execute(Cmd::Redo {}).unwrap();
     assert_eq!(cold.body(&id).unwrap(), &body);
+
+    // Begin with either translated frame. The change between those frames
+    // uses two encoded target axes, so the one-axis shortcut cannot prove
+    // it. The selected first frame must still preserve every exact master.
+    for first in [1, 4] {
+        let mut shuffled = panels.clone();
+        shuffled.rotate_left(first);
+        let placement = shuffled[0].placement;
+        let local = if placement == other {
+            authored.map(|p| Vec3::new(p.y, p.z, p.x - 0.5))
+        } else {
+            assert_eq!(placement, other_signed);
+            authored.map(|p| Vec3::new(-p.y, p.z - 1., -p.x))
+        };
+        let ids = shuffled.iter().map(|b| b.id.clone()).collect();
+        let mut alternate = KernelSessionV2::new("alternate-oblique-reference").unwrap();
+        alternate.import_bodies_atomic_at(0, shuffled).unwrap();
+        alternate.execute(create(ids)).unwrap();
+        let alternate = alternate.body(&id).unwrap();
+        assert_eq!(alternate.placement, placement);
+        validate::validate(alternate, TOL).unwrap();
+        assert!(matches!(alternate.shells.as_slice(), [sh] if sh.kind == ShellKind::Outer));
+        for ring in RINGS {
+            for k in 0..4 {
+                let (a, b) = (local[ring[k]], local[ring[(k + 1) % 4]]);
+                assert_eq!(alternate.edges.iter().filter(|e| {
+                    matches!(e.curve, Curve3D::Line {start,end}
+                    if (start == a && end == b) || (start == b && end == a))
+                }).count(), 1);
+            }
+        }
+        let mass = measure::measure(alternate).unwrap();
+        assert!((mass.volume - 26.25).abs() <= TOL);
+        assert!(mass.centroid.distance(expected) <= TOL);
+    }
+}
+
+#[test]
+fn sewing_uses_another_authored_frame_when_the_first_cannot_represent_a_master() {
+    let sx = 0.125 + 2_f64.powi(-50);
+    let authored = points().map(|p| Vec3::new(p.x * sx, p.y, p.z));
+    let mut far = Plane::xy();
+    far.origin.x = 2_f64.powi(14);
+    // Panel 5 has x == 0 throughout and can represent its boundary in
+    // either frame. The other panels' authored low bits cannot survive
+    // the far frame, despite its planar profile being within precision.
+    for x in [authored[1].x, authored[2].x] {
+        assert_ne!((x - far.origin.x) + far.origin.x, x);
+    }
+    let rim = [[0., 0.], [3., 0.], [3., 2.5], [0., 2.5]];
+    let mut first = create_planar_srf(
+        BodyId("far".into()),
+        &PlanarProfile {
+            frame: Plane {
+                origin: Vec3::new(-far.origin.x, 3., 0.),
+                x_axis: Vec3::unit_y() * -1.,
+                y_axis: Vec3::unit_z(),
+                normal: Vec3::unit_x() * -1.,
+            },
+            outer: (0..4).map(|i| ProfileSegment::Line {
+                start: rim[i],
+                end: rim[(i + 1) % 4],
+            }).collect(),
+            holes: vec![],
+        },
+        TOL,
+    ).unwrap();
+    first.placement = far.try_into().unwrap();
+    let mut panels = vec![first];
+    panels.extend((0..5).map(|i| panel_in(i, &format!("near-{i}"), false, authored)));
+    let ids = panels.iter().map(|b| b.id.clone()).collect();
+    let mut session = KernelSessionV2::new("authored-reference-fallback").unwrap();
+    session.import_bodies_atomic_at(0, panels.clone()).unwrap();
+    session.execute(create(ids)).unwrap();
+    let id = EntityIdV2("solid_1".into());
+    let out = session.body(&id).unwrap();
+    validate::validate(out, TOL).unwrap();
+    assert_eq!(out.placement, RigidPlacement::try_from(Plane::xy()).unwrap());
+    assert_eq!((out.vertices.len(), out.edges.len(), out.faces.len()), (8, 12, 6));
+    for a in authored {
+        assert_eq!(out.vertices.iter().filter(|v| v.position == a).count(), 1);
+    }
+    for ring in RINGS {
+        for i in 0..4 {
+            let (a, b) = (authored[ring[i]], authored[ring[(i + 1) % 4]]);
+            assert_eq!(out.edges.iter().filter(|edge| {
+                matches!(edge.curve, Curve3D::Line { start, end }
+                    if (start == a && end == b) || (start == b && end == a))
+            }).count(), 1);
+        }
+    }
+    assert!((measure::measure(out).unwrap().volume - 26.25 * sx).abs() <= TOL);
+    let archive = session.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-reference-fallback", &archive).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), out);
+    cold.execute(Cmd::Undo {}).unwrap();
+    assert!(cold.entity(&id).is_none());
+    for source in &panels {
+        assert_eq!(cold.body(&EntityIdV2::from(&source.id)).unwrap(), source);
+    }
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), out);
 }

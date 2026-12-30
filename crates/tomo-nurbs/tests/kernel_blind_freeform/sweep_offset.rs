@@ -14,6 +14,8 @@ const T: f64 = 1e-9;
 const SWEEP: &str = include_str!("../../../../corpus/failures/kernel/sweep2-quarter-annulus.json");
 const COMMON_BASIS: &str =
     include_str!("../../../../corpus/failures/kernel/sweep2-exact-common-rail-basis.json");
+const WEIGHTED_CUBIC: &str =
+    include_str!("../../../../corpus/failures/kernel/sweep2-exact-cubic-elevation.json");
 const OFFSET: &str = include_str!("../../../../corpus/failures/kernel/offset-srf-sphere.json");
 const LATTICE_HEIGHT: &str =
     include_str!("../../../../corpus/failures/kernel/section-sweep-exact-noninteger-height.json");
@@ -244,6 +246,82 @@ fn sweep2_elevates_and_inserts_the_exact_common_rail_basis_without_a_fit() {
     let area = expected["area"].as_f64().unwrap();
     let enclosed = spline_area_bounds(&body, T, 0.02).unwrap();
     assert!(enclosed.lower <= area && area <= enclosed.upper);
+}
+
+#[test]
+fn sweep2_weighted_cubic_keeps_original_masters_with_quadratic_equivalence_proof() {
+    let (mut cmds, expected) = witness(WEIGHTED_CUBIC);
+    let command = cmds.pop().unwrap();
+    let Cmd::Sweep2 {
+        id,
+        placement,
+        rail1,
+        rail2,
+        ..
+    } = command.clone()
+    else {
+        panic!("Sweep2 weighted cubic witness");
+    };
+    let body = preview_commit_reopen(
+        &mut KernelSessionV2::new("sweep2-weighted-cubic").unwrap(),
+        &EntityIdV2::from(&id),
+        command,
+    );
+    assert_eq!(body.id, id);
+    assert_eq!(body.placement, placement);
+    assert!(matches!(body.shells.as_slice(), [shell] if shell.kind == ShellKind::Open));
+    assert_eq!(
+        (body.vertices.len(), body.edges.len(), body.faces.len()),
+        (4, 4, 1)
+    );
+    assert!(body.coedges.iter().all(|c| c.twin.is_none()));
+    for source in [&rail1, &rail2] {
+        assert_eq!(
+            body.edges
+                .iter()
+                .filter(|edge| &edge.curve == source)
+                .count(),
+            1
+        );
+    }
+    let (Curve3D::NurbsCurve { curve: a }, Curve3D::NurbsCurve { curve: b }) = (rail1, rail2)
+    else {
+        panic!("expected two actual cubic rails");
+    };
+    let Surface3D::NurbsSurface { surface } = &body.faces[0].surface else {
+        panic!("exact cubic tensor chart was lost");
+    };
+    assert_eq!((surface.degree_u, surface.degree_v), (1, 3));
+    assert_eq!(surface.knots_v, a.knots);
+    assert_eq!(surface.knots_v, b.knots);
+    assert_eq!(surface.control_points[..4], a.control_points);
+    assert_eq!(surface.control_points[4..], b.control_points);
+    for u in [0., 0.137, 0.65, 1.] {
+        for v in [0., 0.29, 0.601, 0.81, 1.] {
+            let w = 1. + 3. * v * v;
+            let expected = Vec3::new((3. * v + 9. * v * v) / w, 1.5 * v * (1. - v) / w, 2. * u);
+            assert!(surface.evaluate(u, v).distance(expected) < 2e-13);
+        }
+    }
+    let area = expected["area"].as_f64().unwrap();
+    let bounds = spline_area_bounds(&body, T, 0.02).unwrap();
+    assert!(bounds.lower <= area && area <= bounds.upper);
+    assert!(bounds.upper - bounds.lower <= 0.02);
+
+    // The equivalent lower-degree *support* never proves a changed master.
+    // Keep the actual cubic chart and vertices, but alter an interior
+    // control of one edge; endpoints still look right.
+    let mut bad = body.clone();
+    let e = bad
+        .edges
+        .iter_mut()
+        .find(|e| matches!(e.curve, Curve3D::NurbsCurve { .. }))
+        .unwrap();
+    let Curve3D::NurbsCurve { curve } = &mut e.curve else {
+        unreachable!()
+    };
+    curve.control_points[2].pos.y += 0.1;
+    assert!(validate(&bad, T).is_err());
 }
 
 #[test]
@@ -610,3 +688,6 @@ fn section_sweep_preserves_a_representable_turn_beyond_ninety_degrees() {
         assert!(count > 0);
     }
 }
+
+#[path = "cylinder_offset.rs"]
+mod cylinder_offset;

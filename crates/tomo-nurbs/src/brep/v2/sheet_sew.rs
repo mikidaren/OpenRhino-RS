@@ -31,11 +31,35 @@ pub(super) fn join(parts: &[&BrepBodyV2], id: BodyId, tol: f64) -> Result<BrepBo
         .iter()
         .map(|b| planar_panel(b, tol))
         .collect::<Result<Vec<_>>>()?;
-    let placement = normalized[0].placement;
-    let panels = normalized
-        .iter()
-        .map(|b| frame::in_frame(b, placement))
-        .collect::<Result<Vec<_>>>()?;
+    let in_source_frame = |placement| {
+        normalized
+            .iter()
+            .map(|b| frame::in_frame(b.as_ref(), placement))
+            .collect::<Result<Vec<_>>>()
+    };
+    let first = normalized[0].placement;
+    let panels = match in_source_frame(first) {
+        Ok(panels) => panels,
+        Err(first_error) => {
+            // Representability can depend on the chosen origin. Try actual
+            // source frames in stable ID order, with no synthetic chart or
+            // rounding. Preserve the original first-panel sense and order.
+            let mut candidates: Vec<_> = normalized.iter().skip(1).collect();
+            candidates.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+            let mut tried = vec![first];
+            candidates
+                .into_iter()
+                .find_map(|candidate| {
+                    let placement = candidate.placement;
+                    if tried.contains(&placement) {
+                        return None;
+                    }
+                    tried.push(placement);
+                    in_source_frame(placement).ok()
+                })
+                .ok_or(first_error)?
+        }
+    };
     let order = oriented_order(&panels)?;
 
     let mut out = panels[0].as_ref().clone();

@@ -1,0 +1,250 @@
+{
+  "status": "open",
+  "baseline": {
+    "revision": "ca42ce607689d342eff494d23bb76a226c3fd6d4",
+    "error": "Preview/commit/cold reports success but misses the six compatible authored rational sections by 4.990 mm",
+    "evidence": "p3b-freeform-independent-baseline-native.json and Decimal oracle"
+  },
+  "oracle": "Exact rational Gordon source traces proved by Fraction products; independently integrate complete shape by converged 16/32/64 tensor Gauss. Product charts need not equal authored edge coefficient gauges; the dedicated native oracle checks the full sections and actual output edge masters.",
+  "commands": [
+    {
+      "type": "nurbs_curve",
+      "id": "u0",
+      "degree": 2,
+      "knots": [
+        -2.125,
+        -2.125,
+        -2.125,
+        3.75,
+        3.75,
+        3.75
+      ],
+      "controls": [
+        [
+          3500.375,
+          -2180.125,
+          44.625,
+          1.0
+        ],
+        [
+          3503.669117647059,
+          -2180.0661764705883,
+          44.50735294117647,
+          1.0625
+        ],
+        [
+          3507.375,
+          -2180.0,
+          44.84722222222222,
+          1.125
+        ]
+      ],
+      "closed": false
+    },
+    {
+      "type": "nurbs_curve",
+      "id": "u1",
+      "degree": 2,
+      "knots": [
+        -2.125,
+        -2.125,
+        -2.125,
+        3.75,
+        3.75,
+        3.75
+      ],
+      "controls": [
+        [
+          3507.46875,
+          -2178.125,
+          44.68003144654088,
+          1.2421875
+        ],
+        [
+          3503.746341973244,
+          -2178.1914715719063,
+          44.322324414715716,
+          1.16796875
+        ],
+        [
+          3500.46875,
+          -2178.25,
+          44.37321428571428,
+          1.09375
+        ]
+      ],
+      "closed": false
+    },
+    {
+      "type": "nurbs_curve",
+      "id": "u2",
+      "degree": 2,
+      "knots": [
+        -2.125,
+        -2.125,
+        -2.125,
+        3.75,
+        3.75,
+        3.75
+      ],
+      "controls": [
+        [
+          3500.625,
+          -2175.125,
+          43.725,
+          1.25
+        ],
+        [
+          3503.8808139534885,
+          -2175.0668604651164,
+          43.78779069767442,
+          1.34375
+        ],
+        [
+          3507.625,
+          -2175.0,
+          44.19021739130435,
+          1.4375
+        ]
+      ],
+      "closed": false
+    },
+    {
+      "type": "nurbs_curve",
+      "id": "v0",
+      "degree": 2,
+      "knots": [
+        -2.125,
+        -2.125,
+        -2.125,
+        3.75,
+        3.75,
+        3.75
+      ],
+      "controls": [
+        [
+          3500.375,
+          -2180.125,
+          44.625,
+          1.0
+        ],
+        [
+          3500.4861111111113,
+          -2177.902777777778,
+          44.40277777777778,
+          1.125
+        ],
+        [
+          3500.625,
+          -2175.125,
+          43.725,
+          1.25
+        ]
+      ],
+      "closed": false
+    },
+    {
+      "type": "nurbs_curve",
+      "id": "v1",
+      "degree": 2,
+      "knots": [
+        -2.125,
+        -2.125,
+        -2.125,
+        3.75,
+        3.75,
+        3.75
+      ],
+      "controls": [
+        [
+          3503.25,
+          -2175.078125,
+          43.826183431952664,
+          1.3203125
+        ],
+        [
+          3503.110561056106,
+          -2177.8669038778876,
+          44.43358085808581,
+          1.18359375
+        ],
+        [
+          3503.0,
+          -2180.078125,
+          44.60261194029851,
+          1.046875
+        ]
+      ],
+      "closed": false
+    },
+    {
+      "type": "nurbs_curve",
+      "id": "v2",
+      "degree": 2,
+      "knots": [
+        -2.125,
+        -2.125,
+        -2.125,
+        3.75,
+        3.75,
+        3.75
+      ],
+      "controls": [
+        [
+          3507.375,
+          -2180.0,
+          44.84722222222222,
+          1.125
+        ],
+        [
+          3507.484756097561,
+          -2177.8048780487807,
+          44.72256097560975,
+          1.28125
+        ],
+        [
+          3507.625,
+          -2175.0,
+          44.19021739130435,
+          1.4375
+        ]
+      ],
+      "closed": false
+    },
+    {
+      "type": "extra_surface_op",
+      "output_prefix": "out",
+      "op": {
+        "op": "network_srf",
+        "u_curves": [
+          "u1",
+          "u2",
+          "u0"
+        ],
+        "v_curves": [
+          "v2",
+          "v0",
+          "v1"
+        ]
+      }
+    }
+  ],
+  "expected_open_sheet": {
+    "body_id": "out_1",
+    "area": 35.47327180081889,
+    "centroid": {
+      "x": 3503.9995038203033,
+      "y": -2177.553345223959,
+      "z": 44.34025187698718
+    },
+    "euler": 1,
+    "vertices": 4,
+    "edges": 4,
+    "faces": 1,
+    "surface_degree": [
+      6,
+      6
+    ],
+    "master_curves": []
+  }
+}

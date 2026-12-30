@@ -1,0 +1,61 @@
+{
+  "status": "open",
+  "baseline": {
+    "error": "invalid parameter offset_face: transform collapses an edge",
+    "checkpoint_unchanged": true
+  },
+  "commands": [
+    {
+      "type": "cylinder",
+      "id": "offset-cylinder-rotated",
+      "placement": {
+        "origin": {
+          "x": 0.237,
+          "y": -0.641,
+          "z": 12.34567
+        },
+        "x_axis": {
+          "x": 0.8,
+          "y": 0.0,
+          "z": 0.6
+        },
+        "y_axis": {
+          "x": -0.36,
+          "y": 0.8,
+          "z": 0.48
+        },
+        "normal": {
+          "x": -0.48,
+          "y": -0.6,
+          "z": 0.64
+        }
+      },
+      "radius": 0.9375,
+      "height": 1.4375
+    },
+    {
+      "type": "offset_face",
+      "target": {
+        "body": "offset-cylinder-rotated",
+        "face": "f2"
+      },
+      "signed_distance": 0.1875
+    }
+  ],
+  "expected": {
+    "body_id": "offset-cylinder-rotated",
+    "volume": 4.486893804565501,
+    "area": 15.094370952794709,
+    "centroid": {
+      "x": -0.15300000000000002,
+      "y": -1.1285,
+      "z": 12.86567
+    },
+    "euler": 2,
+    "radius": 0.9375,
+    "axial": {
+      "min": 0,
+      "max": 1.625
+    }
+  }
+}

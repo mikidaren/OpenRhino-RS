@@ -95,17 +95,34 @@ impl KernelSessionV2 {
                 return Err(KernelSessionErrorV2::DuplicateEntity(id));
             }
         }
-        let Some(result) = crate::brep::v2::boolean::mixed_trim::split_nurbs_plane_bodies(
-            self.body(&a)?,
-            &patch.face,
-            self.body(&b)?,
-            &plane.face,
-            outputs,
-            GEOMETRY_TOLERANCE,
-        )?
-        else {
-            return Ok(None);
-        };
+        let stock = self.body(&a)?;
+        let cutter = self.body(&b)?;
+        let (sheets, evolution, face_counts) =
+            if crate::brep::v2::boolean::periodic_strip_cut::candidate(stock) {
+                let result =
+                    crate::brep::v2::boolean::periodic_strip_cut::split_periodic_ruled_plane(
+                        stock,
+                        &patch.face,
+                        cutter,
+                        &plane.face,
+                        outputs,
+                        GEOMETRY_TOLERANCE,
+                    )?;
+                (result.sheets, result.evolution, [4, 4, 1, 1])
+            } else {
+                let Some(result) = crate::brep::v2::boolean::mixed_trim::split_nurbs_plane_bodies(
+                    stock,
+                    &patch.face,
+                    cutter,
+                    &plane.face,
+                    outputs,
+                    GEOMETRY_TOLERANCE,
+                )?
+                else {
+                    return Ok(None);
+                };
+                (result.sheets, result.evolution, [1; 4])
+            };
         let mut records = Vec::with_capacity(6);
         for id in [a, b] {
             let before = self
@@ -119,12 +136,12 @@ impl KernelSessionV2 {
                 after: None,
             });
         }
-        for body in result.sheets.into_iter().flatten() {
+        for (body, faces) in sheets.into_iter().flatten().zip(face_counts) {
             let id = EntityIdV2::from(&body.id);
             if !requested.remove(&id)
                 || body.shells.len() != 1
                 || body.shells[0].kind != ShellKind::Open
-                || body.faces.len() != 1
+                || body.faces.len() != faces
             {
                 return Err(
                     invalid("certified cut did not return the requested open sheets").into(),
@@ -143,7 +160,7 @@ impl KernelSessionV2 {
         }
         Ok(Some(EntityEdit {
             records,
-            authored_evolution: Some(result.evolution),
+            authored_evolution: Some(evolution),
             document: None,
             document_before: None,
             document_mutation: false,

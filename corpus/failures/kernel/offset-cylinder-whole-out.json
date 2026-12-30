@@ -1,0 +1,58 @@
+{
+  "status": "open",
+  "baseline": {
+    "error": "unsupported geometry for offset_solid: requires closed planar material boundaries with line trims",
+    "checkpoint_unchanged": true
+  },
+  "commands": [
+    {
+      "type": "cylinder",
+      "id": "offset-cylinder-rotated",
+      "placement": {
+        "origin": {
+          "x": 0.237,
+          "y": -0.641,
+          "z": 12.34567
+        },
+        "x_axis": {
+          "x": 0.8,
+          "y": 0.0,
+          "z": 0.6
+        },
+        "y_axis": {
+          "x": -0.36,
+          "y": 0.8,
+          "z": 0.48
+        },
+        "normal": {
+          "x": -0.48,
+          "y": -0.6,
+          "z": 0.64
+        }
+      },
+      "radius": 0.9375,
+      "height": 1.4375
+    },
+    {
+      "type": "offset_solid",
+      "body": "offset-cylinder-rotated",
+      "signed_distance": 0.1875
+    }
+  ],
+  "expected": {
+    "body_id": "offset-cylinder-rotated",
+    "volume": 7.206641741486742,
+    "area": 20.763963944820038,
+    "centroid": {
+      "x": -0.10799999999999998,
+      "y": -1.07225,
+      "z": 12.805670000000001
+    },
+    "euler": 2,
+    "radius": 1.125,
+    "axial": {
+      "min": -0.1875,
+      "max": 1.625
+    }
+  }
+}

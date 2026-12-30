@@ -160,6 +160,11 @@ pub fn offset_solid(body: &BrepBodyV2, signed_distance: f64, tolerance: f64) -> 
     if let Some(offset) = spherical_offset(body, signed_distance, tolerance)? {
         return Ok(offset);
     }
+    // A one-face analytic cylinder can be passed by whole-sheet OffsetSrf.
+    // The same support edit leaves it open, without inventing caps or volume.
+    if let Some(offset) = cylinder_offset::offset(body, None, signed_distance, tolerance, OFFSET)? {
+        return Ok(offset);
+    }
     offset_material_supports(body, &BTreeSet::new(), signed_distance, tolerance)
 }
 

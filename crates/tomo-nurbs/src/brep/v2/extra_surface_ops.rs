@@ -506,6 +506,12 @@ pub fn display(body: &BrepBodyV2, tol: f64) -> R<BodyDisplay> {
 }
 
 pub fn mass_properties(body: &BrepBodyV2) -> R<measure::MassProperties> {
+    if measure::has_open_analytic_skin(body) {
+        return Err(measure::unsupported(
+            "measure",
+            "solid moments require a closed analytic support",
+        ));
+    }
     let disp = display(body, 0.01)?;
     let is_solid = body
         .shells

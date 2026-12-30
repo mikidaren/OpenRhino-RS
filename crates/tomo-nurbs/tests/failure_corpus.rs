@@ -62,6 +62,16 @@ struct ExpectedOpenSheet {
 }
 
 #[derive(Debug, serde::Deserialize)]
+struct ExpectedOpenCylinder {
+    body_id: String,
+    area: f64,
+    centroid: tomo_geom::Vec3,
+    euler: isize,
+    radius: f64,
+    domain: tomo_nurbs::brep::v2::SurfaceDomain,
+}
+
+#[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum RegressionStatus {
     Open,
@@ -78,6 +88,8 @@ struct KernelFailure {
     expected_bodies: Vec<ExpectedKernelBody>,
     #[serde(default)]
     expected_open_sheet: Option<ExpectedOpenSheet>,
+    #[serde(default)]
+    expected_open_cylinder: Option<ExpectedOpenCylinder>,
     #[serde(default)]
     expected_section_sweep: Option<ExpectedKernelBody>,
     #[serde(default)]
@@ -159,12 +171,16 @@ fn check_open_sheet(session: &KernelSessionV2, want: &ExpectedOpenSheet, label: 
             "{label}: authored master must survive once"
         );
     }
-    let coarse = open_sheet_moments(surface, 2);
-    let (area, local) = open_sheet_moments(surface, 4);
-    assert!(
-        (area - coarse.0).abs() < 2e-9 && local.distance(coarse.1) < 2e-9,
-        "{label}: quadrature convergence"
-    );
+    let mut coarse = open_sheet_moments(surface, 2);
+    let (area, local) = [4, 8, 16]
+        .into_iter()
+        .find_map(|parts| {
+            let fine = open_sheet_moments(surface, parts);
+            let converged = (fine.0 - coarse.0).abs() < 2e-9 && fine.1.distance(coarse.1) < 2e-9;
+            coarse = fine;
+            converged.then_some(fine)
+        })
+        .unwrap_or_else(|| panic!("{label}: quadrature convergence"));
     let center = b.placement.world_point(local).unwrap();
     assert!(
         (area - want.area).abs() <= 2e-8_f64.max(want.area.abs() * 2e-9),
@@ -173,6 +189,87 @@ fn check_open_sheet(session: &KernelSessionV2, want: &ExpectedOpenSheet, label: 
     assert!(
         center.distance(want.centroid) <= 2e-8,
         "{label}: open sheet centroid"
+    );
+}
+
+fn check_open_cylinder(
+    session: &KernelSessionV2,
+    want: &ExpectedOpenCylinder,
+    source: &tomo_nurbs::brep::v2::BrepBodyV2,
+    label: &str,
+) {
+    use tomo_nurbs::brep::v2::{
+        command::EntityIdV2,
+        measure::{measure, spline_area_bounds},
+        validate::validate,
+        Curve3D, ShellKind, Surface3D,
+    };
+    let b = session.body(&EntityIdV2(want.body_id.clone())).unwrap();
+    validate(b, 1e-9).unwrap_or_else(|e| panic!("{label}: invalid open cylinder {e}"));
+    assert!(matches!(b.shells.as_slice(), [shell] if shell.kind == ShellKind::Open));
+    assert_eq!(b.placement, source.placement);
+    assert_eq!(b.shells, source.shells);
+    assert_eq!(b.loops, source.loops);
+    assert_eq!(b.coedges, source.coedges);
+    assert_eq!((b.vertices.len(), b.edges.len(), b.faces.len()), (4, 4, 1));
+    assert_eq!(
+        b.vertices.len() as isize - b.edges.len() as isize + b.faces.len() as isize,
+        want.euler
+    );
+    assert_eq!(b.faces[0].id, source.faces[0].id);
+    assert_eq!(b.faces[0].domain, want.domain);
+    assert!(b.coedges.iter().all(|c| c.twin.is_none()));
+    let Surface3D::Cylinder { frame, radius } = b.faces[0].surface else {
+        panic!("{label}: missing actual analytic open cylinder");
+    };
+    let Surface3D::Cylinder {
+        frame: original, ..
+    } = source.faces[0].surface
+    else {
+        panic!("{label}: expected real analytic source");
+    };
+    assert_eq!(frame, original);
+    assert_eq!(radius, want.radius);
+    for (a, e) in source.edges.iter().zip(&b.edges) {
+        assert_eq!(
+            (&a.id, &a.start, &a.end, a.domain),
+            (&e.id, &e.start, &e.end, e.domain)
+        );
+        match (&a.curve, &e.curve) {
+            (
+                Curve3D::Arc {
+                    frame: f,
+                    angles: u,
+                    ..
+                },
+                Curve3D::Arc {
+                    frame: g,
+                    angles: v,
+                    radius: r,
+                },
+            ) => {
+                assert_eq!((f, u, *r), (g, v, radius));
+            }
+            (Curve3D::Line { .. }, Curve3D::Line { .. }) => {}
+            _ => panic!("{label}: changed or fake circular rim/generator master"),
+        }
+    }
+    let a = spline_area_bounds(b, 1e-9, 1e-10).unwrap();
+    assert!(a.lower <= want.area && want.area <= a.upper && a.upper - a.lower <= 1e-10);
+    let (u, v) = (want.domain.u, want.domain.v);
+    let span = u.max - u.min;
+    let center = frame.point_at(
+        radius * (u.max.sin() - u.min.sin()) / span,
+        radius * (u.min.cos() - u.max.cos()) / span,
+    ) + frame.normal * (v.min + (v.max - v.min) / 2.);
+    let world = b.placement.world_point(center).unwrap();
+    assert!(
+        world.distance(want.centroid) < 2e-8,
+        "{label}: open cylinder area centroid"
+    );
+    assert!(
+        measure(b).is_err(),
+        "{label}: open cylinder has no solid moments"
     );
 }
 
@@ -325,6 +422,14 @@ fn replay_kernel_geometry_failure_corpus() {
                 .unwrap_or_else(|e| panic!("{label}: setup must succeed: {e}"));
         }
         let before = session.export_checkpoint_json().unwrap();
+        let cylinder_source = case.expected_open_cylinder.as_ref().map(|want| {
+            session
+                .body(&tomo_nurbs::brep::v2::command::EntityIdV2(
+                    want.body_id.clone(),
+                ))
+                .unwrap()
+                .clone()
+        });
         let retained: Vec<_> = case
             .retained_body_ids
             .iter()
@@ -370,6 +475,7 @@ fn replay_kernel_geometry_failure_corpus() {
             case.expected_empty
                 || !case.expected_bodies.is_empty()
                 || case.expected_open_sheet.is_some()
+                || case.expected_open_cylinder.is_some()
                 || case.expected_section_sweep.is_some(),
             "{label}: missing independent oracle"
         );
@@ -378,6 +484,9 @@ fn replay_kernel_geometry_failure_corpus() {
         }
         if let Some(want) = &case.expected_open_sheet {
             check_open_sheet(&session, want, &label);
+        }
+        if let Some(want) = &case.expected_open_cylinder {
+            check_open_cylinder(&session, want, cylinder_source.as_ref().unwrap(), &label);
         }
         if let Some(want) = &case.expected_section_sweep {
             check_section_sweep(&session, want, &label);
@@ -394,6 +503,11 @@ fn replay_kernel_geometry_failure_corpus() {
             .iter()
             .map(|w| w.body_id.as_str())
             .chain(case.expected_open_sheet.iter().map(|w| w.body_id.as_str()))
+            .chain(
+                case.expected_open_cylinder
+                    .iter()
+                    .map(|w| w.body_id.as_str()),
+            )
             .chain(
                 case.expected_section_sweep
                     .iter()

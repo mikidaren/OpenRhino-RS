@@ -1,6 +1,9 @@
 //! Certified area bounds and affine sheets.
 use super::*;
 
+#[path = "periodic_rational_area.rs"]
+mod periodic_rational_area;
+
 // Normalize only numerical integration coordinates. Do not modify
 // authoritative UVs, edge directions, support control net or placement.
 fn affine_sheet_integrals(
@@ -279,6 +282,17 @@ pub fn spline_area_bounds(
         return closed_ridge_rational_area::closed_ridge_rational_area_bounds(proof?, area_error);
     }
     super::super::validate::validate(b, geometry_tol)?;
+    use super::super::boolean::periodic_strip_cut as periodic;
+    if periodic::is_planar_product(b) {
+        return periodic_rational_area::planar_bounds(b, geometry_tol, area_error);
+    }
+    if periodic::candidate(b) {
+        // A generic four-patch curve wall may have a different rational
+        // outline. Only take this route when the quadrant proof succeeds.
+        if let Ok((radius, weight, height)) = periodic::area_section(b, geometry_tol) {
+            return periodic_rational_area::strip_bounds(radius, weight, height, area_error);
+        }
+    }
     if super::super::edit::bezier_prism_candidate(b) {
         let proof = super::super::edit::certified_bezier_prism(b, geometry_tol)?;
         return super::bezier_prism_mass::area_bounds(&proof, area_error);
@@ -298,6 +312,25 @@ pub fn spline_area_bounds(
                     continue;
                 }
                 total = total.plus(planar_area_interval(b, f, *frame)?);
+            }
+            Surface3D::Cylinder { radius, .. }
+                if super::super::validate::finite_open_cylinder(b) =>
+            {
+                // The validated natural rectangle spans one or two
+                // cardinal quarters. Enclose the irrational quarter-turn
+                // rather than rounding its angular extent into exact PI.
+                let parts = if f.domain.u.max - f.domain.u.min > FRAC_PI_2 * 1.5 {
+                    2.
+                } else {
+                    1.
+                };
+                let turn = Iv {
+                    lo: FRAC_PI_2.next_down(),
+                    hi: FRAC_PI_2.next_up(),
+                }
+                .scale(parts);
+                let height = Iv::exact(f.domain.v.max).minus(Iv::exact(f.domain.v.min));
+                total = total.plus(Iv::exact(*radius).times(turn).times(height));
             }
             Surface3D::RevolvedSurface {
                 profile: Curve3D::NurbsCurve { curve },
@@ -328,6 +361,16 @@ pub fn spline_area_bounds(
                     .iter()
                     .all(|p| p.weight == s.control_points[0].weight)
                 {
+                    if b.faces.len() == 1
+                        && matches!(b.shells.as_slice(), [shell] if shell.kind == ShellKind::Open)
+                    {
+                        if let Some(exact) =
+                            super::super::sweep2_cubic_equivalent::quadratic_equivalent(s, geometry_tol)
+                        {
+                            total = total.plus(bounded_rational_canopy_area(&exact, share)?);
+                            continue;
+                        }
+                    }
                     if (s.degree_u, s.num_u, s.degree_v, s.num_v) == (1, 2, 2, 3)
                         && ((b.faces.len() == 1
                             && b.shells.len() == 1
