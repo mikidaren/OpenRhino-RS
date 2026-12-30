@@ -315,7 +315,10 @@ mod align_kernel;
 use align_kernel::align;
 #[path = "session_align_direction.rs"]
 pub(super) mod align_direction;
-fn setpt(body: &BrepBodyV2, axes: [bool; 3], point: Vec3) -> Result<BrepBodyV2> {
+#[path = "session_setpt_planar.rs"]
+mod setpt_planar;
+
+fn setpt_translate_constant(body: &BrepBodyV2, axes: [bool; 3], point: Vec3) -> Result<BrepBodyV2> {
     if !axes.into_iter().any(|x| x) || !finite(point) {
         return Err(invalid("SetPt requires selected axes and finite target").into());
     }
@@ -341,6 +344,18 @@ fn setpt(body: &BrepBodyV2, axes: [bool; 3], point: Vec3) -> Result<BrepBodyV2> 
         }
     }
     Ok(after)
+}
+
+fn setpt(body: &BrepBodyV2, axes: [bool; 3], point: Vec3, frame: Plane) -> Result<BrepBodyV2> {
+    let projection = super::session_batch_curve::SetPtProjection::new(axes, point, frame)?;
+    if let Some(world_axes) = projection.world_axes() {
+        // Preserve existing accepted constant-coordinate translations and their
+        // exact body placement representation.
+        if let Ok(translated) = setpt_translate_constant(body, world_axes, point) {
+            return Ok(translated);
+        }
+    }
+    setpt_planar::project(body, projection)
 }
 
 pub(super) fn checked_move_coord(a: f64, b: f64) -> Option<f64> {
@@ -574,12 +589,9 @@ pub(super) fn transform_batch_body(body: &BrepBodyV2, op: &BatchTransformV2) -> 
             world_coordinate,
         } => align(body, *world_axis, *anchor, *world_coordinate),
         BatchTransformV2::AlignAlong {world_direction,world_reference,anchor} => align_direction::Direction::new(*world_direction,*world_reference)?.body(body,*anchor),
-        BatchTransformV2::SetPt { axes, world_point } => setpt(body, *axes, *world_point),
-        BatchTransformV2::SetPtInFrame { axes, world_point, frame } => {
-            let projection = super::session_batch_curve::SetPtProjection::new(*axes, *world_point, *frame)?;
-            let axes = projection.world_axes().ok_or_else(|| unsupported("SetPt in this frame does not yet support sheets"))?;
-            setpt(body, axes, *world_point)
-        }
+        BatchTransformV2::SetPt { axes, world_point } => setpt(body, *axes, *world_point, Plane::xy()),
+        BatchTransformV2::SetPtInFrame { axes, world_point, frame } =>
+            setpt(body, *axes, *world_point, *frame),
     }
 }
 

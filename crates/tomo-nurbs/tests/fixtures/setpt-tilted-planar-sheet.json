@@ -1,0 +1,435 @@
+{
+  "baseline_kernel_sha256": "0bbfcdba6d9261e54fe067f3b21334bb2733b7094a0de4bca0af2330e78680b8",
+  "setup": [
+    {
+      "type": "planar_srf",
+      "id": "sheet",
+      "profile": {
+        "frame": {
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "x_axis": {
+            "x": 1,
+            "y": 0,
+            "z": 0
+          },
+          "y_axis": {
+            "x": 0,
+            "y": 0.6,
+            "z": 0.8
+          },
+          "normal": {
+            "x": 0,
+            "y": -0.8,
+            "z": 0.6
+          }
+        },
+        "outer": [
+          {
+            "kind": "line",
+            "start": [
+              0,
+              0
+            ],
+            "end": [
+              4,
+              0
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              4,
+              0
+            ],
+            "end": [
+              4,
+              2
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              4,
+              2
+            ],
+            "end": [
+              0,
+              2
+            ]
+          },
+          {
+            "kind": "line",
+            "start": [
+              0,
+              2
+            ],
+            "end": [
+              0,
+              0
+            ]
+          }
+        ],
+        "holes": []
+      }
+    },
+    {
+      "type": "line",
+      "id": "witness-line",
+      "start": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+      },
+      "end": {
+        "x": 4,
+        "y": 1.2,
+        "z": 1.6
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "world-Z",
+      "chart": {
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        }
+      },
+      "pick": {
+        "x": 13.1,
+        "y": -7.2,
+        "z": 3.17
+      },
+      "centroid": {
+        "x": 2,
+        "y": 0.6,
+        "z": 3.17
+      },
+      "area": 4.8,
+      "expected_rejection": false,
+      "command": {
+        "type": "transform_batch",
+        "targets": [
+          {
+            "kind": "entity",
+            "id": "witness-line"
+          },
+          {
+            "kind": "entity",
+            "id": "sheet"
+          }
+        ],
+        "transform": {
+          "kind": "set_pt",
+          "axes": [
+            false,
+            false,
+            true
+          ],
+          "world_point": {
+            "x": 13.1,
+            "y": -7.2,
+            "z": 3.17
+          }
+        }
+      }
+    },
+    {
+      "name": "tilted-CPlane-normal",
+      "chart": {
+        "origin": {
+          "x": 123,
+          "y": -456,
+          "z": 789
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 0.8,
+          "z": 0.6
+        },
+        "normal": {
+          "x": 0,
+          "y": -0.6,
+          "z": 0.8
+        }
+      },
+      "pick": {
+        "x": 13.1,
+        "y": -7.2,
+        "z": 3.17
+      },
+      "centroid": {
+        "x": 2,
+        "y": -3.3456,
+        "z": 6.0608
+      },
+      "area": 7.68,
+      "expected_rejection": false,
+      "command": {
+        "type": "transform_batch",
+        "targets": [
+          {
+            "kind": "entity",
+            "id": "witness-line"
+          },
+          {
+            "kind": "entity",
+            "id": "sheet"
+          }
+        ],
+        "transform": {
+          "kind": "set_pt_in_frame",
+          "axes": [
+            false,
+            false,
+            true
+          ],
+          "world_point": {
+            "x": 13.1,
+            "y": -7.2,
+            "z": 3.17
+          },
+          "frame": {
+            "origin": {
+              "x": 123,
+              "y": -456,
+              "z": 789
+            },
+            "x_axis": {
+              "x": 1,
+              "y": 0,
+              "z": 0
+            },
+            "y_axis": {
+              "x": 0,
+              "y": 0.8,
+              "z": 0.6
+            },
+            "normal": {
+              "x": 0,
+              "y": -0.6,
+              "z": 0.8
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "actual-sheet-collapse-world-X",
+      "chart": {
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        }
+      },
+      "pick": {
+        "x": 13.1,
+        "y": -7.2,
+        "z": 3.17
+      },
+      "centroid": null,
+      "area": 0,
+      "expected_rejection": true,
+      "command": {
+        "type": "transform_batch",
+        "targets": [
+          {
+            "kind": "entity",
+            "id": "witness-line"
+          },
+          {
+            "kind": "entity",
+            "id": "sheet"
+          }
+        ],
+        "transform": {
+          "kind": "set_pt",
+          "axes": [
+            true,
+            false,
+            false
+          ],
+          "world_point": {
+            "x": 13.1,
+            "y": -7.2,
+            "z": 3.17
+          }
+        }
+      }
+    },
+    {
+      "name": "world-line-positive-control",
+      "chart": {
+        "origin": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 1,
+          "z": 0
+        },
+        "normal": {
+          "x": 0,
+          "y": 0,
+          "z": 1
+        }
+      },
+      "pick": {
+        "x": 13.1,
+        "y": -7.2,
+        "z": 3.17
+      },
+      "centroid": null,
+      "area": 0,
+      "expected_rejection": false,
+      "command": {
+        "type": "transform_batch",
+        "targets": [
+          {
+            "kind": "entity",
+            "id": "witness-line"
+          }
+        ],
+        "transform": {
+          "kind": "set_pt",
+          "axes": [
+            false,
+            false,
+            true
+          ],
+          "world_point": {
+            "x": 13.1,
+            "y": -7.2,
+            "z": 3.17
+          }
+        }
+      }
+    },
+    {
+      "name": "cplane-line-positive-control",
+      "chart": {
+        "origin": {
+          "x": 123,
+          "y": -456,
+          "z": 789
+        },
+        "x_axis": {
+          "x": 1,
+          "y": 0,
+          "z": 0
+        },
+        "y_axis": {
+          "x": 0,
+          "y": 0.8,
+          "z": 0.6
+        },
+        "normal": {
+          "x": 0,
+          "y": -0.6,
+          "z": 0.8
+        }
+      },
+      "pick": {
+        "x": 13.1,
+        "y": -7.2,
+        "z": 3.17
+      },
+      "centroid": null,
+      "area": 0,
+      "expected_rejection": false,
+      "command": {
+        "type": "transform_batch",
+        "targets": [
+          {
+            "kind": "entity",
+            "id": "witness-line"
+          }
+        ],
+        "transform": {
+          "kind": "set_pt_in_frame",
+          "axes": [
+            false,
+            false,
+            true
+          ],
+          "world_point": {
+            "x": 13.1,
+            "y": -7.2,
+            "z": 3.17
+          },
+          "frame": {
+            "origin": {
+              "x": 123,
+              "y": -456,
+              "z": 789
+            },
+            "x_axis": {
+              "x": 1,
+              "y": 0,
+              "z": 0
+            },
+            "y_axis": {
+              "x": 0,
+              "y": 0.8,
+              "z": 0.6
+            },
+            "normal": {
+              "x": 0,
+              "y": -0.6,
+              "z": 0.8
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -335,6 +335,23 @@ impl SetPtProjection {
         self.axes.into_iter().zip(self.basis).filter(|(take, _)| *take)
             .fold(p, |out, (_, axis)| out + axis * delta.dot(axis))
     }
+    pub(super) fn leaves_plane_dimension(self) -> bool {
+        self.axes.into_iter().filter(|take| *take).count() == 1
+    }
+    pub(super) fn vector(self, v: Vec3) -> Vec3 {
+        if let Some(axes) = self.world_axes() {
+            let values = xyz(v);
+            return vec(std::array::from_fn(|i| if axes[i] { 0. } else { values[i] }));
+        }
+        self.axes.into_iter().zip(self.basis).filter(|(take, _)| *take)
+            .fold(v, |out, (_, axis)| out - axis * v.dot(axis))
+    }
+    pub(super) fn coordinates_match(self, before: Vec3, after: Vec3, tolerance: f64) -> bool {
+        self.axes.into_iter().zip(self.basis).all(|(take, axis)| {
+            let reference = if take { self.world } else { before };
+            (after - reference).dot(axis).abs() <= tolerance
+        })
+    }
     fn preserves_support(self, frame: Plane) -> bool {
         self.axes.into_iter().zip(self.basis)
             .all(|(take, axis)| !take || (axis.dot(frame.x_axis) == 0. && axis.dot(frame.y_axis) == 0.))
