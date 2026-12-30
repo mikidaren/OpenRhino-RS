@@ -46,6 +46,39 @@ describe("native exact document edit setup",()=>{
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{kind:"block",edit:{operation:"define_with_initial_instance"}}});
   });
+  it.each(["hidden","locked"] as const)("publishes first %s selection with one binding CAS",async mode=>{
+    const planned=planExactDocumentEditV2(view,["curve"],[],mint())!;
+    const send=vi.fn(async()=>({kind:"published" as const,revision:9}));
+    const owner={execute:send};
+    const prepare=({objectIds}:Pick<typeof planned,"objectIds">)=>({edit:{kind:"properties" as const,
+      edit:objectIds.map(target=>mode==="hidden"?{type:"set_visibility",target,visible:false}
+        :{type:"set_locked",target,locked:true})}});
+    const host={view:()=>view,owner:()=>owner,mint:mint()};
+    expect(await runExactDocumentEditV2(host,view,["curve"],[],prepare)).toEqual({kind:"published",revision:9});
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+      kind:"bind_and_set_mode",edit:{initialize:planned.setup[0]?.edit,attachments:planned.setup[1]?.edit,
+        targets:planned.objectIds,mode},
+    }});
+  });
+  it("does not retry setup after an atomic mode rejection",async()=>{
+    const graph=planExactDocumentEditV2(view,["body"],[],mint())!.graph;
+    const start={...view,documentGraph:graph};
+    const send=vi.fn(async()=>({kind:"rejected" as const,message:"Native property target disappeared."}));
+    const owner={execute:send};
+    const ctx={view:()=>start,owner:()=>owner,mint:()=> "00000000-0000-0000-0000-000000000033"};
+    const result=await runExactDocumentEditV2(ctx,start,["curve"],[],({objectIds})=>({
+      edit:{kind:"properties",edit:[{type:"set_visibility",target:objectIds[0],visible:false}]},
+    }));
+    expect(result).toEqual({kind:"rejected",message:"Native property target disappeared."});
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+      kind:"bind_and_set_mode",edit:{
+        initialize:undefined,attachments:[expect.objectContaining({geometry:{kind:"session_entity",id:"curve"}})],
+        targets:["00000000-0000-0000-0000-000000000033"],mode:"hidden",
+      },
+    }});
+  });
   it("uses the published revision for each setup and for one final command",async()=>{
     let current=view;
     const targetIds=["curve","body"], plan=planExactDocumentEditV2(view,targetIds,[],mint())!;

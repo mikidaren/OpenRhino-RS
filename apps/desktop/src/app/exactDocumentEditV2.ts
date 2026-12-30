@@ -5,7 +5,7 @@ import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 export type ExactDocumentGraphV2=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
 export type ExactDocumentLayerV2=ExactDocumentGraphV2["layers"][number];
 export type ExactDocumentEditV2=Readonly<{
-  kind:"initialize"|"attach"|"layer"|"properties"|"group"|"block"|"remove"|"create_material"|"paint";
+  kind:"initialize"|"attach"|"layer"|"properties"|"bind_and_set_mode"|"group"|"block"|"remove"|"create_material"|"paint";
   edit:unknown;
 }>;
 export type ExactDocumentEditCommandV2=Readonly<{type:"document_edit";edit:ExactDocumentEditV2}>;
@@ -24,8 +24,7 @@ const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const refuse=(message:string):ExactDocumentEditResultV2=>({kind:"rejected",message});
 type Context=Readonly<{graph:ExactDocumentGraphV2;objectIds:readonly string[]}>;
 
-// DocumentEdit.Initialize establishes the canonical metre graph. Attach and
-// Layer are separate native history entries, not simulated as a JS rollback.
+// Plan the canonical metre graph and root bindings before submitting an edit.
 const newLayer=(id:string,name:string):ExactDocumentLayerV2=>({
   id,name,parent:null,material:null,color:[187,199,218,0],plot_color:[0,0,0,0],
   plot_weight_mm:0,visible:true,locked:false,expanded:true,
@@ -87,6 +86,22 @@ export function planExactDocumentEditV2(view:KernelReadProjectionV2,selected:rea
   }catch{return;}
 }
 
+function bindAndSetModeEdit(setup:readonly ExactDocumentEditV2[], requested:ExactDocumentEditV2):ExactDocumentEditV2|undefined {
+  if(requested.kind!=="properties"||!Array.isArray(requested.edit)||
+    setup.some(step=>step.kind!=="initialize"&&step.kind!=="attach"))return;
+  const attachments=setup.find(step=>step.kind==="attach");
+  if(!attachments)return;
+  const edits=requested.edit,first=edits[0];
+  const hide=first?.type==="set_visibility"&&first.visible===false;
+  const lock=first?.type==="set_locked"&&first.locked===true;
+  if((!hide&&!lock)||!edits.every(edit=>typeof edit?.target==="string"&&
+    (hide?edit.type==="set_visibility"&&edit.visible===false:edit.type==="set_locked"&&edit.locked===true)))return;
+  return {kind:"bind_and_set_mode",edit:{
+    initialize:setup.find(step=>step.kind==="initialize")?.edit,
+    attachments:attachments.edit,targets:edits.map(edit=>edit.target),mode:hide?"hidden":"locked",
+  }};
+}
+
 export async function runExactDocumentEditV2(
   host:ExactDocumentEditHostV2,start:KernelReadProjectionV2,selected:readonly string[],requestedNames:readonly string[],
   prepare:(context:Context)=>{edit:ExactDocumentEditV2}|{error:string},
@@ -101,6 +116,11 @@ export async function runExactDocumentEditV2(
     return refuse("An authored native document, layer and selected object rows are required. No state changed.");
   const prepared=prepare(plan);
   if("error" in prepared)return refuse(prepared.error);
+  const modeEdit=bindAndSetModeEdit(plan.setup,prepared.edit);
+  if(modeEdit){
+    if(!live()||host.view()!==start)return refuse("The exact document changed before the edit.");
+    return owner.execute({documentId:start.documentId,revision:start.revision},{type:"document_edit",edit:modeEdit});
+  }
   let view=start;
   for(const edit of plan.setup){
     if(!live()||host.view()!==view)return refuse("The exact document changed during setup.");

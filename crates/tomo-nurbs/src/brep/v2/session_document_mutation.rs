@@ -557,6 +557,13 @@ pub enum DocumentEditV2 {
     Attach(Vec<DocumentObjectV2>),
     Layer(Vec<LayerEditV2>),
     Properties(Vec<DocumentPropertyEditV2>),
+    /// Bind selected existing model roots and hide or lock them in the same history entry.
+    BindAndSetMode {
+        initialize: Option<DocumentLayerV2>,
+        attachments: Vec<DocumentObjectV2>,
+        targets: Vec<DocumentIdV2>,
+        mode: DocumentObjectModeV2,
+    },
     Ifc(Vec<IfcAssignment>),
     Group(GroupEditV2),
     Block(BlockEditV2),
@@ -577,6 +584,56 @@ fn empty_graph(layer: DocumentLayerV2) -> DocumentGraphV2 {
         objects: vec![],
         instances: vec![],
     }
+}
+
+/// The initial graph shape produced by one Hide/Lock on unbound native roots.
+pub(in crate::brep::v2::session) fn initial_bound_mode_graph(
+    graph: &DocumentGraphV2,
+    is_live: impl Fn(&EntityIdV2) -> bool,
+) -> bool {
+    let ([layer], Some(first)) = (graph.layers.as_slice(), graph.objects.first()) else {
+        return false;
+    };
+    graph.unit_system == 4
+        && graph.metres_per_unit == 1.0
+        && graph.source_omissions.is_empty()
+        && graph.materials.is_empty()
+        && graph.groups.is_empty()
+        && graph.definitions.is_empty()
+        && graph.instances.is_empty()
+        && layer.parent.is_none()
+        && layer.visible
+        && !layer.locked
+        && layer.material.is_none()
+        && matches!(first.mode, DocumentObjectModeV2::Hidden | DocumentObjectModeV2::Locked)
+        && graph.objects.len() <= properties::MAX_PROPERTY_EDITS
+        && graph.objects.iter().all(|row| {
+            row.mode == first.mode
+                && row.layer == layer.id
+                && matches!(row.owner, DocumentOwnerV2::Model)
+                && row.material.is_none()
+                && row.material_source == DocumentMaterialSourceV2::Layer
+                && matches!(&row.geometry, DocumentGeometryV2::SessionEntity { id } if is_live(id))
+        })
+}
+
+fn attach_root_objects(
+    session: &KernelSessionV2,
+    graph: &mut DocumentGraphV2,
+    rows: Vec<DocumentObjectV2>,
+) -> Result<()> {
+    if rows.is_empty() || rows.len() > MAX_ROWS {
+        return Err(invalid("invalid document attachment count").into());
+    }
+    for row in rows {
+        if !matches!(row.owner, DocumentOwnerV2::Model)
+            || !matches!(&row.geometry, DocumentGeometryV2::SessionEntity { id } if session.entity(id).is_some())
+        {
+            return Err(invalid("attachment must refer to existing root geometry").into());
+        }
+        graph.objects.push(row);
+    }
+    Ok(())
 }
 
 /// Validate the only layer-changing authored creation history: add one
@@ -773,11 +830,12 @@ impl KernelSessionV2 {
         let mut graph = match (&old, &edit) {
             (None, DocumentEditV2::Paint(PaintV2 { material: None, .. })) => return Ok(None),
             (None, DocumentEditV2::Paint(PaintV2 { initialize: Some(layer), .. }))
+            | (None, DocumentEditV2::BindAndSetMode { initialize: Some(layer), .. })
             | (None, DocumentEditV2::Initialize(layer))
             | (None, DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
             | (None, DocumentEditV2::CreateOnNewLayerBatch { layer, .. }) =>
                 empty_graph(layer.clone()),
-            (Some(_), DocumentEditV2::Initialize(_)) => {
+            (Some(_), DocumentEditV2::Initialize(_) | DocumentEditV2::BindAndSetMode { initialize: Some(_), .. }) => {
                 return Err(invalid("document graph already initialized").into());
             }
             (Some(old), DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
@@ -823,19 +881,28 @@ impl KernelSessionV2 {
             | DocumentEditV2::CreateOnNewLayerBatch { layer: DocumentLayerV2 { id: layer, .. }, objects } => {
                 records = prepare_layer_creations(self, &mut graph, layer, objects)?;
             }
-            DocumentEditV2::Attach(rows) => {
-                if rows.is_empty() || rows.len() > MAX_ROWS {
-                    return Err(invalid("invalid document attachment count").into());
+            DocumentEditV2::Attach(rows) => attach_root_objects(self, &mut graph, rows)?,
+            DocumentEditV2::BindAndSetMode { attachments, targets, mode, .. } => {
+                if !matches!(mode, DocumentObjectModeV2::Hidden | DocumentObjectModeV2::Locked) {
+                    return Err(invalid("binding mode must hide or lock selected roots").into());
                 }
-                for row in rows {
-                    if !matches!(row.owner, DocumentOwnerV2::Model)
-                        || !matches!(&row.geometry, DocumentGeometryV2::SessionEntity { id } if self.entity(id).is_some())
-                    {
-                        return Err(
-                            invalid("attachment must refer to existing root geometry").into()
-                        );
+                let selected: BTreeSet<_> = targets.iter().collect();
+                if attachments.iter().any(|row| {
+                    row.mode != DocumentObjectModeV2::Normal || !selected.contains(&row.id)
+                }) {
+                    return Err(invalid("binding must belong to the requested mode change").into());
+                }
+                attach_root_objects(self, &mut graph, attachments)?;
+                let edits: Vec<_> = targets.into_iter().map(|target| {
+                    if mode == DocumentObjectModeV2::Hidden {
+                        DocumentPropertyEditV2::SetVisibility { target, visible: false }
+                    } else {
+                        DocumentPropertyEditV2::SetLocked { target, locked: true }
                     }
-                    graph.objects.push(row);
+                }).collect();
+                properties::apply_property_edits(&mut graph, &edits)?;
+                if old.is_none() && !initial_bound_mode_graph(&graph, |id| self.entity(id).is_some()) {
+                    return Err(invalid("initial bindings must be on the new root layer").into());
                 }
             }
             DocumentEditV2::Layer(edits) => layers::apply_layer_edits(&mut graph, &edits)?,

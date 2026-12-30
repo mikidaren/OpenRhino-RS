@@ -611,3 +611,119 @@ fn create_on_layer_preview_is_atomic_and_cancellation_does_not_reserve_ids() {
     assert!(s.execute(KernelCommandV2::CommitPreview { lease }).is_err());
     assert_eq!(s.export_checkpoint_json().unwrap(), locked);
 }
+
+fn two_lines_for_binding() -> KernelSessionV2 {
+    let mut session = KernelSessionV2::new("bound-mode").unwrap();
+    for (id, y) in [("line-a", 0.), ("line-b", 1.)] {
+        session.execute(KernelCommandV2::Line {
+            id: EntityIdV2(id.into()),
+            start: Vec3::new(0., y, 0.),
+            end: Vec3::new(2., y, 0.),
+        }).unwrap();
+    }
+    session
+}
+
+#[test]
+fn first_hide_or_lock_binds_in_one_history_entry_with_cold_replay() {
+    for mode in [DocumentObjectModeV2::Hidden, DocumentObjectModeV2::Locked] {
+        let mut session = two_lines_for_binding();
+        let id_a = EntityIdV2("line-a".into());
+        let id_b = EntityIdV2("line-b".into());
+        assert_eq!(session.history_depths(), (2, 0));
+        let a = session.entity(&id_a).unwrap().clone();
+        let b = session.entity(&id_b).unwrap().clone();
+        run(&mut session, DocumentEditV2::BindAndSetMode {
+            initialize: Some(layer(10, None)),
+            attachments: vec![attach(1, "line-b", 10)],
+            targets: vec![uid(1)],
+            mode,
+        });
+        assert_eq!(session.revision(), 3);
+        assert_eq!(session.history_depths(), (3, 0));
+        let graph = session.document_graph().unwrap().clone();
+        assert_eq!(graph.objects[0].mode, mode);
+        assert_eq!(session.entity(&id_a), Some(&a));
+        assert_eq!(session.entity(&id_b), Some(&b));
+
+        for compact in [false, true] {
+            let export = |s: &KernelSessionV2| {
+                (if compact { s.export_checkpoint_json_compact() } else { s.export_checkpoint_json() }).unwrap()
+            };
+            let bytes = export(&session);
+            let mut cold = KernelSessionV2::import_checkpoint_json("bound-mode-cold", &bytes).unwrap();
+            assert_eq!(export(&cold), bytes);
+            assert_eq!(cold.document_graph(), Some(&graph));
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert!(cold.document_graph().is_none());
+            assert_eq!(cold.history_depths(), (2, 1));
+            assert_eq!(cold.entity(&id_a), Some(&a));
+            assert_eq!(cold.entity(&id_b), Some(&b));
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(cold.entity(&id_a), Some(&a));
+            assert!(cold.entity(&id_b).is_none());
+            assert_eq!(cold.history_depths(), (1, 2));
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert!(cold.document_graph().is_none());
+            assert_eq!(cold.entity(&id_b), Some(&b));
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(cold.document_graph(), Some(&graph));
+            assert_eq!(cold.history_depths(), (3, 0));
+        }
+    }
+}
+
+#[test]
+fn late_or_stale_mode_edit_cannot_publish_setup_or_consume_redo() {
+    let mut session = two_lines_for_binding();
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    let before = session.export_checkpoint_json().unwrap();
+    let revision = session.revision();
+    assert_eq!(session.history_depths(), (1, 1));
+    let command = |name, targets| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::BindAndSetMode {
+            initialize: Some(layer(10, None)),
+            attachments: vec![attach(1, name, 10)],
+            targets,
+            mode: DocumentObjectModeV2::Hidden,
+        },
+    };
+    assert!(session.execute_at(revision - 1, command("line-a", vec![uid(1)])).is_err());
+    for invalid in [
+        command("line-a", vec![uid(1), uid(99)]),
+        command("line-a", vec![uid(1), uid(1)]),
+        command("line-b", vec![uid(1)]),
+    ] {
+        assert!(session.execute_at(revision, invalid).is_err());
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.history_depths(), (1, 1));
+        assert!(session.document_graph().is_none());
+        assert_eq!(session.export_checkpoint_json().unwrap(), before);
+    }
+    session.execute_at(revision, command("line-a", vec![uid(1)])).unwrap();
+    assert_eq!(session.history_depths(), (2, 0));
+}
+
+#[test]
+fn binding_to_an_existing_graph_retains_unrelated_layer_and_row() {
+    let mut session = two_lines_for_binding();
+    run(&mut session, DocumentEditV2::Initialize(layer(10, None)));
+    run(&mut session, DocumentEditV2::Attach(vec![attach(1, "line-a", 10)]));
+    let before = session.document_graph().unwrap().clone();
+    run(&mut session, DocumentEditV2::BindAndSetMode {
+        initialize: None,
+        attachments: vec![attach(2, "line-b", 10)],
+        targets: vec![uid(2)],
+        mode: DocumentObjectModeV2::Locked,
+    });
+    let after = session.document_graph().unwrap();
+    assert_eq!(after.layers, before.layers);
+    assert_eq!(after.objects[0], before.objects[0]);
+    assert_eq!(after.objects[1].mode, DocumentObjectModeV2::Locked);
+    let bytes = session.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("bound-existing-cold", &bytes).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), bytes);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&before));
+    assert!(cold.entity(&EntityIdV2("line-b".into())).is_some());
+}

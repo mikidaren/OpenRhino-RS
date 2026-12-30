@@ -787,6 +787,7 @@ use super::*;
                                 && g.unit_system == 4 && g.source_omissions.is_empty()
                                 && g.groups.is_empty() && g.definitions.is_empty() && g.instances.is_empty()
                                 && ((g.materials.is_empty() && g.objects.is_empty())
+                                    || session_document::initial_bound_mode_graph(g, |id| live.contains_key(id))
                                     || (g.materials.len() == 1
                                         && g.objects.iter().all(|o| matches!(&o.geometry,
                                             session_document::DocumentGeometryV2::SessionEntity { id } if live.contains_key(id)))
