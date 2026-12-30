@@ -243,21 +243,35 @@ fn late_invalid_or_locked_target_never_partially_commits(){
 
 #[test]
 fn shell_split_rim_remaps_explicit_face_paint_and_cold_witness() {
-    painted_split_rim(false);
+    painted_split_rim(false, false);
 }
 
 #[test]
 fn scalar_shell_split_rim_remaps_explicit_face_paint_and_cold_witness() {
-    painted_split_rim(true);
+    painted_split_rim(true, false);
 }
 
-fn painted_split_rim(scalar: bool) {
-    use crate::brep::v2::session_document::DocumentMaterialV2;
-    let a=primitives::create_box(BodyId("wall".into()),placement(0.),6.,4.,3.).unwrap();
+#[test]
+fn annular_shell_preview_routes_paint_to_both_rims_and_preserves_cold_history() {
+    painted_split_rim(false, true);
+}
+
+fn painted_split_rim(scalar: bool, annular: bool) {
+    use crate::brep::v2::{session_document::DocumentMaterialV2,sweep_extrude::create_extrude_profile};
+    let pose=placement(0.);
+    let a=if annular {
+        let rectangle=|p:[[f64;2];4]| (0..4).map(|i|ProfileSegment::Line{start:p[i],end:p[(i+1)%4]}).collect();
+        let profile=PlanarProfile{frame:pose.frame(),
+            outer:rectangle([[0.,0.],[6.,0.],[6.,4.],[0.,4.]]),
+            holes:vec![rectangle([[2.,1.],[4.,1.],[4.,3.],[2.,3.]])]};
+        create_extrude_profile(BodyId("wall".into()),&profile,Vec3::new(0.,0.,3.),GEOMETRY_TOLERANCE).unwrap()
+    }else{
+        primitives::create_box(BodyId("wall".into()),pose,6.,4.,3.).unwrap()
+    };
     let sentinel=cuboid("sentinel",0.);
     let top=face(&a,Vec3::unit_z(),3.);
     let sentinel_top=face(&sentinel,Vec3::unit_z(),2.);
-    let openings=[top.clone(),face(&a,Vec3::unit_x(),0.),face(&a,Vec3::unit_x(),6.)];
+    let openings=if annular {vec![top.clone()]}else{vec![top.clone(),face(&a,Vec3::unit_x(),0.),face(&a,Vec3::unit_x(),6.)]};
     let mut graph=authored(vec![a.clone(),sentinel.clone()],false).document_graph().unwrap().clone();
     graph.materials.push(DocumentMaterialV2{
         id:uuid(3),name:"Face finish".into(),ambient:[0;4],diffuse:[149,73,41,0],emission:[0;4],specular:[0;4],
@@ -293,6 +307,7 @@ fn painted_split_rim(scalar: bool) {
     assert_eq!(candidate.materials[0].face_bindings.iter().cloned().collect::<BTreeSet<_>>(),bindings);
     assert!(!bindings.contains(&(uuid(10),top.0.clone())));
     assert_eq!(s.document_graph(),Some(&original_graph));
+    assert_eq!(s.export_checkpoint_json().unwrap(),original_archive);
     assert!(change.document_changed);assert!(change.document_upserted.is_empty()&&change.document_removed.is_empty());
     assert_eq!(s.execute(KernelCommandV2::CommitPreview{lease}).unwrap().output,KernelOutputV2::Edited{change});
     assert_eq!(s.document_graph(),Some(&candidate));

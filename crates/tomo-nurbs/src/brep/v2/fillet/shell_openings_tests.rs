@@ -140,6 +140,75 @@ fn wave_b_shell_openings_opposite_apertures_are_existing_certified_annuli() {
 }
 
 #[test]
+fn annular_aperture_has_separate_flange_and_liner_and_retains_genus_one() {
+    let rectangle = |x0, y0, x1, y1| {
+        let points = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        (0..4)
+            .map(|i| ProfileSegment::Line {
+                start: points[i],
+                end: points[(i + 1) % 4],
+            })
+            .collect()
+    };
+    let stock = create_extrude_profile(
+        BodyId("annular-shell".into()),
+        &PlanarProfile {
+            frame: Plane::xy(),
+            outer: rectangle(0., 0., 6., 4.),
+            holes: vec![rectangle(2., 1., 4., 3.)],
+        },
+        Vec3::new(0., 0., 3.),
+        T,
+    )
+    .unwrap();
+    let opening = select(&stock, Vec3::unit_z());
+    let cap = stock.faces.iter().find(|f| f.id == opening).unwrap();
+    let before = stock.clone();
+    let edit = shell_openings(&stock, &[opening.clone()], 0.25, T).unwrap();
+    let out = &edit.body;
+    let [change] = edit.evolution.split.as_slice() else {
+        panic!("the source cap is the only split entity");
+    };
+    assert_eq!(change.from.entity, TopologyId::Face(opening.clone()));
+    let [a, z] = change.into.as_slice() else {
+        panic!("annular subtraction must leave exactly two material regions");
+    };
+    let region = |r: &TopologyRef| {
+        out.faces
+            .iter()
+            .find(|f| r.entity == TopologyId::Face(f.id.clone()))
+            .unwrap()
+    };
+    let (flange, liner) = (region(a), region(z));
+    assert_eq!(flange.outer_loop, cap.outer_loop);
+    assert_eq!(liner.inner_loops, cap.inner_loops);
+    assert_eq!(flange.surface, cap.surface);
+    assert_eq!(liner.surface, cap.surface);
+    assert!(stock.loops.iter().all(|l| out.loops.contains(l)));
+    assert!(stock.coedges.iter().all(|c| out.coedges.contains(c)));
+    assert!(stock.edges.iter().all(|e| out.edges.contains(e)));
+    assert_eq!(out.shells.len(), 1);
+    assert_eq!(out.shells[0].kind, ShellKind::Outer);
+    assert_eq!(shell_characteristic(out), 0);
+    twin_check(out);
+    let m = measure(out).unwrap();
+    near(m.volume, 97. / 4.);
+    near(m.area, 201.);
+    near(m.centroid.x, 3.);
+    near(m.centroid.y, 2.);
+    near(m.centroid.z, 1021. / 776.);
+    let display = crate::brep::v2::tessellate::tessellate(out, 0.001).unwrap();
+    assert!(display.triangle_face_ids.contains(&flange.id));
+    assert!(display.triangle_face_ids.contains(&liner.id));
+    assert!(out
+        .edges
+        .iter()
+        .all(|e| display.edge_segment_ids.contains(&e.id)));
+    assert!(shell_openings(&stock, &[opening], 1.01, T).is_err());
+    assert_eq!(stock, before);
+}
+
+#[test]
 fn wave_b_shell_openings_two_contacts_split_a_face_and_its_loop() {
     let b = block();
     let top = select(&b, Vec3::unit_z());

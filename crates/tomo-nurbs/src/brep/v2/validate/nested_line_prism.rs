@@ -59,6 +59,7 @@ fn lin(a: P, b: P, t: f64) -> P {
 
 struct Profile {
     ring: Vec<P>,
+    holes: Vec<Vec<P>>,
     walls: Vec<FaceId>,
     base: FaceId,
     top: FaceId,
@@ -194,12 +195,50 @@ fn profile(body: &BrepBodyV2, t: f64) -> R<Profile> {
     }
     Ok(Profile {
         ring,
+        holes: Vec::new(),
         walls,
         base: base.clone(),
         top: top.clone(),
         lo: *lo,
         hi: *hi,
     })
+}
+
+/// Preserve the previously authored aperture in material space. With
+/// disjoint boundaries, the two point-in-ring queries distinguish the
+/// three possible relative positions (strictly inside, outside, enclosing).
+fn aperture_clearance(host: &Profile, cavity: &Profile, margin: f64, t: f64) -> R<()> {
+    use crate::brep::v2::sweep_extrude::{validate_profile_rings, PlanarProfile, ProfileSegment};
+    let apart_rings = |a: &[P], b: &[P]| {
+        segments(a).all(|(p, q)| segments(b).all(|(u, v)| apart(p, q, u, v, margin)))
+    };
+    let lines = |r: &[P]| {
+        segments(r)
+            .map(|(start, end)| ProfileSegment::Line { start, end })
+            .collect()
+    };
+    for hole in &host.holes {
+        if !apart_rings(&cavity.ring, hole) || inside(cavity.ring[0], hole) {
+            return Err(refused("cavity contour enters an existing aperture"));
+        }
+        if inside(hole[0], &cavity.ring)
+            && !cavity.holes.iter().any(|expanded| {
+                apart_rings(expanded, hole)
+                    && validate_profile_rings(
+                        &PlanarProfile {
+                            frame: tomo_geom::Plane::xy(),
+                            outer: lines(expanded),
+                            holes: vec![lines(hole)],
+                        },
+                        t,
+                    )
+                    .is_ok()
+            })
+        {
+            return Err(refused("cavity material crosses an existing aperture"));
+        }
+    }
+    Ok(())
 }
 
 /// Containment of two actual translated cap polygons. Every finite retained
@@ -282,7 +321,7 @@ pub(in crate::brep::v2) fn clearance(
             ));
         }
     }
-    Ok(())
+    aperture_clearance(&a, &b, margin, t)
 }
 
 pub(super) fn candidate(body: &BrepBodyV2) -> bool {
@@ -298,7 +337,7 @@ pub(super) fn candidate(body: &BrepBodyV2) -> bool {
         && body
             .faces
             .iter()
-            .all(|f| matches!(f.surface, Surface3D::Plane { .. }) && f.inner_loops.is_empty())
+            .all(|f| matches!(f.surface, Surface3D::Plane { .. }))
 }
 
 fn component(body: &BrepBodyV2, index: usize) -> R<BrepBodyV2> {
@@ -380,6 +419,85 @@ mod tests {
         sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment},
     };
     use tomo_geom::Plane;
+
+    #[test]
+    fn sealed_perforated_shell_keeps_two_real_genus_one_boundaries() {
+        let t = 1e-9;
+        let rectangle = |x, y, width, depth| {
+            segments(&[
+                [x, y],
+                [x + width, y],
+                [x + width, y + depth],
+                [x, y + depth],
+            ])
+            .map(|(start, end)| ProfileSegment::Line { start, end })
+            .collect::<Vec<_>>()
+        };
+        let make = |name: &str, z, h, outer, holes| {
+            create_extrude_profile(
+                BodyId(name.into()),
+                &PlanarProfile {
+                    frame: Plane {
+                        origin: Vec3::new(0., 0., z),
+                        ..Plane::xy()
+                    },
+                    outer,
+                    holes,
+                },
+                Vec3::new(0., 0., h),
+                t,
+            )
+            .unwrap()
+        };
+        let host = make(
+            "annular-stock",
+            0.,
+            0.33,
+            rectangle(0., 0., 6.7, 3.4),
+            vec![rectangle(1.2, 0.71, 0.91, 1.43)],
+        );
+        let out = shell_solid(&host, ShellId("annular-cavity".into()), 0.023, t)
+            .unwrap()
+            .body;
+        certify(&out, t).unwrap();
+        assert_eq!(out.shells[0], host.shells[0]);
+        assert_eq!(out.shells[1].kind, ShellKind::Void);
+        for i in 0..2 {
+            let shell = component(&out, i).unwrap();
+            let chi = shell.vertices.len() as isize - shell.edges.len() as isize
+                + shell
+                    .faces
+                    .iter()
+                    .map(|f| 1 - f.inner_loops.len() as isize)
+                    .sum::<isize>();
+            assert_eq!(chi, 0);
+        }
+        let m = measure(&out).unwrap();
+        // Independent annular-prism subtraction; OCCT yields the same two
+        // closed shells, signed volume, surface area and center of mass.
+        assert!((m.volume - 1.15053636).abs() < 1e-9);
+        assert!((m.area - 100.04664).abs() < 1e-9);
+        assert!(
+            m.centroid
+                .distance(Vec3::new(3.3922655201613967, 1.7068572377842974, 0.165))
+                < 1e-9
+        );
+
+        // The body itself is valid and its outer contour is strictly inside
+        // the stock. Its missing aperture would still invade a real void.
+        let wrong = make(
+            "filled-aperture",
+            0.023,
+            0.284,
+            rectangle(0.023, 0.023, 6.654, 3.354),
+            vec![],
+        );
+        assert!(
+            matches!(clearance(&host,&wrong,&BTreeSet::new(),t),Err(BrepV2Error::UnsupportedGeometry{reason,..})
+            if reason=="cavity material crosses an existing aperture")
+        );
+    }
+
     #[test]
     fn sealed_concave_void_never_certifies_notch_crossing_or_wrong_orientation() {
         let xy = [[0., 0.], [6., 0.], [6., 2.], [2., 2.], [2., 5.], [0., 5.]];

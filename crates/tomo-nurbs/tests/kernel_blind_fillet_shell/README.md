@@ -103,3 +103,46 @@ python crates/tomo-nurbs/tests/kernel_blind_fillet_shell/variable_step_occt.py v
 The skew-L native result is verified; its exact oblique STEP interchange
 remains separate. No export in a local or modified placement counts as
 world-space success.
+
+## Third native repair wave
+
+Same 320 blind inputs; baseline 214, wave A 238, wave B 272,
+wave C **304/320 (95%)**; 16 controlled refusals, zero panic, wrong,
+unmeasured or setup failures. Fillet/chamfer 88/104, Shell/OffsetSolid
+216/216. Perforated sealed 0→12 and singly open annular 0→12 preserve
+the actual aperture with the new annular cap/cavity ownership;
+segmented straight chamfer 0→8 preserves all three named planar
+faces and reciprocal station seams. Fully native variable fillet
+MassProperties now includes true integrated area, centroid and bounds.
+
+Independent OCP/OCCT (7.8.1.1) rebuilt all 216 Shell/OffsetSolid
+expected solids and checked every actual native result. Maximum
+native V/A/C differences are 1.17e-11 m³, 8.08e-12 m², 9.95e-12 m.
+Variable-area 8/8 analytic and external checks, 16 STEP files actual
+exact records and independent closed-solid checks. Segmented chamfer
+8/8, 16 real AP214/AP242 exact native reopens in original placement
+and independent OCCT topology/metrics. Open annular 12/24 exact
+STEP, six authored extrusion-based cases in both schemas refuse the old
+STEP chart roundtrip (the input extrusion itself already refuses);
+the sealed annular native family still refuses the existing planar
+void STEP profile. These limitations are explicitly outside the native
+304 count and must not be counted as successful exchange.
+
+The remaining 16 native rows are slanted roll (8), slanted chamfer
+(6) and unequal star with genuinely nonrepresentable corner (2).
+All original positive/negative and precision regressions remain.
+
+```sh
+TOMO_KERNEL_BLIND_ORACLE_ROWS=1 cargo test -p tomo-nurbs --test kernel_blind_fillet_shell -- --nocapture --test-threads=1 > fillet-shell.log
+cargo run -p tomo-nurbs --example kernel_blind_segmented_chamfer_step -- fillet-shell.log segmented-steps > segmented-index.json
+python crates/tomo-nurbs/tests/kernel_blind_fillet_shell/segmented_chamfer_step_occt.py segmented-index.json
+cargo run -p tomo-nurbs --example kernel_blind_variable_area_step -- fillet-shell.log variable-area-steps > variable-area-index.json
+python crates/tomo-nurbs/tests/kernel_blind_fillet_shell/variable_step_occt.py variable-area-index.json
+cargo run -p tomo-nurbs --example kernel_blind_annular_open_step -- fillet-shell.log annular-steps > annular-index.json
+python crates/tomo-nurbs/tests/kernel_blind_fillet_shell/annular_open_step_occt.py annular-index.json
+```
+
+The final annular exchange gate intentionally reports incomplete until
+all 24 actual files pass. For reproducing this wave's known exchange
+limit, append explicit argument 12 to its Python invocation; it certifies
+only those 12 exact files and reports the other 12 as controlled refusal.

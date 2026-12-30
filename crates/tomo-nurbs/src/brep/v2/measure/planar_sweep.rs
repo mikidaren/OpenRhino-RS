@@ -44,31 +44,36 @@ pub(super) fn certify_tight_linear_uv(b: &BrepBodyV2, f: &Face) -> Result<(), Br
     let invalid = || {
         unsupported(
             "measure",
-            "nested convex shell requires exactly bounded closed linear face charts",
+            "nested shell requires exactly bounded closed linear face charts",
         )
     };
-    let [ring] = rings.as_slice() else {
+    if rings.is_empty() {
         return Err(invalid());
-    };
+    }
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
-    for (&c, &next) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-        let (
-            PCurve2D::Line { start, end, .. },
-            PCurve2D::Line {
-                start: next_start, ..
-            },
-        ) = (c, next)
-        else {
-            return Err(invalid());
-        };
-        if end != next_start {
+    for ring in rings {
+        if ring.is_empty() {
             return Err(invalid());
         }
-        for p in [start, end] {
-            for k in 0..2 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+        for (&c, &next) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let (
+                PCurve2D::Line { start, end, .. },
+                PCurve2D::Line {
+                    start: next_start, ..
+                },
+            ) = (c, next)
+            else {
+                return Err(invalid());
+            };
+            if end != next_start {
+                return Err(invalid());
+            }
+            for p in [start, end] {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
             }
         }
     }

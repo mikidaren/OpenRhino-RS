@@ -11,6 +11,9 @@ use crate::brep::v2::{
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::{Plane, Vec3};
 
+#[path = "shell_annular_opening.rs"]
+mod annular;
+
 const OP: &str = "shell_openings";
 const LIMIT: usize = 4096;
 type R<T> = Result<T, BrepV2Error>;
@@ -128,6 +131,30 @@ fn check_chart(b: &Index<'_>, f: &Face, chart: Plane, tolerance: f64) -> R<()> {
 fn label(prefix: &str, kind: &str, id: &str) -> String {
     format!("{prefix}{kind}:{id}")
 }
+fn fresh_prefix(body: &BrepBodyV2, name: &str) -> String {
+    let used: BTreeSet<_> = same_ids(body)
+        .preserved
+        .into_iter()
+        .filter_map(|r| match r.from.entity {
+            TopologyId::Shell(x) => Some(x.0),
+            TopologyId::Face(x) => Some(x.0),
+            TopologyId::Loop(x) => Some(x.0),
+            TopologyId::Coedge(x) => Some(x.0),
+            TopologyId::Edge(x) => Some(x.0),
+            TopologyId::Vertex(x) => Some(x.0),
+            TopologyId::Body(_) => None,
+        })
+        .collect();
+    let mut prefix = name.to_owned();
+    while used
+        .range(prefix.clone()..)
+        .next()
+        .is_some_and(|id| id.starts_with(&prefix))
+    {
+        prefix.push(':');
+    }
+    prefix
+}
 fn inner_vertex(prefix: &str, v: &VertexId) -> VertexId {
     VertexId(label(prefix, "inner-v", &v.0))
 }
@@ -203,11 +230,11 @@ fn cycle_indices(cs: &[Coedge], edges: &BTreeMap<EdgeId, &Edge>) -> R<Vec<Vec<us
     Ok(rings)
 }
 
-fn tight_domain(cs: &[Coedge], ids: &[usize]) -> R<SurfaceDomain> {
+fn tight_domain<'a>(cs: impl IntoIterator<Item = &'a Coedge>) -> R<SurfaceDomain> {
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
-    for &i in ids {
-        let (u, v, _) = trim(&cs[i])?;
+    for c in cs {
+        let (u, v, _) = trim(c)?;
         for k in 0..2 {
             lo[k] = lo[k].min(u[k]).min(v[k]);
             hi[k] = hi[k].max(u[k]).max(v[k]);
@@ -446,6 +473,9 @@ pub(super) fn sew_prepared_openings(
     if let Some(id) = selected.iter().find(|id| !outer.faces.contains_key(*id)) {
         return Err(BrepV2Error::MissingReference(TopologyId::Face(id.clone())));
     }
+    if selected.len() == 1 && body.faces.iter().any(|f| !f.inner_loops.is_empty()) {
+        return annular::sew(body, inner_body, selected, tolerance);
+    }
     let mut owners = BTreeMap::<EdgeId, Vec<FaceId>>::new();
     for f in &body.faces {
         if !f.inner_loops.is_empty() {
@@ -573,27 +603,7 @@ pub(super) fn sew_prepared_openings(
         }
     }
 
-    let used: BTreeSet<_> = same_ids(body)
-        .preserved
-        .into_iter()
-        .filter_map(|r| match r.from.entity {
-            TopologyId::Shell(x) => Some(x.0),
-            TopologyId::Face(x) => Some(x.0),
-            TopologyId::Loop(x) => Some(x.0),
-            TopologyId::Coedge(x) => Some(x.0),
-            TopologyId::Edge(x) => Some(x.0),
-            TopologyId::Vertex(x) => Some(x.0),
-            TopologyId::Body(_) => None,
-        })
-        .collect();
-    let mut prefix = "shell:joined:".to_string();
-    while used
-        .range(prefix.clone()..)
-        .next()
-        .is_some_and(|id| id.starts_with(&prefix))
-    {
-        prefix.push(':');
-    }
+    let prefix = fresh_prefix(body, "shell:joined:");
     let mut vertices: Vec<_> = body
         .vertices
         .iter()
@@ -744,7 +754,7 @@ pub(super) fn sew_prepared_openings(
                 loop_children.push(TopologyId::Loop(id.clone()));
             }
             f.outer_loop = Some(id.clone());
-            f.domain = tight_domain(&boundary, piece)?;
+            f.domain = tight_domain(piece.iter().map(|&i| &boundary[i]))?;
             out.add_loop(id, piece.iter().map(|&k| boundary[k].clone()));
             out.faces.push(f);
         }

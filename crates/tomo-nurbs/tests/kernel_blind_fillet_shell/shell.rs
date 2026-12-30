@@ -205,13 +205,11 @@ impl Counts {
             0,
             "wrong result in {category}"
         );
-        assert!(valid > 0, "all setup shapes failed in {category}");
-        if category == "oblique_l_shell" {
-            assert_eq!(
-                self.constructed, CASES,
-                "measured oblique L shell regression"
-            );
-        }
+        assert_eq!(
+            self.constructed,
+            valid + self.setup_failed,
+            "known-positive Shell/OffsetSolid regression in {category}"
+        );
     }
 }
 
@@ -902,19 +900,21 @@ fn aperture_cases(i: usize) -> Vec<Case> {
     out
 }
 
-fn group(samples: impl IntoIterator<Item = Case>, seed: u64) {
+fn group(samples: impl IntoIterator<Item = Case>, seed: u64, expected_total: usize) {
     let mut all = BTreeMap::<_, Counts>::new();
     for case in samples {
         score(&case, all.entry(case.category).or_default());
     }
+    let measured = all.values().map(|count| count.constructed).sum::<usize>();
     for (category, count) in all {
         count.report(category, seed);
     }
+    assert_eq!(measured, expected_total, "seeded positive sample count");
 }
 
 #[test]
 fn shell_affine_rigid_scale_axis_and_physical_clearance() {
-    group((0..CASES).flat_map(affine_cases), AFFINE_SEED);
+    group((0..CASES).flat_map(affine_cases), AFFINE_SEED, 120);
 }
 
 #[test]
@@ -929,12 +929,13 @@ fn shell_after_oblique_extrusion_and_native_bevel_difference() {
             ]
         }),
         PRISM_SEED,
+        48,
     );
 }
 
 #[test]
 fn shell_and_offset_through_wall_openings() {
-    group((0..CASES).flat_map(aperture_cases), APERTURE_SEED);
+    group((0..CASES).flat_map(aperture_cases), APERTURE_SEED, 48);
 }
 
 #[test]
