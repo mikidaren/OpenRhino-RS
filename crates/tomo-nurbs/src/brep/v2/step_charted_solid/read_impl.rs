@@ -114,7 +114,7 @@ fn read_master(d: &Data, id: u64, scale: f64,cubic:bool) -> R<(Curve3D, Paramete
         UNIT,
     ))
 }
-fn read_uv(d: &Data, id: u64, surface: u64, scale: f64, level: bool) -> R<PCurve2D> {
+fn read_uv(d: &Data, id: u64, surface: u64, scale: f64, level: bool, roll: bool) -> R<PCurve2D> {
     let p = d.args(id, "PCURVE", 3)?;
     check(
         p[1].id()? == surface,
@@ -153,6 +153,21 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64, level: bool) -> R<PCurve
             angles: a,
             reversed: rev,
         });
+    }
+    if roll && d.get(surface)?.is("PLANE") && matches!(d.get(item)?, Val::List(_)) {
+        let curve = spline_curve(d, item, factor, true)?;
+        check(!curve.closed, "closed ellipse trim is not a finite roll rim")?;
+        let pcurve = PCurve2D::NurbsCurve {
+            degree: curve.degree,
+            knots: curve.knots,
+            control_points: curve.control_points.into_iter().map(|p| WeightedUv {
+                position: [p.pos.x, p.pos.y],
+                weight: p.weight,
+            }).collect(),
+            domain: UNIT,
+        };
+        check(plane_archive::roll_trim(&pcurve), "invalid projected rational roll rim chart")?;
+        return Ok(pcurve);
     }
     let a = d.args(item, "B_SPLINE_CURVE_WITH_KNOTS", 9)?;
     if a[1].atom()? == "2" {
@@ -229,7 +244,7 @@ fn read_uv(d: &Data, id: u64, surface: u64, scale: f64, level: bool) -> R<PCurve
         domain: UNIT,
     })
 }
-fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool,cubic:bool) -> R<Surface3D> {
+fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool,cubic:bool,roll:bool) -> R<Surface3D> {
     let s = d.get(id)?;
     if s.is("PLANE") {
         return Ok(Surface3D::Plane {
@@ -249,7 +264,8 @@ fn support_in(d: &Data, id: u64, scale: f64, domain: SurfaceDomain, level: bool,
         }
         let surface = natural_surface(d, id, scale)?;
         check(
-            ((section_support(&surface) || roof_support(&surface) || (cubic&&cubic_support(&surface)))
+            ((section_support(&surface) || roof_support(&surface) || (cubic&&cubic_support(&surface))
+                || (roll && plane_archive::roll_support(&surface)))
                 && domain == (SurfaceDomain { u: UNIT, v: UNIT }))
                 || (level
                     && level_support(&surface)
@@ -350,12 +366,16 @@ pub(super) fn read(
         check(face_ids == plan.outer.faces, "sealed explicit outer ownership mismatch")?;
         face_ids.extend(plan.void_element.faces.iter().copied());
     }
+    let archive = plane_archive::read(d, &face_ids, scale)?;
+    let archived = archive.is_some();
+    let roll = archive.as_ref().is_some_and(|a| a.profile == plane_archive::Profile::ObliqueRoll);
+    check(sealed.is_none() || !archived, "authored plane archive does not describe a sealed cavity")?;
     let annular = annular_planar::source_hint(d, &face_ids)?;
     check(sealed.is_none() || annular, "sealed void requires explicit annular charts")?;
     let cubic=cubic_source_hint(d,&face_ids)?;
     if cubic {check(scale==1.,"closed cubic profile requires metre geometry")?;}
     let level = level_source_hint(d, &face_ids)?;
-    let planar=planar_source_hint(d,&face_ids)?;
+    let planar=!archived && planar_source_hint(d,&face_ids)?;
     let star=spherical_star_source_hint(d,&face_ids)?;
     let oblique_round=oblique_round_source_hint(d,&face_ids)?;
     let mut vertices = BTreeMap::new();
@@ -416,12 +436,12 @@ pub(super) fn read(
             if cubic {
                 check(!seam&&d.get(master_id)?.is("B_SPLINE_CURVE_WITH_KNOTS")&&matches!(&curve,Curve3D::NurbsCurve{curve:c}if cubic_curve(c)),"closed cubic requires actual independent unit cubic masters and two owners")?;
             }
-            if planar || star || oblique_round || annular {
+            if planar || star || oblique_round || annular || archived {
                 check(!seam && strict_masters.insert(master_id),"invalid or shared exact master")?;
                 if matches!(curve,Curve3D::Line{..}) {
                     let (_,line)=trimmed_line_refs(d,master_id)?;
                     check(strict_lines.insert(line),"reused exact master line")?;
-                } else {
+                } else if !(roll && matches!(curve, Curve3D::NurbsCurve { .. })) {
                     check((star || oblique_round) && matches!(curve,Curve3D::Arc{..}),"wrong master family on explicitly charted body")?;
                     let base=d.args(master_id,"TRIMMED_CURVE",6)?[1].id()?;
                     check(strict_circles.insert(base),"shared star circle master")?;
@@ -548,7 +568,7 @@ pub(super) fn read(
                     } else {
                         0.
                     };
-                    pcs.iter().position(|&k| matches!(read_uv(d,k,surf,scale,level),Ok(PCurve2D::Line{start,end,..}) if start[0]==phase && end[0]==phase)).ok_or_else(||err("missing directed periodic seam chart"))?
+                    pcs.iter().position(|&k| matches!(read_uv(d,k,surf,scale,level,roll),Ok(PCurve2D::Line{start,end,..}) if start[0]==phase && end[0]==phase)).ok_or_else(||err("missing directed periodic seam chart"))?
                 } else {
                     0
                 };
@@ -556,9 +576,9 @@ pub(super) fn read(
                 if pcs.is_empty() {
                     assoc.remove(&(ei, surf));
                 }
-                let mut pc = read_uv(d, pi, surf, scale, level)?;
+                let mut pc = read_uv(d, pi, surf, scale, level, roll)?;
                 if sense == Orientation::Reversed {
-                    pc = reverse(pc)?;
+                    pc = reverse(pc, roll)?;
                 }
                 let cid = CoedgeId(name(&c[0], ci)?);
                 ring.push(cid.clone());
@@ -593,11 +613,16 @@ pub(super) fn read(
             )?;
         }
         check(outer.is_some(), "missing outside trim")?;
-        let domain = limits(owned.iter().map(|i| &cs[i].pcurve))?;
-        let surface = if annular {
-            Surface3D::Plane { frame: annular_planar::frame_in(d, surf, scale)? }
+        let (surface, domain) = if let Some(&(frame, domain)) = archive.as_ref().and_then(|a| a.faces.get(&fi)) {
+            (Surface3D::Plane { frame }, domain)
         } else {
-            support_in(d, surf, scale, domain, level,cubic)?
+            let domain = limits(owned.iter().map(|i| &cs[i].pcurve))?;
+            let surface = if annular {
+                Surface3D::Plane { frame: annular_planar::frame_in(d, surf, scale)? }
+            } else {
+                support_in(d, surf, scale, domain, level,cubic,roll)?
+            };
+            (surface, domain)
         };
         if planar {
             planar_axes.insert(fid.clone(), d.args(surf, "PLANE", 2)?[1].id()?);
@@ -661,8 +686,8 @@ pub(super) fn read(
     // Explicitly count complex and polynomial spline surface declarations.
     // Each quadratic curve master and each explicit pcurve is consumed only
     // through its own topology reference.
-    if planar || star || oblique_round || annular {
-        let mut bounded=strict_masters.clone();
+    if planar || star || oblique_round || annular || archived {
+        let mut bounded = strict_masters.iter().filter(|&&id| d.get(id).is_ok_and(|v| v.is("TRIMMED_CURVE"))).copied().collect::<BTreeSet<_>>();
         for &i in &chart_items {
             if d.get(i)?.is("TRIMMED_CURVE") {
                 check((star || oblique_round) && bounded.insert(i),"shared exact chart trim")?;
@@ -675,7 +700,7 @@ pub(super) fn read(
             && d.0.iter().filter(|(_,v)|v.is("CIRCLE")).map(|(&id,_)|id).collect::<BTreeSet<_>>()==strict_circles
             && !shared_chart_item,"orphan or shared exact master/chart")?;
     }
-    if spline_supports != 0 || !spline_masters.is_empty() || planar || star || oblique_round || annular {
+    if spline_supports != 0 || !spline_masters.is_empty() || planar || star || oblique_round || annular || archived {
         check(
             d.0.values()
                 .filter(|v| spline_item(v, "B_SPLINE_SURFACE_WITH_KNOTS"))
@@ -809,7 +834,9 @@ pub(super) fn read(
             "quadratic chart outside certified roof arrangement",
         )?;
     }
-    if spline_supports != 0 || !spline_masters.is_empty() {
+    if let Some(archive) = archive {
+        archive.profile.certify(&b)?;
+    } else if spline_supports != 0 || !spline_masters.is_empty() {
         if section_sweep_hint(&b) {
             super::super::super::section_sweep::certificate(&b, 1e-9)?;
         } else if level {

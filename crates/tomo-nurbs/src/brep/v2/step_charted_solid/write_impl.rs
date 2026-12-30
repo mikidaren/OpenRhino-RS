@@ -3,7 +3,7 @@ fn circ(w: &mut Writer, fr: Plane, r: f64) -> R<u64> {
     let ax = w.axis(fr)?;
     Ok(w.put(format!("CIRCLE('',#{ax},{})", real(r))))
 }
-fn support_out(w: &mut Writer, s: &Surface3D, level: bool,cubic:bool,axis_name:Option<&str>) -> R<u64> {
+fn support_out(w: &mut Writer, s: &Surface3D, level: bool,cubic:bool,roll:bool,axis_name:Option<&str>) -> R<u64> {
     match s {
         Surface3D::Plane { frame } => {
             let ax = if let Some(name) = axis_name {
@@ -58,7 +58,8 @@ fn support_out(w: &mut Writer, s: &Surface3D, level: bool,cubic:bool,axis_name:O
         Surface3D::NurbsSurface { surface }
             if section_support(surface)
                 || roof_support(surface)
-                || (level && level_support(surface)) || (cubic && cubic_support(surface)) =>
+                || (level && level_support(surface)) || (cubic && cubic_support(surface))
+                || (roll && plane_archive::roll_support(surface)) =>
         {
             spline_entity(w, surface)
         }
@@ -85,7 +86,8 @@ fn signed_arc(w: &mut Writer, base: u64, a: ParameterRange, rev: bool) -> R<u64>
         if rev { ".F." } else { ".T." }
     )))
 }
-pub(super) fn reverse(p: PCurve2D) -> R<PCurve2D> {
+pub(super) fn reverse(p: PCurve2D, roll: bool) -> R<PCurve2D> {
+    let rational = roll && plane_archive::roll_trim(&p);
     Ok(match p {
         PCurve2D::Line { start, end, domain } => PCurve2D::Line {
             start: end,
@@ -112,7 +114,7 @@ pub(super) fn reverse(p: PCurve2D) -> R<PCurve2D> {
             && knots == [0., 0., 0., 1., 1., 1.]
             && domain == UNIT
             && control_points.len() == 3
-            && control_points.iter().all(|p| p.weight == 1.) =>
+            && (rational || control_points.iter().all(|p| p.weight == 1.)) =>
         {
             // Exact reversal on a full, clamped unit quadratic. No knot
             // arithmetic or approximation is necessary.
@@ -127,7 +129,8 @@ pub(super) fn reverse(p: PCurve2D) -> R<PCurve2D> {
         _ => return Err(err("unsupported directed 2D trim")),
     })
 }
-fn emit_uv(w: &mut Writer, p: PCurve2D) -> R<u64> {
+fn emit_uv(w: &mut Writer, p: PCurve2D, roll: bool) -> R<u64> {
+    let rational = roll && plane_archive::roll_trim(&p);
     match p {
         PCurve2D::Line { start, end, domain } if domain == UNIT && start != end => {
             // A degree-1 clamped spline with two controls is exactly the directed
@@ -161,7 +164,7 @@ fn emit_uv(w: &mut Writer, p: PCurve2D) -> R<u64> {
             && knots == [0., 0., 0., 1., 1., 1.]
             && domain == UNIT
             && control_points.len() == 3
-            && control_points.iter().all(|p| p.weight == 1.) =>
+            && (rational || control_points.iter().all(|p| p.weight == 1.)) =>
         {
             let curve = crate::NurbsCurve::new(
                 degree,
@@ -226,6 +229,8 @@ fn master(w: &mut Writer, e: &Edge,cubic:bool) -> R<u64> {
 pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, mode: WriteChart) -> R<String> {
     let direct_uv = mode == WriteChart::DirectCross;
     let annular = mode == WriteChart::CardinalAnnular;
+    let archive = match mode { WriteChart::Authored(profile) => Some(profile), _ => None };
+    let roll = archive == Some(plane_archive::Profile::ObliqueRoll);
     let void_plan = if annular && body.shells.len() == 2 {
         Some(sealed_box_void_writer::WriterPlan::prepare_nested_prism(body)?)
     } else {
@@ -237,7 +242,7 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, mode: WriteChart) -> 
     }
     let cubic=closed_cubic_hint(body);
     if cubic{super::super::super::subd_limit::periodic::certificate(body,1e-9)?;}
-    if planar_hint(body) {
+    if archive.is_none() && planar_hint(body) {
         let translated = certify_planar(body)?;
         if direct_uv { check(!translated,"translated planar solids already use their direct-cross chart")?; }
     } else {
@@ -316,12 +321,16 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, mode: WriteChart) -> 
             && frame.y_axis.normalize() != frame.y_axis
             && authored_line_projection(body,f,*frame));
         direct_count += usize::from(marked);
+        let authored_name = match (&authored, archive) {
+            (Surface3D::Plane { frame }, Some(profile)) => Some(plane_archive::name(profile, *frame, f.domain)),
+            _ => None,
+        };
         let axis_name = if annular {
             Some(annular_planar::AXIS_NAME)
         } else {
-            marked.then_some(DIRECT_CROSS_UV)
+            authored_name.as_deref().or(marked.then_some(DIRECT_CROSS_UV))
         };
-        let surface = support_out(&mut w, &authored, level,cubic,axis_name)?;
+        let surface = support_out(&mut w, &authored, level,cubic,roll,axis_name)?;
         surfaces.insert(&f.id, surface);
         for id in f.outer_loop.iter().chain(&f.inner_loops) {
             for cid in &loops
@@ -333,9 +342,9 @@ pub(super) fn write(body: &BrepBodyV2, schema: StepSchema, mode: WriteChart) -> 
                 let curve = if c.orientation == Orientation::Forward {
                     c.pcurve.clone()
                 } else {
-                    reverse(c.pcurve.clone())?
+                    reverse(c.pcurve.clone(), roll)?
                 };
-                let uv = emit_uv(&mut w, curve)?;
+                let uv = emit_uv(&mut w, curve, roll)?;
                 let rep = w.put(format!("DEFINITIONAL_REPRESENTATION('',(#{uv}),#{ctx})"));
                 let chart = w.put(format!("PCURVE('',#{surface},#{rep})"));
                 ps.entry(c.edge.clone()).or_default().push((chart, surface));

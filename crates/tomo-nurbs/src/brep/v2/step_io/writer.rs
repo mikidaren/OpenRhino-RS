@@ -8,6 +8,20 @@ use super::*;
 /// against the newly emitted entity graph before returning bytes.
 pub fn write_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     check(!crate::brep::v2::native_subd::candidate(body),"Convert SubD limit geometry to native NURBS before STEP export.")?;
+    match write_original_step(body, schema) {
+        Ok(text) => Ok(text),
+        Err(original) => match charted_solid::write_archive_if_supported(body, schema) {
+            Some(result) => {
+                let text = result?;
+                check(read_step(&text)? == *body, "authored chart archive must preserve every native record")?;
+                Ok(text)
+            }
+            None => Err(original),
+        },
+    }
+}
+
+fn write_original_step(body: &BrepBodyV2, schema: StepSchema) -> R<String> {
     let s = encode_step(body, schema)?;
     let rebuilt = read_step(&s)?;
     if &rebuilt != body && (charted_solid::planar_hint(body)||charted_solid::oblique_round_hint(body)) {
