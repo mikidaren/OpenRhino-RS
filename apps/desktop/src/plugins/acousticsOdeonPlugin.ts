@@ -114,7 +114,7 @@ export interface AcousticCanopyResult {
 }
 
 const SPEED_OF_SOUND_MPS = 343;
-const OCTAVE_BANDS_HZ = [125, 250, 500, 1000, 2000, 4000] as const;
+export const OCTAVE_BANDS_HZ = [125, 250, 500, 1000, 2000, 4000] as const;
 const OCTAVE_MULTIPLIERS = [0.78, 0.88, 1.0, 1.06, 1.12, 1.18] as const;
 const AIR_ABSORPTION_M = [0.0001, 0.0003, 0.0008, 0.0018, 0.0045, 0.011] as const;
 const HALL_RT_TARGETS: ReadonlyArray<readonly [number, number]> = [
@@ -545,5 +545,13 @@ export function generateAcousticCanopyArray(opts: AcousticCanopyOptions = {}): A
   return { mesh, heatmapMesh, rayCurves, coverageUniformity, meanGainDb };
 }
 
-export const acousticsOdeonPlugin: Tomo3DPlugin = { manifest: acousticsOdeonManifest, commands };
+export const acousticsOdeonPlugin: Tomo3DPlugin = {
+  manifest: acousticsOdeonManifest, commands,
+  selfCheck() {
+    const actual = computeSabineEyringRt60({ volumeM3: 1000, surfaceAreaM2: 500, meanAbsorption: 0.2, audienceCount: 0 });
+    const error = Math.abs(actual.rt60SabineS - 1.61);
+    if (error > 1e-10) throw new Error("Sabine Δ = " + error + " s");
+    return "Sabine · Δ " + error.toExponential(2) + " s";
+  },
+};
 export default acousticsOdeonPlugin;

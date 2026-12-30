@@ -1,3 +1,4 @@
+import { expectPluginCard } from "./pluginCardProbe";
 import { expectPluginMesh } from "./pluginCommandProbe";
 import { probeWorkspaceCommand } from "./probeWorkspaceCommand";
 import { submitNamedTool } from "./submitNamedTool";
@@ -710,9 +711,9 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(appSource).toContain("enabledPluginCount={enabledPluginCount}");
   });
 
-  it("modal offers generators and custom JSON import but no research showcase loader (removed)", () => {
-    expect(modalSource).toContain("Generate Commercial Cluster");
-    expect(modalSource).toContain("Generate Commercial Floorplan");
+  it("modal offers generators and custom JSON import but no research showcase loader (removed)", async () => {
+    await expectPluginCard("mit-una", ["CommercialCluster"]);
+    await expectPluginCard("ucl-space-syntax", ["CommercialFloorplan"]);
     expect(modalSource).not.toContain("Load Research Showcase");
     expect(modalSource).toContain("Import Custom Plugin (.json)");
     expect(modalSource).toContain('accept=".json,application/json"');

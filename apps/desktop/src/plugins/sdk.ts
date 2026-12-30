@@ -1,4 +1,4 @@
-import { citationDoi, type ExportFormat, type PluginExporter, type PluginPanel } from "./contributions";
+import { citationDoi, type ExperimentResult, type ExportFormat, type PluginExporter, type PluginPanel } from "./contributions";
 export type { ExperimentResult, ExportFormat, PanelProps, PluginExporter, PluginPanel } from "./contributions";
 export { bibtex } from "./contributions";
 import type { ExperimentInput, ExperimentManifest, SolverBackend } from "./experiment";
@@ -77,6 +77,7 @@ export interface PluginHostApi extends Pick<PluginCommandContext,
 export interface PluginInvocation {
   name: string;
   host: PluginHostApi;
+  report?: (data: Omit<ExperimentResult, "manifest">) => void;
   experiment(input: ExperimentInput): ExperimentManifest;
   parameters: ParameterValues;
   options: Readonly<Record<string, string>>;
@@ -87,6 +88,7 @@ export interface PluginInvocation {
 export type PluginCommandHandler = (input: PluginInvocation) => boolean | Promise<boolean>;
 
 export interface PluginCommand {
+  fields?: ParameterSchema;
   schema: ParameterSchema;
   handler: PluginCommandHandler;
 }
@@ -98,6 +100,7 @@ interface CommandRoute extends PluginCommand {
 
 /** A registered plug-in: a manifest plus optional lifecycle hooks. */
 export interface Tomo3DPlugin {
+  selfCheck?: () => Promise<string> | string;
   panels?: Readonly<Record<string, PluginPanel>>;
   exporters?: Readonly<Partial<Record<ExportFormat, PluginExporter>>>;
   /** Executable contributions are programmatic only. JSON commands remain metadata. */
@@ -252,7 +255,7 @@ export class PluginRegistry {
       }
       const name = names.get(key) ?? raw.trim();
       names.set(key, name);
-      incoming.set(key, { name, handler, manifest, schema });
+      incoming.set(key, { name, handler, manifest, schema, fields: typeof contribution === "function" ? undefined : contribution.fields });
     }
     if (incoming.size) manifest.commands = [...names.values()];
     // Dispose the previous instance before replacing it so lifecycle hooks stay balanced.
@@ -263,7 +266,7 @@ export class PluginRegistry {
     for (const [key, route] of incoming) this.routes.set(key, route);
     const isNew = !existing;
     this.plugins.set(manifest.id, {
-      manifest, commands: plugin.commands, panels: plugin.panels, exporters: plugin.exporters,
+      manifest, commands: plugin.commands, selfCheck: plugin.selfCheck, panels: plugin.panels, exporters: plugin.exporters,
       onEnable: plugin.onEnable, onDisable: plugin.onDisable,
     });
     if (isNew) {

@@ -1,3 +1,5 @@
+import type { ExperimentResult } from "../../plugins/contributions";
+import type { StudySink } from "../../plugins/study";
 import { experimentManifest } from "../../plugins/experiment";
 import { readScene, type SceneSource } from "../../plugins/scene";
 import type { ArchObjectProps, CommandLogEntry, CurveData, TriMeshData } from "../../types/blueprint";
@@ -87,6 +89,7 @@ export async function executePluginCommand(
   rawName: string,
   rawArgs = "",
   options?: Record<string, string>,
+  sink?: StudySink,
 ): Promise<boolean> {
   const sdk = await import("../../plugins/sdk");
   const registry = sdk.pluginRegistry;
@@ -120,15 +123,15 @@ export async function executePluginCommand(
     const key = match[1] as string;
     if (!(key in parsedOpts)) parsedOpts[key] = (match[2] as string).replace(/^"|"$/g, "");
   }
+  const resolved: Record<string, number | boolean> = {};
   const optNum = (aliases: string[], fallback: number): number => {
     const text = findOptString(parsedOpts, aliases);
     const value = text !== undefined ? Number.parseFloat(text) : Number.NaN;
-    return Number.isFinite(value) ? value : fallback;
+    return resolved[aliases[0]] = Number.isFinite(value) ? value : fallback;
   };
   const optBool = (aliases: string[], fallback: boolean): boolean => {
     const text = findOptString(parsedOpts, aliases)?.trim().toLowerCase();
-    if (text === undefined || text === "") return fallback;
-    return text !== "false" && text !== "0" && text !== "no";
+    return resolved[aliases[0]] = !text ? fallback : !["false", "0", "no"].includes(text);
   };
   let parameters;
   try {
@@ -138,8 +141,28 @@ export async function executePluginCommand(
     return true;
   }
   const invocation = { name, parameters, options: parsedOpts };
-  return handler({
-    ...invocation, optNum, optBool, host: createHost(ctx),
-    experiment: input => experimentManifest(manifest, invocation, input),
+  const host = createHost(ctx);
+  const experiment = (input: import("../../plugins/experiment").ExperimentInput) =>
+    experimentManifest(manifest, { ...invocation, parameters: { ...parameters, ...resolved } }, input);
+  if (!sink) return handler({ ...invocation, optNum, optBool, host, experiment });
+
+  // Capture inputs before results enter the document. No shared "last result" across runs.
+  const scene = host.readScene();
+  const messages: string[] = [];
+  let data: Omit<ExperimentResult, "manifest"> | undefined;
+  let error: string | undefined;
+  const handled = await handler({
+    ...invocation, optNum, optBool, experiment, report: value => { data = value; },
+    host: { ...host, log(kind, text) {
+      if (kind === "result") messages.push(text);
+      if (kind === "error") error = text;
+      log(kind, text);
+    } },
   });
+  if (error || !handled) throw new Error(error ?? "Command did not complete");
+  sink({
+    ...(data ?? { rows: messages.map(message => ({ message })) }),
+    manifest: experiment({ scene, algorithmVersion: manifest.version, seed: Math.trunc(Number(resolved.Seed ?? parameters.Seed ?? 0)) }),
+  });
+  return true;
 }

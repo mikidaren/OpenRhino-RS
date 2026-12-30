@@ -1,26 +1,22 @@
 import { bibtex } from "../plugins/contributions";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import { ExternalLink, Puzzle, Trash2, Upload, X, Zap } from "lucide-react";
+import { ExternalLink, Puzzle, Trash2, Upload, X } from "lucide-react";
 import { pluginRegistry } from "../plugins/sdk";
 import type { Tomo3DPlugin, PluginRegistry } from "../plugins/sdk";
 
-/*
- * Rhino 9-style Plug-in Manager (Wave Q-24B, LAZY-LOADED from App.tsx so it
- * stays out of the entry chunk):
- *   - enable/disable toggles (hot — take effect immediately, persisted)
- *   - academic citation links, contributed node & command badges
- *   - 1-click generators
- *   - Import Custom Plugin (.json)
- */
+import { domain, domains, matches, runnable } from "../plugins/ui/catalog";
+import type { RunStudy } from "../plugins/study";
+import "../plugins/ui/workbench.css";
+
+const Workbench = lazy(() => import("../plugins/ui/Workbench"));
 
 export interface PluginManagerModalProps {
   open: boolean;
   onClose: () => void;
   /** Run a Rhino command by name (generators). */
   onRunCommand?: (command: string) => void;
-  onGenerateCommercialCluster?: () => void;
-  onGenerateCommercialFloorplan?: () => void;
+  onStudy?: RunStudy;
   registry?: PluginRegistry;
 }
 
@@ -71,10 +67,12 @@ export function PluginManagerModal({
   open,
   onClose,
   onRunCommand,
-  onGenerateCommercialCluster,
-  onGenerateCommercialFloorplan,
+  onStudy,
   registry = pluginRegistry,
 }: PluginManagerModalProps) {
+  const [selection, select] = useState<{ id: string; command: string }>();
+  const [query, search] = useState("");
+  const [category, filter] = useState("");
   const [plugins, setPlugins] = useState<Tomo3DPlugin[]>(registry.list());
   const [enabledIds, setEnabledIds] = useState<string[]>(registry.enabledIds());
   const [errorText, setErrorText] = useState<string>("");
@@ -118,7 +116,7 @@ export function PluginManagerModal({
           setErrorText(`Failed to load official plugins: ${failedIds.join(", ")}`);
         }
       })
-      .catch(() => undefined);
+      .catch(err => { if (!cancelled) setErrorText(String(err)); });
     return () => {
       cancelled = true;
       unsubscribe();
@@ -127,6 +125,8 @@ export function PluginManagerModal({
 
   if (!open) return null;
 
+  const active = selection && enabledIds.includes(selection.id) ? registry.get(selection.id) : undefined;
+  const visible = plugins.filter(plugin => matches(plugin, query, category));
   const run = (command: string) => {
     onClose();
     onRunCommand?.(command);
@@ -158,9 +158,9 @@ export function PluginManagerModal({
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 18px", borderBottom: "1px solid #2c333e" }}>
           <Puzzle size={18} color="#f2b84b" />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 16, fontWeight: 600 }}>Plug-in Manager <span style={{ color: "#8b98ab", fontSize: 13 }}>插件管理器</span></div>
+            <div style={{ fontSize: 16, fontWeight: 600 }}>科研插件中心 <span style={{ color: "#8b98ab", fontSize: 13 }}>Plug-in Manager</span></div>
             <div style={{ fontSize: 12, color: "#8b98ab" }}>
-              Rhino 9 plug-ins · {enabledIds.length} of {plugins.length} enabled · toggles are hot (no restart) and persisted
+              已启用 {enabledIds.length} / {plugins.length} · {active ? "科研工作台" : "搜索、管理与运行实验"}
             </div>
           </div>
           <button type="button" onClick={onClose} aria-label="Close plug-in manager" style={{ background: "transparent", border: "1px solid #39424f", borderRadius: 6, color: "#e6ebf2", cursor: "pointer", padding: 5, display: "flex" }}>
@@ -168,31 +168,19 @@ export function PluginManagerModal({
           </button>
         </div>
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "12px 18px", borderBottom: "1px solid #2c333e" }}>
-          <button
-            type="button"
-            data-testid="plugin-generate-commercial-cluster"
-            onClick={() => (onGenerateCommercialCluster ? (onClose(), onGenerateCommercialCluster()) : run("CommercialCluster"))}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#8a5a22", color: "#fff", border: "1px solid #b07d35", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-          >
-            <Zap size={14} /> Generate Commercial Cluster
-          </button>
-          <button
-            type="button"
-            data-testid="plugin-generate-commercial-floorplan"
-            onClick={() => (onGenerateCommercialFloorplan ? (onClose(), onGenerateCommercialFloorplan()) : run("CommercialFloorplan"))}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-          >
-            <Zap size={14} /> Generate Commercial Floorplan
-          </button>
-          <button
-            type="button"
-            data-testid="plugin-generate-solar-courtyard"
-            onClick={() => run("SolarCourtyard")}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#7a4a12", color: "#fff", border: "1px solid #b07d35", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-          >
-            <Zap size={14} /> Generate Solar Courtyard
-          </button>
+        {active && selection ? (
+          <Suspense fallback={<p role="status">加载工作台…</p>}>
+            <Workbench key={active.manifest.id} plugin={active} initial={selection.command}
+              study={onStudy} registry={registry} run={run} close={() => select(undefined)} />
+          </Suspense>
+        ) : <>
+        <div className="plugin-tools" style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "12px 18px", borderBottom: "1px solid #2c333e" }}>
+          <input type="search" aria-label="搜索插件" placeholder="搜索名称、命令、节点或 DOI" style={{ flex: 1, minWidth: 180 }}
+            value={query} onChange={event => search(event.target.value)} />
+          <select aria-label="研究领域" value={category} onChange={event => filter(event.target.value)}>
+            <option value="">全部领域</option>
+            {domains.map(item => <option key={item}>{item}</option>)}
+          </select>
           <button
             type="button"
             data-testid="plugin-import-custom"
@@ -227,12 +215,13 @@ export function PluginManagerModal({
         ) : null}
 
         <div style={{ padding: "6px 18px 18px" }}>
-          {plugins.length === 0 ? (
-            <p style={{ color: "#8b98ab", fontSize: 13 }}>No plug-ins registered yet. Official packages load on first use.</p>
+          {visible.length === 0 ? (
+            <p style={{ color: "#8b98ab", fontSize: 13 }}>{plugins.length ? "没有匹配的插件" : "正在加载插件…"}</p>
           ) : null}
-          {plugins.map((plugin) => {
+          {visible.map((plugin) => {
             const m = plugin.manifest;
             const enabled = enabledIds.includes(m.id);
+            const actions = runnable(registry, plugin);
             const nodeCount = m.nodes?.length ?? 0;
             const commandCount = m.commands?.length ?? 0;
             return (
@@ -245,6 +234,8 @@ export function PluginManagerModal({
                   <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                     <span style={{ fontSize: 15, fontWeight: 600 }}>{m.name}</span>
                     <span style={chipStyle}>{m.kind === "official" ? "Official" : "Custom"}</span>
+                    <span style={chipStyle}>{domain(plugin)}</span>
+                    {m.solverBackend && <span style={chipStyle}>{m.solverBackend}</span>}
                     <span style={chipStyle}>v{m.version}</span>
                     <span style={chipStyle} title="Contributed commands">{commandCount} command{commandCount === 1 ? "" : "s"}</span>
                     <span style={chipStyle} title="Contributed blueprint nodes">{nodeCount} node{nodeCount === 1 ? "" : "s"}</span>
@@ -254,7 +245,10 @@ export function PluginManagerModal({
                   </div>
                   {m.description ? <p style={{ fontSize: 12.5, color: "#aeb9c8", margin: "6px 0 0", lineHeight: 1.45 }}>{m.description}</p> : null}
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 }}>
-                    {(m.commands ?? []).map((cmd) => badge(`cmd: ${cmd}`, `Rhino command ${cmd}`))}
+                    {(m.commands ?? []).map(cmd => actions.includes(cmd)
+                      ? <button key={cmd} type="button" title={`cmd: ${cmd}`} style={{ ...chipStyle, padding: "4px 9px", cursor: "pointer", color: "#91d8d2" }}
+                          onClick={() => select({ id: m.id, command: cmd })}>{cmd}</button>
+                      : badge(cmd))}
                     {(m.nodes ?? []).map((node) => badge(`node: ${node}`, `Blueprint node ${node}`))}
                   </div>
                   {(m.citations ?? []).length > 0 ? (
@@ -285,138 +279,12 @@ export function PluginManagerModal({
                       </a>
                     </div>
                   ) : null}
-                  {m.id === "urban-microclimate" ? (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-solar-courtyard"
-                        onClick={() => { onClose(); onRunCommand?.("SolarCourtyard"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#7a4a12", color: "#fff", border: "1px solid #b07d35", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Solar Courtyard
-                      </button>
+                  {enabled && (actions.length > 0 || Object.keys(registry.panels(m.id)).length > 0) && (
+                    <div className="plugin-tools" style={{ marginTop: 10, fontSize: 12 }}>
+                      <button type="button" onClick={() => select({ id: m.id, command: actions[0] ?? "" })}>打开工作台 →</button>
+                      <span style={{ marginLeft: 12, color: "#aeb9c8" }}>{plugin.selfCheck ? "可运行物理自检" : "未提供物理自检"}</span>
                     </div>
-                  ) : null}
-                  {m.id === "building-code-egress" ? (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-tower-core-plan"
-                        onClick={() => { onClose(); onRunCommand?.("TowerCorePlan"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Tower Core Floorplan
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-parking-garage"
-                        onClick={() => { onClose(); onRunCommand?.("ParkingLayout"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Parking Garage
-                      </button>
-                    </div>
-                  ) : null}
-                  {m.id === "structural-karamba" ? (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-funicular-vault"
-                        onClick={() => { onClose(); onRunCommand?.("FunicularVault"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#5b4a2e", color: "#fff", border: "1px solid #8f7548", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Funicular Vault
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-timber-gridshell"
-                        onClick={() => { onClose(); onRunCommand?.("TimberGridshell"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#5b4a2e", color: "#fff", border: "1px solid #8f7548", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Timber Gridshell
-                      </button>
-                    </div>
-                  ) : null}
-                  {m.id === "acoustics-odeon" ? (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-concert-hall"
-                        onClick={() => { onClose(); onRunCommand?.("ConcertHall"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Concert Hall
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-acoustic-canopy"
-                        onClick={() => { onClose(); onRunCommand?.("AcousticCanopy"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Acoustic Canopy
-                      </button>
-                    </div>
-                  ) : null}
-                  {m.id === "urban-15min-city" ? (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-tod-masterplan"
-                        onClick={() => { onClose(); onRunCommand?.("TodMasterplan"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate TOD 15-Min Masterplan
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-transit-corridor"
-                        onClick={() => { onClose(); onRunCommand?.("TransitCorridor"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Transit Corridor
-                      </button>
-                    </div>
-                  ) : null}
-                  {m.id === "adaptive-facade-robotics" ? (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-kinetic-facade"
-                        onClick={() => { onClose(); onRunCommand?.("KineticOrigamiFacade"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Kinetic Origami Facade
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-timber-pavilion"
-                        onClick={() => { onClose(); onRunCommand?.("RoboticTimberPavilion"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Robotic Timber Pavilion
-                      </button>
-                    </div>
-                  ) : null}
-                  {m.id === "crowd-pedsim" ? (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-transit-concourse"
-                        onClick={() => { onClose(); onRunCommand?.("TransitConcourse"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Transit Concourse Hub
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-generate-stadium-bowl"
-                        onClick={() => { onClose(); onRunCommand?.("StadiumVomitory"); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        <Zap size={14} /> Generate Stadium Vomitory Bowl
-                      </button>
-                    </div>
-                  ) : null}
+                  )}
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
                   <button
@@ -467,6 +335,7 @@ export function PluginManagerModal({
             );
           })}
         </div>
+        </>}
       </div>
     </div>
   );

@@ -13,6 +13,7 @@ export function runMicroclimateCommand(
   enabled: boolean,
   optNum: (aliases: string[], fallback: number) => number,
   obstacles: TriMeshData[] = [],
+  reportData?: import("./sdk").PluginInvocation["report"],
 ): { meshes: TriMeshData[]; curves: CurveData[]; message: string; disabled: boolean } | null {
   if (typeof cmd !== "string") return null;
   const safeObstacles = Array.isArray(obstacles) ? obstacles.filter(Boolean) : [];
@@ -40,6 +41,9 @@ export function runMicroclimateCommand(
       latitude: optNum(["Latitude", "latitude"], 39.9),
       obstacles: safeObstacles,
     });
+    reportData?.({ rows: report.cellKwhM2.map((annualKwhM2, i) => ({
+      row: Math.floor(i / report.cols), column: i % report.cols, annualKwhM2,
+    })) });
     return {
       meshes: [report.heatmapMesh],
       curves: [],
@@ -64,6 +68,10 @@ export function runMicroclimateCommand(
     });
     const streamlines = generateWindStreamlines({ width, depth, windDirDeg, windSpeed, obstacles: safeObstacles });
     const { meanSpeedMs, venturiPeakMs, comfortRatio, eligibleCells, excludedCells, qualifyingCells } = report;
+    reportData?.({ rows: report.windSpeedsMs.map((speed, i) => ({
+      row: Math.floor(i / report.cols), column: i % report.cols, exterior: report.exteriorMask[i],
+      windSpeedMs: report.exteriorMask[i] ? speed : null,
+    })) });
     const grid = `WindCanyon: ${report.cols}x${report.rows} grid`;
     const metrics = meanSpeedMs === null || venturiPeakMs === null || comfortRatio === null
       ? `metrics unavailable: no exterior samples (${excludedCells} cells excluded).`
@@ -83,6 +91,8 @@ export function runMicroclimateCommand(
     latitude: optNum(["Latitude", "latitude"], 39.9),
     southStepRatio: optNum(["SouthStepRatio", "southStepRatio"], 0.45),
   });
+  reportData?.({ rows: [{ achievedFar: result.achievedFar, courtyardSunHours: result.courtyardSunHours,
+    annualPvYieldMwh: result.annualPvYieldMwh, meanSolarKwhM2: result.meanSolarKwhM2 }] });
   const pvYieldMwh = result.annualPvYieldMwh ?? result.pvYieldMwh;
   return {
     meshes: [result.mesh, result.heatmapMesh],

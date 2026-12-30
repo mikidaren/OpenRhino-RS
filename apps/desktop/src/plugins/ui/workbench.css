@@ -1,0 +1,17 @@
+.tomo-study { padding: 18px 22px 24px; font-size: 13px; line-height: 1.5; }
+.study-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.tomo-study :is(input, select, button), .plugin-tools :is(input, select, button) {
+  font: inherit; padding: 7px 11px; border: 1px solid #3e4958; border-radius: 5px; color: #dee7f6; background: #232c39;
+}
+.tomo-study button, .plugin-tools button { cursor: pointer; }
+.tomo-study button:hover, .plugin-tools button:hover { border-color: #95c5ff; }
+.tomo-study button[aria-pressed=true], .tomo-study .study-primary { color: #101923; background: #8cd4ce; }
+.tomo-study small, .tomo-study details { color: #aabace; }
+.tomo-study [role=alert] { color: #ffbda4; }
+.study-fields { display:grid; grid-template-columns: repeat(auto-fit,minmax(145px,1fr)); gap:14px; border:0; padding:0; margin:18px 0; }
+.study-fields :is(input, select) { display:block; box-sizing:border-box; width:100%; margin-top:4px; background:#121923; }
+.study-scroll { max-height: 260px; overflow:auto; margin-bottom:12px; }
+.tomo-study table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.tomo-study :is(th,td) { text-align:left; padding:6px 9px; border-bottom:1px solid #344050; overflow-wrap:anywhere; }
+.tomo-study th { background:#232c39; color:#9bb4cd; position:sticky; top:0; }
+.tomo-study summary { cursor:pointer; }
