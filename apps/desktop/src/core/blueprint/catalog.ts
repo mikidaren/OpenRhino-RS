@@ -178,6 +178,11 @@ export function buildCatalog(): NodeSpec[] {
       [inp("a", "Float", fv(0)), inp("b", "Float", fv(1))], [outp("result", "Float", fv(0))],
     ),
     spec(
+      "math.expression_scalar", "Scalar Expression", "Math", true,
+      "Exact scalar arithmetic with up to two declared variables; no text or list evaluation.",
+      [inp("v0", "Float"), inp("v1", "Float")], [outp("result", "Float")],
+    ),
+    spec(
       "math.pow", "Pow", "Math", true, "Pure node: base raised to the power exp.",
       [inp("base", "Float", fv(2)), inp("exp", "Float", fv(2))], [outp("result", "Float", fv(0))],
     ),

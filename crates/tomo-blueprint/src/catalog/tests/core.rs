@@ -4,7 +4,7 @@ use super::*;
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 272);
+        assert_eq!(catalog.len(), 273);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -23,6 +23,7 @@ use super::*;
             "math.mul",
             "math.div",
             "math.pow",
+            "math.expression_scalar",
             "math.lerp",
             "math.clamp",
             "math.remap",
@@ -232,6 +233,18 @@ use super::*;
     #[test]
     fn catalog_pin_shapes() {
         let catalog = node_catalog();
+
+        let expression = find(&catalog, "math.expression_scalar");
+        assert!(expression.is_pure);
+        assert_eq!(expression.category, NodeCategory::Math);
+        assert_eq!(
+            expression.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, &p.default_value)).collect::<Vec<_>>(),
+            vec![("v0", PinType::Float, &None), ("v1", PinType::Float, &None)],
+        );
+        assert_eq!(
+            expression.outputs.iter().map(|p| (p.id.as_str(), p.pin_type, &p.default_value)).collect::<Vec<_>>(),
+            vec![("result", PinType::Float, &None)],
+        );
 
         let event = find(&catalog, "event.on_build");
         assert_eq!(event.title, "Event BeginBuild");

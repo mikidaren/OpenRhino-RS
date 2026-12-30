@@ -190,6 +190,15 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![output("result", Float, f(0.0))],
         ),
         spec(
+            "math.expression_scalar",
+            "Scalar Expression",
+            Math,
+            true,
+            "Exact scalar arithmetic with up to two declared variables; no text or list evaluation.",
+            vec![input("v0", Float, None), input("v1", Float, None)],
+            vec![output("result", Float, None)],
+        ),
+        spec(
             "math.pow",
             "Pow",
             Math,

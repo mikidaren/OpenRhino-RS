@@ -25,6 +25,9 @@ use crate::types::{NodeSpec, PinValue};
 /// The original Grasshopper name and nickname are preserved in the
 /// node label and in the `gh_name` / `gh_nickname` params.
 pub const FALLBACK_KIND: &str = "gh.fallback";
+const STOCK_EXPRESSION_GUID: &str = "9df5e896-552d-4c8c-b9ca-4fc147ffa022";
+const STOCK_EVALUATE_GUID: &str = "cc2b626f-6eff-4d08-9829-2877560693f4";
+const SCALAR_EXPRESSION_KIND: &str = "math.expression_scalar";
 const STOCK_NUMBER_GUID: &str = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
 const STOCK_PANEL_GUID: &str = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
 const STOCK_SERIES_GUID: &str = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
@@ -63,8 +66,10 @@ pub fn parse_ghx_str(xml: &str) -> Result<GhImportReport, String> {
     }
     let roots = parse_xml(xml)?;
     let mut chunks: Vec<Chunk> = Vec::new();
+    let mut wires = Vec::new();
     for root in &roots {
         collect_xml_chunks(root, &mut chunks);
+        collect_expression_wires(root, &mut wires);
     }
     let archive = Chunk {
         name: "Archive".to_string(),
@@ -73,7 +78,7 @@ pub fn parse_ghx_str(xml: &str) -> Result<GhImportReport, String> {
         items: Vec::new(),
         children: chunks,
     };
-    build_report(&archive, "ghx".to_string())
+    build_report(&archive, "ghx".to_string(), &wires)
 }
 
 /// Parse native raw-DEFLATE, gzip-wrapped or direct archives.
@@ -101,7 +106,7 @@ fn parse_gh_payload(payload: &[u8]) -> Result<GhImportReport, String> {
         return Ok(report);
     }
     let archive = parse_binary_archive(payload)?;
-    build_report(&archive, "gh".to_string())
+    build_report(&archive, "gh".to_string(), &[])
 }
 
 /// Import a `.gh` or `.ghx` file from disk, sniffing the content.
@@ -815,6 +820,36 @@ fn attr_value<'a>(node: &'a XmlNode, name: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+// Explicit XML compatibility wires in addition to native Source items.
+// Keep the same authored addresses as the desktop importer.
+#[derive(Debug, Clone)]
+struct RawExpressionWire {
+    source_guid: String,
+    target_guid: String,
+    source_index: Option<String>,
+    target_index: Option<String>,
+}
+
+fn collect_expression_wires(node: &XmlNode, out: &mut Vec<RawExpressionWire>) {
+    if matches!(node.tag.to_ascii_lowercase().as_str(), "wire" | "connection" | "link") {
+        let chunk = xml_to_chunk(node);
+        let field = |attrs: &[&str], items: &[&str]| attrs.iter().find_map(|name| attr_value(node, name))
+            .or_else(|| items.iter().find_map(|name| chunk.direct_item(name).map(|i| i.text.as_str()))).map(str::to_owned);
+        if let Some(target_guid) = field(&["To", "Target", "TargetGuid", "ToGuid", "Destination"], &["To", "Target", "TargetGuid", "ToGuid"]) {
+            out.push(RawExpressionWire {
+                target_guid,
+                source_guid: field(&["From", "Source", "SourceGuid", "FromGuid", "Origin"], &["From", "Source", "SourceGuid", "FromGuid"]).unwrap_or_default(),
+                source_index: field(&["SourceIndex", "FromIndex", "OutputIndex"], &["SourceIndex", "FromIndex"]),
+                target_index: field(&["TargetIndex", "ToIndex", "InputIndex"], &["TargetIndex", "ToIndex"]),
+            });
+        }
+        return;
+    }
+    for child in &node.children {
+        collect_expression_wires(child, out);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Binary GH_Archive reader
 // ---------------------------------------------------------------------------
@@ -1208,6 +1243,8 @@ fn parse_binary_archive(bytes: &[u8]) -> Result<Chunk, String> {
 struct RawSource {
     guid: String,
     source_index: Option<usize>,
+    invalid_endpoint: bool,
+    external: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1219,9 +1256,11 @@ struct RawParam {
     instance_guid: String,
     sources: Vec<RawSource>,
     declared_sources: Option<usize>,
+    embedded_source_count: usize,
     source_records: Vec<(String, Option<usize>, String)>,
     stock_divide_scalar: Option<Result<String, &'static str>>,
     persistent: Option<Chunk>,
+    has_scalar_transform: bool,
 }
 
 impl RawParam {
@@ -1252,6 +1291,8 @@ struct RawObject {
     outputs: Vec<RawParam>,
     slider: Option<SliderData>,
     panel_text: Option<String>,
+    expression_original: Option<serde_json::Value>,
+    expression_external_wires: Vec<RawExpressionWire>,
     persistent: Option<Chunk>,
     has_live_source: bool,
     bool_value: Option<bool>,
@@ -1318,6 +1359,148 @@ fn stock_pin(guid: &str, index: usize) -> Option<&'static str> {
     else if same_guid(guid, STOCK_RANGE_GUID) { ["domain", "steps"].get(index).copied() }
     else if same_guid(guid, STOCK_MUL_GUID) { ["a", "b"].get(index).copied() }
     else { None }
+}
+
+fn is_gh_expression(guid: &str) -> bool {
+    same_guid(guid, STOCK_EXPRESSION_GUID) || same_guid(guid, STOCK_EVALUATE_GUID)
+}
+
+fn expression_literal(raw: &RawObject) -> Option<&str> {
+    raw.container_items.iter().find(|(k, _)| k.eq_ignore_ascii_case("Expression"))
+        .map(|(_, v)| v.as_str())
+}
+
+fn expression_param_name(p: &RawParam) -> &str {
+    if !p.nickname.trim().is_empty() { return p.nickname.trim(); }
+    let name = p.name.trim();
+    name.get(..9).filter(|head| head.eq_ignore_ascii_case("variable "))
+        .map_or(name, |_| name[9..].trim())
+}
+
+fn scalar_slot_literal(p: &RawParam) -> Option<f64> {
+    if !p.sources.is_empty() || p.declared_sources.unwrap_or(0) > 0 { return None; }
+    let tree = p.persistent.as_ref()?;
+    let values = number_values(tree)?;
+    let [value] = values.as_slice() else { return None; };
+    let datum = tree.children.first()?.children.first()?.items.first()?;
+    match datum.type_code {
+        Some(3 | 5 | 6) => Some(*value),
+        Some(4) => {
+            let original = datum.text.trim().parse::<i64>().ok()?;
+            ((*value as i128) == i128::from(original)).then_some(*value)
+        }
+        _ => None,
+    }
+}
+
+struct ScalarExpression<'a> {
+    slots: Vec<&'a str>,
+    stored: Vec<Option<f64>>,
+    used: [bool; 2],
+}
+
+fn scalar_expression(raw: &RawObject) -> Option<ScalarExpression<'_>> {
+    let literal = expression_literal(raw)?;
+    let [output] = raw.outputs.as_slice() else { return None; };
+    if output.archive_index != Some(0) || output.has_scalar_transform || raw.inputs.len() > 2 { return None; }
+    let mut guids = HashSet::new();
+    if !is_guid_like(&output.instance_guid) { return None; }
+    guids.insert(output.instance_guid.to_ascii_lowercase());
+    let slots: Vec<_> = raw.inputs.iter().map(expression_param_name).collect();
+    let valid_start = |c: u8| c.is_ascii_alphabetic() || c == b'_';
+    let valid_continue = |c: u8| valid_start(c) || c.is_ascii_digit();
+    if raw.inputs.iter().enumerate().any(|(i, p)| {
+        let mut bytes = slots[i].bytes();
+        p.archive_index != Some(i) || !is_guid_like(&p.instance_guid) ||
+            !guids.insert(p.instance_guid.to_ascii_lowercase()) ||
+            !bytes.next().is_some_and(valid_start) || !bytes.all(valid_continue) ||
+            slots[..i].iter().any(|name| name.eq_ignore_ascii_case(slots[i]))
+    }) { return None; }
+    // Classify tokens; only the real shared evaluator owns precedence,
+    // syntax and numeric execution. Do not run formulae with guessed values.
+    let mut used = [false; 2];
+    let bytes = literal.as_bytes();
+    let mut pos = 0;
+    while let Some(&c) = bytes.get(pos) {
+        match c {
+            b'0'..=b'9' | b'.' => {
+                let from = pos;
+                while bytes.get(pos).is_some_and(u8::is_ascii_digit) { pos += 1; }
+                if bytes.get(pos) == Some(&b'.') {
+                    pos += 1;
+                    while bytes.get(pos).is_some_and(u8::is_ascii_digit) { pos += 1; }
+                }
+                if matches!(bytes.get(pos), Some(b'e' | b'E')) {
+                    pos += 1;
+                    if matches!(bytes.get(pos), Some(b'+' | b'-')) { pos += 1; }
+                    while bytes.get(pos).is_some_and(u8::is_ascii_digit) { pos += 1; }
+                }
+                literal[from..pos].parse::<f64>().ok()?;
+            }
+            c if valid_start(c) => {
+                let from = pos;
+                pos += 1;
+                while bytes.get(pos).is_some_and(|&c| valid_continue(c)) { pos += 1; }
+                let slot = slots.iter().position(|s| s.eq_ignore_ascii_case(&literal[from..pos]))?;
+                if literal[pos..].trim_start().starts_with('(') { return None; }
+                used[slot] = true;
+            }
+            b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')' | b' ' | b'\t' | b'\r' | b'\n' => pos += 1,
+            _ => return None,
+        }
+    }
+    if literal.trim().is_empty() { return None; }
+    let stored: Vec<_> = raw.inputs.iter().map(scalar_slot_literal).collect();
+    for (i, p) in raw.inputs.iter().enumerate() {
+        if used[i] && (p.has_scalar_transform
+            || (p.sources.is_empty() && p.declared_sources.unwrap_or(0) == 0 && stored[i].is_none())) {
+            return None;
+        }
+    }
+    Some(ScalarExpression { slots, stored, used })
+}
+
+fn archive_guid(text: &str) -> String {
+    text.trim().trim_matches(['{', '}']).to_ascii_lowercase()
+}
+
+fn add_explicit_numeric_wires(raw: &mut RawObject, external: &HashMap<String, Vec<&RawExpressionWire>>) {
+    let is_panel = same_guid(&raw.guid, STOCK_PANEL_GUID);
+    let parameter = is_panel || same_guid(&raw.guid, STOCK_NUMBER_GUID);
+    if !parameter && raw.expression_original.is_none() { return; }
+    let object = archive_guid(&raw.instance_guid);
+    let mut keep = Vec::new();
+    let empty = Vec::new();
+    let object_rows = external.get(&object).unwrap_or(&empty);
+    if parameter && raw.inputs.is_empty() && !object_rows.is_empty() {
+        // Standalone Number and Panel store their only input on Container.
+        let name = if is_panel { "Panel" } else { "Number" };
+        raw.inputs.push(RawParam { archive_index: Some(0), name: name.into(),
+            instance_guid: raw.instance_guid.clone(), ..RawParam::default() });
+    }
+    let count = raw.inputs.len();
+    for (i, input) in raw.inputs.iter_mut().enumerate() {
+        let port = archive_guid(&input.instance_guid);
+        let slot = input.slot(i);
+        let port_rows = if port == object { &empty } else { external.get(&port).unwrap_or(&empty) };
+        for (row, via_port) in port_rows.iter().map(|row| (*row, true)).chain(object_rows.iter().filter_map(|row| {
+            let index = row.target_index.as_deref().map(str::trim).and_then(|n| n.parse::<usize>().ok());
+            let unindexed = row.target_index.is_none() && count == 1;
+            (index == Some(slot) || unindexed).then_some((*row, false))
+        })) {
+            let index = row.target_index.as_deref().map(str::trim).and_then(|n| n.parse::<usize>().ok());
+            let source_index = row.source_index.as_deref().map(str::trim).and_then(|n| n.parse::<usize>().ok());
+            input.sources.push(RawSource {
+                guid: row.source_guid.clone(), source_index, external: true,
+                invalid_endpoint: (via_port && row.target_index.is_some() && index != Some(slot))
+                    || (row.source_index.is_some() && source_index.is_none()),
+            });
+        }
+        if port != object { keep.extend(port_rows.iter().map(|row| (**row).clone())); }
+    }
+    keep.extend(object_rows.iter().map(|row| (**row).clone()));
+    if parameter && !keep.is_empty() { raw.has_live_source = true; }
+    raw.expression_external_wires = keep;
 }
 
 fn normalize_key(text: &str) -> String {
@@ -1397,6 +1580,11 @@ fn parse_bool_text(text: &str) -> Option<bool> {
 
 fn parse_float_text(text: &str) -> Option<f64> {
     text.trim().parse::<f64>().ok()
+}
+
+fn panel_float(text: &str) -> Option<f64> {
+    if text.contains(['\r', '\n']) { return None; }
+    parse_float_text(text).filter(|value| value.is_finite())
 }
 
 fn extract_pivot(obj: &Chunk, index: usize) -> [f64; 2] {
@@ -1497,7 +1685,7 @@ fn stock_divide_scalar(param: &Chunk) -> Option<Result<String, &'static str>> {
     }
 }
 
-fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> {
+fn extract_params(obj: &Chunk, side: &str, stock_divide: bool, panel_input: bool) -> Vec<RawParam> {
     let mut parts: Vec<&Chunk> = Vec::new();
     if let Some(container) = find_chunk(obj, side) {
         parts.extend(container.children.iter().filter(|child| matches!(
@@ -1511,6 +1699,10 @@ fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> 
             .find(|c| c.name.eq_ignore_ascii_case("ParameterData"))
             .unwrap_or(container);
         parts.extend(params.children.iter().filter(|c| names.iter().any(|n| c.name.eq_ignore_ascii_case(n))));
+        if panel_input && parts.is_empty() && container.direct_item("Source").is_some() {
+            // Stock Panel's implicit port lives directly on Container.
+            parts.push(container);
+        }
     }
     parts.sort_by_key(|c| c.index.unwrap_or(i32::MAX));
     let mut params = Vec::new();
@@ -1527,17 +1719,9 @@ fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> 
         collect_items(child, "SourceIndex", &mut index_items);
         let mut sources = Vec::new();
         for (i, sitem) in source_items.iter().enumerate() {
-            let mut source_index: Option<usize> = None;
-            if let Some(sidx) = sitem.index {
-                if let Some(found) = index_items.iter().find(|it| it.index == Some(sidx)) {
-                    source_index = found.text.trim().parse::<usize>().ok();
-                }
-            }
-            if source_index.is_none() {
-                if let Some(found) = index_items.get(i) {
-                    source_index = found.text.trim().parse::<usize>().ok();
-                }
-            }
+            let index_item = sitem.index.and_then(|sidx| index_items.iter().find(|it| it.index == Some(sidx)).copied())
+                .or_else(|| index_items.get(i).copied().filter(|item| sitem.index.is_none() || item.index.is_none()));
+            let source_index = index_item.and_then(|item| item.text.trim().parse::<usize>().ok());
             for token in sitem
                 .text
                 .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
@@ -1546,6 +1730,8 @@ fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> 
                 sources.push(RawSource {
                     guid: token.trim().to_string(),
                     source_index,
+                    invalid_endpoint: index_item.is_some() && source_index.is_none(),
+                    external: false,
                 });
             }
         }
@@ -1558,16 +1744,26 @@ fn extract_params(obj: &Chunk, side: &str, stock_divide: bool) -> Vec<RawParam> 
         let stock_divide_scalar = if stock_divide && matches!(
             stock_divide_input(&name, &nickname, archive_index.unwrap_or(params.len())), Some("count" | "gh_divide_kinks")
         ) { stock_divide_scalar(child) } else { None };
+        let has_scalar_transform = child.items.iter().any(|item| {
+            match normalize_key(&item.name).as_str() {
+                "datamapping" | "mapping" => !matches!(normalize_key(&item.text).as_str(), "" | "0" | "none"),
+                "expression" => !item.text.trim().is_empty(),
+                "reverse" | "simplify" | "flatten" | "graft" => parse_bool_text(&item.text) == Some(true),
+                _ => false,
+            }
+        });
         params.push(RawParam {
             archive_index,
             name,
             nickname,
             instance_guid,
+            embedded_source_count: sources.len(),
             sources,
             declared_sources,
             source_records,
             stock_divide_scalar,
             persistent: find_chunk(child, "PersistentData").cloned(),
+            has_scalar_transform,
         });
     }
     params
@@ -1692,6 +1888,8 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         .map(|i| (i.name.clone(), i.text.clone()))
         .collect();
     let stock_divide = stock_divide_guid(&guid);
+    let stock_panel = same_guid(&guid, STOCK_PANEL_GUID);
+    let expression_original = is_gh_expression(&guid).then(|| chunk_archive(obj));
     RawObject {
         index,
         name: if name.is_empty() {
@@ -1703,10 +1901,12 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         guid,
         instance_guid,
         pivot: extract_pivot(obj, index),
-        inputs: extract_params(obj, "Inputs", stock_divide),
-        outputs: extract_params(obj, "Outputs", false),
+        inputs: extract_params(obj, "Inputs", stock_divide, stock_panel),
+        outputs: extract_params(obj, "Outputs", false, false),
         slider,
         panel_text,
+        expression_original,
+        expression_external_wires: Vec::new(),
         persistent: container.children.iter().find(|c| c.name.eq_ignore_ascii_case("PersistentData")).cloned(),
         has_live_source: container.direct_item("Source").is_some()
             || container.direct_item("SourceCount").and_then(|i| i.text.trim().parse::<usize>().ok()).is_some_and(|n| n > 0),
@@ -2133,7 +2333,7 @@ fn snake_key(name: &str) -> String {
     out.trim_matches('_').to_string()
 }
 
-fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport, String> {
+fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExpressionWire]) -> Result<GhImportReport, String> {
     let mut warnings: Vec<String> = Vec::new();
 
     // Locate the DefinitionObjects chunk; fall back to any Object chunks.
@@ -2160,8 +2360,13 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
     let mut built: Vec<BuiltNode> = Vec::new();
     let mut used_ids: HashSet<String> = HashSet::new();
 
+    let mut expression_wires = HashMap::<String, Vec<&RawExpressionWire>>::new();
+    for wire in external_wires {
+        expression_wires.entry(archive_guid(&wire.target_guid)).or_default().push(wire);
+    }
     for (i, obj_chunk) in objects.iter().enumerate() {
-        let raw = extract_raw_object(obj_chunk, i);
+        let mut raw = extract_raw_object(obj_chunk, i);
+        add_explicit_numeric_wires(&mut raw, &expression_wires);
         let norm = normalize_key(&raw.name);
         if norm == "group" {
             groups_imported += 1;
@@ -2179,12 +2384,19 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
         let panel = if same_guid(&raw.guid, STOCK_PANEL_GUID) && !raw.has_live_source && raw.persistent.is_none() {
             raw.panel_text.as_deref()
         } else { None };
-        let (kind, mapped): (String, bool) = if let Some(values) = &literal {
+        let (kind, mapped): (String, bool) = if is_gh_expression(&raw.guid) {
+            if same_guid(&raw.guid, STOCK_EXPRESSION_GUID) && catalog.contains_key(SCALAR_EXPRESSION_KIND)
+                && scalar_expression(&raw).is_some() {
+                (SCALAR_EXPRESSION_KIND.to_string(), true)
+            } else {
+                (FALLBACK_KIND.to_string(), false)
+            }
+        } else if let Some(values) = &literal {
             let kind = if values.len() == 1 { "input.float_literal" } else { "input.float_list" };
             (kind.to_string(), true)
         } else if panel.and_then(explicit_panel_domain).is_some() {
             ("math.construct_domain".to_string(), true)
-        } else if panel.and_then(parse_float_text).is_some_and(|v| v.is_finite()) {
+        } else if panel.and_then(panel_float).is_some() {
             ("input.float_literal".to_string(), true)
         } else if same_guid(&raw.guid, STOCK_RANGE_GUID) {
             ("list.domain_range".to_string(), true)
@@ -2305,11 +2517,20 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
         if same_guid(&from_node.raw.guid, STOCK_SERIES_GUID) || same_guid(&from_node.raw.guid, STOCK_RANGE_GUID) {
             return (param_index == 0).then(|| "values".to_string());
         }
+        if from_node.kind == SCALAR_EXPRESSION_KIND {
+            return (param_index == 0).then(|| "result".to_string());
+        }
         if same_guid(&from_node.raw.guid, STOCK_MUL_GUID) {
             return (param_index == 0).then(|| "result".to_string());
         }
         Some(if from_node.kind == FALLBACK_KIND {
-            let key = snake_key(param_name);
+            let key = if !from_node.raw.expression_external_wires.is_empty() && same_guid(&from_node.raw.guid, STOCK_PANEL_GUID) {
+                "panel".into()
+            } else if !from_node.raw.expression_external_wires.is_empty() && same_guid(&from_node.raw.guid, STOCK_NUMBER_GUID) {
+                "number".into()
+            } else {
+                snake_key(param_name)
+            };
             if key.is_empty() { "output".to_string() } else { key }
         } else if let Some(spec) = catalog.get(&from_node.kind) {
             let pins = output_pin_ids(spec);
@@ -2320,12 +2541,20 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
     };
 
     for (ti, target) in built.iter().enumerate() {
+        let expression = if target.kind == SCALAR_EXPRESSION_KIND {
+            scalar_expression(&target.raw)
+        } else { None };
         for (position, param) in target.raw.inputs.iter().enumerate() {
             let pi = param.slot(position);
             // Stock numeric nodes have scalar inputs. If an authored live
             // source is missing, the node must not evaluate using defaults.
-            let stock_scalar = stock_pin(&target.raw.guid, pi).is_some();
-            if stock_scalar && param.declared_sources.is_some_and(|n| n > param.sources.len()) {
+            let expression_pin = if target.kind == SCALAR_EXPRESSION_KIND {
+                ["v0", "v1"].get(pi).copied()
+            } else { None };
+            let expression_needs_source = expression.as_ref()
+                .and_then(|expr| expr.used.get(pi)).copied().unwrap_or(false);
+            let stock_scalar = stock_pin(&target.raw.guid, pi).is_some() || expression_needs_source;
+            if stock_scalar && param.declared_sources.is_some_and(|n| n > param.embedded_source_count) {
                 unresolved_stock_inputs.insert(ti);
                 warnings.push(format!("Grasshopper {} input {pi} declares missing sources", target.raw.name));
             }
@@ -2333,7 +2562,7 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
             // Downstream pin resolution (once per input parameter).
             let to_pin: Option<String> = if stock_divide_guid(&target.raw.guid) {
                 stock_divide_input(&param.name, &param.nickname, pi).map(str::to_owned)
-            } else if let Some(pin) = stock_pin(&target.raw.guid, pi) {
+            } else if let Some(pin) = expression_pin.or_else(|| stock_pin(&target.raw.guid, pi)) {
                 Some(pin.to_string())
             } else if target.kind == FALLBACK_KIND {
                 let key = snake_key(&param.name);
@@ -2356,12 +2585,9 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                 }
             };
 
+            let mut expression_sources = HashSet::new();
             for source in &param.sources {
-                let guid_key = source
-                    .guid
-                    .trim()
-                    .trim_matches(|c| c == '{' || c == '}')
-                    .to_ascii_lowercase();
+                let guid_key = archive_guid(&source.guid);
                 let resolved: Option<(usize, usize, String, String)> =
                     if let Some(&(bi, oi)) = param_by_instance.get(&guid_key) {
                         let p = &built[bi].raw.outputs[oi];
@@ -2373,7 +2599,10 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                         ))
                     } else if let Some(&bi) = comp_by_instance.get(&guid_key) {
                         let outs = &built[bi].raw.outputs;
-                        let oi = source.source_index.unwrap_or(0);
+                        let oi = source.source_index.unwrap_or_else(|| match (expression_pin, outs.as_slice()) {
+                            (Some(_), [only]) => only.slot(0),
+                            _ => 0,
+                        });
                         let (pname, pnick) = outs
                             .iter().enumerate().find(|(position, p)| p.slot(*position) == oi)
                             .map(|(_, p)| (p.name.clone(), p.nickname.clone()))
@@ -2386,7 +2615,10 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                                 .eq(&guid_key)
                     }) {
                         let outs = &built[bi].raw.outputs;
-                        let oi = source.source_index.unwrap_or(0);
+                        let oi = source.source_index.unwrap_or_else(|| match (expression_pin, outs.as_slice()) {
+                            (Some(_), [only]) => only.slot(0),
+                            _ => 0,
+                        });
                         let (pname, pnick) = outs
                             .iter().enumerate().find(|(position, p)| p.slot(*position) == oi)
                             .map(|(_, p)| (p.name.clone(), p.nickname.clone()))
@@ -2396,6 +2628,18 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                         None
                     };
 
+                let resolved = if expression_pin.is_some() || source.external {
+                    resolved.filter(|(fi, oi, _, _)| {
+                        if source.invalid_endpoint { return false; }
+                        let outputs = &built[*fi].raw.outputs;
+                        if let Some(&(_, index)) = param_by_instance.get(&guid_key) {
+                            return source.source_index.is_none_or(|s| s == outputs[index].slot(index));
+                        }
+                        if outputs.is_empty() { return *oi == 0; }
+                        if source.source_index.is_none() && outputs.len() != 1 { return false; }
+                        outputs.iter().enumerate().any(|(i, p)| p.slot(i) == *oi)
+                    })
+                } else { resolved };
                 let Some((fi, foi, fname, fnick)) = resolved else {
                     if stock_scalar { unresolved_stock_inputs.insert(ti); }
                     warnings.push(format!(
@@ -2423,6 +2667,12 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
                     warnings.push(format!("Unrecognized Grasshopper source port {foi} '{fname}' ({fnick}); wire skipped"));
                     continue;
                 };
+                if expression_needs_source {
+                    expression_sources.insert((fi, foi));
+                    if expression_sources.len() > 1 {
+                        unresolved_stock_inputs.insert(ti);
+                    }
+                }
                 let key = (
                     built[fi].node_id.clone(),
                     from_pin.clone(),
@@ -2515,7 +2765,11 @@ fn build_report(archive: &Chunk, source_format: String) -> Result<GhImportReport
         let mut params = built_params(&node.kind, &node.raw);
         let kind = if blocked {
             params.insert("gh_unresolved_live_input".into(), PinValue::String(node.kind.clone()));
-            FALLBACK_KIND.to_string()
+            if node.raw.expression_original.is_some() { "gh.unmapped".to_string() }
+            else { FALLBACK_KIND.to_string() }
+        } else if !node.mapped && node.raw.expression_original.is_some() {
+            // Same marker as the shared runtime's imported-expression guard.
+            "gh.unmapped".to_string()
         } else {
             node.kind.clone()
         };
@@ -2672,6 +2926,27 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
             params.insert(key, PinValue::String(item_val.clone()));
         }
     }
+    if !raw.expression_external_wires.is_empty() {
+        let key = if raw.expression_original.is_some() { "gh_expression_external_wires" } else { "gh_external_source_ports" };
+        params.insert(key.into(), PinValue::String(serde_json::Value::Array(raw.expression_external_wires.iter().map(|wire| serde_json::json!({
+            "sourceGuid": wire.source_guid, "sourceIndex": wire.source_index,
+            "targetGuid": wire.target_guid, "targetIndex": wire.target_index,
+        })).collect()).to_string()));
+    }
+    if let Some(original) = &raw.expression_original {
+        params.insert("gh_expression_original".into(), PinValue::String(original.to_string()));
+        if let Some(literal) = expression_literal(raw) {
+            params.insert("expression".into(), PinValue::String(literal.to_string()));
+        }
+        if kind == SCALAR_EXPRESSION_KIND {
+            if let Some(ScalarExpression { slots, stored, .. }) = scalar_expression(raw) {
+                params.insert("variable_slots".into(), PinValue::String(serde_json::json!(slots).to_string()));
+                for (i, value) in stored.into_iter().enumerate() {
+                    if let Some(value) = value { params.insert(format!("v{i}"), PinValue::Float(value)); }
+                }
+            }
+        }
+    }
     if same_guid(&raw.guid, STOCK_NUMBER_GUID) {
         if let Some(tree) = &raw.persistent {
             params.insert("gh_number_persistent".into(), PinValue::String(chunk_archive(tree).to_string()));
@@ -2690,7 +2965,7 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
         if let Some(text) = &raw.panel_text {
             params.insert("user_text".into(), PinValue::String(text.clone()));
             if kind == "input.float_literal" {
-                if let Some(v) = parse_float_text(text) {
+                if let Some(v) = panel_float(text) {
                     params.insert("value".into(), PinValue::Float(v));
                 }
             } else if kind == "math.construct_domain" {
@@ -3132,6 +3407,185 @@ mod tests {
         assert_eq!(a.params["value"], PinValue::Float(-2.5));
         assert!(report.graph.wires.iter().any(|w| w.from_node == SLIDER_GUID && w.to_node == ADD_GUID && w.to_pin == "a"));
         assert!(report.graph.wires.iter().any(|w| w.from_node == BOX_GUID && w.to_node == ADD_GUID && w.to_pin == "b"));
+    }
+
+    #[test]
+    fn stock_expression_maps_ordered_scalar_slots_and_keeps_opaque_dialects_nonexecuting() {
+        let object = |guid: &str, formula: &str| format!(r#"<chunk name="Object">
+          <item name="GUID">{guid}</item><chunk name="Container"><item name="Name">Expression</item>
+          <item name="InstanceGuid">{ADD_GUID}</item><item name="Expression">{formula}</item>
+          <chunk name="ParameterData"><chunk name="InputParam" index="1"><item name="Name">Variable h</item>
+            <item name="InstanceGuid">aaaaaaaa-1111-1111-1111-111111111111</item>
+            <chunk name="PersistentData"><chunk name="Branch"><chunk name="Item" index="0">
+              <item name="number" type_code="6">4.25</item>
+            </chunk></chunk></chunk></chunk>
+          <chunk name="InputParam" index="0"><item name="NickName">x</item>
+            <item name="InstanceGuid">aaaaaaaa-2222-2222-2222-222222222222</item>
+            <item name="SourceCount">1</item><item name="Source" index="0">{SLIDER_GUID}</item></chunk>
+          <chunk name="OutputParam" index="0"><item name="Name">Result</item>
+            <item name="InstanceGuid">aaaaaaaa-3333-3333-3333-333333333333</item></chunk></chunk>
+          </chunk></chunk>"#);
+        let contents = |guid, formula| ghx_with(&(slider_object() + &object(guid, formula)));
+        let positive = parse_ghx_str(&contents(STOCK_EXPRESSION_GUID, "  h - 2e-1*x  ")).unwrap();
+        let node = node_by_kind(&positive, SCALAR_EXPRESSION_KIND);
+        assert_eq!(node.params["expression"], PinValue::String("  h - 2e-1*x  ".into()));
+        assert_eq!(node.params["variable_slots"], PinValue::String("[\"x\",\"h\"]".into()));
+        assert_eq!(node.params["v1"], PinValue::Float(4.25));
+        assert!(!node.params.contains_key("v0"));
+        assert!(positive.graph.wires.iter().any(|w| w.from_node == SLIDER_GUID && w.to_node == ADD_GUID && w.to_pin == "v0"));
+        for (guid, text) in [(STOCK_EXPRESSION_GUID, "Format(&quot;{0}&quot;,x)"), (STOCK_EVALUATE_GUID, "x + h")] {
+            let sink = box_object_with_height_source()
+                .replace(ADD_GUID, BOX_GUID)
+                .replace(SLIDER_GUID, "aaaaaaaa-3333-3333-3333-333333333333");
+            let mut authored = slider_object() + &object(guid, text);
+            authored.push_str(&sink);
+            let report = parse_ghx_str(&ghx_with(&authored)).unwrap();
+            let node = node_by_kind(&report, "gh.unmapped");
+            assert!(node.params.contains_key("gh_expression_original"));
+            assert!(!node.params.contains_key("variable_slots"));
+            assert!(report.graph.wires.iter().any(|w| w.from_node == ADD_GUID && w.to_node == BOX_GUID && w.to_pin == "height"));
+            let result = crate::evaluate_graph(&report.graph);
+            assert!(result.meshes.is_empty() && result.nurbs_solids.is_empty());
+            assert!(result.diagnostics.iter().any(|d| d.node_id.as_deref() == Some(ADD_GUID)
+                && d.message.contains("preserved but cannot be evaluated")));
+        }
+    }
+
+    #[test]
+    fn explicit_live_numeric_parameters_do_not_feed_their_dormant_value_to_expression() {
+        use crate::evaluator::brep_v2_bridge::evaluate_exact_node;
+        use tomo_nurbs::brep::v2::BodyId;
+        const PARAM: &str = "aaaaaaaa-1111-1111-1111-111111111111";
+        const X: &str = "aaaaaaaa-2222-2222-2222-222222222222";
+        const OUT: &str = "aaaaaaaa-3333-3333-3333-333333333333";
+        const MISSING: &str = "aaaaaaaa-4444-4444-4444-444444444444";
+        let expression = format!(r#"<chunk name="Object"><item name="GUID">{STOCK_EXPRESSION_GUID}</item>
+          <chunk name="Container"><item name="Name">Expression</item><item name="InstanceGuid">{ADD_GUID}</item>
+          <item name="Expression">x+x</item><chunk name="ParameterData">
+          <chunk name="InputParam" index="0"><item name="Name">x</item><item name="InstanceGuid">{X}</item>
+          <item name="Source">{PARAM}</item></chunk>
+          <chunk name="OutputParam" index="0"><item name="Name">Result</item><item name="InstanceGuid">{OUT}</item></chunk>
+          </chunk></chunk></chunk>"#);
+        let box_node = box_object_with_height_source().replace(ADD_GUID, BOX_GUID).replace(SLIDER_GUID, OUT);
+        for (guid, name, dormant) in [
+            (STOCK_PANEL_GUID, "Panel", r#"<item name="UserText">22</item>"#),
+            (STOCK_NUMBER_GUID, "Number", r#"<chunk name="PersistentData"><chunk name="Branch">
+              <chunk name="Item" index="0"><item name="number" type_code="6">3.5</item></chunk></chunk></chunk>"#),
+        ] {
+            let object = format!(r#"<chunk name="Object"><item name="GUID">{guid}</item><chunk name="Container">
+                <item name="Name">{name}</item><item name="InstanceGuid">{PARAM}</item>{dormant}</chunk></chunk>"#);
+            let body = slider_object() + &object + &expression + &box_node;
+            let control = parse_ghx_str(&ghx_with(&body)).unwrap();
+            assert_eq!(control.graph.node(PARAM).unwrap().kind, "input.float_literal");
+            assert!(evaluate_exact_node(&control.graph, BOX_GUID, BodyId("check".into())).is_ok());
+            for (source, index, expected_wire) in [(SLIDER_GUID, 0, true), (MISSING, 0, false), (SLIDER_GUID, 4, false)] {
+                let run = parse_ghx_str(&format!(r#"<Archive><chunk name="DefinitionObjects">{body}</chunk>
+                    <Wire From="{source}" To="{PARAM}" FromIndex="{index}"/></Archive>"#)).unwrap();
+                let node = run.graph.node(PARAM).unwrap();
+                assert_eq!(node.kind, FALLBACK_KIND);
+                assert!(!matches!(node.params.get("value"), Some(PinValue::Float(_))));
+                assert!(node.params["gh_external_source_ports"].as_str().unwrap().contains(source));
+                let incoming = run.graph.wires.iter().find(|wire| wire.to_node == PARAM);
+                let port = if name == "Panel" { "panel" } else { "number" };
+                assert_eq!(incoming.map(|wire| (wire.from_node.as_str(), wire.to_pin.as_str())),
+                    expected_wire.then_some((SLIDER_GUID, port)));
+                assert!(run.graph.wires.iter().any(|wire| wire.from_node == PARAM && wire.from_pin == port &&
+                    wire.to_node == ADD_GUID && wire.to_pin == "v0"));
+                assert!(evaluate_exact_node(&run.graph, BOX_GUID, BodyId("check".into())).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn native_numeric_panel_preserves_real_multiline_text_without_coercion() {
+        for (text, expected) in [("  +2.50e-1  ", Some(0.25)), ("3\n", None), ("1\r\n2", None), ("1\n2", None)] {
+            let panel = format!(r#"<chunk name="Object"><item name="GUID">{STOCK_PANEL_GUID}</item>
+                <chunk name="Container"><item name="Name">Panel</item><item name="InstanceGuid">{SLIDER_GUID}</item>
+                <item name="UserText"><![CDATA[{text}]]></item></chunk></chunk>"#);
+            let imported = parse_ghx_str(&ghx_with(&panel)).unwrap();
+            let node = imported.graph.node(SLIDER_GUID).unwrap();
+            assert_eq!(node.params["user_text"], PinValue::String(text.into()));
+            if let Some(value) = expected {
+                assert_eq!(node.kind, "input.float_literal");
+                assert_eq!(node.params["value"], PinValue::Float(value));
+            } else {
+                assert_eq!(node.kind, FALLBACK_KIND);
+                assert_eq!(node.params["value"], PinValue::String(text.into()));
+            }
+        }
+    }
+
+    #[test]
+    fn stock_expression_uses_authored_live_source_addresses_not_dormant_values() {
+        use crate::evaluator::brep_v2_bridge::evaluate_exact_node;
+        use tomo_nurbs::brep::v2::BodyId;
+        const X: &str = "aaaaaaaa-1111-1111-1111-111111111111";
+        const Y: &str = "aaaaaaaa-2222-2222-2222-222222222222";
+        const OUT: &str = "aaaaaaaa-3333-3333-3333-333333333333";
+        const MISSING: &str = "aaaaaaaa-4444-4444-4444-444444444444";
+        let dormant = r#"<chunk name="PersistentData"><chunk name="Branch"><chunk name="Item" index="0">
+            <item name="number" type_code="6">3.5</item></chunk></chunk></chunk>"#;
+        let build = |input: &str, wires: &str| {
+            let expression = format!(r#"<chunk name="Object"><item name="GUID">{STOCK_EXPRESSION_GUID}</item>
+              <chunk name="Container"><item name="Name">Expression</item><item name="InstanceGuid">{ADD_GUID}</item>
+              <item name="Expression">x+x</item><chunk name="ParameterData">
+              <chunk name="InputParam" index="0"><item name="Name">x</item><item name="InstanceGuid">{X}</item>
+              {dormant}{input}</chunk>
+              <chunk name="InputParam" index="1"><item name="Name">y</item><item name="InstanceGuid">{Y}</item></chunk>
+              <chunk name="OutputParam" index="0"><item name="Name">Result</item><item name="InstanceGuid">{OUT}</item></chunk>
+              </chunk></chunk></chunk>"#);
+            let objects = slider_object() + &expression;
+            parse_ghx_str(&format!(r#"<Archive><chunk name="DefinitionObjects">{objects}</chunk>{wires}</Archive>"#)).unwrap()
+        };
+        let live = format!(r#"<Wire From="{SLIDER_GUID}" To="{X}" FromIndex="0"/>"#);
+        let good = format!(r#"<item name="Source" index="0">{SLIDER_GUID}</item><item name="SourceIndex" index="0">0</item>"#);
+        let missing = format!(r#"<Wire From="{MISSING}" To="{X}" FromIndex="0"/>"#);
+        let unused = format!(r#"<Wire From="{MISSING}" To="{Y}" FromIndex="4"/>"#);
+        let target_conflict = format!(r#"<Wire From="{SLIDER_GUID}" To="{X}" ToIndex="1"/>"#);
+        let wrong_global = format!(r#"<Wire From="{SLIDER_GUID}" To="{X}" FromIndex="4"/>"#);
+        let wrong_embedded = good.replace("index=\"0\">0</item>", "index=\"0\">4</item>");
+        let unresolved_embedded = good.replace(SLIDER_GUID, MISSING);
+        let center = |mut graph: BlueprintGraph| {
+            for (node, kind, params) in [
+                ("check:point", "math.make_vec3", HashMap::new()),
+                ("check:sphere", "solid.sphere", HashMap::from([("radius".to_string(), PinValue::Float(1.0))])),
+            ] {
+                graph.nodes.push(NodeInstance { id: node.into(), kind: kind.into(), params, position: [0.0; 2], label: None });
+            }
+            for (source, port, target, input) in [
+                (ADD_GUID, "result", "check:point", "x"), ("check:point", "vec", "check:sphere", "center"),
+            ] {
+                graph.wires.push(Wire { id: target.into(), from_node: source.into(), from_pin: port.into(),
+                    to_node: target.into(), to_pin: input.into() });
+            }
+            evaluate_exact_node(&graph, "check:sphere", BodyId("check:body".into())).map(|body| body.placement.frame().origin.x)
+        };
+        for (input, wires) in [("", live.as_str()), (good.as_str(), live.as_str()), (good.as_str(), unused.as_str())] {
+            let report = build(input, wires);
+            let node = report.graph.node(ADD_GUID).unwrap();
+            assert_eq!(node.kind, SCALAR_EXPRESSION_KIND);
+            assert!(!node.params.contains_key("v0"));
+            assert_eq!(report.graph.wires.iter().filter(|w| w.to_node == ADD_GUID && w.to_pin == "v0").count(), 1);
+            assert_eq!(center(report.graph).unwrap(), 15.0);
+        }
+        for (input, wires) in [("", missing.as_str()), ("", &(live.clone() + &missing)),
+            ("", wrong_global.as_str()), ("", target_conflict.as_str()), (wrong_embedded.as_str(), ""),
+            (unresolved_embedded.as_str(), "")]
+        {
+            let report = build(input, wires);
+            let node = report.graph.node(ADD_GUID).unwrap();
+            assert_eq!(node.kind, "gh.unmapped");
+            assert!(!node.params.contains_key("v0"));
+            assert!(node.params["gh_expression_original"].as_str().unwrap().contains("3.5"));
+            if !wires.is_empty() {
+                assert!(node.params["gh_expression_external_wires"].as_str().unwrap().contains(X));
+            }
+            if wires.contains(SLIDER_GUID) && wires.contains(MISSING) {
+                assert!(report.graph.wires.iter().any(|w| w.from_node == SLIDER_GUID && w.to_node == ADD_GUID));
+                assert!(node.params["gh_expression_external_wires"].as_str().unwrap().contains(MISSING));
+            }
+            assert!(center(report.graph).is_err());
+        }
     }
 
     // -- GHX / XML tests ----------------------------------------------------

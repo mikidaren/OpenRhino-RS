@@ -38,6 +38,16 @@ impl<'a> Evaluator<'a> {
             }
         };
 
+        if self.unavailable_expression_dependencies.contains(node_id) {
+            self.diagnose(Some(node_id), "error", "A Scalar Expression dependency is unavailable; this operation was skipped.".into());
+            // Output operations normally continue their exec chain. An
+            // independent later output must not be dropped along with this one.
+            if matches!(node.kind.as_str(), "output.viewport" | "output.nurbs_brep" | "output.curve_preview" | "output.export_step") {
+                self.follow_exec(&node.id, "exec");
+            }
+            return;
+        }
+
         let started = Instant::now();
         match node.kind.as_str() {
             "event.on_build" => {
