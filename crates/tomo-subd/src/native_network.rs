@@ -397,6 +397,8 @@ pub fn multipipe_network(
             "Enter a positive radius and at least four radial controls.",
         ));
     }
+    let count_error = || invalid("The MultiPipe output count is not representable.");
+    let radial = radial.div_ceil(2).checked_mul(2).ok_or_else(count_error)?;
     let (nodes, segments) = split_graph(paths)?;
     if segments.is_empty() {
         return Err(invalid("Choose a nondegenerate skeleton."));
@@ -407,12 +409,16 @@ pub fn multipipe_network(
         incident[b].push((i, a));
     }
     let branched = incident.iter().any(|a| a.len() > 2);
-    let radial = if branched {
-        2 * radial.div_ceil(2).max(3)
-    } else {
-        2 * radial.div_ceil(2)
-    };
+    let radial = if branched { radial.max(6) } else { radial };
+    let divisions = strut_divisions.max(1);
+    let per_level = segments.len().checked_mul(radial).ok_or_else(count_error)?;
+    let tube_faces = per_level.checked_mul(divisions).ok_or_else(count_error)?;
+    let inner_vertices = tube_faces - per_level;
     let mut mesh = SubDMesh::new("Native SubD MultiPipe");
+    mesh.faces.try_reserve_exact(tube_faces)
+        .map_err(|_| invalid("The MultiPipe faces cannot be allocated."))?;
+    mesh.vertices.try_reserve_exact(inner_vertices)
+        .map_err(|_| invalid("The MultiPipe vertices cannot be allocated."))?;
     let mut ends = BTreeMap::<(usize, usize), Vec<usize>>::new();
     for (node, adj) in incident.iter().enumerate() {
         let p = nodes[node];
@@ -482,7 +488,6 @@ pub fn multipipe_network(
             .remove(&(i, b))
             .ok_or_else(|| invalid("Missing tube end ring."))?;
         let (ca, cb) = (center(&mesh, &prev), center(&mesh, &last));
-        let divisions = strut_divisions.max(1);
         for j in 1..divisions {
             let t = j as f64 / divisions as f64;
             let next = ring(&mut mesh, ca + (cb - ca) * t, axis, radius, radial);
@@ -504,6 +509,21 @@ mod tests {
     use super::*;
     fn v(x: f64, y: f64, z: f64) -> Vec3 {
         Vec3::new(x, y, z)
+    }
+    #[test]
+    fn native_multipipe_reports_unrepresentable_counts_without_changing_welded_pipe() {
+        let paths = vec![vec![v(0., 0., 0.), v(4., 0., 0.)]];
+        for (radial, divisions) in [(usize::MAX, 1), (usize::MAX - 1, 1), (4, usize::MAX)] {
+            assert!(matches!(
+                multipipe_network(&paths, 0.25, radial, divisions, true),
+                Err(SubDError::InvalidParameter(_))
+            ));
+        }
+        let pipe = multipipe_network(&paths, 0.25, 5, 2, true).unwrap();
+        // Odd radial count is rounded up by the original capped-quad rule.
+        assert_eq!((pipe.vertex_count(), pipe.face_count()), (20, 18));
+        assert!(pipe.is_watertight());
+        validate_oriented(&pipe).unwrap();
     }
     #[test]
     fn pack4_network_y_and_x_real_quad_hubs() {

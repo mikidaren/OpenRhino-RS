@@ -56,6 +56,13 @@ fn push_unique(out: &mut Vec<usize>, index: usize) {
     }
 }
 
+fn check_face_vertices(mesh: &SubDMesh, face: &[usize]) -> SubDResult<()> {
+    match face.iter().copied().find(|&v| v >= mesh.vertices.len()) {
+        Some(v) => Err(SubDError::InvalidVertexIndex(v)),
+        None => Ok(()),
+    }
+}
+
 impl SubDMesh {
     // -- Creases ---------------------------------------------------------
 
@@ -295,8 +302,12 @@ impl SubDMesh {
                 let Some(other_b) = face_other_neighbour(&face, b, a) else {
                     continue;
                 };
-                let len_a = result.vertices[a].distance(result.vertices[other_a]);
-                let len_b = result.vertices[b].distance(result.vertices[other_b]);
+                let near_a = *result.vertices.get(other_a)
+                    .ok_or(SubDError::InvalidVertexIndex(other_a))?;
+                let near_b = *result.vertices.get(other_b)
+                    .ok_or(SubDError::InvalidVertexIndex(other_b))?;
+                let len_a = result.vertices[a].distance(near_a);
+                let len_b = result.vertices[b].distance(near_b);
                 let t_a = if len_a > 0.0 {
                     (width / len_a).clamp(0.02, 0.45)
                 } else {
@@ -308,10 +319,10 @@ impl SubDMesh {
                     0.0
                 };
                 let a_off = result.add_vertex(
-                    result.vertices[a].lerp(result.vertices[other_a], t_a),
+                    result.vertices[a].lerp(near_a, t_a),
                 );
                 let b_off = result.add_vertex(
-                    result.vertices[b].lerp(result.vertices[other_b], t_b),
+                    result.vertices[b].lerp(near_b, t_b),
                 );
                 patches.push(Patch {
                     face_index,
@@ -402,69 +413,69 @@ impl SubDMesh {
                 "bridge needs at least one segment".to_string(),
             ));
         }
-        let loop_a = self.faces[face_a].clone();
-        let loop_b = self.faces[face_b].clone();
+        let loop_a = &self.faces[face_a];
+        let loop_b = &self.faces[face_b];
         if loop_a.len() != loop_b.len() || loop_a.len() < 3 {
             return Err(SubDError::Unsupported(
                 "bridge faces must have the same vertex count (>= 3)".to_string(),
             ));
         }
+        check_face_vertices(self, loop_a)?;
+        check_face_vertices(self, loop_b)?;
         let n = loop_a.len();
+        let count_error = || SubDError::InvalidParameter("bridge output count is not representable".into());
+        let capacity_error = || SubDError::InvalidParameter("bridge output cannot be allocated".into());
+        let extra_faces = segments.checked_mul(n).ok_or_else(count_error)?;
+        let extra_vertices = (segments - 1).checked_mul(n).ok_or_else(count_error)?;
 
         // Best alignment of loop_b onto loop_a (rotation x reflection).
-        let mut best: Option<(f64, Vec<usize>)> = None;
+        let permute = |i, reversed, shift| {
+            let j = (i + shift) % n;
+            loop_b[if reversed { n - 1 - j } else { j }]
+        };
+        let score = |reversed, shift| {
+            loop_a.iter().enumerate().fold(0., |sum, (i, &a)| {
+                let d = self.vertices[a].distance(self.vertices[permute(i, reversed, shift)]);
+                sum + d * d
+            })
+        };
+        let mut best = (score(false, 0), false, 0);
         for reversed in [false, true] {
-            let mut base = loop_b.clone();
-            if reversed {
-                base.reverse();
-            }
-            for shift in 0..n {
-                let candidate: Vec<usize> =
-                    (0..n).map(|i| base[(shift + i) % n]).collect();
-                let mut score = 0.0_f64;
-                for i in 0..n {
-                    let d = self.vertices[loop_a[i]]
-                        .distance(self.vertices[candidate[i]]);
-                    score += d * d;
-                }
-                let replace = match &best {
-                    None => true,
-                    Some((best_score, _)) => score < *best_score,
-                };
-                if replace {
-                    best = Some((score, candidate));
+            for shift in usize::from(!reversed)..n {
+                let d = score(reversed, shift);
+                if d < best.0 {
+                    best = (d, reversed, shift);
                 }
             }
         }
-        let mapped_b = best.expect("candidate alignments exist").1;
 
         let mut result = self.clone();
-        let mut rings: Vec<Vec<usize>> = Vec::with_capacity(segments + 1);
-        rings.push(loop_a.clone());
-        for step in 1..segments {
-            let t = step as f64 / segments as f64;
-            let mut ring = Vec::with_capacity(n);
-            for i in 0..n {
-                let point = self.vertices[loop_a[i]]
-                    .lerp(self.vertices[mapped_b[i]], t);
-                ring.push(result.add_vertex(point));
-            }
-            rings.push(ring);
-        }
-        rings.push(mapped_b);
-
         let removed: HashSet<usize> = [face_a, face_b].into_iter().collect();
         retain_faces(&mut result, &removed);
-        for ring in 0..segments {
+        result.vertices.try_reserve_exact(extra_vertices).map_err(|_| capacity_error())?;
+        result.faces.try_reserve_exact(extra_faces).map_err(|_| capacity_error())?;
+        let mut previous = loop_a.clone();
+        let mut ring = Vec::new();
+        ring.try_reserve_exact(n).map_err(|_| capacity_error())?;
+        for step in 1..=segments {
+            let t = step as f64 / segments as f64;
+            ring.clear();
+            for (i, &a) in loop_a.iter().enumerate() {
+                let b = permute(i, best.1, best.2);
+                ring.push(if step == segments {
+                    b
+                } else {
+                    result.add_vertex(self.vertices[a].lerp(self.vertices[b], t))
+                });
+            }
             for i in 0..n {
                 let next = (i + 1) % n;
-                result.faces.push(vec![
-                    rings[ring][i],
-                    rings[ring][next],
-                    rings[ring + 1][next],
-                    rings[ring + 1][i],
-                ]);
+                let mut quad = Vec::new();
+                quad.try_reserve_exact(4).map_err(|_| capacity_error())?;
+                quad.extend([previous[i], previous[next], ring[next], ring[i]]);
+                result.faces.push(quad);
             }
+            std::mem::swap(&mut previous, &mut ring);
         }
         Ok(result)
     }
@@ -508,6 +519,7 @@ impl SubDMesh {
 
         for face_index in incident {
             let face = result.faces[face_index].clone();
+            check_face_vertices(self, &face)?;
             // Farthest edge (other than the target edge) from the target.
             let mut opposite: Option<(usize, usize)> = None;
             let mut best_distance = f64::NEG_INFINITY;
@@ -1120,6 +1132,50 @@ mod tests {
                 .cross(mesh.vertices[face[(i + 1) % face.len()]]);
         }
         sum.length() * 0.5
+    }
+
+    #[test]
+    fn bridge_preserves_aligned_tube_and_rejects_only_unrepresentable_counts() {
+        let mut mesh = SubDMesh::new("two separate square rims");
+        for z in [0., 3.] {
+            for (x, y) in [(0., 0.), (2., 0.), (2., 2.), (0., 2.)] {
+                mesh.add_vertex(Vec3::new(x, y, z));
+            }
+        }
+        mesh.add_face(&[0, 1, 2, 3]).unwrap();
+        mesh.add_face(&[6, 5, 4, 7]).unwrap();
+        let source = mesh.clone();
+        let out = bridge_faces(&mesh, 0, 1, 3).unwrap();
+        assert_eq!((out.vertices.len(), out.faces.len()), (16, 12));
+        for (step, z) in [1., 2.].into_iter().enumerate() {
+            for i in 0..4 {
+                let p = source.vertices[i];
+                assert_eq!(out.vertices[8 + step * 4 + i], Vec3::new(p.x, p.y, z));
+            }
+        }
+        assert_eq!(out.faces[0], vec![0, 1, 9, 8]);
+        assert_eq!(out.faces[8], vec![12, 13, 5, 4]);
+        assert!(out.faces.iter().all(|face| face.len() == 4));
+        out.validate().unwrap();
+        // The first count overflows usize; the second fits a face count
+        // but cannot fit Vec storage. Neither should enter the loop.
+        for n in [usize::MAX, usize::MAX / 4] {
+            assert!(matches!(mesh.bridge_faces(0, 1, n), Err(SubDError::InvalidParameter(_))));
+        }
+        assert_eq!(mesh, source);
+        mesh.faces[1][2] = usize::MAX;
+        assert_eq!(mesh.bridge_faces(0, 1, 2), Err(SubDError::InvalidVertexIndex(usize::MAX)));
+    }
+
+    #[test]
+    fn edge_edits_report_a_missing_incident_vertex_without_unwind() {
+        let mut mesh = SubDMesh::subd_plane(Vec3::zero(), 2., 2., 1, 1);
+        mesh.faces[0] = vec![0, 1, usize::MAX, 2];
+        let malformed = mesh.clone();
+        for result in [mesh.bevel_edges(&[(0, 1)], 0.2), mesh.insert_edge_loop((0, 1), 0.5)] {
+            assert_eq!(result, Err(SubDError::InvalidVertexIndex(usize::MAX)));
+        }
+        assert_eq!(mesh, malformed);
     }
 
     #[test]
