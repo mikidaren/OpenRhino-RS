@@ -1,0 +1,1050 @@
+{
+  "baselineCli": {
+    "actualSuccessfulArtifacts": {
+      "pavilion-physical.ifc": {
+        "bytes": 24303,
+        "sha256": "0bfcd1da4f8e985ba95f216f8b71a186d9c658138877bf824dd718ac1dfc1ae5"
+      },
+      "pavilion.3dm": {
+        "bytes": 235256,
+        "sha256": "3c0530b27b511bc89df2cc227d49406c5b408efea8987e1020f3f050d173564e"
+      },
+      "step-beam-north.step": {
+        "bytes": 6734,
+        "sha256": "1a487bbfbc1c76d4b245dbdc8073b319d2b74b172ea6d81acc6b983488c10487"
+      },
+      "step-column-0.step": {
+        "bytes": 6410,
+        "sha256": "db53087a658a5c024ea65c89d8203aea825b9007494f545bcd60d160040611be"
+      },
+      "step-column-1.step": {
+        "bytes": 6728,
+        "sha256": "4b434c18819259499a3603bc2bfb175044af71aea59582f8ed446f842ea85d72"
+      },
+      "step-column-2.step": {
+        "bytes": 6728,
+        "sha256": "a9c4a6a305af06cb3b96ec1e7d505f99d1e3e8b940893b81a4b70a896fd61af3"
+      },
+      "step-column-3.step": {
+        "bytes": 6729,
+        "sha256": "590dad325048a0e208cfea0484b89e97fb777e257a3210b7434eff7724bdb4d0"
+      },
+      "step-floor-slab.step": {
+        "bytes": 6736,
+        "sha256": "692ae6ee1fb36b4b788abb0085b9028bb6c65ed2a6a45c9848bf053cee5cc37d"
+      },
+      "step-shed-roof.step": {
+        "bytes": 6986,
+        "sha256": "593b9dc3f897120a0a7d370c7cd10607991e54a473560337eafa44b04994f8a8"
+      },
+      "step-stair-flight.step": {
+        "bytes": 34148,
+        "sha256": "0fc55c269e8cfd1928901b902e314b5003cfc1d1e4fe08f6f8490d5ca346b820"
+      },
+      "step-stair-rail.step": {
+        "bytes": 15216,
+        "sha256": "0d1849364ad89413d3fa03a01e723f5eaed38315f1cdd306bc3022cb929575d2"
+      },
+      "step-wall-south.step": {
+        "bytes": 17150,
+        "sha256": "0281577f7b115bc1a1a50da775fa64670e435fdf06e7614f510cf332254abc64"
+      },
+      "step-window-a.step": {
+        "bytes": 6780,
+        "sha256": "3e218fcd479801080eebc5aece6fed2b64b4554564d1fe016abb21a39d30e47f"
+      },
+      "step-window-b.step": {
+        "bytes": 6779,
+        "sha256": "30038fa415008076b67b228b3899ce4c1ec6d3f59de6d3694d5fd74fab655675"
+      }
+    },
+    "completedProcesses": 70,
+    "processWallSeconds": 11.436233004000314,
+    "refusals": [
+      {
+        "exit": 1,
+        "reason": "unsupported exact scene: a body-only operation cannot silently omit standalone curves or points",
+        "steps": [
+          "step-full-export"
+        ]
+      },
+      {
+        "exit": 1,
+        "reason": "multiple exact bodies; use --body-id explicitly",
+        "steps": [
+          "step-physical-export"
+        ]
+      },
+      {
+        "exit": 1,
+        "reason": "unsupported interchange data: solid is outside the certified capsule profile",
+        "steps": [
+          "step-curved-eave"
+        ]
+      },
+      {
+        "exit": 1,
+        "reason": "unsupported IFC4 source: factorized IFC4 import requires explicit metres, supported wall/roof/slab/column/etc material products, signed-cardinal unit-scale maps and native BRep leaves; only verified native net-wall/cutter and filling relationships may be admitted",
+        "steps": [
+          "ifc-physical-cold"
+        ]
+      },
+      {
+        "exit": 1,
+        "reason": "make2d-exact [unsupported_geometry]: assembly/document graphs require an explicit complete-assembly view contract",
+        "steps": [
+          "make2d-front-dxf",
+          "make2d-front-svg",
+          "make2d-physical-front-dxf",
+          "make2d-physical-front-svg",
+          "make2d-physical-right-dxf",
+          "make2d-physical-right-svg",
+          "make2d-physical-top-dxf",
+          "make2d-physical-top-svg",
+          "make2d-right-dxf",
+          "make2d-right-svg",
+          "make2d-top-dxf",
+          "make2d-top-svg"
+        ]
+      }
+    ],
+    "refused": 16,
+    "success": 54
+  },
+  "formalWasmAndBrowser": {
+    "actualBrowserDownloadsEqualIndependentWasmBytes": {
+      "front.dxf": "0eafe4f96a5c954367075148af355aad6b589fcd40181cd6be90b32362a4f064",
+      "front.pdf": "fd676bfa40aa24947d799c62c687beb7f1c99511e1be4c4331f968874c41d1cd",
+      "front.svg": "e8c9fed70d5005d9ed0e8fcc771726763a10fb204d24dbb92e7c2d2f7be83d40",
+      "right.dxf": "38617781004c678d08c209d0dc907a5e11ffad8e919ec98e11cae2d89797742b",
+      "right.pdf": "ecf32047c781fc7a3ce2852adbd9e9761333ab643d3f43d2bf337655625b95c2",
+      "right.svg": "aec4c1c1811c0b54050bc9493a02be3cf51e072fae73312ae536f028e69f8734",
+      "top.dxf": "4af050f613157a4c1e7deb33e79e5a39a80f6ad4267f66da773c6c6918d308b0",
+      "top.pdf": "16cf6f31dc1250709c5d5e5ea5071af86eedf10b47403b2746b5e7172b56dcdf",
+      "top.svg": "84c7960808630d4a5fd76c5514ff0e9898d8e5f15f0d1261206b2e21e2f6ae07"
+    },
+    "browserCheckpointBeforeAfterAndSecondColdSaveSha256": "53fe80ea9cb64929e34e706321ade6fdd35b1fd186ab97569252998e7e14ee74",
+    "browserErrors": [],
+    "browserProbeExit": 1,
+    "coldOpenRevision": 20,
+    "coldOpenRootCount": 19,
+    "distinctDocumentIncarnations": true,
+    "drawings": {
+      "front": {
+        "actualBrowserDownloads": true,
+        "dxfAuditErrors": 0,
+        "dxfAuditFixes": 0,
+        "dxfEntities": {
+          "Make2D_Hidden": 101,
+          "Make2D_Visible": 77
+        },
+        "dxfUnitCode": 4,
+        "files": {
+          "dxf": {
+            "bytes": 41201,
+            "sha256": "0eafe4f96a5c954367075148af355aad6b589fcd40181cd6be90b32362a4f064"
+          },
+          "pdf": {
+            "bytes": 30724,
+            "sha256": "fd676bfa40aa24947d799c62c687beb7f1c99511e1be4c4331f968874c41d1cd"
+          },
+          "svg": {
+            "bytes": 34531,
+            "sha256": "e8c9fed70d5005d9ed0e8fcc771726763a10fb204d24dbb92e7c2d2f7be83d40"
+          }
+        },
+        "modelBoundsM": [
+          -1.0,
+          -0.25,
+          9.5,
+          4.75
+        ],
+        "nativeBodyCount": 13,
+        "nativeCurveCount": 6,
+        "nativeDrawingReceipt": {
+          "bytes": 96954,
+          "sha256": "e5c9a1df4d37b2704753fe809136d7781ac60d211baca32378e037e81bc8ba20"
+        },
+        "paperDimensionsMm": [
+          214.0,
+          104.00000000000001
+        ],
+        "pdfLayers": [
+          "Make2D_Visible",
+          "Make2D_Hidden",
+          "Make2D_Section",
+          "Source: A-Eaves",
+          "Source: A-Envelope",
+          "Source: A-Grid",
+          "Source: A-Roof-Access",
+          "Source: S-Structure"
+        ],
+        "pdfPaths": {
+          "Make2D_Hidden": 101,
+          "Make2D_Visible": 77
+        },
+        "scaleDenominator": 50,
+        "skipped": 0,
+        "strokes": {
+          "Make2D_Hidden": 101,
+          "Make2D_Visible": 77
+        },
+        "svgStrokes": {
+          "Make2D_Hidden": 101,
+          "Make2D_Section": 0,
+          "Make2D_Visible": 77
+        }
+      },
+      "right": {
+        "actualBrowserDownloads": true,
+        "dxfAuditErrors": 0,
+        "dxfAuditFixes": 0,
+        "dxfEntities": {
+          "Make2D_Hidden": 112,
+          "Make2D_Visible": 48
+        },
+        "dxfUnitCode": 4,
+        "files": {
+          "dxf": {
+            "bytes": 38516,
+            "sha256": "38617781004c678d08c209d0dc907a5e11ffad8e919ec98e11cae2d89797742b"
+          },
+          "pdf": {
+            "bytes": 29190,
+            "sha256": "ecf32047c781fc7a3ce2852adbd9e9761333ab643d3f43d2bf337655625b95c2"
+          },
+          "svg": {
+            "bytes": 32561,
+            "sha256": "aec4c1c1811c0b54050bc9493a02be3cf51e072fae73312ae536f028e69f8734"
+          }
+        },
+        "modelBoundsM": [
+          -1.0,
+          -0.25,
+          7.0,
+          4.75
+        ],
+        "nativeBodyCount": 13,
+        "nativeCurveCount": 6,
+        "nativeDrawingReceipt": {
+          "bytes": 91142,
+          "sha256": "faf7514ad03630c8091453709d08feab4dbd1a942e25f4abfc79766c82a60c48"
+        },
+        "paperDimensionsMm": [
+          163.99999999999997,
+          104.00000000000001
+        ],
+        "pdfLayers": [
+          "Make2D_Visible",
+          "Make2D_Hidden",
+          "Make2D_Section",
+          "Source: A-Eaves",
+          "Source: A-Envelope",
+          "Source: A-Grid",
+          "Source: A-Roof-Access",
+          "Source: S-Structure"
+        ],
+        "pdfPaths": {
+          "Make2D_Hidden": 112,
+          "Make2D_Visible": 48
+        },
+        "scaleDenominator": 50,
+        "skipped": 0,
+        "strokes": {
+          "Make2D_Hidden": 112,
+          "Make2D_Visible": 48
+        },
+        "svgStrokes": {
+          "Make2D_Hidden": 112,
+          "Make2D_Section": 0,
+          "Make2D_Visible": 48
+        }
+      },
+      "selected-top": {
+        "actualBrowserDownloads": false,
+        "dxfAuditErrors": 0,
+        "dxfAuditFixes": 0,
+        "dxfEntities": {
+          "Make2D_Hidden": 40,
+          "Make2D_Visible": 9
+        },
+        "dxfUnitCode": 4,
+        "files": {
+          "dxf": {
+            "bytes": 8654,
+            "sha256": "f4625015db451feaadbc5fdaf3b9de4254f6c0bc22d2aab15ba309b0b64e6f66"
+          },
+          "pdf": {
+            "bytes": 5290,
+            "sha256": "fc496730a9e3dba36589df2c93c94a22f5a1d40f1b0f17a9413368f3af79f2bb"
+          },
+          "svg": {
+            "bytes": 6429,
+            "sha256": "d3d7a17518eaa47b29dada188ddf57a928bcb83f43a9f3c17ae027d02869b13d"
+          }
+        },
+        "modelBoundsM": [
+          0.0,
+          -1.0,
+          8.0,
+          7.0
+        ],
+        "nativeBodyCount": 4,
+        "nativeCurveCount": 1,
+        "nativeDrawingReceipt": {
+          "bytes": 15716,
+          "sha256": "b20dd5a43e95b0512c5fba899474808a9b5e91c492d3541ca4f6e2744313f274"
+        },
+        "paperDimensionsMm": [
+          163.99999999999997,
+          163.99999999999997
+        ],
+        "pdfLayers": [
+          "Make2D_Visible",
+          "Make2D_Hidden",
+          "Make2D_Section",
+          "Source: A-Envelope",
+          "Source: A-Grid",
+          "Source: S-Structure"
+        ],
+        "pdfPaths": {
+          "Make2D_Hidden": 40,
+          "Make2D_Visible": 9
+        },
+        "scaleDenominator": 50,
+        "skipped": 0,
+        "strokes": {
+          "Make2D_Hidden": 40,
+          "Make2D_Visible": 9
+        },
+        "svgStrokes": {
+          "Make2D_Hidden": 40,
+          "Make2D_Section": 0,
+          "Make2D_Visible": 9
+        }
+      },
+      "top": {
+        "actualBrowserDownloads": true,
+        "dxfAuditErrors": 0,
+        "dxfAuditFixes": 0,
+        "dxfEntities": {
+          "Make2D_Hidden": 122,
+          "Make2D_Visible": 61
+        },
+        "dxfUnitCode": 4,
+        "files": {
+          "dxf": {
+            "bytes": 48762,
+            "sha256": "4af050f613157a4c1e7deb33e79e5a39a80f6ad4267f66da773c6c6918d308b0"
+          },
+          "pdf": {
+            "bytes": 31016,
+            "sha256": "16cf6f31dc1250709c5d5e5ea5071af86eedf10b47403b2746b5e7172b56dcdf"
+          },
+          "svg": {
+            "bytes": 41904,
+            "sha256": "84c7960808630d4a5fd76c5514ff0e9898d8e5f15f0d1261206b2e21e2f6ae07"
+          }
+        },
+        "modelBoundsM": [
+          -1.0,
+          -1.0,
+          9.5,
+          7.0
+        ],
+        "nativeBodyCount": 13,
+        "nativeCurveCount": 6,
+        "nativeDrawingReceipt": {
+          "bytes": 105575,
+          "sha256": "9f7e4327d34d8ec0cea2c7509c80aefd68bf47745ce06b2415a263e3eb32cfa1"
+        },
+        "paperDimensionsMm": [
+          214.0,
+          163.99999999999997
+        ],
+        "pdfLayers": [
+          "Make2D_Visible",
+          "Make2D_Hidden",
+          "Make2D_Section",
+          "Source: A-Eaves",
+          "Source: A-Envelope",
+          "Source: A-Grid",
+          "Source: A-Roof-Access",
+          "Source: S-Structure"
+        ],
+        "pdfPaths": {
+          "Make2D_Hidden": 122,
+          "Make2D_Visible": 61
+        },
+        "scaleDenominator": 50,
+        "skipped": 0,
+        "strokes": {
+          "Make2D_Hidden": 122,
+          "Make2D_Visible": 61
+        },
+        "svgStrokes": {
+          "Make2D_Hidden": 122,
+          "Make2D_Section": 0,
+          "Make2D_Visible": 61
+        }
+      }
+    },
+    "independentFreshBrowserColdOpenCount": 2,
+    "independentOracleExit": 2,
+    "nativeCalls": 24,
+    "nativeProbeExit": 2,
+    "nativeProcessElapsedMs": 1188.670387999999,
+    "nativeRefusedCalls": 1,
+    "nativeSuccessfulCalls": 23,
+    "renderer": {
+      "canvasHeight": 717,
+      "canvasWidth": 1196,
+      "devicePixelRatio": 1,
+      "pixelRatio": 1,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "vendor": "Google Inc. (Google)"
+    },
+    "reopenDownloads": {
+      "after-drawing.tomo3d.json": {
+        "bytes": 286775,
+        "sha256": "9b52f94e049ea64ee555a30ac032146726fcfab5f5b118b2c80fdcb7e6fd6438"
+      },
+      "after-second-cold.tomo3d.json": {
+        "bytes": 286779,
+        "sha256": "c67cc54b1ecf6d7becff754e0572eceb902dee6d84eb848b05f19f0c55e616c1"
+      },
+      "before-drawing.tomo3d.json": {
+        "bytes": 286776,
+        "sha256": "36683e875ebe0d960bbe9320a4dc4bb0b90d044d3937a7c3017806b3b4482c80"
+      },
+      "pavilion-seed.tomo3d.json": {
+        "bytes": 414062,
+        "sha256": "6cd65c7d54835361c8f4ef437e7e03922e3ef3da2bfc0579f4bb70b8c435f923"
+      }
+    },
+    "screenshots": {
+      "front-drawing.png": {
+        "bytes": 439988,
+        "sha256": "48f997c6901996d21b027a961640e0359e10dfced4134bed2f2760a92499def5"
+      },
+      "pavilion-perspective.png": {
+        "bytes": 438107,
+        "sha256": "a8ca7bbab55e6bc32f2234affa0efe8ff861aee18ad0b63a5789b3d3b284ee66"
+      },
+      "right-drawing.png": {
+        "bytes": 439279,
+        "sha256": "2d62dd0c690f50a2aa983c64add4bff01c72ca8f017fbe3c52286d44e8472107"
+      },
+      "selected-floor-slab.png": {
+        "bytes": 207470,
+        "sha256": "c19fc8f089708d22ce6e75be8eef90344a61f0054a265db8988a5822f92d28cf"
+      },
+      "top-drawing.png": {
+        "bytes": 438655,
+        "sha256": "36186c4cfdfde1c68583c3024b32236f1f97d5effd10ededd1212f5798d85ad5"
+      }
+    },
+    "stepGeometryAndSelected": {
+      "selectedStep": {
+        "actualProjectedLooseObjects": 1,
+        "boundingBoxM": [
+          -9.999999999999999e-11,
+          -9.999999999999999e-11,
+          -0.2500000001,
+          8.0000000001,
+          6.0000000001,
+          9.999999999999999e-11
+        ],
+        "file": {
+          "bytes": 7305,
+          "sha256": "5c2c3ab6b653aaebc747dcc8e2b0dca5b5aa85feff78ec04815852dd5fc8bd95"
+        },
+        "omitted": [],
+        "request": {
+          "assembly": "geometry",
+          "format": "step",
+          "ids": [
+            "floor-slab"
+          ],
+          "schema": "ap242",
+          "unit": "mm"
+        },
+        "solidVolumesM3": [
+          12.0
+        ],
+        "totalMaterialVolumeM3": 12.0,
+        "validSolids": 1
+      },
+      "stepGeometry": {
+        "actualProjectedLooseObjects": 18,
+        "boundingBoxM": [
+          -1.0000000001,
+          -1.0000000001,
+          -0.2500000001,
+          9.5000000001,
+          7.0000000001,
+          4.7500000001
+        ],
+        "file": {
+          "bytes": 141400,
+          "sha256": "2ea220d7cffa20a2fc3f0ec388f8245ebf2336c3153d0cdbfcd566cb09411203"
+        },
+        "omitted": [
+          {
+            "entityId": "curved-eave",
+            "reason": "unsupported interchange data: solid is outside the certified capsule profile"
+          }
+        ],
+        "request": {
+          "assembly": "geometry",
+          "format": "step",
+          "schema": "ap242",
+          "unit": "mm"
+        },
+        "solidVolumesM3": [
+          1.9999999999999998,
+          0.75,
+          0.75,
+          0.75,
+          0.75,
+          12.0,
+          6.000000000000001,
+          0.3125,
+          0.015624999999999998,
+          4.124999999999999,
+          0.28125,
+          0.28125
+        ],
+        "totalMaterialVolumeM3": 28.015625,
+        "validSolids": 12
+      }
+    },
+    "strictStepNativeAndBrowserRefusal": {
+      "code": "exportRejected",
+      "message": "unsupported interchange data: solid is outside the certified capsule profile"
+    }
+  },
+  "native3dm": {
+    "archiveLossless": false,
+    "coldCheckpoint": {
+      "bytes": 243291,
+      "sha256": "4beab924f0a74b72aeb815e4af5bf911669bac83d4af28abe22f4841839938e2"
+    },
+    "entityIdsAndTopologyCountsEqual": true,
+    "layers": 5,
+    "objectIdsLayersAndMeasuredValuesEqual": true,
+    "objects": 19,
+    "sourceOmissions": [
+      {
+        "byte_length": 12,
+        "type_code": 268435494
+      }
+    ]
+  },
+  "nativeIfc": {
+    "allVolumeAndCentroidValuesEqual": true,
+    "bodyCount": 13,
+    "checkpointMatchesSourceBundle": true,
+    "classCounts": {
+      "IFCBEAM": 1,
+      "IFCCOLUMN": 4,
+      "IFCMEMBER": 1,
+      "IFCRAILING": 1,
+      "IFCROOF": 1,
+      "IFCSLAB": 1,
+      "IFCSTAIRFLIGHT": 1,
+      "IFCWALL": 1,
+      "IFCWINDOW": 2
+    },
+    "coldCheckpoint": {
+      "bytes": 282224,
+      "sha256": "992272e7bcb0d6f7dd5331fa784489e729acf8ac706c4093ba6adb7115659175"
+    },
+    "directImportBundle": {
+      "bytes": 389343,
+      "sha256": "6d9355be8613d4ca2e1b7b211ff74a1b95253c30180d3052b3c4df5f8d23f4c8"
+    },
+    "editableIfcSemantics": false,
+    "factorizedStyledLayerCarrierRefused": true,
+    "geometryOnlyExtractedCheckpoint": true,
+    "layerNamesRetainedInOriginalSemanticBundle": true,
+    "lintIssues": 0,
+    "lintStatus": "verified",
+    "logicalPhysicalProducts": 13,
+    "openingRelationshipsClaimed": false
+  },
+  "nativeInventory": {
+    "bodies": 13,
+    "bodyRows": {
+      "beam-north": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "S-Structure",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 2.0
+      },
+      "column-0": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "S-Structure",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 0.75
+      },
+      "column-1": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "S-Structure",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 0.75
+      },
+      "column-2": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "S-Structure",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 0.75
+      },
+      "column-3": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "S-Structure",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 0.75
+      },
+      "curved-eave": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "A-Eaves",
+        "loops": 6,
+        "nativeArcEdges": 4,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 0.18407769454627704
+      },
+      "floor-slab": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "S-Structure",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 12.0
+      },
+      "shed-roof": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "A-Roof-Access",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 6.000000000000001
+      },
+      "stair-flight": {
+        "closedShells": 1,
+        "coedges": 60,
+        "edges": 30,
+        "faces": 12,
+        "innerLoops": 0,
+        "layer": "A-Roof-Access",
+        "loops": 12,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 20,
+        "volumeM3": 0.3125
+      },
+      "stair-rail": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "A-Roof-Access",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 0.015625000000000003
+      },
+      "wall-south": {
+        "closedShells": 1,
+        "coedges": 72,
+        "edges": 36,
+        "faces": 14,
+        "innerLoops": 4,
+        "layer": "A-Envelope",
+        "loops": 18,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 24,
+        "volumeM3": 4.125
+      },
+      "window-a": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "A-Envelope",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 0.28125
+      },
+      "window-b": {
+        "closedShells": 1,
+        "coedges": 24,
+        "edges": 12,
+        "faces": 6,
+        "innerLoops": 0,
+        "layer": "A-Envelope",
+        "loops": 6,
+        "nativeArcEdges": 0,
+        "shells": 1,
+        "vertices": 8,
+        "volumeM3": 0.28125
+      }
+    },
+    "bodyTopologyTotals": {
+      "closedShells": 13,
+      "coedges": 396,
+      "edges": 198,
+      "faces": 92,
+      "innerLoops": 4,
+      "loops": 96,
+      "nativeArcEdges": 4,
+      "shells": 13,
+      "vertices": 132
+    },
+    "briefFile": {
+      "bytes": 1120,
+      "sha256": "de6747ed4bf9ba3b8ef10f5ebcc1f0d38e51656d6f81b1abb2240cdeba5e48d1"
+    },
+    "curves": 6,
+    "layers": [
+      "A-Eaves",
+      "A-Envelope",
+      "A-Grid",
+      "A-Roof-Access",
+      "S-Structure"
+    ],
+    "programBriefRows": [
+      {
+        "difference": {
+          "lower": 0.0,
+          "upper": 0.0
+        },
+        "issues": [],
+        "label": "Foundation material volume",
+        "measured": {
+          "lower": 12.0,
+          "upper": 12.0
+        },
+        "metric": "volumeM3",
+        "requirementId": "slab",
+        "rootIds": [
+          "12000000-0000-4000-8000-00000000012c"
+        ],
+        "sourceRefs": [],
+        "status": "pass",
+        "target": {
+          "max": 12.0,
+          "min": 12.0,
+          "tolerance": 0.0
+        }
+      },
+      {
+        "difference": {
+          "lower": 0.0,
+          "upper": 0.0
+        },
+        "issues": [],
+        "label": "Clear structural height",
+        "measured": {
+          "lower": 3.0,
+          "upper": 3.0
+        },
+        "metric": "heightM",
+        "requirementId": "height",
+        "rootIds": [
+          "12000000-0000-4000-8000-00000000012d",
+          "12000000-0000-4000-8000-00000000012e",
+          "12000000-0000-4000-8000-00000000012f",
+          "12000000-0000-4000-8000-000000000130"
+        ],
+        "sourceRefs": [],
+        "status": "pass",
+        "target": {
+          "max": 3.0,
+          "min": 3.0,
+          "tolerance": 0.0
+        }
+      }
+    ],
+    "quantityComplete": true,
+    "totalGridLineLengthM": 54.0,
+    "totalMaterialVolumeM3": 28.19970269454628,
+    "verifiedNativeQuantityReport": {
+      "bytes": 27554,
+      "sha256": "739f83df49eaf8178150291ed95c98f8b3ebdbf711def8ab20710d0647817afa"
+    }
+  },
+  "nativeSections": {
+    "actualRefusals": [
+      {
+        "exit": 1,
+        "reason": "make2d-exact [unsupported_geometry]: assembly/document graphs require an explicit complete-assembly view contract",
+        "steps": [
+          "make2d-batch"
+        ]
+      },
+      {
+        "exit": 1,
+        "reason": "unsupported geometry for solid point classification: requires convex line/plane boundaries or one full cylinder with exact disk caps",
+        "steps": [
+          "eave-dxf",
+          "eave-json",
+          "eave-svg"
+        ]
+      },
+      {
+        "exit": 1,
+        "reason": "unsupported geometry for solid point classification: planar shell must tile its strict convex hull with exact authored line/chart coincidence",
+        "steps": [
+          "stair-dxf",
+          "stair-json",
+          "stair-svg"
+        ]
+      }
+    ],
+    "checks": {
+      "slab": {
+        "areaM2": 48.0,
+        "cutLines": 4,
+        "dxfAuditErrors": 0,
+        "dxfUnits": 6,
+        "loops": 1,
+        "sha256": {
+          "dxf": "cbf6e8097baa41985628cffbcc69feb60c525cd7bfff8c37a63bfb9ccfb148c0",
+          "json": "228edf1dac0ca617e4c519e338c9d785ca29140c65d845d7381fa9c9ae00a1c2",
+          "svg": "31ce744aaf9a5b2f2209361fe75fb80a16c1acbcd1ac9790d16c4b8dee0ebac0"
+        },
+        "svgDxfSegmentMatch": true,
+        "svgModelScaleMmPerM": 1000
+      },
+      "wall": {
+        "areaM2": 1.0,
+        "cutLines": 12,
+        "dxfAuditErrors": 0,
+        "dxfUnits": 6,
+        "loops": 3,
+        "sha256": {
+          "dxf": "262031971a93d4909591c564c7dc3463f4c7abcacca98fc4d5e56c969de3a8ec",
+          "json": "868b2b70b986f545ef2ba45b0452c6d61b13a47e6e7638bfb4dc4f5f9ec4e45a",
+          "svg": "64fa3e388d2c5c5b35dbdad23acf7168eeaf97ece9574d89c3772d8ae1b9e125"
+        },
+        "svgDxfSegmentMatch": true,
+        "svgModelScaleMmPerM": 1000
+      }
+    },
+    "sourceUnchanged": {
+      "cli": "31f0b932a6cd30f82a81e6ef2e7876f6a24ef07c9cf2ca42277f7723c968d52a",
+      "full": "6912616ff3e60e8daa7a5de2db1f2496ecb24d755bec0d7838dd7c9a6078ba11",
+      "physical": "2afb0ea0dac4a3164c2d984ce35efc52d21aad0b651d9c577c7d3736bc567d79"
+    }
+  },
+  "perBodyStep": {
+    "omitted": [
+      "curved-eave"
+    ],
+    "results": {
+      "beam-north": {
+        "bytes": 6734,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "1a487bbfbc1c76d4b245dbdc8073b319d2b74b172ea6d81acc6b983488c10487",
+        "volumeM3": 1.9999999999999998
+      },
+      "column-0": {
+        "bytes": 6410,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "db53087a658a5c024ea65c89d8203aea825b9007494f545bcd60d160040611be",
+        "volumeM3": 0.75
+      },
+      "column-1": {
+        "bytes": 6728,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "4b434c18819259499a3603bc2bfb175044af71aea59582f8ed446f842ea85d72",
+        "volumeM3": 0.75
+      },
+      "column-2": {
+        "bytes": 6728,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "a9c4a6a305af06cb3b96ec1e7d505f99d1e3e8b940893b81a4b70a896fd61af3",
+        "volumeM3": 0.75
+      },
+      "column-3": {
+        "bytes": 6729,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "590dad325048a0e208cfea0484b89e97fb777e257a3210b7434eff7724bdb4d0",
+        "volumeM3": 0.75
+      },
+      "floor-slab": {
+        "bytes": 6736,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "692ae6ee1fb36b4b788abb0085b9028bb6c65ed2a6a45c9848bf053cee5cc37d",
+        "volumeM3": 12.0
+      },
+      "shed-roof": {
+        "bytes": 6986,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "593b9dc3f897120a0a7d370c7cd10607991e54a473560337eafa44b04994f8a8",
+        "volumeM3": 6.000000000000001
+      },
+      "stair-flight": {
+        "bytes": 34148,
+        "faceCount": 12,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "0fc55c269e8cfd1928901b902e314b5003cfc1d1e4fe08f6f8490d5ca346b820",
+        "volumeM3": 0.3125
+      },
+      "stair-rail": {
+        "bytes": 15216,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "0d1849364ad89413d3fa03a01e723f5eaed38315f1cdd306bc3022cb929575d2",
+        "volumeM3": 0.015624999999999998
+      },
+      "wall-south": {
+        "bytes": 17150,
+        "faceCount": 14,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "0281577f7b115bc1a1a50da775fa64670e435fdf06e7614f510cf332254abc64",
+        "volumeM3": 4.124999999999999
+      },
+      "window-a": {
+        "bytes": 6780,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "3e218fcd479801080eebc5aece6fed2b64b4554564d1fe016abb21a39d30e47f",
+        "volumeM3": 0.28125
+      },
+      "window-b": {
+        "bytes": 6779,
+        "faceCount": 6,
+        "nativeColdBodyCount": 1,
+        "ocpValidSolids": 1,
+        "sha256": "30038fa415008076b67b228b3899ce4c1ec6d3f59de6d3694d5fd74fab655675",
+        "volumeM3": 0.28125
+      }
+    },
+    "verifiedBodyCount": 12
+  },
+  "rawReceiptSha256": {
+    "baselineNativeCli": "43ea9617348513456c33a1b1f361934f72ccb3e3b3fd640f416655ad775d61ae",
+    "formalBrowser": "a2dc45edfa1a929bcd36aaab8e6480185247b4316ff533bf1b87add137705208",
+    "formalIndependentOracle": "148cae18b9b8044ace756def3fb00f47d8e9e55cac99c4c7aa6c21c5e06c7d1b",
+    "formalNativeWasm": "69c094595788113fa10f0e089c64888d80256393a068b782682c98989c61df44",
+    "sectionProbe": "44f518258676e7d5b481c9194d08698240d0443405cd096e995c11262caf01cc"
+  },
+  "schema": "tomo.pack12.architecture-measurements/1",
+  "scope": {
+    "actualNativeWasm": true,
+    "commissionedRealProject": false,
+    "hardwareGpu": false,
+    "humanFromBlankWorkflow": false,
+    "installedWindows": false,
+    "nativeCli": true,
+    "productionChromiumUi": true,
+    "roadmap14Complete": false,
+    "roadmap5Complete": false,
+    "syntheticGenericBuilding": true
+  },
+  "source": {
+    "checkpoint": {
+      "bytes": 322555,
+      "sha256": "6912616ff3e60e8daa7a5de2db1f2496ecb24d755bec0d7838dd7c9a6078ba11"
+    },
+    "compactColdCheckpointSha256": "53fe80ea9cb64929e34e706321ade6fdd35b1fd186ab97569252998e7e14ee74",
+    "compactColdHistorySemanticallyEqual": true,
+    "equivalentBuildBaseHead": "9aa79391eccccb6bd07fa16703c64306a99dc0af",
+    "fixtureCliHead": "9aa79391eccccb6bd07fa16703c64306a99dc0af",
+    "fixtureCliSha256": "31f0b932a6cd30f82a81e6ef2e7876f6a24ef07c9cf2ca42277f7723c968d52a",
+    "formalDistSha256": {
+      "index.html": "f0fbf36843c70043af8ded344cc636b2dd9b480d3e68796454d4bd6932553937",
+      "kernelSession.worker-Ck-A2Qlo.js": "48d2abef5aec47ffaf21e0c8593f1c178d43867bac5822725c3e82e5ce999201",
+      "prism_bg-CiwigY_X.wasm": "5e8a968d720d3c6bfbf98b1f48b1d29acc332d1d278a3af4c40d63f11ffa2f64"
+    },
+    "formalProductionBase": "3b6edc1cddd0386449ef34590bd91f33b956313c",
+    "nativeCodec": "tomo.session-history/4",
+    "nativeRevision": 20,
+    "nativeWasmSha256": "5e8a968d720d3c6bfbf98b1f48b1d29acc332d1d278a3af4c40d63f11ffa2f64",
+    "physicalOnlyCheckpoint": {
+      "bytes": 289864,
+      "sha256": "2afb0ea0dac4a3164c2d984ce35efc52d21aad0b651d9c577c7d3736bc567d79"
+    },
+    "retainedHistoryEdits": 20,
+    "sectionProbeCliSha256": "31f0b932a6cd30f82a81e6ef2e7876f6a24ef07c9cf2ca42277f7723c968d52a",
+    "sourceBaseTree": "84061b3c273cdfa51c60ce5e4c49398f8fb866fc",
+    "sourceTreeKind": "formal",
+    "sourceUnchanged": true
+  }
+}

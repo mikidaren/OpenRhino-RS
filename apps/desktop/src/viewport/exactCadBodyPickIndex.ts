@@ -23,7 +23,7 @@ export class ExactCadBodyPickIndex<T extends Resident> {
   #edges=new NativeOccurrenceIndexV2();
   #fallbackSurface=new Map<string,T>();
   #fallbackEdge=new Map<string,T>();
-  #rows=new Map<string,T>();
+  #rows:ReadonlyMap<string,T>;
   #maxAbs=1;
   constructor(initial:ReadonlyMap<string,T>){
     const surfaces:NativeOccurrenceV2[]=[],edges:NativeOccurrenceV2[]=[];
@@ -34,10 +34,13 @@ export class ExactCadBodyPickIndex<T extends Resident> {
     }
     this.#surfaces=new NativeOccurrenceIndexV2(surfaces);
     this.#edges=new NativeOccurrenceIndexV2(edges);
-    this.#rows=new Map(initial);
+    this.#rows=initial;
     this.#roundingBound();
   }
-  reconcile(next:ReadonlyMap<string,T>){
+  /** The presentation sync already compared every native display buffer and
+   * transform. Its immutable published map and affected ids avoid repeating
+   * the full document traversal, even when only native revision changed. */
+  reconcile(next:ReadonlyMap<string,T>,changed:ReadonlySet<string>){
     const refresh=(index:NativeOccurrenceIndexV2,fallback:Map<string,T>,geometry:BufferGeometry,row:T,id:string)=>{
       const prior=index.get(key(id));
       if(prior?.geometry===geometry&&prior.transform.equals(row.root.matrix))return;
@@ -45,15 +48,17 @@ export class ExactCadBodyPickIndex<T extends Resident> {
       if(current){index.upsert(current);fallback.delete(id);}
       else{index.remove(key(id));fallback.set(id,row);}
     };
-    for(const id of this.#rows.keys())if(!next.has(id)){
-      this.#surfaces.remove(key(id));this.#edges.remove(key(id));this.#fallbackSurface.delete(id);this.#fallbackEdge.delete(id);
+    for(const id of changed){
+      const row=next.get(id);
+      if(row){
+        refresh(this.#surfaces,this.#fallbackSurface,row.surface.geometry,row,id);
+        refresh(this.#edges,this.#fallbackEdge,row.wire.geometry,row,id);
+      }else{
+        this.#surfaces.remove(key(id));this.#edges.remove(key(id));this.#fallbackSurface.delete(id);this.#fallbackEdge.delete(id);
+      }
     }
-    for(const [id,row] of next){
-      refresh(this.#surfaces,this.#fallbackSurface,row.surface.geometry,row,id);
-      refresh(this.#edges,this.#fallbackEdge,row.wire.geometry,row,id);
-    }
-    this.#rows=new Map(next);
-    this.#roundingBound();
+    this.#rows=next;
+    if(changed.size)this.#roundingBound();
   }
   #roundingBound(){
     // Bound any floating-point cancellation at very large coordinates.

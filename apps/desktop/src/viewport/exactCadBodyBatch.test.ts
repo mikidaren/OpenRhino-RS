@@ -3,6 +3,8 @@ import {expect,it,vi} from "vitest";
 import type {KernelReadProjectionV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
 import {bindKernelViewportV2} from "../app/kernelViewportV2";
 import {KernelReadDisplay} from "./kernelReadDisplay";
+import {NativeOccurrenceIndexV2} from "./nativeOccurrenceIndexV2";
+import {ExactCadBodyBatch} from "./exactCadBodyBatch";
 
 function frame(count:number):KernelReadProjectionV2 {
   const caches=Array.from({length:count},(_,i):KernelRenderCacheV2=>({
@@ -129,4 +131,64 @@ it("refits the warmed native body index after an authoritative move and still ho
   cover.position.set(1_000_000+.2,8.2,1);cover.updateMatrixWorld(true);
   expect(probe(next,8.2,[cover])).toBeUndefined();
   cover.geometry.dispose();cover.material.dispose();display.dispose();
+});
+
+it("refits precisely changed native ids across 10000 bodies and never prepares unchanged draw tiles on a read-only revision",()=>{
+  const initial=frame(10_000),display=new KernelReadDisplay();
+  display.sync(undefined,initial);
+  const draw=()=>display.renderBodies(()=>meshes(display.group));
+  const before=draw(),original0=display.renderSurface("body-0"),original1=display.renderSurface("body-1");
+  expect(before.flatMap(o=>o.userData.exactBodyBatchSources)).toHaveLength(10_000);
+  const camera=new THREE.OrthographicCamera(-8,8,8,-8,.1,20);
+  camera.position.set(1_000_000,0,1.5);camera.updateMatrixWorld(true);
+  const probe=(read:KernelReadProjectionV2,x:number,y:number)=>display.pickV2(
+    {...bindKernelViewportV2(read,()=>read),picked:vi.fn()},
+    new THREE.Raycaster(new THREE.Vector3(x,y,1.5),new THREE.Vector3(0,0,-1)),camera,[],true,0);
+  expect(probe(initial,1_000_000+.2,.1)?.pick).toMatchObject({bodyId:"body-0",revision:1});
+  const get=vi.spyOn(NativeOccurrenceIndexV2.prototype,"get");
+  const upsert=vi.spyOn(NativeOccurrenceIndexV2.prototype,"upsert");
+  const remove=vi.spyOn(NativeOccurrenceIndexV2.prototype,"remove");
+  const invalidate=vi.spyOn(ExactCadBodyBatch.prototype,"invalidate");
+  const clone=vi.spyOn(THREE.Matrix4.prototype,"clone");
+  try{
+    // New immutable cache objects and face ordinals, identical actual buffers
+    // and placement. Native picks must resolve the latest revision and ids.
+    const unchanged={...initial,revision:2,caches:initial.caches.map(c=>({...c,triangleFaceIds:["latest-face"]}))};
+    display.sync(undefined,unchanged);
+    expect(get).not.toHaveBeenCalled();
+    expect(upsert).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalled();
+    clone.mockClear();
+    const same=draw();
+    expect(clone).not.toHaveBeenCalled(); // no per-row matrix clone from tile prepare
+    expect(same).toEqual(before);
+    expect(same.every((m,i)=>m===before[i])).toBe(true);
+    expect(probe(unchanged,1_000_000+.2,.1)?.pick).toMatchObject({bodyId:"body-0",revision:2,id:"latest-face"});
+
+    const [c0,c1,c2,...rest]=unchanged.caches;
+    const moved={...c0,placement:{...c0.placement,origin:{...c0.placement.origin,y:.25}}};
+    const replaced:KernelRenderCacheV2={...c1,positions:[[0,0,0],[1.25,0,0],[0,1,0]]};
+    const added={...c2,bodyId:"new-native-body"};
+    const edited={...unchanged,revision:3,caches:[moved,replaced,...rest,added]};
+    get.mockClear();upsert.mockClear();remove.mockClear();
+    display.sync(undefined,edited);
+    expect(get.mock.calls.map(([r])=>r.objectId).sort()).toEqual(
+      ["body-0","body-0","body-1","body-1","new-native-body","new-native-body"]);
+    expect(upsert.mock.calls.map(([r])=>r.objectId).sort()).toEqual(
+      ["body-0","body-0","body-1","body-1","new-native-body","new-native-body"]);
+    expect(remove.mock.calls.map(([r])=>r.objectId)).toEqual(["body-2","body-2"]);
+    expect(display.renderSurface("body-0")).toBe(original0);
+    expect(display.renderSurface("body-1")).not.toBe(original1);
+    expect(display.renderSurface("body-2")).toBeUndefined();
+    const after=draw();
+    expect(after).toHaveLength(before.length);
+    expect(after.filter(m=>!before.includes(m))).toHaveLength(1);
+    const submitted=after.flatMap(o=>o.userData.exactBodyBatchSources);
+    expect(new Set(submitted)).toHaveProperty("size",10_000);
+    expect(submitted).toContain(display.renderSurface("new-native-body")!.uuid);
+    expect(probe(edited,1_000_000+.2,.1)).toBeUndefined();
+    expect(probe(edited,1_000_000+.2,.45)?.pick).toMatchObject({bodyId:"body-0",revision:3});
+    expect(probe(edited,1_000_003+.2,.1)?.pick).toMatchObject({bodyId:"new-native-body",revision:3});
+  }finally{get.mockRestore();upsert.mockRestore();remove.mockRestore();invalidate.mockRestore();clone.mockRestore();display.dispose();}
 });
