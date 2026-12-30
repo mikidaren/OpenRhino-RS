@@ -911,6 +911,26 @@ fn factorized_native_import_preserves_wall_and_auxiliary_opening_relationships()
     );
     assert_eq!(actual.opening_net_proofs[0].actual_host_parts, 1);
     assert_eq!(actual.opening_net_proofs[0].actual_cutters, 2);
+    assert!((actual.opening_net_proofs[0].net_material_volume_m3 - 3.).abs() < 1e-9);
+    assert_eq!(
+        actual.opening_net_proofs[0].net_material_bbox_m,
+        [[0., 0., 0.], [5., 0.25, 3.]]
+    );
+    let lint = lint_ifc(&source);
+    assert_eq!(lint.status, LintStatus::Verified, "{:?}", lint.issues);
+    let wall = lint
+        .products
+        .iter()
+        .find(|p| p.class == "IFCWALL")
+        .unwrap()
+        .geometry
+        .as_ref()
+        .unwrap();
+    assert_eq!(wall.volume_basis, "native_material_after_openings");
+    assert_eq!(wall.native_part_count, Some(1));
+    assert!((wall.volume_m3 - 3.).abs() < 1e-9);
+    assert_eq!(wall.bbox_m, [[0., 0., 0.], [5., 0.25, 3.]]);
+    assert_eq!(lint.levels[0].physical_body_count, 2); // wall and door filling, not cutters
     let cold = tomo_nurbs::brep::v2::session::KernelSessionV2::import_checkpoint_json(
         "opening-cold",
         &actual.checkpoint,

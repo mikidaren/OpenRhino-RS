@@ -129,8 +129,16 @@ pub fn compose_factorized_logical_exchange_with_openings(
         .iter()
         .map(|r| (&r.source_body_id, r))
         .collect::<BTreeMap<_, _>>();
-    let occurrences = model.occurrences.iter().map(|p| (&p.body_id, p)).collect::<BTreeMap<_, _>>();
-    let spatial = model.spatial.iter().map(|s| (s.id.as_str(), s)).collect::<BTreeMap<_, _>>();
+    let occurrences = model
+        .occurrences
+        .iter()
+        .map(|p| (&p.body_id, p))
+        .collect::<BTreeMap<_, _>>();
+    let spatial = model
+        .spatial
+        .iter()
+        .map(|s| (s.id.as_str(), s))
+        .collect::<BTreeMap<_, _>>();
     let mut used = BTreeSet::new();
     // Decomposition and original placements remain IFC entities; reserve
     // their identities before replacing the temporary per-body product IDs.
@@ -146,7 +154,9 @@ pub fn compose_factorized_logical_exchange_with_openings(
         }
         for member in &a.member_uuids {
             if member_parent.insert(member.as_str(), a).is_some() {
-                return Err(Ifc4Error::Invalid("logical assembly member has two parents"));
+                return Err(Ifc4Error::Invalid(
+                    "logical assembly member has two parents",
+                ));
             }
         }
     }
@@ -158,17 +168,27 @@ pub fn compose_factorized_logical_exchange_with_openings(
     // Only opening/fill relations need a product's retained placement,
     // attributes and original factors after emission. A large logical
     // inventory without openings needs no second per-product copy at all.
-    let relevant_placements = openings.iter().flat_map(|o| {
-        [Some(o.host_product_uuid.as_str()), Some(o.uuid.as_str()),
-            o.filling_product_uuid.as_deref()].into_iter().flatten()
-    }).collect::<BTreeSet<_>>();
+    let relevant_placements = openings
+        .iter()
+        .flat_map(|o| {
+            [
+                Some(o.host_product_uuid.as_str()),
+                Some(o.uuid.as_str()),
+                o.filling_product_uuid.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+        })
+        .collect::<BTreeSet<_>>();
     let mut placements = BTreeMap::<String, LogicalPlacement>::new();
     let opening_groups = openings.iter().map(|o| Ifc4LogicalProduct {
         uuid: o.uuid.clone(),
         body_ids: vec![o.cutter_body_id.clone()],
     });
     let mut replace = BTreeMap::new();
-    let original = local.text.strip_suffix(spf::FOOTER)
+    let original = local
+        .text
+        .strip_suffix(spf::FOOTER)
         .ok_or(Ifc4Error::Invalid("invalid generated IFC footer"))?;
     let mut w = Spf::continuation(original.len(), doc.rows.len());
     // Explicit nominal elevation is redundant to the actual placement, but
@@ -479,14 +499,21 @@ pub fn compose_factorized_logical_exchange_with_openings(
         if row.is_some_and(|n| drop.contains(&n)) {
             continue;
         }
-        let emitted = row.and_then(|n| replace.get(&n)).map_or(line, String::as_str);
+        let emitted = row
+            .and_then(|n| replace.get(&n))
+            .map_or(line, String::as_str);
         if out.len() + emitted.len() + 1 + suffix.len() > MAX_IFC4_SPF_BYTES {
             return Err(Ifc4Error::ResourceLimit);
         }
         if out.len() + emitted.len() + 1 + suffix.len() > out.capacity() {
             let end = out.len() + emitted.len() + 1 + suffix.len();
-            let capacity = out.capacity().saturating_mul(2).min(MAX_IFC4_SPF_BYTES).max(end);
-            out.try_reserve_exact(capacity - out.len()).map_err(|_| Ifc4Error::ResourceLimit)?;
+            let capacity = out
+                .capacity()
+                .saturating_mul(2)
+                .min(MAX_IFC4_SPF_BYTES)
+                .max(end);
+            out.try_reserve_exact(capacity - out.len())
+                .map_err(|_| Ifc4Error::ResourceLimit)?;
         }
         out.push_str(emitted);
         out.push('\n');
@@ -505,6 +532,10 @@ pub struct LogicalNetOpeningProof {
     pub actual_host_parts: usize,
     pub actual_host_material_cells: usize,
     pub actual_cutters: usize,
+    /// Native material measured once per actual host B-Rep, never gross
+    /// envelope minus cutters a second time.
+    pub net_material_volume_m3: f64,
+    pub net_material_bbox_m: [[f64; 3]; 2],
     pub raw_pair_overlap_m3: f64,
     pub raw_gross_partition_residual_m3: f64,
     pub evaluation_tolerance_m: f64,
@@ -513,15 +544,29 @@ pub struct LogicalNetOpeningProof {
 type Box3 = [[f64; 2]; 3];
 const CONTACT_EPS: f64 = 1e-9;
 fn world_box(body: &BrepBodyV2, factors: &[Plane]) -> R<Box3> {
+    use tomo_nurbs::brep::v2::{Curve3D, PCurve2D, ShellKind, Surface3D};
     if body.vertices.len() != 8
         || body.edges.len() != 12
         || body.faces.len() != 6
-        || body.shells.len() != 1
+        || !matches!(body.shells.as_slice(), [shell] if shell.kind == ShellKind::Outer)
+        || !body.faces.iter().all(|face| {
+            matches!(face.surface, Surface3D::Plane { .. }) && face.inner_loops.is_empty()
+        })
+        || !body
+            .edges
+            .iter()
+            .all(|edge| matches!(edge.curve, Curve3D::Line { .. }))
+        || !body
+            .coedges
+            .iter()
+            .all(|edge| matches!(edge.pcurve, PCurve2D::Line { .. }))
     {
         return Err(Ifc4Error::Unsupported(
             "logical net opening requires rectangular actual B-Reps",
         ));
     }
+    tomo_nurbs::brep::v2::validate::validate(body, CONTACT_EPS)
+        .map_err(|_| Ifc4Error::Invalid("actual opening rectangular topology invalid"))?;
     for p in factors {
         checked_frame(*p)?;
     }
@@ -566,6 +611,20 @@ fn world_box(body: &BrepBodyV2, factors: &[Plane]) -> R<Box3> {
         if !corners.insert(corner) {
             return Err(Ifc4Error::Unsupported("duplicate rectangular corner"));
         }
+    }
+    let native_volume = tomo_nurbs::brep::v2::measure::measure_with_tolerance(body, CONTACT_EPS)
+        .map_err(|_| Ifc4Error::Unsupported("actual rectangular opening volume unverified"))?
+        .volume;
+    let dims = b.map(|a| a[1] - a[0]);
+    let volume_bound =
+        CONTACT_EPS * 2. * (dims[0] * dims[1] + dims[0] * dims[2] + dims[1] * dims[2]);
+    if !native_volume.is_finite()
+        || native_volume <= 0.
+        || (native_volume - box_vol(&b)).abs() > volume_bound
+    {
+        return Err(Ifc4Error::Invalid(
+            "actual rectangular body volume differs from corner envelope",
+        ));
     }
     Ok(b)
 }
@@ -832,10 +891,16 @@ pub fn verify_logical_net_openings(
         .iter()
         .map(|b| (&b.id, *b))
         .collect::<BTreeMap<_, _>>();
-    let groups = groups
+    let group_map = groups
         .iter()
         .map(|g| (g.uuid.as_str(), g))
         .collect::<BTreeMap<_, _>>();
+    if body_map.len() != bodies.len() || group_map.len() != groups.len() {
+        return Err(Ifc4Error::Invalid(
+            "duplicate native body or logical product identity",
+        ));
+    }
+    let groups = group_map;
     let native_box = |id: &BodyId| -> R<Box3> {
         world_box(
             body_map
@@ -858,9 +923,25 @@ pub fn verify_logical_net_openings(
             .get(uuid)
             .ok_or(Ifc4Error::Invalid("actual logical host group missing"))?;
         let mut h = Vec::new();
+        let mut net_material_volume_m3 = 0.;
         for id in &host.body_ids {
+            let native = body_map
+                .get(id)
+                .ok_or(Ifc4Error::Invalid("actual wall host part missing"))?;
+            let volume = tomo_nurbs::brep::v2::measure::measure_with_tolerance(native, CONTACT_EPS)
+                .map_err(|_| {
+                    Ifc4Error::Unsupported("actual native wall material volume unverified")
+                })?
+                .volume;
+            if !volume.is_finite() || volume <= 0. {
+                return Err(Ifc4Error::Invalid(
+                    "actual native wall material volume invalid",
+                ));
+            }
+            net_material_volume_m3 += volume;
             match native_box(id) {
                 Ok(b) => h.push(b),
+                Err(Ifc4Error::Invalid(reason)) => return Err(Ifc4Error::Invalid(reason)),
                 Err(_) => h.extend(world_wall_cells(
                     body_map
                         .get(id)
@@ -893,6 +974,9 @@ pub fn verify_logical_net_openings(
                 let f = groups
                     .get(fill.as_str())
                     .ok_or(Ifc4Error::Invalid("actual logical filling group missing"))?;
+                if f.body_ids.is_empty() {
+                    return Err(Ifc4Error::Invalid("actual logical filling group is empty"));
+                }
                 for id in &f.body_ids {
                     if !contains_box(&cut, &native_box(id)?) {
                         return Err(Ifc4Error::Invalid(
@@ -930,11 +1014,20 @@ pub fn verify_logical_net_openings(
                 "actual cutters and net host do not partition rectangular envelope",
             ));
         }
+        if !net_material_volume_m3.is_finite()
+            || (net_material_volume_m3 - h.iter().map(box_vol).sum::<f64>()).abs() > volume_bound
+        {
+            return Err(Ifc4Error::Invalid(
+                "actual native material volume differs from occupied host cells",
+            ));
+        }
         result.push(LogicalNetOpeningProof {
             host_product_uuid: uuid.into(),
             actual_host_parts: host.body_ids.len(),
             actual_host_material_cells: h.len(),
             actual_cutters: os.len(),
+            net_material_volume_m3,
+            net_material_bbox_m: [gross.map(|a| a[0]), gross.map(|a| a[1])],
             raw_pair_overlap_m3: overlap,
             raw_gross_partition_residual_m3: residual,
             evaluation_tolerance_m: CONTACT_EPS,

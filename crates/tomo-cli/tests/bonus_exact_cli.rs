@@ -424,8 +424,7 @@ fn explicit_measurement_and_step_admit_large_valid_history() {
         .iter()
         .map(|row| row["entity_id"].as_str().unwrap().to_owned())
         .collect();
-    let expected: std::collections::BTreeSet<_> =
-        (0..800).map(|i| format!("box-{i:04}")).collect();
+    let expected: std::collections::BTreeSet<_> = (0..800).map(|i| format!("box-{i:04}")).collect();
     assert_eq!(actual, expected);
     for row in rows {
         assert_eq!(row["net_volume_m3"]["value"], 2.);
@@ -465,20 +464,39 @@ fn explicit_measurement_and_step_admit_large_valid_history() {
             "--out",
             "absent.step",
         ],
-        vec![
-            "render-exact",
-            "large.json",
-            "--assembly-view",
-            "--out",
-            "absent.png",
-        ],
     ] {
         assert!(
             !scratch.command(&args).status.success(),
             "unexpected acceptance {args:?}"
         );
     }
-    assert!(!scratch.path("absent.step").exists() && !scratch.path("absent.png").exists());
+    assert!(!scratch.path("absent.step").exists());
+    // Native assembly rendering now admits the same valid large history. All
+    // 800 boxes must reach the common depth target, not a truncated preview.
+    let preview = scratch.command(&[
+        "render-exact",
+        "large.json",
+        "--assembly-view",
+        "--views",
+        "4view",
+        "--assembly-batch-bodies",
+        "64",
+        "--out",
+        "large.png",
+    ]);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let receipt = json_result(&preview);
+    assert_eq!(receipt["body_count"], 800);
+    assert_eq!(receipt["triangle_count_for_display"], 9_600);
+    assert_eq!(receipt["edge_segment_count_for_display"], 9_600);
+    assert_eq!(receipt["views"], "4view");
+    assert!(fs::read(scratch.path("large.png"))
+        .unwrap()
+        .starts_with(b"\x89PNG\r\n\x1a\n"));
     assert_eq!(
         fs::read(scratch.path("large.json")).unwrap(),
         raw.as_bytes()

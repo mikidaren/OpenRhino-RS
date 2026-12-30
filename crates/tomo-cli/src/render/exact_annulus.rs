@@ -1,7 +1,7 @@
 //! Narrow read-only display admission for a canonical full annular prism.
 //! The native B-Rep remains authoritative; renderer admission only bounds
 //! work before the existing kernel validator and tessellator.
-use super::{bad, Admission, MAX_PLANAR_RING_WORK};
+use super::{Admission, MAX_PLANAR_RING_WORK, bad};
 use crate::scene::CliResult;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};

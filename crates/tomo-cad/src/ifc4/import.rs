@@ -19,6 +19,7 @@ mod import_local_openings;
 use import_local_openings::{certify_local_opening, combine_local_opening_cuts};
 #[path = "factorized_import.rs"]
 mod factorized_import;
+pub(super) use factorized_import::read_factorized_lint_geometry;
 pub use factorized_import::{
     read_factorized_ifc_document, reexport_factorized_ifc_document, FactorizedIfcDocument, FactorizedIfcOpening, FactorizedIfcPart,
     FactorizedIfcProduct,

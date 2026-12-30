@@ -171,7 +171,7 @@ fn help_text() -> &'static str {
        tomo3d make2d-batch <checkpoint> --levels-m Z[,Z...] --section-y-m Y --out-dir NEW_DIR [--expect-revision N]\n\
        tomo3d boq <checkpoint> [--workbench --unit mm|cm|m|ft|in] [--entity-id ID ...] [--require-complete] [--format json|csv] [--out NEW.json|NEW.csv]\n\
        tomo3d convert <input> <output> [--json]\n\
-       tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres] [--assembly-view]\n\
+       tomo3d render-exact <input> --out <new.png> [--input-format checkpoint|brep-v2|step-v2] [--views 4view|front|top|right|iso] [--chord-m metres] [--assembly-view] [--assembly-batch-bodies 1024]\n\
        tomo3d make2d-exact <checkpoint> [--view top|front|right|isometric] [--body-id ID] [--select semantic] [--out NEW.svg|NEW.dxf]\n\
        tomo3d section <checkpoint> --body-id ID --expect-revision N --local-axis x|y|z --offset-m M [--hatch-spacing-m M --hatch-phase-m M] [--background] [--out NEW.json|NEW.svg|NEW.dxf]\n\
        tomo3d kernel room-areas <checkpoint> --rings ID,ID --expect-revision N\n\
@@ -355,6 +355,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "make2d-batch" => sheet_batch::run(rest),
         "cmd" => run_cmd(rest),
         "inspect" => run_inspect(rest),
+        // Native assembly is an explicit rendering profile; legacy mesh
+        // render remains unchanged when this option is absent.
+        "render" if rest.iter().any(|arg| arg == "--assembly-view") => exact_cli::run_render(rest),
         "render" => run_render(rest),
         "render-exact" => exact_cli::run_render(rest),
         "animate" => run_animate(rest),

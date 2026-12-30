@@ -2,8 +2,11 @@
 //! validator and importer admission is not a proxy for schema validity.
 use super::read_spf::{parse_lint_spf, SpfDocument, SpfRow, SpfValue as V};
 use super::{
-    lint_context::{check_context, LintContext}, lint_geometry::check_geometry, lint_geometry::LintGeometry,
-    lint_relations::{check_relations, LintRelations}, IfcSourceSchema,
+    lint_context::{check_context, LintContext},
+    lint_geometry::check_geometry,
+    lint_geometry::LintGeometry,
+    lint_relations::{check_relations, LintRelations},
+    IfcSourceSchema,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -221,8 +224,11 @@ pub(super) fn is_physical_product(row: &SpfRow) -> bool {
 type ProductWitnesses = (Vec<(LintProduct, bool)>, Vec<LintIssue>);
 
 fn inspect_products(
-    doc: &SpfDocument, physical: &[usize], context: &LintContext,
-    rels: &LintRelations, angle_factor: Option<f64>,
+    doc: &SpfDocument,
+    physical: &[usize],
+    context: &LintContext,
+    rels: &LintRelations,
+    angle_factor: Option<f64>,
 ) -> ProductWitnesses {
     let mut results = Vec::with_capacity(physical.len());
     let mut issues = Vec::new();
@@ -254,16 +260,19 @@ fn inspect_products(
             .get(&id)
             .and_then(|sid| doc.rows.get(sid))
             .and_then(|storey| string(storey.args.get(2)));
-        results.push((LintProduct {
-            row: id,
-            guid: string(row.args.first()),
-            class: row.keyword.clone(),
-            name: string(row.args.get(2)),
-            level,
-            level_row: rels.storeys.get(&id).copied(),
-            geometry,
-            aggregate_members: children,
-        }, bodyless));
+        results.push((
+            LintProduct {
+                row: id,
+                guid: string(row.args.first()),
+                class: row.keyword.clone(),
+                name: string(row.args.get(2)),
+                level,
+                level_row: rels.storeys.get(&id).copied(),
+                geometry,
+                aggregate_members: children,
+            },
+            bodyless,
+        ));
     }
     (results, issues)
 }
@@ -273,26 +282,36 @@ fn inspect_products(
 /// so neither report JSON nor diagnostics depends on worker completion order.
 /// Browser WASM retains the ordinary single-thread path.
 fn inspect_product_batches(
-    doc: &SpfDocument, physical: &[usize], context: &LintContext,
-    rels: &LintRelations, angle_factor: Option<f64>, workers: usize,
+    doc: &SpfDocument,
+    physical: &[usize],
+    context: &LintContext,
+    rels: &LintRelations,
+    angle_factor: Option<f64>,
+    workers: usize,
 ) -> Vec<ProductWitnesses> {
     #[cfg(not(target_arch = "wasm32"))]
     if workers > 1 && physical.len() > 1 {
         return std::thread::scope(|scope| {
-            let handles: Vec<_> = physical.chunks(physical.len().div_ceil(workers))
+            let handles: Vec<_> = physical
+                .chunks(physical.len().div_ceil(workers))
                 .map(|rows| {
                     std::thread::Builder::new()
-                        .spawn_scoped(scope, move || inspect_products(doc, rows, context, rels, angle_factor))
+                        .spawn_scoped(scope, move || {
+                            inspect_products(doc, rows, context, rels, angle_factor)
+                        })
                         .map_err(|_| rows)
                 })
                 .collect();
             // Resource-constrained hosts can refuse new OS threads. Process
             // only that failed chunk on the caller instead, in source order.
             // An actual geometry-worker panic is not a recoverable spawn error.
-            handles.into_iter().map(|batch| match batch {
-                Ok(h) => h.join().expect("IFC lint witness worker panicked"),
-                Err(rows) => inspect_products(doc, rows, context, rels, angle_factor),
-            }).collect()
+            handles
+                .into_iter()
+                .map(|batch| match batch {
+                    Ok(h) => h.join().expect("IFC lint witness worker panicked"),
+                    Err(rows) => inspect_products(doc, rows, context, rels, angle_factor),
+                })
+                .collect()
         });
     }
     let _ = workers;
@@ -352,7 +371,11 @@ fn lint_ifc_with_workers(source: &str, forced_workers: Option<usize>) -> IfcLint
                 "IFCPROJECT" | "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY" | "IFCSPACE"
             )
         {
-            if let Some(V::String(guid)) = row.args.first().filter(|v| matches!(v, V::String(s) if valid_guid(s))) {
+            if let Some(V::String(guid)) = row
+                .args
+                .first()
+                .filter(|v| matches!(v, V::String(s) if valid_guid(s)))
+            {
                 if let Some(previous) = guid_owner.insert(guid.as_str(), id) {
                     report.issue(
                         Severity::Invalid,
@@ -372,41 +395,57 @@ fn lint_ifc_with_workers(source: &str, forced_workers: Option<usize>) -> IfcLint
         }
     }
     let context = check_context(&doc, &mut report.issues);
-    let angle_factor=super::import_geometry::declared_angle_factor(&doc,None);
+    let angle_factor = super::import_geometry::declared_angle_factor(&doc, None);
     report.length_scale_m = context.length_factor;
     let rels = check_relations(&doc, &mut report.issues);
     let mut bodyless = BTreeSet::new();
     let mut witness = BTreeSet::new();
     #[cfg(not(target_arch = "wasm32"))]
-    let workers = forced_workers.unwrap_or_else(|| {
-        std::thread::available_parallelism().map_or(1, |n| n.get())
-            .min(8).min((physical.len() / 512).max(1))
-    }).clamp(1, 8);
+    let workers = forced_workers
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map_or(1, |n| n.get())
+                .min(8)
+                .min((physical.len() / 512).max(1))
+        })
+        .clamp(1, 8);
     #[cfg(target_arch = "wasm32")]
-    let workers = { let _ = forced_workers; 1 };
-    for (products, issues) in inspect_product_batches(&doc, &physical, &context, &rels, angle_factor, workers) {
+    let workers = {
+        let _ = forced_workers;
+        1
+    };
+    for (products, issues) in
+        inspect_product_batches(&doc, &physical, &context, &rels, angle_factor, workers)
+    {
         report.issues.extend(issues);
         for (product, is_bodyless) in products {
-            if is_bodyless { bodyless.insert(product.row); }
-            if product.geometry.is_some() { witness.insert(product.row); }
-            *report.class_counts.entry(product.class.clone()).or_default() += 1;
+            if is_bodyless {
+                bodyless.insert(product.row);
+            }
+            if product.geometry.is_some() {
+                witness.insert(product.row);
+            }
+            *report
+                .class_counts
+                .entry(product.class.clone())
+                .or_default() += 1;
             report.products.push(product);
         }
     }
-    // For separately authored openings retain the independent gross witness,
-    // then supplement with the existing *real* native opening subtraction
-    // only when a complete source binding is available. The strict importer
-    // refusal is not interpreted as malformed IFC.
-    if !rels.openings.is_empty()
-        && !report
-            .issues
+    // For ordinary separately authored openings, retain the existing
+    // independent native subtraction witness. A factorized net wall, however,
+    // already represents its material after openings and has a different
+    // source contract; use the strict logical verifier rather than cutting
+    // material twice or trusting a represented Body's gross quantity.
+    let has_invalid = report
+        .issues
+        .iter()
+        .any(|i| i.severity == Severity::Invalid);
+    let mut verified_hosts = BTreeSet::new();
+    if !rels.openings.is_empty() && !has_invalid {
+        let host_keys: BTreeSet<_> = report
+            .products
             .iter()
-            .any(|i| i.severity == Severity::Invalid)
-    {
-        // Only opening hosts can consume these secondary measurements.
-        // The full native import still independently verifies source binding
-        // and all bodies; do not remeasure unrelated solids in a large model.
-        let host_keys: BTreeSet<_> = report.products.iter()
             .filter(|p| rels.openings.contains_key(&p.row) && p.geometry.is_some())
             .filter_map(|p| p.guid.as_ref())
             .map(|guid| format!("{}:{}", doc.schema.identity_namespace(), guid))
@@ -449,7 +488,89 @@ fn lint_ifc_with_workers(source: &str, forced_workers: Option<usize>) -> IfcLint
                 ];
                 geometry.volume_basis = "native_material_after_openings";
                 geometry.bbox_basis = "native_analytic";
-            } else {
+                verified_hosts.insert(product.row);
+            }
+        }
+    }
+    // Mapped multipart products need a native logical witness. An already
+    // cut single-part logical wall may instead use the source writer's
+    // direct Body plus authored placement chain, with no IFCMAPPEDITEM row.
+    // In both cases the same strict native factorized reader either proves
+    // the material and explicit relationships or leaves it unverified.
+    let mapped = doc.rows.values().any(|r| r.keyword == "IFCMAPPEDITEM");
+    let needs_factorized = !has_invalid
+        && doc.schema == IfcSourceSchema::Ifc4
+        && ((mapped
+            && report.issues.iter().any(|i| {
+                i.severity == Severity::Unverified
+                    && matches!(
+                        i.code.as_str(),
+                        "body_geometry_unverified" | "body_measure_unverified"
+                    )
+            }))
+            || rels
+                .openings
+                .keys()
+                .any(|row| !verified_hosts.contains(row)));
+    if needs_factorized {
+        match super::import::read_factorized_lint_geometry(source) {
+            Ok(mut native) => {
+                let mut replaced = BTreeSet::new();
+                for product in &mut report.products {
+                    let Some(guid) = product.guid.as_ref() else {
+                        continue;
+                    };
+                    let Some(geometry) = native.remove(guid) else {
+                        continue;
+                    };
+                    let host = rels.openings.contains_key(&product.row);
+                    if host && geometry.volume_basis != "native_material_after_openings" {
+                        continue;
+                    }
+                    if host {
+                        verified_hosts.insert(product.row);
+                    }
+                    product.geometry = Some(geometry);
+                    witness.insert(product.row);
+                    replaced.insert(product.row);
+                }
+                report.issues.retain(|issue| {
+                    !(issue.severity == Severity::Unverified
+                        && issue.row.is_some_and(|row| replaced.contains(&row))
+                        && matches!(
+                            issue.code.as_str(),
+                            "body_geometry_unverified" | "body_measure_unverified"
+                        ))
+                });
+            }
+            // These are independently proved native logical violations, not
+            // merely an unsupported factorized import profile.
+            Err(super::Ifc4Error::Invalid(reason))
+                if mapped
+                    && matches!(
+                        reason,
+                        "duplicate mapped representation item"
+                            | "actual logical opening placement does not belong to its wall host"
+                            | "actual opening has direct spatial containment"
+                            | "actual logical filling placement or relationship invalid"
+                            | "actual filling and its wall host have different spatial containment"
+                            | "actual cutter outside rectangular host envelope"
+                            | "actual filling part outside rough opening"
+                            | "actual logical filling group is empty"
+                            | "actual host or cutter has positive material overlap"
+                            | "actual opening rectangular topology invalid"
+                            | "actual rectangular body volume differs from corner envelope"
+                            | "actual native material volume differs from occupied host cells"
+                    ) =>
+            {
+                report.issue(Severity::Invalid, "factorized_native_invalid", None, reason)
+            }
+            _ => {}
+        }
+    }
+    if !has_invalid {
+        for product in &report.products {
+            if rels.openings.contains_key(&product.row) && !verified_hosts.contains(&product.row) {
                 report.issues.push(LintIssue{severity:Severity::Unverified,code:"net_opening_volume".into(),row:Some(product.row),
                     message:"Body is closed; the net material after separately related openings is not independently witnessed".into()});
             }
@@ -515,7 +636,7 @@ fn lint_ifc_with_workers(source: &str, forced_workers: Option<usize>) -> IfcLint
             product.level_row.and_then(|id| levels.get_mut(&id)),
             &product.geometry,
         ) {
-            level.physical_body_count += 1;
+            level.physical_body_count += g.native_part_count.unwrap_or(1);
             if let Some(bounds) = level.bbox_m.as_mut() {
                 for axis in 0..3 {
                     bounds[0][axis] = bounds[0][axis].min(g.bbox_m[0][axis]);
@@ -574,10 +695,14 @@ mod tests {
     fn parallel_native_product_witnesses_preserve_complete_ordered_report() {
         let independent = include_str!("fixtures/h1-independent-two-products.ifc");
         let openings = include_str!("fixtures/g4-native-cardinal-doorway.ifc");
-        let malformed = independent.replace("IFCEXTRUDEDAREASOLID(#80,#84,#85,2.)",
-            "IFCEXTRUDEDAREASOLID(#80,#84,#85,0.)");
+        let malformed = independent.replace(
+            "IFCEXTRUDEDAREASOLID(#80,#84,#85,2.)",
+            "IFCEXTRUDEDAREASOLID(#80,#84,#85,0.)",
+        );
         assert_ne!(malformed, independent);
-        for (source, expected_products) in [(independent, 2), (openings, 1), (malformed.as_str(), 2)] {
+        for (source, expected_products) in
+            [(independent, 2), (openings, 1), (malformed.as_str(), 2)]
+        {
             let serial = lint_ifc_with_workers(source, Some(1));
             let parallel = lint_ifc_with_workers(source, Some(4));
             // Every emitted field including exact float formatting and issue
@@ -588,7 +713,10 @@ mod tests {
             if source == malformed {
                 assert_eq!(serial.status, LintStatus::Invalid);
             } else {
-                assert!(!serial.issues.iter().any(|i| i.severity == Severity::Invalid));
+                assert!(!serial
+                    .issues
+                    .iter()
+                    .any(|i| i.severity == Severity::Invalid));
             }
         }
     }

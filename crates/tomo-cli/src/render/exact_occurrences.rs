@@ -1,18 +1,16 @@
 //! Read-only display of bounded translation-only native block occurrences. No BRep edits.
-use super::MAX_RENDER_ASSEMBLY_BODIES;
-use super::{
-    bad, display_rows, pixels, render_display, DisplayBody, ExactRaster, ExactRasterOptions,
-};
+use super::{DEFAULT_ASSEMBLY_BATCH_BODIES, MAX_RENDER_ASSEMBLY_BODIES};
+use super::{DisplayBody, ExactRaster, ExactRasterOptions, bad, pixels, stream};
 use crate::scene::CliResult;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::session::{
+    KernelSessionV2,
     session_document::{
         DocumentDefinitionV2, DocumentGeometryV2, DocumentIdV2, DocumentInstanceV2,
         DocumentObjectV2, DocumentOwnerV2, DocumentSourceOmissionV2,
     },
-    KernelSessionV2,
 };
 #[derive(Debug, Default, Serialize)]
 pub(crate) struct AssemblyInventory {
@@ -24,7 +22,38 @@ pub(crate) struct AssemblyInventory {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compatibility_empty_history_bytes: Option<u64>,
 }
-const MAX_NESTED_OCCURRENCE_WORK: usize = 32768;
+// The renderer observes only effective visibility and diffuse material color.
+// Cache the native resolver's receipt for identical authored appearance
+// signatures; IDs differ, but layer, mode, material source and material IDs,
+// including the complete ordered occurrence path, determine these two fields.
+// Owner/identity remain certified by the actual native graph and leaf query.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct AppearanceKey {
+    layer: DocumentIdV2,
+    mode: u8,
+    source: u8,
+    material: Option<DocumentIdV2>,
+}
+impl AppearanceKey {
+    fn object(o: &DocumentObjectV2) -> Self {
+        Self {
+            layer: o.layer.clone(),
+            mode: o.mode as u8,
+            source: o.material_source as u8,
+            material: o.material.clone(),
+        }
+    }
+    fn instance(i: &DocumentInstanceV2) -> Self {
+        Self {
+            layer: i.layer.clone(),
+            mode: i.mode as u8,
+            source: i.material_source as u8,
+            material: i.material.clone(),
+        }
+    }
+}
+const MAX_NESTED_OCCURRENCE_WORK: usize = 131_072;
+const MAX_ASSEMBLY_TABLE_ROWS: usize = 65_536;
 
 fn compatibility_history(omissions: &[DocumentSourceOmissionV2]) -> CliResult<Option<u64>> {
     match omissions {
@@ -87,22 +116,30 @@ pub(crate) fn render_document_assembly(
     session: &KernelSessionV2,
     options: ExactRasterOptions,
 ) -> CliResult<(ExactRaster, AssemblyInventory)> {
+    render_document_assembly_with_batch_limit(session, options, DEFAULT_ASSEMBLY_BATCH_BODIES)
+}
+pub(crate) fn render_document_assembly_with_batch_limit(
+    session: &KernelSessionV2,
+    options: ExactRasterOptions,
+    max_batch_bodies: usize,
+) -> CliResult<(ExactRaster, AssemblyInventory)> {
     let n = pixels(options)?;
     let g = session
         .document_graph()
         .ok_or_else(|| bad("native document graph missing"))?;
     let compatibility_empty_history_bytes = compatibility_history(&g.source_omissions)?;
-    if [
-        g.objects.len(),
-        g.instances.len(),
-        g.definitions.len(),
-        g.layers.len(),
-        g.materials.len(),
-    ]
-    .into_iter()
-    .any(|n| n > 4096)
-    {
-        return Err(bad("document assembly table budget exceeded"));
+    for (table, n) in [
+        ("objects", g.objects.len()),
+        ("instances", g.instances.len()),
+        ("definitions", g.definitions.len()),
+        ("layers", g.layers.len()),
+        ("materials", g.materials.len()),
+    ] {
+        if n > MAX_ASSEMBLY_TABLE_ROWS {
+            return Err(bad(&format!(
+                "document assembly table budget exceeded: {table}={n} limit={MAX_ASSEMBLY_TABLE_ROWS}"
+            )));
+        }
     }
     let nested = g
         .instances
@@ -115,6 +152,21 @@ pub(crate) fn render_document_assembly(
         let Some(id)=&p.material else{return Ok(None);};let m=materials.get(id).ok_or_else(||bad("missing effective document material"))?;
         if m.diffuse[3]!=0||m.transparency!=0.||m.plugin_id.is_some()||m.render_material_id.is_some()||m.use_texture_alpha{return Err(bad("document assembly supports opaque native diffuse RGB materials only"));}
         Ok(Some([m.diffuse[0],m.diffuse[1],m.diffuse[2]]))
+    };
+    let mut appearance_cache = BTreeMap::<Vec<AppearanceKey>, (bool, Option<[u8; 3]>)>::new();
+    let mut appearance = |object: &DocumentIdV2,
+                          path: &[DocumentIdV2],
+                          signature: Vec<AppearanceKey>|
+     -> CliResult<(bool, Option<[u8; 3]>)> {
+        if let Some(&receipt) = appearance_cache.get(&signature) {
+            return Ok(receipt);
+        }
+        let p = session
+            .document_effective_properties(object, path)
+            .map_err(|e| bad(&e.to_string()))?;
+        let receipt = (p.visible, if p.visible { color(&p)? } else { None });
+        appearance_cache.insert(signature, receipt);
+        Ok(receipt)
     };
     let mut rows = Vec::new();
     let mut inventory = AssemblyInventory {
@@ -137,11 +189,8 @@ pub(crate) fn render_document_assembly(
             return Err(bad("duplicate model body binding"));
         }
         let body = session.body(id).map_err(|e| bad(&e.to_string()))?;
-        let p = session
-            .document_effective_properties(&o.id, &[])
-            .map_err(|e| bad(&e.to_string()))?;
-        if p.visible {
-            let color = color(&p)?;
+        let (visible, color) = appearance(&o.id, &[], vec![AppearanceKey::object(o)])?;
+        if visible {
             inventory.authored_material_body_count += usize::from(color.is_some());
             rows.push(DisplayBody {
                 body,
@@ -182,27 +231,28 @@ pub(crate) fn render_document_assembly(
                 return Err(bad("document assembly occurrence budget"));
             }
         }
+        let expected_total = total - inventory.model_body_count;
+        let roots_ids = roots.iter().map(|root| root.id.clone()).collect::<Vec<_>>();
+        let leaves = if expected_total == 0 {
+            Vec::new()
+        } else {
+            session
+                .resolve_document_occurrence_leaves_batch(&roots_ids, expected_total)
+                .map_err(|e| bad(&e.to_string()))?
+        };
+        if leaves.len() != expected_total {
+            return Err(bad("document occurrence expansion mismatch"));
+        }
+        let mut leaves = leaves.into_iter();
         for root in roots {
             let expected = stats
                 .get(&root.definition)
                 .ok_or_else(|| bad("missing occurrence budget"))?
                 .0;
-            if expected == 0 {
-                continue;
-            }
-            let remaining = MAX_RENDER_ASSEMBLY_BODIES
-                - inventory.model_body_count
-                - inventory.occurrence_body_count;
-            if remaining == 0 {
-                return Err(bad("document assembly body budget"));
-            }
-            let leaves = session
-                .resolve_document_occurrence_leaves(&root.id, remaining)
-                .map_err(|e| bad(&e.to_string()))?;
-            if leaves.len() != expected {
-                return Err(bad("document occurrence expansion mismatch"));
-            }
-            for leaf in leaves {
+            for _ in 0..expected {
+                let leaf = leaves
+                    .next()
+                    .ok_or_else(|| bad("document occurrence expansion mismatch"))?;
                 inventory.occurrence_body_count += 1;
                 if leaf.root_instance_id != root.id
                     || leaf.instance_path.first() != Some(&root.id)
@@ -231,11 +281,18 @@ pub(crate) fn render_document_assembly(
                 let body = entity
                     .body()
                     .ok_or_else(|| bad("document assembly requires native bodies"))?;
-                let p = session
-                    .document_effective_properties(&o.id, &leaf.instance_path)
-                    .map_err(|e| bad(&e.to_string()))?;
-                if p.visible {
-                    let color = color(&p)?;
+                let mut signature = leaf
+                    .instance_path
+                    .iter()
+                    .map(|id| {
+                        im.get(id)
+                            .map(|i| AppearanceKey::instance(i))
+                            .ok_or_else(|| bad("missing native occurrence appearance"))
+                    })
+                    .collect::<CliResult<Vec<_>>>()?;
+                signature.push(AppearanceKey::object(o));
+                let (visible, color) = appearance(&o.id, &leaf.instance_path, signature)?;
+                if visible {
                     inventory.authored_material_body_count += usize::from(color.is_some());
                     // display_rows applies body.placement itself.
                     let m = leaf.definition_to_world;
@@ -249,8 +306,10 @@ pub(crate) fn render_document_assembly(
                 }
             }
         }
-        let display = display_rows(&rows, options.chord_tolerance, MAX_RENDER_ASSEMBLY_BODIES)?;
-        return Ok((render_display(display, options, n)?, inventory));
+        return Ok((
+            stream::render_rows(&rows, options, n, max_batch_bodies)?,
+            inventory,
+        ));
     }
     let mut instances: Vec<_> = g.instances.iter().collect();
     instances.sort_by(|a, b| a.id.cmp(&b.id));
@@ -291,11 +350,12 @@ pub(crate) fn render_document_assembly(
             let body = entity
                 .body()
                 .ok_or_else(|| bad("document assembly requires native bodies"))?;
-            let p = session
-                .document_effective_properties(&o.id, std::slice::from_ref(&i.id))
-                .map_err(|e| bad(&e.to_string()))?;
-            if p.visible {
-                let color = color(&p)?;
+            let (visible, color) = appearance(
+                &o.id,
+                std::slice::from_ref(&i.id),
+                vec![AppearanceKey::instance(i), AppearanceKey::object(o)],
+            )?;
+            if visible {
                 inventory.authored_material_body_count += usize::from(color.is_some());
                 rows.push(DisplayBody {
                     body,
@@ -307,8 +367,10 @@ pub(crate) fn render_document_assembly(
             }
         }
     }
-    let display = display_rows(&rows, options.chord_tolerance, MAX_RENDER_ASSEMBLY_BODIES)?;
-    Ok((render_display(display, options, n)?, inventory))
+    Ok((
+        stream::render_rows(&rows, options, n, max_batch_bodies)?,
+        inventory,
+    ))
 }
 
 #[cfg(test)]
