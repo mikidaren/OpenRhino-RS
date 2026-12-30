@@ -432,6 +432,15 @@ pub(super) fn dispatch(
     let Ok(req) = serde_json::from_str::<EditRequest>(raw) else {
         return run_session_command_v2(registry, raw);
     };
+    if req.op == "close" {
+        // The actual registry is the authority: a rejected/stale close keeps
+        // its live owner, while a closed document releases only its file handle.
+        let response = run_session_command_v2(registry, raw);
+        if handles.get(&req.document_id).is_some_and(|h| !h.binding.is_open_in(registry)) {
+            handles.remove(&req.document_id);
+        }
+        return response;
+    }
     if !matches!(
         req.op.as_str(),
         "execute"

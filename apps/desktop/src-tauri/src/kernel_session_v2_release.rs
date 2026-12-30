@@ -321,6 +321,7 @@ impl NativeKernelSessionV2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!("kernel_session_v2_engineering_harness.rs");
     use tomo_cad::review_release::{
         CorrectionWitness, Disposition, ReviewDecision, ReviewSubject, MINUTES_SCHEMA,
     };
@@ -350,8 +351,8 @@ mod tests {
     }
     fn metadata(name: &str) -> String {
         json!({"app":"TOMO3D","schemaVersion":2,"savedAt":"2000-01-01T00:00:00.000Z",
-            "name":name,"meshes":[],"curves":[],"layers":[],"activeLayer":"Default",
-            "blueprint":{"nodes":[],"wires":[]}})
+            "name":name,"meshes":[],"curves":[],"layers":[{"name":"Default","color":[150,160,175]}],"activeLayer":"Default",
+            "blueprint":{"version":"1.0","name":name,"description":"","nodes":[{"id":"event_begin_build","kind":"event.on_build","position":[120,160],"params":{},"label":"Event BeginBuild"}],"wires":[]}})
         .to_string()
     }
     fn call(host: &NativeKernelSessionV2, doc: &str, mut request: Value) -> Value {

@@ -38,6 +38,7 @@ import {
 } from "./kernelReadProjectionV2";
 import type { ColdKernelOpenV2 } from "./kernelSessionProjectHostV2";
 import type { Tomo3DProjectState } from "../core/projectIO";
+import type { EngineeringStageSource } from "../engineering/stageBridge";
 
 const CHORD_TOLERANCE = 0.001;
 type KernelClient = ReturnType<typeof createKernelSessionV2Client>;
@@ -61,6 +62,7 @@ type Owner = {
   controller: ReturnType<typeof createExactAuthoringV2<KernelReadProjectionV2>>;
   binding: Binding;
   client: Client;
+  engineering?: EngineeringStageSource;
 };
 
 export function createExactAppSessionV2(
@@ -179,9 +181,11 @@ export function createExactAppSessionV2(
     if (opened.kind==="rejected" && active()===next) {owner=undefined;retire(next);}
   }
   async function adopt(
-    source:string|{managedProject:string}, stillCurrent:()=>boolean, install:(candidate:ColdKernelOpenV2, lease:ExactAuthoringLeaseV2)=>boolean,
+    source:string|{managedProject:string}|EngineeringStageSource, stillCurrent:()=>boolean, install:(candidate:ColdKernelOpenV2, lease:ExactAuthoringLeaseV2)=>boolean,
   ) {
-    const id=makeId(),client=makeClient(),previous=active();
+    const engineering=typeof source!=="string"&&"kind" in source&&source.kind==="engineeringStage"?source:undefined;
+    if(engineering&&!native)throw Error("Engineering requires native desktop.");
+    const id=makeId(),client=engineering?createKernelSessionV2Client({native,invokeLibrary:engineering.invokeLibrary}):makeClient(),previous=active();
     let binding:Binding|undefined;
     const controller=prepare(id,client,()=>binding);
     const port=async (input:string) => {
@@ -203,7 +207,7 @@ export function createExactAppSessionV2(
         if(!install(candidate,lease))return false;
         binding=bind(id,candidate.token);
         if(!binding)throw Error("Could not adopt installed exact document");
-        vacancy={};owner={documentId:id,session:store.session,client,binding,controller};
+        vacancy={};owner={documentId:id,session:store.session,client,binding,controller,engineering};
         if(candidate.ifcSources)installIfcProjectSources(owner,candidate.ifcSources);
         if(previous)retire(previous);
         return true;
