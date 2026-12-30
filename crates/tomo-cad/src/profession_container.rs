@@ -531,11 +531,25 @@ pub fn create_bundle(
     sources: &BTreeMap<Profession, PathBuf>,
     hash: impl Fn(&mut dyn Read) -> io::Result<[u8; 32]>,
 ) -> io::Result<()> {
+    if manifest.generation != 1 {
+        return Err(invalid("new profession project needs generation 1"));
+    }
+    create_version_bundle(path, manifest, sources, hash)
+}
+
+/// Publish an immutable complete candidate generation at a NEW path only.
+/// This does not authorize changing visible collaboration HEAD. The review
+/// engine must validate parent generation, approvals and dependencies first,
+/// then atomically publish one expected-HEAD pointer after all objects exist.
+pub fn create_version_bundle(
+    path: &Path,
+    manifest: &ProfessionManifest,
+    sources: &BTreeMap<Profession, PathBuf>,
+    hash: impl Fn(&mut dyn Read) -> io::Result<[u8; 32]>,
+) -> io::Result<()> {
     validate_manifest(manifest)?;
-    if manifest.generation != 1 || sources.len() != 4 {
-        return Err(invalid(
-            "new profession project needs generation 1 and four native archives",
-        ));
+    if sources.len() != 4 {
+        return Err(invalid("profession version needs four native archives"));
     }
     let _locked = lock(path)?;
     match fs::symlink_metadata(path) {

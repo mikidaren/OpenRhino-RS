@@ -1,0 +1,3265 @@
+{
+  "schema": "tomo.pack9.independent-release-witness/1",
+  "binaries": {
+    "tomo3d": "44fdd2968d7b60f99aa4a95ff48948e09ad9b7a4c03eba9add72de7807adfae7",
+    "nativeHostTest": "c919f5a23e2cc53e029a7aefa3b3e93cf59be9bfaa8403d33617c3fa1f798ee5"
+  },
+  "observations": {
+    "native-host-witness": {
+      "returnCode": 0,
+      "wallSeconds": 14.459276875000796
+    },
+    "initialize": {
+      "returnCode": 0,
+      "wallSeconds": 0.264727005000168
+    },
+    "missing-approved-prerequisite-original": {
+      "returnCode": 0,
+      "wallSeconds": 0.10493921000124828
+    },
+    "missing-approved-prerequisite-selected": {
+      "returnCode": 0,
+      "wallSeconds": 0.08158267699946009
+    },
+    "missing-approved-prerequisite": {
+      "returnCode": 0,
+      "wallSeconds": 0.18076644700158795
+    },
+    "missing-approved-prerequisite-head": {
+      "returnCode": 0,
+      "wallSeconds": 0.04436257899942575
+    },
+    "approved-box-clash-original": {
+      "returnCode": 0,
+      "wallSeconds": 0.07740190799995617
+    },
+    "approved-box-clash-selected": {
+      "returnCode": 0,
+      "wallSeconds": 0.06180444500023441
+    },
+    "approved-box-clash": {
+      "returnCode": 0,
+      "wallSeconds": 0.18089431399857858
+    },
+    "approved-box-clash-head": {
+      "returnCode": 0,
+      "wallSeconds": 0.033858483999210875
+    },
+    "approved-native-clash-original": {
+      "returnCode": 0,
+      "wallSeconds": 0.05688231100066332
+    },
+    "approved-native-clash-selected": {
+      "returnCode": 0,
+      "wallSeconds": 0.0591739299998153
+    },
+    "approved-native-clash": {
+      "returnCode": 0,
+      "wallSeconds": 0.056158983999921475
+    },
+    "approved-native-clash-head": {
+      "returnCode": 0,
+      "wallSeconds": 0.036878743001580006
+    },
+    "approved-triangle-boundary-original": {
+      "returnCode": 0,
+      "wallSeconds": 0.05735696199917584
+    },
+    "approved-triangle-boundary-selected": {
+      "returnCode": 0,
+      "wallSeconds": 0.08127091200003633
+    },
+    "approved-triangle-boundary": {
+      "returnCode": 0,
+      "wallSeconds": 0.48901725399991847
+    },
+    "approved-triangle-boundary-head": {
+      "returnCode": 0,
+      "wallSeconds": 0.08092353200117941
+    },
+    "approved-split-ambiguity-original": {
+      "returnCode": 0,
+      "wallSeconds": 0.07405074999951466
+    },
+    "approved-split-ambiguity-selected": {
+      "returnCode": 0,
+      "wallSeconds": 0.09780358100033482
+    },
+    "approved-split-ambiguity": {
+      "returnCode": 0,
+      "wallSeconds": 0.08655107699996734
+    },
+    "approved-split-ambiguity-head": {
+      "returnCode": 0,
+      "wallSeconds": 0.04250011799922504
+    },
+    "all-proposals": {
+      "returnCode": 0,
+      "wallSeconds": 0.5322231119989738
+    },
+    "approved-subset": {
+      "returnCode": 0,
+      "wallSeconds": 0.09775652900134446
+    },
+    "publish-r1": {
+      "returnCode": 0,
+      "wallSeconds": 0.3933022049986903
+    },
+    "issue-r1": {
+      "returnCode": 0,
+      "wallSeconds": 3.337024570999347
+    },
+    "r1-initial-verify": {
+      "returnCode": 0,
+      "wallSeconds": 4.950618371998644
+    },
+    "r1-initial-checkout": {
+      "returnCode": 0,
+      "wallSeconds": 1.228528464998817
+    },
+    "r1-initial-native-verify": {
+      "returnCode": 0,
+      "wallSeconds": 0.19197799199901056
+    },
+    "duplicate-r1": {
+      "returnCode": 1,
+      "wallSeconds": 0.05652932600060012
+    },
+    "duplicate-r1-head": {
+      "returnCode": 0,
+      "wallSeconds": 0.15818094799942628
+    },
+    "future-preview": {
+      "returnCode": 0,
+      "wallSeconds": 0.38932235699940065
+    },
+    "publish-r2": {
+      "returnCode": 0,
+      "wallSeconds": 1.4061322440011281
+    },
+    "issue-r2": {
+      "returnCode": 0,
+      "wallSeconds": 2.2120631520010647
+    },
+    "r2-initial-verify": {
+      "returnCode": 0,
+      "wallSeconds": 0.673455723999723
+    },
+    "r2-initial-checkout": {
+      "returnCode": 0,
+      "wallSeconds": 1.3785061689995928
+    },
+    "r2-initial-native-verify": {
+      "returnCode": 0,
+      "wallSeconds": 0.16163847899952088
+    },
+    "issue-previous-while-head-r2": {
+      "returnCode": 0,
+      "wallSeconds": 1.5100266150002426
+    },
+    "stale-head-rejected": {
+      "returnCode": 1,
+      "wallSeconds": 0.014183702000082121
+    },
+    "stale-head-rejected-head": {
+      "returnCode": 0,
+      "wallSeconds": 0.09816340600082185
+    },
+    "rollback-to-r1": {
+      "returnCode": 0,
+      "wallSeconds": 0.34421398199992836
+    },
+    "r1-after-rollback-verify": {
+      "returnCode": 0,
+      "wallSeconds": 0.49187556600008975
+    },
+    "r1-after-rollback-checkout": {
+      "returnCode": 0,
+      "wallSeconds": 0.4263516150003852
+    },
+    "r1-after-rollback-native-verify": {
+      "returnCode": 0,
+      "wallSeconds": 0.05363964600110194
+    },
+    "r2-after-rollback-verify": {
+      "returnCode": 0,
+      "wallSeconds": 0.4459985630001029
+    },
+    "r2-after-rollback-checkout": {
+      "returnCode": 0,
+      "wallSeconds": 0.43637217699870234
+    },
+    "r2-after-rollback-native-verify": {
+      "returnCode": 0,
+      "wallSeconds": 0.08701238100002229
+    },
+    "r1-planning-lint-ifc": {
+      "returnCode": 0,
+      "wallSeconds": 0.013766451998890261
+    },
+    "r1-planning-3dm-import": {
+      "returnCode": 0,
+      "wallSeconds": 0.0251410439996107
+    },
+    "r1-planning-step-lint": {
+      "returnCode": 0,
+      "wallSeconds": 0.02268890699997428
+    },
+    "r1-architecture-lint-ifc": {
+      "returnCode": 0,
+      "wallSeconds": 0.07029028200122411
+    },
+    "r1-architecture-3dm-import": {
+      "returnCode": 0,
+      "wallSeconds": 0.02624577100141323
+    },
+    "r1-architecture-step-lint": {
+      "returnCode": 0,
+      "wallSeconds": 0.030156845999954385
+    },
+    "r1-landscape-lint-ifc": {
+      "returnCode": 0,
+      "wallSeconds": 0.038461729000118794
+    },
+    "r1-landscape-3dm-import": {
+      "returnCode": 0,
+      "wallSeconds": 0.025916828999470454
+    },
+    "r1-landscape-step-lint": {
+      "returnCode": 0,
+      "wallSeconds": 0.02546554900072806
+    },
+    "r1-construction-lint-ifc": {
+      "returnCode": 0,
+      "wallSeconds": 0.012624052998944535
+    },
+    "r1-construction-3dm-import": {
+      "returnCode": 0,
+      "wallSeconds": 0.05534110500047973
+    },
+    "r1-construction-step-lint": {
+      "returnCode": 0,
+      "wallSeconds": 0.01815622399954009
+    },
+    "r2-planning-lint-ifc": {
+      "returnCode": 0,
+      "wallSeconds": 0.012555989998872974
+    },
+    "r2-planning-3dm-import": {
+      "returnCode": 0,
+      "wallSeconds": 0.027365562000341015
+    },
+    "r2-planning-step-lint": {
+      "returnCode": 0,
+      "wallSeconds": 0.023973641998964013
+    },
+    "r2-architecture-lint-ifc": {
+      "returnCode": 0,
+      "wallSeconds": 0.028372888000376406
+    },
+    "r2-architecture-3dm-import": {
+      "returnCode": 0,
+      "wallSeconds": 0.02930420300072001
+    },
+    "r2-architecture-step-lint": {
+      "returnCode": 0,
+      "wallSeconds": 0.02361128000120516
+    },
+    "r2-landscape-lint-ifc": {
+      "returnCode": 0,
+      "wallSeconds": 0.012523170000349637
+    },
+    "r2-landscape-3dm-import": {
+      "returnCode": 0,
+      "wallSeconds": 0.02355264600009832
+    },
+    "r2-landscape-step-lint": {
+      "returnCode": 0,
+      "wallSeconds": 0.032608553001409746
+    },
+    "r2-construction-lint-ifc": {
+      "returnCode": 0,
+      "wallSeconds": 0.03990747100033332
+    },
+    "r2-construction-3dm-import": {
+      "returnCode": 0,
+      "wallSeconds": 0.02320931800022663
+    },
+    "r2-construction-step-lint": {
+      "returnCode": 0,
+      "wallSeconds": 0.016990194000754855
+    },
+    "preexisting-native-clash-branch": {
+      "returnCode": 0,
+      "wallSeconds": 0.030139680000502267
+    },
+    "freeze-preexisting-clash": {
+      "returnCode": 0,
+      "wallSeconds": 0.13143567000042822
+    },
+    "preexisting-clash-release-refused": {
+      "returnCode": 1,
+      "wallSeconds": 0.11601171599977533
+    },
+    "corrupted-release-refusal": {
+      "returnCode": 1,
+      "wallSeconds": 0.46203182299905166
+    }
+  },
+  "initial": {
+    "headSha256": "ca722eca55ca94ff85d9847143046c041c8d9c549da595123c743609ea640039",
+    "ok": true,
+    "schema": "tomo.review-release-cli/1",
+    "version": {
+      "bundleSha256": "7d945749800e3faef84dbe5e09cb887aec06236b52c9f42b9ff93ae0dfded599",
+      "manifest": {
+        "anchors": [
+          {
+            "id": "planning-office",
+            "sourceNativeId": "planning",
+            "sourceProfession": "planning",
+            "sourceProjectId": "1f959c74-4673-41a1-a056-0a210e521889",
+            "targetNativeId": "office",
+            "targetProfession": "architecture",
+            "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+          }
+        ],
+        "bundleId": "cf512517-b31a-43ec-9dce-f3f8270fa92d",
+        "generation": 1,
+        "schema": "tomo.profession-project/1",
+        "sections": [
+          {
+            "byteLength": 18914,
+            "profession": "planning",
+            "projectId": "1f959c74-4673-41a1-a056-0a210e521889",
+            "sha256": "4e1a3efbed154690f981f429dd0bcb90a1755de5378a03a46c1f6286b066d7ae"
+          },
+          {
+            "byteLength": 19117,
+            "profession": "architecture",
+            "projectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774",
+            "sha256": "a1a5484886b062e89fe26eb379acf0a96d89fc3b434806adcd084cf1d080525d"
+          },
+          {
+            "byteLength": 18976,
+            "profession": "landscape",
+            "projectId": "ebff8392-877a-46d1-af4a-8b9f1fdb7dfd",
+            "sha256": "91783718719089a8628552fbbd38de16c6e004e3f94f744457c4b9c0726dcec9"
+          },
+          {
+            "byteLength": 19165,
+            "profession": "construction",
+            "projectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+            "sha256": "d3e565d804b8c627128e7d6d93663cbe22fa12ded07e1a612f9b8980894238a8"
+          }
+        ]
+      },
+      "parentVersionSha256": null,
+      "professionManifestSha256": "8c8a580945b2cdcc0771a723b417345b961005d334c808c1397a30c85d03513d",
+      "programReports": {
+        "architecture": "9d8c19aa1f4fb5687cf7e262860ff3a740bb33a847b24bc276d9e1809dd4f94a",
+        "construction": null,
+        "landscape": null,
+        "planning": null
+      },
+      "review": null,
+      "schema": "tomo.review-version/1"
+    },
+    "versionSha256": "99e705d0949b6a325a4e4ee17adebd946a2ae3dad390f851a5dbfd4f51a297b2"
+  },
+  "invalid": {
+    "dependency": {
+      "gate": {
+        "approvedCommits": [
+          "bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e"
+        ],
+        "blockers": [
+          {
+            "commitSha256": "bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e",
+            "dependencySha256": "002b4f42f632599b0f770fe496e2445926d5c3f0f61971d85081d2f23a3e5b99",
+            "kind": "missingApprovedPrerequisite"
+          },
+          {
+            "kind": "incompleteDependencyOrder"
+          },
+          {
+            "kind": "repreviewNotReady"
+          },
+          {
+            "conflictId": "conflict-000001",
+            "kind": "remainingConflict"
+          }
+        ],
+        "excludedCommits": [
+          "002b4f42f632599b0f770fe496e2445926d5c3f0f61971d85081d2f23a3e5b99"
+        ],
+        "mergeOrder": [],
+        "minutesId": "missing-approved-prerequisite",
+        "originalPreviewSha256": "c55dd91d92c932598cc90077a2034f411fc7672fee33a89d973f72c170a60184",
+        "ready": false,
+        "schema": "tomo.review-merge-gate/1",
+        "selectedPreviewSha256": "17243157d3cba0b01a19b1efeb0350c4fa271862c07c1fe6bf845557d7a36440"
+      },
+      "ok": true,
+      "publication": null,
+      "schema": "tomo.review-release-cli/1"
+    },
+    "boxClash": {
+      "gate": {
+        "approvedCommits": [
+          "a2517f82b7f6c2d9dea4eead7a75997b2a8e7b255e15e570c6ec2e281f9d8e06"
+        ],
+        "blockers": [
+          {
+            "kind": "repreviewNotReady"
+          },
+          {
+            "conflictId": "conflict-000001",
+            "kind": "remainingConflict"
+          },
+          {
+            "kind": "remainingSpatialPair",
+            "pair": 0,
+            "scenario": 0
+          }
+        ],
+        "excludedCommits": [],
+        "mergeOrder": [
+          "a2517f82b7f6c2d9dea4eead7a75997b2a8e7b255e15e570c6ec2e281f9d8e06"
+        ],
+        "minutesId": "approved-box-clash",
+        "originalPreviewSha256": "0c7756c25ca8034b2beffe00e77071af469bc9de3792fc2df0de3643e837904f",
+        "ready": false,
+        "schema": "tomo.review-merge-gate/1",
+        "selectedPreviewSha256": "0c7756c25ca8034b2beffe00e77071af469bc9de3792fc2df0de3643e837904f"
+      },
+      "ok": true,
+      "publication": null,
+      "schema": "tomo.review-release-cli/1"
+    },
+    "nativeClash": {
+      "gate": {
+        "approvedCommits": [
+          "abec85684808707c5610cf02bfe06dfd2f4e87150adcdd1630c5d6982bf4d340"
+        ],
+        "blockers": [
+          {
+            "kind": "repreviewNotReady"
+          },
+          {
+            "conflictId": "conflict-000001",
+            "kind": "remainingConflict"
+          },
+          {
+            "kind": "remainingSpatialPair",
+            "pair": 0,
+            "scenario": 0
+          }
+        ],
+        "excludedCommits": [],
+        "mergeOrder": [
+          "abec85684808707c5610cf02bfe06dfd2f4e87150adcdd1630c5d6982bf4d340"
+        ],
+        "minutesId": "approved-native-clash",
+        "originalPreviewSha256": "9d40f21c5af20d426b35263cf5cbc2740b319422950a5d92035d9fcbb58dddac",
+        "ready": false,
+        "schema": "tomo.review-merge-gate/1",
+        "selectedPreviewSha256": "9d40f21c5af20d426b35263cf5cbc2740b319422950a5d92035d9fcbb58dddac"
+      },
+      "ok": true,
+      "publication": null,
+      "schema": "tomo.review-release-cli/1"
+    },
+    "triangleClash": {
+      "gate": {
+        "approvedCommits": [
+          "7a95cbf654f72746b206dcd391986e8b3293121ce75f20dd8a3bbc8432fb9274"
+        ],
+        "blockers": [
+          {
+            "kind": "repreviewNotReady"
+          },
+          {
+            "conflictId": "conflict-000001",
+            "kind": "remainingConflict"
+          },
+          {
+            "kind": "remainingSpatialPair",
+            "pair": 0,
+            "scenario": 0
+          }
+        ],
+        "excludedCommits": [],
+        "mergeOrder": [
+          "7a95cbf654f72746b206dcd391986e8b3293121ce75f20dd8a3bbc8432fb9274"
+        ],
+        "minutesId": "approved-triangle-boundary",
+        "originalPreviewSha256": "0fd071dc6d0ccb95f92ded946d12eb368999fb5a3db3276387b8dc47bc06f4dc",
+        "ready": false,
+        "schema": "tomo.review-merge-gate/1",
+        "selectedPreviewSha256": "0fd071dc6d0ccb95f92ded946d12eb368999fb5a3db3276387b8dc47bc06f4dc"
+      },
+      "ok": true,
+      "publication": null,
+      "schema": "tomo.review-release-cli/1"
+    },
+    "ambiguity": {
+      "gate": {
+        "approvedCommits": [
+          "8cf85e7b4386b9477a011d8eddd348bf1021c0ce8c7f79ef2ab7fabcd558553f"
+        ],
+        "blockers": [
+          {
+            "kind": "repreviewNotReady"
+          },
+          {
+            "conflictId": "conflict-000001",
+            "kind": "remainingConflict"
+          },
+          {
+            "conflictId": "conflict-000002",
+            "kind": "remainingConflict"
+          },
+          {
+            "kind": "remainingReference",
+            "referenceId": "planning-office"
+          }
+        ],
+        "excludedCommits": [],
+        "mergeOrder": [
+          "8cf85e7b4386b9477a011d8eddd348bf1021c0ce8c7f79ef2ab7fabcd558553f"
+        ],
+        "minutesId": "approved-split-ambiguity",
+        "originalPreviewSha256": "929281bf7e5ed8c9482a31287dfa4f4ff3ec333daae31a787023a04279e030b5",
+        "ready": false,
+        "schema": "tomo.review-merge-gate/1",
+        "selectedPreviewSha256": "929281bf7e5ed8c9482a31287dfa4f4ff3ec333daae31a787023a04279e030b5"
+      },
+      "ok": true,
+      "publication": null,
+      "schema": "tomo.review-release-cli/1"
+    }
+  },
+  "identicalReviewStoreBytes": {
+    "HEAD": [
+      65,
+      "80f8921165ca7a0801111fd5286ab61048ee1f137b380468b43a3c893a84d331"
+    ],
+    "HEAD.native-lock": [
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    "objects/0009a2e51110eba9889ab56038c9f140b48133eef3b7dc8485a0fb1400ae17a7": [
+      2447,
+      "0009a2e51110eba9889ab56038c9f140b48133eef3b7dc8485a0fb1400ae17a7"
+    ],
+    "objects/002b4f42f632599b0f770fe496e2445926d5c3f0f61971d85081d2f23a3e5b99": [
+      488,
+      "002b4f42f632599b0f770fe496e2445926d5c3f0f61971d85081d2f23a3e5b99"
+    ],
+    "objects/01dc6eba86643e1b185e2417857d66efc9fc4ce559a2479dd7490a56a6653d2d": [
+      447,
+      "01dc6eba86643e1b185e2417857d66efc9fc4ce559a2479dd7490a56a6653d2d"
+    ],
+    "objects/028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3": [
+      3720,
+      "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3"
+    ],
+    "objects/0447139ad85e39c9d591b48939a25730886de919f8dbc8bd578bdd3b150e2b00": [
+      486,
+      "0447139ad85e39c9d591b48939a25730886de919f8dbc8bd578bdd3b150e2b00"
+    ],
+    "objects/0b97933d2cf4af3745ebfb0ac37402f14db9659e2430a034dd5f2c523d475a0a": [
+      488,
+      "0b97933d2cf4af3745ebfb0ac37402f14db9659e2430a034dd5f2c523d475a0a"
+    ],
+    "objects/0e72ce81bc2d30abdb04bde175e4443ebfeaad9915df2e5ab1f91617a9e8a7f1": [
+      1197,
+      "0e72ce81bc2d30abdb04bde175e4443ebfeaad9915df2e5ab1f91617a9e8a7f1"
+    ],
+    "objects/109c9403f63a5cf14d7849fb72c93725446a81f842115d964ed4d655e3062344": [
+      1614,
+      "109c9403f63a5cf14d7849fb72c93725446a81f842115d964ed4d655e3062344"
+    ],
+    "objects/136e0c1f9bd3442e535a56eb7628e376a7799d9ab13bcb071d0915eab09f68ef": [
+      266,
+      "136e0c1f9bd3442e535a56eb7628e376a7799d9ab13bcb071d0915eab09f68ef"
+    ],
+    "objects/16436f784892f170d79b238bb9ec84ba7ea58e533ce911f008582d47a435d179": [
+      3758,
+      "16436f784892f170d79b238bb9ec84ba7ea58e533ce911f008582d47a435d179"
+    ],
+    "objects/16fecae64549fe53e4433512db338353f1e1567f9df485b4c9be2607fb9526bf": [
+      2913,
+      "16fecae64549fe53e4433512db338353f1e1567f9df485b4c9be2607fb9526bf"
+    ],
+    "objects/1c366e61229a13367bf70bb3af8b0f0a016661ca8db32eed7b076d59a82dd7f7": [
+      225,
+      "1c366e61229a13367bf70bb3af8b0f0a016661ca8db32eed7b076d59a82dd7f7"
+    ],
+    "objects/231a04bea6a62c396276cf055b9f459150b9aae0ee4cc9f0854bdbe5175eeed8": [
+      2069,
+      "231a04bea6a62c396276cf055b9f459150b9aae0ee4cc9f0854bdbe5175eeed8"
+    ],
+    "objects/245b93359d0b10d8ffe067306c31359db22e123752ae3c28dfab85f9d12b0817": [
+      66004,
+      "245b93359d0b10d8ffe067306c31359db22e123752ae3c28dfab85f9d12b0817"
+    ],
+    "objects/25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912": [
+      42640,
+      "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912"
+    ],
+    "objects/2d0d1714fc215e44a1878031d727fe34782eef48d1833c100b6faeeef533d855": [
+      1705,
+      "2d0d1714fc215e44a1878031d727fe34782eef48d1833c100b6faeeef533d855"
+    ],
+    "objects/31bb42804c4ee21eba2b3a8218e527df1604a28eb24840acffdb4fdf15c7ecb4": [
+      43188,
+      "31bb42804c4ee21eba2b3a8218e527df1604a28eb24840acffdb4fdf15c7ecb4"
+    ],
+    "objects/3228c51a2c81718a61c4fe4a32368d5f47204ba32711f76fb45691873ab7972a": [
+      3246,
+      "3228c51a2c81718a61c4fe4a32368d5f47204ba32711f76fb45691873ab7972a"
+    ],
+    "objects/34e43c0702c48d33f654c75c917950807613daf9cc1efff21ff681cc321e7f5c": [
+      1714,
+      "34e43c0702c48d33f654c75c917950807613daf9cc1efff21ff681cc321e7f5c"
+    ],
+    "objects/3f07ffc5d461e5daf939b9e36bc62dd3f874a743b9d542f13330544cd8a5673f": [
+      2063,
+      "3f07ffc5d461e5daf939b9e36bc62dd3f874a743b9d542f13330544cd8a5673f"
+    ],
+    "objects/4ae3a58ce8ca0330c8647b2966fecdbf7573a9692d6a91106a61dd354f3be22a": [
+      1705,
+      "4ae3a58ce8ca0330c8647b2966fecdbf7573a9692d6a91106a61dd354f3be22a"
+    ],
+    "objects/5523fc0288f129f1d9778589d5ef5405d64d1cd36378b385b0f5ccff44763061": [
+      461,
+      "5523fc0288f129f1d9778589d5ef5405d64d1cd36378b385b0f5ccff44763061"
+    ],
+    "objects/57ce3c0ea5e321cf0081feef0bd8b3b2e22dfb37311804b789d60f49dca0c149": [
+      7212,
+      "57ce3c0ea5e321cf0081feef0bd8b3b2e22dfb37311804b789d60f49dca0c149"
+    ],
+    "objects/59decb9437355f50b310ffd78cadf30b3671d3847f0d1e60ed181bb266bf8f8b": [
+      1632,
+      "59decb9437355f50b310ffd78cadf30b3671d3847f0d1e60ed181bb266bf8f8b"
+    ],
+    "objects/6cc2f8a399819c23bcdb63a4d7e5b8daa7b2fab50169efffc1206b9f425fab3e": [
+      35063,
+      "6cc2f8a399819c23bcdb63a4d7e5b8daa7b2fab50169efffc1206b9f425fab3e"
+    ],
+    "objects/74ccffafed05e66cd2e55135cd07eb8889bf69c4fd6ceb992107c7ddbac84e67": [
+      95444,
+      "74ccffafed05e66cd2e55135cd07eb8889bf69c4fd6ceb992107c7ddbac84e67"
+    ],
+    "objects/77965a110da80c53568b0c9d7f46892df14a6c7c48f2980ed97f8f025d579198": [
+      1705,
+      "77965a110da80c53568b0c9d7f46892df14a6c7c48f2980ed97f8f025d579198"
+    ],
+    "objects/7a95cbf654f72746b206dcd391986e8b3293121ce75f20dd8a3bbc8432fb9274": [
+      495,
+      "7a95cbf654f72746b206dcd391986e8b3293121ce75f20dd8a3bbc8432fb9274"
+    ],
+    "objects/7d945749800e3faef84dbe5e09cb887aec06236b52c9f42b9ff93ae0dfded599": [
+      76828,
+      "7d945749800e3faef84dbe5e09cb887aec06236b52c9f42b9ff93ae0dfded599"
+    ],
+    "objects/7f467ddd0156548accbe4f1c07c6a1bdafc9deada4e95b51f08e9664b145c7b5": [
+      3246,
+      "7f467ddd0156548accbe4f1c07c6a1bdafc9deada4e95b51f08e9664b145c7b5"
+    ],
+    "objects/803aa1eee4cf91559b678d3e9f1283aca79f3d195cb31ba9058ef69009522915": [
+      222,
+      "803aa1eee4cf91559b678d3e9f1283aca79f3d195cb31ba9058ef69009522915"
+    ],
+    "objects/814617c3bac84a3df71b196aa34540294cdd75177c42ffe26bef17d13726910f": [
+      14563,
+      "814617c3bac84a3df71b196aa34540294cdd75177c42ffe26bef17d13726910f"
+    ],
+    "objects/848e087e6188f9e3ec07564cece2f2d209caeb354fcd1755efba279c60c6f6b5": [
+      7219,
+      "848e087e6188f9e3ec07564cece2f2d209caeb354fcd1755efba279c60c6f6b5"
+    ],
+    "objects/862f67c5d847a6e2cc9ad9c86eca45efffe48856b7454debaa9cd40c43f1d030": [
+      3246,
+      "862f67c5d847a6e2cc9ad9c86eca45efffe48856b7454debaa9cd40c43f1d030"
+    ],
+    "objects/874c29a997a7729c121cb86562b166850134ce9591246874faa818613de452f9": [
+      1623,
+      "874c29a997a7729c121cb86562b166850134ce9591246874faa818613de452f9"
+    ],
+    "objects/8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c": [
+      42420,
+      "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c"
+    ],
+    "objects/8cf85e7b4386b9477a011d8eddd348bf1021c0ce8c7f79ef2ab7fabcd558553f": [
+      702,
+      "8cf85e7b4386b9477a011d8eddd348bf1021c0ce8c7f79ef2ab7fabcd558553f"
+    ],
+    "objects/91751ffbbe21480395d6ee97147a973bc2dc89c77af09f7f5201d84adf033378": [
+      3242,
+      "91751ffbbe21480395d6ee97147a973bc2dc89c77af09f7f5201d84adf033378"
+    ],
+    "objects/99e705d0949b6a325a4e4ee17adebd946a2ae3dad390f851a5dbfd4f51a297b2": [
+      1499,
+      "99e705d0949b6a325a4e4ee17adebd946a2ae3dad390f851a5dbfd4f51a297b2"
+    ],
+    "objects/9aff1200acee7f2e5126a9e7ff635c0a974c94b535a5b5546fbd8094969be9c3": [
+      7225,
+      "9aff1200acee7f2e5126a9e7ff635c0a974c94b535a5b5546fbd8094969be9c3"
+    ],
+    "objects/9bd16078f768da258b5b81e0e0ca6e51b17c2ede2a9256d34bc4f59d46bc703e": [
+      2064,
+      "9bd16078f768da258b5b81e0e0ca6e51b17c2ede2a9256d34bc4f59d46bc703e"
+    ],
+    "objects/9cc81787c54f4a56cd90fe2020e2305dc190b0f08ca7245399909c6e7eed0b73": [
+      3624,
+      "9cc81787c54f4a56cd90fe2020e2305dc190b0f08ca7245399909c6e7eed0b73"
+    ],
+    "objects/9d22a580f6f845ab66270c763b215516c6619afc0415651ff418cc22ce742a7b": [
+      1696,
+      "9d22a580f6f845ab66270c763b215516c6619afc0415651ff418cc22ce742a7b"
+    ],
+    "objects/9d8c19aa1f4fb5687cf7e262860ff3a740bb33a847b24bc276d9e1809dd4f94a": [
+      447,
+      "9d8c19aa1f4fb5687cf7e262860ff3a740bb33a847b24bc276d9e1809dd4f94a"
+    ],
+    "objects/9f76798584c96226ab0f7e8f6e066308b289a4f0783827c1b7b22209d2a4ed42": [
+      171544,
+      "9f76798584c96226ab0f7e8f6e066308b289a4f0783827c1b7b22209d2a4ed42"
+    ],
+    "objects/a070ed78c77c8d56d77f7567df1d7ce724660eaa748bfbdfa67f223243710c12": [
+      14571,
+      "a070ed78c77c8d56d77f7567df1d7ce724660eaa748bfbdfa67f223243710c12"
+    ],
+    "objects/a0cea77b17e80087e5b04041a3736efa8cd24c006b56c2d9ad2eb1bd17597008": [
+      417,
+      "a0cea77b17e80087e5b04041a3736efa8cd24c006b56c2d9ad2eb1bd17597008"
+    ],
+    "objects/a2517f82b7f6c2d9dea4eead7a75997b2a8e7b255e15e570c6ec2e281f9d8e06": [
+      494,
+      "a2517f82b7f6c2d9dea4eead7a75997b2a8e7b255e15e570c6ec2e281f9d8e06"
+    ],
+    "objects/abec85684808707c5610cf02bfe06dfd2f4e87150adcdd1630c5d6982bf4d340": [
+      496,
+      "abec85684808707c5610cf02bfe06dfd2f4e87150adcdd1630c5d6982bf4d340"
+    ],
+    "objects/abf9b8165c2e1f8231b0668ace8fe06e399cec157b837b22f4be041daf241d64": [
+      3249,
+      "abf9b8165c2e1f8231b0668ace8fe06e399cec157b837b22f4be041daf241d64"
+    ],
+    "objects/af3be61311a3cf4b559de8e8f90476407b5b1abcafec38554d640fcd47c71f66": [
+      42459,
+      "af3be61311a3cf4b559de8e8f90476407b5b1abcafec38554d640fcd47c71f66"
+    ],
+    "objects/b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1": [
+      43189,
+      "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1"
+    ],
+    "objects/b4fa6b725570d013c27fcdb34c10921948ad8db6b921059220f6915460b55e7f": [
+      7218,
+      "b4fa6b725570d013c27fcdb34c10921948ad8db6b921059220f6915460b55e7f"
+    ],
+    "objects/bb17f26e2551bf3aca68a5b6a472e52ffd752838876fedd2cdec48827d43cbc7": [
+      195089,
+      "bb17f26e2551bf3aca68a5b6a472e52ffd752838876fedd2cdec48827d43cbc7"
+    ],
+    "objects/bd74fd650d09fbd116fe14298e40729141b4d17f4e6d839e5ec1116671826667": [
+      30625,
+      "bd74fd650d09fbd116fe14298e40729141b4d17f4e6d839e5ec1116671826667"
+    ],
+    "objects/bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e": [
+      660,
+      "bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e"
+    ],
+    "objects/bf97bdf9a856329a8e7e266eb9108b1398e1c8b7e8fde7bc1135d0cb63c8387f": [
+      3635,
+      "bf97bdf9a856329a8e7e266eb9108b1398e1c8b7e8fde7bc1135d0cb63c8387f"
+    ],
+    "objects/c5f6d27d53f35d58688da12b385eac29b1c507e6c59139ec560afa33a34f3407": [
+      222,
+      "c5f6d27d53f35d58688da12b385eac29b1c507e6c59139ec560afa33a34f3407"
+    ],
+    "objects/c793253b30f30114286f682beae855bb9d59956a84cd495860a0173453d5413b": [
+      7218,
+      "c793253b30f30114286f682beae855bb9d59956a84cd495860a0173453d5413b"
+    ],
+    "objects/ca722eca55ca94ff85d9847143046c041c8d9c549da595123c743609ea640039": [
+      165,
+      "ca722eca55ca94ff85d9847143046c041c8d9c549da595123c743609ea640039"
+    ],
+    "objects/d06d283cf3b6131e2e8c57e12c8b81378ed972ddda39035ef549c60f4c8a0391": [
+      488,
+      "d06d283cf3b6131e2e8c57e12c8b81378ed972ddda39035ef549c60f4c8a0391"
+    ],
+    "objects/d6ba4a4049a48e342a391687e523f73bf17cfdc5fe5e43442672523064d19df6": [
+      17483,
+      "d6ba4a4049a48e342a391687e523f73bf17cfdc5fe5e43442672523064d19df6"
+    ],
+    "objects/d7a9274ba6079ba9fbc6196e114ebf0778d9b3ba22523e7aefac94860d943eb2": [
+      2057,
+      "d7a9274ba6079ba9fbc6196e114ebf0778d9b3ba22523e7aefac94860d943eb2"
+    ],
+    "objects/de3069b6c623108fa03e13555b1a7aecc19d554d5dc49b3f4c539a13515fc5a7": [
+      2064,
+      "de3069b6c623108fa03e13555b1a7aecc19d554d5dc49b3f4c539a13515fc5a7"
+    ],
+    "objects/e213ecdfa083d9e892e02b4b7ebfb07e396397bbfeb964b3b347103a25572a64": [
+      42420,
+      "e213ecdfa083d9e892e02b4b7ebfb07e396397bbfeb964b3b347103a25572a64"
+    ],
+    "objects/e3bd217632f7d011afc568b1db4a46b98a22ecfe08b74a403e6b05c953a0958e": [
+      14591,
+      "e3bd217632f7d011afc568b1db4a46b98a22ecfe08b74a403e6b05c953a0958e"
+    ],
+    "objects/e67f37a8929bb06f399eb489de247d91badef9b974d2f6dced02ee02dbd60dfd": [
+      486,
+      "e67f37a8929bb06f399eb489de247d91badef9b974d2f6dced02ee02dbd60dfd"
+    ],
+    "objects/e6e7f352ce409ed8b80c2b50a6a192239b2a9cc20ef61a6b84ec51ed711ba4e3": [
+      1873,
+      "e6e7f352ce409ed8b80c2b50a6a192239b2a9cc20ef61a6b84ec51ed711ba4e3"
+    ],
+    "objects/ec39ce217f729140e7659e86b89a593a6bf2357877fbe9fe19c1331dc3a96121": [
+      1623,
+      "ec39ce217f729140e7659e86b89a593a6bf2357877fbe9fe19c1331dc3a96121"
+    ],
+    "objects/ed2d34ecc02d1d573bfb4a92b8b7bad44173080093173eddbca59e6fa5fb819e": [
+      39371,
+      "ed2d34ecc02d1d573bfb4a92b8b7bad44173080093173eddbca59e6fa5fb819e"
+    ],
+    "objects/f6e21eca3132a0666f7de633e0f2804107282f06104c0498d8c5239baf093532": [
+      1623,
+      "f6e21eca3132a0666f7de633e0f2804107282f06104c0498d8c5239baf093532"
+    ],
+    "objects/f90468dae75f265f2a2afba1e2817400843961fbddcded04879f2f214205994e": [
+      14563,
+      "f90468dae75f265f2a2afba1e2817400843961fbddcded04879f2f214205994e"
+    ],
+    "objects/fac8b2afb7828fa7647cc2fdffa9687e10cfd0fa0cb6f3b109907496e38a3534": [
+      14569,
+      "fac8b2afb7828fa7647cc2fdffa9687e10cfd0fa0cb6f3b109907496e38a3534"
+    ],
+    "releases/release-R1": [
+      65,
+      "e9075be6f0573114381a8e57a50765b5bb4e06d726619519af249577e85365b5"
+    ],
+    "releases/release-R1-HISTORICAL": [
+      65,
+      "f65b5552c3bfb3694f1c37777dc35c781693735a837b052f8707795a8eaca4cf"
+    ],
+    "releases/release-R2": [
+      65,
+      "2512242ff19204c37f49c7c3c9eb1c4a7bf94daea61d8fcd9bab231a6cee431f"
+    ]
+  },
+  "first": {
+    "headSha256": "803aa1eee4cf91559b678d3e9f1283aca79f3d195cb31ba9058ef69009522915",
+    "version": {
+      "bundleSha256": "9f76798584c96226ab0f7e8f6e066308b289a4f0783827c1b7b22209d2a4ed42",
+      "manifest": {
+        "anchors": [
+          {
+            "id": "planning-office",
+            "sourceNativeId": "planning",
+            "sourceProfession": "planning",
+            "sourceProjectId": "1f959c74-4673-41a1-a056-0a210e521889",
+            "targetNativeId": "office",
+            "targetProfession": "architecture",
+            "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+          },
+          {
+            "id": "commit:bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e:reference:0",
+            "sourceProfession": "construction",
+            "sourceProjectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+            "targetNativeId": "office",
+            "targetProfession": "architecture",
+            "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+          }
+        ],
+        "bundleId": "cf512517-b31a-43ec-9dce-f3f8270fa92d",
+        "generation": 2,
+        "schema": "tomo.profession-project/1",
+        "sections": [
+          {
+            "byteLength": 42459,
+            "profession": "planning",
+            "projectId": "1f959c74-4673-41a1-a056-0a210e521889",
+            "sha256": "af3be61311a3cf4b559de8e8f90476407b5b1abcafec38554d640fcd47c71f66"
+          },
+          {
+            "byteLength": 42420,
+            "profession": "architecture",
+            "projectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774",
+            "sha256": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c"
+          },
+          {
+            "byteLength": 42640,
+            "profession": "landscape",
+            "projectId": "ebff8392-877a-46d1-af4a-8b9f1fdb7dfd",
+            "sha256": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912"
+          },
+          {
+            "byteLength": 43189,
+            "profession": "construction",
+            "projectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+            "sha256": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1"
+          }
+        ]
+      },
+      "parentVersionSha256": "99e705d0949b6a325a4e4ee17adebd946a2ae3dad390f851a5dbfd4f51a297b2",
+      "professionManifestSha256": "fe15a81eccfe69bf14e2c8f9a25eb73793f02f5fec5c0675443ce4787fe7c36a",
+      "programReports": {
+        "architecture": "01dc6eba86643e1b185e2417857d66efc9fc4ce559a2479dd7490a56a6653d2d",
+        "construction": null,
+        "landscape": null,
+        "planning": null
+      },
+      "review": {
+        "approvedCommits": [
+          "002b4f42f632599b0f770fe496e2445926d5c3f0f61971d85081d2f23a3e5b99",
+          "0447139ad85e39c9d591b48939a25730886de919f8dbc8bd578bdd3b150e2b00",
+          "d06d283cf3b6131e2e8c57e12c8b81378ed972ddda39035ef549c60f4c8a0391",
+          "bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e"
+        ],
+        "candidateSections": {
+          "002b4f42f632599b0f770fe496e2445926d5c3f0f61971d85081d2f23a3e5b99": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c",
+          "0447139ad85e39c9d591b48939a25730886de919f8dbc8bd578bdd3b150e2b00": "af3be61311a3cf4b559de8e8f90476407b5b1abcafec38554d640fcd47c71f66",
+          "0b97933d2cf4af3745ebfb0ac37402f14db9659e2430a034dd5f2c523d475a0a": "e213ecdfa083d9e892e02b4b7ebfb07e396397bbfeb964b3b347103a25572a64",
+          "7a95cbf654f72746b206dcd391986e8b3293121ce75f20dd8a3bbc8432fb9274": "6cc2f8a399819c23bcdb63a4d7e5b8daa7b2fab50169efffc1206b9f425fab3e",
+          "8cf85e7b4386b9477a011d8eddd348bf1021c0ce8c7f79ef2ab7fabcd558553f": "74ccffafed05e66cd2e55135cd07eb8889bf69c4fd6ceb992107c7ddbac84e67",
+          "a2517f82b7f6c2d9dea4eead7a75997b2a8e7b255e15e570c6ec2e281f9d8e06": "31bb42804c4ee21eba2b3a8218e527df1604a28eb24840acffdb4fdf15c7ecb4",
+          "abec85684808707c5610cf02bfe06dfd2f4e87150adcdd1630c5d6982bf4d340": "ed2d34ecc02d1d573bfb4a92b8b7bad44173080093173eddbca59e6fa5fb819e",
+          "bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1",
+          "d06d283cf3b6131e2e8c57e12c8b81378ed972ddda39035ef549c60f4c8a0391": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912"
+        },
+        "gateSha256": "0e72ce81bc2d30abdb04bde175e4443ebfeaad9915df2e5ab1f91617a9e8a7f1",
+        "minutesSha256": "d6ba4a4049a48e342a391687e523f73bf17cfdc5fe5e43442672523064d19df6",
+        "originalPreviewSha256": "bd74fd650d09fbd116fe14298e40729141b4d17f4e6d839e5ec1116671826667",
+        "selectedPreviewSha256": "16fecae64549fe53e4433512db338353f1e1567f9df485b4c9be2607fb9526bf"
+      },
+      "schema": "tomo.review-version/1"
+    },
+    "versionSha256": "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3"
+  },
+  "second": {
+    "headSha256": "c5f6d27d53f35d58688da12b385eac29b1c507e6c59139ec560afa33a34f3407",
+    "version": {
+      "bundleSha256": "bb17f26e2551bf3aca68a5b6a472e52ffd752838876fedd2cdec48827d43cbc7",
+      "manifest": {
+        "anchors": [
+          {
+            "id": "planning-office",
+            "sourceNativeId": "planning",
+            "sourceProfession": "planning",
+            "sourceProjectId": "1f959c74-4673-41a1-a056-0a210e521889",
+            "targetNativeId": "office",
+            "targetProfession": "architecture",
+            "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+          },
+          {
+            "id": "commit:bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e:reference:0",
+            "sourceProfession": "construction",
+            "sourceProjectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+            "targetNativeId": "office",
+            "targetProfession": "architecture",
+            "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+          }
+        ],
+        "bundleId": "cf512517-b31a-43ec-9dce-f3f8270fa92d",
+        "generation": 3,
+        "schema": "tomo.profession-project/1",
+        "sections": [
+          {
+            "byteLength": 66004,
+            "profession": "planning",
+            "projectId": "1f959c74-4673-41a1-a056-0a210e521889",
+            "sha256": "245b93359d0b10d8ffe067306c31359db22e123752ae3c28dfab85f9d12b0817"
+          },
+          {
+            "byteLength": 42420,
+            "profession": "architecture",
+            "projectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774",
+            "sha256": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c"
+          },
+          {
+            "byteLength": 42640,
+            "profession": "landscape",
+            "projectId": "ebff8392-877a-46d1-af4a-8b9f1fdb7dfd",
+            "sha256": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912"
+          },
+          {
+            "byteLength": 43189,
+            "profession": "construction",
+            "projectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+            "sha256": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1"
+          }
+        ]
+      },
+      "parentVersionSha256": "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3",
+      "professionManifestSha256": "ce26ddbe684c4d273f0fe48bea679a683ee4cb00c9e04fe4497d3132410ef114",
+      "programReports": {
+        "architecture": "01dc6eba86643e1b185e2417857d66efc9fc4ce559a2479dd7490a56a6653d2d",
+        "construction": null,
+        "landscape": null,
+        "planning": null
+      },
+      "review": {
+        "approvedCommits": [
+          "e67f37a8929bb06f399eb489de247d91badef9b974d2f6dced02ee02dbd60dfd"
+        ],
+        "candidateSections": {
+          "e67f37a8929bb06f399eb489de247d91badef9b974d2f6dced02ee02dbd60dfd": "245b93359d0b10d8ffe067306c31359db22e123752ae3c28dfab85f9d12b0817"
+        },
+        "gateSha256": "5523fc0288f129f1d9778589d5ef5405d64d1cd36378b385b0f5ccff44763061",
+        "minutesSha256": "a0cea77b17e80087e5b04041a3736efa8cd24c006b56c2d9ad2eb1bd17597008",
+        "originalPreviewSha256": "e6e7f352ce409ed8b80c2b50a6a192239b2a9cc20ef61a6b84ec51ed711ba4e3",
+        "selectedPreviewSha256": "e6e7f352ce409ed8b80c2b50a6a192239b2a9cc20ef61a6b84ec51ed711ba4e3"
+      },
+      "schema": "tomo.review-version/1"
+    },
+    "versionSha256": "0009a2e51110eba9889ab56038c9f140b48133eef3b7dc8485a0fb1400ae17a7"
+  },
+  "rollback": {
+    "headSha256": "1c366e61229a13367bf70bb3af8b0f0a016661ca8db32eed7b076d59a82dd7f7",
+    "ok": true,
+    "schema": "tomo.review-release-cli/1",
+    "version": {
+      "bundleSha256": "9f76798584c96226ab0f7e8f6e066308b289a4f0783827c1b7b22209d2a4ed42",
+      "manifest": {
+        "anchors": [
+          {
+            "id": "planning-office",
+            "sourceNativeId": "planning",
+            "sourceProfession": "planning",
+            "sourceProjectId": "1f959c74-4673-41a1-a056-0a210e521889",
+            "targetNativeId": "office",
+            "targetProfession": "architecture",
+            "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+          },
+          {
+            "id": "commit:bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e:reference:0",
+            "sourceProfession": "construction",
+            "sourceProjectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+            "targetNativeId": "office",
+            "targetProfession": "architecture",
+            "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+          }
+        ],
+        "bundleId": "cf512517-b31a-43ec-9dce-f3f8270fa92d",
+        "generation": 2,
+        "schema": "tomo.profession-project/1",
+        "sections": [
+          {
+            "byteLength": 42459,
+            "profession": "planning",
+            "projectId": "1f959c74-4673-41a1-a056-0a210e521889",
+            "sha256": "af3be61311a3cf4b559de8e8f90476407b5b1abcafec38554d640fcd47c71f66"
+          },
+          {
+            "byteLength": 42420,
+            "profession": "architecture",
+            "projectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774",
+            "sha256": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c"
+          },
+          {
+            "byteLength": 42640,
+            "profession": "landscape",
+            "projectId": "ebff8392-877a-46d1-af4a-8b9f1fdb7dfd",
+            "sha256": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912"
+          },
+          {
+            "byteLength": 43189,
+            "profession": "construction",
+            "projectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+            "sha256": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1"
+          }
+        ]
+      },
+      "parentVersionSha256": "99e705d0949b6a325a4e4ee17adebd946a2ae3dad390f851a5dbfd4f51a297b2",
+      "professionManifestSha256": "fe15a81eccfe69bf14e2c8f9a25eb73793f02f5fec5c0675443ce4787fe7c36a",
+      "programReports": {
+        "architecture": "01dc6eba86643e1b185e2417857d66efc9fc4ce559a2479dd7490a56a6653d2d",
+        "construction": null,
+        "landscape": null,
+        "planning": null
+      },
+      "review": {
+        "approvedCommits": [
+          "002b4f42f632599b0f770fe496e2445926d5c3f0f61971d85081d2f23a3e5b99",
+          "0447139ad85e39c9d591b48939a25730886de919f8dbc8bd578bdd3b150e2b00",
+          "d06d283cf3b6131e2e8c57e12c8b81378ed972ddda39035ef549c60f4c8a0391",
+          "bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e"
+        ],
+        "candidateSections": {
+          "002b4f42f632599b0f770fe496e2445926d5c3f0f61971d85081d2f23a3e5b99": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c",
+          "0447139ad85e39c9d591b48939a25730886de919f8dbc8bd578bdd3b150e2b00": "af3be61311a3cf4b559de8e8f90476407b5b1abcafec38554d640fcd47c71f66",
+          "0b97933d2cf4af3745ebfb0ac37402f14db9659e2430a034dd5f2c523d475a0a": "e213ecdfa083d9e892e02b4b7ebfb07e396397bbfeb964b3b347103a25572a64",
+          "7a95cbf654f72746b206dcd391986e8b3293121ce75f20dd8a3bbc8432fb9274": "6cc2f8a399819c23bcdb63a4d7e5b8daa7b2fab50169efffc1206b9f425fab3e",
+          "8cf85e7b4386b9477a011d8eddd348bf1021c0ce8c7f79ef2ab7fabcd558553f": "74ccffafed05e66cd2e55135cd07eb8889bf69c4fd6ceb992107c7ddbac84e67",
+          "a2517f82b7f6c2d9dea4eead7a75997b2a8e7b255e15e570c6ec2e281f9d8e06": "31bb42804c4ee21eba2b3a8218e527df1604a28eb24840acffdb4fdf15c7ecb4",
+          "abec85684808707c5610cf02bfe06dfd2f4e87150adcdd1630c5d6982bf4d340": "ed2d34ecc02d1d573bfb4a92b8b7bad44173080093173eddbca59e6fa5fb819e",
+          "bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1",
+          "d06d283cf3b6131e2e8c57e12c8b81378ed972ddda39035ef549c60f4c8a0391": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912"
+        },
+        "gateSha256": "0e72ce81bc2d30abdb04bde175e4443ebfeaad9915df2e5ab1f91617a9e8a7f1",
+        "minutesSha256": "d6ba4a4049a48e342a391687e523f73bf17cfdc5fe5e43442672523064d19df6",
+        "originalPreviewSha256": "bd74fd650d09fbd116fe14298e40729141b4d17f4e6d839e5ec1116671826667",
+        "selectedPreviewSha256": "16fecae64549fe53e4433512db338353f1e1567f9df485b4c9be2607fb9526bf"
+      },
+      "schema": "tomo.review-version/1"
+    },
+    "versionSha256": "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3"
+  },
+  "releaseR1": {
+    "ok": true,
+    "release": {
+      "assets": [
+        {
+          "archiveSha256": "862f67c5d847a6e2cc9ad9c86eca45efffe48856b7454debaa9cd40c43f1d030",
+          "byteLength": 3246,
+          "kind": "ifc4",
+          "profession": "planning",
+          "verificationSha256": "de3069b6c623108fa03e13555b1a7aecc19d554d5dc49b3f4c539a13515fc5a7"
+        },
+        {
+          "archiveSha256": "f90468dae75f265f2a2afba1e2817400843961fbddcded04879f2f214205994e",
+          "byteLength": 14563,
+          "kind": "threeDmV8",
+          "profession": "planning",
+          "verificationSha256": "874c29a997a7729c121cb86562b166850134ce9591246874faa818613de452f9"
+        },
+        {
+          "archiveSha256": "b4fa6b725570d013c27fcdb34c10921948ad8db6b921059220f6915460b55e7f",
+          "byteLength": 7218,
+          "kind": "stepAp242",
+          "profession": "planning",
+          "verificationSha256": "2d0d1714fc215e44a1878031d727fe34782eef48d1833c100b6faeeef533d855"
+        },
+        {
+          "archiveSha256": "91751ffbbe21480395d6ee97147a973bc2dc89c77af09f7f5201d84adf033378",
+          "byteLength": 3242,
+          "kind": "ifc4",
+          "profession": "architecture",
+          "verificationSha256": "d7a9274ba6079ba9fbc6196e114ebf0778d9b3ba22523e7aefac94860d943eb2"
+        },
+        {
+          "archiveSha256": "fac8b2afb7828fa7647cc2fdffa9687e10cfd0fa0cb6f3b109907496e38a3534",
+          "byteLength": 14569,
+          "kind": "threeDmV8",
+          "profession": "architecture",
+          "verificationSha256": "109c9403f63a5cf14d7849fb72c93725446a81f842115d964ed4d655e3062344"
+        },
+        {
+          "archiveSha256": "57ce3c0ea5e321cf0081feef0bd8b3b2e22dfb37311804b789d60f49dca0c149",
+          "byteLength": 7212,
+          "kind": "stepAp242",
+          "profession": "architecture",
+          "verificationSha256": "9d22a580f6f845ab66270c763b215516c6619afc0415651ff418cc22ce742a7b"
+        },
+        {
+          "archiveSha256": "3228c51a2c81718a61c4fe4a32368d5f47204ba32711f76fb45691873ab7972a",
+          "byteLength": 3246,
+          "kind": "ifc4",
+          "profession": "landscape",
+          "verificationSha256": "3f07ffc5d461e5daf939b9e36bc62dd3f874a743b9d542f13330544cd8a5673f"
+        },
+        {
+          "archiveSha256": "a070ed78c77c8d56d77f7567df1d7ce724660eaa748bfbdfa67f223243710c12",
+          "byteLength": 14571,
+          "kind": "threeDmV8",
+          "profession": "landscape",
+          "verificationSha256": "ec39ce217f729140e7659e86b89a593a6bf2357877fbe9fe19c1331dc3a96121"
+        },
+        {
+          "archiveSha256": "848e087e6188f9e3ec07564cece2f2d209caeb354fcd1755efba279c60c6f6b5",
+          "byteLength": 7219,
+          "kind": "stepAp242",
+          "profession": "landscape",
+          "verificationSha256": "4ae3a58ce8ca0330c8647b2966fecdbf7573a9692d6a91106a61dd354f3be22a"
+        },
+        {
+          "archiveSha256": "abf9b8165c2e1f8231b0668ace8fe06e399cec157b837b22f4be041daf241d64",
+          "byteLength": 3249,
+          "kind": "ifc4",
+          "profession": "construction",
+          "verificationSha256": "231a04bea6a62c396276cf055b9f459150b9aae0ee4cc9f0854bdbe5175eeed8"
+        },
+        {
+          "archiveSha256": "e3bd217632f7d011afc568b1db4a46b98a22ecfe08b74a403e6b05c953a0958e",
+          "byteLength": 14591,
+          "kind": "threeDmV8",
+          "profession": "construction",
+          "verificationSha256": "59decb9437355f50b310ffd78cadf30b3671d3847f0d1e60ed181bb266bf8f8b"
+        },
+        {
+          "archiveSha256": "9aff1200acee7f2e5126a9e7ff635c0a974c94b535a5b5546fbd8094969be9c3",
+          "byteLength": 7225,
+          "kind": "stepAp242",
+          "profession": "construction",
+          "verificationSha256": "34e43c0702c48d33f654c75c917950807613daf9cc1efff21ff681cc321e7f5c"
+        }
+      ],
+      "bundleSha256": "9f76798584c96226ab0f7e8f6e066308b289a4f0783827c1b7b22209d2a4ed42",
+      "minutesChain": [
+        "d6ba4a4049a48e342a391687e523f73bf17cfdc5fe5e43442672523064d19df6"
+      ],
+      "number": "R1",
+      "professionManifestSha256": "fe15a81eccfe69bf14e2c8f9a25eb73793f02f5fec5c0675443ce4787fe7c36a",
+      "programReports": {
+        "architecture": "01dc6eba86643e1b185e2417857d66efc9fc4ce559a2479dd7490a56a6653d2d",
+        "construction": null,
+        "landscape": null,
+        "planning": null
+      },
+      "schema": "tomo.construction-release/1",
+      "spatialClearanceSha256": "136e0c1f9bd3442e535a56eb7628e376a7799d9ab13bcb071d0915eab09f68ef",
+      "versionChain": [
+        "99e705d0949b6a325a4e4ee17adebd946a2ae3dad390f851a5dbfd4f51a297b2",
+        "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3"
+      ],
+      "versionSha256": "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3"
+    },
+    "releaseSha256": "9cc81787c54f4a56cd90fe2020e2305dc190b0f08ca7245399909c6e7eed0b73",
+    "schema": "tomo.review-release-cli/1"
+  },
+  "releaseR2": {
+    "ok": true,
+    "release": {
+      "assets": [
+        {
+          "archiveSha256": "7f467ddd0156548accbe4f1c07c6a1bdafc9deada4e95b51f08e9664b145c7b5",
+          "byteLength": 3246,
+          "kind": "ifc4",
+          "profession": "planning",
+          "verificationSha256": "9bd16078f768da258b5b81e0e0ca6e51b17c2ede2a9256d34bc4f59d46bc703e"
+        },
+        {
+          "archiveSha256": "814617c3bac84a3df71b196aa34540294cdd75177c42ffe26bef17d13726910f",
+          "byteLength": 14563,
+          "kind": "threeDmV8",
+          "profession": "planning",
+          "verificationSha256": "f6e21eca3132a0666f7de633e0f2804107282f06104c0498d8c5239baf093532"
+        },
+        {
+          "archiveSha256": "c793253b30f30114286f682beae855bb9d59956a84cd495860a0173453d5413b",
+          "byteLength": 7218,
+          "kind": "stepAp242",
+          "profession": "planning",
+          "verificationSha256": "77965a110da80c53568b0c9d7f46892df14a6c7c48f2980ed97f8f025d579198"
+        },
+        {
+          "archiveSha256": "91751ffbbe21480395d6ee97147a973bc2dc89c77af09f7f5201d84adf033378",
+          "byteLength": 3242,
+          "kind": "ifc4",
+          "profession": "architecture",
+          "verificationSha256": "d7a9274ba6079ba9fbc6196e114ebf0778d9b3ba22523e7aefac94860d943eb2"
+        },
+        {
+          "archiveSha256": "fac8b2afb7828fa7647cc2fdffa9687e10cfd0fa0cb6f3b109907496e38a3534",
+          "byteLength": 14569,
+          "kind": "threeDmV8",
+          "profession": "architecture",
+          "verificationSha256": "109c9403f63a5cf14d7849fb72c93725446a81f842115d964ed4d655e3062344"
+        },
+        {
+          "archiveSha256": "57ce3c0ea5e321cf0081feef0bd8b3b2e22dfb37311804b789d60f49dca0c149",
+          "byteLength": 7212,
+          "kind": "stepAp242",
+          "profession": "architecture",
+          "verificationSha256": "9d22a580f6f845ab66270c763b215516c6619afc0415651ff418cc22ce742a7b"
+        },
+        {
+          "archiveSha256": "3228c51a2c81718a61c4fe4a32368d5f47204ba32711f76fb45691873ab7972a",
+          "byteLength": 3246,
+          "kind": "ifc4",
+          "profession": "landscape",
+          "verificationSha256": "3f07ffc5d461e5daf939b9e36bc62dd3f874a743b9d542f13330544cd8a5673f"
+        },
+        {
+          "archiveSha256": "a070ed78c77c8d56d77f7567df1d7ce724660eaa748bfbdfa67f223243710c12",
+          "byteLength": 14571,
+          "kind": "threeDmV8",
+          "profession": "landscape",
+          "verificationSha256": "ec39ce217f729140e7659e86b89a593a6bf2357877fbe9fe19c1331dc3a96121"
+        },
+        {
+          "archiveSha256": "848e087e6188f9e3ec07564cece2f2d209caeb354fcd1755efba279c60c6f6b5",
+          "byteLength": 7219,
+          "kind": "stepAp242",
+          "profession": "landscape",
+          "verificationSha256": "4ae3a58ce8ca0330c8647b2966fecdbf7573a9692d6a91106a61dd354f3be22a"
+        },
+        {
+          "archiveSha256": "abf9b8165c2e1f8231b0668ace8fe06e399cec157b837b22f4be041daf241d64",
+          "byteLength": 3249,
+          "kind": "ifc4",
+          "profession": "construction",
+          "verificationSha256": "231a04bea6a62c396276cf055b9f459150b9aae0ee4cc9f0854bdbe5175eeed8"
+        },
+        {
+          "archiveSha256": "e3bd217632f7d011afc568b1db4a46b98a22ecfe08b74a403e6b05c953a0958e",
+          "byteLength": 14591,
+          "kind": "threeDmV8",
+          "profession": "construction",
+          "verificationSha256": "59decb9437355f50b310ffd78cadf30b3671d3847f0d1e60ed181bb266bf8f8b"
+        },
+        {
+          "archiveSha256": "9aff1200acee7f2e5126a9e7ff635c0a974c94b535a5b5546fbd8094969be9c3",
+          "byteLength": 7225,
+          "kind": "stepAp242",
+          "profession": "construction",
+          "verificationSha256": "34e43c0702c48d33f654c75c917950807613daf9cc1efff21ff681cc321e7f5c"
+        }
+      ],
+      "bundleSha256": "bb17f26e2551bf3aca68a5b6a472e52ffd752838876fedd2cdec48827d43cbc7",
+      "minutesChain": [
+        "d6ba4a4049a48e342a391687e523f73bf17cfdc5fe5e43442672523064d19df6",
+        "a0cea77b17e80087e5b04041a3736efa8cd24c006b56c2d9ad2eb1bd17597008"
+      ],
+      "number": "R2",
+      "professionManifestSha256": "ce26ddbe684c4d273f0fe48bea679a683ee4cb00c9e04fe4497d3132410ef114",
+      "programReports": {
+        "architecture": "01dc6eba86643e1b185e2417857d66efc9fc4ce559a2479dd7490a56a6653d2d",
+        "construction": null,
+        "landscape": null,
+        "planning": null
+      },
+      "schema": "tomo.construction-release/1",
+      "spatialClearanceSha256": "136e0c1f9bd3442e535a56eb7628e376a7799d9ab13bcb071d0915eab09f68ef",
+      "versionChain": [
+        "99e705d0949b6a325a4e4ee17adebd946a2ae3dad390f851a5dbfd4f51a297b2",
+        "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3",
+        "0009a2e51110eba9889ab56038c9f140b48133eef3b7dc8485a0fb1400ae17a7"
+      ],
+      "versionSha256": "0009a2e51110eba9889ab56038c9f140b48133eef3b7dc8485a0fb1400ae17a7"
+    },
+    "releaseSha256": "16436f784892f170d79b238bb9ec84ba7ea58e533ce911f008582d47a435d179",
+    "schema": "tomo.review-release-cli/1"
+  },
+  "historicalIssue": {
+    "ok": true,
+    "release": {
+      "assets": [
+        {
+          "archiveSha256": "862f67c5d847a6e2cc9ad9c86eca45efffe48856b7454debaa9cd40c43f1d030",
+          "byteLength": 3246,
+          "kind": "ifc4",
+          "profession": "planning",
+          "verificationSha256": "de3069b6c623108fa03e13555b1a7aecc19d554d5dc49b3f4c539a13515fc5a7"
+        },
+        {
+          "archiveSha256": "f90468dae75f265f2a2afba1e2817400843961fbddcded04879f2f214205994e",
+          "byteLength": 14563,
+          "kind": "threeDmV8",
+          "profession": "planning",
+          "verificationSha256": "874c29a997a7729c121cb86562b166850134ce9591246874faa818613de452f9"
+        },
+        {
+          "archiveSha256": "b4fa6b725570d013c27fcdb34c10921948ad8db6b921059220f6915460b55e7f",
+          "byteLength": 7218,
+          "kind": "stepAp242",
+          "profession": "planning",
+          "verificationSha256": "2d0d1714fc215e44a1878031d727fe34782eef48d1833c100b6faeeef533d855"
+        },
+        {
+          "archiveSha256": "91751ffbbe21480395d6ee97147a973bc2dc89c77af09f7f5201d84adf033378",
+          "byteLength": 3242,
+          "kind": "ifc4",
+          "profession": "architecture",
+          "verificationSha256": "d7a9274ba6079ba9fbc6196e114ebf0778d9b3ba22523e7aefac94860d943eb2"
+        },
+        {
+          "archiveSha256": "fac8b2afb7828fa7647cc2fdffa9687e10cfd0fa0cb6f3b109907496e38a3534",
+          "byteLength": 14569,
+          "kind": "threeDmV8",
+          "profession": "architecture",
+          "verificationSha256": "109c9403f63a5cf14d7849fb72c93725446a81f842115d964ed4d655e3062344"
+        },
+        {
+          "archiveSha256": "57ce3c0ea5e321cf0081feef0bd8b3b2e22dfb37311804b789d60f49dca0c149",
+          "byteLength": 7212,
+          "kind": "stepAp242",
+          "profession": "architecture",
+          "verificationSha256": "9d22a580f6f845ab66270c763b215516c6619afc0415651ff418cc22ce742a7b"
+        },
+        {
+          "archiveSha256": "3228c51a2c81718a61c4fe4a32368d5f47204ba32711f76fb45691873ab7972a",
+          "byteLength": 3246,
+          "kind": "ifc4",
+          "profession": "landscape",
+          "verificationSha256": "3f07ffc5d461e5daf939b9e36bc62dd3f874a743b9d542f13330544cd8a5673f"
+        },
+        {
+          "archiveSha256": "a070ed78c77c8d56d77f7567df1d7ce724660eaa748bfbdfa67f223243710c12",
+          "byteLength": 14571,
+          "kind": "threeDmV8",
+          "profession": "landscape",
+          "verificationSha256": "ec39ce217f729140e7659e86b89a593a6bf2357877fbe9fe19c1331dc3a96121"
+        },
+        {
+          "archiveSha256": "848e087e6188f9e3ec07564cece2f2d209caeb354fcd1755efba279c60c6f6b5",
+          "byteLength": 7219,
+          "kind": "stepAp242",
+          "profession": "landscape",
+          "verificationSha256": "4ae3a58ce8ca0330c8647b2966fecdbf7573a9692d6a91106a61dd354f3be22a"
+        },
+        {
+          "archiveSha256": "abf9b8165c2e1f8231b0668ace8fe06e399cec157b837b22f4be041daf241d64",
+          "byteLength": 3249,
+          "kind": "ifc4",
+          "profession": "construction",
+          "verificationSha256": "231a04bea6a62c396276cf055b9f459150b9aae0ee4cc9f0854bdbe5175eeed8"
+        },
+        {
+          "archiveSha256": "e3bd217632f7d011afc568b1db4a46b98a22ecfe08b74a403e6b05c953a0958e",
+          "byteLength": 14591,
+          "kind": "threeDmV8",
+          "profession": "construction",
+          "verificationSha256": "59decb9437355f50b310ffd78cadf30b3671d3847f0d1e60ed181bb266bf8f8b"
+        },
+        {
+          "archiveSha256": "9aff1200acee7f2e5126a9e7ff635c0a974c94b535a5b5546fbd8094969be9c3",
+          "byteLength": 7225,
+          "kind": "stepAp242",
+          "profession": "construction",
+          "verificationSha256": "34e43c0702c48d33f654c75c917950807613daf9cc1efff21ff681cc321e7f5c"
+        }
+      ],
+      "bundleSha256": "9f76798584c96226ab0f7e8f6e066308b289a4f0783827c1b7b22209d2a4ed42",
+      "minutesChain": [
+        "d6ba4a4049a48e342a391687e523f73bf17cfdc5fe5e43442672523064d19df6"
+      ],
+      "number": "R1-HISTORICAL",
+      "professionManifestSha256": "fe15a81eccfe69bf14e2c8f9a25eb73793f02f5fec5c0675443ce4787fe7c36a",
+      "programReports": {
+        "architecture": "01dc6eba86643e1b185e2417857d66efc9fc4ce559a2479dd7490a56a6653d2d",
+        "construction": null,
+        "landscape": null,
+        "planning": null
+      },
+      "schema": "tomo.construction-release/1",
+      "spatialClearanceSha256": "136e0c1f9bd3442e535a56eb7628e376a7799d9ab13bcb071d0915eab09f68ef",
+      "versionChain": [
+        "99e705d0949b6a325a4e4ee17adebd946a2ae3dad390f851a5dbfd4f51a297b2",
+        "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3"
+      ],
+      "versionSha256": "028ccdff6e7a828f62d6317249e8ad008d498021a782f0812189e2b1b2e0ebd3"
+    },
+    "releaseSha256": "bf97bdf9a856329a8e7e266eb9108b1398e1c8b7e8fde7bc1135d0cb63c8387f",
+    "schema": "tomo.review-release-cli/1"
+  },
+  "coldR1": {
+    "anchorEndpoints": [
+      {
+        "id": "planning-office",
+        "source": "verified",
+        "target": "verified"
+      },
+      {
+        "id": "commit:bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e:reference:0",
+        "source": "verified",
+        "target": "verified"
+      }
+    ],
+    "loadedSections": [
+      {
+        "bytes": 42459,
+        "checkpointSha256": "71d9a0c8059cede30ab1907a10b56288b3c2314d3de4760a3e99eab8c191ca28",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          2,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "planning",
+        "projectId": "1f959c74-4673-41a1-a056-0a210e521889",
+        "revision": 2,
+        "sha256": "af3be61311a3cf4b559de8e8f90476407b5b1abcafec38554d640fcd47c71f66",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 42420,
+        "checkpointSha256": "efa0681c224ea1b811948f7a38a50a408c566c1abf23c0f197c1a019335dd907",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          2,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "architecture",
+        "projectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774",
+        "revision": 2,
+        "sha256": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 42640,
+        "checkpointSha256": "62e47fdcf675e282ac0ff549d87da6d1d91629ea2a79f102b9c5ddb795352822",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          2,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "landscape",
+        "projectId": "ebff8392-877a-46d1-af4a-8b9f1fdb7dfd",
+        "revision": 2,
+        "sha256": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 43189,
+        "checkpointSha256": "f573d9af8da9a59013562eba0183c22a5376e9344318bc25531f435108f44313",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          2,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "construction",
+        "projectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+        "revision": 2,
+        "sha256": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      }
+    ],
+    "manifest": {
+      "anchors": [
+        {
+          "id": "planning-office",
+          "sourceNativeId": "planning",
+          "sourceProfession": "planning",
+          "sourceProjectId": "1f959c74-4673-41a1-a056-0a210e521889",
+          "targetNativeId": "office",
+          "targetProfession": "architecture",
+          "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+        },
+        {
+          "id": "commit:bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e:reference:0",
+          "sourceProfession": "construction",
+          "sourceProjectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+          "targetNativeId": "office",
+          "targetProfession": "architecture",
+          "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+        }
+      ],
+      "bundleId": "cf512517-b31a-43ec-9dce-f3f8270fa92d",
+      "generation": 2,
+      "schema": "tomo.profession-project/1",
+      "sections": [
+        {
+          "byteLength": 42459,
+          "profession": "planning",
+          "projectId": "1f959c74-4673-41a1-a056-0a210e521889",
+          "sha256": "af3be61311a3cf4b559de8e8f90476407b5b1abcafec38554d640fcd47c71f66"
+        },
+        {
+          "byteLength": 42420,
+          "profession": "architecture",
+          "projectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774",
+          "sha256": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c"
+        },
+        {
+          "byteLength": 42640,
+          "profession": "landscape",
+          "projectId": "ebff8392-877a-46d1-af4a-8b9f1fdb7dfd",
+          "sha256": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912"
+        },
+        {
+          "byteLength": 43189,
+          "profession": "construction",
+          "projectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+          "sha256": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1"
+        }
+      ]
+    },
+    "manifestSha256": "fe15a81eccfe69bf14e2c8f9a25eb73793f02f5fec5c0675443ce4787fe7c36a",
+    "ok": true,
+    "schema": "tomo.profession-project-cli/1"
+  },
+  "coldR2": {
+    "anchorEndpoints": [
+      {
+        "id": "planning-office",
+        "source": "verified",
+        "target": "verified"
+      },
+      {
+        "id": "commit:bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e:reference:0",
+        "source": "verified",
+        "target": "verified"
+      }
+    ],
+    "loadedSections": [
+      {
+        "bytes": 66004,
+        "checkpointSha256": "ba17904b20e03d771c9c364382ac6b8831f656ea95b1ac841ec1359527756450",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          3,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "planning",
+        "projectId": "1f959c74-4673-41a1-a056-0a210e521889",
+        "revision": 3,
+        "sha256": "245b93359d0b10d8ffe067306c31359db22e123752ae3c28dfab85f9d12b0817",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 42420,
+        "checkpointSha256": "efa0681c224ea1b811948f7a38a50a408c566c1abf23c0f197c1a019335dd907",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          2,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "architecture",
+        "projectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774",
+        "revision": 2,
+        "sha256": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 42640,
+        "checkpointSha256": "62e47fdcf675e282ac0ff549d87da6d1d91629ea2a79f102b9c5ddb795352822",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          2,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "landscape",
+        "projectId": "ebff8392-877a-46d1-af4a-8b9f1fdb7dfd",
+        "revision": 2,
+        "sha256": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      },
+      {
+        "bytes": 43189,
+        "checkpointSha256": "f573d9af8da9a59013562eba0183c22a5376e9344318bc25531f435108f44313",
+        "definitionGeometryTopology": {
+          "bodies": 0,
+          "coedges": 0,
+          "curves": 0,
+          "edges": 0,
+          "faces": 0,
+          "loops": 0,
+          "points": 0,
+          "shells": 0,
+          "vertices": 0
+        },
+        "graph": null,
+        "history": [
+          2,
+          0
+        ],
+        "ifcSourceSha256": [],
+        "profession": "construction",
+        "projectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+        "revision": 2,
+        "sha256": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1",
+        "topology": {
+          "bodies": 1,
+          "coedges": 24,
+          "curves": 0,
+          "edges": 12,
+          "faces": 6,
+          "loops": 6,
+          "points": 0,
+          "shells": 1,
+          "vertices": 8
+        }
+      }
+    ],
+    "manifest": {
+      "anchors": [
+        {
+          "id": "planning-office",
+          "sourceNativeId": "planning",
+          "sourceProfession": "planning",
+          "sourceProjectId": "1f959c74-4673-41a1-a056-0a210e521889",
+          "targetNativeId": "office",
+          "targetProfession": "architecture",
+          "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+        },
+        {
+          "id": "commit:bf83608829a1379f4e7a5468328da07c935b9591a1733084fd897a4f74d8857e:reference:0",
+          "sourceProfession": "construction",
+          "sourceProjectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+          "targetNativeId": "office",
+          "targetProfession": "architecture",
+          "targetProjectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774"
+        }
+      ],
+      "bundleId": "cf512517-b31a-43ec-9dce-f3f8270fa92d",
+      "generation": 3,
+      "schema": "tomo.profession-project/1",
+      "sections": [
+        {
+          "byteLength": 66004,
+          "profession": "planning",
+          "projectId": "1f959c74-4673-41a1-a056-0a210e521889",
+          "sha256": "245b93359d0b10d8ffe067306c31359db22e123752ae3c28dfab85f9d12b0817"
+        },
+        {
+          "byteLength": 42420,
+          "profession": "architecture",
+          "projectId": "bb0dbbbe-1b9a-4f3f-8908-259bb9181774",
+          "sha256": "8ad3897a44e71d4a5972d29c6ed124e4149656a5d9e48823b1f31e7ce5415d3c"
+        },
+        {
+          "byteLength": 42640,
+          "profession": "landscape",
+          "projectId": "ebff8392-877a-46d1-af4a-8b9f1fdb7dfd",
+          "sha256": "25c0fd11222ac7e2a2ec25d083ac304e82d6d837338e4efe6d39709fa86a7912"
+        },
+        {
+          "byteLength": 43189,
+          "profession": "construction",
+          "projectId": "2f8e674a-4c3e-4b2b-bfd4-1219d8186287",
+          "sha256": "b3abe31ee12a605d5adf46329d4b038f5864ceef0137400566af6e899ed1d7d1"
+        }
+      ]
+    },
+    "manifestSha256": "ce26ddbe684c4d273f0fe48bea679a683ee4cb00c9e04fe4497d3132410ef114",
+    "ok": true,
+    "schema": "tomo.profession-project-cli/1"
+  },
+  "independentExchange": {
+    "r1-planning.ifc": {
+      "bbox_m": [
+        [
+          -19.0,
+          0.0,
+          0.0
+        ],
+        [
+          -17.0,
+          2.0,
+          2.0
+        ]
+      ],
+      "class_counts": {
+        "IFCBUILDINGELEMENTPROXY": 1
+      },
+      "issues": [],
+      "length_scale_m": 1.0,
+      "level_counts": {
+        "31": 1
+      },
+      "levels": [
+        {
+          "bbox_m": [
+            [
+              -19.0,
+              0.0,
+              0.0
+            ],
+            [
+              -17.0,
+              2.0,
+              2.0
+            ]
+          ],
+          "declared_elevation_m": null,
+          "name": "CAD Model",
+          "physical_body_count": 1,
+          "product_count": 1,
+          "row": 31,
+          "world_origin_z_m": 0.0
+        }
+      ],
+      "products": [
+        {
+          "aggregate_members": [],
+          "class": "IFCBUILDINGELEMENTPROXY",
+          "geometry": {
+            "bbox_basis": "native_analytic",
+            "bbox_m": [
+              [
+                -19.0,
+                0.0,
+                0.0
+              ],
+              [
+                -17.0,
+                2.0,
+                2.0
+              ]
+            ],
+            "volume_basis": "represented_body_before_separate_openings",
+            "volume_m3": 8.0
+          },
+          "guid": "0b0petK5zSb96jdb$wtW8v",
+          "level": "CAD Model",
+          "level_row": 31,
+          "name": "planning",
+          "row": 68
+        }
+      ],
+      "rows": 70,
+      "schema": "IFC4",
+      "scope": "bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation",
+      "status": "verified"
+    },
+    "r1-planning.3dm": {
+      "approximation": false,
+      "checkpoint_bytes": 14516,
+      "checkpoint_out": "/workspace/scratch/ec116283d449/pack9-independent-witness/independent-exchange/r1-planning-cold.json",
+      "command": "kernel 3dm-import",
+      "document": {
+        "definitions": 0,
+        "entity_ids": [
+          "planning"
+        ],
+        "groups": 0,
+        "instances": 0,
+        "layers": 1,
+        "materials": 0,
+        "metres_per_unit": 1.0,
+        "objects": 1,
+        "source_omissions": [
+          {
+            "byte_length": 12,
+            "type_code": 268435494
+          }
+        ],
+        "unit_system": 4
+      },
+      "input_bytes": 14563,
+      "lossless_archive": false,
+      "ok": true,
+      "revision": 1,
+      "schema": "tomo.native-3dm-cli/1",
+      "scope": "explicit_native_document_geometry_metadata_occurrences",
+      "source_archive_version": 80
+    },
+    "r1-planning.step": {
+      "bodies": [
+        {
+          "body_id": "planning",
+          "diagnostics": [],
+          "measurement": {
+            "area_m2": 24.0,
+            "centroid_m": [
+              -18.0,
+              1.0,
+              1.0
+            ],
+            "max_m": [
+              -17.0,
+              2.0,
+              2.0
+            ],
+            "min_m": [
+              -19.0,
+              0.0,
+              0.0
+            ],
+            "status": "verified",
+            "volume_m3": 8.0
+          },
+          "shells": [
+            {
+              "boundary_cycles": 0,
+              "coedge_count": 24,
+              "edge_count": 12,
+              "euler_characteristic": 2,
+              "face_ids": [
+                "f0",
+                "f1",
+                "f2",
+                "f3",
+                "f4",
+                "f5"
+              ],
+              "free_edges": [],
+              "genus": 0,
+              "kind": "outer",
+              "loop_count": 6,
+              "shell_id": "s0",
+              "vertex_count": 8
+            }
+          ],
+          "status": "verified",
+          "thickness": {
+            "status": "not_requested"
+          },
+          "watertight": true
+        }
+      ],
+      "check_intersections": false,
+      "command": "lint",
+      "diagnostics": [],
+      "intersections": [],
+      "minimum_wall_m": null,
+      "ok": true,
+      "require_closed": true,
+      "schema": "tomo.brep-lint/1",
+      "status": "verified",
+      "tolerance_m": 1e-09
+    },
+    "r1-architecture.ifc": {
+      "bbox_m": [
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          5.0,
+          7.0,
+          4.0
+        ]
+      ],
+      "class_counts": {
+        "IFCBUILDINGELEMENTPROXY": 1
+      },
+      "issues": [],
+      "length_scale_m": 1.0,
+      "level_counts": {
+        "31": 1
+      },
+      "levels": [
+        {
+          "bbox_m": [
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              5.0,
+              7.0,
+              4.0
+            ]
+          ],
+          "declared_elevation_m": null,
+          "name": "CAD Model",
+          "physical_body_count": 1,
+          "product_count": 1,
+          "row": 31,
+          "world_origin_z_m": 0.0
+        }
+      ],
+      "products": [
+        {
+          "aggregate_members": [],
+          "class": "IFCBUILDINGELEMENTPROXY",
+          "geometry": {
+            "bbox_basis": "native_analytic",
+            "bbox_m": [
+              [
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                5.0,
+                7.0,
+                4.0
+              ]
+            ],
+            "volume_basis": "represented_body_before_separate_openings",
+            "volume_m3": 120.0
+          },
+          "guid": "0l7XUPzNHHoeLVaUuQRqWG",
+          "level": "CAD Model",
+          "level_row": 31,
+          "name": "office",
+          "row": 68
+        }
+      ],
+      "rows": 70,
+      "schema": "IFC4",
+      "scope": "bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation",
+      "status": "verified"
+    },
+    "r1-architecture.3dm": {
+      "approximation": false,
+      "checkpoint_bytes": 14386,
+      "checkpoint_out": "/workspace/scratch/ec116283d449/pack9-independent-witness/independent-exchange/r1-architecture-cold.json",
+      "command": "kernel 3dm-import",
+      "document": {
+        "definitions": 0,
+        "entity_ids": [
+          "office"
+        ],
+        "groups": 0,
+        "instances": 0,
+        "layers": 1,
+        "materials": 0,
+        "metres_per_unit": 1.0,
+        "objects": 1,
+        "source_omissions": [
+          {
+            "byte_length": 12,
+            "type_code": 268435494
+          }
+        ],
+        "unit_system": 4
+      },
+      "input_bytes": 14569,
+      "lossless_archive": false,
+      "ok": true,
+      "revision": 1,
+      "schema": "tomo.native-3dm-cli/1",
+      "scope": "explicit_native_document_geometry_metadata_occurrences",
+      "source_archive_version": 80
+    },
+    "r1-architecture.step": {
+      "bodies": [
+        {
+          "body_id": "office",
+          "diagnostics": [],
+          "measurement": {
+            "area_m2": 148.0,
+            "centroid_m": [
+              2.5,
+              4.0,
+              2.0
+            ],
+            "max_m": [
+              5.0,
+              7.0,
+              4.0
+            ],
+            "min_m": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "status": "verified",
+            "volume_m3": 120.0
+          },
+          "shells": [
+            {
+              "boundary_cycles": 0,
+              "coedge_count": 24,
+              "edge_count": 12,
+              "euler_characteristic": 2,
+              "face_ids": [
+                "f0",
+                "f1",
+                "f2",
+                "f3",
+                "f4",
+                "f5"
+              ],
+              "free_edges": [],
+              "genus": 0,
+              "kind": "outer",
+              "loop_count": 6,
+              "shell_id": "s0",
+              "vertex_count": 8
+            }
+          ],
+          "status": "verified",
+          "thickness": {
+            "status": "not_requested"
+          },
+          "watertight": true
+        }
+      ],
+      "check_intersections": false,
+      "command": "lint",
+      "diagnostics": [],
+      "intersections": [],
+      "minimum_wall_m": null,
+      "ok": true,
+      "require_closed": true,
+      "schema": "tomo.brep-lint/1",
+      "status": "verified",
+      "tolerance_m": 1e-09
+    },
+    "r1-landscape.ifc": {
+      "bbox_m": [
+        [
+          21.0,
+          0.0,
+          0.0
+        ],
+        [
+          23.0,
+          2.0,
+          2.0
+        ]
+      ],
+      "class_counts": {
+        "IFCBUILDINGELEMENTPROXY": 1
+      },
+      "issues": [],
+      "length_scale_m": 1.0,
+      "level_counts": {
+        "31": 1
+      },
+      "levels": [
+        {
+          "bbox_m": [
+            [
+              21.0,
+              0.0,
+              0.0
+            ],
+            [
+              23.0,
+              2.0,
+              2.0
+            ]
+          ],
+          "declared_elevation_m": null,
+          "name": "CAD Model",
+          "physical_body_count": 1,
+          "product_count": 1,
+          "row": 31,
+          "world_origin_z_m": 0.0
+        }
+      ],
+      "products": [
+        {
+          "aggregate_members": [],
+          "class": "IFCBUILDINGELEMENTPROXY",
+          "geometry": {
+            "bbox_basis": "native_analytic",
+            "bbox_m": [
+              [
+                21.0,
+                0.0,
+                0.0
+              ],
+              [
+                23.0,
+                2.0,
+                2.0
+              ]
+            ],
+            "volume_basis": "represented_body_before_separate_openings",
+            "volume_m3": 8.0
+          },
+          "guid": "2GPEz1cwnNTePW1klnbJdj",
+          "level": "CAD Model",
+          "level_row": 31,
+          "name": "landscape",
+          "row": 68
+        }
+      ],
+      "rows": 70,
+      "schema": "IFC4",
+      "scope": "bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation",
+      "status": "verified"
+    },
+    "r1-landscape.3dm": {
+      "approximation": false,
+      "checkpoint_bytes": 14579,
+      "checkpoint_out": "/workspace/scratch/ec116283d449/pack9-independent-witness/independent-exchange/r1-landscape-cold.json",
+      "command": "kernel 3dm-import",
+      "document": {
+        "definitions": 0,
+        "entity_ids": [
+          "landscape"
+        ],
+        "groups": 0,
+        "instances": 0,
+        "layers": 1,
+        "materials": 0,
+        "metres_per_unit": 1.0,
+        "objects": 1,
+        "source_omissions": [
+          {
+            "byte_length": 12,
+            "type_code": 268435494
+          }
+        ],
+        "unit_system": 4
+      },
+      "input_bytes": 14571,
+      "lossless_archive": false,
+      "ok": true,
+      "revision": 1,
+      "schema": "tomo.native-3dm-cli/1",
+      "scope": "explicit_native_document_geometry_metadata_occurrences",
+      "source_archive_version": 80
+    },
+    "r1-landscape.step": {
+      "bodies": [
+        {
+          "body_id": "landscape",
+          "diagnostics": [],
+          "measurement": {
+            "area_m2": 24.0,
+            "centroid_m": [
+              22.0,
+              1.0,
+              1.0
+            ],
+            "max_m": [
+              23.0,
+              2.0,
+              2.0
+            ],
+            "min_m": [
+              21.0,
+              0.0,
+              0.0
+            ],
+            "status": "verified",
+            "volume_m3": 8.0
+          },
+          "shells": [
+            {
+              "boundary_cycles": 0,
+              "coedge_count": 24,
+              "edge_count": 12,
+              "euler_characteristic": 2,
+              "face_ids": [
+                "f0",
+                "f1",
+                "f2",
+                "f3",
+                "f4",
+                "f5"
+              ],
+              "free_edges": [],
+              "genus": 0,
+              "kind": "outer",
+              "loop_count": 6,
+              "shell_id": "s0",
+              "vertex_count": 8
+            }
+          ],
+          "status": "verified",
+          "thickness": {
+            "status": "not_requested"
+          },
+          "watertight": true
+        }
+      ],
+      "check_intersections": false,
+      "command": "lint",
+      "diagnostics": [],
+      "intersections": [],
+      "minimum_wall_m": null,
+      "ok": true,
+      "require_closed": true,
+      "schema": "tomo.brep-lint/1",
+      "status": "verified",
+      "tolerance_m": 1e-09
+    },
+    "r1-construction.ifc": {
+      "bbox_m": [
+        [
+          13.0,
+          1.0,
+          1.0
+        ],
+        [
+          15.0,
+          3.0,
+          3.0
+        ]
+      ],
+      "class_counts": {
+        "IFCBUILDINGELEMENTPROXY": 1
+      },
+      "issues": [],
+      "length_scale_m": 1.0,
+      "level_counts": {
+        "31": 1
+      },
+      "levels": [
+        {
+          "bbox_m": [
+            [
+              13.0,
+              1.0,
+              1.0
+            ],
+            [
+              15.0,
+              3.0,
+              3.0
+            ]
+          ],
+          "declared_elevation_m": null,
+          "name": "CAD Model",
+          "physical_body_count": 1,
+          "product_count": 1,
+          "row": 31,
+          "world_origin_z_m": 0.0
+        }
+      ],
+      "products": [
+        {
+          "aggregate_members": [],
+          "class": "IFCBUILDINGELEMENTPROXY",
+          "geometry": {
+            "bbox_basis": "native_analytic",
+            "bbox_m": [
+              [
+                13.0,
+                1.0,
+                1.0
+              ],
+              [
+                15.0,
+                3.0,
+                3.0
+              ]
+            ],
+            "volume_basis": "represented_body_before_separate_openings",
+            "volume_m3": 8.0
+          },
+          "guid": "1dAOfnkTLNlfZ9Ohu9TgEG",
+          "level": "CAD Model",
+          "level_row": 31,
+          "name": "construction",
+          "row": 68
+        }
+      ],
+      "rows": 70,
+      "schema": "IFC4",
+      "scope": "bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation",
+      "status": "verified"
+    },
+    "r1-construction.3dm": {
+      "approximation": false,
+      "checkpoint_bytes": 14771,
+      "checkpoint_out": "/workspace/scratch/ec116283d449/pack9-independent-witness/independent-exchange/r1-construction-cold.json",
+      "command": "kernel 3dm-import",
+      "document": {
+        "definitions": 0,
+        "entity_ids": [
+          "construction"
+        ],
+        "groups": 0,
+        "instances": 0,
+        "layers": 1,
+        "materials": 0,
+        "metres_per_unit": 1.0,
+        "objects": 1,
+        "source_omissions": [
+          {
+            "byte_length": 12,
+            "type_code": 268435494
+          }
+        ],
+        "unit_system": 4
+      },
+      "input_bytes": 14591,
+      "lossless_archive": false,
+      "ok": true,
+      "revision": 1,
+      "schema": "tomo.native-3dm-cli/1",
+      "scope": "explicit_native_document_geometry_metadata_occurrences",
+      "source_archive_version": 80
+    },
+    "r1-construction.step": {
+      "bodies": [
+        {
+          "body_id": "construction",
+          "diagnostics": [],
+          "measurement": {
+            "area_m2": 24.0,
+            "centroid_m": [
+              14.0,
+              2.0,
+              2.0
+            ],
+            "max_m": [
+              15.0,
+              3.0,
+              3.0
+            ],
+            "min_m": [
+              13.0,
+              1.0,
+              1.0
+            ],
+            "status": "verified",
+            "volume_m3": 8.0
+          },
+          "shells": [
+            {
+              "boundary_cycles": 0,
+              "coedge_count": 24,
+              "edge_count": 12,
+              "euler_characteristic": 2,
+              "face_ids": [
+                "f0",
+                "f1",
+                "f2",
+                "f3",
+                "f4",
+                "f5"
+              ],
+              "free_edges": [],
+              "genus": 0,
+              "kind": "outer",
+              "loop_count": 6,
+              "shell_id": "s0",
+              "vertex_count": 8
+            }
+          ],
+          "status": "verified",
+          "thickness": {
+            "status": "not_requested"
+          },
+          "watertight": true
+        }
+      ],
+      "check_intersections": false,
+      "command": "lint",
+      "diagnostics": [],
+      "intersections": [],
+      "minimum_wall_m": null,
+      "ok": true,
+      "require_closed": true,
+      "schema": "tomo.brep-lint/1",
+      "status": "verified",
+      "tolerance_m": 1e-09
+    },
+    "r2-planning.ifc": {
+      "bbox_m": [
+        [
+          -18.0,
+          0.0,
+          0.0
+        ],
+        [
+          -16.0,
+          2.0,
+          2.0
+        ]
+      ],
+      "class_counts": {
+        "IFCBUILDINGELEMENTPROXY": 1
+      },
+      "issues": [],
+      "length_scale_m": 1.0,
+      "level_counts": {
+        "31": 1
+      },
+      "levels": [
+        {
+          "bbox_m": [
+            [
+              -18.0,
+              0.0,
+              0.0
+            ],
+            [
+              -16.0,
+              2.0,
+              2.0
+            ]
+          ],
+          "declared_elevation_m": null,
+          "name": "CAD Model",
+          "physical_body_count": 1,
+          "product_count": 1,
+          "row": 31,
+          "world_origin_z_m": 0.0
+        }
+      ],
+      "products": [
+        {
+          "aggregate_members": [],
+          "class": "IFCBUILDINGELEMENTPROXY",
+          "geometry": {
+            "bbox_basis": "native_analytic",
+            "bbox_m": [
+              [
+                -18.0,
+                0.0,
+                0.0
+              ],
+              [
+                -16.0,
+                2.0,
+                2.0
+              ]
+            ],
+            "volume_basis": "represented_body_before_separate_openings",
+            "volume_m3": 8.0
+          },
+          "guid": "0b0petK5zSb96jdb$wtW8v",
+          "level": "CAD Model",
+          "level_row": 31,
+          "name": "planning",
+          "row": 68
+        }
+      ],
+      "rows": 70,
+      "schema": "IFC4",
+      "scope": "bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation",
+      "status": "verified"
+    },
+    "r2-planning.3dm": {
+      "approximation": false,
+      "checkpoint_bytes": 14516,
+      "checkpoint_out": "/workspace/scratch/ec116283d449/pack9-independent-witness/independent-exchange/r2-planning-cold.json",
+      "command": "kernel 3dm-import",
+      "document": {
+        "definitions": 0,
+        "entity_ids": [
+          "planning"
+        ],
+        "groups": 0,
+        "instances": 0,
+        "layers": 1,
+        "materials": 0,
+        "metres_per_unit": 1.0,
+        "objects": 1,
+        "source_omissions": [
+          {
+            "byte_length": 12,
+            "type_code": 268435494
+          }
+        ],
+        "unit_system": 4
+      },
+      "input_bytes": 14563,
+      "lossless_archive": false,
+      "ok": true,
+      "revision": 1,
+      "schema": "tomo.native-3dm-cli/1",
+      "scope": "explicit_native_document_geometry_metadata_occurrences",
+      "source_archive_version": 80
+    },
+    "r2-planning.step": {
+      "bodies": [
+        {
+          "body_id": "planning",
+          "diagnostics": [],
+          "measurement": {
+            "area_m2": 24.0,
+            "centroid_m": [
+              -17.0,
+              1.0,
+              1.0
+            ],
+            "max_m": [
+              -16.0,
+              2.0,
+              2.0
+            ],
+            "min_m": [
+              -18.0,
+              0.0,
+              0.0
+            ],
+            "status": "verified",
+            "volume_m3": 8.0
+          },
+          "shells": [
+            {
+              "boundary_cycles": 0,
+              "coedge_count": 24,
+              "edge_count": 12,
+              "euler_characteristic": 2,
+              "face_ids": [
+                "f0",
+                "f1",
+                "f2",
+                "f3",
+                "f4",
+                "f5"
+              ],
+              "free_edges": [],
+              "genus": 0,
+              "kind": "outer",
+              "loop_count": 6,
+              "shell_id": "s0",
+              "vertex_count": 8
+            }
+          ],
+          "status": "verified",
+          "thickness": {
+            "status": "not_requested"
+          },
+          "watertight": true
+        }
+      ],
+      "check_intersections": false,
+      "command": "lint",
+      "diagnostics": [],
+      "intersections": [],
+      "minimum_wall_m": null,
+      "ok": true,
+      "require_closed": true,
+      "schema": "tomo.brep-lint/1",
+      "status": "verified",
+      "tolerance_m": 1e-09
+    },
+    "r2-architecture.ifc": {
+      "bbox_m": [
+        [
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          5.0,
+          7.0,
+          4.0
+        ]
+      ],
+      "class_counts": {
+        "IFCBUILDINGELEMENTPROXY": 1
+      },
+      "issues": [],
+      "length_scale_m": 1.0,
+      "level_counts": {
+        "31": 1
+      },
+      "levels": [
+        {
+          "bbox_m": [
+            [
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              5.0,
+              7.0,
+              4.0
+            ]
+          ],
+          "declared_elevation_m": null,
+          "name": "CAD Model",
+          "physical_body_count": 1,
+          "product_count": 1,
+          "row": 31,
+          "world_origin_z_m": 0.0
+        }
+      ],
+      "products": [
+        {
+          "aggregate_members": [],
+          "class": "IFCBUILDINGELEMENTPROXY",
+          "geometry": {
+            "bbox_basis": "native_analytic",
+            "bbox_m": [
+              [
+                0.0,
+                1.0,
+                0.0
+              ],
+              [
+                5.0,
+                7.0,
+                4.0
+              ]
+            ],
+            "volume_basis": "represented_body_before_separate_openings",
+            "volume_m3": 120.0
+          },
+          "guid": "0l7XUPzNHHoeLVaUuQRqWG",
+          "level": "CAD Model",
+          "level_row": 31,
+          "name": "office",
+          "row": 68
+        }
+      ],
+      "rows": 70,
+      "schema": "IFC4",
+      "scope": "bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation",
+      "status": "verified"
+    },
+    "r2-architecture.3dm": {
+      "approximation": false,
+      "checkpoint_bytes": 14386,
+      "checkpoint_out": "/workspace/scratch/ec116283d449/pack9-independent-witness/independent-exchange/r2-architecture-cold.json",
+      "command": "kernel 3dm-import",
+      "document": {
+        "definitions": 0,
+        "entity_ids": [
+          "office"
+        ],
+        "groups": 0,
+        "instances": 0,
+        "layers": 1,
+        "materials": 0,
+        "metres_per_unit": 1.0,
+        "objects": 1,
+        "source_omissions": [
+          {
+            "byte_length": 12,
+            "type_code": 268435494
+          }
+        ],
+        "unit_system": 4
+      },
+      "input_bytes": 14569,
+      "lossless_archive": false,
+      "ok": true,
+      "revision": 1,
+      "schema": "tomo.native-3dm-cli/1",
+      "scope": "explicit_native_document_geometry_metadata_occurrences",
+      "source_archive_version": 80
+    },
+    "r2-architecture.step": {
+      "bodies": [
+        {
+          "body_id": "office",
+          "diagnostics": [],
+          "measurement": {
+            "area_m2": 148.0,
+            "centroid_m": [
+              2.5,
+              4.0,
+              2.0
+            ],
+            "max_m": [
+              5.0,
+              7.0,
+              4.0
+            ],
+            "min_m": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "status": "verified",
+            "volume_m3": 120.0
+          },
+          "shells": [
+            {
+              "boundary_cycles": 0,
+              "coedge_count": 24,
+              "edge_count": 12,
+              "euler_characteristic": 2,
+              "face_ids": [
+                "f0",
+                "f1",
+                "f2",
+                "f3",
+                "f4",
+                "f5"
+              ],
+              "free_edges": [],
+              "genus": 0,
+              "kind": "outer",
+              "loop_count": 6,
+              "shell_id": "s0",
+              "vertex_count": 8
+            }
+          ],
+          "status": "verified",
+          "thickness": {
+            "status": "not_requested"
+          },
+          "watertight": true
+        }
+      ],
+      "check_intersections": false,
+      "command": "lint",
+      "diagnostics": [],
+      "intersections": [],
+      "minimum_wall_m": null,
+      "ok": true,
+      "require_closed": true,
+      "schema": "tomo.brep-lint/1",
+      "status": "verified",
+      "tolerance_m": 1e-09
+    },
+    "r2-landscape.ifc": {
+      "bbox_m": [
+        [
+          21.0,
+          0.0,
+          0.0
+        ],
+        [
+          23.0,
+          2.0,
+          2.0
+        ]
+      ],
+      "class_counts": {
+        "IFCBUILDINGELEMENTPROXY": 1
+      },
+      "issues": [],
+      "length_scale_m": 1.0,
+      "level_counts": {
+        "31": 1
+      },
+      "levels": [
+        {
+          "bbox_m": [
+            [
+              21.0,
+              0.0,
+              0.0
+            ],
+            [
+              23.0,
+              2.0,
+              2.0
+            ]
+          ],
+          "declared_elevation_m": null,
+          "name": "CAD Model",
+          "physical_body_count": 1,
+          "product_count": 1,
+          "row": 31,
+          "world_origin_z_m": 0.0
+        }
+      ],
+      "products": [
+        {
+          "aggregate_members": [],
+          "class": "IFCBUILDINGELEMENTPROXY",
+          "geometry": {
+            "bbox_basis": "native_analytic",
+            "bbox_m": [
+              [
+                21.0,
+                0.0,
+                0.0
+              ],
+              [
+                23.0,
+                2.0,
+                2.0
+              ]
+            ],
+            "volume_basis": "represented_body_before_separate_openings",
+            "volume_m3": 8.0
+          },
+          "guid": "2GPEz1cwnNTePW1klnbJdj",
+          "level": "CAD Model",
+          "level_row": 31,
+          "name": "landscape",
+          "row": 68
+        }
+      ],
+      "rows": 70,
+      "schema": "IFC4",
+      "scope": "bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation",
+      "status": "verified"
+    },
+    "r2-landscape.3dm": {
+      "approximation": false,
+      "checkpoint_bytes": 14579,
+      "checkpoint_out": "/workspace/scratch/ec116283d449/pack9-independent-witness/independent-exchange/r2-landscape-cold.json",
+      "command": "kernel 3dm-import",
+      "document": {
+        "definitions": 0,
+        "entity_ids": [
+          "landscape"
+        ],
+        "groups": 0,
+        "instances": 0,
+        "layers": 1,
+        "materials": 0,
+        "metres_per_unit": 1.0,
+        "objects": 1,
+        "source_omissions": [
+          {
+            "byte_length": 12,
+            "type_code": 268435494
+          }
+        ],
+        "unit_system": 4
+      },
+      "input_bytes": 14571,
+      "lossless_archive": false,
+      "ok": true,
+      "revision": 1,
+      "schema": "tomo.native-3dm-cli/1",
+      "scope": "explicit_native_document_geometry_metadata_occurrences",
+      "source_archive_version": 80
+    },
+    "r2-landscape.step": {
+      "bodies": [
+        {
+          "body_id": "landscape",
+          "diagnostics": [],
+          "measurement": {
+            "area_m2": 24.0,
+            "centroid_m": [
+              22.0,
+              1.0,
+              1.0
+            ],
+            "max_m": [
+              23.0,
+              2.0,
+              2.0
+            ],
+            "min_m": [
+              21.0,
+              0.0,
+              0.0
+            ],
+            "status": "verified",
+            "volume_m3": 8.0
+          },
+          "shells": [
+            {
+              "boundary_cycles": 0,
+              "coedge_count": 24,
+              "edge_count": 12,
+              "euler_characteristic": 2,
+              "face_ids": [
+                "f0",
+                "f1",
+                "f2",
+                "f3",
+                "f4",
+                "f5"
+              ],
+              "free_edges": [],
+              "genus": 0,
+              "kind": "outer",
+              "loop_count": 6,
+              "shell_id": "s0",
+              "vertex_count": 8
+            }
+          ],
+          "status": "verified",
+          "thickness": {
+            "status": "not_requested"
+          },
+          "watertight": true
+        }
+      ],
+      "check_intersections": false,
+      "command": "lint",
+      "diagnostics": [],
+      "intersections": [],
+      "minimum_wall_m": null,
+      "ok": true,
+      "require_closed": true,
+      "schema": "tomo.brep-lint/1",
+      "status": "verified",
+      "tolerance_m": 1e-09
+    },
+    "r2-construction.ifc": {
+      "bbox_m": [
+        [
+          13.0,
+          1.0,
+          1.0
+        ],
+        [
+          15.0,
+          3.0,
+          3.0
+        ]
+      ],
+      "class_counts": {
+        "IFCBUILDINGELEMENTPROXY": 1
+      },
+      "issues": [],
+      "length_scale_m": 1.0,
+      "level_counts": {
+        "31": 1
+      },
+      "levels": [
+        {
+          "bbox_m": [
+            [
+              13.0,
+              1.0,
+              1.0
+            ],
+            [
+              15.0,
+              3.0,
+              3.0
+            ]
+          ],
+          "declared_elevation_m": null,
+          "name": "CAD Model",
+          "physical_body_count": 1,
+          "product_count": 1,
+          "row": 31,
+          "world_origin_z_m": 0.0
+        }
+      ],
+      "products": [
+        {
+          "aggregate_members": [],
+          "class": "IFCBUILDINGELEMENTPROXY",
+          "geometry": {
+            "bbox_basis": "native_analytic",
+            "bbox_m": [
+              [
+                13.0,
+                1.0,
+                1.0
+              ],
+              [
+                15.0,
+                3.0,
+                3.0
+              ]
+            ],
+            "volume_basis": "represented_body_before_separate_openings",
+            "volume_m3": 8.0
+          },
+          "guid": "1dAOfnkTLNlfZ9Ohu9TgEG",
+          "level": "CAD Model",
+          "level_row": 31,
+          "name": "construction",
+          "row": 68
+        }
+      ],
+      "rows": 70,
+      "schema": "IFC4",
+      "scope": "bounded building IFC syntax, declared schema, reference graph, placement, units, spatial/element relationships and physical geometry witnesses; not full EXPRESS validation",
+      "status": "verified"
+    },
+    "r2-construction.3dm": {
+      "approximation": false,
+      "checkpoint_bytes": 14771,
+      "checkpoint_out": "/workspace/scratch/ec116283d449/pack9-independent-witness/independent-exchange/r2-construction-cold.json",
+      "command": "kernel 3dm-import",
+      "document": {
+        "definitions": 0,
+        "entity_ids": [
+          "construction"
+        ],
+        "groups": 0,
+        "instances": 0,
+        "layers": 1,
+        "materials": 0,
+        "metres_per_unit": 1.0,
+        "objects": 1,
+        "source_omissions": [
+          {
+            "byte_length": 12,
+            "type_code": 268435494
+          }
+        ],
+        "unit_system": 4
+      },
+      "input_bytes": 14591,
+      "lossless_archive": false,
+      "ok": true,
+      "revision": 1,
+      "schema": "tomo.native-3dm-cli/1",
+      "scope": "explicit_native_document_geometry_metadata_occurrences",
+      "source_archive_version": 80
+    },
+    "r2-construction.step": {
+      "bodies": [
+        {
+          "body_id": "construction",
+          "diagnostics": [],
+          "measurement": {
+            "area_m2": 24.0,
+            "centroid_m": [
+              14.0,
+              2.0,
+              2.0
+            ],
+            "max_m": [
+              15.0,
+              3.0,
+              3.0
+            ],
+            "min_m": [
+              13.0,
+              1.0,
+              1.0
+            ],
+            "status": "verified",
+            "volume_m3": 8.0
+          },
+          "shells": [
+            {
+              "boundary_cycles": 0,
+              "coedge_count": 24,
+              "edge_count": 12,
+              "euler_characteristic": 2,
+              "face_ids": [
+                "f0",
+                "f1",
+                "f2",
+                "f3",
+                "f4",
+                "f5"
+              ],
+              "free_edges": [],
+              "genus": 0,
+              "kind": "outer",
+              "loop_count": 6,
+              "shell_id": "s0",
+              "vertex_count": 8
+            }
+          ],
+          "status": "verified",
+          "thickness": {
+            "status": "not_requested"
+          },
+          "watertight": true
+        }
+      ],
+      "check_intersections": false,
+      "command": "lint",
+      "diagnostics": [],
+      "intersections": [],
+      "minimum_wall_m": null,
+      "ok": true,
+      "require_closed": true,
+      "schema": "tomo.brep-lint/1",
+      "status": "verified",
+      "tolerance_m": 1e-09
+    }
+  }
+}

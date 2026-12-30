@@ -25,6 +25,8 @@ use tomo_nurbs::brep::v2::{
 
 #[path = "kernel_session_v2_merge.rs"]
 pub(super) mod merge;
+#[path = "kernel_session_v2_release.rs"]
+pub(super) mod release;
 
 const MAX_METADATA_BYTES: usize = 48 * 1024;
 const PROFESSIONS: [Profession; 4] = [
@@ -662,8 +664,32 @@ impl NativeKernelSessionV2 {
         expected_manifest_sha256: Option<&str>,
         branch_only: bool,
     ) -> Result<ProfessionStage, NativeProjectError> {
-        NativeExactProjectId::parse(fresh_document_id)?;
         let path = bundle_path(app_data, bundle_id)?;
+        self.profession_open_owned_path(
+            app_data,
+            bundle_id,
+            profession,
+            fresh_document_id,
+            path,
+            expected_manifest_sha256,
+            branch_only,
+        )
+    }
+
+    /// Internal path-based stage opening, only called with a checked app-owned
+    /// working bundle or a SHA-verified immutable review version.
+    fn profession_open_owned_path(
+        &self,
+        app_data: &Path,
+        bundle_id: &str,
+        profession: Profession,
+        fresh_document_id: &str,
+        path: PathBuf,
+        expected_manifest_sha256: Option<&str>,
+        branch_only: bool,
+    ) -> Result<ProfessionStage, NativeProjectError> {
+        NativeExactProjectId::parse(fresh_document_id)?;
+        NativeExactProjectId::parse(bundle_id)?;
         let (manifest, bytes) = read_section(&path, profession, hash)?;
         if manifest.bundle_id != bundle_id {
             return invalid();

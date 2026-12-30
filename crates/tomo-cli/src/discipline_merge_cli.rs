@@ -171,7 +171,7 @@ struct LoadedCommit {
     snapshot: Loaded,
 }
 
-fn read_packet(dir: &Path) -> CliResult<LoadedCommit> {
+pub(crate) fn read_packet_bytes(dir: &Path) -> CliResult<(String, DisciplineCommit, Vec<u8>)> {
     // A directory without a committed index is not a packet. Fixed filenames
     // avoid caller-planted relative references or unbound external data.
     let index: PacketIndex = typed(&read_limited_bytes(&dir.join("index.json"), INDEX_BYTES)?)?;
@@ -197,6 +197,11 @@ fn read_packet(dir: &Path) -> CliResult<LoadedCommit> {
             "candidate native archive bytes differ from the commit and packet index".into(),
         );
     }
+    Ok((index.commit_sha256, commit, bytes))
+}
+
+fn read_packet(dir: &Path) -> CliResult<LoadedCommit> {
+    let (sha256, commit, bytes) = read_packet_bytes(dir)?;
     let snapshot = decode(commit.profession, &bytes)?;
     if snapshot.section.project_id != commit.project_id
         || snapshot.section.sha256 != commit.result_section_sha256
@@ -204,7 +209,7 @@ fn read_packet(dir: &Path) -> CliResult<LoadedCommit> {
         return Err("candidate strict cold native identity disagrees with commit".into());
     }
     Ok(LoadedCommit {
-        sha256: index.commit_sha256,
+        sha256,
         commit,
         snapshot,
     })

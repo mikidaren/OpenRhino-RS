@@ -227,6 +227,19 @@ pub(crate) fn decode_managed(value: &Value, file_sha: String) -> CliResult<Intak
 }
 
 impl Intake {
+    /// Historical IFC source bytes remain admitted after exact SHA and
+    /// attachment framing validation, even if a spatial catalog is not
+    /// certified. Match native managed host semantics; missing catalogs
+    /// leave selectors unresolved instead of inventing quantities.
+    pub(crate) fn take_catalogs(&mut self) -> CliResult<Vec<ProgramSpatialCatalog>> {
+        catalogs_with_policy(
+            std::mem::take(&mut self.attachments),
+            &[],
+            self.session.revision(),
+            false,
+        )
+    }
+
     pub(crate) fn evaluate_embedded(
         &mut self,
         brief: Option<&ProgramBrief>,
@@ -249,6 +262,15 @@ fn catalogs(
     attachments: Vec<Attachment>,
     explicit: &[&Path],
     revision: u64,
+) -> CliResult<Vec<ProgramSpatialCatalog>> {
+    catalogs_with_policy(attachments, explicit, revision, true)
+}
+
+fn catalogs_with_policy(
+    attachments: Vec<Attachment>,
+    explicit: &[&Path],
+    revision: u64,
+    strict_retained_spatial: bool,
 ) -> CliResult<Vec<ProgramSpatialCatalog>> {
     let mut hashes = BTreeSet::new();
     let mut roots = BTreeSet::new();
@@ -278,7 +300,11 @@ fn catalogs(
         }
         // Retained source roots are historical. An ordinary edit can delete
         // them; a spatial source label is never a current geometry binding.
-        catalogs.push(read_program_spatial_catalog(bytes, &sha).map_err(|e| e.to_string())?);
+        match read_program_spatial_catalog(bytes, &sha) {
+            Ok(catalog) => catalogs.push(catalog),
+            Err(e) if strict_retained_spatial => return Err(e.to_string()),
+            Err(_) => {}
+        }
     }
     for path in explicit {
         let bytes = read_limited_bytes(path, MAX_IFC4_SPF_BYTES)?;

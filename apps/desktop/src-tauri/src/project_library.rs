@@ -278,3 +278,166 @@ pub(crate) async fn project_library_discipline_preview_merge_v1(
         host.discipline_preview_merge(&app_data, &bundle_id, &expected_manifest_sha256, candidate_ids)
     }).await
 }
+
+
+use crate::kernel_session_v2_host::{NativeReleaseCheckout, NativeReviewBranch};
+use tomo_cad::{
+    review_release::ReviewMeetingMinutes,
+    review_release_pipeline::{MergeResult, PreviewReceipt, PublicationReceipt, ReleaseReceipt},
+};
+
+async fn with_review_host<T: Send + 'static>(
+    window: WebviewWindow,
+    app: AppHandle,
+    f: impl FnOnce(&NativeKernelSessionV2, &std::path::Path) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    if !trusted(&window) {
+        return Err("projectLibraryUntrusted".into());
+    }
+    let app_data = crate::desktop_app_data_dir(&app).map_err(|_| "projectLibraryUnavailable")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = app
+            .try_state::<NativeKernelSessionV2>()
+            .ok_or("projectLibraryUnavailable")?;
+        f(&host, &app_data)
+    })
+    .await
+    .map_err(|_| "projectLibraryUnavailable")?
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_initialize_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    bundle_id: String,
+    expected_manifest_sha256: String,
+) -> Result<PublicationReceipt, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_initialize(root, &bundle_id, &expected_manifest_sha256)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_inspect_head_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    review_id: String,
+) -> Result<PublicationReceipt, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_inspect_head(root, &review_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_preview_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    review_id: String,
+    expected_head_sha256: String,
+    candidate_ids: Vec<String>,
+) -> Result<PreviewReceipt, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_preview(root, &review_id, &expected_head_sha256, candidate_ids)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_merge_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    review_id: String,
+    expected_head_sha256: String,
+    candidate_ids: Vec<String>,
+    minutes: ReviewMeetingMinutes,
+) -> Result<MergeResult, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_merge(
+            root,
+            &review_id,
+            &expected_head_sha256,
+            candidate_ids,
+            minutes,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_open_branch_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    review_id: String,
+    expected_head_sha256: String,
+    profession: Profession,
+    document_id: String,
+) -> Result<NativeReviewBranch, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_open_branch(
+            root,
+            &review_id,
+            &expected_head_sha256,
+            profession,
+            &document_id,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_rollback_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    review_id: String,
+    expected_head_sha256: String,
+    version_sha256: String,
+) -> Result<PublicationReceipt, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_rollback(root, &review_id, &expected_head_sha256, &version_sha256)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_issue_release_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    review_id: String,
+    release_number: String,
+    version_sha256: String,
+) -> Result<ReleaseReceipt, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_issue_release(root, &review_id, &release_number, &version_sha256)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_verify_release_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    review_id: String,
+    release_number: String,
+) -> Result<ReleaseReceipt, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_verify_release(root, &review_id, &release_number)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn project_library_review_checkout_release_v1(
+    window: WebviewWindow,
+    app: AppHandle,
+    review_id: String,
+    release_number: String,
+    profession: Profession,
+    document_id: String,
+) -> Result<NativeReleaseCheckout, String> {
+    with_review_host(window, app, move |host, root| {
+        host.review_checkout_release(root, &review_id, &release_number, profession, &document_id)
+    })
+    .await
+}
