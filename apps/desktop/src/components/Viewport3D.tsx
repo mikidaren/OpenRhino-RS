@@ -37,6 +37,7 @@ import { GumballContextMenu } from "./GumballContextMenu";
 import { ViewportDropOverlay } from "./ViewportDropOverlay";
 import { useViewportFileDrop } from "./useViewportFileDrop";
 import { buildKernelViewportResidentV2 } from "../app/kernelViewportV2";
+import { localSelectionOverlay } from "../viewport/kernelLocalSelectionV2";
 import type { Pt } from "../core/geometry/math";
 import { type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
 import { canLockAxis, type WorldAxis } from "../viewport/sketchAxis";
@@ -1099,8 +1100,24 @@ export default function Viewport3D({
           passesSelectionFilter("subObject",selectionFilterRef.current),0);
         if(!hit)return;
         const {pick,point,normal}=hit;
-        if(!pick||!point||!normal||lockedRef.current.includes(pick.bodyId))return {kind:"claimed"};
+        if(!pick||pick.kind!=="face"||!point||!normal||!binding.faceEditSelection([pick])||lockedRef.current.includes(pick.bodyId))return {kind:"claimed"};
         return {kind:"face",pick,point,normal};
+      },
+      hoverV2(hit){
+        clearPushPullPreview();
+        const binding=exactBinding.current,group=pushPullPreviewRef.current;
+        if(!hit||!binding||!group||!binding.faceEditSelection([hit.pick])){quadFrames.invalidate();return;}
+        const cache=binding.view.caches.find(c=>c.bodyId===hit.pick.bodyId);
+        if(!cache)return;
+        const fill=new THREE.MeshBasicMaterial({color:0xffae00,transparent:true,opacity:.28,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+        const stroke=new THREE.LineBasicMaterial({color:0xffae00});
+        const overlay=localSelectionOverlay(cache,hit.pick,fill,stroke);
+        if(!overlay){fill.dispose();stroke.dispose();return;}
+        const {origin,x_axis:x,y_axis:y,normal:z}=cache.placement;
+        overlay.matrixAutoUpdate=false;
+        overlay.matrix.set(x.x,y.x,z.x,origin.x,x.y,y.y,z.y,origin.y,x.z,y.z,z.z,origin.z,0,0,0,1);
+        overlay.name="PushPullFaceHover";
+        group.add(overlay);quadFrames.invalidate();
       },
       selectedV2(){
         const binding=exactBinding.current,pick=exactUi.current.exactSubPickV2;

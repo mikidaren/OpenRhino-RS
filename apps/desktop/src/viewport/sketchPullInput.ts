@@ -70,6 +70,7 @@ type View = {
   frameV2?():object|undefined;
   pickV2?(p:Point):ExactFrontV2|undefined;
   selectedV2?():Extract<ExactFrontV2,{kind:"face"}>|undefined;
+  hoverV2?(hit:Extract<ExactFrontV2,{kind:"face"}>|undefined):void;
   paintV2?(receipt:SketchPullV2Receipt,rendered:()=>void,point?:Point):void;
   front?(p: Point): {kind:"denied"} | {kind:"bound";source:TriMeshData;triangle:number} | undefined;
   region?(source:TriMeshData,triangle:number,operation:RegionOperation): RectangleRegionPick;
@@ -150,6 +151,8 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   let regionDisplayed:RectangleRegionReceipt|undefined;
   let swallowDoubleClick = false, consumedEnter = false, dragged = false;
   let numeric="", numericDirty=false;
+  let hoverKey="",hoverFrame:object|undefined,hoverView="",mouseDirection=1;
+  function clearHover(){if(hoverKey){hoverKey="";hoverFrame=undefined;hoverView="";view.hoverV2?.(undefined);}}
   const paintLease=createSketchPullPaintLease();
   const distanceHint=()=>mode==="offset"
     ? view.hint("Move inward or type an offset · Esc cancels","沿面向内移动或输入偏移量 · Esc 取消")
@@ -159,6 +162,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
 
   function end() {
     if (!mode) return;
+    clearHover();mouseDirection=1;
     tool?.cancel();region?.cancel();exactRegion?.cancel();exactV2?.cancel();
     exactRegion=exactV2=v2Displayed=pressV2Frame=undefined;
     exact=exactConfirming=v2Ready=false;
@@ -180,6 +184,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   function current() {
     if (!mode) return false;
     const key = view.key();
+    if(hoverKey&&(hoverFrame!==view.frameV2?.()||!sameSketchPullView(hoverView,key)))clearHover();
     if (!key || exactRegion?.closed || exactV2?.closed || region?.closed || (!region && tool?.phase === "closed") ||
         (target && !target.v2 && !sameSketchPullView(target.key, key)) || (target?.v2 && target.v2.frame!==view.frameV2?.())) {
       end();
@@ -324,7 +329,12 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     }
     if(numericDirty) {
       numericDirty=false;
-      if(numeric) paint(view.parseDistance?.(numeric)??null,true);
+      if(numeric){
+        const value=view.parseDistance?.(numeric)??null;
+        // Rhino interactive unsigned input follows the picked drag side.
+        // Explicit signed text and command Distance remain normal-relative.
+        paint(value!==null&&exactV2&&rhino()&&v2Options?.distance===undefined&&!/^[+-]/.test(numeric)?value*mouseDirection:value,true);
+      }
       else distanceHint();
       return;
     }
@@ -333,6 +343,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     pending = undefined;
     const ray = view.ray(sampled);
     const distance = ray && (!target.start||delta(sampled,target.start)>=3) ? target.distance(ray) : null;
+    if(distance!==null&&distance!==0)mouseDirection=Math.sign(distance);
     paint(distance,false);
   }
   function armV2(hit:Extract<ExactFrontV2,{kind:"face"}>,ownerFrame:object,start?:Point){
@@ -341,6 +352,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     const lease=view.host()?.exactV2Target?.(hit.pick,
       ()=>mode==="centerPull"&&ownerFrame===view.frameV2?.()&&!!view.key(),v2Options);
     if(!lease)return false;
+    clearHover();mouseDirection=1;
     tool?.cancel();tool=undefined;exactV2=lease;
     target={v2:{bodyId:hit.pick.bodyId,frame:ownerFrame},start,distance,key:view.key(false,start)};
     if(start){armedAt=(start as SketchPullPoint & {timeStamp?:number}).timeStamp??0;armedPoint=start;}
@@ -448,6 +460,16 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
         }
       }
       return;
+    }
+    if(mode==="centerPull"&&v2Ready&&!target&&view.hoverV2&&current()){
+      const hit=view.pickV2?.(e),ownerFrame=view.frameV2?.();
+      const face=hit?.kind==="face"?hit:undefined;
+      const key=face?JSON.stringify([face.pick.documentId,face.pick.revision,face.pick.bodyId,face.pick.id]):"";
+      if(key!==hoverKey||ownerFrame!==hoverFrame){
+        hoverKey=key;hoverFrame=ownerFrame;hoverView=view.key();
+        view.hoverV2(face);
+      }
+      consume(e);return;
     }
     if (!mode || !target || numeric || exactConfirming || (sampled && !pending && delta(e,sampled) === 0)) return;
     consume(e);
@@ -559,6 +581,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   canvas.addEventListener("keydown",key);
   canvas.addEventListener("pointerdown",down,true);
   canvas.addEventListener("pointermove",move,true);
+  canvas.addEventListener("pointerleave",clearHover);
   canvas.addEventListener("pointerup",up,true);
   canvas.addEventListener("pointercancel",cancel,true);
   canvas.addEventListener("lostpointercapture",cancel);
@@ -574,6 +597,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     canvas.removeEventListener("keydown",key);
     canvas.removeEventListener("pointerdown",down,true);
     canvas.removeEventListener("pointermove",move,true);
+    canvas.removeEventListener("pointerleave",clearHover);
     canvas.removeEventListener("pointerup",up,true);
     canvas.removeEventListener("pointercancel",cancel,true);
     canvas.removeEventListener("lostpointercapture",cancel);
