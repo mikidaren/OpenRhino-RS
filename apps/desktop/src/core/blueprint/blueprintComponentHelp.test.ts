@@ -20,6 +20,34 @@ describe("localized Blueprint component usage", () => {
     }
   });
 
+  it("localizes all actual input and output labels, retaining standard symbolic notation", () => {
+    const symbols = /^(?:[ABCDXYZUV]|[CVGPT][0-9]+|R|G|β)$/;
+    const missing: string[] = [];
+    for (const node of catalog) for (const pin of [...node.inputs, ...node.outputs]) {
+      const label = blueprintPinLabel(pin, "zh-CN", node.kind);
+      if (!/\p{Script=Han}/u.test(label) && !symbols.test(label)) missing.push(`${node.kind}:${pin.id} → ${label}`);
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("carries native topology references only over matching typed connections", () => {
+    const source = spec("brep.deconstruct_topology");
+    const edit = spec("solid.fillet_edges_exact");
+    expect(source.outputs.map(pin => pin.pin_type)).toEqual(["EdgeRefs","FaceRefs","VertexRefs"]);
+    const nativeBrep={pinId:"brep",pinType:"Brep" as const,nodeKind:"nurbs.cylinder"};
+    for(const kind of ["brep.deconstruct_topology","solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact"]){
+      expect(pinsCompatibleForWire(nativeBrep,{pinId:"geometry",pinType:"Geometry",nodeKind:kind})).toBe(true);
+    }
+    expect(pinsCompatibleForWire(nativeBrep,{pinId:"geometry",pinType:"Geometry",nodeKind:"transform.move"})).toBe(false);
+    const edge = {pinId:"edges",pinType:"EdgeRefs" as const,nodeKind:source.kind};
+    expect(pinsCompatibleForWire(edge,{pinId:"edges",pinType:edit.inputs[1].pin_type,nodeKind:edit.kind})).toBe(true);
+    for(const type of ["FaceRefs","Geometry","FloatList"] as const) {
+      expect(pinsCompatibleForWire(edge,{pinId:"faces",pinType:type})).toBe(false);
+    }
+    expect(blueprintPinHelp(edit.inputs[2],"zh-CN",false,edit.kind).rows)
+      .toContainEqual({label:"单位",value:"米（m）"});
+  });
+
   it("tells the user how to connect a line and preserves imported or user labels", () => {
     const line = spec("curve.line");
     expect(blueprintNodeHelp(line, "zh-CN")).toMatchObject({

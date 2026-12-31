@@ -17,6 +17,8 @@ import type {
 import { emptyCurveData, emptyMeshData } from "../geometry/math";
 import { buildVectorDisplayCatalog } from "./vectorDisplayCatalog";
 import { buildVectorCatalog } from "./vectorCatalog";
+import { buildPointTreeCatalog } from "./pointTreeCatalog";
+import { buildNativeTopologyCatalog } from "./nativeTopologyCatalog";
 import { buildNativeEditCatalog } from "./nativeEditCatalog";
 import { buildPhysicsCatalog } from "./physicsCatalog";
 
@@ -93,6 +95,8 @@ export function buildCatalog(): NodeSpec[] {
     ...buildVectorCatalog(),
     ...buildVectorDisplayCatalog(),
     ...buildNativeEditCatalog(),
+    ...buildNativeTopologyCatalog(),
+    ...buildPointTreeCatalog(),
     ...buildPhysicsCatalog(),
     spec("input.float_tree", "Number Tree", "Input", true,
       "Ordered numeric branches including empty paths.", [],
@@ -1581,7 +1585,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.shell", "Shell", "Solid", true,
-      "Hollows a supported solid to the specified wall thickness. Exact Rust preview rejects invalid or unsupported offsets.",
+      "Pure node hollowing a supported solid inward at the given wall thickness in metres. Exact mode uses a sealed native cavity without clamping thickness; legacy mesh evaluation remains a display approximation.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("thickness", "Float", fv(0.1)),

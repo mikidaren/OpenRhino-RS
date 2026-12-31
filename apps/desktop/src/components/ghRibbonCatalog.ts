@@ -38,7 +38,7 @@ const TRANSFORM_GROUPS = [
 
 const NAMESPACE_LABELS: Record<string, readonly [string, string]> = {
   input: ["Input", "输入"], output: ["Output", "输出"], flow: ["Flow", "流程"], event: ["Event", "事件"],
-  math: ["Math", "数学"], list: ["List", "列表"], curve: ["Curve", "曲线"], nurbs: ["NURBS", "NURBS"],
+  math: ["Math", "数学"], list: ["List", "列表"], tree: ["Data trees","数据树"], brep:["Native topology","原生拓扑"], curve: ["Curve", "曲线"], nurbs: ["NURBS", "NURBS"],
   panel: ["Panelization", "曲面分格"], solid: ["Solids", "实体"], arch: ["Architecture", "建筑"],
   subd: ["SubD", "细分物件"], transform: ["Other transforms", "其他变换"], material: ["Material", "材质"],
   block: ["Block", "图块"], vector: ["Vectors", "向量"], plane: ["Planes", "平面"],
@@ -48,6 +48,7 @@ const NAMESPACE_LABELS: Record<string, readonly [string, string]> = {
 function ordinaryGroup(spec: NodeSpec): { tab: OrdinaryTab; id: string; en: string; zh: string } {
   const [namespace, name] = spec.kind.split(".");
   const id = name === undefined ? "other" : namespace;
+  if (id === "brep" || ["solid.fillet_edges_exact", "solid.chamfer_edges_exact", "solid.shell_openings_exact"].includes(spec.kind)) return { tab:"Solid", id:"brep", en:"Native topology", zh:"原生拓扑" };
   if (id === "physics") return { tab: "Physics", id, en: "Goals and solver", zh: "目标与求解器" };
   if (id === "vector" || id === "plane" || ["math.make_vec3", "math.break_vec3", "input.vec3", "input.plane"].includes(spec.kind)) {
     const group = id === "plane" || spec.kind === "input.plane" ? "plane" : "vector";
