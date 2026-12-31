@@ -15,6 +15,6 @@ export function sameExactBlueprintOutput(kind:string|undefined,a:string,b:string
   if(a===b)return true;
   if(kind==="panel.diagrid_brep")
     return [["frames","frames_brep"],["glass","glass_brep"]].some(pair=>pair.includes(a)&&pair.includes(b));
-  return ["nurbs.loft","nurbs.extrude","nurbs.revolve","nurbs.cylinder","nurbs.torus","nurbs.planar_trimmed"].includes(kind??"")&&
+  return ["nurbs.loft","nurbs.extrude","nurbs.revolve","nurbs.cylinder","nurbs.torus","nurbs.planar_trimmed","nurbs.sweep1","nurbs.sweep2","nurbs.sphere"].includes(kind??"")&&
     (a==="geometry"||a==="brep")&&(b==="geometry"||b==="brep");
 }
