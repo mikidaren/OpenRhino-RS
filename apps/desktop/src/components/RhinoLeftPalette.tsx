@@ -8,6 +8,8 @@ import { findCommandSpec } from "../rhino/commands";
 import { dispatchLeftToolbarItem, leftToolbarCommand } from "../rhino/leftToolbarDispatch";
 import type { LeftToolbarGroup, LeftToolbarItem } from "../rhino/leftToolbarCatalogTypes";
 import { RhinoLeftToolGlyph } from "./RhinoLeftToolGlyph";
+import { toolIconHelp } from "../rhino/toolIconHelp";
+import { RhinoCommandTooltip } from "./RhinoCommandTooltip";
 import { RhinoCommandHint } from "./RhinoCommandHint";
 import "./RhinoLeftPalette.css";
 
@@ -136,7 +138,9 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
     const runnable = leftToolbarCommand(item);
     const name = runnable ?? item.macro ?? item.command;
     if (!name) return button;
-    return <RhinoCommandHint command={name} label={item.labelZh ?? item.label} language={lang}
+    const variant = item.macro || (runnable && runnable.includes(" "));
+    const description = variant ? toolIconHelp(item.macro ?? name)?.[zh ? 1 : 0] ?? local(item) : undefined;
+    return <RhinoCommandHint command={name} label={item.labelZh ?? item.label} language={lang} description={description}
       tier={item.tier} planned={!runnable} macroOnly={!runnable && Boolean(item.macro)}>
       {button}
     </RhinoCommandHint>;
@@ -181,12 +185,12 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
       <div className="rhino-left-sidebar__header"><MousePointer2 size={11} /><span>{t(lang, "sidebar.title", "Tools")}</span></div>
       <div className="rhino-left-sidebar__grid">
         <div className="rhino-left-sidebar__slot" style={{gridColumn:"1 / -1",justifySelf:"start"}}>
-          <button type="button" aria-label={SUPER_LINE} aria-pressed={active==="superline"}
+          <RhinoCommandHint command={SUPER_LINE} language={lang}><button type="button" aria-label={SUPER_LINE} aria-pressed={active==="superline"}
             title={zh?"SuperLine · 连续画线、闭合成面、分割面":"SuperLine · Draw connected edges, close and divide faces"}
             className={`rhino-sidebar-btn${active==="superline"?" is-active":""}`}
             onClick={event=>{setPanels(old=>old.filter(panel=>panel.detached));onRunCommand(SUPER_LINE);event.currentTarget.blur();}}>
             <Pencil size={16} strokeWidth={1.7} color="#ffc75c" aria-hidden="true" />
-          </button>
+          </button></RhinoCommandHint>
         </div>
         {groups.map(group => {
           const primary = group.items.find(item => item.id === group.primary);
@@ -215,12 +219,12 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
           return (
             <div key={group.id} data-slot-id={group.id} className="rhino-left-sidebar__slot"
               onContextMenu={event => { event.preventDefault(); show(group.id, event.currentTarget); }}>
-              {primary ? hint(primary, primaryButton) : primaryButton}
-              <button type="button" className="rhino-left-palette__corner" aria-label={flyout} aria-haspopup="dialog" aria-expanded={expanded}
+              {primary ? hint(primary, primaryButton) : <RhinoCommandTooltip command={label} language={lang} description={flyout}>{primaryButton}</RhinoCommandTooltip>}
+              <RhinoCommandTooltip command={flyout} language={lang} description={zh ? `打开${label}工具组，选择其中的命令。` : `Open the ${label} tool group and choose a command.`}><button type="button" className="rhino-left-palette__corner" aria-label={flyout} aria-haspopup="dialog" aria-expanded={expanded}
                 title={flyout} onClick={event => show(group.id, event.currentTarget, true, event.detail === 0)}
                 onContextMenu={event => { event.preventDefault(); event.stopPropagation(); show(group.id, event.currentTarget); }}>
                 <svg viewBox="0 0 6 6" width="6" height="6" aria-hidden="true" focusable="false"><polygon points="6,0 6,6 0,6" fill="currentColor" /></svg>
-              </button>
+              </button></RhinoCommandTooltip>
             </div>
           );
         })}
@@ -237,9 +241,9 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
               <header className="rhino-left-palette__title" onPointerDown={event => headerDown(event, panel)}
                 onPointerMove={headerMove} onPointerUp={headerUp} onPointerCancel={headerUp} onLostPointerCapture={headerUp}>
                 <GripHorizontal size={13} aria-hidden="true" /> <span>{label}</span>
-                {!panel.detached && <button type="button" aria-label={zh ? "撕离工具栏" : "Detach toolbar"} onClick={() =>
-                  change(group.id, current => ({ ...current, detached: true }))}><PanelTop size={12} /></button>}
-                <button type="button" aria-label={t(lang, "common.close", "Close")} onClick={() => close(group.id)}><X size={13} /></button>
+                {!panel.detached && <RhinoCommandTooltip command={zh ? "分离工具栏" : "Detach toolbar"} language={lang} description={zh ? "将工具栏保留为独立浮动面板。" : "Keep this tool group open as an independent floating panel."}><button type="button" aria-label={zh ? "撕离工具栏" : "Detach toolbar"} onClick={() =>
+                  change(group.id, current => ({ ...current, detached: true }))}><PanelTop size={12} /></button></RhinoCommandTooltip>}
+                <RhinoCommandTooltip command={t(lang, "common.close", "Close")} language={lang} description={zh ? "关闭此浮动工具栏，不改变模型。" : "Close this floating toolbar without changing the model."}><button type="button" aria-label={t(lang, "common.close", "Close")} onClick={() => close(group.id)}><X size={13} /></button></RhinoCommandTooltip>
               </header>
               <div className="rhino-left-palette__grid" role="toolbar" aria-label={label}
                 style={{ "--rhino-palette-columns": group.columns } as CSSProperties}>
@@ -265,11 +269,11 @@ export function RhinoLeftPalette({ groups, activeCommand, onRunCommand, onRunPri
                         onClick={event => { if (run(item, group.id)) event.currentTarget.blur(); }}>
                         <RhinoLeftToolGlyph group={group.id} item={item} />
                       </button>)}
-                      {item.nested && <button type="button" className="rhino-left-palette__corner"
+                      {item.nested && <RhinoCommandTooltip command={zh ? `展开 ${local(item)} 子集` : `Open ${local(item)} tools`} language={lang} planned={!item.nestedGroupId} description={zh ? `打开${local(item)}的相关命令组。` : `Open related commands for ${local(item)}.`}><button type="button" className="rhino-left-palette__corner"
                         aria-label={zh ? `展开 ${local(item)} 子集` : `Open ${local(item)} tools`} aria-disabled={!item.nestedGroupId || undefined} title={local(item)}
                         onClick={event => openNested(item, event.currentTarget, event.detail === 0)}>
                         <svg viewBox="0 0 6 6" width="6" height="6" aria-hidden="true" focusable="false"><polygon points="6,0 6,6 0,6" fill="currentColor" /></svg>
-                      </button>}
+                      </button></RhinoCommandTooltip>}
                     </div>
                   );
                 })}

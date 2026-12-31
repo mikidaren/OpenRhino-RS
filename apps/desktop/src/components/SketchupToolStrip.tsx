@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type {AppLanguage} from "../i18n/index";
 import { SketchupLocalComponents, type LocalComponentMenu } from "./sketchUpTools/SketchupLocalComponents";
+import { findCommandTooltipEntry } from "../rhino/commandTooltipCatalog";
+import { toolIconHelp } from "../rhino/toolIconHelp";
 import { SketchupToolGlyph } from "./sketchUpTools/SketchupToolGlyphs";
 import {
   SKETCHUP_MAIN_TOOL_GROUPS, SKETCHUP_SECONDARY_TOOL_GROUPS,
@@ -66,9 +68,11 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
         const isActive=Boolean(action) && (command ? !commandArgs && active===command.toLowerCase()
           : "action" in tool && (tool.action==="select" && !active && !paintingObjects || tool.action==="materials" && paintingObjects || tool.action==="components" && active==="componentinsert" || tool.action==="pull"&&(active==="pushpull"||active==="sketchpushpull")));
         const materialFallback="action" in tool && tool.action==="materials" && !onMaterials && onProperties;
+        const copy=command && findCommandTooltipEntry(command);
+        const fallback=tool.id==="line" ? toolIconHelp("SuperLine")?.[locale] : command ? (copy ? (locale ? copy.zh.definition : copy.en.definition) : toolIconHelp(command)?.[locale]) : tool.id==="select" ? (locale ? "选择模型中的物件，以进行移动或编辑。" : "Select objects in the model for moving or editing.") : tool.id==="push" ? (locale ? "沿面法线推拉选定面。" : "Push or pull a selected face along its normal.") : undefined;
         const detail=disabledReason ?? (materialFallback
           ? (locale?"打开现有属性面板，不直接涂面。":"Open the existing Properties panel; does not paint faces.")
-          : tool.help?.[locale]);
+          : tool.help?.[locale] ?? fallback);
         const hint=[title+(tool.key?` (${tool.key})`:""),detail].filter(Boolean).join(" · ");
         return <span className="su-tool-cell" title={hint} key={`${tool.id}-${index}`}>
           <button type="button" className="sketchup-tool-strip__button" data-sketchup-tool={tool.id}
