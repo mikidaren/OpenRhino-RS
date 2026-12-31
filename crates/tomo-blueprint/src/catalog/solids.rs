@@ -301,7 +301,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Shell",
             Solid,
             true,
-            "Pure node hollowing a solid to the given wall `thickness` (clamped to 49% of the smallest bounding-box dimension): outer surface, inward-offset inner surface with reversed winding, and rim walls stitching every open boundary. A non-positive thickness returns the input unchanged.",
+            "Pure node hollowing a supported solid inward at the given wall thickness in metres. Exact mode uses a sealed native cavity without clamping thickness; legacy mesh evaluation remains a display approximation.",
             vec![
                 input("geometry", Geometry, empty_geometry()),
                 input("thickness", Float, f(0.1)),

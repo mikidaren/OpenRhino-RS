@@ -9,6 +9,8 @@ mod native_beams;
 mod native_primitives;
 #[path = "brep_v2_native_arrays.rs"]
 mod native_arrays;
+#[path = "brep_v2_native_topology.rs"]
+mod native_topology;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewVector};
@@ -108,6 +110,8 @@ struct Resolution<'g> {
     engine: Evaluator<'g>,
     geometry_path: HashSet<String>,
     operands: HashMap<(String, String), BrepBodyV2>,
+    topology_sources: HashMap<(String, String), native_arrays::Produced>,
+    topology_path: HashSet<String>,
     calls: usize,
     visiting: HashSet<String>,
     ambiguous: HashSet<(String, String)>,
@@ -1145,6 +1149,8 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
         "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
         "list.copy_to_points" | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array" =>
             Ok(Some(MatchedGeometry::Produced(native_arrays::array(r, &n)?))),
+        "solid.fillet_edges_exact" | "solid.chamfer_edges_exact" | "solid.shell_openings_exact" | "brep.extract_faces" =>
+            Ok(Some(MatchedGeometry::Produced(native_topology::produce(r, &n)?))),
         "solid.offset" | "solid.shell" | "solid.cap_holes" => {
             let Some(source) = matched_operand(r, &n)? else { return Ok(None); };
             if source.len() > 256 { return Err(bad(&n.id, "edited output exceeds 256 bodies")); }
@@ -1259,10 +1265,20 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         ambiguous,
         geometry_path: HashSet::new(),
         operands: HashMap::new(),
+        topology_sources: HashMap::new(),
+        topology_path: HashSet::new(),
         calls: 0,
         engine,
         visiting: HashSet::new(),
     })
+}
+
+/// Resolve current graph-local topology references without publishing geometry.
+pub fn evaluate_exact_topology_refs(
+    graph: &BlueprintGraph, node: &str, port: &str,
+) -> Result<Vec<crate::NativeTopologyReference>> {
+    native_topology::references(&mut resolution(graph)?, node, port)?
+        .ok_or_else(|| bad(node, "no native topology reference output"))
 }
 
 /// Materialize scalar Expression results for the legacy graph runner using
@@ -1590,6 +1606,8 @@ pub fn evaluate_exact_preview_batch(
         r.geometry_path.clear();
         r.visiting.clear();
         r.operands.clear();
+        r.topology_sources.clear();
+        r.topology_path.clear();
         r.engine.cache.clear();
         let remaining = 256 - bodies.len();
         let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
@@ -1623,6 +1641,8 @@ pub fn evaluate_exact_preview_batch(
         r.geometry_path.clear();
         r.visiting.clear();
         r.operands.clear();
+        r.topology_sources.clear();
+        r.topology_path.clear();
         r.engine.cache.clear();
     }
     Ok(ExactPreviewBatch { bodies, visuals, diagnostics, groups })
@@ -2053,8 +2073,16 @@ impl Resolution<'_> {
             .get(&n.kind)
             .and_then(|s| s.inputs.iter().find(|p| p.id == pin))
             .map(|p| p.pin_type);
+        // A pure native topology node consumes either of the actual B-Rep
+        // outputs. Other legacy Geometry inputs keep their established wire
+        // contract; in particular curves or arbitrary mesh values do not
+        // become editable native topology.
+        let native_topology_input = pin == "geometry"
+            && matches!(n.kind.as_str(), "brep.deconstruct_topology" | "solid.fillet_edges_exact"
+                | "solid.chamfer_edges_exact" | "solid.shell_openings_exact")
+            && source_type == Some(PinType::Brep) && input_type == Some(PinType::Geometry);
         if !matches!(source_type, Some(PinType::Geometry | PinType::Brep))
-            || source_type != input_type
+            || (source_type != input_type && !native_topology_input)
         {
             return Err(bad(
                 &n.id,
@@ -2140,6 +2168,11 @@ impl Resolution<'_> {
                 let x=transform::rotate_body(&b,Vec3::zero(),Vec3::unit_x(),tilt,1e-9)?.body;
                 let z=transform::rotate_body(&x,Vec3::zero(),Vec3::unit_z(),facing,1e-9)?.body;
                 transform::move_body(&z,self.point(n,"origin")?,1e-9)?.body
+            }
+            "solid.fillet_edges_exact" | "solid.chamfer_edges_exact" | "solid.shell_openings_exact" | "brep.extract_faces" => {
+                let mut result = native_topology::produce(self, n)?.bodies;
+                if result.len() != 1 { return Err(bad(&n.id, "select the complete native feature list")); }
+                result.remove(0)
             }
             "solid.shell" | "solid.offset" => {
                 let body = self.operand_body(n,"geometry")?;
