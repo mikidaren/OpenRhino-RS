@@ -3,6 +3,8 @@ import { parseWorkbenchMacroV2 } from "../parseWorkbenchMacroV2";
 import { findCommandSpec, resolveCommandInput } from "../../rhino/commands";
 import { copyTranslationUsage, explicitCopyTranslation } from "../../rhino/namedTranslation";
 import { explicitScaleRotate, scaleRotateUsage } from "../../rhino/explicitScaleRotate";
+import {isExplicitExactLineV2} from "../exactLineV2";
+import {typedLineQueuesV2} from "./dispatch/typedLineQueueV2";
 
 export type CommandOwner = () => boolean;
 
@@ -46,7 +48,11 @@ export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, 
       return ports.issue(raw.trim(),false);
     }
   }
-  ports.resetLine();
+  const waiting=typedLineQueuesV2.get(ports.resetLine)?.active()&&!owns?parseWorkbenchMacroV2(raw):undefined;
+  const continuation=waiting?.length===1?resolveCommandInput(waiting[0]!,ports.settings().aliases,{authority:"exactV2"}):undefined;
+  // A subsequent standalone, explicit Line can join the current FIFO. All
+  // other raw inputs revoke its existing ticket before normal dispatch.
+  if(!continuation||!isExplicitExactLineV2(continuation.spec.name,continuation.rawArgs))ports.resetLine();
   if (!raw.trim() && await ports.finishEmpty()) return;
   if (manual&&!owns&&ports.consumeToolText?.(raw)) return;
   const segments = parseWorkbenchMacroV2(raw);

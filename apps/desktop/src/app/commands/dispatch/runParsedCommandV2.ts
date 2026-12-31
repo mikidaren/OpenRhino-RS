@@ -28,7 +28,7 @@ import type {useExactWorkbenchV2} from "../../useExactWorkbenchV2";
 import { isExactCurveEditV2, isExactPickedCornerV2 } from "../../exactCurveEditV2";
 import { exactFrameFromCPlaneV2,executeExactAppCurveV2,executeExactAppCommandV2,type createExactAppSessionV2,type PinnedPrimitiveOwnerV2 } from "../../exactAppSessionV2";
 import { isExactCurveV2 } from "../../exactCurveV2";
-import { pencilCoordinateInput, exactLineCoordinateV2,exactLineFromWorldPointsV2,isExplicitExactLineV2 } from "../../exactLineV2";
+import { pencilCoordinateInput, exactLineCoordinateV2,exactLineFromWorldPointsV2,isExplicitExactLineV2,prepareExactLineV2 } from "../../exactLineV2";
 import { viewportInteractionProfile,viewportInteractionGeneration,isCurrentViewportGesture } from "../../../rhino/interactionPreference";
 import { isExactJsonCommandDraft } from "../../../rhino/commandInputSanitize";
 import { t } from "../../../i18n";
@@ -45,6 +45,7 @@ import type { useExactContourV2 } from "../../exactContourAppV2";
 import type { useExactMoveAppToolV2 } from "../../exactMoveAppToolV2";
 import type { useExactAngleAppToolV2 } from "../../exactAngleAppToolV2";
 import type { ParsedCommand } from "../../../rhino/commands";
+import {typedLineQueuesV2,type TypedLineQueueV2} from "./typedLineQueueV2";
 
 export interface RunParsedCommandV2Ports {
   documentStore: DocumentStore<LegacyCommandSnapshot>;
@@ -88,7 +89,87 @@ export interface RunParsedCommandV2Ports {
   executeParsedBody: (parsed: ParsedCommand, pending?: PendingExplicitEdit | undefined, ownsAiSession?: (() => boolean) | undefined) => Promise<void>;
 }
 
-export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed: ParsedCommand, ownsAiSession?: () => boolean) {
+const directLineWrites=new WeakMap<()=>void,{
+  owner:NonNullable<ReturnType<RunParsedCommandV2Ports["exactV2"]["active"]>>;
+  base:NonNullable<ReturnType<RunParsedCommandV2Ports["exactV2"]["current"]>>;
+}>();
+
+/** Queue only self-contained world-coordinate Line intents behind a known
+ * typed Line or an already acknowledged write; never hold or retry a CAS. */
+function deferTypedLinePublication(ports:RunParsedCommandV2Ports,parsed:ParsedCommand,ownsAiSession?:()=>boolean):Promise<void>|undefined {
+  const {exactV2,documentStore,rhinoOptionsRef,cplaneRef,exactPicks,interactiveSessionRef,lineStartGate,log}=ports;
+  const key=lineStartGate?.reset,existing=key&&typedLineQueuesV2.get(key);
+  if(ownsAiSession||parsed.inMacro||!isExplicitExactLineV2(parsed.spec.name,parsed.rawArgs)){
+    if(existing?.active())key?.();
+    return;
+  }
+  const units=rhinoOptionsRef.current.units;
+  if(!prepareExactLineV2(parsed.rawArgs,units,"line-intent")){
+    if(existing?.active())key?.();
+    return;
+  }
+  if(existing?.active())return existing.add(parsed);
+  const owner=exactV2.active(),base=exactV2.current?.(),controller=owner?.controller;
+  const state=controller?.state?.();
+  if(!key||!owner||!base||!controller||state?.phase!=="pending"||interactiveSessionRef.current)return;
+  const writing=directLineWrites.get(key),nextRevision=base.revision+1;
+  const knownLine=state.revision===base.revision&&writing?.owner===owner&&
+    writing.base.documentId===base.documentId&&writing.base.revision===base.revision;
+  if(!knownLine&&state.revision!==nextRevision)return;
+  const captureLayer=()=>ports.captureLayerCreation?.(viewportInteractionProfile()==="rhino");
+  const layer=captureLayer();
+  // A shell provision has no stable native layer ID to pin across publication.
+  if(layer?.kind!=="ready"||!layer.current()||layer.authored&&!layer.surfaceOutput)return;
+  const ticket=lineStartGate.request(),session=documentStore.session,workspaceRevision=documentStore.revision;
+  const generation=viewportInteractionGeneration(),plane=cplaneRef.current,planeVersion=cplaneRef.version;
+  const pane=ports.readPane?.(),selection=exactPicks.version;
+  const stillCurrent=()=>ticket()&&documentStore.session===session&&documentStore.revision===workspaceRevision&&
+    exactV2.active()===owner&&rhinoOptionsRef.current.units===units&&cplaneRef.current===plane&&cplaneRef.version===planeVersion&&
+    ports.readPane?.()===pane&&exactPicks.version===selection&&!interactiveSessionRef.current&&isCurrentViewportGesture(generation);
+  let next=nextRevision,waiting=0;
+  let tail=new Promise<boolean>(resolve=>{
+    const settled=()=>{
+      const state=controller.state();
+      if(state.phase==="pending")return;
+      release();
+      // A known in-flight Line may have been refused without a write.
+      if(knownLine&&state.phase==="ready"&&state.revision===base.revision&&controller.canSave())
+        next=base.revision;
+      resolve(true);
+    };
+    const release=controller.subscribeState(settled);
+    settled();
+  });
+  const queue:TypedLineQueueV2={active:ticket,add(intent){
+    waiting++;
+    tail=tail.then(async previous=>{
+      const lease=exactV2.current();
+      if(!previous||!stillCurrent()||lease?.documentId!==base.documentId||lease.revision!==next||!controller.canSave()){
+        log("info","Line: queued coordinates cancelled; document or drawing context changed. No geometry changed.");return false;
+      }
+      const target=captureLayer();
+      if(target?.kind!=="ready"||!target.current()||target.authored!==layer.authored||target.surfaceOutput?.layer!==layer.surfaceOutput?.layer){
+        log("info","Line: queued coordinates cancelled; the active layer changed. No geometry changed.");return false;
+      }
+      await runParsedCommandV2(ports,intent,undefined,ticket);
+      const after=exactV2.current();
+      if(after?.documentId!==base.documentId||!controller.canSave()||
+        (after.revision!==next&&after.revision!==next+1))return false;
+      // Keep subsequent independent intents after a confirmed no-write
+      // refusal; the refused intent itself is never retried.
+      next=after.revision;return true;
+    }).catch(()=>{
+      log("error","Line queue stopped. Check the current document before retrying.");return false;
+    }).finally(()=>{
+      if(--waiting===0&&typedLineQueuesV2.get(key)===queue)typedLineQueuesV2.delete(key);
+    });
+    return tail.then(()=>undefined);
+  }};
+  typedLineQueuesV2.set(key,queue);
+  return queue.add(parsed);
+}
+
+export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed: ParsedCommand, ownsAiSession?: () => boolean, queuedLine?:()=>boolean) {
   const {
     documentStore, rhinoOptionsRef, setSelectedMeshIds, setSelectedCurveIds, selectedMeshIdsRef,
     selectedCurveIdsRef, interactiveSessionRef, pendingExplicitEdits, cplaneRef, projectNameRef, log,
@@ -98,6 +179,8 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     executeParsedBody,
   } = ports;
   if (ownsAiSession?.() === false) return;
+  const deferred=!queuedLine&&deferTypedLinePublication(ports,parsed,ownsAiSession);
+  if(deferred)return deferred;
   if(needsExactSceneGuardV2(parsed.spec.name)){const refusal=exactSceneCommandRefusalV2(parsed.spec.name,parsed.rawArgs,{rhino:viewportInteractionProfile()==="rhino",activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:documentStore.getKernelReadProjectionV2?.()});
     if(refusal){log("info",refusal);return;}}
   const subdRevolve=parsed.spec.name==="Revolve"&&/(?:^|\s)_?(?:Output=)?SubD(?:\s|$)/i.test(parsed.rawArgs);
@@ -405,7 +488,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     const captured=creation;
     layerCreation=captured;
     if(!(layerCreation?.current()??lineLayerReady())){log("info","Exact Line requires a writable exact layer. No geometry changed.");return;}
-    const ticket=lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;
+    const ticket=queuedLine??lineStartGate.request(),doc=documentStore.session,epoch=viewportInteractionGeneration(),revision=documentStore.revision,units=rhinoOptionsRef.current.units;
     exactAuthorized=()=>ticket()&&ownsAiSession?.()!==false&&doc===documentStore.session&&isCurrentViewportGesture(epoch)&&revision===documentStore.revision&&units===rhinoOptionsRef.current.units&&(layerCreation?.current()??lineLayerReady());
     if(bareLine){
       const activeOwner=exactV2.active();
@@ -452,7 +535,24 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       if(owner&&owner===exactV2.active()&&exactAuthorized())exactLine.start(layerCreation);
       return;
     }}
-  if((locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs)&&await executeExactAppCommandV2(exactV2,exactEligible,name,raw,rhinoOptionsRef.current.units,viewV2,exactPicks.get().body,projectNameRef.current,log,exactAuthorized,()=>uid(name==="Line"?"curve":"body"),()=>exactPicks.get().body,()=>exactPicks.get().curve,layerCreation))return;
+  if(locked||isExactJsonCommandDraft(name+" "+raw)||exactLineArgs){
+    const units=rhinoOptionsRef.current.units;
+    const standaloneLine=!queuedLine&&!parsed.inMacro&&!ownsAiSession&&isExplicitExactLineV2(name,raw)&&
+      prepareExactLineV2(raw,units,"line-intent");
+    const owner=standaloneLine?exactV2.active():undefined;
+    const base=owner?.controller?.canSave?.()?exactV2.current():undefined;
+    const attempt=executeExactAppCommandV2(exactV2,exactEligible,name,raw,units,viewV2,exactPicks.get().body,
+      projectNameRef.current,log,exactAuthorized,()=>uid(name==="Line"?"curve":"body"),
+      ()=>exactPicks.get().body,()=>exactPicks.get().curve,layerCreation);
+    if(base&&owner?.controller.state?.().phase==="pending"){
+      // With an existing ready owner, the actual Line route enters native
+      // execute synchronously. It alone owns this before-ack pending window.
+      const key=lineStartGate.reset,writing={owner,base};
+      directLineWrites.set(key,writing);
+      try{if(await attempt)return;}
+      finally{if(directLineWrites.get(key)===writing)directLineWrites.delete(key);}
+    }else if(await attempt)return;
+  }
   if (!parsed.hasExplicitArgs || !PRIMITIVE_KINDS[parsed.spec.name]) return executeParsedBody(parsed, undefined, ownsAiSession);
   const edit = { session: documentStore.session, name: parsed.spec.name, cancelled: false };
   pendingExplicitEdits.current.add(edit);
