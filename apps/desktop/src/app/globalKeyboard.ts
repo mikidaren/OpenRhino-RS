@@ -191,13 +191,7 @@ export function bindGlobalKeyboard(
          only a real text selection/text makes Ctrl+C/V native. */
       const isCommandInput = (target as HTMLElement | null)?.classList?.contains("command-bar__input") === true;
       const inputEl = isCommandInput ? (target as HTMLInputElement) : null;
-      const hasTextSelection =
-        !!inputEl &&
-        typeof inputEl.selectionStart === "number" &&
-        typeof inputEl.selectionEnd === "number" &&
-        inputEl.selectionEnd > inputEl.selectionStart;
-      const commandLineEmpty = !inputEl || inputEl.value.trim() === "";
-      const objectClipboard = !inField || (isCommandInput && commandLineEmpty && !hasTextSelection);
+      const objectClipboard = !inField || (!!inputEl && isEmptyCommandDraft(inputEl));
       const modifier = modifierAction(letter,isComma,e.shiftKey,e.altKey,objectClipboard);
       if (modifier === "nativeText") return;
       if (modifier) {

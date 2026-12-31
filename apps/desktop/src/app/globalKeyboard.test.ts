@@ -91,6 +91,35 @@ describe("App global keyboard listener integration",()=>{
     expect(f.key("a",f.canvas,{ctrlKey:true}).defaultPrevented).toBe(false); // active field owns Ctrl+A
     f.stop();
   });
+  it.each(["rhino", "sketchup"] as const)("preserves an actual whitespace command draft before %s clipboard and history shortcuts", profile => {
+    const f=fixture();
+    f.ports.viewportProfile.mockReturnValue(profile);
+    f.ports.clipboardRef.current.meshes=[{}];
+    f.input.value=" ";
+    f.input.selectionStart=f.input.selectionEnd=1;
+    for (const key of ["c", "v", "d", "z", "y", "h"]) {
+      expect(f.key(key,f.input,{ctrlKey:true}).defaultPrevented).toBe(false);
+    }
+    expect(f.a.copySelection).not.toHaveBeenCalled();
+    expect(f.a.pasteClipboard).not.toHaveBeenCalled();
+    expect(f.a.duplicateSelection).not.toHaveBeenCalled();
+    expect(f.a.undo).not.toHaveBeenCalled();
+    expect(f.a.redo).not.toHaveBeenCalled();
+    expect(f.a.executeRaw).not.toHaveBeenCalled();
+    // Clearing the draft really does restore model actions.
+    f.input.value="";
+    f.input.selectionStart=f.input.selectionEnd=0;
+    for (const key of ["c", "v", "d", "z", "y", "h"]) {
+      expect(f.key(key,f.input,{ctrlKey:true}).defaultPrevented).toBe(true);
+    }
+    expect(f.a.copySelection).toHaveBeenCalledOnce();
+    expect(f.a.pasteClipboard).toHaveBeenCalledOnce();
+    expect(f.a.duplicateSelection).toHaveBeenCalledOnce();
+    expect(f.a.undo).toHaveBeenCalledOnce();
+    expect(f.a.redo).toHaveBeenCalledOnce();
+    expect(f.a.executeRaw).toHaveBeenCalledWith("Hide");
+    f.stop();
+  });
   it.each([
     ["Points",2],["Polyline",2],["Curve",2],["InterpCrv",2],["NurbsCurve",2],
     ["Rectangle",1],["Polygon",1],["Circle",1],["CircleDiameter",1],["Circle3Pt",2],["Arc",2],["ArcCenter",2],["Ellipse",2],
