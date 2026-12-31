@@ -2,6 +2,7 @@
 //! accepted anchor and stored displacement. No display sampling/rebuilding.
 use super::*;
 use crate::brep::v2::{boolean::classify::CertifiedSolid,measure::{interval_norm,natural,Iv,Natural}};
+use crate::brep::v2::spline_direction_support::{self, SpanPass};
 use BatchAlignAnchorV2 as Anchor;
 const TOL:f64=1e-7; // metres; absolute postcondition for the world placement
 type I3=[Iv;3];
@@ -73,7 +74,7 @@ impl Direction{
  pub(in super::super) fn point(&self,p:Vec3)->Result<Vec3>{
     let new=self.apply(p,self.shift(self.relative(p))?,TOL)?;self.finish(self.relative(new),TOL)?;Ok(new)
  }
- fn curve_value(&self,c:&Curve3D,a:Anchor)->Result<Iv>{
+ fn curve_value(&self,c:&Curve3D,a:Anchor,pass:&mut SpanPass)->Result<Iv>{
     match c{
       Curve3D::Line{start,end}=>minmax([self.relative(*start),self.relative(*end)],a),
       Curve3D::Circle{frame,radius}=>{
@@ -95,17 +96,36 @@ impl Direction{
       Curve3D::NurbsCurve{curve} if attains_linear_poles(curve)=>{
         minmax(curve.control_points.iter().map(|p|self.relative(p.pos)),a)
       }
+      Curve3D::NurbsCurve{curve}=>{
+        spline_direction_support::anchor(curve,self.raw,self.q,a,TOL/8.,pass)
+            .map_err(|_|unsupported("cannot certify the NURBS curve's directional extrema").into())
+      }
       _=>Err(unsupported("no certified directional extrema for this native curve's domain").into())
     }
  }
  pub(in super::super) fn curve(&self,c:&Curve3D,a:Anchor)->Result<Curve3D>{
-    let t=self.shift(self.curve_value(c,a)?)?;let mut new=c.clone();match &mut new{
+    let mut pass=SpanPass::new(true);
+    let result=self.curve_with(c,a,&mut pass);
+    if result.is_err() && pass.used() {
+      // Different outward operation order can affect proof tightness or
+      // the rounded placement. Retry the exact same uncommitted input
+      // with direct blossom only, preserving its accepted cases.
+      self.curve_with(c,a,&mut SpanPass::new(false))
+    } else { result }
+ }
+ fn curve_with(&self,c:&Curve3D,a:Anchor,pass:&mut SpanPass)->Result<Curve3D>{
+    let original=self.curve_value(c,a,pass)?;
+    let t=self.shift(original)?;
+    if t==0. && matches!(c,Curve3D::NurbsCurve{..}) {
+      self.finish(original,TOL)?;return Ok(c.clone());
+    }
+    let mut new=c.clone();match &mut new{
       Curve3D::Line{start,end}=>{*start=self.apply(*start,t,TOL)?;*end=self.apply(*end,t,TOL)?;}
       Curve3D::Circle{frame,..}|Curve3D::Arc{frame,..}=>frame.origin=self.apply(frame.origin,t,TOL)?,
       Curve3D::NurbsCurve{curve}=>for p in &mut curve.control_points{p.pos=self.apply(p.pos,t,TOL)?;},
       _=>return Err(unsupported("unsupported directional curve translation").into())
     }
-    self.finish(self.curve_value(&new,a)?,TOL)?;Ok(new)
+    self.finish(self.curve_value(&new,a,pass)?,TOL)?;Ok(new)
  }
  fn offset(&self,b:&BrepBodyV2,a:Anchor,engineering_planar:bool)->Result<Iv>{
     let f=b.placement.frame();let local=[dot(self.w,iv(f.x_axis)),dot(self.w,iv(f.y_axis)),dot(self.w,iv(f.normal))];
@@ -240,3 +260,8 @@ pub(in super::super) fn align_cardinal_curve_checked(
 #[cfg(test)]
 #[path="session_align_direction_tests.rs"]
 mod tests;
+
+
+#[cfg(test)]
+#[path="session_spline_align_tests.rs"]
+mod spline_tests;
