@@ -165,6 +165,59 @@ it("Rebuild routes to one native in-place edit with caller Count and Degree",asy
   expect(f.execute.mock.calls).toEqual([[lease,edit]]);
 });
 
+it.each([true,false])("Rebuild previews all 65 legal curves in one preselection=%s transaction",async preselect=>{
+  const hits=Array.from({length:65},(_,i)=>curve("curve:"+i));
+  const f=create(preselect?hits:[]);
+  f.ui.start("Rebuild","Count=4 Degree=3","m",chart);
+  if(!preselect){
+    expect(f.ui.pickGroup!(hits,"add")).toBe(true);
+    expect(f.peek).not.toHaveBeenCalled();
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.ui.finish();
+  }
+  await tick();
+  const cmd={type:"curve_edit",edits:[{
+    operation:"rebuild_curves",sources:hits.map(h=>h.id),count:4,degree:3,
+  }]};
+  expect(f.peek.mock.calls).toEqual([[lease,cmd]]);
+  expect(m2PreviewPlan(cmd)).toBeDefined();
+  expect(f.execute).not.toHaveBeenCalled();
+  await f.ui.finish();
+  expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
+  expect(f.execute.mock.calls[0][1]).toBe(f.peek.mock.calls[0][1]);
+});
+
+it("retains the native Rebuild source limit without changing the other architect tool limits",async()=>{
+  const hits=Array.from({length:257},(_,i)=>curve("curve:"+i));
+  const native=create(hits.slice(0,256));
+  native.ui.start("Rebuild","Count=4 Degree=3","m",chart);await tick();
+  expect(native.peek.mock.calls[0][1]).toMatchObject({edits:[{sources:hits.slice(0,256).map(h=>h.id)}]});
+  const rejected=create(hits);
+  rejected.ui.start("Rebuild","Count=4 Degree=3","m",chart);await tick();
+  expect(rejected.peek).not.toHaveBeenCalled();
+  expect(rejected.execute).not.toHaveBeenCalled();
+  const divide=create(hits.slice(0,65));
+  divide.ui.start("Divide","","m",chart);await tick();
+  expect(divide.peek).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["_Curve PointCount=12 Degree=11",12,11],
+  ["Curve 12 11",12,11],
+  ["_Curve",10,3],
+] as const)("Rebuild treats %s as a routing hint, not an option error",async(raw,count,degree)=>{
+  const f=create([curve("named-rail")]);
+  const ui=createM2WorkbenchV2(f.ports,()=>undefined,()=>{});
+  ui.start("Rebuild",raw,"m",chart);await tick();
+  expect(f.mode()?.options).toEqual({PointCount:String(count),Degree:String(degree)});
+  expect(f.report.mock.calls.some(([level])=>level==="error")).toBe(false);
+  const cmd={type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["named-rail"],count,degree}]};
+  expect(f.peek.mock.calls).toEqual([[lease,cmd]]);
+  expect(f.execute).not.toHaveBeenCalled();
+  await ui.finish();
+  expect(f.execute.mock.calls).toEqual([[lease,cmd]]);
+});
+
 it("admits only native ready curve displays of the same stable source IDs for Rebuild",()=>{
   const plan=m2PreviewPlan({type:"curve_edit",edits:[{operation:"rebuild_curves",sources:["line-a","line-b"],count:4,degree:3}]});
   expect(plan).toBeDefined();

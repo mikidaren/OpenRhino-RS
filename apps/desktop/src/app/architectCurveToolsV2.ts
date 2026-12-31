@@ -17,6 +17,8 @@ type Draft=RebuildSettings&{name:Name;lease:ExactAuthoringLeaseV2;chart:KernelDi
   awaiting?:RebuildField|"radius";sequence:number;preview?:{cmd:M2Command;ghost?:M2Ghost;frame:ReturnType<typeof paintPreviewFrameV2>};committing:boolean};
 const isName=(n:string):n is Name=>n==="FilletCorners"||n==="CloseCrv"||n==="Divide"||n==="Rebuild";
 const rebuildMaxDegree=11;
+// The native curve-edit source list and staged multi-entity read both accept 256.
+const maxSources=(name:Name)=>name==="Rebuild"?256:64;
 const rebuildInputHint=`Enter PointCount (at least 2) and Degree (1–${rebuildMaxDegree}), with PointCount greater than Degree.`;
 function rebuildField(raw:string):RebuildField|undefined {
   const option=raw.toLowerCase();
@@ -178,7 +180,8 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     for(const h of new Map(hits.map(h=>[h.id,h])).values()){
       if(mode==="remove"||mode==="toggle"&&next.has(h.id))next.delete(h.id);else next.set(h.id,h);
     }
-    if(next.size>64){p.report("error",s.name+": select at most 64 curves. Selection unchanged.");return true;}
+    const limit=maxSources(s.name);
+    if(next.size>limit){p.report("error",s.name+": select at most "+limit+" curves. Selection unchanged.");return true;}
     s.selected=[...next.values()];if(s.name==="CloseCrv")refresh(s);return true;
   }
   function finish():boolean|Promise<boolean>{
@@ -194,12 +197,16 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     const s:Draft={name,lease,chart,units,authorized,selected:[],prefix:p.mint(),stage:"select",radius:unit,
       length:unit,segments:4,count:10,degree:3,by:"count",ends:true,sequence:0,committing:false};d=s;
     const pre=p.selected();
-    if(pre.length>64||pre.some(h=>h.kind!=="curve"||!h.owns())){p.report("error",name+": preselection contains incompatible objects. Reselect exact curves.");return true;}
+    if(pre.length>maxSources(name)||pre.some(h=>h.kind!=="curve"||!h.owns())){p.report("error",name+": preselection contains incompatible objects. Reselect exact curves.");return true;}
     if(raw.trim()&&name!=="Rebuild"&&name!=="Divide"&&(!pre.length||name==="CloseCrv")){cancel(false);p.report("error",name+": pick curves before setting options.");return true;}
-    if(name==="Rebuild"&&raw.trim()){
-      const next=rebuildOptions(s,raw);
-      if(next)Object.assign(s,next);
-      else p.report("error","Rebuild: "+rebuildInputHint+" Default settings kept.");
+    if(name==="Rebuild"){
+      // M2 routing may pass through the explicit curve/surface discriminator.
+      const input=raw.replace(/(?:^|\s)_?curve(?=\s|$)/gi," ").trim();
+      if(input){
+        const next=rebuildOptions(s,input);
+        if(next)Object.assign(s,next);
+        else p.report("error","Rebuild: "+rebuildInputHint+" Default settings kept.");
+      }
     }
     if(name==="Divide"&&raw.trim()&&!setDivideOption(s,raw))
       p.report("error","Divide: enter a valid segment count, length or MarkEnds. Default settings kept.");
