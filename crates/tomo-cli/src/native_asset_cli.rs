@@ -191,7 +191,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     let definition = DocumentDefinitionV2 {
         id: fresh_id(),
         name: manifest.name,
-        description: String::new(),
+        description: format!("Native asset source SHA-256: {source_sha}"),
         url: String::new(),
         url_tag: String::new(),
         units: unit,
@@ -404,6 +404,11 @@ mod tests {
         let sg = source.document_graph().unwrap();
         assert_eq!(after.unit_system, 4);
         assert_eq!(after.definitions.len(), 1);
+        assert!(
+            after.definitions[0]
+                .description
+                .contains(&digest(&source_bytes))
+        );
         assert_eq!(after.instances.len(), 3);
         assert_eq!(cold.entities().count(), 1);
         assert_eq!(
