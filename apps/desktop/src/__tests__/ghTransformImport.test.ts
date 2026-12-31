@@ -212,13 +212,15 @@ describe("GH transform component map vs catalog pins", () => {
     expect(inputs("transform.scale")).toEqual(["geometry", "factor", "center"]);
     expect(inputs("transform.twist")).toEqual(["geometry", "angle_deg"]);
     expect(inputs("transform.linear_array")).toEqual(["geometry", "count", "step"]);
-    // No axis pin: polar_array rotates about Z only (see the gate tests).
+    // Native polar arrays now support an explicit arbitrary axis, defaulting to +Z.
     expect(inputs("transform.polar_array")).toEqual([
       "geometry",
       "count",
       "center",
       "total_angle_deg",
+      "axis",
     ]);
+    expect(specs.get("transform.polar_array")?.inputs.find(p=>p.id==="axis")).toMatchObject({pin_type:"Vec3",default_value:vecPin(0,0,1)});
     expect(inputs("transform.mirror")).toEqual(["geometry", "origin", "normal"]);
   });
 });
@@ -634,9 +636,8 @@ describe("missing components in real GHX", () => {
   it("does not wire a Polar Array Axis onto the catalog center pin by position", () => {
     // GH PolarArray port order is Geometry, Center, Axis, Angle, Count;
     // catalog polar_array order is geometry, count, center,
-    // total_angle_deg. A positional fallback would feed the user's axis
-    // vector into "center" — it must be dropped (and the component
-    // reported unsupported because the axis is a wired, unknown vector).
+    // total_angle_deg, axis. The imported source here is a Box, not a vector,
+    // and the GH compatibility gate must not reinterpret it by position.
     const polar = gid(42);
     const result = parseGhxString(
       realGhx([

@@ -67,6 +67,51 @@ fn repeated_branches(
     )
 }
 
+/// Blueprint parameters are ordinary finite model-space numbers. The grid
+/// evaluates each station directly from the same authored steps, rather than
+/// accumulating moves; the native Translations pattern owns placement and
+/// validation of every explicit displacement. This avoids using the strict
+/// Dyadic Rectangular intermediate which refuses normal non-dyadic indexed
+/// products before the native engineering Move path can certify the bodies.
+fn rectangular_displacements(
+    n: &NodeInstance,
+    counts: [usize; 3],
+    steps: [Vec3; 3],
+) -> Result<Vec<Vec3>> {
+    let mut axes = [Vec3::zero(); 3];
+    for i in 0..3 {
+        if counts[i] == 1 {
+            continue;
+        }
+        let len = steps[i].length();
+        if !len.is_finite() || len <= 0. {
+            return Err(bad(&n.id, "active grid step must be finite and nonzero"));
+        }
+        axes[i] = steps[i] * (1. / len);
+        for j in 0..i {
+            if counts[j] > 1 && axes[i].dot(axes[j]).abs() > 1e-9 {
+                return Err(bad(
+                    &n.id,
+                    "active rectangular grid steps must be perpendicular",
+                ));
+            }
+        }
+    }
+    let mut offsets = Vec::with_capacity(counts.iter().product::<usize>() - 1);
+    for z in 0..counts[2] {
+        for y in 0..counts[1] {
+            for x in 0..counts[0] {
+                if x == 0 && y == 0 && z == 0 {
+                    continue;
+                }
+                let d = steps[0] * x as f64 + steps[1] * y as f64 + steps[2] * z as f64;
+                offsets.push(d);
+            }
+        }
+    }
+    Ok(offsets)
+}
+
 pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced> {
     let input = source(r, n)?;
     let source_len = input.bodies.len();
@@ -124,15 +169,21 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
                 count(r, n, "count_z")?,
             ];
             let stations = counts.iter().product();
+            let steps = [
+                r.point(n, "step_x")?,
+                r.point(n, "step_y")?,
+                r.point(n, "step_z")?,
+            ];
+            let size = checked_size(n, source_len, stations)?;
+            let world_displacements = if size == 0 || stations == 1 {
+                Vec::new()
+            } else {
+                rectangular_displacements(n, counts, steps)?
+            };
             (
                 stations,
-                BatchArrayPatternV2::Rectangular {
-                    counts: counts.map(|v| v as u32),
-                    world_steps: [
-                        r.point(n, "step_x")?,
-                        r.point(n, "step_y")?,
-                        r.point(n, "step_z")?,
-                    ],
+                BatchArrayPatternV2::Translations {
+                    world_displacements,
                 },
             )
         }
