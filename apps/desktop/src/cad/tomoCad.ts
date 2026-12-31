@@ -2141,8 +2141,8 @@ export function exportSceneToDxf(
     const p = ep(rawP);
     if (type === "text") {
       const value = String(anyA.value ?? anyA.text ?? "");
-      if(a.kind==="text" && a.style){
-        const style=normalizeTextStyle(a.style);
+      if(a.kind==="text" && a.textStyle){
+        const style=normalizeTextStyle(a.textStyle);
         const plane=isCPlaneState(a.plane)?normalizeCPlane(a.plane):undefined;
         const col=style.horizontal==="left"?1:style.horizontal==="center"?2:3;
         const row=style.vertical==="top"?0:style.vertical==="middle"?1:2;

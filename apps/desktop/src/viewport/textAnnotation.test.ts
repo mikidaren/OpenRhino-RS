@@ -6,7 +6,7 @@ import {buildDraftingGroup,createStyledTextPreview} from "./drafting";
 import {WORLD_FRONT_CPLANE,normalizeCPlane} from "./cplane";
 import {textPlacementOptions,type TextAnnotationContent} from "./textAnnotation";
 
-const content:TextAnnotationContent={value:"一层平面\nGround floor",height:0.006,style:{font:"Microsoft YaHei",bold:true,italic:true,horizontal:"right",vertical:"bottom"},plane:normalizeCPlane(WORLD_FRONT_CPLANE)};
+const content:TextAnnotationContent={value:"一层平面\nGround floor",height:0.006,textStyle:{font:"Microsoft YaHei",bold:true,italic:true,horizontal:"right",vertical:"bottom"},plane:normalizeCPlane(WORLD_FRONT_CPLANE)};
 it("passes the complete dialog content through the actual text picker, preview and commit",()=>{
   const session=startInteractiveSession("Text",textPlacementOptions(content),[]);
   const point:[number,number,number]=[2,3,4];

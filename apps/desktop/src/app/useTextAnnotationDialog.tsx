@@ -53,12 +53,12 @@ function TextAnnotationDialog({note,lang,unit,close,accept}:{note?:Note;lang:App
   const zh=lang==="zh-CN", ref=useRef<HTMLDialogElement>(null);
   const [value,setValue]=useState(note?.value ?? "");
   const [height,setHeight]=useState(formatMeasurement(note?.height ?? 1,1,unit));
-  const [style,setStyle]=useState(note?.style ? normalizeTextStyle(note.style) : {...DEFAULT_TEXT_STYLE,
+  const [style,setStyle]=useState(note?.textStyle ? normalizeTextStyle(note.textStyle) : {...DEFAULT_TEXT_STYLE,
     ...(note ? {horizontal:"center" as const,vertical:"middle" as const,bold:true,font:"sans-serif"} : {})});
   const modelHeight=parseModelLength(height,unit);
   const valid=!!value.trim() && modelHeight!==null && modelHeight>0;
   useEffect(()=>{const d=ref.current;if(d&&!d.open)d.showModal();return()=>{if(d?.open)d.close();};},[]);
-  const submit=(e:FormEvent)=>{e.preventDefault();if(valid)accept({value,height:modelHeight!,style:normalizeTextStyle(style),...(note?.plane?{plane:note.plane}:{})});};
+  const submit=(e:FormEvent)=>{e.preventDefault();if(valid)accept({value,height:modelHeight!,textStyle:normalizeTextStyle(style),...(note?.plane?{plane:note.plane}:{})});};
   return <dialog ref={ref} aria-label={note?(zh?"编辑文本":"Edit Text"):(zh?"文本":"Text")} onCancel={e=>{e.preventDefault();close();}}
      onKeyDown={e=>e.stopPropagation()} style={{width:"min(520px,90vw)",background:"var(--bg-2)",color:"var(--text-0)",border:"1px solid var(--line-strong)",borderRadius:8,padding:16,margin:"auto"}}>
      <form onSubmit={submit} style={{display:"grid",gap:10}}>

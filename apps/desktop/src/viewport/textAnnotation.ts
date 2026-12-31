@@ -12,7 +12,7 @@ export interface TextAnnotationStyle {
 export interface TextAnnotationContent {
   value: string;
   height: number;
-  style?: TextAnnotationStyle;
+  textStyle?: TextAnnotationStyle;
   plane?: CPlaneState;
 }
 export interface TextAnnotationPreview extends TextAnnotationContent { insertion: Vec3 }
@@ -39,7 +39,7 @@ export function textPlacementContent(options: Record<string, string>): TextAnnot
   try {
     const raw = JSON.parse(options.__TextContent ?? "null") as TextAnnotationContent | null;
     if (!raw || typeof raw.value !== "string" || !(raw.height > 0) || !Number.isFinite(raw.height)) return;
-    return { value: options.Text ?? raw.value, height: raw.height, style: normalizeTextStyle(raw.style),
+    return { value: options.Text ?? raw.value, height: raw.height, textStyle: normalizeTextStyle(raw.textStyle),
       ...(isCPlaneState(raw.plane) ? { plane: normalizeCPlane(raw.plane) } : {}) };
   } catch { return; }
 }

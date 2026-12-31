@@ -1062,7 +1062,7 @@ function makeTextSprite({ texture, layoutWidth, layoutHeight }: TextRaster, heig
 
 /** Styled notes lie on their captured world construction plane; old notes remain billboards. */
 function textDrawable(raster:TextRaster,content:TextAnnotationPreview) {
-  const style=normalizeTextStyle(content.style), at=content.insertion;
+  const style=normalizeTextStyle(content.textStyle), at=content.insertion;
   const u=content.height/TEXT_FONT_PX, w=raster.layoutWidth*u, h=raster.layoutHeight*u;
   const x=style.horizontal==="left"?0:style.horizontal==="right"?1:0.5;
   const y=style.vertical==="top"?1:style.vertical==="bottom"?0:0.5;
@@ -1082,7 +1082,7 @@ function textDrawable(raster:TextRaster,content:TextAnnotationPreview) {
 
 export function createStyledTextPreview(content:TextAnnotationPreview) {
   const measure=document.createElement("canvas").getContext("2d");
-  const raster=rasterizeText(content.value,true,measure,normalizeTextStyle(content.style));
+  const raster=rasterizeText(content.value,true,measure,normalizeTextStyle(content.textStyle));
   const draw=textDrawable(raster,content);draw.name="preview_styled_text";
   return draw;
 }
@@ -1136,7 +1136,7 @@ class DraftingBuilder {
   }
 
   styledText(content:TextAnnotationPreview,selected:boolean):void {
-    const drawable=textDrawable(this.textRaster(content.value,selected,normalizeTextStyle(content.style)),content);
+    const drawable=textDrawable(this.textRaster(content.value,selected,normalizeTextStyle(content.textStyle)),content);
     this.own(drawable.material);if(drawable instanceof THREE.Mesh)this.own(drawable.geometry);this.group.add(drawable);
   }
 
@@ -1466,7 +1466,7 @@ export function buildDraftingGroup(
         break;
       }
       case "text": {
-        if(ann.style && Number.isFinite(ann.height) && ann.height>0) b.styledText(ann,selected);
+        if(ann.textStyle && Number.isFinite(ann.height) && ann.height>0) b.styledText(ann,selected);
         else b.text(ann.insertion, ann.value, Math.max(0.05, ann.height || 1), selected);
         break;
       }
