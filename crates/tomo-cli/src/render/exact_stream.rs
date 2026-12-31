@@ -370,7 +370,7 @@ mod tests {
         let mut o = opts(ExactView::Camera, ExactStyle::Edges);
         o.environment = Some(SceneRenderOptions {
             sun: None,
-            camera: Some(super::super::environment::CameraScene {
+            camera: Some(crate::render::environment::CameraScene {
                 eye: Vec3::new(0., 0., 1.),
                 target: Vec3::new(0., 5., 1.),
                 up: Vec3::unit_z(),
