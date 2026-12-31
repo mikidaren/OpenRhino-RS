@@ -19,6 +19,7 @@ import { formatMeasurement, parseModelLength } from "../core/measurement";
 import { canonicalMillimetrePoint, isBoundedMillimetre, millimetreBoxBounds, millimetreBoxOpposite,
   millimetresToMetres, parseWholeMillimetrePair, parseWholeMillimetres } from "../core/architecturalMillimetres";
 import { distanceReport } from "./distanceExplicit";
+import {DEFAULT_DIMENSION_STYLE,dimensionDirection,makeDimensionChain,dimensionChainLayout,repositionDimensionChain,type DimensionChainGeometry} from "../viewport/dimensionStyle";
 import type { ExactPrimitiveFrameV2, ExactPrimitiveIntentV2 } from "../app/exactPrimitiveV2";
 
 type Pt = [number, number, number];
@@ -27,7 +28,7 @@ export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
   "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
   "InterpCrv", "Arc", "ArcCenter", "Pie", "Polygon", "Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance", "Angle",
   "ArrayLinear", "ArrayPolar", "Array", "Block", "Insert",
-  "Dot", "Text", "Leader", "Dim", "DimAligned", "PointLight", "Spotlight",
+  "Dot", "Text", "Leader", "Dim", "DimAligned", "DimContinue", "PointLight", "Spotlight",
 ]);
 const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
 function canonical(name: string): string { return CANON.get(name.trim().toLowerCase()) ?? name.trim(); }
@@ -71,9 +72,11 @@ export interface SessionStepOutcome {
   editDot?: { id: string; text: string };
   blockAction?: {name:"Block"|"Insert"; options:Record<string,string>; point:Pt; ids:string[]};
   createAction?: {
-    kind: "dot" | "text" | "leader" | "dim" | "dim_aligned" | "point_light" | "spotlight";
+    kind: "dot" | "text" | "leader" | "dim" | "dim_aligned" | "dim_chain" | "point_light" | "spotlight";
     points: [number, number, number][];
     text?: string;
+    dimensionGeometry?:DimensionChainGeometry;
+    editDimensionId?:string;
   };
   logMessage?: string;
 }
@@ -86,6 +89,9 @@ function placeDot(point: Pt, text: string): SessionStepOutcome {
 }
 export function startDotLabelEdit(id: string): InteractiveSessionState {
   return withDerived({...startInteractiveSession("Dot", {}, []), editDotId:id});
+}
+export function startDimensionBaselineEdit(id:string,geometry:DimensionChainGeometry,style:InteractiveSessionState["dimensionStyle"]):InteractiveSessionState {
+  return withDerived({...startInteractiveSession("DimContinue",{},[]),pickedPoints:geometry.points.map(p=>[p.x,p.y,p.z]),dimensionChainPlacing:true,dimensionEdit:{id,geometry},dimensionStyle:style});
 }
 const vec = (p: Pt): Vec3 => ({ x: p[0], y: p[1], z: p[2] });
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -319,6 +325,8 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
         : n > 0 ? "Enter the Dot text:" : "Enter Dot text or pick its location:");
     case "Text": return P(0, "Pick point to place Text (type Text=... or click point):");
     case "Leader": return n === 0 ? P(0, "Leader arrowhead point:") : P(1, "Leader landing point:");
+    case "DimContinue":
+      return s.dimensionChainPlacing?P(n,"Pick the common dimension line location:"):P(n,n<2?"Pick dimension reference point:":"Pick additional reference points, then Enter or right-click to place the chain:",cplane(),n>=2);
     case "Dim": case "DimAligned":
       if (n === 0) return P(0, "First dimension point:");
       if (n === 1) return P(1, "Second dimension point:");
@@ -362,6 +370,7 @@ export function startInteractiveSession(
     pickConstraint: { kind: "cplane" }, canFinishWithEnter: false,
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
+  if(["Dim","DimAligned","DimContinue"].includes(cmd))base.dimensionPlane=normalizeCPlane(rectanglePlane??WORLD_TOP_CPLANE);
   if (cmd === "Dot" && !dotText(base)) {
     const point = optVal(merged, ["Point"]);
     const coords = point?.split(",").map(v => v.trim() === "" ? NaN : Number(v));
@@ -978,6 +987,13 @@ function finishInteractiveCandidate(session: InteractiveSessionState, activeLaye
     }
     return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle, polarNormal:session.polarNormal }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
   }
+  if(cmd==="DimContinue"){
+    if(session.dimensionChainPlacing)return continueOut(session,{logMessage:session.prompt});
+    const points=session.pickedPoints.map(vec);
+    if(points.length<2||!makeDimensionChain(points,points[0],session.dimensionPlane??WORLD_TOP_CPLANE,dimensionDirection(optVal(session.options,["Direction"]))))
+      return continueOut(session,{logMessage:"Pick at least two distinct projected dimension references."});
+    return continueOut({...session,dimensionChainPlacing:true});
+  }
   if ((cmd === "Dim" || cmd === "DimAligned") && session.pickedPoints.length >= 2) {
     const p0 = session.pickedPoints[0] as Pt; const p1 = session.pickedPoints[1] as Pt;
     return commitOut({ createAction: { kind: cmd === "DimAligned" ? "dim_aligned" : "dim", points: [copyPt(p0), copyPt(p1), copyPt(p1)] }, logMessage: `${cmd}: ${fmt(dist(p0, p1))}` });
@@ -1190,9 +1206,21 @@ export function applyInteractivePoint(
     case "Leader":
       if (picked.length < 2) return continueOut(cloneSession(session, picked));
       return commitOut({ createAction: { kind: "leader", points: picked.slice(0, 2), text: optVal(session.options, ["Text"]) ?? "Note" }, logMessage: "Leader created." });
-    case "Dim": case "DimAligned":
+    case "DimContinue": {
+      if(!session.dimensionChainPlacing){
+        if(!pt.every(Number.isFinite)||session.pickedPoints.some(p=>dist(p,pt)<=1e-9))return continueOut(session,{logMessage:"Choose a distinct reference point."});
+        return continueOut(cloneSession(session,picked));
+      }
+      const geometry=session.dimensionEdit?repositionDimensionChain(session.dimensionEdit.geometry,vec(pt)):makeDimensionChain(session.pickedPoints.map(vec),vec(pt),session.dimensionPlane??WORLD_TOP_CPLANE,dimensionDirection(optVal(session.options,["Direction"])));
+      if(!geometry)return continueOut(session,{logMessage:"The references have no distinct projected intervals."});
+      return commitOut({createAction:{kind:"dim_chain",points:picked,dimensionGeometry:geometry,editDimensionId:session.dimensionEdit?.id},logMessage:`DimContinue: ${geometry.points.length-1} adjacent dimensions.`});
+    }
+    case "Dim": case "DimAligned": {
       if (picked.length < 3) return continueOut(cloneSession(session, picked));
-      return commitOut({ createAction: { kind: cmd === "DimAligned" ? "dim_aligned" : "dim", points: picked.slice(0, 3) }, logMessage: `${cmd}: ${fmt(dist(picked[0] as Pt, picked[1] as Pt))}` });
+      const geometry=makeDimensionChain(picked.slice(0,2).map(vec),vec(picked[2]),session.dimensionPlane??WORLD_TOP_CPLANE,cmd==="DimAligned"?"aligned":"auto");
+      if(!geometry)return continueOut(cloneSession(session),{logMessage:"Pick distinct dimension references."});
+      return commitOut({ createAction: { kind: cmd === "DimAligned" ? "dim_aligned" : "dim", points: picked.slice(0, 3),dimensionGeometry:geometry }, logMessage: `${cmd}: dimension added.` });
+    }
     case "PointLight":
       return commitOut({ createAction: { kind: "point_light", points: [pt] }, logMessage: `PointLight: (${fmt2(pt[0])}, ${fmt2(pt[1])}, ${fmt2(pt[2])})` });
     case "Spotlight":
@@ -1681,6 +1709,14 @@ export function computeInteractivePreview(
       if (!p0) break;
       guide(p0, cursor, false);
       labelAt(optVal(session.options, ["Text"]) ?? "Note", cursor);
+      break;
+    }
+    case "DimContinue": {
+      if(!picked.length)break;
+      if(!session.dimensionChainPlacing){for(let i=1;i<picked.length;i++)guide(picked[i-1],picked[i]);guide(picked[picked.length-1],cursor);break;}
+      const geometry=session.dimensionEdit?repositionDimensionChain(session.dimensionEdit.geometry,vec(cursor)):makeDimensionChain(picked.map(vec),vec(cursor),session.dimensionPlane??WORLD_TOP_CPLANE,dimensionDirection(optVal(session.options,["Direction"])));
+      if(geometry){const layout=dimensionChainLayout(geometry,session.dimensionStyle??DEFAULT_DIMENSION_STYLE);const tuple=(p:Vec3):Pt=>[p.x,p.y,p.z];
+        for(const [a,b] of layout.segments)guide(tuple(a),tuple(b),false);labelAt(layout.labels.map(l=>l.text).join(" | "),cursor);}
       break;
     }
     case "Dim": case "DimAligned": {

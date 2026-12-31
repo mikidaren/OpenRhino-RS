@@ -2,6 +2,7 @@ import type { DocSnapshot } from "./types";
 import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { isCertifiedRetainedDxf } from "../cad/retainedDxfSeal";
 import { DocumentHistory } from "./documentHistory";
+import { NativeAnnotationHistory,type NativeAnnotationAnchor } from "./nativeAnnotationHistory";
 import { EMPTY_GRAPH } from "./constants";
 import { mixedCanonicalIndependent } from "./rhino/canonicalArchive";
 import { clone } from "./sceneHelpers";
@@ -25,7 +26,7 @@ function validReadV2(view:KernelReadProjectionV2,lease:KernelReadLeaseV2,id:stri
 }
 
 type Mode = "record" | "update" | "replace";
-export type DocumentUndoScope = "full" | "bake-scene" | "blueprint";
+export type DocumentUndoScope = "full" | "bake-scene" | "blueprint" | "annotations";
 type Frame<E> = {scene:Scene; extra:E; scope:DocumentUndoScope};
 const BAKE_SCENE_KEYS = ["sceneMeshes","sceneCurves","selectedMeshIds","selectedCurveIds"] as const;
 const SELECTION_FIELDS=new Set<keyof DocSnapshot>(["selectedMeshIds","selectedCurveIds"]);
@@ -201,6 +202,17 @@ export class DocumentStore<E> {
   get hasHistory() { return this.#history.hasHistory; }
   get hasNonBlueprintHistory() { return this.#history.some(frame=>frame.scope!=="blueprint"); }
   /** A pre-native graph edit can be revisited after native geometry has been undone. */
+  #annotationHistory=new NativeAnnotationHistory<E>();
+  #annotationAnchor(binding=this.#kernel,view=binding?.protocol===2?binding.view:undefined):NativeAnnotationAnchor|undefined{
+    return binding?.protocol===2&&binding.active&&binding.session===this.session&&view?{owner:binding,documentId:view.documentId,revision:view.revision,undoDepth:view.undoDepth,redoDepth:view.redoDepth}:undefined;
+  }
+  canTravelNativeAnnotations(direction:"undo"|"redo"){
+    const anchor=this.#annotationAnchor();return !!anchor&&!this.#kernel?.holdsAuthoring&&this.#annotationHistory.canTravel(anchor,direction);
+  }
+  canRedoNativeHistoryV2(){const anchor=this.#annotationAnchor();return !anchor||this.#annotationHistory.nativeRedoAllowed(anchor);}
+  expectNativeHistoryTravelV2(direction:"undo"|"redo",lease:KernelReadLeaseV2){
+    const anchor=this.#annotationAnchor();return anchor&&anchor.documentId===lease.documentId&&anchor.revision===lease.revision?this.#annotationHistory.expect(anchor,direction):undefined;
+  }
   canTravelBlueprint(direction:"undo"|"redo") {
     const b=this.#kernel;
     return b?.protocol===2&&b.active&&b.session===this.session&&!b.holdsAuthoring&&
@@ -304,6 +316,8 @@ export class DocumentStore<E> {
         if(binding.view?.revision===view.revision)
           return binding.view===view||JSON.stringify(binding.view)===JSON.stringify(view);
         if(view.revision>0&&!binding.holdsAuthoring)return false;
+        const before=this.#annotationAnchor(binding,binding.view),next=this.#annotationAnchor(binding,view);
+        if(before&&next)this.#annotationHistory.observe(before,next);
         binding.view=view;
         for(const listener of this.#listeners)listener();
         return true;
@@ -368,7 +382,12 @@ export class DocumentStore<E> {
     const next=stage(this.#scene,patch,mode,promotion,authored);
     if (!next) return false;
     this.#rectanglePromotion=undefined;
-    if(authority&&selectionOnly) publish(next);
+    const annotationAnchor=mode==="record"&&fields.length>0&&fields.every(key=>key==="annotations"||key==="layoutSheet")?this.#annotationAnchor():undefined;
+    if(annotationAnchor){
+      const before=capture();
+      this.#history.commit(()=>this.#capture(capture,scope),()=>publish(next),"update");
+      this.#annotationHistory.record(annotationAnchor,before);
+    }else if(authority&&selectionOnly) publish(next);
     else this.#history.commit(()=>this.#capture(capture,scope),()=>publish(next),authority?"update":mode);
     this.#install(next);
     return true;
@@ -564,6 +583,12 @@ export class DocumentStore<E> {
   }
 
   #travelInsideMutation(direction:"undo"|"redo", capture:()=>E, restore:(extra:E,scope:DocumentUndoScope)=>void) {
+    if(this.canTravelNativeAnnotations(direction)){
+      const anchor=this.#annotationAnchor()!;
+      return this.#annotationHistory.travel(anchor,direction,capture,extra=>{
+        this.#history.commit(()=>this.#capture(capture,"annotations"),()=>restore(extra,"annotations"),"update");
+      });
+    }
     if(this.hasKernelHistoryAuthority()&&!this.canTravelBlueprint(direction))return false;
     let next=this.#scene;
     const changed=this.#history[direction](target=>this.#capture(capture,target.scope),frame=>{

@@ -170,6 +170,7 @@ export interface Viewport3DProps {
   mappingWidgetVisible?: boolean;
   /** Drafting annotations (dimensions, leaders, text, hatch, ...) rendered over the model. */
   annotations?: DraftingAnnotation[];
+  dimensionStyle?:import("./dimensionStyle").DimensionStyle;
   /* Q-9B: live Rhino 9 SmartTrack 3D guides. Defaults to `aids.smartTrack`
      when omitted; App passes the status-bar toggle state explicitly. */
   smartTrackEnabled?: boolean;

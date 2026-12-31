@@ -22,6 +22,7 @@ import { routeWorkspaceCommand,type RouteWorkspaceCommandInput } from "./app/com
 import { bindCommandConstructionPlane } from "./app/commands/dispatch/bindCommandConstructionPlane";
 import { createGapBudgetR6Pack,createGapR9Pack,createSubdR7Pack,createWaveR8Pack,createLightsPack,createDraftingPack } from "./app/commands/dispatch/compatibilityPacks";
 import { dispatchRawCommand } from "./app/commands/dispatch/rawCommandRoutes";
+import {createDimensionAnnotation} from "./app/dimensionAnnotation";
 import { useCommandSessionStart } from "./app/commands/dispatch/useCommandSessionStart";
 import { useInteractiveCommandInput } from "./app/commands/dispatch/useInteractiveCommandInput";
 import { parseSketchCopyArrayInput, stageSketchCopyArray, type SketchCopyTransformRecord } from "./rhino/sketchCopyArray";
@@ -252,6 +253,7 @@ const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
 const NamedViewsPopover = lazy(() => import("./components/NamedViewsPopover"));
 const TomoAIPanel = lazy(() => import("./components/TomoAIPanel"));
 const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
+const DimensionSettingsDialog=lazy(()=>import("./components/DimensionSettingsDialog"));
 /* Q-25B/Q-25: Make2D/Contour/Section/Silhouette engines are lazy-loaded
    via the cached dynamic import of ./viewport/lazyViewportOps inside
    executeParsed. Only the erased type import remains static; the sync
@@ -349,7 +351,7 @@ computeInteractivePreview,
 finishInteractiveSession,scaleMeshAlongAxis,
 scaleCurveAlongAxis,
 shouldCommitDefaultOnEmptyEnter,
-startInteractiveSession, startDotLabelEdit,
+startInteractiveSession, startDotLabelEdit,startDimensionBaselineEdit,
 updateInteractiveSelection
 } from "./rhino/interactive";
 import { polarTransforms } from "./rhino/polarCopies";
@@ -658,7 +660,7 @@ export default function App() {
   const {sceneMeshesRef, sceneCurvesRef, hiddenMeshIdsRef, hiddenCurveIdsRef, deletedMeshIdsRef, exactRegistry} = documentStore.refs;
   const [annotations, setAnnotations] = useState<DraftingAnnotation[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
-  const [layoutOpen, setLayoutOpen] = useState(false);
+  const [layoutOpen, setLayoutOpen] = useState(false),[dimensionSettingsOpen,setDimensionSettingsOpen]=useState(false);
   /* Q-25: same values as defaultLayoutSheet() in drafting, inlined so
      App does not statically import the lazy chunk. */
   const [blankLayoutSheet] = useState<LayoutSheet>(() => ({
@@ -1092,7 +1094,7 @@ export default function App() {
       activeLayer: activeLayerRef.current,
       archPropsMap: archPropsMapRef.current,
       cplane: cplaneRef.current,
-      annotations: annotationsRef.current,
+      annotations: annotationsRef.current, layoutSheet:layoutSheetRef.current,
       sceneLights: sceneLightsRef.current,
     }), referenceImages: referenceImagesRef.current, layerIsolation: layerIsolationRef.current};
   }, []);
@@ -1102,6 +1104,12 @@ export default function App() {
   }, [documentStore, takeSnapshot]);
 
   const applySnapshot = useCallback((snap: LegacySnapshot, scope:DocumentUndoScope="full") => {
+    if(scope==="annotations"){
+      const next=clone(snap.annotations??[]);annotationsRef.current=next;setAnnotations(next);
+      if(snap.layoutSheet)writeLayoutSheet(clone(snap.layoutSheet));
+      if(!next.some(a=>a.id===selectedAnnotationIdRef.current)){selectedAnnotationIdRef.current=null;setSelectedAnnotationId(null);}
+      return;
+    }
     if (scope==="blueprint") {changeGraph(clone(snap.graph));pendingCommentGroupsRef.current=snap.commentGroups;setBlueprintCommentGroups(snap.commentGroups??[]);return;}
     const { referenceImages: savedReferences, layerIsolation, ...metadata } = snap;
     layerIsolationRef.current = layerIsolation ?? null;
@@ -1148,6 +1156,7 @@ export default function App() {
       cplaneRef.current = s.cplane;
       setCplane(s.cplane);
     }
+    if(s.layoutSheet)writeLayoutSheet(s.layoutSheet);
     if (s.annotations !== undefined) {
       annotationsRef.current = s.annotations;
       setAnnotations(s.annotations);
@@ -1158,7 +1167,7 @@ export default function App() {
     }
     replaceReferenceImages(savedReferences ?? []);
     setActivePrompt(null);
-  }, [changeGraph, replaceReferenceImages, restoreRelations]);
+  }, [changeGraph, replaceReferenceImages, restoreRelations,writeLayoutSheet]);
 
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextScene: ReturnType<typeof documentStore.getSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
@@ -1293,6 +1302,7 @@ export default function App() {
   const [assets]=useState(()=>new Workspace(()=>documentStore.revision,documentStore.getKernelReadProjectionV2));
   const doUndo = useCallback(() => {
     if(assets.undoLatest(false))return;
+    if(documentStore.canTravelNativeAnnotations("undo")&&documentStore.undo(takeSnapshot,applySnapshot)){log("result","Annotation Undo complete.");return;}
     if((!documentStore.canTravelBlueprint("undo")||!exactV2.active()?.controller.canSave())&&exactV2.history("undo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
@@ -1308,6 +1318,8 @@ export default function App() {
 
   const doRedo = useCallback(() => {
     if(assets.undoLatest(true))return;
+    if(documentStore.canTravelNativeAnnotations("redo")&&documentStore.redo(takeSnapshot,applySnapshot)){log("result","Annotation Redo complete.");return;}
+    if(!documentStore.canRedoNativeHistoryV2()){log("info","Redo: previous native redo branch was replaced by an annotation edit.");return;}
     if((!documentStore.canTravelBlueprint("redo")||!exactV2.active()?.controller.canSave())&&exactV2.history("redo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
@@ -2766,22 +2778,8 @@ export default function App() {
             points: createAct.points.map(toVec),
             text: createAct.text ?? "Note",
           });
-        } else if (createAct.kind === "dim" || createAct.kind === "dim_aligned") {
-          const p1 = createAct.points[0] ?? [0, 0, 0];
-          const p2 = createAct.points[1] ?? p1;
-          const p3 = createAct.points[2] ?? p2;
-          const mid: Pt = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2, (p1[2] + p2[2]) / 2];
-          const gap = Math.max(
-            0.5,
-            Math.hypot(p3[0] - mid[0], p3[1] - mid[1], p3[2] - mid[2]),
-          );
-          appendAnnotation({
-            id: uid("anno"),
-            kind: createAct.kind === "dim_aligned" ? "dim_aligned" : "dim_linear",
-            p1: toVec(p1),
-            p2: toVec(p2),
-            gap,
-          });
+        } else if (createAct.kind === "dim" || createAct.kind === "dim_aligned" || createAct.kind === "dim_chain") {
+          const dimension=createDimensionAnnotation(createAct,createAct.editDimensionId??uid("anno"),layoutSheetRef.current.dimensionStyle);if(dimension){if(createAct.editDimensionId)commit({annotations:annotationsRef.current.map(a=>a.id===dimension.id?dimension:a)});else appendAnnotation(dimension);}
         } else if (createAct.kind === "point_light") {
           appendLight(createSceneLight("PointLight", { position: p }));
         } else if (createAct.kind === "spotlight") {
@@ -2799,7 +2797,7 @@ export default function App() {
   const { beginInteractiveSession } = useCommandSessionStart({
     documentStore, setActivePrompt, setLastCommand, setInteractiveSession, setHoverPoint,
     activeLayerRef, interactiveSessionRef, hoverPointRef, viewportLayoutRef, cameraPresetRef,
-    cplaneRef, log, submitExactPick,
+    cplaneRef, log, submitExactPick,readPane:()=>viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current,readDimensionStyle:()=>layoutSheetRef.current.dimensionStyle,
   });
   const exactEligible=useCallback((_intent?:"blueprint")=>{
     const d=documentStore.getSnapshot();
@@ -3639,7 +3637,7 @@ export default function App() {
     centerVec,
     rawArgs: parsed.rawArgs,
     fmt2,
-    hatchSpacingRef,
+    hatchSpacingRef,readDimensionStyle:()=>layoutSheetRef.current.dimensionStyle,showDimensionSettings:()=>setDimensionSettingsOpen(true),
     commandLayout,
     draftingVisibleGeometry,
     computeMake2D,
@@ -3717,6 +3715,7 @@ export default function App() {
     exactV2, exactSurface, lineStartGate, primitiveGate, exactPicks, clearExactSelectionV2,
     featurePicker, exactCurveEdit, viewV2, solidTool, exactArrayDraft:arrayPreview.tool, lang, handleClearSubObject, exactEligible,
     exactContour, runExactPrimitiveV2, lineLayerReady, captureLayerCreation, exactMove, exactAngle, exactLine, exactOrganization,exactSelectionCommand,
+    deleteSelectedAnnotations:()=>{const rows=annotationsRef.current,next=rows.filter(a=>!a.selected&&a.id!==selectedAnnotationIdRef.current);if(next.length===rows.length)return false;if(commit({annotations:next})){selectedAnnotationIdRef.current=null;setSelectedAnnotationId(null);log("result","Deleted annotation(s). Undo restores them.");}return true;},
     startExactPushPull:raw=>{const options=parseExactPushPullOptionsV2(raw,rhinoOptionsRef.current.units);if(!options){log("info","PushPull: pick a face, enter a distance, or choose Mode=Extrude/Extend.");return true;}viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});return sketchPullViewport.current?.(options)??false;},
     readPane:()=>viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current,repaintPreview:()=>setHoverPoint(p=>[...p] as Pt),paintNativePreview:paintBoxPreview, executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
     startProtectedSelection:name=>{
@@ -3876,7 +3875,7 @@ export default function App() {
         handleLayerStateCommand, handlePluginCommand, triggerImportGh,
       }, token, token.toLowerCase(), text),
       catalog: (text, macro, owns) => resolveRawCatalogCommand({
-        rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible, currentExactProjection:documentStore.getKernelReadProjectionV2,
+        rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible, currentExactProjection:documentStore.getKernelReadProjectionV2,hasSelectedAnnotation:()=>!!selectedAnnotationIdRef.current||annotationsRef.current.some(a=>a.selected),
       }, text, macro, executeParsed, owns),
     }, raw, inMacro, ownsAiSession),
     [commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
@@ -4112,8 +4111,8 @@ export default function App() {
     pushHistory(); sceneLightsRef.current = sceneLightsRef.current.map(l => l.id === id ? translateSceneLight(l, delta) : l); setSceneLights(sceneLightsRef.current);
   }, [documentStore, log, pushHistory]);
   const editDotLabel = (id: string) => {
-    if (!annotationsRef.current.some(a => a.id === id && a.kind === "dot")) return false;
-    const next = startDotLabelEdit(id);
+    const ann=annotationsRef.current.find(a=>a.id===id);if(!ann||(ann.kind!=="dot"&&ann.kind!=="dim_chain"))return false;
+    const next=ann.kind==="dim_chain"?startDimensionBaselineEdit(id,ann,layoutSheetRef.current.dimensionStyle??ann.style):startDotLabelEdit(id);
     interactiveSessionRef.current = next; setInteractiveSession(next); setActivePrompt(null);
     return true;
   };
@@ -4560,8 +4559,8 @@ export default function App() {
     setNamedViewsOpen(false);
   }, []);
 
-  const exactClipPortsRef = useRef<ExactClipboardPortsV2>(null!); exactClipPortsRef.current = { exactPicks: exactPicks.get, viewV2: () => viewV2, readView: () => documentStore.getKernelReadProjectionV2(), lease: () => exactV2.current(), execute: (l, c) => exactV2.active()?.controller.execute(l, c) ?? Promise.resolve({ kind: "rejected", code: "ownerUnavailable" }), log }; const exactClipboardRef = useRef<ReturnType<typeof createExactClipboardV2> | null>(null); const exactClipboard = (exactClipboardRef.current ??= createExactClipboardV2(() => exactClipPortsRef.current)); const { offsetCopySelection, copySelectionToClipboard, stageCutClipboard, pasteClipboard } = useObjectClipboard({
-    documentStore, isExactDocument: () => Boolean(exactV2.active() || documentStore.hasKernelReadBindingV2() || documentStore.hasKernelHistoryAuthority()), groupBlock, exactClipboard, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef, hiddenMeshIdsRef,
+  const exactClipPortsRef = useRef<ExactClipboardPortsV2>(null!); exactClipPortsRef.current = { exactPicks: exactPicks.get, viewV2: () => viewV2, readView: () => documentStore.getKernelReadProjectionV2(), lease: () => exactV2.current(), execute: (l, c) => exactV2.active()?.controller.execute(l, c) ?? Promise.resolve({ kind: "rejected", code: "ownerUnavailable" }), log }; const exactClipboardRef = useRef<ReturnType<typeof createExactClipboardV2> | null>(null); const exactClipboard = (exactClipboardRef.current ??= createExactClipboardV2(() => exactClipPortsRef.current)); const { offsetCopySelection, copySelectionToClipboard, stageCutClipboard, pasteClipboard,hasAnnotationClipboard } = useObjectClipboard({
+    documentStore, isExactDocument: () => Boolean(exactV2.active() || documentStore.hasKernelReadBindingV2() || documentStore.hasKernelHistoryAuthority()), groupBlock, exactClipboard,annotationsRef,selectedAnnotationIdRef,selectAnnotation:setSelectedAnnotationId,sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef, hiddenMeshIdsRef,
     selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef, resolveSelected, resolveSelectedCurves,
     refuseRectangleLegacyEdit, bakeTransformed, commit, uniqueCurveName, uniqueMeshName, log,
   });
@@ -4608,6 +4607,7 @@ export default function App() {
       closeMmb();
       return;
     }
+    if(dimensionSettingsOpen){setDimensionSettingsOpen(false);return;}
     if (layoutOpen) {
       setLayoutOpen(false);
       return;
@@ -4638,7 +4638,7 @@ export default function App() {
     setSelectedLightId(null);
     setSelectedAnnotationId(null);
     setSelectedClippingSectionId(null);
-  }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, exitExactGroup,cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, exactPicks, clearExactSelectionV2, featurePicker, exactSurface, exactCurveEdit, lineStartGate, primitiveGate, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, exitExactGroup,cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, exactPicks, clearExactSelectionV2, featurePicker, exactSurface, exactCurveEdit, lineStartGate, primitiveGate, layoutOpen, dimensionSettingsOpen,mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){
@@ -4692,7 +4692,7 @@ export default function App() {
 
   const sketchKeysBusy = useRef(false);
   const sketchPanelsBusy = !!(cadImportModalState || viewportMenu || mmbOpen || optionsOpen || shortcutsOpen ||
-    namedViewsOpen || layoutOpen || pluginManagerOpen || tomoAIOpen || kineticOpen || referencesOpen ||
+    namedViewsOpen || layoutOpen || dimensionSettingsOpen || pluginManagerOpen || tomoAIOpen || kineticOpen || referencesOpen ||
     selectionFilterOpen || sunStudyOpen || transientMesh);
   sketchKeysBusy.current = contextBusy || sketchPanelsBusy;
 
@@ -4788,7 +4788,7 @@ export default function App() {
   const viewportDirectionLock=useCallback(()=>viewportDirectionLockRef.current?.()??false,[]);
   const keyboardBlueprintPane=useCallback(()=>blueprintPaneRef.current,[]);
   useGlobalKeyboard({
-    actionsRef, optionsOpen, blueprintPane:keyboardBlueprintPane, documentStore, layoutModeRef, rhinoOptionsRef, clipboardRef, hasExactClipboard: () => exactClipboard.hasContent(), isExactDocument: () => Boolean(exactV2.active() || documentStore.hasKernelReadBindingV2() || documentStore.hasKernelHistoryAuthority()), hasExactSubD: () => !!readV2?.caches.some(c => c.bodyClass === "subd"),
+    actionsRef, optionsOpen, blueprintPane:keyboardBlueprintPane, documentStore, layoutModeRef, rhinoOptionsRef, clipboardRef, hasExactClipboard: () => hasAnnotationClipboard()||exactClipboard.hasContent(), isExactDocument: () => Boolean(exactV2.active() || documentStore.hasKernelReadBindingV2() || documentStore.hasKernelHistoryAuthority()), hasExactSubD: () => !!readV2?.caches.some(c => c.bodyClass === "subd"),
     subdCagesRef, sketchKeysBusy, interactiveSessionRef, viewportProfile:viewportInteractionProfile,
     cancelInteractiveSession, exactPreviewCancel, log, nativeDesktop:isTauri,
     viewportCameraAction:cameraShortcut, viewportDirectionLock,
@@ -5568,7 +5568,7 @@ export default function App() {
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
               focusReference={focusReference}
-              annotations={annotations}
+              annotations={annotations} dimensionStyle={layoutSheet.dimensionStyle}
               displayMode={displayMode}
               cameraPreset={cameraPreset}
               viewportLayout={viewportLayout} showRhinoCameraGuide={rhinoChrome&&showRhinoCameraGuide}
@@ -5659,7 +5659,7 @@ export default function App() {
               onSelectAnnotation={(id) => {
                 rememberAnnotationPick(annotationsRef.current, id ? [id] : []);
                 setSelectedAnnotationId(id);
-                if (id) setSelectedLightId(null);
+                if (id) {setSelectedLightId(null);clearExactSelectionV2();}
               }}
               onDoubleClickAnnotation={editDotLabel}
               onMoveLight={handleMoveLight}
@@ -6179,12 +6179,13 @@ export default function App() {
         />
       </DeferredPanel>
 
+      <DeferredPanel open={dimensionSettingsOpen}><DimensionSettingsDialog open={dimensionSettingsOpen} style={layoutSheet.dimensionStyle} zh={lang==="zh-CN"} close={()=>setDimensionSettingsOpen(false)} apply={style=>{if(commit({layoutSheet:{...layoutSheetRef.current,dimensionStyle:style}}))setDimensionSettingsOpen(false);}}/></DeferredPanel>
       <DeferredPanel open={layoutOpen}>
         <LayoutSheetView
           open={layoutOpen}
           sheet={layoutSheet} source={{...bim.sections, labels:bim.labels, plane:clippingPlane, capture:sheetCapture, request:()=>setCaptureSignal(n=>n+1)}} north={sunStudyState.northAngleDeg} zh={lang === "zh-CN"}
           meshes={layoutGeometry?.meshes ?? []}
-          curves={layoutGeometry?.curves ?? []}
+          curves={layoutGeometry?.curves ?? []} annotations={annotations}
           onSheetChange={layoutPanelActions.write}
           onClose={() => layoutPanelActions.show(false)}
         />

@@ -209,7 +209,7 @@ export default function Viewport3D({
   captureCameraRef,
   restoreCameraSignal = null,
   analysisOverlays = DEFAULT_ANALYSIS_OVERLAYS,
-  annotations = [],
+  annotations = [],dimensionStyle,
   sceneLights,
   selectedLightId = null,
   selectedAnnotationId = null,
@@ -1243,8 +1243,8 @@ export default function Viewport3D({
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-    return draftingLayer.replace(scene, viewportAnnotations, viewportSelectedAnnotationId, options?.units);
-  }, [viewportAnnotations, viewportSelectedAnnotationId, draftingLayer, options?.units]);
+    return draftingLayer.replace(scene, viewportAnnotations, viewportSelectedAnnotationId, options?.units,dimensionStyle);
+  }, [viewportAnnotations, viewportSelectedAnnotationId, draftingLayer, options?.units,dimensionStyle]);
 
   /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {

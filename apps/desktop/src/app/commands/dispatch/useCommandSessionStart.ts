@@ -9,7 +9,8 @@ import type { DocumentStore } from "../../documentStore";
 import type { LegacyCommandSnapshot } from "./commandOwnership";
 import type { ActivePromptState } from "../../../components/CommandBar";
 import type { Pt } from "../../types";
-import type { CPlaneState } from "../../../viewport/cplane";
+import {effectiveCPlaneForPane,type CPlaneState} from "../../../viewport/cplane";
+import type {DimensionStyle} from "../../../viewport/dimensionStyle";
 
 interface UseCommandSessionStartPorts {
   documentStore: DocumentStore<LegacyCommandSnapshot>;
@@ -23,6 +24,8 @@ interface UseCommandSessionStartPorts {
   viewportLayoutRef: React.MutableRefObject<ViewportLayout>;
   cameraPresetRef: React.MutableRefObject<CameraPreset>;
   cplaneRef: React.MutableRefObject<CPlaneState>;
+  readPane?:()=>CameraPreset;
+  readDimensionStyle?:()=>DimensionStyle|undefined;
   log: (kind: "error" | "command" | "info" | "result", text: string, warnings?: readonly string[] | undefined) => void;
   submitExactPick: React.MutableRefObject<PendingPrimitiveSubmit | null>;
 }
@@ -46,11 +49,13 @@ export function useCommandSessionStart(ports: UseCommandSessionStartPorts) {
   ownsExactPrimitive?:()=>boolean,
     ) => {
   if (!ownsExactPrimitive) submitExactPick.current=null;
-  const drawingPlane = ownsExactPrimitive || commandName==="ArcCenter" ||
+  const dimension=["Dim","DimAligned","DimContinue"].includes(commandName),pane=ports.readPane?.()??cameraPresetRef.current;
+  const drawingPlane = dimension?effectiveCPlaneForPane(cplaneRef.current,pane):ownsExactPrimitive || commandName==="ArcCenter" ||
     (cameraPresetRef.current === "perspective" && viewportLayoutRef.current === "single")
     ? cplaneRef.current : undefined;
   const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane, drawingPlane,
     commandName==="Line" && viewportInteractionProfile()==="sketchup",ownsExactPrimitive);
+  if(dimension)session.dimensionStyle=ports.readDimensionStyle?.();
   if (useRhinoRectanglePlaneDefault && commandName === "Rectangle" && session.rectanglePlane &&
       viewportInteractionProfile() === "rhino") {
     // A bare picker inherited Center=0,0,0 from the catalog, not from the user.

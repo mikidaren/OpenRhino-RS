@@ -1,4 +1,7 @@
 import { useMemo } from "react";
+import {DimensionSheetBlock} from "./DimensionSheetBlock";
+import type {DraftingAnnotation} from "../viewport/drafting";
+import type {DimensionStyle} from "../viewport/dimensionStyle";
 import type { Block, Page } from "./model";
 import { buildIndex, categories, chinese } from "../bim";
 import {
@@ -12,6 +15,8 @@ import { drawing } from "../bim/sectionExport";
 import type { ClippingPlaneConfig } from "../viewport/controlPoints";
 
 export type Inputs = Source & {
+  annotations?:readonly DraftingAnnotation[];
+  dimensionStyle?:DimensionStyle;
   view?: Parameters<typeof buildIndex>[0];
   labels: Parameters<typeof buildIndex>[1];
   plane: ClippingPlaneConfig;
@@ -37,11 +42,11 @@ export function useData(
   return useMemo(
     () => ({
       index,
-      map,
+      map,annotations:source?.annotations,dimensionStyle:source?.dimensionStyle,
       zh,
       loading: need && !!source?.view && !!source.session && !map,
     }),
-    [index, map, zh, need, source?.view, source?.session],
+    [index,map,zh,need,source?.view,source?.session,source?.annotations,source?.dimensionStyle],
   );
 }
 export type Data = ReturnType<typeof useData>;
@@ -214,6 +219,8 @@ export function Content({
         />
       ) : null;
       break;
+    case "dimension":
+      body=<DimensionSheetBlock b={b} scale={scale} annotations={data.annotations} style={data.dimensionStyle} zh={data.zh}/>;break;
     case "section":
       body = <Section b={b} data={data} scale={scale} />;
       break;

@@ -4,6 +4,7 @@
    are injected by the caller and loaded from their own lazy chunks. */
 import type { CommandLogEntry, CurveData, TriMeshData } from "../../types/blueprint";
 import type { DraftingAnnotation, LayoutSheet } from "../../viewport/drafting";
+import {DEFAULT_DIMENSION_STYLE,type DimensionStyle} from "../../viewport/dimensionStyle";
 import { clone, findOptString, uid } from "../sceneHelpers";
 
 /** A point as the command layer uses it: indexed by 0/1/2. */
@@ -51,6 +52,8 @@ export interface DraftingCommandContext {
 
   /* Drafting state. */
   hatchSpacingRef: { current: number };
+  readDimensionStyle?:()=>DimensionStyle|undefined;
+  showDimensionSettings?:()=>void;
   commandLayout: {
     write: (updater: (prev: LayoutSheet) => LayoutSheet) => void;
     show: (visible: boolean) => void;
@@ -119,7 +122,8 @@ export function executeDraftingCommand(
 
   const vecFrom = (p: Pt): Vec3 => ({ x: p[0], y: p[1], z: p[2] });
   const addAnnotation = (annotation: DraftingAnnotation): number => {
-    const next = [...annotationsRef.current, annotation];
+    const styled=annotation.kind.startsWith("dim_")?{...annotation,style:ctx.readDimensionStyle?.()??DEFAULT_DIMENSION_STYLE}:annotation;
+    const next = [...annotationsRef.current, styled];
     commit({ annotations: next });
     return next.length;
   };
@@ -159,6 +163,8 @@ export function executeDraftingCommand(
     log("result", `${label}: ${count} annotation(s) selected.`);
   };
 
+  if(name==="DimStyle"){ctx.showDimensionSettings?.();return true;}
+  if(name==="DimContinue"){log("info","DimContinue: pick reference points in the viewport; Enter, then place the common baseline.");return true;}
   if (name === "Dim" || name === "DimAligned" || name === "DimRotated") {
     const p1 = vec(["From", "Point1", "Base"], cursorPos);
     const p2 = vec(["To", "Point2"], [p1[0] + 10, p1[1], p1[2]]);
@@ -469,6 +475,7 @@ export function executeDraftingCommand(
   }
   if (name === "SelDim") {
     selectAnnotationKinds("SelDim", [
+      "dim_chain",
       "dim_linear",
       "dim_aligned",
       "dim_rotated",

@@ -11,7 +11,8 @@ export type Block = {
   w: number;
   h: number;
   text: string;
-  content?: "section" | "summary" | "structure" | "openings" | "image";
+  content?: "section" | "summary" | "structure" | "openings" | "image" | "dimension";
+  dimensionId?:string;
   plane?: { axis: "x" | "y" | "z"; position: number; flip: boolean };
   scale?: number;
   image?: string;
@@ -118,10 +119,12 @@ function validBlock(b: unknown) {
     record(b) &&
     typeof b.text === "string" &&
     (b.content === undefined ||
-      (["section", "summary", "structure", "openings", "image"].includes(
+      (["section", "summary", "structure", "openings", "image","dimension"].includes(
         String(b.content),
       ) &&
         typeof b.content === "string")) &&
+    (b.dimensionId===undefined||typeof b.dimensionId==="string") &&
+    (b.content!=="dimension"||typeof b.dimensionId==="string"&&b.dimensionId.length>0) &&
     (b.image === undefined ||
       (typeof b.image === "string" &&
         /^data:image\/(jpeg|png);base64,[a-zA-Z0-9+/]+=*$/.test(b.image))) &&

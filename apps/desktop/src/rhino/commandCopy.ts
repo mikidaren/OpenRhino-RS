@@ -287,6 +287,8 @@ export const COMMAND_COPY: readonly (readonly [name:string, summary:string, prom
   ["Osnap","Toggle object snaps","Osnap — toggle object snaps"],
   ["Gumball","Toggle the Gumball manipulation widget","Gumball — toggle the move/rotate/scale widget"],
   ["SetMaterial","Set a PBR material (color/opacity/roughness/metalness) on selected objects","SetMaterial options — enter r/g/b/opacity/roughness/metalness or press Enter/Space to accept"],
+  ["DimStyle","Set project dimension units, precision and paper sizes","Open dimension settings"],
+  ["DimContinue","Create adjacent dimensions sharing one baseline","Pick reference points, Enter to finish, then pick the common dimension line"],
   ["Dim","Create a linear dimension between two points","Dim options - From/To points and gap, or press Enter/Space to accept"],
   ["DimAligned","Create an aligned dimension parallel to two points","DimAligned options - From/To points and gap"],
   ["DimRotated","Create a rotated dimension at a given angle","DimRotated options - From/To points, Angle and gap"],

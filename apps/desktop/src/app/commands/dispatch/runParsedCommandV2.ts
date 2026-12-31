@@ -83,6 +83,7 @@ export interface RunParsedCommandV2Ports {
   exactAngle: ReturnType<typeof useExactAngleAppToolV2>;
   exactLine: Pick<ReturnType<typeof useExactLineAppToolV2>,"start">;
   exactSelectionCommand?: (name:string)=>boolean;
+  deleteSelectedAnnotations?:()=>boolean;
   exactOrganization?: ReturnType<typeof import("../../exactOrganizationV2").useExactOrganizationV2>;
   startProtectedSelection?: (name: import("../../protectedObjectPick").ProtectedObjectCommand) => void;
   setArraySession?: (session: InteractiveSessionState|null) => void;
@@ -187,6 +188,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     executeParsedBody,
   } = ports;
   if (ownsAiSession?.() === false) return;
+  if(parsed.spec.name==="Delete"&&!parsed.rawArgs.trim()&&!ownsAiSession&&ports.deleteSelectedAnnotations?.())return;
   const deferred=!queuedLine&&deferTypedLinePublication(ports,parsed,ownsAiSession);
   if(deferred)return deferred;
   if(needsExactSceneGuardV2(parsed.spec.name)){const refusal=exactSceneCommandRefusalV2(parsed.spec.name,parsed.rawArgs,{rhino:viewportInteractionProfile()==="rhino",activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:documentStore.getKernelReadProjectionV2?.()});

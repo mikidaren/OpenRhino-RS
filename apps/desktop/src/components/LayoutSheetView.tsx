@@ -8,7 +8,7 @@ import {
   buildSheetSvg,
   buildSheetDetailSvg,
 } from "../viewport/drafting";
-import type { DetailViewConfig, LayoutSheet, PaperSize } from "../viewport/drafting";
+import type { DetailViewConfig, DraftingAnnotation, LayoutSheet, PaperSize } from "../viewport/drafting";
 
 export interface LayoutSheetViewProps {
   open: boolean;
@@ -18,6 +18,7 @@ export interface LayoutSheetViewProps {
   sheet: LayoutSheet;
   meshes: TriMeshData[];
   curves: CurveData[];
+  annotations?:readonly DraftingAnnotation[];
   onSheetChange: (sheet: LayoutSheet) => void;
   onClose: () => void;
 }
@@ -72,16 +73,17 @@ function DetailPreview({
   sheet,
   index,
   meshes,
-  curves,
+  curves,annotations,
 }: {
   sheet: LayoutSheet;
   index: number;
   meshes: TriMeshData[];
   curves: CurveData[];
+  annotations:readonly DraftingAnnotation[];
 }) {
   const svg = useMemo(
-    () => buildSheetDetailSvg(sheet, index, meshes, curves),
-    [sheet, index, meshes, curves],
+    () => buildSheetDetailSvg(sheet, index, meshes, curves,annotations),
+    [sheet, index, meshes, curves,annotations],
   );
   return (
     <div
@@ -95,7 +97,7 @@ export default function LayoutSheetView({
   open,
   sheet,
   meshes,
-  curves,
+  curves,annotations=[],
   onSheetChange,
   onClose,
   source,
@@ -111,7 +113,7 @@ export default function LayoutSheetView({
   if (!open) return null;
   if (album ?? ("album" in sheet || !!source?.view)) {
     return (
-      <Studio source={source} sheet={sheet} write={onSheetChange} zh={zh} north={north}
+      <Studio source={source?{...source,annotations,dimensionStyle:sheet.dimensionStyle}:source} sheet={sheet} write={onSheetChange} zh={zh} north={north}
         close={onClose} legacy={() => setAlbum(false)} />
     );
   }
@@ -144,9 +146,9 @@ export default function LayoutSheetView({
   };
 
   const exportSvg = (): void =>
-    downloadFile(`${sheet.drawingNo || "layout"}.svg`, buildSheetSvg(sheet, meshes, curves), "image/svg+xml");
+    downloadFile(`${sheet.drawingNo || "layout"}.svg`, buildSheetSvg(sheet, meshes, curves,annotations), "image/svg+xml");
   const exportDxf = (): void =>
-    downloadFile(`${sheet.drawingNo || "layout"}.dxf`, buildSheetDxf(sheet, meshes, curves), "application/dxf");
+    downloadFile(`${sheet.drawingNo || "layout"}.dxf`, buildSheetDxf(sheet, meshes, curves,annotations), "application/dxf");
 
   return (
     <div
@@ -194,7 +196,7 @@ export default function LayoutSheetView({
           </button>
           <button type="button" style={buttonStyle} onClick={() => {
             setPrintProblem(false);
-            void printLayoutSvg(sheet.paperSize, buildSheetSvg(sheet, meshes, curves))
+            void printLayoutSvg(sheet.paperSize, buildSheetSvg(sheet, meshes, curves,annotations))
               .catch(() => setPrintProblem(true));
           }}>
             Print
@@ -355,7 +357,7 @@ export default function LayoutSheetView({
                       </button>
                     </div>
                     <div style={{ aspectRatio: `${paper.width} / ${paper.height}`, maxHeight: 320, width: "100%" }}>
-                      <DetailPreview sheet={sheet} index={index} meshes={meshes} curves={curves} />
+                      <DetailPreview sheet={sheet} index={index} meshes={meshes} curves={curves} annotations={annotations} />
                     </div>
                   </div>
                 ))}

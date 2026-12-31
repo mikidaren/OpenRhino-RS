@@ -51,6 +51,7 @@ import type { LayerState } from "../app/types";
 import { dotPt, isCPlaneState, type CPlaneState } from "../viewport/cplane";
 import { validBook } from "../sheets/model";
 import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
+import {sanitizeDimensionStyle,isDimensionChainGeometry} from "../viewport/dimensionStyle";
 import type { SceneLight, SceneLightKind } from "../viewport/lights";
 import type { SunStudyState } from "../rhino/sunStudy";
 import type { SavedLayerState } from "../rhino/layerStates";
@@ -497,6 +498,7 @@ function sanitizeCommentGroups(value: unknown): Tomo3DCommentGroup[] | undefined
 }
 
 const ANNOTATION_KINDS: ReadonlySet<string> = new Set([
+  "dim_chain",
   "dim_linear",
   "dim_aligned",
   "dim_rotated",
@@ -521,7 +523,7 @@ function sanitizeAnnotations(value: unknown): DraftingAnnotation[] | undefined {
     if (!isRecord(entry)) return [];
     const id = nonEmptyString(entry["id"]);
     const kind = entry["kind"];
-    if (!id || typeof kind !== "string" || !ANNOTATION_KINDS.has(kind)) return [];
+    if (!id || typeof kind !== "string" || !ANNOTATION_KINDS.has(kind) || (kind==="dim_chain"&&!isDimensionChainGeometry(entry))) return [];
     const clean = sanitizeGeneric(entry, new WeakSet());
     return isRecord(clean) ? [clean as unknown as DraftingAnnotation] : [];
   });
@@ -557,6 +559,7 @@ function sanitizeLayoutSheet(value: unknown): LayoutSheet | undefined {
         ? (paperRaw as LayoutSheet["paperSize"])
         : "A4",
     ...(validBook(value.album) ? { album: value.album } : {}),
+    ...(sanitizeDimensionStyle(value.dimensionStyle)?{dimensionStyle:sanitizeDimensionStyle(value.dimensionStyle)}:{}),
     project: sanitizeString(value["project"], "TOMO3D Project"),
     scale: sanitizeString(value["scale"], "1:100"),
     date: sanitizeString(value["date"], new Date().toISOString().slice(0, 10)),

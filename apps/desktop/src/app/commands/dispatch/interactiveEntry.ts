@@ -101,7 +101,8 @@ export function routeInteractiveEntry(ports: InteractiveEntryPorts, input: Inter
   const dotPick = name === "Dot" && !parsed.inMacro && (!options.Point || !options.Text?.trim());
   const rect3PtPick = name === "Rectangle" && !parsed.inMacro && /^_?3point$/i.test(parsed.rawArgs.trim());
   const arc3PtPick = name === "Arc" && !parsed.inMacro && /^_?startpoint\s+_?throughpoint$/i.test(parsed.rawArgs.trim());
-  if ((!parsed.hasExplicitArgs || polarPick || centerArcPick || dotPick || rect3PtPick || arc3PtPick) && isInteractiveViewportCommand(name)) {
+  const chainPick=name==="DimContinue"&&!parsed.inMacro&&(/^Direction=(Auto|Horizontal|Vertical|Aligned)$/i.test(parsed.rawArgs.trim())||!parsed.hasExplicitArgs);
+  if ((!parsed.hasExplicitArgs || polarPick || centerArcPick || dotPick || rect3PtPick || arc3PtPick || chainPick) && isInteractiveViewportCommand(name)) {
     // Lazy command modules can load across a controls change before any
     // picker exists to retire. Typed non-interactive commands are distinct.
     if(!isCurrentViewportGesture(toolGeneration)){

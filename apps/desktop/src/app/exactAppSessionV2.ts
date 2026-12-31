@@ -57,6 +57,8 @@ type Store = {
   readonly session: object;
   getKernelReadProjectionV2(): KernelReadProjectionV2 | undefined;
   bindKernelReadProjectionV2(id: string, adoption?: object): RawBinding | undefined;
+  canRedoNativeHistoryV2?():boolean;
+  expectNativeHistoryTravelV2?(direction:"undo"|"redo",lease:ExactAuthoringLeaseV2):(()=>void)|undefined;
 };
 type Owner = {
   documentId: string;
@@ -269,7 +271,11 @@ export function createExactAppSessionV2(
   function history(type:"undo"|"redo"){
     if(!locked())return false;
     const owner=active(),lease=current();
-    if(owner&&lease)void owner.controller.execute(lease,{type});
+    if(type==="redo"&&store.canRedoNativeHistoryV2?.()===false)return true;
+    if(owner&&lease){
+      const clear=store.expectNativeHistoryTravelV2?.(type,lease);
+      void owner.controller.execute(lease,{type}).finally(()=>clear?.());
+    }
     return true;
   }
   // A cold read alone is not a creation/edit receipt. Even the same public
