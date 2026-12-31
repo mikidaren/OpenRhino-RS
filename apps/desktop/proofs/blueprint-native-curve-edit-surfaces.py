@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -189,11 +190,13 @@ class Workbench:
     def no_mutation(self):
         assert not self.page.evaluate("nativeCalls.some(c=>['bake_blueprint_exact','execute'].includes(c.request.op))"),"Preview unexpectedly wrote a CAD edit"
 
-    def save(self,page=None):
+    def save(self,page=None,record_path=None):
         page=page or self.page
         with page.expect_download() as dl:
             command=page.locator(".command-bar__input");command.fill("Save");command.press("Enter")
-        return json.loads(Path(dl.value.path()).read_bytes())
+        data=Path(dl.value.path()).read_bytes()
+        if record_path is not None:record_path.write_bytes(data)
+        return json.loads(data)
 
     def preview_only_save(self):
         before=self.save();meta=before.get("projectMetadata",before)
@@ -260,16 +263,35 @@ class Workbench:
         before=self.save();bodies=project_bodies(before);assert len(bodies)==count and len(set(bodies))==count
         self.issue("Undo");self.count(0);undone=self.save()
         assert undone["kernelRevision"]==before["kernelRevision"]+1 and not project_bodies(undone)
-        self.issue("Redo");self.count(count);redone=self.save()
+        # Retain the actual user download before creating a second browser page;
+        # a cold-open transport failure must not lose the original checkpoint.
+        redone_path=self.out/"redo-native-before-cold.tomo3d.json"
+        self.issue("Redo");self.count(count);redone=self.save(record_path=redone_path)
         assert redone["kernelRevision"]==undone["kernelRevision"]+1 and project_bodies(redone)==bodies
         cold=self.browser.new_page(locale="zh-CN" if self.zh else "en-US",viewport={"width":1920,"height":1200},accept_downloads=True)
         cold_errors=[];cold.on("pageerror",lambda e:cold_errors.append(str(e)))
+        cold.set_default_timeout(120000);cold.add_init_script(OBSERVE)
         try:
-            cold.goto(self.url,wait_until="domcontentloaded")
-            cold.get_by_label("Open TOMO3D project").set_input_files({"name":self.out.name+"-cold.tomo3d.json","mimeType":"application/json","buffer":json.dumps(redone).encode()})
+            cold.goto(self.url,wait_until="domcontentloaded",timeout=120000)
+            # File-path upload preserves the exact browser download (including
+            # canonical metadata timestamps). No re-encoding or replacement.
+            cold.get_by_label("Open TOMO3D project").set_input_files(str(redone_path.resolve()),timeout=120000)
+            deadline=time.monotonic()+120
+            opened=None
+            while time.monotonic()<deadline:
+                opened=cold.evaluate("()=>nativeCalls.find(c=>c.request.op==='stage_open'&&c.reply.ok)")
+                if opened:break
+                time.sleep(.25)
+            assert opened and opened["request"]["archive"]==redone["kernelCheckpoint"] and opened["reply"]["revision"]==redone["kernelRevision"], "Native cold stage did not accept the actual saved archive"
             self.count(count,cold);saved=self.save(cold)
             assert saved["kernelRevision"]==redone["kernelRevision"] and project_bodies(saved)==bodies
+            old_history=json.loads(redone["kernelCheckpoint"]);new_history=json.loads(saved["kernelCheckpoint"])
+            for key in ("cursor","snapshots","edits","current"):
+                assert old_history[key]==new_history[key],key
+            cold_calls=cold.evaluate("nativeCalls")
+            assert not any(c["request"]["op"] in ("execute","bake_blueprint_exact") for c in cold_calls),"Cold read unexpectedly wrote a CAD edit"
             assert not cold_errors and not self.errors,(cold_errors,self.errors)
+            (self.out/"cold-native-receipts.json").write_text(json.dumps(cold_calls),encoding="utf-8")
             (self.out/"cold.tomo3d.json").write_text(json.dumps(saved,ensure_ascii=False),encoding="utf-8")
             cold.screenshot(path=str(self.out/"cold.png"))
         finally:cold.close()
@@ -327,7 +349,7 @@ def surface_case(w):
     for owner,pin in [("loft","curves"),("pipe","curve"),("rect","curve")]:w.wire("all","curves",owner,pin);w.eye(owner,True)
     r=w.build(5,[])
     assert len(meshes_for(r,"loft"))==1 and len(meshes_for(r,"pipe"))==2 and len(meshes_for(r,"rect"))==2
-    same_points(bounds(meshes_for(r,"loft")[0]["positions"]),[[.15,.23,.75],[4.15,2.63,2.]])
+    same_points(bounds(meshes_for(r,"loft")[0]["positions"]),[[.15,.23,.75],[4.15,2.63,2.]],tol=1e-6)  # native display float32; precise parameter/volume tests remain native
     for owner in ["pipe","rect"]:
         a,b=[bounds(m["positions"]) for m in meshes_for(r,owner)]
         same_points([[q[i]-p[i] for i in range(3)] for p,q in zip(a,b)],[[0,2.4,1.25],[0,2.4,1.25]])
