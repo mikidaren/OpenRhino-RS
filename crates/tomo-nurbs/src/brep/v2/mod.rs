@@ -20,6 +20,8 @@ pub mod circular_wall;
 pub mod surface_trace;
 mod surface_trim;
 pub mod spline_trim;
+mod spline_bernstein;
+mod spline_direction_support;
 mod circular_grid;
 mod cylinder_offset;
 pub mod extra_primitives;

@@ -2,6 +2,7 @@
 //! cutter. The control net is for proof only; the caller cuts the original
 //! spline at the returned parameters.
 use crate::{brep::v2::{measure::Iv, projection::Dyadic, session::session_batch_types::MAX_BATCH_WORK}, NurbsCurve};
+use crate::brep::v2::spline_bernstein::{add, div, fractions, mul, span, split, sub, weight_gauge, zero, Precision};
 use tomo_geom::Vec3;
 use std::{cell::OnceCell,sync::Arc};
 
@@ -20,56 +21,10 @@ pub(super) enum SplineLineError {
 
 use SplineLineError::{Invalid, Overlap, Unresolved};
 
-fn exact(a: Iv) -> bool { a.lo == a.hi }
-fn zero(a: Iv) -> bool { exact(a) && a.lo == 0. }
-
-fn add(a: Iv, b: Iv) -> Iv {
-    if zero(a) { return b; }
-    if zero(b) { return a; }
-    if exact(a) && exact(b) {
-        let sum = a.lo + b.lo;
-        let right = sum - a.lo;
-        if sum.is_finite() && (a.lo - (sum - right)) + (b.lo - right) == 0. {
-            return Iv::exact(sum);
-        }
-    }
-    a.plus(b)
-}
-fn sub(a: Iv, b: Iv) -> Iv { add(a,Iv { lo:-b.hi, hi:-b.lo }) }
-
-fn mul(a: Iv, b: Iv) -> Iv {
-    if zero(a) || zero(b) { return Iv::exact(0.); }
-    if exact(a) && exact(b) {
-        let product = a.lo * b.lo;
-        // An error-free product certificate needs room for all 106 bits;
-        // ordinary interval bounds still work below that exponent.
-        if product.abs() >= f64::MIN_POSITIVE * (1_u128 << 53) as f64
-            && product.is_finite() && a.lo.mul_add(b.lo,-product) == 0.
-        {
-            return Iv::exact(product);
-        }
-    }
-    let ends = [a.lo*b.lo,a.lo*b.hi,a.hi*b.lo,a.hi*b.hi];
-    if ends.iter().any(|v| v.is_nan()) { return Iv { lo:f64::NEG_INFINITY,hi:f64::INFINITY }; }
-    Iv {
-        lo:ends.into_iter().fold(f64::INFINITY,f64::min).next_down(),
-        hi:ends.into_iter().fold(f64::NEG_INFINITY,f64::max).next_up(),
-    }
+impl From<Precision> for SplineLineError {
+    fn from(_: Precision) -> Self { Unresolved }
 }
 
-fn div(a: Iv, b: Iv) -> Result<Iv,SplineLineError> {
-    if !(b.lo > 0. && b.hi.is_finite()) { return Err(Unresolved); }
-    if zero(a) { return Ok(a); }
-    if exact(a) && exact(b) {
-        let q=Iv::exact(a.lo/b.lo);
-        if b.lo.is_normal() && b.lo.to_bits() & ((1_u64<<52)-1)==0 && q.lo.is_normal() {
-            return Ok(q); // Scaling a binary64 by a power of two is exact here.
-        }
-        let recovered=mul(q,b);
-        if exact(recovered) && recovered.lo==a.lo { return Ok(q); }
-    }
-    a.deweight(b).map_err(|_| Unresolved)
-}
 fn bound(row: &[H], k: usize) -> Iv {
     row.iter().fold(Iv {lo:f64::INFINITY,hi:f64::NEG_INFINITY}, |a,p| Iv {
         lo:a.lo.min(p[k].lo), hi:a.hi.max(p[k].hi),
@@ -80,47 +35,6 @@ fn amplitude(a: Iv) -> f64 { a.lo.abs().max(a.hi.abs()) }
 fn near(residual: [Iv;2], tolerance: f64) -> bool {
     let square = |v| { let a=(amplitude(v)/tolerance).next_up(); (a*a).next_up() };
     (square(residual[0])+square(residual[1])).next_up() <= 1.
-}
-
-fn fractions(u: f64, a: f64, b: f64) -> Result<[Iv;2],SplineLineError> {
-    let range=|x,y|sub(Iv::exact(x),Iv::exact(y));
-    if u==a {return Ok([Iv::exact(0.),Iv::exact(1.)]);}
-    if u==b {return Ok([Iv::exact(1.),Iv::exact(0.)]);}
-    let width=range(b,a);
-    Ok([div(range(u,a),width)?,div(range(b,u),width)?])
-}
-fn blend(a: H,b: H,[t,s]: [Iv;2]) -> H {
-    if zero(t) { return a; }
-    if zero(s) { return b; }
-    std::array::from_fn(|k|add(mul(a[k],s),mul(b[k],t)))
-}
-
-/// De Boor blossom on [a repeated p-j, b repeated j] for each Bernstein
-/// coefficient; local residuals are formed before knot arithmetic.
-fn span(c: &NurbsCurve, i: usize, controls: &[H]) -> Result<Vec<H>,SplineLineError> {
-    let p=c.degree;
-    (0..=p).map(|j|{
-        let mut row=controls[i-p..=i].to_vec();
-        for r in 1..=p {
-            let t=c.knots[i+usize::from(r>p-j)];
-            for k in (r..=p).rev() {
-                let at=i-p+k;
-                row[k]=blend(row[k-1],row[k],fractions(t,c.knots[at],c.knots[at+p-r+1])?);
-            }
-        }
-        Ok(row[p])
-    }).collect()
-}
-
-fn split(mut row: Vec<H>, fraction: [Iv;2]) -> (Vec<H>,Vec<H>) {
-    let mut left=vec![row[0]];
-    let mut right=vec![row[row.len()-1]];
-    for n in (1..row.len()).rev() {
-        for i in 0..n { row[i]=blend(row[i],row[i+1],fraction); }
-        left.push(row[0]);right.push(row[n-1]);
-    }
-    right.reverse();
-    (left,right)
 }
 
 /// Upper bound on sign variations for any coefficients in the interval net.
@@ -340,7 +254,7 @@ pub(super) fn spline_line_events(
     // Longitudinal distance already follows the cutter direction.
     let ratios=[div(delta[axes[0]],length)?,div(delta[axes[1]],length)?];
     let largest=c.control_points.iter().map(|p|p.weight).fold(0.,f64::max);
-    let gauge=Iv::exact(f64::from_bits(largest.to_bits() & (0x7ff_u64<<52)).max(f64::MIN_POSITIVE));
+    let gauge=Iv::exact(weight_gauge(largest));
     let controls=c.control_points.iter().map(|p|{
         let x=xyz(p.pos);
         let rel:[Iv;3]=std::array::from_fn(|k|sub(Iv::exact(x[k]),Iv::exact(a[k])));
@@ -353,7 +267,7 @@ pub(super) fn spline_line_events(
     for i in c.degree..c.control_points.len() {
         let (a,b)=(c.knots[i],c.knots[i+1]);
         if a==b {continue;}
-        let row=span(c,i,&controls)?;
+        let row=span(c,i,&controls[i-c.degree..=i])?;
         let size=|k|amplitude(bound(&row,k));
         let primary=usize::from(size(1)>size(0));
         if c.degree==2 {
