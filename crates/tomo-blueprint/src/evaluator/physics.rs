@@ -375,21 +375,14 @@ impl Evaluator<'_> {
                     match indices.as_slice() {
                         &[a, b, c] if a != b && b != c && c != a => triangles.push([a, b, c]),
                         &[a, b, c, d]
-                            if !pressure
-                                && a != b
-                                && a != c
-                                && a != d
-                                && b != c
-                                && b != d
-                                && c != d =>
+                            if a != b && a != c && a != d && b != c && b != d && c != d =>
                         {
                             triangles.extend([[a, b, c], [a, c, d]]);
                         }
                         _ => {
                             return Err(format!(
-                                "face {:?} needs {} distinct particle indices",
-                                face.path,
-                                if pressure { "three" } else { "three or four" }
+                                "face {:?} needs three or four distinct particle indices",
+                                face.path
                             ))
                         }
                     }

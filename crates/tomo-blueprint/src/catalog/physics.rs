@@ -70,7 +70,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![input("faces", FloatTree, Some(PinValue::FloatTree(Vec::new()))), input("tension", Float, f(1.))],
             vec![output("goals", PhysicsGoals, empty_goals())]),
         spec("physics.pressure", "Mesh Pressure", Math, true,
-            "Apply signed pressure to a closed, consistently wound triangle shell. Positive pressure expands, negative contracts. Combine with anchors and springs or area tension; this is form finding, not structural certification.",
+            "Apply signed pressure to a closed, consistently wound triangle or quad mesh. Quads split along the first-to-third diagonal, including nonplanar quads. Positive pressure expands, negative contracts. Combine with anchors and springs or area tension; this is form finding, not structural certification.",
             vec![input("faces", FloatTree, Some(PinValue::FloatTree(Vec::new()))), input("pressure", Float, f(1.))],
             vec![output("goals", PhysicsGoals, empty_goals())]),
         spec("physics.merge_goals", "Merge Physics Goals", Math, true,

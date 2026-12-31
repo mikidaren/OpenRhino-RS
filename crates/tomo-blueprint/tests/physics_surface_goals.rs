@@ -398,3 +398,192 @@ fn saved_quad_membrane_graph_feeds_native_marker_preview() {
     assert_eq!(preview.bodies.len(), 4);
     assert!(preview.bodies[3].placement.frame().origin.z > tetra_points[3].z);
 }
+
+#[test]
+fn closed_quad_box_pressure_graph_expands_and_contracts_without_manual_triangulation() {
+    use tomo_blueprint::evaluator::brep_v2_bridge::{evaluate_exact_preview_batch, ExactOutputPin};
+    use tomo_blueprint::types::TreeBranch;
+    use tomo_blueprint::{BlueprintGraph, NodeInstance, PinValue as V, Wire};
+    use tomo_nurbs::brep::v2::BodyId;
+
+    let points = vec![
+        p(0., 0., 0.),
+        p(1., 0., 0.),
+        p(1., 1., 0.),
+        p(0., 1., 0.),
+        p(0., 0., 1.),
+        p(1., 0., 1.),
+        p(1., 1., 1.),
+        p(0., 1., 1.),
+    ];
+    let quads = [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ];
+    let faces: Vec<_> = quads
+        .iter()
+        .enumerate()
+        .map(|(i, q)| TreeBranch {
+            path: vec![9, i as i32],
+            items: q.iter().map(|&j| j as f64).collect(),
+        })
+        .collect();
+    // Brace the four-sided frames against shear: an unbraced edge-only
+    // cube is a folding mechanism, not a pressure-stable elastic shell.
+    let edges = [
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 0],
+        [4, 5],
+        [5, 6],
+        [6, 7],
+        [7, 4],
+        [0, 4],
+        [1, 5],
+        [2, 6],
+        [3, 7],
+        [0, 2],
+        [4, 6],
+        [0, 5],
+        [1, 6],
+        [2, 7],
+        [3, 4],
+    ];
+    let make = |id: &str, kind: &str, params: Vec<(&str, V)>| NodeInstance {
+        id: id.into(),
+        kind: kind.into(),
+        position: [0., 0.],
+        label: None,
+        params: params.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+    };
+    let link = |a: &str, from: &str, b: &str, to: &str| Wire {
+        id: format!("{a}:{from}-{b}:{to}"),
+        from_node: a.into(),
+        from_pin: from.into(),
+        to_node: b.into(),
+        to_pin: to.into(),
+    };
+    let mut graph = BlueprintGraph {
+        version: "1".into(),
+        name: "Quad box pressure".into(),
+        description: String::new(),
+        nodes: vec![
+            make(
+                "anchors",
+                "physics.anchor",
+                vec![("indices", V::FloatList(vec![0., 1., 2., 3.]))],
+            ),
+            make(
+                "springs",
+                "physics.spring",
+                vec![
+                    (
+                        "a",
+                        V::FloatList(edges.iter().map(|e| e[0] as f64).collect()),
+                    ),
+                    (
+                        "b",
+                        V::FloatList(edges.iter().map(|e| e[1] as f64).collect()),
+                    ),
+                    ("stiffness", V::Float(30.)),
+                ],
+            ),
+            make(
+                "pressure",
+                "physics.pressure",
+                vec![
+                    ("faces", V::FloatTree(faces.clone())),
+                    ("pressure", V::Float(0.5)),
+                ],
+            ),
+            make("merge", "physics.merge_goals", vec![]),
+            make(
+                "solve",
+                "physics.solve",
+                vec![
+                    ("points", V::Vec3List(points.clone())),
+                    ("max_iterations", V::Int(1500)),
+                ],
+            ),
+            make("markers", "solid.sphere", vec![("radius", V::Float(0.05))]),
+        ],
+        wires: vec![
+            link("anchors", "goals", "merge", "a"),
+            link("springs", "goals", "merge", "b"),
+            link("pressure", "goals", "merge", "c"),
+            link("merge", "goals", "solve", "goals"),
+            link("solve", "points", "markers", "center"),
+        ],
+    };
+    let pins = [ExactOutputPin {
+        node: "markers".into(),
+        port: "geometry".into(),
+        body: BodyId("markers".into()),
+    }];
+    let volume = |ps: &[Vec3]| {
+        quads
+            .iter()
+            .flat_map(|&[a, b, c, d]| [[a, b, c], [a, c, d]])
+            .map(|[a, b, c]| ps[a].dot(ps[b].cross(ps[c])) / 6.)
+            .sum::<f64>()
+    };
+    assert!((volume(&points) - 1.).abs() < 1e-12);
+    for pressure in [-0.5, 0.5] {
+        graph.nodes[2]
+            .params
+            .insert("pressure".into(), V::Float(pressure));
+        let saved = serde_json::from_str(&serde_json::to_string(&graph).unwrap()).unwrap();
+        let preview = evaluate_exact_preview_batch(&saved, &pins).unwrap();
+        assert!(preview.diagnostics.is_empty(), "{:?}", preview.diagnostics);
+        let solved: Vec<_> = preview
+            .bodies
+            .iter()
+            .map(|body| body.placement.frame().origin)
+            .collect();
+        assert_eq!(solved.len(), 8);
+        assert_eq!(solved[..4], points[..4]);
+        // Independent native solve uses the explicit reference splitting.
+        // Graph output must reproduce it, including equilibrium, rather than
+        // merely displaying a finite intermediate geometry.
+        let mut reference: Vec<_> = (0..4).map(anchor).collect();
+        reference.extend(edges.iter().map(|&particles| G::Spring {
+            particles,
+            rest_length: None,
+            stiffness: 30.,
+        }));
+        reference.push(G::Pressure {
+            triangles: quads
+                .iter()
+                .flat_map(|&[a, b, c, d]| [[a, b, c], [a, c, d]])
+                .collect(),
+            pressure,
+        });
+        let equilibrium = run(&points, &reference);
+        assert_eq!(solved, equilibrium.positions);
+        let v = volume(&solved);
+        assert!(
+            (v - 1.) * pressure > 0. && (v - 1.).abs() < 0.2,
+            "pressure={pressure}: volume={v}"
+        );
+        println!(
+            "quad shell pressure={pressure}: volume={v:.9}, iterations={}, residual={:.9}",
+            equilibrium.iterations, equilibrium.max_free_force
+        );
+    }
+    let mut open = faces;
+    open.pop();
+    graph.nodes[2]
+        .params
+        .insert("faces".into(), V::FloatTree(open));
+    let preview = evaluate_exact_preview_batch(&graph, &pins).unwrap();
+    assert!(preview.bodies.is_empty());
+    assert!(preview
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("closed mesh shell")));
+}

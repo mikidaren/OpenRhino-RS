@@ -128,7 +128,7 @@ pub enum SolveError {
     InvalidTolerance,
     #[error("invalid physics goal at index {0}")]
     InvalidGoal(usize),
-    #[error("pressure goal {0} needs a nonzero closed triangle shell with consistent winding and valid particle indices")]
+    #[error("pressure goal {0} needs a nonzero closed mesh shell with consistent winding and valid particle indices")]
     InvalidPressureShell(usize),
     #[error("particle {0} has conflicting anchor targets")]
     ConflictingAnchors(usize),
