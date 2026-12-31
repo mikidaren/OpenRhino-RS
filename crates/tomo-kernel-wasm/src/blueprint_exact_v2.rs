@@ -12,8 +12,6 @@ use tomo_nurbs::brep::v2::{
 };
 
 pub(crate) const MAX_BLUEPRINT_BYTES: usize = 4 * 1024 * 1024;
-const MAX_NODES: usize = 4096;
-const MAX_WIRES: usize = 16_384;
 const MAX_OUTPUTS: usize = tomo_blueprint::evaluator::brep_v2_bridge::MAX_EXACT_BLUEPRINT_BODIES;
 
 #[derive(Deserialize)]
@@ -46,9 +44,8 @@ fn decode(raw: &str) -> Result<Input, String> {
         return Err("Exact Blueprint request exceeds 4 MiB.".into());
     }
     let p: Input = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-    if p.graph.nodes.len() > MAX_NODES || p.graph.wires.len() > MAX_WIRES {
-        return Err("Exact Blueprint graph exceeds its node/wire budget.".into());
-    }
+    // The raw transport bound and per-output dependency checks already limit
+    // resources. A valid graph is not refused just for its node or wire count.
     if !(1..=MAX_OUTPUTS).contains(&p.outputs.len())
         || p.outputs
             .iter()
