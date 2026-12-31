@@ -205,7 +205,9 @@ export default function CommandBar({
 
   const [value, setValue] = useState("");
   const valueRef = useRef("");
-  const setDraft = (next: string) => {
+  const completedRef = useRef<RhinoCommandSpec>();
+  const setDraft = (next: string, completion?: RhinoCommandSpec) => {
+    completedRef.current = completion;
     valueRef.current = next;
     setValue(next);
   };
@@ -372,6 +374,10 @@ export default function CommandBar({
     dispatchCommandLineWithFocus(cmd,()=>inputRef.current?.focus(),onExecuteRaw);
   };
 
+  const runInvocation = (raw: string, ranked: readonly RhinoCommandSpec[], picked?: RhinoCommandSpec) => {
+    run(resolveFastAutocompleteCommand(raw, ranked, customAliases, catalog, picked));
+  };
+
   const submitInteractive = (raw: string) => {
     if (!onInteractiveText) return false;
     setTypedHistory((h) => (raw.trim() ? [raw.trim(), ...h.filter((x) => x !== raw.trim())].slice(0, 50) : h));
@@ -434,8 +440,9 @@ export default function CommandBar({
       : !dismissed && !/\s/.test(text) && !text.includes(";")
         ? computeSuggestions(text)
         : [];
-    const picked = showSuggestions && safeHighlight >= 0 && text === firstToken ? suggestions[safeHighlight] : undefined;
-    run(picked?.name ?? resolveFastAutocompleteCommand(text, dismissed ? [] : liveSuggestions, customAliases, catalog));
+    const picked = completedRef.current ??
+      (showSuggestions && safeHighlight >= 0 && text === firstToken ? suggestions[safeHighlight] : undefined);
+    runInvocation(text, dismissed ? [] : liveSuggestions, picked);
   };
 
   const pencilEscapeHeld=useRef(false);
@@ -510,7 +517,7 @@ export default function CommandBar({
     if (valueRef.current.trim() && suggestions.length > 0) {
       const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
       if (picked) {
-        setDraft(picked.name);
+        setDraft(picked.name, picked);
         setHistoryIndex(null);
         setHighlight(-1);
         setDismissed(true);
@@ -601,7 +608,7 @@ export default function CommandBar({
       e.preventDefault();
       const top = suggestions[0];
       if (top) {
-        setDraft(top.name);
+        setDraft(top.name, top);
         setHistoryIndex(null);
         setHighlight(-1);
         setDismissed(true);
@@ -1087,7 +1094,7 @@ export default function CommandBar({
                   onMouseDown={(e) => {
                     e.preventDefault();
                   }}
-                  onClick={() => run(spec.name)}
+                  onClick={() => runInvocation(spec.name, [], spec)}
                 >
                   <span className="command-suggest-item__name">
                     {highlightedName(spec.name, firstToken)}
