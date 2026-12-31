@@ -254,12 +254,30 @@ fn is_single_natural_line_sheet(body: &BrepBodyV2) -> bool {
         && body.coedges.iter().all(|c| matches!(c.pcurve, PCurve2D::Line { .. }))
 }
 
+// Check the indexing preconditions of the deserializable surface record
+// without restricting knot styles, rational weights, or the sampling density.
+fn check_surface_layout(surface: &NurbsSurface) -> R<()> {
+    if surface.num_u.checked_mul(surface.num_v) != Some(surface.control_points.len()) {
+        return Err(invalid("surface", "control point count does not match the grid"));
+    }
+    for (count, degree, knot_count) in [
+        (surface.num_u, surface.degree_u, surface.knots_u.len()),
+        (surface.num_v, surface.degree_v, surface.knots_v.len()),
+    ] {
+        if degree >= count || count.checked_add(degree).and_then(|n| n.checked_add(1)) != Some(knot_count) {
+            return Err(invalid("surface", "knot count or degree does not match the control grid"));
+        }
+    }
+    Ok(())
+}
+
 /// Shared builder producing a valid topological 4-edge NURBS sheet B-Rep.
 pub fn build_exact_nurbs_sheet_body(
     id: BodyId,
     surface: NurbsSurface,
     reversed: bool,
 ) -> R<BrepBodyV2> {
+    check_surface_layout(&surface)?;
     let (u0, u1) = surface.domain_u();
     let (v0, v1) = surface.domain_v();
     if !(u1 > u0) || !(v1 > v0) {
@@ -417,10 +435,16 @@ pub fn certificate(body: &BrepBodyV2) -> R<()> {
             reason: "extra NURBS sheet requires 1 face and 4 boundary edges".into(),
         });
     }
+    for face in &body.faces {
+        if let Surface3D::NurbsSurface { surface } = &face.surface {
+            check_surface_layout(surface)?;
+        }
+    }
     Ok(())
 }
 
 pub fn display(body: &BrepBodyV2, tol: f64) -> R<BodyDisplay> {
+    certificate(body)?;
     let shell_id = body
         .shells
         .first()

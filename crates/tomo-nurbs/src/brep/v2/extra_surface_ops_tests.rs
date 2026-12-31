@@ -426,3 +426,70 @@ fn flip_natural_loft_reverses_every_directed_use_without_changing_the_native_mas
     exec_json(&mut cold,json!({"type":"undo"}));assert_eq!(body_of(&cold,id),flipped);
     exec_json(&mut cold,flip);assert_eq!(body_of(&cold,id),old);
 }
+
+#[test]
+fn extra_sheet_rejects_inconsistent_index_layout_before_import_or_display() {
+    use super::{extra_surface_ops::{build_exact_nurbs_sheet_body, display}, validate::validate, BrepV2Error, Surface3D};
+
+    let mut session = KernelSessionV2::new("extra-sheet-layout").unwrap();
+    let before = session.export_checkpoint_json().unwrap();
+    let mut authoring = KernelSessionV2::new("extra-sheet-control").unwrap();
+    exec_json(&mut authoring, json!({
+        "type": "extra_surface_op", "output_prefix": "layout",
+        "op": {"op":"cut_plane", "origin":{"x":0,"y":0,"z":0},
+               "normal":{"x":0,"y":0,"z":1}, "size":2}
+    }));
+    let sheet = body_of(&authoring, "layout_1");
+    for failure in 0..4 {
+        let mut body = sheet.clone();
+        let Surface3D::NurbsSurface { surface } = &mut body.faces[0].surface else { unreachable!() };
+        match failure {
+            0 => { surface.control_points.pop(); }
+            1 => { surface.knots_u.truncate(2); }
+            2 => { surface.knots_v.truncate(2); }
+            _ => { surface.degree_u = surface.num_u; }
+        }
+        let rejected = |error| matches!(error, BrepV2Error::InvalidParameter { field: "surface", .. });
+        let malformed_surface = surface.clone();
+        let body: BrepBodyV2 = serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
+        assert!(rejected(validate(&body, 1e-9).unwrap_err()));
+        assert!(rejected(build_exact_nurbs_sheet_body(body.id.clone(), malformed_surface, false).unwrap_err()));
+        assert!(rejected(display(&body, 0.01).unwrap_err()));
+        assert!(rejected(tessellate(&body, 0.01).unwrap_err()));
+        assert!(session.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body }]).is_err());
+        assert_eq!(session.export_checkpoint_json().unwrap(), before);
+    }
+    assert_valid_nurbs_sheet(&sheet);
+    let id = EntityIdV2(sheet.id.0.clone());
+    session.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: sheet.clone() }]).unwrap();
+    let cold = KernelSessionV2::import_checkpoint_json("extra-sheet-cold", &session.export_checkpoint_json().unwrap()).unwrap();
+    assert_eq!(cold.body(&id).unwrap(), &sheet);
+}
+
+#[test]
+fn extra_sheet_layout_preserves_unclamped_rational_periodicity() {
+    use super::{extra_surface_ops::build_exact_nurbs_sheet_body, validate::validate, BodyId};
+    use crate::{ControlPoint, NurbsSurface};
+    use tomo_geom::Vec3;
+
+    let ring = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.), (1., 0.), (0., 1.)];
+    let poles = ring.into_iter().enumerate().flat_map(|(i, (x, y))| {
+        [0., 1.].map(|z| ControlPoint {
+            pos: Vec3::new(x, y, z),
+            weight: if i % 2 == 0 { 1. } else { 0.875 },
+        })
+    }).collect();
+    let surface = NurbsSurface::new(2, 1, (0..9).map(f64::from).collect(),
+        vec![0., 0., 1., 1.], 6, 2, poles).unwrap();
+    assert_eq!(surface.evaluate(2., 0.5), surface.evaluate(6., 0.5));
+    let id = BodyId("unclamped-rational-layout".into());
+    let body = build_exact_nurbs_sheet_body(id.clone(), surface, false).unwrap();
+    validate(&body, 1e-9).unwrap();
+    let view = tessellate(&body, 0.01).unwrap();
+    assert!(!view.mesh.indices.is_empty());
+    assert_eq!(view.edge_segment_ids.len(), 64);
+    let mut s = KernelSessionV2::new("periodic-layout").unwrap();
+    s.import_entities_atomic_at(0, vec![KernelEntityV2::Body { body: body.clone() }]).unwrap();
+    let cold = KernelSessionV2::import_checkpoint_json("periodic-layout-cold", &s.export_checkpoint_json().unwrap()).unwrap();
+    assert_eq!(cold.body(&EntityIdV2(id.0)).unwrap(), &body);
+}

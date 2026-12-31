@@ -264,7 +264,6 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         return super::extra_primitives::display(body, tol);
     }
     if super::extra_surface_ops::candidate(body) {
-        super::extra_surface_ops::certificate(body)?;
         return super::extra_surface_ops::display(body, tol);
     }
     if super::rounded_corner_band::candidate(body) {
