@@ -11,6 +11,7 @@ import { setViewportInteractionProfile, viewportInteractionProfile } from "../rh
 import { KernelReadDisplay, type KernelViewportV2Binding } from "./kernelReadDisplay";
 import { frontContextHit, type FrontHit } from "./frontContextHit";
 import { PointerOwner } from "./pointerOwner";
+import { createRhinoElevatorLock } from "./rhinoPointModifiers";
 import { bindViewportPointerFlow } from "./useViewportPointerFlow";
 import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
 
@@ -24,7 +25,7 @@ afterEach(() => {
 
 /** Exercise the real native listener installation and event phases without a WebGL context.
  * Pointer-up bubbles to the window with the originating canvas as its target. */
-function fixture() {
+function fixture(lineElevatorTest=false) {
   const events = Object.assign(new EventTarget(), { navigator: {platform:"Win32"}, clearTimeout });
   class ViewportNode extends EventTarget {
     contains(target:unknown){return target===this;}
@@ -56,13 +57,20 @@ function fixture() {
   const onExactMarquee = vi.fn();
   const sessionRef: PointerFlowHost["sessionRef"] = ref(null);
   let altSuspended=false;
+  const elevator=createRhinoElevatorLock();
+  const scope=(pane:import("../types/blueprint").CameraPreset)=>sessionRef.current?{
+    session:sessionRef.current,pane,plane:WORLD_TOP_CPLANE,revision:0,layout:"single" as const,
+  }:undefined;
+  const lock=(pane:import("../types/blueprint").CameraPreset)=>lineElevatorTest?elevator.active(scope(pane)):undefined;
+
   const host = {
     interactionProfileRef:{get current(){return viewportInteractionProfile();}},
     setRhinoAlt(next:boolean){const changed=altSuspended!==next;altSuspended=next;return changed;},
     osnapSuspended:()=>altSuspended,
     activeRhinoDirection:()=>undefined,recordRhinoDirectionSample:()=>undefined,clearRhinoDirection:vi.fn(),toggleRhinoDirection:()=>false,
-    activeRhinoElevator:()=>undefined,beginRhinoElevator:()=>false,clearRhinoElevator:()=>false,
-    commitRhinoElevatorDistance:()=>false,hasActiveRhinoElevator:()=>false,
+    activeRhinoElevator:lock,beginRhinoElevator:vi.fn((pane:import("../types/blueprint").CameraPreset,base:[number,number,number],temporary?:boolean)=>lineElevatorTest&&elevator.begin(scope(pane),base,temporary)),
+    clearRhinoElevator:()=>lineElevatorTest&&elevator.clear(),
+    commitRhinoElevatorDistance:()=>false,hasActiveRhinoElevator:()=>lineElevatorTest&&!!elevator.current(scope),
     referenceInputs:ref({documentRevision:0}),
     canvasWrapRef:ref(wrap), activePaneRef:ref("top" as const), paneAtClient:vi.fn<()=>"top"|"front">(()=>"top"),
     panesRef:ref(new Map([["top" as const,pane]])), rendererRef:ref({domElement:wrap}),
@@ -82,8 +90,14 @@ function fixture() {
     cancelGumballNumericInput:vi.fn(),canPaintOnlyMarquee:()=>false,isDomOnlyMarqueeMove:()=>false,
     lastHoverPickRef:ref(null),setHoverSnap:vi.fn(),setHoverScreen:vi.fn(),orbitingRef:ref(false),
     axisLock:ref(null),sketchPullRef:ref(null),referenceScope:()=>undefined, setReferenceCue:vi.fn(),setInferredAxis:vi.fn(),
-    smartTrack:{clearTracking:vi.fn()}, hoverGripMeshRef:ref(null),
-    computeInteractivePoint:vi.fn(()=>({point:[.2,0,0] as [number,number,number],snap:null})),cacheHoverPick:vi.fn(),
+    smartTrack:{clearTracking:vi.fn(),registerHovered:vi.fn(),removePoint:vi.fn()}, hoverGripMeshRef:ref(null),
+    computeInteractivePoint:vi.fn((_x?:number,_y?:number,preset:import("../types/blueprint").CameraPreset="top")=>{
+      const active=lock(preset);
+      // Actual elevator resolution with an off-axis height snap, against
+      // the real event-driven modifier state; ordinary pick is the fixture.
+      const point=active?.resolve(new THREE.Ray(new THREE.Vector3(0,0,10),new THREE.Vector3(0,0,-1)),0,[8,9,4]);
+      return {point:point??[.2,0,0] as [number,number,number],snap:null};
+    }),cacheHoverPick:vi.fn(),
     clearPickMarker:vi.fn(),emitCursorMove:vi.fn(),computeMarqueeSelection:()=>[], computeMarqueeCurveSelection:()=>[],
     modelRayAt:(x:number,y:number)=>{
       const ray=new THREE.Raycaster();
@@ -820,4 +834,38 @@ it("native control grips use plain, Shift and Ctrl clicks, physical marquee and 
   expect(cancel).toHaveBeenCalledTimes(2);expect(finish).toHaveBeenCalledTimes(1);
   expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
   expect(f.onExactMarquee).not.toHaveBeenCalled();
+});
+
+it("Rhino Line Ctrl is momentary after the first point, with matching hover and click and release",()=>{
+  const f=fixture(true),pick=vi.fn();
+  Object.assign(f.callbacks,{onViewportPickPoint:pick});
+  f.element.focus();
+  const first={commandName:"Line",stepIndex:0,prompt:"first",options:{},pickedPoints:[] as [number,number,number][],
+    pickConstraint:{kind:"cplane" as const},canFinishWithEnter:false,selectedTargetIds:[]};
+  const key=(type:string)=>f.events.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),
+    {key:"Control",code:"ControlLeft",ctrlKey:type==="keydown",repeat:false,altKey:false,shiftKey:false,metaKey:false,getModifierState:()=>false}));
+  f.host.sessionRef.current=first;
+  key("keydown");expect(f.host.beginRhinoElevator).not.toHaveBeenCalled();key("keyup");
+  f.event("pointerdown");f.event("pointerup");expect(pick).toHaveBeenCalledTimes(1);
+  f.host.sessionRef.current={...first,stepIndex:1,pickedPoints:[[1,2,0]]};
+  f.event("pointermove",{buttons:0});
+  key("keydown");
+  expect(f.host.beginRhinoElevator).toHaveBeenLastCalledWith("top",[1,2,0],true);
+  expect(f.callbacks.onViewportHoverPoint).toHaveBeenLastCalledWith([1,2,4],null);
+  key("keyup");expect(f.callbacks.onViewportHoverPoint).toHaveBeenLastCalledWith([.2,0,0],null);
+  f.event("pointermove",{buttons:0,ctrlKey:true});
+  expect(f.callbacks.onViewportHoverPoint).toHaveBeenLastCalledWith([1,2,4],null);
+  f.event("pointerdown",{ctrlKey:true});f.event("pointerup",{ctrlKey:true});
+  expect(pick).toHaveBeenCalledTimes(2);expect(pick.mock.calls[1]![0]).toEqual([1,2,4]);
+  key("keyup");
+  expect(f.host.hasActiveRhinoElevator()).toBe(false);
+  // The release modifier is authoritative even if Ctrl was held at press.
+  f.event("pointerdown",{ctrlKey:true});
+  key("keyup");f.event("pointerup",{ctrlKey:false});
+  expect(pick.mock.calls[2]![0]).toEqual([.2,0,0]);
+  setViewportInteractionProfile("sketchup");
+  f.host.sessionRef.current={...first,stepIndex:1,pickedPoints:[[1,2,0]],sketchPencil:true};
+  f.host.beginRhinoElevator.mockClear();
+  f.event("pointermove",{buttons:0,ctrlKey:true});
+  expect(f.host.beginRhinoElevator).not.toHaveBeenCalled();
 });

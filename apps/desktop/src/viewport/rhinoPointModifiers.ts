@@ -70,9 +70,9 @@ export function createRhinoDirectionLock(){
   };
 }
 
-function canUseElevator(scope:DirectionScope):boolean {
+function canUseElevator(scope:DirectionScope,temporary=false):boolean {
   const s=scope.session;
-  return (scope.pane==="perspective"||scope.pane==="isometric") &&
+  return (temporary||scope.pane==="perspective"||scope.pane==="isometric") &&
     s.pickConstraint.kind==="cplane" &&
     s.options.__selecting!=="Yes" &&
     !s.sketchPencil && !s.facePlane && !s.exactTransformPostSelect;
@@ -85,7 +85,7 @@ export type ViewportElevatorHandle = {
 };
 
 export function createRhinoElevatorLock(){
-  let stored:{scope:DirectionScope;base:Pt;axis:Pt}|undefined;
+  let stored:{scope:DirectionScope;base:Pt;axis:Pt;temporary:boolean}|undefined;
   const clear=()=>{const had=!!stored;stored=undefined;return had;};
   const makeActive=(base:Pt,axis:Pt)=>({
     base:[...base] as Pt,
@@ -104,7 +104,7 @@ export function createRhinoElevatorLock(){
   });
   const active=(scope:DirectionScope|undefined)=>{
     if(!stored)return;
-    if(!scope||!sameDirectionScope(stored.scope,scope)||!canUseElevator(scope)||!stored.base.every(Number.isFinite)){
+    if(!scope||!sameDirectionScope(stored.scope,scope)||!canUseElevator(scope,stored.temporary)||!stored.base.every(Number.isFinite)){
       stored=undefined;return;
     }
     return makeActive(stored.base,stored.axis);
@@ -112,7 +112,7 @@ export function createRhinoElevatorLock(){
   const current=(resolveScope:(pane:CameraPreset)=>DirectionScope|undefined)=>{
     if(!stored)return;
     const live=resolveScope(stored.scope.pane);
-    if(!live||!sameDirectionScope(stored.scope,live)||!canUseElevator(live)||!stored.base.every(Number.isFinite)){
+    if(!live||!sameDirectionScope(stored.scope,live)||!canUseElevator(live,stored.temporary)||!stored.base.every(Number.isFinite)){
       stored=undefined;return;
     }
     return {scope:live,...makeActive(stored.base,stored.axis)};
@@ -120,9 +120,9 @@ export function createRhinoElevatorLock(){
   return {
     clear,active,current,
     pane:():CameraPreset|undefined=>stored?.scope.pane,
-    begin(scope:DirectionScope|undefined,base:Pt) {
-      if(!scope||!canUseElevator(scope)||!base.every(Number.isFinite))return false;
-      stored={scope,base:[...base],axis:cplaneZAxis(scope.plane)};
+    begin(scope:DirectionScope|undefined,base:Pt,temporary=false) {
+      if(!scope||!canUseElevator(scope,temporary)||!base.every(Number.isFinite))return false;
+      stored={scope,base:[...base],axis:cplaneZAxis(scope.plane),temporary};
       return true;
     },
   };

@@ -322,7 +322,9 @@ export function createPointerRelease(
               !validAxisPreview(points[points.length - 1]!, computed.point, axis)) return;
           const rect = wrap.getBoundingClientRect();
           const inElevator = !!activeRhinoElevator(down.pane);
-          if (!inElevator && (e.ctrlKey || e.metaKey || down.ctrlKey || down.selectionCtrlKey) && !e.altKey && !e.shiftKey &&
+          const momentaryLine = down.interactionProfile==="rhino" && currentPointSession?.commandName==="Line" &&
+            currentPointSession.pickedPoints.length===1 && !currentPointSession.sketchPencil;
+          if (!inElevator && !momentaryLine && (e.ctrlKey || e.metaKey || down.ctrlKey || down.selectionCtrlKey) && !e.altKey && !e.shiftKey &&
               beginRhinoElevator(down.pane, computed.point)) {
             onElevatorBegin?.(down.pane);
             setHoverScreen({ x: pickX - rect.left, y: pickY - rect.top });

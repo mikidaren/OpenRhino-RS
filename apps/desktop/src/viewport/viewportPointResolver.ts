@@ -61,8 +61,8 @@ export function createViewportPointResolver({
   const activeRhinoDirection=(preset:CameraPreset)=>rhinoModifiers.direction.active(directionScope(preset));
   const activeRhinoElevator=(preset:CameraPreset)=>elevator.active(elevatorScope(preset));
   const currentRhinoElevator=()=>elevator.current(elevatorScope);
-  function beginRhinoElevator(preset:CameraPreset,base:Pt){
-    const ok=elevator.begin(elevatorScope(preset),base);
+  function beginRhinoElevator(preset:CameraPreset,base:Pt,temporary=false){
+    const ok=elevator.begin(elevatorScope(preset),base,temporary);
     if(ok)lastHoverPickRef.current=null;
     return ok;
   }
