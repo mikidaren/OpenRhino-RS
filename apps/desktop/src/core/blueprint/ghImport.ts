@@ -42,6 +42,7 @@ const GH_LINE_PARAMETER_GUID = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
 const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
 const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
 const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
+const GH_TEXT_PARAM_GUID = "3ede854e-c753-40eb-84cb-b48008f14fd4";
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const GH_REVERSE_LIST_GUID = "6ec97ea8-c559-47a2-8d0f-ce80c794d1f4";
@@ -501,11 +502,12 @@ function isGroupElementTag(tag: string): boolean {
 /** Collect `<Item name=...>` texts under `node`, skipping nested objects/params. */
 function collectItems(
   node: XNode,
-  options: { skipParams: boolean; skipNestedObjects: boolean },
+  options: { skipParams: boolean; skipNestedObjects: boolean; skipPersistentData?: boolean },
 ): Map<string, string[]> {
   const map = new Map<string, string[]>();
   const walk = (el: XNode, isRoot: boolean) => {
     for (const child of el.children) {
+      if (options.skipPersistentData && ghArchiveLabel(child) === "persistentdata") continue;
       const tag = child.tag.toLowerCase();
       if (!isRoot || child !== el) {
         if (options.skipNestedObjects && isGroupElementTag(child.tag)) continue;
@@ -2026,7 +2028,7 @@ function buildMappedParams(
   return params;
 }
 
-function buildUnmappedParams(obj: GhObjectInfo): Record<string, PinValue> {
+function buildUnmappedParams(obj: GhObjectInfo, opaque = false): Record<string, PinValue> {
   const params: Record<string, PinValue> = {};
   const skipKeys = new Set(
     ["InstanceGuid", "ID_Guid", "IDGuid", "Name", "NickName", "Type", "LibGuid", "Guid"].map(normKey),
@@ -2044,7 +2046,12 @@ function buildUnmappedParams(obj: GhObjectInfo): Record<string, PinValue> {
     else if (isNumeric && num !== undefined) params[pinId] = fv(num);
     else params[pinId] = sv(trimmed.slice(0, 200));
   };
-  for (const [key, values] of obj.items) {
+  // Stored branch leaves are not editable parameters. Skip other nested
+  // persistence here as well, so it cannot replace the owned Text summary.
+  const items = opaque
+    ? collectItems(obj.element, { skipParams: true, skipNestedObjects: true, skipPersistentData: true })
+    : obj.items;
+  for (const [key, values] of items) {
     if (skipKeys.has(normKey(key))) continue;
     if (values.length > 0) addParam(key, values[0]);
   }
@@ -2482,6 +2489,28 @@ function ghArchiveEntries(node: XNode): XNode[] {
     ["chunks", "items"].includes(child.tag.toLowerCase()) ? ghArchiveEntries(child) : [child]);
 }
 
+/** Keep only this standalone parameter's own conventional stored GH tree.
+ * A fallback component never gains an evaluator by owning archive data.
+ */
+function ghOpaqueParameterData(object: XNode): XNode | undefined {
+  const containers = ghArchiveEntries(object).filter(child => ghArchiveLabel(child) === "container");
+  if (containers.length !== 1) return;
+  const trees = ghArchiveEntries(containers[0]).filter(child => ghArchiveLabel(child) === "persistentdata");
+  if (trees.length !== 1) return;
+  const [tree] = trees;
+  const structural = (node: XNode, key: string) => ghArchiveLabel(node) === key &&
+    (node.tag.toLowerCase() !== "item" || getAttrCI(node, ["name"]) === undefined);
+  const field = (node: XNode, key: string) => node.tag.toLowerCase() === "item" && ghArchiveLabel(node) === key && !node.children.length;
+  const datum = (node: XNode) => node.tag.toLowerCase() === "item" &&
+    node.children.every(part => part.children.length === 0 && !["chunk", "archive", "object"].includes(part.tag.toLowerCase()));
+  // Scope to tree/branch/leaf records, including empty branches, rather
+  // than storing a whole Container, another object, or nested document.
+  return ghArchiveEntries(tree).every(branch => field(branch, "count") ||
+    (structural(branch, "branch") && ghArchiveEntries(branch).every(leaf =>
+      field(leaf, "count") || field(leaf, "path") || (structural(leaf, "item") && ghArchiveEntries(leaf).every(datum)))))
+    ? tree : undefined;
+}
+
 function ghDataHasMultipleValues(tree: XNode): boolean {
   const entries = ghArchiveEntries;
   const countValues = (node: XNode) => entries(node).filter(child =>
@@ -2657,13 +2686,19 @@ function ghNumberTreeProjection(marker: string | undefined) {
   return paths;
 }
 
+/** Keep duplicate version fields in the object's authored order. */
+function ghNumberTreeMarkers(object: XNode): string[] {
+  return ghArchiveEntries(object).flatMap(child =>
+    ghArchiveLabel(child) === "container" ? ghArchiveEntries(child) : [child]
+  ).filter(child => ghArchiveLabel(child) === "tomo3dnumbertree").map(textContent);
+}
+
 /** Stock multi-branch or explicitly authored TOMO3D tree; never flatten. */
-function ghLiteralNumberTree(obj: GhObjectInfo, tree: XNode): BlueprintTreeBranch<number>[] | undefined {
+function ghLiteralNumberTree(obj: GhObjectInfo, tree: XNode, marker: string | undefined): BlueprintTreeBranch<number>[] | undefined {
   if (!ghNumberDataIsLiteral(obj)) return;
   const root = ghArchiveEntries(tree);
   const branches = root.filter(child => ghArchiveLabel(child) === "branch");
   const declared = ghNumberCount(tree);
-  const marker = obj.lookup.get("tomo3dnumbertree");
   const marked = marker?.match(/^1(?::(0|[1-9]\d*))?$/);
   const emptyIndex = marked?.[1] === undefined ? -1 : Number(marked[1]);
   const projection = ghNumberTreeProjection(marker);
@@ -3121,8 +3156,13 @@ function buildGraphFromRoot(
     let selected = chooseKind(obj, upstreamLiterals);
     const component = obj.componentGuid.toLowerCase();
     const numberArchive = component === GH_NUMBER_PARAM_GUID ? ghPersistentData(obj.element) : undefined;
-    const nativeNumberTree = numberArchive && !incoming.get(obj)?.length &&
-      specByKind.has("input.float_tree") ? ghLiteralNumberTree(obj, numberArchive) : undefined;
+    const numberTreeMarkers = numberArchive ? ghNumberTreeMarkers(obj.element) : [];
+    const marker = numberTreeMarkers[0]?.trim() ?? obj.lookup.get("tomo3dnumbertree");
+    // Repeated identical version records don't change the interpretation.
+    // Conflicting versions keep every raw record without activating one.
+    const nativeNumberTree = numberArchive && numberTreeMarkers.every(s => s.trim() === marker) &&
+      !incoming.get(obj)?.length && specByKind.has("input.float_tree")
+      ? ghLiteralNumberTree(obj, numberArchive, marker) : undefined;
     if (nativeNumberTree) selected = {kind:"input.float_tree",mapped:true};
     const expressionObject = component === GH_EXPRESSION_GUID || component === GH_EVALUATE_GUID;
     const literalElement = expressionObject
@@ -3249,9 +3289,12 @@ function buildGraphFromRoot(
 
     const spec = mapped ? specByKind.get(kind) : undefined;
     const domainKind = kind === "math.construct_domain" || kind === "math.deconstruct_domain" || kind === "list.domain_range";
+    const opaquePersistence = !mapped && !expressionObject &&
+      component !== GH_NUMBER_PARAM_GUID && component !== GH_PANEL_GUID ? ghOpaqueParameterData(obj.element) : undefined;
     const params: Record<string, PinValue> = mapped
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
-      : buildUnmappedParams(obj);
+      : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
+    if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
     const explicit = explicitNumericWires.get(obj) ?? [];
     if (explicit.length) {
       const key = expressionObject ? "gh_expression_external_wires" : "gh_external_source_ports";
@@ -3338,9 +3381,10 @@ function buildGraphFromRoot(
         // Preserve the complete ordered GH tree, including empty branches.
         delete params.number;
         params.gh_number_persistent = sv(JSON.stringify(original));
+        if (numberTreeMarkers.length > 1) params.gh_number_tree_markers = sv(JSON.stringify(numberTreeMarkers));
         if (kind === "input.float_tree" && nativeNumberTree) {
           params.values = {kind:"FloatTree",value:nativeNumberTree};
-        } else if (!incoming.get(obj)?.length && !obj.lookup.has("tomo3dnumbertree")) {
+        } else if (!incoming.get(obj)?.length && marker === undefined) {
           const values = ghLiteralNumberValues(obj, original);
           if (values) numberLiterals.set(nodeId, {values, consumers: []});
         }
