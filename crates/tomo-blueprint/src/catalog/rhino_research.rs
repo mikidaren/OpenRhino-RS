@@ -36,7 +36,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![input("curve", Curve, empty_curve()), input("radius", Float, f(0.5))],
             vec![output("curve", Curve, empty_curve())]),
         spec("curve.sub_curve", "Sub Curve", NodeCategory::Curve, true,
-            "Pure node extracting the portion of a curve between domain fractions t0 and t1 (tomo_nurbs::nurbs_sub_crv).",
+            "Restrict an authored curve to fractions t0 and t1 of its original parameter domain (0 to 1, not arc-length fractions). Native line and circle/arc trims remain analytic; spatial NURBS retain their exact restricted knot and control representation.",
             vec![input("curve", Curve, empty_curve()), input("t0", Float, f(0.25)), input("t1", Float, f(0.75))],
             vec![output("curve", Curve, empty_curve())]),
         spec("curve.offset_normal", "Offset Curve Normal", NodeCategory::Curve, true,

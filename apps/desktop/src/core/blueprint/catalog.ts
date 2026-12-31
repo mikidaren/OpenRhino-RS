@@ -987,7 +987,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.rebuild_curve", "NURBS Rebuild Curve", "Curve", true,
-      "Pure node rebuilding a curve at `degree` with `ctrl_count` control points by uniform arc-length resampling (nurbs_rebuild_curve), sampled back into a blueprint curve.",
+      "Fit a native curve at the requested degree and control count using uniform arc-length resampling. Open inputs use the native endpoint-clamped Rebuild; closed inputs retain periodic fitting. Rebuild changes the curve shape in general; the Curve output retains the fitted NURBS.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("degree", "Int", iv(3)),
@@ -1798,7 +1798,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "curve.sub_curve", "Sub Curve", "Curve", true,
-      "Pure node extracting the arc-length sub-range [t0, t1] of a curve, resampled at `samples` points.",
+      "Restrict an authored curve to fractions t0 and t1 of its original parameter domain (0 to 1, not arc-length fractions). Native line and circle/arc trims remain analytic; spatial NURBS retain their exact restricted knot and control representation. Legacy samples affect display only.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("t0", "Float", fv(0)),
