@@ -986,20 +986,25 @@ function hasPlaneParam(obj: GhObjectInfo): boolean {
 /* Kind selection + parameter building                                 */
 /* ------------------------------------------------------------------ */
 
+function stockSlider(obj: GhObjectInfo): XNode | undefined {
+  if (obj.componentGuid.toLowerCase() !== GH_SLIDER_GUID) return;
+  const container = ghArchiveEntries(obj.element).find(child => ghArchiveLabel(child) === "container");
+  return container && ghArchiveEntries(container).find(child => ghArchiveLabel(child) === "slider");
+}
+
+function stockSliderField(fields: readonly XNode[], name: string): string | undefined {
+  const field = fields.find(item =>
+    item.tag.toLowerCase() === "item" && ghArchiveLabel(item) === name);
+  return field && textContent(field).trim();
+}
+
 function sliderKindFor(obj: GhObjectInfo): string {
-  if (obj.componentGuid.toLowerCase() === GH_SLIDER_GUID) {
-    const container = ghArchiveEntries(obj.element).find(child => ghArchiveLabel(child) === "container");
-    const slider = container && ghArchiveEntries(container).find(child => ghArchiveLabel(child) === "slider");
-    const interval = slider && ghArchiveEntries(slider).find(item =>
-      item.tag.toLowerCase() === "item" && ghArchiveLabel(item) === "interval");
-    // GH_IO names the serialized accuracy Interval, not SliderType.
-    // Do not infer Odd/Even quantization from the stored value.
-    if (interval) {
-      const accuracy = textContent(interval).trim();
-      if (accuracy === "1") return "input.int_slider";
-      if (accuracy === "0") return "input.float_slider";
-    }
-  }
+  // GH_IO names the serialized accuracy Interval, not SliderType.
+  // Do not infer Odd/Even quantization from the stored value.
+  const slider = stockSlider(obj);
+  const accuracy = slider && stockSliderField(ghArchiveEntries(slider), "interval");
+  if (accuracy === "1") return "input.int_slider";
+  if (accuracy === "0") return "input.float_slider";
   const typeText = [
     getNamedValue(obj.lookup, ["SliderType", "SliderClass", "Type"]),
     obj.typeName,
@@ -1781,9 +1786,25 @@ function buildSliderParams(obj: GhObjectInfo, kind: string): Record<string, PinV
   if (max <= min) max = min + (isInt ? 10 : 1);
   if (value === undefined) value = min;
   value = Math.min(max, Math.max(min, value));
-  return isInt
+  const params: Record<string, PinValue> = isInt
     ? { value: iv(Math.round(value)), min: iv(Math.round(min)), max: iv(Math.round(max)) }
     : { value: fv(value), min: fv(min), max: fv(max) };
+  // Preserve archive fields independently of live slider semantics. Odd/Even
+  // aren't enforced by the local Float editor, and the saved value may
+  // disagree with the recorded parity. Neither one overrides the other.
+  const slider = stockSlider(obj);
+  if (slider) {
+    const fields = ghArchiveEntries(slider);
+    const raw = ["interval", "digits", "min", "max", "value"].map(name => stockSliderField(fields, name) ?? "");
+    // Default stock records already round-trip through the three live parameters.
+    // Only archive settings that would otherwise be lost.
+    if (raw.every(v => v !== "" && Number.isFinite(Number(v))) &&
+        /^[0-3]$/.test(raw[0]) && /^-?\d+$/.test(raw[1]) &&
+        (Number(raw[0]) !== (isInt ? 1 : 0) || Number(raw[1]) !== 3)) {
+      params.gh_slider_original = sv(JSON.stringify(raw));
+    }
+  }
+  return params;
 }
 
 function pinValueForType(
