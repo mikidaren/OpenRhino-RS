@@ -207,6 +207,8 @@ impl Proof {
 
     pub(super) fn endpoint_in(&self,range:[f64;2])->bool { self.endpoint_factor(range).is_some() }
 
+    pub(super) fn at_end(&self, range: [f64; 2]) -> bool { self.has_root(&self.ends[1], range) }
+
     pub(super) fn rational_root(&self,range:[f64;2])->Option<[Dyadic;2]> {
         let p=self.endpoint_factor(range).filter(|p|p.len()==2)
             .or_else(||(self.repeated_line.len()==2&&self.has_root(&self.repeated_line,range)).then_some(&self.repeated_line))
