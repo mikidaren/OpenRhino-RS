@@ -14,6 +14,10 @@ import { CAMERA_PRESETS, presetDirection, presetUp } from "./constants";
 import type { PaneRect } from "./osnap";
 import { middleMouseButton, rightMouseButton, type InteractionProfile } from "./interactionProfile";
 
+// Blank-document framing only; fit, saved views and scene units stay untouched.
+const INITIAL_PERSPECTIVE_DISTANCE = 47.5;
+const INITIAL_ORTHO_HEIGHT = 50;
+
 export interface PaneState {
   preset: CameraPreset;
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
@@ -47,11 +51,12 @@ export function createPaneCameras(
       camera = new THREE.PerspectiveCamera(45, startAspectSafe, 0.1, 5000);
     } else {
       camera = new THREE.OrthographicCamera(
-        -50 * startAspectSafe, 50 * startAspectSafe, 50, -50, 0.1, 5000,
+        -INITIAL_ORTHO_HEIGHT / 2 * startAspectSafe, INITIAL_ORTHO_HEIGHT / 2 * startAspectSafe,
+        INITIAL_ORTHO_HEIGHT / 2, -INITIAL_ORTHO_HEIGHT / 2, 0.1, 5000,
       );
     }
     camera.up.copy(presetUp(preset));
-    const dist = preset === "perspective" ? 95 : 250;
+    const dist = preset === "perspective" ? INITIAL_PERSPECTIVE_DISTANCE : 250;
     camera.position.copy(startCenter).addScaledVector(presetDirection(preset), dist);
     camera.lookAt(startCenter);
 
@@ -75,7 +80,7 @@ export function createPaneCameras(
     controls.enabled = false;
     // OrbitControls initializes against world origin; commit the preset target before any pane renders.
     controls.update();
-    panes.set(preset, { preset, camera, target, controls, viewHeight: 100 });
+    panes.set(preset, { preset, camera, target, controls, viewHeight: INITIAL_ORTHO_HEIGHT });
   }
   return panes;
 }
@@ -104,7 +109,7 @@ export function applyOrthoFrustum(
 ): void {
   if (!(pane.camera instanceof THREE.OrthographicCamera)) return;
   const a = Number.isFinite(aspect) ? Math.max(aspect, 0.0001) : 0.0001;
-  const vh = Number.isFinite(pane.viewHeight) && pane.viewHeight > 0 ? pane.viewHeight : 100;
+  const vh = Number.isFinite(pane.viewHeight) && pane.viewHeight > 0 ? pane.viewHeight : INITIAL_ORTHO_HEIGHT;
   const halfH = vh / 2;
   const halfW = halfH * a;
   pane.camera.left = -halfW;

@@ -93,9 +93,9 @@ export function buildOriginAxes(): THREE.Group {
     const axesGroup = new THREE.Group();
     axesGroup.name = "RhinoAxes";
     const origin = new THREE.Vector3(0, 0, 0);
-    const ax = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, 22, 0xd9534f, 3, 1.6);
-    const ay = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, 22, 0x5cb85c, 3, 1.6);
-    const az = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), origin, 22, 0x3d7bd9, 3, 1.6);
+    const ax = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, 11, 0xd9534f, 1.5, 0.8);
+    const ay = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, 11, 0x5cb85c, 1.5, 0.8);
+    const az = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), origin, 11, 0x3d7bd9, 1.5, 0.8);
     axesGroup.add(ax, ay, az);
   return axesGroup;
 }
