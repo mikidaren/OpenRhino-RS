@@ -266,7 +266,7 @@ const DimensionSettingsDialog=lazy(()=>import("./components/DimensionSettingsDia
 import type { DraftingAnnotation,LayoutSheet } from "./viewport/drafting";
 import { exactLayoutGeometryV2 } from "./app/exactLayoutGeometryV2";
 import {useBim,focusBody} from "./bim/useBim";
-import { ExactArchInspector, ExactRhinoStatusBar, ExactViewport3D } from "./app/ExactWorkbenchReadersV2";
+import { ExactArchInspector, ExactRhinoStatusBar, ExactViewport3D, countStatusObjectsOutsideExactV2 } from "./app/ExactWorkbenchReadersV2";
 import { retainedExportNotice } from "./cad/retainedExportNotice";
 import type { ImportBounds } from "./cad/importArrival";
 import { mixedGroupPick } from "./rhino/mixedGroupPick";
@@ -5304,7 +5304,7 @@ export default function App() {
         osnapDockingEnabled={rhinoChrome}
         onToggleOsnapProject={rhinoChrome ? () => setAids(prev => ({...prev, osnapProject: !prev.osnapProject})) : undefined}
         selectedCount={selectedRender.length + selectedCurveIds.length}
-        totalObjects={allMeshesRender.length + sceneCurves.length}
+        totalObjects={countStatusObjectsOutsideExactV2(!!result?.exactBlueprint, sceneMeshes, allMeshesRender.length, deletedMeshIds, sceneCurves.length)}
         lastCommand={lastCommand}
         isTauri={isTauri}
         onToggleAid={toggleAid}

@@ -484,7 +484,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.extrude", "Extrude", "Solid", true,
-      "Exact Rust extrusion along a direction vector, with optional planar caps.",
+      "Exact Rust extrusion along a direction vector. Cap closes certified planar profiles; open curves produce sheets. Transformed native curves retain their authored geometry.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("direction", "Vec3", vecPin(0, 0, 1)), inp("cap", "Bool", bv(true)),
@@ -655,7 +655,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "list.array_2d", "List Array 2D", "List", true,
-      "Pure node replicating a geometry over a count_x by count_y grid with translation (ix*step_x, iy*step_y, iy*step_z), so step_y builds a plan grid and step_z stacks facade floors. merge=true also outputs one merged geometry preserving color and name.",
+      "Pure node replicating a geometry over a count_x by count_y grid with translation (ix*step_x, iy*step_y, iy*step_z), so step_y builds a plan grid and step_z stacks facade floors. merge=true exposes the same ordered native bodies through Geometry and List; false leaves Geometry empty.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("count_x", "Int", iv(4)), inp("count_y", "Int", iv(3)),
@@ -937,7 +937,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.extrude", "NURBS Extrude", "Solid", true,
-      "Pure node extruding a planar profile curve along a direction into an exact capped B-Rep prism (BrepSolid::extrude_capped), tessellated at u_steps x v_steps.",
+      "Pure node extruding a native curve along a direction. Certified closed planar profiles produce capped B-Reps; open curves produce sheets. Sampling counts remain display hints.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("direction", "Vec3", vecPin(0, 0, 1)),

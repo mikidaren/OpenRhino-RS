@@ -73,8 +73,10 @@ pub fn exact_blueprint_body_ports_v2() -> String {
     let ports: std::collections::BTreeMap<_, Vec<_>> = tomo_blueprint::node_catalog()
         .into_iter()
         .filter_map(|spec| {
+            let native_array_list=spec.kind=="list.array_2d";
             let out: Vec<_> = spec.outputs.into_iter()
-                .filter(|p| matches!(p.pin_type, PinType::Geometry | PinType::Brep | PinType::BrepList))
+                .filter(|p| matches!(p.pin_type, PinType::Geometry | PinType::Brep | PinType::BrepList) ||
+                    (native_array_list&&p.id=="list"&&p.pin_type==PinType::GeometryList))
                 .map(|p| p.id)
                 .collect();
             (!out.is_empty()).then_some((spec.kind,out))

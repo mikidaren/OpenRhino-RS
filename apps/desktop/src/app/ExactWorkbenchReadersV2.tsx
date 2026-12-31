@@ -15,6 +15,20 @@ const ArchInspector = lazy(() => import("../components/ArchInspector"));
 type ExactSelectionSourceV2 = Pick<ReturnType<typeof createExactInteractionSelectionV2>, "get" | "subscribe">;
 type ExactInteractionSelectionV2 = ReturnType<ExactSelectionSourceV2["get"]>;
 
+// Exact Blueprint bodies are transient display projections. Count only committed scene objects
+// here; ExactRhinoStatusBar separately adds the actual native document objects.
+export function countStatusObjectsOutsideExactV2(
+  exactBlueprint: boolean,
+  sceneMeshes: readonly {id:string}[],
+  renderedMeshCount: number,
+  deletedMeshIds: readonly string[],
+  curveCount: number,
+): number {
+  if (!exactBlueprint) return renderedMeshCount + curveCount;
+  const deleted = new Set(deletedMeshIds);
+  return sceneMeshes.filter(mesh => !deleted.has(mesh.id)).length + curveCount;
+}
+
 export function countExactObjectsV2(readView: KernelReadProjectionV2 | undefined): number {
   if (!readView) return 0;
   const instances = readView.documentGraph?.status === "ready"
