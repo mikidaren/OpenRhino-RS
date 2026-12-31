@@ -285,18 +285,20 @@ mod tests {
             DisplayBody {
                 body: &ground,
                 translation: Vec3::zero(),
+                transform: None,
                 color: None,
             },
             DisplayBody {
                 body: &caster,
                 translation: Vec3::zero(),
+                transform: None,
                 color: Some(Diffuse {
                     rgb: [20, 100, 220],
                     opacity,
                 }),
             },
         ];
-        let plans = rows.map(|r| admitted(r.body, 0.001).unwrap());
+        let plans = rows.each_ref().map(|r| admitted(r.body, 0.001).unwrap());
         let mut map = ShadowIndex::new(direction.normalize(), 0.001);
         if split {
             for i in 0..rows.len() {

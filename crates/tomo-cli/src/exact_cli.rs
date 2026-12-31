@@ -659,7 +659,12 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
                 crate::render::exact::render_document_assembly(&session, ro)?
             };
             publish_new(output, &raster.png)?;
-            let mut receipt = json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),"body_count":inventory.model_body_count+inventory.occurrence_body_count-inventory.hidden_body_count,"profile":"bounded_native_document_translation_assembly","assembly":inventory,"chord_tolerance_m":chord_tolerance,"triangle_count_for_display":raster.triangle_count,"edge_segment_count_for_display":raster.edge_segment_count,"raster_visit_budget_used":raster.projection_visit_budget,"gpu":false});
+            let profile = if inventory.affine_occurrence_body_count > 0 {
+                "bounded_native_document_affine_assembly"
+            } else {
+                "bounded_native_document_translation_assembly"
+            };
+            let mut receipt = json!({"ok":true,"command":"render-exact","out":output,"views":view.name(),"width":width,"height":height,"bytes":raster.png.len(),"body_count":inventory.model_body_count+inventory.occurrence_body_count-inventory.hidden_body_count,"profile":profile,"assembly":inventory,"chord_tolerance_m":chord_tolerance,"triangle_count_for_display":raster.triangle_count,"edge_segment_count_for_display":raster.edge_segment_count,"raster_visit_budget_used":raster.projection_visit_budget,"gpu":false});
             if let Some(partition) = raster.assembly_partition {
                 receipt["assembly_partition"] = partition;
             }

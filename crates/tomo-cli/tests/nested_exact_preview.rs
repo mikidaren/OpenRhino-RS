@@ -49,6 +49,10 @@ fn m(x: f64) -> Value {
         [0., 0., 0., 1.]
     ])
 }
+fn rotated(x: f64, angle: f64, scale: f64) -> Value {
+    let (s,c) = angle.to_radians().sin_cos();
+    json!([[scale*c,-scale*s,0.,x],[scale*s,scale*c,0.,0.],[0.,0.,scale,0.],[0.,0.,0.,1.]])
+}
 fn edit(kind: &str, v: Value) -> Value {
     json!({"type":"document_edit","edit":{"kind":kind,"edit":v}})
 }
@@ -94,6 +98,9 @@ fn author(s: &Scratch, name: &str, kind: &str) -> u64 {
     if kind == "flat" {
         c.push(instance(R0, UNIT, "root-a", m(9.5)));
         c.push(instance(R1, UNIT, "root-b", m(17.5)));
+    } else if kind == "flat-halfscaled" {
+        c.push(instance(R0, UNIT, "root-a", rotated(9.5,37.,0.5)));
+        c.push(instance(R1, UNIT, "root-b", rotated(17.5,37.,0.5)));
     } else {
         let child = match kind {
             "inexact" => m(0.2),
@@ -103,6 +110,7 @@ fn author(s: &Scratch, name: &str, kind: &str) -> u64 {
                 [0., 0., 1., 0.],
                 [0., 0., 0., 1.]
             ]),
+            "halfscaled" => rotated(1.5,37.,0.5),
             _ => m(1.5),
         };
         c.push(instance(SLOT, UNIT, "slot", child));
@@ -262,14 +270,31 @@ fn nested_translation_preview_matches_flat_without_mutating_source() {
     assert_eq!(h["body_count"], 1);
     assert_eq!(h["assembly"]["hidden_body_count"], 1);
     assert_eq!(h["assembly"]["occurrence_body_count"], 2);
-    for kind in ["inexact", "rotation"] {
+    // Exact native occurrence factors do not need an exactly representable
+    // binary64 matrix product to display read-only samples. Preserve both
+    // source archives and all bodies/materials.
+    for kind in ["inexact", "rotation", "halfscaled", "flat-halfscaled"] {
         author(&s, kind, kind);
         let cp = format!("{kind}.json");
         let out = format!("{kind}.png");
-        let r = render(&s, &cp, &out);
-        assert!(!r.status.success(), "unsupported nested transform accepted");
-        assert!(!s.0.join(out).exists());
+        let original = s.read(&cp);
+        let r = good(render(&s, &cp, &out));
+        assert_eq!(r["body_count"],2);
+        assert_eq!(r["assembly"]["occurrence_body_count"],2);
+        assert_eq!(r["assembly"]["authored_material_body_count"],2);
+        assert_eq!(r["triangle_count_for_display"],24);
+        if kind == "inexact" {
+            assert_eq!(r["profile"],"bounded_native_document_translation_assembly");
+            assert!(r["assembly"]["affine_occurrence_body_count"].is_null());
+        } else {
+            assert_eq!(r["profile"],"bounded_native_document_affine_assembly");
+            assert_eq!(r["assembly"]["affine_occurrence_body_count"],2);
+        }
+        assert_eq!(&s.read(&out)[..8],b"\x89PNG\r\n\x1a\n");
+        assert_eq!(s.read(&cp),original);
     }
+    assert_ne!(s.read("rotation.png"),s.read("nested.png"));
+    assert_eq!(s.read("halfscaled.png"),s.read("flat-halfscaled.png"));
     assert_eq!(s.read("nested.json"), original);
     assert_eq!(s.read("seed.json"), seed);
 }

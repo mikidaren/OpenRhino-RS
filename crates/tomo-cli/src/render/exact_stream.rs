@@ -41,7 +41,7 @@ impl Plan {
         let mut total = Admission::default();
         let mut start = 0;
         for (i, row) in rows.iter().enumerate() {
-            let next = admitted(row.body, tol)?;
+            let next = admitted(row.body, row.local_tolerance(tol)?)?;
             next.check()
                 .map_err(|reason| format!("{} (body {})", reason, row.body.id.0))?;
             total = total.sum(next)?;
@@ -72,8 +72,7 @@ impl Plan {
             range: start..rows.len(),
             budget,
         });
-        let first = rows[0];
-        let origin = add3(first.body.placement.frame().origin, first.translation, tol)?;
+        let origin = rows[0].placed_origin(tol)?;
         Ok(Self {
             admissions,
             partitions,
@@ -361,11 +360,13 @@ mod tests {
             DisplayBody {
                 body: &ground,
                 translation: Vec3::zero(),
+                transform: None,
                 color: None,
             },
             DisplayBody {
                 body: &caster,
                 translation: Vec3::zero(),
+                transform: None,
                 color: None,
             },
         ];
@@ -494,6 +495,7 @@ mod tests {
             DisplayBody {
                 body: &body,
                 translation: Vec3::new(0., 0., 0.),
+                transform: None,
                 color: Some(Diffuse {
                     rgb: [220, 60, 30],
                     opacity: 1.,
@@ -502,6 +504,7 @@ mod tests {
             DisplayBody {
                 body: &body,
                 translation: Vec3::new(0.2, 0.1, 2.5),
+                transform: None,
                 color: Some(Diffuse {
                     rgb: [40, 160, 230],
                     opacity: 0.34,
@@ -510,6 +513,7 @@ mod tests {
             DisplayBody {
                 body: &body,
                 translation: Vec3::new(0.6, 0., 5.),
+                transform: None,
                 color: Some(Diffuse {
                     rgb: [100, 220, 120],
                     opacity: 0.5,
@@ -570,6 +574,7 @@ mod tests {
             DisplayBody {
                 body: &definition,
                 translation: Vec3::new(2., 0., 0.),
+                transform: None,
                 color: Some(Diffuse {
                     rgb: [201, 12, 40],
                     opacity: 1.,
@@ -578,6 +583,7 @@ mod tests {
             DisplayBody {
                 body: &definition,
                 translation: Vec3::new(2.5, -1., 0.5),
+                transform: None,
                 color: Some(Diffuse {
                     rgb: [13, 190, 70],
                     opacity: 1.,
@@ -586,6 +592,7 @@ mod tests {
             DisplayBody {
                 body: &definition,
                 translation: Vec3::new(-5., 3., 0.5),
+                transform: None,
                 color: Some(Diffuse {
                     rgb: [20, 30, 210],
                     opacity: 1.,
