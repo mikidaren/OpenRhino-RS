@@ -1,5 +1,6 @@
+import { Ray,Vector3 } from "three";
 import { expect,it } from "vitest";
-import { createRhinoDirectionLock, resolveRhinoDirectionSample, rhinoOsnapSuspended } from "./rhinoPointModifiers";
+import { createRhinoDirectionLock, createRhinoElevatorLock, resolveRhinoDirectionSample, rhinoOsnapSuspended } from "./rhinoPointModifiers";
 import { WORLD_TOP_CPLANE } from "./cplane";
 import type { InteractiveSessionState } from "../types/blueprint";
 
@@ -56,4 +57,17 @@ it("resolves the latest world point from the physical cursor after camera/aids c
   expect(resolveRhinoDirectionSample(sample,{...scope,session:{...scope.session}},resolve)).toBeUndefined();
   expect(resolveRhinoDirectionSample(sample,{...scope,layout:"4view"},resolve)).toBeUndefined();
   expect(requests).toBe(2);
+});
+
+it("momentary elevator resolves from the fixed point in side views and refuses end-on free motion",()=>{
+  const lock=createRhinoElevatorLock(),front={...scope,pane:"front" as const};
+  expect(lock.begin(front,[8,3,2])).toBe(false);
+  expect(lock.begin(front,[8,3,2],true)).toBe(true);
+  const ray=new Ray(new Vector3(11,-10,5),new Vector3(0,1,0));
+  expect(lock.active(front)?.resolve(ray,0)).toEqual([8,3,5]);
+  expect(lock.active(front)?.resolve(ray,0,[50,20,7])).toEqual([8,3,7]);
+  const top={...scope,pane:"top" as const};
+  expect(lock.begin(top,[8,3,2],true)).toBe(true);
+  expect(lock.active(top)?.resolve(new Ray(new Vector3(8,3,10),new Vector3(0,0,-1)),0)).toBeUndefined();
+  lock.clear();expect(lock.active(top)).toBeUndefined();
 });

@@ -28,11 +28,35 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const hover = createPointerHover(pointHost, wrap);
   const { cancelRefresh, clearPencilDwell, onAxisKey, onAxisKeyUp, onAxisBlur, onLeave, refreshRhinoPoint, claimRhinoDirection } = hover;
   if(directionControl)directionControl.current=claimRhinoDirection;
+  // Ctrl while choosing a Rhino Line endpoint is a momentary elevator,
+  // rooted at the already confirmed start (not at the moving cursor).
+  let lineElevator=false;
+  const lineElevatorEligible=()=>{
+    const s=sessionRef.current;
+    return interactionProfileRef.current==="rhino"&&s?.commandName==="Line"&&
+      !s.sketchPencil&&s.pickedPoints.length===1&&!gumballDraggingRef.current;
+  };
+  const syncLineElevator=(held:boolean,pane:import("../types/blueprint").CameraPreset|undefined)=>{
+    const s=sessionRef.current;
+    if(!held||!pane||!s||!lineElevatorEligible()){
+      if(!lineElevator)return false;
+      lineElevator=false;
+      return clearRhinoElevator();
+    }
+    if(lineElevator&&host.activeRhinoElevator(pane))return false;
+    if(!lineElevator&&host.hasActiveRhinoElevator())return false;
+    lineElevator=host.beginRhinoElevator(pane,s.pickedPoints[0]!,true);
+    return lineElevator;
+  };
   const noteDirectModifiers=(e:PointerEvent)=>{
     // The mouse receipt is authoritative even if the OS never delivered the
     // earlier Alt key or a cached hover came from a different modifier state.
     setRhinoAlt(interactionProfileRef.current==="rhino"&&e.altKey&&!e.getModifierState("AltGraph")&&
       typeof Node!=="undefined"&&e.target instanceof Node&&wrap.contains(e.target)&&!!paneAtClient(e.clientX,e.clientY));
+    if(lineElevator || lineElevatorEligible()) {
+      const held=e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey;
+      syncLineElevator(held,held?paneAtClient(e.clientX,e.clientY)??undefined:undefined);
+    }
   };
   const { onContextMenu, onMouseDownCapture, onDoubleClick, onDownCapture, onDown } = createPointerPress(pointHost, wrap, groupClicks, cancelRefresh);
   const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(pointHost, wrap, hover);
@@ -85,6 +109,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   };
   const cancelWithCopy=(event:PointerEvent)=>{if(!review.up(event,true)&&!controls.up(event,true)&&!directCopy.finish(event,true))onCancel(event);};
   const blurWithCopy=()=>{
+    syncLineElevator(false,undefined);
     review.cancel();controls.cancel();directCopy.cancel();
     // A release in another tab or application never reaches this viewport.
     // Do not seed the next Gumball drag from a stale Copy modifier.
@@ -97,7 +122,10 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   };
   const hide=()=>{if(wrap.ownerDocument.visibilityState==="hidden")blurWithCopy();};
   const loseCanvasFocus=(event:FocusEvent)=>{
-    if(event.target===rendererRef.current?.domElement&&setRhinoAlt(false))refreshRhinoPoint();
+    if(event.target===rendererRef.current?.domElement){
+      const altChanged=setRhinoAlt(false), elevatorChanged=syncLineElevator(false,undefined);
+      if(altChanged||elevatorChanged)refreshRhinoPoint();
+    }
   };
   /* Tap Ctrl mid-Gumball-drag toggles Copy (Rhino tap-to-copy, on Ctrl).
      Alt works like native Rhino too: holding/tapping Alt during a drag
@@ -155,6 +183,9 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     }
     if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
     ctrlKeyHeldRef.current = true;
+    if(lineElevatorEligible()&&!e.repeat&&!e.altKey&&!e.shiftKey&&!e.metaKey&&
+       wrap.ownerDocument.activeElement===rendererRef.current?.domElement&&
+       syncLineElevator(true,host.activePaneRef.current))refreshRhinoPoint();
     if (!e.repeat && !host.hasActiveRhinoElevator?.()) {
       ctrlRegisteredSmartPointId = smartTrack.registerHovered() ?? null;
     }
@@ -171,6 +202,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     }
     if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
     ctrlKeyHeldRef.current = false;
+    if(syncLineElevator(false,undefined))refreshRhinoPoint();
     ctrlRegisteredSmartPointId = null;
   };
 
@@ -190,6 +222,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     altKeyHeldRef.current=false;
     setRhinoAlt(false);clearRhinoDirection();
     ctrlKeyHeldRef.current=false;
+    syncLineElevator(false,undefined);
     downInfoRef.current=null;
     ctrlDollyRef.current=null;
     orbitingRef.current=false;
