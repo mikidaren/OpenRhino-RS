@@ -33,6 +33,16 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
     return {kind:entity=>targets.get(entity),owner:targets.keys().next().value!,
       outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.has(entity))};
   }
+  if((c.type==="extract_subobject"||c.type==="copy_transform_subobject")&&record(c.source)&&id(c.output_id)){
+    const kind=c.source.kind==="face"?"body":c.source.kind==="edge"?"curve":c.source.kind==="vertex"?"point":undefined;
+    if(!kind)return;
+    const owner=c.output_id;
+    return {kind,owner,outputs:(up,rm)=>!rm.length&&matches(up,[owner])};
+  }
+  if(c.type==="transform_subobject"&&record(c.target)&&id(c.target.body)){
+    const owner=c.target.body;
+    return {kind:"body",owner,outputs:(up,rm)=>!rm.length&&matches(up,[owner])};
+  }
   if(c.type==="transform_subobjects"&&record(c.transform)&&Array.isArray(c.targets)&&
     c.targets.length>0&&c.targets.length<=256&&c.targets.every(t=>record(t)&&t.kind==="vertex"&&id(t.body)&&id(t.vertex))){
     const keys=c.targets.map(t=>JSON.stringify([t.body,t.vertex]));

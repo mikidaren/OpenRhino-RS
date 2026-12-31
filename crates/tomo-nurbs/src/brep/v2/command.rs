@@ -707,6 +707,17 @@ pub enum KernelCommandV2 {
         #[serde(default)]
         object_id: Option<super::session_document::DocumentIdV2>,
     },
+    /// Extract an exact native face, edge, or vertex and apply the requested
+    /// transform before publishing the independent copy as one edit.
+    CopyTransformSubobject {
+        source: SubobjectTargetV2,
+        output_id: EntityIdV2,
+        transform: super::session::session_batch_types::BatchTransformV2,
+        #[serde(default)]
+        layer: Option<super::session_document::DocumentIdV2>,
+        #[serde(default)]
+        object_id: Option<super::session_document::DocumentIdV2>,
+    },
     /// Move, rotate, or scale a planar face or straight edge inside a closed
     /// planar B-Rep, rebuilding adjacent geometry atomically.
     MovePencilJoint { target: SubobjectTargetV2, world_displacement: Vec3 },
@@ -1160,7 +1171,7 @@ impl KernelCommandV2 {
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | ImportExchangeDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }
             | RemoveBatch { .. } | TransformBatch { .. } | CopyBatch { .. } | ArrayBatch { .. } | ExtrudeSourcesBatch { .. }
-            | ExtractSubobject { .. } | MovePencilJoint { .. } | TransformSubobject { .. } | TransformSubobjects { .. }
+            | ExtractSubobject { .. } | CopyTransformSubobject { .. } | MovePencilJoint { .. } | TransformSubobject { .. } | TransformSubobjects { .. }
             | Remove { .. } | SetPlacement { .. } | Move { .. } | MoveMm { .. } | Rotate { .. }
             | Scale1d { .. } | Scale2d { .. } | Scale3d { .. } | Mirror { .. } | Orient2Pt { .. } | Orient3Pt { .. } | Scale1dReference { .. } | Scale2dReference { .. } | Mirror3Pt { .. }
             | Copy { .. } | ArrayLinear { .. } | ArrayPolar { .. } | ArrayCrv { .. } | OffsetFace { .. } | PartitionFaceRect { .. } | InsetFace { .. } | PushPull { .. } | PushPullWithMode { .. } | MoveEdge { .. }

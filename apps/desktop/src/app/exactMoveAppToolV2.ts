@@ -76,7 +76,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactAlignAppPortsV2){
       const {documentId,revision}=current.frame,lease={documentId,revision};
       clearExplicit();
       let ticket:typeof pendingExplicit;
-      if(selection&&host.alignPreview&&m2PreviewPlan(command)){
+      if(host.alignPreview&&m2PreviewPlan(command)){
         const next={current(){
           const p=ports(),now=p.readExplicit?.()??p.read();
           return pendingExplicit===next&&!p.readSession()&&now?.selection===current.selection&&
