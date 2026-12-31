@@ -109,6 +109,7 @@ mod foundation;
 mod vectors;
 mod point_trees;
 mod curves;
+mod native_curve_edit;
 mod solids;
 mod exact_nurbs;
 mod panelization;
@@ -133,6 +134,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
     nodes.extend(vectors::nodes());
     nodes.extend(point_trees::nodes());
     nodes.extend(curves::nodes());
+    nodes.extend(native_curve_edit::nodes());
     nodes.extend(solids::nodes());
     nodes.extend(exact_nurbs::nodes());
     nodes.extend(panelization::nodes());
