@@ -1587,7 +1587,9 @@ fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize)
     // Alias authority is based on the actual evaluated Bool, not a parsed
     // saved literal (the merge pin may be fed by an upstream toggle).
     let aliases=if let Some(n)=r.engine.node_clone(&pin.node){
-        if n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)? {vec!["geometry".into(),"list".into()]} else {Vec::new()}
+        if n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)? {vec!["geometry".into(),"list".into()]}
+        else if n.kind=="nurbs.extrude" {vec!["geometry".into(),"brep".into()]}
+        else {Vec::new()}
     }else{Vec::new()};
     Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members, branches, aliases, alias_of:None }, bodies)))
 }
@@ -1677,11 +1679,10 @@ pub struct ExactBakePin<'a> {
     pub item: Option<usize>,
 }
 
-fn array2d_canonical_port<'a>(r:&mut Resolution<'_>,node:&str,port:&'a str)->Result<&'a str>{
-    if matches!(port,"geometry"|"list"){
-        if let Some(n)=r.engine.node_clone(node){
-            if n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)?{return Ok("list");}
-        }
+fn canonical_bake_port<'a>(r:&mut Resolution<'_>,node:&str,port:&'a str)->Result<&'a str>{
+    if let Some(n)=r.engine.node_clone(node){
+        if matches!(port,"geometry"|"list")&&n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)? {return Ok("list");}
+        if matches!(port,"geometry"|"brep")&&n.kind=="nurbs.extrude" {return Ok("geometry");}
     }
     Ok(port)
 }
@@ -1693,9 +1694,10 @@ pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<
         return Err(bad("batch", "expected 1 to 256 selected exact bodies"));
     }
     let mut r = resolution(graph)?;
-    let output_ports=outputs.iter().map(|pin|array2d_canonical_port(&mut r,pin.node,pin.port)).collect::<Result<Vec<_>>>()?;
+    let output_ports=outputs.iter().map(|pin|canonical_bake_port(&mut r,pin.node,pin.port)).collect::<Result<Vec<_>>>()?;
     let mut ids = HashSet::new();
     let mut selections: HashMap<(&str, &str), HashSet<usize>> = HashMap::new();
+    let mut scalar_ports=HashMap::new();
     for (pin,&port) in outputs.iter().zip(&output_ports) {
         if !ids.insert(pin.body) {
             return Err(bad(pin.node, "duplicate requested body id"));
@@ -1704,6 +1706,8 @@ pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<
             if !selections.entry((pin.node, port)).or_default().insert(item) {
                 return Err(bad(pin.node, "duplicate requested Blueprint item"));
             }
+        }else if let Some(previous)=scalar_ports.insert((pin.node,port),pin.port){
+            if previous!=pin.port{return Err(bad(pin.node,"duplicate requested Blueprint output alias"));}
         }
     }
     let mut matched = HashMap::new();
