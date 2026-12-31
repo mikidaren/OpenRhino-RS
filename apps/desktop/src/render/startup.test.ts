@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import * as T from "three";
 import { Studio } from "./studio";
-import { finishBytes } from "../materials/placement";
+import { neutral } from "./atmosphere";
+import { finishBytes, tileStride } from "../materials/placement";
 import { textures } from "../materials/textures";
 import type { Source } from "./scene";
 
@@ -71,17 +72,20 @@ it("waits for actual texture layers on a textured scene instead of drawing an in
   const { studio, gpu, first } = fixture();
   const material = new T.MeshStandardMaterial();
   material.userData.tile = textures[0];
-  const mesh = new T.Mesh(new T.PlaneGeometry(), material);
+  const mesh = new T.Mesh(new T.BoxGeometry(), material);
   try {
     studio.update({ meshes: [], hidden: [], furniture: [mesh] });
     studio.draw(10);
     expect(gpu.upload).not.toHaveBeenCalled();
     expect(gpu.draw).not.toHaveBeenCalled();
     expect(first).not.toHaveBeenCalled();
+    studio.setAtmosphere({ ...neutral, edgeBevelMm: 6 }, 1);
+    expect(gpu.upload).not.toHaveBeenCalled();
     await studio.setAtlas(new Uint8Array(finishBytes));
     studio.draw(20);
     expect(gpu.finish_maps).toHaveBeenCalledTimes(1);
     expect(gpu.upload).toHaveBeenCalledTimes(1);
+    expect((gpu.upload.mock.calls[0][2] as Float32Array).some((v, i) => i % tileStride === 8 && Math.abs(v - .006) < 1e-6)).toBe(true);
     expect(gpu.draw).toHaveBeenCalledTimes(1);
     expect(first).toHaveBeenCalledTimes(1);
   } finally { studio.dispose(); mesh.geometry.dispose(); material.dispose(); }

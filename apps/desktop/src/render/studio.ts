@@ -171,8 +171,9 @@ export class Studio {
   private widths = bevelWidths();
   private rawTiles: Float32Array = new Float32Array();
   private refreshEdges() {
-    if (!this.solid || this.waitingForTextures) return;
+    if (!this.solid) return;
     this.tiles = bevelTiles(this.vertices, this.rawTiles, this.solid, this.edgeBevelMm, this.metres, this.widths);
+    if (this.waitingForTextures) return;
     this.gpu.upload(this.vertices, this.solid, this.tiles, this.emission, this.masked ? this.assetMaps : new Uint8Array(),
       this.masked ? this.atlas : new Uint8Array(), this.placements);
     this.dirty = true;
