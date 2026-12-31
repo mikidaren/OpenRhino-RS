@@ -84,7 +84,17 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     try{onUp(event);}finally{pressedPreview=previous;}
   };
   const cancelWithCopy=(event:PointerEvent)=>{if(!review.up(event,true)&&!controls.up(event,true)&&!directCopy.finish(event,true))onCancel(event);};
-  const blurWithCopy=()=>{review.cancel();controls.cancel();altKeyHeldRef.current=false;directCopy.cancel();if(pointerOwner.mode==="dragging")cancelHandleDrag();pointerOwner.cancel("canvas");finishGripDrag();downInfoRef.current=null;ctrlDollyRef.current=null;setMarquee(null);updateControlsEnabled();onAxisBlur();};
+  const blurWithCopy=()=>{
+    review.cancel();controls.cancel();directCopy.cancel();
+    // A release in another tab or application never reaches this viewport.
+    // Do not seed the next Gumball drag from a stale Copy modifier.
+    altKeyHeldRef.current=false;
+    ctrlKeyHeldRef.current=false;
+    ctrlRegisteredSmartPointId=null;
+    if(pointerOwner.mode==="dragging")cancelHandleDrag();
+    pointerOwner.cancel("canvas");finishGripDrag();downInfoRef.current=null;ctrlDollyRef.current=null;
+    setMarquee(null);updateControlsEnabled();onAxisBlur();
+  };
   const hide=()=>{if(wrap.ownerDocument.visibilityState==="hidden")blurWithCopy();};
   const loseCanvasFocus=(event:FocusEvent)=>{
     if(event.target===rendererRef.current?.domElement&&setRhinoAlt(false))refreshRhinoPoint();

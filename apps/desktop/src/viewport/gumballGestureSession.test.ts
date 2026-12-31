@@ -11,6 +11,8 @@ import { PointerOwner } from "./pointerOwner";
 import { mountViewportGumball } from "./viewportGumballController";
 import { bindGumballPreviewFrames } from "./gumballCopyPreview";
 import { createQuadFrameGate } from "./quadFrameGate";
+import { bindViewportPointerFlow } from "./useViewportPointerFlow";
+import type { PointerFlowHost } from "./viewportPointerPorts";
 
 const live = <T>(current: T) => ({ current });
 const axis = new THREE.Vector3(1, 0, 0);
@@ -55,7 +57,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 // Use the actual ortho ray, physical move-arrow hit proxy, and native event subscriptions.
 function mountHandle(t: ReturnType<typeof scene>) {
-  const win = new EventTarget(), canvas = Object.assign(new EventTarget(), {style: {}});
+  const win = Object.assign(new EventTarget(), {navigator: {platform: "Win32"}, clearTimeout});
+  const canvas = Object.assign(new EventTarget(), {style: {}});
   vi.stubGlobal("window", win);
   const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, .1, 100);
   camera.position.z = 10;
@@ -79,7 +82,7 @@ function mountHandle(t: ReturnType<typeof scene>) {
     target.dispatchEvent(Object.assign(new Event(event, {cancelable:true}),
       {pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: 0, ctrlKey: mods?.ctrlKey ?? false, altKey: mods?.altKey ?? false}));
   };
-  return { gumball, owner, pointer, pivot, camera };
+  return { gumball, owner, pointer, pivot, camera, win };
 }
 
 it("clicks the X arrow, keeps invalid input open, then commits only the new value once before blur", () => {
@@ -124,6 +127,55 @@ it("rolls a physical drag back on Escape, ignores delayed pointerup and allows t
     expect(t.commit).toHaveBeenCalledOnce();
     expect(t.obj.position.x).toBeCloseTo(5);
   } finally { gumball.dispose(); }
+});
+
+it.each([
+  ["rhino", "blur"],
+  ["rhino", "visibilitychange"],
+  ["sketchup", "blur"],
+  ["sketchup", "visibilitychange"],
+] as const)("does not copy a %s move after %s loses the Control key-up", (profile, loss) => {
+  const t = scene(), {gumball, owner, pointer, pivot, win, camera} = mountHandle(t);
+  const noop = () => {};
+  const ownerDocument = Object.assign(new EventTarget(), {visibilityState: "visible"});
+  const wrap = Object.assign(new EventTarget(), {ownerDocument}) as unknown as HTMLDivElement;
+  t.host.interactionProfileRef.current = profile;
+  const unbind = bindViewportPointerFlow({
+    ...t.host, pointerOwner: owner, downInfoRef: live(null), ctrlDollyRef: live(null),
+    axisLock: live(null), hoverGripMeshRef: live(null), lastHoverPickRef: live(null),
+    setMarquee: noop, finishGripDrag: noop, cancelHandleDrag: t.session.cancelHandleDrag,
+    smartTrack: {registerHovered: () => null, clearTracking: noop},
+    setRhinoAlt: () => false, clearRhinoDirection: noop, setReferenceCue: noop,
+    setInferredAxis: noop, setHoverSnap: noop, setHoverScreen: noop, clearPickMarker: noop,
+  } as unknown as PointerFlowHost, wrap);
+  const drag = (ctrlKey = false) => {
+    pointer("pointerdown", 60, {ctrlKey});
+    pointer("pointermove", 140, {ctrlKey});
+    pointer("pointerup", 140, {ctrlKey});
+  };
+  try {
+    win.dispatchEvent(Object.assign(new Event("keydown"), {key: "Control", ctrlKey: true}));
+    if (loss === "blur") win.dispatchEvent(new Event("blur"));
+    else {
+      ownerDocument.visibilityState = "hidden";
+      ownerDocument.dispatchEvent(new Event("visibilitychange"));
+      ownerDocument.visibilityState = "visible";
+      ownerDocument.dispatchEvent(new Event("visibilitychange"));
+    }
+    // Focus returned without keyup: pointer events carry no modifiers.
+    drag();
+    expect(t.commit).toHaveBeenCalledOnce();
+    expect(t.commit).toHaveBeenCalledWith(["box"], expect.objectContaining({copy: false}));
+    expect(t.obj.position.x).toBeCloseTo(5);
+    // A genuinely held modifier at the next press still requests Copy.
+    pivot.position.set(0, 0, 0);
+    pivot.updateMatrixWorld(true);
+    gumball.update(camera);
+    drag(true);
+    expect(t.commit).toHaveBeenCalledTimes(2);
+    expect(t.commit).toHaveBeenLastCalledWith(["box"], expect.objectContaining({copy: true}));
+    expect(t.obj.position.x).toBeCloseTo(5);
+  } finally { unbind(); gumball.dispose(); }
 });
 
 it("rejects a replaced exact read without dispatching a legacy transform; a fresh lease applies once", () => {
