@@ -5,7 +5,7 @@ import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 export type ExactDocumentGraphV2=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
 export type ExactDocumentLayerV2=ExactDocumentGraphV2["layers"][number];
 export type ExactDocumentEditV2=Readonly<{
-  kind:"initialize"|"attach"|"layer"|"properties"|"bind_and_set_mode"|"bind_and_group"|"group"|"block"|"remove"|"create_material"|"paint";
+  kind:"initialize"|"attach"|"layer"|"properties"|"bind_and_set_mode"|"bind_and_group"|"bind_and_color_layer"|"group"|"block"|"remove"|"create_material"|"paint";
   edit:unknown;
 }>;
 export type ExactDocumentEditCommandV2=Readonly<{type:"document_edit";edit:ExactDocumentEditV2}>;
@@ -157,9 +157,49 @@ export async function runExactDocumentEditV2(
 export type ExactLayerPanelActionV2=
   | {kind:"add";name:string;color:readonly [number,number,number]}
   | {kind:"visibility"|"lock";name:string;value:boolean}
-  | {kind:"color";name:string;color:readonly [number,number,number]}
+  | {kind:"color";name:string;color:readonly [number,number,number];shell?:Readonly<{visible:boolean;locked:boolean}>}
   | {kind:"delete";name:string;activeLayer:string;legacyLayer:boolean}
   | {kind:"show_all"|"unlock_all"};
+/** A graphless native document's roots are displayed on implicit Default.
+ * Author that actual layer and its unbound roots in the same color edit;
+ * existing rows (including object overrides) are never rewritten. */
+function prepareLayerColor(view:KernelReadProjectionV2,action:Extract<ExactLayerPanelActionV2,{kind:"color"}>,
+  mint:()=>string):{edit:ExactDocumentEditV2}|{error:string}{
+  if(action.color.length!==3||action.color.some(v=>!Number.isInteger(v)||v<0||v>255))return {error:"Invalid layer color."};
+  const graph=view.documentGraph;
+  if(graph?.status==="unavailable")return {error:"The native layer graph is unavailable."};
+  const layers=graph?.layers??[],matches=layers.filter(l=>fold(l.name)===fold(action.name));
+  const implicitDefault=fold(action.name)==="default";
+  if(matches.length>1||(!matches.length&&!implicitDefault&&!action.shell))return {error:"The layer name is ambiguous or missing."};
+  const name=action.name.trim();
+  if(!name||name.length>128||/[\u0000-\u001f\u007f]/.test(name))return {error:"Invalid layer name."};
+  const taken=new Set(graph?[...graph.layers,...graph.materials,...graph.groups,...graph.definitions,...graph.instances,...graph.objects].map(row=>row.id):[]);
+  const nextId=()=>{
+    const id=mint();
+    if(!uuid.test(id)||id==="00000000-0000-0000-0000-000000000000"||taken.has(id))throw Error("Invalid document row identity.");
+    taken.add(id);return id;
+  };
+  try{
+    const assigned=new Set(graph?.objects.filter(row=>row.owner.kind==="model").map(row=>row.entityId));
+    const needsBinding=implicitDefault||!matches.length;
+    const loose=needsBinding?[...new Set([...view.caches.map(row=>row.bodyId),...(view.curveCaches??[]).map(row=>row.entityId),
+      ...(view.pointCaches??[]).map(row=>row.entityId),...(view.unavailable??[]).map(row=>row.entityId)])].filter(id=>!assigned.has(id)):[];
+    const defaultLayer=layers.find(l=>fold(l.name)==="default");
+    const provision=!defaultLayer&&(!graph||implicitDefault||loose.length)?newLayer(nextId(),"Default"):undefined;
+    const newLayerRow=!implicitDefault&&!matches.length?
+      {...newLayer(nextId(),name),visible:action.shell!.visible,locked:action.shell!.locked}:undefined;
+    const layer=matches[0]??(implicitDefault?provision:newLayerRow)!;
+    if(provision||newLayerRow||loose.length){
+      const attachments=loose.map(id=>({id:nextId(),name:"",owner:{kind:"model"},mode:"normal",layer:(defaultLayer??provision)!.id,
+        material:null,material_source:"layer",geometry:{kind:"session_entity",id}}));
+      return {edit:{kind:"bind_and_color_layer",edit:{provision:provision??null,new_layer:newLayerRow??null,attachments,id:layer.id,color:action.color}}};
+    }
+    if(action.color.every((v,i)=>v===layer.color[i]))return {error:"Layer color is already set."};
+    return {edit:{kind:"layer",edit:[{kind:"set_appearance",id:layer.id,color:[...action.color,layer.color[3]],
+      plot_color:layer.plot_color,plot_weight_mm:layer.plot_weight_mm,expanded:layer.expanded}]}};
+  }catch{return {error:"Could not reserve the native layer or object identities."};}
+}
+
 export function applyExactLayerPanelActionV2(host:ExactDocumentEditHostV2,action:ExactLayerPanelActionV2,
     log:(kind:"info"|"result"|"error",message:string)=>void, selectCurrent?:(name:string)=>void):boolean {
   const view=host.view();
@@ -168,6 +208,20 @@ export function applyExactLayerPanelActionV2(host:ExactDocumentEditHostV2,action
     log("info","Layer visibility changed for this TOMOAI review view only.");return true;
   }
   const direct=action.kind==="color"||action.kind==="delete";
+  if(action.kind==="color"){
+    const owner=host.owner(),session=host.session?.();
+    if(!owner){log("error","Layer: exact document is not writable.");return true;}
+    const prepared=prepareLayerColor(view,action,host.mint??(()=>crypto.randomUUID()));
+    if("error" in prepared){log("error","Layer: "+prepared.error);return true;}
+    if(host.owner()!==owner||host.session?.()!==session||host.view()!==view){
+      log("error","Layer: the exact document changed before the edit.");return true;
+    }
+    void owner.execute({documentId:view.documentId,revision:view.revision},{type:"document_edit",edit:prepared.edit}).then(result=>{
+      if(result.kind==="published"||result.kind==="unchanged")log("result","Updated the exact document layer.");
+      else log("error","Layer: "+(result.kind==="rejected"?(result.message??result.code):"native edit not confirmed."));
+    }).catch(()=>log("error","Layer: native color edit could not be confirmed."));
+    return true;
+  }
   if(!host.owner()){
     if(direct){log("error","Layer: exact document is not writable.");return true;}
     return false;
@@ -186,13 +240,6 @@ export function applyExactLayerPanelActionV2(host:ExactDocumentEditHostV2,action
     }
     const match="name" in action?graph.layers.filter(l=>fold(l.name)===fold(action.name)):graph.layers;
     if("name" in action&&match.length!==1)return {error:"The layer name is ambiguous or missing."};
-    if(action.kind==="color"){
-      const layer=match[0]!;
-      if(action.color.length!==3||action.color.some(v=>!Number.isInteger(v)||v<0||v>255))return {error:"Invalid layer color."};
-      if(action.color.every((v,i)=>v===layer.color[i]))return {error:"Layer color is already set."};
-      return {edit:{kind:"layer",edit:[{kind:"set_appearance",id:layer.id,color:[...action.color,layer.color[3]],
-        plot_color:layer.plot_color,plot_weight_mm:layer.plot_weight_mm,expanded:layer.expanded}]}};
-    }
     if(action.kind==="delete"){
       const layer=match[0]!;
       if(fold(layer.name)==="default"||fold(layer.name)===fold(action.activeLayer)||graph.layers.length<=1)

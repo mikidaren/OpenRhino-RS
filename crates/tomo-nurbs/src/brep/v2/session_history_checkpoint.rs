@@ -795,7 +795,8 @@ use super::*;
                                             || g.objects.iter().any(|o| o.material.as_ref() == Some(&g.materials[0].id))
                                             || !g.materials[0].face_bindings.is_empty())));
                             check(edit.records.is_empty()
-                                && (ungrouped || session_document::initial_bound_group_graph(g, |id| live.contains_key(id))),
+                                && (ungrouped || session_document::initial_bound_group_graph(g, |id| live.contains_key(id))
+                                    || session_document::initial_bound_default_layer_graph(g, live.len(), |id| live.contains_key(id))),
                                 "initial graph mutation must initialize one layer")?;
                         }
                     } else {

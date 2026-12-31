@@ -117,7 +117,8 @@ export function createLayerPanelActions(
   const changeLayerColor = (name: string, hex: string) => {
     const color = parseHexColor(hex);
     if (!color) return;
-    if(ports.tryExactLayer?.({kind:"color",name,color}))return;
+    const shell=layers.find(layer=>layer.name===name);
+    if(ports.tryExactLayer?.({kind:"color",name,color,...(shell?{shell:{visible:!shell.layerHidden,locked:!!shell.layerLocked}}:{})}))return;
     commit({
       layers: layers.some((l) => l.name === name)
         ? layers.map((l) => (l.name === name ? { ...l, color } : l))
