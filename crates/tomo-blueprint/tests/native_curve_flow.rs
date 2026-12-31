@@ -84,7 +84,19 @@ fn open_line_and_uncapped_closed_curve_are_native_sheets(){
         n("move","transform.move",&[("offset",v(0.,0.,1.5))]),extrude(Vec3::new(0.,0.,3.),true)],
         &[("source","curve","move","geometry"),("move","geometry","extrude","curve")]);
     let b=solid(&line);assert_eq!(b.shells[0].kind,ShellKind::Open);
-    assert!((measure(&b).unwrap().area-12.).abs()<1e-9);
+    assert_eq!(b.faces.len(),1);
+    assert_eq!(b.edges.len(),4);
+    let points=b.vertices.iter().map(|p|b.placement.world_point(p.position).unwrap()).collect::<Vec<_>>();
+    assert_eq!(points.len(),4);
+    let origin=Vec3::new(0.15,0.23,1.5);
+    let x=Vec3::new(4.15,0.23,1.5);
+    let z=Vec3::new(0.15,0.23,4.5);
+    for expected in [origin,x,z,Vec3::new(4.15,0.23,4.5)]{
+        assert!(points.iter().any(|p|p.distance(expected)<1e-9));
+    }
+    let find=|expected:Vec3| *points.iter().find(|p|p.distance(expected)<1e-9).unwrap();
+    assert!(((find(x)-find(origin)).cross(find(z)-find(origin)).length()-12.).abs()<1e-9);
+    assert!(measure(&b).is_err());
     let closed=g(vec![rectangle(),n("move","transform.move",&[("offset",v(10.,-5.,2.))]),extrude(Vec3::new(0.,0.,7.),false)],
         &[("source","curve","move","geometry"),("move","geometry","extrude","curve")]);
     let b=solid(&closed);assert_eq!(b.shells[0].kind,ShellKind::Open);
