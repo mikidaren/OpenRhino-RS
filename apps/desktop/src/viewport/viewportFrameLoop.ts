@@ -121,7 +121,7 @@ export function startViewportFrames(
       // The native display is a scene sibling of modelGroup. Apply LOD only
       // inside this pane draw; exact pick residents and other panes stay full.
       const editing=!!(sessionRef.current||gripDragRef.current||gumballDraggingRef.current||
-        gumballSnapshotRef.current||auxDragRef.current||subObjectDragRef.current||pointsOnRef.current||
+        gumballSnapshotRef.current||auxDragRef.current||subObjectDragRef.current.active||subObjectDragRef.current.edit||pointsOnRef.current||
         faceMask.current||previewGroupRef.current?.children.length||previewFrame.current!==null);
       const height=layoutRef.current==="4view"?paneRectForPreset(preset,mount.clientWidth||1,mount.clientHeight||1).height:mount.clientHeight||1;
       if(display)display.renderBodies(draw,editing?undefined:{camera,viewportHeightPx:height,quality:gfxQualityRef.current});else draw();

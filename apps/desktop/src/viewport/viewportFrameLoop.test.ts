@@ -16,6 +16,7 @@ import {buildCPlaneGrid,withPaneCPlaneGrid} from "./grid";
 import {WORLD_TOP_CPLANE} from "./cplane";
 import type {CameraPreset} from "../types/blueprint";
 import {startViewportFrames,type ViewportFrameLoopPorts} from "./viewportFrameLoop";
+import {KernelReadDisplay} from "./kernelReadDisplay";
 import type {ViewportFrameScene} from "./useViewportSceneHost";
 import type {DownInfo} from "./viewportPointerPorts";
 
@@ -31,7 +32,7 @@ function fixture(layout:"single"|"4view"){
   const perspective=new THREE.PerspectiveCamera(48,1,0.1,100);perspective.position.set(6,-9,7);perspective.lookAt(0,0,0);
   const cameras=new Map(FOUR_PRESETS.map(preset=>[preset,preset==="perspective"?perspective:new THREE.OrthographicCamera(-4,4,4,-4)]));
   const controls=vi.fn(),panes=new Map([...cameras].map(([preset,camera])=>[preset,{preset,camera,controls:{update:controls},target:new THREE.Vector3(),viewHeight:8}]));
-  const renderer={setScissorTest:vi.fn(),setViewport:vi.fn(),setScissor:vi.fn(),render:vi.fn(),getPixelRatio:()=>1,domElement:Object.assign(new EventTarget(),{width:800,height:600})};
+  const renderer={clippingPlanes:[],shadowMap:{enabled:false},setScissorTest:vi.fn(),setViewport:vi.fn(),setScissor:vi.fn(),render:vi.fn(),getPixelRatio:()=>1,domElement:Object.assign(new EventTarget(),{width:800,height:600})};
   const model={renderViews:(views:readonly unknown[],draw:(view:unknown)=>void)=>views.forEach(draw)};
   const pointerOwner=new PointerOwner(),finishGripDrag=vi.fn(),setMarquee=vi.fn(),updateControlsEnabled=vi.fn();
   const displayModeRef=ref<ViewportFrameLoopPorts["displayModeRef"]["current"]>("shaded");
@@ -112,4 +113,25 @@ it("batches the ordinary CAD scene in Perspective Concept and leaves interactive
   expect(actualDrawCounts).toEqual([1,records.length,records.length]);
   ordinary.stop();ordinary.removeFocusListeners();
   perspectiveCadBatch(model).revoke();
+});
+
+it("actually applies native LOD in the idle RAF draw and restores full detail during a face gesture",()=>{
+  const f=fixture("single"),display=new KernelReadDisplay();
+  f.scene.add(display.group);f.resources.kernelDisplayRef.current=display;
+  display.sync(undefined,{documentId:"native-frame-lod",revision:1,undoDepth:0,redoDepth:0,unavailable:[],caches:[{
+    bodyId:"body",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],triangleFaceIds:["face"],
+    edges:[[0,0,0],[1,0,0],[1,0,0],[0,1,0],[0,1,0],[0,0,0]],edgeSegmentIds:["a","b","c"]
+  }]});
+  const surface=display.renderSurface("body")!,wire=surface.parent!.children[1];
+  const camera=f.cameras.get("perspective")! as THREE.PerspectiveCamera;
+  camera.far=10000;camera.position.set(0,0,4000);camera.lookAt(0,0,0);camera.updateProjectionMatrix();
+  const seen:boolean[][]=[];f.renderer.render.mockImplementation(()=>seen.push([surface.visible,wire.visible]));
+  const paint=()=>{f.ports.quadFrames.invalidate();const running=startViewportFrames(f.frame,f.ports);running.stop();running.removeFocusListeners();};
+  expect(f.ports.subObjectDragRef.current.active).toBe(false);
+  paint();expect(seen).toEqual([[false,false]]);expect(surface.visible).toBe(true);expect(wire.visible).toBe(true);
+  f.ports.subObjectDragRef.current.active=true;paint();expect(seen[seen.length-1]).toEqual([true,true]);
+  f.ports.subObjectDragRef.current.active=false;paint();expect(seen[seen.length-1]).toEqual([false,false]);
+  f.ports.gfxQualityRef.current.lodEnabled=false;paint();expect(seen[seen.length-1]).toEqual([true,true]);
+  display.dispose();
 });
