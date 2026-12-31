@@ -8,7 +8,7 @@ import type { BlueprintGraph, NodeInstance, Wire } from "../types/blueprint";
 function node(id:string,kind:string):NodeInstance { return {id,kind,position:[0,0],params:{}}; }
 const wire=(from_node:string,from_pin:string,to_node:string):Wire=>
   ({id:from_node+to_node,from_node,from_pin,to_node,to_pin:"geometry"});
-const catalogue=async()=>JSON.stringify({"solid.box":["geometry"],"list.array_2d":["geometry"]});
+const catalogue=async()=>JSON.stringify({"solid.box":["geometry"],"list.array_2d":["geometry","list"]});
 const lease={documentId:"authored-document",revision:1};
 function reopen(graph:BlueprintGraph) {
   const restored=deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
@@ -16,7 +16,7 @@ function reopen(graph:BlueprintGraph) {
   return restored.project.blueprint;
 }
 
-for(const routed of [false,true]) it("replays list + line without manufacturing an exact bake receipt (explicit output "+routed+")",async()=>{
+for(const routed of [false,true]) it("replays exact Array2D list and independent read-only Line (explicit output "+routed+")",async()=>{
   const a=node("A","list.array_2d");
   a.params={count_x:{kind:"Int",value:2},count_y:{kind:"Int",value:1},merge:{kind:"Bool",value:false}};
   const fixture:BlueprintGraph={version:"1",name:"scope",description:"",
@@ -25,42 +25,46 @@ for(const routed of [false,true]) it("replays list + line without manufacturing 
   if(routed){fixture.nodes.push(node("out","output.viewport"));fixture.wires.push(wire("A","list","out"));}
   const before=reopen(fixture);
   expect(before).toEqual(fixture);
-  // Recorded from the native WASM endpoint: the legacy array is not a
-  // certified native body, but the independent Line is a real visual receipt.
-  const unsupported="Blueprint node A: unsupported exact solid node list.array_2d";
+  // Transport fixtures test pin ownership and partial failure isolation.
+  // Real ordered native Boxes/positions are exercised by native_array2d_graph.
+  const missing="Blueprint node A: missing exact geometry input geometry";
+  const frame={x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
   const transport=vi.fn(async(raw:string)=>{
     const request=JSON.parse(raw);
     expect(request.outputs).toEqual([
-      {node:"A",port:"geometry",body:"blueprint-preview:1"},
+      {node:"A",port:"list",body:"blueprint-preview:1"},
       {node:"B",port:"curve",body:"blueprint-preview:2"},
     ]);
-    return JSON.stringify({ok:true,partial:true,
-      diagnostics:[{...request.outputs[0],message:unsupported}],
-      views:[{entityId:request.outputs[1].body,display:{
-        kind:"curve",status:"ready",representation:"line",positions:[[0,0,0],[1,0,0]],
-        placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
-      }}],
-    });
+    const connected=request.graph.wires.some((w:Wire)=>w.to_node==="A"&&w.to_pin==="geometry");
+    const members=["blueprint-preview:1:item:0","blueprint-preview:1:item:1"];
+    const line={entityId:request.outputs[1].body,display:{kind:"curve",status:"ready",representation:"line",positions:[[0,0,0],[1,0,0]],
+      placement:{origin:{x:0,y:0,z:0},...frame}}};
+    return JSON.stringify(connected?{ok:true,groups:[{body:request.outputs[0].body,members}],views:[...members.map((id,i)=>({entityId:id,display:{
+      kind:"body",status:"ready",positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],edges:[],
+      triangleFaceIds:["face"],edgeSegmentIds:[],placement:{origin:{x:3.6*i,y:0,z:0},...frame},
+    }})),line]}:{ok:true,partial:true,diagnostics:[{...request.outputs[0],message:missing}],views:[line]});
   });
   const evaluate=createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate:transport});
-  const mint=vi.fn(()=>"new-body");
-  for(const [i,graph] of [before,{...before,wires:before.wires.slice(1)}].entries()){
-    const result=await evaluate(graph);
-    expect(result).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:true,pins:[
-      {node:"A",port:"geometry",status:"failed"},
-    ]},blueprintVisuals:[{node:"B",port:"curve",kind:"curve",origin:{x:0,y:0,z:0},positions:[[0,0,0],[1,0,0]]}]});
-    expect(result.diagnostics).toEqual([{node_id:"A",severity:"error",message:unsupported}]);
-    const receipt={...result.exactBlueprint!,graph,evaluationRevision:i+1};
-    expect(resolveExactBlueprintBakeTargetV2(graph,receipt.pins,"B")).toBeUndefined();
-    expect(prepareExactBlueprintBakeV2(receipt,receipt,{kind:"node",node:"A"},lease,mint))
-      .toEqual({kind:"rejected",reason:"unavailable"});
-    expect(prepareExactBlueprintBakeV2(receipt,receipt,{kind:"node",node:"B"},lease,mint))
-      .toEqual({kind:"rejected",reason:"empty"});
-    if(routed)expect(resolveExactBlueprintBakeTargetV2(graph,receipt.pins,"out")).toBeUndefined();
-    expect(prepareExactBlueprintBakeV2(receipt,receipt,{kind:"all"},lease,mint))
-      .toEqual({kind:"rejected",reason:"unavailable"});
-  }
-  expect(mint).not.toHaveBeenCalled();
+  const mint=vi.fn((_node:string,_port:string,item?:number)=>"new-body:"+item);
+  const result=await evaluate(before);
+  expect(result).toMatchObject({curves:[],diagnostics:[],exactBlueprint:{complete:true,pins:[
+    {node:"A",port:"list",status:"ready",memberCount:2},
+  ]},blueprintVisuals:[{node:"B",port:"curve",kind:"curve",origin:{x:0,y:0,z:0},positions:[[0,0,0],[1,0,0]]}]});
+  expect(result.meshes).toHaveLength(2);
+  const receipt={...result.exactBlueprint!,graph:before,evaluationRevision:1};
+  expect(resolveExactBlueprintBakeTargetV2(before,receipt.pins,"B")).toBeUndefined();
+  if(routed)expect(resolveExactBlueprintBakeTargetV2(before,receipt.pins,"out")).toEqual({kind:"pin",node:"A",port:"list"});
+  expect(prepareExactBlueprintBakeV2(receipt,receipt,{kind:"all"},lease,mint)).toMatchObject({kind:"ready",request:{outputs:[
+    {node:"A",port:"list",body:"new-body:0",item:0},{node:"A",port:"list",body:"new-body:1",item:1},
+  ]}});
+  expect(mint).toHaveBeenCalledTimes(2);
+  const disconnected={...before,wires:before.wires.slice(1)};
+  const broken=await evaluate(disconnected);
+  expect(broken).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:true,pins:[{node:"A",port:"list",status:"failed"}]},
+    diagnostics:[{node_id:"A",severity:"error",message:missing}],blueprintVisuals:[{node:"B",kind:"curve"}]});
+  const failed={...broken.exactBlueprint!,graph:disconnected,evaluationRevision:2};
+  expect(prepareExactBlueprintBakeV2(failed,failed,{kind:"all"},lease,mint)).toEqual({kind:"rejected",reason:"unavailable"});
+  expect(mint).toHaveBeenCalledTimes(2);
   expect(transport).toHaveBeenCalledTimes(2);
   expect(JSON.parse(transport.mock.calls[0][0]).graph).toEqual(before);
   expect(JSON.parse(transport.mock.calls[1][0]).graph.wires).toEqual(before.wires.slice(1));

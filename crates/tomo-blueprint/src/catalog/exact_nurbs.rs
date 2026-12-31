@@ -121,7 +121,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "NURBS Extrude",
             Solid,
             true,
-            "Pure node extruding a planar profile curve along a direction into an exact capped B-Rep prism (BrepSolid::extrude_capped), tessellated at u_steps x v_steps.",
+            "Pure node extruding a native curve along a direction. Certified closed planar profiles produce capped B-Reps; open curves produce sheets. Sampling counts remain display hints.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("direction", Vec3, v(0.0, 0.0, 1.0)),

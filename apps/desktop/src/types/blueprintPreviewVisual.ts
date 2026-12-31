@@ -11,9 +11,11 @@ export type BlueprintTopologyMember = Readonly<{
 export type BlueprintTopologyVisual = Readonly<{
   kind:"topology";topologyKind:BlueprintTopologyKind;members:readonly BlueprintTopologyMember[];
 }>;
+export type BlueprintCurvePreview = Readonly<{origin:PreviewXYZ;positions:readonly PreviewTuple[]}>;
 export type BlueprintPreviewPayload =
   | Readonly<{kind:"points";points:readonly PreviewXYZ[]}>
-  | Readonly<{kind:"curve";origin:PreviewXYZ;positions:readonly PreviewTuple[]}>
+  | (Readonly<{kind:"curve"}> & BlueprintCurvePreview)
+  | Readonly<{kind:"curves";curves:readonly BlueprintCurvePreview[]}>
   | Readonly<{kind:"vectors";arrows:readonly Readonly<{base:PreviewXYZ;vector:PreviewXYZ}>[]}>
   | BlueprintTopologyVisual;
 export type BlueprintPreviewVisual = BlueprintPreviewPayload & Readonly<{

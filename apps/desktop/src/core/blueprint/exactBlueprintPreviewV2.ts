@@ -21,7 +21,7 @@ export type ExactBlueprintPreviewDiagnosticV2 = Readonly<{
 }>;
 export type ExactBlueprintPreviewResultV2<Display> = Readonly<{
   items: readonly Readonly<{node: string; port: string; item?: number; display: Display}>[];
-  ready: readonly Readonly<{node:string;port:string;memberCount?:number}>[];
+  ready: readonly Readonly<{node:string;port:string;memberCount?:number;aliases?:readonly string[]}>[];
   diagnostics: readonly ExactBlueprintPreviewDiagnosticV2[];
   partial: boolean;
   trees?: readonly BlueprintTreeReceipt[];
@@ -62,6 +62,10 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
       if(!valid(port)||seen.has(port))return fail("invalidCatalog","Invalid Blueprint output port.");
       seen.add(port);
       if(loftAliases.includes(port)&&port!==loftPort)continue;
+      // The ordered List output always represents Array2D. If both ports
+      // are visible, request it once. Only a native evaluated merge=true
+      // group receipt may later authorize the geometry port as an alias.
+      if(node.kind==="list.array_2d"&&port==="geometry"&&ports.includes("list")&&isTerminal(key(node.id,"list")))continue;
       const address=key(node.id,port);
       // An explicit topology selection remains inspectable when its current
       // native reference output also drives a downstream solid feature.
@@ -99,6 +103,8 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
     return fail("invalidReply","Exact Blueprint response did not account for all outputs.");
   const planned=new Map(request.outputs.map(p=>[p.body,p]));
   const groups=new Map<string,readonly string[]>();
+  const aliasPorts=new Map<string,readonly string[]>(),aliasOf=new Map<string,string>();
+  const graphKinds=new Map(request.graph.nodes.map(n=>[n.id,n.kind]));
   const trees:BlueprintTreeReceipt[]=[];
   const addresses=new Set<string>();
   if(reply.groups!==undefined){
@@ -107,6 +113,22 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
       if(!record(group)||typeof group.body!=="string"||!planned.has(group.body)||groups.has(group.body)||
         !Array.isArray(group.members)||group.members.length>256)
         return fail("invalidReply","Exact Blueprint response has a foreign or duplicate output group.");
+      const pin=planned.get(group.body)!;
+      const kind=graphKinds.get(pin.node);
+      const names=kind==="list.array_2d"?["geometry","list"]:kind==="nurbs.extrude"?["geometry","brep"]:undefined;
+      const aliasedPort=names?.includes(pin.port);
+      if(group.aliases!==undefined){
+        if(!aliasedPort||!Array.isArray(group.aliases)||group.aliases.length!==2||
+            !(group.aliases as unknown[]).every(a=>typeof a==="string"&&names!.includes(a))||
+            !(group.aliases as unknown[]).includes("geometry")||new Set(group.aliases).size!==2||group.aliasOf!==undefined)
+          return fail("invalidReply","Invalid evaluated Blueprint output aliases.");
+        aliasPorts.set(group.body,Object.freeze(names!));
+      }
+      if(group.aliasOf!==undefined){
+        if(!aliasedPort||typeof group.aliasOf!=="string"||group.aliasOf===group.body||group.members.length||group.branches!==undefined)
+          return fail("invalidReply","Invalid Blueprint alias group.");
+        aliasOf.set(group.body,group.aliasOf);
+      }
       const members:string[]=[];
       for(const [index,member] of group.members.entries()){
         if(typeof member!=="string"||member!==`${group.body}:item:${index}`||planned.has(member)||addresses.has(member))
@@ -135,6 +157,19 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
         trees.push(Object.freeze({node:pin.node,port:pin.port,branches:Object.freeze(branches)}));
       }
       groups.set(group.body,members);
+    }
+    for(const [body,owner] of aliasOf){
+      const a=planned.get(body),b=planned.get(owner);
+      if(!a||!b||a.node!==b.node||a.port===b.port||!aliasPorts.get(owner)?.includes(a.port)||!groups.has(owner))
+        return fail("invalidReply","Foreign Blueprint alias group.");
+    }
+    const owners=new Set<string>();
+    for(const body of aliasPorts.keys()){
+      const pin=planned.get(body)!;
+      if(owners.has(pin.node)||request.outputs.some(other=>other.body!==body&&other.node===pin.node&&
+        aliasPorts.get(body)?.includes(other.port)&&aliasOf.get(other.body)!==body))
+        return fail("invalidReply","Duplicate native Blueprint alias ownership.");
+      owners.add(pin.node);
     }
   }
   for(const pin of request.outputs)if(!groups.has(pin.body))addresses.add(pin.body);
@@ -169,14 +204,14 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
     return fail("invalidReply","Invalid exact Blueprint partial reply.");
   }
   const items:Array<{node:string;port:string;item?:number;display:Display}>=[];
-  const ready:Array<{node:string;port:string;memberCount?:number}>=[];
+  const ready:Array<{node:string;port:string;memberCount?:number;aliases?:readonly string[]}>=[];
   for(const {node,port,body} of request.outputs){
-    if(failed.has(body))continue;
+    if(failed.has(body)||aliasOf.has(body))continue;
     const members=groups.get(body);
     if(members){
       if(!members.every(id=>seen.has(id)))return fail("invalidReply","Exact Blueprint group did not return every item.");
       for(const [item,id] of members.entries())items.push(Object.freeze({node,port,item,display:seen.get(id)!}));
-      if(members.length)ready.push(Object.freeze({node,port,memberCount:members.length}));
+      if(members.length)ready.push(Object.freeze({node,port,memberCount:members.length,...(aliasPorts.has(body)&&{aliases:aliasPorts.get(body)!})}));
     }else{
       if(!seen.has(body))return fail("invalidReply","Exact Blueprint response did not account for all outputs.");
       items.push(Object.freeze({node,port,display:seen.get(body)!}));
