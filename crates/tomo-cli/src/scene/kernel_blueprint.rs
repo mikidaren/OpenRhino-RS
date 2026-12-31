@@ -1,0 +1,128 @@
+//! Native Blueprint output selection, exact document publication, and source binding.
+use super::*;
+use tomo_blueprint::{BlueprintGraph, evaluator::brep_v2_bridge::evaluate_exact_document_output};
+use tomo_nurbs::brep::v2::session_document::{
+    DocumentGeometryV2, DocumentGraphSchemaV2, DocumentGraphV2, DocumentIdV2,
+    DocumentLayerV2, DocumentMaterialSourceV2, DocumentMaterialV2, DocumentObjectModeV2,
+    DocumentObjectV2, DocumentOwnerV2,
+};
+
+const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <output-node-id> ...] [--project-out <new.tomo3d.json>]";
+
+fn uuid() -> DocumentIdV2 { DocumentIdV2(Uuid::new_v4().to_string()) }
+
+pub(super) fn run(args: &[String]) -> CliResult<Value> {
+    let Some(input) = args.first().filter(|v| !v.starts_with("--")) else {
+        return Err(USAGE.into());
+    };
+    let mut checkpoint = None;
+    let mut selected = Vec::new();
+    let mut project = None;
+    let mut opts = args[1..].chunks_exact(2);
+    for pair in &mut opts {
+        match pair[0].as_str() {
+            "--checkpoint-out" if checkpoint.is_none() => checkpoint = Some(PathBuf::from(&pair[1])),
+            "--project-out" if project.is_none() => project = Some(PathBuf::from(&pair[1])),
+            "--output" if !selected.contains(&pair[1]) => selected.push(pair[1].clone()),
+            _ => return Err(format!("invalid bake option {}; {USAGE}", pair[0])),
+        }
+    }
+    if !opts.remainder().is_empty() { return Err(USAGE.into()); }
+    let path = checkpoint.ok_or(USAGE.to_owned())?;
+    let target = new_output(&path)?;
+    let project_target = project.as_deref().map(new_output).transpose()?;
+    if project_target.as_ref() == Some(&target) { return Err("project and checkpoint must have distinct files".into()); }
+    let raw_graph: Value = serde_json::from_reader(io::BufReader::new(File::open(input).map_err(|e| e.to_string())?))
+        .map_err(|e| format!("invalid Blueprint graph: {e}"))?;
+    let graph: BlueprintGraph = serde_json::from_value(raw_graph.clone()).map_err(|e| format!("invalid Blueprint graph: {e}"))?;
+    if selected.is_empty() {
+        selected = graph.nodes.iter().filter(|n| matches!(n.kind.as_str(), "output.nurbs_brep" | "output.viewport"))
+            .map(|n| n.id.clone()).collect();
+    }
+    if selected.is_empty() { return Err("Blueprint has no selected exact output nodes".into()); }
+    let mut native = DocumentGraphV2 {
+        schema: DocumentGraphSchemaV2::V1, unit_system: 4, metres_per_unit: 1.0,
+        source_omissions: vec![], layers: vec![], materials: vec![], groups: vec![],
+        definitions: vec![], objects: vec![], instances: vec![],
+    };
+    let mut model = Vec::new();
+    let mut bindings = Vec::new();
+    for id in selected {
+        let prefix = format!("blueprint:{}", Uuid::new_v4());
+        let output = evaluate_exact_document_output(&graph, &id, &prefix).map_err(|e| e.to_string())?;
+        let layer_name = if output.layer.trim().is_empty() { "Default".to_owned() } else { output.layer };
+        let rgb = [output.color[0], output.color[1], output.color[2], 0];
+        let layer = if let Some(layer) = native.layers.iter().find(|l| l.name.eq_ignore_ascii_case(&layer_name)) {
+            layer.id.clone()
+        } else {
+            let layer = uuid();
+            native.layers.push(DocumentLayerV2 { id: layer.clone(), name: layer_name, parent: None,
+                material: None, color: rgb, plot_color: rgb, plot_weight_mm: 0., visible: true, locked: false, expanded: true });
+            layer
+        };
+        // Native material schema uses conventional appearance (not a PBR texture set).
+        let material = uuid();
+        native.materials.push(DocumentMaterialV2 {
+            id: material.clone(), name: if output.name.is_empty() { id.clone() } else { output.name.clone() },
+            face_bindings: vec![], plugin_id: None, ambient: rgb, diffuse: rgb,
+            emission: [0;4], specular: [128,128,128,0], reflection: rgb, transparent: rgb,
+            ior: 1.5, reflectivity: output.metalness.unwrap_or(0.0),
+            shine: (1.0-output.roughness.unwrap_or(0.5))*100.0,
+            transparency: 1.0-output.opacity, shareable: true, disable_lighting: false,
+            fresnel: true, reflection_glossiness: 1.0-output.roughness.unwrap_or(0.5),
+            refraction_glossiness: 1.0, fresnel_ior: 1.5, render_material_id: None, use_texture_alpha: false,
+        });
+        let mut members = Vec::new();
+        for (item, body) in output.bodies.into_iter().enumerate() {
+            let object = uuid();
+            let entity = EntityIdV2(body.id.0.clone());
+            native.objects.push(DocumentObjectV2 {
+                id: object.clone(), name: if output.name.is_empty() { id.clone() } else { output.name.clone() },
+                owner: DocumentOwnerV2::Model, mode: DocumentObjectModeV2::Normal,
+                layer: layer.clone(), material: Some(material.clone()), material_source: DocumentMaterialSourceV2::Object,
+                geometry: DocumentGeometryV2::SessionEntity { id: entity.clone() },
+            });
+            members.push(json!({"item":item,"object_id":object,"entity_id":entity}));
+            model.push(KernelEntityV2::Body { body });
+        }
+        bindings.push(json!({"output_node":id,"source_node":output.source_node,"source_port":output.source_port,
+            "members":members,"source_roughness":output.roughness,"source_metalness":output.metalness}));
+    }
+    let body_count = model.len();
+    let mut session = KernelSessionV2::new(format!("cli-blueprint-{}", Uuid::new_v4())).map_err(|e|e.to_string())?;
+    session.import_document_atomic_at(0, native, model).map_err(|e|e.to_string())?;
+    let text = CheckpointCarrier::Compact.export(&session)?;
+    let reopened = KernelSessionV2::import_checkpoint_json("cli-blueprint-cold", &text).map_err(|e|e.to_string())?;
+    if reopened.revision() != session.revision() || reopened.history_depths() != session.history_depths()
+        || !reopened.entities().eq(session.entities()) || reopened.document_graph() != session.document_graph() {
+        return Err("new Blueprint document did not preserve exact native geometry and history".into());
+    }
+    // The existing desktop /2 archive pairs the same opaque native checkpoint
+    // with scene-free editable Blueprint metadata. Preserve authored graph
+    // preview preferences in addition to the typed native graph fields.
+    let project_text = if project_target.is_some() {
+        let mut editable = serde_json::to_value(&graph).map_err(|e|e.to_string())?;
+        if let (Some(original),Some(nodes)) = (raw_graph["nodes"].as_array(),editable["nodes"].as_array_mut()) {
+            for (source,node) in original.iter().zip(nodes) {
+                if let Some(preview)=source["preview"].as_bool() { node["preview"]=json!(preview); }
+            }
+        }
+        let document = reopened.document_graph().ok_or("native Blueprint graph absent")?;
+        let layers:Vec<Value> = document.layers.iter().map(|l|json!({"name":l.name,
+            "color":[l.color[0],l.color[1],l.color[2]]})).collect();
+        let first = &document.layers[0].name;
+        let name = if graph.name.trim().is_empty() { "Untitled Blueprint" } else { &graph.name };
+        if editable["name"].as_str().is_none_or(|v|v.trim().is_empty()) { editable["name"]=json!(name); }
+        if editable["version"].as_str().is_none_or(|v|v.trim().is_empty()) { editable["version"]=json!("1.0"); }
+        // Match the desktop captureMetadata canonical snapshot timestamp.
+        let archive=json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2",
+            "kernelRevision":session.revision(),"kernelCheckpoint":text,
+            "projectMetadata":{"schemaVersion":2,"app":"TOMO3D","savedAt":"2000-01-01T00:00:00.000Z",
+            "name":name,"meshes":[],"curves":[],"layers":layers,"activeLayer":first,"blueprint":editable}});
+        Some(serde_json::to_string(&archive).map_err(|e|e.to_string())?)
+    } else {None};
+    publish(&target, &text)?;
+    if let (Some(path),Some(project_text))=(project_target,project_text){publish(&path,&project_text)?; }
+    Ok(json!({"ok":true,"command":"kernel bake-blueprint","source_graph":input,"checkpoint_out":path,
+        "revision":session.revision(),"body_count":body_count,"units":"m","project_out":project,"bindings":bindings}))
+}

@@ -1046,10 +1046,40 @@ pub fn panelize_diagrid_brep(
     strut_d: f64,
     inset_glass: f64,
 ) -> (Vec<BrepSolid>, Vec<BrepSolid>, TriMesh, TriMesh) {
-    let u_divs = u_divs.max(2);
-    let v_divs = v_divs.max(2);
     let strut_w = positive_or(strut_w, 0.1);
     let strut_d = positive_or(strut_d, 0.15);
+    let surface = &face.surface;
+    let (frames, panes) = diagrid_brep_layout(face, u_divs, v_divs, inset_glass);
+    let mut frame_breps = Vec::new();
+    let mut glass_breps = Vec::new();
+    let mut frame_mesh = TriMesh::new("Diagrid Frames").with_color([95, 100, 112]);
+    let mut glass_mesh = TriMesh::new("Diagrid Glass Panels").with_color([130, 190, 225]);
+    for pane in panes {
+        if let Some((solid, mesh)) = glass_pane(surface, face.reversed, &pane, "Diagrid Glass Pane") {
+            glass_breps.push(solid);
+            glass_mesh.merge(&mesh);
+        }
+    }
+    for (sa, sb) in frames {
+        if let Some(strut) = strut_brep(surface, face.reversed, sa, sb, strut_w, strut_d) {
+            frame_breps.push(strut);
+        }
+        let normal = diagrid_member_normal(surface, face.reversed, sa, sb);
+        if let Some(mesh) = oriented_strut(surface.evaluate(sa[0], sa[1]), surface.evaluate(sb[0], sb[1]), normal, strut_w, strut_d) {
+            frame_mesh.merge(&mesh);
+        }
+    }
+    if !frame_mesh.positions.is_empty() {
+        frame_mesh.compute_smooth_normals();
+    }
+    (frame_breps, glass_breps, frame_mesh, glass_mesh)
+}
+
+/// Shared exact parameter-space layout, independent of tessellation and topology carrier.
+pub fn diagrid_brep_layout(face: &BrepFace, u_divs: usize, v_divs: usize, inset_glass: f64)
+    -> (Vec<([f64;2], [f64;2])>, Vec<Vec<[f64;2]>>) {
+    let u_divs = u_divs.max(2);
+    let v_divs = v_divs.max(2);
     let inset = if inset_glass.is_finite() && inset_glass > 0.0 {
         inset_glass
     } else {
@@ -1081,10 +1111,8 @@ pub fn panelize_diagrid_brep(
         i >= 0 && j >= 0 && i <= u_divs as i32 && j <= v_divs as i32
     };
 
-    let mut frame_breps: Vec<BrepSolid> = Vec::new();
-    let mut glass_breps: Vec<BrepSolid> = Vec::new();
-    let mut frame_mesh = TriMesh::new("Diagrid Frames").with_color([95, 100, 112]);
-    let mut glass_mesh = TriMesh::new("Diagrid Glass Panels").with_color([130, 190, 225]);
+    let mut frames = Vec::new();
+    let mut panes = Vec::new();
     let mut edges: HashSet<((usize, usize), (usize, usize))> = HashSet::new();
 
     let offsets: [(i32, i32); 4] = [(-1, 0), (0, -1), (1, 0), (0, 1)];
@@ -1124,11 +1152,8 @@ pub fn panelize_diagrid_brep(
             }
             for piece in region_pieces(&clipped, &triangles) {
                 let pane_uv = inset_pane_uv(surface, &piece, inset);
-                if let Some((solid, mesh)) =
-                    glass_pane(surface, face.reversed, &pane_uv, "Diagrid Glass Pane")
-                {
-                    glass_breps.push(solid);
-                    glass_mesh.merge(&mesh);
+                if pane_uv.len() >= 3 && uv_area(&pane_uv).abs() > 1e-14 {
+                    panes.push(pane_uv);
                 }
             }
         }
@@ -1144,33 +1169,23 @@ pub fn panelize_diagrid_brep(
         edges.insert(edge_key((u_divs, j), (u_divs, j + 1)));
     }
 
+    let mut edges = edges.into_iter().collect::<Vec<_>>();
+    edges.sort_unstable();
     for (a, b) in &edges {
         let pa = param(a.0 as i32, a.1 as i32);
         let pb = param(b.0 as i32, b.1 as i32);
         for (sa, sb) in clip_segment_to_region(pa, pb, &loops, &triangles) {
-            if let Some(strut) = strut_brep(surface, face.reversed, sa, sb, strut_w, strut_d) {
-                frame_breps.push(strut);
-            }
-            let normal = unit_or(
-                surface_normal(surface, face.reversed, sa)
-                    .add(surface_normal(surface, face.reversed, sb)),
-                surface_normal(surface, face.reversed, sa),
-            );
-            if let Some(mesh) = oriented_strut(
-                surface.evaluate(sa[0], sa[1]),
-                surface.evaluate(sb[0], sb[1]),
-                normal,
-                strut_w,
-                strut_d,
-            ) {
-                frame_mesh.merge(&mesh);
+            if surface.evaluate(sa[0], sa[1]).distance(surface.evaluate(sb[0], sb[1])) >= 1e-9 {
+                frames.push((sa, sb));
             }
         }
     }
-    if !frame_mesh.positions.is_empty() {
-        frame_mesh.compute_smooth_normals();
-    }
-    (frame_breps, glass_breps, frame_mesh, glass_mesh)
+    (frames, panes)
+}
+
+pub fn diagrid_member_normal(surface: &NurbsSurface, reversed: bool, a: [f64;2], b: [f64;2]) -> Vec3 {
+    unit_or(surface_normal(surface, reversed, a).add(surface_normal(surface, reversed, b)),
+        surface_normal(surface, reversed, a))
 }
 
 // ---------------------------------------------------------------------------

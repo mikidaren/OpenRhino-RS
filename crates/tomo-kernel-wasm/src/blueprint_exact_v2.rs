@@ -14,7 +14,7 @@ use tomo_nurbs::brep::v2::{
 pub(crate) const MAX_BLUEPRINT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_NODES: usize = 4096;
 const MAX_WIRES: usize = 16_384;
-const MAX_OUTPUTS: usize = 256;
+const MAX_OUTPUTS: usize = tomo_blueprint::evaluator::brep_v2_bridge::MAX_EXACT_BLUEPRINT_BODIES;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,7 +54,7 @@ fn decode(raw: &str) -> Result<Input, String> {
             .iter()
             .any(|o| !identifier(&o.node) || !identifier(&o.port) || !identifier(&o.body.0))
     {
-        return Err("Select 1 to 256 exact output pins with valid document IDs.".into());
+        return Err("Select exact output pins within native body capacity with valid document IDs.".into());
     }
     Ok(p)
 }

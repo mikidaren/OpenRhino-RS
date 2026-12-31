@@ -19,6 +19,7 @@ pub mod primitives;
 pub mod circular_wall;
 pub mod surface_trace;
 mod surface_trim;
+pub use surface_trim::polygonal_trimmed_sheet;
 pub mod spline_trim;
 mod spline_bernstein;
 mod spline_direction_support;

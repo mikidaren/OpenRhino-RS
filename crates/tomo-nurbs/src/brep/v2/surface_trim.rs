@@ -311,6 +311,65 @@ pub fn candidate(b: &BrepBodyV2) -> bool {
             !on_u&&!on_v
         })
 }
+// Certify the actual rational tensor net as a complete revolution of a
+// positive-radius, strictly axially monotone polyline. This gives an
+// injective regular chart on any proper angular interval. Reconstruct the
+// source analytically from the control net, not from sampled pane geometry.
+fn monotone_revolution(s: &NurbsSurface, rings: &[Vec<P>], t: f64) -> bool {
+    if s.degree_u != 1 || s.degree_v != 2 || s.num_u < 2 || s.num_v != 9 {
+        return false;
+    }
+    let (vmin, vmax) = rings.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY),
+        |(a,b),p| (a.min(p[1]), b.max(p[1])));
+    if vmax-vmin >= s.domain_v().1-s.domain_v().0 { return false; }
+    let rows = s.control_points.chunks_exact(9).collect::<Vec<_>>();
+    let center = |row: &[crate::ControlPoint]| (row[0].pos + row[4].pos)*0.5;
+    let origin = center(rows[0]);
+    let axial = center(rows[rows.len()-1])-origin;
+    if axial.length() <= t { return false; }
+    let axis = axial.normalize();
+    let first = rows[0][0].pos-origin;
+    if first.length() <= t { return false; }
+    let ray = first.normalize();
+    let mut previous = -f64::INFINITY;
+    for row in &rows {
+        let c = center(row);
+        let station = (c-origin).dot(axis);
+        let radial = row[0].pos-c;
+        let radius = radial.dot(ray);
+        if station <= previous+t || radius <= t
+            || (c-origin-axis*station).length() > t
+            || (radial-ray*radius).length() > t || radial.dot(axis).abs() > t {
+            return false;
+        }
+        previous = station;
+    }
+    let Ok(profile) = crate::NurbsCurve::new(1, s.knots_u.clone(),
+        rows.iter().map(|r| r[0].clone()).collect(), false) else { return false; };
+    [360.,-360.].iter().any(|angle| {
+        let expected = NurbsSurface::revolve(&profile, origin, axis, *angle);
+        expected.knots_v == s.knots_v && expected.control_points.len() == s.control_points.len()
+            && expected.control_points.iter().zip(&s.control_points).all(|(a,b)|
+                a.pos.distance(b.pos) <= t && (a.weight-b.weight).abs() <= 1e-12*a.weight.abs())
+    })
+}
+
+/// Exact polygonal UV sheet with true rational lifted edge curves. The
+/// native validator decides if this surface chart is in a supported class.
+pub fn polygonal_trimmed_sheet(id: BodyId, surface: &NurbsSurface, mut polygon: Vec<P>,
+    reversed: bool, t: f64) -> R<BrepBodyV2> {
+    if uv_signed_area(&polygon) < 0.0 { polygon.reverse(); }
+    let range = |(min,max)| ParameterRange { min,max };
+    let face = Face { id: FaceId(format!("{}:face0",id.0)),
+        surface: Surface3D::NurbsSurface { surface:surface.clone() },
+        domain: SurfaceDomain { u:range(surface.domain_u()),v:range(surface.domain_v()) },
+        orientation: if reversed { Orientation::Reversed } else { Orientation::Forward },
+        outer_loop:None, inner_loops:vec![] };
+    let body = sheet(id, RigidPlacement::try_from(tomo_geom::Plane::xy())?,surface,&[polygon],&face)?;
+    validate::validate(&body,t)?;
+    Ok(body)
+}
+
 pub fn verify(b: &BrepBodyV2, t: f64) -> R<()> {
     let f = &b.faces[0];
     let Surface3D::NurbsSurface { surface: s } = &f.surface else {
@@ -335,7 +394,7 @@ pub fn verify(b: &BrepBodyV2, t: f64) -> R<()> {
     }
     validate_region(&rings)?;
     let p = s.evaluate(r[0][0], r[0][1]);
-    surface_trace::project_z(s, p, p, t).ok_or_else(invalid)?;
+    if surface_trace::project_z(s, p, p, t).is_none() && !monotone_revolution(s, &rings, t) { return Err(invalid()); }
     let proof = sheet(b.id.clone(), b.placement, s, &rings, f)?;
     if proof != *b {
         return Err(invalid());

@@ -218,3 +218,25 @@ it("checks ordered native tree ranges, retaining empty paths without creating bo
   expect(parse([branches[0],{...branches[1],start:0},branches[2]]).ok).toBe(false);
   expect(parse([{path:[2.5],start:0,count:2}]).ok).toBe(false);
 });
+
+it("selects the exact diagrid BrepList aliases once and does not also expose its source revolve",()=>{
+  const graph={nodes:[
+    {id:"surface",kind:"nurbs.revolve"},{id:"diagrid",kind:"panel.diagrid_brep"},
+    {id:"frameOutput",kind:"output.nurbs_brep"},{id:"glassOutput",kind:"output.nurbs_brep"},
+  ],wires:[
+    {from_node:"surface",from_pin:"brep",to_node:"diagrid",to_pin:"brep"},
+    {from_node:"diagrid",from_pin:"frames_brep",to_node:"frameOutput",to_pin:"brep"},
+    {from_node:"diagrid",from_pin:"glass_brep",to_node:"glassOutput",to_pin:"brep"},
+  ]};
+  const planned=prepare(graph,kind=>kind==="nurbs.revolve"?["geometry","brep"]:
+    kind==="panel.diagrid_brep"?["frames","glass","frames_brep","glass_brep"]:[],.001);
+  expect(planned).toMatchObject({ok:true,value:{outputs:[
+    {node:"diagrid",port:"frames_brep"},{node:"diagrid",port:"glass_brep"},
+  ]}});
+  if(!planned.ok)throw Error("not planned");
+  const groups=planned.value.outputs.map((p,i)=>({body:p.body,members:Array.from({length:i?221:496},(_,j)=>p.body+":item:"+j)}));
+  const views=groups.flatMap(g=>g.members.map(entityId=>({entityId,display:1})));
+  expect(readResult(JSON.stringify({ok:true,groups,views}),planned.value,project)).toMatchObject({ok:true,value:{
+    ready:[{node:"diagrid",port:"frames_brep",memberCount:496},{node:"diagrid",port:"glass_brep",memberCount:221}],
+  }});
+});
