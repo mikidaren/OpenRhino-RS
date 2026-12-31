@@ -135,3 +135,24 @@ it("actually applies native LOD in the idle RAF draw and restores full detail du
   f.ports.gfxQualityRef.current.lodEnabled=false;paint();expect(seen[seen.length-1]).toEqual([true,true]);
   display.dispose();
 });
+
+
+it("offers the actual occlusion render callback only for idle shaded panes, not selection, clipping or editing",()=>{
+  const f=fixture("single"),display=new KernelReadDisplay();
+  f.scene.add(display.group);f.resources.kernelDisplayRef.current=display;
+  const spy=vi.spyOn(display,"renderBodies");
+  const paint=()=>{f.ports.quadFrames.invalidate();const running=startViewportFrames(f.frame,f.ports);running.stop();running.removeFocusListeners();
+    return spy.mock.calls[spy.mock.calls.length-1]?.[2];};
+  expect(typeof paint()).toBe("function");
+  f.ports.subObjectDragRef.current.active=true;expect(paint()).toBeUndefined();
+  f.ports.subObjectDragRef.current.active=false;
+  Object.assign(f.ports.selectedRef,{current:["chosen-body"]});expect(paint()).toBeUndefined();
+  Object.assign(f.ports.selectedRef,{current:[]});
+  f.resources.orbitingRef.current=true;expect(paint()).toBeUndefined();f.resources.orbitingRef.current=false;
+  Object.assign(f.ports.clippingPlaneRef,{current:{enabled:true}});expect(paint()).toBeUndefined();
+  Object.assign(f.ports.clippingPlaneRef,{current:undefined});
+  f.displayModeRef.current="ghosted";expect(paint()).toBeUndefined();
+  f.displayModeRef.current="shaded";expect(typeof paint()).toBe("function");
+  f.ports.gfxQualityRef.current.lodEnabled=false;expect(paint()).toBeUndefined();
+  display.dispose();
+});

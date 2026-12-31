@@ -120,11 +120,11 @@ export class KernelReadDisplay {
     if((this.#mode!=="shaded"&&this.#mode!=="concept")||this.#wire.clippingPlanes?.length||
        this.#nativeGhost||this.#activeMasks.size||this.#isolationScope)return draw();
     return this.#bodyBatch.render(this.#bodyById,()=>{
-      const submit=()=>occlusion?occlusion(this.#bodyBatch.tilePairs,draw):draw();
       const pairs=this.#native?.lodPairs();
       const protect=(surface:THREE.Mesh)=>surface.material===this.#selectedSurface||
         (this.#lodProtectedSources.size>0&&(this.#lodProtectedSources.has(surface.uuid)||
           (surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.some(id=>this.#lodProtectedSources.has(id))===true));
+      const submit=()=>occlusion?occlusion(this.#bodyBatch.tilePairs.filter(pair=>!protect(pair.surface)),draw):draw();
       return renderNativeLodV2(this.#bodyBatch.lodPairs,presentation,protect,()=>
         pairs?.length?renderNativeLodV2(pairs,presentation,protect,submit,this.group):submit(),this.group);
     });
