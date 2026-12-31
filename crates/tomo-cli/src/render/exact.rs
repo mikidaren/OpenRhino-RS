@@ -1715,7 +1715,7 @@ mod tests {
     }
 
     #[test]
-    fn bonus_render_exact_limits_and_unadmitted_geometry_fail_closed() {
+    fn bonus_render_exact_limits_and_certified_curved_geometry() {
         let b = box_at("limit", Vec3::zero(), [1.; 3]);
         let opts = options(ExactView::Top);
         assert!(
@@ -1752,11 +1752,18 @@ mod tests {
             .contains("chord tolerance")
         );
         let p = RigidPlacement::try_from(Plane::xy()).unwrap();
-        let s = create_sphere(BodyId("not-admitted".into()), p, 1.).unwrap();
+        // The native tessellator certifies finite spheres; the former
+        // renderer family whitelist is no longer an admission restriction.
+        let s = create_sphere(BodyId("native-sphere".into()), p, 1.).unwrap();
+        let rendered = render_exact_bodies(&[&s], opts).unwrap();
+        assert!(rendered.triangle_count > 0);
+        assert!(rendered.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let mut invalid = s.clone();
+        invalid.faces.clear();
         assert!(
-            render_exact_bodies(&[&s], opts)
+            render_exact_bodies(&[&invalid], opts)
                 .unwrap_err()
-                .contains("cylinders")
+                .contains("source shell has no faces")
         );
         let c = create_cylinder(BodyId("too-dense".into()), p, 2e4, 1.).unwrap();
         assert!(
