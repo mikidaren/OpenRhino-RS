@@ -180,6 +180,13 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
       const cleared = selectionCommand({ name });
       if (cleared !== NEXT_COMMAND) return cleared;
     }
+    // A queued whole-object selection must not arrive after a newer clear.
+    // These built-ins do not need the modeling packs.
+    if (["SelAll","SelLast","SelCrv","SelSrf","SelPolysrf","Invert"].includes(name)) {
+      if (!current()) return;
+      const selected = selectionCommand({ name });
+      if (selected !== NEXT_COMMAND) return selected;
+    }
     {
       const response = extrudeSurfaceCommand({ ownsAiSession, parsed, spec, name, clearCommandFace, capturePackValidity, pendingKind });
       if (response !== NEXT_COMMAND) return response;
@@ -198,6 +205,11 @@ export function createParsedCommandDispatcher(domains: DomainRoutes, extensions:
     }
     const options = parsed.options;
     const num = (aliases: string[], fallback: number) => parseNumOpt(options, aliases, fallback);
+    if (name === "SelPrev") {
+      if (!current()) return;
+      const restored = selectionFiltersCommand({ parsed, name, options, num, ...makeSelectionOperations() });
+      if (restored !== NEXT_COMMAND) return restored;
+    }
     const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
     // BlockEdit fits a live organization selection, never the old pack's
     // detached geometry path. Finish it before any asynchronous pack load.
