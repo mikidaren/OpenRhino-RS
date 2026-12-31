@@ -502,3 +502,74 @@ fn explicit_measurement_and_step_admit_large_valid_history() {
         raw.as_bytes()
     );
 }
+
+#[test]
+fn explicit_scene_camera_is_world_fixed_and_never_refits_to_model() {
+    let scratch = Scratch::new();
+    let checkpoint = scratch.path("camera.checkpoint.json");
+    author_box(&checkpoint);
+    let original = fs::read(&checkpoint).unwrap();
+    for (name, target) in [("forward", [0., 0., 1.5]), ("away", [0., -20., 1.5])] {
+        let scene = serde_json::json!({
+            "schema": "tomo.render-scene/1",
+            "camera": {"eye": [0., -8., 1.5], "target": target, "up": [0., 0., 1.],
+                "fov_deg": 40., "near_m": 0.05}
+        });
+        let json_name = format!("{name}.json");
+        let png_name = format!("{name}.png");
+        fs::write(
+            scratch.path(&json_name),
+            serde_json::to_vec(&scene).unwrap(),
+        )
+        .unwrap();
+        let o = scratch.command(&[
+            "render-exact",
+            "camera.checkpoint.json",
+            "--scene",
+            &json_name,
+            "--out",
+            &png_name,
+            "--width",
+            "320",
+            "--height",
+            "240",
+        ]);
+        assert!(o.status.success(), "{:?}", o);
+        let metadata = json_result(&o);
+        assert_eq!(metadata["views"], "camera");
+        assert_eq!(metadata["body_count"], 1);
+        assert_eq!(
+            metadata["camera"]["camera_fit"],
+            "explicit_world_eye_target_fov"
+        );
+        assert_eq!(
+            metadata["camera"]["native_world_eye_m"],
+            serde_json::json!([0., -8., 1.5])
+        );
+        assert_eq!(
+            metadata["camera"]["native_world_target_m"],
+            serde_json::json!(target)
+        );
+        assert_eq!(metadata["camera"]["vertical_fov_deg"], 40.);
+        assert_eq!(
+            &fs::read(scratch.path(&png_name)).unwrap()[..8],
+            b"\x89PNG\r\n\x1a\n"
+        );
+    }
+    assert_ne!(
+        fs::read(scratch.path("forward.png")).unwrap(),
+        fs::read(scratch.path("away.png")).unwrap()
+    );
+    let invalid = scratch.command(&[
+        "render-exact",
+        "camera.checkpoint.json",
+        "--scene",
+        "forward.json",
+        "--views",
+        "top",
+        "--out",
+        "invalid.png",
+    ]);
+    assert!(!invalid.status.success() && !scratch.path("invalid.png").exists());
+    assert_eq!(fs::read(checkpoint).unwrap(), original);
+}

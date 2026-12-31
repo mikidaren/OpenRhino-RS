@@ -18,6 +18,8 @@ use serde_json::{json, Value};
 use crate::scene::{load_any, CliResult};
 
 mod studio;
+pub(crate) mod environment;
+mod camera_scene;
 pub(crate) mod exact;
 
 // ---------------------------------------------------------------------------
