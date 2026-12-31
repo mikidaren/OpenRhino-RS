@@ -1394,9 +1394,9 @@ pub fn affine_scale_body(
     Ok(outcome(body, after))
 }
 
-/// Reflect a planar-line body in a cardinal body-local plane. Its boundary
-/// order is reversed, identity is preserved, and all trims are rewritten
-/// in right-handed support frames with the same exact lifted geometry.
+/// Reflect a planar-line body or native SubD cage in a cardinal body-local
+/// plane. Boundary winding and trims are rewritten, preserving geometry
+/// representation, topology IDs and right-handed local support charts.
 pub fn mirror_body(
     body: &BrepBodyV2,
     local_axis: TransformAxis,
@@ -1411,7 +1411,6 @@ pub fn mirror_body(
         ));
     }
     super::validate::validate(body, tolerance)?;
-    require_planar_lines(body, OP)?;
     let axis = local_axis.index();
     let point = |p: Vec3| {
         let mut p = xyz(p);
@@ -1420,6 +1419,10 @@ pub fn mirror_body(
             .ok_or_else(|| precision(OP))?;
         Ok::<_, BrepV2Error>(vec(p))
     };
+    if super::native_subd::candidate(body) {
+        return Ok(outcome(body, super::native_subd::mirror_cage(body, point)?));
+    }
+    require_planar_lines(body, OP)?;
     let reflect_vector = |v: Vec3| {
         let mut v = xyz(v);
         v[axis] = -v[axis];

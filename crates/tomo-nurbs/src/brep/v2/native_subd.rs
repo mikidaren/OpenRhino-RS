@@ -428,6 +428,22 @@ pub fn rebuild_same_topology(
     }
     topology(cage)?;
     let mut out = body.clone();
+    write_cage_geometry(&mut out, cage)?;
+    let mut creases: Vec<_> = cage
+        .creases
+        .iter()
+        .filter(|(_, s)| **s > 0.)
+        .map(|(&(a, b), &sharpness)| SubdCreaseV2 { a, b, sharpness })
+        .collect();
+    creases.sort_by_key(|c| (c.a, c.b));
+    out.schema = BrepSchemaV2::SubD(SubdCageMetaV2 { mode, creases });
+    validate_cage(&out)?;
+    Ok(out)
+}
+
+// Rewrite geometric carriers only. ID and winding ownership remain with
+// the caller; cage rings supply the exact local bilinear face charts.
+fn write_cage_geometry(out: &mut BrepBodyV2, cage: &SubDMesh) -> R<()> {
     for (v, &p) in out.vertices.iter_mut().zip(&cage.vertices) {
         v.position = p;
     }
@@ -441,14 +457,39 @@ pub fn rebuild_same_topology(
     for (f, q) in out.faces.iter_mut().zip(&cage.faces) {
         f.surface = chart(cage, q)?;
     }
-    let mut creases: Vec<_> = cage
-        .creases
-        .iter()
-        .filter(|(_, s)| **s > 0.)
-        .map(|(&(a, b), &sharpness)| SubdCreaseV2 { a, b, sharpness })
-        .collect();
-    creases.sort_by_key(|c| (c.a, c.b));
-    out.schema = BrepSchemaV2::SubD(SubdCageMetaV2 { mode, creases });
+    Ok(())
+}
+
+/// Reflect the authoritative cage, reversing winding without recreating
+/// topology. Source parity changes once in local coordinates; the world
+/// Mirror path installs a separate, proper (right-handed) placement.
+pub(super) fn mirror_cage(body: &BrepBodyV2, point: impl Fn(Vec3) -> R<Vec3>) -> R<BrepBodyV2> {
+    let mut cage = to_cage(body)?;
+    for p in &mut cage.vertices {
+        *p = point(*p)?;
+    }
+    for q in &mut cage.faces {
+        q[1..].reverse(); // [a,b,c,d] -> [a,d,c,b]
+    }
+    let mut out = body.clone();
+    let mut slots = BTreeMap::new();
+    for ring in &mut out.loops {
+        ring.coedges.reverse();
+        slots.extend(ring.coedges.iter().enumerate().map(|(i, id)| (id, i)));
+    }
+    for use_ in &mut out.coedges {
+        let i = *slots.get(&use_.id).ok_or_else(|| invalid("missing control coedge slot"))?;
+        use_.orientation = match use_.orientation {
+            Orientation::Forward => Orientation::Reversed,
+            Orientation::Reversed => Orientation::Forward,
+        };
+        use_.pcurve = PCurve2D::Line {
+            start: UV[i],
+            end: UV[(i + 1) % 4],
+            domain: UNIT,
+        };
+    }
+    write_cage_geometry(&mut out, &cage)?;
     validate_cage(&out)?;
     Ok(out)
 }
