@@ -152,7 +152,7 @@ export function createPointerRelease(
 
     if (down.button === 2) {
       const activeSession = sessionRef.current;
-      if (down.startedOnGumballRight && !down.navigationDragged && dist < 4 &&
+      if (down.startedOnGumballRight && !down.navigationDragged && !down.navigationModified && dist < 4 &&
           down.sessionAtDown === activeSession && !activeSession &&
           !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         onOpenGumballMenu?.({ x: e.clientX, y: e.clientY });

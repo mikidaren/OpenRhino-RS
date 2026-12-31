@@ -189,6 +189,7 @@ export function createPointerPress(
       sessionAtDown: sessionRef.current,
       button: e.button,
       navigationDragged: false,
+      navigationModified: e.button===2&&(ctrlKey||e.shiftKey||e.altKey),
       contextStart: e.button === 2 && !e.altKey && !sessionRef.current && !grabbedGumball && !gumballRightHit &&
         callbacksRef.current.onOpenViewportMenu ? e.timeStamp : undefined,
       orbitRecords: isOrbitDrag(capturedProfile, e) ? recordsRef.current : undefined,
