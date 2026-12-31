@@ -1,4 +1,4 @@
-import {Box3,BufferGeometry,Color,Float32BufferAttribute,Group,Line,LineBasicMaterial,LineSegments,Points,PointsMaterial,Vector3,type Object3D} from "three";
+import {Box3,BufferGeometry,Color,DoubleSide,Float32BufferAttribute,Group,Line,LineBasicMaterial,LineSegments,Mesh,MeshBasicMaterial,Points,PointsMaterial,Vector3,type Object3D} from "three";
 import type {BlueprintPreviewVisual,PreviewXYZ} from "../types/blueprintPreviewVisual";
 import {disposeObject} from "./constants";
 const point3=(p:PreviewXYZ)=>new Vector3(p.x,p.y,p.z);
@@ -7,7 +7,7 @@ const overlays=new WeakMap<Object3D,{visuals:readonly BlueprintPreviewVisual[];g
 function geometry(values:readonly number[]) {
   return new BufferGeometry().setAttribute("position",new Float32BufferAttribute(new Float32Array(values),3));
 }
-function noPick<T extends Line|LineSegments|Points>(object:T):T {
+function noPick<T extends Line|LineSegments|Points|Mesh>(object:T):T {
   // Intentionally excluded from every CAD raycast, snap and authored object index.
   object.raycast=()=>{};return object;
 }
@@ -26,6 +26,27 @@ export function buildBlueprintVisual(visual:BlueprintPreviewVisual):Group {
     if(!visual.points.length)return group;
     const origin=point3(visual.points[0]);group.position.copy(origin);
     for(const p of visual.points)markers.push(...point3(p).sub(origin).toArray());
+  }else if(visual.kind==="topology"){
+    // Batch by source member and keep the high-precision world anchor. The
+    // face patch is the native trimmed-face display, not an authoring Mesh.
+    for(const member of visual.members){
+      const child=new Group();child.position.copy(point3(member.origin));group.add(child);
+      const data:number[]=[],indices:number[]=[];
+      for(const item of member.items){
+        if(visual.topologyKind==="edge"){
+          for(let i=1;i<item.positions.length;i++)data.push(...item.positions[i-1],...item.positions[i]);
+        }else{
+          const offset=data.length/3;
+          for(const p of item.positions)data.push(...p);
+          for(const i of item.indices)indices.push(i+offset);
+        }
+      }
+      if(visual.topologyKind==="edge")child.add(noPick(new LineSegments(geometry(data),new LineBasicMaterial({color}))));
+      else if(visual.topologyKind==="vertex")child.add(noPick(new Points(geometry(data),new PointsMaterial({color,size:6,sizeAttenuation:false}))));
+      else child.add(noPick(new Mesh(geometry(data).setIndex(indices),new MeshBasicMaterial({
+        color,side:DoubleSide,transparent:true,opacity:0.45,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,
+      }))));
+    }
   }else{
     if(!visual.arrows.length)return group;
     const origin=point3(visual.arrows[0].base);group.position.copy(origin);

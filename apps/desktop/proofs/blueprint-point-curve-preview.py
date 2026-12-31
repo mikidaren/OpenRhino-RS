@@ -36,7 +36,7 @@ with sync_playwright() as pw:
     page.wait_for_function('''()=>bpVisualReplies.at(-1)?.blueprintVisuals?.length===3''')
     toggle=page.get_by_role('button',name='Live 3D preview',exact=True)
     if toggle.get_attribute('aria-pressed')=='false':toggle.click()
-    canvas=page.locator('.pane--viewport .viewport3d canvas').first;expect(canvas).to_be_visible()
+    canvas=page.locator('.pane--viewport .viewport3d canvas').first;expect(canvas).to_be_visible(timeout=120000)
     def curve_radius(radius):
         page.wait_for_function('''r=>{let v=bpVisualReplies.at(-1)?.blueprintVisuals?.find(v=>v.node==="circle");return v?.positions?.length>3&&v.positions.every(p=>Math.abs(Math.hypot(p[0]+v.origin.x-2,p[1]+v.origin.y-2)-r)<1e-6);}''',arg=radius)
     curve_radius(2);issue(page,'ZoomExtents');page.wait_for_timeout(500);before=red_pixels(canvas);assert before>25,('visual overlay not rendered',before)

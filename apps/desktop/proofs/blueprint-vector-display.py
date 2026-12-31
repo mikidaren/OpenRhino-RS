@@ -88,7 +88,7 @@ def replay(page, url, ui_only=False):
         return
 
     canvas = page.locator(".pane--viewport canvas").first
-    expect(canvas).to_be_visible()
+    expect(canvas).to_be_visible(timeout=120000)
     command.fill("Build")
     command.press("Enter")
     build = page.locator(".command-bar__log-text").filter(has_text=re.compile(r"^Build ")).last

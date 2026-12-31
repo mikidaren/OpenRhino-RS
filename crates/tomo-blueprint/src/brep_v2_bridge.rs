@@ -11,7 +11,7 @@ mod native_primitives;
 mod native_arrays;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
-pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewVector};
+pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
     math::editable_literal_pin, physics::physics_node, tree::valid_tree, vectors::vector_node, Evaluator,

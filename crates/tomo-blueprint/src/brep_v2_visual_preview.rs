@@ -1,12 +1,13 @@
 //! Display-only outputs backed by the exact dependency resolver. These are
 //! not part of the body Bake catalogue and are never inserted into a session.
-use super::{bad, finite_point, longest, ExactOutputPin, Resolution, Result};
+use super::{bad, finite_point, longest, native_topology, ExactOutputPin, Resolution, Result};
+use std::collections::HashMap;
 use crate::{NodeInstance, PinType, PinValue};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::{
     brep::v2::{
         command::{EntityIdV2, KernelEntityV2},
-        Curve3D, ParameterRange,
+        BrepBodyV2, Curve3D, ParameterRange,
     },
     NurbsCurve,
 };
@@ -21,6 +22,7 @@ pub enum ExactPreviewVisualValue {
     Native(KernelEntityV2),
     Points(Vec<Vec3>),
     Vectors(Vec<PreviewVector>),
+    Topology { kind: PreviewTopologyKind, members: Vec<PreviewTopologyMember> },
 }
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PreviewVector {
@@ -28,6 +30,42 @@ pub struct PreviewVector {
     pub vector: Vec3,
 }
 
+/// Actual graph-local native references. A body is retained once per source
+/// member, not once per referenced edge or face. None of these are Bake IDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewTopologyKind { Edge, Face, Vertex }
+#[derive(Debug, Clone)]
+pub struct PreviewTopologyMember {
+    pub source_node: String,
+    pub source_port: String,
+    pub item: usize,
+    pub topology_ids: Vec<String>,
+    pub body: BrepBodyV2,
+}
+fn topology(r: &mut Resolution<'_>, pin: &ExactOutputPin) -> Result<Option<ExactPreviewVisualValue>> {
+    let kind = match pin.port.as_str() {
+        "edges" => PreviewTopologyKind::Edge,
+        "faces" => PreviewTopologyKind::Face,
+        "vertices" => PreviewTopologyKind::Vertex,
+        _ => return Ok(None),
+    };
+    let Some(refs) = native_topology::references(r, &pin.node, &pin.port)? else { return Ok(None); };
+    let mut rows: Vec<PreviewTopologyMember> = Vec::new();
+    let mut source_indices: HashMap<(String,String,usize), usize> = HashMap::new();
+    for reference in refs {
+        let key = (reference.source_node.clone(),reference.source_port.clone(),reference.item);
+        if let Some(&i) = source_indices.get(&key) {
+            rows[i].topology_ids.push(reference.topology_id);
+        } else {
+            let body = native_topology::reference_body(r,&reference)?;
+            source_indices.insert(key,rows.len());
+            rows.push(PreviewTopologyMember { source_node:reference.source_node,
+                source_port:reference.source_port,item:reference.item,topology_ids:vec![reference.topology_id],body });
+        }
+    }
+    Ok(Some(ExactPreviewVisualValue::Topology{kind,members:rows}))
+}
 /// This is a semantic whitelist, not a Vec3-as-point fallback: vector
 /// directions are intentionally displayed only by the explicit sink.
 fn point_output(kind: &str, port: &str) -> bool {
@@ -171,7 +209,9 @@ pub(super) fn resolve(
         return Ok(None);
     };
     let id = EntityIdV2(pin.body.0.clone());
-    let value = if point_output(&n.kind, &pin.port) {
+    let value = if let Some(value)=topology(r,pin)? {
+        value
+    } else if point_output(&n.kind, &pin.port) {
         r.numeric_source(&pin.node)?;
         let value = r
             .engine
