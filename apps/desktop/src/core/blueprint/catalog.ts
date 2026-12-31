@@ -22,6 +22,7 @@ import { buildNativeTopologyCatalog } from "./nativeTopologyCatalog";
 import { buildNativeEditCatalog } from "./nativeEditCatalog";
 import { buildPhysicsCatalog } from "./physicsCatalog";
 import { buildPhysicsMeshCatalog } from "./physicsMeshCatalog";
+import { buildNativeCurveEditCatalog } from "./nativeCurveEditCatalog";
 
 /* ===================================================================== */
 /* PinValue constructors (shared by catalog + presets)                    */
@@ -100,6 +101,7 @@ export function buildCatalog(): NodeSpec[] {
     ...buildPointTreeCatalog(),
     ...buildPhysicsCatalog(),
     ...buildPhysicsMeshCatalog(),
+    ...buildNativeCurveEditCatalog(),
     spec("input.float_tree", "Number Tree", "Input", true,
       "Ordered numeric branches including empty paths.", [],
       [outp("values", "FloatTree", {kind:"FloatTree", value:[]})]),

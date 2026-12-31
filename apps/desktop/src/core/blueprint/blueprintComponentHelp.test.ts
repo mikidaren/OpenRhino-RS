@@ -139,3 +139,31 @@ it("describes indexed physics mesh, pressure and membrane usage without claiming
   expect(blueprintNodeHelp(get("physics.mesh_display"),"en").steps.join(" ")).toContain("cannot be baked");
   expect(blueprintNodeHelp(get("physics.pressure"),"zh-CN").steps.join(" ")).toContain("不作为结构验算");
 });
+
+it("routes native curve collections and edits through actual declared pins, with precise bilingual usage", () => {
+  const specs = new Map(buildCatalog().map(node=>[node.kind,node]));
+  const pin=(kind:string,id:string,direction:"Input"|"Output")=>{
+    const spec=specs.get(kind)!;
+    const found=(direction==="Input"?spec.inputs:spec.outputs).find(p=>p.id===id)!;
+    return {nodeKind:kind,pinId:found.id,pinType:found.pin_type};
+  };
+  for(const kind of ["list.collect_curves","list.collect_curves_dynamic"]){
+    const collection=pin(kind,"curves","Output"), moved=pin("transform.move","geometry","Output");
+    for(const input of ["list_a","list_b","c0"]) expect(pinsCompatibleForWire(moved,pin(kind,input,"Input"))).toBe(true);
+    expect(pinsCompatibleForWire(collection,pin("nurbs.loft","curves","Input"))).toBe(true);
+    expect(pinsCompatibleForWire(collection,pin("transform.scale_xyz","geometry","Input"))).toBe(true);
+    expect(pinsCompatibleForWire(collection,pin("curve.join_native","curves","Input"))).toBe(true);
+    expect(pinsCompatibleForWire(pin("solid.box","geometry","Output"),pin(kind,"list_a","Input"))).toBe(false);
+  }
+  const moved=pin("transform.move","geometry","Output");
+  expect(pinsCompatibleForWire(moved,pin("nurbs.loft","curves","Input"))).toBe(true);
+  expect(pinsCompatibleForWire(moved,pin("nurbs.sweep2","profiles","Input"))).toBe(true);
+  expect(pinsCompatibleForWire(moved,pin("curve.join_native","curves","Input"))).toBe(true);
+  expect(pinsCompatibleForWire(moved,pin("curve.offset_native","curve","Input"))).toBe(true);
+  const join=specs.get("curve.join_native")!,offset=specs.get("curve.offset_native")!;
+  expect(blueprintNodeHelp(join,"zh-CN").steps.join(" ")).toContain("不自动吸合");
+  expect(blueprintNodeHelp(offset,"zh-CN").steps.join(" ")).toContain("左侧");
+  for(const [spec,id] of [[join,"tolerance"],[offset,"distance"]] as const){
+    expect(blueprintPinHelp(spec.inputs.find(p=>p.id===id)!,"zh-CN",false,spec.kind).rows).toContainEqual({label:"单位",value:"米（m）"});
+  }
+});
