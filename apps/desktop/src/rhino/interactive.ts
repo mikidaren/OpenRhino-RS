@@ -1131,6 +1131,15 @@ export function applyInteractivePoint(
         :continueOut(session,{logMessage:`${cmd}: choose a distinct, nonzero end direction.`});
     }
     case "Polyline": case "InterpCrv":
+      if (cmd === "Polyline" && !session.facePlane && session.pickedPoints.length) {
+        const vertices = session.pickedPoints, first = vertices[0]!, last = vertices[vertices.length-1]!;
+        if (dist(last,pt)<=1e-9) return continueOut(session,{logMessage:"Pick another point."});
+        if (dist(first,pt)<=1e-9) {
+          if (vertices.length>=3 && vertices.some(p=>dist(first,p)>1e-9 && dist(last,p)>1e-9))
+            return commitFromPoints({...session,options:{...session.options,Closed:"Yes"}},vertices,activeLayer);
+          return continueOut(session,{logMessage:"Pick at least three distinct vertices before closing."});
+        }
+      }
       if (session.facePlane) {
         const lock = session.facePlane;
         if (!lock.current()) return cancelOut("OnFace: face changed.");
@@ -1384,9 +1393,13 @@ export function computeInteractivePreview(
     }
     case "Polyline": case "InterpCrv": {
       if (picked.length === 0) break;
-      const pts = [...picked, cursor];
-      out.curves.push(cmd === "Polyline" ? { points: pts.map(vec), closed: false, kind: "Polyline" } : smoothCurve(pts, false, "Nurbs"));
       const last = picked[picked.length - 1] as Pt;
+      const first = picked[0] as Pt;
+      const closes = cmd === "Polyline" && !session.facePlane && picked.length>=3
+        && dist(first,cursor)<=1e-9 && picked.some(p=>dist(first,p)>1e-9 && dist(last,p)>1e-9);
+      const sameLast = cmd === "Polyline" && dist(last,cursor)<=1e-9;
+      const pts = closes || sameLast ? picked : [...picked, cursor];
+      if(pts.length>=2)out.curves.push(cmd === "Polyline" ? { points: pts.map(vec), closed: closes, kind: "Polyline" } : smoothCurve(pts, false, "Nurbs"));
       guide(last, cursor);
       labelAt(`L ${fmt(dist(last, cursor))} ∠ ${fmt(angleDeg(sub(cursor, last)))}°`, cursor);
       break;

@@ -71,6 +71,11 @@ const family=(name:Name):ExactPointDefinitionV2=>({
       function add(point:Pt) {
         if (!finite(point) || (prior && (!Number.isFinite(between(prior,point)) || between(prior,point)<=EPS)))
           return {error:name+": pick a distinct finite point."};
+        if (name==="Polyline" && points.length && between(points[0],point)<=EPS) {
+          if (points.length>=3 && points.some(p=>between(points[0],p)>EPS && between(prior,p)>EPS))
+            return finish(true);
+          return {error:name+": pick at least three distinct vertices before closing."};
+        }
         if (points.length===limit) return {error:name+": "+limit+" points maximum. Finish with Enter or undo a point."};
         return make([...points,[...point]],degree,persistentClose,interpolation);
       }
