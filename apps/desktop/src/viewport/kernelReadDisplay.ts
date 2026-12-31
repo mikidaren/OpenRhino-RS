@@ -4,6 +4,7 @@ import {ExactSurfaceAnalysisV2} from "./exactSurfaceAnalysisV2";
 import {indexedCurveCandidates,registerCurvePickIndex} from "./curvePickSpatialIndex";
 import {ExactCadBodyPickIndex} from "./exactCadBodyPickIndex";
 import {ExactCadBodyBatch} from "./exactCadBodyBatch";
+import {renderNativeLodV2,type NativeLodViewV2,type NativeLodPairV2} from "./nativeDisplayLodV2";
 import {ExactCadCurveBatch} from "./exactCadCurveBatch";
 import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidentsV2";
 import {collectExactCurveHits,perspectiveLineThresholdAtDepth,type ExactCurvePickAperture} from "./exactCurvePickV2";
@@ -114,10 +115,19 @@ export class KernelReadDisplay {
   constructor(onAnalysisPaint?:()=>void){
     this.#surfaceAnalysis=new ExactSurfaceAnalysisV2(onAnalysisPaint);
   }
-  renderBodies<T>(draw:()=>T):T {
+  renderBodies<T>(draw:()=>T,presentation?:NativeLodViewV2,
+    occlusion?:(pairs:readonly NativeLodPairV2[],draw:()=>T)=>T):T {
     if((this.#mode!=="shaded"&&this.#mode!=="concept")||this.#wire.clippingPlanes?.length||
        this.#nativeGhost||this.#activeMasks.size||this.#isolationScope)return draw();
-    return this.#bodyBatch.render(this.#bodyById,draw);
+    return this.#bodyBatch.render(this.#bodyById,()=>{
+      const submit=()=>occlusion?occlusion(this.#bodyBatch.tilePairs,draw):draw();
+      const pairs=this.#native?.lodPairs();
+      const protect=(surface:THREE.Mesh)=>surface.material===this.#selectedSurface||
+        (this.#lodProtectedSources.size>0&&(this.#lodProtectedSources.has(surface.uuid)||
+          (surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.some(id=>this.#lodProtectedSources.has(id))===true));
+      return renderNativeLodV2(this.#bodyBatch.lodPairs,presentation,protect,()=>
+        pairs?.length?renderNativeLodV2(pairs,presentation,protect,submit,this.group):submit(),this.group);
+    });
   }
   renderCurves<T>(draw:()=>T):T {
     if(this.#wire.clippingPlanes?.length||this.#nativeGhost||this.#cornerWire||this.#activeMasks.size)return draw();
@@ -158,6 +168,7 @@ export class KernelReadDisplay {
   #isolationBox?:THREE.LineSegments;
   #isolationScope?:{entityIds:ReadonlySet<string>;instanceIds:ReadonlySet<string>};
   #localOverlays:THREE.Group[]=[];
+  #lodProtectedSources=new Set<string>();
   #localFace=new THREE.MeshBasicMaterial({color:0xffae28,transparent:true,opacity:.47,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75,side:THREE.DoubleSide});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
@@ -588,6 +599,7 @@ export class KernelReadDisplay {
     if(this.#localOverlays.length||this.#exactSelectionResting.size||pick||group?.bodies.length||subObjects.length)
       this.#bodyBatch.invalidate();
     this.#localOverlays=[];
+    this.#lodProtectedSources.clear();
     for (const [resident,resting] of this.#exactSelectionResting) {
       resident.surface.material=resting.surface; resident.wire.material=resting.wire;
     }
@@ -606,6 +618,7 @@ export class KernelReadDisplay {
         const resident=this.#bodyById.get(selection.bodyId),key=JSON.stringify([selection.bodyId,selection.kind,selection.id]);
         if(!resident||!objectVisible(resident.surface)||this.#native?.modelStyle(selection.bodyId)?.locked||seen.has(key))continue;
         seen.add(key);componentBodies.add(selection.bodyId);
+        this.#lodProtectedSources.add(resident.surface.uuid);
         const overlay=localSelectionOverlay(resident.cache,selection,this.#localFace,this.#selectedWire,this.#selectedVertex);
         if(overlay){resident.surface.parent!.add(overlay);this.#localOverlays.push(overlay);}
       }
@@ -615,6 +628,7 @@ export class KernelReadDisplay {
         if (!selection || selection.documentId!==view.documentId || selection.revision!==view.revision||componentBodies.has(selection.bodyId)) continue;
         const resident=this.#bodyById.get(selection.bodyId);
         if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
+        this.#lodProtectedSources.add(resident.surface.uuid);
         const veiled=this.#isolationRestingBodies.get(resident);
         this.#exactSelectionResting.set(resident,veiled?{surface:veiled.surface,wire:veiled.wire}:{surface:resident.surface.material,wire:resident.wire.material});
         resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;

@@ -1,9 +1,10 @@
 import * as T from "three";
+import {nativeLodMemberRadiusV2,type NativeLodPairV2} from "./nativeDisplayLodV2";
 
 type Resident=Readonly<{root:T.Group;surface:T.Mesh;wire:T.LineSegments}>;
 type Row={resident:Resident;matrix:T.Matrix4;faces:T.BufferGeometry;edges:T.BufferGeometry};
 type Tile={origin:T.Vector3;fill:T.MeshStandardMaterial;wire:T.LineBasicMaterial;rows:Row[];bytes:number};
-type Prepared={tile:Tile;objects:[T.Mesh,T.LineSegments]|undefined};
+type Prepared={tile:Tile;objects:[T.Mesh,T.LineSegments]|undefined;maxMemberRadius:number};
 const TILE=16;
 const MIN_BODIES=128;
 const BUDGET=64*1024*1024;
@@ -89,6 +90,10 @@ export class ExactCadBodyBatch {
   #prepared=new Map<string,Prepared>();
   #replaced=new Set<T.Object3D>();
   #drawObjects:T.Object3D[]=[];
+  #tilePairs:NativeLodPairV2[]=[];
+  #lodPairs:NativeLodPairV2[]=[];
+  get tilePairs():readonly NativeLodPairV2[]{return this.#tilePairs;}
+  get lodPairs():readonly NativeLodPairV2[]{return this.#lodPairs;}
   #drawChildren=new WeakMap<T.Object3D[],T.Object3D[]>();
   constructor(private readonly group:T.Group){
     group.addEventListener("childadded",()=>this.invalidate());
@@ -100,11 +105,13 @@ export class ExactCadBodyBatch {
   }
   dispose(){
     for(const item of this.#prepared.values())this.#dispose(item);
-    this.#prepared.clear();this.#replaced.clear();this.#drawObjects=[];
+    this.#prepared.clear();this.#replaced.clear();this.#drawObjects=[];this.#tilePairs=[];this.#lodPairs=[];
     this.#drawChildren=new WeakMap();this.#dirty=true;
   }
   #prepare(residents:ReadonlyMap<string,Resident>){
-    if(residents.size<MIN_BODIES){this.dispose();this.#dirty=false;return;}
+    if(residents.size<MIN_BODIES){
+      this.dispose();this.#collectLodPairs(residents);this.#dirty=false;return;
+    }
     const buckets=new Map<string,Tile>(),segments=new Map<string,number>();
     for(const resident of residents.values()){
       if(resident.root.parent!==this.group)continue;
@@ -125,7 +132,8 @@ export class ExactCadBodyBatch {
     for(const [id,tile] of buckets){
       if(tile.rows.length<2||used+tile.bytes>BUDGET)continue;
       const before=this.#prepared.get(id);
-      const item=before&&sameRows(before.tile,tile)?before:{tile,objects:proxies(tile)};
+      const item=before&&sameRows(before.tile,tile)?before:{tile,objects:proxies(tile),
+        maxMemberRadius:tile.rows.reduce((r,row)=>Math.max(r,nativeLodMemberRadiusV2(row.faces,row.edges)*row.matrix.getMaxScaleOnAxis()),0)};
       next.set(id,item);
       if(!item.objects)continue;
       used+=tile.bytes;
@@ -134,7 +142,18 @@ export class ExactCadBodyBatch {
     }
     for(const [id,item] of this.#prepared)if(next.get(id)!==item)this.#dispose(item);
     this.#prepared=next;this.#replaced=replaced;this.#drawObjects=drawObjects;
+    this.#tilePairs=Array.from(next.values()).flatMap(item=>item.objects?[{surface:item.objects[0],wire:item.objects[1],maxMemberRadius:item.maxMemberRadius}]:[]);
+    this.#collectLodPairs(residents);
     this.#drawChildren=new WeakMap();this.#dirty=false;
+  }
+  #collectLodPairs(residents:ReadonlyMap<string,Resident>){
+    this.#lodPairs=[...this.#tilePairs];
+    for(const row of residents.values()){
+      // Local subobject overlays add a third child: keep those selected bodies full detail.
+      if(!this.#replaced.has(row.root)&&row.root.parent===this.group&&row.root.visible&&
+        row.root.children.length===2&&row.root.children[0]===row.surface&&row.root.children[1]===row.wire)
+        this.#lodPairs.push({surface:row.surface,wire:row.wire});
+    }
   }
   render<TOutput>(residents:ReadonlyMap<string,Resident>,draw:()=>TOutput):TOutput{
     if(this.#dirty)this.#prepare(residents);
