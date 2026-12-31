@@ -193,7 +193,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "NURBS Rebuild Curve",
             NodeCategory::Curve,
             true,
-            "Pure node rebuilding a curve at `degree` with `ctrl_count` control points by uniform arc-length resampling (nurbs_rebuild_curve), sampled back into a blueprint curve.",
+            "Fit a native curve at the requested degree and control count using uniform arc-length resampling. Open inputs use the native endpoint-clamped Rebuild; closed inputs retain periodic fitting. Rebuild changes the curve shape in general; the Curve output retains the fitted NURBS.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("degree", Int, i(3)),
