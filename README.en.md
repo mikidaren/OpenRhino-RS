@@ -6,7 +6,8 @@
 
 <p align="center">
   <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="Online Demo"/></a>
-  <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Web-v0.3.6--Beta-007C79" alt="Web v0.3.6-Beta"/></a>
+  <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Web-v0.3.7--Beta-007C79" alt="Web v0.3.7-Beta"/></a>
+  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.7-Beta"><img src="https://img.shields.io/badge/Beta-v0.3.7--Beta-7C3AED" alt="Beta v0.3.7-Beta"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows Installers"/></a>
   <a href="https://github.com/mikidaren/OpenRhino-RS/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
