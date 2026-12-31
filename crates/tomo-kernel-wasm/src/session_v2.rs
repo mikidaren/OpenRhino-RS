@@ -1112,6 +1112,24 @@ fn adaptive_curve_display_tolerance(span: f64, base_tol: f64) -> f64 {
     }
 }
 
+// Native trim-domain midpoint, independent of the display chord tolerance.
+fn edge_snap_point(edge: &tomo_nurbs::brep::v2::Edge) -> Value {
+    let t = edge.domain.min * 0.5 + edge.domain.max * 0.5;
+    let p = match &edge.curve {
+        Curve3D::Line { start, end } => start.lerp(*end, t),
+        Curve3D::Arc { frame, radius, .. } | Curve3D::Circle { frame, radius } => {
+            let (s, c) = t.sin_cos();
+            frame.point_at(*radius * c, *radius * s)
+        }
+        Curve3D::Ellipse { frame, radius_x, radius_y } => {
+            let (s, c) = t.sin_cos();
+            frame.point_at(*radius_x * c, *radius_y * s)
+        }
+        Curve3D::NurbsCurve { curve } => curve.evaluate(t),
+    };
+    json!({"id":edge.id,"start":edge.start,"end":edge.end,"midpoint":[p.x,p.y,p.z]})
+}
+
 fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
     let data = match entity {
         KernelEntityV2::Point { point, .. } => json!({"kind":"point","status":"ready","point":point}),
@@ -1131,6 +1149,7 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
                     "indices":d.mesh.indices, "edges":d.mesh.edges,
                     "triangleFaceIds":d.triangle_face_ids, "edgeSegmentIds":d.edge_segment_ids,
                     "topologyVertices":body.vertices.iter().map(|v|json!({"id":v.id,"position":[v.position.x,v.position.y,v.position.z]})).collect::<Vec<_>>(),
+                    "topologyEdgeSnaps":body.edges.iter().map(edge_snap_point).collect::<Vec<_>>(),
                 });
                 if let tomo_nurbs::brep::v2::BrepSchemaV2::SubD(meta)=&body.schema {
                     row["bodyClass"]=json!("subd");

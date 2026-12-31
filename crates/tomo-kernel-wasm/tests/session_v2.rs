@@ -56,6 +56,47 @@ fn box_display_cas_and_rust_history() {
 }
 
 #[test]
+fn native_box_and_curved_boundary_snap_points_are_exact_in_read_and_move() {
+    let mut r = KernelDocumentRegistryV2::default();
+    assert_eq!(open(&mut r, "snap-body")["ok"], true);
+    assert_eq!(exec(&mut r, "snap-body", 0, model())["revision"], 1);
+    let before = read(&mut r, "snap-body", 1);
+    let body = &before["result"]["views"][0]["display"];
+    let vertices = body["topologyVertices"].as_array().unwrap();
+    let edges = body["topologyEdgeSnaps"].as_array().unwrap();
+    assert_eq!(vertices.len(), 8);
+    assert_eq!(edges.len(), 12);
+    for e in edges {
+        let v = |name| vertices.iter().find(|v| v["id"] == e[name]).unwrap();
+        let a = &v("start")["position"];
+        let b = &v("end")["position"];
+        assert_ne!(e["start"], e["end"]);
+        for i in 0..3 {
+            assert_eq!(
+                e["midpoint"][i].as_f64().unwrap(),
+                (a[i].as_f64().unwrap() + b[i].as_f64().unwrap()) * 0.5
+            );
+        }
+    }
+    assert_eq!(exec(&mut r,"snap-body",1,json!({"type":"move","body":"solid","world_displacement":{"x":7.25,"y":-2.5,"z":9.}}))["revision"],2);
+    let moved = read(&mut r,"snap-body",2);
+    let display = &moved["result"]["views"][0]["display"];
+    assert_eq!(display["topologyEdgeSnaps"],body["topologyEdgeSnaps"]);
+    assert_eq!(display["topologyVertices"],body["topologyVertices"]);
+    assert_eq!(display["placement"]["origin"],json!({"x":7.25,"y":-2.5,"z":9.}));
+    assert_eq!(exec(&mut r,"snap-body",2,json!({"type":"cylinder","id":"round","placement":RigidPlacement::try_from(Plane::xy()).unwrap(),"radius":2.,"height":3.}))["revision"],3);
+    let curved = read(&mut r,"snap-body",3);
+    let round = &curved["result"]["views"].as_array().unwrap().iter().find(|v|v["entityId"]=="round").unwrap()["display"];
+    let rim=round["topologyEdgeSnaps"].as_array().unwrap().iter().find(|e|e["start"]==e["end"]).unwrap();
+    let p=&rim["midpoint"];
+    let x=p[0].as_f64().unwrap();let y=p[1].as_f64().unwrap();
+    assert!((x.hypot(y)-2.).abs()<1e-12);
+    let coarse=call(&mut r,json!({"protocolVersion":2,"op":"read","documentId":"snap-body","expectedRevision":3,"chordTolerance":0.05}));
+    let coarse_round=&coarse["result"]["views"].as_array().unwrap().iter().find(|v|v["entityId"]=="round").unwrap()["display"];
+    assert_eq!(coarse_round["topologyEdgeSnaps"],round["topologyEdgeSnaps"]);
+}
+
+#[test]
 fn rejects_malformed_envelopes_and_isolates_document_incarnations() {
     let mut r = KernelDocumentRegistryV2::default();
     let invalid = |r: &mut KernelDocumentRegistryV2, s| -> Value {

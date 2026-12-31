@@ -3,7 +3,7 @@ import {PerspectiveCamera,Vector2,Vector3} from "three";
 import {DEFAULT_AIDS} from "../app/constants";
 import {startInteractiveSession} from "../rhino/interactive";
 import type {CurveData,OsnapFilters,TriMeshData} from "../types/blueprint";
-import type {KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
+import {projectKernelBodyDisplayV2,type KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import {syncOsnapCandidates} from "./sceneSync";
 import {cplaneFromPoints,cplanePointToWorld,cplaneZAxis,type CPlanePt} from "./cplane";
 import {buildSnapCandidates,computeInteractivePoint,findOsnapHit,projectToContainer,type SnapCandidate,type SnapSegment} from "./osnap";
@@ -22,7 +22,7 @@ const paneRect = {left:0,top:0,width:600,height:600};
 const host = {getBoundingClientRect:()=>paneRect} as HTMLDivElement;
 
 function resolve(source:CPlanePt, filters:OsnapFilters, candidates:ReturnType<typeof buildSnapCandidates>,
-    {project=false,osnap=true,planar=false,gridSnap=false}:{project?:boolean;osnap?:boolean;planar?:boolean;gridSnap?:boolean}={}) {
+    {project=false,osnap=true,planar=false,gridSnap=false,acceptCandidate}:{project?:boolean;osnap?:boolean;planar?:boolean;gridSnap?:boolean;acceptCandidate?:(c:SnapCandidate)=>boolean}={}) {
   const cplane = cplaneFromPoints([2,3,4],[3,3,4],[2,4,5])!;
   const camera = new PerspectiveCamera(50,1,.01,500);
   camera.position.set(11,-10,18);camera.lookAt(...source);camera.updateMatrixWorld();
@@ -33,7 +33,7 @@ function resolve(source:CPlanePt, filters:OsnapFilters, candidates:ReturnType<ty
   const ctx = {aids,panes,canvasWrapEl:host,layout:"single" as const,options:undefined};
   const pick = computeInteractivePoint(300,300,"perspective",false,{
     ...ctx,cplane,session,ndcForClient:()=>new Vector2(),
-    findOsnapHit:(x,y,preset)=>findOsnapHit(x,y,preset,{...ctx,snapCandidates:candidates}),
+    findOsnapHit:(x,y,preset)=>findOsnapHit(x,y,preset,{...ctx,snapCandidates:candidates,acceptCandidate}),
   });
   return {pick,cplane,camera};
 }
@@ -103,4 +103,33 @@ it("keeps exact endpoints discoverable in a mixed snapshot with a dense ordinary
   const projected=resolve(source,only({end:true}),snapCandidatesRef.current,{project:true}).pick?.snap;
   expect(projected?.sourcePoint).toEqual(source);
   expect(projected?.point).not.toEqual(source);
+});
+
+it("resolves native body corner and edge midpoint through actual Line point acquisition, independent of wire sampling",()=>{
+  const vertices=[{id:"v0",position:[0,0,0]},{id:"v1",position:[4,0,0]},{id:"v2",position:[0,3,0]},{id:"v3",position:[4,3,0]},
+    {id:"v4",position:[0,0,2]},{id:"v5",position:[4,0,2]},{id:"v6",position:[0,3,2]},{id:"v7",position:[4,3,2]}];
+  const ids=[[0,1],[0,2],[1,3],[2,3],[4,5],[4,6],[5,7],[6,7],[0,4],[1,5],[2,6],[3,7]];
+  const topologyEdgeSnaps=ids.map(([a,b],i)=>({id:"e"+i,start:"v"+a,end:"v"+b,midpoint:vertices[a].position.map((n,j)=>(n+vertices[b].position[j])/2)}));
+  const raw={kind:"body",status:"ready",positions:[[0,0,0],[4,0,0],[0,3,0]],normals:[[0,0,-1],[0,0,-1],[0,0,-1]],indices:[0,1,2],triangleFaceIds:["face"],
+    edges:[],edgeSegmentIds:[],topologyVertices:vertices,topologyEdgeSnaps,
+    placement:{origin:{x:5,y:6,z:7},x_axis:{x:0,y:1,z:0},y_axis:{x:-1,y:0,z:0},normal:{x:0,y:0,z:1}}};
+  const cache=projectKernelBodyDisplayV2("box",raw)!;
+  const snapCandidatesRef={current:[] as SnapCandidate[]},snapSegmentsRef={current:[] as SnapSegment[]};
+  const view:KernelReadProjectionV2={documentId:"box-doc",revision:5,undoDepth:1,redoDepth:0,unavailable:[],caches:[cache]};
+  const ctx={snapCandidatesRef,snapSegmentsRef,packedMixedHeld:{current:null},packedProofHeld:{current:null},
+    packedProofLegacy:{current:null},packedProofRead:{current:()=>null},packedProofSupports:false,
+    extraMeshes:[],extraCurves:[],hiddenMeshIds:[],hiddenCurveIds:[],result:null,exactViewV2:view,exactVisibleV2:()=>true};
+  syncOsnapCandidates(ctx);
+  const snaps=snapCandidatesRef.current,corner:CPlanePt=[5,6,7],mid:CPlanePt=[5,8,7];
+  expect(snaps.filter(p=>p.kind==="End")).toHaveLength(8);
+  expect(snaps.filter(p=>p.kind==="Mid")).toHaveLength(12);
+  expect(snaps.filter(p=>p.kind==="Vertex")).toHaveLength(8);
+  expect(resolve(corner,only({end:true}),snaps).pick?.snap).toMatchObject({kind:"End",point:corner});
+  expect(resolve(corner,only({vertex:true}),snaps).pick?.snap).toMatchObject({kind:"Vertex",point:corner});
+  expect(resolve(mid,only({mid:true}),snaps).pick?.snap).toMatchObject({kind:"Mid",point:mid});
+  expect(resolve(mid,only({end:true}),snaps).pick?.snap).toBeNull();
+  expect(resolve(corner,only({}),snaps).pick?.snap).toBeNull();
+  expect(resolve(corner,only({end:true}),snaps,{acceptCandidate:c=>!c.nativeTopology}).pick?.snap).toBeNull();
+  syncOsnapCandidates({...ctx,exactVisibleV2:()=>false});
+  expect(snapCandidatesRef.current).toEqual([]);
 });

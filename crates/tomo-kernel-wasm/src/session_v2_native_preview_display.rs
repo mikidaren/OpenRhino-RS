@@ -16,6 +16,15 @@ const ITEMS_PER_ROOT: usize = 384;
 const MIN_REVIEW_ITEMS: usize = 500_000;
 const LOD_RETRIES: usize = 5;
 
+// Detached review geometry never authorizes a committed point pick.
+fn preview_display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
+    let mut view = display(id, entity, tolerance);
+    if let Some(data) = view["display"].as_object_mut() {
+        data.remove("topologyEdgeSnaps");
+    }
+    view
+}
+
 fn display_items(view: &Value) -> usize {
     [
         "positions",
@@ -72,7 +81,7 @@ pub fn preview_display_views<'a>(
             let mut projected = Vec::with_capacity(shard.len());
             let mut complete = true;
             for (id, entity) in &shard {
-                let mut view = display(id, entity, chord);
+                let mut view = preview_display(id, entity, chord);
                 if view["display"]["status"] != "ready" {
                     // A genuine unsupported display remains unavailable; a
                     // tessellation rejection may be resolved at coarser LOD.
@@ -129,7 +138,7 @@ fn sample_dense_shard(
             .rev()
             .find_map(|retry| {
                 let chord = tolerance * (1u32 << retry) as f64;
-                let view = display(id, entity, chord);
+                let view = preview_display(id, entity, chord);
                 (view["display"]["status"] == "ready").then_some((view, chord))
             })
             .ok_or_else(|| "Native staged root display unavailable.".to_owned())?;

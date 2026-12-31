@@ -195,6 +195,7 @@ export function createViewportPointResolver({
       aids: aidsRef.current, options: optionsRef.current, layout: layoutRef.current,
       panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,paneRectForPreset,
       candidates: snapCandidatesRef.current, segments: snapSegmentsRef.current,
+      acceptCandidate: candidate=>!candidate.nativeTopology||visibleNativeSnapPoint(candidate.point,preset),
       pickedPoints: sessionRef.current?.pickedPoints,
       commandName: sessionRef.current?.commandName,
     }, facePoints, certify ? (segment, point, t) => certifyPencilEdge(segment, point, t, preset) : undefined);
@@ -262,6 +263,17 @@ export function createViewportPointResolver({
     if (!pane || !cursor || !ray) return null;
     const {w,h}=containerSize();
     return {cursor,ray:ray.ray,camera:pane.camera,size:paneRectForPreset(preset,w,h)};
+  }
+  function visibleNativeSnapPoint(point:Pt,preset:CameraPreset){
+    const p=new THREE.Vector3(...point),clip=clippingPlaneRef.current;
+    if(clip?.enabled&&makeThreeClippingPlane(clip).distanceToPoint(p)<-1e-6)return false;
+    for(const section of clippingSectionsRef.current??[]){
+      if(!section.enabled)continue;
+      const pl=clippingSectionPlane(section);
+      const normal=new THREE.Vector3(pl.normal.x,pl.normal.y,pl.normal.z);
+      if(normal.dot(p.clone().sub(new THREE.Vector3(pl.origin.x,pl.origin.y,pl.origin.z)))<-1e-6)return false;
+    }
+    return visiblePencilPoint(point,preset);
   }
   function visiblePencilPoint(point:Pt,preset:CameraPreset){
     const pane=panesRef.current.get(preset);
