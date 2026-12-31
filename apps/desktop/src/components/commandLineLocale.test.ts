@@ -22,6 +22,17 @@ describe("command line locale presentation", () => {
     expect(commandOptionLabel("zh-CN","Confirm")).toBe("确认 Confirm");
     expect(commandOptionLabel("en","Confirm")).toBe("Confirm");
   });
+  it("localizes the current ordinary Block base prompt and actual name diagnostics",()=>{
+    const session=startInteractiveSession("Block",{},["target-id"]);
+    expect(session.prompt).toBe("Pick the block insertion base point (optional Name=):");
+    expect(localizeCommandText("zh-CN",session.prompt)).toBe("指定块插入基准点（可选 Name=）：");
+    expect(localizeCommandText("en",session.prompt)).toBe(session.prompt);
+    for(const [raw,zh] of [
+      ["Block: use a nonempty name of at most 128 characters.","非空名称"],
+      ["Block: that name is already in use. Enter a different Name=.","其他 Name="],
+      ["Block: enter a valid Name= before picking the base point.","有效的 Name="],
+    ]){expect(localizeCommandText("zh-CN",raw)).toContain(zh);expect(localizeCommandText("en",raw)).toBe(raw);}
+  });
   it("localizes real point-acquisition sessions rather than changing execution data",()=>{
     const expected: Record<string,string>={Line:"直线起点",Polyline:"多重直线起点",Rectangle:"矩形",Box:"底面",Circle:"圆心",Move:"移动基准点",Rotate:"旋转中心",Scale1D:"单轴缩放",Mirror:"镜像平面",ArrayPolar:"环形阵列",Dim:"标注点",Distance:"测距起点"};
     for(const [name,word] of Object.entries(expected)){

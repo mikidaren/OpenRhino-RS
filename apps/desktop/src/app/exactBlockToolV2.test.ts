@@ -4,6 +4,10 @@ import type {InteractiveSessionState} from "../types/blueprint";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
 import {createExactBlockToolV2,type ExactBlockToolPortsV2} from "./exactBlockToolV2";
 
+import {localizeCommandText} from "../components/commandLineLocale";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
+import CommandBar from "../components/CommandBar";
 type Frame=NonNullable<ReturnType<ExactBlockToolPortsV2["read"]>>;
 type Ready=NonNullable<Extract<Frame["view"]["documentGraph"],{status:"ready"}>>;
 const layer={id:"layer",name:"Default",parent:null,visible:true,locked:false,expanded:true,material:null,
@@ -51,6 +55,27 @@ function rig(mixed=false){
     get session(){return session;}};
 }
 describe("exact block session",()=>{
+  it("displays the live base-point stage in both languages without modifying Name= or raw execution",async()=>{
+    const a=rig();a.tool.start("Block",{Name:"Lobby (Door)"});
+    const first=a.session!.prompt;
+    expect(first).toBe("Block: pick the insertion base point (Name=Lobby (Door)).");
+    expect(localizeCommandText("zh-CN",first)).toBe("Block：指定块插入基准点（Name=Lobby (Door)）。");
+    expect(localizeCommandText("en",first)).toBe(first);
+    const noop=()=>{};
+    const commandBar=(language:"en"|"zh-CN")=>renderToStaticMarkup(createElement(CommandBar,{
+      language,exactAuthority:true,interactiveSession:a.session,logs:[],activePrompt:null,lastCommand:null,
+      onExecuteRaw:noop,onUpdatePromptOption:noop,onAcceptPrompt:noop,onCancelPrompt:noop,onRepeatLast:noop,
+    }));
+    expect(commandBar("zh-CN")).toContain("Block：指定块插入基准点（Name=Lobby (Door)）。");
+    expect(commandBar("en")).toContain(first);
+    expect(a.tool.text("Name=门 A")).toBe(true);
+    const next=a.session!.prompt;
+    expect(localizeCommandText("zh-CN",next)).toBe("Block：指定块插入基准点（Name=门 A）。");
+    expect(localizeCommandText("en",next)).toBe(next);
+    await a.tool.point([2,3,4],a.source());
+    await vi.waitFor(()=>expect(a.session).toBeNull());
+    expect(a.calls).toMatchObject([{operation:"define_at_base_with_initial_instance",definition:{name:"门 A"}}]);
+  });
   it("uses the selected model rows and completes a named block on its base click",async()=>{
     const a=rig();
     a.tool.start("Block",{Name:"Door"});
