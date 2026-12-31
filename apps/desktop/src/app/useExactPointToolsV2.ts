@@ -8,6 +8,7 @@ import {effectiveCPlaneForPane,sameCPlane, WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLAN
 import type {useExactWorkbenchV2} from "./useExactWorkbenchV2";
 import type {DocumentStore} from "./documentStore";
 import type {LayerState} from "./types";
+import {CREATING_EXACT_GEOMETRY} from "./slowExactCreationNotice";
 import {runExactAppPrimitiveV2} from "./exactAppSessionV2";
 import type {ExactPrimitiveNameV2} from "./exactPrimitiveV2";
 import {useExactContourV2} from "./exactContourAppV2";
@@ -152,6 +153,7 @@ export function useExactPointToolsV2(ports: Ports) {
       operation:p.exactV2, pinned, eligible:p.exactEligible, id:() => uid("body"),
       canStart:() => !p.readSession() && !p.exactEditSubmitting(), valid,
       arm:(submit, valid) => p.armPrimitive(name, submit, valid),
+      progress:()=>p.log("info",name+": "+CREATING_EXACT_GEOMETRY),
       report(result) {
         if (result === "published") {p.markCommit(); p.log("result", "Created exact "+name+".");}
         else p.log("error",name+": "+result+".");

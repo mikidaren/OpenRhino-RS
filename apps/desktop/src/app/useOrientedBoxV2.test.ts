@@ -5,7 +5,7 @@ import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE,type CPlanePt} from "../viewport/cpl
 import type {InteractiveSessionState,CameraPreset} from "../types/blueprint";
 import {viewportInteractionGeneration} from "../rhino/interactionPreference";
 const flush=async()=>{for(let i=0;i<16;i++)await Promise.resolve();};
-function fixture(capture:boolean|"default"=false,raw= WORLD_FRONT_CPLANE){
+function fixture(capture:boolean|"default"=false,raw= WORLD_FRONT_CPLANE,cold?:()=>Promise<void>){
   let preset:CameraPreset="perspective";
   let layerEpoch=0;
   let session:InteractiveSessionState|null=null,revision=1,version=1,valid=true,model=true,
@@ -13,12 +13,14 @@ function fixture(capture:boolean|"default"=false,raw= WORLD_FRONT_CPLANE){
   const execute=vi.fn(async()=>({kind:"published"})),peekM2=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
   const peekLayerBox=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
   const owner={controller:{canSave:()=>true,execute,peekM2,peekLayerBox}};
-  const operation={active:()=>owner,current:()=>({documentId:"box-doc",revision}),ensure:vi.fn()};
+  let opened=!cold;
+  const operation={active:()=>opened?owner:undefined,current:()=>opened?({documentId:"box-doc",revision}):undefined,
+    ensure:vi.fn(async()=>{await cold?.();opened=true;return owner;})};
   const report=vi.fn(),paint=vi.fn(),committed=vi.fn();
   const type=()=>session;
   const ports=()=>({
     operation:operation as unknown as ReturnType<Parameters<typeof createOrientedBoxToolV2>[0]>["operation"],
-    eligible:()=>false,readSession:type,setSession:(s:InteractiveSessionState|null)=>{session=s;},
+    eligible:()=>!!cold,readSession:type,setSession:(s:InteractiveSessionState|null)=>{session=s;},
     readPlane:()=>plane,readPlaneVersion:()=>version,readUnits:()=>"m" as const,readPreset:()=>preset,single:()=>true,
     modelAllowed:()=>model,canStart:()=>true,hoverPoint,paint,id:()=>"stable-box",report,committed,
   });
@@ -128,4 +130,20 @@ it("supports single-number length -> width (or Enter for square) -> height on or
   expect(f.execute).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({
     type:"box",width:2,depth:2,height:4,
   }));
+});
+
+it("keeps a cold final Box point, shows slow progress, and Escape before native dispatch prevents the edit",async()=>{
+  vi.useFakeTimers();
+  try{
+    let release!:()=>void;const gate=new Promise<void>(r=>release=r);
+    const f=fixture(false,WORLD_FRONT_CPLANE,()=>gate);
+    f.start();f.text("1,2,3");f.text("2m 3m");f.text("4m");await flush();
+    expect(f.execute).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(f.report).toHaveBeenCalledWith("info","Box: Creating exact geometry; please wait.");
+    f.session!.exactDocumentCancel!();expect(f.session).toBeNull();
+    release();await flush();expect(f.execute).not.toHaveBeenCalled();
+    f.start();f.text("1,2,3");f.text("2m 3m");f.text("4m");await flush();
+    expect(f.execute).toHaveBeenCalledTimes(1);expect(f.committed).toHaveBeenCalledTimes(1);
+  }finally{vi.useRealTimers();}
 });

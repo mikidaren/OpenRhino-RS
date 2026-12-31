@@ -8,6 +8,7 @@ import type { RhinoCommandSpec } from "../rhino/commands";
 // document IDs and command history remain the authoritative input/replay data.
 // Unknown diagnostics are displayed verbatim, not replaced by a generic apology.
 const phrases = new Map<string,string>([
+  ["Creating exact geometry; please wait", "正在创建精确几何，请稍候"],
   ["use the native viewport command", "请使用原生视口命令"],
   ["choose a current native layer and try again", "请选择当前原生图层后重试"],
   ["choose a writable layer and try again", "请选择可写图层后重试"],

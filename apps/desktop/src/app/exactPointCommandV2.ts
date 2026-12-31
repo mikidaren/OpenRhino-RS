@@ -1,3 +1,4 @@
+import {CREATING_EXACT_GEOMETRY,slowExactCreationNotice} from "./slowExactCreationNotice";
 import {createOrientedBoxDraftV2} from "./orientedBoxDraftV2";
 import type {M2Ghost,M2Command} from "./m2ToolPortsV2";
 import {authoredSurfaceGeometryV2} from "./authoredSurfaceGeometryV2";
@@ -147,6 +148,7 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
       // Layer/document/selection safety is checked before/after any deferred
       // open. Leave this capture owned until submission, so Escape revokes it.
       submitting=true;
+      const clearNotice=slowExactCreationNotice(()=>p.session()===mode&&sourceStillCurrent(),()=>p.log("info",p.name+": "+CREATING_EXACT_GEOMETRY));
       try {
         if(native)await native.retire();
         if(p.session()!==mode||!sourceStillCurrent())return;
@@ -185,7 +187,7 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
         }else p.log("error",p.name+": "+(result.kind==="rejected"?(result.message??result.code):result.kind)+". No mesh fallback was used.");
       }catch{
         if(p.session()===mode){if(p.creation?.authored)p.setSession(null);p.log("error",p.name+": could not confirm the exact operation.");}
-      }finally{submitting=false;if(p.session()===mode&&sourceStillCurrent())native=makeNative();}
+      }finally{clearNotice();submitting=false;if(p.session()===mode&&sourceStillCurrent())native=makeNative();}
     }
     p.setSession(mode);
     draft.prepareAccepted?.(()=>p.repaintPreview?.(),usable);
