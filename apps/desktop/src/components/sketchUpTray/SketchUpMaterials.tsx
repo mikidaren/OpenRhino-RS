@@ -130,7 +130,7 @@ export function SketchUpMaterials({
   const choose=(value:SketchupMaterialValue)=>{
     if(objectPainting)onCancelObjectPaint?.();
     setChoice(value);
-    if(facePaint&&!canApply)onArmObjectPaint?.(value);
+    if(facePaint)onArmObjectPaint?.(value);
   };
   const jump = (value: typeof tab) => {
     if(value==="edit"&&objectPainting)onCancelObjectPaint?.();

@@ -139,7 +139,7 @@ export function createPointerMove(
       (!sessionRef.current || (down.sessionAtDown===sessionRef.current&&exactBatchPostSelectV2(sessionRef.current)?.()) ||
         (sessionRef.current.cellPostSelect && sessionRef.current.options.__selecting === "Yes")) &&
       !down.startedOnGumball &&
-      (down.exactComponentDrag || (!down.ctrlShift && down.startedOnEmpty) ||
+      (down.appearancePaint || down.exactComponentDrag || (!down.ctrlShift && down.startedOnEmpty) ||
         (down.edgeRecords && down.edgeRecords === recordsRef.current && !!callbacksRef.current.onSelectComponentEdges))
     ) {
       const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);

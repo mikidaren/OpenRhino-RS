@@ -921,3 +921,46 @@ it.each(["Line","Polyline"])("Rhino %s Shift refreshes the held sloping inferenc
   expect(pick.mock.calls[0]?.[0]).toEqual(hover);
   key("keyup");expect(f.callbacks.onViewportHoverPoint).toHaveBeenLastCalledWith([3,6,0],null);
 });
+
+it("SketchUp brush defers single face, double-clicks one body, and paints only exact marquee faces",()=>{
+  vi.useFakeTimers();
+  try{
+    const f=fixture(),lease={documentId:"paint-doc",revision:4},action=vi.fn();
+    setViewportInteractionProfile("sketchup");
+    const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+    const positions=[[-.8,-.8,0],[-.2,-.8,0],[-.5,.8,0],[.2,-.8,0],[.8,-.8,0],[.5,.8,0]] as const;
+    const cache={bodyId:"body",placement,positions,normals:[[0,0,1],[0,0,1],[0,0,1],[0,0,1],[0,0,1],[0,0,1]] as const,
+      indices:[0,1,2,3,4,5],triangleFaceIds:["left-face","right-face"],edges:[[-.8,-.8,0],[-.2,-.8,0]] as const,edgeSegmentIds:["edge"]};
+    const view={...lease,undoDepth:0,redoDepth:0,unavailable:[],caches:[cache]};
+    f.exactBinding.current={...bindKernelViewportV2(view,()=>lease),picked:vi.fn()};
+    f.display.sync(undefined,view);
+    Object.assign(f.callbacks,{onPaintNativeAppearance:action});
+    const click=(x:number)=>{f.event("pointerdown",{clientX:x});f.event("pointerup",{clientX:x});};
+    click(250);expect(action).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    expect(action).toHaveBeenCalledTimes(1);expect(action).toHaveBeenCalledWith([expect.objectContaining({bodyId:"body",kind:"face",id:"left-face"})],false);
+    action.mockClear();
+    click(250);vi.advanceTimersByTime(100);click(250);f.event("dblclick",{clientX:250});vi.advanceTimersByTime(500);
+    expect(action).toHaveBeenCalledTimes(1);expect(action).toHaveBeenCalledWith([expect.objectContaining({bodyId:"body",kind:"face",id:"left-face"})],true);
+    expect(f.callbacks.onDoubleClickMesh).not.toHaveBeenCalled();
+    action.mockClear();
+    click(250);vi.advanceTimersByTime(100);click(750);vi.advanceTimersByTime(500);
+    expect(action.mock.calls.map(([ps,whole])=>[ps[0].id,whole])).toEqual([["left-face",false],["right-face",false]]);
+    action.mockClear();
+    const drag=()=>{f.event("pointerdown",{clientX:50,clientY:50});f.event("pointermove",{clientX:450,clientY:950});f.event("pointerup",{clientX:450,clientY:950});};
+    drag();
+    expect(f.host.setMarquee).toHaveBeenCalledWith({startX:50,startY:50,curX:450,curY:950},false);
+    expect(action).toHaveBeenCalledTimes(1);expect(action).toHaveBeenCalledWith([expect.objectContaining({bodyId:"body",kind:"face",id:"left-face"})],false);
+    expect(f.onExactMarquee).not.toHaveBeenCalled();
+    expect(f.callbacks.onSelectMeshes).not.toHaveBeenCalled();
+    action.mockClear();
+    f.event("pointerdown",{clientX:350,clientY:450});f.event("pointermove",{clientX:200,clientY:550});f.event("pointerup",{clientX:200,clientY:550});
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(action).toHaveBeenCalledWith([expect.objectContaining({id:"left-face"})],false);
+    action.mockClear();f.host.lockedRef.current=["body"];drag();click(250);vi.advanceTimersByTime(500);
+    expect(action).not.toHaveBeenCalled();
+    f.host.lockedRef.current=[];click(250);
+    Object.assign(f.callbacks,{onPaintNativeAppearance:undefined});
+    vi.advanceTimersByTime(500);expect(action).not.toHaveBeenCalled();
+  }finally{vi.useRealTimers();}
+});

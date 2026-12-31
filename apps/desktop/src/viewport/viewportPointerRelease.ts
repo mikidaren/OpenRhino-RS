@@ -1,3 +1,4 @@
+import {createNativePaintClickSeries} from "./nativePaintGestures";
 import { protectedObjectRay } from "./protectedObjectRay";
 import { exactBatchPostSelectV2, pickKernelAt, publishMarqueeSelection } from "./viewportPickController";
 import { validAxisPreview } from "./sketchAxis";
@@ -39,6 +40,7 @@ export function createPointerRelease(
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
     exactUi, paneRectForPreset, referenceInputs, osnapSuspended, activeRhinoDirection, activeRhinoElevator, beginRhinoElevator, clearRhinoElevator, onOpenGumballMenu,
   } = host;
+  const paintClicks=createNativePaintClickSeries();
   const pickOwnedGeometry=(e:PointerEvent,down:DownInfo,intent:"body"|"subObject")=>{
     const current=exactBatchPostSelectV2(sessionRef.current),publish=exactUi.current.onExactMarquee;
     return pickKernelAt({
@@ -145,6 +147,7 @@ export function createPointerRelease(
     setMarquee(null);
     if (cancelled) finishGripDrag();
     updateControlsEnabled();
+    if (cancelled) paintClicks.cancel();
     if (!down || cancelled || !isCurrentViewportGesture(down.interactionGeneration)) return;
 
     const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
@@ -348,6 +351,31 @@ export function createPointerRelease(
     }
     if (down.startedOnGumball) return;
 
+    if(down.appearancePaint){
+      const action=down.appearancePaint,binding=exactBinding.current,pane=panesRef.current.get(down.pane),display=kernelDisplayRef.current;
+      const current=()=>callbacksRef.current.onPaintNativeAppearance===action&&
+        exactBinding.current?.view.documentId===down.exactViewAtDown?.documentId&&
+        !sessionRef.current&&isCurrentViewportGesture(down.interactionGeneration);
+      if(!current()||down.appearanceCameraKey!==pickCameraKey(down.pane)||binding?.view!==down.exactViewAtDown||!binding||!pane||!display||e.target!==rendererRef.current?.domElement||
+          paneAtClient(e.clientX,e.clientY)!==down.pane||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+      const blocked=new Set([...exactUi.current.hiddenMeshIds,...lockedRef.current]);
+      if(dist>=5){
+        paintClicks.flush();
+        const rect=wrap.getBoundingClientRect(),{w,h}=containerSize();
+        const faces=display.computeExactSubMarquee(binding,{startX:down.relX,startY:down.relY,
+          curX:e.clientX-rect.left,curY:e.clientY-rect.top},pane.camera,paneRectForPreset(down.pane,w,h),
+          id=>!blocked.has(id)).filter(p=>p.kind==="face");
+        if(faces.length)action(faces,false);
+      }else{
+        const ray=modelRayAt(e.clientX,e.clientY,down.pane);
+        if(!ray)return;
+        const hit=display.pickV2(binding,ray,pane.camera,[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],true,0);
+        if(hit?.pick?.kind==="face"&&!blocked.has(hit.pick.bodyId))
+          paintClicks.click(hit.pick,[e.clientX,e.clientY],action,()=>current()&&
+            !lockedRef.current.includes(hit.pick!.bodyId)&&!exactUi.current.hiddenMeshIds.includes(hit.pick!.bodyId));
+      }
+      return;
+    }
     if (down.appearanceSample) {
       if (dist < 5 && cb.onSampleMeshAppearance === down.appearanceSample) {
         const binding=exactBinding.current,pane=panesRef.current.get(down.pane);
@@ -552,6 +580,6 @@ export function createPointerRelease(
   const onUp = (e: PointerEvent) => endPointer(e, false);
   const onCancel = (e: PointerEvent) => endPointer(e, true);
   return {
-    onUp, onCancel,
+    onUp, onCancel, cancelPaint:paintClicks.cancel,
   };
 }

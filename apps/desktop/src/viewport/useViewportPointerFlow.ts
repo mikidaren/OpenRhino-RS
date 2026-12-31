@@ -63,7 +63,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   const blueprintPresses = new WeakMap<DownInfo, ReadonlySet<string>>();
   let pressedPreview: ReadonlySet<string> | undefined;
   let ctrlRegisteredSmartPointId: string | null = null;
-  const { onUp, onCancel } = createPointerRelease({
+  const { onUp, onCancel, cancelPaint } = createPointerRelease({
     ...pointHost,
     contextHitAt(x, y, pane, strict, readOnly) {
       // This read-only ray belongs to Blueprint's current publication, not
@@ -109,6 +109,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   };
   const cancelWithCopy=(event:PointerEvent)=>{if(!review.up(event,true)&&!controls.up(event,true)&&!directCopy.finish(event,true))onCancel(event);};
   const blurWithCopy=()=>{
+    cancelPaint();
     syncLineElevator(false,undefined);
     review.cancel();controls.cancel();directCopy.cancel();
     // A release in another tab or application never reaches this viewport.
@@ -208,6 +209,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
 
   wrap.addEventListener("contextmenu", onContextMenu);
   const stopProfileTransition=subscribeViewportInteractionTransition(()=>{
+    cancelPaint();
     // Release/number entry from the previous controls must not publish a
     // Gumball transform, even while the same group or block remains open.
     review.cancel();controls.cancel();directCopy.cancel();
@@ -255,7 +257,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   wrap.ownerDocument.addEventListener("visibilitychange",hide);
 
   return () => {
-    review.cancel();controls.cancel();directCopy.cancel();
+    cancelPaint();review.cancel();controls.cancel();directCopy.cancel();
     cancelRefresh();
     wrap.removeEventListener("contextmenu", onContextMenu);
     clearPencilDwell();

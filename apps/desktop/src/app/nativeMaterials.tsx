@@ -1,7 +1,7 @@
 import {readEmission,writeEmission} from "../materials/emission";
 import {MaterialLibrary} from "../materials/MaterialLibrary";
 import "./nativeMaterials.css";
-import {useCallback,useEffect,useState,useSyncExternalStore} from "react";
+import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from "react";
 import {getArchMaterial} from "../rhino/arch";
 import {colors,type Swatch} from "./materialCatalog";
 import type {TrayObjectBrush} from "./sketchUpMaterial";
@@ -76,6 +76,62 @@ export function curveLayerMaterialRoute(view:KernelReadProjectionV2|undefined,pu
   }};
 }
 
+export function planNativePaintEdit(view:KernelReadProjectionV2,value:TrayObjectBrush|null,targets:Hit[],
+    clear=false,layer?:string,sharedLayers:string[]=[],whole=false){
+    const graph=view.documentGraph?.status==="ready"?view.documentGraph:undefined;
+    const byDefaultLayer=layer==="default"||graph?.layers.some(l=>l.id===layer&&l.name.toLowerCase()==="default");
+    const includePlain=graph?.layers.some(l=>sharedLayers.includes(l.id)&&l.name.toLowerCase()==="default");
+    const ids=layer?(byDefaultLayer?view.caches.map(c=>c.bodyId):[]):[...new Set(targets.map(t=>t.bodyId))];
+    if(includePlain){
+      const known=new Set([...graph!.objects.map(o=>o.entityId),...ids]);
+      for(const c of view.caches)if(!known.has(c.bodyId))ids.push(c.bodyId);
+    }
+    const plan=planExactDocumentEditV2(view,ids);
+    if(!plan)return;
+    const objects=new Map(ids.map((id,i)=>[id,plan.objectIds[i]]));
+    const rows=layer?[{kind:"layer",id:layer==="default"?plan.graph.layers[0].id:layer}]:targets.map(t=>({
+      id:objects.get(t.bodyId),kind:clear?"clear_faces":t.face?"face":"object",
+      ...(!clear&&t.face?{face:t.face}:{})}));
+    return {targets:[...rows,...(whole?ids.map(id=>({kind:"clear_faces",id:objects.get(id)})):[]),...sharedLayers.map(id=>({kind:"layer",id}))],material:value?nativeFinish(value):null,
+      initialize:plan.setup.find(s=>s.kind==="initialize")?.edit,
+      attach:plan.setup.find(s=>s.kind==="attach")?.edit};
+}
+
+export function nativeBrushHits(view:KernelReadProjectionV2,ps:readonly KernelDisplayPickV2[],whole:boolean):Hit[]{
+    const graph=view.documentGraph?.status==="ready"?view.documentGraph:undefined;
+    const wanted=new Set(ps.map(p=>p.bodyId));
+    const faces=new Map(view.caches.filter(c=>wanted.has(c.bodyId)&&(whole||c.bodyClass!=="subd")).map(c=>[c.bodyId,new Set(c.triangleFaceIds)]));
+    const definitionMembers=new Set(graph?.objects.filter(o=>o.owner.kind!=="model").map(o=>o.entityId));
+    const valid=ps.filter(p=>p.kind==="face"&&p.documentId===view.documentId&&p.revision===view.revision&&
+        faces.get(p.bodyId)?.has(p.id)&&!definitionMembers.has(p.bodyId));
+    return [...new Map(valid.map(p=>[JSON.stringify([p.bodyId,whole?null:p.id]),{bodyId:p.bodyId,...(!whole?{face:p.id}:{})}])).values()];
+}
+
+type NativeBrushQueueState={brush:TrayObjectBrush|null;documentId:string|undefined;tail:Promise<void>;revisions:Map<number,number>};
+/** Serialized appearance-only revision transitions, never a geometry rebase. */
+export function enqueueNativeBrushPaint(state:NativeBrushQueueState,host:ExactDocumentEditHostV2,
+    ps:readonly KernelDisplayPickV2[],whole:boolean,isCurrent:()=>boolean,report:(message:string)=>void,zh:boolean){
+  state.tail=state.tail.then(async()=>{
+        if(!isCurrent()||!state.brush)return;
+        const live=host.view(),owner=host.owner();
+        if(!live||!owner||live.documentId!==state.documentId)return;
+        const advance=(revision:number)=>{
+          while(revision<live.revision&&state.revisions.has(revision))revision=state.revisions.get(revision)!;
+          return revision===live.revision;
+        };
+        const hits=nativeBrushHits(live,ps.filter(p=>p.documentId===live.documentId&&advance(p.revision))
+          .map(p=>({...p,revision:live.revision})),whole);
+        if(!hits.length)return;
+        const edit=planNativePaintEdit(live,state.brush,hits,false,undefined,[],whole);
+        if(!edit)return report(zh?"请重新选择可编辑对象":"Reselect an editable object");
+        const result=await owner.execute({documentId:live.documentId,revision:live.revision},
+          {type:"document_edit",edit:{kind:"paint",edit}});
+        if(result.kind==="published"&&result.revision>live.revision)state.revisions.set(live.revision,result.revision);
+        else if(result.kind==="rejected")report(result.message??result.code??(zh?"无法应用材质":"Cannot apply material"));
+      }).catch(()=>report(zh?"无法应用材质":"Cannot apply material"));
+  return state.tail;
+}
+
 export function useNativeMaterials(host:ExactDocumentEditHostV2,picks:Selection,visible:boolean,su:boolean,zh:boolean,
     report:(message:string)=>void){
   const snap=useSyncExternalStore(picks.subscribe,()=>visible?picks.get():undefined);
@@ -85,9 +141,16 @@ export function useNativeMaterials(host:ExactDocumentEditHostV2,picks:Selection,
   const hits:Hit[]=sub?sub.filter(p=>p.kind==="face").map(p=>({bodyId:p.bodyId,face:p.id})):
     (current?.group?.bodies??(current?.body?[current.body.pick]:[])).map(p=>({bodyId:p.bodyId}));
   const [brush,arm]=useState<TrayObjectBrush|null>(null);
+  // Rapid independent bucket gestures serialize through the native authority.
+  // Only revisions actually produced by this brush's own appearance edits
+  // may advance a captured topology receipt; arbitrary intervening edits may not.
+  const queue=useRef({brush,documentId:view?.documentId,tail:Promise.resolve(),revisions:new Map<number,number>()});
+  if(queue.current.brush!==brush||queue.current.documentId!==view?.documentId)
+    queue.current={brush,documentId:view?.documentId,tail:Promise.resolve(),revisions:new Map()};
+
   const [sampling,sample]=useState(false);
   const [picked,setPicked]=useState<TrayObjectBrush|null>(null);
-  const stop=()=>{arm(null);sample(false);};
+  const stop=()=>{queue.current={brush:null,documentId:view?.documentId,tail:Promise.resolve(),revisions:new Map()};arm(null);sample(false);};
   useEffect(()=>{stop();setPicked(null);},[view?.documentId,su,visible]);
   useEffect(()=>{
     if(!brush&&!sampling)return;
@@ -95,25 +158,10 @@ export function useNativeMaterials(host:ExactDocumentEditHostV2,picks:Selection,
     window.addEventListener("keydown",key,true);
     return ()=>window.removeEventListener("keydown",key,true);
   },[brush,sampling]);
-  async function paint(value:TrayObjectBrush|null,targets=hits,clear=false,layer?:string,sharedLayers:string[]=[]){
+  async function paint(value:TrayObjectBrush|null,targets=hits,clear=false,layer?:string,sharedLayers:string[]=[],whole=false){
     if(!view||(!targets.length&&!layer&&!sharedLayers.length))return;
-    const byDefaultLayer=layer==="default"||graph?.layers.some(l=>l.id===layer&&l.name.toLowerCase()==="default");
-    const includePlain=graph?.layers.some(l=>sharedLayers.includes(l.id)&&l.name.toLowerCase()==="default");
-    const ids=layer?(byDefaultLayer?view.caches.map(c=>c.bodyId):[]):[...new Set(targets.map(t=>t.bodyId))];
-    if(includePlain){
-      const known=new Set([...graph!.objects.map(o=>o.entityId),...ids]);
-      for(const c of view.caches)if(!known.has(c.bodyId))ids.push(c.bodyId);
-    }
-    const owner=host.owner();
-    const plan=planExactDocumentEditV2(view,ids);
-    if(!plan||!owner)return report(zh?"请重新选择可编辑对象":"Reselect an editable object");
-    const objects=new Map(ids.map((id,i)=>[id,plan.objectIds[i]]));
-    const rows=layer?[{kind:"layer",id:layer==="default"?plan.graph.layers[0].id:layer}]:targets.map(t=>({
-      id:objects.get(t.bodyId),kind:clear?"clear_faces":t.face?"face":"object",
-      ...(!clear&&t.face?{face:t.face}:{})}));
-    const edit={targets:[...rows,...sharedLayers.map(id=>({kind:"layer",id}))],material:value?nativeFinish(value):null,
-      initialize:plan.setup.find(s=>s.kind==="initialize")?.edit,
-      attach:plan.setup.find(s=>s.kind==="attach")?.edit};
+    const owner=host.owner(),edit=planNativePaintEdit(view,value,targets,clear,layer,sharedLayers,whole);
+    if(!edit||!owner)return report(zh?"请重新选择可编辑对象":"Reselect an editable object");
     const result=await owner.execute({documentId:view.documentId,revision:view.revision},
       {type:"document_edit",edit:{kind:"paint",edit}});
     if(result.kind==="rejected")report(result.message??result.code??(zh?"无法应用材质":"Cannot apply material"));
@@ -126,8 +174,13 @@ export function useNativeMaterials(host:ExactDocumentEditHostV2,picks:Selection,
       if(sampling){if(graph)setPicked(readFinish(graph,hit,zh));stop();}
       else if(brush)void paint(brush,[hit]);
     },[brush,sampling,view,zh]),
+    paintPicks:useCallback((ps:readonly KernelDisplayPickV2[],whole:boolean)=>{
+      if(!brush||!ps.length)return;
+      const state=queue.current;
+      void enqueueNativeBrushPaint(state,host,ps,whole,()=>queue.current===state&&state.brush===brush,report,zh);
+    },[brush,view?.documentId,zh]),
     tray:{project:graph?.materials.map(projectFinish),canApply:!!hits.length,selectedMaterial:selected,pickedMaterial:picked,
-      picking:sampling,onPickMaterial:()=>{arm(null);sample(!sampling);},
+      picking:sampling,onPickMaterial:()=>{stop();sample(!sampling);},
       onApply:(b:TrayObjectBrush)=>{stop();void paint(b);},
       onEdit:(edit:{name:string;color:string})=>{if(selected)void paint({...selected,...edit});},
       objectPainting:!!brush,onArmObjectPaint:(b:TrayObjectBrush)=>{sample(false);arm(b);},

@@ -99,6 +99,7 @@ export interface Viewport3DProps {
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
   onActiveModelPaneChange?: (preset:CameraPreset)=>void;
   onPickMixedGroup?: (id: string, mode: "replace" | "add" | "toggle" | "remove") => boolean; blueprintPreviewPick?: {ids: ReadonlySet<string>; pick(id:string):void};
+  onPaintNativeAppearance?: import("./nativePaintGestures").NativePaintAction;
   onSampleMeshAppearance?: (id: string | null, face?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2) => void;
   paintingWholeObject?: boolean;
   paintingFace?:boolean;

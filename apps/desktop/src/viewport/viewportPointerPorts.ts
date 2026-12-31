@@ -38,6 +38,8 @@ export type NativeBlockClickV2=Readonly<{view:KernelViewportV2Binding["view"]; p
 export interface DownInfo {
   kernelViewAtDown?:KernelViewportBinding["view"];
   exactViewAtDown?:KernelViewportV2Binding["view"];
+  appearanceCameraKey?: string;
+  appearancePaint?: import("./nativePaintGestures").NativePaintAction;
   appearanceSample?: (id:string|null, face?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2) => void;
   interactionProfile: InteractionProfile;
   interactionGeneration:number;
@@ -108,7 +110,7 @@ export type HoverPick = {
 type PointerCallback =
   "onCursorMove" | "onDoubleClickMesh" | "onDoubleClickAnnotation" | "onInteractiveCancel" | "onInteractiveFinish" |
   "onMoveControlPoint" | "onOpenMmbPopup" | "onOpenViewportMenu" | "onPickMixedGroup" | "blueprintPreviewPick" |
-  "onRepeatLastCommand" | "onSampleMeshAppearance" | "onSelectAnnotation" | "onSelectComponentEdges" |
+  "onRepeatLastCommand" | "onSampleMeshAppearance" | "onPaintNativeAppearance" | "onSelectAnnotation" | "onSelectComponentEdges" |
   "onSelectCurves" | "onSelectLight" | "onSelectMeshes" | "onSelectSubObject" | "onViewportHoverPoint" |
   "onViewportPickPoint" | "onBeginDirectOrdinaryCopy";
 
