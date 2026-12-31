@@ -34,6 +34,8 @@ const STOCK_PANEL_GUID: &str = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
 const STOCK_SERIES_GUID: &str = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const STOCK_RANGE_GUID: &str = "9445ca40-cc73-4861-a455-146308676855";
 const STOCK_MUL_GUID: &str = "ce46b74e-00c9-43c4-805a-193b69ea4a11";
+const STOCK_CULL_GUID: &str = "008e9a6f-478a-4813-8c8a-546273bc3a6b";
+const STOCK_LINE_PARAM_GUID: &str = "8529dbdf-9b6f-42e9-8e1f-c7a2bde56a70";
 const STOCK_DIVIDE_GUID: &str = "2162e72e-72fc-4bf8-9459-d4d82fa8aa14";
 
 fn same_guid(guid: &str, expected: &str) -> bool {
@@ -1262,6 +1264,7 @@ struct RawParam {
     stock_divide_scalar: Option<Result<String, &'static str>>,
     persistent: Option<Chunk>,
     has_scalar_transform: bool,
+    invert_booleans: bool,
 }
 
 impl RawParam {
@@ -1292,6 +1295,8 @@ struct RawObject {
     outputs: Vec<RawParam>,
     slider: Option<SliderData>,
     panel_text: Option<String>,
+    panel_multiline: Option<bool>,
+    cull_original: Option<serde_json::Value>,
     expression_original: Option<serde_json::Value>,
     expression_external_wires: Vec<RawExpressionWire>,
     persistent: Option<Chunk>,
@@ -1299,6 +1304,76 @@ struct RawObject {
     bool_value: Option<bool>,
     group_members: Vec<String>,
     container_items: Vec<(String, String)>,
+}
+
+/// A literal list lane must not compress nulls, concatenate branches, or
+/// change the authoring order when serialization reorders indexed items.
+fn one_branch_leaves(tree: &Chunk) -> Option<Vec<&Item>> {
+    let count = |chunk: &Chunk| -> Option<Option<usize>> {
+        match chunk.direct_item("Count") {
+            Some(item) => Some(Some(item.text.trim().parse().ok()?)),
+            None => Some(None),
+        }
+    };
+    let declared = count(tree)?;
+    if tree.children.is_empty() && declared == Some(0) { return Some(Vec::new()); }
+    let [branch] = tree.children.as_slice() else { return None; };
+    if !branch.name.eq_ignore_ascii_case("Branch")
+        || declared.is_some_and(|n| n != 1)
+        || count(branch)?.is_some_and(|n| n != branch.children.len()) {
+        return None;
+    }
+    let mut rows = branch.children.iter().collect::<Vec<_>>();
+    if rows.iter().any(|chunk| chunk.index.is_some()) {
+        rows.sort_by_key(|chunk| chunk.index);
+        if rows.iter().enumerate().any(|(i, chunk)| chunk.index.and_then(|index| usize::try_from(index).ok()) != Some(i)) {
+            return None;
+        }
+    }
+    rows.into_iter().map(|row| {
+        let [item] = row.items.as_slice() else { return None; };
+        (row.name.eq_ignore_ascii_case("Item") && row.children.is_empty() && item.children.is_empty()).then_some(item)
+    }).collect()
+}
+
+fn cull_bool_token(text: &str) -> Option<bool> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" => Some(true), "false" | "0" => Some(false), _ => None,
+    }
+}
+
+fn cull_mask(tree: &Chunk) -> Option<Vec<bool>> {
+    one_branch_leaves(tree)?.into_iter().map(|item| {
+        if !item.name.eq_ignore_ascii_case("boolean") || item.type_code.is_some_and(|code| code != 1) {
+            return None;
+        }
+        cull_bool_token(&item.text)
+    }).collect()
+}
+
+fn cull_pattern_input(raw: &RawObject) -> Option<&RawParam> {
+    raw.inputs.iter().enumerate().find(|(i, p)| p.slot(*i) == 1).map(|(_, p)| p)
+}
+
+fn cull_panel(raw: &RawObject) -> Option<Vec<bool>> {
+    if !same_guid(&raw.guid, STOCK_PANEL_GUID) || raw.has_live_source || raw.persistent.is_some() {
+        return None;
+    }
+    let text = raw.panel_text.as_deref()?;
+    if !text.contains(['\r', '\n']) { return Some(vec![cull_bool_token(text)?]); }
+    if raw.panel_multiline != Some(false) { return None; }
+    text.replace("\r\n", "\n").split(['\r', '\n']).map(cull_bool_token).collect()
+}
+
+fn internalized_stock_line(raw: &RawObject) -> Option<[tomo_geom::Vec3; 2]> {
+    if raw.has_live_source { return None; }
+    let leaves = one_branch_leaves(raw.persistent.as_ref()?)?;
+    let [line] = leaves.as_slice() else { return None; };
+    if !line.name.eq_ignore_ascii_case("Line") || line.type_code != Some(70) { return None; }
+    let coordinates = line.text.split(',').map(|part| parse_float_text(part).filter(|v| v.is_finite()))
+        .collect::<Option<Vec<_>>>()?;
+    let [x0, y0, z0, x1, y1, z1] = coordinates.as_slice() else { return None; };
+    Some([tomo_geom::Vec3::new(*x0, *y0, *z0), tomo_geom::Vec3::new(*x1, *y1, *z1)])
 }
 
 fn number_values(tree: &Chunk) -> Option<Vec<f64>> {
@@ -1585,15 +1660,16 @@ fn archive_guid(text: &str) -> String {
 
 fn add_explicit_numeric_wires(raw: &mut RawObject, external: &HashMap<String, Vec<&RawExpressionWire>>) {
     let is_panel = same_guid(&raw.guid, STOCK_PANEL_GUID);
-    let parameter = is_panel || same_guid(&raw.guid, STOCK_NUMBER_GUID);
-    if !parameter && raw.expression_original.is_none() { return; }
+    let is_number = same_guid(&raw.guid, STOCK_NUMBER_GUID);
+    let parameter = is_panel || is_number || same_guid(&raw.guid, STOCK_LINE_PARAM_GUID);
+    if !parameter && raw.expression_original.is_none() && !same_guid(&raw.guid, STOCK_CULL_GUID) { return; }
     let object = archive_guid(&raw.instance_guid);
     let mut keep = Vec::new();
     let empty = Vec::new();
     let object_rows = external.get(&object).unwrap_or(&empty);
     if parameter && raw.inputs.is_empty() && !object_rows.is_empty() {
         // Standalone Number and Panel store their only input on Container.
-        let name = if is_panel { "Panel" } else { "Number" };
+        let name = if is_panel { "Panel" } else if is_number { "Number" } else { "Line" };
         raw.inputs.push(RawParam { archive_index: Some(0), name: name.into(),
             instance_guid: raw.instance_guid.clone(), ..RawParam::default() });
     }
@@ -1883,6 +1959,8 @@ fn extract_params(obj: &Chunk, side: &str, stock_divide: bool, standalone_input:
             stock_divide_scalar,
             persistent: find_chunk(child, "PersistentData").cloned(),
             has_scalar_transform,
+            invert_booleans: child.direct_item("InvertBooleans")
+                .and_then(|item| parse_bool_text(&item.text)) == Some(true),
         });
     }
     params
@@ -2009,6 +2087,12 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
     let stock_divide = stock_divide_guid(&guid);
     let standalone_input = same_guid(&guid, STOCK_PANEL_GUID) || same_guid(&guid, STOCK_NUMBER_GUID);
     let expression_original = is_gh_expression(&guid).then(|| chunk_archive(obj));
+
+    let panel_multiline = container.direct_item("Multiline").or_else(|| {
+        container.children.iter().find(|c| c.name.eq_ignore_ascii_case("PanelProperties"))
+            .and_then(|properties| properties.direct_item("Multiline"))
+    }).and_then(|item| parse_bool_text(&item.text));
+    let cull_original = same_guid(&guid, STOCK_CULL_GUID).then(|| chunk_archive(obj));
     RawObject {
         index,
         name: if name.is_empty() {
@@ -2024,6 +2108,8 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         outputs: extract_params(obj, "Outputs", false, false),
         slider,
         panel_text,
+        panel_multiline,
+        cull_original,
         expression_original,
         expression_external_wires: Vec::new(),
         persistent: container.children.iter().find(|c| c.name.eq_ignore_ascii_case("PersistentData")).cloned(),
@@ -2480,6 +2566,7 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
     let mut built: Vec<BuiltNode> = Vec::new();
     let mut used_ids: HashSet<String> = HashSet::new();
 
+    let mut panel_fallback_warnings: Vec<(String, usize)> = Vec::new();
     let mut expression_wires = HashMap::<String, Vec<&RawExpressionWire>>::new();
     for wire in external_wires {
         expression_wires.entry(archive_guid(&wire.target_guid)).or_default().push(wire);
@@ -2535,6 +2622,16 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
             ("list.series".to_string(), true)
         } else if same_guid(&raw.guid, STOCK_MUL_GUID) {
             ("math.mul".to_string(), true)
+        } else if same_guid(&raw.guid, STOCK_CULL_GUID) {
+            let supported = !raw.inputs.iter().chain(&raw.outputs).any(|p| p.has_scalar_transform)
+                && raw.inputs.iter().flat_map(|p| &p.sources).filter(|s| s.external).count() == raw.expression_external_wires.len()
+                && cull_pattern_input(&raw).is_none_or(|p| !p.sources.is_empty()
+                    || p.persistent.as_ref().is_none_or(|tree| cull_mask(tree).is_some()));
+            if supported { ("list.cull_bool_points".to_string(), true) }
+            else { (FALLBACK_KIND.to_string(), false) }
+        } else if same_guid(&raw.guid, STOCK_LINE_PARAM_GUID) {
+            if internalized_stock_line(&raw).is_some() { ("curve.line".to_string(), true) }
+            else { (FALLBACK_KIND.to_string(), false) }
         } else if stock_divide_guid(&raw.guid) {
             ("list.curve_divide".to_string(), true)
         } else if is_slider_name && raw.slider.is_some() {
@@ -2576,6 +2673,7 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
 
         if !mapped {
             if is_panel {
+                panel_fallback_warnings.push((node_id.clone(), warnings.len()));
                 let text_note = raw
                     .panel_text
                     .as_ref()
@@ -2643,6 +2741,12 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
                               param_index: usize|
      -> Option<String> {
         let from_node = &built[from_bi];
+        if same_guid(&from_node.raw.guid, STOCK_CULL_GUID) && from_node.kind == "list.cull_bool_points" {
+            return (param_index == 0).then(|| "points".to_string());
+        }
+        if same_guid(&from_node.raw.guid, STOCK_LINE_PARAM_GUID) && from_node.kind == "curve.line" {
+            return (param_index == 0).then(|| "curve".to_string());
+        }
         if stock_divide_guid(&from_node.raw.guid) {
             return stock_divide_output(param_name, param_nick, param_index).map(str::to_owned);
         }
@@ -2685,14 +2789,17 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
             } else { None };
             let expression_needs_source = expression.as_ref()
                 .and_then(|expr| expr.used.get(pi)).copied().unwrap_or(false);
-            let stock_scalar = stock_pin(&target.raw.guid, pi).is_some() || expression_needs_source;
+            let stock_cull = target.kind == "list.cull_bool_points" && same_guid(&target.raw.guid, STOCK_CULL_GUID);
+            let stock_scalar = stock_pin(&target.raw.guid, pi).is_some() || expression_needs_source || stock_cull;
             if stock_scalar && param.declared_sources.is_some_and(|n| n > param.embedded_source_count) {
                 unresolved_stock_inputs.insert(ti);
                 warnings.push(format!("Grasshopper {} input {pi} declares missing sources", target.raw.name));
             }
             if param.sources.is_empty() { continue; }
             // Downstream pin resolution (once per input parameter).
-            let to_pin: Option<String> = if stock_divide_guid(&target.raw.guid) {
+            let to_pin: Option<String> = if stock_cull {
+                ["points", "pattern"].get(pi).map(|pin| (*pin).to_string())
+            } else if stock_divide_guid(&target.raw.guid) {
                 stock_divide_input(&param.name, &param.nickname, pi).map(str::to_owned)
             } else if let Some(pin) = expression_pin.or_else(|| stock_pin(&target.raw.guid, pi)) {
                 Some(pin.to_string())
@@ -2760,7 +2867,7 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
                         None
                     };
 
-                let resolved = if expression_pin.is_some() || source.external {
+                let resolved = if expression_pin.is_some() || source.external || stock_cull {
                     resolved.filter(|(fi, oi, _, _)| {
                         if source.invalid_endpoint { return false; }
                         let outputs = &built[*fi].raw.outputs;
@@ -2824,6 +2931,41 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
                 next_wire += 1;
             }
         }
+    }
+
+    // Upgrade a literal Text Panel only when every original use resolved to
+    // stock Cull's Boolean Pattern socket. Text and mixed consumers retain the
+    // original Panel, and an unavailable authored source never activates a mask.
+    let mut authored_panel_uses = HashMap::<String, usize>::new();
+    for source in built.iter().flat_map(|node| &node.raw.inputs).flat_map(|param| &param.sources) {
+        *authored_panel_uses.entry(archive_guid(&source.guid)).or_default() += 1;
+    }
+    let target_kinds: HashMap<_, _> = built.iter().enumerate()
+        .map(|(i, node)| (node.node_id.clone(), (node.kind.as_str(), i))).collect();
+    let promoted: HashSet<_> = built.iter().filter_map(|node| {
+        cull_panel(&node.raw)?;
+        let guid = archive_guid(&node.raw.instance_guid);
+        let references = authored_panel_uses.get(&guid).copied().unwrap_or(0)
+            + node.raw.outputs.iter().map(|p| authored_panel_uses.get(&archive_guid(&p.instance_guid)).copied().unwrap_or(0)).sum::<usize>();
+        let outgoing = wires.iter().filter(|w| w.from_node == node.node_id).collect::<Vec<_>>();
+        if outgoing.is_empty() || references != outgoing.len() || outgoing.iter().any(|wire| {
+            wire.to_pin != "pattern" || !target_kinds.get(&wire.to_node).is_some_and(|(kind, i)|
+                *kind == "list.cull_bool_points" && !unresolved_stock_inputs.contains(i))
+        }) { return None; }
+        Some(node.node_id.clone())
+    }).collect();
+    drop(target_kinds);
+    for (id, ordinal) in panel_fallback_warnings.into_iter().rev() {
+        if promoted.contains(&id) { warnings.remove(ordinal); }
+    }
+    for node in &mut built {
+        if promoted.contains(&node.node_id) {
+            node.kind = "input.bool_list".to_owned();
+            node.mapped = true;
+        }
+    }
+    for wire in &mut wires {
+        if promoted.contains(&wire.from_node) { wire.from_pin = "values".to_owned(); }
     }
 
     // Terminal geometry/curve nodes get event + output wiring.
@@ -3080,6 +3222,36 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
                     if let Some(value) = value { params.insert(format!("v{i}"), PinValue::Float(value)); }
                 }
             }
+        }
+    }
+    if same_guid(&raw.guid, STOCK_LINE_PARAM_GUID) {
+        if let Some(tree) = &raw.persistent {
+            params.insert("gh_line_persistent".into(), PinValue::String(chunk_archive(tree).to_string()));
+        }
+        if kind == "curve.line" {
+            if let Some([start, end]) = internalized_stock_line(raw) {
+                params.insert("start".into(), PinValue::Vec3(start));
+                params.insert("end".into(), PinValue::Vec3(end));
+            }
+        }
+    }
+    if let Some(original) = &raw.cull_original {
+        params.insert("gh_cull_original".into(), PinValue::String(original.to_string()));
+        if let Some(input) = cull_pattern_input(raw) {
+            if let Some(tree) = &input.persistent {
+                params.insert("gh_cull_pattern_persistent".into(), PinValue::String(chunk_archive(tree).to_string()));
+                if kind == "list.cull_bool_points" && input.sources.is_empty() {
+                    if let Some(mask) = cull_mask(tree) {
+                        params.insert("pattern".into(), PinValue::BoolList(mask));
+                    }
+                }
+            }
+            params.insert("invert".into(), PinValue::Bool(input.invert_booleans));
+        }
+    }
+    if kind == "input.bool_list" {
+        if let Some(mask) = cull_panel(raw) {
+            params.insert("values".into(), PinValue::BoolList(mask));
         }
     }
     if same_guid(&raw.guid, STOCK_NUMBER_GUID) {
@@ -4303,5 +4475,100 @@ mod tests {
         let path = Path::new("definitely_missing_tomo3d_test_file.ghx");
         let err = import_gh_file(path).unwrap_err();
         assert!(err.contains("definitely_missing_tomo3d_test_file.ghx"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod stock_cull_import_tests {
+    use super::*;
+    const LINE: &str = "c0011000-1111-4111-8111-000000000001";
+    const DIVIDE: &str = "c0011000-1111-4111-8111-000000000002";
+    const POINTS: &str = "c0011000-1111-4111-8111-000000000003";
+    const PANEL: &str = "c0011000-1111-4111-8111-000000000004";
+    const ODD: &str = "c0011000-1111-4111-8111-000000000005";
+    const EVEN: &str = "c0011000-1111-4111-8111-000000000006";
+    const MISSING: &str = "c0011000-1111-4111-8111-000000000007";
+
+    fn object(id: &str, kind: &str, name: &str, body: &str) -> String {
+        format!(r#"<chunk name="Object"><item name="GUID">{kind}</item>
+          <chunk name="Container"><item name="InstanceGuid">{id}</item><item name="Name">{name}</item>{body}
+          </chunk></chunk>"#)
+    }
+    fn cull(id: &str, invert: bool, source: Option<&str>, leaves: &str, count: usize) -> String {
+        let source = source.map(|id|format!(r#"<item name="SourceCount">1</item><item name="Source" index="0">{id}</item>"#)).unwrap_or_default();
+        object(id, STOCK_CULL_GUID, "Cull Pattern", &format!(r#"
+          <chunk name="param_input" index="0"><item name="Name">List</item><item name="Source">{POINTS}</item></chunk>
+          <chunk name="param_input" index="1"><item name="Name">Cull Pattern</item><item name="InvertBooleans">{invert}</item>
+            {source}<chunk name="PersistentData"><item name="Count">1</item>
+             <chunk name="Branch"><item name="Path">{{0}}</item><item name="Count">{count}</item>{leaves}</chunk>
+            </chunk>
+          </chunk>"#))
+    }
+    fn fixture(body: &str, panel: &str) -> GhImportReport {
+        let line = object(LINE, STOCK_LINE_PARAM_GUID, "Line", r#"
+            <chunk name="PersistentData"><item name="Count">1</item><chunk name="Branch">
+              <item name="Path">{0}</item><item name="Count">1</item>
+              <chunk name="Item" index="0"><item name="Line" type_code="70">2,18,0,6,18,0</item></chunk>
+            </chunk></chunk>"#);
+        let divide = object(DIVIDE, STOCK_DIVIDE_GUID, "Divide Curve", &format!(r#"
+            <chunk name="param_input" index="0"><item name="Name">Curve</item><item name="Source">{LINE}</item></chunk>
+            <chunk name="param_input" index="1"><item name="Name">Count</item>
+             <chunk name="PersistentData"><chunk name="Branch"><chunk name="Item" index="0"><item name="number" type_code="3">4</item></chunk></chunk></chunk></chunk>
+            <chunk name="param_output" index="0"><item name="Name">Points</item><item name="InstanceGuid">{POINTS}</item></chunk>"#));
+        let panel = object(PANEL, STOCK_PANEL_GUID, "Panel", &format!(r#"
+            <item name="UserText"><![CDATA[{panel}]]></item>
+            <chunk name="PanelProperties"><item name="Multiline">false</item></chunk>"#));
+        parse_ghx_str(&format!(r#"<Archive><chunk name="DefinitionObjects">{line}{divide}{panel}{body}</chunk></Archive>"#)).unwrap()
+    }
+    fn centers(graph: &BlueprintGraph, cull: &str) -> (Vec<f64>, Vec<String>) {
+        use crate::evaluator::brep_v2_bridge::{evaluate_exact_preview_batch, ExactOutputPin};
+        use tomo_nurbs::brep::v2::BodyId;
+        let mut graph = graph.clone();
+        graph.nodes.push(NodeInstance { id: "scratch:sphere".into(), kind: "solid.sphere".into(),
+            params: [("radius".into(), PinValue::Float(0.5))].into(), position:[0.,0.], label:None });
+        graph.wires.push(Wire { id:"scratch:probe".into(), from_node:cull.into(), from_pin:"points".into(),
+            to_node:"scratch:sphere".into(), to_pin:"center".into() });
+        let result = evaluate_exact_preview_batch(&graph, &[ExactOutputPin {
+            node:"scratch:sphere".into(), port:"geometry".into(), body:BodyId("probe".into()),
+        }]).unwrap();
+        let xs = result.bodies.iter().map(|b| {
+            assert_eq!((b.placement.frame().origin.y, b.placement.frame().origin.z),(18.,0.));
+            b.placement.frame().origin.x
+        }).collect();
+        (xs,result.diagnostics.into_iter().map(|d| d.message).collect())
+    }
+
+    #[test]
+    fn line_divide_cull_reads_live_bool_panel_and_inverts_only_one_input() {
+        // Inactive stored value must not override the authored connected Panel.
+        let stale = r#"<chunk name="Item" index="0"><item name="boolean" type_code="1">True</item></chunk>"#;
+        let report = fixture(&(cull(ODD, false, Some(PANEL), stale, 1)+&cull(EVEN, true, Some(PANEL), stale, 1)), "False\r\nTrue");
+        let node = report.graph.nodes.iter().find(|n| n.id == PANEL).unwrap();
+        assert_eq!(node.kind, "input.bool_list");
+        assert_eq!(node.params["values"], PinValue::BoolList(vec![false,true]));
+        assert_eq!(node.params["user_text"].as_str(), Some("False\r\nTrue"));
+        assert_eq!(centers(&report.graph, ODD), (vec![3.,5.], vec![]));
+        assert_eq!(centers(&report.graph, EVEN), (vec![2.,4.,6.], vec![]));
+    }
+
+    #[test]
+    fn mask_empty_is_not_null_or_missing_and_never_falls_back_to_a_stale_value() {
+        let null_and_true = r#"<chunk name="Item" index="0"/><chunk name="Item" index="1"><item name="boolean" type_code="1">True</item></chunk>"#;
+        let stale = r#"<chunk name="Item" index="0"><item name="boolean" type_code="1">True</item></chunk>"#;
+        let empty = fixture(&cull(ODD,false,None,"",0),"unused");
+        let empty_node = empty.graph.nodes.iter().find(|n| n.id == ODD).unwrap();
+        assert_eq!(empty_node.params["pattern"], PinValue::BoolList(vec![]));
+        let (empty_centers, diagnostics) = centers(&empty.graph, ODD);
+        assert!(empty_centers.is_empty() && diagnostics.is_empty(), "{diagnostics:?}");
+        for report in [
+            fixture(&cull(ODD,false,None,null_and_true,2),"unused"),
+            fixture(&cull(ODD,false,Some(MISSING),stale,1),"unused"),
+            fixture(&cull(ODD,false,Some(PANEL),stale,1),"False\r\n\r\nTrue"),
+        ] {
+            let node = report.graph.nodes.iter().find(|n| n.id == ODD).unwrap();
+            assert!(node.params.contains_key("gh_cull_pattern_persistent"));
+            let (xs,errors) = centers(&report.graph, ODD);
+            assert!(xs.is_empty() && !errors.is_empty());
+        }
     }
 }
