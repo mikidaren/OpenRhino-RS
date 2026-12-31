@@ -11,6 +11,7 @@ import { polarCurve, polarTransforms } from "./polarCopies";
 import { linearArrayCount, linearArrayStep, linearPreviewFits } from "./linearArrayInteraction";
 import { exactPolarAngleStep, exactPolarQuarterTurn, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
+import {textPlacementContent,type TextAnnotationContent} from "../viewport/textAnnotation";
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
 import { extrusionOffset } from "./extrusionDistance";
@@ -77,11 +78,13 @@ export interface SessionStepOutcome {
     text?: string;
     dimensionGeometry?:DimensionChainGeometry;
     editDimensionId?:string;
+    textContent?:TextAnnotationContent;
   };
   logMessage?: string;
 }
 
 const copyPt = (p: Pt): Pt => [p[0], p[1], p[2]];
+const placedTextContent = (s:InteractiveSessionState) => s.textAnnotationContent && {...s.textAnnotationContent,value:s.options.Text??s.textAnnotationContent.value};
 const dotText = (s: InteractiveSessionState) => optVal(s.options, ["Text"])?.trim() || undefined;
 function placeDot(point: Pt, text: string): SessionStepOutcome {
   return commitOut({createAction:{kind:"dot",points:[copyPt(point)],text},
@@ -323,7 +326,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       ? "Enter the new Dot text:"
       : dotText(s) ? "Pick the Dot location (object snaps are available):"
         : n > 0 ? "Enter the Dot text:" : "Enter Dot text or pick its location:");
-    case "Text": return P(0, "Pick point to place Text (type Text=... or click point):");
+    case "Text": return P(0, placedTextContent(s) ? "Pick point to place Text:" : "Pick point to place Text (type Text=... or click point):");
     case "Leader": return n === 0 ? P(0, "Leader arrowhead point:") : P(1, "Leader landing point:");
     case "DimContinue":
       return s.dimensionChainPlacing?P(n,"Pick the common dimension line location:"):P(n,n<2?"Pick dimension reference point:":"Pick additional reference points, then Enter or right-click to place the chain:",cplane(),n>=2);
@@ -371,6 +374,7 @@ export function startInteractiveSession(
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
   if(["Dim","DimAligned","DimContinue"].includes(cmd))base.dimensionPlane=normalizeCPlane(rectanglePlane??WORLD_TOP_CPLANE);
+  if(cmd==="Text"){base.textAnnotationContent=textPlacementContent(merged);delete merged.__TextContent;}
   if (cmd === "Dot" && !dotText(base)) {
     const point = optVal(merged, ["Point"]);
     const coords = point?.split(",").map(v => v.trim() === "" ? NaN : Number(v));
@@ -1202,7 +1206,7 @@ export function applyInteractivePoint(
       return label ? placeDot(pt, label) : continueOut(cloneSession(session, [pt]));
     }
     case "Text":
-      return commitOut({ createAction: { kind: "text", points: [pt], text: optVal(session.options, ["Text"]) ?? "Label" }, logMessage: `Text: ${optVal(session.options, ["Text"]) ?? "Label"}` });
+      return commitOut({ createAction: { kind: "text", points: [pt], text: optVal(session.options, ["Text"]) ?? "Label", textContent:placedTextContent(session) }, logMessage: `Text: ${optVal(session.options, ["Text"]) ?? "Label"}` });
     case "Leader":
       if (picked.length < 2) return continueOut(cloneSession(session, picked));
       return commitOut({ createAction: { kind: "leader", points: picked.slice(0, 2), text: optVal(session.options, ["Text"]) ?? "Note" }, logMessage: "Leader created." });
@@ -1702,7 +1706,9 @@ export function computeInteractivePreview(
       break;
     }
     case "Text": {
-      labelAt(optVal(session.options, ["Text"]) ?? "Label", cursor);
+      const content=placedTextContent(session);
+      if(content)out.textAnnotation={...content,insertion:{x:cursor[0],y:cursor[1],z:cursor[2]}};
+      else labelAt(optVal(session.options, ["Text"]) ?? "Label", cursor);
       break;
     }
     case "Leader": {

@@ -86,6 +86,7 @@ export interface RunParsedCommandV2Ports {
   exactSelectionCommand?: (name:string)=>boolean;
   deleteSelectedAnnotations?:()=>boolean;
   exactOrganization?: ReturnType<typeof import("../../exactOrganizationV2").useExactOrganizationV2>;
+  openTextDialog?:()=>void;
   startProtectedSelection?: (name: import("../../protectedObjectPick").ProtectedObjectCommand) => void;
   setArraySession?: (session: InteractiveSessionState|null) => void;
   executeParsedBody: (parsed: ParsedCommand, pending?: PendingExplicitEdit | undefined, ownsAiSession?: (() => boolean) | undefined) => Promise<void>;
@@ -201,6 +202,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const subdExtract=name==="ExtractSrf"&&(extractPicks.some(p=>nativeSubdBodyV2(extractView,p.bodyId))||
     (!extractPicks.length&&!!extractView?.caches.length&&extractView.caches.every(c=>nativeSubdBodyV2(extractView,c.bodyId))));
   const raw=subdRevolve?parsed.rawArgs.replace(/(?:^|\s)_?(?:Output=)?SubD(?:\s|$)/i," ").trim():subdExtract&&!/_?SubD\b/i.test(parsed.rawArgs)?"_SubD "+parsed.rawArgs:parsed.rawArgs;
+  if(name==="Text"&&!raw.trim()&&!parsed.scriptedText&&!parsed.inMacro&&!ownsAiSession&&ports.openTextDialog){ports.openTextDialog();return;}
   if(exactV2.active()&&isExactControlCommandV2(name)){
     if(parsed.inMacro||ownsAiSession){log("info",name+": use the native viewport command.");return;}
     if(name!=="PointsOff"){solidTool.cancel();featurePicker.cancel(false);exactSurface.cancel(false);if(!exactCurveEdit.control?.active())exactCurveEdit.cancel(false);}

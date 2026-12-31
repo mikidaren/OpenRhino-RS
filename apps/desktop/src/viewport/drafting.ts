@@ -2,6 +2,8 @@ import { axisBox } from "../core/geometry/axisBox";
 import { formatMeasurement, type MeasurementUnit } from "../core/measurement";
 import {DEFAULT_DIMENSION_STYLE,dimensionChainLayout,formatDimension,type DimensionChainGeometry,type DimensionStyle} from "./dimensionStyle";
 import * as THREE from "three";
+import {normalizeTextStyle,type TextAnnotationStyle,type TextAnnotationContent,type TextAnnotationPreview} from "./textAnnotation";
+import {isCPlaneState,normalizeCPlane} from "./cplane";
 import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
 
 /* ------------------------------------------------------------------ types */
@@ -34,7 +36,7 @@ export type DraftingAnnotation =
   | (AnnotationBase & { kind: "dim_volume"; boundary: Vec3[] })
   | (AnnotationBase & { kind: "dim_curve_length"; curve: CurveData })
   | (AnnotationBase & { kind: "leader"; points: Vec3[]; text: string })
-  | (AnnotationBase & { kind: "text"; value: string; insertion: Vec3; height: number })
+  | (AnnotationBase & { kind: "text"; insertion: Vec3 } & TextAnnotationContent)
   | (AnnotationBase & { kind: "dot"; position: Vec3; radius: number; text?: string })
   | (AnnotationBase & { kind: "hatch"; boundary: Vec3[]; spacing: number; angleDeg: number; cross: boolean })
   | (AnnotationBase & { kind: "centermark"; center: Vec3; radius: number; lineLength: number })
@@ -991,13 +993,15 @@ const TEXT_FONT = `600 ${TEXT_FONT_PX}px sans-serif`;
 
 type Own = (resource: THREE.Material | THREE.Texture | THREE.BufferGeometry) => void;
 type TextRaster = Readonly<{ texture: THREE.CanvasTexture; layoutWidth: number; layoutHeight: number }>;
-type GetTextRaster = (text: string, selected: boolean) => TextRaster;
+type GetTextRaster = (text: string, selected: boolean, style?:TextAnnotationStyle) => TextRaster;
+const annotationFont = (style?:TextAnnotationStyle) => style ? (style.italic?"italic ":"")+(style.bold?"700 ":"400 ")+TEXT_FONT_PX+"px "+JSON.stringify(style.font)+", sans-serif" : TEXT_FONT;
 
-function rasterizeText(text: string, selected: boolean, measure: CanvasRenderingContext2D | null): TextRaster {
+function rasterizeText(text: string, selected: boolean, measure: CanvasRenderingContext2D | null, style?:TextAnnotationStyle): TextRaster {
   const fontPx = TEXT_FONT_PX;
   const pad = TEXT_PAD_PX;
   const lines = text.split(/\r\n?|\n/);
   const lineStep = Math.ceil(fontPx * 1.25);
+  if(measure) measure.font=annotationFont(style);
   const textW = lines.reduce((width, line) =>
     Math.max(width, measure ? measure.measureText(line).width : line.length * fontPx * 0.6), 0);
   const canvas = document.createElement("canvas");
@@ -1010,14 +1014,14 @@ function rasterizeText(text: string, selected: boolean, measure: CanvasRendering
   const ctx = canvas.getContext("2d");
   if (ctx) {
     if (rasterScale < 1) ctx.scale(canvas.width / layoutWidth, canvas.height / layoutHeight);
-    ctx.font = TEXT_FONT;
-    ctx.textAlign = "center";
+    ctx.font = annotationFont(style);
+    ctx.textAlign = style?.horizontal ?? "center";
     ctx.textBaseline = "middle";
     ctx.shadowColor = "rgba(0,0,0,0.85)";
     ctx.shadowBlur = 8 * rasterScale;
     ctx.fillStyle = selected ? "#ffc400" : TEXT_COLOR;
     lines.forEach((line, i) => {
-      if (line) ctx.fillText(line, layoutWidth / 2, pad + fontPx / 2 + i * lineStep);
+      if (line) ctx.fillText(line, style?.horizontal==="left"?pad:style?.horizontal==="right"?layoutWidth-pad:layoutWidth/2, pad + fontPx / 2 + i * lineStep);
     });
   }
   const texture = new THREE.CanvasTexture(canvas);
@@ -1031,15 +1035,16 @@ function rasterizeText(text: string, selected: boolean, measure: CanvasRendering
 function createTextRasters(own: Own): GetTextRaster {
   const byColor = [new Map<string, TextRaster>(), new Map<string, TextRaster>()];
   let measure: CanvasRenderingContext2D | null | undefined;
-  return (text, selected) => {
+  return (text, selected, style) => {
     const rasters = byColor[selected ? 1 : 0];
-    const cached = rasters.get(text);
+    const key = style ? JSON.stringify([text,style]) : text;
+    const cached = rasters.get(key);
     if (cached) return cached;
     if (measure === undefined) measure = document.createElement("canvas").getContext("2d");
     if (measure) measure.font = TEXT_FONT;
-    const raster = rasterizeText(text, selected, measure);
+    const raster = rasterizeText(text, selected, measure,style);
     own(raster.texture);
-    rasters.set(text, raster);
+    rasters.set(key, raster);
     return raster;
   };
 }
@@ -1053,6 +1058,33 @@ function makeTextSprite({ texture, layoutWidth, layoutHeight }: TextRaster, heig
   sprite.scale.set(layoutWidth * unitsPerPixel, layoutHeight * unitsPerPixel, 1);
   sprite.renderOrder = 999;
   return sprite;
+}
+
+/** Styled notes lie on their captured world construction plane; old notes remain billboards. */
+function textDrawable(raster:TextRaster,content:TextAnnotationPreview) {
+  const style=normalizeTextStyle(content.style), at=content.insertion;
+  const u=content.height/TEXT_FONT_PX, w=raster.layoutWidth*u, h=raster.layoutHeight*u;
+  const x=style.horizontal==="left"?0:style.horizontal==="right"?1:0.5;
+  const y=style.vertical==="top"?1:style.vertical==="bottom"?0:0.5;
+  if(!isCPlaneState(content.plane)){
+    const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:raster.texture,transparent:true,depthTest:false}));
+    sprite.scale.set(w,h,1); sprite.center.set(x,y); sprite.position.set(at.x,at.y,at.z); sprite.renderOrder=999;
+    return sprite;
+  }
+  const plane=normalizeCPlane(content.plane), a=new THREE.Vector3(...plane.xAxis), b=new THREE.Vector3(...plane.yAxis);
+  const n=new THREE.Vector3().crossVectors(a,b).normalize();
+  const geometry=new THREE.PlaneGeometry(w,h);
+  geometry.translate((0.5-x)*w,(0.5-y)*h,0);
+  const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map:raster.texture,transparent:true,depthTest:false,depthWrite:false,side:THREE.DoubleSide}));
+  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(a,b,n));mesh.position.set(at.x,at.y,at.z);
+  mesh.renderOrder=999;return mesh;
+}
+
+export function createStyledTextPreview(content:TextAnnotationPreview) {
+  const measure=document.createElement("canvas").getContext("2d");
+  const raster=rasterizeText(content.value,true,measure,normalizeTextStyle(content.style));
+  const draw=textDrawable(raster,content);draw.name="preview_styled_text";
+  return draw;
 }
 
 class DraftingBuilder {
@@ -1101,6 +1133,11 @@ class DraftingBuilder {
     // The layer cache has already registered the texture on creation.
     this.own(sprite.material);
     this.group.add(sprite);
+  }
+
+  styledText(content:TextAnnotationPreview,selected:boolean):void {
+    const drawable=textDrawable(this.textRaster(content.value,selected,normalizeTextStyle(content.style)),content);
+    this.own(drawable.material);if(drawable instanceof THREE.Mesh)this.own(drawable.geometry);this.group.add(drawable);
   }
 
   finish(selected: boolean): void {
@@ -1429,7 +1466,8 @@ export function buildDraftingGroup(
         break;
       }
       case "text": {
-        b.text(ann.insertion, ann.value, Math.max(0.05, ann.height || 1), selected);
+        if(ann.style && Number.isFinite(ann.height) && ann.height>0) b.styledText(ann,selected);
+        else b.text(ann.insertion, ann.value, Math.max(0.05, ann.height || 1), selected);
         break;
       }
       case "dot": {

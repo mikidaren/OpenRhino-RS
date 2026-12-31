@@ -10,6 +10,8 @@ import { circularAxes, circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { addEdge, addTri } from "../core/geometry/meshBufferIo";
 import { crossPt, emptyMeshData, scalePt, subPt } from "../core/geometry/math";
+import {normalizeTextStyle} from "../viewport/textAnnotation";
+import {isCPlaneState,normalizeCPlane,cplaneZAxis} from "../viewport/cplane";
 import type { DraftingAnnotation } from "../viewport/drafting";
 
 /* ============================================================
@@ -2139,6 +2141,27 @@ export function exportSceneToDxf(
     const p = ep(rawP);
     if (type === "text") {
       const value = String(anyA.value ?? anyA.text ?? "");
+      if(a.kind==="text" && a.style){
+        const style=normalizeTextStyle(a.style);
+        const plane=isCPlaneState(a.plane)?normalizeCPlane(a.plane):undefined;
+        const col=style.horizontal==="left"?1:style.horizontal==="center"?2:3;
+        const row=style.vertical==="top"?0:style.vertical==="middle"?1:2;
+        w.p(0,"MTEXT");w.p(100,"AcDbEntity");w.p(8,layer);w.p(100,"AcDbMText");
+        w.p(10,p[0]);w.p(20,p[1]);w.p(30,p[2]);w.p(40,a.height*scale);
+        w.p(71,row*3+col);w.p(72,1);
+        if(plane){
+          const n=cplaneZAxis(plane);
+          w.p(11,plane.xAxis[0]);w.p(21,plane.xAxis[1]);w.p(31,plane.xAxis[2]);
+          w.p(210,n[0]);w.p(220,n[1]);w.p(230,n[2]);
+        }
+        const family=style.font.replace(/[\\;|{}\r\n]/g,"");
+        const escaped=value.replace(/[\\{}]/g,character=>"\\"+character).replace(/\r\n?|\n/g,"\\P");
+        const formatted="\\f"+(family||"Arial")+"|b"+Number(style.bold)+"|i"+Number(style.italic)+";"+escaped;
+        const chars=Array.from(formatted);
+        while(chars.length>250)w.p(3,chars.splice(0,250).join(""));
+        w.p(1,chars.join(""));
+        continue;
+      }
       const multiline = /[\r\n]/.test(value);
       w.p(0, multiline ? "MTEXT" : "TEXT");
       if (multiline) w.p(100, "AcDbEntity");

@@ -62,6 +62,7 @@ export interface ParsedCommand {
   /** Parsed user-supplied options only; options also contains catalog defaults. */
   explicitOptions?: ReadonlySet<string>;
   inMacro?: boolean;
+  scriptedText?: true;
   /** ZEA / ZSA target every viewport; the base commands target the active one. */
   allZoomPanes?: true;
 }
@@ -1578,7 +1579,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Text", aliases: ["Txt"], category: "Drafting",
+    name: "Text", aliases: ["Txt","-Text"], category: "Drafting",
     options: [
       opt("Point", "vec3", "0,0,0"),
       opt("Text", "string", "Text"),
@@ -2943,6 +2944,7 @@ export function resolveCommandInput(
   const allZoomPanes = (spec.name === "ZoomExtents" && token === "zea") ||
     (spec.name === "ZoomSelected" && token === "zsa");
   return { spec, rawArgs, options, hasExplicitArgs: rawArgs.length > 0, explicitOptions:explicit,
+    ...(spec.name==="Text"&&token==="-text"?{scriptedText:true}:{}),
     ...(allZoomPanes ? {allZoomPanes:true} : {}) };
 }
 
