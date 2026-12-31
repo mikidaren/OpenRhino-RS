@@ -676,3 +676,15 @@ describe("complete exact text transforms",()=>{
     expect(m2PreviewIds(copy,{removed:[],upserted:["copy-1"]})).toBeUndefined();
   });
 });
+
+it.each([["face","body"],["edge","curve"],["vertex","point"]] as const)("certifies only the native %s copy output", (sourceKind,displayKind)=>{
+  const source={kind:sourceKind,body:"original",[sourceKind]:"source-id"};
+  for(const type of ["extract_subobject","copy_transform_subobject"]){
+    const plan=m2PreviewPlan({type,source,output_id:"new-copy"})!;
+    const ids=m2PreviewIds(plan,{upserted:["new-copy"],removed:[]})!;
+    expect(ids).toEqual(["new-copy"]);
+    expect(m2PreviewRows(plan,ids,[{entityId:"new-copy",display:{kind:displayKind,status:"ready"}}])).toBe(true);
+    expect(m2PreviewIds(plan,{upserted:["original"],removed:[]})).toBeUndefined();
+    expect(m2PreviewIds(plan,{upserted:["new-copy"],removed:["original"]})).toBeUndefined();
+  }
+});

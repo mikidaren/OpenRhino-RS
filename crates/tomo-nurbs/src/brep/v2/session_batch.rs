@@ -151,6 +151,10 @@ fn normalized(op: BatchTransformV2) -> Result<BatchTransformV2> {
         x => Ok(x),
     }
 }
+/// Apply the same validated entity transform to a detached extraction.
+pub(super) fn transform_extracted_entity(record: &KernelEntityV2, op: BatchTransformV2) -> Result<KernelEntityV2> {
+    transformed(record, &normalized(op)?)
+}
 fn transformed(record: &KernelEntityV2, op: &BatchTransformV2) -> Result<KernelEntityV2> {
     match record {
         KernelEntityV2::Point { id, point } => Ok(KernelEntityV2::Point {

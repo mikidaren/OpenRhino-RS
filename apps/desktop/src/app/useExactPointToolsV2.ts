@@ -217,7 +217,7 @@ export function useExactPointToolsV2(ports: Ports) {
     async execute(lease,command){
       const owner=ports.exactV2.active();
       if(!owner)return {kind:"rejected",code:"ownerUnavailable"};
-      const retire=command.type==="transform_subobject"||command.type==="extract_subobject"
+      const retire=command.type==="transform_subobject"||command.type==="extract_subobject"||command.type==="copy_transform_subobject"
         ?ports.armExactSelectionRetention?.(ports.exactPicks.get()):undefined;
       try {
         const result=await owner.controller.execute(lease,command);

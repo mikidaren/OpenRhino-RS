@@ -6,6 +6,8 @@ import {cplaneZAxis,type CPlanePt} from "../viewport/cplane";
 import {mintExactBatchDestinationsV2,type ExactBatchSelectionV2,type ExactBatchTargetV2,type ExactBatchDestinationV2} from "./exactBatchTargetsV2";
 import {transformGhostCenter} from "./exactTransformGhostV2";
 import type {ExactMoveToolPortsV2} from "./exactMoveAppToolV2";
+import type {ExactAlignAppPortsV2} from "./exactAlignAppToolV2";
+import {createSplitResultPreviewV2} from "./splitResultPreviewV2";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import {explicitOptions,numeric,triple} from "./exactTypedEditV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
@@ -33,6 +35,7 @@ export type ExactTransformCommandV2=ExactMoveMm
   | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform}
   | {type:"array_batch";targets:readonly ExactBatchTargetV2[];pattern:{kind:"translations";world_displacements:Vec3[]};outputs:readonly ExactBatchDestinationV2[]}
   | {type:"extract_subobject";source:SubobjectTargetV2;output_id:string;world_displacement:Vec3;layer?:string;object_id?:string}
+  | {type:"copy_transform_subobject";source:SubobjectTargetV2;output_id:string;transform:BatchTransform;layer?:string;object_id?:string}
   | {type:"transform_subobject";target:SubobjectTargetV2;transform:BatchTransform};
 export function resolveExactSubobjectSelectionV2(
   snapshot:ReturnType<ReturnType<typeof import("./exactInteractionSelectionV2").createExactInteractionSelectionV2>["get"]>,
@@ -61,9 +64,10 @@ export function resolveExactSubobjectSelectionV2(
 }
 export function exactSubobjectTransformCommandV2(sub:ExactSubobjectSelectionV2,transform:BatchTransform,copy:boolean):ExactTransformCommandV2{
   if(copy){
-    const d=transform.kind==="move"?transform.world_displacement:{x:0,y:0,z:0};
-    return {type:"extract_subobject",source:sub.target,output_id:`${sub.pick.kind==="face"?"sheet":sub.pick.kind==="vertex"?"pt":"crv"}_${crypto.randomUUID().slice(0,8)}`,
-      world_displacement:d,...(sub.layer&&sub.objectId?{layer:sub.layer,object_id:sub.objectId}:{})};
+    const output={source:sub.target,output_id:`${sub.pick.kind==="face"?"sheet":sub.pick.kind==="vertex"?"pt":"crv"}_${crypto.randomUUID().slice(0,8)}`,
+      ...(sub.layer&&sub.objectId?{layer:sub.layer,object_id:sub.objectId}:{})};
+    return transform.kind==="move"?{type:"extract_subobject",...output,world_displacement:transform.world_displacement}
+      :{type:"copy_transform_subobject",...output,transform};
   }
   return {type:"transform_subobject",target:sub.target,transform};
 }
@@ -317,11 +321,16 @@ export function exactBatchTransformCommandV2(selection:ExactBatchSelectionV2,vie
     copies:targets.map((source,i)=>({source,destination:destinations[i]!}))};
 }
 
-export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
+export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
   type Current=NonNullable<ReturnType<ExactMoveToolPortsV2["read"]>>;
   let active:{current:Current;targets?:ExactBatchSelectionV2;subobject?:ExactSubobjectSelectionV2;session:InteractiveSessionState;pending:boolean}|undefined;
+  let previewing:typeof active;
+  const preview=createSplitResultPreviewV2({observeFrame:true,
+    peek:(...args)=>ports().alignPreview?.peek(...args)??Promise.resolve(undefined),
+    paint:ghost=>ports().alignPreview?.paint(ghost)});
   const clear=()=>{
     const state=active;
+    if(previewing){previewing=undefined;preview.clear();}
     active=undefined;
     if(state&&ports().readSession()===state.session)ports().setSession(null);
   };
@@ -357,9 +366,20 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
     const {documentId,revision}=state.current.frame;
     return submit(state,()=>{
       if(state.subobject){
-        if(copy&&transform.kind!=="move")
-          return Promise.resolve({kind:"rejected",code:"subobjectCopyMoveOnly",message:"sub-object copy currently supports Move only"});
-        return ports().execute({documentId,revision},exactSubobjectTransformCommandV2(state.subobject,transform,copy));
+        const lease={documentId,revision}, command=exactSubobjectTransformCommandV2(state.subobject,transform,copy);
+        if(!ports().alignPreview)return ports().execute(lease,command);
+        const current=()=>active===state&&valid(state);
+        previewing=state;
+        preview.confirm(lease,command,[],current);
+        return (async()=>{
+          await preview.settled();
+          const frame=preview.frame();
+          if(current()&&frame?.status==="pending")await frame.done;
+          if(!current()||frame?.status==="retired")return {kind:"rejected" as const,code:"stalePreview"};
+          previewing=undefined;
+          try{return await ports().execute(lease,command);}
+          finally{preview.clear();}
+        })();
       }
       const command=state.targets&&exactBatchTransformCommandV2(state.targets,state.current.binding.view,transform,copy);
       return command?ports().execute({documentId,revision},command):Promise.resolve({kind:"rejected",code:"copyDestinationBudget"});
@@ -434,8 +454,8 @@ export function createExactTransformGestureV2(ports:()=>ExactMoveToolPortsV2){
       ports().report("info",session.prompt);
     },
     owns:()=>!!active,
-    cancel(){if(!active?.pending)clear();},
-    reconcile(){if(active&&!active.pending&&!valid(active))clear();},
+    cancel(){if(!active?.pending||previewing===active)clear();},
+    reconcile(){if(active&&(!active.pending||previewing===active)&&!valid(active))clear();},
     point(point:CPlanePt,source?:InteractiveViewportPointSource){
       const state=active;
       if(!state||state.pending||!valid(state)||!point.every(Number.isFinite)||

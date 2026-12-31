@@ -10,7 +10,106 @@ mod control_edit;
 #[path = "session_extra_subd_ops.rs"]
 mod extra_subd_ops;
 
+#[cfg(test)]
+#[path = "session_subobject_copy_tests.rs"]
+mod subobject_copy_tests;
+
 impl KernelSessionV2 {
+    fn prepare_subobject_copy(
+        &self,
+        source: super::super::command::SubobjectTargetV2,
+        output_id: EntityIdV2,
+        world_displacement: Vec3,
+        layer: Option<session_document::DocumentIdV2>,
+        object_id: Option<session_document::DocumentIdV2>,
+        op: Option<session_batch_types::BatchTransformV2>,
+    ) -> Result<Option<EntityEdit>> {
+        valid_id(&output_id.0, "extracted sub-object")?;
+        if op.is_some() && self.allocated.contains(&output_id) {
+            return Err(KernelSessionErrorV2::DuplicateEntity(output_id));
+        }
+        if self.entities.contains_key(&output_id) {
+            return Err(BrepV2Error::DuplicateId(TopologyId::Body(BodyId(output_id.0))).into());
+        }
+        let src_id = super::super::edit_subobject::target_body(&source).clone();
+        self.check_editable_roots([&src_id])?;
+        // A transformed copy of a bound root inherits its authoritative layer,
+        // rather than trusting a caller-supplied metadata override.
+        let layer = if op.is_some() {
+            let source_layer = self.document_graph()
+                .and_then(|g| g.objects.iter().find_map(|row| match &row.geometry {
+                    session_document::DocumentGeometryV2::SessionEntity { id } if id == &src_id =>
+                        Some(row.layer.clone()),
+                    _ => None,
+                }));
+            if source_layer.is_some() && object_id.is_none() {
+                return Err(BrepV2Error::InvalidParameter {
+                    field: "subobject copy",
+                    reason: "linked copy requires a fresh authored object UUID".into(),
+                }.into());
+            }
+            source_layer.or(layer)
+        } else {
+            layer
+        };
+        let src_body = self.body(&src_id)?;
+        let entity = match source {
+            super::super::command::SubobjectTargetV2::Vertex { vertex, .. } => {
+                let point = super::super::edit_subobject::extract_vertex(src_body,&vertex,world_displacement)?;
+                KernelEntityV2::Point { id: output_id.clone(), point }
+            }
+            super::super::command::SubobjectTargetV2::Face { face, .. } => {
+                let sheet = super::super::edit_subobject::extract_face(
+                    src_body,
+                    &face,
+                    BodyId(output_id.0.clone()),
+                    world_displacement,
+                    GEOMETRY_TOLERANCE,
+                )?;
+                KernelEntityV2::Body { body: sheet }
+            }
+            super::super::command::SubobjectTargetV2::Edge { edge, .. } => {
+                let curve = super::super::edit_subobject::extract_edge(
+                    src_body,
+                    &edge,
+                    world_displacement,
+                )?;
+                KernelEntityV2::Curve {
+                    id: output_id.clone(),
+                    curve,
+                }
+            }
+        };
+        let entity = if let Some(op) = op {
+            session_batch::transform_extracted_entity(&entity, op)?
+        } else {
+            entity
+        };
+        if let (Some(graph), Some(layer_id), Some(obj_id)) = (self.document_graph(), layer, object_id) {
+            let mut next = graph.clone();
+            next.objects.push(session_document::DocumentObjectV2 {
+                id: obj_id,
+                name: String::new(),
+                owner: session_document::DocumentOwnerV2::Model,
+                mode: session_document::DocumentObjectModeV2::Normal,
+                layer: layer_id,
+                material: None,
+                material_source: session_document::DocumentMaterialSourceV2::Layer,
+                geometry: session_document::DocumentGeometryV2::SessionEntity {
+                    id: output_id.clone(),
+                },
+            });
+            return self.finish_batch(
+                vec![RecordDelta {
+                    id: output_id,
+                    before: None,
+                    after: Some(std::sync::Arc::new(entity)),
+                }],
+                Some(next),
+            );
+        }
+        self.insert(entity)
+    }
     fn prepare_unbound_profile(&self, geometry: session_document::AuthoredPrimitiveV2) -> Result<Option<EntityEdit>> {
         // An existing authored document must supply the destination layer and
         // fresh object identity rather than leave a new root unattached.
@@ -155,66 +254,10 @@ impl KernelSessionV2 {
             CopyBatch { copies, transform } => self.prepare_copy_batch(copies, transform),
             ArrayBatch { targets, pattern, outputs } => self.prepare_array_batch(targets, pattern, outputs),
             ExtrudeSourcesBatch { sources, world_displacement, layer } => self.prepare_extrude_sources(sources, world_displacement, layer),
-            ExtractSubobject { source, output_id, world_displacement, layer, object_id } => {
-                valid_id(&output_id.0, "extracted sub-object")?;
-                if self.entities.contains_key(&output_id) {
-                    return Err(BrepV2Error::DuplicateId(TopologyId::Body(BodyId(output_id.0))).into());
-                }
-                let src_id = super::super::edit_subobject::target_body(&source).clone();
-                self.check_editable_roots([&src_id])?;
-                let src_body = self.body(&src_id)?.clone();
-                let entity = match source {
-                    super::super::command::SubobjectTargetV2::Vertex { vertex, .. } => {
-                        let point = super::super::edit_subobject::extract_vertex(&src_body,&vertex,world_displacement)?;
-                        KernelEntityV2::Point { id: output_id.clone(), point }
-                    }
-                    super::super::command::SubobjectTargetV2::Face { face, .. } => {
-                        let sheet = super::super::edit_subobject::extract_face(
-                            &src_body,
-                            &face,
-                            BodyId(output_id.0.clone()),
-                            world_displacement,
-                            GEOMETRY_TOLERANCE,
-                        )?;
-                        KernelEntityV2::Body { body: sheet }
-                    }
-                    super::super::command::SubobjectTargetV2::Edge { edge, .. } => {
-                        let curve = super::super::edit_subobject::extract_edge(
-                            &src_body,
-                            &edge,
-                            world_displacement,
-                        )?;
-                        KernelEntityV2::Curve {
-                            id: output_id.clone(),
-                            curve,
-                        }
-                    }
-                };
-                if let (Some(graph), Some(layer_id), Some(obj_id)) = (self.document_graph(), layer, object_id) {
-                    let mut next = graph.clone();
-                    next.objects.push(session_document::DocumentObjectV2 {
-                        id: obj_id,
-                        name: String::new(),
-                        owner: session_document::DocumentOwnerV2::Model,
-                        mode: session_document::DocumentObjectModeV2::Normal,
-                        layer: layer_id,
-                        material: None,
-                        material_source: session_document::DocumentMaterialSourceV2::Layer,
-                        geometry: session_document::DocumentGeometryV2::SessionEntity {
-                            id: output_id.clone(),
-                        },
-                    });
-                    return self.finish_batch(
-                        vec![RecordDelta {
-                            id: output_id,
-                            before: None,
-                            after: Some(std::sync::Arc::new(entity)),
-                        }],
-                        Some(next),
-                    );
-                }
-                self.insert(entity)
-            }
+            ExtractSubobject { source, output_id, world_displacement, layer, object_id } =>
+                self.prepare_subobject_copy(source, output_id, world_displacement, layer, object_id, None),
+            CopyTransformSubobject { source, output_id, transform, layer, object_id } =>
+                self.prepare_subobject_copy(source, output_id, Vec3::zero(), layer, object_id, Some(transform)),
             MovePencilJoint { target, world_displacement } => self.prepare_pencil_move(target, world_displacement),
             TransformSubobject { target, transform } => {
                 let body_id = super::super::edit_subobject::target_body(&target).clone();
