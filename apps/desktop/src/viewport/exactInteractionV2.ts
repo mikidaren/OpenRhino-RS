@@ -18,6 +18,9 @@ function world(p:readonly number[], t:KernelDisplayPlacementV2):Point {
 // representation rather than multiplying beyond the safe integer range.
 const coord=(v:number)=>Math.abs(v)<9e6?Math.round(v*1e9):"w"+v;
 const key=(p:Point)=>coord(p[0])+","+coord(p[1])+","+coord(p[2]);
+export const exactSnapPointKeyV2=(c:SnapCandidate)=>c.kind+":"+key(c.point);
+const lineKey=(a:Point,b:Point)=>{const x=key(a),y=key(b);return x<y?x+"|"+y:y+"|"+x;};
+export const exactSnapSegmentKeyV2=(s:SnapSegment)=>lineKey(s.a,s.b);
 
 // Delta reads retain unchanged, frozen curve rows by identity. Keep the
 // largest consecutive sampled run as a unit, preserving source order and
@@ -47,17 +50,14 @@ function sampledRun(rows:readonly KernelCurveRenderCacheV2[]){
 export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegment[],view:KernelReadProjectionV2,
   visible:(id:string)=>boolean, hiddenBodies:ReadonlySet<string>, hiddenCurves:ReadonlySet<string>,building?:CurveRun) {
   if(view.documentGraph?.status==="unavailable")return;
-  const seen=new Set(candidates.map(c=>c.kind+":"+key(c.point)));
+  const seen=new Set(candidates.map(exactSnapPointKeyV2));
   function add(kind:SnapCandidate["kind"],p:Point,nativeTopology?:true) {
     const k=kind+":"+key(p);
     if(!seen.has(k)){seen.add(k);candidates.push({kind,point:p,...(nativeTopology?{nativeTopology}:{})});}
   }
   const end=(p:Point,nativeTopology?:true)=>{add("End",p,nativeTopology);add("Point",p,nativeTopology);};
   const mid=(a:Point,b:Point)=>add("Mid",[(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2]);
-  const lineKey=(a:Point,b:Point)=>{
-    const x=key(a),y=key(b);return x<y?x+"|"+y:y+"|"+x;
-  };
-  const seenSegments=new Set(segments.map(s=>lineKey(s.a,s.b)));
+  const seenSegments=new Set(segments.map(exactSnapSegmentKeyV2));
   let priorRun:CurveRun|undefined;
   function seg(a:Point,b:Point){
     const k=lineKey(a,b);
@@ -208,6 +208,14 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
       }
     }
   }
+}
+
+/** A standalone owner run has no omitted/shared segment offsets; its immutable
+ * rows can be composed by the incremental viewport index. */
+export function collectExactSnapChunkV2(view:KernelReadProjectionV2) {
+  const run:CurveRun={rows:[],points:[],segments:[],byEdge:new Map()};
+  appendExactSnapsV2(run.points,run.segments,view,()=>true,new Set(),new Set(),run);
+  return {points:run.points,segments:run.segments};
 }
 
 /** Snapshot presentation transforms, not authoring geometry. Only a

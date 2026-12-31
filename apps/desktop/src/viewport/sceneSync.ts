@@ -1,7 +1,6 @@
-import {prepareSegmentIndex} from "./snapSegmentIndex";
-import {prepareSnapPointIndex} from "./snapPointIndex";
 import {registerCurvePickIndex} from "./curvePickSpatialIndex";
-import {appendExactSnapsV2} from "./exactInteractionV2";
+import {IncrementalExactSnapsV2} from "./incrementalExactSnapsV2";
+import type {SnapCandidate,SnapSegment} from "./osnap";
 /* Pre-seeded verbatim UTF-8 scene-sync helpers from Viewport3D.tsx. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as THREE from "three";
@@ -215,9 +214,11 @@ export function syncSceneLights(ctx: ViewportSceneSyncContext): (() => void) | v
   };
 }
 
+const exactSnapStates=new WeakMap<object,{index:IncrementalExactSnapsV2;keys?:readonly unknown[];legacy?:{points:SnapCandidate[];segments:SnapSegment[]}}>();
 export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void) | void {
   const { snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds } = ctx;
   const exact=ctx.exactViewV2, hasExact=!!exact&&exact.documentGraph?.status!=="unavailable"&&!!(exact.caches.length||exact.pointCaches?.length||exact.curveCaches?.length);
+  if(!hasExact)exactSnapStates.delete(snapCandidatesRef);
   const lease=packedProofRead.current?.()??null;
   const sameLegacy=(active:PackedSnapLease)=>{
     const old=packedProofLegacy.current;
@@ -225,19 +226,25 @@ export function syncOsnapCandidates(ctx: ViewportSceneSyncContext): (() => void)
       old.visibility===active.visibility&&old.visibilityRevision===active.visibilityRevision;
   };
   const buildLegacy=()=>{
-    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
-    snapCandidatesRef.current = buildSnapCandidates(
-      meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),{subdControlPoints:ctx.subdControlPoints},
-    );
-    snapSegmentsRef.current = buildCurveSegments(curves,new Set(hiddenCurveIds));
-    if(hasExact) {
-      // The ordinary index is immutable; merging exact read points needs a fresh snapshot.
-      const merged = [...snapCandidatesRef.current];
-      appendExactSnapsV2(merged,snapSegmentsRef.current,ctx.exactViewV2,ctx.exactVisibleV2,new Set(hiddenMeshIds),new Set(hiddenCurveIds));
-      prepareSnapPointIndex(merged);
-      prepareSegmentIndex(snapSegmentsRef.current);
-      snapCandidatesRef.current=merged;
+    const build=()=>{
+      const meshes: TriMeshData[]=[...(result?.meshes??[]),...extraMeshes];
+      const curves: CurveData[]=[...(result?.curves??[]),...extraCurves];
+      return {points:buildSnapCandidates(meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),{subdControlPoints:ctx.subdControlPoints}),
+        segments:buildCurveSegments(curves,new Set(hiddenCurveIds))};
+    };
+    if(hasExact){
+      let state=exactSnapStates.get(snapCandidatesRef);
+      if(!state)exactSnapStates.set(snapCandidatesRef,state={index:new IncrementalExactSnapsV2()});
+      const keys=[result?.meshes,result?.curves,extraMeshes,extraCurves,hiddenMeshIds,hiddenCurveIds,ctx.subdControlPoints];
+      if(!state.legacy||!state.keys?.every((key,i)=>key===keys[i])){
+        state.keys=keys;state.legacy=build();
+      }
+      const {points,segments}=state.index.sync(exact,ctx.exactVisibleV2,new Set<string>(hiddenMeshIds),new Set<string>(hiddenCurveIds),state.legacy);
+      snapCandidatesRef.current=points;snapSegmentsRef.current=segments;
+    }else{
+      exactSnapStates.delete(snapCandidatesRef);
+      const {points,segments}=build();
+      snapCandidatesRef.current=points;snapSegmentsRef.current=segments;
     }
     packedProofLegacy.current=!hasExact&&lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves&&
       !result?.meshes?.length&&!result?.curves?.length&&!extraMeshes.length?lease:null;
