@@ -552,6 +552,18 @@ const glyphs = {
       <path d="M6.8 9.6h1.6M11 9.6h1.6M15.2 9.6h1.6M7.2 14h9.6" stroke="#eef3fa" strokeWidth="1.6" />
     </>
   ),
+  cloudTool: (
+    <>
+      <path d="M6 18.5a4 4 0 1 1-.3-8A6.4 6.4 0 0 1 18 9.7a4.4 4.4 0 1 1 0 8.8Z" fill="#9ac7ee" stroke="#dcebf8" strokeWidth="1.1" />
+      <path d="M5.4 15.4c3 .7 6.1.1 7.8-1.8 1.8 1.2 3.7 1.3 6.2.4" stroke="#4079ae" strokeWidth="1.5" />
+    </>
+  ),
+  windTool: (
+    <>
+      <path d="M3 8h13a2.8 2.8 0 1 0-2.8-2.8M3 12h17a2.8 2.8 0 1 1-2.8 2.8" stroke="#6cbbe8" strokeWidth="1.8" />
+      <path d="M5 16h6.5a2.8 2.8 0 1 1-2.8 2.8" stroke="#b8e5f4" strokeWidth="1.8" />
+    </>
+  ),
   sunTool: (
     <>
       <circle cx="12" cy="12" r="4.8" fill="#ff922b" stroke="#ffd43b" strokeWidth="1" />

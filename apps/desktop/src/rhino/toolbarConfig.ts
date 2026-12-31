@@ -15,7 +15,6 @@ import {
   Camera,
   Circle,
   CircleDot,
-  Cloud,
   Command,
   Compass,
   Cone,
@@ -61,7 +60,6 @@ import {
   Torus,
   Triangle,
   Wand2,
-  Wind,
   Waypoints,
   Zap,
   ZoomIn,
@@ -203,6 +201,8 @@ const cad = {
   Distance: cadTool("measureRuler"),
   Make2D: cadTool("make2dTool"),
   Sun: cadTool("sunTool"),
+  Clouds: cadTool("cloudTool"),
+  Wind: cadTool("windTool"),
   ViewCaptureToFile: cadTool("cameraRender"),
   PointsOn: cadTool("pointsOn"),
   PointsOff: cadTool("pointsOff"),
@@ -282,7 +282,7 @@ const RIBBON_COMMAND_GLYPHS: Record<string, CadGlyph> = {
   LayoutProperties: "layoutSheet", PrintPreview: "printPreview", ClearAnnotations: "clearAnnot",
   // Render
   PointLight: "pointLight", Spotlight: "spotLight", DirectionalLight: "dirLight", LinearLight: "linearLight",
-  RectangularLight: "rectLight", Lights: "pointLight", Sun: "sunTool",
+  RectangularLight: "rectLight", Lights: "pointLight", Sun: "sunTool", Clouds: "cloudTool", Wind: "windTool",
   SetMaterial: "setMaterial", ApplyBoxMapping: "uvMapping", ApplyPlanarMapping: "uvMapping",
   ApplyCylindricalMapping: "uvMapping", ApplySphericalMapping: "uvMapping", ApplySurfaceMapping: "uvMapping",
   ClearMapping: "uvMapping", BatchRenderNamedViews: "batchRender",
@@ -396,8 +396,8 @@ export function iconForCommand(name: string): LucideIcon {
       return cad.Options;
     case "ViewCaptureToFile":
       return cad.ViewCaptureToFile;
-    case "Clouds":return Cloud;
-    case "Wind":return Wind;
+    case "Clouds":return cad.Clouds;
+    case "Wind":return cad.Wind;
     case "Sun":
       return cad.Sun;
     case "Move":
