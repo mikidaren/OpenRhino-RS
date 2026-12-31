@@ -1044,9 +1044,6 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
         chord_tolerance: f64,
     }
     let result = (|| -> Result<Value, String> {
-        if input.len() > crate::blueprint_exact_v2::MAX_BLUEPRINT_BYTES {
-            return Err("Exact Blueprint preview exceeds 4 MiB.".into());
-        }
         let p: Preview = serde_json::from_str(input).map_err(|e| e.to_string())?;
         if !p.chord_tolerance.is_finite() || p.chord_tolerance <= 0.0 {
             return Err("Preview chord tolerance must be finite and positive.".into());
@@ -1056,8 +1053,7 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
         if output_count > 32 {
             return Err("Preview at most 32 exact Blueprint outputs at once.".into());
         }
-        let raw = format!(r#"{{"graph":{},"outputs":{}}}"#, p.graph.get(), p.outputs.get());
-        let mut batch = crate::blueprint_exact_v2::prepare_exact_blueprint_preview(&raw)?;
+        let mut batch = crate::blueprint_exact_v2::prepare_exact_blueprint_preview(p.graph.get(),p.outputs.get())?;
         // A transport chunk is not the whole graph. Even when every pin
         // in this chunk failed, keep its diagnostics correlated so the
         // frontend can publish healthy pins from sibling chunks.

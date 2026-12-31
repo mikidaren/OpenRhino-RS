@@ -25,7 +25,7 @@ use super::{
     math::editable_literal_pin, physics::physics_node, tree::valid_tree, vectors::vector_node, point_trees::point_tree_node, Evaluator,
 };
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue, TreeBranch};
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
     command::{KernelCommandV2, KernelReplyV2},
@@ -121,9 +121,27 @@ struct Resolution<'g> {
     operands: HashMap<(String, String), BrepBodyV2>,
     topology_sources: HashMap<(String, String), native_arrays::Produced>,
     topology_path: HashSet<String>,
-    calls: usize,
+    matched_running: bool,
+    matched_pending: Option<(String,String)>,
+    matched_path: HashSet<String>,
+    matched_ready: HashMap<(String,String), Option<Arc<MatchedGeometry>>>,
+    matched_order: Vec<(String,String)>,
+    geometry_running: bool,
+    geometry_pending: Option<(String,String,String)>,
+    geometry_ready: HashMap<(String,String,String), BrepBodyV2>,
     visiting: HashSet<String>,
+    numeric_ready: HashSet<String>,
+    numeric_running: bool,
+    numeric_pending: Option<(String, String)>,
     ambiguous: HashSet<(String, String)>,
+}
+impl Drop for Resolution<'_> {
+    fn drop(&mut self) { self.clear_matched(); }
+}
+impl Resolution<'_> {
+    fn clear_matched(&mut self) {
+        for key in self.matched_order.drain(..).rev() { self.matched_ready.remove(&key); }
+    }
 }
 impl<'g> Resolution<'g> {
     // Populate the genuine evaluator's cache in dependency order. In
@@ -139,6 +157,11 @@ impl<'g> Resolution<'g> {
                 .cache
                 .contains_key(&(w.from_node.clone(), w.from_pin.clone()))
             {
+                if self.numeric_running && !self.numeric_ready.contains(&w.from_node) {
+                    // Suspend on the actual demanded input, including lazy expression slots.
+                    self.numeric_pending = Some((w.from_node.clone(), w.from_pin.clone()));
+                    return Err(bad(&n.id, "native numeric dependency pending"));
+                }
                 self.numeric_source(&w.from_node)?;
             }
             if !self
@@ -301,9 +324,43 @@ impl<'g> Resolution<'g> {
     }
 
     fn numeric_source(&mut self, id: &str) -> Result<()> {
-        if self.visiting.len() >= 64 || !self.visiting.insert(id.into()) {
-            return Err(bad(id, "cyclic or over-depth numeric graph"));
-        }
+        if self.numeric_ready.contains(id) { return Ok(()); }
+        // Actual demand stack; no recursive growth or arbitrary graph depth.
+        self.numeric_running = true;
+        self.visiting.insert(id.into());
+        let mut stack = vec![id.to_owned()];
+        let result = (|| -> Result<()> {
+            while let Some(current) = stack.last().cloned() {
+                self.numeric_pending = None;
+                let diagnostics_before = self.engine.diagnostics.len();
+                match self.numeric_source_one(&current) {
+                    Ok(()) => {
+                        self.numeric_ready.insert(current.clone());
+                        self.visiting.remove(&current);
+                        stack.pop();
+                    }
+                    Err(error) => {
+                        let Some((source, port)) = self.numeric_pending.take() else { return Err(error); };
+                        self.engine.diagnostics.truncate(diagnostics_before);
+                        if self.numeric_ready.contains(&source) {
+                            return Err(bad(&current, format!("{source} has no output {port}")));
+                        }
+                        if !self.visiting.insert(source.clone()) {
+                            return Err(bad(&source, "cyclic numeric graph"));
+                        }
+                        stack.push(source);
+                    }
+                }
+            }
+            Ok(())
+        })();
+        self.numeric_running = false;
+        self.numeric_pending = None;
+        self.visiting.clear();
+        result
+    }
+
+    fn numeric_source_one(&mut self, id: &str) -> Result<()> {
         let n = self
             .engine
             .node_clone(id)
@@ -340,7 +397,6 @@ impl<'g> Resolution<'g> {
             }
             "list.curve_divide" => {
                 self.divide_curve_points(&n)?;
-                self.visiting.remove(id);
                 return Ok(());
             }
             "math.expression_scalar" => {
@@ -383,7 +439,6 @@ impl<'g> Resolution<'g> {
                     number(&value).ok_or_else(|| format!("expected one finite scalar for {}", slots[slot]))
                 }).map_err(|message| bad(id, message))?;
                 self.engine.cache.insert((n.id.clone(), "result".into()), PinValue::Float(value));
-                self.visiting.remove(id);
                 return Ok(());
             }
             "list.move_points" => {
@@ -392,7 +447,6 @@ impl<'g> Resolution<'g> {
                 let result = super::lists::point_move(column_slice(&points), column_slice(&offsets))
                     .ok_or_else(|| bad(id, "non-finite translated point"))?;
                 self.engine.cache.insert((n.id.clone(), "points".into()), PinValue::Vec3List(result));
-                self.visiting.remove(id);
                 return Ok(());
             }
             "list.weave" if n.params.get("gh_stock_weave").and_then(PinValue::as_bool) == Some(true) => {
@@ -403,13 +457,11 @@ impl<'g> Resolution<'g> {
                     .ok_or_else(|| bad(id, "expected stock Weave pattern"))?)
                     .ok_or_else(|| bad(id, "expected stock Weave stream indices 0 or 1"))?;
                 self.engine.cache.insert((n.id.clone(), "points".into()), PinValue::Vec3List(result));
-                self.visiting.remove(id);
                 return Ok(());
             }
             "math.make_vec3" => {
                 let value = self.matched_point(&n)?;
                 self.engine.cache.insert((n.id.clone(), "vec".into()), value);
-                self.visiting.remove(id);
                 return Ok(());
             }
             kind if list_source || tree_source || vector_source || point_tree_source || shift_source || physics_source || domain_node(kind) || matches!(
@@ -474,7 +526,6 @@ impl<'g> Resolution<'g> {
             }
             self.engine.cache.insert((n.id.clone(), port), v);
         }
-        self.visiting.remove(id);
         Ok(())
     }
     fn closed_outline(&mut self, source: &NodeInstance) -> Result<Vec<Vec3>> {
@@ -1018,138 +1069,175 @@ enum MatchedGeometry {
     TreeSphere { centers: Vec<TreeBranch<Vec3>>, radius: f64, node: String },
     Move {
         node: NodeInstance,
-        source: Option<Box<MatchedGeometry>>,
+        source: Option<Arc<MatchedGeometry>>,
+        meta: MatchedMeta,
         offsets: Column<Vec3>,
     },
     RotateScale {
         node: NodeInstance,
-        source: Option<Box<MatchedGeometry>>,
+        source: Option<Arc<MatchedGeometry>>,
+        meta: MatchedMeta,
         transform: RotateScale,
     },
 }
 
+struct MatchedMeta {
+    count: usize,
+    branches: Option<Vec<ExactPreviewBranch>>,
+}
+impl MatchedMeta {
+    fn new(source: Option<&MatchedGeometry>, count: usize, node: &str) -> Result<Self> {
+        let mut branches = source.and_then(MatchedGeometry::tree_branches);
+        let count = if let Some(branches) = &mut branches {
+            let mut start = 0usize;
+            for branch in branches {
+                branch.start = start;
+                branch.count = longest([branch.count,count]);
+                start = start.checked_add(branch.count).ok_or_else(||bad(node,"matched item count overflow"))?;
+            }
+            start
+        } else { longest([source.map_or(1,MatchedGeometry::len),count]) };
+        Ok(Self{count,branches})
+    }
+}
+
 impl MatchedGeometry {
     fn tree_branches(&self) -> Option<Vec<ExactPreviewBranch>> {
-        let mut branches = match self {
-            Self::TreeSphere { centers, .. } => centers.iter().map(|branch| ExactPreviewBranch {
-                path: branch.path.clone(), start: 0, count: branch.items.len(),
-            }).collect(),
-            Self::Move { source, offsets, .. } => Self::matched_branches(source.as_deref(), offsets.len())?,
-            Self::RotateScale { source, transform, .. } => Self::matched_branches(source.as_deref(), transform.len())?,
-            Self::Produced(p) => return p.branches.clone(),
-            Self::Sphere(_) | Self::Beams(_) | Self::Diagrid(_) => return None,
-        };
-        let mut start = 0;
-        for branch in &mut branches {
-            branch.start = start;
-            start += branch.count;
-        }
-        Some(branches)
-    }
-
-    fn matched_branches(source: Option<&Self>, count: usize) -> Option<Vec<ExactPreviewBranch>> {
-        let mut branches = source?.tree_branches()?;
-        for branch in &mut branches {
-            branch.count = longest([branch.count, count]);
-        }
-        Some(branches)
-    }
-
-    /// Map a published index back into its branch before repeating a shorter
-    /// geometry or transform column. A transform list starts at item zero
-    /// in each branch, not at the flattened publication offset.
-    fn transform_items(source: Option<&Self>, count: usize, mut item: usize) -> Option<(usize, usize)> {
-        let Some(branches) = source.and_then(Self::tree_branches) else {
-            return Some((item, item));
-        };
-        for branch in branches {
-            let matched = longest([branch.count, count]);
-            if item < matched {
-                return Some((branch.start + item.min(branch.count - 1), item));
+        match self {
+            Self::TreeSphere { centers, .. } => {
+                let mut start = 0;
+                Some(centers.iter().map(|branch| {
+                    let row=ExactPreviewBranch {path:branch.path.clone(),start,count:branch.items.len()};
+                    start += row.count;
+                    row
+                }).collect())
             }
+            Self::Move { meta,.. } | Self::RotateScale { meta,.. } => meta.branches.clone(),
+            Self::Produced(p) => p.branches.clone(),
+            Self::Sphere(_) | Self::Beams(_) | Self::Diagrid(_) => None,
+        }
+    }
+
+    /// Match each transform column independently within the authored tree branch.
+    fn transform_items(source: Option<&Self>, count: usize, mut item: usize) -> Option<(usize, usize)> {
+        let Some(branches) = source.and_then(Self::tree_branches) else { return Some((item,item)); };
+        for branch in branches {
+            let matched = longest([branch.count,count]);
+            if item < matched { return Some((branch.start + item.min(branch.count.checked_sub(1)?),item)); }
             item -= matched;
         }
         None
     }
 
     fn len(&self) -> usize {
-        if let Some(branches) = self.tree_branches() {
-            return branches.iter().map(|branch| branch.count).sum();
-        }
         match self {
             Self::Sphere(sphere) => sphere.len(),
             Self::Beams(beams) => beams.len(),
-            Self::Produced(p) => p.bodies.len(),
+            Self::Produced(p) => p.branches.as_ref().map_or(p.bodies.len(), |branches| branches.iter().map(|b|b.count).sum()),
             Self::Diagrid(g) => g.len(),
             Self::TreeSphere { centers, .. } => centers.iter().map(|b| b.items.len()).sum(),
-            Self::Move { source, offsets, .. } => {
-                longest([source.as_deref().map_or(1, Self::len), offsets.len()])
-            }
-            Self::RotateScale { source, transform, .. } => {
-                longest([source.as_deref().map_or(1, Self::len), transform.len()])
-            }
+            Self::Move { meta,.. } | Self::RotateScale { meta,.. } => meta.count,
         }
     }
 
-    fn operand(r: &mut Resolution<'_>, node: &NodeInstance, source: Option<&Self>, item: usize, id: &BodyId)
-        -> Result<BrepBodyV2>
-    {
-        if let Some(source) = source {
-            let last = source.len().checked_sub(1).ok_or_else(|| bad(&node.id, "missing matched geometry"))?;
-            source.body(r, item.min(last), id.clone())
-        } else {
-            r.operand_body(node, "geometry")
+    fn body(&self, r: &mut Resolution<'_>, mut item: usize, id: BodyId) -> Result<BrepBodyV2> {
+        // Walk the linked native transform DAG without recursive body evaluation.
+        // The cached cardinality and branch metadata preserve list/tree matching.
+        enum Applied<'a> { Move(Vec3), RotateScale(&'a str, &'a RotateScale, usize) }
+        let mut transforms = Vec::new();
+        let mut current = self;
+        let mut body = loop {
+            match current {
+                Self::Sphere(sphere) => break sphere.body(item,id.clone())?,
+                Self::Beams(beams) => break beams.body(item,id.clone())?,
+                Self::Produced(p) => {
+                    let mut body=p.bodies.get(item).ok_or_else(||bad("array","missing item"))?.clone();
+                    body.id=id.clone(); break body;
+                }
+                Self::Diagrid(g) => break g.body(item,id.clone())?,
+                Self::TreeSphere {centers,radius,node} => {
+                    let center=centers.iter().flat_map(|branch|branch.items.iter()).nth(item)
+                        .ok_or_else(||bad(node,"missing Sphere tree leaf"))?;
+                    let body=primitives::create_sphere(id.clone(),translation(*center)?,*radius)?;
+                    validate::validate(&body,1e-9)?;
+                    break body;
+                }
+                Self::Move {node,source,offsets,..} => {
+                    let (operand,local)=Self::transform_items(source.as_deref(),offsets.len(),item)
+                        .ok_or_else(||bad(&node.id,"missing Move branch leaf"))?;
+                    let offset=offsets.item(local).ok_or_else(||bad(&node.id,"missing Move offset"))?;
+                    transforms.push(Applied::Move(offset));
+                    if let Some(source)=source {
+                        item=operand.min(source.len().checked_sub(1).ok_or_else(||bad(&node.id,"missing matched geometry"))?);
+                        current=source.as_ref();
+                    } else {break r.operand_body(node,"geometry")?;}
+                }
+                Self::RotateScale {node,source,transform,..} => {
+                    let (operand,local)=Self::transform_items(source.as_deref(),transform.len(),item)
+                        .ok_or_else(||bad(&node.id,"missing transform branch leaf"))?;
+                    transforms.push(Applied::RotateScale(&node.id,transform,local));
+                    if let Some(source)=source {
+                        item=operand.min(source.len().checked_sub(1).ok_or_else(||bad(&node.id,"missing matched geometry"))?);
+                        current=source.as_ref();
+                    } else {break r.operand_body(node,"geometry")?;}
+                }
+            }
+        };
+        for transform in transforms.into_iter().rev() {
+            body=match transform {
+                Applied::Move(offset)=>body.moved_in_world(offset)?,
+                Applied::RotateScale(node, transform, local)=>transform.apply(node,local,&body)?,
+            };
+            body.id=id.clone();
         }
-    }
-
-    fn body(&self, r: &mut Resolution<'_>, item: usize, id: BodyId) -> Result<BrepBodyV2> {
-        match self {
-            Self::Sphere(sphere) => sphere.body(item, id),
-            Self::Beams(beams) => beams.body(item, id),
-            Self::Produced(p) => {
-                let mut body = p.bodies.get(item).ok_or_else(|| bad("array", "missing item"))?.clone();
-                body.id = id; Ok(body)
-            }
-            Self::Diagrid(g) => g.body(item, id),
-            Self::TreeSphere { centers, radius, node } => {
-                let center = centers.iter().flat_map(|branch| branch.items.iter()).nth(item)
-                    .ok_or_else(|| bad(node, "missing Sphere tree leaf"))?;
-                let body = primitives::create_sphere(id, translation(*center)?, *radius)?;
-                validate::validate(&body, 1e-9)?;
-                Ok(body)
-            }
-            Self::Move { node, source, offsets } => {
-                let (operand, local) = Self::transform_items(source.as_deref(), offsets.len(), item)
-                    .ok_or_else(|| bad(&node.id, "missing Move branch leaf"))?;
-                let offset = offsets.item(local).ok_or_else(|| bad(&node.id, "missing Move offset"))?;
-                let body = Self::operand(r, node, source.as_deref(), operand, &id)?;
-                let mut moved = body.moved_in_world(offset)?;
-                moved.id = id;
-                Ok(moved)
-            }
-            Self::RotateScale { node, source, transform } => {
-                let (operand, local) = Self::transform_items(source.as_deref(), transform.len(), item)
-                    .ok_or_else(|| bad(&node.id, "missing transform branch leaf"))?;
-                let body = Self::operand(r, node, source.as_deref(), operand, &id)?;
-                let mut after = transform.apply(&node.id, local, &body)?;
-                after.id = id;
-                Ok(after)
-            }
-        }
+        Ok(body)
     }
 }
 
-fn matched_operand(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Option<Box<MatchedGeometry>>> {
-    let (upstream, port) = r.geometry_input_source(n, "geometry")?;
-    if r.geometry_path.len() >= 32 || !r.geometry_path.insert(n.id.clone()) {
-        return Err(bad(&n.id, "cyclic or over-budget geometry graph"));
-    }
-    let source = matched_geometry(r, &upstream, &port);
-    r.geometry_path.remove(&n.id);
-    Ok(source?.map(Box::new))
+fn matched_operand(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Option<Arc<MatchedGeometry>>> {
+    let (upstream, port) = r.geometry_input_source(n,"geometry")?;
+    matched_geometry(r,&upstream,&port)
 }
 
-fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<MatchedGeometry>> {
+fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<Arc<MatchedGeometry>>> {
+    let request=(node.to_owned(),port.to_owned());
+    if let Some(value)=r.matched_ready.get(&request) {return Ok(value.clone());}
+    if r.matched_running {
+        if r.matched_path.contains(node) {return Err(bad(node,"cyclic matched geometry graph"));}
+        r.matched_pending=Some(request);
+        return Err(bad(node,"native matched dependency pending"));
+    }
+    r.matched_running=true;
+    r.matched_path.insert(node.into());
+    let mut stack=vec![request.clone()];
+    let result=(||->Result<Option<Arc<MatchedGeometry>>> {
+        while let Some(current)=stack.last().cloned() {
+            r.matched_pending=None;
+            match matched_geometry_one(r,&current.0,&current.1) {
+                Ok(value)=>{
+                    let value=value.map(Arc::new);
+                    r.matched_path.remove(&current.0);
+                    stack.pop();
+                    r.matched_order.push(current.clone());
+                    r.matched_ready.insert(current,value.clone());
+                    if stack.is_empty(){return Ok(value);}
+                }
+                Err(error)=>{
+                    let Some(source)=r.matched_pending.take() else{return Err(error);};
+                    if !r.matched_path.insert(source.0.clone()){return Err(bad(&source.0,"cyclic matched geometry graph"));}
+                    stack.push(source);
+                }
+            }
+        }
+        Err(bad(node,"native matched dependency did not resolve"))
+    })();
+    r.matched_running=false;
+    r.matched_pending=None;
+    r.matched_path.clear();
+    result
+}
+
+fn matched_geometry_one(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<MatchedGeometry>> {
     let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
     if n.kind == "panel.diagrid_brep" && matches!(port,"frames_brep"|"glass_brep"|"frames"|"glass") {
         return Ok(Some(MatchedGeometry::Diagrid(diagrid::Diagrid::resolve(r,&n,port)?)));
@@ -1190,14 +1278,16 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
         "transform.move" => {
             let offsets = r.point_column(&n, "offset")?;
             let source = matched_operand(r, &n)?;
-            Ok((source.is_some() || offsets.is_list()).then_some(MatchedGeometry::Move { node: n, source, offsets }))
+            if source.is_none() && !offsets.is_list() {return Ok(None);}
+            let meta=MatchedMeta::new(source.as_deref(),offsets.len(),&n.id)?;
+            Ok(Some(MatchedGeometry::Move {node:n,source,offsets,meta}))
         }
         "transform.rotate_z" | "transform.rotate_axis" | "transform.scale" | "transform.scale_xyz" => {
             let transform = r.rotate_scale(&n)?;
             let source = matched_operand(r, &n)?;
-            Ok((source.is_some() || transform.is_list()).then_some(MatchedGeometry::RotateScale {
-                node: n, source, transform,
-            }))
+            if source.is_none() && !transform.is_list() {return Ok(None);}
+            let meta=MatchedMeta::new(source.as_deref(),transform.len(),&n.id)?;
+            Ok(Some(MatchedGeometry::RotateScale {node:n,source,transform,meta}))
         }
         _ => Ok(None),
     }
@@ -1285,9 +1375,19 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         operands: HashMap::new(),
         topology_sources: HashMap::new(),
         topology_path: HashSet::new(),
-        calls: 0,
+        matched_running: false,
+        matched_pending: None,
+        matched_path: HashSet::new(),
+        matched_ready: HashMap::new(),
+        matched_order: Vec::new(),
+        geometry_running: false,
+        geometry_pending: None,
+        geometry_ready: HashMap::new(),
         engine,
         visiting: HashSet::new(),
+        numeric_ready: HashSet::new(),
+        numeric_running: false,
+        numeric_pending: None,
     })
 }
 
@@ -1357,12 +1457,42 @@ fn resolve_geometry(
     if body_id.0.trim().is_empty() || body_id.0.chars().any(char::is_control) {
         return Err(bad(node_id, "invalid document body ID"));
     }
-    if r.calls >= 256 || r.geometry_path.len() >= 32 || !r.geometry_path.insert(node_id.into()) {
-        return Err(bad(node_id, "cyclic or over-budget geometry graph"));
+    let request = (node_id.to_owned(), port.to_owned(), body_id.0);
+    if r.geometry_running {
+        if r.geometry_path.contains(node_id) { return Err(bad(node_id,"cyclic geometry graph")); }
+        if let Some(body) = r.geometry_ready.get(&request) { return Ok(body.clone()); }
+        r.geometry_pending = Some(request);
+        return Err(bad(node_id,"native geometry dependency pending"));
     }
-    r.calls += 1;
-    let result = resolve_geometry_inner(r, node_id, port, body_id);
-    r.geometry_path.remove(node_id);
+    if !r.geometry_path.insert(node_id.into()) { return Err(bad(node_id,"cyclic geometry graph")); }
+    // Exact operations request their regular operand bodies. Suspend when an
+    // operand is not available, populate it using an explicit stack, then
+    // retry that same native operation with its unchanged operand IDs.
+    r.geometry_running = true;
+    let mut stack = vec![request.clone()];
+    let result = (|| -> Result<BrepBodyV2> {
+        while let Some(current) = stack.last().cloned() {
+            r.geometry_pending = None;
+            match resolve_geometry_inner(r,&current.0,&current.1,BodyId(current.2.clone())) {
+                Ok(body) => {
+                    r.geometry_path.remove(&current.0);
+                    stack.pop();
+                    if stack.is_empty() { return Ok(body); }
+                    r.geometry_ready.insert(current,body);
+                }
+                Err(error) => {
+                    let Some(source) = r.geometry_pending.take() else {return Err(error);};
+                    if !r.geometry_path.insert(source.0.clone()) {return Err(bad(&source.0,"cyclic geometry graph"));}
+                    stack.push(source);
+                }
+            }
+        }
+        Err(bad(node_id,"native geometry dependency did not resolve"))
+    })();
+    for pending in stack {r.geometry_path.remove(&pending.0);}
+    r.geometry_running = false;
+    r.geometry_pending = None;
+    r.geometry_ready.clear();
     result
 }
 
@@ -1598,7 +1728,7 @@ fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize)
         return Err(bad(&pin.node, "exact Blueprint preview exceeds native body capacity"));
     }
     let members = (0..matched.len()).map(|i| BodyId(format!("{}:item:{i}", pin.body.0))).collect::<Vec<_>>();
-    let bodies = members.iter().enumerate().map(|(i, id)| { r.calls=0; matched.body(r, i, id.clone()) }).collect::<Result<_>>()?;
+    let bodies = members.iter().enumerate().map(|(i, id)| matched.body(r, i, id.clone())).collect::<Result<_>>()?;
     let branches = matched.tree_branches();
     // Alias authority is based on the actual evaluated Bool, not a parsed
     // saved literal (the merge pin may be fed by an upstream toggle).
@@ -1644,8 +1774,9 @@ pub fn evaluate_exact_preview_batch(
         r.operands.clear();
         r.topology_sources.clear();
         r.topology_path.clear();
+        r.clear_matched();
         r.engine.cache.clear();
-        r.calls = 0;
+        r.numeric_ready.clear();
         let remaining = MAX_EXACT_BLUEPRINT_BODIES - bodies.len();
         let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
             if let Some(visual) = visual {
@@ -1683,7 +1814,9 @@ pub fn evaluate_exact_preview_batch(
         r.operands.clear();
         r.topology_sources.clear();
         r.topology_path.clear();
+        r.clear_matched();
         r.engine.cache.clear();
+        r.numeric_ready.clear();
     }
     Ok(ExactPreviewBatch { bodies, visuals, diagnostics, groups })
 }
@@ -1738,7 +1871,7 @@ pub fn evaluate_exact_document_output(graph: &BlueprintGraph, output_node: &str,
     let metalness = scalar("metalness")?;
     let body_id = |i| BodyId(format!("{prefix}:{i}"));
     let bodies = if let Some(matched) = matched_geometry(&mut r, &source_node, &source_port)? {
-        (0..matched.len()).map(|i| { r.calls=0; matched.body(&mut r, i, body_id(i)) }).collect::<Result<Vec<_>>>()?
+        (0..matched.len()).map(|i| matched.body(&mut r, i, body_id(i))).collect::<Result<Vec<_>>>()?
     } else {
         vec![resolve_geometry(&mut r, &source_node, &source_port, body_id(0))?]
     };
@@ -1793,7 +1926,6 @@ pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<
         matched.insert(key, geometry);
     }
     outputs.iter().zip(&output_ports).map(|(pin,&port)| {
-        r.calls = 0;
         let key = (pin.node, port);
         if let Some(item) = pin.item {
             matched[&key].body(&mut r, item, pin.body.clone())
@@ -1847,7 +1979,6 @@ fn evaluate_ports<'a>(
         if let Some(previous)=owners.insert((node,canonical),port){
             if previous!=port{return Err(bad(node,"duplicate requested Blueprint output alias"));}
         }
-        r.calls = 0;
         bodies.push(resolve_geometry(&mut r, node, port, id.clone())?);
     }
     Ok(bodies)
@@ -2410,6 +2541,67 @@ mod tests {
         BodyId(s.into())
     }
 
+
+    #[test]
+    fn exact_long_numeric_and_geometry_dag_is_stack_safe_and_bakes_one_edit() {
+        let mut nodes=vec![node("start","input.float_slider",&[("value",PinValue::Float(2.))])];
+        let mut wires=Vec::new();
+        let mut previous="start".to_owned(); let mut previous_port="value";
+        for i in 0..350 {
+            let n=format!("add-{i}");
+            nodes.push(node(&n,"math.add",&[("b",PinValue::Float(1.))]));
+            wires.push(wire(&previous,previous_port,&n,"a"));
+            previous=n;previous_port="result";
+        }
+        nodes.push(node("box","solid.box",&[("depth",PinValue::Float(1.)),("height",PinValue::Float(1.))]));
+        wires.push(wire(&previous,previous_port,"box","width"));
+        previous="box".to_owned();
+        for i in 0..350 {
+            let n=format!("move-{i}");
+            nodes.push(node(&n,"transform.move",&[("offset",PinValue::Vec3(Vec3::new(1.,0.,0.)))]));
+            wires.push(wire(&previous,"geometry",&n,"geometry"));
+            previous=n;
+        }
+        let g=graph(nodes,wires);
+        let base=evaluate_exact_node(&g,"box",id("base")).unwrap();
+        let request=ExactOutputPin{node:previous.clone(),port:"geometry".into(),body:id("long-body")};
+        let preview=evaluate_exact_preview_batch(&g,&[request.clone()]).unwrap();
+        assert!(preview.diagnostics.is_empty(),"{:?}",preview.diagnostics);
+        assert_eq!(preview.bodies.len(),1);
+        assert_eq!(measure(&preview.bodies[0]).unwrap().volume,352.);
+        assert_eq!(preview.bodies[0].placement.frame().origin,base.placement.frame().origin+Vec3::new(350.,0.,0.));
+        let mut session=KernelSessionV2::new("long-graph").unwrap();
+        bake_exact_ports(&g,[(request.node.as_str(),request.port.as_str(),&request.body)],&mut session,0).unwrap();
+        assert_eq!(session.history_depths(),(1,0));
+        let body=session.body(&EntityIdV2(request.body.0.clone())).unwrap();
+        assert_eq!(body,&preview.bodies[0]);
+        session.execute(KernelCommandV2::Undo{}).unwrap(); assert_eq!(session.entities().count(),0);
+        session.execute(KernelCommandV2::Redo{}).unwrap(); assert_eq!(session.entities().count(),1);
+        let mut cyclic=g.clone();
+        let first=cyclic.wires.iter_mut().find(|w|w.to_node=="move-0"&&w.to_pin=="geometry").unwrap();
+        first.from_node=previous;
+        let rejected=evaluate_exact_preview_batch(&cyclic,&[request]).unwrap();
+        assert!(rejected.bodies.is_empty());
+        assert!(rejected.diagnostics[0].message.contains("cyclic"));
+    }
+
+    #[test]
+    fn exact_deep_matched_transform_chain_preserves_native_list_members() {
+        let mut nodes=vec![node("centers","list.make_vec3",&[("xs",PinValue::FloatList(vec![1.,4.]))]),
+            node("sphere","solid.sphere",&[("radius",PinValue::Float(0.5))])];
+        let mut wires=vec![wire("centers","points","sphere","center")];
+        let mut previous="sphere".to_owned();
+        for i in 0..350 {
+            let n=format!("move-{i}");
+            nodes.push(node(&n,"transform.move",&[("offset",PinValue::Vec3(Vec3::new(1.,0.,0.)))]));
+            wires.push(wire(&previous,"geometry",&n,"geometry")); previous=n;
+        }
+        let g=graph(nodes,wires);
+        let result=evaluate_exact_preview_batch(&g,&[ExactOutputPin{node:previous,port:"geometry".into(),body:id("long-list")}]).unwrap();
+        assert!(result.diagnostics.is_empty(),"{:?}",result.diagnostics);
+        assert_eq!(result.groups[0].members.len(),2);
+        assert_eq!(result.bodies.iter().map(|b|b.placement.frame().origin).collect::<Vec<_>>(),[Vec3::new(351.,0.,0.),Vec3::new(354.,0.,0.)]);
+    }
 
     #[test]
     fn authored_scalar_expression_drives_exact_geometry_in_slot_order() {

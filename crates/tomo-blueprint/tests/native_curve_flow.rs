@@ -210,3 +210,26 @@ fn nonuniform_scaled_circle_extrudes_as_an_open_rational_native_wall() {
         assert!((end - start).distance(Vec3::new(0., 0., 3.)) < 1e-9);
     }
 }
+
+#[test]
+fn long_native_curve_transform_chain_preserves_order_and_rejects_real_cycle() {
+    let mut graph=g(vec![n("source","curve.line",&[("start",v(1.,2.,3.)),("end",v(4.,2.,3.))])],&[]);
+    let mut previous="source".to_owned();
+    for i in 0..70 {
+        let next=format!("move-{i}");
+        graph.nodes.push(n(&next,"transform.move",&[("offset",v(1.,0.,0.))]));
+        let port=if i==0{"curve"}else{"geometry"};
+        graph.wires.push(Wire{id:format!("wire-{i}"),from_node:previous,from_pin:port.into(),to_node:next.clone(),to_pin:"geometry".into()});
+        previous=next;
+    }
+    graph.nodes.push(n("scale","transform.scale",&[("center",v(0.,0.,0.)),("factor",f(2.))]));
+    graph.wires.push(Wire{id:"scale-wire".into(),from_node:previous.clone(),from_pin:"geometry".into(),to_node:"scale".into(),to_pin:"geometry".into()});
+    let curve=native_visual(&graph,"scale");
+    assert_eq!(curve,Curve3D::Line{start:Vec3::new(142.,4.,6.),end:Vec3::new(148.,4.,6.)});
+    graph.wires[0].from_node=previous;
+    graph.wires[0].from_pin="geometry".into();
+    let invalid=evaluate_exact_preview_batch(&graph,&[ExactOutputPin{node:"scale".into(),port:"geometry".into(),body:BodyId("cyclic".into())}]).unwrap();
+    assert!(invalid.bodies.is_empty()&&invalid.visuals.is_empty());
+    assert_eq!(invalid.diagnostics.len(),1);
+    assert!(invalid.diagnostics[0].message.contains("cyclic"));
+}

@@ -76,32 +76,37 @@ fn apply(curve:Curve3D, transform:BatchTransformV2)->Result<Curve3D>{
     }
 }
 
-fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,path:&mut HashSet<String>)->Result<Option<NativeCurves>>{
-    let Some(n)=r.engine.node_clone(node) else{return Ok(None)};
-    if visual_preview::curve_output(&n.kind,port) {
-        return Ok(Some(NativeCurves{curves:vec![visual_preview::curve(r,&n)?],matched:false}));
-    }
-    if port!="geometry"||!transform_node(&n.kind){return Ok(None);}
-    if path.len()>=32||!path.insert(node.into()){return Err(bad(node,"cyclic or over-budget curve transform graph"));}
-    let key=(n.id.clone(),"geometry".into());
-    let result=(||{
-        if r.ambiguous.contains(&key){return Err(bad(node,"multiple wires supply geometry"));}
+pub(super) fn resolve(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<NativeCurves>> {
+    // Geometry sockets may carry a true Curve or a B-Rep. Follow the actual
+    // authored chain before evaluating any transform, so a long B-Rep chain
+    // is not rejected by the curve probe. A real repeated dependency is still
+    // a cycle. Apply exact native transforms from the source forward.
+    let mut path=HashSet::new();
+    let mut chain=Vec::new();
+    let mut address=(node.to_owned(),port.to_owned());
+    let mut source=loop {
+        let Some(n)=r.engine.node_clone(&address.0) else{return Ok(None)};
+        if visual_preview::curve_output(&n.kind,&address.1) {
+            break NativeCurves{curves:vec![visual_preview::curve(r,&n)?],matched:false};
+        }
+        if address.1!="geometry"||!transform_node(&n.kind){return Ok(None);}
+        if !path.insert(n.id.clone()){return Err(bad(&n.id,"cyclic curve transform graph"));}
+        let key=(n.id.clone(),"geometry".into());
+        if r.ambiguous.contains(&key){return Err(bad(&n.id,"multiple wires supply geometry"));}
         let Some(w)=r.engine.incoming.get(&key) else{return Ok(None)};
-        let source=(w.from_node.clone(),w.from_pin.clone());
-        let Some(source)=resolve_inner(r,&source.0,&source.1,path)? else{return Ok(None)};
+        address=(w.from_node.clone(),w.from_pin.clone());
+        chain.push(n);
+    };
+    for n in chain.into_iter().rev() {
         let transform=CurveTransform::read(r,&n)?;
         let count=longest([source.curves.len(),transform.len()]);
-        if count>256{return Err(bad(node,"native matched curves exceed 256 outputs"));}
+        if count>256{return Err(bad(&n.id,"native matched curves exceed 256 outputs"));}
         let matched=source.matched||transform.is_list();
-        let curves=(0..count).map(|i|apply(source.curves[i.min(source.curves.len()-1)].clone(),transform.operation(node,i)?))
+        let curves=(0..count).map(|i|apply(source.curves[i.min(source.curves.len()-1)].clone(),transform.operation(&n.id,i)?))
             .collect::<Result<Vec<_>>>()?;
-        Ok(Some(NativeCurves{curves,matched}))
-    })();
-    path.remove(node);
-    result
-}
-pub(super) fn resolve(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<NativeCurves>>{
-    resolve_inner(r,node,port,&mut HashSet::new())
+        source=NativeCurves{curves,matched};
+    }
+    Ok(Some(source))
 }
 
 fn input_address(r:&Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Option<(String,String)>>{

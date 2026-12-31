@@ -144,3 +144,32 @@ fn moved_sphere_branch_bakes_one_unclipped_exact_edit_and_cold_redoes_same_entit
     assert_eq!(call(&mut cold,"cold","execute",json!({"expectedRevision":2,"command":{"type":"redo"}}))["revision"],3);
     assert_eq!(read(&mut cold,"cold",3)["views"],baked["views"]);
 }
+
+#[test]
+fn compact_large_blueprint_previews_and_bakes_without_artificial_byte_limit() {
+    let graph = {
+        let mut nodes = (0..30_000).map(|i| {
+            let id=format!("authored-parameter-{i:05}");
+            let mut n=node(&id,"input.float_slider",json!({"value":pin("Float",json!(i as f64))}));
+            n["label"]=json!(format!("Authored architectural parameter {i} with editable value"));
+            n
+        }).collect::<Vec<_>>();
+        nodes.push(node("box","solid.box",json!({})));
+        let wires=vec![wire(("authored-parameter-00003","value"),("box","width"))];
+        json!({"version":"1","name":"Large editable native parameter graph","description":"","nodes":nodes,"wires":wires})
+    };
+    let outputs=json!([{"node":"box","port":"geometry","body":"large-graph-body"}]);
+    let request=json!({"graph":graph,"outputs":outputs,"chordTolerance":0.001}).to_string();
+    assert!(request.len()>4*1024*1024);
+    let result:Value=serde_json::from_str(&evaluate_exact_blueprint_v2(&request)).unwrap();
+    assert_eq!(result["ok"],true,"{result}");
+    assert_eq!(result["views"].as_array().unwrap().len(),1);
+    assert_eq!(result["views"][0]["display"]["status"],"ready");
+    let mut host=KernelDocumentRegistryV2::default();
+    assert_eq!(call(&mut host,"large-graph","open",json!({}))["ok"],true);
+    let baked=call(&mut host,"large-graph","bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":{"graph":graph,"outputs":outputs}}));
+    assert_eq!(baked["ok"],true,"{baked}"); assert_eq!(baked["revision"],1);
+    let read=call(&mut host,"large-graph","read",json!({"expectedRevision":1,"chordTolerance":0.001}));
+    assert_eq!(read["result"]["views"].as_array().unwrap().len(),1);
+    assert_eq!(read["result"]["undoDepth"],1);
+}
