@@ -136,7 +136,7 @@ fn one_plan_nine_real_bodies_single_undo_and_exact_clearance() {
     assert_eq!(d.read("building.json"), archive);
 }
 #[test]
-fn malformed_late_group_never_publishes_partial_and_budget_is_expanded() {
+fn malformed_late_group_never_publishes_partial_and_ids_are_exact() {
     let d = Scratch::new();
     let mut plan = body_plan();
     plan["graph"]["nodes"][5]["params"]["levels_csv"]["value"] = json!("0,NaN,8");
@@ -236,4 +236,69 @@ fn bake_levels_keeps_legacy_carrier_and_produces_exact_compact_checkpoint_on_opt
         assert_eq!(l.history_depths(), p.history_depths());
         assert!(l.entities().eq(p.entities()));
     }
+}
+
+
+#[test]
+fn large_valid_level_plan_bakes_every_body_in_one_atomic_revision() {
+    let d = Scratch::new();
+    let (mut nodes, mut wires, mut outputs) = (vec![], vec![], vec![]);
+    // 129 independent, finite level groups. Every output contains only three
+    // bodies, well within the exact list and real native import contracts.
+    // The plan deliberately exceeds all of the old CLI-specific graph/list/
+    // work/topology quotas, including its 256 KiB metadata file cutoff.
+    let provenance = "Editable architectural level template; nominal dimensions in metres, generated from a generic authored box profile with three explicit elevation stations. ".repeat(8);
+    for i in 0..129 {
+        let base = format!("base-{i}");
+        let stack = format!("stack-{i}");
+        nodes.push(json!({
+            "id":base,"kind":"solid.box","position":[0,0],"label":provenance,
+            "params":{
+                "width":{"kind":"Float","value":1.0},
+                "depth":{"kind":"Float","value":1.0},
+                "height":{"kind":"Float","value":1.0},
+                "center":{"kind":"Vec3","value":{"x":2. * i as f64,"y":0.0,"z":0.0}}
+            }
+        }));
+        nodes.push(json!({
+            "id":stack,"kind":"arch.level_stack","position":[0,0],"label":provenance,
+            "params":{"levels_csv":{"kind":"String","value":"0,4,8"}}
+        }));
+        wires.push(json!({"id":format!("wire-{i}"),"from_node":base,"from_pin":"geometry","to_node":stack,"to_pin":"geometry"}));
+        outputs.push(json!({"node":stack,"body_ids":(0..3).map(|j|format!("body-{i}-{j}")).collect::<Vec<_>>()}));
+    }
+    let plan = json!({
+        "schema":"tomo.cli.level-bake/1","expected_revision":0,
+        "graph":{"version":"1","name":"129 generic level groups","description":"finite valid level list plan","nodes":nodes,"wires":wires},
+        "outputs":outputs
+    });
+    d.write("plan.json", &plan);
+    let original_plan = d.read("plan.json");
+    assert!(original_plan.len() > 256 * 1024);
+    let receipt = success(d.run(&[
+        "kernel", "bake-levels", "plan.json", "--checkpoint-out", "levels.json",
+        "--checkpoint-schema", "compact",
+    ]));
+    assert_eq!(receipt["created_body_count"], 387);
+    assert_eq!(receipt["revision"], 1);
+    assert_eq!(receipt["outputs"].as_array().unwrap().len(), 129);
+    let archive = d.read("levels.json");
+    let mut session = KernelSessionV2::import_checkpoint_json("large-cold", &archive).unwrap();
+    assert_eq!(session.history_depths(), (1, 0));
+    assert_eq!(session.entities().count(), 387);
+    for i in 0..129 {
+        for j in 0..3 {
+            let body = session.body(&EntityIdV2(format!("body-{i}-{j}"))).unwrap();
+            let m = measure(body).unwrap();
+            assert!((m.volume - 1.).abs() < 1e-9);
+            assert!((m.centroid.x - 2. * i as f64).abs() < 1e-9);
+            assert!((m.centroid.z - 4. * j as f64).abs() < 1e-9);
+        }
+    }
+    let expected = session.entities().map(|(_, e)| e.clone()).collect::<Vec<_>>();
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(session.entities().count(), 0);
+    session.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(session.entities().map(|(_, e)| e.clone()).collect::<Vec<_>>(), expected);
+    assert_eq!(d.read("plan.json"), original_plan);
 }
