@@ -4,7 +4,7 @@ import type {BlueprintTopologyKind} from "../../types/blueprintPreviewVisual";
 const curves = new Set(["curve.line","curve.circle","curve.circle_plane","curve.arc","curve.arc_plane",
   "curve.rectangle","curve.rectangle_plane","curve.polygon","curve.polyline","nurbs.curve_high_degree"]);
 const points = new Set(["list.make_vec3","list.move_points","list.cull_bool_points","list.curve_divide",
-  "tree.make_vec3","tree.cull_points","physics.solve"]);
+  "tree.make_vec3","tree.cull_points","physics.solve","physics.mesh_topology"]);
 export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
   if(kind==="brep.deconstruct_topology")return ["edges","faces","vertices"];
   if(kind==="brep.select_edges")return ["edges"];
@@ -15,6 +15,7 @@ export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
     case "input.vec3": case "math.make_vec3":return ["vec"];
     case "plane.closest_point":return ["point"];
     case "plane.deconstruct":return ["origin"];
+    case "physics.mesh_display":
     case "vector.display":return ["display"]; // internal receipt, not a data pin
     default:return [];
   }

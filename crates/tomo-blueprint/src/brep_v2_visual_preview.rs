@@ -22,6 +22,7 @@ pub enum ExactPreviewVisualValue {
     Native(KernelEntityV2),
     Points(Vec<Vec3>),
     Vectors(Vec<PreviewVector>),
+    Mesh { points: Vec<Vec3>, triangles: Vec<[u32;3]>, edges: Vec<[u32;2]> },
     Topology { kind: PreviewTopologyKind, members: Vec<PreviewTopologyMember> },
 }
 #[derive(Debug, Clone, serde::Serialize)]
@@ -81,7 +82,8 @@ fn point_output(kind: &str, port: &str) -> bool {
                     | "list.curve_divide"
                     | "tree.make_vec3"
                     | "tree.cull_points"
-                    | "physics.solve",
+                    | "physics.solve"
+                    | "physics.mesh_topology",
                 "points"
             )
     )
@@ -234,6 +236,13 @@ pub(super) fn resolve(
             id,
             curve: curve(r, &n)?,
         })
+    } else if n.kind == "physics.mesh_display" && pin.port == "display" {
+        let points = r.input_value(&n, "points")?;
+        let faces = r.input_value(&n, "faces")?;
+        let (mesh, _) = super::super::physics_mesh::read_mesh(points, faces, 0.)
+            .map_err(|e| bad(&pin.node, e))?;
+        let points = mesh.points.into_iter().map(|[x,y,z]| Vec3::new(x,y,z)).collect();
+        ExactPreviewVisualValue::Mesh {points, triangles:mesh.triangles, edges:mesh.edges}
     } else if n.kind == "vector.display" && pin.port == "display" {
         let base = r.point_column(&n, "base")?;
         let vector = r.point_column(&n, "vector")?;

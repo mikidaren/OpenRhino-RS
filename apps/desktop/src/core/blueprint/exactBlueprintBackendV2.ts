@@ -80,6 +80,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       const visualPin=(p:{node:string;port:string})=>supportedBlueprintVisualPorts(nodeKinds.get(p.node)??"").includes(p.port);
       const visualIds=new Set(request.outputs.filter(visualPin).map(p=>p.body));
       const topologyIds=new Map(request.outputs.map(p=>[p.body,blueprintTopologyPortKind(nodeKinds.get(p.node)??"",p.port)]));
+      const meshIds=new Set(request.outputs.filter(p=>nodeKinds.get(p.node)==="physics.mesh_display"&&p.port==="display").map(p=>p.body));
       const blueprintVisuals:BlueprintPreviewVisual[]=[];
 
       const views:Array<Readonly<{node:string;port:string;item?:number;display:KernelRenderCacheV2}>>=[];
@@ -96,6 +97,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
             const visual=readBlueprintVisualPayload(raw,v=>nativeVisual(id,v));
             const topology=topologyIds.get(id);
             if(visual?.kind==="topology"?visual.topologyKind!==topology:topology!==undefined)return;
+            if((visual?.kind==="mesh")!==meshIds.has(id))return;
             return visual&&{kind:"visual",visual};
           }
           if([...visualIds].some(visual=>id.startsWith(`${visual}:item:`)))return;

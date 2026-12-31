@@ -46,6 +46,8 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   iterations: "迭代次数", status: "求解状态", max_free_force: "最大未平衡力",
   max_distance_error: "最大长度误差", max_angle_error: "最大角度误差（rad）",
   edges:"边引用列表",faces:"面引用列表",vertices:"顶点引用列表",min_lengths:"长度下界",max_lengths:"长度上界",from_prefix:"源路径前缀",to_prefix:"目标路径前缀",
+  old_to_new: "旧索引到新索引", edges_a: "边起点索引", edges_b: "边终点索引", boundary_indices: "边界粒子索引",
+  weld_tolerance: "焊接距离容差", tension: "膜面张力", pressure: "压力",
   radii: "粒子半径", max_penetration: "最大穿透量",
 };
 
@@ -152,6 +154,10 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "list.vectors_between_points": "由配对的起点与终点求向量。",
   "list.vector_lengths": "求列表中每个向量的长度。",
   "tree.vector_lengths": "逐分支求向量长度。",
+  "physics.mesh_topology": "从三角或四边网格提取粒子、边、边界和新旧索引；焊接容差为零时保留原点索引，正值才合并近邻点。",
+  "physics.mesh_display": "用求解后的粒子和原面索引显示三角／四边网格；只读预览，不能烘焙成 CAD 实体。",
+  "physics.area_tension": "用膜面张力使网格趋向减小总面积，每四边形按第一点到第三点的对角线分片。",
+  "physics.pressure": "向闭合且绕向一致的三角或四边网格施加有符号压力。正值膨胀、负值收缩，仅用于形态寻找。",
   "physics.anchor": "将粒子固定在目标位置。",
   "physics.spring": "使粒子对趋向指定长度。",
   "physics.load": "向指定粒子施加力。",
@@ -185,6 +191,10 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
   "transform.move": { zh: ["连接要移动的几何。", "指定移动向量。", "使用平移后的几何。"], en: ["Connect the geometry to move.", "Set a displacement vector.", "Use the moved geometry."] },
   "vector.between_points": { zh: ["连接起点与终点。", "用向量输出驱动移动等操作。"], en: ["Connect start and end points.", "Use the vector to drive a move or another operation."] },
   "vector.display": { zh: ["连接基点与向量。", "在视口检查方向和长度。", "箭头不可选取或烘焙。"], en: ["Connect base points and vectors.", "Check direction and length in the viewport.", "Arrows cannot be selected or baked."] },
+  "physics.mesh_topology": { zh: ["连接点列与面索引树；每枝三或四个零基索引。", "容差为零保留原点，正值按距离焊接并重映射。", "将边端索引接弹簧，边界索引接锚定，更新后的点与面连接后续组件。"], en: ["Connect a point list and face index tree: three or four zero-based indices per branch.", "Zero tolerance preserves particles; a positive distance welds nearby points and remaps indices.", "Connect edge endpoint indices to Springs, boundary indices to Anchors and the updated points and faces downstream."] },
+  "physics.mesh_display": { zh: ["连接求解后的点列表与同索引面树。", "在视口查看三角面片及边线；关闭预览眼睛即可隐藏。", "此显示不可烘焙或选为原生几何。"], en: ["Connect solved points and the corresponding face index tree.", "Inspect triangles and edges in the viewport; switch the preview eye off to hide them.", "The visual mesh cannot be baked or selected as native CAD geometry."] },
+  "physics.area_tension": { zh: ["连接网格拓扑输出的三角／四边面索引树。", "填写膜面张力；与边界锚定、弹簧或载荷合并。", "将目标接求解器，查看新点列。"], en: ["Connect triangular or quad face index branches from Mesh Topology.", "Set area tension and merge with anchors, springs or loads.", "Connect goals to the solver and inspect solved points."] },
+  "physics.pressure": { zh: ["输入闭合且绕向一致的三角／四边面索引树。", "正压力膨胀，负压力收缩；与弹簧或膜面张力共同求解。", "用解算点进行网格显示，不作为结构验算。"], en: ["Connect a closed, consistently wound triangle or quad index tree.", "Positive pressure expands; negative contracts. Combine with springs or area tension.", "Display solved mesh points; do not use the result as structural certification."] },
   "physics.anchor": { zh: ["输入从零开始的粒子索引。", "连接同序目标位置，或固定初始位置。", "将目标列表接到求解器。"], en: ["Enter zero-based particle indices.", "Connect matching targets, or anchor at the initial positions.", "Connect the goals to the solver."] },
   "physics.on_plane": { zh: ["给出从零开始的粒子索引。", "连接目标平面与刚度。", "连接输出目标到求解器。"], en: ["Enter zero-based particle indices.", "Set the destination plane and stiffness.", "Connect the goal to the solver."] },
   "physics.direction_angle": { zh: ["按 A→B 与 C→D 输入两段索引。", "用弧度指定两方向夹角。"], en: ["Enter index pairs for A→B and C→D.", "Set the direction angle in radians."] },
@@ -194,6 +204,7 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
 };
 
 export function blueprintPinLabel(pin: PinDef, language: BlueprintLanguage, kind?: string) {
+  if (kind?.startsWith("physics.") && pin.id === "faces") return language === "zh-CN" ? "面索引树（零基）" : "Face index tree (zero-based)";
   if (kind === "vector.display" && pin.id === "base") return language === "zh-CN" ? "基点列表" : pin.name;
   if (kind === "solid.truncated_pyramid") {
     if (pin.id === "distance") return language === "zh-CN" ? "顶面半径" : "Top radius";
@@ -249,6 +260,7 @@ const NATIVE_LENGTHS: Readonly<Record<string, readonly string[]>> = {
   "solid.pyramid": ["radius", "top_radius", "height"],
   "solid.offset": ["signed_distance"], "transform.linear_array": ["step"],
   "transform.rectangular_array": ["step_x", "step_y", "step_z"],
+  "physics.mesh_topology": ["weld_tolerance"],
   "physics.spring": ["rest_lengths"], "physics.clamp_length":["min_lengths","max_lengths"],
   "solid.fillet_edges_exact":["radius"],"solid.chamfer_edges_exact":["distance"],"solid.shell_openings_exact":["thickness"], "physics.sphere_collision": ["radii"],
   "physics.solve": ["max_distance_error", "max_penetration"],

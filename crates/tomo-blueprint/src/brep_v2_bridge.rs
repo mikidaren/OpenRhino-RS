@@ -16,7 +16,7 @@ mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
-    math::editable_literal_pin, physics::physics_node, tree::valid_tree, vectors::vector_node, point_trees::point_tree_node, Evaluator,
+    math::editable_literal_pin, physics::physics_node, physics_mesh::mesh_node, tree::valid_tree, vectors::vector_node, point_trees::point_tree_node, Evaluator,
 };
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue, TreeBranch};
 use std::collections::{HashMap, HashSet};
@@ -157,7 +157,7 @@ impl<'g> Resolution<'g> {
             (PinValue::Vec3(point), PinType::Vec3List)
                 if vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") => finite_point(*point),
             (PinValue::Vec3List(_), PinType::Vec3List)
-                if point_tree_node(&n.kind) || vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") =>
+                if mesh_node(&n.kind) || physics_node(&n.kind) || point_tree_node(&n.kind) || vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") =>
                 finite_point_list(&v, MAX_LIST_COUNT as usize),
             (PinValue::Vec3List(_), PinType::FloatList) if n.kind == "list.length" => {
                 finite_point_list(&v, MAX_LIST_COUNT as usize)
@@ -320,6 +320,7 @@ impl<'g> Resolution<'g> {
         let shift_source = n.kind == "list.shift";
         let tree_source = matches!(n.kind.as_str(), "tree.make_vec3" | "tree.cull_points");
         let physics_source = physics_node(&n.kind);
+        let mesh_source = mesh_node(&n.kind);
         match n.kind.as_str() {
             kind if editable_literal_pin(kind).is_some() => {
                 // Literals read their typed stored value, not an incoming wire.
@@ -414,7 +415,7 @@ impl<'g> Resolution<'g> {
                 self.visiting.remove(id);
                 return Ok(());
             }
-            kind if list_source || tree_source || vector_source || point_tree_source || shift_source || physics_source || domain_node(kind) || matches!(
+            kind if list_source || tree_source || vector_source || point_tree_source || shift_source || physics_source || mesh_source || domain_node(kind) || matches!(
                 kind,
                 "input.vec3" | "input.plane" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
@@ -442,6 +443,8 @@ impl<'g> Resolution<'g> {
             self.engine.compute_vector_node(&n)
         } else if shift_source {
             self.engine.compute_rhino_v9_node(&n)
+        } else if mesh_source {
+            self.engine.compute_physics_mesh_node(&n)
         } else if physics_source {
             self.engine.compute_physics_node(&n)
         } else if list_source {
@@ -468,7 +471,7 @@ impl<'g> Resolution<'g> {
                 .pin_type;
             // A flat point list can be counted without becoming profile
             // geometry. Geometry input pins still enforce their own limit.
-            let flat_points = (vector_source || shift_source || point_tree_source || matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points"))
+            let flat_points = (vector_source || shift_source || point_tree_source || mesh_source || physics_source || matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points"))
                 && ty == PinType::Vec3List
                 && finite_point_list(&v, MAX_LIST_COUNT as usize);
             if !flat_points && !valid(&v, ty) {
