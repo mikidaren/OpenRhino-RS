@@ -5,7 +5,7 @@ import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 export type ExactDocumentGraphV2=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
 export type ExactDocumentLayerV2=ExactDocumentGraphV2["layers"][number];
 export type ExactDocumentEditV2=Readonly<{
-  kind:"initialize"|"attach"|"layer"|"properties"|"bind_and_set_mode"|"group"|"block"|"remove"|"create_material"|"paint";
+  kind:"initialize"|"attach"|"layer"|"properties"|"bind_and_set_mode"|"bind_and_group"|"group"|"block"|"remove"|"create_material"|"paint";
   edit:unknown;
 }>;
 export type ExactDocumentEditCommandV2=Readonly<{type:"document_edit";edit:ExactDocumentEditV2}>;
@@ -102,6 +102,18 @@ function bindAndSetModeEdit(setup:readonly ExactDocumentEditV2[], requested:Exac
   }};
 }
 
+function bindAndGroupEdit(setup:readonly ExactDocumentEditV2[], requested:ExactDocumentEditV2):ExactDocumentEditV2|undefined {
+  if(requested.kind!=="group"||setup.some(step=>step.kind!=="initialize"&&step.kind!=="attach"))return;
+  const attachments=setup.find(step=>step.kind==="attach");
+  const edit=requested.edit as {op?:string;id?:string;name?:string;members?:readonly string[]}|undefined;
+  if(!attachments||edit?.op!=="group")return;
+  const {id,name,members}=edit;
+  return {kind:"bind_and_group",edit:{
+    initialize:setup.find(step=>step.kind==="initialize")?.edit,
+    attachments:attachments.edit,group:{id,name,members},
+  }};
+}
+
 export async function runExactDocumentEditV2(
   host:ExactDocumentEditHostV2,start:KernelReadProjectionV2,selected:readonly string[],requestedNames:readonly string[],
   prepare:(context:Context)=>{edit:ExactDocumentEditV2}|{error:string},
@@ -116,10 +128,10 @@ export async function runExactDocumentEditV2(
     return refuse("An authored native document, layer and selected object rows are required. No state changed.");
   const prepared=prepare(plan);
   if("error" in prepared)return refuse(prepared.error);
-  const modeEdit=bindAndSetModeEdit(plan.setup,prepared.edit);
-  if(modeEdit){
+  const atomic=bindAndGroupEdit(plan.setup,prepared.edit)??bindAndSetModeEdit(plan.setup,prepared.edit);
+  if(atomic){
     if(!live()||host.view()!==start)return refuse("The exact document changed before the edit.");
-    return owner.execute({documentId:start.documentId,revision:start.revision},{type:"document_edit",edit:modeEdit});
+    return owner.execute({documentId:start.documentId,revision:start.revision},{type:"document_edit",edit:atomic});
   }
   let view=start;
   for(const edit of plan.setup){

@@ -1,4 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
+import {prepareExactGroupEditV2} from "./exactGroupEditV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import {applyExactLayerPanelActionV2,planExactDocumentEditV2,runExactDocumentEditV2} from "./exactDocumentEditV2";
 
@@ -160,4 +161,75 @@ it('consumes native action without a legacy fallback when read graph or owner ca
   expect(applyExactLayerPanelActionV2(f.host,color,f.log)).toBe(true);
   expect(f.log).toHaveBeenLastCalledWith('error','Layer: an authored native layer graph is required.');
   expect(f.send).not.toHaveBeenCalled();
+});
+
+it("binds and groups two loose objects in a single native CAS",async ()=>{
+  const count=2;
+  const ids=Array.from({length:count},(_,i)=>"curve-"+i);
+  const start={...view,caches:[],curveCaches:ids.map(entityId=>({entityId}))} as unknown as KernelReadProjectionV2;
+  const allocate=mint(),send=vi.fn(async ()=>({kind:"published" as const,revision:9}));
+  const owner={execute:send};
+  const host={view:()=>start,owner:()=>owner,mint:allocate};
+  const result=await runExactDocumentEditV2(host,start,ids,[],ctx=>{
+    const plan=prepareExactGroupEditV2("Group",ctx.graph,ctx.objectIds,{Name:"LobbyPair"},allocate);
+    return plan.kind==="ready"?{edit:plan.edit}:{error:plan.reason};
+  });
+  expect(result).toEqual({kind:"published",revision:9});
+  const planned=ids.map((_,i)=>"00000000-0000-0000-0000-"+String(i+2).padStart(12,"0"));
+  const layerId="00000000-0000-0000-0000-000000000001";
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+    kind:"bind_and_group",edit:{initialize:expect.objectContaining({id:layerId,name:"Default"}),
+      attachments:ids.map((id,i)=>expect.objectContaining({id:planned[i],layer:layerId,geometry:{kind:"session_entity",id}})),
+      group:{id:"00000000-0000-0000-0000-"+String(ids.length+2).padStart(12,"0"),name:"LobbyPair",members:planned}},
+  }});
+});
+
+it("retains a named root and existing native child group, and sends no fallback on atomic failure",async ()=>{
+  const allocate=mint(),base=planExactDocumentEditV2(view,["body"],[],allocate)!.graph;
+  const oldId=base.objects[0].id;
+  const named={...base.layers[0],name:"Lobby"};
+  const child={id:"00000000-0000-0000-0000-000000000100",name:"Existing Child",members:[oldId]};
+  const start={...view,documentGraph:{...base,layers:[named],groups:[child]}} as KernelReadProjectionV2;
+  const send=vi.fn(async ()=>({kind:"rejected" as const,code:"staleRevision"}));
+  const owner={execute:send};
+  const result=await runExactDocumentEditV2({view:()=>start,owner:()=>owner,mint:allocate},start,["body","curve"],[],ctx=>{
+    const plan=prepareExactGroupEditV2("Group",ctx.graph,ctx.objectIds,{Name:"Mixed"},allocate);
+    return plan.kind==="ready"?{edit:plan.edit}:{error:plan.reason};
+  });
+  const newId="00000000-0000-0000-0000-000000000003";
+  expect(result).toEqual({kind:"rejected",code:"staleRevision"});
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+    kind:"bind_and_group",edit:{initialize:undefined,
+      attachments:[expect.objectContaining({id:newId,layer:named.id,geometry:{kind:"session_entity",id:"curve"}})],
+      group:{id:"00000000-0000-0000-0000-000000000004",name:"Mixed",members:[child.id,newId]}},
+  }});
+});
+
+it("leaves ordinary selection budget and established graph Group/Ungroup wire unchanged",async ()=>{
+  const allocate=mint(),ids=Array.from({length:257},(_,i)=>"curve-"+i);
+  const loose={...view,caches:[],curveCaches:ids.map(entityId=>({entityId}))} as unknown as KernelReadProjectionV2;
+  expect(planExactDocumentEditV2(loose,ids,[],allocate)).toBeUndefined();
+  const send=vi.fn(async ()=>({kind:"published" as const,revision:9})),owner={execute:send};
+  expect(await runExactDocumentEditV2({view:()=>loose,owner:()=>owner,mint:allocate},loose,ids,[],ctx=>({
+    edit:{kind:"properties",edit:ctx.objectIds.map(target=>({type:"set_visibility",target,visible:false}))},
+  }))).toMatchObject({kind:"rejected"});
+  expect(send).not.toHaveBeenCalled();
+
+  const graph=planExactDocumentEditV2(view,["body","curve"],[],allocate)!.graph;
+  const start={...view,documentGraph:graph} as KernelReadProjectionV2;
+  const members=graph.objects.map(o=>o.id),id=allocate();
+  const group={id,name:"Already authored",members};
+  expect(await runExactDocumentEditV2({view:()=>start,owner:()=>owner,mint:allocate},start,["body","curve"],[],()=>({
+    edit:{kind:"group",edit:{op:"group",...group}},
+  }))).toMatchObject({kind:"published"});
+  expect(send).toHaveBeenLastCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{kind:"group",edit:{op:"group",...group}}});
+  const grouped={...start,documentGraph:{...graph,groups:[group]}} as KernelReadProjectionV2;
+  expect(await runExactDocumentEditV2({view:()=>grouped,owner:()=>owner,mint:allocate},grouped,["body","curve"],[],ctx=>{
+    const plan=prepareExactGroupEditV2("Ungroup",ctx.graph,ctx.objectIds,{},allocate);
+    return plan.kind==="ready"?{edit:plan.edit}:{error:plan.reason};
+  })).toMatchObject({kind:"published"});
+  expect(send.mock.calls).toHaveLength(2);
+  expect(send).toHaveBeenLastCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{kind:"group",edit:{op:"ungroup",id}}});
 });
