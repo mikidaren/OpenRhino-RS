@@ -1,6 +1,6 @@
 //! Certified coordinate support of a trimmed analytic arc. Parameters and
 //! coefficients are their stored binary64 values, not tessellated points.
-use super::{d, Anchor, D, GEOMETRY_TOLERANCE};
+use super::{d, Anchor, D, GEOMETRY_TOLERANCE, Iv};
 
 // Consecutive nearest binary64 parts of pi/2. Their remaining absolute
 // error is < 2^-160 (from pi/4 = 4 atan(1/5) - atan(1/239), using the two
@@ -146,7 +146,6 @@ fn stored<const P: u32>(support: Fixed<P>, power: i32, target: f64) -> Option<f6
 
 fn aligned<const P: u32>(x: f64, y: f64, r: f64, a: f64, b: f64, anchor: Anchor, target: f64) -> Option<f64> {
     use Anchor::*;
-    let scale = order(d(x.abs().max(y.abs())).ok()?);
     let radius_order = order(d(r).ok()?);
     // Cardinal peaks have exactly the authored radius. A provable peak in
     // the trim takes this fast path without computing an endpoint series.
@@ -166,6 +165,14 @@ fn aligned<const P: u32>(x: f64, y: f64, r: f64, a: f64, b: f64, anchor: Anchor,
             return stored(if matches!(anchor,Min){r.neg()}else{r},radius_order,target);
         }
     }
+    let (value,power)=support::<P>(x,y,r,a,b,anchor)?;
+    stored(value,power,target)
+}
+
+fn support<const P: u32>(x:f64,y:f64,r:f64,a:f64,b:f64,anchor:Anchor) -> Option<(Fixed<P>,i32)> {
+    use Anchor::*;
+    let scale = order(d(x.abs().max(y.abs())).ok()?);
+    let radius_order = order(d(r).ok()?);
     let power = radius_order+scale;
     let (x,y,r) = (Fixed::<P>::value(x,scale)?,Fixed::<P>::value(y,scale)?,Fixed::<P>::value(r,radius_order)?);
     let amplitude = Fixed::norm(x,y).mul(r);
@@ -186,6 +193,11 @@ fn aligned<const P: u32>(x: f64, y: f64, r: f64, a: f64, b: f64, anchor: Anchor,
         let membership = |p:Fixed<P>, q:Fixed<P>| {
             if span.hi<=pi.lo { (p.lo>=0&&q.lo>=0, p.hi<0||q.hi<0) }
             else if span.lo>pi.hi&&span.hi<pi.add(pi).lo { (p.lo>=0||q.lo>=0, p.hi<0&&q.hi<0) }
+            else if span.hi < pi.add(pi).lo {
+                // With an uncertain half-turn, keep conclusions shared by
+                // the minor-arc intersection and major-arc union.
+                (p.lo>=0&&q.lo>=0, p.hi<0&&q.hi<0)
+            }
             else { (false,false) }
         };
         let low = match membership(v.neg(),w.neg()) {
@@ -200,7 +212,20 @@ fn aligned<const P: u32>(x: f64, y: f64, r: f64, a: f64, b: f64, anchor: Anchor,
     };
     let support = match anchor { Min=>low,Max=>high,Center=>low.add(high).div(2) };
 
-    stored(support,power,target)
+    Some((support,power))
+}
+
+/// Outward bound for a directional offset; do not first demand that a
+/// rounded scalar support meet the stricter cardinal world-write tolerance.
+pub(super) fn directional_support(x:f64,y:f64,r:f64,a:f64,b:f64,anchor:Anchor)->Option<Iv>{
+    if x==0.&&y==0. { return Some(Iv::exact(0.)); }
+    let (bound,power)=support::<76>(x,y,r,a,b,anchor)?;
+    if power < -1022 {
+        let absolute=Iv::exact(x.abs()).plus(Iv::exact(y.abs())).scale(r).hi;
+        return Some(Iv{lo:-absolute,hi:absolute});
+    }
+    let normalized=|n:i128| (n as f64)*2_f64.powi(-76);
+    Some(Iv{lo:normalized(bound.lo).next_down(),hi:normalized(bound.hi).next_up()}.scale(2_f64.powi(power)))
 }
 
 pub(super) fn coordinate(x:f64,y:f64,r:f64,a:f64,b:f64,anchor:Anchor,target:f64)->Option<f64>{
