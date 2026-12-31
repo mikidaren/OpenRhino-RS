@@ -1533,7 +1533,9 @@ export function buildDraftingGroup(
     b.group.userData.annotationId = ann.id;
     b.group.traverse((obj) => {
       obj.userData.annotationId = ann.id;
-      if (ann.kind === "dot" && !obj.userData.isHitHelper) obj.userData.dotOverlay = true;
+      // A visible dimension label is also rendered without depth-test. Let
+      // it own its text hit, never give the whole chain or hit helper priority.
+      if ((ann.kind === "dot" && !obj.userData.isHitHelper) || (ann.kind==="dim_chain" && obj instanceof THREE.Sprite)) obj.userData.dotOverlay = true;
     });
     root.add(b.group);
   }
