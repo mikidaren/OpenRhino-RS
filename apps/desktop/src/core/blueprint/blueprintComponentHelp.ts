@@ -215,6 +215,9 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
   "physics.mesh_topology": { zh: ["连接点列与面索引树；每枝三或四个零基索引。", "容差为零保留原点，正值按距离焊接并重映射。", "将边端索引接弹簧，边界索引接锚定，更新后的点与面连接后续组件。"], en: ["Connect a point list and face index tree: three or four zero-based indices per branch.", "Zero tolerance preserves particles; a positive distance welds nearby points and remaps indices.", "Connect edge endpoint indices to Springs, boundary indices to Anchors and the updated points and faces downstream."] },
   "physics.mesh_display": { zh: ["连接求解后的点列表与同索引面树。", "在视口查看三角面片及边线；关闭预览眼睛即可隐藏。", "此显示不可烘焙或选为原生几何。"], en: ["Connect solved points and the corresponding face index tree.", "Inspect triangles and edges in the viewport; switch the preview eye off to hide them.", "The visual mesh cannot be baked or selected as native CAD geometry."] },
   "physics.area_tension": { zh: ["连接网格拓扑输出的三角／四边面索引树。", "填写膜面张力；与边界锚定、弹簧或载荷合并。", "将目标接求解器，查看新点列。"], en: ["Connect triangular or quad face index branches from Mesh Topology.", "Set area tension and merge with anchors, springs or loads.", "Connect goals to the solver and inspect solved points."] },
+  "curve.catenary": { zh: ["垂度模式填两端点与垂直于弦的垂度（米）；零垂度为直线。", "弧长模式填旧原生起终点与弧长（米）；不得短于弦。旧网页模式保留原竖向和最小1mm。", "原生样条密集采样误差目标1mm（非连续严格上界）；接分点、移动或开放挤出。"], en: ["Sag mode: enter endpoints and perpendicular sag in metres; zero gives a line.", "Arc length mode uses the historical origin/end and length in metres, at least the chord. Legacy Web mode preserves the old vertical direction and 1mm minimum.", "Native spline with a sampled 1mm error target, not a continuous certified bound; connect Divide, Move or open Extrude."] },
+  "curve.parabola": { zh: ["跨度模式填基线中心、横向轴、上向轴、跨度与有符号矢高（米）。", "顶点／焦点模式：原点为顶点，中心为焦点，长度为半跨。", "输出真二次原生曲线，接分点、移动或开放挤出。"], en: ["Span mode: set baseline centre, axes, span and signed rise in metres.", "Vertex/focus mode: origin is vertex, center is focus, length is half span.", "Connect the exact quadratic curve to Divide, Move or open Extrude."] },
+  "curve.hyperbola": { zh: ["填中心、两正交方向、半轴 A/B（米）与无量纲范围。", "XY 模式保留旧原生 radius/height/length；旧网页模式保留原半轴语义。", "输出真有理二次原生曲线，接分点、移动或开放挤出。"], en: ["Set center, two directions, semi-axes A/B in metres and dimensionless extent.", "XY mode preserves old native radius/height/length; legacy Web mode retains its semi-axis semantics.", "Connect the exact rational quadratic curve to Divide, Move or open Extrude."] },
   "physics.pressure": { zh: ["输入闭合且绕向一致的三角／四边面索引树。", "正压力膨胀，负压力收缩；与弹簧或膜面张力共同求解。", "用解算点进行网格显示，不作为结构验算。"], en: ["Connect a closed, consistently wound triangle or quad index tree.", "Positive pressure expands; negative contracts. Combine with springs or area tension.", "Display solved mesh points; do not use the result as structural certification."] },
   "physics.anchor": { zh: ["输入从零开始的粒子索引。", "连接同序目标位置，或固定初始位置。", "将目标列表接到求解器。"], en: ["Enter zero-based particle indices.", "Connect matching targets, or anchor at the initial positions.", "Connect the goals to the solver."] },
   "physics.on_plane": { zh: ["给出从零开始的粒子索引。", "连接目标平面与刚度。", "连接输出目标到求解器。"], en: ["Enter zero-based particle indices.", "Set the destination plane and stiffness.", "Connect the goal to the solver."] },
@@ -224,7 +227,14 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
   "physics.solve": { zh: ["连接初始粒子及合并的目标。", "检查求解状态与残差。", "用结果点生成预览几何。"], en: ["Connect starting particles and combined goals.", "Check the solver status and residuals.", "Use the solved points to build preview geometry."] },
 };
 
+const roofLabels: Record<string,Record<string,[string,string]>> = {
+    "curve.catenary":{mode:["模式","Mode"],from:["起点","From"],to:["终点","To"],origin:["起点","Origin"],end:["终点","End"],sag:["垂度","Sag"],length:["弧长","Arc length"],samples:["初始采样步数","Initial samples"],count:["初始采样点数","Initial points"]},
+    "curve.parabola":{mode:["模式","Mode"],center:["基线中心／焦点","Baseline centre / focus"],origin:["顶点","Vertex"],span:["跨度","Span"],length:["半跨","Half span"],height:["矢高（有符号）","Signed rise"],axis:["横向","Span axis"],up:["上向","Up"]},
+    "curve.hyperbola":{mode:["模式","Mode"],a:["半轴 A","Semi-axis A"],b:["半轴 B","Semi-axis B"],radius:["半轴 A","Semi-axis A"],height:["半轴 B","Semi-axis B"],extent:["参数范围（无量纲）","Extent (dimensionless)"],length:["参数范围（无量纲）","Extent (dimensionless)"]},
+  };
+
 export function blueprintPinLabel(pin: PinDef, language: BlueprintLanguage, kind?: string) {
+  const roofLabel=kind&&roofLabels[kind]?.[pin.id]; if(roofLabel)return roofLabel[language==="zh-CN"?0:1];
   if (pin.pin_type === "NurbsCurve") return language === "zh-CN" ? "原生 NURBS 曲线数据" : "Native NURBS curve data";
   if (pin.pin_type === "NurbsSurface") return language === "zh-CN" ? "原生 NURBS 曲面数据" : "Native NURBS surface data";
   if (pin.id === "frames_brep") return language === "zh-CN" ? "原生框架组" : "Native frames";
