@@ -216,7 +216,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     return P(base.stepIndex, `Select objects for ${cmd} (Shift+click add, Ctrl+click remove), press Enter/Space when done: ${base.prompt}`, cplane(), true);
   }
   switch (cmd) {
-    case "Block": return n===0 ? P(1,"Pick the block insertion base point:") : P(2,"Enter the block name:");
+    case "Block": return P(1,"Pick the block insertion base point (optional Name=):");
     case "Insert": return !s.options.Name ? P(0,"Enter the name of an existing block:")
       : n===0 ? P(1,"Pick the insertion point:") : !s.options.Scale ? P(2,"Enter the scale (Enter = 1):",cplane(),true)
       : P(3,"Enter rotation in degrees (Enter = 0):",cplane(),true);
@@ -350,7 +350,7 @@ export function startInteractiveSession(
   }
   if (cmd === "Text" && !has("Text")) merged.Text = "Label";
   if (cmd === "Leader" && !has("Text")) merged.Text = "Note";
-  if (cmd === "Block") merged.__selecting = "Yes";
+  if (cmd === "Block" && selectedTargetIds.length === 0) merged.__selecting = "Yes";
   if (SELECTING_COMMANDS.includes(cmd) && selectedTargetIds.length === 0) merged.__selecting = "Yes";
   if (cmd === "Polygon") {
     if (!has("NumSides") && !has("Sides")) merged.NumSides = "6";
@@ -1037,8 +1037,11 @@ export function applyInteractivePoint(
   const pt = copyPt(point);
   const picked = [...session.pickedPoints.map(copyPt), pt];
   switch (cmd) {
-    case "Block": case "Insert":
-      return isYes(session.options.__selecting) || (cmd==="Insert" && !session.options.Name) || session.pickedPoints.length
+    case "Block":
+      return isYes(session.options.__selecting) || !session.selectedTargetIds.length || !pt.every(Number.isFinite)
+        ? continueOut(session) : commitOut({blockAction:{name:"Block",options:{...session.options},point:pt,ids:[...session.selectedTargetIds]}});
+    case "Insert":
+      return isYes(session.options.__selecting) || !session.options.Name || session.pickedPoints.length
         ? continueOut(session) : continueOut(cloneSession(session,picked));
     case "Rectangle":
       if (rect3PointYes(session)) {
@@ -1794,10 +1797,16 @@ export function applyInteractiveTextInput(
   if (session.filletLines || session.filletPick) return changeFillet(session, text, units);
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
-  if (cmd === "Block" || cmd === "Insert") {
+  if (cmd === "Block") {
+    const named=/^name\s*=\s*(.+)$/i.exec(text);
+    if(named)return continueOut({...session,options:{...session.options,Name:named[1]!.trim()}});
+    if(isYes(session.options.__selecting))return continueOut(session);
+    const parts=text.replace(/^w(?=\s*[+-]?[.\d])/i,"").split(",");
+    const xyz=parts.map(p=>parseModelLength(p,units));
+    return xyz.length===3&&xyz.every(v=>v!==null)?applyInteractivePoint(session,xyz as Pt,activeLayer,allMeshes,units):continueOut(session,{logMessage:session.prompt});
+  }
+  if (cmd === "Insert") {
     if (isYes(session.options.__selecting)) return continueOut(session);
-    if (cmd === "Block" && session.pickedPoints.length)
-      return blockPlacementOutcome(session,"Block","Name",text.replace(/^name\s*=\s*/i,""));
     if (cmd === "Insert" && !session.options.Name)
       return continueOut({...session, options:{...session.options,Name:text.replace(/^name\s*=\s*/i,"")}});
     if (!session.pickedPoints.length) return continueOut(session);

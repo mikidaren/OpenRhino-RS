@@ -9,14 +9,17 @@ import {applyGroupCommand} from "./commands/workspaceMetadataCommands";
 
 const ref=<T,>(current:T)=>({current});
 const line=(id:string):CurveData=>({kind:"Line",closed:false,id,name:id,layer:"Default",points:[{x:2,y:2,z:0},{x:3,y:2,z:0}]});
-it("separates Block selection, base and name, and Insert name, placement, scale and rotation",()=>{
-  const begin=startInteractiveSession("Block",{},["a","b"]);
+it("completes Block at the picked base while Insert retains name, placement, scale and rotation",()=>{
+  const begin=startInteractiveSession("Block",{Name:"Lobby door"},["a","b"]);
   const text=(session:typeof begin,raw:string)=>applyInteractiveTextInput(session,raw,[0,0,0],"Default",[]);
   const point=(session:typeof begin)=>applyInteractivePoint(session,[2,3,4],"Default",[]);
-  expect(point(begin).session?.pickedPoints).toEqual([]);
-  const pick=point(text(begin,"").session!);
-  expect(pick.status).toBe("continue");
-  expect(text(pick.session!,"Lobby door").blockAction).toMatchObject({name:"Block",point:[2,3,4],ids:["a","b"],options:{Name:"Lobby door"}});
+  const pick=point(begin);
+  expect(pick.status).toBe("commit");
+  expect(pick.blockAction).toMatchObject({name:"Block",point:[2,3,4],ids:["a","b"],options:{Name:"Lobby door"}});
+  const post=startInteractiveSession("Block",{},[]);
+  expect(point(post).session?.pickedPoints).toEqual([]);
+  const selected={...post,selectedTargetIds:["a","b"]};
+  expect(point(text(selected,"").session!).blockAction).toMatchObject({name:"Block",point:[2,3,4],ids:["a","b"]});
   const insert=startInteractiveSession("Insert",{},[]);
   expect(point(insert).session?.pickedPoints).toEqual([]);
   const place=point(text(insert,"Lobby door").session!);

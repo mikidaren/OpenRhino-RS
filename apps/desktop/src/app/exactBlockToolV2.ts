@@ -8,7 +8,7 @@ import {blockModelToDefinitionV2,exactBlockLinesV2,exactBlockNameV2,findExactBlo
   planExactBlockDefinitionV2,planExactBlockInsertV2,type ExactBlockGraphV2,type ExactBlockLineV2,type ExactBlockPlanV2} from "./exactBlockDocumentV2";
 
 type Name="Block"|"Insert"|"BlockEdit";
-type Phase="selection"|"base"|"name"|"definition"|"point"|"scale"|"angle"|"member"|"start"|"end";
+type Phase="selection"|"base"|"definition"|"point"|"scale"|"angle"|"member"|"start"|"end";
 type Frame=Readonly<{view:KernelReadProjectionV2;owner:object;plane:CPlaneState;viewportGeneration:number;units:MeasurementUnit;
   layerName:string;preset?:CameraPreset}>;
 type Definition=ExactBlockGraphV2["definitions"][number];
@@ -27,11 +27,11 @@ export type ExactBlockToolPortsV2={
 };
 type State={name:Name;phase:Phase;frame:Frame;session?:InteractiveSessionState;selection?:readonly string[];
   definition?:Definition;placement?:CPlanePt;scale?:number;occurrence?:Occurrence;lines?:ExactBlockLineV2[];
-  line?:ExactBlockLineV2;first?:CPlanePt;firstWorld?:CPlanePt;pending?:boolean};
+  line?:ExactBlockLineV2;first?:CPlanePt;firstWorld?:CPlanePt;blockName?:string;pending?:boolean};
 type InputOptions=Readonly<Partial<Record<"Name",string>>>;
 export type ExactBlockOccurrencePickV2=Readonly<{instanceId:string;objectId?:string}>;
 const pointPhases=new Set<Phase>(["base","point","start","end"]);
-const step:Readonly<Record<Phase,number>>={selection:0,base:1,name:2,definition:0,point:1,scale:2,angle:3,member:1,start:2,end:3};
+const step:Readonly<Record<Phase,number>>={selection:0,base:1,definition:0,point:1,scale:2,angle:3,member:1,start:2,end:3};
 const same=(a:readonly string[]|undefined,b:readonly string[]|undefined)=>
   !!a&&!!b&&a.length===b.length&&a.every((value,i)=>value===b[i]);
 const graph=(f:Frame):ExactBlockGraphV2|undefined=>f.view.documentGraph?.status==="ready"?f.view.documentGraph:undefined;
@@ -62,7 +62,7 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
     const {frame,name}=state;
     const picking=pointPhases.has(phase);
     state.phase=phase;
-    state.session={commandName:name,stepIndex:step[phase],prompt,options:phase==="selection"?{__selecting:"Yes"}:{},
+    state.session={commandName:name,stepIndex:step[phase],prompt,options:phase==="selection"?{__selecting:"Yes"}:phase==="base"?{Name:state.blockName??""}:{},
       pickedPoints:state.firstWorld?[state.firstWorld]:state.placement?[state.placement]:[],canFinishWithEnter:phase==="selection"||phase==="scale"||phase==="angle",
       pickConstraint:{kind:"cplane"},selectedTargetIds:[],sourceCurve:null,
       viewportPointFrame:picking?Object.freeze({plane:frame.plane,preset:frame.preset??"perspective"}):undefined,
@@ -71,6 +71,17 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
       exactDocumentPoint:tool.point,exactDocumentCancel:tool.cancel};
     ports().setSession(state.session);
     report("info",prompt);
+  }
+  function nameAvailable(state:State,raw:string){
+    const name=exactBlockNameV2(raw);
+    if(!name){report("info","Block: use a nonempty name of at most 128 characters.");return;}
+    if(graph(state.frame)?.definitions.some(d=>d.name.trim().toLowerCase()===name.toLowerCase())){
+      report("info","Block: that name is already in use. Enter a different Name=.");return;
+    }
+    return name;
+  }
+  function basePrompt(state:State){
+    stage(state,"base",`Block: pick the insertion base point (Name=${state.blockName??""}).`);
   }
   function pointPrompt(state:State,definition:Definition){
     state.definition=definition;
@@ -136,8 +147,8 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
     if(!p.every(Number.isFinite))return;
     switch(state.phase){
       case "base":
-        if(p.some(v=>v!==0)){report("info","Block: the exact engine currently supports only the world origin as a definition datum.");return;}
-        state.placement=[...p];stage(state,"name","Block: enter the block name to define it and place the original occurrence.");return;
+        if(!state.blockName){report("info","Block: enter a valid Name= before picking the base point.");return;}
+        state.placement=[...p];define(state,state.blockName);return;
       case "point":
         state.placement=[...p];stage(state,"scale","Insert: enter scale (Enter = 1).");return;
       case "start": case "end":{
@@ -166,8 +177,13 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
       const state:State={name,frame:f,phase:"selection"};
       active=state;
       if(name==="Block"){
+        const definitions=graph(f)?.definitions??[];
+        const used=new Set(definitions.map(d=>d.name.trim().toLowerCase()));
+        let number=definitions.length+1, defaultName=()=>"Block "+String(number).padStart(2,"0");
+        while(used.has(defaultName().toLowerCase()))number++;
+        state.blockName=options.Name===undefined?defaultName():nameAvailable(state,options.Name);
         const chosen=host.selection();
-        if(chosen?.length){state.selection=[...chosen];stage(state,"base","Block: pick the world origin as the insertion base point.");}
+        if(chosen?.length){state.selection=[...chosen];basePrompt(state);}
         else stage(state,"selection","Block: select exact objects, then press Enter.");
         return;
       }
@@ -196,6 +212,11 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
       if(state.pending)return true;
       if(!current(state)){clear(state);return true;}
       const text=raw.trim();
+      if(state.name==="Block"&&(state.phase==="base"||state.phase==="selection")&&/^name\s*=/i.test(text)){
+        const name=nameAvailable(state,text.replace(/^name\s*=\s*/i,""));
+        if(name){state.blockName=name;if(state.phase==="base")basePrompt(state);}
+        return true;
+      }
       if(pointPhases.has(state.phase)){
         const point=worldPoint(text,state.frame.units);
         if(point)void applyPoint(state,point);else report("info",`${state.name}: enter world x,y,z.`);
@@ -204,13 +225,8 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
       switch(state.phase){
         case "selection":{
           const chosen=ports().selection();
-          if(!text&&chosen?.length){state.selection=[...chosen];stage(state,"base","Block: pick the world origin as the insertion base point.");}
+          if(!text&&chosen?.length){state.selection=[...chosen];basePrompt(state);}
           else report("info",state.session!.prompt);
-          break;
-        }
-        case "name":{
-          const name=exactBlockNameV2(text.replace(/^name\s*=\s*/i,""));
-          if(name)void define(state,name);else report("info","Block: use a nonempty name of at most 128 characters.");
           break;
         }
         case "definition":{

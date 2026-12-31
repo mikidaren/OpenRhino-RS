@@ -61,23 +61,21 @@ it("uses the existing viewport post-selection marker for Group and loses authori
  expect(a.execute).not.toHaveBeenCalled();
 });
 
-it("routes the Block name confirmation to exactly one real native command and refuses implicit attachments",async()=>{
+it("routes the Block base point immediately to one native command and refuses implicit attachments",async()=>{
  const a=fixture();a.pickAllowed=true;
- await a.run("Block");
- expect(a.session!.exactDocumentText?.("0,0,0")).toBe(true);
- expect(a.session!.exactDocumentText?.("Door")).toBe(true);
+ await a.run("Block Name=Door");
+ expect(a.session!.exactDocumentText?.("2,3,4")).toBe(true);
  await vi.waitFor(()=>expect(a.session).toBeNull());
  expect(a.execute).toHaveBeenCalledTimes(1);
  expect(a.execute).toHaveBeenCalledWith({documentId:"doc",revision:10},{type:"document_edit",edit:{
-   kind:"block",edit:{operation:"define_with_initial_instance",definition:expect.objectContaining({name:"Door",members:["obj-normal"]}),
+   kind:"block",edit:{operation:"define_at_base_with_initial_instance",definition:expect.objectContaining({name:"Door",members:["obj-normal"]}),
      model_objects:["obj-normal"],instance:expect.objectContaining({layer:"L",owner:{kind:"model"},mode:"normal"})}}});
 
  const b=fixture();b.pickAllowed=true;
  // This root is visible to the native read, but has no authored document row.
  b.view={documentId:"loose",revision:10,caches:[{bodyId:"normal"}],curveCaches:[],unavailable:[],undoDepth:10,redoDepth:0} as unknown as KernelReadProjectionV2;
- await b.run("Block");
+ await b.run("Block Name=Door");
  expect(b.session!.exactDocumentText?.("0,0,0")).toBe(true);
- expect(b.session!.exactDocumentText?.("Door")).toBe(true);
  await vi.waitFor(()=>expect(b.session).toBeNull());
  expect(b.execute).not.toHaveBeenCalled();
  expect(b.report).toHaveBeenLastCalledWith("error",expect.stringContaining("No state changed"));

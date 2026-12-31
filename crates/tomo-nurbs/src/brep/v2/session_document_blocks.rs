@@ -35,6 +35,11 @@ pub enum BlockEditV2 {
     DefineWithInitialInstance(
         #[serde(deserialize_with = "named_initial_definition")] BlockInitialDefinitionV2,
     ),
+    /// Define at the selected world datum. The initial occurrence is a pure
+    /// translation and every selected member is rebased in the same edit.
+    DefineAtBaseWithInitialInstance(
+        #[serde(deserialize_with = "named_initial_definition")] BlockInitialDefinitionV2,
+    ),
     Insert {
         instance: DocumentInstanceV2,
     },
@@ -196,6 +201,11 @@ fn is_initial_identity(matrix: &[[f64; 4]; 4]) -> bool {
             value.to_bits() == (if i == j { 1.0_f64 } else { 0.0_f64 }).to_bits()
         })
     })
+}
+fn is_initial_translation(matrix: &[[f64; 4]; 4]) -> bool {
+    matrix.iter().enumerate().all(|(i,row)| row.iter().enumerate().all(|(j,&v)| {
+        if i < 3 && j == 3 { v.is_finite() } else { v == if i == j { 1. } else { 0. } }
+    }))
 }
 fn named_ids<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<DocumentIdV2>, D::Error> {
     bounded_ids::<D, MAX_BLOCK_EDIT>(d)
@@ -622,6 +632,46 @@ pub(super) fn prepare_block_assembly(
     assemble_blocks::stage(session, graph, blocks, groups)
 }
 
+/// Move selected graph members into the new definition's coordinate system.
+/// Native body topology, curve support and point identities are retained.
+fn rebase_initial_members(
+    original: &DocumentGraphV2,
+    candidate: &mut DocumentGraphV2,
+    moved: &BTreeSet<DocumentIdV2>,
+    base: Vec3,
+) -> Result<()> {
+    use super::super::{session_batch_body, session_batch_curve, session_batch_types::BatchTransformV2};
+    if base == Vec3::zero() { return Ok(()); }
+    let op = BatchTransformV2::Move { world_displacement: -base };
+    for row in candidate.objects.iter_mut().filter(|r| moved.contains(&r.id)) {
+        let DocumentGeometryV2::DefinitionEntity { entity } = &row.geometry else {
+            return Err(refuse("rebased block member must retain its native geometry"));
+        };
+        let shifted = match entity.as_ref() {
+            KernelEntityV2::Body { body } => KernelEntityV2::Body {
+                body: session_batch_body::transform_batch_body(body, &op)?,
+            },
+            KernelEntityV2::Curve { id, curve } => KernelEntityV2::Curve {
+                id: id.clone(), curve: session_batch_curve::transform_batch_curve(curve, &op)?,
+            },
+            KernelEntityV2::Point { id, point } => KernelEntityV2::Point {
+                id: id.clone(), point: session_batch_curve::transform_batch_point(*point, &op)?,
+            },
+        };
+        row.geometry = DocumentGeometryV2::DefinitionEntity { entity: shifted.into() };
+    }
+    // Selected linked occurrences move into the definition without copying
+    // or rewriting the linked definition shared by other model occurrences.
+    for row in candidate.instances.iter_mut().filter(|r| moved.contains(&r.id)) {
+        let old = original.instances.iter().find(|i| i.id == row.id)
+            .ok_or_else(|| refuse("rebased block occurrence missing"))?;
+        let shifted = batch_occurrence::transform_batch_instance(original, old, &op)?;
+        row.native_transform = shifted.native_transform;
+        row.metre_transform = shifted.metre_transform;
+    }
+    Ok(())
+}
+
 pub(super) fn prepare_block_edit(
     session: &KernelSessionV2,
     graph: &mut DocumentGraphV2,
@@ -636,6 +686,7 @@ pub(super) fn prepare_block_edit(
     {
         return Err(refuse("block edit requires a complete authored graph"));
     }
+    let based = matches!(&edit, BlockEditV2::DefineAtBaseWithInitialInstance(_));
     let mut candidate = graph.clone();
     let mut delta = BlockGeometryDelta::default();
     match edit {
@@ -647,11 +698,8 @@ pub(super) fn prepare_block_edit(
                 prepare_define_members(session, &mut candidate, definition, model_objects, None)?;
             delta = d;
         }
-        BlockEditV2::DefineWithInitialInstance(BlockInitialDefinitionV2 {
-            definition,
-            model_objects,
-            instance,
-        }) => {
+        BlockEditV2::DefineWithInitialInstance(input) | BlockEditV2::DefineAtBaseWithInitialInstance(input) => {
+            let BlockInitialDefinitionV2 { definition, model_objects, instance } = input;
             let existing = graph_ids(&candidate);
             if !good_uuid(&definition.id)
                 || !good_uuid(&instance.id)
@@ -663,11 +711,16 @@ pub(super) fn prepare_block_edit(
                 || instance.mode != DocumentObjectModeV2::Normal
                 || instance.material.is_some()
                 || instance.material_source != DocumentMaterialSourceV2::Layer
-                || !is_initial_identity(&instance.native_transform)
-                || !is_initial_identity(&instance.metre_transform)
+                || if based {
+                    !is_initial_translation(&instance.native_transform) || !is_initial_translation(&instance.metre_transform)
+                } else {
+                    !is_initial_identity(&instance.native_transform) || !is_initial_identity(&instance.metre_transform)
+                }
             {
-                return Err(refuse("atomic block requires fresh definition/instance UUIDs and a normal identity occurrence with layer material"));
+                return Err(refuse("atomic block requires fresh UUIDs and a normal initial occurrence with layer material and the permitted datum transform"));
             }
+            check_transforms(&instance, candidate.metres_per_unit)?;
+            let base = Vec3::new(instance.metre_transform[0][3], instance.metre_transform[1][3], instance.metre_transform[2][3]);
             let inst_id = instance.id.clone();
             let (d, strict_enclosing, moved, all_in_groups) = prepare_define_members(
                 session,
@@ -677,6 +730,7 @@ pub(super) fn prepare_block_edit(
                 Some(&inst_id),
             )?;
             delta = d;
+            if based { rebase_initial_members(graph, &mut candidate, &moved, base)?; }
             let insertion =
                 prepare_block_edit(session, &mut candidate, BlockEditV2::Insert { instance })?;
             if !insertion.removed.is_empty() || !insertion.added.is_empty() {
