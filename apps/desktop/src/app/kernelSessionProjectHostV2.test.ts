@@ -280,3 +280,19 @@ describe("a native-only current layer in an ordinary v2 file",()=>{
     published=view([env]);d.send(checkpoint());await expect(task).rejects.toThrow(/changed/i);
   });
 });
+
+
+it("ordinary staged open publishes only a fully assembled committed page set and never rereads already loaded geometry",async()=>{
+  const text=await saved(),ids=Array.from({length:300},(_,i)=>`p-${i}`),calls:string[]=[];
+  const dispatch=vi.fn(async(raw:string)=>{const r=JSON.parse(raw);calls.push(r.op);
+    if(r.op==="stage_open")return stage();
+    if(r.op==="read_display_index")return ok(staged,{op:r.op,undoDepth:4,redoDepth:1,rootBoundsFrame:"session_world_metres",definitionBoundsFrame:"definition_local_metres",definitionMembers:[],roots:ids.map((entityId,i)=>({entityId,kind:"point",bounds:{min:[i,0,0],max:[i,0,0]}}))});
+    if(r.op==="read_display_page")return ok(staged,{op:r.op,undoDepth:4,redoDepth:1,definitionViews:[],views:r.entityIds.map((entityId:string)=>({entityId,display:{kind:"point",status:"ready",point:{x:Number(entityId.split("-")[1]),y:0,z:0}}}))});
+    if(r.op==="read")return read();if(r.op==="close")return close();throw Error(r.op);
+  });
+  const key={},visible=vi.fn(async(_frame:import("./kernelReadProjectionV2").NativeDisplayPreviewFrameV2)=>{}),closed=vi.fn(),preview=async()=>({desired:()=>({key,ids:[ids[0]]}),present:visible,progress:vi.fn(),cancelled:()=>false,fullFallback:()=>false,close:closed});
+  const candidate=await stageColdKernelV2(text,dispatch,{...options,openingPreview:preview});
+  expect(calls).toEqual(["stage_open","read_display_index","read_display_page","read_display_page","read_display_page"]);
+  expect(candidate.projection.pointCaches?.map(p=>p.entityId)).toEqual(ids);expect(visible).toHaveBeenCalledTimes(1);expect(closed).toHaveBeenCalledTimes(1);
+  expect(visible.mock.calls[0][0].projection.pointCaches).toHaveLength(1);
+});

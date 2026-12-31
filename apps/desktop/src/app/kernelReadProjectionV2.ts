@@ -309,6 +309,74 @@ export function projectKernelStagedReadV2(reply:unknown,current:KernelReadProjec
   return snapshot(current,current.undoDepth,current.redoDepth,views,projectNativeDocumentGraphV2(result.documentGraph),false);
 }
 
+/** Complete committed metadata, independent of the displayed page subset.
+ * The first progressive client supports loose roots only; existing full read
+ * remains the path for nested definitions, uncertain graph, or old kernels. */
+export type NativeDisplayIndexV2=Readonly<{lease:KernelReadLeaseV2;undoDepth:number;redoDepth:number;
+  roots:readonly Readonly<{entityId:string;kind:"body"|"curve"|"point";bounds:Readonly<{min:Tuple;max:Tuple}>|null}>[];
+  documentGraph?:ProjectedNativeGraphV2}>;
+function pinnedDisplayResult(reply:unknown,lease:KernelReadLeaseV2,op:string){
+  if(!record(reply)||reply.ok!==true||reply.protocolVersion!==2||reply.documentId!==lease.documentId||reply.revision!==lease.revision)return;
+  if(!record(reply.result)||reply.result.op!==op)return;
+  return reply.result;
+}
+export function projectNativeDisplayIndexV2(reply:unknown,lease:KernelReadLeaseV2):NativeDisplayIndexV2|undefined{
+  const result=pinnedDisplayResult(reply,lease,"read_display_index");
+  if(!result||!Array.isArray(result.roots)||!Array.isArray(result.definitionMembers)||result.definitionMembers.length||
+    result.rootBoundsFrame!=="session_world_metres"||!counter(result.undoDepth)||!counter(result.redoDepth))return;
+  const seen=new Set<string>(),roots:NativeDisplayIndexV2["roots"][number][]=[];
+  for(const row of result.roots){
+    if(!record(row)||!identity(row.entityId)||seen.has(row.entityId)||!['body','curve','point'].includes(String(row.kind)))return;
+    let bounds:NativeDisplayIndexV2["roots"][number]["bounds"]=null;
+    if(row.bounds!==null){
+      if(!record(row.bounds))return;const values=cloneTuples([row.bounds.min,row.bounds.max]);
+      if(!values||values.length!==2||values[0].some((v,i)=>v>values[1][i]))return;
+      bounds=Object.freeze({min:values[0],max:values[1]});
+    }
+    seen.add(row.entityId);roots.push(Object.freeze({entityId:row.entityId,kind:row.kind as "body"|"curve"|"point",bounds}));
+  }
+  let documentGraph:ProjectedNativeGraphV2|undefined;
+  if(result.documentGraph!==undefined){
+    const graph=result.documentGraph;
+    if(!record(graph)||!Array.isArray(graph.definitions)||graph.definitions.length||!Array.isArray(graph.instances)||graph.instances.length)return;
+    documentGraph=projectNativeDocumentGraphV2({...graph,definitionViews:[]});
+    if(documentGraph?.status!=="ready"||documentGraph.objects.some(object=>!seen.has(object.entityId)))return;
+  }
+  return Object.freeze({lease,undoDepth:result.undoDepth,redoDepth:result.redoDepth,roots:Object.freeze(roots),...(documentGraph?{documentGraph}:{})});
+}
+
+// A detached view cannot be mistaken for the full controller's candidate.
+export type NativeDisplayPreviewFrameV2=Readonly<{projection:KernelReadProjectionV2}>;
+export function createNativeDisplayPagesV2(index:NativeDisplayIndexV2){
+  const roots=new Map(index.roots.map(row=>[row.entityId,row])),retained=new Map<string,ReadViews>();
+  const order=index.roots.map(row=>row.entityId);
+  function accept(reply:unknown,requested:readonly string[]):boolean{
+    const result=pinnedDisplayResult(reply,index.lease,"read_display_page");
+    if(!result||result.undoDepth!==index.undoDepth||result.redoDepth!==index.redoDepth||!Array.isArray(result.views)||
+      !Array.isArray(result.definitionViews)||result.definitionViews.length||result.views.length!==requested.length)return false;
+    const expected=new Set(requested),staged=new Map<string,ReadViews>();
+    if(expected.size!==requested.length)return false;
+    for(const row of result.views){
+      if(!record(row)||!identity(row.entityId)||!expected.delete(row.entityId)||retained.has(row.entityId)||
+        !record(row.display)||row.display.kind!==roots.get(row.entityId)?.kind)return false;
+      const parsed=readViews([row],new Set());if(!parsed)return false;staged.set(row.entityId,parsed);
+    }
+    if(expected.size)return false;for(const [id,parsed] of staged)retained.set(id,parsed);return true;
+  }
+  function projection(ids:readonly string[]){
+    const parts=ids.map(id=>retained.get(id));if(parts.some(p=>!p))return;
+    const rows=parts as ReadViews[];
+    return snapshot(index.lease,index.undoDepth,index.redoDepth,{caches:rows.flatMap(r=>r.caches),
+      pointCaches:rows.flatMap(r=>r.pointCaches??[]),curveCaches:rows.flatMap(r=>r.curveCaches??[]),
+      unavailable:rows.flatMap(r=>r.unavailable)},index.documentGraph,false);
+  }
+  return {accept,loaded:()=>retained.size,remaining:()=>order.filter(id=>!retained.has(id)),
+    wanted:(ids:readonly string[])=>{const wanted=new Set(ids);if(ids.some(id=>!roots.has(id)))return;return order.filter(id=>wanted.has(id)||roots.get(id)?.bounds===null);},
+    missing:(ids:readonly string[])=>ids.filter(id=>!retained.has(id)),
+    preview:(ids:readonly string[]):NativeDisplayPreviewFrameV2|undefined=>{const view=projection(ids);return view?Object.freeze({projection:view}):undefined;},
+    complete:()=>retained.size===order.length?projection(order):undefined};
+}
+
 const byBodyId=(x:KernelRenderCacheV2)=>x.bodyId;
 const byEntityId=(x:KernelCurveRenderCacheV2|KernelPointCacheV2|KernelUnavailableDisplayV2)=>x.entityId;
 // Rust EntityIdV2 is an ordered UTF-8 String. Compare Unicode scalar values

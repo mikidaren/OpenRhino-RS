@@ -73,6 +73,7 @@ export function createExactAppSessionV2(
   store: Store, native: boolean,
   makeClient:()=>Client = () => createKernelSessionV2Client({native}),
   makeId:()=>string = () => crypto.randomUUID(),
+  openingPreview?:import("./nativeDisplayOpenV2").NativeOpeningPreviewV2,
 ) {
   let owner: Owner | undefined;
   let lastEdit:{binding:Binding;revision:number;ids:readonly string[]}|undefined;
@@ -200,7 +201,7 @@ export function createExactAppSessionV2(
     const result=await controller.stageOpen(
       async ()=>{
         const {stageColdKernelV2,stageManagedKernelV2}=await import("./kernelSessionProjectHostV2");
-        const options={documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent};
+        const options={documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent,openingPreview:engineering?undefined:openingPreview};
         if(typeof source==="string"||"kind" in source&&source.kind==="session")return stageColdKernelV2(source,port,options);
         if(!native||!client.stageManaged)throw Error("Requires the desktop native kernel.");
         return stageManagedKernelV2(source.managedProject,port,options,client.stageManaged);
