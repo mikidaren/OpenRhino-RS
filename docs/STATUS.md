@@ -4,6 +4,8 @@
 
 ## 1. Current Baseline
 
+- **0.3.7-Beta release source** (2026-12-31): six interactive fixes #1437, #1438, #1441, #1442, #1443, #1444 merged. The existing release and Pages workflows verify the version-specific distribution; see [CHANGELOG.md](../CHANGELOG.md). Historical benchmark and installer evidence below remains pinned to its original version.
+
 - **Web / desktop release**: `v0.3.6-Beta` / `v0.3.5`; Pack 1–5 tested engineering baseline `main` `21540a35` (PRs `#1119`, `#1124`, `#1137`, `#1140`, `#1141`, `#1142`, exact-head Windows CI green). Latest `main` tip reflected in this status sync: `2dd41e8` (`#1368`). The three-round browser result below remains pinned to its tested tree, not a claim about untested subsequent changes. Existing Windows MSI/NSIS cold-reopen gate remains verified.
 - **Codebase Metrics**: **1,273** tracked `.rs` files in `crates/` across **10** crates (`tomo-blueprint`, `tomo-cad`, `tomo-cli`, `tomo-dxf-arc`, `tomo-geom`, `tomo-kernel-wasm`, `tomo-nurbs`, `tomo-render-gpu`, `tomo-skp`, `tomo-subd`) + `src-tauri/`.
 - **Architecture Budgets** (soft advisories in `architectureBudget.test.ts`, counting trailing empty line): `App.tsx` `6,274 / 6,292` (**18** headroom; 6,273 physical lines) · `Viewport3D.tsx` `1,578 / 1,700` (**122** headroom; 1,577 physical lines) · `app/rhino/` `<= 40` files.
