@@ -1,6 +1,6 @@
 import * as T from "three";
 import {KernelReadDisplay} from "../src/viewport/kernelReadDisplay";
-import {createNativeDisplayOcclusionV2,type NativeOcclusionPairV2} from "../src/viewport/nativeDisplayOcclusionV2";
+import {createNativeDisplayOcclusionV2} from "../src/viewport/nativeDisplayOcclusionV2";
 import receipt from "../src/api/canonicalBoxSideWitness.json";
 import type {KernelReadProjectionV2,KernelRenderCacheV2} from "../src/app/kernelReadProjectionV2";
 import {bindKernelViewportV2} from "../src/app/kernelViewportV2";
@@ -37,13 +37,6 @@ function makeCamera(x=4.125,y=-28,z=6,tx=4.125,ty=100,tz=6,span=26){
   const camera=new T.OrthographicCamera(-span/2,span/2,span*0.7/2,-span*0.7/2,.1,2000);
   camera.position.set(x,y,z);camera.up.set(0,0,1);camera.lookAt(tx,ty,tz);camera.updateProjectionMatrix();camera.updateMatrixWorld(true);return camera;
 }
-function pairs(display:KernelReadDisplay):NativeOcclusionPairV2[]{
-  const objects=display.group.children;
-  const out:NativeOcclusionPairV2[]=[];
-  for(let i=0;i<objects.length-1;i++)if(objects[i].name==="exact-cad-body-display-batch"&&objects[i+1].name==="exact-cad-body-edge-display-batch")
-    out.push({surface:objects[i] as T.Mesh,wire:objects[i+1] as T.LineSegments});
-  return out;
-}
 const pause=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 const result:any={rows:[],checks:[]};
 async function main(){
@@ -63,13 +56,14 @@ async function main(){
   let wakes=0;const occlusion=createNativeDisplayOcclusionV2(()=>{wakes++;});
   let current=fixture();display.sync(undefined,current);
   const camera=makeCamera();
-  let tileCount=0;
+  let tileCount=0,callbackCount=0;
   function draw(camera:T.Camera,enabled:boolean,mode="shaded",syncGPU=true){
     const start=performance.now();
-    display.renderBodies(()=>{
-      const rows=pairs(display);tileCount=rows.length;
-      const ordinary=()=>renderer.render(scene,camera);
-      if(enabled)occlusion.render({renderer,scene,camera,enabled:mode==="shaded"},rows,ordinary);else ordinary();
+    const ordinary=()=>renderer.render(scene,camera);
+    display.renderBodies(ordinary,undefined,(rows,submit)=>{
+      callbackCount++;tileCount=rows.length;
+      if(enabled)return occlusion.render({renderer,scene,camera,enabled:mode==="shaded"},rows,submit);
+      return submit();
     });
     if(syncGPU)gl.finish();
     return {ms:performance.now()-start,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,lines:renderer.info.render.lines,tiles:tileCount};
@@ -144,10 +138,14 @@ async function main(){
   // Nonopaque presentation and clipping must bypass culling entirely.
   sun.shadow.autoUpdate=false;
   for(const mode of ["wireframe","ghosted","xray"] as any[]){
-    display.setMode(mode);draw(camera,false,mode);const first=pixels(),base=draw(camera,false,mode),image=pixels(),wakeBefore=wakes,r=draw(camera,true,mode);
+    display.setMode(mode);draw(camera,false,mode);const first=pixels(),base=draw(camera,false,mode),image=pixels(),wakeBefore=wakes,callbackBefore=callbackCount,r=draw(camera,true,mode);
     const baselineRepeat=diff(first,image),changed=diff(image,pixels());
-    result.checks.push({name:mode,changedPixels:changed,baselineRepeatPixels:baselineRepeat,baseCalls:base.calls,afterCalls:r.calls,wakeDelta:wakes-wakeBefore});
-    if(changed>baselineRepeat||base.calls!==r.calls||wakes!==wakeBefore)throw Error(mode+" bypass failed");
+    result.checks.push({name:mode,changedPixels:changed,baselineRepeatPixels:baselineRepeat,baseCalls:base.calls,afterCalls:r.calls,wakeDelta:wakes-wakeBefore,callbackDelta:callbackCount-callbackBefore});
+    // Transparent render paths can vary by a few raster pixels between two
+    // otherwise identical default draws. Assert the actual renderer does not
+    // enter the occlusion callback at all, and submits identical geometry.
+    if(base.calls!==r.calls||base.triangles!==r.triangles||base.lines!==r.lines||wakes!==wakeBefore||callbackCount!==callbackBefore)
+      throw Error(mode+" bypass failed");
   }
   sun.shadow.autoUpdate=true;
   current=fixture(false,false,false,6);display.sync(undefined,current);

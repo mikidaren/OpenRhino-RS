@@ -30,6 +30,7 @@ import {loadCadPilotSlot} from "./cadPilotSlot";
 import {perspectiveCadBatch} from "./perspectiveCadCurveBatch";
 import {setQuadPaneSurface} from "./quadPaneSurface";
 import {createNativeSunReuse} from "./nativeSunReuse";
+import {createNativeDisplayOcclusionV2} from "./nativeDisplayOcclusionV2";
 import {bindGumballPreviewFrames} from "./gumballCopyPreview";
 
 type ReadRef<T> = {readonly current:T};
@@ -102,8 +103,10 @@ export function startViewportFrames(
     annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef
   }=ports;
     const unbindGumballFrames=bindGumballPreviewFrames(scene,quadFrames.afterNextDrawOpportunity);
-    const nativeSun=createNativeSunReuse();
+    const nativeSun=createNativeSunReuse(),nativeOcclusion=createNativeDisplayOcclusionV2(quadFrames.invalidate);
     renderer.domElement.addEventListener("webglcontextrestored",nativeSun.invalidate);
+    renderer.domElement.addEventListener("webglcontextlost",nativeOcclusion.invalidate);
+    renderer.domElement.addEventListener("webglcontextrestored",nativeOcclusion.invalidate);
     const renderPane=(preset:CameraPreset,camera:THREE.Camera)=>withPaneGrid(preset,()=>{
       const display=kernelDisplayRef.current, draw=()=>{
         const sun=keyLightRef.current;
@@ -124,7 +127,19 @@ export function startViewportFrames(
         gumballSnapshotRef.current||auxDragRef.current||subObjectDragRef.current.active||subObjectDragRef.current.edit||pointsOnRef.current||
         faceMask.current||previewGroupRef.current?.children.length||previewFrame.current!==null);
       const height=layoutRef.current==="4view"?paneRectForPreset(preset,mount.clientWidth||1,mount.clientHeight||1).height:mount.clientHeight||1;
-      if(display)display.renderBodies(draw,editing?undefined:{camera,viewportHeightPx:height,quality:gfxQualityRef.current});else draw();
+      // A conservative occlusion receipt is only for an idle shaded pane.
+      // Explicit selection and editing/section/ghost modes retain full draw authority.
+      const occlusionReady=!!display&&gfxQualityRef.current.lodEnabled&&displayModeRef.current==="shaded"&&
+        !editing&&!orbitingRef.current&&!turntableRef.current&&pointerOwner.mode==="idle"&&!downInfoRef.current&&
+        !selectedRef.current.length&&!selectedCurveRef.current.length&&!exactUi.current.exactGumballSelectionV2?.selection.targets.length&&
+        !subObjectRef.current&&!subObjectDragRef.current.copy&&!clippingPlaneRef.current?.enabled&&
+        !clippingSectionsRef.current?.some(section=>section.enabled);
+      if(!occlusionReady)nativeOcclusion.invalidate();
+      let sampled=false;
+      if(display)display.renderBodies(draw,editing?undefined:{camera,viewportHeightPx:height,quality:gfxQualityRef.current},
+        occlusionReady?(pairs,submit)=>{sampled=true;return nativeOcclusion.render({renderer,scene,camera,enabled:true},pairs,submit);}:undefined);
+      else draw();
+      if(occlusionReady&&!sampled)nativeOcclusion.invalidate();
     });
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
@@ -444,7 +459,9 @@ export function startViewportFrames(
     };
     loop();
     return {
-      stop() { cancelAnimationFrame(raf); unbindGumballFrames(); cameraGuide.dispose(); renderer.domElement.removeEventListener("webglcontextrestored",nativeSun.invalidate); },
+      stop() { cancelAnimationFrame(raf); unbindGumballFrames(); cameraGuide.dispose(); renderer.domElement.removeEventListener("webglcontextrestored",nativeSun.invalidate);
+        renderer.domElement.removeEventListener("webglcontextlost",nativeOcclusion.invalidate);
+        renderer.domElement.removeEventListener("webglcontextrestored",nativeOcclusion.invalidate);nativeOcclusion.dispose(); },
       removeFocusListeners,
     };
   }

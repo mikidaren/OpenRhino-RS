@@ -192,3 +192,20 @@ it("refits precisely changed native ids across 10000 bodies and never prepares u
     expect(probe(edited,1_000_003+.2,.1)?.pick).toMatchObject({bodyId:"new-native-body",revision:3});
   }finally{get.mockRestore();upsert.mockRestore();remove.mockRestore();invalidate.mockRestore();clone.mockRestore();display.dispose();}
 });
+
+
+it("never offers a selected native tile to the occlusion proof while its actual draw remains",()=>{
+  const view=frame(200),display=new KernelReadDisplay();display.sync(undefined,view);
+  const sourceIds=["body-0","body-1"].map(id=>display.renderSurface(id)!.uuid);
+  const selected=["body-0","body-1"].map(bodyId=>({bodyId,documentId:view.documentId,revision:view.revision,kind:"face" as const,id:"face"}));
+  display.setExactSelectionV2(view,selected[0],{bodies:selected,curves:[]},"body");
+  let offered:readonly THREE.Object3D[]=[];
+  const actual=display.renderBodies(()=>meshes(display.group),undefined,(pairs,draw)=>{
+    offered=pairs.map(pair=>pair.surface);return draw();
+  });
+  expect(actual.some(m=>sourceIds.every(id=>(m.userData.exactBodyBatchSources as string[]|undefined)?.includes(id)))).toBe(true);
+  expect(offered.length).toBeGreaterThan(0);
+  expect(offered.some(m=>sourceIds.some(id=>(m.userData.exactBodyBatchSources as string[]|undefined)?.includes(id)))).toBe(false);
+  expect(sourceIds.every(id=>display.group.children.some(root=>root.children.some(child=>child.uuid===id)))).toBe(true);
+  display.dispose();
+});
