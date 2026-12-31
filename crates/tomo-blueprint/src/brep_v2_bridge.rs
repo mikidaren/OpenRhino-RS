@@ -134,7 +134,8 @@ struct Resolution<'g> {
     curve_running: bool,
     curve_pending: Option<(String,String)>,
     curve_path: HashSet<String>,
-    curve_ready: HashMap<(String,String), Option<native_curve::NativeCurves>>,
+    curve_ready: HashMap<(String,String), Option<native_curve::CurveValue>>,
+    curve_arena: native_curve::CurveArena,
     visiting: HashSet<String>,
     numeric_ready: HashSet<String>,
     numeric_running: bool,
@@ -1354,6 +1355,7 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         curve_pending: None,
         curve_path: HashSet::new(),
         curve_ready: HashMap::new(),
+        curve_arena: native_curve::CurveArena::default(),
         engine,
         visiting: HashSet::new(),
         numeric_ready: HashSet::new(),
@@ -2533,6 +2535,91 @@ mod tests {
             ("start", PinValue::Vec3(Vec3::new(0., y, 0.))),
             ("end", PinValue::Vec3(Vec3::new(6., y, 0.))),
         ])
+    }
+
+    #[test]
+    fn exact_curve_collection_257_previews_and_lofts_every_authored_section() {
+        use tomo_nurbs::brep::v2::command::KernelEntityV2;
+        let mut g = graph(vec![node("roof", "nurbs.loft", &[])], vec![]);
+        let mut native_sections = Vec::new();
+        for i in 0..257 {
+            let c = format!("curve-{i}");
+            let l = format!("list-{i}");
+            g.nodes.push(section_line(&c, i as f64));
+            native_sections.push(tomo_nurbs::NurbsCurve::line(
+                Vec3::new(0., i as f64, 0.), Vec3::new(6., i as f64, 0.),
+            ));
+            g.nodes.push(node(&l, "list.collect_curves", &[]));
+            if i > 0 {
+                g.wires.push(wire(&format!("list-{}", i-1), "curves", &l, "list_a"));
+            }
+            g.wires.push(wire(&c, "curve", &l, "c0"));
+        }
+        g.wires.push(wire("list-256", "curves", "roof", "curves"));
+        let p = evaluate_exact_preview_batch(&g, &[ExactOutputPin {
+            node: "list-256".into(), port: "curves".into(), body: id("curves"),
+        }]).unwrap();
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        assert!(p.bodies.is_empty());
+        let ExactPreviewVisualValue::Curves(curves) = &p.visuals[0].value else {
+            panic!("expected exact native curve list");
+        };
+        assert_eq!(curves.len(), 257);
+        for (i, curve) in curves.iter().enumerate() {
+            let expected = KernelEntityV2::Curve {
+                id: EntityIdV2(format!("curves:curve:{i}")),
+                curve: Curve3D::Line {
+                    start: Vec3::new(0., i as f64, 0.), end: Vec3::new(6., i as f64, 0.),
+                },
+            };
+            assert_eq!(*curve, expected);
+        }
+        let expected = sweep_extrude::create_loft(id("roof"), &native_sections, 1e-9).unwrap();
+        let actual = evaluate_exact_node(&g, "roof", id("roof")).unwrap();
+        assert_eq!(actual, expected);
+        validate::validate(&actual, 1e-9).unwrap();
+    }
+
+    #[test]
+    fn exact_curve_collection_repeated_shared_paths_preserve_all_occurrences() {
+        use tomo_nurbs::brep::v2::command::KernelEntityV2;
+        let mut g = graph(vec![
+            section_line("a", 0.), section_line("b", 1.),
+            node("base", "list.collect_curves_dynamic", &[]),
+        ], vec![
+            wire("b", "curve", "base", "c7"),
+            wire("a", "curve", "base", "c0"),
+        ]);
+        let mut previous = "base".to_owned();
+        for i in 0..10 {
+            let current = format!("repeat-{i}");
+            g.nodes.push(node(&current, "list.collect_curves", &[]));
+            g.wires.push(wire(&previous, "curves", &current, "list_b"));
+            g.wires.push(wire(&previous, "curves", &current, "list_a"));
+            previous = current;
+        }
+        let p = evaluate_exact_preview_batch(&g, &[ExactOutputPin {
+            node: previous.clone(), port: "curves".into(), body: id("repeat"),
+        }]).unwrap();
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        let ExactPreviewVisualValue::Curves(curves) = &p.visuals[0].value else {
+            panic!("expected repeated native curve list");
+        };
+        assert_eq!(curves.len(), 2048);
+        for (i, curve) in curves.iter().enumerate() {
+            let y = (i % 2) as f64;
+            assert_eq!(*curve, KernelEntityV2::Curve {
+                id: EntityIdV2(format!("repeat:curve:{i}")),
+                curve: Curve3D::Line {start: Vec3::new(0.,y,0.), end: Vec3::new(6.,y,0.)},
+            });
+        }
+        // Genuine cycle through an otherwise shared native collector.
+        g.wires.push(wire(&previous, "curves", "base", "list_a"));
+        let p = evaluate_exact_preview_batch(&g, &[ExactOutputPin {
+            node: previous, port: "curves".into(), body: id("cycle"),
+        }]).unwrap();
+        assert!(p.visuals.is_empty());
+        assert!(p.diagnostics[0].message.contains("cyclic native curve graph"));
     }
 
     #[test]
