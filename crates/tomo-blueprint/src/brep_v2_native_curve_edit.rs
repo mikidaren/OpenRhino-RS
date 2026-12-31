@@ -5,7 +5,7 @@ use super::native_curve::{resolve_inner, NativeCurves};
 use tomo_nurbs::brep::v2::command::{EntityIdV2, KernelCurveEditV2, KernelEntityV2, KernelLocalPlaneV2};
 
 pub(super) fn kind(kind: &str) -> bool {
-    matches!(kind, "curve.join_native" | "curve.offset_native")
+    matches!(kind, "curve.join_native" | "curve.offset_native" | "nurbs.rebuild_curve" | "curve.sub_curve")
 }
 
 fn chart(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<KernelLocalPlaneV2> {
@@ -44,7 +44,76 @@ fn output(temp: &KernelSessionV2, id: &EntityIdV2) -> Result<Curve3D> {
     }
 }
 
+fn rebuild(r:&mut Resolution<'_>,n:&NodeInstance,path:&mut HashSet<String>)->Result<NativeCurves>{
+    let source=source(r,n,"curve",path)?;
+    let count=r.input(n,"ctrl_count",PinType::Int)?.as_i64().ok_or_else(||bad(&n.id,"expected control count"))?.clamp(2,1024) as usize;
+    let degree=r.input(n,"degree",PinType::Int)?.as_i64().ok_or_else(||bad(&n.id,"expected degree"))?.clamp(1,7) as usize;
+    // Preserve the established node's count/degree relationship. The actual
+    // native command has the same open interpolation algorithm, rather than
+    // refitting a tessellated display polyline.
+    let degree=degree.min(count-1);
+    if source.curves.is_empty(){return Ok(source);}
+    let originals=source.curves;
+    let (mut temp,ids)=imported(originals.clone())?;
+    let open_ids=ids.iter().zip(&originals).filter_map(|(id,c)|(!super::native_curve::is_closed(c)).then_some(id.clone())).collect::<Vec<_>>();
+    if !open_ids.is_empty(){
+        temp.execute(KernelCommandV2::CurveEdit{edits:vec![KernelCurveEditV2::RebuildCurves{sources:open_ids,count,degree}]})?;
+    }
+    let curves=ids.iter().zip(originals).map(|(id,curve)|{
+        if !super::native_curve::is_closed(&curve){return output(&temp,id);}
+        // The existing Blueprint node has a periodic closed-curve rebuild
+        // contract. Native CAD's newer clamped seam fit is intentionally not
+        // substituted for that different operation on saved closed graphs.
+        let closed=match curve {
+            Curve3D::Circle{frame,radius}=>tomo_nurbs::NurbsCurve::circle_on_plane(frame,radius).map_err(|e|bad(&n.id,e.to_string()))?,
+            Curve3D::NurbsCurve{curve}=>curve,
+            _=>return Err(bad(&n.id,"expected a native closed circle or NURBS curve")),
+        };
+        let fit=tomo_nurbs::nurbs_rebuild_curve(&closed,degree,count).map_err(|e|bad(&n.id,e.to_string()))?;
+        Ok(Curve3D::NurbsCurve{curve:fit})
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(NativeCurves{curves,matched:source.matched})
+}
+fn trim_chart(frame:Plane)->KernelLocalPlaneV2{
+    KernelLocalPlaneV2{origin:frame.origin,x_axis:frame.x_axis,y_axis:frame.y_axis,normal:frame.normal}
+}
+fn subcurve_one(n:&NodeInstance,curve:Curve3D,t0:f64,t1:f64)->Result<Curve3D>{
+    // Native NURBS restriction performs exact homogeneous knot insertion in
+    // its original spatial parameter domain. The planar CAD trim command is
+    // not appropriate for a general spatial spline or periodic source.
+    let (chart,lo,hi)=match &curve {
+        Curve3D::NurbsCurve{curve}=>{
+            let (a,b)=curve.domain();
+            let (from,to)=(if t0==0.{a}else{a+(b-a)*t0},if t1==1.{b}else{a+(b-a)*t1});
+            return Ok(Curve3D::NurbsCurve{curve:curve.subcurve(from,to).map_err(|e|bad(&n.id,e.to_string()))?});
+        }
+        Curve3D::Line{start,end}=>{
+            let axis=(*end-*start).normalize();
+            let seed=if axis.z.abs()<0.9{Vec3::unit_z()}else{Vec3::unit_x()};
+            let normal=axis.cross(seed).normalize();
+            (trim_chart(Plane{origin:*start,x_axis:axis,y_axis:normal.cross(axis),normal}),0.,1.)
+        }
+        Curve3D::Circle{frame,..}=>(trim_chart(*frame),0.,std::f64::consts::TAU),
+        Curve3D::Arc{frame,angles,..}=>(trim_chart(*frame),angles.min,angles.max),
+        _=>return Err(bad(&n.id,"expected a native line, arc, circle or NURBS curve")),
+    };
+    let (from,to)=(if t0==0.{lo}else{lo+(hi-lo)*t0},if t1==1.{hi}else{lo+(hi-lo)*t1});
+    let (mut temp,ids)=imported(vec![curve])?;
+    temp.execute(KernelCommandV2::CurveEdit{edits:vec![KernelCurveEditV2::Trim2d{curve:ids[0].clone(),chart,from,to}]})?;
+    output(&temp,&ids[0])
+}
+fn subcurve(r:&mut Resolution<'_>,n:&NodeInstance,path:&mut HashSet<String>)->Result<NativeCurves>{
+    let source=source(r,n,"curve",path)?;
+    let t0=r.finite_scalar(n,"t0")?;
+    let t1=r.finite_scalar(n,"t1")?;
+    if !(0.<=t0&&t0<t1&&t1<=1.){return Err(bad(&n.id,"Sub Curve needs 0 ≤ t0 < t1 ≤ 1"));}
+    let curves=source.curves.into_iter().map(|curve|subcurve_one(n,curve,t0,t1)).collect::<Result<Vec<_>>>()?;
+    Ok(NativeCurves{curves,matched:source.matched})
+}
+
 pub(super) fn resolve(r: &mut Resolution<'_>, n: &NodeInstance, path: &mut HashSet<String>) -> Result<NativeCurves> {
+    if n.kind=="nurbs.rebuild_curve"{return rebuild(r,n,path);}
+    if n.kind=="curve.sub_curve"{return subcurve(r,n,path);}
     let chart = chart(r, n)?;
     if n.kind == "curve.join_native" {
         let source = source(r, n, "curves", path)?;
