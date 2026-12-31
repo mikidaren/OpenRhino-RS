@@ -1,4 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
+import {localizeCommandText} from "../components/commandLineLocale";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {KernelCurveRenderCacheV2} from "./kernelReadProjectionV2";
 import {createExactSurfacePickToolV2,createSweepPresentationGuardV2} from "./exactSurfacePickToolV2";
@@ -31,16 +32,22 @@ describe("exact surface picking",()=>{
   }
   it.each([1,2])("Sweep%s orders roles, freezes only on Enter, requires explicit confirmation and a painted native result",async(n)=>{
     const f=sweepFixture();f.tool.start(n===1?"Sweep1":"Sweep2","","m");
-    expect(f.mode()!.prompt).toContain("rail");f.hit("r1");if(n===2)f.hit("r2");f.hit("s");
-    expect(f.prepare).not.toHaveBeenCalled();expect(f.mode()!.prompt).toContain("Enter");
+    expect(f.mode()!.prompt).toContain("rail");expect(localizeCommandText("zh-CN",f.mode()!.prompt)).toContain("轨道曲线");
+    f.hit("r1");if(n===2){expect(localizeCommandText("zh-CN",f.mode()!.prompt)).toContain("第二条轨道曲线");f.hit("r2");}
+    expect(localizeCommandText("zh-CN",f.mode()!.prompt)).toContain("开放截面曲线");f.hit("s");
+    expect(f.prepare).not.toHaveBeenCalled();expect(f.mode()!.prompt).toContain("Enter");expect(localizeCommandText("zh-CN",f.mode()!.prompt)).toContain("预览原生扫掠");
     f.mode()!.exactDocumentText!("");await flush();
     expect(f.prepare).toHaveBeenCalledWith(lease,n===1?{type:"sweep1",bodyId:"out",rail:"r1",profile:"s"}:
       {type:"sweep2",bodyId:"out",railA:"r1",railB:"r2",profile:"s"});
     expect(f.sweepDraft).toHaveBeenCalledOnce();const review=f.mode()!.exactCurveConstruction!;
+    expect(localizeCommandText("zh-CN",f.mode()!.prompt)).toContain("检查原生扫掠曲面及方向箭头");
+    expect(localizeCommandText("zh-CN",f.mode()!.prompt)).toContain("截面 s");
+    expect(localizeCommandText("en",f.mode()!.prompt)).toBe(f.mode()!.prompt);
     expect(review.preview([0,0,0])?.markers.length).toBe(n+1);
     review.text("Confirm");review.text("Roadlike");review.text("");expect(f.commit).not.toHaveBeenCalled();
     f.paint();review.text("Confirm");review.text("Confirm");await flush();expect(f.commit).toHaveBeenCalledOnce();
     expect(f.execute).not.toHaveBeenCalled();expect(f.cancel).not.toHaveBeenCalled();expect(f.mode()).toBeNull();
+    const [kind,message]=f.report.mock.lastCall!;expect(kind).toBe("result");expect(localizeCommandText("zh-CN",message)).toContain("已生成一个精确扫掠曲面");
   });
   it.each(["released","unconfirmed","superseded"] as const)("waits before prepare and rechecks the command after ordered flight: %s",async outcome=>{
     let release!:(ok:boolean)=>void;
