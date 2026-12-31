@@ -89,28 +89,14 @@ pub(super) fn evaluate(
 pub(super) fn circular_pipe(
     r: &mut Resolution<'_>,
     n: &NodeInstance,
-    source: &NodeInstance,
+    rail: &Curve3D,
     id: &BodyId,
 ) -> Result<Option<BrepBodyV2>> {
-    let frame = match source.kind.as_str() {
-        "curve.circle" => Plane {
-            origin: r.point(source, "center")?,
-            ..Plane::xy()
-        },
-        "curve.circle_plane" => *r
-            .input(source, "plane", PinType::Plane)?
-            .as_plane()
-            .ok_or_else(|| bad(&source.id, "Pipe expects a valid circle plane"))?,
-        _ => return Ok(None),
-    };
-    let rail = Curve3D::Circle {
-        frame,
-        radius: r.dim(source, "radius")?,
-    };
+    if !matches!(rail,Curve3D::Circle{..}) {return Ok(None);}
     let radius = r.dim(n, "radius")?;
     Ok(Some(create_pipe_along_curve(
         id.clone(),
-        &rail,
+        rail,
         radius,
         radius,
         PipeCapV2::Flat,

@@ -231,9 +231,9 @@ describe("7 Official Plugins & PluginRegistry", () => {
   });
 });
 
-describe("332 unique catalog kinds and urban node output contracts", () => {
-  it("buildCatalog().length === 332", () => expect(buildCatalog().length).toBe(332));
-  it("unique catalog kinds === 332", () => expect(new Set(buildCatalog().map((s) => s.kind)).size).toBe(332));
+describe("334 unique catalog kinds and urban node output contracts", () => {
+  it("buildCatalog().length === 334", () => expect(buildCatalog().length).toBe(334));
+  it("unique catalog kinds === 334", () => expect(new Set(buildCatalog().map((s) => s.kind)).size).toBe(334));
   it("does not include the removed freecad.sync node", () => expect(buildCatalog().map((s) => s.kind)).not.toContain("freecad.sync"));
   it("all 4 kinds are in the catalog", () => {
     const kinds = new Set(buildCatalog().map((s) => s.kind));
