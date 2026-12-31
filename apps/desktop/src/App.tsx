@@ -78,7 +78,7 @@ import { needsFeatureArgsV2 } from "./app/workbenchFeaturePickerV2";
 import { workbenchStepExportV2 } from "./app/workbenchExportOptionsV2";
 import type { ConfirmedExactNewV2 } from "./app/projectIngress";
 import { createExchangeExport } from "./app/projectExchangeExport";
-import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers,workspaceLayerObjectCounts } from "./app/workspaceLayers";
+import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers,useNativeCurrentLayerV2,workspaceLayerObjectCounts } from "./app/workspaceLayers";
 import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave } from "./app/projectPersistence";
 import { useLocalProjectAutosave } from "./app/localProjectAutosave";
@@ -5229,7 +5229,7 @@ export default function App() {
         : "Polyline OnFace: current layer changed. No outline added. Reselect the wall face to restart.");
     }
   };
-
+  useNativeCurrentLayerV2(documentStore.session,readV2,layers,activeLayer,selectActiveLayer);
   // Prepare only on right-click. Never retarget a menu to a later selection or document.
   const layerMoveBusy = contextBusy || !!(transientMesh || cadImportModalState || mmbOpen || pickingGuard);
   const layerMoveBusyRef = useRef(layerMoveBusy);

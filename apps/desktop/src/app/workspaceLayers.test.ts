@@ -3,7 +3,7 @@ import { workspaceTemplateLayers } from "./constants";
 import { expect, it, vi } from "vitest";
 import { makeBox } from "../core/geometry/meshBuilders";
 import type { CurveData } from "../types/blueprint";
-import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers, quickWorkspaceLayers, workspaceLayerObjectCounts } from "./workspaceLayers";
+import { collectWorkspaceLayers, createLayerPanelActions, inspectWorkspaceLayers, quickWorkspaceLayers, reconcileNativeCurrentLayerV2, workspaceLayerObjectCounts } from "./workspaceLayers";
 
 const model = () => {
   const mesh = {...makeBox(2,3,4,{x:0,y:0,z:0}),id:"mesh",layer:"Frame"};
@@ -110,4 +110,32 @@ it("counts exact v2 bodies, curves, and points on Default when no native documen
   const readyGraph={documentGraph:{status:"ready",layers:[{id:"l1",name:"Default",color:[12,34,56],visible:true,locked:false}],objects:[{id:"o1",entityId:"b1",layer:"l1",owner:{kind:"model"}}],instances:[]},caches:[{bodyId:"b1"}],curveCaches:[],pointCaches:[]} as unknown as Parameters<typeof workspaceLayerObjectCounts>[1];
   const withGraph=collectWorkspaceLayers([{name:"Default",color:[12,34,56]}],[],[],readyGraph);
   expect(workspaceLayerObjectCounts(withGraph,readyGraph)).toEqual({Default:1});
+});
+
+it("reconciles only a vanished native-only current layer at the next revision, keeping a writable native destination",()=>{
+  const shell=model().scene.layers;
+  const layer=(id:string,name:string,extra:Record<string,unknown>={})=>({id,name,parent:null,color:[66,77,88],visible:true,locked:false,...extra});
+  const existing=layer("existing","Envelope");
+  const added=layer("added","QA-Empty");
+  const blocked=layer("blocked","Blocked",{locked:true});
+  const child=layer("child","Blocked-child",{parent:"blocked"});
+  const view=(revision:number,layers:unknown[],documentId="doc")=>({documentId,revision,caches:[],documentGraph:{status:"ready",layers,objects:[],instances:[]}} as unknown as NonNullable<Parameters<typeof reconcileNativeCurrentLayerV2>[0]>);
+  const prior=view(12,[blocked,child,existing,added]),undone=view(13,[blocked,child,existing]),redo=view(14,[blocked,child,existing,added]);
+  expect(reconcileNativeCurrentLayerV2(prior,undone,shell,"QA-Empty")).toBe("Envelope");
+  expect(reconcileNativeCurrentLayerV2(prior,undone,shell,"Envelope")).toBeUndefined();
+  expect(reconcileNativeCurrentLayerV2(undone,redo,shell,"Envelope")).toBeUndefined();
+  expect(reconcileNativeCurrentLayerV2(prior,undone,shell,"Frame")).toBeUndefined();
+  expect(reconcileNativeCurrentLayerV2(prior,undone,shell,"Ghost")).toBeUndefined();
+  expect(reconcileNativeCurrentLayerV2(prior,view(13,[existing],"other"),shell,"QA-Empty")).toBeUndefined();
+  expect(reconcileNativeCurrentLayerV2(prior,view(12,[existing]),shell,"QA-Empty")).toBeUndefined();
+  expect(reconcileNativeCurrentLayerV2(prior,{...undone,documentGraph:undefined},shell,"QA-Empty")).toBe("Default");
+  expect(reconcileNativeCurrentLayerV2(prior,view(13,[blocked,child]),shell,"QA-Empty")).toBe("Default");
+  // Different parent layers may have identically named children. In a
+  // drawing where all remaining layers are protected, choose a real unique
+  // native label, never the first (ambiguous) displayed row.
+  const north=layer("north","North",{locked:true}),south=layer("south","South",{locked:true});
+  const twins=[layer("north-common","Common",{parent:"north"}),layer("south-common","Common",{parent:"south"}),north,south];
+  const protectedShell=shell.map(row=>({...row,layerLocked:{meshIds:[],curveIds:[]}}));
+  expect(reconcileNativeCurrentLayerV2(view(12,[...twins,added]),view(13,twins),protectedShell,"QA-Empty")).toBe("North");
+  expect(reconcileNativeCurrentLayerV2(view(12,[...twins,added]),view(13,twins),shell,"QA-Empty")).toBe("Default");
 });
