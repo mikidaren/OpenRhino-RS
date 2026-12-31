@@ -1,3 +1,4 @@
+import type {KernelSessionProjectSourceV2} from "./kernelSessionProjectHostV2";
 import {exactProjectInventoryV2} from "./exactProjectInventoryV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type { Tomo3DProjectState, Tomo3DProjectFile } from "../core/projectIO";
@@ -128,7 +129,7 @@ type OpenPort = {
   blankLayoutSheet:DocSnapshot["layoutSheet"];
   confirm:(message:string)=>boolean; lang:string; log:FileNotice; setStatus:(status:string)=>void;
   publish:(patch:Partial<DocSnapshot>,cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean;managedPrior?:KernelReadProjectionV2},confirmedNew?:ConfirmedExactNewV2)=>boolean;
-  adoptV2:(raw:string,current:()=>boolean,publish:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>;
+  adoptV2:(raw:KernelSessionProjectSourceV2,current:()=>boolean,publish:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>;
   setPendingCold:(opened:ColdKernelOpen|undefined)=>void;
   resetBeforeLegacyPublish:(p:Tomo3DProjectFile)=>void;
   afterPublish:(p:Tomo3DProjectFile,ctx:{ticket:OpenTicket;creating:boolean;example:boolean;sourceName?:string;focusImage?:ReferenceImage})=>

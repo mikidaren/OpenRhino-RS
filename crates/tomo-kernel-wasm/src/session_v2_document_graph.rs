@@ -79,7 +79,9 @@ fn document_graph_display_impl(graph: &DocumentGraphV2, tolerance: f64, agent_re
                     items=items.saturating_add(view["display"][key].as_array().map_or(0, Vec::len));
                 }
                 if !agent_review && items > ordinary_display_budget { return budget(); }
-                definitions.push(json!({"objectId":object.id,"definitionId":definition_id,"view":view}));
+                let mut row=json!({"objectId":object.id,"definitionId":definition_id});
+                row["view"]=view;
+                definitions.push(row);
                 entity_id
             }
         };
@@ -89,13 +91,15 @@ fn document_graph_display_impl(graph: &DocumentGraphV2, tolerance: f64, agent_re
             "entityId":entity_id,
         }));
     }
-    json!({
+    let mut result=json!({
         "status":"ready","unitSystem":graph.unit_system,
         "metresPerUnit":graph.metres_per_unit,"sourceOmissions":graph.source_omissions,
         "layers":graph.layers,"materials":graph.materials,"groups":graph.groups,
-        "definitions":graph.definitions,"objects":objects,"instances":graph.instances,
-        "definitionViews":definitions,
-    })
+        "definitions":graph.definitions,"instances":graph.instances,
+    });
+    result["objects"]=Value::Array(objects);
+    result["definitionViews"]=Value::Array(definitions);
+    result
 }
 #[cfg(test)]
 mod tests {

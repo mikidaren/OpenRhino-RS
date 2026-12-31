@@ -1,3 +1,4 @@
+import type {KernelSessionProjectSourceV2} from "./kernelSessionProjectHostV2";
 import {installIfcProjectSources,projectIfcSources} from "../bim/projectSources";
 import {viewportInteractionProfile} from "../rhino/interactionPreference";
 import {registerNativeSubdQualityV2} from "./nativeSubdQualityV2";
@@ -181,7 +182,7 @@ export function createExactAppSessionV2(
     if (opened.kind==="rejected" && active()===next) {owner=undefined;retire(next);}
   }
   async function adopt(
-    source:string|{managedProject:string}|EngineeringStageSource, stillCurrent:()=>boolean, install:(candidate:ColdKernelOpenV2, lease:ExactAuthoringLeaseV2)=>boolean,
+    source:KernelSessionProjectSourceV2|{managedProject:string}|EngineeringStageSource, stillCurrent:()=>boolean, install:(candidate:ColdKernelOpenV2, lease:ExactAuthoringLeaseV2)=>boolean,
   ) {
     const engineering=typeof source!=="string"&&"kind" in source&&source.kind==="engineeringStage"?source:undefined;
     if(engineering&&!native)throw Error("Engineering requires native desktop.");
@@ -191,13 +192,13 @@ export function createExactAppSessionV2(
     const port=async (input:string) => {
       const result=await client.send(input);
       if (result.kind!=="reply") throw Error(result.code);
-      return result.output;
+      return result;
     };
     const result=await controller.stageOpen(
       async ()=>{
         const {stageColdKernelV2,stageManagedKernelV2}=await import("./kernelSessionProjectHostV2");
         const options={documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent};
-        if(typeof source==="string")return stageColdKernelV2(source,port,options);
+        if(typeof source==="string"||"kind" in source&&source.kind==="session")return stageColdKernelV2(source,port,options);
         if(!native||!client.stageManaged)throw Error("Requires the desktop native kernel.");
         return stageManagedKernelV2(source.managedProject,port,options,client.stageManaged);
       },
@@ -259,7 +260,7 @@ export function createExactAppSessionV2(
       if(!stillCurrent())throw Error("Local exact snapshot expired.");
       const reply=await read(input,signal);
       if(reply.kind!=="reply")throw Error(reply.code);
-      return reply.output;
+      return reply;
     },lease,()=>nativeLayerMetadataV2(readMetadata(),store.getKernelReadProjectionV2(),lease),stillCurrent,()=>store.getKernelReadProjectionV2(),()=>projectIfcSources(saved));
     if(!result.current())return;
     return saved.controller.canSave() ? result.text : defer();

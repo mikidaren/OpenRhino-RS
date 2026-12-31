@@ -1,3 +1,4 @@
+import {readKernelSessionReplyV2} from "../api/kernelSessionReplyV2";
 import { describe, expect, it } from "vitest";
 import { createExactAuthoringV2, type ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
 import type { KernelSessionV2TransportReceipt } from "../api/kernelSessionV2";
@@ -174,7 +175,7 @@ describe("v2 recovered authority paths",()=>{
       expect(current()).toBe(true);
       const input=JSON.stringify({protocolVersion:2,op:"checkpoint",...lease,revision:undefined,expectedRevision:lease.revision});
       const raw=await port(input);
-      expect(JSON.parse(raw).result.archive).toBe("opaque-rust-archive");
+      expect(readKernelSessionReplyV2(raw).result.archive).toBe("opaque-rust-archive");
       return {text:"framed project",current};
     });
     expect(c.canSave()).toBe(false);
