@@ -21,6 +21,8 @@ pub(super) fn physics_node(kind: &str) -> bool {
         kind,
         "physics.anchor"
             | "physics.spring"
+            | "physics.clamp_length"
+            | "physics.equalize_lengths"
             | "physics.load"
             | "physics.angle"
             | "physics.planarize"
@@ -189,6 +191,44 @@ impl Evaluator<'_> {
                     })
                     .collect()
             }
+            "physics.clamp_length" | "physics.equalize_lengths" => {
+                let a = self.physics_indices(node, "a")?;
+                let b = self.physics_indices(node, "b")?;
+                match_count("b", a.len(), b.len())?;
+                let stiffness = self.physics_stiffness(node)?;
+                if node.kind == "physics.clamp_length" {
+                    let min = rest_values(
+                        self.physics_numbers(node, "min_lengths")?,
+                        a.len(),
+                        "min_lengths",
+                        0.,
+                        f64::MAX,
+                    )?;
+                    let max = rest_values(
+                        self.physics_numbers(node, "max_lengths")?,
+                        a.len(),
+                        "max_lengths",
+                        0.,
+                        f64::MAX,
+                    )?;
+                    a.into_iter()
+                        .zip(b)
+                        .zip(min)
+                        .zip(max)
+                        .map(|(((a, b), min_length), max_length)| Goal::ClampLength {
+                            particles: [a, b],
+                            min_length,
+                            max_length,
+                            stiffness,
+                        })
+                        .collect()
+                } else {
+                    vec![Goal::EqualizeLengths {
+                        edges: a.into_iter().zip(b).map(|(a, b)| [a, b]).collect(),
+                        stiffness,
+                    }]
+                }
+            }
             "physics.load" => {
                 let indices = self.physics_indices(node, "indices")?;
                 let force = self
@@ -344,6 +384,7 @@ impl Evaluator<'_> {
                 let mut sweep_work = points.len().saturating_add(goals.len());
                 for goal in &goals {
                     let extra = match goal {
+                        Goal::EqualizeLengths { edges, .. } => edges.len().saturating_mul(2),
                         Goal::Planarize { particles, .. } | Goal::OnPlane { particles, .. } => {
                             particles.len()
                         }

@@ -107,6 +107,7 @@ fn spec(
 
 mod foundation;
 mod vectors;
+mod point_trees;
 mod curves;
 mod solids;
 mod exact_nurbs;
@@ -128,6 +129,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
     // Construct bounded batches to preserve the Windows debug stack.
     let mut nodes = foundation::nodes();
     nodes.extend(vectors::nodes());
+    nodes.extend(point_trees::nodes());
     nodes.extend(curves::nodes());
     nodes.extend(solids::nodes());
     nodes.extend(exact_nurbs::nodes());

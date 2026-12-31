@@ -20,6 +20,7 @@ mod rhino_v9_nodes;
 mod solids;
 mod transforms;
 mod vectors;
+mod point_trees;
 
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::time::Instant;
@@ -630,6 +631,9 @@ impl<'a> Evaluator<'a> {
             return outputs;
         }
         if let Some(outputs) = self.compute_math_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_point_tree_node(node) {
             return outputs;
         }
         if let Some(outputs) = self.compute_vector_node(node) {

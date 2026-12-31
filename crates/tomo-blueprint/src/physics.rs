@@ -16,6 +16,16 @@ use contact_goals::{hinge, ContactSet};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PhysicsGoal {
+    ClampLength {
+        particles: [usize; 2],
+        min_length: Option<f64>,
+        max_length: Option<f64>,
+        stiffness: f64,
+    },
+    EqualizeLengths {
+        edges: Vec<[usize; 2]>,
+        stiffness: f64,
+    },
     OnPlane {
         particles: Vec<usize>,
         origin: Vec3,
@@ -119,6 +129,8 @@ enum Prepared<'a> {
     DirectionAngle([usize; 4], f64, f64),
     Hinge([usize; 4], f64, f64),
     Contact(ContactSet<'a>),
+    ClampLength([usize; 2], f64, f64, f64),
+    EqualizeLengths(&'a [[usize; 2]], f64),
 }
 
 fn finite(v: Vec3) -> bool {
@@ -303,6 +315,36 @@ fn prepare<'a>(
                 max_stiffness = max_stiffness.max(stiffness);
                 Prepared::Contact(ContactSet::new(particles, radii, stiffness).ok_or(invalid)?)
             }
+            PhysicsGoal::ClampLength {
+                particles: [a, b],
+                min_length,
+                max_length,
+                stiffness,
+            } if exists(a) && exists(b) && a != b && strength(stiffness) => {
+                if min_length
+                    .into_iter()
+                    .chain(max_length)
+                    .any(|x| !x.is_finite() || x < 0.)
+                {
+                    return Err(invalid);
+                }
+                let min = min_length.unwrap_or(0.);
+                let max = max_length.unwrap_or(f64::INFINITY);
+                if min > max {
+                    return Err(invalid);
+                }
+                max_stiffness = max_stiffness.max(stiffness);
+                Prepared::ClampLength([a, b], min, max, stiffness)
+            }
+            PhysicsGoal::EqualizeLengths {
+                ref edges,
+                stiffness,
+            } if edges.iter().all(|&[a, b]| exists(a) && exists(b) && a != b)
+                && strength(stiffness) =>
+            {
+                max_stiffness = max_stiffness.max(stiffness);
+                Prepared::EqualizeLengths(edges, stiffness)
+            }
             _ => return Err(invalid),
         };
         prepared.push(item);
@@ -418,6 +460,28 @@ impl State {
         }
     }
 
+    fn length_error(
+        &mut self,
+        [a, b]: [usize; 2],
+        length: f64,
+        delta: Vec3,
+        error: f64,
+        stiffness: f64,
+    ) {
+        self.max_distance = self.max_distance.max(error.abs());
+        self.energy += 0.5 * stiffness * error * error;
+        let n = if length > 0. {
+            unit(delta, length)
+        } else if a < b {
+            Vec3::unit_x()
+        } else {
+            -Vec3::unit_x()
+        };
+        let g = n * (stiffness * error);
+        self.add(a, -g);
+        self.add(b, g);
+    }
+
     fn evaluate(
         &mut self,
         points: &[Vec3],
@@ -493,6 +557,38 @@ impl State {
                     }
                 }
                 Prepared::Contact(set) => set.apply(points, self),
+                Prepared::ClampLength([a, b], min, max, stiffness) => {
+                    let delta = points[b] - points[a];
+                    let length = norm(delta);
+                    if !length.is_finite() {
+                        return None;
+                    }
+                    let error = length - length.clamp(min, max);
+                    if error != 0. {
+                        self.length_error([a, b], length, delta, error, stiffness);
+                    }
+                }
+                Prepared::EqualizeLengths(edges, stiffness) => {
+                    if edges.len() < 2 {
+                        continue;
+                    }
+                    // The target is the current collective mean, not the initial
+                    // mean. In differentiating the sum of squared deviations,
+                    // the contributions from the derivative of the mean cancel.
+                    let count = edges.len() as f64;
+                    let mean: f64 = edges
+                        .iter()
+                        .map(|&[a, b]| norm(points[b] - points[a]) / count)
+                        .sum();
+                    if !mean.is_finite() {
+                        return None;
+                    }
+                    for &[a, b] in edges {
+                        let delta = points[b] - points[a];
+                        let length = norm(delta);
+                        self.length_error([a, b], length, delta, length - mean, stiffness);
+                    }
+                }
                 Prepared::Planarize(ids, stiffness) => {
                     let (center, normal) = plane_fit(points, ids)?;
                     self.plane_error(points, ids, center, normal, stiffness);
