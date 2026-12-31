@@ -15,7 +15,27 @@ from playwright.sync_api import expect, sync_playwright
 expect.set_options(timeout=90000)
 
 OBSERVE = '''
-window.topologyReceipts=[];window.nativeCalls=[];
+window.topologyReceipts=[];window.nativeCalls=[];window.topologyLastRender=null;
+const events=window.__THREE_DEVTOOLS__=new EventTarget();
+events.addEventListener("observe",event=>{
+  const renderer=event.detail;if(!renderer.isWebGLRenderer)return;
+  const original=renderer.render.bind(renderer);
+  renderer.render=(scene,camera)=>{
+    const value=original(scene,camera);
+    if(scene.isScene&&camera.isPerspectiveCamera&&renderer.domElement.closest(".viewport3d")&&renderer.getRenderTarget()===null){
+      const overlay=scene.getObjectByName("TomoBlueprintReadOnlyVisuals");
+      const state={overlay:Boolean(overlay),lines:0,faces:0,points:0,colors:[]};
+      overlay?.traverseVisible(o=>{
+        if(o.isLineSegments)state.lines++;
+        if(o.isMesh)state.faces++;
+        if(o.isPoints)state.points++;
+        if(o.material?.color)state.colors.push(o.material.color.getHex());
+      });
+      window.topologyLastRender=state;
+    }
+    return value;
+  };
+});
 const OriginalWorker=window.Worker;
 window.Worker=class extends OriginalWorker {
   constructor(url,opts){super(url,opts);
@@ -66,7 +86,7 @@ def save_graph(page):
 
 def pixels(canvas):
     image=Image.open(io.BytesIO(canvas.screenshot())).convert("RGB")
-    return sum(r>120 and r-max(g,b)>40 for r,g,b in image.getdata())
+    return sum((r>120 and r-max(g,b)>40) or (g>100 and g-max(r,b)>25) for r,g,b in image.getdata())
 
 
 def wait_pixels(page,canvas,reference=None,sign=1):
@@ -100,6 +120,7 @@ def run(browser,url,kind):
     page.add_init_script(OBSERVE)
     page.goto(url,wait_until="domcontentloaded")
     expect(page.locator(".pane--viewport canvas").first).to_be_visible()
+    print("Viewport ready",kind,flush=True)
     initial=save_project(page)
     assert initial["meshes"]==[] and initial["curves"]==[] and not initial.get("canonicalBodies")
     def node(id,kind,pos,params,visible):
@@ -121,6 +142,7 @@ def run(browser,url,kind):
     expect(root.get_by_title("显示所有分类",exact=True)).to_contain_text("328")
     root.get_by_role("button",name="关闭菜单",exact=True).click()
     root.get_by_role("button",name="全图缩放",exact=True).click()
+    print("Chinese catalog loaded 328",kind,flush=True)
     auto=root.locator(".bp-toolbar").get_by_role("switch",name="自动求值",exact=True)
     if auto.get_attribute("aria-checked")=="true": auto.click()
     live=page.get_by_role("button",name="实时 3D 预览",exact=True)
@@ -151,16 +173,18 @@ def run(browser,url,kind):
     wire("rot","geometry","parts","geometry")
     result=build('r.meshes.length===0&&r.blueprintVisuals?.filter(v=>v.node==="parts").length===3')
     all_edges=member(result,"parts","edge");all_faces=member(result,"parts","face")
+    print("Native deconstruct receipt ready",kind,flush=True)
     assert len(all_edges)==12 and len(all_faces)==6 and len(member(result,"parts","vertex"))==8
     original_ids={i["topologyId"] for i in all_faces if is_face} if is_face else {i["topologyId"] for i in all_edges}
     assert len(original_ids)==(6 if is_face else 12)
     eye("parts",False)
     elem("select").locator(".bp-node__title").hover()
-    tooltip=root.locator(".bp-component-help[role=tooltip]")
+    tooltip=page.locator(".bp-component-help[role=tooltip]")
     expect(tooltip).to_contain_text(local_title)
     expect(tooltip).to_have_attribute("data-stage","detail",timeout=5000)
     expect(tooltip).to_contain_text("从0编号")
     page.keyboard.press("Escape")
+    print("Chinese native reference hover verified",kind,flush=True)
     wire("parts",port,"select",port)
     wire("rot","geometry","edit","geometry")
     wire("select",port,"edit",port)
@@ -173,28 +197,38 @@ def run(browser,url,kind):
     # Selection must still preview despite an actual link into the native feature.
     result=build('r.meshes.length===0&&r.blueprintVisuals?.length===1&&r.blueprintVisuals[0].node==="select"')
     selected=member(result,"select",topology_kind)
+    print("Linked native selection receipt ready",kind,flush=True)
     selected_ids={i["topologyId"] for i in selected}
     assert selected_ids<=original_ids and len(selected_ids)==(1 if is_face else 4)
     if is_face: assert len(selected[0]["indices"])==6
     else: assert all(len(e["positions"])==2 and abs(math.dist(*e["positions"])-2)<1e-9 for e in selected)
     assert result["exactBlueprint"]["pins"]==[]
+    elem("select").locator(".bp-node__title").click()
     issue(page,"ZoomExtents")
     canvas=page.locator(".pane--viewport .viewport3d canvas").first
     expect(canvas).to_be_visible()
+    page.wait_for_function('''kind=>{const r=topologyLastRender;return r?.overlay===true&&r[kind]>0;}''',arg="faces" if is_face else "lines")
+    on_scene=page.evaluate("topologyLastRender")
     on=wait_pixels(page,canvas)
+    print("Reference overlay rendered",kind,on,on_scene,flush=True)
     eye("select",False)
     build('r.meshes.length===0&&(r.blueprintVisuals?.length??0)===0')
+    page.wait_for_function("()=>topologyLastRender?.overlay===false")
     off=wait_pixels(page,canvas,on,-1)
+    print("Reference overlay removed",kind,off,flush=True)
     eye("select",True)
     result=build('r.meshes.length===0&&r.blueprintVisuals?.length===1')
     assert {x["topologyId"] for x in member(result,"select",topology_kind)}==selected_ids
+    page.wait_for_function("()=>topologyLastRender?.overlay===true")
     restored=wait_pixels(page,canvas,off,1)
+    print("Reference overlay restored",kind,restored,flush=True)
     eye("edit",True)
     result=build('r.meshes.length===1&&r.blueprintVisuals?.length===1&&r.exactBlueprint.pins.some(p=>p.node==="edit"&&p.status==="ready")')
     assert len(result["exactBlueprint"]["pins"])==1
     assert {x["topologyId"] for x in member(result,"select",topology_kind)}==selected_ids
     assert result["meshes"][0]["positions"] and result["meshes"][0]["indices"]
     # Actual linked reference IDs remain read-only; only the feature is a bake target.
+    print("Eye and feature preview verified",kind,flush=True)
     archive=save_graph(page)
     assert [(w["from_node"],w["from_pin"],w["to_node"],w["to_pin"]) for w in archive["wires"]]==[
         ("box","geometry","rot","geometry"),("rot","geometry","parts","geometry"),
@@ -216,7 +250,7 @@ def run(browser,url,kind):
     assert len(native_writes(page))==2 and native_writes(page)[1]["command"]=="undo"
     assert not errors,errors
     print(json.dumps({"kind":kind,"catalog":328,"wire_clicks":5,"original_edges":len(all_edges),"original_faces":len(all_faces),
-      "selected_ids":sorted(selected_ids),"highlight_pixels_on":on,"hidden":off,"restored":restored,
+      "selected_ids":sorted(selected_ids),"highlight_pixels_on":on,"hidden":off,"restored":restored,"actual_render_scene":on_scene,
       "meshes":1,"preview_cad_writes":0,"writes":native_writes(page),"undo_empty":True,"chinese_help":True},ensure_ascii=False),flush=True)
     page.close()
 
