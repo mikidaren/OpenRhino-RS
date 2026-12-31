@@ -103,6 +103,7 @@ pub(super) fn curve_output(kind: &str, port: &str) -> bool {
                 | "curve.polygon"
                 | "curve.polyline"
                 | "nurbs.curve_high_degree"
+                | "curve.catenary" | "curve.parabola" | "curve.hyperbola"
         )
 }
 fn plane(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Plane> {
@@ -125,6 +126,10 @@ fn polyline(n: &NodeInstance, points: &[Vec3]) -> Result<Curve3D> {
 }
 pub(super) fn curve(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Curve3D> {
     match n.kind.as_str() {
+        "curve.catenary" | "curve.parabola" | "curve.hyperbola" => {
+            let present = n.params.keys().cloned().chain(r.engine.incoming.keys().filter(|(id,_)| id == &n.id).map(|(_,p)|p.clone())).collect();
+            super::super::roof_curves::build(&n.kind,&present,|pin|r.input_value(n,pin).map_err(|e|e.to_string())).map_err(|e|bad(&n.id,e))
+        }
         "curve.line" => {
             let (start, end) = (r.point(n, "start")?, r.point(n, "end")?);
             if start == end {

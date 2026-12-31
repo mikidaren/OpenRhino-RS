@@ -2,7 +2,10 @@ import { parseModelLength } from "../measurement";
 
 // Blueprint values stay in metres regardless of the document display unit.
 export function isLengthField(kind: string, pin: string): boolean {
-  return (kind === "solid.box" && (pin === "width" || pin === "depth" || pin === "height"))
+  return (kind === "curve.catenary" && ["from","to","origin","end","sag","length"].includes(pin))
+    || (kind === "curve.parabola" && ["center","origin","span","height","length"].includes(pin))
+    || (kind === "curve.hyperbola" && ["center","a","b","radius","height"].includes(pin))
+    || (kind === "solid.box" && (pin === "width" || pin === "depth" || pin === "height"))
     || (kind === "curve.rectangle" && (pin === "width" || pin === "depth"))
     || (kind === "curve.circle" && pin === "radius")
     || (kind === "solid.extrude" && pin === "direction");

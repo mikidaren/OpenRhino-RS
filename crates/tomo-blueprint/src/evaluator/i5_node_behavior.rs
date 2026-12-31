@@ -328,8 +328,8 @@ fn actual_default_boolean_cycle_preserves_oriented_geometry() {
 fn node_curve_catenary() {
     verify(
         "curve.catenary",
-        2757,
-        0x1e8373496b00763f,
+        2763,
+        0xbca176246d006373,
         0xaaad3259eaa83ff1,
     );
 }
@@ -337,8 +337,8 @@ fn node_curve_catenary() {
 fn node_curve_parabola() {
     verify(
         "curve.parabola",
-        2774,
-        0x3f221282e77b317a,
+        2778,
+        0x254745d2eb80ca05,
         0xaaad3259eaa83ff1,
     );
 }
@@ -346,8 +346,8 @@ fn node_curve_parabola() {
 fn node_curve_hyperbola() {
     verify(
         "curve.hyperbola",
-        2804,
-        0x01b00b01ea073313,
+        2820,
+        0x998c995d35bfcee8,
         0xaaad3259eaa83ff1,
     );
 }

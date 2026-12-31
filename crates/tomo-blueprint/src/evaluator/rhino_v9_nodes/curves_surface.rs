@@ -1,45 +1,17 @@
 use super::*;
 impl<'a> Evaluator<'a> {
-    pub(super) fn v9_curve_catenary(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
-                let start = self.in_vec3(node, "origin");
-                let end = self.in_vec3(node, "end");
-                let length = positive_or(self.in_f64(node, "length"), 12.0);
-                let count = clamp_usize(self.in_i64(node, "count"), 2, 256);
-                match nurbs_catenary(start, end, length, count) {
-                    Ok(curve) => vec![out("curve", curve_geometry(&curve, 48))],
-                    Err(_) => {
-                        self.warn_v9(node, "catenary kernel rejected its inputs");
-                        vec![out("curve", empty_curve_value())]
-                    }
-                }
+    fn roof_curve(&mut self,node:&NodeInstance)->Vec<(String,PinValue)> {
+        let present=node.params.keys().cloned().chain(self.incoming.keys().filter(|(id,_)|id==&node.id).map(|(_,p)|p.clone())).collect();
+        match super::super::roof_curves::build(&node.kind,&present,|pin|Ok(self.resolve_input(node,pin))) {
+            Ok(tomo_nurbs::brep::v2::Curve3D::NurbsCurve{curve})=>vec![out("curve",curve_geometry(&curve,48))],
+            Ok(tomo_nurbs::brep::v2::Curve3D::Line{start,end})=>vec![out("curve",curve_geometry(&NurbsCurve::line(start,end),48))],
+            Ok(_) => vec![out("curve",empty_curve_value())],
+            Err(e)=>{self.warn_v9(node,&e);vec![out("curve",empty_curve_value())]}
+        }
     }
-    pub(super) fn v9_curve_parabola(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
-                let vertex = self.in_vec3(node, "origin");
-                let focus = self.in_vec3(node, "center");
-                let extent = positive_or(self.in_f64(node, "length"), 5.0);
-                let count = clamp_usize(self.in_i64(node, "count"), 2, 256);
-                match nurbs_parabola(vertex, focus, extent, count) {
-                    Ok(curve) => vec![out("curve", curve_geometry(&curve, 48))],
-                    Err(_) => {
-                        self.warn_v9(node, "parabola kernel rejected its inputs");
-                        vec![out("curve", empty_curve_value())]
-                    }
-                }
-    }
-    pub(super) fn v9_curve_hyperbola(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
-                let center = self.in_vec3(node, "center");
-                let a = positive_or(self.in_f64(node, "radius"), 3.0);
-                let b = positive_or(self.in_f64(node, "height"), 2.0);
-                let extent = positive_or(self.in_f64(node, "length"), 1.0);
-                let count = clamp_usize(self.in_i64(node, "count"), 2, 256);
-                match nurbs_hyperbola(center, a, b, extent, count) {
-                    Ok(curve) => vec![out("curve", curve_geometry(&curve, 48))],
-                    Err(_) => {
-                        self.warn_v9(node, "hyperbola kernel rejected its inputs");
-                        vec![out("curve", empty_curve_value())]
-                    }
-                }
-    }
+    pub(super) fn v9_curve_catenary(&mut self,node:&NodeInstance)->Vec<(String,PinValue)>{self.roof_curve(node)}
+    pub(super) fn v9_curve_parabola(&mut self,node:&NodeInstance)->Vec<(String,PinValue)>{self.roof_curve(node)}
+    pub(super) fn v9_curve_hyperbola(&mut self,node:&NodeInstance)->Vec<(String,PinValue)>{self.roof_curve(node)}
     pub(super) fn v9_curve_elmo_rebuild(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
                 let curve = self.in_nurbs(node, "curve");
                 let target = clamp_usize(self.in_i64(node, "count"), 2, 256);

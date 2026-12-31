@@ -2,6 +2,7 @@ import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { BlueprintHelpOverlay, blueprintHelpTrigger } from "./BlueprintHelpOverlay";
+import { roofCurveInputs, roofCurveMode, roofCurveModeChoices, roofCurveModeLabel } from "../core/blueprint/roofCurveModes";
 import { nativeTypedPortsCompatible } from "../core/blueprint/nativeTypedPorts";
 import { isNativeCurveCollectionKind, isNativeCurveTransformKind, supportedBlueprintVisualPorts } from "../core/blueprint/blueprintVisualPorts";
 import { blueprintPinLabel, blueprintPinTypeLabel } from "../core/blueprint/blueprintComponentHelp";
@@ -594,7 +595,7 @@ function nodeHeight(
 ): number {
   /* Q-23B: subtitle + parameter-capsule strip sits between header and body. */
   if (!spec) return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 44 + BODY_PAD_TOP;
-  const inputSum = spec.inputs.reduce(
+  const inputSum = roofCurveInputs(spec.inputs, node, connectedInputsByNodeId?.get(node.id)).reduce(
     (s, p) => s + inputRowHeight(node, p, pinConnected(connectedInputsByNodeId, node.id, p.id)),
     0,
   );
@@ -611,7 +612,7 @@ function inputAnchor(
 ): { x: number; y: number } {
   let y = node.position[1] + HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 11;
   if (spec) {
-    for (const p of spec.inputs) {
+    for (const p of roofCurveInputs(spec.inputs, node, connectedInputsByNodeId?.get(node.id))) {
       if (p.id === pinId) break;
       y += inputRowHeight(node, p, pinConnected(connectedInputsByNodeId, node.id, p.id));
     }
@@ -664,7 +665,7 @@ export function buildPinAnchorCache(
     const spec = specByKind.get(node.kind);
     if (!spec) continue;
     let y = node.position[1] + HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 11;
-    for (const p of spec.inputs) {
+    for (const p of roofCurveInputs(spec.inputs, node, connectedInputsByNodeId?.get(node.id))) {
       inputs.set(anchorCacheKey(node.id, p.id), { x: node.position[0] + 11, y });
       y += inputRowHeight(node, p, pinConnected(connectedInputsByNodeId, node.id, p.id));
     }
@@ -2801,6 +2802,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         );
       }
       case "String": {
+        const modes = pin.id === "mode" ? roofCurveModeChoices(node.kind) : [];
+        if (modes.length) return <select className="bp-text-input" aria-label={blueprintPinLabel(pin, language, node.kind)}
+          value={roofCurveMode(node,connectedInputsByNodeId.get(node.id))}
+          onPointerDown={stop} onKeyDown={stopViewportToolKeys}
+          onChange={e=>updateNodeParam(node.id,pin.id,{kind:"String",value:e.target.value})}>
+          <option value="" disabled>{roofCurveModeLabel("",language==="zh-CN")}</option>
+          {modes.map(mode=><option key={mode} value={mode}>{roofCurveModeLabel(mode,language==="zh-CN")}</option>)}
+        </select>;
         const cur = node.params[pin.id];
         const val = cur && cur.kind === "String" ? cur.value : pin.default_value?.kind === "String" ? pin.default_value.value : "";
         return (
@@ -3579,7 +3588,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   <div className="bp-node__cols">
                     <div className="bp-node__inputs">
                       {hasSliderBody(node) ? renderSliderBody(node) : renderLiteralBody(node, spec)}
-                      {(spec?.inputs ?? []).map((pin) => {
+                      {roofCurveInputs(spec?.inputs ?? [], node, connectedInputsByNodeId.get(node.id)).map((pin) => {
                         const connected = pinConnected(connectedInputsByNodeId, node.id, pin.id);
                         const showControl = hasInlineControl(node, pin, connected);
                         return (
