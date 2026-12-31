@@ -181,6 +181,8 @@ type MarqueeHost<Edge, SubD, Body, Curve> = {
   computeMarqueeCurveSelection(area: MarqueeState, pane: CameraPreset): string[];
   computeExactMarqueeSelection?(area: MarqueeState, pane: CameraPreset): ExactMarqueeHits<Body, Curve>;
   onEdges?(physical: Edge[], subd: SubD[]): void;
+  computeAssetMarqueeSelection?(area:MarqueeState,pane:CameraPreset):string[];
+  onAssets?(ids:string[],mode:MarqueeMode):void;
   onMeshes?(ids: string[], mode: MarqueeMode): void;
   onCurves?(ids: string[], mode: MarqueeMode): void;
   onExactMarquee?(hits: ExactMarqueeHits<Body, Curve>, mode: MarqueeMode): void;
@@ -212,13 +214,15 @@ export function publishMarqueeSelection<Edge, SubD, Body = unknown, Curve = unkn
     if(mode)host.onExactMarquee?.(exact,mode);
     return;
   }
+  const assets=host.computeAssetMarqueeSelection?.(area,down.pane)??[];
   const ids = host.computeMarqueeSelection(area, down.pane);
   const curveIds = host.computeMarqueeCurveSelection(area, down.pane);
   const exact = host.computeExactMarqueeSelection?.(area, down.pane);
   const exactCount = (exact?.bodies.length ?? 0) + (exact?.curves.length ?? 0) + (exact?.points?.length??0) + (exact?.drawingOccurrences?.length??0);
-  const mode = selectionMode({ shiftKey: down.shiftKey, ctrlKey: down.selectionCtrlKey }, ids.length + curveIds.length + exactCount > 0, down.interactionProfile);
+  const mode = selectionMode({ shiftKey: down.shiftKey, ctrlKey: down.selectionCtrlKey }, ids.length + curveIds.length + exactCount + assets.length > 0, down.interactionProfile);
   if (!mode) return;
   host.onMeshes?.(ids, mode);
   host.onCurves?.(curveIds, mode);
   if (exact && exactCount) host.onExactMarquee?.(exact, mode);
+  host.onAssets?.(assets,mode);
 }

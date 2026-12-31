@@ -1193,8 +1193,8 @@ export default function Viewport3D({
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
   useKernelViewportPresentation({sceneVisibility,kernelRead,kernelViewportV2,displayMode,exactSelectionV2,exactMarqueeSelectionV2,
     exactSelectionIntentV2,exactSubObjectsV2,exactDrawingOccurrencesV2,exactEditIsolationV2,kernelBinding,exactBinding,kernelDisplayRef,quadFrames});
-  useAssetViewport(assetContext,()=>({display:kernelDisplayRef.current,binding:exactBinding.current,scene:sceneRef.current,canvas:rendererRef.current?.domElement,plane:cplaneRef.current,fit:()=>cameraRig.fitViewportExtents(false,assetContext?.w.selected?{}:undefined),
-    pane:paneAtClient,ndc:ndcForClient,camera:p=>renderCamera?.current?.(p)?.camera,invalidate:quadFrames.invalidate}));
+  const assetSelection=useAssetViewport(assetContext,()=>({display:kernelDisplayRef.current,binding:exactBinding.current,scene:sceneRef.current,canvas:rendererRef.current?.domElement,plane:cplaneRef.current,fit:()=>cameraRig.fitViewportExtents(false,assetContext?.w.selected?{}:undefined),
+    pane:paneAtClient,ndc:ndcForClient,camera:p=>panesRef.current.get(p)?.camera,invalidate:quadFrames.invalidate,allowsSelection:()=>passesSelectionFilter("mesh",selectionFilterRef.current)}));
   useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames,exactUnionPreviewV2);
 
   useEffect(() => {
@@ -1418,6 +1418,7 @@ export default function Viewport3D({
     passesSelectionFilter, finishGripDrag, contextHitAt, lastHoverPickRef, cplaneRef, sketchPullRef,
     frontRectangleRegionAt, curveCoversRectangleRim, pickSubObjectAt, singlePhysicalEdge,
     pickComponentEdges, computeMarqueeSelection, computeMarqueeCurveSelection, containerSize,
+    computeAssetMarqueeSelection:(m,p)=>{const camera=panesRef.current.get(p)?.camera,{w,h}=containerSize(),r=paneRectForPreset(p,w,h);return camera&&passesSelectionFilter("mesh",selectionFilterRef.current)?assetSelection.current?.pick(camera,new THREE.Vector2(2*(m.startX-r.left)/r.width-1,1-2*(m.startY-r.top)/r.height),new THREE.Vector2(2*(m.curX-r.left)/r.width-1,1-2*(m.curY-r.top)/r.height))??[]:[];},onAssetMarquee:(ids,mode)=>assetSelection.current?.select(ids,mode),
     exactUi, paneRectForPreset, cancelHandleDrag, cancelFaceDrag, altKeyHeldRef, latchFaceCopy,
     ctrlKeyHeldRef, subObjectDragRef, gumballCopyRef, cancelGumballNumericInput, orbitingRef, invalidateDirectAltCopy:()=>quadFrames.invalidate(), onOpenGumballMenu:setGumballMenu,
   },viewportDirectionLockRef,viewportElevatorRef);
