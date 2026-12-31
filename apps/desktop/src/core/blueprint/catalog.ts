@@ -23,6 +23,7 @@ import { buildNativeEditCatalog } from "./nativeEditCatalog";
 import { buildPhysicsCatalog } from "./physicsCatalog";
 import { buildPhysicsMeshCatalog } from "./physicsMeshCatalog";
 import { buildNativeCurveEditCatalog } from "./nativeCurveEditCatalog";
+import { applyNativeTypedPorts } from "./nativeTypedPorts";
 
 /* ===================================================================== */
 /* PinValue constructors (shared by catalog + presets)                    */
@@ -93,7 +94,7 @@ function spec(
 }
 
 export function buildCatalog(): NodeSpec[] {
-  return [
+  return applyNativeTypedPorts([
     ...buildVectorCatalog(),
     ...buildVectorDisplayCatalog(),
     ...buildNativeEditCatalog(),
@@ -3393,7 +3394,7 @@ export function buildCatalog(): NodeSpec[] {
         outp("seat_count", "Int", iv(0)),
       ],
     ),
-  ];
+  ]);
 }
 
 /* ===================================================================== */
