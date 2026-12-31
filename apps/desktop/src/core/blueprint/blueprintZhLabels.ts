@@ -2,6 +2,8 @@
 // imported Grasshopper labels are not translated.
 export const EXTRA_NODE_ZH: Readonly<Record<string, string>> = {
   "math.expression_scalar": "数值表达式",
+  "curve.join_native": "原生曲线连接",
+  "curve.offset_native": "原生曲线偏移",
   "curve.nurbs_wave": "NURBS 波形曲线",
   "curve.rotate_axis": "曲线绕轴旋转",
   "nurbs.fillet_corner": "NURBS 转角圆角",
