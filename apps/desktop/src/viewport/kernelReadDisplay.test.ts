@@ -1141,3 +1141,34 @@ it("reuses native occurrence root, bucket buffers and current leases on visibili
   expect(root.parent).toBeNull();expect(dispose).toHaveBeenCalledTimes(1);
   render.dispose();
 });
+
+it("typed edge aperture scales with actual perspective depth and keeps true occluded edges out",()=>{
+  const display=new KernelReadDisplay(),lease={documentId:"typed-perspective",revision:1};
+  const panel=(id:string,x:number,z:number,size:number)=>{
+    const placement={origin:{x,y:0,z},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+    const h=size/2,points=[[-h,-h,0],[h,-h,0],[h,h,0],[-h,h,0]] as [number,number,number][];
+    return {bodyId:id,placement,positions:points,normals:Array.from({length:4},()=>[0,0,1] as [number,number,number]),
+      indices:[0,1,2,0,2,3],triangleFaceIds:["face","face"],edges:[points[0]!,points[1]!],edgeSegmentIds:["native-edge"]};
+  };
+  // Force the existing retained broad-phase index without changing topology.
+  const view={...lease,caches:[panel("near",-3,-10,2),panel("far",20,-100,20),
+    ...Array.from({length:128},(_,i)=>panel("other-"+i,500+i*5,-10,1))],unavailable:[],undoDepth:0,redoDepth:0};
+  const base=bindKernelViewportV2(view,()=>lease),binding={...base,...bindExactSubobjectEditV2(base,()=>lease),
+    componentPicking:"edge" as const,exclusiveComponentPicking:true,picked:vi.fn()};
+  display.sync(undefined,view);
+  const camera=new THREE.PerspectiveCamera(60,1,.1,200);camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  const click=(x:number,y:number,z:number,px:number,ordinary:THREE.Object3D[]=[])=>{
+    const ndc=new THREE.Vector3(x,y,z).project(camera),ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndc.x,ndc.y-2*px/1000),camera);
+    return display.pickV2(binding,ray,camera,ordinary,true,.104,false,{px:9,paneHeight:1000})?.pick;
+  };
+  try{
+    expect(click(-3,-1,-10,7)).toMatchObject({bodyId:"near",kind:"edge",id:"native-edge"});
+    expect(click(20,-10,-100,7)).toMatchObject({bodyId:"far",kind:"edge",id:"native-edge"});
+    expect(click(20,-10,-100,11)).toBeUndefined();
+    const cover=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+    cover.position.set(10,-5,-50);cover.updateMatrixWorld(true);
+    expect(click(20,-10,-100,7,[cover])).toBeUndefined();
+    cover.geometry.dispose();cover.material.dispose();
+  }finally{display.dispose();}
+});

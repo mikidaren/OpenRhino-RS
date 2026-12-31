@@ -38,6 +38,7 @@ export type NativeBlockClickV2=Readonly<{view:KernelViewportV2Binding["view"]; p
 export interface DownInfo {
   kernelViewAtDown?:KernelViewportBinding["view"];
   exactViewAtDown?:KernelViewportV2Binding["view"];
+  exactComponentAtDown?:KernelViewportV2Binding;
   appearanceCameraKey?: string;
   appearancePaint?: import("./nativePaintGestures").NativePaintAction;
   appearanceSample?: (id:string|null, face?:import("../app/kernelReadProjectionV2").KernelDisplayPickV2) => void;

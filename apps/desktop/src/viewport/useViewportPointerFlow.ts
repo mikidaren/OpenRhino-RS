@@ -237,7 +237,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     clearPickMarker();
     updateControlsEnabled();
   });
-  const leave=()=>{host.exactBinding.current?.curve?.hover?.();onLeave();};
+  const leave=()=>{host.kernelDisplayRef.current?.setComponentHoverV2();host.exactBinding.current?.curve?.hover?.();onLeave();};
   wrap.addEventListener("pointerleave", leave);
   wrap.addEventListener("mousedown", onMouseDownCapture, true);
   wrap.addEventListener("keydown", onAxisKey);

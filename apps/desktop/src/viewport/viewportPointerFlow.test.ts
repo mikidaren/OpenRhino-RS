@@ -5,6 +5,7 @@ import { WORLD_FRONT_CPLANE, WORLD_TOP_CPLANE } from "./cplane";
 import { createExactInteractionSelectionV2 } from "../app/exactInteractionSelectionV2";
 import { createExactGroupInteractionV2, exactWholeSelectionEntityIdsV2 } from "../app/exactGroupEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
+import {createExactSingleComponentToolV2} from "../app/exactSingleComponentToolV2";
 import { bindExactSubobjectEditV2 } from "../app/exactSubobjectEditV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { setViewportInteractionProfile, viewportInteractionProfile } from "../rhino/interactionPreference";
@@ -963,4 +964,69 @@ it("SketchUp brush defers single face, double-clicks one body, and paints only e
     Object.assign(f.callbacks,{onPaintNativeAppearance:undefined});
     vi.advanceTimersByTime(500);expect(action).not.toHaveBeenCalled();
   }finally{vi.useRealTimers();}
+});
+
+it("MoveEdge postselect accepts only a near native edge, then restores ordinary point acquisition and commits its true ID",async()=>{
+  const f=fixture(),lease={documentId:"move-edge-postselect",revision:3};
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const cache={bodyId:"native-box",placement,positions:[[-.8,-.6,0],[-.2,-.6,0],[-.2,.6,0],[-.8,.6,0]] as [number,number,number][],
+    normals:Array.from({length:4},()=>[0,0,1] as [number,number,number]),indices:[0,1,2,0,2,3],triangleFaceIds:["native-face","native-face"],
+    edges:[[-.8,-.6,0],[-.2,-.6,0],[-.2,.6,0],[-.8,.6,0]] as [number,number,number][],edgeSegmentIds:["native-bottom","native-top"],
+    topologyVertices:[{id:"native-vertex",position:[-.8,-.6,0] as const}]};
+  const view={...lease,undoDepth:0,redoDepth:0,unavailable:[],caches:[cache]};
+  const base=bindKernelViewportV2(view,()=>lease),sub=bindExactSubobjectEditV2(base,()=>lease);
+  const picked=vi.fn(),published=vi.fn(()=>true),execute=vi.fn(async()=>({kind:"published"}));
+  const tool=createExactSingleComponentToolV2({current:()=>lease,selected:()=>[],owns:p=>sub.owns(p)&&!base.ownsBody(p),
+    publish:published,prepare:sub.prepare,execute,mode(kind){f.exactBinding.current={...binding,componentPicking:kind,exclusiveComponentPicking:!!kind};},
+    notify:vi.fn(),session:()=>f.host.sessionRef.current,setSession:s=>{f.host.sessionRef.current=s;},retain:()=>()=>{}});
+  const binding={...base,...sub,picked,pickedComponents:(hits:Parameters<typeof tool.pick>[0],mode:"add"|"remove"|"replace"="add")=>tool.pick(hits,mode)};
+  f.exactBinding.current=binding;f.display.sync(undefined,view);
+  tool.start("MoveEdge","","mm");
+  const click=(x:number,y:number)=>{f.event("pointerdown",{clientX:x,clientY:y});f.event("pointerup",{clientX:x,clientY:y});};
+  click(250,500);expect(published).not.toHaveBeenCalled();expect(picked).not.toHaveBeenCalled();
+  // 7 px outside the visible exact silhouette (old idle aperture was 4 px).
+  f.event("pointermove",{clientX:250,clientY:807,buttons:0});
+  expect(f.display.group.getObjectByName("exact-command-component-hover")).toBeDefined();
+  click(250,807);expect(published).toHaveBeenCalledWith(expect.objectContaining({kind:"edge",id:"native-bottom",bodyId:"native-box"}));
+  expect(f.exactBinding.current?.componentPicking).toBeUndefined();
+  expect(f.host.sessionRef.current?.commandName).toBe("MoveEdge");
+  const first=f.host.sessionRef.current!;
+  const pointPick=vi.fn((pt:[number,number,number],_snap:unknown,_curve:unknown,source:import("../types/blueprint").InteractiveViewportPointSource)=>
+    f.host.sessionRef.current?.exactDocumentPoint?.(pt,source));
+  Object.assign(f.callbacks,{onViewportPickPoint:pointPick});
+  f.host.computeInteractivePoint.mockReturnValueOnce({point:[0,0,0],snap:null});
+  click(450,500);
+  const second=f.host.sessionRef.current!;
+  expect(second).not.toBe(first);expect(second.pickedPoints).toEqual([[0,0,0]]);
+  first.exactDocumentPoint?.([9,9,9],{session:first,generation:0});
+  expect(execute).not.toHaveBeenCalled();
+  f.host.computeInteractivePoint.mockReturnValueOnce({point:[0,.25,0],snap:null});
+  click(450,375);
+  expect(pointPick).toHaveBeenCalledTimes(2);
+  await Promise.resolve();await Promise.resolve();
+  expect(execute).toHaveBeenCalledWith(lease,{type:"move_edge",target:{body:"native-box",edge:"native-bottom"},local_displacement:{x:0,y:.25,z:0}});
+  expect(tool.active()).toBe(false);expect(f.host.sessionRef.current).toBeNull();
+  // Retiring a selection mid-press cannot leak that release into whole-body picking.
+  tool.start("MoveEdge","","m");f.event("pointerdown",{clientX:250,clientY:807});
+  tool.cancel();f.event("pointerup",{clientX:250,clientY:807});
+  expect(published).toHaveBeenCalledTimes(1);expect(picked).not.toHaveBeenCalled();
+});
+
+it("exclusive face targets use plain clicks and never publish a body or edge; mixed Shell still uses its separate chord",()=>{
+  const f=fixture(),lease={documentId:"typed-face",revision:1};
+  const placement={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const cache={bodyId:"panel",placement,positions:[[-.8,-.6,0],[-.2,-.6,0],[-.2,.6,0],[-.8,.6,0]] as [number,number,number][],
+    normals:Array.from({length:4},()=>[0,0,1] as [number,number,number]),indices:[0,1,2,0,2,3],triangleFaceIds:["face","face"],
+    edges:[[-.8,-.6,0],[-.2,-.6,0]] as [number,number,number][],edgeSegmentIds:["edge"]};
+  const view={...lease,undoDepth:0,redoDepth:0,unavailable:[],caches:[cache]};
+  const base=bindKernelViewportV2(view,()=>lease),sub=bindExactSubobjectEditV2(base,()=>lease),picked=vi.fn(),pickedComponents=vi.fn();
+  f.exactBinding.current={...base,...sub,picked,pickedComponents,componentPicking:"face",exclusiveComponentPicking:true};
+  f.display.sync(undefined,view);
+  f.event("pointermove",{clientX:250,clientY:500,buttons:0});
+  expect(f.display.group.getObjectByName("exact-command-component-hover")).toBeDefined();
+  f.event("pointerdown",{clientX:250,clientY:500});f.event("pointerup",{clientX:250,clientY:500});
+  expect(pickedComponents).toHaveBeenCalledWith([expect.objectContaining({kind:"face",id:"face"})],"add");
+  f.event("pointerdown",{clientX:250,clientY:807});f.event("pointerup",{clientX:250,clientY:807});
+  expect(pickedComponents).toHaveBeenCalledTimes(1);expect(picked).not.toHaveBeenCalled();
+  f.event("pointerleave");expect(f.display.group.getObjectByName("exact-command-component-hover")).toBeUndefined();
 });

@@ -1,4 +1,4 @@
-import {exactBatchPostSelectV2} from "./viewportPickController";
+import {exactBatchPostSelectV2,exclusiveComponentPick} from "./viewportPickController";
 import { isCurrentViewportGesture, viewportInteractionGeneration, viewportInteractionProfile } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import * as THREE from "three";
@@ -34,7 +34,7 @@ export function createPointerPress(
      reports null so App can exit the active edit context. */
   const onDoubleClick = (e: MouseEvent) => {
     if(viewportInteractionProfile()==="sketchup"&&callbacksRef.current.onPaintNativeAppearance){groupClicks.retire();return;}
-    if(exactBinding.current?.controls?.current()||sessionRef.current || !groupClicks.consume(viewportInteractionGeneration()))return;
+    if(exclusiveComponentPick(exactBinding.current)||exactBinding.current?.controls?.current()||sessionRef.current || !groupClicks.consume(viewportInteractionGeneration()))return;
     const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
     const picked = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
     const hitId =
@@ -130,15 +130,16 @@ export function createPointerPress(
     const gumballRightHit = e.button === 2 && !e.altKey && !ctrlKey && !e.shiftKey &&
       !interactiveAtDown && !sessionRef.current && !grabbedGumball &&
       !!gumballRef.current?.pick(e.clientX, e.clientY);
+    const exclusive=exclusiveComponentPick(exactBinding.current);
     const edgeFeaturePick=exactBinding.current?.componentPicking==="edge";
-    const faceFeaturePick=exactBinding.current?.componentPicking==="face"&&ctrlKey;
+    const faceFeaturePick=exactBinding.current?.componentPicking==="face"&&(ctrlKey||exclusive);
     const ctrlShiftSub = e.button === 0 && !interactiveAtDown && !grabbedGumball &&
       (edgeFeaturePick||faceFeaturePick||isSubObjectPick({ctrlKey,shiftKey:e.shiftKey},capturedProfile,!!nativeSubDRef.current.postSelect));
     const exactComponentDrag = ctrlShiftSub && (edgeFeaturePick||faceFeaturePick||(capturedProfile==="rhino"&&ctrlKey&&e.shiftKey)) && !e.altKey &&
       !sessionRef.current && !nativeSubDRef.current.postSelect && !!exactBinding.current?.pickedComponents && !!exactBinding.current.view.caches.length;
     // PointsOn grips never claim an idle edge marquee chord.
     let pendingGrip: { handle: NonNullable<ReturnType<typeof pickGripAt>>; plane: THREE.Plane; pointerStart: THREE.Vector3; gripStart: THREE.Vector3 } | null = null;
-    if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current && !exactComponentDrag &&
+    if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current && !exclusive && !exactComponentDrag &&
         !(ctrlShiftSub && ctrlKey && e.shiftKey && !sessionRef.current &&
           !nativeSubDRef.current.postSelect && nativeSubDRef.current.mode !== "face" &&
           nativeSubDRef.current.mode !== "vertex" && callbacksRef.current.onSelectComponentEdges)) {
@@ -163,10 +164,10 @@ export function createPointerPress(
        mesh+curve raycasts). Kept for validated reuse at pointerup. */
     let downPick: ReturnType<typeof pickMeshAndCurveAt> | null = null;
     const appearancePaint = e.button === 0 && !ctrlKey && !e.shiftKey && !e.altKey &&
-      !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
+      !exclusive && !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
       ? callbacksRef.current.onPaintNativeAppearance : undefined;
     const appearanceSample = !appearancePaint && e.button === 0 && !ctrlKey && !e.shiftKey && !e.altKey &&
-      !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
+      !exclusive && !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
       ? callbacksRef.current.onSampleMeshAppearance : undefined;
     if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip && !appearanceSample && !appearancePaint) {
       downPick = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
@@ -187,6 +188,7 @@ export function createPointerPress(
     }
     downInfoRef.current = {
       kernelViewAtDown:kernelBinding.current?.view, exactViewAtDown:exactBinding.current?.view,
+      exactComponentAtDown:exclusive?exactBinding.current:undefined,
       appearanceSample, appearancePaint, appearanceCameraKey:appearancePaint?pickCameraKey(pane):undefined,
       interactionProfile: capturedProfile,
       interactionGeneration:capturedGeneration,

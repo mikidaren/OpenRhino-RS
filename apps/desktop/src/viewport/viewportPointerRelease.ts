@@ -1,6 +1,6 @@
 import {createNativePaintClickSeries} from "./nativePaintGestures";
 import { protectedObjectRay } from "./protectedObjectRay";
-import { exactBatchPostSelectV2, pickKernelAt, publishMarqueeSelection } from "./viewportPickController";
+import { exactBatchPostSelectV2, exclusiveComponentPick, pickKernelAt, publishMarqueeSelection } from "./viewportPickController";
 import { validAxisPreview } from "./sketchAxis";
 import { isCurrentViewportGesture } from "../rhino/interactionPreference";
 import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
@@ -406,6 +406,13 @@ export function createPointerRelease(
       }
     }
 
+    // A command-scoped target cannot turn into a whole-body or point click
+    // when the command ends or changes between press and release.
+    const exclusive=exclusiveComponentPick(exactBinding.current);
+    if(down.exactComponentAtDown||exclusive){
+      if(!exclusive||down.exactComponentAtDown!==exactBinding.current)return;
+      if(!down.marquee){kernelDisplayRef.current?.setComponentHoverV2();if(dist<6)pickOwnedGeometry(e,down,"subObject");return;}
+    }
     const selectionKeys = {shiftKey:down.shiftKey,ctrlKey:down.selectionCtrlKey};
 
     /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
@@ -548,7 +555,7 @@ export function createPointerRelease(
         const binding=exactBinding.current,pane=panesRef.current.get(preset),display=kernelDisplayRef.current;
         if(!down.exactComponentDrag||!binding?.pickedComponents||binding.view!==down.exactViewAtDown||
             !pane||!display||sessionRef.current||nativeSubDRef.current.postSelect||
-            !passesSelectionFilter("subObject",selectionFilterRef.current))return;
+            (!exclusiveComponentPick(binding)&&!passesSelectionFilter("subObject",selectionFilterRef.current)))return;
         const {w,h}=containerSize(), blocked=new Set([...exactUi.current.hiddenMeshIds,...lockedRef.current]);
         const hits=display.computeExactSubMarquee(binding,area,pane.camera,paneRectForPreset(preset,w,h),id=>!blocked.has(id));
         if(binding.componentPicking){

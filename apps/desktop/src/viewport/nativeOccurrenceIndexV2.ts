@@ -123,15 +123,16 @@ export class NativeOccurrenceIndexV2 {
   }
   /** radius must conservatively enclose the caller's point/curve pick
    * tolerance in world units; meshes can pass zero. */
-  queryRay(ray:Ray,radius:number){
-    if(!Number.isFinite(radius)||radius<0)throw new RangeError("Invalid ray tolerance");
+  queryRay(ray:Ray,radius:number|((box:Box3)=>number)){
+    if(typeof radius==="number"&&(!Number.isFinite(radius)||radius<0))throw new RangeError("Invalid ray tolerance");
     const expanded=new Box3();
     return this.#query(box=>{
       const e=16*Number.EPSILON*Math.max(1,
         Math.abs(box.min.x),Math.abs(box.min.y),Math.abs(box.min.z),
         Math.abs(box.max.x),Math.abs(box.max.y),Math.abs(box.max.z),
         Math.abs(ray.origin.x),Math.abs(ray.origin.y),Math.abs(ray.origin.z));
-      return ray.intersectsBox(expanded.copy(box).expandByScalar(radius+e));
+      const tolerance=typeof radius==="number"?radius:radius(box);
+      return !Number.isFinite(tolerance)||ray.intersectsBox(expanded.copy(box).expandByScalar(Math.max(0,tolerance)+e));
     });
   }
   queryBox(box:Box3){return this.#query(candidate=>candidate.intersectsBox(box));}
