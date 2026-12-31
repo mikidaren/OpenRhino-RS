@@ -42,6 +42,56 @@ const MAX_PNG_BYTES: usize = 13 * 1024 * 1024;
 
 type Rgb = [u8; 3];
 
+#[derive(Clone, Copy, Debug)]
+struct Diffuse {
+    rgb: Rgb,
+    opacity: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Fragment {
+    pixel: usize,
+    z: f64,
+    body: usize,
+    rgb: Rgb,
+    opacity: f64,
+}
+
+// Sort actual projected fragments back to front, then blend only those in
+// front of the final global opaque depth. Shared triangle seams of one
+// surface contribute once; genuine separate depth layers remain distinct.
+fn composite_translucent(fragments: &mut Vec<Fragment>, frame: &mut [Rgb], depth: &mut [f64]) {
+    fragments.sort_by(|a, b| {
+        a.pixel
+            .cmp(&b.pixel)
+            .then(a.z.total_cmp(&b.z))
+            .then(b.body.cmp(&a.body))
+    });
+    let mut prior: Option<Fragment> = None;
+    for &f in fragments.iter() {
+        if f.z <= depth[f.pixel] {
+            continue;
+        }
+        if prior.is_some_and(|p| {
+            p.pixel == f.pixel
+                && p.body == f.body
+                && (p.z - f.z).abs() <= f64::EPSILON * 16. * p.z.abs().max(f.z.abs()).max(1.)
+        }) {
+            continue;
+        }
+        prior = Some(f);
+        frame[f.pixel] = std::array::from_fn(|i| {
+            (f.opacity * f64::from(f.rgb[i]) + (1. - f.opacity) * f64::from(frame[f.pixel][i]))
+                .round()
+                .clamp(0., 255.) as u8
+        });
+    }
+    // CAD edge overlays retain the original closest-surface depth convention.
+    for f in fragments.drain(..) {
+        depth[f.pixel] = depth[f.pixel].max(f.z);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExactView {
     Front,
@@ -345,9 +395,19 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         return arc_profile::admit_display(b, tol, shell_work);
     }
     if shell.kind != ShellKind::Outer || b.faces.len() != 3 || b.edges.len() != 3 {
-        return Err(bad(
-            "only planar linear shells, full capped cylinders and certified full axial annuli are admitted",
-        ));
+        // For other certified finite native carriers, count the actual
+        // bounded kernel display; no geometric proxy or hull is admitted.
+        let display =
+            tessellate(b, tol).map_err(|e| format!("exact render body {}: {e}", b.id.0))?;
+        let counts = Admission {
+            triangles: display.triangle_face_ids.len(),
+            points: display.mesh.positions.len(),
+            wire_segments: display.edge_segment_ids.len(),
+            ring_work: shell_work + display.triangle_face_ids.len(),
+            ..Admission::default()
+        };
+        counts.check()?;
+        return Ok(counts);
     }
     let cylinder = b
         .faces
@@ -412,7 +472,7 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
 
 #[derive(Clone, Copy)]
 struct Vertex {
-    color: Option<Rgb>,
+    color: Option<Diffuse>,
     p: Vec3,
     n: Vec3,
     body: usize,
@@ -549,7 +609,7 @@ fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Dis
 struct DisplayBody<'a> {
     body: &'a BrepBodyV2,
     translation: Vec3,
-    color: Option<Rgb>,
+    color: Option<Diffuse>,
 }
 fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Display> {
     if !(1..=cap).contains(&rows.len()) {
@@ -958,7 +1018,7 @@ fn shade(v: Vertex, eye: Vec3, light: Vec3) -> Rgb {
     let half = (eye + light).normalize();
     let base = v
         .color
-        .map(|rgb| rgb.map(|c| f64::from(c) / 255.))
+        .map(|material| material.rgb.map(|c| f64::from(c) / 255.))
         .unwrap_or(PALETTE[v.body % PALETTE.len()]);
     let (diff, spec) = studio::response(
         base,
@@ -976,6 +1036,7 @@ fn paint_surfaces(
     o: ExactRasterOptions,
     frame: &mut [Rgb],
     depth: &mut [f64],
+    translucent: &mut Vec<Fragment>,
 ) -> CliResult<()> {
     let light = light_dir();
     let p = project_all(view, d)?;
@@ -987,6 +1048,10 @@ fn paint_surfaces(
     );
     for &tri in &d.triangles {
         let [a, b, c] = tri.map(|i| p[i]);
+        let opacity = d.points[tri[0]].color.map_or(1., |m| m.opacity);
+        if opacity == 0. {
+            continue;
+        }
         let area = determinant(a, b, c[0], c[1]);
         if area.abs() <= 1e-12 {
             continue;
@@ -1012,14 +1077,28 @@ fn paint_surfaces(
                     } else {
                         ws
                     };
-                    depth[k] = z;
-                    frame[k] = std::array::from_fn(|chan| {
+                    let rgb = std::array::from_fn(|chan| {
                         (ws[0] * f64::from(colors[tri[0]][chan])
                             + ws[1] * f64::from(colors[tri[1]][chan])
                             + ws[2] * f64::from(colors[tri[2]][chan]))
                         .round()
                         .clamp(0., 255.) as u8
                     });
+                    if opacity == 1. {
+                        depth[k] = z;
+                        frame[k] = rgb;
+                    } else {
+                        translucent
+                            .try_reserve(1)
+                            .map_err(|_| bad("translucent raster allocation"))?;
+                        translucent.push(Fragment {
+                            pixel: k,
+                            z,
+                            body: d.points[tri[0]].body,
+                            rgb,
+                            opacity,
+                        });
+                    }
                 }
             }
         }
@@ -1102,7 +1181,9 @@ fn paint(
     mut depth: Vec<f64>,
 ) -> CliResult<Vec<Rgb>> {
     for view in views {
-        paint_surfaces(d, view, o, &mut frame, &mut depth)?;
+        let mut translucent = Vec::new();
+        paint_surfaces(d, view, o, &mut frame, &mut depth, &mut translucent)?;
+        composite_translucent(&mut translucent, &mut frame, &mut depth);
         paint_rails(&d.rails, d.curve_only, view, o, &mut frame, &depth);
     }
     finish_labels(&mut frame, views, o);
@@ -1702,12 +1783,18 @@ mod tests {
         let near = DisplayBody {
             body: &body,
             translation: Vec3::new(1.95, -2., 2.),
-            color: Some([230, 0, 0]),
+            color: Some(Diffuse {
+                rgb: [230, 0, 0],
+                opacity: 1.,
+            }),
         };
         let far = DisplayBody {
             body: &body,
             translation: Vec3::new(-0.05, 0., 0.),
-            color: Some([0, 0, 230]),
+            color: Some(Diffuse {
+                rgb: [0, 0, 230],
+                opacity: 1.,
+            }),
         };
         let o = options(ExactView::Iso);
         for rows in [[near, far], [far, near]] {
