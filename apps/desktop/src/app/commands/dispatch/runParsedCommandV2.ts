@@ -1,3 +1,4 @@
+import {CAMERA_BY_COMMAND} from "../../constants";
 import {SUPER_LINE} from "../../../rhino/sketchSuperLine";
 import {isSubdPrimitiveV2,isSubdOutputV2,nativeSubdBodyV2} from "../../exactSubdToolV2";
 import {isExactControlCommandV2} from "../../exactControlEditToolV2";
@@ -215,6 +216,8 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     return;
   }
   if(["Move","Rotate","Scale","SetPt"].includes(name)&&exactCurveEdit.control?.text(name+" "+raw))return;
+  if(Object.prototype.hasOwnProperty.call(CAMERA_BY_COMMAND,name)&&exactCurveEdit.control?.passivePointsOn?.())
+    return executeParsedBody(parsed,undefined,ownsAiSession);
   exactCurveEdit?.control?.cancel(false);
 
   if(isSurfaceAnalysisCommandV2(name)){

@@ -482,5 +482,8 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     return true;
   }
   function finish(){if(!mode)return false;if(staged){void commit(staged);return true;}if(!ready||!entries.length)refresh();return false;}
-  return {start,cancel,active,refresh,text,binding,finish};
+  // Inactive grips are a display, not an unfinished editing gesture.
+  function passivePointsOn(){return mode==="pole"&&ready&&entries.length>0&&selected.size===0&&
+    !setPt&&!staged&&!pending&&!flight&&!writing&&current();}
+  return {start,cancel,active,refresh,text,binding,finish,passivePointsOn};
 }
