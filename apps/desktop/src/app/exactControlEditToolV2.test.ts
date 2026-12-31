@@ -7,6 +7,9 @@ import type {M2Ghost} from "./m2ToolPortsV2";
 import type {PreviewFrameV2} from "./splitResultPreviewV2";
 import {m2PreviewIds,m2PreviewPlan,m2PreviewRows} from "./m2PreviewV2";
 import {createSetPtMemoryV2} from "./exactSetPtToolV2";
+import {resolveCommandInput} from "../rhino/commands";
+import {runParsedCommandV2,type RunParsedCommandV2Ports} from "./commands/dispatch/runParsedCommandV2";
+import {routeViewTools,type ViewToolsPorts} from "./commands/dispatch/viewToolCommands";
 
 const view:KernelReadProjectionV2={documentId:"native",revision:3,caches:[],unavailable:[],undoDepth:3,redoDepth:0};
 const row:NativeControlLatticeV2={entityId:"curve",kind:"curve",dimensions:[4],degree:[2],knots:[[0,0,0,.5,1,1,1]],source:"stored_nurbs",editable:true,
@@ -369,5 +372,42 @@ describe("native control edit workflow",()=>{
     expect(f.ports.peek).toHaveBeenCalled();
     expect(f.ports.execute).not.toHaveBeenCalled();
     expect(f.ports.report).toHaveBeenLastCalledWith("info","The control edit cannot be previewed. Adjust the point and retry.");
+  });
+});
+describe("passive PointsOn",()=>{
+  it.each([["Top","top"],["Front","front"]] as const)(
+    "%s follows the ordinary camera setter without dismissing four passive grips",async(name,preset)=>{
+      const {tool,ports}=fixture();
+      tool.start("PointsOn","","m");await settle();
+      const grips=tool.binding()!.grips;
+      const log=vi.fn(),setCameraPreset=vi.fn(),setViewportLayout=vi.fn(),noop=()=>false;
+      const viewPorts={log,setCameraPreset,setViewportLayout} as unknown as ViewToolsPorts;
+      const dispatch={
+        exactV2:{active:()=>({}),locked:()=>true}, exactEligible:()=>true,
+        documentStore:{getKernelReadProjectionV2:()=>view}, exactPicks:{get:()=>({})},
+        exactCurveEdit:{control:tool,cancel:tool.cancel}, exactSurface:{cancel:noop}, solidTool:{cancel:noop},
+        primitiveGate:{reset:noop},featurePicker:{cancel:noop},exactMove:{accepts:noop},
+        rhinoOptionsRef:{current:{units:"m"}},projectNameRef:{current:"F10"},
+        executeParsedBody:async(parsed:NonNullable<ReturnType<typeof resolveCommandInput>>)=>{
+          routeViewTools(viewPorts,{parsed,spec:parsed.spec,name:parsed.spec.name});
+        }, log,
+      } as unknown as RunParsedCommandV2Ports;
+      await runParsedCommandV2(dispatch,resolveCommandInput(name)!);
+      expect(setViewportLayout).toHaveBeenCalledWith("single");
+      expect(setCameraPreset).toHaveBeenCalledWith(preset);
+      expect(grips).toHaveLength(4);expect(tool.binding()?.grips).toEqual(grips);
+      expect(ports.execute).not.toHaveBeenCalled();
+    });
+
+  it("distinguishes a displayed lattice from a pressed grip, pending preview and explicit PointsOff",async()=>{
+    const {tool,ports}=fixture(undefined,undefined,false);
+    expect(tool.passivePointsOn()).toBe(false);
+    tool.start("PointsOn","","m");expect(tool.passivePointsOn()).toBe(false);
+    await settle();expect(tool.passivePointsOn()).toBe(true);
+    const b=tool.binding()!,drag=b.begin(b.grips[1].key)!;
+    expect(tool.passivePointsOn()).toBe(false);
+    drag.hover([0.2,0,0]);await settle();expect(tool.passivePointsOn()).toBe(false);
+    tool.start("PointsOff","","m");expect(tool.passivePointsOn()).toBe(false);
+    expect(tool.binding()).toBeUndefined();expect(ports.execute).not.toHaveBeenCalled();
   });
 });
