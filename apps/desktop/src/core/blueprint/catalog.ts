@@ -1432,6 +1432,12 @@ export function buildCatalog(): NodeSpec[] {
       [outp("points", "Vec3List", { kind: "Vec3List", value: [] })],
     ),
     spec(
+      "list.move_points", "Move Points", "List", true,
+      "Translate points by vectors, matching flat lists by repeating the last shorter item.",
+      [inp("points", "Vec3List", {kind:"Vec3List",value:[]}), inp("offset", "Vec3", vecPin(0,0,0))],
+      [outp("points", "Vec3List", {kind:"Vec3List",value:[]})],
+    ),
+    spec(
       "list.cull_bool_points", "Cull Points by Pattern", "List", true,
       "Keep points in order using a repeating Boolean mask. Invert affects only this input.",
       [

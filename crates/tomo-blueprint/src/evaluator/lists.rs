@@ -31,6 +31,29 @@ pub(super) const MAX_LIST_COUNT: i64 = 100_000;
 /// recursion on hostile input such as thousands of opening parentheses.
 const MAX_EXPR_DEPTH: usize = 100;
 
+pub(super) fn point_move(points: &[Vec3], offsets: &[Vec3]) -> Option<Vec<Vec3>> {
+    if points.is_empty() || offsets.is_empty() { return Some(Vec::new()); }
+    (0..points.len().max(offsets.len())).map(|i| {
+        let p = points[i.min(points.len()-1)] + offsets[i.min(offsets.len()-1)];
+        (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
+    }).collect()
+}
+
+/// For the stock two-stream, no-null format, a pattern only consumes its
+/// named streams. Once one named stream empties, skipping its slots leaves
+/// the other stream in its original order.
+pub(super) fn stock_weave_points(a: &[Vec3], b: &[Vec3], text: &str) -> Option<Vec<Vec3>> {
+    let bits: Vec<_> = text.split(',').map(|part| match part.trim() {
+        "0" => Some(0), "1" => Some(1), _ => None,
+    }).collect::<Option<_>>()?;
+    Some(match (bits.contains(&0), bits.contains(&1)) {
+        (true, true) => tomo_geom::weave_lists(a,b,&bits),
+        (true, false) => a.to_vec(),
+        (false, true) => b.to_vec(),
+        _ => Vec::new(),
+    })
+}
+
 impl<'a> Evaluator<'a> {
     fn in_float_list(&mut self, node: &NodeInstance, pin_id: &str) -> Vec<f64> {
         match self.resolve_input(node, pin_id) {
@@ -201,6 +224,17 @@ impl<'a> Evaluator<'a> {
                     })
                     .collect();
                 vec![("points".to_string(), PinValue::Vec3List(points))]
+            }
+            "list.move_points" => {
+                let points = self.in_vec3_list(node, "points");
+                let offsets = self.in_vec3_list(node, "offset");
+                match point_move(&points, &offsets) {
+                    Some(result) => vec![("points".into(), PinValue::Vec3List(result))],
+                    None => {
+                        self.diagnose(Some(&node.id), "error", "Non-finite translated point.".into());
+                        Vec::new()
+                    }
+                }
             }
             "list.cull_bool_points" => {
                 let points = self.in_vec3_list(node, "points");

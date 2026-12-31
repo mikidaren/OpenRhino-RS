@@ -41,8 +41,16 @@ impl<'a> Evaluator<'a> {
     pub(super) fn v9_list_weave(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
                 let list_a = self.in_vec3_list_v9(node, "list_a");
                 let list_b = self.in_vec3_list_v9(node, "list_b");
-                let pattern = parse_usize_pattern(&self.in_string(node, "pattern"));
-                let woven = weave_lists(&list_a, &list_b, &pattern);
+                let pattern = self.in_string(node, "pattern");
+                let woven = if node.params.get("gh_stock_weave").and_then(PinValue::as_bool) == Some(true) {
+                    let Some(points) = super::super::lists::stock_weave_points(&list_a, &list_b, &pattern) else {
+                        self.diagnose(Some(&node.id), "error", "Expected stock Weave stream indices 0 or 1.".into());
+                        return Vec::new();
+                    };
+                    points
+                } else {
+                    weave_lists(&list_a, &list_b, &parse_usize_pattern(&pattern))
+                };
                 vec![out("points", PinValue::Vec3List(woven))]
     }
     pub(super) fn v9_list_jitter(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
