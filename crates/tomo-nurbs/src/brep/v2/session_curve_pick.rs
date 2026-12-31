@@ -304,14 +304,21 @@ fn polyline_offset_chart(
 }
 
 fn picked_polyline_offset(
-    curve: &NurbsCurve, frame: KernelLocalPlaneV2, pick: P, offset: f64, corner: OffsetCorner2D,
+    curve: &NurbsCurve, frame: KernelLocalPlaneV2, pick: P, offset: Option<f64>, corner: OffsetCorner2D,
 ) -> Result<Curve3D> {
     let build = |mode| {
         let (plane,points,pick)=polyline_offset_chart(curve,frame,pick,mode)?;
-        let d=offset*signed_side(&polyline_rails(&points),pick)?;
-        offset_polyline_at(plane,&points,d,corner,curve.closed)
+        let rails=polyline_rails(&points);
+        let side=signed_side(&rails,pick)?;
+        if let Some(offset)=offset {
+            return offset_polyline_at(plane,&points,offset*side,corner,curve.closed);
+        }
+        // Reuse the ThroughPoint certificate in the native source chart:
+        // select the finite rail and prove the result contains the point.
+        let parts=offset_chain_through_point_2d(&rails,curve.closed,pick,corner)?;
+        super::curve_regions::boundary(plane,parts,curve.closed)
     };
-    if corner == OffsetCorner2D::Round {
+    if offset.is_some() && corner == OffsetCorner2D::Round {
         if let Ok(legacy) = build(PolylineOffsetPlane::LegacyConstruction) {
             return Ok(legacy);
         }
@@ -763,10 +770,10 @@ impl Staged<'_> {
             match legacy() {
                 Ok(output) => output,
                 Err(error) => match (source, distance, corner) {
-                    (Curve3D::NurbsCurve {curve}, Some(d), corner)
+                    (Curve3D::NurbsCurve {curve}, distance, corner)
                         if curve.degree==1 && (2..=LIMIT).contains(&curve.control_points.len())
                             && curve.control_points.iter().all(|p|p.weight>0.) =>
-                        vec![picked_polyline_offset(curve,frame,pick,d,corner)?],
+                        vec![picked_polyline_offset(curve,frame,pick,distance,corner)?],
                     _ => return Err(error),
                 },
             }
