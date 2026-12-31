@@ -383,6 +383,30 @@ describe("Rhino ordered exact commands",()=>{
     await f.tool.finish();
     expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},command]]);
   });
+  it.each(["Front","Right"] as const)("preserves distinct %s line Trim hits with one chart UV",async pane=>{
+    const chart={origin:v(0,0,0),x_axis:v(1,0,0),y_axis:v(0,1,0),normal:v(0,0,1)};
+    const x=pane==="Front"?0:4,y=pane==="Front"?4:0;
+    const placement={origin:v(x,y,1),x_axis:v(0,0,1),y_axis:v(0,1,0),normal:v(-1,0,0)};
+    const stage=vi.fn<SplitPreviewPortV2["peek"]>(async()=>undefined);
+    const f=fixture([],undefined,{peek:stage,paint:vi.fn()},id=>id==="rail"?
+      {entityId:id,representation:"line",placement,positions:[[-7,0,0],[5,0,0]]}:undefined);
+    const target=hit("rail"),below=v(x,y,-3),above=v(x,y,3);
+    const edit={operation:"trim_picked",curve:"rail",cutters:["blade"],chart,pick:[x,y],output_prefix:"fresh1:0"};
+    f.tool.start("Trim","","m",chart);
+    f.tool.pick(hit("blade"));await f.tool.finish();
+    for(const world of [below,above]){
+      f.tool.hoverPicked(target,world);await f.tool.settled();
+      expect(stage.mock.lastCall?.[1]).toEqual({type:"curve_edit",edits:[{...edit,world_picks:[world]}]});
+    }
+    f.tool.pick(target,below);
+    f.tool.pick(target,above);
+    await f.tool.settled();
+    const command={type:"curve_edit",edits:[{...edit,additional_picks:[[x,y]],world_picks:[below,above]}]};
+    expect(stage.mock.lastCall?.[1]).toEqual(command);
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.tool.finish();
+    expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},command]]);
+  });
   it("keeps the ordinary in-plane line Trim on its original UV route",async()=>{
     const chart={origin:v(0,0,0),x_axis:v(1,0,0),y_axis:v(0,1,0),normal:v(0,0,1)};
     const stage=vi.fn<NonNullable<Parameters<typeof createOrderedExactEditV2>[0]["pickedPreview"]>["peek"]>(async()=>undefined);

@@ -263,6 +263,79 @@ fn contact([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> Result<Contact> {
     Ok(Contact::Point(t,exact))
 }
 
+/// Intersect finite native lines in world space. The viewport chart only
+/// interprets legacy cursor coordinates; it never supplies cutter geometry.
+pub(in crate::brep::v2::session) fn trim_spatial_line(
+    source: &Curve3D, cutters: &[&Curve3D], frame: KernelLocalPlaneV2,
+    picks: &[[f64; 2]], world_picks: &[Vec3],
+) -> Result<Vec<Curve3D>> {
+    let Curve3D::Line { start, end } = *source else {
+        return Err(unsupported("expected a native straight Trim target"));
+    };
+    let chart = rigid_plane(frame)?;
+    let mut cuts = Vec::new();
+    for cutter in cutters {
+        let Curve3D::Line { start: a, end: b } = **cutter else {
+            return Err(unsupported("spatial straight-line Trim needs straight line cutters"));
+        };
+        if let Contact::Point(t, station) = contact([start, end], [a, b])? {
+            if 0. < t && t < 1. {
+                cuts.push((t, station));
+            }
+        }
+    }
+    cuts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.is_none().cmp(&b.1.is_none())));
+    let mut exact = BTreeSet::new();
+    cuts.retain(|(_, s)| s.is_none_or(|s| exact.insert(s)));
+    cuts.dedup_by(|a, b| a.0 == b.0 && !a.1.zip(b.1).is_some_and(|(x, y)| x != y));
+    if cuts.is_empty() {
+        return Err(invalid("no interior intersection with a finite Trim cutter"));
+    }
+    let bounds: Vec<_> = std::iter::once(0.).chain(cuts.into_iter().map(|(t, _)| t))
+        .chain(std::iter::once(1.)).collect();
+    let project = |q| -> Result<Vec3> {
+        let q = chart.local_point(q).map_err(BrepV2Error::from)?;
+        Ok(Vec3::new(q.x, q.y, 0.))
+    };
+    let (a, b) = if world_picks.is_empty() { (project(start)?, project(end)?) } else { (start, end) };
+    let length = norm(b - a);
+    if !length.is_finite() || length == 0. {
+        return Err(invalid("edge-on line Trim needs a world-space pick"));
+    }
+    let direction = unit(b - a, length);
+    let mut removed = BTreeSet::new();
+    for (i, &[x, y]) in picks.iter().enumerate() {
+        let position = world_picks.get(i).copied().unwrap_or_else(|| Vec3::new(x, y, 0.));
+        checked_point(position)?;
+        let t = (position - a).dot(direction) / length;
+        if !t.is_finite() {
+            return Err(invalid("cannot resolve finite Trim source parameter"));
+        }
+        let j = bounds.partition_point(|&u| u < t);
+        let guard = 8. * f64::EPSILON * t.abs().max(1.);
+        if bounds.get(j).is_some_and(|u| (u - t).abs() <= guard)
+            || j > 0 && (bounds[j - 1] - t).abs() <= guard
+        {
+            return Err(invalid("ambiguous pick at split node"));
+        }
+        if j == 0 || j == bounds.len() {
+            return Err(invalid("pick outside the trimmed source"));
+        }
+        removed.insert(j - 1);
+    }
+    let nodes: Vec<_> = bounds.into_iter().map(|t| {
+        if t == 0. { start } else if t == 1. { end } else { at(start, end, t) }
+    }).collect();
+    if nodes.windows(2).any(|p| p[0] == p[1]) {
+        return Err(unsupported("distinct Trim stations cannot be represented at model precision"));
+    }
+    nodes.windows(2).enumerate().filter(|(i, _)| !removed.contains(i)).map(|(_, p)| {
+        let out = Curve3D::Line { start: p[0], end: p[1] };
+        checked_import_curve(&out)?;
+        Ok(out)
+    }).collect()
+}
+
 fn address(vertices: &[Vec3], edge: usize, t: f64, exact: Option<Station>) -> Stop {
     let next = (edge + 1) % vertices.len();
     if t == 1. {
