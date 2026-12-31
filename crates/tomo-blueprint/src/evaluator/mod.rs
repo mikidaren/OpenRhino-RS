@@ -18,6 +18,7 @@ mod panel_arch;
 mod physics;
 mod physics_mesh;
 mod rhino_v9_nodes;
+mod roof_curves;
 mod solids;
 mod transforms;
 mod vectors;

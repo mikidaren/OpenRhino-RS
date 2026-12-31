@@ -1,0 +1,31 @@
+{
+  "version": "1",
+  "name": "参数化屋盖曲线 · 悬链线、抛物线、双曲线",
+  "description": "纯参数图：垂度滑杆驱动悬链线放样，斜平面真二次曲线开放挤出，原生曲线与分点只读预览。悬链线为样条近似，不是结构验算。",
+  "nodes": [
+    {"id": "sag", "kind": "input.float_slider", "position": [0, 0], "params": {"value": {"kind": "Float", "value": 2}, "min": {"kind": "Float", "value": 0}, "max": {"kind": "Float", "value": 4}}, "label": "垂度 (m)"},
+    {"id": "cat", "kind": "curve.catenary", "position": [240, 0], "params": {"mode": {"kind": "String", "value": "sag"}, "from": {"kind": "Vec3", "value": {"x": 0.15, "y": 0.23, "z": 5}}, "to": {"kind": "Vec3", "value": {"x": 12.15, "y": 0.23, "z": 5}}, "samples": {"kind": "Int", "value": 16}}, "label": "悬链线"},
+    {"id": "cat_move", "kind": "transform.move", "position": [500, 0], "params": {"offset": {"kind": "Vec3", "value": {"x": 0, "y": 3, "z": 0}}}, "label": "移动复制"},
+    {"id": "sections", "kind": "list.collect_curves", "position": [760, 0], "params": {}, "label": "截面集合"},
+    {"id": "cat_loft", "kind": "nurbs.loft", "position": [1020, 0], "params": {}, "label": "屋盖放样"},
+    {"id": "stations", "kind": "list.curve_divide", "position": [500, 420], "params": {"count": {"kind": "Int", "value": 9}}, "label": "分点"},
+    {"id": "para", "kind": "curve.parabola", "position": [240, 850], "params": {"mode": {"kind": "String", "value": "span"}, "center": {"kind": "Vec3", "value": {"x": 0.15, "y": 10.23, "z": 1}}, "axis": {"kind": "Vec3", "value": {"x": 0.6, "y": 0.8, "z": 0}}, "up": {"kind": "Vec3", "value": {"x": 0, "y": 0, "z": 1}}, "span": {"kind": "Float", "value": 12}, "height": {"kind": "Float", "value": 3}}, "label": "抛物线"},
+    {"id": "para_move", "kind": "transform.move", "position": [500, 850], "params": {"offset": {"kind": "Vec3", "value": {"x": 0.8, "y": -0.6, "z": 0}}}, "label": "平移抛物线"},
+    {"id": "para_sheet", "kind": "solid.extrude", "position": [760, 850], "params": {"direction": {"kind": "Vec3", "value": {"x": 1.6, "y": -1.2, "z": 0}}, "cap": {"kind": "Bool", "value": false}}, "label": "抛物线开放面"},
+    {"id": "hyper", "kind": "curve.hyperbola", "position": [240, 1500], "params": {"mode": {"kind": "String", "value": "axes"}, "center": {"kind": "Vec3", "value": {"x": 20.15, "y": 0.23, "z": 1}}, "axis": {"kind": "Vec3", "value": {"x": 0.6, "y": 0.8, "z": 0}}, "up": {"kind": "Vec3", "value": {"x": 0, "y": 0, "z": 1}}, "a": {"kind": "Float", "value": 3}, "b": {"kind": "Float", "value": 2}, "extent": {"kind": "Float", "value": 1.6}}, "label": "双曲线"},
+    {"id": "hyper_move", "kind": "transform.move", "position": [500, 1500], "params": {"offset": {"kind": "Vec3", "value": {"x": 0.8, "y": -0.6, "z": 0}}}, "label": "平移双曲线"},
+    {"id": "hyper_sheet", "kind": "solid.extrude", "position": [760, 1500], "params": {"direction": {"kind": "Vec3", "value": {"x": 1.6, "y": -1.2, "z": 0}}, "cap": {"kind": "Bool", "value": false}}, "label": "双曲线开放面"}
+  ],
+  "wires": [
+    {"id": "sag.value/cat.sag", "from_node": "sag", "from_pin": "value", "to_node": "cat", "to_pin": "sag"},
+    {"id": "cat.curve/cat_move.geometry", "from_node": "cat", "from_pin": "curve", "to_node": "cat_move", "to_pin": "geometry"},
+    {"id": "cat.curve/sections.c0", "from_node": "cat", "from_pin": "curve", "to_node": "sections", "to_pin": "c0"},
+    {"id": "cat_move.geometry/sections.c1", "from_node": "cat_move", "from_pin": "geometry", "to_node": "sections", "to_pin": "c1"},
+    {"id": "sections.curves/cat_loft.curves", "from_node": "sections", "from_pin": "curves", "to_node": "cat_loft", "to_pin": "curves"},
+    {"id": "cat.curve/stations.curve", "from_node": "cat", "from_pin": "curve", "to_node": "stations", "to_pin": "curve"},
+    {"id": "para.curve/para_move.geometry", "from_node": "para", "from_pin": "curve", "to_node": "para_move", "to_pin": "geometry"},
+    {"id": "para_move.geometry/para_sheet.curve", "from_node": "para_move", "from_pin": "geometry", "to_node": "para_sheet", "to_pin": "curve"},
+    {"id": "hyper.curve/hyper_move.geometry", "from_node": "hyper", "from_pin": "curve", "to_node": "hyper_move", "to_pin": "geometry"},
+    {"id": "hyper_move.geometry/hyper_sheet.curve", "from_node": "hyper_move", "from_pin": "geometry", "to_node": "hyper_sheet", "to_pin": "curve"}
+  ]
+}
