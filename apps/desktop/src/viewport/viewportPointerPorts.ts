@@ -44,6 +44,7 @@ export interface DownInfo {
   sessionAtDown: InteractiveSessionState | null;
   button: number;
   navigationDragged: boolean;
+  navigationModified?: boolean;
   contextStart?: number;
   orbitRecords?: MeshRecord[];
   /** Trusted plain Top mouse navigation; never an editing/Gumball receipt. */

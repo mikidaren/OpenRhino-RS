@@ -15,6 +15,7 @@ import { createRhinoElevatorLock } from "./rhinoPointModifiers";
 import { createVisualLineInference } from "./visualLineInference";
 import { bindViewportPointerFlow } from "./useViewportPointerFlow";
 import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
+import type { InteractiveSessionState } from "../types/blueprint";
 
 const ref = <T>(current: T) => ({current});
 const bound: (() => void)[] = [];
@@ -647,6 +648,37 @@ it("samples a held Fillet radius drag and commits once on distant release, not o
   expect(f.callbacks.onSelectCurves).not.toHaveBeenCalled();
   f.event("pointerdown");f.event("pointercancel",{clientX:760});
   expect(pick).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["Alt down / released before RMB", {altKey:true}, {}, false],
+  ["Alt held at release", {}, {altKey:true}, false],
+  ["Shift held at release", {}, {shiftKey:true}, false],
+  ["Control held at release", {}, {ctrlKey:true}, false],
+  ["Shift pressed and released during RMB", {}, {}, true],
+] as const)("keeps a Rhino %s navigation gesture from cancelling or repeating commands",(_label,start,end,midShift)=>{
+  const f=fixture(),finish=vi.fn(),cancel=vi.fn();
+  Object.assign(f.callbacks,{onInteractiveFinish:finish,onInteractiveCancel:cancel});
+  const line={commandName:"Line",stepIndex:1,prompt:"End",options:{},pickedPoints:[[0,0,0]],
+    pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:[]} as const;
+  f.host.sessionRef.current=line as unknown as InteractiveSessionState;
+  function gesture(){
+    f.event("pointerdown",{button:2,buttons:2,...start});
+    if(midShift){
+      f.events.dispatchEvent(Object.assign(new Event("keydown"),{key:"Shift",code:"ShiftLeft",shiftKey:true}));
+      f.events.dispatchEvent(Object.assign(new Event("keyup"),{key:"Shift",code:"ShiftLeft",shiftKey:false}));
+    }
+    f.event("pointerup",{button:2,buttons:0,...end});
+  }
+  gesture();
+  expect(cancel).not.toHaveBeenCalled();
+  expect(finish).not.toHaveBeenCalled();
+  f.host.sessionRef.current=null;
+  gesture();
+  expect(f.callbacks.onRepeatLastCommand).not.toHaveBeenCalled();
+  f.event("pointerdown",{button:2,buttons:2});
+  f.event("pointerup",{button:2,buttons:0});
+  expect(f.callbacks.onRepeatLastCommand).toHaveBeenCalledOnce();
 });
 
 it("short right-click on Gumball opens Gumball menu without repeating command; right-drag orbits instead",()=>{

@@ -35,6 +35,8 @@ export function createPointerMove(
   };
 
   const onOrbitKey = (event: KeyboardEvent) => {
+    const down=downInfoRef.current;
+    if(down?.button===2&&(event.shiftKey||event.ctrlKey||event.metaKey||event.altKey))down.navigationModified=true;
     if (!isPlatformFunctionKey(event)) interruptSunOrbit();
   };
 
@@ -56,6 +58,7 @@ export function createPointerMove(
     if (CAD_DISPLAY_PILOT&&down?.selectedCadTopPan && (!e.isTrusted || e.pointerType !== "mouse" || !e.isPrimary))
       down.selectedCadTopPan = undefined;
     if (down?.button === 2 && (e.buttons !== 2 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey)) {
+      if(e.shiftKey||e.ctrlKey||e.metaKey||e.altKey)down.navigationModified=true;
       interruptSunOrbit();
     }
     if (down && (down.button === 1 || down.button === 2)
