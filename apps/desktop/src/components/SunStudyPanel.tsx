@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, PointerEvent } from "react";
 import { Pause, Play, Sun, X } from "lucide-react";
 import {
   DEFAULT_SUN_STUDY_STATE,
   SUN_SITE_PRESETS,
   createSunStudyState,
+  computeSolarPosition,
   daysInMonth,
   formatSolarTime,
   patchSunStudyState,
@@ -54,7 +55,9 @@ const panelStyle: CSSProperties = {
   top: 12,
   right: 12,
   zIndex: 40,
-  width: 252,
+  width: 330,
+  maxWidth: "calc(100% - 24px)",
+  boxSizing: "border-box",
   padding: "8px 10px 10px",
   borderRadius: 8,
   border: "1px solid rgba(255,255,255,0.16)",
@@ -132,6 +135,38 @@ const closeBtnStyle: CSSProperties = {
   flexShrink: 0,
 };
 
+function CoordinateInput({ value, label, limit, testId, onCommit }: {
+  value: number; label: string; limit: number; testId: string; onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  const cancel = useRef(false);
+  useEffect(() => setDraft(String(value)), [value]);
+  const numeric = Number(draft);
+  const valid = draft.trim() !== "" && Number.isFinite(numeric) && Math.abs(numeric) <= limit;
+  return <input
+    type="number" inputMode="decimal" min={-limit} max={limit} step="any"
+    aria-label={label} aria-invalid={!valid || undefined} data-testid={testId}
+    style={{ ...selectStyle, textAlign: "right" }}
+    value={draft}
+    onChange={e => setDraft(e.currentTarget.value)}
+    onKeyDown={e => {
+      if (e.key === "Escape") { e.preventDefault(); cancel.current = true; e.currentTarget.blur(); }
+      if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+    }}
+    onBlur={() => {
+      if (!cancel.current && valid && numeric !== value) onCommit(numeric);
+      else setDraft(String(value));
+      cancel.current = false;
+    }}
+  />;
+}
+
+const daylightX0 = 14;
+const daylightX1 = 138;
+const horizonY = 78;
+const chartY = (altitude: number) => horizonY - Math.max(0, altitude) / 90 * 64;
+const displayHour = (hour: number) => hour === 24 ? "24:00" : formatSolarTime(hour);
+
 export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
   const { onChange, onStateChange, onClose, language, open } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
@@ -148,6 +183,7 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
 
   const update = (patch: Partial<SunStudyState>) => {
     const next = patchSunStudyState(currentRef.current, patch);
+    currentRef.current = next;
     if (!controlled) setInternalState(next);
     onChange?.(next);
     onStateChange?.(next);
@@ -157,8 +193,12 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
   useEffect(() => {
     if (!playing || open === false) return undefined;
     const id = window.setInterval(() => {
-      const hour = currentRef.current.solarHour + 0.25;
-      update({ solarHour: hour > 20 ? 5 : hour });
+      const state = currentRef.current;
+      const daylight = solarPositionForState(state);
+      if (daylight.daylightHours <= 0) { setPlaying(false); return; }
+      const hour = state.solarHour + 0.25;
+      update({ solarHour: hour < daylight.sunriseHour || hour > daylight.sunsetHour
+        ? daylight.sunriseHour : hour });
     }, 140);
     return () => window.clearInterval(id);
     // `update` reads the latest state through currentRef; re-subscribing is
@@ -169,10 +209,33 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
   if (open === false) return null;
 
   const pos = solarPositionForState(current);
-  const altClamped = Math.min(90, Math.max(0, pos.altitudeDeg));
-  // Elevation arc geometry (left half of the SVG).
-  const sunX = 14 + ((current.solarHour - 5) / 15) * 124;
-  const sunY = 78 - (altClamped / 90) * 58;
+  const hasDaylight = pos.daylightHours > 0;
+  const inDaylight = hasDaylight && current.solarHour >= pos.sunriseHour && current.solarHour <= pos.sunsetHour;
+  const polarDay = pos.daylightHours === 24;
+  const normalized = hasDaylight ? Math.min(1, Math.max(0, (current.solarHour - pos.sunriseHour) / pos.daylightHours)) : 0;
+  const sunX = daylightX0 + normalized * (daylightX1 - daylightX0);
+  const sunY = chartY(pos.altitudeDeg);
+  // Plot the actual altitude over the day's daylight interval (including
+  // polar day), rather than a fixed semicircle unrelated to the model.
+  const daylightPath = hasDaylight ? Array.from({ length: 49 }, (_, i) => {
+    const fraction = i / 48;
+    const hour = pos.sunriseHour + fraction * pos.daylightHours;
+    const altitude = computeSolarPosition(current.latitudeDeg, current.month, current.day, hour, current.northAngleDeg).altitudeDeg;
+    return `${i ? "L" : "M"} ${daylightX0 + fraction * (daylightX1 - daylightX0)} ${chartY(altitude)}`;
+  }).join(" ") : "";
+  const chooseDaylight = (hour: number) => {
+    if (!hasDaylight) return;
+    setPlaying(false);
+    update({ solarHour: Math.min(pos.sunsetHour, Math.max(pos.sunriseHour, hour)) });
+  };
+  const selectDiagramPoint = (event: PointerEvent<SVGGElement>) => {
+    const svg = event.currentTarget.ownerSVGElement;
+    const transform = svg?.getScreenCTM();
+    if (!transform) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+    const ratio = Math.min(1, Math.max(0, (point.x - daylightX0) / (daylightX1 - daylightX0)));
+    chooseDaylight(pos.sunriseHour + ratio * pos.daylightHours);
+  };
   // Compass needle (right circle): geographic azimuth + north rotation.
   const needleDeg = (((pos.azimuthDeg + current.northAngleDeg) % 360) + 360) % 360;
 
@@ -184,6 +247,7 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
       style={panelStyle}
       data-testid="sun-study-panel"
       role="group"
+      onKeyDown={e => e.stopPropagation()}
       aria-label={tr("Sun & Shadow Study", "太阳与阴影研究")}
     >
       <div style={headerStyle}>
@@ -217,10 +281,10 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
               return;
             }
             const preset = SUN_SITE_PRESETS.find((p) => p.name === name);
-            if (preset) update({ city: preset.name, latitudeDeg: preset.latitudeDeg });
+            if (preset) update({ city: preset.name, latitudeDeg: preset.latitudeDeg, longitudeDeg: preset.longitudeDeg });
           }}
         >
-          <option value="__custom__">{tr("Custom latitude", "自定义纬度")}</option>
+          <option value="__custom__">{tr("Custom location", "自定义经纬度")}</option>
           {SUN_SITE_PRESETS.map((p) => (
             <option key={p.name} value={p.name}>
               {lang === "zh-CN" ? p.nameZh : p.name} ({p.latitudeDeg.toFixed(2)}°)
@@ -231,19 +295,19 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
 
       <div style={rowStyle}>
         <span style={labelStyle}>{tr("Latitude", "纬度")}</span>
-        <input
-          type="range"
-          style={{ flex: 1, minWidth: 0 }}
-          min={-66}
-          max={66}
-          step={0.1}
-          aria-label={tr("Latitude degrees", "纬度（度）")}
-          data-testid="sun-study-latitude"
-          value={current.latitudeDeg}
-          onChange={(e) => update({ latitudeDeg: Number(e.currentTarget.value), city: "" })}
-        />
-        <span style={valueStyle}>{current.latitudeDeg.toFixed(1)}°</span>
+        <CoordinateInput value={current.latitudeDeg} limit={90} label={tr("Latitude degrees", "纬度（度）")}
+          testId="sun-study-latitude" onCommit={latitudeDeg => update({ latitudeDeg, city: "" })} />
+        <span>°</span>
       </div>
+      <div style={rowStyle}>
+        <span style={labelStyle}>{tr("Longitude", "经度")}</span>
+        <CoordinateInput value={current.longitudeDeg} limit={180} label={tr("Longitude degrees", "经度（度）")}
+          testId="sun-study-longitude" onCommit={longitudeDeg => update({ longitudeDeg, city: "" })} />
+        <span>°</span>
+      </div>
+      <small style={{ color: "#9fb0c3" }}>{tr(
+        "Local solar time (no civil time zone offset).", "使用当地太阳时（不含民用时区偏移）。"
+      )}</small>
 
       <div style={rowStyle}>
         <span style={labelStyle}>{tr("Month / Day", "月 / 日")}</span>
@@ -299,18 +363,7 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
 
       <div style={rowStyle}>
         <span style={labelStyle}>{tr("Solar hour", "太阳时")}</span>
-        <input
-          type="range"
-          style={{ flex: 1, minWidth: 0 }}
-          min={5}
-          max={20}
-          step={0.25}
-          aria-label={tr("Solar hour", "太阳时")}
-          data-testid="sun-study-hour"
-          value={current.solarHour}
-          onChange={(e) => update({ solarHour: Number(e.currentTarget.value) })}
-        />
-        <span style={valueStyle}>{formatSolarTime(current.solarHour)}</span>
+        <span style={{ ...valueStyle, flex: 1 }}>{displayHour(current.solarHour)}</span>
         <button
           type="button"
           style={{
@@ -329,12 +382,21 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
           aria-label={playing ? tr("Pause daylight animation", "暂停日照动画") : tr("Play daylight animation", "播放日照动画")}
           aria-pressed={playing}
           data-testid="sun-study-play"
+          disabled={!hasDaylight}
           onClick={() => setPlaying((v) => !v)}
         >
           {playing ? <Pause size={11} /> : <Play size={11} />}
           {playing ? tr("Pause", "暂停") : tr("Play", "播放")}
         </button>
       </div>
+
+      <input
+        type="range" style={{ width: "100%", margin: "4px 0 6px" }}
+        min={0} max={24} step="any"
+        aria-label={tr("Solar hour", "太阳时")} aria-valuetext={displayHour(current.solarHour)}
+        data-testid="sun-study-hour" value={current.solarHour}
+        onChange={e => { setPlaying(false); update({ solarHour: Number(e.currentTarget.value) }); }}
+      />
 
       <div style={rowStyle}>
         <span style={labelStyle}>{tr("North angle", "北向角")}</span>
@@ -368,18 +430,56 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
         viewBox="0 0 232 92"
         width="100%"
         height="92"
-        role="img"
+        role="group"
         aria-label={tr("Solar elevation arc and compass", "太阳高度弧与罗盘")}
         data-testid="sun-study-svg"
         style={{ display: "block", marginTop: 2 }}
       >
-        {/* Elevation arc: horizon + semicircle path + sun dot + ray. */}
-        <path d="M 14 78 A 62 62 0 0 1 138 78" fill="none" stroke="rgba(255,209,102,0.55)" strokeWidth="1.2" />
+        {/* Daylight time runs from left to right; elevation is the actual solar altitude. */}
         <line x1="8" y1="78" x2="144" y2="78" stroke="rgba(255,255,255,0.35)" strokeWidth="1" />
-        <line x1="76" y1="78" x2={sunX} y2={sunY} stroke="rgba(255,209,102,0.8)" strokeWidth="1.2" />
-        <circle cx={sunX} cy={sunY} r="4" fill="#ffd166" stroke="#8a5a00" strokeWidth="0.8" />
-        <text x="10" y="90" fill="#9fb0c3" fontSize="8">{tr("Sunrise", "日出")} {formatSolarTime(pos.sunriseHour)}</text>
-        <text x="100" y="90" fill="#9fb0c3" fontSize="8">{tr("Sunset", "日落")} {formatSolarTime(pos.sunsetHour)}</text>
+        <g role="slider" tabIndex={hasDaylight ? 0 : -1} aria-disabled={!hasDaylight}
+          aria-label={tr("Daylight sun position", "日照太阳位置")}
+          aria-valuemin={pos.sunriseHour} aria-valuemax={pos.sunsetHour}
+          aria-valuenow={pos.sunriseHour + normalized * pos.daylightHours}
+          aria-valuetext={inDaylight ? displayHour(current.solarHour) : tr("Sun below horizon", "太阳在地平线下")}
+          data-testid="sun-study-daylight"
+          style={{ cursor: hasDaylight ? "ew-resize" : "default", touchAction: "none" }}
+          onPointerDown={event => {
+            if (!hasDaylight || event.button !== 0) return;
+            event.preventDefault();
+            event.currentTarget.focus();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            selectDiagramPoint(event);
+          }}
+          onPointerMove={event => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) selectDiagramPoint(event);
+          }}
+          onPointerUp={event => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            selectDiagramPoint(event);
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }}
+          onKeyDown={event => {
+            const key = event.key;
+            const delta = key === "ArrowLeft" || key === "ArrowDown" ? -0.25 :
+              key === "ArrowRight" || key === "ArrowUp" ? 0.25 : 0;
+            if (!delta && key !== "Home" && key !== "End") return;
+            event.preventDefault();
+            chooseDaylight(key === "Home" ? pos.sunriseHour : key === "End" ? pos.sunsetHour :
+              pos.sunriseHour + normalized * pos.daylightHours + delta);
+          }}>
+          <rect x="8" y="8" width="136" height="70" fill="transparent" />
+          {hasDaylight && <path d={daylightPath} fill="none" stroke="rgba(255,209,102,0.55)" strokeWidth="1.2" />}
+          {inDaylight && <>
+            <line x1="76" y1="78" x2={sunX} y2={sunY} stroke="rgba(255,209,102,0.8)" strokeWidth="1.2" />
+            <circle cx={sunX} cy={sunY} r="4" fill="#ffd166" stroke="#8a5a00" strokeWidth="0.8" data-testid="sun-study-sun-dot" />
+          </>}
+          {!hasDaylight && <text x="76" y="47" fill="#9fb0c3" fontSize="9" textAnchor="middle">{tr("Polar night", "极夜")}</text>}
+        </g>
+        {hasDaylight && <>
+          <text x="10" y="90" fill="#9fb0c3" fontSize="8">{polarDay ? "00:00" : displayHour(pos.sunriseHour)}</text>
+          <text x="138" y="90" fill="#9fb0c3" fontSize="8" textAnchor="end">{displayHour(pos.sunsetHour)}</text>
+        </>}
         {/* Compass: circle, cardinal labels, needle at azimuth+north. */}
         <circle cx="186" cy="46" r="34" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.3)" strokeWidth="1" />
         <text x="186" y="20" fill="#9fb0c3" fontSize="9" textAnchor="middle">N</text>
@@ -400,12 +500,10 @@ export function SunStudyPanel(props: SunStudyPanelProps): JSX.Element | null {
         <span>
           {tr("Azimuth", "方位角")} <strong style={{ color: "#ffd166" }}>{pos.azimuthDeg.toFixed(1)}°</strong>
         </span>
-        <span>
-          {tr("Sunrise", "日出")} {formatSolarTime(pos.sunriseHour)}
-        </span>
-        <span>
-          {tr("Sunset", "日落")} {formatSolarTime(pos.sunsetHour)}
-        </span>
+        {polarDay ? <span>{tr("Polar day", "极昼")}</span> : !hasDaylight ? <span>{tr("Polar night", "极夜")}</span> : <>
+          <span>{tr("Sunrise", "日出")} {displayHour(pos.sunriseHour)}</span>
+          <span>{tr("Sunset", "日落")} {displayHour(pos.sunsetHour)}</span>
+        </>}
         <span>
           {tr("Daylight", "日照")} {pos.daylightHours.toFixed(1)}h
         </span>

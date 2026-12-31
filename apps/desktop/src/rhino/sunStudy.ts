@@ -29,6 +29,8 @@ export interface SunSitePreset {
   nameZh: string;
   /** Latitude in degrees north (negative = south). */
   latitudeDeg: number;
+  /** Longitude in degrees east (negative = west). */
+  longitudeDeg: number;
   /** Alias of `latitudeDeg`. */
   latitude: number;
   /** Alias of `latitudeDeg`. */
@@ -37,26 +39,28 @@ export interface SunSitePreset {
 
 /** The 8 spec site presets (latitudes exactly as mandated by Spec B §2). */
 export const SUN_SITE_PRESETS: SunSitePreset[] = [
-  { name: "Beijing", city: "Beijing", nameZh: "北京", latitudeDeg: 39.9, latitude: 39.9, lat: 39.9 },
-  { name: "Harbin", city: "Harbin", nameZh: "哈尔滨", latitudeDeg: 45.8, latitude: 45.8, lat: 45.8 },
-  { name: "Shanghai", city: "Shanghai", nameZh: "上海", latitudeDeg: 31.23, latitude: 31.23, lat: 31.23 },
-  { name: "Marseille", city: "Marseille", nameZh: "马赛", latitudeDeg: 43.3, latitude: 43.3, lat: 43.3 },
-  { name: "Al Ain", city: "Al Ain", nameZh: "艾因", latitudeDeg: 24.21, latitude: 24.21, lat: 24.21 },
-  { name: "Tokyo", city: "Tokyo", nameZh: "东京", latitudeDeg: 35.68, latitude: 35.68, lat: 35.68 },
-  { name: "London", city: "London", nameZh: "伦敦", latitudeDeg: 51.51, latitude: 51.51, lat: 51.51 },
-  { name: "New York", city: "New York", nameZh: "纽约", latitudeDeg: 40.71, latitude: 40.71, lat: 40.71 },
+  { name: "Beijing", city: "Beijing", nameZh: "北京", latitudeDeg: 39.9, latitude: 39.9, lat: 39.9, longitudeDeg: 116.4074 },
+  { name: "Harbin", city: "Harbin", nameZh: "哈尔滨", latitudeDeg: 45.8, latitude: 45.8, lat: 45.8, longitudeDeg: 126.535 },
+  { name: "Shanghai", city: "Shanghai", nameZh: "上海", latitudeDeg: 31.23, latitude: 31.23, lat: 31.23, longitudeDeg: 121.4737 },
+  { name: "Marseille", city: "Marseille", nameZh: "马赛", latitudeDeg: 43.3, latitude: 43.3, lat: 43.3, longitudeDeg: 5.3698 },
+  { name: "Al Ain", city: "Al Ain", nameZh: "艾因", latitudeDeg: 24.21, latitude: 24.21, lat: 24.21, longitudeDeg: 55.7447 },
+  { name: "Tokyo", city: "Tokyo", nameZh: "东京", latitudeDeg: 35.68, latitude: 35.68, lat: 35.68, longitudeDeg: 139.6917 },
+  { name: "London", city: "London", nameZh: "伦敦", latitudeDeg: 51.51, latitude: 51.51, lat: 51.51, longitudeDeg: -0.1276 },
+  { name: "New York", city: "New York", nameZh: "纽约", latitudeDeg: 40.71, latitude: 40.71, lat: 40.71, longitudeDeg: -74.006 },
 ];
 
 export type SunStudyState = {
-  /** Latitude in degrees (-66..66 in the panel, clamped to [-90, 90] here). */
+  /** Latitude in degrees [-90, 90]. */
   latitudeDeg: number;
   /** Alias of `latitudeDeg`, kept in sync by `createSunStudyState`. */
   latitude: number;
+  /** Geographic longitude in degrees [-180, 180]. Solar hours are local apparent solar time. */
+  longitudeDeg: number;
   /** Month 1..12. */
   month: number;
   /** Day of month 1..31 (clamped to the month length). */
   day: number;
-  /** Solar time in hours (panel range 05:00–20:00). */
+  /** Solar time in hours (00:00–24:00). */
   solarHour: number;
   /** Alias of `solarHour`, kept in sync by `createSunStudyState`. */
   hour: number;
@@ -66,7 +70,7 @@ export type SunStudyState = {
   northAngle: number;
   /** Whether viewport shadows are enabled. */
   shadows: boolean;
-  /** Selected preset city name, or "" for a custom latitude. */
+  /** Selected preset city name, or "" for a custom site. */
   city: string;
 };
 
@@ -121,18 +125,26 @@ export function createSunStudyState(
   );
   const month = clamp(Math.trunc(finiteOr(read("month"), DEFAULT_MONTH)), 1, 12);
   const day = clamp(Math.trunc(finiteOr(read("day"), DEFAULT_DAY)), 1, daysInMonth(month));
-  const solarHour = finiteOr(read("solarHour", "hour"), DEFAULT_SOLAR_HOUR);
+  const solarHour = clamp(finiteOr(read("solarHour", "hour"), DEFAULT_SOLAR_HOUR), 0, 24);
   const northAngleDeg = ((finiteOr(read("northAngleDeg", "northAngle"), 0) % 360) + 360) % 360;
   const shadowsRaw = read("shadows", "shadowsEnabled");
   const shadows = shadowsRaw === undefined ? true : Boolean(shadowsRaw);
   const cityRaw = read("city", "cityName", "name");
-  const city =
-    typeof cityRaw === "string" && cityRaw.length > 0
-      ? cityRaw
-      : SUN_SITE_PRESETS.find((p) => Math.abs(p.latitudeDeg - latitudeDeg) < 1e-9)?.name ?? "";
+  // An explicitly selected Custom site is not a missing city.
+  const city = typeof cityRaw === "string"
+    ? cityRaw
+    : SUN_SITE_PRESETS.find((p) => Math.abs(p.latitudeDeg - latitudeDeg) < 1e-9)?.name ?? "";
+  // Legacy saved named sites predate longitude. Custom legacy sites have no
+  // known longitude, so use the neutral meridian until explicitly edited.
+  const longitudeDeg = clamp(
+    finiteOr(read("longitudeDeg", "longitude", "lon"), sunSitePresetByName(city)?.longitudeDeg ?? 0),
+    -180,
+    180,
+  );
   return {
     latitudeDeg,
     latitude: latitudeDeg,
+    longitudeDeg,
     month,
     day,
     solarHour,
@@ -154,7 +166,11 @@ export function patchSunStudyState(
 ): SunStudyState {
   const base = state && typeof state === "object" ? state : {};
   const delta = patch && typeof patch === "object" ? patch : {};
-  return createSunStudyState({ ...base, ...delta });
+  const merged = { ...base, ...delta };
+  // Changing preset explicitly selects its longitude, unless provided.
+  const preset = typeof delta.city === "string" ? sunSitePresetByName(delta.city) : null;
+  if (preset && delta.longitudeDeg === undefined) merged.longitudeDeg = preset.longitudeDeg;
+  return createSunStudyState(merged);
 }
 
 /** Look up a preset by city name (case-insensitive), or null. */
@@ -283,4 +299,9 @@ export function formatSolarTime(hour: number): string {
   const hh = Math.floor(totalMinutes / 60);
   const mm = totalMinutes % 60;
   return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
+/** Renderer azimuth is counterclockwise from model +X; solar bearing is clockwise from +Y. */
+export function solarRenderAzimuth(bearingDeg: number, northAngleDeg: number): number {
+  return ((90 - bearingDeg - northAngleDeg) % 360 + 360) % 360;
 }

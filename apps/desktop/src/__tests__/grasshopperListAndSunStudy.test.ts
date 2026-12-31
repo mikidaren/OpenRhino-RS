@@ -305,8 +305,11 @@ describe("SunStudyPanel", () => {
     expect(html).toContain('data-testid="sun-study-city"');
     expect(html).toContain("Beijing");
     expect(html).toContain('data-testid="sun-study-latitude"');
-    expect(html).toContain('min="-66"');
-    expect(html).toContain('max="66"');
+    expect(html).toContain('min="-90"');
+    expect(html).toContain('max="90"');
+    expect(html).toContain('data-testid="sun-study-longitude"');
+    expect(html).toContain('min="-180"');
+    expect(html).toContain('max="180"');
     expect(html).toContain('data-testid="sun-study-month"');
     expect(html).toContain('data-testid="sun-study-day"');
     expect(html).toContain("Jun 21");
@@ -316,7 +319,7 @@ describe("SunStudyPanel", () => {
     expect(html).toContain("Dec 21");
     expect(html).toContain("Winter Solstice");
     expect(html).toContain('data-testid="sun-study-hour"');
-    expect(html).toContain('step="0.25"');
+    expect(html).toContain('data-testid="sun-study-daylight"');
     expect(html).toContain('data-testid="sun-study-play"');
     expect(html).toContain("Play");
     expect(html).toContain('data-testid="sun-study-north-angle"');

@@ -202,7 +202,7 @@ import { accentBlueprintPreview, blueprintPreviewNodes } from "./app/blueprintLi
 import {
 DEFAULT_SUN_STUDY_STATE,
 computeSolarPosition,
-createSunStudyState,
+createSunStudyState, solarRenderAzimuth,
 formatSolarTime,
 } from "./rhino/sunStudy";
 import type { SunStudyState } from "./rhino/sunStudy";
@@ -976,8 +976,7 @@ export default function App() {
         canonical.solarHour,
         canonical.northAngleDeg,
       );
-      const sunAzimuthDeg =
-        (((pos.azimuthDeg + canonical.northAngleDeg) % 360) + 360) % 360;
+      const sunAzimuthDeg = solarRenderAzimuth(pos.azimuthDeg, canonical.northAngleDeg);
       setRhinoOptions((prev) =>
         prev.render.sunElevationDeg === pos.altitudeDeg &&
         prev.render.sunAzimuthDeg === sunAzimuthDeg &&

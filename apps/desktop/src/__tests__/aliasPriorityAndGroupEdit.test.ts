@@ -474,6 +474,7 @@ describe("projectIO Q-22B fields", () => {
     sunStudy: {
       latitudeDeg: 31.2,
       latitude: 31.2,
+      longitudeDeg: 121.47,
       month: 3,
       day: 4,
       solarHour: 10,
@@ -527,6 +528,7 @@ describe("projectIO Q-22B fields", () => {
     if (!res.ok) return;
     expect(res.project.blocks?.[0]?.name).toBe("Chair");
     expect(res.project.sunStudy?.latitudeDeg).toBe(31.2);
+    expect(res.project.sunStudy?.longitudeDeg).toBe(121.47);
     expect(res.project.sunStudy?.month).toBe(3);
     expect(res.project.layerStates?.[0]?.name).toBe("Mine");
     expect(res.project.layerStates?.[0]?.layers?.[0]?.locked).toBe(true);
