@@ -291,6 +291,139 @@ fn actual_embedded_desktop_host_preview_apply_undo() {
         "undo_revision":3,"redo_revision":4,"remote_model_calls":0,"actual_localhost_fixture":true})).unwrap()).unwrap();
 }
 
+/// The pinned upstream deterministic planner, desktop selection binding, and
+/// actual native preview/commit path must agree on the same SI quantities.
+#[test]
+fn selected_metric_units_review_native_preview_and_history() {
+    for (array, prompts) in [
+        (
+            false,
+            [
+                "将选中的柱沿世界 +X 方向移动600mm",
+                "将选中的柱沿世界 +X 方向移动60cm",
+                "将选中的柱沿世界 +X 方向移动0.6m",
+                "将选中的柱沿世界 +X 方向移动六十厘米",
+            ],
+        ),
+        (
+            true,
+            [
+                "将选中的柱沿世界 +X 方向等距排列，中心距8m，含原柱共8根",
+                "将选中的柱沿世界 +X 方向等距排列，中心距800cm，含原柱共8根",
+                "将选中的柱沿世界 +X 方向等距排列，中心距8000mm，含原柱共8根",
+                "将选中的柱沿世界 +X 方向等距排列，中心距八百厘米，含原柱共八根",
+            ],
+        ),
+    ] {
+        let mut canonical = None;
+        for prompt in prompts {
+            let kernel = NativeKernelSessionV2::default();
+            run(
+                &kernel,
+                json!({"protocolVersion":2,"op":"open","documentId":"metric"}),
+            );
+            for (rev, id, x) in [(0, "column", 0), (1, "sentinel", -10000)] {
+                run(
+                    &kernel,
+                    json!({"protocolVersion":2,"op":"execute","documentId":"metric","expectedRevision":rev,
+                    "command":{"type":"box_mm","id":id,"origin_mm":[x,0,0],"size_mm":[1000,1000,1000]}}),
+                );
+            }
+            let read = |rev| {
+                run(
+                    &kernel,
+                    json!({"protocolVersion":2,"op":"read","documentId":"metric","expectedRevision":rev,"chordTolerance":0.001}),
+                )
+            };
+            let checkpoint = || {
+                run(
+                    &kernel,
+                    json!({"protocolVersion":2,"op":"checkpoint","documentId":"metric","expectedRevision":2}),
+                )
+            };
+            let before = read(2);
+            let original_archive = checkpoint();
+            let scope = kernel
+                .capture_tomoai_scope(AgentSource {
+                    document_id: "metric".into(),
+                    revision: 2,
+                    selection_ids: vec!["column".into()],
+                    selection_version: Some(4),
+                    plane_version: Some(2),
+                })
+                .unwrap();
+            assert!(kernel.tomoai_loose_selection(&scope));
+            let packet = selected::packet(&scope, "metric-run", prompt).unwrap();
+            let review =
+                tomoai_core::desktop_session::review(&serde_json::to_vec(&packet).unwrap())
+                    .unwrap();
+            assert_eq!(review["model_calls"], 0);
+            assert_eq!(review["native_invocations"], 0);
+            assert_eq!(review["execution_authorized"], false);
+            assert_eq!(
+                review["proposal"]["kind"], "host_preview_required",
+                "{prompt}: {review}"
+            );
+            if let Some(prior) = &canonical {
+                assert_eq!(prior, &review["proposal"], "{prompt}");
+            } else {
+                canonical = Some(review["proposal"].clone());
+            }
+            let status = json!({"state":"selected_proposal_ready","selected_review":review});
+            let edit = selected::bind(&status, &packet["snapshot"]).unwrap();
+            let stage = kernel
+                .preview_tomoai_selected(&scope, "metric-run".into(), edit)
+                .unwrap();
+            let ghost = kernel.tomoai_append_viewport_preview(&stage).unwrap();
+            kernel.tomoai_append_commit_view_ready(&stage).unwrap();
+            assert_eq!(checkpoint(), original_archive);
+            let ids = ghost["editedLooseEntityIds"].as_array().unwrap();
+            let views = ghost["read"]["result"]["views"].as_array().unwrap();
+            assert_eq!(ids.len(), if array { 7 } else { 1 });
+            assert_eq!(views.len(), ids.len());
+            let actual: Vec<_> = views
+                .iter()
+                .map(|v| v["display"]["placement"]["origin"]["x"].as_f64().unwrap())
+                .collect();
+            assert_eq!(
+                actual,
+                if array {
+                    vec![8., 16., 24., 32., 40., 48., 56.]
+                } else {
+                    vec![0.6]
+                }
+            );
+            kernel.commit_tomoai_append(&stage).unwrap();
+            let after = read(3);
+            let after_views = after["result"]["views"].as_array().unwrap();
+            for view in views {
+                assert!(
+                    after_views.contains(view),
+                    "{prompt}: committed display must match preview"
+                );
+            }
+            assert_eq!(after_views.len(), if array { 9 } else { 2 });
+            let sentinel = before["result"]["views"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["entityId"] == "sentinel")
+                .unwrap();
+            assert!(after_views.contains(sentinel));
+            run(
+                &kernel,
+                json!({"protocolVersion":2,"op":"execute","documentId":"metric","expectedRevision":3,"command":{"type":"undo"}}),
+            );
+            assert_eq!(read(4)["result"]["views"], before["result"]["views"]);
+            run(
+                &kernel,
+                json!({"protocolVersion":2,"op":"execute","documentId":"metric","expectedRevision":4,"command":{"type":"redo"}}),
+            );
+            assert_eq!(read(5)["result"]["views"], after["result"]["views"]);
+        }
+    }
+}
+
 #[test]
 #[ignore = "real local compatible transport; requires pinned curl/native runtime"]
 fn actual_selected_owner_move_preview_undo_redo() {
