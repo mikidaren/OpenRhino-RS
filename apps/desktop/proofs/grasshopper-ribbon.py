@@ -39,15 +39,15 @@ def replay(page, url, hosted):
     assert {"solid.heatmap_grid", "math.axial_analysis", "solid.acoustic_canopy_array",
             "solid.timber_gridshell", "math.una_reach_gravity"}.issubset(identities)
     ordinary = []
-    for name in ["Params", "Maths", "Sets", "Curve", "Surface", "Solid", "SubD", "Transform"]:
+    for name in ["Params", "Maths", "Sets", "Vector", "Curve", "Surface", "Solid", "SubD", "Transform", "Physics"]:
         ribbon.get_by_role("tab", name=name, exact=True).click()
         ordinary.extend(kinds())
     assert len(set(ordinary)) == len(ordinary)
     assert not set(ordinary).intersection(identities)
     assert {"solid.box", "curve.line"}.issubset(ordinary)
 
-    transform = ribbon.get_by_role("tab", name="Transform", exact=True)
-    transform.focus()
+    physics = ribbon.get_by_role("tab", name="Physics", exact=True)
+    physics.focus()
     page.keyboard.press("ArrowRight")
     expect(research).to_be_focused()
     expect(research).to_have_attribute("aria-selected", "true")

@@ -145,7 +145,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Pipe",
             Solid,
             true,
-            "Pure node sweeping a circular profile of the given radius along a curve.",
+            "Sweep a circular section along a rail. Exact mode supports lines and circles, including on an authored plane.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("radius", Float, f(0.25)),
@@ -177,7 +177,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Beam",
             Solid,
             true,
-            "Pure node creating a (possibly tapered) rectangular beam between start and end points.",
+            "Build a rectangular beam between two spatial points. Exact mode creates a closed, constant-section solid; unequal end dimensions are available only in the legacy preview.",
             vec![
                 input("start", Vec3, v(0.0, 0.0, 0.0)),
                 input("end", Vec3, v(0.0, 0.0, 5.0)),
@@ -328,7 +328,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Ellipsoid",
             Solid,
             true,
-            "Pure node creating an exact NURBS ellipsoid (tomo_nurbs::nurbs_ellipsoid) at a centre with semi-axes rx/ry/rz, tessellated at u_steps x v_steps into a display mesh.",
+            "Create a closed rational NURBS ellipsoid at the center using three semi-axes.",
             vec![
                 input("center", Vec3, v(0.0, 0.0, 0.0)),
                 input("rx", Float, f(1.0)),
@@ -344,7 +344,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Truncated Cone",
             Solid,
             true,
-            "Pure node creating an exact NURBS truncated cone / frustum (tomo_nurbs::nurbs_truncated_cone) rising from a base point with bottom and top radii and a height, tessellated at u_steps x v_steps into a display mesh.",
+            "Create a closed truncated cone along +Z; a zero top radius makes a cone.",
             vec![
                 input("base", Vec3, v(0.0, 0.0, 0.0)),
                 input("bottom_radius", Float, f(2.0)),
@@ -360,7 +360,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Pyramid",
             Solid,
             true,
-            "Pure node creating an exact NURBS regular pyramid / frustum (tomo_nurbs::nurbs_pyramid) from a base centre, side count, base radius, height and top radius (0 = apex), tessellated at u_steps x v_steps into a display mesh.",
+            "Create a closed regular polygonal pyramid or frustum from a base center, side count, radii and height.",
             vec![
                 input("base", Vec3, v(0.0, 0.0, 0.0)),
                 input("sides", Int, i(4)),
@@ -377,7 +377,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Tube",
             Solid,
             true,
-            "Pure node creating an exact NURBS hollow cylinder / tube solid (tomo_nurbs::nurbs_tube) along +Z from a base point with outer/inner radii and a height, tessellated at u_steps x v_steps into a display mesh.",
+            "Create a closed hollow cylinder along +Z from the base point. The inner radius must be smaller than the outer radius.",
             vec![
                 input("base", Vec3, v(0.0, 0.0, 0.0)),
                 input("outer_radius", Float, f(1.0)),

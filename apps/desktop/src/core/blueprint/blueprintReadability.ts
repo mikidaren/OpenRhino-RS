@@ -19,6 +19,7 @@ import type {
   Wire,
 } from "../../types/blueprint";
 import { blueprintLiteralEditor } from "./literalDraft";
+import { EXTRA_NODE_ZH } from "./blueprintZhLabels";
 
 export type BlueprintLanguage = "en" | "zh-CN";
 export type ReadabilityLanguage = BlueprintLanguage;
@@ -224,6 +225,10 @@ const CATEGORY_ZH: Record<NodeCategory, string> = {
   SubD: "SubD",
 };
 
+export function blueprintCategoryLabel(category: NodeCategory, language: BlueprintLanguage) {
+  return language === "zh-CN" ? CATEGORY_ZH[category] : category;
+}
+
 export function isGhUnmappedKind(kind: string): boolean {
   return kind === "gh.unmapped" || kind.startsWith("gh.unmapped");
 }
@@ -239,6 +244,7 @@ export function readableTitleForKind(
   }
   const entry = TITLES[kind];
   if (entry) return language === "zh-CN" ? entry.zh : entry.en;
+  if (language === "zh-CN" && EXTRA_NODE_ZH[kind]) return EXTRA_NODE_ZH[kind];
   if (spec?.title) return spec.title;
   const suffix = kind.includes(".") ? kind.slice(kind.indexOf(".") + 1) : kind;
   return humanizeId(suffix);

@@ -2,6 +2,7 @@
 //! and the desktop editor. The serde shapes match
 //! `apps/desktop/src/types/blueprint.ts` exactly.
 
+use crate::physics::PhysicsGoal;
 use tomo_geom::{Curve, Plane, TriMesh, Vec3};
 use tomo_nurbs::{BrepSolid, NurbsCurve, NurbsSurface};
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,7 @@ pub enum PinType {
     NurbsSurface,
     Brep,
     BrepList,
+    PhysicsGoals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -98,6 +100,7 @@ pub enum PinValue {
     NurbsSurface(NurbsSurface),
     Brep(BrepSolid),
     BrepList(Vec<BrepSolid>),
+    PhysicsGoals(Vec<PhysicsGoal>),
 }
 
 impl PinValue {
@@ -125,6 +128,7 @@ impl PinValue {
             PinValue::NurbsSurface(_) => PinType::NurbsSurface,
             PinValue::Brep(_) => PinType::Brep,
             PinValue::BrepList(_) => PinType::BrepList,
+            PinValue::PhysicsGoals(_) => PinType::PhysicsGoals,
         }
     }
 
@@ -299,6 +303,7 @@ impl PartialEq for PinValue {
             (PinValue::NurbsCurve(a), PinValue::NurbsCurve(b)) => a == b,
             (PinValue::NurbsSurface(a), PinValue::NurbsSurface(b)) => a == b,
             (PinValue::Brep(a), PinValue::Brep(b)) => brep_solid_eq(a, b),
+            (PinValue::PhysicsGoals(a), PinValue::PhysicsGoals(b)) => a == b,
             (PinValue::BrepList(a), PinValue::BrepList(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| brep_solid_eq(x, y))
             }

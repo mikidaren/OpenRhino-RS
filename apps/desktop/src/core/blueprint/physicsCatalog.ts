@@ -1,0 +1,38 @@
+import type { NodeSpec, PinDef, PinValue } from "../../types/blueprint";
+
+// Browser editor metadata for the Rust physics nodes. The browser does not
+// solve constraints; it forwards the graph to the shared native/WASM host.
+export function buildPhysicsCatalog(): NodeSpec[] {
+  const float = (value: number): PinValue => ({ kind: "Float", value });
+  const list = (): PinValue => ({ kind: "FloatList", value: [] });
+  const points = (): PinValue => ({ kind: "Vec3List", value: [] });
+  const goals = (): PinValue => ({ kind: "PhysicsGoals", value: [] });
+  const pin = (id: string, value: PinValue, direction: PinDef["direction"] = "Input"): PinDef => ({
+    id, name: id.split("_").map(word => word[0].toUpperCase() + word.slice(1)).join(" "),
+    pin_type: value.kind, direction, default_value: value,
+  });
+  const output = (id: string, value: PinValue) => pin(id, value, "Output");
+  const node = (id: string, title: string, description: string, inputs: PinDef[], outputs = [output("goals", goals())]): NodeSpec => ({
+    kind: `physics.${id}`, title, category: "Math", is_pure: true, description, inputs, outputs,
+  });
+  return [
+    node("anchor", "Anchor Points", "Pin zero-based particle indices in place. Leave Targets empty to use their original locations; otherwise supply one target per index.",
+      [pin("indices", list()), pin("targets", points())]),
+    node("spring", "Length Springs", "Connect paired A and B particle indices by elastic lengths. Leave Rest Lengths empty to use starting distances, supply one common distance or one per pair. Lengths use model units.",
+      [pin("a", list()), pin("b", list()), pin("rest_lengths", list()), pin("stiffness", float(1))]),
+    node("load", "Point Loads", "Apply the same constant force vector to each zero-based particle index. Negative Z pulls downward. Force and stiffness are relative form-finding parameters.",
+      [pin("indices", list()), pin("force", { kind: "Vec3", value: { x: 0, y: 0, z: -1 } })]),
+    node("angle", "Angle Goals", "Keep the angle A–Pivot–B. Supply equal-sized index lists; Rest Angles are radians, empty for starting angles or one value to share across all triplets.",
+      [pin("a", list()), pin("pivot", list()), pin("b", list()), pin("rest_angles", list()), pin("stiffness", float(1))]),
+    node("planarize", "Planarize Panels", "Flatten each index group toward its own best-fit plane. Use Indices for one panel or supply one panel per Groups tree branch.",
+      [pin("indices", list()), pin("groups", { kind: "FloatTree", value: [] }), pin("stiffness", float(1))]),
+    node("merge_goals", "Merge Physics Goals", "Combine goal lists A–D in order. Leave unused sockets empty or chain merges for additional lists.",
+      ["a", "b", "c", "d"].map(id => pin(id, goals()))),
+    node("solve", "Form-Finding Solver", "Relax the point network with the combined goals. Connect Points to a curve, mesh or native member node for preview. Outputs include a relative force residual, distance error in model units and angle error in radians. Iteration limit returns a finite intermediate result, not a structural certificate.",
+      [pin("points", points()), pin("goals", goals()), pin("max_iterations", { kind: "Int", value: 300 }),
+        pin("force_tolerance", float(1e-6))],
+      [output("points", points()), output("status", { kind: "String", value: "equilibrium" }),
+        output("iterations", { kind: "Int", value: 0 }), output("max_free_force", float(0)),
+        output("max_distance_error", float(0)), output("max_angle_error", float(0))]),
+  ];
+}

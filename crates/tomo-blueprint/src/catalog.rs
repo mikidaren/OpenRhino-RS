@@ -106,6 +106,7 @@ fn spec(
 }
 
 mod foundation;
+mod vectors;
 mod curves;
 mod solids;
 mod exact_nurbs;
@@ -117,6 +118,7 @@ mod lists;
 mod outputs;
 mod rhino_research;
 mod parametric_engineering;
+mod physics;
 mod urban_microclimate;
 mod structural_acoustics;
 mod city_facade_crowd;
@@ -124,6 +126,7 @@ mod city_facade_crowd;
 pub fn node_catalog() -> Vec<NodeSpec> {
     // Construct bounded batches to preserve the Windows debug stack.
     let mut nodes = foundation::nodes();
+    nodes.extend(vectors::nodes());
     nodes.extend(curves::nodes());
     nodes.extend(solids::nodes());
     nodes.extend(exact_nurbs::nodes());
@@ -135,6 +138,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
     nodes.extend(outputs::nodes());
     nodes.extend(rhino_research::nodes());
     nodes.extend(parametric_engineering::nodes());
+    nodes.extend(physics::nodes());
     nodes.extend(urban_microclimate::nodes());
     nodes.extend(structural_acoustics::nodes());
     nodes.extend(city_facade_crowd::nodes());

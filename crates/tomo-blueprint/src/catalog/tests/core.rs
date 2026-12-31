@@ -4,7 +4,7 @@ use super::*;
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 279);
+        assert_eq!(catalog.len(), 305);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -33,6 +33,32 @@ use super::*;
             "math.construct_domain",
             "math.deconstruct_domain",
             "math.graph_mapper",
+            "vector.unit_x",
+            "vector.unit_y",
+            "vector.unit_z",
+            "vector.between_points",
+            "vector.add",
+            "vector.subtract",
+            "vector.dot",
+            "vector.cross",
+            "vector.length",
+            "vector.unitize",
+            "vector.amplitude",
+            "vector.angle",
+            "vector.rotate",
+            "plane.construct",
+            "plane.deconstruct",
+            "plane.closest_point",
+            "list.vectors_between_points",
+            "list.vector_lengths",
+            "tree.vector_lengths",
+            "physics.anchor",
+            "physics.spring",
+            "physics.load",
+            "physics.angle",
+            "physics.planarize",
+            "physics.merge_goals",
+            "physics.solve",
             "curve.line",
             "curve.circle",
             "curve.rectangle",

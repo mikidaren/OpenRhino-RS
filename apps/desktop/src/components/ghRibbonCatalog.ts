@@ -5,11 +5,13 @@ export const GH_RIBBON_TABS = [
   { id: "Params", en: "Params", zh: "参数" },
   { id: "Maths", en: "Maths", zh: "数学" },
   { id: "Sets", en: "Sets", zh: "集合" },
+  { id: "Vector", en: "Vector", zh: "矢量" },
   { id: "Curve", en: "Curve", zh: "曲线" },
   { id: "Surface", en: "Surface", zh: "曲面" },
   { id: "Solid", en: "Solid", zh: "实体" },
   { id: "SubD", en: "SubD", zh: "细分物件" },
   { id: "Transform", en: "Transform", zh: "变换" },
+  { id: "Physics", en: "Physics", zh: "物理" },
   { id: "Research", en: "Research", zh: "科研" },
 ] as const;
 export type GhRibbonTab = typeof GH_RIBBON_TABS[number]["id"];
@@ -39,12 +41,19 @@ const NAMESPACE_LABELS: Record<string, readonly [string, string]> = {
   math: ["Math", "数学"], list: ["List", "列表"], curve: ["Curve", "曲线"], nurbs: ["NURBS", "NURBS"],
   panel: ["Panelization", "曲面分格"], solid: ["Solids", "实体"], arch: ["Architecture", "建筑"],
   subd: ["SubD", "细分物件"], transform: ["Other transforms", "其他变换"], material: ["Material", "材质"],
-  block: ["Block", "图块"], other: ["Other", "其他"],
+  block: ["Block", "图块"], vector: ["Vectors", "向量"], plane: ["Planes", "平面"],
+  other: ["Other", "其他"],
 };
 
 function ordinaryGroup(spec: NodeSpec): { tab: OrdinaryTab; id: string; en: string; zh: string } {
   const [namespace, name] = spec.kind.split(".");
   const id = name === undefined ? "other" : namespace;
+  if (id === "physics") return { tab: "Physics", id, en: "Goals and solver", zh: "目标与求解器" };
+  if (id === "vector" || id === "plane" || ["math.make_vec3", "math.break_vec3", "input.vec3", "input.plane"].includes(spec.kind)) {
+    const group = id === "plane" || spec.kind === "input.plane" ? "plane" : "vector";
+    const [en, zh] = NAMESPACE_LABELS[group];
+    return { tab: "Vector", id: group, en, zh };
+  }
   const tab = spec.category === "Solid" && (id === "nurbs" || id === "panel") ? "Surface" : CATEGORY_TAB[spec.category];
   if (tab === "Transform" && id === "transform") {
     const transform = TRANSFORM_GROUPS.find(group => group.kinds.includes(name));
@@ -59,7 +68,7 @@ function ordinaryGroup(spec: NodeSpec): { tab: OrdinaryTab; id: string; en: stri
  * catalog actually loaded by this host; an absent kind cannot be inserted. */
 export function buildGhRibbon(catalog: readonly NodeSpec[], provenance: readonly ResearchRibbonProvenance[]) {
   const ribbon: Record<GhRibbonTab, GhRibbonGroup[]> = {
-    Params: [], Maths: [], Sets: [], Curve: [], Surface: [], Solid: [], SubD: [], Transform: [], Research: [],
+    Params: [], Maths: [], Sets: [], Vector: [], Curve: [], Surface: [], Solid: [], SubD: [], Transform: [], Physics: [], Research: [],
   };
   const owners = new Map<string, GhRibbonGroup>();
   for (const manifest of provenance) {

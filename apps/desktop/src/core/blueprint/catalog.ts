@@ -15,6 +15,8 @@ import type {
   Wire,
 } from "../../types/blueprint";
 import { emptyCurveData, emptyMeshData } from "../geometry/math";
+import { buildVectorCatalog } from "./vectorCatalog";
+import { buildPhysicsCatalog } from "./physicsCatalog";
 
 /* ===================================================================== */
 /* PinValue constructors (shared by catalog + presets)                    */
@@ -86,6 +88,8 @@ function spec(
 
 export function buildCatalog(): NodeSpec[] {
   return [
+    ...buildVectorCatalog(),
+    ...buildPhysicsCatalog(),
     spec("input.float_tree", "Number Tree", "Input", true,
       "Ordered numeric branches including empty paths.", [],
       [outp("values", "FloatTree", {kind:"FloatTree", value:[]})]),
@@ -496,7 +500,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.pipe", "Pipe", "Solid", true,
-      "Pure node sweeping a circular profile of the given radius along a curve.",
+      "Sweep a circular section along a rail. Exact mode supports lines and circles, including on an authored plane.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("radius", "Float", fv(0.25)), inp("segments", "Int", iv(12)),
@@ -515,7 +519,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.beam", "Beam", "Solid", true,
-      "Pure node creating a (possibly tapered) rectangular beam between start and end points.",
+      "Build a rectangular beam between two spatial points. Exact mode creates a closed, constant-section solid; unequal end dimensions are available only in the legacy preview.",
       [
         inp("start", "Vec3", vecPin(0, 0, 0)), inp("end", "Vec3", vecPin(0, 0, 5)),
         inp("width", "Float", fv(0.4)), inp("depth", "Float", fv(0.4)),
@@ -1459,7 +1463,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "list.beams_between", "List Beams Between", "List", true,
-      "Pure node building one rectangular beam per (starts[i], ends[i]) pair into a single merged geometry. A singleton list broadcasts against a longer one.",
+      "Build one rectangular beam per start and end point pair. The shorter list repeats its last point. Exact mode previews separate closed solids and bakes every member together.",
       [
         inp("starts", "Vec3List", { kind: "Vec3List", value: [] }),
         inp("ends", "Vec3List", { kind: "Vec3List", value: [] }),
@@ -1594,7 +1598,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.ellipsoid", "Ellipsoid", "Solid", true,
-      "Pure node creating an ellipsoid at a centre with semi-axes rx/ry/rz, tessellated at u_steps x v_steps into a display mesh.",
+      "Create a closed rational NURBS ellipsoid at the center using three semi-axes.",
       [
         inp("center", "Vec3", vecPin(0, 0, 0)),
         inp("rx", "Float", fv(1)),
@@ -1607,7 +1611,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.tcone", "Truncated Cone", "Solid", true,
-      "Pure node creating a truncated cone / frustum rising from a base point with bottom and top radii and a height, tessellated at u_steps x v_steps into a display mesh.",
+      "Create a closed truncated cone along +Z; a zero top radius makes a cone.",
       [
         inp("base", "Vec3", vecPin(0, 0, 0)),
         inp("bottom_radius", "Float", fv(2)),
@@ -1620,7 +1624,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.pyramid", "Pyramid", "Solid", true,
-      "Pure node creating a regular pyramid / frustum from a base centre, side count, base radius, height and top radius (0 = apex), tessellated at u_steps x v_steps into a display mesh.",
+      "Create a closed regular polygonal pyramid or frustum from a base center, side count, radii and height.",
       [
         inp("base", "Vec3", vecPin(0, 0, 0)),
         inp("sides", "Int", iv(4)),
@@ -1634,7 +1638,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.tube", "Tube", "Solid", true,
-      "Pure node creating a hollow cylinder / tube solid along +Z from a base point with outer/inner radii and a height, tessellated at u_steps x v_steps into a display mesh.",
+      "Create a closed hollow cylinder along +Z from the base point. The inner radius must be smaller than the outer radius.",
       [
         inp("base", "Vec3", vecPin(0, 0, 0)),
         inp("outer_radius", "Float", fv(1)),
@@ -1837,28 +1841,17 @@ export function buildCatalog(): NodeSpec[] {
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
-      "solid.paraboloid", "Paraboloid", "Solid", true,
-      "Pure node creating a circular paraboloid surface: rings of radius t*radius at height t^2*height above `center`, tessellated at u_steps x v_steps.",
-      [
-        inp("center", "Vec3", vecPin(0, 0, 0)),
-        inp("radius", "Float", fv(5)),
-        inp("height", "Float", fv(3)),
-        inp("u_steps", "Int", iv(24)),
-        inp("v_steps", "Int", iv(12)),
-      ],
+      "solid.paraboloid", "Paraboloid Solid", "Solid", true,
+      "Create a closed paraboloid along +Z from the base point, radius and height.",
+      [inp("origin", "Vec3", vecPin(0, 0, 0)), inp("radius", "Float", fv(3)), inp("height", "Float", fv(4))],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
       "solid.truncated_pyramid", "Truncated Pyramid", "Solid", true,
-      "Pure node creating a truncated pyramid frustum from a base centre, side count, bottom/top radii and a height, subdivided into v_steps bands.",
+      "Create a closed regular truncated pyramid. Count is the side count; Distance is the top radius.",
       [
-        inp("base", "Vec3", vecPin(0, 0, 0)),
-        inp("sides", "Int", iv(4)),
-        inp("bottom_radius", "Float", fv(3)),
-        inp("top_radius", "Float", fv(1.5)),
-        inp("height", "Float", fv(4)),
-        inp("rotation_deg", "Float", fv(0)),
-        inp("v_steps", "Int", iv(4)),
+        inp("origin", "Vec3", vecPin(0, 0, 0)), inp("radius", "Float", fv(3)), inp("height", "Float", fv(4)),
+        inp("count", "Int", iv(4)), inp("distance", "Float", fv(1.5)), inp("rotation_deg", "Float", fv(0)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
