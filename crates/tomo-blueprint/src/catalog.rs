@@ -107,6 +107,7 @@ fn spec(
 
 mod foundation;
 mod vectors;
+mod point_trees;
 mod curves;
 mod solids;
 mod exact_nurbs;
@@ -115,6 +116,7 @@ mod architectural_primitives;
 mod subd;
 mod transforms;
 mod native_edits;
+mod native_topology;
 mod lists;
 mod outputs;
 mod rhino_research;
@@ -128,6 +130,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
     // Construct bounded batches to preserve the Windows debug stack.
     let mut nodes = foundation::nodes();
     nodes.extend(vectors::nodes());
+    nodes.extend(point_trees::nodes());
     nodes.extend(curves::nodes());
     nodes.extend(solids::nodes());
     nodes.extend(exact_nurbs::nodes());
@@ -136,6 +139,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
     nodes.extend(subd::nodes());
     nodes.extend(transforms::nodes());
     nodes.extend(native_edits::nodes());
+    nodes.extend(native_topology::nodes());
     nodes.extend(lists::nodes());
     nodes.extend(outputs::nodes());
     nodes.extend(rhino_research::nodes());

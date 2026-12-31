@@ -1,3 +1,4 @@
+import type {BlueprintTopologyKind} from "../../types/blueprintPreviewVisual";
 /** Exact Rust visual-only ports; mirror brep_v2_visual_preview.rs. Do not
  * infer Point from arbitrary Vec3 (e.g. rotation axis/normal/direction). */
 const curves = new Set(["curve.line","curve.circle","curve.circle_plane","curve.arc","curve.arc_plane",
@@ -5,6 +6,9 @@ const curves = new Set(["curve.line","curve.circle","curve.circle_plane","curve.
 const points = new Set(["list.make_vec3","list.move_points","list.cull_bool_points","list.curve_divide",
   "tree.make_vec3","tree.cull_points","physics.solve"]);
 export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
+  if(kind==="brep.deconstruct_topology")return ["edges","faces","vertices"];
+  if(kind==="brep.select_edges")return ["edges"];
+  if(kind==="brep.select_faces")return ["faces"];
   if(curves.has(kind))return ["curve"];
   if(points.has(kind))return ["points"];
   switch(kind){
@@ -13,5 +17,13 @@ export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
     case "plane.deconstruct":return ["origin"];
     case "vector.display":return ["display"]; // internal receipt, not a data pin
     default:return [];
+  }
+}
+
+/** A face reference cannot stand in for an edge or an authoring Body. */
+export function blueprintTopologyPortKind(kind:string,port:string):BlueprintTopologyKind|undefined{
+  if(kind==="brep.deconstruct_topology"||kind==="brep.select_edges"||kind==="brep.select_faces"){
+    if(!supportedBlueprintVisualPorts(kind).includes(port))return;
+    return port==="edges"?"edge":port==="faces"?"face":port==="vertices"?"vertex":undefined;
   }
 }

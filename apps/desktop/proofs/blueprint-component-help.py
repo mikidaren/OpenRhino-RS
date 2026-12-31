@@ -79,7 +79,7 @@ def replay(browser, url, chinese, baseline, native_preview):
     page.mouse.move(10, 10)
     expect(title_card).to_have_count(0)
 
-    root.locator('.bp-btn[title="Add a node (or right-click the canvas)"]').click()
+    root.get_by_title("添加组件（也可右击画布）" if chinese else "Add a node (or right-click the canvas)", exact=True).click()
     search = root.get_by_role("textbox", name="搜索节点" if chinese else "Search nodes")
     search.fill("两点线" if chinese else "curve.line")
     line = root.locator(".bp-menu__item").filter(has_text="curve.line").first

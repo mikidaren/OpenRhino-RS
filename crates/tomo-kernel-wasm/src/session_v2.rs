@@ -19,6 +19,8 @@ use tomo_nurbs::brep::v2::{
 
 #[path = "session_v2_reviewed_dxf.rs"]
 mod reviewed_dxf;
+#[path = "session_v2_blueprint_topology_visual.rs"]
+mod blueprint_topology_visual;
 #[path = "session_v2_document_graph.rs"]
 mod document_graph;
 #[path = "session_v2_display_pages.rs"]
@@ -1077,16 +1079,21 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
                 ExactPreviewVisualValue::Native(entity)=>display(&entity.id(), &entity, p.chord_tolerance),
                 ExactPreviewVisualValue::Points(points)=>json!({"entityId":id,"display":{"kind":"blueprint_points","status":"ready","points":points}}),
                 ExactPreviewVisualValue::Vectors(arrows)=>json!({"entityId":id,"display":{"kind":"blueprint_vectors","status":"ready","arrows":arrows}}),
+                ExactPreviewVisualValue::Topology{kind,members}=>match blueprint_topology_visual::display(kind,&members,p.chord_tolerance) {
+                    Ok(d)=>json!({"entityId":id,"display":d}),
+                    Err(message)=>json!({"entityId":id,"display":{"kind":"blueprint_topology","status":"unavailable","code":"topologyDisplayUnavailable","message":message}}),
+                },
             };
             let d=&row["display"];
             if d["status"]!="ready" {
-                batch.diagnostics.push(ExactPinDiagnostic{node:visual.pin.node,port:visual.pin.port,body:id,message:format!("Native visual preview unavailable: {}",d["code"])});
+                batch.diagnostics.push(ExactPinDiagnostic{node:visual.pin.node,port:visual.pin.port,body:id,message:format!("Native visual preview unavailable: {}",d["message"].as_str().or_else(||d["code"].as_str()).unwrap_or("unknown display error"))});
                 continue;
             }
             positions+= match d["kind"].as_str(){
                 Some("point")=>1,
                 Some("blueprint_points")=>d["points"].as_array().map_or(0,Vec::len),
                 Some("blueprint_vectors")=>d["arrows"].as_array().map_or(0,|a|a.len()*2),
+                Some("blueprint_topology")=>blueprint_topology_visual::position_count(d),
                 _=>d["positions"].as_array().map_or(0,Vec::len),
             };
             if positions>350_000{return Err("Exact Blueprint preview exceeds its display budget.".into());}

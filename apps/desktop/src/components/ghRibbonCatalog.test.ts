@@ -25,6 +25,10 @@ describe("Grasshopper ribbon ownership", () => {
     expect(all.sort()).toEqual(catalog.map(spec => spec.kind).sort());
     expect(ribbon.Curve.flatMap(group => group.specs).map(spec => spec.kind)).toContain("curve.line");
     expect(ribbon.Solid.flatMap(group => group.specs).map(spec => spec.kind)).toContain("solid.box");
+    expect(ribbon.Solid.find(group => group.id === "brep")?.specs.map(spec=>spec.kind)).toEqual(
+      expect.arrayContaining(["brep.deconstruct_topology","brep.select_edges","solid.fillet_edges_exact","solid.shell_openings_exact"]));
+    expect(ribbon.Sets.find(group=>group.id==="tree")?.zh).toBe("数据树");
+    expect(ribbon.Sets.find(group=>group.id==="tree")?.specs.map(spec=>spec.kind)).toContain("tree.graft_points");
     expect(ribbon.Params.flatMap(group => group.specs).map(spec => spec.category)).toEqual(
       expect.arrayContaining(["Input", "Output", "Flow", "Event"]));
     expect(ribbon.Vector.flatMap(group => group.specs.map(spec => spec.kind))).toEqual(

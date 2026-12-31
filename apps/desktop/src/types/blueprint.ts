@@ -76,6 +76,7 @@ export type PinType =
   | "Plane"
   | "Curve"
   | "Geometry"
+  | "Brep"
   | "FloatList"
   | "BoolList"
   | "Interval"
@@ -85,7 +86,8 @@ export type PinType =
   | "FloatTree"
   | "BoolTree"
   | "Vec3Tree"
-  | "PhysicsGoals";
+  | "PhysicsGoals"
+  | "EdgeRefs" | "FaceRefs" | "VertexRefs";
 
 export type PinDirection = "Input" | "Output";
 
@@ -98,6 +100,8 @@ export type BlueprintTreeReceipt = Readonly<{ node: string; port: string; branch
 
 /** Goals are supplied by Rust; the editor only carries this value over typed wires. */
 export type BlueprintPhysicsGoal =
+  | {kind:"clamp_length";particles:[number,number];min_length:number|null;max_length:number|null;stiffness:number}
+  | {kind:"equalize_lengths";edges:[number,number][];stiffness:number}
   | { kind: "on_plane"; particles: number[]; origin: Vec3; normal: Vec3; stiffness: number }
   | { kind: "direction_angle"; particles: [number, number, number, number]; rest_radians: number | null; stiffness: number }
   | { kind: "hinge"; particles: [number, number, number, number]; rest_radians: number | null; stiffness: number }
@@ -107,6 +111,9 @@ export type BlueprintPhysicsGoal =
   | { kind: "load"; particle: number; force: Vec3 }
   | { kind: "angle"; particles: [number, number, number]; rest_radians: number | null; stiffness: number }
   | { kind: "planarize"; particles: number[]; stiffness: number };
+
+/** Native opaque topology identities; the editor only transports typed references. */
+export type BlueprintTopologyRef = {source_node:string;source_port:string;item:number;topology_id:string};
 
 export type PinValue =
   | { kind: "Exec" }
@@ -127,7 +134,8 @@ export type PinValue =
   | { kind: "FloatTree"; value: BlueprintTreeBranch<number>[] }
   | { kind: "BoolTree"; value: BlueprintTreeBranch<boolean>[] }
   | { kind: "Vec3Tree"; value: BlueprintTreeBranch<Vec3>[] }
-  | { kind: "PhysicsGoals"; value: BlueprintPhysicsGoal[] };
+  | { kind: "PhysicsGoals"; value: BlueprintPhysicsGoal[] }
+  | { kind: "EdgeRefs" | "FaceRefs" | "VertexRefs"; value: BlueprintTopologyRef[] };
 
 export interface PinDef {
   id: string;

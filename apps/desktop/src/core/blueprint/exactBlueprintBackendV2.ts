@@ -1,7 +1,7 @@
 import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
 import {projectKernelBodyDisplayV2,projectKernelCurveDisplayV2,projectKernelPointDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
 import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
-import {supportedBlueprintVisualPorts} from "./blueprintVisualPorts";
+import {blueprintTopologyPortKind,supportedBlueprintVisualPorts} from "./blueprintVisualPorts";
 import {blueprintVisualPositionCount,readBlueprintVisualPayload} from "./blueprintVisualReceipt";
 import type {BlueprintPreviewPayload,BlueprintPreviewVisual} from "../../types/blueprintPreviewVisual";
 type Projected = {kind:"body";cache:KernelRenderCacheV2}|{kind:"visual";visual:BlueprintPreviewPayload};
@@ -79,6 +79,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       const nodeKinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
       const visualPin=(p:{node:string;port:string})=>supportedBlueprintVisualPorts(nodeKinds.get(p.node)??"").includes(p.port);
       const visualIds=new Set(request.outputs.filter(visualPin).map(p=>p.body));
+      const topologyIds=new Map(request.outputs.map(p=>[p.body,blueprintTopologyPortKind(nodeKinds.get(p.node)??"",p.port)]));
       const blueprintVisuals:BlueprintPreviewVisual[]=[];
 
       const views:Array<Readonly<{node:string;port:string;item?:number;display:KernelRenderCacheV2}>>=[];
@@ -93,6 +94,8 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
         const result=readExactBlueprintPreviewResultV2<BlueprintGraph,Projected>(await ports.evaluate(input),batch,(id,raw)=>{
           if(visualIds.has(id)){
             const visual=readBlueprintVisualPayload(raw,v=>nativeVisual(id,v));
+            const topology=topologyIds.get(id);
+            if(visual?.kind==="topology"?visual.topologyKind!==topology:topology!==undefined)return;
             return visual&&{kind:"visual",visual};
           }
           if([...visualIds].some(visual=>id.startsWith(`${visual}:item:`)))return;

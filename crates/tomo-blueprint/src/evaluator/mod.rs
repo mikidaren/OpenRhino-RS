@@ -20,6 +20,7 @@ mod rhino_v9_nodes;
 mod solids;
 mod transforms;
 mod vectors;
+mod point_trees;
 
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::time::Instant;
@@ -243,6 +244,9 @@ fn default_for_pin_type(pin_type: PinType) -> PinValue {
         PinType::Brep => PinValue::Brep(empty_brep()),
         PinType::BrepList => PinValue::BrepList(Vec::new()),
         PinType::PhysicsGoals => PinValue::PhysicsGoals(Vec::new()),
+        PinType::EdgeRefs => PinValue::EdgeRefs(Vec::new()),
+        PinType::FaceRefs => PinValue::FaceRefs(Vec::new()),
+        PinType::VertexRefs => PinValue::VertexRefs(Vec::new()),
     }
 }
 
@@ -630,6 +634,9 @@ impl<'a> Evaluator<'a> {
             return outputs;
         }
         if let Some(outputs) = self.compute_math_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_point_tree_node(node) {
             return outputs;
         }
         if let Some(outputs) = self.compute_vector_node(node) {

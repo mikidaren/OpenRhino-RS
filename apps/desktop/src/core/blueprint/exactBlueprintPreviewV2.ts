@@ -63,7 +63,11 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
       seen.add(port);
       if(loftAliases.includes(port)&&port!==loftPort)continue;
       const address=key(node.id,port);
-      if(!isTerminal(address))continue;
+      // An explicit topology selection remains inspectable when its current
+      // native reference output also drives a downstream solid feature.
+      const selectionVisual=(node.kind==="brep.select_edges"&&port==="edges"||node.kind==="brep.select_faces"&&port==="faces")
+        &&supportedVisualPorts?.(node.kind).includes(port);
+      if(!isTerminal(address)&&!selectionVisual)continue;
       if(node.preview===false){hasHiddenOutput=true;continue;}
       if(outputs.length===256)return fail("outputLimit","Exact Blueprint preview exceeds 256 outputs.");
       // Ephemeral request-correlation ID; never use it as an authoring ID.

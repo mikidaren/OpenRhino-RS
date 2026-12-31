@@ -32,6 +32,9 @@ pub enum PinType {
     Brep,
     BrepList,
     PhysicsGoals,
+    EdgeRefs,
+    FaceRefs,
+    VertexRefs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -48,6 +51,17 @@ pub struct PinDef {
     pub direction: PinDirection,
     #[serde(default)]
     pub default_value: Option<PinValue>,
+}
+
+/// A reference to current native topology of a computed Blueprint output.
+/// These are graph-local references, not document object IDs or display indices.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeTopologyReference {
+    pub source_node: String,
+    pub source_port: String,
+    pub item: usize,
+    pub topology_id: String,
 }
 
 /// An oriented scalar domain. Start and end are never reordered, and
@@ -101,6 +115,9 @@ pub enum PinValue {
     Brep(BrepSolid),
     BrepList(Vec<BrepSolid>),
     PhysicsGoals(Vec<PhysicsGoal>),
+    EdgeRefs(Vec<NativeTopologyReference>),
+    FaceRefs(Vec<NativeTopologyReference>),
+    VertexRefs(Vec<NativeTopologyReference>),
 }
 
 impl PinValue {
@@ -129,6 +146,9 @@ impl PinValue {
             PinValue::Brep(_) => PinType::Brep,
             PinValue::BrepList(_) => PinType::BrepList,
             PinValue::PhysicsGoals(_) => PinType::PhysicsGoals,
+            PinValue::EdgeRefs(_) => PinType::EdgeRefs,
+            PinValue::FaceRefs(_) => PinType::FaceRefs,
+            PinValue::VertexRefs(_) => PinType::VertexRefs,
         }
     }
 
@@ -304,6 +324,9 @@ impl PartialEq for PinValue {
             (PinValue::NurbsSurface(a), PinValue::NurbsSurface(b)) => a == b,
             (PinValue::Brep(a), PinValue::Brep(b)) => brep_solid_eq(a, b),
             (PinValue::PhysicsGoals(a), PinValue::PhysicsGoals(b)) => a == b,
+            (PinValue::EdgeRefs(a), PinValue::EdgeRefs(b)) => a == b,
+            (PinValue::FaceRefs(a), PinValue::FaceRefs(b)) => a == b,
+            (PinValue::VertexRefs(a), PinValue::VertexRefs(b)) => a == b,
             (PinValue::BrepList(a), PinValue::BrepList(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| brep_solid_eq(x, y))
             }

@@ -5817,7 +5817,7 @@ export default function App() {
               </Suspense>
             </div>
 
-            {/* ---------- Diagnostics / Timings ---------- */}
+            {/* ---------- {t(lang, "bp.diagnostics")} ---------- */}
             <div className="diagnostics-bar" style={{ flex: "none" }}>
               <div className="diagnostics-bar__head">
                 <span>
@@ -5838,10 +5838,10 @@ export default function App() {
                   >
                     {diagnosticsExpanded && showBlueprintDiagnosticDetails ? "▾" : "▸"}
                   </button>
-                  <Activity size={13} /> Diagnostics / Timings
+                  <Activity size={13} /> {t(lang, "bp.diagnostics")}
                 </span>
                 {blueprintDiagnosticsStatus && <span className="diag-chip" role="status">{blueprintDiagnosticsStatus}</span>}
-                {hasCurrentBlueprintDiagnostics && result && result.diagnostics.length === 0 && <span className="diag-chip">✓ Clean</span>}
+                {hasCurrentBlueprintDiagnostics && result && result.diagnostics.length === 0 && <span className="diag-chip">{t(lang, "bp.clean")}</span>}
                 {result ? (
                   <>
                     <span className="diag-chip">
@@ -5857,16 +5857,16 @@ export default function App() {
                     )}
                   </>
                 ) : !compiling && (
-                  <span className="diag-chip">{blankBuildHint ?? "not compiled yet — Ctrl+B"}</span>
+                  <span className="diag-chip">{blankBuildHint ?? t(lang, "bp.notBuilt")}</span>
                 )}
               </div>
               {diagnosticsExpanded && showBlueprintDiagnosticDetails && (
               <div className="diagnostics-bar__body">
                 <div className="diagnostics-list">
-                  {!result && <p className="diag-empty">{blankBuildHint ? blankBuildHint + " · Ctrl+B" : "Press Compile (or Ctrl+B) to evaluate the blueprint."}</p>}
+                  {!result && <p className="diag-empty">{blankBuildHint ? blankBuildHint + " · Ctrl+B" : t(lang, "bp.buildPrompt")}</p>}
                   {result && result.diagnostics.length === 0 && (
                     <p className="diag-empty diag-empty--ok">
-                      <CheckCircle2 size={13} /> No diagnostics — graph evaluated cleanly.
+                      <CheckCircle2 size={13} /> {t(lang, "bp.noDiagnostics")}
                     </p>
                   )}
                   {(result?.diagnostics ?? []).map((d, i) => {
@@ -5878,7 +5878,7 @@ export default function App() {
                         className={`diag-row${isError ? " is-error" : sev.includes("warn") ? " is-warn" : ""}`}
                       >
                         {isError ? <AlertTriangle size={12} /> : <CheckCircle2 size={12} />}
-                        <span className="diag-row__sev">{d.severity}</span>
+                        <span className="diag-row__sev">{t(lang, `bp.diag.${sev}`, d.severity)}</span>
                         {d.node_id && (
                           <span className="diag-row__node" title={d.node_id}>
                             {nodeKindById.get(d.node_id) ?? d.node_id}
@@ -5890,7 +5890,7 @@ export default function App() {
                   })}
                 </div>
                 <div className="timings-list">
-                  <h4>Slowest nodes</h4>
+                  <h4>{t(lang, "bp.slowest")}</h4>
                   {sortedTimings.length === 0 && <p className="diag-empty">—</p>}
                   {sortedTimings.map((t) => (
                     <div key={t.node_id} className="timing-row">

@@ -94,7 +94,7 @@ export const EXTRA_DEFINITION_ZH: Readonly<Record<string, string>> = {
   "list.collect_curves_dynamic": "汇集曲线列表及八个单曲线输入。",
   "solid.fillet_edge": "保存边圆角参数；暂无精确预览。",
   "solid.chamfer_edge": "保存边倒角参数；暂无精确预览。",
-  "solid.shell": "将实体抽为给定厚度的壳。",
+  "solid.shell": "按给定米制厚度向内抽壳；精确模式为封闭空腔，不自动限制厚度。",
   "solid.boolean_split": "用 B 分出 A 的内外两部分。",
   "solid.ellipsoid": "按三个半轴构造椭球。",
   "solid.tcone": "按两端半径和高度构造截头圆锥。",
