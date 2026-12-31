@@ -30,37 +30,54 @@ def sink(id,pos,typed=True,params=None):return n(id,'output.nurbs_brep' if typed
 
 def fixture_planar():
     c=(.15,.23,.75)
-    thickness=n('thickness','input.float_slider',[20,675],{'value':f(0),'min':f(-1),'max':f(1)})
+    thickness=n('thickness','input.float_slider',[20,730],{'value':f(0),'min':f(-1),'max':f(1)})
     thickness['label']='Plate thickness'
     return graph('Oblique native multi-hole plate',[
-        circle('outer',[20,15],c,6),circle('hole',[20,280],c,.75),
-        n('copy_a','transform.move',[310,230],{'offset':vec_list([(-2,-2,0),(2,-2,0)])}),
-        n('copy_b','transform.move',[310,460],{'offset':vec_list([(-2,2,0),(2,2,0)])}),
-        turn('outer_turn',[310,15]),n('collector','list.collect_curves',[620,180],preview=True),
-        turn('hole_turn',[940,180]),thickness,
-        n('plate','nurbs.planar_trimmed',[940,525],{'thickness':f(0)}),
+        circle('outer',[20,15],c,6),circle('hole',[20,370],c,.75),
+        n('copy_a','transform.move',[340,390],{'offset':vec_list([(-2,-2,0),(2,-2,0)])}),
+        n('copy_b','transform.move',[340,700],{'offset':vec_list([(-2,2,0),(2,2,0)])}),
+        turn('outer_turn',[340,15]),n('collector','list.collect_curves',[680,250],preview=True),
+        turn('hole_turn',[1020,15]),thickness,
+        n('plate','nurbs.planar_trimmed',[1020,450],{'thickness':f(0)}),
     ])
 
 def fixture_diagrid():
     return graph('Native diagrid typed group sinks',[
         n('profile','curve.polyline',[20,30],{'points_json':text('[[4,0,0],[3.8,0,2],[3,0,4]]'),'closed':b(False)}),
         n('revolve','nurbs.revolve',[310,30]),n('panel','panel.diagrid_brep',[620,30],{'u_divs':integer(2),'v_divs':integer(8)},preview=True),
-        sink('frames',[950,10],params={'layer':text('Frame')}),sink('glass',[950,240],params={'layer':text('Glazing'),'opacity':f(.4)}),
-        sink('frames_old',[950,475],params={'layer':text('Frame')}),sink('glass_old',[950,710],params={'layer':text('Glazing'),'opacity':f(.4)}),
+        sink('frames',[1010,10],params={'layer':text('Frame')}),sink('glass',[1010,650],params={'layer':text('Glazing'),'opacity':f(.4)}),
+        sink('frames_old',[1340,10],params={'layer':text('Frame')}),sink('glass_old',[1340,650],params={'layer':text('Glazing'),'opacity':f(.4)}),
     ])
 
 def fixture_aliases():
     return graph('Native Sweep and Cylinder aliases',[
-        line('rail',[20,15],(0,0,0),(0,3,0)),line('section',[20,190],(0,0,0),(4,0,0)),
+        line('rail',[20,15],(0,0,0),(0,3,0)),line('section',[20,340],(0,0,0),(4,0,0)),
         n('sweep','nurbs.sweep1',[330,30],preview=True),
         n('cylinder','nurbs.cylinder',[330,420],{'base':p(8,0,0),'radius':f(1),'height':f(2)},preview=True),
-        sink('sweep_g',[650,10],False),sink('sweep_b',[650,170]),
-        sink('cyl_g',[650,440],False),sink('cyl_b',[650,600]),
+        sink('sweep_g',[680,10],False),sink('sweep_b',[1020,10]),
+        sink('cyl_g',[680,670],False),sink('cyl_b',[1020,670]),
     ])
 
 class Work(Workbench):
     def __init__(self,*args,**kwargs):
         self.edit_mark=0;super().__init__(*args,**kwargs)
+        # Give an authored multi-column fixture room using the real user
+        # splitter. Inputs/outputs cannot overlap tall parameter editors.
+        handle=self.page.locator('.split-handle')
+        if handle.is_visible():
+            pane=self.page.locator('.pane--blueprint');before=pane.bounding_box()['width'];box=handle.bounding_box()
+            x,y=box['x']+box['width']/2,box['y']+box['height']/2
+            self.page.mouse.move(x,y);self.page.mouse.down();self.page.mouse.move(x-400,y,steps=8);self.page.mouse.up()
+            assert pane.bounding_box()['width']>before+100,"Real splitter did not enlarge Blueprint pane"
+            self.page.get_by_role('button',name=self.t('Fit View','全图缩放'),exact=True).click()
+    def wire(self,a,out,dest,inp):
+        # Hit-test each actual pin before dragging; do not force a click
+        # through another authored node. A covered fixture fails immediately.
+        for node,direction,pin in [(a,"Output",out),(dest,"Input",inp)]:
+            target=self.pin(node,direction,pin);expect(target).to_be_visible()
+            hit=target.evaluate("""el=>{const r=el.getBoundingClientRect(),top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('[data-bp-pin]');return {matches:top===el,node:top?.getAttribute('data-node-id'),pin:top?.getAttribute('data-pin-id')}}""")
+            assert hit['matches'],{'covered_fixture_pin':[node,direction,pin],'actual_hit':hit}
+        super().wire(a,out,dest,inp)
     def no_mutation(self):
         assert not self.page.evaluate("m=>nativeCalls.slice(m).some(c=>['bake_blueprint_exact','execute'].includes(c.request.op))",self.edit_mark),'Unexpected preview write'
     def typed(self,node,dir,pin,kind):
