@@ -133,7 +133,17 @@ fn planar_extrusion_sheet(body: &BrepBodyV2) -> Result<Cow<'_, BrepBodyV2>> {
 /// Native shape classification, not execution authority: the direction,
 /// geometry certificate, document scope and revision still need validation.
 pub fn supports_planar_sheet_extrusion(body: &BrepBodyV2) -> bool {
-    planar_extrusion_sheet(body).is_ok()
+    planar_sheet_extrusion_normal(body).is_some()
+}
+
+/// World normal from the same certified native sheet chart used to extrude.
+/// The presentation can hide tangent directions without inspecting tessellation.
+pub fn planar_sheet_extrusion_normal(body: &BrepBodyV2) -> Option<Vec3> {
+    let sheet = planar_extrusion_sheet(body).ok()?;
+    let Surface3D::Plane { frame } = &sheet.faces.first()?.surface else {
+        return None;
+    };
+    sheet.placement.world_vector(frame.normal).ok()
 }
 
 fn extrude_sheet(body: &BrepBodyV2, id: BodyId, delta: Vec3) -> Result<BrepBodyV2> {

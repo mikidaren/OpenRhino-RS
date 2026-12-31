@@ -1135,6 +1135,7 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
         KernelEntityV2::Point { point, .. } => json!({"kind":"point","status":"ready","point":point}),
         KernelEntityV2::Body { body } => match tessellate::tessellate(body, adaptive_body_display_tolerance(body, tolerance)) {
             Ok(d) => {
+                let sheet_normal = tomo_nurbs::brep::v2::session::planar_sheet_extrusion_normal(body);
                 let mut row=json!({
                     "kind":"body", "status":"ready", "placement":d.placement,
                 "rimQuadrants":tomo_nurbs::brep::v2::circular_wall::CircularWall::read(body).map(|wall|{
@@ -1144,7 +1145,8 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
                 "insertFaceIds":body.planar_insert_faces(),
                 "panelFaceIds":body.cylindrical_panels(),
                     "openShell":body.shells.iter().any(|s| s.kind==ShellKind::Open),
-                    "planarSheet":tomo_nurbs::brep::v2::session::supports_planar_sheet_extrusion(body),
+                    "planarSheet":sheet_normal.is_some(),
+                    "planarSheetNormal":sheet_normal.map(|n|[n.x,n.y,n.z]),
                     "positions":d.mesh.positions, "normals":d.mesh.normals,
                     "indices":d.mesh.indices, "edges":d.mesh.edges,
                     "triangleFaceIds":d.triangle_face_ids, "edgeSegmentIds":d.edge_segment_ids,
@@ -1156,6 +1158,7 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
                     row["subdFlat"]=json!(meta.mode==tomo_nurbs::brep::v2::SubdDisplayModeV2::Flat);
                     row["subdCage"]=json!({"vertexCount":body.vertices.len(),"faceCount":body.faces.len(),"edgeCount":body.edges.len()});
                     row["planarSheet"]=json!(false);
+                    row["planarSheetNormal"]=Value::Null;
                 }
                 row
             },

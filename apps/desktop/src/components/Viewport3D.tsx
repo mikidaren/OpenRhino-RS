@@ -6,7 +6,7 @@ import {useExactPreviewPresentationV2} from "../viewport/useExactPreviewPresenta
 import {exactSubGripFrameV2,exactSubObjectGumballFrameV2} from "../app/exactSubGripFrameV2";
 import type {GripOverlayV2} from "../viewport/exactSubGripDragV2";
 import {exactGripPreviewColorsV2} from "../viewport/exactGripPreviewSceneV2";
-import { canExactGumballExtrudeV2 } from "../app/exactGumballExtrudeV2";
+
 import {startViewportFrames} from "../viewport/viewportFrameLoop";
 import { setQuadPaneSurface } from "../viewport/quadPaneSurface";
 import type {Viewport3DProps,ExactMarqueeSelectionV2} from "../viewport/viewport3DProps";
@@ -1315,7 +1315,7 @@ export default function Viewport3D({
       settings:gumballSettings,subObjectSelection,selectedMeshIds,lockedMeshIds,selectedCurveIds,lockedCurveIds,
       records:recordsRef.current,curves:curveRecordsRef.current,blockAxisDeg,surfaceExtrude,wallCut,cplane,
       auxiliaryKey:exactGumballSelectionV2?exactGumballSelectionV2.selection.targets.map(t=>`x:${t.kind}:${t.id}`).join("|"):undefined,
-      auxiliaryCanExtrude:!!(kernelViewportV2&&onBeginExactExtrudeV2&&canExactGumballExtrudeV2(exactGumballSelectionV2?.selection)),
+      auxiliaryExtrudeSelection:kernelViewportV2&&onBeginExactExtrudeV2?exactGumballSelectionV2?.selection:undefined,
       auxiliaryQuaternion:()=>exactObjectQuaternionV2(exactGumballSelectionV2?.selection,id=>kernelDisplayRef.current?.nativeInstanceQuaternionV2(id)),
       auxiliary:()=>{
         if(exactGumballSelectionV2&&kernelViewportV2&&onBeginExactGumballV2){

@@ -99,7 +99,7 @@ it("enables all visible exact extrusion axes, never flags them as legacy surface
     interactiveSession:false,dragging:false,settings:{space:"world",resetVersion:0},
     resetVersion:{current:0},customPivot:{current:null},selectedMeshIds:[],lockedMeshIds:[],
     selectedCurveIds:[],lockedCurveIds:[],curves:[],records:[],
-    auxiliaryCanExtrude:true,auxiliary:()=>[0,0,0],
+    auxiliaryExtrudeSelection:{targets:[{kind:"entity",id:"curve"}],bodies:[],curves:[{entityId:"curve"}]} as unknown as import("../app/exactBatchTargetsV2").ExactBatchSelectionV2,auxiliary:()=>[0,0,0],
   });
   gumball.update(camera);
   const x=gumball.root.getObjectByName("GumballExtrudeX")!;
@@ -114,4 +114,41 @@ it("enables all visible exact extrusion axes, never flags them as legacy surface
   gumball.update(camera);
   expect([x.visible,y.visible,z.visible]).toEqual([false,true,true]);
   gumball.dispose();
+});
+
+it("filters planar-sheet extrusion dots by the live world, object and CPlane axes without hiding translation",()=>{
+  const {gumball,pivot,camera,canvas,win,onClick}=fixture();
+  camera.position.set(10,10,10);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+  const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),Math.PI/4);
+  const normal=new THREE.Vector3(0,0,1).applyQuaternion(q).toArray();
+  const selection=(normal:readonly [number,number,number])=>({targets:[{kind:"entity",id:"sheet"}],bodies:[{bodyId:"sheet",planarSheet:true,planarSheetNormal:normal}],curves:[]}) as unknown as import("../app/exactBatchTargetsV2").ExactBatchSelectionV2;
+  const host={g:gumball,pivot,aids:{gumball:true,gridSnap:false,ortho:false} as ModelingAids,interactiveSession:false,dragging:false,
+    settings:{space:"world",resetVersion:0},resetVersion:{current:0},customPivot:{current:null},
+    selectedMeshIds:[],lockedMeshIds:[],selectedCurveIds:[],lockedCurveIds:[],records:[],curves:[],
+    auxiliary:()=>[0,0,0] as const,auxiliaryExtrudeSelection:selection([0,0,1])};
+  const dots=["X","Y","Z"].map(axis=>gumball.root.getObjectByName("GumballExtrude"+axis)!);
+  const visibility=()=>dots.map(dot=>dot.visible);
+  const sync=(next:typeof host)=>{syncGumballGeometry(next);gumball.update(camera);};
+  try{
+    sync(host);
+    expect(visibility()).toEqual([false,false,true]);
+    const screen=(dot:THREE.Object3D)=>{const p=dot.getWorldPosition(new THREE.Vector3()).project(camera);return [p.x*400,-p.y*300] as const;};
+    expect(gumball.pick(...screen(dots[0]))?.kind).not.toBe("extrude");
+    expect(gumball.pick(...screen(dots[2]))).toMatchObject({kind:"extrude",axisIndex:2});
+    const click=(dot:THREE.Object3D)=>{
+      const [clientX,clientY]=screen(dot);
+      const event=(type:string)=>Object.assign(new Event(type,{cancelable:true}),{pointerId:1,pointerType:"mouse",button:0,clientX,clientY});
+      canvas.dispatchEvent(event("pointerdown"));win.dispatchEvent(event("pointerup"));
+    };
+    click(dots[0]);expect(onClick.mock.calls.every(([handle])=>handle.kind!=="extrude")).toBe(true);
+    onClick.mockClear();click(dots[2]);expect(onClick).toHaveBeenCalledWith(expect.objectContaining({kind:"extrude",axisIndex:2}),expect.anything(),expect.anything(),expect.anything());
+    const tilted={...host,auxiliaryExtrudeSelection:selection(normal)};
+    sync(tilted);expect(visibility()).toEqual([false,true,true]);
+    syncGumballGeometry({...tilted,settings:{...host.settings,space:"object"},auxiliaryQuaternion:()=>q});
+    gumball.update(camera);expect(visibility()).toEqual([false,false,true]);
+    syncGumballGeometry({...tilted,settings:{...host.settings,space:"cplane"},
+      cplane:{origin:[0,0,0],xAxis:[1,0,0],yAxis:new THREE.Vector3(0,1,0).applyQuaternion(q).toArray()}});
+    gumball.update(camera);expect(visibility()).toEqual([false,false,true]);
+    expect(gumball.pick(...screen(dots[2]))).toMatchObject({kind:"extrude",axisIndex:2});
+  }finally{gumball.dispose();}
 });

@@ -11,6 +11,9 @@ import { projectToContainer, type PaneRect } from "./osnap";
 import { RhinoGumball, type RhinoGumballOptions } from "./rhinoGumball";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost } from "./surfaceExtrude";
 
+import {exactGumballExtrudeAxisMaskV2} from "../app/exactGumballExtrudeV2";
+import type {ExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
+
 type MountHost=Omit<RhinoGumballOptions,"pivot"> & {centerDragging():boolean;resetCenter():void};
 
 /** Install before pane camera controls so handle capture keeps precedence. */
@@ -183,7 +186,7 @@ type GeometryHost={
   blockAxisDeg?:number;surfaceExtrude?:SurfaceExtrudeHost|null;wallCut?:WallCut;
   cplane?:{origin:readonly [number,number,number];xAxis:readonly [number,number,number];yAxis:readonly [number,number,number]}|null;
   exactSubGrip?:import("../app/exactSubGripFrameV2").ExactSubGripFrameV2;
-  auxiliaryCanExtrude?:boolean;
+  auxiliaryExtrudeSelection?:ExactBatchSelectionV2;
   auxiliaryQuaternion?:()=>THREE.Quaternion|undefined;
   auxiliaryKey?:string;
   auxiliary():readonly [number,number,number]|undefined;
@@ -292,7 +295,9 @@ export function syncGumballGeometry(host:GeometryHost) {
         else pivot.quaternion.identity();
         pivot.scale.set(1,1,1);
         pivot.updateMatrixWorld(true);
-        if(host.auxiliaryCanExtrude)g.setExactExtrudeAxes(7);else g.setCanExtrude(false);
+        const axes:SurfaceExtrudeAxis[]=[0,1,2].map(i=>new THREE.Vector3().setComponent(i,1).applyQuaternion(pivot.quaternion).toArray());
+        const mask=exactGumballExtrudeAxisMaskV2(host.auxiliaryExtrudeSelection,axes);
+        if(mask)g.setExactExtrudeAxes(mask);else g.setCanExtrude(false);
         g.setEnabled(true);
         return;
       }

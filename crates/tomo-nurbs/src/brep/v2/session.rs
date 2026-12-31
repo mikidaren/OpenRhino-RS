@@ -152,7 +152,7 @@ mod session_batch_array;
 mod session_batch;
 #[path = "session_extrude_sources.rs"]
 mod session_extrude_sources;
-pub use session_extrude_sources::supports_planar_sheet_extrusion;
+pub use session_extrude_sources::{planar_sheet_extrusion_normal, supports_planar_sheet_extrusion};
 #[cfg(test)]
 #[path = "session_batch_cache_tests.rs"]
 mod session_batch_cache_tests;
