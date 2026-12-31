@@ -31,10 +31,14 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
   // Ctrl while choosing a Rhino Line endpoint is a momentary elevator,
   // rooted at the already confirmed start (not at the moving cursor).
   let lineElevator=false;
+  const lineElevatorEligible=()=>{
+    const s=sessionRef.current;
+    return interactionProfileRef.current==="rhino"&&s?.commandName==="Line"&&
+      !s.sketchPencil&&s.pickedPoints.length===1&&!gumballDraggingRef.current;
+  };
   const syncLineElevator=(held:boolean,pane:import("../types/blueprint").CameraPreset|undefined)=>{
     const s=sessionRef.current;
-    if(!held||!pane||interactionProfileRef.current!=="rhino"||s?.commandName!=="Line"||
-       s.sketchPencil||s.pickedPoints.length!==1||gumballDraggingRef.current){
+    if(!held||!pane||!s||!lineElevatorEligible()){
       if(!lineElevator)return false;
       lineElevator=false;
       return clearRhinoElevator();
@@ -49,7 +53,10 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     // earlier Alt key or a cached hover came from a different modifier state.
     setRhinoAlt(interactionProfileRef.current==="rhino"&&e.altKey&&!e.getModifierState("AltGraph")&&
       typeof Node!=="undefined"&&e.target instanceof Node&&wrap.contains(e.target)&&!!paneAtClient(e.clientX,e.clientY));
-    syncLineElevator(e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey,paneAtClient(e.clientX,e.clientY)??undefined);
+    if(lineElevator || lineElevatorEligible()) {
+      const held=e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.metaKey;
+      syncLineElevator(held,held?paneAtClient(e.clientX,e.clientY)??undefined:undefined);
+    }
   };
   const { onContextMenu, onMouseDownCapture, onDoubleClick, onDownCapture, onDown } = createPointerPress(pointHost, wrap, groupClicks, cancelRefresh);
   const { onOrbitKey, onWheelCapture, onMove } = createPointerMove(pointHost, wrap, hover);
@@ -176,7 +183,7 @@ export function bindViewportPointerFlow(host: PointerFlowHost, wrap: HTMLDivElem
     }
     if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
     ctrlKeyHeldRef.current = true;
-    if(!e.repeat&&!e.altKey&&!e.shiftKey&&!e.metaKey&&
+    if(lineElevatorEligible()&&!e.repeat&&!e.altKey&&!e.shiftKey&&!e.metaKey&&
        wrap.ownerDocument.activeElement===rendererRef.current?.domElement&&
        syncLineElevator(true,host.activePaneRef.current))refreshRhinoPoint();
     if (!e.repeat && !host.hasActiveRhinoElevator?.()) {
