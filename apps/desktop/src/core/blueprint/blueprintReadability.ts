@@ -168,7 +168,7 @@ const TITLES: Record<string, BilingualText> = {
   "list.loft_curve_list": { en: "Loft Curves", zh: "曲线放样" },
   "list.polyline_from_points": { en: "Polyline from Points", zh: "点连折线" },
   "list.nurbs_from_points": { en: "Curve from Points", zh: "点生成曲线" },
-  "list.collect_curves": { en: "Flatten Curves", zh: "合并曲线" },
+  "list.collect_curves": { en: "Collect Curves", zh: "收集曲线" },
   "list.collect_geometry": { en: "Collect Geometry", zh: "收集几何" },
   "list.cull_pattern": { en: "Cull Pattern", zh: "按图筛选" },
   "list.dispatch": { en: "Dispatch", zh: "分发列表" },

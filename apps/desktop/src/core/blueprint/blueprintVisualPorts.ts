@@ -3,7 +3,10 @@ import type {BlueprintTopologyKind} from "../../types/blueprintPreviewVisual";
 /** Exact Rust visual-only ports; mirror brep_v2_visual_preview.rs. Do not
  * infer Point from arbitrary Vec3 (e.g. rotation axis/normal/direction). */
 const curves = new Set(["curve.line","curve.circle","curve.circle_plane","curve.arc","curve.arc_plane",
-  "curve.rectangle","curve.rectangle_plane","curve.polygon","curve.polyline","nurbs.curve_high_degree"]);
+  "curve.rectangle","curve.rectangle_plane","curve.polygon","curve.polyline","nurbs.curve_high_degree",
+  "curve.join_native","curve.offset_native"]);
+const curveCollections = new Set(["list.collect_curves","list.collect_curves_dynamic"]);
+export const isNativeCurveCollectionKind=(kind:string|undefined|null)=>!!kind&&curveCollections.has(kind);
 const points = new Set(["list.make_vec3","list.move_points","list.cull_bool_points","list.curve_divide",
   "tree.make_vec3","tree.cull_points","physics.solve","physics.mesh_topology"]);
 export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
@@ -11,6 +14,7 @@ export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
   if(kind==="brep.select_edges")return ["edges"];
   if(kind==="brep.select_faces")return ["faces"];
   if(curves.has(kind))return ["curve"];
+  if(curveCollections.has(kind))return ["curves"];
   if(points.has(kind))return ["points"];
   switch(kind){
     case "input.vec3": case "math.make_vec3":return ["vec"];
@@ -32,6 +36,7 @@ export function blueprintTopologyPortKind(kind:string,port:string):BlueprintTopo
 
 const curveTransforms=new Set(["transform.move","transform.rotate_z","transform.rotate_axis","transform.scale",
   "transform.scale_xyz","transform.mirror"]);
+export const isNativeCurveTransformKind=(kind:string|undefined|null)=>!!kind&&curveTransforms.has(kind);
 /** A Geometry transform socket preserves the actual authored source type.
  * The graph's wires, never a returned Mesh or curve-looking label, decide
  * whether the requested output can only be a native visual curve. */
@@ -44,7 +49,7 @@ export function nativeBlueprintCurveLineage(graph:BlueprintGraph){
     for(;;){
       const kind=nodes.get(node);
       if(!kind)return false;
-      if(port==="curve"&&curves.has(kind))return true;
+      if(port==="curve"&&curves.has(kind)||port==="curves"&&curveCollections.has(kind))return true;
       if(port!=="geometry"||!curveTransforms.has(kind)||seen.has(node))return false;
       seen.add(node);
       const w=incoming.get(node);if(!w)return false;

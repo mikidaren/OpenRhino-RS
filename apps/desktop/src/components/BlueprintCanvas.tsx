@@ -2,7 +2,7 @@ import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { BlueprintHelpOverlay, blueprintHelpTrigger } from "./BlueprintHelpOverlay";
-import { supportedBlueprintVisualPorts } from "../core/blueprint/blueprintVisualPorts";
+import { isNativeCurveCollectionKind, isNativeCurveTransformKind, supportedBlueprintVisualPorts } from "../core/blueprint/blueprintVisualPorts";
 import { blueprintPinLabel, blueprintPinTypeLabel } from "../core/blueprint/blueprintComponentHelp";
 import { stopViewportToolKeys } from "./stopViewportToolKeys";
 import { BlueprintBoolListInput, BlueprintFloatListInput } from "./BlueprintFloatListInput";
@@ -764,20 +764,19 @@ export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): b
       ((nodeKind === "transform.rotate_z" || nodeKind === "transform.scale_xyz") && pinId === "center")
     ) return true;
   }
-  const curveGeometryPair =
-    (a.pinType === "Curve" && b.pinType === "Geometry") ||
-    (a.pinType === "Geometry" && b.pinType === "Curve");
-  if (!curveGeometryPair) return false;
-  const geometryEndpoint = a.pinType === "Geometry" ? a : b;
-  return (
-    geometryEndpoint.pinId === "geometry" &&
-    (geometryEndpoint.nodeKind === "transform.move" ||
-      geometryEndpoint.nodeKind === "transform.rotate_axis" ||
-      geometryEndpoint.nodeKind === "transform.rotate_z" ||
-      geometryEndpoint.nodeKind === "transform.scale" ||
-      geometryEndpoint.nodeKind === "transform.scale_xyz" ||
-      geometryEndpoint.nodeKind === "transform.mirror")
-  );
+  const curveTransform = (geometry:WirePinEndpoint,curve:WirePinEndpoint) => {
+    if(geometry.pinType!=="Geometry"||geometry.pinId!=="geometry"||
+      !isNativeCurveTransformKind(geometry.nodeKind))return false;
+    if(curve.pinType==="Curve")return true;
+    if(curve.pinType!=="CurveList")return false;
+    // Only known native collectors and CurveList consumers support
+    // ordered native curve groups carried by a Geometry transform socket.
+    return (isNativeCurveCollectionKind(curve.nodeKind)&&["curves","list_a","list_b"].includes(curve.pinId))||
+      (curve.nodeKind==="curve.join_native"&&curve.pinId==="curves")||
+      (curve.nodeKind==="nurbs.loft"&&curve.pinId==="curves")||
+      (curve.nodeKind==="nurbs.sweep2"&&curve.pinId==="profiles");
+  };
+  return curveTransform(a,b)||curveTransform(b,a);
 }
 
 function isEditableTarget(e: { target: EventTarget | null }): boolean {

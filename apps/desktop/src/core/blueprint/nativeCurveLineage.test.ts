@@ -55,3 +55,17 @@ it("treats NURBS Extrude geometry and brep as one native body output, unlike two
   const pins=r.value.ready.map(p=>({...p,status:"ready" as const}));
   expect(resolveExactBlueprintBakeTargetV2(g,pins,"b")).toEqual(resolveExactBlueprintBakeTargetV2(g,pins,"v"));
 });
+
+it("requests collector and native edit visual outputs, and preserves their type through transformed geometry", async()=>{
+  const g:BlueprintGraph={...graph,nodes:[node("line","curve.line"),node("collect","list.collect_curves"),node("join","curve.join_native"),node("offset","curve.offset_native"),node("move","transform.move"),node("sink","output.curve_preview"),node("separate","list.collect_curves_dynamic")],wires:[wire("line","curve","collect","c0"),wire("collect","curves","join","curves"),wire("join","curve","offset","curve"),wire("offset","curve","move"),wire("move","geometry","sink","curve"),wire("line","curve","separate","c0")]};
+  const run=createExactBlueprintEvaluatorV2({catalog:ports,evaluate:async raw=>{
+    const request=JSON.parse(raw);
+    expect(request.outputs.map(({node,port}:{node:string;port:string})=>({node,port}))).toEqual([{node:"move",port:"geometry"},{node:"separate",port:"curves"}]);
+    return JSON.stringify({ok:true,views:request.outputs.map(({body}: {body:string},i:number)=>({entityId:body,display:i===0?curve(5):{kind:"blueprint_curves",status:"ready",curves:[{entityId:body+":curve:0",display:curve(9)}]}}))});
+  }});
+  const result=await run(g);
+  expect(result).toMatchObject({meshes:[],diagnostics:[],exactBlueprint:{complete:true,pins:[]}});
+  expect(result.blueprintVisuals).toMatchObject([{node:"move",port:"geometry"},{node:"separate",port:"curves",kind:"curves"}]);
+  const receipt={...result.exactBlueprint!,graph:g,evaluationRevision:1};
+  expect(resolveExactBlueprintBakeTargetV2(g,receipt.pins,"sink")).toBeUndefined();
+});
