@@ -2,30 +2,57 @@
 use super::*;
 
 impl<'a> Evaluator<'a> {
-    fn follow_exec(&mut self, from_node: &str, from_pin: &str) {
+    fn append_exec_targets(&self, from_node: &str, from_pin: &str, targets: &mut Vec<String>) {
         let key = (from_node.to_string(), from_pin.to_string());
-        let targets = self.outgoing.get(&key).cloned().unwrap_or_default();
-        for target in &targets {
-            self.exec_node(target);
+        if let Some(children) = self.outgoing.get(&key) {
+            targets.extend(children.iter().cloned());
         }
     }
 
-    fn exec_node(&mut self, node_id: &str) {
-        if self.exec_steps >= MAX_EXEC_STEPS {
-            if !self.exec_limit_reported {
-                self.exec_limit_reported = true;
-                self.diagnose(
-                    Some(node_id),
-                    "error",
-                    format!(
-                        "Maximum exec steps ({MAX_EXEC_STEPS}) exceeded; possible infinite exec loop at node '{node_id}'."
-                    ),
-                );
-            }
-            return;
+    /// Execute the same depth-first order as the original recursive dispatch,
+    /// without a global step quota or the native/WASM call stack as a graph-size limit.
+    /// Only revisiting a node on the *active* path is a cycle; revisiting a completed
+    /// node via another branch is valid exec fan-in and must execute it again.
+    fn exec_node(&mut self, root: &str) {
+        enum Frame {
+            Enter(String),
+            Leave { node: String, started: Option<Instant> },
         }
-        self.exec_steps += 1;
+        let mut pending = vec![Frame::Enter(root.to_owned())];
+        let mut active = HashSet::new();
+        while let Some(frame) = pending.pop() {
+            match frame {
+                Frame::Enter(node) => {
+                    if !active.insert(node.clone()) {
+                        self.diagnose(
+                            Some(&node),
+                            "error",
+                            format!("Exec cycle detected at node '{node}'."),
+                        );
+                        continue;
+                    }
+                    let (targets, started) = self.dispatch_exec_node(&node);
+                    pending.push(Frame::Leave { node, started });
+                    pending.extend(targets.into_iter().rev().map(Frame::Enter));
+                }
+                Frame::Leave { node, started } => {
+                    active.remove(&node);
+                    if let Some(started) = started {
+                        self.timings.push(NodeTiming {
+                            node_id: node,
+                            duration_us: u64::try_from(started.elapsed().as_micros())
+                                .unwrap_or(u64::MAX),
+                        });
+                    }
+                }
+            }
+        }
+    }
 
+    // Return children in the saved wire order. The explicit stack performs all
+    // further dispatch; timings are finalized on leave to preserve postorder.
+    fn dispatch_exec_node(&mut self, node_id: &str) -> (Vec<String>, Option<Instant>) {
+        let mut targets = Vec::new();
         let node = match self.node_clone(node_id) {
             Some(n) => n,
             None => {
@@ -34,7 +61,7 @@ impl<'a> Evaluator<'a> {
                     "error",
                     format!("Exec wire references missing node '{node_id}'."),
                 );
-                return;
+                return (targets, None);
             }
         };
 
@@ -43,36 +70,36 @@ impl<'a> Evaluator<'a> {
             // Output operations normally continue their exec chain. An
             // independent later output must not be dropped along with this one.
             if matches!(node.kind.as_str(), "output.viewport" | "output.nurbs_brep" | "output.curve_preview" | "output.export_step") {
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
-            return;
+            return (targets, None);
         }
 
         let started = Instant::now();
         match node.kind.as_str() {
             "event.on_build" => {
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
             "flow.sequence" => {
                 for pin in ["then_0", "then_1", "then_2"] {
-                    self.follow_exec(&node.id, pin);
+                    self.append_exec_targets(&node.id, pin, &mut targets);
                 }
             }
             "flow.branch" => {
                 let condition = self.in_bool(&node, "condition");
                 if condition {
-                    self.follow_exec(&node.id, "true_exec");
+                    self.append_exec_targets(&node.id, "true_exec", &mut targets);
                 } else {
-                    self.follow_exec(&node.id, "false_exec");
+                    self.append_exec_targets(&node.id, "false_exec", &mut targets);
                 }
             }
             "output.viewport" => {
                 self.execute_viewport_dispatch(&node);
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
             "output.nurbs_brep" => {
                 self.execute_nurbs_brep(&node);
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
             "output.curve_preview" => {
                 let value = self.resolve_input(&node, "curve");
@@ -116,7 +143,7 @@ impl<'a> Evaluator<'a> {
                         "output.curve_preview expected a non-empty Curve input.".to_string(),
                     );
                 }
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
             "output.export_step" => {
                 let path = self.in_string(&node, "path");
@@ -129,13 +156,13 @@ impl<'a> Evaluator<'a> {
                 } else {
                     self.step_export_path = Some(path);
                 }
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
             // Retired legacy node (removed from the visible catalog):
             // no-op passthrough for old graphs — downstream exec still
             // runs, but no sync is ever requested.
             "freecad.sync" => {
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
             "input.float_slider"
             | "input.int_slider"
@@ -319,7 +346,7 @@ impl<'a> Evaluator<'a> {
                         node.id, node.kind
                     ),
                 );
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
             other => {
                 self.diagnose(
@@ -327,15 +354,11 @@ impl<'a> Evaluator<'a> {
                     "error",
                     format!("Unknown node kind '{other}'."),
                 );
-                self.follow_exec(&node.id, "exec");
+                self.append_exec_targets(&node.id, "exec", &mut targets);
             }
         }
 
-        let duration = started.elapsed();
-        self.timings.push(NodeTiming {
-            node_id: node_id.to_string(),
-            duration_us: u64::try_from(duration.as_micros()).unwrap_or(u64::MAX),
-        });
+        (targets, Some(started))
     }
 
     pub(super) fn run(&mut self) {
