@@ -30,6 +30,8 @@ pub(super) fn physics_node(kind: &str) -> bool {
             | "physics.direction_angle"
             | "physics.hinge"
             | "physics.sphere_collision"
+            | "physics.area_tension"
+            | "physics.pressure"
             | "physics.merge_goals"
             | "physics.solve"
     )
@@ -92,7 +94,7 @@ fn rest_values(
 }
 
 impl Evaluator<'_> {
-    fn physics_input(&mut self, node: &NodeInstance, pin: &str) -> Result<PinValue, String> {
+    pub(super) fn physics_input(&mut self, node: &NodeInstance, pin: &str) -> Result<PinValue, String> {
         let source = self
             .incoming
             .get(&(node.id.clone(), pin.into()))
@@ -362,6 +364,50 @@ impl Evaluator<'_> {
                     stiffness,
                 }]
             }
+            "physics.area_tension" | "physics.pressure" => {
+                let PinValue::FloatTree(faces) = self.physics_input(node, "faces")? else {
+                    return Err("faces expects a number tree with one face per branch".into());
+                };
+                let pressure = node.kind == "physics.pressure";
+                let mut triangles = Vec::new();
+                for face in faces {
+                    let indices = parse_indices(face.items, "faces")?;
+                    match indices.as_slice() {
+                        &[a, b, c] if a != b && b != c && c != a => triangles.push([a, b, c]),
+                        &[a, b, c, d]
+                            if a != b && a != c && a != d && b != c && b != d && c != d =>
+                        {
+                            triangles.extend([[a, b, c], [a, c, d]]);
+                        }
+                        _ => {
+                            return Err(format!(
+                                "face {:?} needs three or four distinct particle indices",
+                                face.path
+                            ))
+                        }
+                    }
+                    if triangles.len() > MAX_ITEMS {
+                        return Err("mesh face list exceeds its item budget".into());
+                    }
+                }
+                if pressure {
+                    let pressure = self.physics_f64(node, "pressure")?;
+                    if triangles.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![Goal::Pressure {
+                            triangles,
+                            pressure,
+                        }]
+                    }
+                } else {
+                    let tension = self.physics_f64(node, "tension")?;
+                    if tension < 0. {
+                        return Err("tension must be nonnegative".into());
+                    }
+                    vec![Goal::AreaTension { triangles, tension }]
+                }
+            }
             "physics.merge_goals" => {
                 let mut goals = vec![];
                 for pin in ["a", "b", "c", "d"] {
@@ -385,6 +431,9 @@ impl Evaluator<'_> {
                 for goal in &goals {
                     let extra = match goal {
                         Goal::EqualizeLengths { edges, .. } => edges.len().saturating_mul(2),
+                        Goal::AreaTension { triangles, .. } | Goal::Pressure { triangles, .. } => {
+                            triangles.len().saturating_mul(3)
+                        }
                         Goal::Planarize { particles, .. } | Goal::OnPlane { particles, .. } => {
                             particles.len()
                         }

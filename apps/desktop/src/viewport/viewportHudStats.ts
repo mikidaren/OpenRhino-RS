@@ -1,3 +1,4 @@
+import type {BlueprintPreviewVisual} from "../types/blueprintPreviewVisual";
 type Sized = Readonly<{length:number}>;
 type Tessellation = Readonly<{indices?:Sized;positions?:Sized;point?:unknown}>;
 type GraphRead = Readonly<{status:"ready";objects:readonly Readonly<{id:string;entityId:string;owner:{kind:string}}> [];instances:readonly Readonly<{id:string;definition:string;owner:{kind:string}}> [];definitions:readonly Readonly<{id:string;members:readonly string[]}>[];definitionViews:readonly Readonly<{objectId:string;cache:Tessellation}>[]}>;
@@ -17,6 +18,7 @@ type ExactRead = Readonly<{
 export function viewportHudStats(
   meshes:readonly OrdinaryMesh[], curves:readonly OrdinaryCurve[],
   legacy?:LegacyRead, exact?:ExactRead, references?:readonly Readonly<{visible:boolean}>[],hasNativePreview=false,
+  blueprintVisuals?:readonly BlueprintPreviewVisual[],
 ) {
   let triangleCount=0, vertexCount=0;
   const measure=(mesh:Tessellation)=>{
@@ -68,6 +70,17 @@ export function viewportHudStats(
     measure(mesh);
   }
   for(const curve of curves)if(!curve.id||!owned.has(curve.id))objectCount++;
+  const hasBlueprintPreview=blueprintVisuals?.some(visual=>{
+    switch(visual.kind){
+      case "points": return visual.points.length>0;
+      case "curve": return visual.positions.length>1;
+      case "curves": return visual.curves.some(curve=>curve.positions.length>1);
+      case "vectors": return visual.arrows.length>0;
+      case "mesh": return visual.points.length>0&&(visual.triangles.length>0||visual.edges.length>0);
+      case "topology": return visual.members.some(member=>member.items.some(item=>
+        visual.topologyKind==="face"?item.indices.length>0:visual.topologyKind==="edge"?item.positions.length>1:item.positions.length>0));
+    }
+  });
   return {objectCount,triangleCount,vertexCount,
-    showEmpty:objectCount===0&&!hasNativePreview&&graph?.status!=="unavailable"&&!references?.some(image=>image.visible)};
+    showEmpty:objectCount===0&&!hasNativePreview&&!hasBlueprintPreview&&graph?.status!=="unavailable"&&!references?.some(image=>image.visible)};
 }
