@@ -109,11 +109,11 @@ def migrated_archive(browser, url):
                     "top_radius": real(1.5), "rotation_deg": real(30), "v_steps": integer(4)}},
     ], "wires": [{"id": "w0", "from_node": "slider", "from_pin": "value", "to_node": "frustum", "to_pin": "top_radius"}]}
 
-    def open_graph(value):
+    def open_graph(value, name):
         page.get_by_label("Open TOMO3D project").set_input_files({
-            "name": "legacy-web.orbp", "mimeType": "application/json", "buffer": json.dumps(value).encode(),
+            "name": name, "mimeType": "application/json", "buffer": json.dumps(value).encode(),
         })
-        expect(page.locator(".command-bar__log-text").filter(has_text="legacy-web.orbp").last).to_be_visible(timeout=60000)
+        expect(page.locator(".command-bar__log-text").filter(has_text=name).last).to_be_visible(timeout=60000)
         if not page.locator(".bp-canvas").is_visible():
             command = page.locator(".command-bar__input")
             command.fill("Grasshopper")
@@ -121,7 +121,7 @@ def migrated_archive(browser, url):
         expect(page.locator('[data-bp-id="roof"] button[data-pin-id="origin"]')).to_be_attached(timeout=60000)
         expect(page.locator('[data-bp-id="frustum"] button[data-pin-id="distance"].is-connected')).to_be_attached()
 
-    open_graph(source)
+    open_graph(source, "legacy-web.orbp")
     page.get_by_role("button", name="Arrange ▾", exact=True).click()
     with page.expect_download() as download:
         page.get_by_title("Download graph as .orbp JSON", exact=True).click()
@@ -131,7 +131,10 @@ def migrated_archive(browser, url):
     assert frustum["params"] == {"origin": xyz(1, 2, 3), "count": integer(6), "radius": real(5), "height": real(4),
                                  "distance": real(1.5), "rotation_deg": real(30), "v_steps": integer(4)}
     assert saved["wires"] == [{**source["wires"][0], "to_pin": "distance"}]
-    open_graph(saved)
+    page.close()
+    page = browser.new_page(locale="en-US", viewport={"width": 1540, "height": 1000})
+    page.goto(url, wait_until="domcontentloaded")
+    open_graph(saved, "native-ports-cold.orbp")
     print("PASS archived ORBP reopens through workbench; explicit 30° rotation, coordinates, dimensions and authored wire survive download/reopen", flush=True)
     page.close()
 
@@ -141,6 +144,7 @@ def main():
     parser.add_argument("url")
     parser.add_argument("--baseline", action="store_true")
     parser.add_argument("--legacy-ports", action="store_true", help="Also open and resave an archived Web graph.")
+    parser.add_argument("--legacy-only", action="store_true", help="Run only the archived Web graph check.")
     parser.add_argument("--native-preview", action="store_true", help="Use a build with the real Rust WASM worker.")
     args = parser.parse_args()
     if urlsplit(args.url).hostname not in {"127.0.0.1", "localhost", "::1"}:
@@ -148,10 +152,11 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"),
                                              args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-        replay(browser, args.url, True, args.baseline, args.native_preview)
-        if not args.baseline:
-            replay(browser, args.url, False, False, args.native_preview)
-        if args.legacy_ports:
+        if not args.legacy_only:
+            replay(browser, args.url, True, args.baseline, args.native_preview)
+            if not args.baseline:
+                replay(browser, args.url, False, False, args.native_preview)
+        if args.legacy_ports or args.legacy_only:
             migrated_archive(browser, args.url)
         browser.close()
 
