@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "re
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
 import { ImportWarnings } from "./ImportWarnings";
+import { commandOptionLabel, commandSummary, localizeCommandText } from "./commandLineLocale";
 import { useRhinoCommandCopy } from "./commandCopyPresentation";
 import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprint";
 import {
@@ -712,13 +713,15 @@ export default function CommandBar({
   /* Inline prompt: the prompt text replaces the idle `Command:` label inside
      the one fixed-height row, so mounting a prompt never moves the bar. */
   const promptActive = Boolean(interactiveSession || activePrompt);
-  const draftHint = exactArgumentDraftHint(value, catalog, customAliases, promptActive);
+  const rawDraftHint = exactArgumentDraftHint(value, catalog, customAliases, promptActive);
+  const draftHint = rawDraftHint === undefined ? undefined : localizeCommandText(lang, rawDraftHint);
   const draftHintId = useId();
-  const promptLabel = interactiveSession
+  const rawPromptLabel = interactiveSession
     ? pencilSurfacePrompt(interactiveSession,lang==="zh-CN")
     : activePrompt
       ? activePrompt.spec.prompt
       : "";
+  const promptLabel = localizeCommandText(lang, rawPromptLabel);
   const promptCommandName = interactiveSession
     ? interactiveSession.commandName
     : activePrompt
@@ -751,7 +754,7 @@ export default function CommandBar({
             >
               <span className="command-bar__log-time">{entry.time}</span>
               <span className="command-bar__log-text">
-                {entry.text}
+                {entry.kind === "command" ? entry.text : localizeCommandText(lang, entry.text)}
                 {entry.warnings && entry.warnings.length > 1 && (
                   <ImportWarnings warnings={entry.warnings} zh={lang === "zh-CN"} />
                 )}
@@ -800,13 +803,13 @@ export default function CommandBar({
                         type="button"
                         className="command-option-pill"
                         disabled={disabled}
-                        title={`${tr("command.set", "Set")} ${key}`}
+                        title={`${tr("command.set", "Set")} ${commandOptionLabel(lang,key)}`}
                         onClick={(e) => {
                           e.currentTarget.blur();
                           handleInteractiveOptionClick(key, current);
                         }}
                       >
-                        <span className="command-option-pill__key">{key}=</span>
+                        <span className="command-option-pill__key">{commandOptionLabel(lang,key)}=</span>
                         <span className="command-option-pill__value">{current}</span>
                       </button>
                     )),
@@ -846,7 +849,7 @@ export default function CommandBar({
                     if (editingKey === option.key) {
                       return (
                         <span key={option.key} className="command-option-edit">
-                          <span style={{ color: "var(--text-1)" }}>{option.key}=</span>
+                          <span style={{ color: "var(--text-1)" }}>{commandOptionLabel(lang,option.key)}=</span>
                           <input
                             autoFocus
                             className="command-option-edit__input"
@@ -854,7 +857,7 @@ export default function CommandBar({
                             disabled={disabled}
                             spellCheck={false}
                             autoComplete="off"
-                            aria-label={`${tr("command.edit", "Edit")} ${option.key}`}
+                            aria-label={`${tr("command.edit", "Edit")} ${commandOptionLabel(lang,option.key)}`}
                             onChange={(e) => {
                               const draft = e.currentTarget.value;
                               setEditDraft(twistChipOwnerRef.current ? draft : sanitizeCommandInput(draft));
@@ -883,13 +886,13 @@ export default function CommandBar({
                         type="button"
                         className="command-option-pill"
                         disabled={disabled}
-                        title={`${tr("command.set", "Set")} ${option.key} (${option.kind})`}
+                        title={`${tr("command.set", "Set")} ${commandOptionLabel(lang,option.key)} (${option.kind})`}
                         onClick={(e) => {
                           e.currentTarget.blur();
                           startEditOption(option.key, current);
                         }}
                       >
-                        <span className="command-option-pill__key">{option.key}=</span>
+                        <span className="command-option-pill__key">{commandOptionLabel(lang,option.key)}=</span>
                         <span className="command-option-pill__value">{current}</span>
                       </button>
                     );
@@ -1094,8 +1097,8 @@ export default function CommandBar({
                       [{spec.aliases.join("] [")}]
                     </span>
                   )}
-                  <span className="command-suggest-item__summary" title={spec.summary}>
-                    {spec.summary}
+                  <span className="command-suggest-item__summary" title={commandSummary(lang,spec)}>
+                    {commandSummary(lang,spec)}
                   </span>
                   {spec.shortcut && (
                     <span className="command-suggest-item__shortcut">{spec.shortcut}</span>
