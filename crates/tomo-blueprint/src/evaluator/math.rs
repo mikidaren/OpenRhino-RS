@@ -9,7 +9,7 @@ use crate::types::PinValue;
 pub(super) fn editable_literal_pin(kind: &str) -> Option<&'static str> {
     match kind {
         "input.float_literal" | "input.int_literal" => Some("value"),
-        "input.float_list" | "input.bool_list" => Some("values"),
+        "input.float_list" | "input.bool_list" | "input.float_tree" | "input.bool_tree" => Some("values"),
         _ => None,
     }
 }

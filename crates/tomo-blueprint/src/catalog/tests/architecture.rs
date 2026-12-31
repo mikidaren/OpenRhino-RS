@@ -270,7 +270,7 @@ use super::*;
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 273);
+        assert_eq!(catalog.len(), 278);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -404,7 +404,7 @@ use super::*;
     #[test]
     fn q26a_microclimate_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 273);
+        assert_eq!(catalog.len(), 278);
         for (kind, title, category) in [
             ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
             ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
@@ -513,7 +513,7 @@ use super::*;
     #[test]
     fn q27a_building_code_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 273);
+        assert_eq!(catalog.len(), 278);
         for (kind, title, category) in [
             ("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math),
             ("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math),

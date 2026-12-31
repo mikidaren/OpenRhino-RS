@@ -6,6 +6,26 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
     use PinType::Curve;
     use PinType::*;
     vec![
+        spec("input.float_tree", "Number Tree", Input, true,
+            "Ordered numeric branches including empty paths.", vec![],
+            vec![output("values", FloatTree, Some(PinValue::FloatTree(vec![])))]),
+        spec("input.bool_tree", "Boolean Tree", Input, true,
+            "Ordered branch masks including empty paths.", vec![],
+            vec![output("values", BoolTree, Some(PinValue::BoolTree(vec![])))]),
+        spec("tree.make_vec3", "Tree Make Vec3", List, true,
+            "Match X and Y by branch path, repeat the last shorter item within each nonempty match, and broadcast Z.",
+            vec![input("xs", FloatTree, Some(PinValue::FloatTree(vec![]))),
+                input("ys", FloatTree, Some(PinValue::FloatTree(vec![]))), input("z", Float, f(0.))],
+            vec![output("points", Vec3Tree, Some(PinValue::Vec3Tree(vec![])))]),
+        spec("tree.cull_points", "Cull Point Tree", List, true,
+            "Repeat each Boolean mask within its matching point branch.",
+            vec![input("points", Vec3Tree, Some(PinValue::Vec3Tree(vec![]))),
+                input("pattern", BoolTree, Some(PinValue::BoolTree(vec![]))), input("invert", Bool, b(false))],
+            vec![output("points", Vec3Tree, Some(PinValue::Vec3Tree(vec![])))]),
+        spec("tree.sphere", "Tree Spheres", Solid, true,
+            "Exact spheres at each tree point, with one scalar radius.",
+            vec![input("centers", Vec3Tree, Some(PinValue::Vec3Tree(vec![]))), input("radius", Float, f(1.))],
+            vec![output("geometry", Geometry, None)]),
         // ---- List (pure) ------------------------------------------------
         spec(
             "list.domain_range",

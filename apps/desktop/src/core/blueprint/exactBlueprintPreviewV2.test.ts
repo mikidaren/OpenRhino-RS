@@ -198,3 +198,23 @@ it("accounts for ordered native group leaves and empty groups under the original
   expect(parse([{body:group.body,members:[empty.body,members[1]]},groups[1]]).ok).toBe(false);
   expect(parse(groups,[...views,{entityId:group.body,display:1}]).ok).toBe(false);
 });
+
+it("checks ordered native tree ranges, retaining empty paths without creating body IDs",()=>{
+  const planned=plan();
+  if(!planned.ok)throw Error("not planned");
+  const [out,empty]=planned.value.outputs;
+  const members=[out.body+":item:0",out.body+":item:1"];
+  const branches=[{path:[2,4],start:0,count:1},{path:[3],start:1,count:0},{path:[7,1],start:1,count:1}];
+  const parse=(tree:unknown)=>readResult(JSON.stringify({
+    ok:true,views:members.map((entityId,i)=>({entityId,display:i})),
+    groups:[{body:out.body,members,branches:tree},{body:empty.body,members:[],branches:[{path:[1],start:0,count:0}]}],
+  }),planned.value,project);
+  expect(parse(branches)).toMatchObject({ok:true,value:{
+    trees:[{node:"split",port:"inside",branches},{node:"split",port:"outside",branches:[{path:[1],start:0,count:0}]}],
+    ready:[{node:"split",port:"inside",memberCount:2}],
+  }});
+  expect(parse(branches.slice(0,2)).ok).toBe(false);
+  expect(parse([branches[0],{...branches[1],path:[2,4]},branches[2]]).ok).toBe(false);
+  expect(parse([branches[0],{...branches[1],start:0},branches[2]]).ok).toBe(false);
+  expect(parse([{path:[2.5],start:0,count:2}]).ok).toBe(false);
+});

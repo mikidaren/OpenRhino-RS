@@ -18,6 +18,7 @@
  */
 import type {
   BlueprintGraph,
+  BlueprintTreeBranch,
   NodeInstance,
   NodeSpec,
   PinType,
@@ -2583,27 +2584,23 @@ function ghLiteralInterval(
   if (items.length === 2 && second !== undefined) return { start: first, end: second };
 }
 
-/** Interpret one complete, unmodified GH_Number branch, not a flattened tree. */
-function ghLiteralNumberValues(obj: GhObjectInfo, tree: XNode): number[] | undefined {
+function ghNumberDataIsLiteral(obj: GhObjectInfo): boolean {
   const mapping = normKey(obj.lookup.get("datamapping") ?? obj.lookup.get("mapping") ?? "");
-  if ((parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) > 0 ||
-      (mapping && mapping !== "0" && mapping !== "none") || obj.lookup.get("expression") ||
-      ["reverse", "simplify", "flatten", "graft"].some(k => parseBoolText(obj.lookup.get(k)) === true)) return;
-  const count = (parent: XNode) => {
-    const field = ghArchiveEntries(parent).find(child => ghArchiveLabel(child) === "count");
-    return field ? Number(textContent(field)) : undefined;
-  };
-  const root = ghArchiveEntries(tree);
-  const branches = root.filter(child => ghArchiveLabel(child) === "branch");
-  const declared = count(tree);
-  if (root.some(child => !["branch", "count"].includes(ghArchiveLabel(child)))) return;
-  if (!branches.length && declared === 0) return [];
-  if (branches.length !== 1 || (declared !== undefined && declared !== 1)) return;
-  const branch = branches[0];
+  return !((parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) > 0) &&
+    (!mapping || mapping === "0" || mapping === "none") && !obj.lookup.get("expression") &&
+    !["reverse", "simplify", "flatten", "graft"].some(k => parseBoolText(obj.lookup.get(k)) === true);
+}
+
+function ghNumberCount(parent: XNode): number | undefined {
+  const field = ghArchiveEntries(parent).find(child => ghArchiveLabel(child) === "count");
+  return field ? Number(textContent(field)) : undefined;
+}
+
+function ghNumberBranchValues(branch: XNode): number[] | undefined {
   const children = ghArchiveEntries(branch);
   const items = children.filter(child => ghArchiveLabel(child) === "item");
   if (children.some(child => !["item", "count", "path"].includes(ghArchiveLabel(child)))) return;
-  const itemCount = count(branch);
+  const itemCount = ghNumberCount(branch);
   if (itemCount !== undefined && itemCount !== items.length) return;
 
   // GH_IO can serialize the item chunks by index rather than textual order.
@@ -2623,6 +2620,84 @@ function ghLiteralNumberValues(obj: GhObjectInfo, tree: XNode): number[] | undef
     values.push(value);
   }
   return values;
+}
+
+/** Interpret one complete, unmodified GH_Number branch, not a flattened tree. */
+function ghLiteralNumberValues(obj: GhObjectInfo, tree: XNode): number[] | undefined {
+  if (!ghNumberDataIsLiteral(obj)) return;
+  const root = ghArchiveEntries(tree);
+  const branches = root.filter(child => ghArchiveLabel(child) === "branch");
+  const declared = ghNumberCount(tree);
+  if (root.some(child => !["branch", "count"].includes(ghArchiveLabel(child)))) return;
+  if (!branches.length && declared === 0) return [];
+  if (branches.length !== 1 || (declared !== undefined && declared !== 1)) return;
+  return ghNumberBranchValues(branches[0]);
+}
+
+function ghTreePath(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every(n => Number.isInteger(n) && n >= -2147483648 && n <= 2147483647);
+}
+
+function ghNumberTreeProjection(marker: string | undefined) {
+  if (!marker?.startsWith("2:")) return;
+  let rows: unknown;
+  try { rows = JSON.parse(marker.slice(2)); } catch { return; }
+  if (!Array.isArray(rows)) return;
+  const paths = new Map<string, {path: number[]; order: number}>();
+  const originals = new Set<string>();
+  for (const [order, row] of rows.entries()) {
+    if (!Array.isArray(row) || row.length < 1 || row.length > 2) return;
+    const [stock, path = stock] = row;
+    if (!ghTreePath(stock) || !stock.length || stock.some(n => n < 0) || !ghTreePath(path)) return;
+    const key = stock.join(";"), original = path.join(";");
+    if (paths.has(key) || originals.has(original)) return;
+    originals.add(original);
+    paths.set(key, {path, order});
+  }
+  return paths;
+}
+
+/** Stock multi-branch or explicitly authored TOMO3D tree; never flatten. */
+function ghLiteralNumberTree(obj: GhObjectInfo, tree: XNode): BlueprintTreeBranch<number>[] | undefined {
+  if (!ghNumberDataIsLiteral(obj)) return;
+  const root = ghArchiveEntries(tree);
+  const branches = root.filter(child => ghArchiveLabel(child) === "branch");
+  const declared = ghNumberCount(tree);
+  const marker = obj.lookup.get("tomo3dnumbertree");
+  const marked = marker?.match(/^1(?::(0|[1-9]\d*))?$/);
+  const emptyIndex = marked?.[1] === undefined ? -1 : Number(marked[1]);
+  const projection = ghNumberTreeProjection(marker);
+  if ((marker !== undefined && !marked && !projection) || (marker === undefined && branches.length < 2) ||
+      emptyIndex >= branches.length || (projection && projection.size !== branches.length) ||
+      (declared !== undefined && declared !== branches.length) ||
+      root.some(child => !["branch", "count"].includes(ghArchiveLabel(child)))) return;
+  // An indexed GH_IO tree can serialize branches independently of textual order.
+  const index = (node: XNode) => Number(getAttrCI(node, ["index"]) ?? -1);
+  if (branches.some(b => index(b) !== -1)) {
+    branches.sort((a,b) => index(a)-index(b));
+    if (branches.some((b,i) => index(b) !== i)) return;
+  }
+  const result: BlueprintTreeBranch<number>[] = [];
+  const stockPaths = new Set<string>();
+  for (const [i, branch] of branches.entries()) {
+    const rawPath = ghArchiveEntries(branch).find(n => ghArchiveLabel(n) === "path");
+    const raw = rawPath && textContent(rawPath).trim();
+    const items = ghNumberBranchValues(branch);
+    if (!raw || !/^\{-?\d+(?:;-?\d+)*\}$/.test(raw) || !items) return;
+    const stockPath = raw.slice(1,-1).split(";").map(Number);
+    if (!ghTreePath(stockPath)) return;
+    const key = stockPath.join(";");
+    if (stockPaths.has(key) || (i === emptyIndex && stockPath.length !== 1)) return;
+    stockPaths.add(key);
+    if (projection) {
+      const authored = projection.get(key);
+      if (!authored) return;
+      result[authored.order] = {path: authored.path, items};
+    } else {
+      result.push({path: i === emptyIndex ? [] : stockPath, items});
+    }
+  }
+  return result;
 }
 
 /** A typed Boolean list in one stored branch, in native item-index order. */
@@ -3045,6 +3120,10 @@ function buildGraphFromRoot(
     if (relayRoots.has(obj.instanceGuid.toLowerCase())) continue;
     let selected = chooseKind(obj, upstreamLiterals);
     const component = obj.componentGuid.toLowerCase();
+    const numberArchive = component === GH_NUMBER_PARAM_GUID ? ghPersistentData(obj.element) : undefined;
+    const nativeNumberTree = numberArchive && !incoming.get(obj)?.length &&
+      specByKind.has("input.float_tree") ? ghLiteralNumberTree(obj, numberArchive) : undefined;
+    if (nativeNumberTree) selected = {kind:"input.float_tree",mapped:true};
     const expressionObject = component === GH_EXPRESSION_GUID || component === GH_EVALUATE_GUID;
     const literalElement = expressionObject
       ? findItemElement(obj.element, ["Expression"], {skipParams: true, skipNestedObjects: true})
@@ -3253,13 +3332,15 @@ function buildGraphFromRoot(
       if (steps !== undefined) params.steps = fv(steps);
     }
     if (component === GH_NUMBER_PARAM_GUID) {
-      const original = ghPersistentData(obj.element);
+      const original = numberArchive;
       if (original) {
         // Generic unmapped summaries only capture the first "number".
         // Preserve the complete ordered GH tree, including empty branches.
         delete params.number;
         params.gh_number_persistent = sv(JSON.stringify(original));
-        if (!incoming.get(obj)?.length) {
+        if (kind === "input.float_tree" && nativeNumberTree) {
+          params.values = {kind:"FloatTree",value:nativeNumberTree};
+        } else if (!incoming.get(obj)?.length && !obj.lookup.has("tomo3dnumbertree")) {
           const values = ghLiteralNumberValues(obj, original);
           if (values) numberLiterals.set(nodeId, {values, consumers: []});
         }
@@ -3674,7 +3755,7 @@ function buildGraphFromRoot(
     if (fromType && toType && !moveProfile && !uniformNumericFactor && !cullItem && !pinTypesCompatible(fromType, toType)) {
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
-      const retained = toSpec?.kind === SCALAR_EXPRESSION || stockCull || (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
+      const retained = fromType === "FloatTree" || toSpec?.kind === SCALAR_EXPRESSION || stockCull || (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
         (targetComponent === GH_REVERSE_LIST_GUID && toSpec?.kind === "list.reverse_float") ||
         (targetComponent === GH_DIVIDE_CURVE_GUID && toSpec?.kind === "list.curve_divide") ||
         (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||

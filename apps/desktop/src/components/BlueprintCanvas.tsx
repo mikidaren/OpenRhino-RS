@@ -158,6 +158,9 @@ const PIN_COLORS: Record<PinType, string> = {
   CurveList: "#b388ff",
   GeometryList: "#b388ff",
   Vec3List: "#b388ff",
+  FloatTree: "#b388ff",
+  BoolTree: "#77d59e",
+  Vec3Tree: "#b388ff",
 };
 
 // Payload styling only. List-valued inputs still take a single incoming wire.

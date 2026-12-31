@@ -86,6 +86,24 @@ function spec(
 
 export function buildCatalog(): NodeSpec[] {
   return [
+    spec("input.float_tree", "Number Tree", "Input", true,
+      "Ordered numeric branches including empty paths.", [],
+      [outp("values", "FloatTree", {kind:"FloatTree", value:[]})]),
+    spec("input.bool_tree", "Boolean Tree", "Input", true,
+      "Ordered branch masks including empty paths.", [],
+      [outp("values", "BoolTree", {kind:"BoolTree", value:[]})]),
+    spec("tree.make_vec3", "Tree Make Vec3", "List", true,
+      "Match branches by path and repeat the shorter nonempty sequence within each match.",
+      [inp("xs", "FloatTree", {kind:"FloatTree", value:[]}), inp("ys", "FloatTree", {kind:"FloatTree", value:[]}), inp("z", "Float", fv(0))],
+      [outp("points", "Vec3Tree", {kind:"Vec3Tree", value:[]})]),
+    spec("tree.cull_points", "Cull Point Tree", "List", true,
+      "Keep points using a mask repeated independently within each matching branch.",
+      [inp("points", "Vec3Tree", {kind:"Vec3Tree", value:[]}), inp("pattern", "BoolTree", {kind:"BoolTree", value:[]}), inp("invert", "Bool", bv(false))],
+      [outp("points", "Vec3Tree", {kind:"Vec3Tree", value:[]})]),
+    spec("tree.sphere", "Tree Spheres", "Solid", true,
+      "Exact spheres at each tree point, with one scalar radius.",
+      [inp("centers", "Vec3Tree", {kind:"Vec3Tree", value:[]}), inp("radius", "Float", fv(1))],
+      [outp("geometry", "Geometry")]),
     spec(
       "event.on_build", "Event BeginBuild", "Event", false,
       "Entry point of a blueprint. Fires the exec chain when the graph builds.",

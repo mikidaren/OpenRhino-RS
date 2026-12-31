@@ -81,12 +81,19 @@ export type PinType =
   | "Interval"
   | "CurveList"
   | "GeometryList"
-  | "Vec3List";
+  | "Vec3List"
+  | "FloatTree"
+  | "BoolTree"
+  | "Vec3Tree";
 
 export type PinDirection = "Input" | "Output";
 
 /** Oriented numeric domain; start and end are never sorted. */
 export type BlueprintInterval = { start: number; end: number };
+
+export type BlueprintTreeBranch<T> = { path: number[]; items: T[] };
+export type BlueprintTreeRange = Readonly<{ path: readonly number[]; start: number; count: number }>;
+export type BlueprintTreeReceipt = Readonly<{ node: string; port: string; branches: readonly BlueprintTreeRange[] }>;
 
 export type PinValue =
   | { kind: "Exec" }
@@ -103,7 +110,10 @@ export type PinValue =
   | { kind: "Interval"; value: BlueprintInterval }
   | { kind: "CurveList"; value: CurveData[] }
   | { kind: "GeometryList"; value: TriMeshData[] }
-  | { kind: "Vec3List"; value: Vec3[] };
+  | { kind: "Vec3List"; value: Vec3[] }
+  | { kind: "FloatTree"; value: BlueprintTreeBranch<number>[] }
+  | { kind: "BoolTree"; value: BlueprintTreeBranch<boolean>[] }
+  | { kind: "Vec3Tree"; value: BlueprintTreeBranch<Vec3>[] };
 
 export interface PinDef {
   id: string;
@@ -184,6 +194,7 @@ export interface EvaluationResult {
   exactBlueprint?: Readonly<{
     pins:readonly Readonly<{node:string;port:string;status:"ready"|"failed";memberCount?:number}>[];
     complete:boolean;
+    trees?:readonly BlueprintTreeReceipt[];
     visuals?:readonly Readonly<{entityId:string;node:string;port:string}>[];
   }>;
   meshes: TriMeshData[];

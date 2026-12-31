@@ -1,4 +1,4 @@
-import type {BlueprintGraph,EvaluationResult,TriMeshData} from "../../types/blueprint";
+import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
 import {projectKernelBodyDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
 import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
 
@@ -70,6 +70,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       const views:Array<Readonly<{node:string;port:string;item?:number;display:KernelRenderCacheV2}>>=[];
       const readyPins:Array<Readonly<{node:string;port:string;status:"ready";memberCount?:number}>>=[];
       const diagnostics:EvaluationResult["diagnostics"]=[];
+      const trees:BlueprintTreeReceipt[]=[];
       const failedPins:Array<Readonly<{node:string;port:string;status:"failed"}>>=[];
       let positions=0;
       for(let offset=0;offset<request.outputs.length;offset+=nativePreviewBatchSize){
@@ -83,6 +84,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
             return blank(start,[{severity:"error",message:"Exact Blueprint preview exceeds its display budget."}]);
           views.push(row);
         }
+        trees.push(...(result.value.trees??[]));
         for(const pin of result.value.ready)readyPins.push({...pin,status:"ready"});
         for(const d of result.value.diagnostics){
           diagnostics.push({node_id:d.node,severity:"error",message:d.message});
@@ -96,6 +98,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
         return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
       return {...blank(start,diagnostics,true),meshes,exactBlueprint:{complete:true,
         pins:[...readyPins,...failedPins],
+        ...(trees.length&&{trees}),
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){

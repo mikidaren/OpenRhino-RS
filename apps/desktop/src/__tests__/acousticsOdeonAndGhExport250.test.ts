@@ -216,9 +216,9 @@ describe("6 Official Plugins & PluginRegistry", () => {
   it("returning-user upgrade keeps acoustics-odeon enabled", () => { const r1 = freshRegistry(); const mit = pluginId(mitUnaPlugin); if (mit) setEnabledIn(r1, mit, false); try { (r1 as any).save?.() ?? (r1 as any).persist?.(); } catch { /* simulated upgrade below */ } const r2 = freshRegistry(); try { (r2 as any).load?.() ?? (r2 as any).restore?.(); } catch { /* ignore */ } expect(isEnabledIn(r2, ACOUSTICS_ODEON_PLUGIN_ID)).toBe(true); expect(ACOUSTICS_ODEON_PLUGIN_ID).toBe("acoustics-odeon"); });
 });
 
-describe("273-node catalogue parity", () => {
-  it("catalog has exactly 273 entries", () => { expect((buildCatalog() as any).length).toBe(273); });
-  it("catalog kinds are unique (273 unique)", () => { expect(new Set(catalogKinds()).size).toBe(273); });
+describe("278-node catalogue parity", () => {
+  it("catalog has exactly 278 entries", () => { expect((buildCatalog() as any).length).toBe(278); });
+  it("catalog kinds are unique (278 unique)", () => { expect(new Set(catalogKinds()).size).toBe(278); });
   it("does not include the removed freecad.sync node", () => { expect(catalogKinds()).not.toContain("freecad.sync"); });
   it("all acoustics-odeon node kinds are in the catalog", () => { const cat = new Set(catalogKinds()); [...ACOUSTICS_ODEON_NODE_KINDS].forEach((k) => expect(cat.has(String(k))).toBe(true)); });
   it("acoustics-odeon plugin defines exactly 4 node kinds", () => { expect((ACOUSTICS_ODEON_NODE_KINDS as any).length).toBe(4); });

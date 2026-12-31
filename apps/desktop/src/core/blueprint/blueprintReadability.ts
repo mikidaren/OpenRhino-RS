@@ -77,6 +77,11 @@ const TITLES: Record<string, BilingualText> = {
   "input.int_literal": { en: "Integer", zh: "整数" },
   "input.float_list": { en: "Number List", zh: "数值列表" },
   "input.bool_list": { en: "Boolean List", zh: "布尔列表" },
+  "input.float_tree": { en: "Number Tree", zh: "数值树" },
+  "input.bool_tree": { en: "Boolean Tree", zh: "布尔树" },
+  "tree.make_vec3": { en: "Tree Make Vec3", zh: "构造点树" },
+  "tree.cull_points": { en: "Cull Point Tree", zh: "筛选点树" },
+  "tree.sphere": { en: "Tree Spheres", zh: "树阵列球体" },
   "list.cull_bool_points": { en: "Cull Points by Pattern", zh: "按模式筛选点" },
   "input.bool_toggle": { en: "Bool Toggle", zh: "布尔开关" },
   "input.vec3": { en: "Point / Vector", zh: "点 / 向量" },
@@ -360,6 +365,10 @@ function formatScalarValue(v: PinValue, language: BlueprintLanguage): string | n
       return `n=${v.value.length}`;
     case "Vec3List":
       return `n=${v.value.length}`;
+    case "FloatTree":
+    case "BoolTree":
+    case "Vec3Tree":
+      return `branches=${v.value.length}, n=${v.value.reduce((n, b) => n+b.items.length, 0)}`;
     case "CurveList":
     case "GeometryList":
       return `n=${v.value.length}`;
@@ -398,6 +407,12 @@ export function parameterSummary(
       text = `${value === undefined ? "?" : formatCapsuleNumber(value)}${range}`;
       break;
     }
+    case "input.float_tree":
+    case "input.bool_tree": {
+      const value = pinValueOf(node, spec, "values");
+      text = value ? formatScalarValue(value, language) : null;
+      break;
+    }
     case "input.bool_toggle":
       text = paramBool(node, spec, "value") === undefined ? null : formatScalarValue({ kind: "Bool", value: paramBool(node, spec, "value") as boolean }, language);
       break;
@@ -419,6 +434,7 @@ export function parameterSummary(
       text = `r=${dim("radius")} · h=${dim("height")}${seg !== undefined ? ` · ${formatCapsuleNumber(seg)} seg` : ""}`;
       break;
     case "solid.sphere":
+    case "tree.sphere":
       text = `r=${dim("radius")}${seg !== undefined ? ` · ${formatCapsuleNumber(seg)} seg` : ""}`;
       break;
     case "solid.torus":

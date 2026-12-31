@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../projectIO";
 import { parseGhBytesSync, parseGhxString } from "./ghImport";
+import { exportBlueprintToGhx } from "./ghExport";
 import { buildCatalog } from "./catalog";
 import { serializeStandaloneBlueprint } from "./standaloneBlueprintFile";
 import stockNumberGh from "./fixtures/stock-number-parameter.gh.json";
@@ -23,7 +24,7 @@ const tree = (branches: [string, number[]][]) =>
 const wire = (from: number, to: number) =>
   `<Wire From="${id(from)}" To="${id(to)}" FromIndex="0" ToIndex="0"/>`;
 // Validate the lossless baseline when typed literal nodes aren't offered.
-const fallbackCatalog = buildCatalog().filter(spec => !["input.float_literal", "input.float_list"].includes(spec.kind));
+const fallbackCatalog = buildCatalog().filter(spec => !["input.float_literal", "input.float_list", "input.float_tree"].includes(spec.kind));
 const load = (objects: string, wires = "") =>
   parseGhxString(`<Archive><chunk name="DefinitionObjects">${objects}</chunk>${wires}</Archive>`, {catalog:fallbackCatalog});
 
@@ -51,6 +52,112 @@ function decodedTree(r: ReturnType<typeof load>, n: number) {
     ];
   });
 }
+
+describe("typed native Number Tree import", () => {
+  const branches: [string, number[]][] = [["{2;4}", [-2, 4, 4, 0, -2]], ["{3}", []], ["{7;1}", [12, 0, -1.125]]];
+  it("maps GHX literal branches without losing empty paths or original archive data", () => {
+    const r = parseGhxString(`<Archive><chunk name="DefinitionObjects">${number(4,tree(branches))}</chunk></Archive>`);
+    expect(get(r,4)?.kind).toBe("input.float_tree");
+    expect(get(r,4)?.params.values).toEqual({kind:"FloatTree",value:[
+      {path:[2,4],items:[-2,4,4,0,-2]}, {path:[3],items:[]}, {path:[7,1],items:[12,0,-1.125]},
+    ]});
+    expect(decodedTree(r,4)).toEqual(branches);
+    const ghxRoundtrip=parseGhxString(exportBlueprintToGhx(r.graph).xml);
+    expect(ghxRoundtrip.graph.nodes.find(n=>n.kind==="input.float_tree")?.params.values).toEqual(get(r,4)?.params.values);
+    const reopened=deserializeTomo3DProject(serializeStandaloneBlueprint(r.graph,r.commentGroups));
+    if(!reopened.ok||!reopened.project.blueprint)throw Error("Cannot reopen typed tree");
+    expect(get({...r,graph:reopened.project.blueprint},4)?.params.values).toEqual(get(r,4)?.params.values);
+  });
+  it.each([
+    {name:"no branches", value:[]},
+    {name:"one populated branch", value:[{path:[5,2],items:[-3,0,0]}]},
+    {name:"one empty branch", value:[{path:[5,2],items:[]}]},
+    {name:"zero segments alongside stock paths", value:[{path:[1],items:[7]}, {path:[],items:[0,7,7]}, {path:[0],items:[]}]},
+  ])("reopens a TOMO3D-authored Number Tree with $name", ({value}) => {
+    const imported = parseGhxString(`<Archive><chunk name="DefinitionObjects">${number(4,tree(branches))}</chunk></Archive>`);
+    const authored = get(imported,4)!;
+    authored.params.values = {kind:"FloatTree",value};
+    const exported = exportBlueprintToGhx(imported.graph);
+    const reopened = parseGhxString(exported.xml);
+    const typed = reopened.graph.nodes.find(n => n.kind === "input.float_tree");
+    expect(typed?.params.values).toEqual({kind:"FloatTree",value});
+    if (value.some(b => b.path.length === 0)) {
+      expect(exported.xml).toContain("2:[[[1]],[[2],[]],[[0]]]");
+      expect(exported.xml).toContain(">{2}</item>");
+      expect(exported.xml).not.toContain(">{}</item>");
+    }
+  });
+  it("projects signed and zero-segment paths without collisions, and restores order independently of stock branch indices", () => {
+    const r = parseGhxString(`<Archive><chunk name="DefinitionObjects">${number(4,tree(branches))}</chunk></Archive>`);
+    const authored = get(r,4)!;
+    const value = [
+      {path:[2,4],items:[-2,4,4,0,-2]}, {path:[0],items:[5]},
+      {path:[-2147483648,-7,0],items:[-2,0,0]}, {path:[],items:[]},
+      {path:[1],items:[8]}, {path:[-7],items:[]},
+    ];
+    authored.params.values = {kind:"FloatTree",value};
+    const {xml} = exportBlueprintToGhx(r.graph);
+    const stock = Array.from(xml.matchAll(/name="Path"[^>]*>\{([^}]*)\}<\/item>/g), m => m[1]);
+    expect(stock).toEqual(["2;4","0","2","3","1","4"]);
+    const reindexed = xml.replace(/(<chunk name="Branch" index=")(\d+)"/g, (_, prefix, index) =>
+      `${prefix}${value.length-1-Number(index)}"`);
+    const reopened = parseGhxString(reindexed).graph.nodes.find(n => n.kind==="input.float_tree");
+    expect(reopened?.params.values).toEqual({kind:"FloatTree",value});
+  });
+  it("preserves nonsorted authored order even when every path is already legal in Grasshopper", () => {
+    const r = parseGhxString(`<Archive><chunk name="DefinitionObjects">${number(4,tree(branches))}</chunk></Archive>`);
+    const value = [
+      {path:[7],items:[4,4]}, {path:[0,1],items:[]}, {path:[0],items:[-2,0]}, {path:[5,9],items:[1]},
+    ];
+    get(r,4)!.params.values = {kind:"FloatTree",value};
+    const {xml} = exportBlueprintToGhx(r.graph);
+    const newIndex = [3,1,0,2];
+    const reindexed = xml.replace(/(<chunk name="Branch" index=")(\d+)"/g, (_, prefix, index) =>
+      `${prefix}${newIndex[Number(index)]}"`);
+    expect(reindexed).not.toBe(xml);
+    const reopened = parseGhxString(reindexed).graph.nodes.find(n => n.kind==="input.float_tree");
+    expect(reopened?.params.values).toEqual({kind:"FloatTree",value});
+  });
+  it("still reopens a version-one projected empty path", () => {
+    const body = number(4,field("TOMO3D_NumberTree","1:1")+tree([["{1}",[7]],["{2}",[0,7,7]],["{0}",[]]]));
+    const reopened = parseGhxString(`<Archive><chunk name="DefinitionObjects">${body}</chunk></Archive>`);
+    expect(get(reopened,4)?.params.values).toEqual({kind:"FloatTree",value:[
+      {path:[1],items:[7]},{path:[],items:[0,7,7]},{path:[0],items:[]},
+    ]});
+  });
+  it("uses GH_IO chunk indices rather than textual branch order and keeps incompatible flat wires", () => {
+    const archive = tree(branches).replace(/(<chunk name="Branch" index="0"[\s\S]*?<\/chunks><\/chunk>)(<chunk name="Branch" index="1"[\s\S]*?<\/chunks><\/chunk>)/, "$2$1");
+    expect(archive.indexOf('index="1"')).toBeLessThan(archive.indexOf('index="0"'));
+    const r = parseGhxString(`<Archive><chunk name="DefinitionObjects">${number(4,archive)}${unit(4)}</chunk></Archive>`);
+    expect(get(r,4)?.params.values).toEqual({kind:"FloatTree",value:[
+      {path:[2,4],items:[-2,4,4,0,-2]}, {path:[3],items:[]}, {path:[7,1],items:[12,0,-1.125]},
+    ]});
+    expect(r.graph.wires).toContainEqual(expect.objectContaining({from_node:id(4),from_pin:"values",to_node:id(8),to_pin:"z"}));
+    expect(r.warnings.join("\n")).toMatch(/Preserved Grasshopper wire.*FloatTree.*incompatible pin types/);
+  });
+  it("preserves a conflicting tree marker as raw data instead of lowering to a scalar or list", () => {
+    const data = field("TOMO3D_NumberTree","1:1") + tree([["{5}",[7]]]);
+    const r = parseGhxString(`<Archive><chunk name="DefinitionObjects">${number(4,data)}${unit(4)}</chunk></Archive>`);
+    expect(get(r,4)?.kind).toBe("gh.unmapped");
+    expect(get(r,4)?.params.values).toBeUndefined();
+    expect(decodedTree(r,4)).toEqual([["{5}",[7]]]);
+  });
+  it("maps the intact authored binary Number branches in their original order", () => {
+    const r = parseGhBytesSync(Uint8Array.from(atob(stockNumberGh.base64), char => char.charCodeAt(0)));
+    expect(get(r,4)?.params.values).toEqual({kind:"FloatTree",value:[
+      {path:[2,4],items:[8.75,-1.125]}, {path:[7,1],items:[12,12]},
+    ]});
+    expect(decodedTree(r,4)).toEqual([["{2;4}",[8.75,-1.125]],["{7;1}",[12,12]]]);
+  });
+  it("retains an ambiguous path or an incompatible live source without creating literal zeros", () => {
+    for(const body of [number(4,tree([["{2}",[0]],["{2}",[7]]])),slider+number(4,source(7)+tree(branches))]){
+      const r=parseGhxString(`<Archive><chunk name="DefinitionObjects">${body}</chunk></Archive>`);
+      expect(get(r,4)?.kind).toBe("gh.unmapped");
+      expect(get(r,4)?.params.values).toBeUndefined();
+      expect(get(r,4)?.params.gh_number_persistent.kind).toBe("String");
+    }
+  });
+});
 
 describe("stock GH Number keeps its archive and graph topology, not a fake slider", () => {
   // Independently generated GH_IO native Root/ArchiveVersion + type-6 f64,

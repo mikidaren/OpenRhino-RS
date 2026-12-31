@@ -57,7 +57,7 @@ function ghComponent(name: string, nickname: string): { name: string; nickname: 
 const GH_NUMBER = { name: "Number", nickname: "Num", guid: "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312" };
 // Stock Pt is a standalone parameter, not the three-input Point component.
 const GH_POINT = { name: "Point", nickname: "Pt", guid: "fbac3e32-f100-4292-8692-77240a42fd1a" };
-const isNumberParameter = (kind: string) => kind === "input.float_literal" || kind === "input.float_list";
+const isNumberParameter = (kind: string) => kind === "input.float_literal" || kind === "input.float_list" || kind === "input.float_tree";
 const GH_SLIDER = { name: "Number Slider", nickname: "Slider", guid: "57da07bd-ecab-415d-9d86-af36d7073abc" };
 const isSliderParameter = (kind: string) => kind === "input.float_slider" || kind === "input.int_slider";
 
@@ -175,6 +175,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "input.int_slider": GH_SLIDER,
     "input.float_literal": GH_NUMBER,
     "input.float_list": GH_NUMBER,
+    "input.float_tree": GH_NUMBER,
     "math.construct_domain": { name: "Construct Domain", nickname: "Dom", guid: "d1a28e95-cf96-4936-bf34-8bf142d731bf" },
     "math.deconstruct_domain": { name: "Deconstruct Domain", nickname: "DeDomain", guid: "825ea536-aebb-41e9-af32-8baeb2ecb590" },
     "list.domain_range": { name: "Range", nickname: "Range", guid: "9445ca40-cc73-4861-a455-146308676855" },
@@ -319,18 +320,32 @@ function numberBranchPath(original: PinValue | undefined): string {
   return "{0}";
 }
 
-function buildNumberParameterChunk(node: NodeInstance): string {
-  const scalar = node.params.value;
-  const list = node.params.values;
+function buildNumberParameterChunk(node: NodeInstance, literals: string[]): string {
+  const scalar = node.params.value, list = node.params.values;
   const values = node.kind === "input.float_literal" ? [scalar?.kind === "Float" ? scalar.value : 0]
     : list?.kind === "FloatList" ? list.value : [];
-  const items = values.map((value, index) =>
-    `<chunk name="Item" index="${index}"><items count="1"><item name="number" type_name="gh_double" type_code="6">${Object.is(value, -0) ? "-0" : value}</item></items></chunk>`);
+  const authoredTree = node.kind === "input.float_tree" && list?.kind === "FloatTree" ? list.value : undefined;
+  // Stock GH_Path is nonempty and nonnegative. Use unoccupied singleton
+  // paths for TOMO3D-only paths; the marker retains identity and order.
+  const occupied = new Set(authoredTree?.filter(({path}) => path.length === 1).map(({path}) => path[0]));
+  let free = 0;
+  const authoredPaths = authoredTree?.map(({path}) => {
+    if (path.length && path.every(index => index >= 0)) return [path];
+    while (occupied.has(free)) free++;
+    return [[free++], path];
+  });
+  if (authoredPaths) literals.push(stringItem("TOMO3D_NumberTree", `2:${JSON.stringify(authoredPaths)}`));
+  const branches = authoredTree && authoredPaths
+    ? authoredTree.map(({items}, index) => ({path: `{${authoredPaths[index][0].join(";")}}`, items}))
+    : [{path:numberBranchPath(node.params.gh_number_persistent),items:values}];
   const count = (length: number) => `<item name="Count" type_name="gh_int32" type_code="3">${length}</item>`;
-  const path = numberBranchPath(node.params.gh_number_persistent);
-  return `<chunk name="PersistentData"><items count="1">${count(1)}</items><chunks count="1">` +
-    `<chunk name="Branch" index="0"><items count="2">${stringItem("Path", path)}${count(items.length)}</items>` +
-    `<chunks count="${items.length}">${items.join("")}</chunks></chunk></chunks></chunk>`;
+  const chunks = branches.map(({path,items},branch) => {
+    const leaves=items.map((value,index)=>
+      `<chunk name="Item" index="${index}"><items count="1"><item name="number" type_name="gh_double" type_code="6">${numberText(value)}</item></items></chunk>`);
+    return `<chunk name="Branch" index="${branch}"><items count="2">${stringItem("Path",path)}${count(leaves.length)}</items>` +
+      `<chunks count="${leaves.length}">${leaves.join("")}</chunks></chunk>`;
+  });
+  return `<chunk name="PersistentData"><items count="1">${count(chunks.length)}</items><chunks count="${chunks.length}">${chunks.join("")}</chunks></chunk>`;
 }
 
 
@@ -600,7 +615,7 @@ function buildNodeChunk(
     // Older TOMO3D readers infer mode from SliderType, not stock Interval.
     literals.push(countItem("SourceCount", 0), stringItem("SliderType", slider.kind === "Int" ? "Integer" : "Float"));
     chunks.push(buildSliderChunk(slider));
-  } else if (isNumberParameter(node.kind)) chunks.push(buildNumberParameterChunk(node));
+  } else if (isNumberParameter(node.kind)) chunks.push(buildNumberParameterChunk(node, literals));
   else if (point?.standalone) {
     literals.push(countItem("SourceCount", 0));
     chunks.push(stockPersistent(point.standalone, "Coordinate"));
@@ -758,6 +773,9 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => isNumberParameter(node.kind) || node.kind === "input.int_literal")) notices.push(zh
     ? "GHX 保留 Number 和 Number List 的值。单个值若未接入可识别的输入，重读时可能只保留原始数据；尚不支持整数常量往返，也未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp。"
     : "GHX keeps Number and Number List values. A single value without a recognized input connection may reopen as raw data; Integer literals do not round-trip. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
+  if (graph.nodes.some(node => node.kind === "input.float_tree")) notices.push(zh
+    ? "GHX 可在 TOMO3D 中重读数字树；含负索引或零段的路径在外部 Number 中使用独立占位分支。树运算及完整蓝图请保留 .orbp。"
+    : "TOMO3D can reopen Number Trees from GHX. Paths with negative indices or no segments use separate surrogate stock branches externally. Keep an .orbp for tree operators and the complete blueprint.");
   if (graph.nodes.some(node => DOMAIN_PORTS.has(node.kind))) notices.push(zh
     ? "TOMO3D 可重读受支持的带方向 Domain 端点和活动 Range 连线。未验证 Rhino/Grasshopper 原生兼容性，请保留 .orbp 以保存完整蓝图。"
     : "TOMO3D can reopen supported oriented Domain endpoints and live Range connections. Rhino/Grasshopper compatibility has not been verified; keep an .orbp to preserve the full blueprint.");
