@@ -33,7 +33,7 @@ function rig(mixed=false){
     calls.push(edit);
     let updated=g;
     if(rejected)return {kind:"rejected",message:"native transaction refused"};
-    if(edit.operation==="define_with_initial_instance")updated={...g,definitions:[...g.definitions,edit.definition],
+    if(edit.operation==="define_with_initial_instance"||edit.operation==="define_at_base_with_initial_instance")updated={...g,definitions:[...g.definitions,edit.definition],
       instances:[...g.instances,edit.instance],
       objects:g.objects.map(row=>edit.definition.members.includes(row.id)
         ?{...row,owner:{kind:"definition",id:edit.definition.id},mode:"definition_member"}:row),
@@ -51,14 +51,11 @@ function rig(mixed=false){
     get session(){return session;}};
 }
 describe("exact block session",()=>{
-  it("uses selected model rows, then origin, then a name, and inserts the first linked occurrence",async()=>{
+  it("uses the selected model rows and completes a named block on its base click",async()=>{
     const a=rig();
-    a.tool.start("Block");
-    expect(a.session?.prompt).toMatch(/origin/);
+    a.tool.start("Block",{Name:"Door"});
+    expect(a.session?.prompt).toMatch(/insertion base point/);
     await a.tool.point([0,0,0],a.source());
-    expect(a.calls).toEqual([]);
-    expect(a.session?.prompt).toMatch(/name/);
-    expect(a.tool.text("Door")).toBe(true);
     await vi.waitFor(()=>expect(a.session).toBeNull());
     const identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
     expect(a.calls).toMatchObject([
@@ -71,13 +68,22 @@ describe("exact block session",()=>{
     expect(a.view.undoDepth).toBe(1);
     expect(a.report).toHaveBeenLastCalledWith("result",expect.stringContaining("one Undo step"));
   });
-  it("allows no-preselected objects, but refuses a non-origin base without creating a definition",async()=>{
+  it("creates a multi-object default-name block immediately at a nonzero clicked base",async()=>{
+    const a=rig(true);a.tool.start("Block");
+    expect(a.session?.options.Name).toBe("Block 01");
+    await a.tool.point([2,3,4],a.source());
+    await vi.waitFor(()=>expect(a.session).toBeNull());
+    expect(a.calls).toMatchObject([{operation:"define_at_base_with_initial_instance",definition:{name:"Block 01",members:["obj","sheet"]},model_objects:["obj","sheet"],instance:{metre_transform:[[1,0,0,2],[0,1,0,3],[0,0,1,4],[0,0,0,1]]}}]);
+    expect(a.view.undoDepth).toBe(1);
+  });
+  it("supports command-first selection and optional Name before a valid base click",async()=>{
     const a=rig();a.deselect();a.tool.start("Block");a.select();
     expect(a.session?.exactTransformPostSelect?.()).toBe(true);
     expect(a.tool.text("")).toBe(true);
+    expect(a.tool.text("Name=Lobby Door")).toBe(true);
     await a.tool.point([2,3,4],a.source());
-    expect(a.calls).toEqual([]);
-    expect(a.report).toHaveBeenLastCalledWith("info",expect.stringContaining("world origin"));
+    await vi.waitFor(()=>expect(a.session).toBeNull());
+    expect(a.calls).toMatchObject([{operation:"define_at_base_with_initial_instance",definition:{name:"Lobby Door"}}]);
   });
   it("never retries a refused native atomic edit as separate Define or Insert operations",async()=>{
     const a=rig();const before=a.graph;a.reject();a.tool.start("Block");
@@ -90,17 +96,17 @@ describe("exact block session",()=>{
   });
   it("refuses canceled, changed-selection or changed-revision prompts without submitting",async()=>{
     for(const invalidate of ["cancel","selection","revision"] as const){
-      const a=rig();a.tool.start("Block");await a.tool.point([0,0,0],a.source());
+      const a=rig();a.tool.start("Block");const source=a.source();
       if(invalidate==="cancel")a.tool.cancel();
       if(invalidate==="selection")a.deselect();
       if(invalidate==="revision")a.changeRevision();
-      a.tool.text("Door");
+      a.tool.point([0,0,0],source);a.tool.reconcile();
       expect(a.session).toBeNull();expect(a.calls).toEqual([]);expect(a.view.undoDepth).toBe(0);
     }
   });
   it("inserts by native definition, then changes one shared exact line instead of copying replacement meshes",async()=>{
     const a=rig();
-    a.tool.start("Block");await a.tool.point([0,0,0],a.source());a.tool.text("Door");
+    a.tool.start("Block",{Name:"Door"});await a.tool.point([0,0,0],a.source());
     await vi.waitFor(()=>expect(a.session).toBeNull());
     a.tool.start("Insert",{Name:"Door"});await a.tool.point([2,1,0],a.source());
     a.tool.text("2");a.tool.text("90");
@@ -112,11 +118,18 @@ describe("exact block session",()=>{
     expect(a.calls[a.calls.length-1]).toMatchObject({operation:"edit_geometry",definition:"test-id-1",object:"obj",
       replacement:{kind:"line",id:"line",start:[0,0,0],end:[3,4,0]}});
   });
+  it("keeps invalid base picks from writing and generates a fresh default name",async()=>{
+    const a=rig();a.tool.start("Block");await a.tool.point([NaN,0,0],a.source());
+    expect(a.calls).toEqual([]);expect(a.session).not.toBeNull();a.tool.cancel();
+    a.tool.start("Block");await a.tool.point([0,0,0],a.source());await vi.waitFor(()=>expect(a.session).toBeNull());
+    // The first root was consumed, so the mock provides the next name option without submitting it.
+    a.tool.start("Block");expect(a.session?.options.Name).toBe("Block 02");a.tool.cancel();
+  });
 });
 
 it("edits a shared line in the picked occurrence coordinate frame even when the click hit a direct surface member",async()=>{
   const a=rig(true);
-  a.tool.start("Block");await a.tool.point([0,0,0],a.source());a.tool.text("Door");
+  a.tool.start("Block",{Name:"Door"});await a.tool.point([0,0,0],a.source());
   await vi.waitFor(()=>expect(a.session).toBeNull());
   a.tool.start("Insert",{Name:"Door"});await a.tool.point([4,6,0],a.source());
   a.tool.text("2");a.tool.text("90");

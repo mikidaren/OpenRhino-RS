@@ -925,6 +925,72 @@ fn define_with_initial_instance_is_one_history_tick_and_keeps_authored_members()
 }
 
 #[test]
+fn define_at_nonzero_base_preserves_world_geometry_and_nested_occurrences_in_one_history_item() {
+    use crate::brep::v2::command::KernelCommandV2;
+    let (original, geometry) = atomic_block_scene();
+    let mut s = open(original.clone(), geometry.clone());
+    let before = s.export_checkpoint_json().unwrap();
+    let depth = s.history_depths();
+    let nested_before = s.resolve_document_occurrence_leaves(&u(16), 8).unwrap()[0].clone();
+    let independent = s.resolve_document_occurrence_leaves(&u(17), 8).unwrap();
+    let mut input = atomic_block_input();
+    let base = Vec3::new(2., -1., 0.5);
+    for (i, value) in [base.x, base.y, base.z].into_iter().enumerate() {
+        input.instance.native_transform[i][3] = value;
+        input.instance.metre_transform[i][3] = value;
+    }
+    let command = |payload| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Block(BlockEditV2::DefineAtBaseWithInitialInstance(payload)),
+    };
+    let mut invalid = input.clone();
+    invalid.instance.native_transform[0][0] = -1.;
+    assert!(s.execute(command(invalid)).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let wire = serde_json::to_value(command(input.clone())).unwrap();
+    assert_eq!(wire["edit"]["edit"]["operation"], "define_at_base_with_initial_instance");
+    s.execute(serde_json::from_value(wire).unwrap()).unwrap();
+    assert_eq!(s.history_depths(), (depth.0 + 1, 0));
+    let actual = s.document_graph().unwrap().clone();
+    assert_eq!(actual.instances.last().unwrap(), &input.instance);
+    assert!(s.entity(&e("stock")).is_none() && s.entity(&e("line")).is_none());
+    assert_eq!(s.entity(&e("sentinel")), Some(&geometry[2]));
+    let leaves = s.resolve_document_occurrence_leaves(&u(21), 8).unwrap();
+    assert_eq!(leaves.iter().map(|x| x.object_id.clone()).collect::<Vec<_>>(), vec![u(2), u(12), u(15)]);
+    let body_row = actual.objects.iter().find(|x| x.id == u(2)).unwrap();
+    let DocumentGeometryV2::DefinitionEntity{entity} = &body_row.geometry else {panic!("definition body")};
+    let body = entity.body().unwrap();
+    let source = geometry[0].body().unwrap();
+    assert_eq!(body.placement.frame().origin, source.placement.frame().origin-base);
+    assert_eq!(body.vertices, source.vertices);
+    assert_eq!(body.edges, source.edges);
+    assert_eq!(body.faces, source.faces);
+    assert_eq!(leaves[0].geometry_to_world[0][3], source.placement.frame().origin.x);
+    assert_eq!(leaves[0].geometry_to_world[1][3], source.placement.frame().origin.y);
+    assert_eq!(leaves[0].geometry_to_world[2][3], source.placement.frame().origin.z);
+    assert_eq!(leaves[0].material, Some(u(11)));
+    let line_row = actual.objects.iter().find(|x| x.id == u(12)).unwrap();
+    let DocumentGeometryV2::DefinitionEntity { entity } = &line_row.geometry else {panic!("definition line")};
+    let KernelEntityV2::Curve { curve: Curve3D::Line{start,end}, .. } = entity.as_ref() else {panic!("line")};
+    let KernelEntityV2::Curve { curve: Curve3D::Line{start:original_start,end:original_end}, .. } = &geometry[1] else {panic!("source line")};
+    assert_eq!(*start+base, *original_start);
+    assert_eq!(*end+base, *original_end);
+    assert_eq!(leaves[2].geometry_to_world, nested_before.geometry_to_world);
+    assert_eq!(s.resolve_document_occurrence_leaves(&u(17), 8).unwrap(), independent);
+    let saved = s.export_checkpoint_json().unwrap();
+    let mut cold=KernelSessionV2::import_checkpoint_json("cold-based-block", &saved).unwrap();
+    assert_eq!(cold.document_graph(), Some(&actual));
+    cold.execute(KernelCommandV2::Undo{}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&original));
+    for entity in &geometry { assert_eq!(cold.entity(&entity.id()),Some(entity)); }
+    cold.execute(KernelCommandV2::Redo{}).unwrap();
+    assert_eq!(cold.resolve_document_occurrence_leaves(&u(21), 8).unwrap(), leaves);
+    let placed = instance(22, 20, 1., 12.);
+    cold.execute(KernelCommandV2::DocumentEdit {edit:DocumentEditV2::Block(BlockEditV2::Insert{instance:placed})}).unwrap();
+    let next=cold.resolve_document_occurrence_leaves(&u(22),8).unwrap();
+    assert_eq!(next[0].geometry_to_world[0][3], source.placement.frame().origin.x + 12. - base.x);
+}
+
+#[test]
 fn define_with_initial_instance_failures_do_not_publish_or_consume_identities() {
     use crate::brep::v2::command::KernelCommandV2;
     let (original, geometry) = atomic_block_scene();

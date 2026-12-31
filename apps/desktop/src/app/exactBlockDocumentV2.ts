@@ -6,7 +6,7 @@ export type ExactBlockGraphV2=Extract<KernelReadProjectionV2["documentGraph"],{s
 type Definition=ExactBlockGraphV2["definitions"][number];
 type Occurrence=ExactBlockGraphV2["instances"][number];
 export type ExactBlockEditV2={kind:"block";edit:
-  | {operation:"define_with_initial_instance";definition:Definition;model_objects:readonly string[];instance:Occurrence}
+  | {operation:"define_with_initial_instance"|"define_at_base_with_initial_instance";definition:Definition;model_objects:readonly string[];instance:Occurrence}
   | {operation:"insert";instance:Occurrence}
   | {operation:"edit_geometry";definition:string;object:string;replacement:{kind:"line";id:string;start:CPlanePt;end:CPlanePt}}
 };
@@ -32,7 +32,9 @@ export function exactBlockLayerV2(graph:ExactBlockGraphV2,activeLayer:string){
 }
 export function planExactBlockDefinitionV2(graph:ExactBlockGraphV2,objectIds:readonly string[],id:string,
   instanceId:string,name:string,layerName:string,base:CPlanePt):ExactBlockPlanV2 {
-  if(base.some(v=>v!==0))return {error:"The native Block operation currently requires the world-origin datum."};
+  const translation=base.map(x=>x/graph.metresPerUnit), metre=translation.map(x=>x*graph.metresPerUnit);
+  if(!translation.every(Number.isFinite)||!metre.every((x,i)=>Number.isFinite(x)&&Math.abs(x-base[i]!)<=1e-9))
+    return {error:"That block base point cannot be represented in the native document units."};
   const layer=exactBlockLayerV2(graph,layerName);
   if(!layer)return {error:"The current layer is hidden, locked, or missing in the exact document."};
   if(!objectIds.length||new Set(objectIds).size!==objectIds.length)return {error:"Select eligible exact model objects first."};
@@ -63,14 +65,15 @@ export function planExactBlockDefinitionV2(graph:ExactBlockGraphV2,objectIds:rea
     if([...moved].every(id=>leaves.has(id)))continue;
     return {error:"Select whole groups, or a subset inside one group, before defining a block."};
   }
-  // The native transaction requires both transforms to be identity:
-  // no display-derived geometry, inferred datum, or separate Insert.
-  const identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]] as const;
-  return {edit:{kind:"block",edit:{operation:"define_with_initial_instance",model_objects:objectIds,definition:{
+  // Native rebases selected members at the clicked datum and places the first
+  // occurrence together; the legacy zero-datum wire remains unchanged.
+  const matrix=(p:number[])=>[[1,0,0,p[0]||0],[0,1,0,p[1]||0],[0,0,1,p[2]||0],[0,0,0,1]] as const;
+  const operation=metre.some(v=>v!==0)?"define_at_base_with_initial_instance":"define_with_initial_instance";
+  return {edit:{kind:"block",edit:{operation,model_objects:objectIds,definition:{
     id,name,members:objectIds,units:graph.unitSystem,metres_per_unit:graph.metresPerUnit,custom_unit_name:"",
     description:"",url:"",url_tag:"",
   },instance:{id:instanceId,name,definition:id,owner:{kind:"model"},mode:"normal",layer:layer.id,
-    material:null,material_source:"layer",native_transform:identity,metre_transform:identity}}}};
+    material:null,material_source:"layer",native_transform:matrix(translation),metre_transform:matrix(metre)}}}};
 }
 function blockRotation(plane:CPlaneState,angle:number){
   const normal=cplaneZAxis(plane);
