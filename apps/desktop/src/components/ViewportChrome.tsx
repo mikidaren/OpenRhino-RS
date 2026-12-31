@@ -16,7 +16,7 @@ interface ViewportChromeProps {
   allCurves: readonly CurveData[];
   legacyView: KernelViewportBinding["view"] | undefined;
   exactView: KernelViewportV2Binding["view"] | undefined;
-  hasNativePreview?:boolean; hasNativeReference?:boolean;
+  hasNativePreview?:boolean; hasNativeReference?:boolean; blueprintVisuals?:readonly import("../types/blueprintPreviewVisual").BlueprintPreviewVisual[];
   referenceImages: Viewport3DProps["referenceImages"];
   selectedOrganization?: string;
   selectedMeshIds: readonly string[];
@@ -55,7 +55,7 @@ export function ViewportChrome({assetContext,
   allCurves,
   legacyView,
   exactView,
-  hasNativePreview,hasNativeReference,
+  hasNativePreview,hasNativeReference,blueprintVisuals,
   referenceImages,
   selectedOrganization, selectedMeshIds,
   selectedCurveIds,
@@ -113,8 +113,8 @@ export function ViewportChrome({assetContext,
   const count=()=>assetContext?.w.instances.filter(i=>!assetContext.hidden.has(i.layer)).length??0;
   const assets=useSyncExternalStore(assetContext?.w.subscribe??emptySubscribe,count,count);
   const { objectCount, triangleCount, vertexCount, showEmpty } = useMemo(
-    () => viewportHudStats(allMeshes, allCurves, legacyView, exactView, referenceImages,hasNativePreview),
-    [allMeshes, allCurves, legacyView, exactView, referenceImages,hasNativePreview],
+    () => viewportHudStats(allMeshes, allCurves, legacyView, exactView, referenceImages,hasNativePreview,blueprintVisuals),
+    [allMeshes, allCurves, legacyView, exactView, referenceImages,hasNativePreview,blueprintVisuals],
   );
   const firstSelected = useMemo(() => {
     if (!selectedMeshIds.length) return null;
