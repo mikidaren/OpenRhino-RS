@@ -2,7 +2,7 @@ import {expect,it} from "vitest";
 import type {BlueprintGraph} from "../../types/blueprint";
 import {createExactBlueprintEvaluatorV2} from "./exactBlueprintBackendV2";
 import {prepareExactBlueprintBakeV2,resolveExactBlueprintBakeTargetV2} from "./exactBlueprintBakeV2";
-import {exactBlueprintPreviewRequestV2} from "./exactBlueprintPreviewV2";
+import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
 const node=(id:string,kind:string)=>({id,kind,position:[0,0] as [number,number],params:{}});
 const wire=(from_node:string,from_pin:string,to_node:string,to_pin="geometry")=>({id:from_node+to_node+to_pin,from_node,from_pin,to_node,to_pin});
 const graph:BlueprintGraph={version:"1",name:"native curve flow",description:"",nodes:[
@@ -47,4 +47,11 @@ it("treats NURBS Extrude geometry and brep as one native body output, unlike two
   ]};
   const p=exactBlueprintPreviewRequestV2(g,k=>k==="nurbs.extrude"?["geometry","brep"]:[],.001);
   expect(p.ok&&p.value.outputs).toHaveLength(1);
+  if(!p.ok)throw Error(p.error.message);
+  const body=p.value.outputs[0].body,members=[body+":item:0",body+":item:1"];
+  const r=readExactBlueprintPreviewResultV2(JSON.stringify({ok:true,groups:[{body,members,aliases:["geometry","brep"]}],views:members.map(entityId=>({entityId,display:1}))}),p.value,(_id,d)=>d);
+  expect(r.ok&&r.value.ready).toMatchObject([{memberCount:2,aliases:["geometry","brep"]}]);
+  if(!r.ok)throw Error(r.error.message);
+  const pins=r.value.ready.map(p=>({...p,status:"ready" as const}));
+  expect(resolveExactBlueprintBakeTargetV2(g,pins,"b")).toEqual(resolveExactBlueprintBakeTargetV2(g,pins,"v"));
 });

@@ -114,15 +114,18 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
         !Array.isArray(group.members)||group.members.length>256)
         return fail("invalidReply","Exact Blueprint response has a foreign or duplicate output group.");
       const pin=planned.get(group.body)!;
-      const arrayPort=graphKinds.get(pin.node)==="list.array_2d"&&(pin.port==="geometry"||pin.port==="list");
+      const kind=graphKinds.get(pin.node);
+      const names=kind==="list.array_2d"?["geometry","list"]:kind==="nurbs.extrude"?["geometry","brep"]:undefined;
+      const aliasedPort=names?.includes(pin.port);
       if(group.aliases!==undefined){
-        if(!arrayPort||!Array.isArray(group.aliases)||group.aliases.length!==2||
-            !group.aliases.includes("geometry")||!group.aliases.includes("list")||group.aliasOf!==undefined)
+        if(!aliasedPort||!Array.isArray(group.aliases)||group.aliases.length!==2||
+            !(group.aliases as unknown[]).every(a=>typeof a==="string"&&names!.includes(a))||
+            !(group.aliases as unknown[]).includes("geometry")||new Set(group.aliases).size!==2||group.aliasOf!==undefined)
           return fail("invalidReply","Invalid evaluated Blueprint output aliases.");
-        aliasPorts.set(group.body,Object.freeze(["geometry","list"]));
+        aliasPorts.set(group.body,Object.freeze(names!));
       }
       if(group.aliasOf!==undefined){
-        if(!arrayPort||typeof group.aliasOf!=="string"||group.aliasOf===group.body||group.members.length||group.branches!==undefined)
+        if(!aliasedPort||typeof group.aliasOf!=="string"||group.aliasOf===group.body||group.members.length||group.branches!==undefined)
           return fail("invalidReply","Invalid Blueprint alias group.");
         aliasOf.set(group.body,group.aliasOf);
       }
@@ -165,7 +168,7 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
       const pin=planned.get(body)!;
       if(owners.has(pin.node)||request.outputs.some(other=>other.body!==body&&other.node===pin.node&&
         aliasPorts.get(body)?.includes(other.port)&&aliasOf.get(other.body)!==body))
-        return fail("invalidReply","Duplicate native Array2D alias ownership.");
+        return fail("invalidReply","Duplicate native Blueprint alias ownership.");
       owners.add(pin.node);
     }
   }
