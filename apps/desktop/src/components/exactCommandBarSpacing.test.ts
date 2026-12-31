@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dispatchCommandLineWithFocus,exactArgumentDraftHint, shouldSeparateExactArgumentDraft } from "./CommandBar";
+import { dispatchCommandLineWithFocus,dispatchInteractiveCommandDraft,exactArgumentDraftHint, shouldSeparateExactArgumentDraft } from "./CommandBar";
 
 const exact = { authority: "exactV2" } as const;
 const ordinary = { authority: "ordinary" } as const;
@@ -55,4 +55,17 @@ it("ordinary commands prepare input focus before dispatch and keep it if the com
   const events:string[]=[];let focus="other";
   dispatchCommandLineWithFocus("ZoomExtents",()=>{events.push("input");focus="input";},raw=>{events.push(raw);});
   expect(events).toEqual(["input","ZoomExtents"]);expect(focus).toBe("input");
+});
+
+
+it.each([
+  ["!_Line", ["cancel", "command:_Line"]],
+  ["  ! Move ", ["cancel", "command:Move"]],
+  ["2,3,4", ["step:2,3,4"]],
+  ["Undo", ["step:Undo"]],
+  ["", ["step:"]],
+])("dispatches the interactive draft %j through the shared confirmation route", (draft, expected) => {
+  const events:string[]=[];
+  dispatchInteractiveCommandDraft(draft,()=>events.push("cancel"),raw=>events.push("command:"+raw),raw=>events.push("step:"+raw));
+  expect(events).toEqual(expected);
 });

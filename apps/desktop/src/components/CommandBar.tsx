@@ -67,6 +67,17 @@ export function dispatchCommandLineWithFocus(raw:string,focusInput:()=>void,exec
   void execute(raw);
 }
 
+/** Shared confirmation for typed input while a viewport command owns the line. */
+export function dispatchInteractiveCommandDraft(
+  raw: string, cancel: () => void, run: (raw: string) => void, submit: (raw: string) => unknown,
+) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("!")) {
+    cancel();
+    run(trimmed.slice(1).trim());
+  } else submit(raw);
+}
+
 const INTERACTIVE_BARE_EXACT_COMMANDS = new Set([
   "Line", "Polyline", "Rectangle", "Circle", "Arc", "NurbsCurve",
   "Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror",
@@ -382,13 +393,7 @@ export default function CommandBar({
     if (disabled) return;
     // 3D interactive session takes precedence for the command-line text.
     if (interactiveSession && onInteractiveText) {
-      const trimmed = valueRef.current.trim();
-      if (trimmed.startsWith("!")) {
-        cancelInteractive();
-        run(trimmed.slice(1).trim());
-        return;
-      }
-      submitInteractive(valueRef.current);
+      dispatchInteractiveCommandDraft(valueRef.current, cancelInteractive, run, submitInteractive);
       return;
     }
     if (activePrompt) {
@@ -479,7 +484,7 @@ export default function CommandBar({
         return;
       }
       if (current.trim() !== "") {
-        if (onInteractiveText) submitInteractive(current);
+        if (onInteractiveText) submitCurrent();
         return;
       }
       if (interactiveSession.canFinishWithEnter || interactiveSession.sketchPencil) {
