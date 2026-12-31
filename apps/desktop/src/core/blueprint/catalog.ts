@@ -15,7 +15,9 @@ import type {
   Wire,
 } from "../../types/blueprint";
 import { emptyCurveData, emptyMeshData } from "../geometry/math";
+import { buildVectorDisplayCatalog } from "./vectorDisplayCatalog";
 import { buildVectorCatalog } from "./vectorCatalog";
+import { buildNativeEditCatalog } from "./nativeEditCatalog";
 import { buildPhysicsCatalog } from "./physicsCatalog";
 
 /* ===================================================================== */
@@ -89,6 +91,8 @@ function spec(
 export function buildCatalog(): NodeSpec[] {
   return [
     ...buildVectorCatalog(),
+    ...buildVectorDisplayCatalog(),
+    ...buildNativeEditCatalog(),
     ...buildPhysicsCatalog(),
     spec("input.float_tree", "Number Tree", "Input", true,
       "Ordered numeric branches including empty paths.", [],
@@ -593,7 +597,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "transform.linear_array", "Linear Array", "Transform", true,
-      "Pure node repeating a geometry along a step vector.",
+      "Repeat a geometry along a world step vector. Count includes the source station. Exact output preserves independent members.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("count", "Int", iv(3)), inp("step", "Vec3", vecPin(3, 0, 0)),
@@ -602,11 +606,11 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "transform.polar_array", "Polar Array", "Transform", true,
-      "Pure node repeating a geometry around Z through a center point.",
+      "Repeat a geometry around the axis through Center. Count includes the source; full turns omit the duplicate end station.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("count", "Int", iv(8)), inp("center", "Vec3", vecPin(0, 0, 0)),
-        inp("total_angle_deg", "Float", fv(360)),
+        inp("total_angle_deg", "Float", fv(360)), inp("axis", "Vec3", vecPin(0, 0, 1)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -1474,7 +1478,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "list.copy_to_points", "List Copy To Points", "List", true,
-      "Pure node placing a translated copy of a geometry at every point of a Vec3 list, merged into one geometry.",
+      "Copy every source member by each world-space displacement in Points. Exact mode preserves independent members; zero displacement keeps an original-position copy.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("points", "Vec3List", { kind: "Vec3List", value: [] }),

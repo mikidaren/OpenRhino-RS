@@ -86,7 +86,7 @@ export const EXTRA_DEFINITION_ZH: Readonly<Record<string, string>> = {
   "list.eval_expr": "逐项求表达式，保留列表次序。",
   "list.move_points": "按配对向量移动点。",
   "list.cull_bool_points": "按重复的布尔模式筛选点。",
-  "list.copy_to_points": "在各目标点复制几何。",
+  "list.copy_to_points": "按世界坐标中的相对位移逐项复制。",
   "list.loft_curve_list": "用曲线列表中的所有截面放样。",
   "list.polyline_from_points": "将点列表依次连成折线。",
   "list.nurbs_from_points": "将控制点列表构造成三次曲线。",

@@ -8,7 +8,8 @@ use tomo_nurbs::brep::v2::RigidPlacement;
 pub(super) fn vector_node(kind: &str) -> bool {
     matches!(
         kind,
-        "vector.unit_x"
+        "vector.display"
+            | "vector.unit_x"
             | "vector.unit_y"
             | "vector.unit_z"
             | "vector.between_points"
@@ -120,6 +121,9 @@ impl Evaluator<'_> {
         let scalar = |pin, value| Ok(vec![(pin, PinValue::Float(value))]);
         let kind = node.kind.as_str();
         match kind {
+            // The display-only sink has no authoring or numeric outputs. Its
+            // evaluated inputs are handled by the exact visual preview bridge.
+            "vector.display" => Ok(Vec::new()),
             "vector.unit_x" | "vector.unit_y" | "vector.unit_z" => {
                 let direction = match kind {
                     "vector.unit_x" => Vec3::unit_x(),

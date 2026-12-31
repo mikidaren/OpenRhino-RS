@@ -1,3 +1,4 @@
+import { blueprintVisualBounds } from "./blueprintVisualOverlay";
 /*
  * Pane geometry, selection bounds and ZoomExtents/ZoomSelected fitting
  * (Wave S1-F). Extracted from `components/Viewport3D.tsx` as pure,
@@ -145,6 +146,8 @@ export function computeModelBox(
     !!b && !b.isEmpty() && [b.min.x,b.min.y,b.min.z,b.max.x,b.max.y,b.max.z].every(Number.isFinite);
   if (includeReferences && finiteBox(cadBounds)) box.union(cadBounds!);
   if (finiteBox(exactBounds)) box.union(exactBounds!);
+  const blueprint=blueprintVisualBounds(model?.parent);
+  if(finiteBox(blueprint))box.union(blueprint!);
   const coords = [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z];
   if (!coords.every(Number.isFinite)) return null;
   return box.isEmpty() ? null : box;

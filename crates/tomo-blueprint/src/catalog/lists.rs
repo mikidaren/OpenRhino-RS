@@ -193,7 +193,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "List Copy To Points",
             List,
             true,
-            "Pure node placing a translated copy of a geometry at every point of a Vec3 list, merged into one geometry.",
+            "Copy every source member by each world-space displacement in Points. Exact mode preserves independent members; zero displacement keeps an original-position copy.",
             vec![
                 input("geometry", Geometry, empty_geometry()),
                 input("points", Vec3List, empty_vec3_list()),

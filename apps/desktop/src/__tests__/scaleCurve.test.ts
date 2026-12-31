@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { pinsCompatibleForWire } from "../components/BlueprintCanvas";
 import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { prepareExactBlueprintBakeV2 } from "../core/blueprint/exactBlueprintBakeV2";
 import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { scaleCurve, unsupportedScale2D } from "../rhino/translateCurves";
 import { transformCurveLocal } from "../rhino/arch";
@@ -77,18 +78,34 @@ it.each([
   const saved=deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
   if(!saved.ok)throw Error("Curve fixture did not reopen");
   expect(saved.project.blueprint).toEqual(graph);
-  // Recorded product Rust refusal; standalone coordinate math is not a graph solver.
+  // Recorded exact WASM partial response, not standalone coordinate math:
+  // both the visible transform and the downstream extrusion fail independently.
   const message="Blueprint node wall: curve expects the curve output";
+  const transformError=graph.nodes[2].kind==="transform.twist"
+    ?"Blueprint node s: unsupported exact solid node transform.twist"
+    :"Blueprint node s: incompatible source rect.curve for geometry";
   const evaluate=createExactBlueprintEvaluatorV2({
     catalog:async()=>JSON.stringify({"solid.extrude":["geometry"],"transform.scale":["geometry"],"transform.twist":["geometry"]}),
     evaluate:async raw=>{
       const request=JSON.parse(raw);
       expect(request.graph).toEqual(graph);
-      expect(request.outputs).toEqual([{node:"wall",port:"geometry",body:"blueprint-preview:1"}]);
-      return JSON.stringify({ok:false,error:{code:"blueprintRejected",message}});
+      expect(request.outputs).toEqual([
+        {node:"s",port:"geometry",body:"blueprint-preview:1"},
+        {node:"wall",port:"geometry",body:"blueprint-preview:2"},
+      ]);
+      return JSON.stringify({ok:true,partial:true,views:[],
+        diagnostics:[{...request.outputs[0],message:transformError},{...request.outputs[1],message}],
+      });
     },
   });
-  expect(await evaluate(saved.project.blueprint)).toMatchObject({
-    meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]},diagnostics:[{severity:"error",message}],
-  });
+  const result=await evaluate(saved.project.blueprint);
+  expect(result).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:true,pins:[
+    {node:"s",port:"geometry",status:"failed"},{node:"wall",port:"geometry",status:"failed"},
+  ]},diagnostics:[
+    {node_id:"s",severity:"error",message:transformError},{node_id:"wall",severity:"error",message},
+  ]});
+  expect(result.blueprintVisuals).toBeUndefined();
+  const receipt={...result.exactBlueprint!,graph,evaluationRevision:1};
+  expect(prepareExactBlueprintBakeV2(receipt,receipt,{kind:"all"},{documentId:"test",revision:0},()=>"never"))
+    .toEqual({kind:"rejected",reason:"unavailable"});
 });

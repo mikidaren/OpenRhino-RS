@@ -9,9 +9,34 @@
 use serde::{Deserialize, Serialize};
 use tomo_geom::Vec3;
 
+#[path = "physics/contact_goals.rs"]
+mod contact_goals;
+use contact_goals::{hinge, ContactSet};
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PhysicsGoal {
+    OnPlane {
+        particles: Vec<usize>,
+        origin: Vec3,
+        normal: Vec3,
+        stiffness: f64,
+    },
+    DirectionAngle {
+        particles: [usize; 4],
+        rest_radians: Option<f64>,
+        stiffness: f64,
+    },
+    Hinge {
+        particles: [usize; 4],
+        rest_radians: Option<f64>,
+        stiffness: f64,
+    },
+    SphereCollision {
+        particles: Vec<usize>,
+        radii: Vec<f64>,
+        stiffness: f64,
+    },
     Anchor {
         particle: usize,
         target: Option<Vec3>,
@@ -67,6 +92,8 @@ pub struct Solution {
     pub max_free_force: f64,
     pub max_distance_error: f64,
     pub max_angle_error: f64,
+    #[serde(default)]
+    pub max_penetration: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -88,6 +115,10 @@ enum Prepared<'a> {
     Load(usize, Vec3),
     Angle([usize; 3], f64, f64),
     Planarize(&'a [usize], f64),
+    OnPlane(&'a [usize], Vec3, Vec3, f64),
+    DirectionAngle([usize; 4], f64, f64),
+    Hinge([usize; 4], f64, f64),
+    Contact(ContactSet<'a>),
 }
 
 fn finite(v: Vec3) -> bool {
@@ -125,6 +156,12 @@ fn angle_frame(u: Vec3, v: Vec3) -> Option<(f64, Vec3, Vec3, f64, f64, Vec3)> {
         u.cross(helper).normalize()
     };
     Some((sine.atan2(u.dot(v)), u, v, lu, lv, normal))
+}
+
+fn distinct(indices: &[usize]) -> bool {
+    let mut ordered = indices.to_vec();
+    ordered.sort_unstable();
+    !ordered.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 fn prepare<'a>(
@@ -201,13 +238,70 @@ fn prepare<'a>(
                 && particles.iter().copied().all(exists)
                 && strength(stiffness) =>
             {
-                let mut ordered = particles.clone();
-                ordered.sort_unstable();
-                if ordered.windows(2).any(|pair| pair[0] == pair[1]) {
+                if !distinct(particles) {
                     return Err(invalid);
                 }
                 max_stiffness = max_stiffness.max(stiffness);
                 Prepared::Planarize(particles, stiffness)
+            }
+            PhysicsGoal::OnPlane {
+                ref particles,
+                origin,
+                normal,
+                stiffness,
+            } if particles.iter().copied().all(exists) && finite(origin) && strength(stiffness) => {
+                let length = norm(normal);
+                if !length.is_finite() || length == 0. || !distinct(particles) {
+                    return Err(invalid);
+                }
+                max_stiffness = max_stiffness.max(stiffness);
+                Prepared::OnPlane(particles, origin, unit(normal, length), stiffness)
+            }
+            PhysicsGoal::DirectionAngle {
+                particles: [a, b, c, d],
+                rest_radians,
+                stiffness,
+            } if [a, b, c, d].into_iter().all(exists)
+                && a != b
+                && c != d
+                && strength(stiffness) =>
+            {
+                let angle = angle_frame(points[b] - points[a], points[d] - points[c])
+                    .ok_or(invalid)?
+                    .0;
+                let rest = rest_radians.unwrap_or(angle);
+                if !(0.0..=std::f64::consts::PI).contains(&rest) {
+                    return Err(invalid);
+                }
+                max_stiffness = max_stiffness.max(stiffness);
+                Prepared::DirectionAngle([a, b, c, d], rest, stiffness)
+            }
+            PhysicsGoal::Hinge {
+                particles,
+                rest_radians,
+                stiffness,
+            } if particles.into_iter().all(exists)
+                && distinct(&particles)
+                && strength(stiffness) =>
+            {
+                let angle = hinge(points, particles).ok_or(invalid)?.0;
+                let rest = rest_radians.unwrap_or(angle);
+                if !(-std::f64::consts::PI..=std::f64::consts::PI).contains(&rest) {
+                    return Err(invalid);
+                }
+                max_stiffness = max_stiffness.max(stiffness);
+                Prepared::Hinge(particles, rest, stiffness)
+            }
+            PhysicsGoal::SphereCollision {
+                ref particles,
+                ref radii,
+                stiffness,
+            } if particles.iter().copied().all(exists)
+                && distinct(particles)
+                && strength(stiffness) =>
+            {
+                max_stiffness = max_stiffness.max(stiffness);
+                Prepared::Contact(ContactSet::new(particles, radii, stiffness).ok_or(invalid)?)
             }
             _ => return Err(invalid),
         };
@@ -289,6 +383,7 @@ struct State {
     max_force: f64,
     max_distance: f64,
     max_angle: f64,
+    max_penetration: f64,
 }
 
 impl State {
@@ -299,11 +394,28 @@ impl State {
             max_force: 0.,
             max_distance: 0.,
             max_angle: 0.,
+            max_penetration: 0.,
         }
     }
 
     fn add(&mut self, i: usize, g: Vec3) {
         self.gradient[i] = self.gradient[i] + g;
+    }
+
+    fn plane_error(
+        &mut self,
+        points: &[Vec3],
+        ids: &[usize],
+        origin: Vec3,
+        normal: Vec3,
+        stiffness: f64,
+    ) {
+        for &i in ids {
+            let error = (points[i] - origin).dot(normal);
+            self.max_distance = self.max_distance.max(error.abs());
+            self.energy += 0.5 * stiffness * error * error;
+            self.add(i, normal * (stiffness * error));
+        }
     }
 
     fn evaluate(
@@ -318,6 +430,7 @@ impl State {
         self.max_force = 0.;
         self.max_distance = 0.;
         self.max_angle = 0.;
+        self.max_penetration = 0.;
         for goal in goals {
             match *goal {
                 Prepared::Spring([a, b], rest, stiffness, fallback) => {
@@ -352,14 +465,37 @@ impl State {
                     self.add(b, -(ga + gc));
                     self.add(c, gc);
                 }
+                Prepared::OnPlane(ids, origin, normal, stiffness) => {
+                    self.plane_error(points, ids, origin, normal, stiffness);
+                }
+                Prepared::DirectionAngle([a, b, c, d], rest, stiffness) => {
+                    let (value, u, v, lu, lv, n) =
+                        angle_frame(points[b] - points[a], points[d] - points[c])?;
+                    let error = value - rest;
+                    self.max_angle = self.max_angle.max(error.abs());
+                    self.energy += 0.5 * stiffness * error * error;
+                    let gain = stiffness * error;
+                    let du = u.cross(n) * (gain / lu);
+                    let dv = n.cross(v) * (gain / lv);
+                    self.add(a, -du);
+                    self.add(b, du);
+                    self.add(c, -dv);
+                    self.add(d, dv);
+                }
+                Prepared::Hinge(particles, rest, stiffness) => {
+                    let (value, derivatives) = hinge(points, particles)?;
+                    let difference = value - rest;
+                    let error = difference.sin().atan2(difference.cos());
+                    self.max_angle = self.max_angle.max(error.abs());
+                    self.energy += 0.5 * stiffness * error * error;
+                    for (i, g) in particles.into_iter().zip(derivatives) {
+                        self.add(i, g * (stiffness * error));
+                    }
+                }
+                Prepared::Contact(set) => set.apply(points, self),
                 Prepared::Planarize(ids, stiffness) => {
                     let (center, normal) = plane_fit(points, ids)?;
-                    for &i in ids {
-                        let error = (points[i] - center).dot(normal);
-                        self.max_distance = self.max_distance.max(error.abs());
-                        self.energy += 0.5 * stiffness * error * error;
-                        self.add(i, normal * (stiffness * error));
-                    }
+                    self.plane_error(points, ids, center, normal, stiffness);
                 }
             }
         }
@@ -484,5 +620,6 @@ pub fn solve(
         max_free_force: state.max_force,
         max_distance_error: state.max_distance,
         max_angle_error: state.max_angle,
+        max_penetration: state.max_penetration,
     })
 }

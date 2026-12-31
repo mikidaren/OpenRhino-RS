@@ -28,8 +28,10 @@ describe("Grasshopper ribbon ownership", () => {
     expect(ribbon.Params.flatMap(group => group.specs).map(spec => spec.category)).toEqual(
       expect.arrayContaining(["Input", "Output", "Flow", "Event"]));
     expect(ribbon.Vector.flatMap(group => group.specs.map(spec => spec.kind))).toEqual(
-      expect.arrayContaining(["vector.between_points", "plane.construct", "math.make_vec3"]));
-    expect(ribbon.Physics.flatMap(group => group.specs.map(spec => spec.kind))).toContain("physics.solve");
+      expect.arrayContaining(["vector.between_points", "plane.construct", "math.make_vec3", "vector.display"]));
+    expect(ribbon.Physics.flatMap(group => group.specs.map(spec => spec.kind))).toEqual(
+      expect.arrayContaining(["physics.solve", "physics.hinge", "physics.sphere_collision"]));
+    expect(ribbon.Transform.find(group => group.id === "array")?.specs.map(spec => spec.kind)).toContain("transform.rectangular_array");
     expect(ribbon.Surface.flatMap(group => group.specs).every(spec => /^(nurbs|panel)\./.test(spec.kind))).toBe(true);
   });
 

@@ -21,6 +21,8 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   rotation_deg: "旋转角（°）", bottom_radius: "底面半径", top_radius: "顶面半径",
   rx: "X 半轴", ry: "Y 半轴", rz: "Z 半轴", end_width: "终点宽度", end_depth: "终点进深",
   angle: "角度", angle_deg: "角度（°）", angle_rad: "角度（rad）",
+  count_x: "X 向数量", count_y: "Y 向数量", count_z: "Z 向数量",
+  step_x: "X 向步进", step_y: "Y 向步进", step_z: "Z 向步进", total_angle_deg: "总角度（°）",
   start_angle_deg: "起始角度（°）", end_angle_deg: "终止角度（°）",
   segments: "分段数", divisions: "分割数", sections: "截面", tolerance: "容差",
   start: "起点／起值", end: "终点／终值", starts: "起点组", ends: "终点组",
@@ -42,6 +44,7 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   max_iterations: "迭代上限", force_tolerance: "力残差容差",
   iterations: "迭代次数", status: "求解状态", max_free_force: "最大未平衡力",
   max_distance_error: "最大长度误差", max_angle_error: "最大角度误差（rad）",
+  radii: "粒子半径", max_penetration: "最大穿透量",
 };
 
 const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
@@ -84,6 +87,7 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "solid.cylinder": "按半径与高度构造圆柱。",
   "solid.sphere": "按中心与半径构造球体。",
   "solid.extrude": "沿指定向量挤出曲线。",
+  "solid.offset": "按有符号距离偏移闭合实体。",
   "solid.cap_holes": "用平面填补闭合开口。",
   "solid.loft_sections": "依次通过各截面放样。",
   "solid.boolean_difference": "从保留实体中减去刀具实体。",
@@ -95,8 +99,9 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "transform.rotate_axis": "绕指定轴旋转几何。",
   "transform.scale": "以基准点等比缩放几何。",
   "transform.scale_xyz": "沿三轴分别缩放几何。",
-  "transform.linear_array": "沿步进向量复制几何。",
-  "transform.polar_array": "绕轴按角度复制几何。",
+  "transform.linear_array": "沿步进向量阵列，数量含原件。",
+  "transform.rectangular_array": "沿三组正交步进向量阵列。",
+  "transform.polar_array": "绕指定轴阵列，整圈不重复末位。",
   "transform.orient": "将几何从源平面转到目标平面。",
   "list.curve_divide": "按段数取得曲线等分点。",
   "solid.beam": "在起点和终点之间构造矩形梁。",
@@ -122,6 +127,7 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "vector.amplitude": "改变向量长度。",
   "vector.angle": "求两个非零向量的夹角。",
   "vector.rotate": "绕指定轴按角度旋转向量。",
+  "vector.display": "在基点显示箭头，不生成几何。",
   "plane.construct": "从原点及两轴构造平面。",
   "plane.deconstruct": "拆出平面的原点、轴与法向。",
   "plane.closest_point": "求给定点在平面上的投影。",
@@ -133,6 +139,10 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "physics.load": "向指定粒子施加力。",
   "physics.angle": "使三粒子形成指定夹角。",
   "physics.planarize": "使每组粒子向同一平面靠拢。",
+  "physics.on_plane": "使指定粒子趋向给定平面。",
+  "physics.direction_angle": "约束两个有向线段的夹角。",
+  "physics.hinge": "绕共享边控制两片板的折角。",
+  "physics.sphere_collision": "排斥互相重叠的粒子球。",
   "physics.merge_goals": "汇集多个物理目标列表。",
   "physics.solve": "迭代求解约束与力的平衡。",
 };
@@ -140,14 +150,23 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
 const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
   "curve.line": { zh: ["连接起点与终点。", "将曲线输出接到下游。"], en: ["Connect a start point and an end point.", "Use the curve output downstream."] },
   "solid.beam": { zh: ["连接起点与终点。", "在精确模式使用等截面。"], en: ["Connect the start and end points.", "Use a constant section for native exact mode."] },
+  "solid.offset": { zh: ["连接支持的闭合原生实体。", "输入偏移距离，正值外偏。", "检查全新的输出实体。"], en: ["Connect a supported closed native solid.", "Enter an offset distance; a positive value grows the solid.", "Use the new output solid."] },
+  "list.copy_to_points": { zh: ["连接要复制的几何。", "接入相对位移向量列表。", "零向量保留原位副本。"], en: ["Connect the source geometry.", "Connect a list of relative world displacements.", "Use a zero vector to keep an original-position copy."] },
+  "transform.rectangular_array": { zh: ["连接原生几何。", "填写各轴数量，包含原件。", "设置相互正交的步进向量。"], en: ["Connect the native geometry.", "Set axis counts, including the original station.", "Set mutually orthogonal step vectors."] },
   "solid.extrude": { zh: ["连接轮廓曲线。", "连接挤出向量。", "使用生成的几何。"], en: ["Connect the profile curve.", "Connect the extrusion vector.", "Use the resulting geometry."] },
   "transform.move": { zh: ["连接要移动的几何。", "指定移动向量。", "使用平移后的几何。"], en: ["Connect the geometry to move.", "Set a displacement vector.", "Use the moved geometry."] },
   "vector.between_points": { zh: ["连接起点与终点。", "用向量输出驱动移动等操作。"], en: ["Connect start and end points.", "Use the vector to drive a move or another operation."] },
+  "vector.display": { zh: ["连接基点与向量。", "在视口检查方向和长度。", "箭头不可选取或烘焙。"], en: ["Connect base points and vectors.", "Check direction and length in the viewport.", "Arrows cannot be selected or baked."] },
   "physics.anchor": { zh: ["输入从零开始的粒子索引。", "连接同序目标位置，或固定初始位置。", "将目标列表接到求解器。"], en: ["Enter zero-based particle indices.", "Connect matching targets, or anchor at the initial positions.", "Connect the goals to the solver."] },
+  "physics.on_plane": { zh: ["给出从零开始的粒子索引。", "连接目标平面与刚度。", "连接输出目标到求解器。"], en: ["Enter zero-based particle indices.", "Set the destination plane and stiffness.", "Connect the goal to the solver."] },
+  "physics.direction_angle": { zh: ["按 A→B 与 C→D 输入两段索引。", "用弧度指定两方向夹角。"], en: ["Enter index pairs for A→B and C→D.", "Set the direction angle in radians."] },
+  "physics.hinge": { zh: ["用 A→B 定义共享边。", "用 C、D 指定两板的对角点。", "输入有符号折角（弧度）。"], en: ["Set A→B as the shared edge.", "Use C and D as the opposite panel vertices.", "Enter the signed fold angle in radians."] },
+  "physics.sphere_collision": { zh: ["指定粒子索引与各自半径。", "连接碰撞目标到求解器。", "检查求解器输出的穿透量。"], en: ["Supply particle indices and their radii.", "Connect the collision goals to the solver.", "Inspect penetration at the solver output."] },
   "physics.solve": { zh: ["连接初始粒子及合并的目标。", "检查求解状态与残差。", "用结果点生成预览几何。"], en: ["Connect starting particles and combined goals.", "Check the solver status and residuals.", "Use the solved points to build preview geometry."] },
 };
 
 export function blueprintPinLabel(pin: PinDef, language: BlueprintLanguage, kind?: string) {
+  if (kind === "vector.display" && pin.id === "base") return language === "zh-CN" ? "基点列表" : pin.name;
   if (kind === "solid.truncated_pyramid") {
     if (pin.id === "distance") return language === "zh-CN" ? "顶面半径" : "Top radius";
     if (pin.id === "count") return language === "zh-CN" ? "边数" : "Side count";
@@ -199,6 +218,10 @@ const NATIVE_LENGTHS: Readonly<Record<string, readonly string[]>> = {
   "solid.tube": ["outer_radius", "inner_radius", "height"],
   "solid.tcone": ["bottom_radius", "top_radius", "height"],
   "solid.pyramid": ["radius", "top_radius", "height"],
+  "solid.offset": ["signed_distance"], "transform.linear_array": ["step"],
+  "transform.rectangular_array": ["step_x", "step_y", "step_z"],
+  "physics.spring": ["rest_lengths"], "physics.sphere_collision": ["radii"],
+  "physics.solve": ["max_distance_error", "max_penetration"],
 };
 
 export function blueprintPinHelp(pin: PinDef, language: BlueprintLanguage, connected: boolean, kind?: string): BlueprintHelp {

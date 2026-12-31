@@ -1,6 +1,15 @@
 import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
-import {projectKernelBodyDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
+import {projectKernelBodyDisplayV2,projectKernelCurveDisplayV2,projectKernelPointDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
 import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
+import {supportedBlueprintVisualPorts} from "./blueprintVisualPorts";
+import {blueprintVisualPositionCount,readBlueprintVisualPayload} from "./blueprintVisualReceipt";
+import type {BlueprintPreviewPayload,BlueprintPreviewVisual} from "../../types/blueprintPreviewVisual";
+type Projected = {kind:"body";cache:KernelRenderCacheV2}|{kind:"visual";visual:BlueprintPreviewPayload};
+function nativeVisual(id:string,raw:unknown):BlueprintPreviewPayload|undefined {
+  const p=projectKernelPointDisplayV2(id,raw);if(p)return {kind:"points",points:[p.point]};
+  const c=projectKernelCurveDisplayV2(id,raw);if(c)return {kind:"curve",origin:c.placement.origin,positions:c.positions};
+}
+
 
 type Ports=Readonly<{catalog():Promise<string>;evaluate(input:string):Promise<string>}>;
 type Tuple=readonly [number,number,number];
@@ -58,15 +67,20 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
     try{
       const map=await(catalogue??=readCatalogue().catch(e=>{catalogue=undefined;throw e;}));
       const bodyPorts=(kind:string)=>map.get(kind)??[];
-      const planned=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001);
+      const planned=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,undefined,supportedBlueprintVisualPorts);
       if(!planned.ok)return blank(start,[{severity:"error",message:planned.error.message}]);
       const request=planned.value;
       if(!request.outputs.length){
         const visuals=await readVisualPorts();
-        const checked=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,kind=>visuals.get(kind)??[]);
+        const checked=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,kind=>visuals.get(kind)??[],supportedBlueprintVisualPorts);
         return checked.ok ? blank(start,[],true) : blank(start,[{severity:"error",message:checked.error.message}]);
       }
       const graphSnapshot=JSON.stringify(request.graph);
+      const nodeKinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
+      const visualPin=(p:{node:string;port:string})=>supportedBlueprintVisualPorts(nodeKinds.get(p.node)??"").includes(p.port);
+      const visualIds=new Set(request.outputs.filter(visualPin).map(p=>p.body));
+      const blueprintVisuals:BlueprintPreviewVisual[]=[];
+
       const views:Array<Readonly<{node:string;port:string;item?:number;display:KernelRenderCacheV2}>>=[];
       const readyPins:Array<Readonly<{node:string;port:string;status:"ready";memberCount?:number}>>=[];
       const diagnostics:EvaluationResult["diagnostics"]=[];
@@ -76,19 +90,27 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       for(let offset=0;offset<request.outputs.length;offset+=nativePreviewBatchSize){
         const batch={...request,outputs:request.outputs.slice(offset,offset+nativePreviewBatchSize)};
         const input=`{"graph":${graphSnapshot},"outputs":${JSON.stringify(batch.outputs)},"chordTolerance":${batch.chordTolerance}}`;
-        const result=readExactBlueprintPreviewResultV2(await ports.evaluate(input),batch,projectKernelBodyDisplayV2);
+        const result=readExactBlueprintPreviewResultV2<BlueprintGraph,Projected>(await ports.evaluate(input),batch,(id,raw)=>{
+          if(visualIds.has(id)){
+            const visual=readBlueprintVisualPayload(raw,v=>nativeVisual(id,v));
+            return visual&&{kind:"visual",visual};
+          }
+          if([...visualIds].some(visual=>id.startsWith(`${visual}:item:`)))return;
+          const cache=projectKernelBodyDisplayV2(id,raw);return cache&&{kind:"body",cache};
+        });
         if(!result.ok)return blank(start,[{severity:"error",message:result.error.message}]);
         for(const row of result.value.items){
-          positions+=row.display.positions.length;
+          positions+=row.display.kind==="body"?row.display.cache.positions.length:blueprintVisualPositionCount(row.display.visual);
           if(positions>previewPositionBudget)
             return blank(start,[{severity:"error",message:"Exact Blueprint preview exceeds its display budget."}]);
-          views.push(row);
+          if(row.display.kind==="body")views.push({...row,display:row.display.cache});
+          else blueprintVisuals.push({...row.display.visual,id:`gh-visual::${JSON.stringify([row.node,row.port])}`,node:row.node,port:row.port});
         }
         trees.push(...(result.value.trees??[]));
-        for(const pin of result.value.ready)readyPins.push({...pin,status:"ready"});
+        for(const pin of result.value.ready)if(!visualPin(pin))readyPins.push({...pin,status:"ready"});
         for(const d of result.value.diagnostics){
           diagnostics.push({node_id:d.node,severity:"error",message:d.message});
-          failedPins.push({node:d.node,port:d.port,status:"failed"});
+          if(!visualPin(d))failedPins.push({node:d.node,port:d.port,status:"failed"});
         }
       }
       const meshes=views.map(row=>({...previewMesh(row.display),id: row.item===undefined
@@ -96,7 +118,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
         : `gh-preview::${row.node}::${row.port}::item:${row.item}` }));
       if(meshes.some(m=>m.positions.some(p=>!p.every(Number.isFinite))||m.edges.some(p=>!p.every(Number.isFinite))))
         return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
-      return {...blank(start,diagnostics,true),meshes,exactBlueprint:{complete:true,
+      return {...blank(start,diagnostics,true),meshes,...(blueprintVisuals.length&&{blueprintVisuals:Object.freeze(blueprintVisuals)}),exactBlueprint:{complete:true,
         pins:[...readyPins,...failedPins],
         ...(trees.length&&{trees}),
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),

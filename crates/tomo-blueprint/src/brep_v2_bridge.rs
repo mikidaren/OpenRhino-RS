@@ -7,6 +7,11 @@ mod curved_wall;
 mod native_beams;
 #[path = "brep_v2_native_primitives.rs"]
 mod native_primitives;
+#[path = "brep_v2_native_arrays.rs"]
+mod native_arrays;
+#[path = "brep_v2_visual_preview.rs"]
+mod visual_preview;
+pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewVector};
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
     math::editable_literal_pin, physics::physics_node, tree::valid_tree, vectors::vector_node, Evaluator,
@@ -997,6 +1002,7 @@ impl RotateScale {
 enum MatchedGeometry {
     Sphere(SphereItems),
     Beams(native_beams::BeamList),
+    Produced(native_arrays::Produced),
     TreeSphere { centers: Vec<TreeBranch<Vec3>>, radius: f64, node: String },
     Move {
         node: NodeInstance,
@@ -1018,6 +1024,7 @@ impl MatchedGeometry {
             }).collect(),
             Self::Move { source, offsets, .. } => Self::matched_branches(source.as_deref(), offsets.len())?,
             Self::RotateScale { source, transform, .. } => Self::matched_branches(source.as_deref(), transform.len())?,
+            Self::Produced(p) => return p.branches.clone(),
             Self::Sphere(_) | Self::Beams(_) => return None,
         };
         let mut start = 0;
@@ -1060,6 +1067,7 @@ impl MatchedGeometry {
         match self {
             Self::Sphere(sphere) => sphere.len(),
             Self::Beams(beams) => beams.len(),
+            Self::Produced(p) => p.bodies.len(),
             Self::TreeSphere { centers, .. } => centers.iter().map(|b| b.items.len()).sum(),
             Self::Move { source, offsets, .. } => {
                 longest([source.as_deref().map_or(1, Self::len), offsets.len()])
@@ -1085,6 +1093,10 @@ impl MatchedGeometry {
         match self {
             Self::Sphere(sphere) => sphere.body(item, id),
             Self::Beams(beams) => beams.body(item, id),
+            Self::Produced(p) => {
+                let mut body = p.bodies.get(item).ok_or_else(|| bad("array", "missing item"))?.clone();
+                body.id = id; Ok(body)
+            }
             Self::TreeSphere { centers, radius, node } => {
                 let center = centers.iter().flat_map(|branch| branch.items.iter()).nth(item)
                     .ok_or_else(|| bad(node, "missing Sphere tree leaf"))?;
@@ -1131,6 +1143,19 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
     match n.kind.as_str() {
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
         "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
+        "list.copy_to_points" | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array" =>
+            Ok(Some(MatchedGeometry::Produced(native_arrays::array(r, &n)?))),
+        "solid.offset" | "solid.shell" | "solid.cap_holes" => {
+            let Some(source) = matched_operand(r, &n)? else { return Ok(None); };
+            if source.len() > 256 { return Err(bad(&n.id, "edited output exceeds 256 bodies")); }
+            let branches = source.tree_branches();
+            let mut bodies = Vec::with_capacity(source.len());
+            for i in 0..source.len() {
+                let body = source.body(r, i, BodyId(format!("edit:source:{i}")))?;
+                bodies.push(native_arrays::edit(r, &n, body)?);
+            }
+            Ok(Some(MatchedGeometry::Produced(native_arrays::Produced {bodies,branches})))
+        }
         "tree.sphere" => {
             let PinValue::Vec3Tree(centers) = r.input(&n, "centers", PinType::Vec3Tree)? else {
                 return Err(bad(node, "expected Sphere centers tree"));
@@ -1388,11 +1413,7 @@ fn resolve_geometry_inner(
         "solid.cap_holes" => {
             let (upstream, port) = r.geometry_input_source(n, "geometry")?;
             let body = resolve_geometry(r, &upstream, &port, body_id)?;
-            if body.shells.iter().any(|s| s.kind == ShellKind::Open) {
-                tomo_nurbs::brep::v2::edit::cap_all_planar_openings(&body, "blueprint", 1e-9)?.body
-            } else {
-                body
-            }
+            native_arrays::edit(r, n, body)?
         }
         "solid.pipe" | "solid.sweep_rect" => r.straight_solid_sweep(n, body_id)?,
         "solid.loft_tower" => exact_tower::body(r, n, body_id)?,
@@ -1507,6 +1528,7 @@ pub struct ExactPinDiagnostic {
 #[derive(Clone, Debug)]
 pub struct ExactPreviewBatch {
     pub bodies: Vec<BrepBodyV2>,
+    pub visuals: Vec<ExactPreviewVisual>,
     pub diagnostics: Vec<ExactPinDiagnostic>,
     pub groups: Vec<ExactPreviewGroup>,
 }
@@ -1559,6 +1581,7 @@ pub fn evaluate_exact_preview_batch(
     let mut r = resolution(graph)?;
     let mut bodies = Vec::with_capacity(outputs.len());
     let mut diagnostics = Vec::new();
+    let mut visuals = Vec::new();
     let mut groups = Vec::new();
     let mut used_members = HashSet::new();
     for pin in outputs {
@@ -1569,18 +1592,24 @@ pub fn evaluate_exact_preview_batch(
         r.operands.clear();
         r.engine.cache.clear();
         let remaining = 256 - bodies.len();
-        let evaluated = preview_group(&mut r, pin, remaining).and_then(|group| {
-            if let Some((group, members)) = group {
-                if group.members.iter().any(|id| ids.contains(id) || !used_members.insert(id.clone())) {
-                    return Err(bad(&pin.node, "conflicting Blueprint preview member IDs"));
-                }
-                groups.push(group);
-                Ok(members)
-            } else if remaining > 0 {
-                Ok(vec![resolve_geometry(&mut r, &pin.node, &pin.port, pin.body.clone())?])
-            } else {
-                Err(bad(&pin.node, "exact Blueprint preview exceeds its 256-body budget"))
+        let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
+            if let Some(visual) = visual {
+                visuals.push(visual);
+                return Ok(Vec::new());
             }
+            preview_group(&mut r, pin, remaining).and_then(|group| {
+                if let Some((group, members)) = group {
+                    if group.members.iter().any(|id| ids.contains(id) || !used_members.insert(id.clone())) {
+                        return Err(bad(&pin.node, "conflicting Blueprint preview member IDs"));
+                    }
+                    groups.push(group);
+                    Ok(members)
+                } else if remaining > 0 {
+                    Ok(vec![resolve_geometry(&mut r, &pin.node, &pin.port, pin.body.clone())?])
+                } else {
+                    Err(bad(&pin.node, "exact Blueprint preview exceeds its 256-body budget"))
+                }
+            })
         });
         match evaluated {
             Ok(members) => bodies.extend(members),
@@ -1596,7 +1625,7 @@ pub fn evaluate_exact_preview_batch(
         r.operands.clear();
         r.engine.cache.clear();
     }
-    Ok(ExactPreviewBatch { bodies, diagnostics, groups })
+    Ok(ExactPreviewBatch { bodies, visuals, diagnostics, groups })
 }
 
 /// One document-assigned leaf of a selected output pin. Scalar ports omit item.
@@ -2112,13 +2141,9 @@ impl Resolution<'_> {
                 let z=transform::rotate_body(&x,Vec3::zero(),Vec3::unit_z(),facing,1e-9)?.body;
                 transform::move_body(&z,self.point(n,"origin")?,1e-9)?.body
             }
-            "solid.shell"=>{
-                let b=self.operand_body(n,"geometry")?;
-                let t=self.finite_scalar(n,"thickness")?;
-                if t<=0. {b} else {
-                    use tomo_nurbs::brep::v2::{fillet::shell_offset::shell_solid,ShellId};
-                    shell_solid(&b,ShellId("blueprint:inner".into()),t,1e-9)?.body
-                }
+            "solid.shell" | "solid.offset" => {
+                let body = self.operand_body(n,"geometry")?;
+                native_arrays::edit(self,n,body)?
             }
             "solid.beam"=>{
                 let start=self.point(n,"start")?; let end=self.point(n,"end")?;

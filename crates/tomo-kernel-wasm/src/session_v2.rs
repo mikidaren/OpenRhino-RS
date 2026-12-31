@@ -1055,7 +1055,7 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             return Err("Preview at most 32 exact Blueprint outputs at once.".into());
         }
         let raw = format!(r#"{{"graph":{},"outputs":{}}}"#, p.graph.get(), p.outputs.get());
-        let batch = crate::blueprint_exact_v2::prepare_exact_blueprint_preview(&raw)?;
+        let mut batch = crate::blueprint_exact_v2::prepare_exact_blueprint_preview(&raw)?;
         // A transport chunk is not the whole graph. Even when every pin
         // in this chunk failed, keep its diagnostics correlated so the
         // frontend can publish healthy pins from sibling chunks.
@@ -1068,6 +1068,28 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             if positions > 350_000 {
                 return Err("Exact Blueprint preview exceeds its display budget.".into());
             }
+            views.push(row);
+        }
+        use tomo_blueprint::evaluator::brep_v2_bridge::{ExactPreviewVisualValue, ExactPinDiagnostic};
+        for visual in batch.visuals {
+            let id=visual.pin.body.clone();
+            let row=match visual.value {
+                ExactPreviewVisualValue::Native(entity)=>display(&entity.id(), &entity, p.chord_tolerance),
+                ExactPreviewVisualValue::Points(points)=>json!({"entityId":id,"display":{"kind":"blueprint_points","status":"ready","points":points}}),
+                ExactPreviewVisualValue::Vectors(arrows)=>json!({"entityId":id,"display":{"kind":"blueprint_vectors","status":"ready","arrows":arrows}}),
+            };
+            let d=&row["display"];
+            if d["status"]!="ready" {
+                batch.diagnostics.push(ExactPinDiagnostic{node:visual.pin.node,port:visual.pin.port,body:id,message:format!("Native visual preview unavailable: {}",d["code"])});
+                continue;
+            }
+            positions+= match d["kind"].as_str(){
+                Some("point")=>1,
+                Some("blueprint_points")=>d["points"].as_array().map_or(0,Vec::len),
+                Some("blueprint_vectors")=>d["arrows"].as_array().map_or(0,|a|a.len()*2),
+                _=>d["positions"].as_array().map_or(0,Vec::len),
+            };
+            if positions>350_000{return Err("Exact Blueprint preview exceeds its display budget.".into());}
             views.push(row);
         }
         let mut reply = json!({"ok":true,"views":views});

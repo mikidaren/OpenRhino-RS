@@ -171,3 +171,71 @@ fn a_fractional_particle_index_is_reported_without_previewing_an_unconstrained_m
     assert!(preview.bodies.is_empty());
     assert!(preview.diagnostics[0].message.contains("integer"));
 }
+
+#[test]
+fn sphere_contacts_and_plane_goals_drive_real_native_marker_preview() {
+    let graph = BlueprintGraph {
+        version: "1".into(),
+        name: "Clearance study".into(),
+        description: String::new(),
+        nodes: vec![
+            node(
+                "anchor",
+                "physics.anchor",
+                &[("indices", Value::FloatList(vec![0.]))],
+            ),
+            node(
+                "contact",
+                "physics.sphere_collision",
+                &[
+                    ("indices", Value::FloatList(vec![0., 1.])),
+                    ("radii", Value::FloatList(vec![0.6])),
+                    ("stiffness", Value::Float(4.)),
+                ],
+            ),
+            node(
+                "plane",
+                "physics.on_plane",
+                &[
+                    ("indices", Value::FloatList(vec![1.])),
+                    ("plane", Value::Plane(tomo_geom::Plane::xy())),
+                    ("stiffness", Value::Float(4.)),
+                ],
+            ),
+            node("merge", "physics.merge_goals", &[]),
+            node(
+                "solve",
+                "physics.solve",
+                &[(
+                    "points",
+                    Value::Vec3List(vec![Vec3::zero(), Vec3::new(0.8, 0., 0.3)]),
+                )],
+            ),
+            node("markers", "solid.sphere", &[("radius", Value::Float(0.2))]),
+        ],
+        wires: vec![
+            wire("anchor", "goals", "merge", "a"),
+            wire("contact", "goals", "merge", "b"),
+            wire("plane", "goals", "merge", "c"),
+            wire("merge", "goals", "solve", "goals"),
+            wire("solve", "points", "markers", "center"),
+        ],
+    };
+    let p = evaluate_exact_preview_batch(
+        &graph,
+        &[ExactOutputPin {
+            node: "markers".into(),
+            port: "geometry".into(),
+            body: BodyId("markers".into()),
+        }],
+    )
+    .unwrap();
+    assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+    assert_eq!(p.bodies.len(), 2);
+    assert_eq!(p.bodies[0].placement.frame().origin, Vec3::zero());
+    let moving = p.bodies[1].placement.frame().origin;
+    assert!(
+        moving.z.abs() < 1e-6 && moving.x >= 1.2 - 1e-6,
+        "{moving:?}"
+    );
+}

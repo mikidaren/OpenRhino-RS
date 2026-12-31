@@ -159,7 +159,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Linear Array",
             Transform,
             true,
-            "Pure node repeating a geometry along a step vector.",
+            "Repeat a geometry along a world step vector. Count includes the source station. Exact output preserves independent members.",
             vec![
                 input("geometry", Geometry, empty_geometry()),
                 input("count", Int, i(3)),
@@ -172,12 +172,13 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Polar Array",
             Transform,
             true,
-            "Pure node repeating a geometry around Z through a center point.",
+            "Repeat a geometry around the axis through Center. Count includes the source; full turns omit the duplicate end station.",
             vec![
                 input("geometry", Geometry, empty_geometry()),
                 input("count", Int, i(8)),
                 input("center", Vec3, v(0.0, 0.0, 0.0)),
                 input("total_angle_deg", Float, f(360.0)),
+                input("axis", Vec3, v(0.0, 0.0, 1.0)),
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),

@@ -98,6 +98,10 @@ export type BlueprintTreeReceipt = Readonly<{ node: string; port: string; branch
 
 /** Goals are supplied by Rust; the editor only carries this value over typed wires. */
 export type BlueprintPhysicsGoal =
+  | { kind: "on_plane"; particles: number[]; origin: Vec3; normal: Vec3; stiffness: number }
+  | { kind: "direction_angle"; particles: [number, number, number, number]; rest_radians: number | null; stiffness: number }
+  | { kind: "hinge"; particles: [number, number, number, number]; rest_radians: number | null; stiffness: number }
+  | { kind: "sphere_collision"; particles: number[]; radii: number[]; stiffness: number }
   | { kind: "anchor"; particle: number; target: Vec3 | null }
   | { kind: "spring"; particles: [number, number]; rest_length: number | null; stiffness: number }
   | { kind: "load"; particle: number; force: Vec3 }
@@ -200,6 +204,7 @@ export interface NodeTiming {
 }
 
 export interface EvaluationResult {
+  blueprintVisuals?: readonly import("./blueprintPreviewVisual").BlueprintPreviewVisual[];
   /** Correlates the authored graph to previewable Rust ports; not geometry authority. */
   exactBlueprint?: Readonly<{
     pins:readonly Readonly<{node:string;port:string;status:"ready"|"failed";memberCount?:number}>[];

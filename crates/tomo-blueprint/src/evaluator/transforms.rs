@@ -188,10 +188,22 @@ impl<'a> Evaluator<'a> {
                 let count = clamp_usize(self.in_i64(node, "count"), 1, 128);
                 let center = self.in_vec3(node, "center");
                 let total = finite_or(self.in_f64(node, "total_angle_deg"), 360.0);
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(polar_array(&mesh, count, center, total)),
-                )]
+                let axis = self.in_vec3(node, "axis");
+                let result = if axis == Vec3::unit_z() {
+                    polar_array(&mesh, count, center, total)
+                } else {
+                    let mut result = TriMesh::new(&mesh.name);
+                    result.layer = mesh.layer.clone();
+                    result.color = mesh.color;
+                    let denominator = if total.abs() >= 360. - 1e-9 { count } else { count.saturating_sub(1).max(1) };
+                    for i in 0..count {
+                        let mut copy=mesh.clone();
+                        copy.rotate_axis(center,axis,total*i as f64/denominator as f64);
+                        result.merge(&copy);
+                    }
+                    result
+                };
+                vec![("geometry".to_string(), PinValue::Geometry(result))]
             }
             "transform.mirror" => {
                 let mesh = self.in_geometry(node, "geometry");
