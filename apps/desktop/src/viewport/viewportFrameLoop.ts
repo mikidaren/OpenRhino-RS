@@ -29,6 +29,7 @@ import {FOUR_PRESETS} from "./constants";
 import {loadCadPilotSlot} from "./cadPilotSlot";
 import {perspectiveCadBatch} from "./perspectiveCadCurveBatch";
 import {setQuadPaneSurface} from "./quadPaneSurface";
+import {createNativeSunReuse} from "./nativeSunReuse";
 import {bindGumballPreviewFrames} from "./gumballCopyPreview";
 
 type ReadRef<T> = {readonly current:T};
@@ -101,8 +102,22 @@ export function startViewportFrames(
     annotationsRef,denseOrbit,sunOrbitModel,sceneLightsRef,showCameraGuideRef,aidsRef
   }=ports;
     const unbindGumballFrames=bindGumballPreviewFrames(scene,quadFrames.afterNextDrawOpportunity);
+    const nativeSun=createNativeSunReuse();
+    renderer.domElement.addEventListener("webglcontextrestored",nativeSun.invalidate);
     const renderPane=(preset:CameraPreset,camera:THREE.Camera)=>withPaneGrid(preset,()=>{
-      const draw=()=>renderer.render(scene,camera),display=kernelDisplayRef.current;
+      const display=kernelDisplayRef.current, draw=()=>{
+        const sun=keyLightRef.current;
+        const eligible=display && layoutRef.current==="single" && preset==="perspective" &&
+          displayModeRef.current==="shaded" && !sessionRef.current && !gripDragRef.current &&
+          !gumballDraggingRef.current && !gumballSnapshotRef.current && !auxDragRef.current &&
+          !subObjectRef.current && !pointsOnRef.current && !faceMask.current && !previewGroupRef.current?.children.length &&
+          previewFrame.current===null && !clippingPlaneRef.current?.enabled &&
+          !clippingSectionsRef.current?.some(section=>section.enabled) && !sceneLightsRef.current?.length &&
+          renderer.clippingPlanes.length===0 && renderer.shadowMap.enabled && renderer.shadowMap.autoUpdate && !renderer.shadowMap.needsUpdate &&
+          renderer.shadowMap.type===THREE.PCFSoftShadowMap;
+        if(eligible) nativeSun.render(scene,camera,sun??undefined,()=>renderer.render(scene,camera),renderer.info.render);
+        else {nativeSun.invalidate();renderer.render(scene,camera);}
+      };
       if(display)display.renderBodies(draw);else draw();
     });
     /* --- render loop: ONE renderer, scissor-tested panes --- */
@@ -422,7 +437,7 @@ export function startViewportFrames(
     };
     loop();
     return {
-      stop() { cancelAnimationFrame(raf); unbindGumballFrames(); cameraGuide.dispose(); },
+      stop() { cancelAnimationFrame(raf); unbindGumballFrames(); cameraGuide.dispose(); renderer.domElement.removeEventListener("webglcontextrestored",nativeSun.invalidate); },
       removeFocusListeners,
     };
   }
