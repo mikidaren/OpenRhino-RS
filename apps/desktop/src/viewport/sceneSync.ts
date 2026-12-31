@@ -10,6 +10,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { CurveData, TriMeshData } from "../types/blueprint";
+import {createStyledTextPreview} from "./drafting";
 import { CONCEPT_SKY, disposeObject, finiteOr, parseColorSafe } from "./constants";
 import { PENCIL_REFERENCE_COLOR } from "./sketchPencilReference";
 import { PENCIL_AXIS_COLORS } from "./sketchPencilAxis";
@@ -493,6 +494,13 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
   let markerMaterial:THREE.PointsMaterial|undefined;
   for (const child of [...group.children]) {
     if (child.name.startsWith("pick_point_")) continue;
+    if(child.name==="preview_styled_text"){
+      const note=interactivePreview?.textAnnotation;
+      const signature=note&&JSON.stringify({...note,insertion:undefined});
+      if(note&&child.userData.textSignature===signature){child.position.set(note.insertion.x,note.insertion.y,note.insertion.z);continue;}
+      if(child instanceof THREE.Mesh||child instanceof THREE.Sprite){child.material.map?.dispose();child.material.dispose();if(child instanceof THREE.Mesh)child.geometry.dispose();}
+      group.remove(child);continue;
+    }
     // The pencil updates endpoints on every move. Keep its GPU buffers and
     // linked program live for as long as the same preview primitive exists.
     if (child.name==="preview_curve_0" && child instanceof THREE.Line &&
@@ -509,6 +517,8 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     } else disposeObject(child);
   }
   if (!interactivePreview) return;
+  const note=interactivePreview.textAnnotation;
+  if(note&&!group.getObjectByName("preview_styled_text")){const draw=createStyledTextPreview(note);draw.userData.textSignature=JSON.stringify({...note,insertion:undefined});group.add(draw);}
   const protectedObjects=interactivePreview.protectedObjects;
 
   (interactivePreview.curves ?? []).forEach((curve: any, ci: number) => {

@@ -62,6 +62,7 @@ export interface ParsedCommand {
   /** Parsed user-supplied options only; options also contains catalog defaults. */
   explicitOptions?: ReadonlySet<string>;
   inMacro?: boolean;
+  scriptedText?: true;
   /** ZEA / ZSA target every viewport; the base commands target the active one. */
   allZoomPanes?: true;
 }
@@ -2798,6 +2799,7 @@ function resolveCommandToken(
 ): {spec:RhinoCommandSpec; token:string} | null {
   const t = normalizeToken(token).toLowerCase();
   if (!t) return null;
+  if(t==="-text"){const spec=findCatalogSpec("text",context);return spec?{spec,token:t}:null;}
   // User-defined aliases from Rhino Options -> Aliases (backwards-compatible
   // optional parameter): keys are the typed alias, values the target command
   // name/token, e.g. { "BB": "Box", "mymove": "Move" }.
@@ -2943,6 +2945,7 @@ export function resolveCommandInput(
   const allZoomPanes = (spec.name === "ZoomExtents" && token === "zea") ||
     (spec.name === "ZoomSelected" && token === "zsa");
   return { spec, rawArgs, options, hasExplicitArgs: rawArgs.length > 0, explicitOptions:explicit,
+    ...(spec.name==="Text"&&token==="-text"?{scriptedText:true}:{}),
     ...(allZoomPanes ? {allZoomPanes:true} : {}) };
 }
 

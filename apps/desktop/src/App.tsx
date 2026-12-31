@@ -1,3 +1,5 @@
+import {useTextAnnotationDialog} from "./app/useTextAnnotationDialog";
+import {effectiveCPlaneForPane as textEffectivePlane} from "./viewport/cplane";
 import {ExactKernelLockBanner} from "./components/ExactKernelLockBanner";
 import {pencilSurfacePrompt} from "./app/pencilSurfacePrompt";
 import {createBlankNativeLayerV2} from "./app/blankNativeLayerV2";
@@ -2770,6 +2772,7 @@ export default function App() {
             value: createAct.text ?? "Label",
             insertion: toVec(p),
             height: 1.2,
+            ...createAct.textContent,
           });
         } else if (createAct.kind === "leader") {
           appendAnnotation({
@@ -3705,6 +3708,7 @@ export default function App() {
   // point picker has not committed anything and does not block Save.
   const make2dDrawing=useMake2dWorkbenchB1({exactV2,exactPicks,documentStore,rhinoOptionsRef,renderCamera,clippingPlaneRef,clippingSectionsRef,selectedClippingSectionIdRef,selectedMeshIdsRef,selectedCurveIdsRef,projectNameRef,lang,log});
   const quantities=useExactQuantityWorkbenchV2({exactV2,exactPicks,documentStore,units:rhinoOptions.units,selectedMeshIdsRef,selectedCurveIdsRef,lang,log,exactAngle});
+  const textEditor=useTextAnnotationDialog({document:documentStore,annotations:annotationsRef,busy:()=>!!(interactiveSessionRef.current||activePrompt),unit:rhinoOptions.units,lang,plane:()=>textEffectivePlane(cplaneRef.current,viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current),place:options=>beginInteractiveSession("Text",options,[]),commit,log});
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
     const drawing=make2dDrawing.route(parsed,ownsAiSession);if(drawing)return drawing; const quantity=quantities.route(parsed,ownsAiSession);if(quantity)return quantity;
     const industrial=routeIndustrialExportB3(parsed,{exactV2,exactPicks,view:documentStore.getKernelReadProjectionV2(),unit:rhinoOptionsRef.current.units,projectName:projectNameRef.current,lang,log},ownsAiSession);if(industrial)return industrial;
@@ -3718,6 +3722,7 @@ export default function App() {
     deleteSelectedAnnotations:()=>{const rows=annotationsRef.current,next=rows.filter(a=>!a.selected&&a.id!==selectedAnnotationIdRef.current);if(next.length===rows.length)return false;if(commit({annotations:next})){selectedAnnotationIdRef.current=null;setSelectedAnnotationId(null);log("result","Deleted annotation(s). Undo restores them.");}return true;},
     startExactPushPull:raw=>{const options=parseExactPushPullOptionsV2(raw,rhinoOptionsRef.current.units);if(!options){log("info","PushPull: pick a face, enter a distance, or choose Mode=Extrude/Extend.");return true;}viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true});return sketchPullViewport.current?.(options)??false;},
     readPane:()=>viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current,repaintPreview:()=>setHoverPoint(p=>[...p] as Pt),paintNativePreview:paintBoxPreview, executeParsedBody, setArraySession:session=>{interactiveSessionRef.current=session;setInteractiveSession(session);},
+    openTextDialog:textEditor.openCreate,
     startProtectedSelection:name=>{
       const session=documentStore.session, revision=documentStore.revision, generation=viewportInteractionGeneration();
       startProtectedObjectPick(name,{
@@ -3733,7 +3738,7 @@ export default function App() {
       });
     },
   }, parsed, ownsAiSession);
-  }, [arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, captureLayerCreation, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
+  }, [textEditor.openCreate,arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, captureLayerCreation, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -4111,6 +4116,7 @@ export default function App() {
     pushHistory(); sceneLightsRef.current = sceneLightsRef.current.map(l => l.id === id ? translateSceneLight(l, delta) : l); setSceneLights(sceneLightsRef.current);
   }, [documentStore, log, pushHistory]);
   const editDotLabel = (id: string) => {
+    if(textEditor.openEdit(id))return true;
     const ann=annotationsRef.current.find(a=>a.id===id);if(!ann||(ann.kind!=="dot"&&ann.kind!=="dim_chain"))return false;
     const next=ann.kind==="dim_chain"?startDimensionBaselineEdit(id,ann,layoutSheetRef.current.dimensionStyle??ann.style):startDotLabelEdit(id);
     interactiveSessionRef.current = next; setInteractiveSession(next); setActivePrompt(null);
@@ -5360,6 +5366,7 @@ export default function App() {
   const closeRailPanel = () => activeDockPanel === "Sun" ? applySunStudyCommand("SunOff") : setRightDockOpen(false);
   return (
     <div className={rhinoChrome ? "app" : "app app--sketchup-chrome"} style={{ "--tomo-ui-scale": uiScale, ...dockWidths.style } as CSSProperties}>
+      {textEditor.dialog}
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
       {interactionProfile !== "sketchup" && ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
       <WorkspaceMenu

@@ -71,7 +71,7 @@ export const SKETCHUP_MAIN_TOOL_GROUPS:SketchupToolGroup[]=[
     cmd("tape",["Tape measure","卷尺"],"Distance","T",["Measure point-to-point distance; does not create guides.","两点量距，不创建辅助线。"]),
     cmd("dimension",["Dimensions","标注"],"Dim",undefined,["Pick both endpoints and the location of the dimension line.","拾取两个端点，再放置尺寸线。"]),
     cmd("angle",["Angular dimension","角度标注"],"DimAngle",undefined,["Enter the vertex and two points. Creates a dimension, not guides.","输入顶点与另外两点，创建角度标注而非辅助线。"]),
-    cmd("text",["Text","文字"],"Text",undefined,["Set Text=… then pick the annotation point.","输入 Text=… 再拾取文字标注位置。"]),
+    cmd("text",["Text","文字"],"Text",undefined,["Enter and format text, then pick its placement point.","输入并设置文字格式，再拾取放置点。"]),
     {id:"axes",name:["Construction plane presets","施工平面预设"],preset:"cplane",help:["Choose a world work plane; no free placement of axes.","选择世界坐标系中的工作平面，不自由布置坐标轴。"]},
     off("text3",["3D text","三维文字"],["The existing flat lettering is not extruded 3D text.","现有平面字形并非实体三维文字。"]),
   ]},

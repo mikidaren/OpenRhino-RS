@@ -462,6 +462,7 @@ export interface InteractivePreview {
     dashed?: boolean;
   }>;
   markers: [number, number, number][];
+  textAnnotation?: import("../viewport/textAnnotation").TextAnnotationPreview;
   dimensionLabel?: string;
   dimensionAnchor?: [number, number, number];
 }
@@ -482,6 +483,7 @@ export type InteractiveViewportPointFrame = Readonly<{
 export type InteractiveViewportPointSource = Readonly<{session:InteractiveSessionState;frame?:InteractiveViewportPointFrame;generation:number;pane?:CameraPreset}>;
 
 export interface InteractiveSessionState {
+  textAnnotationContent?: import("../viewport/textAnnotation").TextAnnotationContent;
   protectedObjectPick?: import("../app/protectedObjectPick").ProtectedObjectPick;
   exactCurveConstruction?: import("../app/exactCurveConstructionV2").ExactCurveConstructionCaptureV2;
   /** Render-only cache for a leased native transform, never a commit target. */
