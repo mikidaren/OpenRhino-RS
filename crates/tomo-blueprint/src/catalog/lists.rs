@@ -137,6 +137,15 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![output("points", Vec3List, empty_vec3_list())],
         ),
         spec(
+            "list.move_points",
+            "Move Points",
+            List,
+            true,
+            "Translate points by vectors, matching flat lists by repeating the last shorter item.",
+            vec![input("points", Vec3List, empty_vec3_list()), input("offset", Vec3, v(0., 0., 0.))],
+            vec![output("points", Vec3List, empty_vec3_list())],
+        ),
+        spec(
             "list.cull_bool_points",
             "Cull Points by Pattern",
             List,

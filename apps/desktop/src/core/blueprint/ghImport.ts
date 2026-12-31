@@ -47,6 +47,10 @@ const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const GH_REVERSE_LIST_GUID = "6ec97ea8-c559-47a2-8d0f-ce80c794d1f4";
 const GH_DIVIDE_CURVE_GUID = "2162e72e-72fc-4bf8-9459-d4d82fa8aa14";
+const GH_WEAVE_GUID = "50faccbd-9c92-4175-a5fa-d65e36013db6";
+const GH_MOVE_GUID = "e9eb1dcf-92f6-4d4d-84ae-96222d60f56b";
+const GH_SURFACE_PARAM_GUID = "deaf8653-5528-4286-807c-3de8b8dad781";
+const GH_CURVE_PARAM_GUID = "d5967b9f-e8ee-436b-a8ad-29fdcecf32d5";
 const GH_CULL_PATTERN_GUID = "008e9a6f-478a-4813-8c8a-546273bc3a6b";
 // The native Series generator currently admits this many complete items.
 const MAX_NATIVE_SERIES_COUNT = 100_000;
@@ -2349,9 +2353,17 @@ function readWireCandidates(root: XNode, componentObjects: readonly GhObjectInfo
   const candidates: WireCandidate[] = [];
   for (const obj of componentObjects) {
     if (!obj.instanceGuid) continue;
+    if (obj.componentGuid.toLowerCase() === GH_CURVE_PARAM_GUID) {
+      const scope = obj.element.children.find(child => ghArchiveLabel(child) === "container") ?? obj.element;
+      for (const item of ghArchiveEntries(scope).filter(child => ghArchiveLabel(child) === "source")) {
+        for (const guid of parseGuidList(textContent(item))) {
+          candidates.push({sourceGuid:cleanGuid(guid), targetGuid:obj.instanceGuid});
+        }
+      }
+    }
     for (const param of obj.params) {
       if (param.direction === "Output") continue;
-      if (obj.componentGuid.toLowerCase() === GH_EXPRESSION_GUID) {
+      if ([GH_EXPRESSION_GUID, GH_CULL_PATTERN_GUID, GH_MOVE_GUID, GH_WEAVE_GUID].includes(obj.componentGuid.toLowerCase())) {
         for (const row of expressionEmbeddedSources(param)) candidates.push({
           ...row, sourceIndex: row.sourceIndexText === undefined ? undefined : Number(row.sourceIndexText),
           targetGuid: obj.instanceGuid, targetParam: param,
@@ -2748,8 +2760,8 @@ function ghLiteralNumberTree(obj: GhObjectInfo, tree: XNode, marker: string | un
   return result;
 }
 
-/** A typed Boolean list in one stored branch, in native item-index order. */
-function ghStoredCullMask(tree: XNode): boolean[] | undefined {
+/** An unflattened literal in one stored branch, in native item-index order. */
+function ghFlatLeaves(tree: XNode): XNode[] | undefined {
   const count = (parent: XNode) => {
     const field = ghArchiveEntries(parent).find(child => ghArchiveLabel(child) === "count");
     return field ? Number(textContent(field)) : undefined;
@@ -2771,10 +2783,21 @@ function ghStoredCullMask(tree: XNode): boolean[] | undefined {
     items.sort((a,b) => index(a) - index(b));
     if (items.some((item,i) => index(item) !== i)) return;
   }
-  const mask: boolean[] = [];
+  const leaves: XNode[] = [];
   for (const item of items) {
     const [leaf, ...extra] = ghArchiveEntries(item);
-    if (!leaf || extra.length || leaf.children.length || ghArchiveLabel(leaf) !== "boolean") return;
+    if (!leaf || extra.length) return;
+    leaves.push(leaf);
+  }
+  return leaves;
+}
+
+function ghStoredCullMask(tree: XNode): boolean[] | undefined {
+  const leaves = ghFlatLeaves(tree);
+  if (!leaves) return;
+  const mask: boolean[] = [];
+  for (const leaf of leaves) {
+    if (leaf.children.length || ghArchiveLabel(leaf) !== "boolean") return;
     const type = getAttrCI(leaf, ["type_code", "type", "typecode"]);
     if (type !== undefined && type !== "1") return;
     const flag = blueprintBooleanToken(textContent(leaf));
@@ -2782,6 +2805,43 @@ function ghStoredCullMask(tree: XNode): boolean[] | undefined {
     mask.push(flag);
   }
   return mask;
+}
+
+function ghStoredWeavePattern(tree: XNode) {
+  const leaves = ghFlatLeaves(tree);
+  if (!leaves?.length) return;
+  const bits: string[] = [];
+  for (const leaf of leaves) {
+    const type = getAttrCI(leaf, ["type_code", "type", "typecode"]);
+    const value = textContent(leaf).trim();
+    if (leaf.children.length || ghArchiveLabel(leaf) !== "number" || type !== "3" || !/^[01]$/.test(value)) return;
+    bits.push(value);
+  }
+  return bits.join(",");
+}
+
+function stockPointPort(component: string, param: GhParamInfo | undefined, explicit: number | undefined, direction: ParamDirection) {
+  const ports: [string,string[]][] = component === GH_WEAVE_GUID
+    ? (direction === "Input" ? [["pattern",["pattern","p"]],["list_a",["stream0","0"]],["list_b",["stream1","1"]]]
+      : [["points",["weave","w"]]])
+    : (direction === "Input" ? [["points",["geometry","g"]],["offset",["motion","t"]]]
+      : [["points",["geometry","g"]]]);
+  if (!param) return explicit === undefined ? (direction === "Output" ? ports[0]?.[0] : undefined) : ports[explicit]?.[0];
+  if (param.direction && param.direction !== direction) return;
+  const labels = [normKey(param.name), normKey(param.nickName)];
+  const ordinal = ghIndexedParam(param);
+  if (explicit !== undefined && ordinal !== undefined && explicit !== ordinal) return;
+  const index = ordinal ?? explicit ?? ports.findIndex(([, names]) => labels.some(label => names.includes(label)));
+  const row = ports[index];
+  return row && labels.some(label => row[1].includes(label)) ? row[0] : undefined;
+}
+
+function ghStoredMoveOffset(tree: XNode) {
+  const leaves = ghFlatLeaves(tree);
+  if (leaves?.length !== 1) return;
+  const leaf = leaves[0];
+  if (ghArchiveLabel(leaf) !== "vector" || getAttrCI(leaf, ["type_code","type","typecode"]) !== "51") return;
+  return vecFromItemElement(leaf);
 }
 
 const GH_NATIVE_LOFT_GUID = "a7a41d0a-2188-4f7a-82cc-1a2c4e4ec850";
@@ -3138,6 +3198,24 @@ function buildGraphFromRoot(
     },
   };
 
+  const usedSurfaceParams = new Set(authoredWires.map(wire => objectOwner(wire.sourceGuid))
+    .filter(source => source?.componentGuid.toLowerCase() === GH_SURFACE_PARAM_GUID));
+  const terminalSurfaceInput = (obj: GhObjectInfo, rows: readonly WireCandidate[]) => {
+    if (usedSurfaceParams.has(obj) || rows.length !== 1 ||
+        parseBoolText(obj.lookup.get("hidden")) === true ||
+        (parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) > 1 ||
+        hasGhTreeModifiers(obj.items) ||
+        ["flatten", "graft", "reverse", "simplify"].some(key => parseBoolText(obj.lookup.get(key)) === true)) return;
+    const [wire] = rows;
+    if (!validExpressionIndex(wire.targetIndexText, wire.targetIndex) ||
+        (wire.targetIndex ?? 0) !== 0 || !expressionSource(wire)) return;
+    const source = objectOwner(wire.sourceGuid);
+    // Stock Sphere produces the verified native surface in this path.
+    // Keeping the parameter opaque avoids guessing generic GH casts/relays.
+    return source?.componentGuid.toLowerCase() === GH_SPHERE_GUID &&
+      chooseKind(source, upstreamLiterals).kind === "solid.sphere" ? wire : undefined;
+  };
+
   // Create nodes.
   const nodes: NodeInstance[] = [];
   const nodeIdByGuid = new Map<string, string>();
@@ -3177,6 +3255,49 @@ function buildGraphFromRoot(
       !incoming.get(obj)?.length && specByKind.has("input.float_tree")
       ? ghLiteralNumberTree(obj, numberArchive, marker) : undefined;
     if (nativeNumberTree) selected = {kind:"input.float_tree",mapped:true};
+    const sourceRows = incoming.get(obj) ?? [];
+    const terminalSurface = component === GH_SURFACE_PARAM_GUID ? terminalSurfaceInput(obj, sourceRows) : undefined;
+    const pointPort = (candidate: WireCandidate) => stockPointPort(component,
+      candidate.targetParam ?? paramOwner(candidate.targetGuid)?.param, candidate.targetIndex, "Input");
+    const inputRows = (pin: string) => sourceRows.filter(candidate => pointPort(candidate) === pin);
+    const movedPoints = component === GH_MOVE_GUID && inputRows("points").some(wire => {
+      const source = objectOwner(wire.sourceGuid);
+      const output = paramOwner(wire.sourceGuid)?.param;
+      return source?.componentGuid.toLowerCase() === GH_CULL_PATTERN_GUID &&
+        nativeCullPort(output, wire.sourceIndex, "Output") === "points";
+    });
+    const liveCurve = component === GH_CURVE_PARAM_GUID && (sourceRows.length > 0 ||
+      (parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) > 0);
+    const stockWeave = component === GH_WEAVE_GUID;
+    const listPorts = pinListsFor(obj);
+    const changesPorts = obj.params.some(param => hasGhTreeModifiers(param.items) ||
+      parseBoolText(itemLookup(param.items).get("reverse")) === true);
+    const motion = movedPoints && listPorts.inputs.find(param => stockPointPort(component,param,undefined,"Input") === "offset");
+    const motionTree = motion ? ghPersistentData(motion.element) : undefined;
+    const motionLiteral = motionTree && ghStoredMoveOffset(motionTree);
+    const motionWired = movedPoints && inputRows("offset").length > 0;
+    const pattern = stockWeave && listPorts.inputs.find(param => stockPointPort(component,param,undefined,"Input") === "pattern");
+    const patternTree = pattern ? ghPersistentData(pattern.element) : undefined;
+    const weavePattern = patternTree && ghStoredWeavePattern(patternTree);
+    const listAddresses = (movedPoints || stockWeave) && sourceRows.every(wire => {
+      if (!validExpressionIndex(wire.targetIndexText,wire.targetIndex) || pointPort(wire) === undefined || !expressionSource(wire)) return false;
+      const sourceComponent = objectOwner(wire.sourceGuid)?.componentGuid.toLowerCase();
+      return (sourceComponent !== GH_MOVE_GUID && sourceComponent !== GH_WEAVE_GUID) ||
+        stockPointPort(sourceComponent,paramOwner(wire.sourceGuid)?.param,wire.sourceIndex,"Output") === "points";
+    });
+    if (movedPoints && !changesPorts && listAddresses && inputRows("points").length === 1 &&
+        inputRows("offset").length <= 1 && (motionWired || motionLiteral) && specByKind.has("list.move_points")) {
+      selected = {kind:"list.move_points",mapped:true};
+    } else if (stockWeave && !changesPorts && listAddresses && inputRows("pattern").length === 0 &&
+               inputRows("list_a").length === 1 && inputRows("list_b").length === 1 &&
+               listPorts.inputs.length === 3 && weavePattern &&
+               parseBoolText(obj.lookup.get("nullgaps")) !== true) {
+      selected = {kind:"list.weave",mapped:true};
+    } else if (movedPoints || stockWeave || liveCurve) {
+      selected = {kind:GH_UNMAPPED_KIND,mapped:false,
+        reason: liveCurve ? "Grasshopper Curve parameter's live source was kept; no inactive empty curve was substituted"
+          : "Grasshopper point Move/Weave has a source, pattern or stream outside the flat typed lane; all authored addresses were kept"};
+    }
     const expressionObject = component === GH_EXPRESSION_GUID || component === GH_EVALUATE_GUID;
     const literalElement = expressionObject
       ? findItemElement(obj.element, ["Expression"], {skipParams: true, skipNestedObjects: true})
@@ -3226,8 +3347,45 @@ function buildGraphFromRoot(
     const cullStored = cullPattern && ghPersistentData(cullPattern.element);
     const cullMask = cullStored && ghStoredCullMask(cullStored);
     const cullWired = nativeCull && hasLiveInput(obj, (param, index) => nativeCullPort(param, index, "Input") === "pattern");
-    const cullUnsupported = nativeCull && (obj.params.some(param =>
-      hasGhTreeModifiers(param.items) || parseBoolText(itemLookup(param.items).get("reverse")) === true) ||
+    const cullSockets = sourceRows.map(wire => {
+      const target = wire.targetParam ?? paramOwner(wire.targetGuid)?.param;
+      const slot = nativeCullPort(target,wire.targetIndex,"Input");
+      const ordinal = slot === "points" ? 0 : slot === "pattern" ? 1 : undefined;
+      return validExpressionIndex(wire.targetIndexText,wire.targetIndex) &&
+        (wire.targetIndex === undefined || wire.targetIndex === ordinal) &&
+        expressionSource(wire) ? slot : undefined;
+    });
+    // One inline and one archive description can name the same wire.
+    // Normalize validated endpoints, but never merge two records from the
+    // same representation, different ports, or different relay paths.
+    const cullSourceAddress = (wire: WireCandidate) => {
+      const owner = paramOwner(wire.sourceGuid);
+      const source = owner?.obj ?? objectOwner(wire.sourceGuid);
+      if (!source) return;
+      const outputs = pinListsFor(source).outputs;
+      const matching = owner ? [owner.param] : wire.sourceIndex === undefined ? outputs
+        : outputs.filter((p, i) => ((p.element === source.element ? undefined : ghIndexedParam(p)) ?? i) === wire.sourceIndex);
+      if (outputs.length && matching.length !== 1) return;
+      return JSON.stringify([source.instanceGuid.toLowerCase(), matching.length ? outputs.indexOf(matching[0]) : 0, wire.relayGuid ?? ""]);
+    };
+    const cullSeen = new Map<string, { wire: WireCandidate; paired: boolean }>();
+    const cullConflict = nativeCull && sourceRows.some((wire, index) => {
+      const pin = cullSockets[index];
+      if (!pin) return true;
+      const earlier = cullSeen.get(pin);
+      if (!earlier) {
+        cullSeen.set(pin, { wire, paired: false });
+        return false;
+      }
+      if (earlier.paired || (earlier.wire.explicit === true) === (wire.explicit === true)) return true;
+      const address = cullSourceAddress(wire);
+      if (!address || cullSourceAddress(earlier.wire) !== address) return true;
+      earlier.paired = true;
+      return false;
+    });
+    const cullUnsupported = nativeCull && (cullConflict || obj.params.some(param =>
+      hasGhTreeModifiers(param.items) || parseBoolText(itemLookup(param.items).get("reverse")) === true ||
+      (parseFirstNumber(itemLookup(param.items).get("sourcecount")) ?? 0) > param.sources.length) ||
       (cullStored && !cullMask && !cullWired));
     const nativeSphere = selected.kind === "solid.sphere" && component === GH_SPHERE_GUID;
     const liveBase = nativeSphere && hasLiveInput(obj, (param, index) => nativeSphereInput(param, index) === "center");
@@ -3308,6 +3466,15 @@ function buildGraphFromRoot(
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
     if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
+    if (terminalSurface) {
+      params.gh_opaque_surface_source = bv(true);
+      params.gh_surface_original = sv(JSON.stringify({component:obj.element, source:{
+        sourceGuid:terminalSurface.relayGuid ?? terminalSurface.sourceGuid,
+        sourcePort:terminalSurface.relayGuid ? terminalSurface.relaySourceIndex : terminalSurface.sourceIndex,
+        targetGuid:terminalSurface.targetParam?.guid ?? terminalSurface.targetGuid,
+        targetPort:terminalSurface.targetIndex,
+      }}));
+    }
     const explicit = explicitNumericWires.get(obj) ?? [];
     if (explicit.length) {
       const key = expressionObject ? "gh_expression_external_wires" : "gh_external_source_ports";
@@ -3337,6 +3504,29 @@ function buildGraphFromRoot(
       if (divideKinksValue !== undefined) params.gh_divide_kinks = bv(divideKinksValue);
       if (divideCountValue !== undefined && Number.isSafeInteger(divideCountValue)) params.count = iv(divideCountValue);
     }
+    if (movedPoints || stockWeave || liveCurve) {
+      params.gh_point_flow_original = sv(JSON.stringify({component:obj.element,
+        sources:sourceRows.map(wire => ({sourceGuid:wire.relayGuid ?? wire.sourceGuid,
+          sourcePort:wire.relayGuid ? wire.relaySourceIndex : wire.sourceIndex,
+          targetGuid:wire.targetParam?.guid ?? wire.targetGuid,targetPort:wire.targetIndex})),
+        consumers:authoredWires.filter(wire => objectOwner(wire.sourceGuid) === obj).map(wire => ({
+          sourceGuid:wire.sourceGuid,sourcePort:wire.sourceIndex,
+          targetGuid:wire.targetParam?.guid ?? wire.targetGuid,targetPort:wire.targetIndex})),
+      }));
+      if (liveCurve) params.gh_opaque_curve_source = bv(true);
+    }
+    if (kind === "list.move_points") {
+      delete params.offset;
+      if (!motionWired && motionLiteral) params.offset = vecPin(motionLiteral.x,motionLiteral.y,motionLiteral.z);
+    }
+    if (stockWeave && kind === "list.weave" && weavePattern) {
+      params.pattern = sv(weavePattern);
+      params.gh_stock_weave = bv(true);
+    }
+    if (nativeCull) params.gh_cull_original = sv(JSON.stringify({component:obj.element,
+      sources:sourceRows.map(wire => ({sourceGuid:wire.relayGuid ?? wire.sourceGuid,
+        sourcePort:wire.relayGuid ? wire.relaySourceIndex : wire.sourceIndex,
+        targetGuid:wire.targetParam?.guid ?? wire.targetGuid,targetPort:wire.targetIndex}))}));
     if (cullStored) params.gh_cull_pattern_persistent = sv(JSON.stringify(cullStored));
     if (nativeCull && mapped) {
       if (cullMask) params.pattern = {kind:"BoolList",value:cullMask};
@@ -3501,9 +3691,11 @@ function buildGraphFromRoot(
       // Standalone parameters can get their source from an archive-level
       // Wire instead of a serialized Source item on the parameter itself.
       if (inputs.size === 0 && incoming.has(obj)) {
+        if (liveCurve) inputs.set("curve", "curve");
         if (component === GH_NUMBER_PARAM_GUID) inputs.set("number", "number");
         if (component === GH_PANEL_GUID) inputs.set("panel", "panel");
       }
+      if (liveCurve && !lists.outputs.length) outputs.set("curve", "curve");
       lists.outputs.forEach((p, i) => {
         const pinId = uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
         outputs.set(pinId, pinId);
@@ -3545,6 +3737,9 @@ function buildGraphFromRoot(
       }
       if (kind === "list.reverse_float" && sourceObj.componentGuid.toLowerCase() === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(sourceParam, sourceIndex, "Output") ? "values" : undefined;
+      }
+      if (kind === "list.move_points" || (kind === "list.weave" && sourceObj.componentGuid.toLowerCase() === GH_WEAVE_GUID)) {
+        return stockPointPort(sourceObj.componentGuid.toLowerCase(),sourceParam,sourceIndex,"Output");
       }
       if (kind === "list.cull_bool_points" && sourceObj.componentGuid.toLowerCase() === GH_CULL_PATTERN_GUID) {
         return nativeCullPort(sourceParam, sourceIndex, "Output");
@@ -3604,6 +3799,9 @@ function buildGraphFromRoot(
       }
       if (kind === "list.reverse_float" && targetComponent === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(targetParam, targetIndex, "Input") ? "values" : undefined;
+      }
+      if (targetComponent && (kind === "list.move_points" || (kind === "list.weave" && targetComponent === GH_WEAVE_GUID))) {
+        return stockPointPort(targetComponent,targetParam,targetIndex,"Input");
       }
       if (kind === "list.cull_bool_points" && targetComponent === GH_CULL_PATTERN_GUID) {
         return nativeCullPort(targetParam, targetIndex, "Input");
@@ -3812,7 +4010,8 @@ function buildGraphFromRoot(
     if (fromType && toType && !moveProfile && !uniformNumericFactor && !cullItem && !pinTypesCompatible(fromType, toType)) {
       // Keep the authored source visible. Dropping an input that needs
       // conversion would otherwise fall back to a guessed value.
-      const retained = fromType === "FloatTree" || toSpec?.kind === SCALAR_EXPRESSION || stockCull || (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
+      const retained = fromType === "FloatTree" || toSpec?.kind === SCALAR_EXPRESSION || stockCull || toSpec?.kind === "list.move_points" ||
+        (targetComponent === GH_WEAVE_GUID && toSpec?.kind === "list.weave") || (targetComponent === GH_SPHERE_GUID && toSpec?.kind === "solid.sphere") ||
         (targetComponent === GH_REVERSE_LIST_GUID && toSpec?.kind === "list.reverse_float") ||
         (targetComponent === GH_DIVIDE_CURVE_GUID && toSpec?.kind === "list.curve_divide") ||
         (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||
@@ -4044,7 +4243,14 @@ function buildGraphFromRoot(
   const existingOutputs = nodes.filter(
     (n) => n.kind === GH_VIEWPORT_KIND || n.kind === GH_CURVE_PREVIEW_KIND || n.kind === "output.nurbs_brep",
   );
-  const usedAsSource = new Set(wires.map((w) => w.from_node));
+  const consumed = new Set(wires.map(wire => wire.from_node));
+  // Terminal-only opaque Curve/Surface containers keep authored edges, but must not
+  // swallow native preview of their already-supported immediate inputs.
+  const terminalOpaquePreview = new Set(nodes.filter(node => {
+    const marker = node.params.gh_opaque_curve_source ?? node.params.gh_opaque_surface_source;
+    return marker?.kind === "Bool" && marker.value && !consumed.has(node.id);
+  }).map(node => node.id));
+  const usedAsSource = new Set(wires.filter(wire => !terminalOpaquePreview.has(wire.to_node)).map(wire => wire.from_node));
   const terminals: Array<{ node: NodeInstance; pinId: string; pinType: PinType }> = [];
   for (const node of nodes) {
     if (

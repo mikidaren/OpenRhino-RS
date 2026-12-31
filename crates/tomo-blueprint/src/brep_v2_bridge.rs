@@ -40,6 +40,13 @@ fn bad(node: &str, message: impl Into<String>) -> ExactNodeError {
     }
 }
 
+fn column_slice<T>(column: &Column<T>) -> &[T] {
+    match column {
+        Column::Scalar(value) => std::slice::from_ref(value),
+        Column::List(values) => values,
+    }
+}
+
 fn finite_point(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
@@ -358,6 +365,26 @@ impl<'g> Resolution<'g> {
                     number(&value).ok_or_else(|| format!("expected one finite scalar for {}", slots[slot]))
                 }).map_err(|message| bad(id, message))?;
                 self.engine.cache.insert((n.id.clone(), "result".into()), PinValue::Float(value));
+                self.visiting.remove(id);
+                return Ok(());
+            }
+            "list.move_points" => {
+                let points = self.point_column(&n, "points")?;
+                let offsets = self.point_column(&n, "offset")?;
+                let result = super::lists::point_move(column_slice(&points), column_slice(&offsets))
+                    .ok_or_else(|| bad(id, "non-finite translated point"))?;
+                self.engine.cache.insert((n.id.clone(), "points".into()), PinValue::Vec3List(result));
+                self.visiting.remove(id);
+                return Ok(());
+            }
+            "list.weave" if n.params.get("gh_stock_weave").and_then(PinValue::as_bool) == Some(true) => {
+                let a = self.point_column(&n, "list_a")?;
+                let b = self.point_column(&n, "list_b")?;
+                let pattern = self.input(&n, "pattern", PinType::String)?;
+                let result = super::lists::stock_weave_points(column_slice(&a), column_slice(&b), pattern.as_str()
+                    .ok_or_else(|| bad(id, "expected stock Weave pattern"))?)
+                    .ok_or_else(|| bad(id, "expected stock Weave stream indices 0 or 1"))?;
+                self.engine.cache.insert((n.id.clone(), "points".into()), PinValue::Vec3List(result));
                 self.visiting.remove(id);
                 return Ok(());
             }
@@ -3131,3 +3158,46 @@ mod tests {
 #[cfg(test)]
 #[path = "brep_v2_bridge_ops_tests.rs"]
 mod stage2_graph_ops;
+
+#[cfg(test)]
+mod stock_point_flow_tests {
+    use super::*;
+    fn flow_node(id: &str, kind: &str, params: impl IntoIterator<Item = (&'static str, PinValue)>) -> NodeInstance {
+        NodeInstance { id:id.into(),kind:kind.into(),position:[0.,0.],label:None,
+            params:params.into_iter().map(|(key,value)|(key.into(),value)).collect() }
+    }
+    fn flow_wire(node: &str, port: &str, target: &str, input: &str) -> crate::Wire {
+        crate::Wire { id:format!("{node}:{port}->{target}:{input}"),
+            from_node:node.into(), from_pin:port.into(), to_node:target.into(), to_pin:input.into() }
+    }
+
+    #[test]
+    fn cull_move_and_stock_weave_read_out_native_points_without_geometry_retyping() {
+        let points = (0..=4).map(|i| Vec3::new(i as f64, 18., 0.)).collect();
+        let mut graph = BlueprintGraph { version:"1.0".into(), name:"points".into(), description:String::new(),
+            nodes:vec![
+                flow_node("odd","list.cull_bool_points",[("points",PinValue::Vec3List(points)),
+                    ("pattern",PinValue::BoolList(vec![false,true]))]),
+                flow_node("raised","list.move_points",[("offset",PinValue::Vec3(Vec3::new(0.,0.,7.)))]),
+                flow_node("weave","list.weave",[("list_a",PinValue::Vec3List(vec![Vec3::new(0.,18.,0.),Vec3::new(2.,18.,0.),Vec3::new(4.,18.,0.)])),
+                    ("gh_stock_weave",PinValue::Bool(true)),("pattern",PinValue::String("0,1".into()))]),
+                flow_node("sphere","solid.sphere",[("radius",PinValue::Float(0.5))]),
+            ],
+            wires:vec![flow_wire("odd","points","raised","points"),flow_wire("raised","points","weave","list_b"),
+                flow_wire("weave","points","sphere","center")],
+        };
+        let read = |graph:&BlueprintGraph| {
+            evaluate_exact_preview_batch(graph, &[ExactOutputPin {
+                node:"sphere".into(),port:"geometry".into(),body:BodyId("sphere-witness".into()),
+            }]).unwrap()
+        };
+        let result = read(&graph);
+        assert!(result.diagnostics.is_empty(), "{:?}",result.diagnostics);
+        let centers = result.bodies.iter().map(|b| b.placement.frame().origin).collect::<Vec<_>>();
+        assert_eq!(centers, vec![Vec3::new(0.,18.,0.),Vec3::new(1.,18.,7.),Vec3::new(2.,18.,0.),
+            Vec3::new(3.,18.,7.),Vec3::new(4.,18.,0.)]);
+        graph.nodes[2].params.insert("pattern".into(),PinValue::String("0,2".into()));
+        let invalid = read(&graph);
+        assert!(invalid.bodies.is_empty() && !invalid.diagnostics.is_empty());
+    }
+}

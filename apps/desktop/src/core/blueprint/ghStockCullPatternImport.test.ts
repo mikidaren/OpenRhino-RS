@@ -95,3 +95,36 @@ it.each(["true; false","1  0","TRUE\r\nFALSE"," true \n false "])(
     expect(parseBlueprintBoolList(text)).toEqual([true,false]);
   },
 );
+
+const archiveWire = (from:number,to:number,output=0,input=1) =>
+  `<Wire Source="${id(from)}" Target="${id(to)}" SourceIndex="${output}" TargetIndex="${input}"/>`;
+const cullPatternWires = (r:ReturnType<typeof parse>) =>
+  r.graph.wires.filter(w=>w.to_node===id(2)&&w.to_pin==="pattern");
+
+it.each([2,22])("coalesces the same Cull edge across inline Source and archive Wire with target %i", to=>{
+  const r=parse(source("False\nTrue")+list(2,false,item("Source",id(1))+item("SourceCount",1))+archiveWire(1,to));
+  expect(at(r,2)?.kind).toBe("list.cull_bool_points");
+  expect(at(r,1)?.kind).toBe("input.bool_list");
+  expect(cullPatternWires(r)).toEqual([
+    expect.objectContaining({from_node:id(1),from_pin:"values",to_node:id(2),to_pin:"pattern"}),
+  ]);
+  expect(at(r,2)?.params.gh_cull_original).toMatchObject({
+    kind:"String",value:expect.stringContaining(id(to)),
+  });
+});
+
+it("does not conflate a second real source with a redundant wire representation", ()=>{
+  const other=object(4,panel,"Panel",item("UserText","True\nFalse")+item("Multiline","False"));
+  const r=parse(source("False\nTrue")+other+list(2,false,item("Source",id(1))+item("SourceCount",1))+archiveWire(4,22));
+  expect(at(r,2)?.kind).toBe("gh.unmapped");
+  expect(r.graph.wires.filter(w=>w.to_node===id(2)).map(w=>w.from_node).sort()).toEqual([id(1),id(4)]);
+  expect(at(r,2)?.params.pattern?.kind).not.toBe("BoolList");
+});
+
+it.each([
+  archiveWire(1,22)+archiveWire(1,22),
+  archiveWire(1,22,0,0),
+])("leaves repeated same-format or contradictory-slot records archive-only", records=>{
+  const r=parse(source("False\nTrue")+list(2,false,item("Source",id(1))+item("SourceCount",1))+records);
+  expect(at(r,2)?.kind).toBe("gh.unmapped");
+});
