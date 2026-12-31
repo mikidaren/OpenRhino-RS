@@ -18,11 +18,11 @@ export function shareSegmentRun(all:SnapSegment[] | null | undefined,run:SnapSeg
 }
 const leafSize=48;
 
-export function prepareSegmentIndex(segments:SnapSegment[] | null | undefined){
+export function prepareSegmentIndex(segments:SnapSegment[] | null | undefined,force=false){
   if(!Array.isArray(segments))return;
   const list=segments;
   const range=sharedRuns.get(list);
-  if(!range&&list.length<=leafSize)return;
+  if((!range&&!force&&list.length<=leafSize)||!list.length&&!range)return;
   const point=new Vector3();
   function build(from:number,to:number):Block{
     if(to-from<=leafSize){
@@ -56,6 +56,18 @@ export function prepareSegmentIndex(segments:SnapSegment[] | null | undefined){
     .concat(shared.closed,list.slice(first).filter((s)=>!!s&&s.closedCurve===true));
   indices.set(list,{trees,closed});
 }
+/** Compose source-ordered immutable runs; unchanged runs retain their trees. */
+export function composeSegmentIndex(segments:SnapSegment[],runs:readonly SnapSegment[][]){
+  const trees:Tree[]=[],closed:SnapSegment[]=[];
+  for(const run of runs){
+    if(!run.length)continue;
+    if(!indices.has(run))prepareSegmentIndex(run,true);
+    const index=indices.get(run);
+    if(index){trees.push(...index.trees);for(const segment of index.closed)closed.push(segment);}
+  }
+  indices.set(segments,{trees,closed});
+}
+
 export function hasSnapSegments(segments:SnapSegment[] | null | undefined){
   if(!Array.isArray(segments)) return sharedRuns.has(segments as any);
   return segments.length>0||sharedRuns.has(segments);

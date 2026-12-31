@@ -9,6 +9,7 @@ type HalfSpace = [x: number, y: number, z: number, d: number];
 type Node = {min: Triple; max: Triple; from: number; to: number; children?: readonly [Node, Node]};
 type PointIndex = {order: Uint32Array; root: Node};
 const indexes = new WeakMap<readonly SnapCandidate[], PointIndex>();
+const compositions=new WeakMap<readonly SnapCandidate[],readonly SnapCandidate[][]>();
 
 function build(candidates: readonly SnapCandidate[]): PointIndex {
   const safe = Array.isArray(candidates) ? candidates : [];
@@ -65,10 +66,17 @@ function build(candidates: readonly SnapCandidate[]): PointIndex {
 }
 
 /** The geometry array is a snapshot. Camera and pointer motion never rebuild it. */
-export function prepareSnapPointIndex(candidates: readonly SnapCandidate[] | null | undefined) {
+export function prepareSnapPointIndex(candidates: readonly SnapCandidate[] | null | undefined,force=false) {
   if (!Array.isArray(candidates)) return;
-  if (candidates.length <= INDEX_THRESHOLD || indexes.has(candidates)) return;
+  if ((!force&&candidates.length <= INDEX_THRESHOLD) || !candidates.length || indexes.has(candidates)||compositions.has(candidates)) return;
   indexes.set(candidates, build(candidates));
+}
+
+/** Each unchanged leaf run already owns its spatial index. The aggregate
+ * snapshot only references those immutable trees, not a second global rebuild. */
+export function composeSnapPointIndex(candidates:SnapCandidate[],runs:readonly SnapCandidate[][]){
+  for(const run of runs)prepareSnapPointIndex(run,true);
+  compositions.set(candidates,runs);
 }
 
 /** Rectangular aperture in clip space, clipped to the active pane. The
@@ -115,28 +123,22 @@ export function visitSnapPointAperture(
 ) {
   if (!Array.isArray(candidates)) return;
   if (typeof visit !== "function") return;
-  const index = indexes.get(candidates);
-  if (!index) {
-    candidates.forEach((c) => { if (c) visit(c); });
-    return;
-  }
-  const {order,root} = index;
+  const runs=compositions.get(candidates);
+  if(!runs&&!indexes.has(candidates)){candidates.forEach(c=>{if(c)visit(c);});return;}
   let planes: HalfSpace[] = [];
   try { planes = aperturePlanes(camera,pane,x,y,radius); } catch { planes = []; }
-  const query = (node: Node) => {
-    if (!node) return;
-    if (misses(node,planes)) return;
-    if (node.children) {
-      query(node.children[0]);
-      query(node.children[1]);
-    } else {
-      for (let i = node.from; i < node.to; i++) {
-        const cand = candidates[order[i]];
-        if (cand) visit(cand);
-      }
-    }
+  const scan=(rows:readonly SnapCandidate[])=>{
+    const index=indexes.get(rows);
+    if(!index){rows.forEach(c=>{if(c)visit(c);});return;}
+    const {order,root}=index;
+    const query=(node:Node)=>{
+      if(misses(node,planes))return;
+      if(node.children){query(node.children[0]);query(node.children[1]);}
+      else for(let i=node.from;i<node.to;i++){const cand=rows[order[i]];if(cand)visit(cand);}
+    };
+    query(root);
   };
-  query(root);
+  if(runs)for(const run of runs)scan(run);else scan(candidates);
 }
 
 /**
