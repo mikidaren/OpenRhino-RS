@@ -4,7 +4,80 @@ use super::*;
 #[path = "edit_merge_coplanar.rs"]
 mod topology;
 
+fn remove_selected_faces(
+    original: &BrepBodyV2,
+    deleted: BTreeSet<crate::brep::v2::FaceId>,
+) -> Result<edit::EditedBody> {
+    use crate::brep::v2::{BrepSchemaV2, ShellKind};
+    if !matches!(original.schema, BrepSchemaV2::V2) {
+        return Err(edit::parameter("faces", "Use the native cage or feature-specific edit for this body.").into());
+    }
+    if deleted.is_empty() || deleted.len() >= original.faces.len()
+        || !deleted.iter().all(|id| original.faces.iter().any(|f| &f.id == id)) {
+        return Err(edit::parameter("faces", "Select existing faces and leave at least one face, or select the whole surface to delete it.").into());
+    }
+    let mut body=original.clone();
+    body.faces.retain(|f| !deleted.contains(&f.id));
+    let loops = body.faces.iter().flat_map(|f|f.outer_loop.iter().chain(f.inner_loops.iter())).cloned().collect::<BTreeSet<_>>();
+    body.loops.retain(|r|loops.contains(&r.id));
+    let uses=body.loops.iter().flat_map(|r|r.coedges.iter()).cloned().collect::<BTreeSet<_>>();
+    body.coedges.retain(|c|uses.contains(&c.id));
+    for c in &mut body.coedges {
+        if c.twin.as_ref().is_some_and(|t|!uses.contains(t)){c.twin=None;}
+    }
+    let edges=body.coedges.iter().map(|c|c.edge.clone()).collect::<BTreeSet<_>>();
+    body.edges.retain(|e|edges.contains(&e.id));
+    let verts=body.edges.iter().flat_map(|e|[e.start.clone(),e.end.clone()]).collect::<BTreeSet<_>>();
+    body.vertices.retain(|v|verts.contains(&v.id));
+    for shell in &mut body.shells {
+        let changed=shell.faces.iter().any(|f|deleted.contains(f));
+        shell.faces.retain(|f|!deleted.contains(f));
+        if changed {shell.kind=ShellKind::Open;}
+    }
+    body.shells.retain(|s|!s.faces.is_empty());
+    // The native certificate accepts only a legitimate remaining open B-Rep;
+    // disconnected/non-manifold fragments are not silently welded or meshed.
+    validate::validate(&body, GEOMETRY_TOLERANCE)?;
+    let before=topology_refs(original);let after=topology_refs(&body);
+    let evolution=TopologyEvolution {
+        preserved:before.intersection(&after).map(|id|PreservedTopology{from:topology_ref(id),to:topology_ref(id)}).collect(),
+        deleted:before.difference(&after).map(topology_ref).collect(),
+        ..TopologyEvolution::default()
+    };
+    Ok(edit::EditedBody{body,evolution})
+}
+
 impl KernelSessionV2 {
+    pub(super) fn prepare_remove_faces(
+        &self, targets: Vec<super::super::command::FaceTargetV2>,
+    ) -> Result<Option<EntityEdit>> {
+        use super::session_batch_types::BatchTargetV2;
+        let mut groups=BTreeMap::<EntityIdV2,BTreeSet<_>>::new();
+        for t in targets {
+            let id=EntityIdV2::from(&t.body);
+            if !groups.entry(id).or_default().insert(t.face) {
+                return Err(edit::parameter("faces", "Select each face once.").into());
+            }
+        }
+        if groups.is_empty(){return Err(edit::parameter("faces","Select one or more faces.").into());}
+        self.check_editable_roots(groups.keys())?;
+        let mut whole=Vec::new();
+        for (id,faces) in &groups {
+            let body=self.body(id)?;
+            if faces.iter().any(|face|!body.faces.iter().any(|f|&f.id==face)){
+                return Err(edit::parameter("faces","Select existing faces.").into());
+            }
+            if faces.len()==body.faces.len(){whole.push(BatchTargetV2::Entity{id:id.clone()});}
+        }
+        // Explicitly selecting every face of a single-surface object is a
+        // complete deletion, not promotion of a partial subobject selection.
+        if whole.len()==groups.len(){return self.prepare_remove_batch(whole);}
+        if !whole.is_empty(){
+            return Err(edit::parameter("faces","Delete fully selected surfaces separately from partial face selections.").into());
+        }
+        self.prepare_preserving_body_features(groups,remove_selected_faces)
+    }
+
     pub(super) fn prepare_heal_edge(
         &self, target: super::super::command::EdgeTargetV2,
     ) -> Result<Option<EntityEdit>> {

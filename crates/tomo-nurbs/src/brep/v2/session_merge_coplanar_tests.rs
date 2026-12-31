@@ -301,3 +301,30 @@ fn merge_coplanar_adjacent_three_sheet_charts_remove_only_two_real_seams() {
     assert_eq!(s.body(&id("roof")).unwrap(), &before);
     assert_eq!(s.body(&id("wall")).unwrap(), &wall);
 }
+
+#[test]
+fn remove_selected_faces_is_one_native_edit_with_undo_redo() {
+    let mut s=KernelSessionV2::new("delete-faces").unwrap();
+    let a=stock("a");let b=stock("b");let untouched=stock("untouched");
+    put(&mut s,vec![a.clone(),b.clone(),untouched.clone()]);
+    let targets=vec![FaceTargetV2{body:a.id.clone(),face:a.faces[0].id.clone()},
+        FaceTargetV2{body:b.id.clone(),face:b.faces[0].id.clone()}];
+    let history=s.history_depths();
+    let result=s.execute(Cmd::RemoveFaces{targets}).unwrap();
+    let KernelOutputV2::Edited{change}=result.output else {panic!("native edit not published")};
+    assert_eq!(change.upserted,vec![id("a"),id("b")]);
+    assert!(change.removed.is_empty());
+    let changed_a=s.body(&id("a")).unwrap().clone();
+    assert_eq!(changed_a.faces.len(),a.faces.len()-1);
+    assert_eq!(changed_a.shells[0].kind,ShellKind::Open);
+    assert_eq!(changed_a.placement,a.placement);
+    assert!(changed_a.faces.iter().all(|f|a.faces.contains(f)));
+    assert_eq!(s.body(&id("untouched")).unwrap(),&untouched);
+    assert_eq!(s.history_depths().0,history.0+1);
+    s.execute(Cmd::Undo {}).unwrap();
+    assert_eq!(s.body(&id("a")).unwrap(),&a);
+    assert_eq!(s.body(&id("b")).unwrap(),&b);
+    s.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(s.body(&id("a")).unwrap(),&changed_a);
+    assert_eq!(s.body(&id("untouched")).unwrap(),&untouched);
+}
