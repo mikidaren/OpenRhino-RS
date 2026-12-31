@@ -215,3 +215,92 @@ use super::*;
         }
     }
 
+
+
+    #[test]
+    fn finite_viewport_fanout_is_not_limited_to_256_outputs() {
+        let mut graph = BlueprintGraph {
+            version: "1.0".into(),
+            name: "Large finite viewport fanout".into(),
+            description: String::new(),
+            nodes: vec![node("box", "solid.box", vec![])],
+            wires: vec![],
+        };
+        for i in 0..300 {
+            let id = format!("out-{i}");
+            graph.nodes.push(node(
+                &id,
+                "output.viewport",
+                vec![("name", PinValue::String(id.clone()))],
+            ));
+            graph.wires.push(wire(&format!("data-{i}"), "box", "geometry", &id, "geometry"));
+        }
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.meshes.len(), 300);
+        for (i, mesh) in result.meshes.iter().enumerate() {
+            assert_eq!(mesh.name, format!("out-{i}"));
+        }
+    }
+
+    #[test]
+    fn deep_finite_exec_sequence_finishes_instead_of_budget_rejection() {
+        let mut graph = BlueprintGraph {
+            version: "1.0".into(),
+            name: "Deep finite execution sequence".into(),
+            description: String::new(),
+            nodes: vec![node("start", "event.on_build", vec![]), node("box", "solid.box", vec![])],
+            wires: vec![],
+        };
+        let mut previous = "start".to_owned();
+        let mut pin = "exec";
+        for i in 0..1024 {
+            let id = format!("sequence-{i}");
+            graph.nodes.push(node(&id, "flow.sequence", vec![]));
+            graph.wires.push(wire(&format!("step-{i}"), &previous, pin, &id, "exec"));
+            previous = id;
+            pin = "then_0";
+        }
+        graph.nodes.push(node("finish", "output.viewport", vec![("name", PinValue::String("Finished".into()))]));
+        graph.wires.push(wire("last", &previous, pin, "finish", "exec"));
+        graph.wires.push(wire("data", "box", "geometry", "finish", "geometry"));
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.meshes.len(), 1);
+        assert_eq!(result.meshes[0].name, "Finished");
+    }
+
+    #[test]
+    fn exec_cycle_is_diagnosed_without_losing_healthy_siblings_or_dag_revisits() {
+        let mut graph = BlueprintGraph {
+            version: "1.0".into(),
+            name: "Cycle and DAG fanout".into(),
+            description: String::new(),
+            nodes: vec![
+                node("start", "event.on_build", vec![]),
+                node("sequence", "flow.sequence", vec![]),
+                node("cyclic", "flow.sequence", vec![]),
+                node("box", "solid.box", vec![]),
+            ],
+            wires: vec![
+                wire("root", "start", "exec", "sequence", "exec"),
+                wire("cycle_branch", "sequence", "then_0", "cyclic", "exec"),
+                wire("cycle_back", "cyclic", "then_0", "cyclic", "exec"),
+                wire("healthy_1", "sequence", "then_1", "first", "exec"),
+                wire("healthy_2", "sequence", "then_2", "second", "exec"),
+                wire("shared_1", "first", "exec", "shared", "exec"),
+                wire("shared_2", "second", "exec", "shared", "exec"),
+            ],
+        };
+        for id in ["first", "second", "shared"] {
+            graph.nodes.push(node(id, "output.viewport", vec![("name", PinValue::String(id.into()))]));
+            graph.wires.push(wire(&format!("data-{id}"), "box", "geometry", id, "geometry"));
+        }
+        let result = evaluate_graph(&graph);
+        let errors = result.diagnostics.iter().filter(|d| d.severity == "error").collect::<Vec<_>>();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].node_id.as_deref(), Some("cyclic"));
+        assert!(errors[0].message.to_lowercase().contains("cycle"));
+        let names = result.meshes.iter().map(|m| m.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names, ["first", "shared", "second", "shared"]);
+    }

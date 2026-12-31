@@ -34,7 +34,6 @@ use crate::catalog::node_catalog;
 use crate::graph::{BlueprintGraph, EvalDiagnostic, EvaluationResult, NodeInstance, NodeTiming, Wire};
 use crate::types::{NodeSpec, PinDef, PinType, PinValue};
 
-const MAX_EXEC_STEPS: usize = 256;
 
 pub(super) fn finite_or(v: f64, fallback: f64) -> f64 {
     if v.is_finite() {
@@ -289,8 +288,6 @@ struct Evaluator<'a> {
     curves: Vec<Curve>,
     nurbs_solids: Vec<BrepSolid>,
     nurbs_curves: Vec<NurbsCurve>,
-    exec_steps: usize,
-    exec_limit_reported: bool,
     step_export_path: Option<String>,
 }
 
@@ -369,8 +366,6 @@ impl<'a> Evaluator<'a> {
             curves: Vec::new(),
             nurbs_solids: Vec::new(),
             nurbs_curves: Vec::new(),
-            exec_steps: 0,
-            exec_limit_reported: false,
             step_export_path: None,
         }
     }
