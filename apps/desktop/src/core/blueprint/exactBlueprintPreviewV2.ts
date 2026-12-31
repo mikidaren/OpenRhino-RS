@@ -1,5 +1,5 @@
 import type {BlueprintTreeRange,BlueprintTreeReceipt} from "../../types/blueprint";
-import {exactBlueprintOutputInputPin,sameExactBlueprintOutput,MAX_EXACT_BLUEPRINT_BODIES} from "./exactBlueprintOutputPins";
+import {exactBlueprintOutputInputPin,exactBlueprintStaticAliasPair,sameExactBlueprintOutput,MAX_EXACT_BLUEPRINT_BODIES} from "./exactBlueprintOutputPins";
 
 type Pin=Readonly<{node:string;port:string;body:string}>;
 type Graph=Readonly<{
@@ -13,6 +13,7 @@ const record=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==="obje
 const valid=(v:unknown):v is string=>typeof v==="string"&&!!v.trim()&&
   new TextEncoder().encode(v).length<=256&&!/\p{Cc}/u.test(v);
 const key=(node:string,port:string)=>JSON.stringify([node,port]);
+const ARRAY2D_ALIAS_PAIR:readonly string[]=Object.freeze(["geometry","list"]);
 export type ExactBlueprintPreviewDiagnosticV2 = Readonly<{
   node: string;
   port: string;
@@ -114,17 +115,20 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
         return fail("invalidReply","Exact Blueprint response has a foreign or duplicate output group.");
       const pin=planned.get(group.body)!;
       const kind=graphKinds.get(pin.node);
-      const names=kind==="list.array_2d"?["geometry","list"]:kind==="nurbs.extrude"?["geometry","brep"]:undefined;
-      const aliasedPort=names?.includes(pin.port);
+      // Only these native receipts publish evaluated alias groups. Array2D
+      // must remain conditional on merge=true; the two Diagrid pairs own
+      // different physical members even when both belong to one node.
+      const names=kind==="list.array_2d"&&ARRAY2D_ALIAS_PAIR.includes(pin.port)?ARRAY2D_ALIAS_PAIR:
+        kind==="nurbs.extrude"||kind==="panel.diagrid_brep"?exactBlueprintStaticAliasPair(kind,pin.port):undefined;
       if(group.aliases!==undefined){
-        if(!aliasedPort||!Array.isArray(group.aliases)||group.aliases.length!==2||
-            !(group.aliases as unknown[]).every(a=>typeof a==="string"&&names!.includes(a))||
-            !(group.aliases as unknown[]).includes("geometry")||new Set(group.aliases).size!==2||group.aliasOf!==undefined)
+        if(!names||!Array.isArray(group.aliases)||group.aliases.length!==names.length||
+            !(group.aliases as unknown[]).every(a=>typeof a==="string"&&names.includes(a))||
+            new Set(group.aliases).size!==names.length||group.aliasOf!==undefined)
           return fail("invalidReply","Invalid evaluated Blueprint output aliases.");
-        aliasPorts.set(group.body,Object.freeze(names!));
+        aliasPorts.set(group.body,names);
       }
       if(group.aliasOf!==undefined){
-        if(!aliasedPort||typeof group.aliasOf!=="string"||group.aliasOf===group.body||group.members.length||group.branches!==undefined)
+        if(!names||typeof group.aliasOf!=="string"||group.aliasOf===group.body||group.members.length||group.branches!==undefined)
           return fail("invalidReply","Invalid Blueprint alias group.");
         aliasOf.set(group.body,group.aliasOf);
       }
@@ -163,12 +167,13 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
         return fail("invalidReply","Foreign Blueprint alias group.");
     }
     const owners=new Set<string>();
-    for(const body of aliasPorts.keys()){
+    for(const [body,names] of aliasPorts){
       const pin=planned.get(body)!;
-      if(owners.has(pin.node)||request.outputs.some(other=>other.body!==body&&other.node===pin.node&&
-        aliasPorts.get(body)?.includes(other.port)&&aliasOf.get(other.body)!==body))
+      const ownerKey=key(pin.node,names[0]);
+      if(owners.has(ownerKey)||request.outputs.some(other=>other.body!==body&&other.node===pin.node&&
+        names.includes(other.port)&&aliasOf.get(other.body)!==body))
         return fail("invalidReply","Duplicate native Blueprint alias ownership.");
-      owners.add(pin.node);
+      owners.add(ownerKey);
     }
   }
   for(const pin of request.outputs)if(!groups.has(pin.body))addresses.add(pin.body);
