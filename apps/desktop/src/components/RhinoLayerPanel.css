@@ -36,3 +36,8 @@
   padding: 3px 6px;
 }
 .rhino-layer-tools__actions > button:hover { background: #3e4450; }
+
+.rhino-layer-table-scroll { min-height: 0; flex: 1 1 auto; overflow: auto; }
+.rhino-layer-table-content { min-width: 260px; }
+.rhino-layer-table-header { position: sticky; top: 0; z-index: 1; background: #151a22; }
+.rhino-layer-root-drop { padding: 5px; color: #8ecbff; border: 1px dashed #8ecbff; text-align: center; }

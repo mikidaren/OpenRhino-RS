@@ -8,6 +8,8 @@ export function Native3dmGraphPanelV2({graph,zh}:{
   if(graph.status==="unavailable")return <p role="status">{zh?
     "Rhino 文档关系已保存在 Rust；本次视图无法显示完整图块。" :
     "Rhino document relationships are stored in Rust; some block previews are unavailable."}</p>;
+  // A layer-only authored graph is the ordinary Layer Manager, not a separate Rhino inspection.
+  if(!graph.materials.length&&!graph.groups.length&&!graph.definitions.length&&!graph.instances.length&&!graph.sourceOmissions.length)return null;
   const labels=zh?["图层","材质","编组","图块定义","实例"]:["Layers","Materials","Groups","Block definitions","Instances"];
   const lists=[graph.layers,graph.materials,graph.groups,graph.definitions,graph.instances];
   return <details aria-label={title}>

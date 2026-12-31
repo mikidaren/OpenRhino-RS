@@ -78,6 +78,7 @@ import { needsFeatureArgsV2 } from "./app/workbenchFeaturePickerV2";
 import { workbenchStepExportV2 } from "./app/workbenchExportOptionsV2";
 import type { ConfirmedExactNewV2 } from "./app/projectIngress";
 import { createExchangeExport } from "./app/projectExchangeExport";
+import { applyLayerHierarchyV2,nativeLayerHierarchyV2 } from "./app/exactLayerHierarchyV2";
 import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers,useNativeCurrentLayerV2,workspaceLayerObjectCounts } from "./app/workspaceLayers";
 import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave } from "./app/projectPersistence";
@@ -5320,6 +5321,8 @@ export default function App() {
       />
   );
 
+  const hierarchyRows=layerInfos.map(l=>({name:l.name,color:l.color,visible:!l.layerHidden,locked:!!l.layerLocked,count:layerObjectCounts[l.name]??0}));
+  const hierarchyGraph=readV2?.documentGraph, hierarchy=hierarchyGraph?.status==="ready"&&exactV2.active()?nativeLayerHierarchyV2(hierarchyGraph,hierarchyRows):undefined;
   const layerPanel = (
     <RhinoLayerPanel
       layers={layersForInspector}
@@ -5340,6 +5343,8 @@ export default function App() {
       onImportCad={() => cadFileInputRef.current?.click()}
       orderedLayers={layerInfos.map(layer => layer.name)}
       onMoveLayer={documentStore.hasKernelHistoryAuthority() ? undefined : moveLayer}
+      hierarchy={hierarchy} onReparentLayer={(name,parent)=>void applyLayerHierarchyV2({view:documentStore.getKernelReadProjectionV2,owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},hierarchyRows,{kind:"reparent",name,parent},log)}
+      onCreateSublayer={(name,parent)=>void applyLayerHierarchyV2({view:documentStore.getKernelReadProjectionV2,owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},hierarchyRows,{kind:"create",name,parent,color:LAYER_PALETTE[layers.length%LAYER_PALETTE.length]},log,selectActiveLayer)}
       documentSession={documentStore.session}
     />
   );
