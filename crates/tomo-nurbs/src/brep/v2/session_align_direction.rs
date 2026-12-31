@@ -32,7 +32,7 @@ fn pm(c:Iv,r:Iv,a:Anchor)->Iv{match a{Anchor::Min=>c.minus(r),Anchor::Max=>c.plu
 fn dot(a:I3,b:I3)->Iv{a[0].times(b[0]).plus(a[1].times(b[1])).plus(a[2].times(b[2]))}
 fn iv(v:Vec3)->I3{xyz(v).map(Iv::exact)}
 fn bounded(v:Iv,t:f64)->bool{v.lo.is_finite()&&v.hi.is_finite()&&v.lo>=-t&&v.hi<=t}
-pub(in super::super) struct Direction{n:Vec3,w:I3,q:Vec3}
+pub(in super::super) struct Direction{n:Vec3,w:I3,q:Vec3,raw:[f64;3],scale:f64}
 impl Direction{
  pub(in super::super) fn new(raw:Vec3,q:Vec3)->Result<Self>{
     if !finite(raw)||!finite(q){return Err(invalid("expected finite alignment direction and reference point").into());}
@@ -40,7 +40,17 @@ impl Direction{
     if scale==0.{return Err(invalid("alignment direction must be nonzero").into());}
     let a=xyz(raw);let s=Iv::exact(scale);
     let w=[Iv::exact(a[0]).deweight(s)?,Iv::exact(a[1]).deweight(s)?,Iv::exact(a[2]).deweight(s)?];
-    Ok(Self{n:vec(a.map(|x|x/scale)),w,q})
+    Ok(Self{n:vec(a.map(|x|x/scale)),w,q,raw:a,scale})
+ }
+ fn arc_coefficient(&self,axis:Vec3)->Iv{
+    // Divide the exact raw dot, not a dot of already rounded direction components.
+    // On a large arc, artificial coefficient width gets multiplied by the radius.
+    self.raw.into_iter().zip(xyz(axis))
+        .try_fold(D::ZERO,|sum,(a,b)|sum.add(d(a)?.mul(d(b)?)?))
+        .and_then(|value|value.div_exact(d(self.scale)?))
+        .and_then(D::to_f64)
+        .map(Iv::exact)
+        .unwrap_or_else(|_|dot(self.w,iv(axis)))
  }
  fn relative(&self,p:Vec3)->Iv{
     let a=iv(p);let q=iv(self.q);
@@ -70,6 +80,18 @@ impl Direction{
         let r=interval_norm([dot(self.w,iv(frame.x_axis)),dot(self.w,iv(frame.y_axis)),Iv::exact(0.)]).scale(*radius);
         check(pm(self.relative(frame.origin),r,a))
       }
+      Curve3D::Arc{frame,radius,angles}=>{
+        let (x,y)=(check(self.arc_coefficient(frame.x_axis))?,check(self.arc_coefficient(frame.y_axis))?);
+        let (cx,cy)=(x.lo.midpoint(x.hi),y.lo.midpoint(y.hi));
+        let support=arc_support::directional_support(cx,cy,*radius,angles.min,angles.max,a)
+            .ok_or_else(||unsupported("cannot certify the trimmed arc's directional extrema"))?;
+        // Enclose the interval coefficient uncertainty:
+        // |dx*cos(t) + dy*sin(t)| <= |dx| + |dy| throughout the arc.
+        let deviation=|bound:Iv,c:f64|{let r=bound.minus(Iv::exact(c));(-r.lo).max(r.hi)};
+        let uncertainty=Iv::exact(deviation(x,cx)).plus(Iv::exact(deviation(y,cy)))
+            .scale(*radius).hi;
+        check(self.relative(frame.origin).plus(support).plus(Iv{lo:-uncertainty,hi:uncertainty}))
+      }
       Curve3D::NurbsCurve{curve} if attains_linear_poles(curve)=>{
         minmax(curve.control_points.iter().map(|p|self.relative(p.pos)),a)
       }
@@ -79,7 +101,7 @@ impl Direction{
  pub(in super::super) fn curve(&self,c:&Curve3D,a:Anchor)->Result<Curve3D>{
     let t=self.shift(self.curve_value(c,a)?)?;let mut new=c.clone();match &mut new{
       Curve3D::Line{start,end}=>{*start=self.apply(*start,t,TOL)?;*end=self.apply(*end,t,TOL)?;}
-      Curve3D::Circle{frame,..}=>frame.origin=self.apply(frame.origin,t,TOL)?,
+      Curve3D::Circle{frame,..}|Curve3D::Arc{frame,..}=>frame.origin=self.apply(frame.origin,t,TOL)?,
       Curve3D::NurbsCurve{curve}=>for p in &mut curve.control_points{p.pos=self.apply(p.pos,t,TOL)?;},
       _=>return Err(unsupported("unsupported directional curve translation").into())
     }
