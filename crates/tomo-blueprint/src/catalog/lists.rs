@@ -179,7 +179,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "List Beams Between",
             List,
             true,
-            "Pure node building one rectangular beam per (starts[i], ends[i]) pair into a single merged geometry. A singleton list broadcasts against a longer one.",
+            "Build one rectangular beam per start and end point pair. The shorter list repeats its last point. Exact mode previews separate closed solids and bakes every member together.",
             vec![
                 input("starts", Vec3List, empty_vec3_list()),
                 input("ends", Vec3List, empty_vec3_list()),

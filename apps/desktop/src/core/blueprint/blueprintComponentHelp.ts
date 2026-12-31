@@ -1,0 +1,230 @@
+import { isLengthField } from "./lengthDraft";
+import { EXTRA_DEFINITION_ZH } from "./blueprintZhDefinitions";
+import type { NodeSpec, PinDef, PinType } from "../../types/blueprint";
+import { blueprintCategoryLabel, readableTitleForKind, type BlueprintLanguage } from "./blueprintReadability";
+
+const PIN_TYPES_ZH: Record<PinType, string> = {
+  Exec: "执行信号", Float: "数值", Int: "整数", Bool: "布尔值", String: "文本",
+  Vec3: "三维点或向量", Plane: "平面", Interval: "区间", Curve: "曲线", Geometry: "几何",
+  FloatList: "数值列表", BoolList: "布尔列表", CurveList: "曲线列表",
+  GeometryList: "几何列表", Vec3List: "三维点或向量列表", FloatTree: "数值树",
+  BoolTree: "布尔树", Vec3Tree: "三维点或向量树", PhysicsGoals: "物理目标列表",
+};
+
+const PIN_ZH: Readonly<Record<string, string>> = {
+  a: "A", b: "B", c: "C", d: "D", x: "X", y: "Y", z: "Z",
+  exec: "执行", condition: "条件", true_exec: "条件为真", false_exec: "条件为假",
+  then_0: "第 1 步", then_1: "第 2 步", then_2: "第 3 步",
+  max: "最大值", min: "最小值", value: "值", values: "值列表", result: "结果",
+  length: "长度", lengths: "长度列表", width: "宽度", depth: "进深", height: "高度",
+  count: "数量", radius: "半径", outer_radius: "外半径", inner_radius: "内半径",
+  rotation_deg: "旋转角（°）", bottom_radius: "底面半径", top_radius: "顶面半径",
+  rx: "X 半轴", ry: "Y 半轴", rz: "Z 半轴", end_width: "终点宽度", end_depth: "终点进深",
+  angle: "角度", angle_deg: "角度（°）", angle_rad: "角度（rad）",
+  start_angle_deg: "起始角度（°）", end_angle_deg: "终止角度（°）",
+  segments: "分段数", divisions: "分割数", sections: "截面", tolerance: "容差",
+  start: "起点／起值", end: "终点／终值", starts: "起点组", ends: "终点组",
+  center: "中心", centers: "中心列表", origin: "原点", base: "基准",
+  point: "点", points: "点列表", target: "目标", targets: "目标列表",
+  normal: "法向", axis: "轴向", x_axis: "X 轴", y_axis: "Y 轴",
+  direction: "方向", vec: "向量", vector: "向量", vectors: "向量列表",
+  unitize: "单位化", factor: "系数", scale: "比例", scale_x: "X 比例", scale_y: "Y 比例", scale_z: "Z 比例",
+  step: "步长", delta: "位移", distance: "距离", signed_distance: "有符号距离", offset: "偏移距离",
+  curve: "曲线", curves: "曲线列表", rail: "轨道曲线", profile: "截面", plane: "平面",
+  geometry: "几何", brep: "边界表示", mesh: "网格", solid: "实体", surface: "曲面",
+  bounds: "范围", domain: "区间", interval: "区间", u: "U", v: "V", t: "参数 t",
+  cap: "封口", closed: "闭合", index: "索引", indices: "索引列表", list: "列表",
+  input: "输入", name: "名称", layer: "图层", color: "颜色", opacity: "不透明度",
+  red: "红", green: "绿", blue: "蓝", pattern: "模式列表", invert: "反转",
+  degree: "次数", expression: "表达式", margin: "边距", thickness: "厚度",
+  dot: "点积", goals: "目标列表", rest_lengths: "静止长度", rest_angles: "静止角度（rad）",
+  stiffness: "刚度", force: "力向量", pivot: "顶点索引", groups: "粒子分组",
+  max_iterations: "迭代上限", force_tolerance: "力残差容差",
+  iterations: "迭代次数", status: "求解状态", max_free_force: "最大未平衡力",
+  max_distance_error: "最大长度误差", max_angle_error: "最大角度误差（rad）",
+};
+
+const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
+  "event.on_build": "构建时发出执行信号。",
+  "flow.branch": "按条件选择一条执行路径。",
+  "flow.sequence": "按端口顺序执行三条路径。",
+  "input.float_slider": "在指定范围内调节小数。",
+  "input.int_slider": "在指定范围内调节整数。",
+  "input.float_literal": "输出一个可输入的数值。",
+  "input.int_literal": "输出一个可输入的整数。",
+  "input.float_list": "输出有序数值列表。",
+  "input.bool_list": "输出有序布尔列表。",
+  "input.float_tree": "输出带分支路径的数值树。",
+  "input.bool_tree": "输出带分支路径的布尔树。",
+  "input.bool_toggle": "切换真与假。",
+  "input.vec3": "从 XYZ 坐标得到点或向量。",
+  "input.plane": "输出定位与定向使用的平面。",
+  "math.add": "计算两数之和。",
+  "math.sub": "从 A 减去 B。",
+  "math.mul": "计算两数之积。",
+  "math.div": "用 A 除以 B。",
+  "math.expression_scalar": "按表达式计算数值。",
+  "math.make_vec3": "把三个坐标组合为三维点。",
+  "math.break_vec3": "拆出三维点的 XYZ 坐标。",
+  "math.construct_domain": "用起值和终值构造区间。",
+  "math.deconstruct_domain": "拆出区间的起值与终值。",
+  "math.sin_cos": "计算角度的正弦与余弦。",
+  "curve.line": "连接起点与终点。",
+  "curve.polyline": "依序连接各点。",
+  "curve.nurbs_points": "拟合通过给定点的曲线。",
+  "curve.circle": "按中心与半径构造圆。",
+  "curve.circle_plane": "在给定平面构造圆。",
+  "curve.rectangle": "按宽与深构造矩形。",
+  "curve.rectangle_plane": "在给定平面构造矩形。",
+  "curve.arc": "按半径与角度构造圆弧。",
+  "curve.arc_plane": "在给定平面构造圆弧。",
+  "curve.offset_normal": "实验性法向偏移；跨端结果不同。",
+  "curve.offset_2d_miter": "在 XY 平面以尖角连接偏移段。",
+  "solid.box": "按尺寸构造长方体。",
+  "solid.cylinder": "按半径与高度构造圆柱。",
+  "solid.sphere": "按中心与半径构造球体。",
+  "solid.extrude": "沿指定向量挤出曲线。",
+  "solid.cap_holes": "用平面填补闭合开口。",
+  "solid.loft_sections": "依次通过各截面放样。",
+  "solid.boolean_difference": "从保留实体中减去刀具实体。",
+  "solid.pipe": "沿直线或圆形轨道构造精确管。",
+  "nurbs.sweep1": "沿单条轨道扫掠截面。",
+  "nurbs.sweep2": "沿双轨扫掠截面。",
+  "nurbs.loft": "依次通过各曲线截面放样。",
+  "transform.move": "按向量平移几何。",
+  "transform.rotate_axis": "绕指定轴旋转几何。",
+  "transform.scale": "以基准点等比缩放几何。",
+  "transform.scale_xyz": "沿三轴分别缩放几何。",
+  "transform.linear_array": "沿步进向量复制几何。",
+  "transform.polar_array": "绕轴按角度复制几何。",
+  "transform.orient": "将几何从源平面转到目标平面。",
+  "list.curve_divide": "按段数取得曲线等分点。",
+  "solid.beam": "在起点和终点之间构造矩形梁。",
+  "list.beams_between": "配对两组点，短列表重复末点。",
+  "list.series": "按起值、步长和数量生成数列。",
+  "list.range": "在起值与终值之间等分。",
+  "list.make_vec3": "按坐标列表生成三维点组。",
+  "tree.make_vec3": "按路径匹配分支并构造点。",
+  "tree.cull_points": "按每个分支的模式筛选点。",
+  "tree.sphere": "为每个树分支中的点构造球。",
+  "output.viewport": "将接入几何显示在视口。",
+  "output.curve_preview": "将接入曲线送往预览。",
+  "vector.unit_x": "输出沿世界 X 轴的向量。",
+  "vector.unit_y": "输出沿世界 Y 轴的向量。",
+  "vector.unit_z": "输出沿世界 Z 轴的向量。",
+  "vector.between_points": "求从起点指向终点的向量。",
+  "vector.add": "逐坐标相加两个向量。",
+  "vector.subtract": "从向量 A 减去向量 B。",
+  "vector.cross": "求垂直于两个向量的叉积。",
+  "vector.dot": "计算两个向量的点积。",
+  "vector.length": "计算向量的欧氏长度。",
+  "vector.unitize": "保持方向并将长度设为一。",
+  "vector.amplitude": "改变向量长度。",
+  "vector.angle": "求两个非零向量的夹角。",
+  "vector.rotate": "绕指定轴按角度旋转向量。",
+  "plane.construct": "从原点及两轴构造平面。",
+  "plane.deconstruct": "拆出平面的原点、轴与法向。",
+  "plane.closest_point": "求给定点在平面上的投影。",
+  "list.vectors_between_points": "由配对的起点与终点求向量。",
+  "list.vector_lengths": "求列表中每个向量的长度。",
+  "tree.vector_lengths": "逐分支求向量长度。",
+  "physics.anchor": "将粒子固定在目标位置。",
+  "physics.spring": "使粒子对趋向指定长度。",
+  "physics.load": "向指定粒子施加力。",
+  "physics.angle": "使三粒子形成指定夹角。",
+  "physics.planarize": "使每组粒子向同一平面靠拢。",
+  "physics.merge_goals": "汇集多个物理目标列表。",
+  "physics.solve": "迭代求解约束与力的平衡。",
+};
+
+const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
+  "curve.line": { zh: ["连接起点与终点。", "将曲线输出接到下游。"], en: ["Connect a start point and an end point.", "Use the curve output downstream."] },
+  "solid.beam": { zh: ["连接起点与终点。", "在精确模式使用等截面。"], en: ["Connect the start and end points.", "Use a constant section for native exact mode."] },
+  "solid.extrude": { zh: ["连接轮廓曲线。", "连接挤出向量。", "使用生成的几何。"], en: ["Connect the profile curve.", "Connect the extrusion vector.", "Use the resulting geometry."] },
+  "transform.move": { zh: ["连接要移动的几何。", "指定移动向量。", "使用平移后的几何。"], en: ["Connect the geometry to move.", "Set a displacement vector.", "Use the moved geometry."] },
+  "vector.between_points": { zh: ["连接起点与终点。", "用向量输出驱动移动等操作。"], en: ["Connect start and end points.", "Use the vector to drive a move or another operation."] },
+  "physics.anchor": { zh: ["输入从零开始的粒子索引。", "连接同序目标位置，或固定初始位置。", "将目标列表接到求解器。"], en: ["Enter zero-based particle indices.", "Connect matching targets, or anchor at the initial positions.", "Connect the goals to the solver."] },
+  "physics.solve": { zh: ["连接初始粒子及合并的目标。", "检查求解状态与残差。", "用结果点生成预览几何。"], en: ["Connect starting particles and combined goals.", "Check the solver status and residuals.", "Use the solved points to build preview geometry."] },
+};
+
+export function blueprintPinLabel(pin: PinDef, language: BlueprintLanguage, kind?: string) {
+  if (kind === "solid.truncated_pyramid") {
+    if (pin.id === "distance") return language === "zh-CN" ? "顶面半径" : "Top radius";
+    if (pin.id === "count") return language === "zh-CN" ? "边数" : "Side count";
+  }
+  if (language !== "zh-CN") return pin.name;
+  if (pin.id === "start") return pin.pin_type === "Vec3" ? "起点" : "起值";
+  if (pin.id === "end") return pin.pin_type === "Vec3" ? "终点" : "终值";
+  return PIN_ZH[pin.id] ?? pin.name;
+}
+
+const typeLabel = (type: PinType, zh: boolean) => zh ? PIN_TYPES_ZH[type] ?? type : type;
+const pinSummary = (pins: readonly PinDef[], language: BlueprintLanguage, kind: string) =>
+  pins.map(pin => `${blueprintPinLabel(pin, language, kind)} · ${typeLabel(pin.pin_type, language === "zh-CN")}`).join(" / ");
+
+type HelpRow = Readonly<{ label: string; value: string }>;
+export type BlueprintHelp = Readonly<{ title: string; rows: readonly HelpRow[]; steps: readonly string[] }>;
+
+export function blueprintNodeHelp(spec: NodeSpec, language: BlueprintLanguage): BlueprintHelp {
+  const zh = language === "zh-CN";
+  const en = readableTitleForKind(spec.kind, "en", spec);
+  const local = readableTitleForKind(spec.kind, language, spec);
+  const steps = zh ? STEPS[spec.kind]?.zh : STEPS[spec.kind]?.en;
+  return {
+    title: zh && local !== en ? `${local} | ${en}` : en,
+    rows: [
+      { label: zh ? "定义" : "Definition", value: zh ? DEFINITIONS_ZH[spec.kind] ?? EXTRA_DEFINITION_ZH[spec.kind] ?? spec.description : spec.description },
+      { label: zh ? "分类" : "Category", value: blueprintCategoryLabel(spec.category, language) },
+      ...(spec.inputs.length ? [{ label: zh ? "输入" : "Inputs", value: pinSummary(spec.inputs, language, spec.kind) }] : []),
+      ...(spec.outputs.length ? [{ label: zh ? "输出" : "Outputs", value: pinSummary(spec.outputs, language, spec.kind) }] : []),
+    ],
+    steps: steps ?? [
+      spec.inputs.length
+        ? (zh ? "连接同类型输入，或填写可编辑值。" : "Connect matching inputs or edit the available values.")
+        : (zh ? "在组件上调整可编辑参数。" : "Adjust the editable settings on the component."),
+      spec.outputs.length
+        ? (zh ? "拖动输出端口连接下游。" : "Drag an output port to a downstream input.")
+        : (zh ? "构建蓝图以运行本组件。" : "Build the blueprint to run this component."),
+    ],
+  };
+}
+
+const NATIVE_LENGTHS: Readonly<Record<string, readonly string[]>> = {
+  "solid.beam": ["start", "end", "width", "depth", "end_width", "end_depth"],
+  "list.beams_between": ["starts", "ends", "width", "depth"],
+  "solid.paraboloid": ["origin", "radius", "height"],
+  "solid.truncated_pyramid": ["origin", "radius", "height", "distance"],
+  "solid.pipe": ["radius"],
+  "solid.ellipsoid": ["rx", "ry", "rz"],
+  "solid.tube": ["outer_radius", "inner_radius", "height"],
+  "solid.tcone": ["bottom_radius", "top_radius", "height"],
+  "solid.pyramid": ["radius", "top_radius", "height"],
+};
+
+export function blueprintPinHelp(pin: PinDef, language: BlueprintLanguage, connected: boolean, kind?: string): BlueprintHelp {
+  const zh = language === "zh-CN";
+  const input = pin.direction === "Input";
+  const label = blueprintPinLabel(pin, language, kind);
+  const v = pin.default_value;
+  const stored = v && "value" in v && ["Float", "Int", "Bool"].includes(v.kind)
+    ? String(v.value)
+    : null;
+  const unit =
+    kind && (isLengthField(kind, pin.id) || NATIVE_LENGTHS[kind]?.includes(pin.id))
+      ? (zh ? "米（m）" : "metres (m)")
+      : pin.id.endsWith("_deg") ? (zh ? "度（°）" : "degrees (°)")
+        : pin.id.endsWith("_rad") || pin.id === "rest_angles" || pin.id === "max_angle_error"
+          ? (zh ? "弧度（rad）" : "radians (rad)") : null;
+  return {
+    title: `${label} · ${input ? (zh ? "输入" : "Input") : (zh ? "输出" : "Output")}`,
+    rows: [
+      { label: zh ? "类型" : "Type", value: typeLabel(pin.pin_type, zh) },
+      ...(unit ? [{ label: zh ? "单位" : "Units", value: unit }] : []),
+      { label: zh ? "连接" : "Wire", value: connected ? (zh ? "已连接" : "Connected") : (zh ? "未连接" : "Not connected") },
+      ...(input && stored !== null ? [{ label: zh ? "预设值" : "Default", value: stored }] : []),
+    ],
+    steps: [input
+      ? (zh ? "从兼容的输出端口拉线到此处。" : "Drag a wire from a compatible output to this port.")
+      : (zh ? "从此端口拉线到兼容的输入。" : "Drag a wire from this port to a compatible input.")],
+  };
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deferBlankBlueprint } from "./deferBlankBlueprint";
 import { createEvaluationBackend, isTauriRuntime } from "../api/bridge";
+import { migrateNativePrimitivePorts } from "../core/blueprint/nativePrimitivePortMigration";
 import { EvaluationRuntime } from "../core/blueprint/evaluationRuntime";
 import type { BlueprintGraph, EvaluationResult } from "../types/blueprint";
 import { EMPTY_GRAPH } from "./constants";
@@ -46,8 +47,9 @@ export function useBlueprintRuntime(setStatus: (text: string) => void) {
   }, [runtime]);
 
   const changeGraph = useCallback((next: BlueprintGraph, kinetic: boolean | "scrub" = false) => {
-    runtime.change(next, kinetic);
-    renderGraph(next);
+    const current = kinetic ? next : migrateNativePrimitivePorts(next);
+    runtime.change(current, kinetic);
+    renderGraph(current);
   }, [runtime]);
 
   // Direct material/grip edits and project replacement own the preview now.

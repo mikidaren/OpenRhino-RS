@@ -1,6 +1,8 @@
 import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
+import { BlueprintHelpOverlay, blueprintHelpTrigger } from "./BlueprintHelpOverlay";
+import { blueprintPinLabel } from "../core/blueprint/blueprintComponentHelp";
 import { stopViewportToolKeys } from "./stopViewportToolKeys";
 import { BlueprintBoolListInput, BlueprintFloatListInput } from "./BlueprintFloatListInput";
 import type { ExactBlueprintBakeSelectionV2 } from "../core/blueprint/exactBlueprintBakeV2";
@@ -60,6 +62,7 @@ import {
   CAPSULE_STRIP_H,
   READABILITY_STRIP_H,
   SUBTITLE_STRIP_H,
+  blueprintCategoryLabel,
   buildConnectedPinIndex,
   computeDataFlowHighlight,
   computeMinimapTransform,
@@ -161,6 +164,7 @@ const PIN_COLORS: Record<PinType, string> = {
   FloatTree: "#b388ff",
   BoolTree: "#77d59e",
   Vec3Tree: "#b388ff",
+  PhysicsGoals: "#f2a56d",
 };
 
 // Payload styling only. List-valued inputs still take a single incoming wire.
@@ -1267,6 +1271,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const previewedNodes = useMemo(() => new Set(
     result?.exactBlueprint?.visuals?.map(({ node }) => node) ?? [],
   ), [result]);
+  const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
   const [pan, setPan] = useState({ x: 42, y: 34 });
@@ -2347,21 +2352,30 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const rect = containerRef.current?.getBoundingClientRect();
     const cw = rect?.width ?? 800;
     const ch = rect?.height ?? 600;
-    let wx = (cw / 2 - panRef.current.x) / zoomRef.current - NODE_WIDTH / 2;
-    let wy = (ch / 2 - panRef.current.y) / zoomRef.current - 70;
-    const overlaps = (x: number, y: number) =>
-      graphRef.current.nodes.some(
-        (n) =>
-          Math.abs(n.position[0] - x) < NODE_WIDTH + 16 &&
-          Math.abs(n.position[1] - y) < 110,
-      );
-    let guard = 0;
-    while (overlaps(wx, wy) && guard < 40) {
-      wx += 28;
-      wy += 28;
-      guard += 1;
+    const footerHeight = containerRef.current?.querySelector(".bp-footer")?.getBoundingClientRect().height ?? 26;
+    const scale = zoomRef.current;
+    const { x: panX, y: panY } = panRef.current;
+    const height = nodeHeight(spec, { id: "", kind: spec.kind, position: [0, 0], params: {} });
+    const inset = 10;
+    const initialX = Math.max(inset, (cw - NODE_WIDTH * scale) / 2);
+    const initialY = Math.max(inset, (ch - footerHeight - inset - height * scale) / 2);
+    const overlaps = (x: number, y: number) => graphRef.current.nodes.some(n =>
+      Math.abs(n.position[0] - x) < NODE_WIDTH + 16 && Math.abs(n.position[1] - y) < 110);
+    // Keep the header and first port clear of the footer even when a
+    // narrow split/ribbon leaves too little height for all inline inputs.
+    const usableBottom = ch - footerHeight - inset;
+    const maxX = Math.max(inset, cw - NODE_WIDTH * scale - inset);
+    const maxY = Math.max(inset, usableBottom - Math.min(height, 115) * scale);
+    for (const offset of [0, 28, -28, 56, -56, 84, -84, 112, -112]) {
+      const x = (Math.min(maxX, Math.max(inset, initialX + offset)) - panX) / scale;
+      const y = (Math.min(maxY, Math.max(inset, initialY + offset)) - panY) / scale;
+      if (!overlaps(x, y)) { spawnNode(spec, x, y); return; }
     }
-    spawnNode(spec, wx, wy);
+    // A full viewport should still allow insertion. A small offset retains
+    // access to the latest node without pushing its first port below the fold.
+    const nudge = graphRef.current.nodes.length % 8;
+    spawnNode(spec, (Math.min(maxX, initialX + 8 * nudge) - panX) / scale,
+      (Math.min(maxY, initialY + 3 * nudge) - panY) / scale);
   };
 
   /* P-3.5B: blank-canvas starters drop a wired source -> target pair. */
@@ -2519,6 +2533,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   }, [graph, language]);
 
   /* ---------------- pin rendering ---------------- */
+  const pinHelpTrigger = (kind: string, pin: PinDef, connected: boolean) => ({
+    ...blueprintHelpTrigger(kind),
+    "data-bp-help-pin": pin.id,
+    "data-bp-help-direction": pin.direction,
+    "data-bp-help-connected": String(connected),
+  });
   const renderPin = (node: NodeInstance, pin: PinDef, direction: "Input" | "Output") => {
     const connected =
       direction === "Input"
@@ -2536,7 +2556,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       ]
         .filter(Boolean)
         .join(" "),
-      title: `${pin.name} · ${pin.pin_type}${connected ? " · connected" : ""}`,
+      ...pinHelpTrigger(node.kind, pin, connected),
       "data-bp-pin": "1",
       "data-node-id": node.id,
       "data-pin-id": pin.id,
@@ -2547,7 +2567,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
     if (pin.pin_type === "Exec") {
       return (
-        <button type="button" {...common} aria-label={`${pin.name} exec pin`}>
+        <button type="button" {...common} aria-label={`${blueprintPinLabel(pin, language, node.kind)} · ${language === "zh-CN" ? "执行端口" : "exec pin"}`}>
           <span className={`bp-pin-exec${connected ? " is-filled" : ""}`}>
             <span className="bp-pin-exec__inner" />
           </span>
@@ -2555,7 +2575,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       );
     }
     return (
-      <button type="button" {...common} aria-label={`${pin.name} ${pin.pin_type} pin`}>
+      <button type="button" {...common} aria-label={`${blueprintPinLabel(pin, language, node.kind)} · ${pin.pin_type}`}>
         <span
           className="bp-pin-dot"
           style={{
@@ -2901,7 +2921,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     outputAnchor(specByKind.get(node.kind), node, pinId);
 
   return (
-    <div className="bp-root">
+    <div className="bp-root" ref={rootRef}>
+      <BlueprintHelpOverlay root={rootRef} catalog={specByKind} language={language} />
       {/* ---------- Toolbar ---------- */}
       <div className="bp-toolbar">
         <button
@@ -3455,10 +3476,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 <div
                   className="bp-node__header"
                   style={{ background: spec ? CATEGORY_GRADIENTS[spec.category] : "#3a4654" }}
-                  title={`${node.kind}${spec ? ` — ${spec.description}` : ""}`}
                   onPointerDown={(e) => startNodeDrag(e, node)}
                 >
-                  <span className="bp-node__title">{readableTitle}</span>
+                  <span className="bp-node__title" {...blueprintHelpTrigger(node.kind)}>{readableTitle}</span>
                   {showPreviewEye && (
                     <button
                       type="button"
@@ -3538,8 +3558,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                           >
                             <div className="bp-rowline">
                               {renderPin(node, pin, "Input")}
-                              <span className="bp-pin-label" title={`${pin.name} (${pin.pin_type})`}>
-                                {pin.name}
+                              <span className="bp-pin-label" {...pinHelpTrigger(node.kind, pin, connected)}>
+                                {blueprintPinLabel(pin, language, node.kind)}
                               </span>
                             </div>
                             {showControl && renderControl(node, pin)}
@@ -3550,8 +3570,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                     <div className="bp-node__outputs">
                       {(spec?.outputs ?? []).map((pin) => (
                         <div key={pin.id} className="bp-rowline bp-rowline--out">
-                          <span className="bp-pin-label bp-pin-label--out" title={`${pin.name} (${pin.pin_type})`}>
-                            {pin.name}
+                          <span className="bp-pin-label bp-pin-label--out"
+                            {...pinHelpTrigger(node.kind, pin, pinConnected(connectedOutputsByNodeId, node.id, pin.id))}>
+                            {blueprintPinLabel(pin, language, node.kind)}
                           </span>
                           {renderPin(node, pin, "Output")}
                         </div>
@@ -3565,8 +3586,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
           {graph.nodes.length === 0 && (
             <div className="bp-empty">
-              <strong>Empty blueprint</strong>
-              <span>Double-click or right-click the canvas, or press “+ Add Node”. To connect nodes, drag from a coloured output pin to an input pin to wire it.</span>
+              <strong>{language === "zh-CN" ? "空白蓝图" : "Empty blueprint"}</strong>
+              <span>{language === "zh-CN" ? "双击或右击画布添加组件。从彩色输出端口拉线到输入端口。" : "Double-click or right-click the canvas to add a component. Drag from a coloured output port to an input to wire it."}</span>
             </div>
           )}
         </div>
@@ -3640,17 +3661,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 autoFocus
                 value={menuSearch}
                 onChange={(e) => setMenuSearch(e.target.value)}
-                placeholder="Search actions…"
-                aria-label="Search nodes"
+                placeholder={language === "zh-CN" ? "搜索组件…" : "Search actions…"}
+                aria-label={language === "zh-CN" ? "搜索节点" : "Search nodes"}
               />
-              <button type="button" className="bp-menu__close" onClick={closeMenu} aria-label="Close menu">
+              <button type="button" className="bp-menu__close" onClick={closeMenu} aria-label={language === "zh-CN" ? "关闭菜单" : "Close menu"}>
                 <X size={14} />
               </button>
             </div>
             <div
               className="bp-menu__chips"
               role="group"
-              aria-label="Filter nodes by category"
+              aria-label={language === "zh-CN" ? "按分类筛选节点" : "Filter nodes by category"}
               style={{
                 display: "flex",
                 flexWrap: "nowrap",
@@ -3737,7 +3758,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                         flexShrink: 0,
                       }}
                     />
-                    {cat}
+                    {blueprintCategoryLabel(cat, language)}
                     <span style={{ fontFamily: "var(--mono)", fontSize: 9, opacity: 0.75 }}>
                       {count}
                     </span>
@@ -3749,11 +3770,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               className="bp-menu__list"
               style={{ maxHeight: "min(360px, 55vh)", overflowY: "auto" }}
             >
-              {catalog.length === 0 && <div className="bp-menu__empty">Loading node catalog…</div>}
+              {catalog.length === 0 && <div className="bp-menu__empty">{language === "zh-CN" ? "正在加载组件…" : "Loading node catalog…"}</div>}
               {catalog.length > 0 && menuGroups.length === 0 && (
                 <div className="bp-menu__empty">
-                  No nodes match{menuSearch.trim() ? <> “{menuSearch}”</> : null}
-                  {menuCategory !== "All" ? <> in {menuCategory}</> : null}
+                  {language === "zh-CN" ? "未找到节点" : "No nodes match"}{menuSearch.trim() ? <> “{menuSearch}”</> : null}
                 </div>
               )}
               {menuGroups.map((group) => (
@@ -3761,7 +3781,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   <div className="bp-menu__group-title" style={{
                     background: group.cat ? CATEGORY_GRADIENTS[group.cat] : "var(--bg-2)",
                   }}>
-                    {group.cat ?? (language === "zh-CN" ? "精确匹配" : "Exact matches")}
+                    {group.cat ? blueprintCategoryLabel(group.cat, language) : (language === "zh-CN" ? "精确匹配" : "Exact matches")}
                   </div>
                   {group.specs.map((spec) => (
                     <button
@@ -3769,7 +3789,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                       type="button"
                       className="bp-menu__item"
                       onClick={() => spawnNode(spec, menu.wx, menu.wy)}
-                      title={spec.kind === "curve.offset_normal" ? semanticSubtitle(spec, spec, language) : spec.description}
+                      {...blueprintHelpTrigger(spec.kind)}
                     >
                       <span className="bp-menu__item-title">{/[一-龥]/.test(menuSearch) ? menuIndex.title(spec) : offsetMenuTitle(spec, language)}</span>
                       <span className="bp-menu__item-kind">{spec.kind}</span>

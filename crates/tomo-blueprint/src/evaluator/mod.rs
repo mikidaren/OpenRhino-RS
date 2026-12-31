@@ -12,11 +12,14 @@ mod lists;
 mod tree;
 mod math;
 mod math_expression;
+mod shape_compat;
 mod nurbs_subd;
 mod panel_arch;
+mod physics;
 mod rhino_v9_nodes;
 mod solids;
 mod transforms;
+mod vectors;
 
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::time::Instant;
@@ -239,6 +242,7 @@ fn default_for_pin_type(pin_type: PinType) -> PinValue {
         PinType::NurbsSurface => PinValue::NurbsSurface(empty_nurbs_surface()),
         PinType::Brep => PinValue::Brep(empty_brep()),
         PinType::BrepList => PinValue::BrepList(Vec::new()),
+        PinType::PhysicsGoals => PinValue::PhysicsGoals(Vec::new()),
     }
 }
 
@@ -292,6 +296,8 @@ impl<'a> Evaluator<'a> {
             .into_iter()
             .map(|s| (s.kind.clone(), s))
             .collect();
+        let old_center_nodes: HashSet<_> = graph.wires.iter()
+            .filter(|w| w.to_pin == "center").map(|w| w.to_node.as_str()).collect();
         let mut nodes: HashMap<String, NodeInstance> = HashMap::new();
         for node in &graph.nodes {
             let mut node = node.clone();
@@ -300,6 +306,8 @@ impl<'a> Evaluator<'a> {
             if node.kind == "transform.translate" {
                 node.kind = "transform.move".to_string();
             }
+            let old_center_wire = old_center_nodes.contains(node.id.as_str());
+            shape_compat::normalize_params(&mut node, old_center_wire);
             nodes.insert(node.id.clone(), node);
         }
         let mut incoming: HashMap<(String, String), &'a Wire> = HashMap::new();
@@ -308,15 +316,17 @@ impl<'a> Evaluator<'a> {
         for wire in &graph.wires {
             // Match Web: preserve the first saved data source. A list-valued
             // pin does not imply concatenation. Exec continues to fan out.
-            match incoming.entry((wire.to_node.clone(), wire.to_pin.clone())) {
+            let port_id = nodes.get(&wire.to_node)
+                .map_or(wire.to_pin.as_str(), |target| shape_compat::canonical_pin(&target.kind, &wire.to_pin));
+            match incoming.entry((wire.to_node.clone(), port_id.to_owned())) {
                 Entry::Vacant(entry) => {
                     entry.insert(wire);
                 }
-                Entry::Occupied(entry) if wire.to_pin != "exec" => {
+                Entry::Occupied(entry) if port_id != "exec" => {
                     let port = nodes
                         .get(&wire.to_node)
                         .and_then(|target| catalog.get(&target.kind))
-                        .and_then(|spec| spec.inputs.iter().find(|p| p.id == wire.to_pin));
+                        .and_then(|spec| spec.inputs.iter().find(|p| p.id == port_id));
                     if let Some(port) = port.filter(|p| p.pin_type != PinType::Exec) {
                         let first = entry.get();
                         diagnostics.push(EvalDiagnostic {
@@ -616,7 +626,13 @@ impl<'a> Evaluator<'a> {
         if let Some(outputs) = self.compute_domain_node(node) {
             return outputs;
         }
+        if let Some(outputs) = self.compute_physics_node(node) {
+            return outputs;
+        }
         if let Some(outputs) = self.compute_math_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_vector_node(node) {
             return outputs;
         }
         if let Some(outputs) = self.compute_curve_node(node) {

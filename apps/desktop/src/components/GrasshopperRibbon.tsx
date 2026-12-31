@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { blueprintHelpTrigger } from "./BlueprintHelpOverlay";
 import { getReadableNodeTitle } from "../core/blueprint/blueprintReadability";
 import type { AppLanguage } from "../i18n/index";
 import { loadResearchRibbonProvenance, type ResearchRibbonProvenance } from "../plugins/researchRibbonProvenance";
@@ -15,11 +16,6 @@ interface Props {
 }
 type ProvenanceState = { status: "loading" | "failed" } |
   { status: "ready"; value: readonly ResearchRibbonProvenance[] };
-
-function pinSummary(spec: NodeSpec) {
-  const summary = (pins: NodeSpec["inputs"]) => pins.map(pin => `${pin.name}:${pin.pin_type}`).join(", ") || "∅";
-  return `${summary(spec.inputs)} → ${summary(spec.outputs)}`;
-}
 
 export function GrasshopperRibbon({ catalog, language, categoryColors, onInsert, "data-testid": testId }: Props) {
   const zh = language === "zh-CN";
@@ -93,7 +89,7 @@ export function GrasshopperRibbon({ catalog, language, categoryColors, onInsert,
                 {group.specs.map(spec => {
                   const label = getReadableNodeTitle({ kind: spec.kind }, spec, language);
                   return <button key={spec.kind} type="button" data-gh-node-kind={spec.kind}
-                    title={`${label} (${spec.kind})\n${pinSummary(spec)}`}
+                    {...blueprintHelpTrigger(spec.kind)}
                     style={{ borderInlineStartColor: categoryColors[spec.category] }}
                     onClick={() => onInsert(spec)}>{label}</button>;
                 })}

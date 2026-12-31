@@ -269,8 +269,13 @@ impl<'a> Evaluator<'a> {
                 let r_bottom = positive_or(self.in_f64(node, "radius"), 3.0);
                 let r_top = finite_or(self.in_f64(node, "distance"), 1.5).max(0.0);
                 let height = positive_or(self.in_f64(node, "height"), 4.0);
+                let rotation = finite_or(self.in_f64(node, "rotation_deg"), 0.0).rem_euclid(360.);
                 match nurbs_truncated_pyramid(origin, sides, r_bottom, r_top, height) {
-                    Ok(brep) => vec![out("geometry", PinValue::Geometry(brep_tessellation(&brep)))],
+                    Ok(brep) => {
+                        let mut mesh = brep_tessellation(&brep);
+                        if rotation != 0. { mesh.rotate_z_deg(rotation, origin); }
+                        vec![out("geometry", PinValue::Geometry(mesh))]
+                    },
                     Err(_) => {
                         self.warn_v9(node, "truncated pyramid kernel rejected its inputs");
                         vec![out("geometry", empty_geometry_value())]

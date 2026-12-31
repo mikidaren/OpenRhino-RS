@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod evaluator;
 pub mod gh_import;
 pub mod graph;
+pub mod physics;
 pub mod plugins;
 pub mod presets;
 pub mod types;

@@ -1,0 +1,329 @@
+//! Typed graph adapters for the single native particle solver.
+use super::{lists::MAX_LIST_COUNT, Evaluator};
+use crate::{
+    graph::NodeInstance,
+    physics::{solve, PhysicsGoal as Goal, SolveSettings, SolveStatus},
+    types::PinValue,
+};
+use tomo_geom::Vec3;
+
+const MAX_ITEMS: usize = MAX_LIST_COUNT as usize;
+
+/// The redraw path can evaluate a live solver every time an input changes.
+/// Large systems get a finite partial preview instead of an unbounded
+/// synchronous loop; status and actual iteration count expose the limit.
+const MAX_SWEEP_WORK: usize = 16_000_000;
+
+type Outputs = Vec<(String, PinValue)>;
+
+pub(super) fn physics_node(kind: &str) -> bool {
+    matches!(
+        kind,
+        "physics.anchor"
+            | "physics.spring"
+            | "physics.load"
+            | "physics.angle"
+            | "physics.planarize"
+            | "physics.merge_goals"
+            | "physics.solve"
+    )
+}
+
+fn goal_output(goals: Vec<Goal>) -> Outputs {
+    vec![("goals".into(), PinValue::PhysicsGoals(goals))]
+}
+
+fn parse_indices(values: Vec<f64>, pin: &str) -> Result<Vec<usize>, String> {
+    if values.len() > MAX_ITEMS {
+        return Err(format!("too many particle indices on {pin}"));
+    }
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| {
+            if !v.is_finite() || v < 0. || v > u32::MAX as f64 || v.fract() != 0. {
+                Err(format!(
+                    "{pin} item {i} must be a nonnegative integer particle index"
+                ))
+            } else {
+                Ok(v as usize)
+            }
+        })
+        .collect()
+}
+
+fn match_count(pin: &str, count: usize, other: usize) -> Result<(), String> {
+    if count == other {
+        Ok(())
+    } else {
+        Err(format!(
+            "{pin} needs {count} items to match the particle list, got {other}"
+        ))
+    }
+}
+
+fn rest_values(
+    values: Vec<f64>,
+    count: usize,
+    pin: &str,
+    max: f64,
+) -> Result<Vec<Option<f64>>, String> {
+    if values.is_empty() {
+        return Ok(vec![None; count]);
+    }
+    if values.iter().any(|v| !v.is_finite() || *v < 0. || *v > max) {
+        return Err(format!("{pin} contains an invalid target"));
+    }
+    if values.len() == 1 {
+        return Ok(vec![Some(values[0]); count]);
+    }
+    match_count(pin, count, values.len())?;
+    Ok(values.into_iter().map(Some).collect())
+}
+
+impl Evaluator<'_> {
+    fn physics_input(&mut self, node: &NodeInstance, pin: &str) -> Result<PinValue, String> {
+        let source = self
+            .incoming
+            .get(&(node.id.clone(), pin.into()))
+            .map(|w| w.from_node.clone());
+        let value = self.resolve_input(node, pin);
+        if let Some(id) = source {
+            if self
+                .diagnostics
+                .iter()
+                .any(|d| d.node_id.as_deref() == Some(&id) && d.severity == "error")
+            {
+                return Err(format!("{pin} has an invalid upstream input from {id}"));
+            }
+        }
+        Ok(value)
+    }
+
+    fn physics_numbers(&mut self, node: &NodeInstance, pin: &str) -> Result<Vec<f64>, String> {
+        let value = self.physics_input(node, pin)?;
+        match value {
+            PinValue::FloatList(values) => Ok(values),
+            PinValue::Int(v) if v as f64 as i128 == i128::from(v) => Ok(vec![v as f64]),
+            PinValue::Float(v) => Ok(vec![v]),
+            _ => Err(format!("{pin} expects a number or number list")),
+        }
+    }
+
+    fn physics_indices(&mut self, node: &NodeInstance, pin: &str) -> Result<Vec<usize>, String> {
+        parse_indices(self.physics_numbers(node, pin)?, pin)
+    }
+
+    fn physics_points(&mut self, node: &NodeInstance, pin: &str) -> Result<Vec<Vec3>, String> {
+        match self.physics_input(node, pin)? {
+            PinValue::Vec3List(values) if values.len() <= MAX_ITEMS => Ok(values),
+            _ => Err(format!("{pin} expects a point list")),
+        }
+    }
+
+    fn physics_goals(&mut self, node: &NodeInstance, pin: &str) -> Result<Vec<Goal>, String> {
+        match self.physics_input(node, pin)? {
+            PinValue::PhysicsGoals(goals) if goals.len() <= MAX_ITEMS => Ok(goals),
+            _ => Err(format!("{pin} expects a physics goal list")),
+        }
+    }
+
+    fn physics_f64(&mut self, node: &NodeInstance, pin: &str) -> Result<f64, String> {
+        self.physics_input(node, pin)?
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{pin} needs a finite number"))
+    }
+
+    fn physics_stiffness(&mut self, node: &NodeInstance) -> Result<f64, String> {
+        let k = self.physics_f64(node, "stiffness")?;
+        (k >= 0.)
+            .then_some(k)
+            .ok_or_else(|| "stiffness must be nonnegative".into())
+    }
+
+    fn evaluate_physics(&mut self, node: &NodeInstance) -> Result<Outputs, String> {
+        let goals = match node.kind.as_str() {
+            "physics.anchor" => {
+                let indices = self.physics_indices(node, "indices")?;
+                let targets = self.physics_points(node, "targets")?;
+                if !targets.is_empty() {
+                    match_count("targets", indices.len(), targets.len())?;
+                }
+                indices
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, particle)| Goal::Anchor {
+                        particle,
+                        target: targets.get(i).copied(),
+                    })
+                    .collect()
+            }
+            "physics.spring" => {
+                let a = self.physics_indices(node, "a")?;
+                let b = self.physics_indices(node, "b")?;
+                match_count("b", a.len(), b.len())?;
+                let rest = rest_values(
+                    self.physics_numbers(node, "rest_lengths")?,
+                    a.len(),
+                    "rest_lengths",
+                    f64::MAX,
+                )?;
+                let stiffness = self.physics_stiffness(node)?;
+                a.into_iter()
+                    .zip(b)
+                    .zip(rest)
+                    .map(|((a, b), rest_length)| Goal::Spring {
+                        particles: [a, b],
+                        rest_length,
+                        stiffness,
+                    })
+                    .collect()
+            }
+            "physics.load" => {
+                let indices = self.physics_indices(node, "indices")?;
+                let force = self
+                    .physics_input(node, "force")?
+                    .as_vec3()
+                    .ok_or_else(|| "force expects a vector".to_string())?;
+                indices
+                    .into_iter()
+                    .map(|particle| Goal::Load { particle, force })
+                    .collect()
+            }
+            "physics.angle" => {
+                let a = self.physics_indices(node, "a")?;
+                let b = self.physics_indices(node, "pivot")?;
+                let c = self.physics_indices(node, "b")?;
+                match_count("pivot", a.len(), b.len())?;
+                match_count("b", a.len(), c.len())?;
+                let rest = rest_values(
+                    self.physics_numbers(node, "rest_angles")?,
+                    a.len(),
+                    "rest_angles",
+                    std::f64::consts::PI,
+                )?;
+                let stiffness = self.physics_stiffness(node)?;
+                a.into_iter()
+                    .zip(b)
+                    .zip(c)
+                    .zip(rest)
+                    .map(|(((a, b), c), rest_radians)| Goal::Angle {
+                        particles: [a, b, c],
+                        rest_radians,
+                        stiffness,
+                    })
+                    .collect()
+            }
+            "physics.planarize" => {
+                let indices = self.physics_indices(node, "indices")?;
+                let PinValue::FloatTree(groups) = self.physics_input(node, "groups")? else {
+                    return Err("groups expects a number tree with a panel per branch".into());
+                };
+                let stiffness = self.physics_stiffness(node)?;
+                let mut goals = vec![];
+                for particles in std::iter::once(Ok(indices)).chain(
+                    groups
+                        .into_iter()
+                        .map(|group| parse_indices(group.items, "groups")),
+                ) {
+                    let particles = particles?;
+                    if particles.is_empty() {
+                        continue;
+                    }
+                    if particles.len() < 3 {
+                        return Err(
+                            "a planarize group needs at least three particle indices".into()
+                        );
+                    }
+                    goals.push(Goal::Planarize {
+                        particles,
+                        stiffness,
+                    });
+                }
+                goals
+            }
+            "physics.merge_goals" => {
+                let mut goals = vec![];
+                for pin in ["a", "b", "c", "d"] {
+                    goals.extend(self.physics_goals(node, pin)?);
+                    if goals.len() > MAX_ITEMS {
+                        return Err("combined physics goal list exceeds its item budget".into());
+                    }
+                }
+                goals
+            }
+            "physics.solve" => {
+                let points = self.physics_points(node, "points")?;
+                let goals = self.physics_goals(node, "goals")?;
+                let PinValue::Int(n) = self.physics_input(node, "max_iterations")? else {
+                    return Err("max_iterations needs an integer".into());
+                };
+                if n < 0 {
+                    return Err("max_iterations must be nonnegative".into());
+                }
+                let mut sweep_work = points.len().saturating_add(goals.len());
+                for goal in &goals {
+                    if let Goal::Planarize { particles, .. } = goal {
+                        sweep_work = sweep_work.saturating_add(particles.len());
+                    }
+                }
+                let max_iterations =
+                    (n as u64).min((MAX_SWEEP_WORK / sweep_work.max(1)).max(1) as u64) as usize;
+                let result = solve(
+                    &points,
+                    &goals,
+                    SolveSettings {
+                        max_iterations,
+                        force_tolerance: self.physics_f64(node, "force_tolerance")?,
+                    },
+                )
+                .map_err(|err| err.to_string())?;
+                let status = match result.status {
+                    SolveStatus::Equilibrium => "equilibrium",
+                    SolveStatus::IterationLimit => "iteration_limit",
+                    SolveStatus::Stalled => "stalled",
+                };
+                return Ok(vec![
+                    ("points".into(), PinValue::Vec3List(result.positions)),
+                    ("status".into(), PinValue::String(status.into())),
+                    ("iterations".into(), PinValue::Int(result.iterations as i64)),
+                    (
+                        "max_free_force".into(),
+                        PinValue::Float(result.max_free_force),
+                    ),
+                    (
+                        "max_distance_error".into(),
+                        PinValue::Float(result.max_distance_error),
+                    ),
+                    (
+                        "max_angle_error".into(),
+                        PinValue::Float(result.max_angle_error),
+                    ),
+                ]);
+            }
+            _ => return Err("unknown physics node".into()),
+        };
+        Ok(goal_output(goals))
+    }
+
+    pub(super) fn compute_physics_node(&mut self, node: &NodeInstance) -> Option<Outputs> {
+        if !physics_node(&node.kind) {
+            return None;
+        }
+        Some(match self.evaluate_physics(node) {
+            Ok(outputs) => outputs,
+            Err(message) => {
+                self.diagnose(Some(&node.id), "error", message);
+                if node.kind == "physics.solve" {
+                    vec![
+                        ("points".into(), PinValue::Vec3List(Vec::new())),
+                        ("status".into(), PinValue::String("invalid".into())),
+                    ]
+                } else {
+                    goal_output(Vec::new())
+                }
+            }
+        })
+    }
+}

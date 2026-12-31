@@ -3,9 +3,13 @@
 //! not display labels, graph-local node IDs, or random IDs.
 #[path = "brep_v2_curved_wall.rs"]
 mod curved_wall;
+#[path = "brep_v2_native_beams.rs"]
+mod native_beams;
+#[path = "brep_v2_native_primitives.rs"]
+mod native_primitives;
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
-    math::editable_literal_pin, tree::valid_tree, Evaluator,
+    math::editable_literal_pin, physics::physics_node, tree::valid_tree, vectors::vector_node, Evaluator,
 };
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue, TreeBranch};
 use std::collections::{HashMap, HashSet};
@@ -76,6 +80,7 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
         PinType::BoolList => matches!(value, PinValue::BoolList(bits) if bits.len() <= MAX_LIST_COUNT as usize)
             || matches!(value, PinValue::Bool(_)),
         PinType::Vec3List => finite_point_list(value, 4096),
+        PinType::PhysicsGoals => matches!(value, PinValue::PhysicsGoals(goals) if goals.len() <= MAX_LIST_COUNT as usize),
         PinType::FloatTree => matches!(value, PinValue::FloatTree(t) if valid_tree(t, |v| v.is_finite())),
         PinType::BoolTree => matches!(value, PinValue::BoolTree(t) if valid_tree(t, |_| true)),
         PinType::Vec3Tree => matches!(value, PinValue::Vec3Tree(t) if valid_tree(t, |p| finite_point(*p))),
@@ -90,7 +95,7 @@ fn exact_list_source(kind: &str) -> bool {
     matches!(
         kind,
         "list.range" | "list.series" | "list.get_float" | "list.length" | "list.remap" | "list.make_vec3"
-            | "list.reverse_float" | "list.cull_bool_points"
+            | "list.reverse_float" | "list.cull_bool_points" | "list.eval_expr"
     )
 }
 
@@ -139,9 +144,11 @@ impl<'g> Resolution<'g> {
         // checks the original numeric value rather than truncating it.
         let list_conversion = match (&v, ty) {
             (PinValue::Float(value), PinType::Int)
-                if exact_list_source(&n.kind) || n.kind == "list.domain_range" => value.is_finite(),
-            (PinValue::Vec3(point), PinType::Vec3List) if n.kind == "list.cull_bool_points" => finite_point(*point),
-            (PinValue::Vec3List(_), PinType::Vec3List) if n.kind == "list.cull_bool_points" =>
+                if exact_list_source(&n.kind) || matches!(n.kind.as_str(), "list.domain_range" | "list.shift") => value.is_finite(),
+            (PinValue::Vec3(point), PinType::Vec3List)
+                if vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") => finite_point(*point),
+            (PinValue::Vec3List(_), PinType::Vec3List)
+                if vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") =>
                 finite_point_list(&v, MAX_LIST_COUNT as usize),
             (PinValue::Vec3List(_), PinType::FloatList) if n.kind == "list.length" => {
                 finite_point_list(&v, MAX_LIST_COUNT as usize)
@@ -299,7 +306,10 @@ impl<'g> Resolution<'g> {
             .spec_clone(&n.kind)
             .ok_or_else(|| bad(id, "unknown source node kind"))?;
         let list_source = exact_list_source(&n.kind);
+        let vector_source = vector_node(&n.kind);
+        let shift_source = n.kind == "list.shift";
         let tree_source = matches!(n.kind.as_str(), "tree.make_vec3" | "tree.cull_points");
+        let physics_source = physics_node(&n.kind);
         match n.kind.as_str() {
             kind if editable_literal_pin(kind).is_some() => {
                 // Literals read their typed stored value, not an incoming wire.
@@ -394,7 +404,7 @@ impl<'g> Resolution<'g> {
                 self.visiting.remove(id);
                 return Ok(());
             }
-            kind if list_source || tree_source || domain_node(kind) || matches!(
+            kind if list_source || tree_source || vector_source || shift_source || physics_source || domain_node(kind) || matches!(
                 kind,
                 "input.vec3" | "input.plane" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
@@ -416,6 +426,12 @@ impl<'g> Resolution<'g> {
             self.engine.compute_domain_node(&n)
         } else if tree_source {
             self.engine.compute_tree_node(&n)
+        } else if vector_source {
+            self.engine.compute_vector_node(&n)
+        } else if shift_source {
+            self.engine.compute_rhino_v9_node(&n)
+        } else if physics_source {
+            self.engine.compute_physics_node(&n)
         } else if list_source {
             self.engine.compute_list_node(&n)
         } else {
@@ -440,7 +456,7 @@ impl<'g> Resolution<'g> {
                 .pin_type;
             // A flat point list can be counted without becoming profile
             // geometry. Geometry input pins still enforce their own limit.
-            let flat_points = matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points")
+            let flat_points = (vector_source || shift_source || matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points"))
                 && ty == PinType::Vec3List
                 && finite_point_list(&v, MAX_LIST_COUNT as usize);
             if !flat_points && !valid(&v, ty) {
@@ -799,6 +815,11 @@ impl<'g> Resolution<'g> {
         let source = self
             .shape_source(n, "curve", "curve")?
             .ok_or_else(|| bad(&n.id, "missing sweep rail"))?;
+        if n.kind == "solid.pipe" {
+            if let Some(body) = native_primitives::circular_pipe(self, n, &source, &id)? {
+                return Ok(body);
+            }
+        }
         if source.kind != "curve.line" {
             return Err(BrepV2Error::UnsupportedGeometry {
                 operation: "blueprint_solid_sweep",
@@ -808,96 +829,16 @@ impl<'g> Resolution<'g> {
         }
         let a = self.point(&source, "start")?;
         let b = self.point(&source, "end")?;
-        let delta = b - a;
-        let height = delta.length();
-        if !height.is_finite() || height <= 1e-9 {
-            return Err(bad(&n.id, "zero or non-finite sweep length"));
-        }
-        let normal = delta.normalize();
-        let (frame, section) = if n.kind == "solid.pipe" {
-            (Plane::from_origin_normal(a, normal), None)
+        let section = if n.kind == "solid.pipe" {
+            native_beams::StraightSection::Circle { radius: self.dim(n, "radius")? }
         } else {
-            let (width, depth) = (self.dim(n, "width")?, self.dim(n, "depth")?);
-            let hint = self.point(n, "up")?;
-            if !hint.length().is_finite() {
-                return Err(bad(&n.id, "invalid up hint length"));
+            native_beams::StraightSection::Rectangle {
+                width: self.dim(n, "width")?,
+                depth: self.dim(n, "depth")?,
+                up: self.point(n, "up")?,
             }
-            let hint = if hint.length() < 1e-12 {
-                Vec3::unit_z()
-            } else {
-                hint.normalize()
-            };
-            let projected = hint - normal * hint.dot(normal);
-            let up = if projected.length() > 1e-12 {
-                projected.normalize()
-            } else {
-                let helper = if normal.z.abs() < 0.9 {
-                    Vec3::unit_z()
-                } else {
-                    Vec3::unit_x()
-                };
-                helper.cross(normal).normalize()
-            };
-            let side = up.cross(normal).normalize();
-            let up = normal.cross(side);
-            let corner = a - side * (width * 0.5) - up * (depth * 0.5);
-            (
-                Plane {
-                    origin: corner,
-                    x_axis: side,
-                    y_axis: up,
-                    normal,
-                },
-                Some((width, depth)),
-            )
         };
-        let placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
-        let (local_center, offsets, feature) = if let Some((w, d)) = section {
-            (
-                Vec3::new(w * 0.5, d * 0.5, 0.),
-                [Vec3::unit_x() * (w * 0.5), Vec3::unit_y() * (d * 0.5)],
-                w.min(d) * 0.5,
-            )
-        } else {
-            let radius = self.dim(n, "radius")?;
-            (
-                Vec3::zero(),
-                [Vec3::unit_x() * radius, Vec3::unit_y() * radius],
-                radius,
-            )
-        };
-        let max_error = (height.min(feature) * 1e-9).min(1e-9);
-        for (center, z) in [(a, 0.), (b, height)] {
-            let local = local_center + Vec3::unit_z() * z;
-            let world = placement.world_point(local).map_err(BrepV2Error::from)?;
-            if world.distance(center) > max_error {
-                return Err(bad(
-                    &n.id,
-                    "sweep placement loses an authored rail endpoint",
-                ));
-            }
-            // Check both ends and both signs so a small section at survey
-            // coordinates cannot collapse in one direction without detection.
-            for v in offsets {
-                for sign in [-1., 1.] {
-                    let displacement = placement
-                        .world_vector(v * sign)
-                        .map_err(BrepV2Error::from)?;
-                    let extremum = placement
-                        .world_point(local + v * sign)
-                        .map_err(BrepV2Error::from)?;
-                    if (extremum - center).distance(displacement) > max_error || extremum == center
-                    {
-                        return Err(bad(&n.id, "sweep placement loses a section dimension"));
-                    }
-                }
-            }
-        }
-        let body = match section {
-            Some((w, d)) => primitives::create_box(id, placement, w, d, height)?,
-            None => primitives::create_cylinder(id, placement, feature, height)?,
-        };
-        Ok(body)
+        native_beams::straight_member(&n.id, id, a, b, section)
     }
     fn shape_surface(&mut self, n: &NodeInstance, id: BodyId) -> Result<BrepBodyV2> {
         const T: f64 = 1e-9;
@@ -1055,6 +996,7 @@ impl RotateScale {
 /// Match within each branch before assigning publication item IDs.
 enum MatchedGeometry {
     Sphere(SphereItems),
+    Beams(native_beams::BeamList),
     TreeSphere { centers: Vec<TreeBranch<Vec3>>, radius: f64, node: String },
     Move {
         node: NodeInstance,
@@ -1076,7 +1018,7 @@ impl MatchedGeometry {
             }).collect(),
             Self::Move { source, offsets, .. } => Self::matched_branches(source.as_deref(), offsets.len())?,
             Self::RotateScale { source, transform, .. } => Self::matched_branches(source.as_deref(), transform.len())?,
-            Self::Sphere(_) => return None,
+            Self::Sphere(_) | Self::Beams(_) => return None,
         };
         let mut start = 0;
         for branch in &mut branches {
@@ -1117,6 +1059,7 @@ impl MatchedGeometry {
         }
         match self {
             Self::Sphere(sphere) => sphere.len(),
+            Self::Beams(beams) => beams.len(),
             Self::TreeSphere { centers, .. } => centers.iter().map(|b| b.items.len()).sum(),
             Self::Move { source, offsets, .. } => {
                 longest([source.as_deref().map_or(1, Self::len), offsets.len()])
@@ -1141,6 +1084,7 @@ impl MatchedGeometry {
     fn body(&self, r: &mut Resolution<'_>, item: usize, id: BodyId) -> Result<BrepBodyV2> {
         match self {
             Self::Sphere(sphere) => sphere.body(item, id),
+            Self::Beams(beams) => beams.body(item, id),
             Self::TreeSphere { centers, radius, node } => {
                 let center = centers.iter().flat_map(|branch| branch.items.iter()).nth(item)
                     .ok_or_else(|| bad(node, "missing Sphere tree leaf"))?;
@@ -1186,6 +1130,7 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
     let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
     match n.kind.as_str() {
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
+        "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
         "tree.sphere" => {
             let PinValue::Vec3Tree(centers) = r.input(&n, "centers", PinType::Vec3Tree)? else {
                 return Err(bad(node, "expected Sphere centers tree"));
@@ -1276,8 +1221,11 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
     }
     let mut once = HashSet::new();
     let mut ambiguous = HashSet::new();
+    let engine = Evaluator::new(graph);
     for w in &graph.wires {
-        let key = (w.to_node.clone(), w.to_pin.clone());
+        let pin = engine.nodes.get(&w.to_node).map_or(w.to_pin.as_str(), |target|
+            super::shape_compat::canonical_pin(&target.kind, &w.to_pin));
+        let key = (w.to_node.clone(), pin.to_owned());
         if !once.insert(key.clone()) {
             ambiguous.insert(key);
         }
@@ -1287,7 +1235,7 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         geometry_path: HashSet::new(),
         operands: HashMap::new(),
         calls: 0,
-        engine: Evaluator::new(graph),
+        engine,
         visiting: HashSet::new(),
     })
 }
@@ -1414,6 +1362,7 @@ fn resolve_geometry_inner(
     }
     let body = match n.kind.as_str() {
         "tree.sphere" => return Err(bad(node_id, "Tree Spheres are an ordered output; select its complete item list")),
+        "list.beams_between" => return Err(bad(node_id, "Beams Between is an ordered output; select its complete item list")),
         "solid.revolve" => {
             let source = r
                 .shape_source(n, "curve", "curve")?
@@ -1496,12 +1445,9 @@ fn resolve_geometry_inner(
             r.dim(n, "major_radius")?,
             r.dim(n, "minor_radius")?,
         )?,
-        other => {
-            return Err(bad(
-                node_id,
-                format!("unsupported exact solid node {other}"),
-            ))
-        }
+        other => native_primitives::evaluate(r, n, body_id)?.ok_or_else(|| {
+            bad(node_id, format!("unsupported exact solid node {other}"))
+        })?,
     };
     Ok(body)
 }
@@ -2181,20 +2127,11 @@ impl Resolution<'_> {
                     let e=self.finite_scalar(n,pin)?;
                     if e>0. && e!=base{return Err(unsupported_op("blueprint_beam","unequal end sections require a certified closed loft"))}
                 }
-                let delta=Vec3::new(exact_sub(end.x,start.x)?,exact_sub(end.y,start.y)?,exact_sub(end.z,start.z)?);
-                let length=delta.length();
-                if length<=1e-9 || !length.is_finite() { return Err(bad(&n.id,"invalid or coincident beam endpoints")); }
-                let tangent=delta.normalize();
-                if tangent*length!=delta || start+delta!=end {return Err(unsupported_op("blueprint_beam","endpoints do not round-trip in the local beam frame"))}
-                let hint=if tangent.z.abs()>0.9 {Vec3::unit_x()}else{Vec3::unit_z()};
-                let side=hint.cross(tangent).normalize();let up=tangent.cross(side);
-                let frame=RigidPlacement::try_from(Plane{origin:start,x_axis:side,y_axis:up,normal:tangent}).map_err(BrepV2Error::from)?;
-                let (x,y)=(w*0.5,d*0.5);
-                if x*2.!=w || y*2.!=d { return Err(unsupported_op("blueprint_beam","half-width is not representable")); }
-                let q=[[-x,-y],[x,-y],[x,y],[-x,y]];
-                let outer=(0..4).map(|i|ProfileSegment::Line{start:q[i],end:q[(i+1)%4]}).collect();
-                let mut b=sweep_extrude::create_extrude_profile(id.clone(),&PlanarProfile{frame:Plane::xy(),outer,holes:vec![]},Vec3::new(0.,0.,length),1e-9)?;
-                b.placement=frame; b
+                native_beams::straight_member(&n.id, id.clone(), start, end,
+                    native_beams::StraightSection::Rectangle {
+                        width: w, depth: d, up: native_beams::beam_up(start, end),
+                    }
+                )?
             }
             "arch.level_stack"=>return Err(unsupported_op("blueprint_level_stack","select the list output and assign an ID to each body; concatenated meshes are not a solid")),
             "arch.extrude_profile" => {
