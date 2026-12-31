@@ -17,6 +17,8 @@ mod native_arrays;
 mod native_topology;
 #[path = "brep_v2_native_curve.rs"]
 mod native_curve;
+#[path = "brep_v2_native_curve_edit.rs"]
+mod native_curve_edit;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
@@ -129,6 +131,10 @@ struct Resolution<'g> {
     geometry_running: bool,
     geometry_pending: Option<(String,String,String)>,
     geometry_ready: HashMap<(String,String,String), BrepBodyV2>,
+    curve_running: bool,
+    curve_pending: Option<(String,String)>,
+    curve_path: HashSet<String>,
+    curve_ready: HashMap<(String,String), Option<native_curve::NativeCurves>>,
     visiting: HashSet<String>,
     numeric_ready: HashSet<String>,
     numeric_running: bool,
@@ -733,10 +739,7 @@ impl<'g> Resolution<'g> {
     }
 
     fn required_curve(&mut self, n: &NodeInstance, pin: &str) -> Result<tomo_nurbs::NurbsCurve> {
-        let c = self
-            .shape_source(n, pin, "curve")?
-            .ok_or_else(|| bad(&n.id, format!("missing exact curve on {pin}")))?;
-        self.shape_curve(&c)
+        native_curve::open_section(native_curve::single(self,n,pin)?,&n.id)
     }
 
     fn shape_sections(
@@ -744,54 +747,9 @@ impl<'g> Resolution<'g> {
         n: &NodeInstance,
         pin: &str,
     ) -> Result<Vec<tomo_nurbs::NurbsCurve>> {
-        // Iteratively traverse list_a, list_b and c0..c11 in catalog order.
-        // Bound expansion even for diamonds of empty or repeated collectors.
-        enum Item {
-            List(NodeInstance),
-            Curve(NodeInstance),
-            Leave(String),
-        }
-        let list = self
-            .shape_source(n, pin, "curves")?
-            .ok_or_else(|| bad(&n.id, format!("missing {pin}")))?;
-        let mut stack = vec![Item::List(list)];
-        let mut path = HashSet::new();
-        let mut sections = Vec::new();
-        let mut visits = 0;
-        while let Some(item) = stack.pop() {
-            visits += 1;
-            if visits > 1024 {
-                return Err(bad(&n.id, "exact section graph exceeds expansion budget"));
-            }
-            match item {
-                Item::Leave(id) => {
-                    path.remove(&id);
-                }
-                Item::Curve(c) => {
-                    if sections.len() >= 64 {
-                        return Err(bad(&n.id, "too many exact sections"));
-                    }
-                    sections.push(self.shape_curve(&c)?);
-                }
-                Item::List(l) => {
-                    if l.kind != "list.collect_curves" || !path.insert(l.id.clone()) {
-                        return Err(bad(&l.id, "unsupported or cyclic curve-list input"));
-                    }
-                    stack.push(Item::Leave(l.id.clone()));
-                    for i in (0..12).rev() {
-                        if let Some(c) = self.shape_source(&l, &format!("c{i}"), "curve")? {
-                            stack.push(Item::Curve(c));
-                        }
-                    }
-                    for p in ["list_b", "list_a"] {
-                        if let Some(source) = self.shape_source(&l, p, "curves")? {
-                            stack.push(Item::List(source));
-                        }
-                    }
-                }
-            }
-        }
-        Ok(sections)
+        let list=native_curve::optional(self,n,pin,"curves")?.ok_or_else(||bad(&n.id,format!("missing {pin}")))?;
+        if list.curves.len()>64 {return Err(bad(&n.id,"too many exact sections"));}
+        list.curves.into_iter().map(|curve|native_curve::open_section(curve,&n.id)).collect()
     }
 
     fn ruled_sections(&mut self, n: &NodeInstance, id: BodyId) -> Result<BrepBodyV2> {
@@ -808,6 +766,19 @@ impl<'g> Resolution<'g> {
                 "do not reinterpret smooth or aligned lofts as authored ruled sections",
             ));
         }
+        let mut native=Vec::new();
+        for pin in ["a","b","c","d"] {
+            if let Some(value)=native_curve::optional(self,n,pin,"curve")? {
+                native.extend(value.curves);
+            }
+        }
+        if let [a,b]=native.as_slice() {
+            if matches!(a,Curve3D::Line{..})&&matches!(b,Curve3D::Line{..}) {
+                return Ok(sweep_extrude::create_loft(id,&[
+                    native_curve::open_section(a.clone(),&n.id)?,native_curve::open_section(b.clone(),&n.id)?,
+                ],1e-9)?);
+            }
+        }
         let mut sections = Vec::new();
         for pin in ["a", "b", "c", "d"] {
             if let Some(c) = self.shape_source(n, pin, "curve")? {
@@ -818,15 +789,6 @@ impl<'g> Resolution<'g> {
             return Err(bad(&n.id,"this ruled loft needs two sections; a multi-band loft must preserve intermediate creases"));
         };
         let cap = self.input(n, "cap", PinType::Bool)?.as_bool() == Some(true);
-        let line_pair = a.kind == "curve.line" && b.kind == "curve.line";
-        if line_pair {
-            // cap applies only to closed input loops, not open lines.
-            return Ok(sweep_extrude::create_loft(
-                id,
-                &[self.shape_curve(a)?, self.shape_curve(b)?],
-                1e-9,
-            )?);
-        }
         if !cap
             || ![a, b]
                 .iter()
@@ -882,23 +844,19 @@ impl<'g> Resolution<'g> {
     // sweep is an analytic cylinder; the rectangular sweep is a prism whose
     // width & depth follow the catalog's side/up convention.
     fn straight_solid_sweep(&mut self, n: &NodeInstance, id: BodyId) -> Result<BrepBodyV2> {
-        let source = self
-            .shape_source(n, "curve", "curve")?
-            .ok_or_else(|| bad(&n.id, "missing sweep rail"))?;
-        if n.kind == "solid.pipe" {
-            if let Some(body) = native_primitives::circular_pipe(self, n, &source, &id)? {
-                return Ok(body);
-            }
+        let rail=native_curve::single(self,n,"curve")?;
+        self.sweep_rail(n,id,rail)
+    }
+    fn sweep_rail(&mut self,n:&NodeInstance,id:BodyId,rail:Curve3D)->Result<BrepBodyV2>{
+        if n.kind=="solid.pipe" {
+            if let Some(body)=native_primitives::circular_pipe(self,n,&rail,&id)?{return Ok(body);}
         }
-        if source.kind != "curve.line" {
+        let Curve3D::Line{start:a,end:b}=rail else {
             return Err(BrepV2Error::UnsupportedGeometry {
                 operation: "blueprint_solid_sweep",
                 reason: "a bent or unproven rail cannot be replaced by its chord".into(),
-            }
-            .into());
-        }
-        let a = self.point(&source, "start")?;
-        let b = self.point(&source, "end")?;
+            }.into());
+        };
         let section = if n.kind == "solid.pipe" {
             native_beams::StraightSection::Circle { radius: self.dim(n, "radius")? }
         } else {
@@ -928,11 +886,12 @@ impl<'g> Resolution<'g> {
                 }
             }
             "nurbs.sweep1" => {
-                let (rail, profile) = (
-                    self.required_curve(n, "rail")?,
-                    self.required_curve(n, "profile")?,
-                );
-                sweep_extrude::create_sweep1(id, &rail, &profile, T)?
+                let rail=native_curve::single(self,n,"rail")?;
+                let profile=self.required_curve(n,"profile")?;
+                match &rail {
+                    Curve3D::NurbsCurve{curve}=>sweep_extrude::create_sweep1(id,curve,&profile,T)?,
+                    _=>sweep_extrude::create_sweep1(id,&rail,&profile,T)?,
+                }
             }
             "nurbs.sweep2" => {
                 if number(&self.input(n, "thickness", PinType::Float)?) != Some(0.) {
@@ -1254,6 +1213,12 @@ fn matched_geometry_one(r: &mut Resolution<'_>, node: &str, port: &str) -> Resul
     match n.kind.as_str() {
         "solid.extrude" | "nurbs.extrude" =>
             Ok(native_curve::matched_extrusion(r, &n)?.map(MatchedGeometry::Produced)),
+        "solid.pipe" | "solid.sweep_rect" => {
+            let curves=native_curve::required(r,&n,"curve")?;
+            if !curves.matched{return Ok(None);}
+            let bodies=curves.curves.into_iter().enumerate().map(|(i,rail)|r.sweep_rail(&n,BodyId(format!("blueprint:sweep:{i}")),rail)).collect::<Result<Vec<_>>>()?;
+            Ok(Some(MatchedGeometry::Produced(native_arrays::Produced{bodies,branches:None})))
+        }
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
         "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
         "list.copy_to_points" | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array" =>
@@ -1386,6 +1351,10 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         geometry_running: false,
         geometry_pending: None,
         geometry_ready: HashMap::new(),
+        curve_running: false,
+        curve_pending: None,
+        curve_path: HashSet::new(),
+        curve_ready: HashMap::new(),
         engine,
         visiting: HashSet::new(),
         numeric_ready: HashSet::new(),
