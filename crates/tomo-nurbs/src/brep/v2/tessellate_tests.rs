@@ -703,3 +703,84 @@ fn long_display_certificate_checks_rotated_rings_and_real_invalid_boundaries() {
         assert!(check_drawn_region(&invalid, Plane::xy(), Orientation::Forward, 0.05).is_err());
     }
 }
+
+
+fn diamond_trim_patch(scale: f64, curvature: f64) -> BrepBodyV2 {
+    use crate::{ControlPoint, NurbsSurface};
+    let controls = (0..2)
+        .flat_map(|i| {
+            (0..3).map(move |j| {
+                ControlPoint::new(
+                    Vec3::new(
+                        10. + scale * i as f64,
+                        10. + scale * j as f64 / 2.,
+                        1. + if j == 2 { curvature } else { 0. },
+                    ),
+                    1.,
+                )
+            })
+        })
+        .collect();
+    let surface = NurbsSurface::new(
+        1,
+        2,
+        vec![0., 0., 1., 1.],
+        vec![0., 0., 0., 1., 1., 1.],
+        2,
+        3,
+        controls,
+    )
+    .unwrap();
+    let domain = ParameterRange { min: 0., max: 1. };
+    let face = Face {
+        id: FaceId("trimmed-diamond".into()),
+        surface: Surface3D::NurbsSurface { surface: surface.clone() },
+        domain: SurfaceDomain { u: domain, v: domain },
+        orientation: Orientation::Forward,
+        outer_loop: None,
+        inner_loops: vec![],
+    };
+    super::super::surface_trim::sheet(
+        BodyId("raster-diamond".into()),
+        RigidPlacement::try_from(Plane::xy()).unwrap(),
+        &surface,
+        &[vec![[0.2, 0.5 + 1e-10], [0.5, 0.2], [0.8, 0.5], [0.5, 0.8]]],
+        &face,
+    )
+    .unwrap()
+}
+
+#[test]
+fn trimmed_patch_grid_sliver_keeps_native_diamond_and_valid_display() {
+    let b = diamond_trim_patch(4., 1.);
+    let tol = 0.04;
+    let original = serde_json::to_vec(&b).unwrap();
+    let Surface3D::NurbsSurface { surface } = &b.faces[0].surface else {
+        unreachable!()
+    };
+    let (_, _, _, vs) = spline_grid_plan(surface, tol).unwrap();
+    assert!(vs.contains(&0.5), "the exact lattice crosses the near trim corner");
+    let display = tessellate(&b, tol).unwrap();
+    check_draw_triangles(&display.mesh).unwrap();
+    assert!(display.mesh.triangle_count() >= 8);
+    assert_eq!(display.mesh.triangle_count(), display.triangle_face_ids.len());
+    assert!(display.triangle_face_ids.iter().all(|id| id == &b.faces[0].id));
+    for e in &b.edges {
+        assert!(display.edge_segment_ids.contains(&e.id));
+    }
+    assert_eq!(original, serde_json::to_vec(&b).unwrap());
+    // The diamond covers roughly 2.88 square metres in XY; the display
+    // clipping may coalesce only subpixel corners, never omit its face.
+    let area: f64 = display.mesh.indices.chunks_exact(3).map(|tri| {
+        let [a,c,d] = [tri[0],tri[1],tri[2]].map(|i|Vec3::from_f32(display.mesh.positions[i as usize]));
+        (c-a).cross(d-a).z * 0.5
+    }).sum();
+    assert!((area - 2.88).abs() < 1e-4, "XY area {area}");
+}
+
+#[test]
+fn trimmed_patch_refuses_an_entire_unrepresentable_face() {
+    let b = diamond_trim_patch(1e-7, 0.);
+    let error = trimmed_patch_display(&b, 0.04).unwrap_err();
+    assert!(error.to_string().contains("trimmed face collapsed at f32 display precision"), "{error}");
+}
