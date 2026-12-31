@@ -21,7 +21,8 @@ use tomo_nurbs::{
     io_3dm_v2::{MAX_NATIVE_3DM_DOCUMENT_BYTES, import_native_3dm_document_at},
 };
 
-const USAGE: &str = "kernel place-asset <manifest.json> --checkpoint-in TARGET.json --expect-revision N --checkpoint-out NEW.json";
+const USAGE: &str = "kernel place-asset <manifest.json> --checkpoint-in TARGET.json --expect-revision N --checkpoint-out NEW.json\n\
+  Manifest: {\"schema\":\"tomo.cli.native-asset-placement/1\",\"source\":\"asset.3dm\",\"name\":\"Asset\",\"base_m\":[0,0,0],\"placements\":[{\"name\":\"A\",\"position_m\":[2,3,0],\"rotation_z_deg\":0,\"scale\":1}]}";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -158,6 +159,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         std::str::from_utf8(&target_bytes).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    drop(target_bytes);
     if target.revision() != expected {
         return Err("asset target revision mismatch".into());
     }
@@ -165,6 +167,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     // Existing exchange scope preserves exact SI geometry and resource/owner
     // closure while reframing only native display units and instance metadata.
     let mut staged = export_scope(&source, None, Some(unit)).map_err(|e| e.to_string())?;
+    drop(source);
     let graph = staged
         .document_graph()
         .ok_or("asset source lacks native document graph")?;
@@ -381,7 +384,7 @@ mod tests {
         let parent_cp = parent.export_checkpoint_json().unwrap();
         fs::write(&target_path, &parent_cp).unwrap();
         fs::write(&manifest,serde_json::to_vec(&json!({"schema":"tomo.cli.native-asset-placement/1","source":"lamp.3dm","name":"Site lamp",
-            "base_m":[0.,0.,0.],"placements":[{"name":"A","position_m":[2.,2.,0.2]}, {"name":"B","position_m":[8.,2.,0.2],"rotation_z_deg":90.}, {"name":"C","position_m":[2.,8.,0.2],"rotation_z_deg":180.}]})).unwrap()).unwrap();
+            "base_m":[0.,0.,0.],"placements":[{"name":"A","position_m":[2.,2.,0.2]}, {"name":"B","position_m":[8.,2.,0.2],"rotation_z_deg":90.}, {"name":"C","position_m":[2.,8.,0.2],"rotation_z_deg":37.,"scale":0.5}]})).unwrap()).unwrap();
         let run_args = vec![
             manifest.display().to_string(),
             "--checkpoint-in".into(),
@@ -432,19 +435,30 @@ mod tests {
         for (axis, length) in [1., 0.5, 3.].iter().enumerate() {
             assert!((bounds.max[axis] - bounds.min[axis] - length).abs() < 1e-8);
         }
+        let (s, c) = 37_f64.to_radians().sin_cos();
         let expected = [
             [[2., 2., 0.2], [3., 2.5, 3.2]],
             [[7.5, 2., 0.2], [8., 3., 3.2]],
-            [[1., 7.5, 0.2], [2., 8., 3.2]],
+            [
+                [2. - 0.25 * s, 8., 0.2],
+                [2. + 0.5 * c, 8. + 0.5 * s + 0.25 * c, 1.7],
+            ],
         ];
         for (instance, want) in after.instances.iter().zip(expected) {
             assert_eq!(instance.definition, after.definitions[0].id);
             let leaves = cold
-                .resolve_document_occurrence_leaves(&instance.id, 8)
+                .resolve_document_occurrence_factors(&instance.id, 8)
                 .unwrap();
             assert_eq!(leaves.len(), 1);
             assert_eq!(leaves[0].object_id, member.id);
-            let m = leaves[0].geometry_to_world;
+            // entity_bounds already includes the source body's native frame.
+            // Keep the actual occurrence matrix as a factor; do not require a
+            // rounded flattened affine product for a legitimate placement.
+            assert_eq!(
+                leaves[0].instance_metre_transforms,
+                vec![instance.metre_transform]
+            );
+            let m = leaves[0].instance_metre_transforms[0];
             let mut lo = [f64::INFINITY; 3];
             let mut hi = [f64::NEG_INFINITY; 3];
             for i in 0..8 {
