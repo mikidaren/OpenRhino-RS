@@ -7,6 +7,8 @@ mod field;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod emission;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod packed_stream;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod glass;
 #[cfg(any(test, target_arch = "wasm32"))]
 const SHADER: &str = include_str!("scene.wgsl");
