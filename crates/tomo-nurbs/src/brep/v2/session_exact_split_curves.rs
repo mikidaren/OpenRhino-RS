@@ -12,7 +12,7 @@ pub(in crate::brep::v2::session) use extend::extend_analytic;
 
 #[path = "session_exact_linear_target.rs"]
 mod linear_target;
-pub(in crate::brep::v2::session) use linear_target::{ordinary_closed_linear, trim_closed_linear};
+pub(in crate::brep::v2::session) use linear_target::{ordinary_closed_linear, trim_closed_linear, trim_spatial_line};
 
 pub(in crate::brep::v2::session) fn split_curves(
     source: &Curve3D,

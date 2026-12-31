@@ -1266,3 +1266,125 @@ fn graph_bound_weighted_line_chain_through_point_uses_the_tilted_source_plane() 
     assert_eq!(curve(&cold, "source"), original);
     assert_eq!(cold.document_graph(), Some(&staged_graph));
 }
+
+#[test]
+fn spatial_straight_trim_uses_the_source_parameter_not_the_cursor_chart() {
+    let origin = p(2., -3., 4.);
+    let tilted = KernelLocalPlaneV2 {
+        origin, x_axis: p(0.6, 0.8, 0.), y_axis: p(0., 0., 1.), normal: p(0.8, -0.6, 0.),
+    };
+    let front = KernelLocalPlaneV2 {
+        origin: p(0., 0., 0.), x_axis: p(1., 0., 0.), y_axis: p(0., 0., 1.), normal: p(0., -1., 0.),
+    };
+    for (frame, axis, cutter, uv) in [
+        (xy(), p(0., 0., 1.), p(0., 1., 0.), [0., 0.]),
+        (tilted, p(3., 4., 0.), p(0., 0., 1.), [5., 0.]),
+        // A world-XY edit must remain legal when the active view is Front.
+        (front, p(1., 0., 0.), p(0., 1., 0.), [3., 4.]),
+    ] {
+        let a = origin - axis * 8.;
+        let b = origin + axis * 8.;
+        let cut_a = origin - cutter;
+        let cut_b = origin + cutter;
+        for positive in [false, true] {
+            let click = if positive { origin + axis * 4. } else { origin - axis * 4. };
+            let expected = if positive {
+                Curve3D::Line { start: a, end: origin }
+            } else {
+                Curve3D::Line { start: origin, end: b }
+            };
+            let mut s = create(vec![line("source", a, b), line("knife", cut_a, cut_b)]);
+            let before = s.revision();
+            let edit = json!({"operation":"trim_picked","chart":frame,"curve":"source","cutters":["knife"],
+                 "pick":uv,"world_picks":[click],"output_prefix":"spatial"});
+            picked(&mut s, edit).unwrap();
+            assert_eq!(s.revision(), before + 1);
+            assert_eq!(curve(&s, "source"), expected);
+            assert_eq!(curve(&s, "knife"), Curve3D::Line { start: cut_a, end: cut_b });
+            let saved = s.export_checkpoint_json().unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json("spatial-cold", &saved).unwrap();
+            assert_eq!(curve(&cold, "source"), expected);
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(curve(&cold, "source"), Curve3D::Line { start: a, end: b });
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(curve(&cold, "source"), expected);
+        }
+    }
+}
+
+#[test]
+fn spatial_straight_trim_isolates_finite_contacts_and_deduplicates_the_same_station() {
+    let rail = |z| p(0., 0., z);
+    let mut s = create(vec![
+        line("source", rail(-8.), rail(8.)),
+        line("low", p(-4., 0., -2.), p(4., 0., -2.)),
+        line("low-again", p(0., -4., -2.), p(0., 4., -2.)),
+        line("high", p(0., -4., 4.), p(0., 4., 4.)),
+        line("skew", p(-4., 0.5, 1.), p(4., 0.5, 1.)),
+        line("past", p(1., 0., 5.), p(4., 0., 5.)),
+    ]);
+    let edit = |cutters: &[&str], click: Vec3| json!({"operation":"trim_picked","chart":xy(),
+        "curve":"source","cutters":cutters,"pick":[0.,0.],"world_picks":[click],"output_prefix":"spatial"});
+    let before = s.export_checkpoint_json().unwrap();
+    for bad in [edit(&["skew","past"], rail(1.)), edit(&["low","high"], rail(-2.))] {
+        assert!(picked(&mut s, bad).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+    picked(&mut s, edit(&["high","skew","low","past","low-again"], rail(1.))).unwrap();
+    assert_eq!(curve(&s, "source"), Curve3D::Line { start: rail(-8.), end: rail(-2.) });
+    assert_eq!(curve(&s, "spatial:1"), Curve3D::Line { start: rail(4.), end: rail(8.) });
+}
+
+#[test]
+fn spatial_straight_trim_legacy_uv_only_needs_unique_projected_source_parameter() {
+    let a = p(-6., 0., 2.);
+    let b = p(6., 0., 2.);
+    let mut s = create(vec![
+        line("source", a, b),
+        line("knife", p(0., 0., -2.), p(0., 0., 6.)),
+    ]);
+    picked(&mut s, json!({"operation":"trim_picked","chart":xy(),"curve":"source",
+        "cutters":["knife"],"pick":[3.,0.],"output_prefix":"spatial"})).unwrap();
+    assert_eq!(curve(&s, "source"), Curve3D::Line { start: a, end: p(0., 0., 2.) });
+}
+
+#[test]
+fn spatial_straight_trim_all_picks_share_one_edit_and_keep_only_unpicked_intervals() {
+    let z = |q| p(0., 0., q);
+    for reverse in [false, true] {
+        let (a,b) = if reverse { (z(8.),z(-8.)) } else { (z(-8.),z(8.)) };
+        let (kept_start,kept_end) = if reverse { (z(4.),z(-2.)) } else { (z(-2.),z(4.)) };
+        let knife0 = (p(-4., 0., -2.), p(4., 0., -2.));
+        let knife1 = (p(0., -4., 4.), p(0., 4., 4.));
+        let mut s = create(vec![line("rail", a, b), line("low", knife0.0, knife0.1), line("high", knife1.0, knife1.1)]);
+        let revision = s.revision();
+        let edit = |points: &[Vec3], extra: &[[f64;2]]| json!({
+            "operation":"trim_picked","chart":xy(),"curve":"rail","cutters":["high","low"],
+            "pick":[0.,0.],"additional_picks":extra,"world_picks":points,"output_prefix":"trim"
+        });
+        picked(&mut s, edit(&[z(-5.),z(6.),z(-5.)], &[[0.,0.],[0.,0.]])).unwrap();
+        assert_eq!(s.revision(), revision + 1);
+        assert_eq!(curve(&s,"rail"), Curve3D::Line { start: kept_start, end: kept_end });
+        assert!(s.entity(&id("trim:1")).is_none());
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(curve(&s,"rail"), Curve3D::Line { start: a, end: b });
+        let before = s.export_checkpoint_json().unwrap();
+        for (bad,reason) in [
+            (edit(&[z(-5.),z(-2.)], &[[0.,0.]]), "ambiguous pick at split node"),
+            (edit(&[z(-5.),z(9.)], &[[0.,0.]]), "pick outside the trimmed source"),
+            (edit(&[z(-5.)], &[[0.,0.]]), "expected one world point per trim pick"),
+        ] {
+            let error = picked(&mut s,bad).unwrap_err().to_string();
+            assert!(error.contains(reason), "{error}");
+            assert_eq!(s.export_checkpoint_json().unwrap(), before);
+        }
+        let revision = s.revision();
+        picked(&mut s, edit(&[z(-5.),z(1.),z(6.)], &[[0.,0.],[0.,0.]])).unwrap();
+        assert_eq!(s.revision(), revision+1);
+        assert!(s.entity(&id("rail")).is_none());
+        assert_eq!(curve(&s,"low"), Curve3D::Line { start: knife0.0, end: knife0.1 });
+        assert_eq!(curve(&s,"high"), Curve3D::Line { start: knife1.0, end: knife1.1 });
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(curve(&s,"rail"), Curve3D::Line { start: a, end: b });
+    }
+}

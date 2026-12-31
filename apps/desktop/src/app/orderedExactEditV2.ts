@@ -92,6 +92,13 @@ function worldCurvePoints(cache:KernelCurveRenderCacheV2):Pt[]{
   const o=tuple(origin),x=tuple(x_axis),y=tuple(y_axis),n=tuple(normal);
   return cache.positions.map(([u,v,w])=>add(o,add(mul(x,u),add(mul(y,v),mul(n,w)))));
 }
+function lineTrimNeedsWorld(cache:KernelCurveRenderCacheV2,frame:KernelDisplayPlacementV2):boolean{
+  const cardinal=(axis:XYZ)=>[axis.x,axis.y,axis.z].filter(value=>value!==0).length===1&&
+    Math.max(Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z))===1;
+  if(!cardinal(frame.x_axis)||!cardinal(frame.y_axis))return true;
+  const normal=tuple(frame.normal),origin=tuple(frame.origin);
+  return worldCurvePoints(cache).some(point=>dot(sub(point,origin),normal)!==0);
+}
 function buildOffsetGuide(s:Draft,cache:KernelCurveRenderCacheV2|undefined,pointer:Pt):InteractivePreview|null{
   if(!cache||cache.positions.length<2)return null;
   const points=worldCurvePoints(cache);
@@ -338,11 +345,13 @@ export function createOrderedExactEditV2(p:Ports){
       else if(![row.world,...row.extra].some(p=>samePoint(p,hover.world)))row.extra.push(hover.world);
     }
     return {type:"curve_edit",edits:picks.map(({hit,world,extra},i)=>{
-      const kind=p.resolveCurve?.(hit.id)?.representation;
+      const source=p.resolveCurve?.(hit.id),kind=source?.representation;
+      const worldTrim=trim&&(kind==="conic_polyline"||kind==="nurbs_polyline"||
+        (source?.representation==="line"&&lineTrimNeedsWorld(source,s.frame)));
       return {
         operation:trim?"trim_picked":"extend_picked",curve:hit.id,cutters:s.first.map(h=>h.id),chart:s.frame,pick:uv(world,s.frame),
         ...(trim?{output_prefix:s.prefix+":"+i,...(extra.length?{additional_picks:extra.map(p=>uv(p,s.frame))}:{}),
-          ...(kind==="conic_polyline"||kind==="nurbs_polyline"?{world_picks:[world,...extra]}:{})}:
+          ...(worldTrim?{world_picks:[world,...extra]}:{})}:
           kind==="line"||kind==="conic_polyline"?{world_pick:world}:{}),
       };
     })};

@@ -544,7 +544,7 @@ impl Staged<'_> {
             return Err(invalid("expected one world point per trim pick"));
         }
         valid_id(&prefix.0, "trim output prefix")?;
-        use super::super::replacement::{ordinary_closed_linear, trim_analytic, trim_closed_linear};
+        use super::super::replacement::{ordinary_closed_linear, trim_analytic, trim_closed_linear, trim_spatial_line};
         let linked = self.pick_row(&id)?.cloned();
         for cutter in &cutters {
             self.pick_row(cutter)?;
@@ -555,6 +555,10 @@ impl Staged<'_> {
             Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
                 if closed_linear.is_some()
                     || matches!(source, Curve3D::Arc { .. } | Curve3D::Circle { .. })
+                    || matches!(source, Curve3D::Line { .. }) && Chart::new(frame).and_then(|chart| {
+                        self.primitive_pick_source(&id, &chart)?;
+                        self.chain(&cutters, &chart)
+                    }).is_err()
                     || matches!(source, Curve3D::NurbsCurve { curve } if curve.degree > 1 && !world_picks.is_empty()) =>
             {
                 if !(1..=LIMIT).contains(&cutters.len()) || cutters.iter().collect::<BTreeSet<_>>().len() != cutters.len() {
@@ -563,6 +567,8 @@ impl Staged<'_> {
                 let knives = cutters.iter().map(|c| self.source(c)).collect::<Result<Vec<_>>>()?;
                 if let Some(polyline) = closed_linear {
                     (trim_closed_linear(polyline, &knives, frame, &picks, &world_picks)?, true)
+                } else if matches!(source, Curve3D::Line { .. }) {
+                    (trim_spatial_line(source, &knives, frame, &picks, &world_picks)?, false)
                 } else if let Curve3D::NurbsCurve { curve } = source {
                     (super::super::session_exact_replace::trim_nurbs_with_lines(curve, &knives, &world_picks)?, false)
                 } else {
