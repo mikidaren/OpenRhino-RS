@@ -748,7 +748,6 @@ impl<'g> Resolution<'g> {
         pin: &str,
     ) -> Result<Vec<tomo_nurbs::NurbsCurve>> {
         let list=native_curve::optional(self,n,pin,"curves")?.ok_or_else(||bad(&n.id,format!("missing {pin}")))?;
-        if list.curves.len()>64 {return Err(bad(&n.id,"too many exact sections"));}
         list.curves.into_iter().map(|curve|native_curve::open_section(curve,&n.id)).collect()
     }
 
@@ -2513,6 +2512,99 @@ mod tests {
         BodyId(s.into())
     }
 
+
+    fn section_line(name: &str, y: f64) -> NodeInstance {
+        node(name, "curve.line", &[
+            ("start", PinValue::Vec3(Vec3::new(0., y, 0.))),
+            ("end", PinValue::Vec3(Vec3::new(6., y, 0.))),
+        ])
+    }
+
+    #[test]
+    fn exact_sections_sixty_five_match_native_loft() {
+        let mut g = graph(vec![node("roof", "nurbs.loft", &[])], vec![]);
+        let mut native_sections = Vec::new();
+        for i in 0..65 {
+            let c = format!("curve-{i}");
+            let l = format!("list-{i}");
+            g.nodes.push(section_line(&c, i as f64));
+            native_sections.push(tomo_nurbs::NurbsCurve::line(
+                Vec3::new(0., i as f64, 0.), Vec3::new(6., i as f64, 0.),
+            ));
+            g.nodes.push(node(&l, "list.collect_curves", &[]));
+            if i > 0 {
+                g.wires.push(wire(&format!("list-{}", i-1), "curves", &l, "list_a"));
+            }
+            g.wires.push(wire(&c, "curve", &l, "c0"));
+        }
+        g.wires.push(wire("list-64", "curves", "roof", "curves"));
+        for chord in [false, true] {
+            g.nodes[0].params.insert("chord_length".into(), PinValue::Bool(chord));
+            let expected = if chord {
+                sweep_extrude::create_loft_chord_length(id("roof"), &native_sections, 1e-9)
+            } else {
+                sweep_extrude::create_loft(id("roof"), &native_sections, 1e-9)
+            }.unwrap();
+            let actual = evaluate_exact_node(&g, "roof", id("roof")).unwrap();
+            validate::validate(&actual, 1e-9).unwrap();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn exact_sections_deep_empty_diamond_preserves_loft_and_real_cycles() {
+        let mut g = graph(vec![
+            node("roof", "nurbs.loft", &[]), section_line("a", 0.), section_line("b", 1.),
+        ], vec![]);
+        for i in 0..1100 {
+            let l = format!("empty-{i}");
+            g.nodes.push(node(&l, "list.collect_curves", &[]));
+            if i > 0 {
+                let prev = format!("empty-{}", i-1);
+                for pin in ["list_a", "list_b"] {
+                    g.wires.push(wire(&prev, "curves", &l, pin));
+                }
+            }
+        }
+        g.nodes.push(node("sections", "list.collect_curves", &[]));
+        g.wires.extend([
+            wire("empty-1099", "curves", "sections", "list_a"),
+            wire("a", "curve", "sections", "c0"),
+            wire("b", "curve", "sections", "c11"),
+            wire("sections", "curves", "roof", "curves"),
+        ]);
+        let actual = evaluate_exact_node(&g, "roof", id("roof")).unwrap();
+        let expected = sweep_extrude::create_loft(id("roof"), &[
+            tomo_nurbs::NurbsCurve::line(Vec3::new(0.,0.,0.), Vec3::new(6.,0.,0.)),
+            tomo_nurbs::NurbsCurve::line(Vec3::new(0.,1.,0.), Vec3::new(6.,1.,0.)),
+        ],1e-9).unwrap();
+        assert_eq!(actual, expected);
+        g.wires.push(wire("empty-1099", "curves", "empty-0", "list_a"));
+        let error = evaluate_exact_node(&g, "roof", id("roof")).unwrap_err();
+        assert!(error.to_string().contains("cyclic native curve graph"), "{error}");
+    }
+
+    #[test]
+    fn exact_sections_shared_nonempty_list_keeps_each_ordered_occurrence() {
+        let g = graph(vec![
+            node("roof", "nurbs.loft", &[]), section_line("a", 0.),
+            section_line("b", 1.), section_line("c", 2.),
+            node("shared", "list.collect_curves", &[]),
+            node("sections", "list.collect_curves", &[]),
+        ], vec![
+            wire("b", "curve", "shared", "c11"), wire("a", "curve", "shared", "c2"),
+            wire("shared", "curves", "sections", "list_b"),
+            wire("shared", "curves", "sections", "list_a"),
+            wire("c", "curve", "sections", "c0"),
+            wire("sections", "curves", "roof", "curves"),
+        ]);
+        let mut r = resolution(&g).unwrap();
+        let actual = r.shape_sections(&g.nodes[0], "curves").unwrap();
+        let expected: Vec<_> = [0., 1., 0., 1., 2.].into_iter().map(|y|
+            tomo_nurbs::NurbsCurve::line(Vec3::new(0.,y,0.), Vec3::new(6.,y,0.))
+        ).collect();
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn exact_long_numeric_and_geometry_dag_is_stack_safe_and_bakes_one_edit() {
