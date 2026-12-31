@@ -209,3 +209,28 @@ it("never offers a selected native tile to the occlusion proof while its actual 
   expect(sourceIds.every(id=>display.group.children.some(root=>root.children.some(child=>child.uuid===id)))).toBe(true);
   display.dispose();
 });
+
+
+it("materializes only camera-visible native tiles without shadows, reveals new tiles on the first draw, and restores the full caster batch",()=>{
+  const view=frame(10_000),display=new KernelReadDisplay();display.sync(undefined,view);
+  const roots=display.group.children,source=display.renderSurface("body-0")!,sourceGeometry=source.geometry;
+  const camera=new THREE.OrthographicCamera(-4,4,4,-4,.1,40);
+  const move=(x:number,z:number)=>{camera.position.set(x,-10,z);camera.lookAt(x,0,z);camera.updateMatrixWorld(true);};
+  const capture=(demand?:THREE.Camera)=>display.renderBodies(()=>meshes(display.group),undefined,undefined,demand);
+  move(1_000_000,6);
+  const first=capture(camera),ids=(rows:THREE.Mesh[])=>rows.flatMap(o=>o.userData.exactBodyBatchSources as string[]);
+  expect(first.length).toBeGreaterThan(0);expect(ids(first)).toContain(source.uuid);
+  expect(first.length).toBeLessThan(50);
+  expect(display.group.children).toBe(roots);
+  const transform=vi.spyOn(THREE.Box3.prototype,"applyMatrix4");
+  try {expect(capture(camera)).toEqual(first);expect(transform.mock.calls.length).toBe(0);}
+  finally{transform.mockRestore();} // stationary view does not retest thousands of tile bounds
+  const target=display.renderSurface("body-9950")!;
+  move(1_000_000,597);
+  const next=capture(camera);expect(ids(next)).toContain(target.uuid);expect(next.length).toBeGreaterThan(first.length);
+  expect(next.filter(o=>first.includes(o))).toEqual(first);
+  expect(display.group.children).toBe(roots);expect(source.geometry).toBe(sourceGeometry);
+  const all=capture();expect(new Set(ids(all))).toEqual(new Set(roots.map(r=>r.children[0].uuid)));
+  expect(all.every(o=>o.castShadow)).toBe(true);expect(display.group.children).toBe(roots);
+  display.dispose();
+});

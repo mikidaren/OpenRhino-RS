@@ -4,7 +4,7 @@ import {nativeLodMemberRadiusV2,type NativeLodPairV2} from "./nativeDisplayLodV2
 type Resident=Readonly<{root:T.Group;surface:T.Mesh;wire:T.LineSegments}>;
 type Row={resident:Resident;matrix:T.Matrix4;faces:T.BufferGeometry;edges:T.BufferGeometry};
 type Tile={origin:T.Vector3;fill:T.MeshStandardMaterial;wire:T.LineBasicMaterial;rows:Row[];bytes:number};
-type Prepared={tile:Tile;objects:[T.Mesh,T.LineSegments]|undefined;maxMemberRadius:number};
+type Prepared={tile:Tile;objects:[T.Mesh,T.LineSegments]|undefined;maxMemberRadius:number;bound?:T.Box3;attempted:boolean};
 const TILE=16;
 const MIN_BODIES=128;
 const BUDGET=64*1024*1024;
@@ -75,6 +75,36 @@ function proxies({rows,origin,fill,wire}:Tile):Prepared["objects"]{
   for(const object of [mesh,line]){object.position.copy(origin);object.raycast=()=>{};}
   return [mesh,line];
 }
+/** Bounds of the real original fill and wire, in the display root frame.
+ * Box corners transform conservatively even for nonuniform placement. */
+function tileBound(tile:Tile):T.Box3|undefined {
+  const result=new T.Box3(),box=new T.Box3();
+  for(const row of tile.rows)for(const geometry of [row.faces,row.edges]){
+    if(!geometry.boundingBox)geometry.computeBoundingBox();
+    if(!geometry.boundingBox||geometry.boundingBox.isEmpty())return;
+    result.union(box.copy(geometry.boundingBox).applyMatrix4(row.matrix));
+  }
+  return finiteBox(result)?result:undefined;
+}
+function finiteBox({min,max}:T.Box3){return min.x<=max.x&&min.y<=max.y&&min.z<=max.z&&
+  Number.isFinite(min.x)&&Number.isFinite(min.y)&&Number.isFinite(min.z)&&Number.isFinite(max.x)&&Number.isFinite(max.y)&&Number.isFinite(max.z);}
+function demandFrustum(camera:T.Camera|undefined,group:T.Group):T.Frustum|undefined{
+  if(!(camera instanceof T.OrthographicCamera||camera instanceof T.PerspectiveCamera))return;
+  camera.updateWorldMatrix(true,false);group.updateWorldMatrix(true,false);
+  const m=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+  if(!m.elements.every(Number.isFinite)||!group.matrixWorld.elements.every(Number.isFinite))return;
+  const frustum=new T.Frustum().setFromProjectionMatrix(m,camera.coordinateSystem);
+  return frustum.planes.every(p=>Number.isFinite(p.constant)&&p.normal.toArray().every(Number.isFinite))?frustum:undefined;
+}
+function outsideView(bound:T.Box3|undefined,frustum:T.Frustum,world:T.Matrix4,scratch:T.Box3){
+  if(!bound||!finiteBox(scratch.copy(bound).applyMatrix4(world)))return false;
+  // Account for tile float32 conversion, as well as world scale. Unknown or
+  // intersecting bounds are materialized before drawing, never blanked.
+  const {min,max}=scratch;const extent=Math.max(1,Math.abs(min.x),Math.abs(min.y),Math.abs(min.z),Math.abs(max.x),Math.abs(max.y),Math.abs(max.z));
+  scratch.expandByScalar(Math.max(MAX_DRIFT*2,extent*2**-21));
+  return !frustum.intersectsBox(scratch);
+}
+
 function sameRows(a:Tile,b:Tile){
   return a.rows.length===b.rows.length&&a.rows.every((r,i)=>{
     const s=b.rows[i];return r.resident===s.resident&&r.faces===s.faces&&r.edges===s.edges&&r.matrix.equals(s.matrix);
@@ -87,6 +117,8 @@ function sameRows(a:Tile,b:Tile){
  * Reconcile affected tiles on native read changes, not on camera movement. */
 export class ExactCadBodyBatch {
   #dirty=true;
+  #deferred:Prepared[]=[];
+  #demandPose?:{projection:T.Matrix4;inverse:T.Matrix4;world:T.Matrix4;coordinateSystem:number};
   #prepared=new Map<string,Prepared>();
   #replaced=new Set<T.Object3D>();
   #drawObjects:T.Object3D[]=[];
@@ -105,10 +137,10 @@ export class ExactCadBodyBatch {
   }
   dispose(){
     for(const item of this.#prepared.values())this.#dispose(item);
-    this.#prepared.clear();this.#replaced.clear();this.#drawObjects=[];this.#tilePairs=[];this.#lodPairs=[];
+    this.#prepared.clear();this.#deferred=[];this.#demandPose=undefined;this.#replaced.clear();this.#drawObjects=[];this.#tilePairs=[];this.#lodPairs=[];
     this.#drawChildren=new WeakMap();this.#dirty=true;
   }
-  #prepare(residents:ReadonlyMap<string,Resident>){
+  #prepare(residents:ReadonlyMap<string,Resident>,frustum?:T.Frustum){
     if(residents.size<MIN_BODIES){
       this.dispose();this.#collectLodPairs(residents);this.#dirty=false;return;
     }
@@ -126,25 +158,54 @@ export class ExactCadBodyBatch {
       if(!tile)buckets.set(key,tile={origin,fill,wire,rows:[],bytes:0});
       tile.rows.push(row);tile.bytes+=bytes;
     }
-    const next=new Map<string,Prepared>();
-    const replaced=new Set<T.Object3D>(),drawObjects:T.Object3D[]=[];
-    let used=0;
+    const next=new Map<string,Prepared>(),deferred:Prepared[]=[];
+    const scratch=new T.Box3();let used=0;
     for(const [id,tile] of buckets){
       if(tile.rows.length<2||used+tile.bytes>BUDGET)continue;
       const before=this.#prepared.get(id);
-      const item=before&&sameRows(before.tile,tile)?before:{tile,objects:proxies(tile),
+      const item=before&&sameRows(before.tile,tile)?before:{tile,objects:undefined,attempted:false,bound:frustum?tileBound(tile):undefined,
         maxMemberRadius:tile.rows.reduce((r,row)=>Math.max(r,nativeLodMemberRadiusV2(row.faces,row.edges)*row.matrix.getMaxScaleOnAxis()),0)};
+      if(!item.attempted){
+        if(frustum&&outsideView(item.bound,frustum,this.group.matrixWorld,scratch))deferred.push(item);
+        else {item.objects=proxies(tile);item.attempted=true;}
+      }
       next.set(id,item);
-      if(!item.objects)continue;
-      used+=tile.bytes;
-      for(const obj of item.objects){obj.parent=this.group;drawObjects.push(obj);}
-      for(const {resident} of tile.rows)replaced.add(resident.root);
+      // Preserve the existing allocation ceiling, including reserved deferred tiles.
+      // A bad visible proxy keeps its exact original resident instead.
+      if(!item.attempted||item.objects)used+=tile.bytes;
     }
     for(const [id,item] of this.#prepared)if(next.get(id)!==item)this.#dispose(item);
-    this.#prepared=next;this.#replaced=replaced;this.#drawObjects=drawObjects;
-    this.#tilePairs=Array.from(next.values()).flatMap(item=>item.objects?[{surface:item.objects[0],wire:item.objects[1],maxMemberRadius:item.maxMemberRadius}]:[]);
-    this.#collectLodPairs(residents);
-    this.#drawChildren=new WeakMap();this.#dirty=false;
+    this.#prepared=next;this.#deferred=deferred;
+    this.#collectDrawObjects(residents);this.#dirty=false;
+  }
+  #changedDemandPose(camera:T.Camera){
+    const pose=this.#demandPose;
+    if(pose&&pose.coordinateSystem===camera.coordinateSystem&&pose.projection.equals(camera.projectionMatrix)&&
+      pose.inverse.equals(camera.matrixWorldInverse)&&pose.world.equals(this.group.matrixWorld))return false;
+    this.#demandPose={projection:camera.projectionMatrix.clone(),inverse:camera.matrixWorldInverse.clone(),
+      world:this.group.matrixWorld.clone(),coordinateSystem:camera.coordinateSystem};
+    return true;
+  }
+  #reveal(residents:ReadonlyMap<string,Resident>,frustum:T.Frustum){
+    if(!this.#deferred.length)return;
+    const scratch=new T.Box3(),remaining:Prepared[]=[];
+    for(const item of this.#deferred){
+      if(outsideView(item.bound,frustum,this.group.matrixWorld,scratch)){remaining.push(item);continue;}
+      item.objects=proxies(item.tile);item.attempted=true;
+    }
+    if(remaining.length===this.#deferred.length)return;
+    this.#deferred=remaining;this.#collectDrawObjects(residents);
+  }
+  #collectDrawObjects(residents:ReadonlyMap<string,Resident>){
+    const replaced=new Set<T.Object3D>(),drawObjects:T.Object3D[]=[];
+    for(const item of this.#prepared.values()){
+      if(item.attempted&&!item.objects)continue;
+      for(const {resident} of item.tile.rows)replaced.add(resident.root);
+      for(const obj of item.objects??[]){obj.parent=this.group;drawObjects.push(obj);}
+    }
+    this.#replaced=replaced;this.#drawObjects=drawObjects;
+    this.#tilePairs=Array.from(this.#prepared.values()).flatMap(item=>item.objects?[{surface:item.objects[0],wire:item.objects[1],maxMemberRadius:item.maxMemberRadius}]:[]);
+    this.#collectLodPairs(residents);this.#drawChildren=new WeakMap();
   }
   #collectLodPairs(residents:ReadonlyMap<string,Resident>){
     this.#lodPairs=[...this.#tilePairs];
@@ -155,9 +216,15 @@ export class ExactCadBodyBatch {
         this.#lodPairs.push({surface:row.surface,wire:row.wire});
     }
   }
-  render<TOutput>(residents:ReadonlyMap<string,Resident>,draw:()=>TOutput):TOutput{
-    if(this.#dirty)this.#prepare(residents);
-    if(!this.#drawObjects.length)return draw();
+  render<TOutput>(residents:ReadonlyMap<string,Resident>,draw:()=>TOutput,demandCamera?:T.Camera):TOutput{
+    const frustum=(this.#dirty||this.#deferred.length)?demandFrustum(demandCamera,this.group):undefined;
+    // A shadow pass or invalid view must restore every caster. Reuse cached
+    // proxies, then the ordinary admission/budget path builds the rest once.
+    if(this.#dirty||(!frustum&&this.#deferred.length)){
+      this.#demandPose=undefined;this.#prepare(residents,frustum);
+      if(frustum&&demandCamera)this.#changedDemandPose(demandCamera);
+    }else if(frustum&&demandCamera&&this.#changedDemandPose(demandCamera))this.#reveal(residents,frustum);
+    if(!this.#replaced.size)return draw();
     const originals=this.group.children;
     let children=this.#drawChildren.get(originals);
     if(!children){

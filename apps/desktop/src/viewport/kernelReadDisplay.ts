@@ -116,7 +116,7 @@ export class KernelReadDisplay {
     this.#surfaceAnalysis=new ExactSurfaceAnalysisV2(onAnalysisPaint);
   }
   renderBodies<T>(draw:()=>T,presentation?:NativeLodViewV2,
-    occlusion?:(pairs:readonly NativeLodPairV2[],draw:()=>T)=>T):T {
+    occlusion?:(pairs:readonly NativeLodPairV2[],draw:()=>T)=>T,demandCamera?:THREE.Camera):T {
     if((this.#mode!=="shaded"&&this.#mode!=="concept")||this.#wire.clippingPlanes?.length||
        this.#nativeGhost||this.#activeMasks.size||this.#isolationScope)return draw();
     return this.#bodyBatch.render(this.#bodyById,()=>{
@@ -127,7 +127,7 @@ export class KernelReadDisplay {
       const submit=()=>occlusion?occlusion(this.#bodyBatch.tilePairs.filter(pair=>!protect(pair.surface)),draw):draw();
       return renderNativeLodV2(this.#bodyBatch.lodPairs,presentation,protect,()=>
         pairs?.length?renderNativeLodV2(pairs,presentation,protect,submit,this.group):submit(),this.group);
-    });
+    },demandCamera);
   }
   renderCurves<T>(draw:()=>T):T {
     if(this.#wire.clippingPlanes?.length||this.#nativeGhost||this.#cornerWire||this.#activeMasks.size)return draw();
