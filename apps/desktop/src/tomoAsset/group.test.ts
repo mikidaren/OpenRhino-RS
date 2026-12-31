@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, OrthographicCamera, Vector2 } from "three";
+import { publishMarqueeSelection } from "../viewport/viewportPickController";
 import { Workspace } from "./workspace";
 import { marqueeAssets } from "./marquee";
 import { defaultMount } from "./model";
@@ -72,6 +73,38 @@ describe("asset sets", () => {
     expect(w.instances[2]).toBe(other);
     w.history(false);
     expect(w.instances[0].zones).toEqual({ 1: "oak" });
+  });
+  it("routes regular viewport marquee to durable asset keys alongside CAD ids", () => {
+    const w=pair();
+    const camera=new OrthographicCamera(-5,5,5,-5,.1,20);
+    camera.position.z=10;camera.updateMatrixWorld();
+    const mesh=new InstancedMesh(new BoxGeometry(),new MeshBasicMaterial(),3);
+    w.instances.forEach((i,j)=>mesh.setMatrixAt(j,new Matrix4().makeTranslation(i.point[0],0,0)));
+    const draw=new Map([[mesh,w.instances]]);
+    const cad:string[]=[];
+    const host={
+      rect:()=>({left:0,top:0}),currentEdgeRecords:{},componentEligible:true,
+      pickComponentEdges:()=>({physical:[],subd:[]}),
+      computeMarqueeSelection:()=>["cad"],computeMarqueeCurveSelection:()=>[],
+      onMeshes:(ids:string[])=>cad.push(...ids),
+      computeAssetMarqueeSelection:(area:{startX:number;startY:number;curX:number;curY:number})=>marqueeAssets(draw,camera,
+        new Vector2(area.startX/50-1,1-area.startY/50),new Vector2(area.curX/50-1,1-area.curY/50)),
+      onAssets:(ids:string[],mode:"replace"|"add"|"remove"|"toggle")=>w.applyMarqueeSelection(ids,mode),
+    };
+    const start={pane:"front" as const,interactionProfile:"rhino" as const,shiftKey:false,selectionCtrlKey:false,ctrlShift:false,marquee:true,startedOnEmpty:true,relX:20,relY:25};
+    publishMarqueeSelection(start,{clientX:72.5,clientY:75},host);
+    expect([...w.selection]).toEqual(["a"]);
+    expect(cad).toEqual(["cad"]);
+    publishMarqueeSelection({...start,relX:72.5,shiftKey:true},{clientX:20,clientY:75},host);
+    expect([...w.selection]).toEqual(["a","b"]);
+    publishMarqueeSelection({...start,ctrlShift:true},{clientX:72.5,clientY:75},host);
+    expect([...w.selection]).toEqual(["a","b"]);
+    expect(w.past).toHaveLength(0);
+    w.transform({point:[1,2,3]},false);
+    expect(w.instances.map(i=>i.point)).toEqual([[-3,2,3],[1,2,3],[6,0,0]]);
+    expect(w.undoLatest(false)).toBe(true);
+    expect(w.instances.map(i=>i.point[0])).toEqual([-2,2,6]);
+    mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();
   });
   it("distinguishes contained and crossing occurrences even in a multipart draw", () => {
     const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 20);

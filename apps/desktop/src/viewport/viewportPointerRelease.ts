@@ -24,7 +24,7 @@ export function createPointerRelease(
     "frontRectangleRegionAt" | "curveCoversRectangleRim" | "setHoverSnap" | "setHoverScreen" |
     "cacheHoverPick" | "pickSubObjectAt" | "singlePhysicalEdge" | "renderTokenRef" |
     "pickLightOrAnnotationAt" | "pickComponentEdges" | "computeMarqueeSelection" |
-    "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection" | "activeRhinoElevator" | "beginRhinoElevator" | "clearRhinoElevator" | "onOpenGumballMenu"
+    "computeMarqueeCurveSelection" | "computeAssetMarqueeSelection" | "onAssetMarquee" | "containerSize" | "exactUi" | "paneRectForPreset" | "referenceInputs" | "osnapSuspended" | "activeRhinoDirection" | "activeRhinoElevator" | "beginRhinoElevator" | "clearRhinoElevator" | "onOpenGumballMenu"
   >,
   wrap: HTMLDivElement, groupClicks: ReturnType<typeof createWorkspaceGroupClickSeries<NativeBlockClickV2>>, refreshAfterNavigation: (event: MouseEvent) => void, onElevatorBegin?: (pane: CameraPreset) => void,
 ) {
@@ -581,6 +581,7 @@ export function createPointerRelease(
       },
       onExactMarquee:exactUi.current.onExactMarquee,
       onEdges:cb.onSelectComponentEdges,onMeshes:cb.onSelectMeshes,onCurves:cb.onSelectCurves,
+      computeAssetMarqueeSelection:host.computeAssetMarqueeSelection,onAssets:host.onAssetMarquee,
     });
   };
 

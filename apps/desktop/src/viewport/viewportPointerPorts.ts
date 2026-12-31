@@ -136,6 +136,8 @@ export interface PointerPorts {
   clippingSectionsRef: MutableRefObject<ClippingSectionState[] | undefined>;
   computeMarqueeCurveSelection: (m: MarqueeState, preset: CameraPreset) => string[];
   computeMarqueeSelection: (m: MarqueeState, preset: CameraPreset) => string[];
+  computeAssetMarqueeSelection?: (m:MarqueeState,preset:CameraPreset)=>string[];
+  onAssetMarquee?: (ids:string[], mode:NonNullable<ReturnType<typeof import("./selectionGesture").selectionMode>>)=>void;
   containerSize: () => { w: number; h: number; };
   contextHitAt: (x: number, y: number, preset: CameraPreset, exactObject?: boolean, readOnly?: ReadonlySet<string>) => FrontHit;
   cplaneRef: MutableRefObject<CPlaneState>;
@@ -236,7 +238,7 @@ export type PointerFlowHost = Pick<PointerPorts,
   "passesSelectionFilter" | "finishGripDrag" | "contextHitAt" | "lastHoverPickRef" | "cplaneRef" |
   "sketchPullRef" | "frontRectangleRegionAt" | "curveCoversRectangleRim" | "pickSubObjectAt" |
   "singlePhysicalEdge" | "pickComponentEdges" | "computeMarqueeSelection" |
-  "computeMarqueeCurveSelection" | "containerSize" | "exactUi" | "paneRectForPreset" |
+  "computeMarqueeCurveSelection" | "computeAssetMarqueeSelection" | "onAssetMarquee" | "containerSize" | "exactUi" | "paneRectForPreset" |
   "cancelHandleDrag" | "cancelFaceDrag" | "altKeyHeldRef" | "latchFaceCopy" | "ctrlKeyHeldRef" |
   "subObjectDragRef" | "gumballCopyRef" | "cancelGumballNumericInput" | "orbitingRef" | "invalidateDirectAltCopy" | "onOpenGumballMenu"
 > & ReturnType<typeof createViewportPointResolver>;

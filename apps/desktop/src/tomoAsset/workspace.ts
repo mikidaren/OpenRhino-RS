@@ -415,6 +415,11 @@ export class Workspace {
     if (this.current) this.focus = this.current.id;
     this.notify();
   }
+  applyMarqueeSelection(keys:readonly string[],mode:"replace"|"add"|"remove"|"toggle") {
+    const next=new Set(mode==="replace"?[]:this.selection);
+    for(const key of keys){if(mode==="remove"||mode==="toggle"&&next.has(key))next.delete(key);else next.add(key);}
+    if(next.size!==this.selection.size||[...next].some(key=>!this.selection.has(key)))this.selectMany([...next],false);
+  }
   selectMany(keys: string[], extend: boolean) {
     this.boxing = false;
     const list = Array.isArray(keys) ? keys.filter((k): k is string => typeof k === "string") : [];
@@ -458,6 +463,7 @@ export type Context = {
   unit: number;
   layer: string;
   hidden: Set<string>;
+  locked?: ReadonlySet<string>;
 };
 export function visible({ w, hidden }: Context) {
   const instances = Array.isArray(w?.instances) ? w.instances : [];

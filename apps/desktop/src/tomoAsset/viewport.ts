@@ -23,9 +23,11 @@ type Host = {
   ndc: (x: number, y: number, p: CameraPreset) => T.Vector2 | null;
   camera: (p: CameraPreset) => T.PerspectiveCamera | T.OrthographicCamera | undefined;
   invalidate: () => void;
+  allowsSelection?:()=>boolean;
 };
 export const dragType = "application/x-tomo-asset";
 export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
+  const selection=useRef<{pick:(camera:T.Camera,start:T.Vector2,end:T.Vector2)=>string[];select:(ids:string[],mode:NonNullable<ReturnType<typeof import("../viewport/selectionGesture").selectionMode>>)=>void}>();
   const latest = useRef(host);
   latest.current = host;
   useEffect(() => {
@@ -34,8 +36,8 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     const { w } = ctx;
     w.unit = ctx.unit;
     w.activeLayer = ctx.layer;
-    if (w.selection.size && ctx.hidden.size) {
-      const visibleKeys = new Set(visible(ctx).map((i) => i.key));
+    if (w.selection.size && (ctx.hidden.size||ctx.locked?.size)) {
+      const visibleKeys = new Set(visible(ctx).filter(i=>!ctx.locked?.has(i.layer)).map((i) => i.key));
       const kept = [...w.selection].filter((key) => visibleKeys.has(key));
       if (kept.length !== w.selection.size) w.selectMany(kept, false);
     }
@@ -44,6 +46,12 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       ray = new T.Raycaster();
     scene.add(group);
     const objects = new Map<T.Object3D, Instance[]>();
+    const eligible=(i:Instance)=>!ctx.hidden.has(i.layer)&&!ctx.locked?.has(i.layer);
+    selection.current={pick:(camera,start,end)=>{
+      if(latest.current().allowsSelection?.()===false)return [];
+      const keys=new Set(marqueeAssets(objects,camera,start,end));
+      return visible(ctx).filter(i=>eligible(i)&&keys.has(i.key)).map(i=>i.key);
+    },select:(ids,mode)=>w.applyMarqueeSelection(ids,mode)};
     let gizmo: RhinoGumball | undefined,
       pane: CameraPreset | null = null,
       copy = false;
@@ -293,13 +301,13 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       if (!objects.size || !aim(e)) return;
       const hit = ray.intersectObjects([...objects.keys()], true)[0];
       if (!hit) {
-        if (w.selected && !e.shiftKey) w.select("");
+        if (w.selected && !e.shiftKey && !e.ctrlKey && !e.altKey) w.select("");
         return;
       }
       let obj = hit.object;
       while (obj.parent && obj.parent !== group) obj = obj.parent;
       const i = objects.get(obj)?.[hit.instanceId ?? 0];
-      if (i) {
+      if (i && eligible(i) && latest.current().allowsSelection?.()!==false) {
         stop(e);
         consumed = true;
         ctx!.release?.();
@@ -317,7 +325,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       const start = h.ndc(drag.x, drag.y, drag.pane);
       const end = h.ndc(e.clientX, e.clientY, drag.pane);
       if (e.type === "pointercancel" || !camera || !start || !end) return w.cancel();
-      const keys = marqueeAssets(objects, camera, start, end);
+      const keys = selection.current?.pick(camera,start,end)??[];
       if (keys.length) ctx!.release?.();
       w.selectMany(keys, drag.extend);
     }
@@ -409,6 +417,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
     window.addEventListener("drop", drag, true);
     window.addEventListener("keydown", keyboard, true);
     return () => {
+      selection.current=undefined;
       off();
       clearTimeout(settle);
       canvas.removeEventListener("wheel", navigation, true);
@@ -429,6 +438,7 @@ export function useAssetViewport(ctx: Context | undefined, host: () => Host) {
       window.removeEventListener("keydown", keyboard, true);
     };
   }, [ctx]);
+  return selection;
 }
 
 export function useRenderCamera(

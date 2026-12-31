@@ -5359,7 +5359,7 @@ export default function App() {
     onDelete={name => void handleLayerStateCommand("LayerStateManager", "", {Action:"Delete",Name:name})} />;
   const runToolbarCommand=(name:string)=>name!=="Line"&&!exactPointDefinitionV2(name)&&!exactMove.accepts(name)&&(exactV2.locked()||exactEligible()&&isExactCurveV2(name))&&(needsFeatureArgsV2(name)||isExactToolbarArgumentCommandV2(name))?focusCommandBar(name+" "):runCommand(name);
   const assetContext=useMemo(()=>({w:assets,layer:activeLayer,gumball:aids.gumball,release:()=>{clearLegacySelection();clearExactSelectionV2()},unit:({mm:.001,cm:.01,m:1,in:.0254,ft:.3048})[modelUnits],
-    hidden:new Set(layersForInspector.filter(l=>!l.visible).map(l=>l.name))}),[assets,activeLayer,modelUnits,layersForInspector,aids.gumball,clearLegacySelection,clearExactSelectionV2]);
+    hidden:new Set(layersForInspector.filter(l=>!l.visible).map(l=>l.name)),locked:new Set(layersForInspector.filter(l=>l.locked).map(l=>l.name))}),[assets,activeLayer,modelUnits,layersForInspector,aids.gumball,clearLegacySelection,clearExactSelectionV2]);
   const openPanel = (tab: DockTab) => () => { if (sunStudyOpen) applySunStudyCommand("SunOff"); setDockTab(tab); setRightDockOpen(true); };
   const {visibleDockTab,activeDockPanel,rightPanels,dockTitle}=dockPanels(dockTab,rhinoChrome,lang==="zh-CN",sunStudyOpen,rightDockOpen,openPanel,{
     Sun:() => { if (!sunStudyOpen) runCommand("Sun"); }, BlueprintParameters:() => chooseLayout("split"), KineticTimeline:() => setKineticOpen(v => !v)});
