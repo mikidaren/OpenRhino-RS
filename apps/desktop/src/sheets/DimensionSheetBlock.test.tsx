@@ -13,6 +13,6 @@ it("publishes a selected real chain at paper scale without changing measured len
   const style={...DEFAULT_DIMENSION_STYLE,unit:"m" as const,decimals:2,showUnits:true,trailingZeros:true};
   const svg=renderToStaticMarkup(<svg><DimensionSheetBlock b={b} scale={100} annotations={[annotation]} style={style} zh={false}/></svg>);
   expect((svg.match(/3\.00 m/g)??[]).length).toBe(2);expect(svg).toContain('font-size="2.5"');
-  expect(svg).toContain('x1="0" y1="0" x2="30" y2="0"');expect(svg).toContain('x1="30" y1="0" x2="60" y2="0"');
+  expect(svg).toContain('d="M 0 0 L 30 0"');expect(svg).toContain('d="M 30 0 L 60 0"');
   expect(renderToStaticMarkup(<svg><DimensionSheetBlock b={b} scale={100} annotations={[]} zh={false}/></svg>)).toContain("Dimension no longer exists");
 });

@@ -11,7 +11,7 @@ export function DimensionSheetBlock({b,scale,annotations,style,zh}:{b:Block;scal
   const points=layout.segments.flatMap(([a,c])=>[xy(a),xy(c)]).concat(layout.labels.map(l=>xy(l.position)));
   const bounds=[Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))];
   const dx=(b.w-bounds[0]-bounds[2])/2,dy=(b.h-7-bounds[1]-bounds[3])/2;
-  return <><g transform={`translate(${dx} ${dy})`}>{layout.segments.map(([a,c],i)=>{const [x1,y1]=xy(a),[x2,y2]=xy(c);return <line key={i} {...{x1,y1,x2,y2}} stroke="#222" strokeWidth=".18"/>;})}
+  return <><g transform={`translate(${dx} ${dy})`}>{layout.segments.map(([a,c],i)=>{const [x1,y1]=xy(a),[x2,y2]=xy(c);return <path key={i} d={`M ${x1} ${y1} L ${x2} ${y2}`} fill="none" stroke="#222" strokeWidth=".18"/>;})}
     {layout.labels.map((l,i)=>{const [x,y]=xy(l.position);return <text key={i} x={x} y={y+settings.textHeightMm*.35} textAnchor="middle" fontSize={settings.textHeightMm}>{l.text}</text>;})}</g>
     <text x="2" y={b.h-2} fontSize="3">{b.text} 1:{s}</text></>;
 }
