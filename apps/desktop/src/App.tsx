@@ -5474,6 +5474,9 @@ export default function App() {
             onEnvironment={()=>showSketchUpTraySection("environment")}
             onShadows={()=>showSketchUpTraySection("shadows")}
             onSketchPushPull={startSketchPullFromToolbar}
+            onPan={()=>{if(!cameraShortcut("panTool"))log("info",lang==="zh-CN"?"请先结束当前操作，再平移视图。":"Finish the current action before panning.");}}
+            onFov={()=>{if(!cameraShortcut("lensTool"))log("info",lang==="zh-CN"?"请切换到空闲的透视视口调整焦距。":"Use an idle perspective viewport to adjust focal length.");}}
+            onLook={()=>{if(!cameraShortcut("lookTool"))log("info",lang==="zh-CN"?"请切换到空闲的透视视口进行环视。":"Use an idle perspective viewport to look around.");}}
             onZoomWindow={()=>cameraShortcut("zoomWindow")} onPreviousView={()=>cameraShortcut("undoView")} onFocusViewport={()=>viewportPaneRef.current?.querySelector<HTMLCanvasElement>("canvas[data-model-viewport=true]")?.focus({preventScroll:true})}
             language={lang}
             activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name}

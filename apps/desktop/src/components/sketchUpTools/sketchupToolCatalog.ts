@@ -19,7 +19,7 @@ export const SKETCHUP_TOOL_PRESETS={
   ],
 } as const satisfies Record<string,readonly {name:Label;command:string}[]>;
 export type SketchupToolPreset=keyof typeof SKETCHUP_TOOL_PRESETS;
-export type SketchupToolAction="select"|"pull"|"layers"|"materials"|"components"|"zoomWindow"|"previousView";
+export type SketchupToolAction="select"|"pull"|"layers"|"materials"|"components"|"zoomWindow"|"previousView"|"pan"|"fov"|"look";
 type Common={id:SketchupToolGlyphName;name:Label;key?:string;help?:Label};
 export type SketchupTool=Common & ({command:string;args?:string}|{action:SketchupToolAction;missing:Label}|{preset:SketchupToolPreset}|{unavailable:Label});
 export type SketchupToolGroup={id:string;name:Label;tools:SketchupTool[]};
@@ -35,7 +35,6 @@ function off(id:Common["id"],name:Label,unavailable:Label):SketchupTool {
 }
 const modeled=["This modeling interaction is not available yet.","尚未接入此建模交互。"] as const;
 const camera=["This camera tool does not have a click-to-activate control yet.","尚未接入此相机工具的点击操作。"] as const;
-const unidentified=["Reference icon not identified. It has no action here.","参考图标未确认，没有绑定命令。"] as const;
 
 // Order is the Windows 2025 Quick Reference Large Tool Set; enabling a
 // button requires either a real host callback or a matching existing command.
@@ -78,26 +77,26 @@ export const SKETCHUP_MAIN_TOOL_GROUPS:SketchupToolGroup[]=[
   ]},
   {id:"camera",name:["Camera and section","相机与截面"],tools:[
     cmd("flip",["Flip (Mirror)","翻转（镜像）"],"Mirror",undefined,["Mirror selected objects across a two-point plane.","通过两点定义镜像平面翻转选中对象。"]),
-    off("fov",["Field of view","视野"],camera),
+    hook("fov",["Field of view","视野"],"fov",camera,undefined,["In perspective, use one left-button drag up/down to change focal length without moving the camera.","在透视视口按左键上下拖动一次，改变镜头焦距而不移动相机。"]),
     {id:"orbit",name:["Camera views","相机视图"],preset:"camera",help:["Choose a fixed view. Middle-mouse drag orbits the live view.","选择固定视图。按住鼠标中键拖动可自由环绕。"]},
-    off("pan",["Pan","平移"],["Use Shift + middle-mouse drag to pan.","使用 Shift + 鼠标中键拖动平移。"]),
+    hook("pan",["Pan","平移"],"pan",camera,undefined,["Drag with the left button to pan once; Shift + middle-mouse drag still works.","按住鼠标左键拖动一次平移；Shift+中键仍可平移。"]),
     cmd("zoom",["Zoom to selection","缩放至选中"],"ZoomSelected",undefined,["Frame the selected geometry. Use the wheel for continuous zoom.","让选中几何铺满视图。连续缩放请使用滚轮。"]),
     hook("zoomWindow",["Zoom window","框选缩放"],"zoomWindow",camera,undefined,["Drag a marquee in the viewport to zoom in.","在视口拖框放大局部区域。"]),
     cmd("zoomAll",["Zoom extents","缩放至全部"],"ZoomExtents"),
     hook("previous",["Previous view","上一个视图"],"previousView",["Camera view history is unavailable in this viewport.","当前视口没有相机历史。"],"Home",["Step back to the previous camera view.","返回上一个相机视角。"]),
     off("camera",["Position camera","定位相机"],camera),
     off("walk",["Walk","漫游"],camera),
-    off("look",["Look around","环视"],camera),
+    hook("look",["Look around","环视"],"look",camera,undefined,["In perspective, use one left-button drag to turn your gaze from the same camera position.","在透视视口按左键拖动一次，从原相机位置改变观察方向。"]),
     cmd("section",["Section plane","截面"],"ClippingPlane",undefined,["Toggle the axis-aligned clip plane; no plane placement step.","切换世界轴对齐裁剪截面，不进入拾取平面。"]),
   ]},
 ];
 
 export const SKETCHUP_SECONDARY_TOOL_GROUPS:SketchupToolGroup[]=[
-  {id:"extensions",name:["Extension reference slots","扩展参考位"],tools:[
-    off("grid",["Unidentified extension grid","未确认的网格图标"],unidentified),
-    off("dots",["Unidentified extension dots","未确认的点阵图标"],unidentified),
-    off("library",["External extension library","第三方插件库"],["The reference extension library is not installed or integrated.","参考图中的第三方插件库未安装或连接。"]),
-    off("model",["External model library","第三方模型库"],["The reference model library is not connected.","参考图中的第三方模型库未连接。"]),
+  {id:"organization",name:["Model organization","模型组织"],tools:[
+    cmd("group",["Make group","建立群组"],"Group",undefined,["Group the selected objects.","将选中的物件编组。"]),
+    cmd("ungroup",["Ungroup","解除群组"],"Ungroup",undefined,["Dissolve the selected group without changing its geometry.","解除选中群组，不改变其中几何。"]),
+    cmd("hide",["Hide selection","隐藏选中物件"],"Hide",undefined,["Hide the selected objects without deleting them.","隐藏选中物件，不删除。"]),
+    cmd("show",["Show hidden objects","显示隐藏物件"],"Show",undefined,["Show hidden objects using the document visibility command.","使用文档可见性命令显示隐藏物件。"]),
   ]},
   {id:"solids",name:["Solid tools","实体工具"],tools:[
     off("shell",["Outer shell","外壳"],["Outer-only shell extraction is not the same as Boolean Union and is not connected.","仅保留外壳与布尔并集不同，此工具尚未接入。"]),
@@ -107,10 +106,10 @@ export const SKETCHUP_SECONDARY_TOOL_GROUPS:SketchupToolGroup[]=[
     off("trim",["Trim solids (keep cutter)","修剪实体（保留刀具）"],["A verified two-solid trim preserving the cutter is not connected.","尚未接入保留刀具的双实体修剪。"]),
     cmd("split",["Split overlapping solids","分割重叠实体"],"BooleanSplit",undefined,["Select target solid(s), press Enter, then select cutting solid(s) to split.","先选目标实体按 Enter，再选切割实体按 Enter 分割。"]),
   ]},
-  {id:"unidentified",name:["Unidentified reference slots","未确认的参考位"],tools:[
-    off("letters",["Unidentified AR mark","未确认的 AR 标记"],unidentified),
-    off("unknownView",["Unidentified lower icon 1","未确认的底部图标 1"],unidentified),
-    {...off("unknownView",["Unidentified lower icon 2","未确认的底部图标 2"],unidentified)},
-    {...off("unknownView",["Unidentified lower icon 3","未确认的底部图标 3"],unidentified)},
+  {id:"selectionHistory",name:["Selection and history","选择与历史"],tools:[
+    cmd("selectAll",["Select all","全选"],"SelAll",undefined,["Select all eligible visible objects. Native documents containing groups or block occurrences currently need direct selection.","选择所有可选的可见物件；含群组或块实例的原生文档当前需直接点选。"]),
+    cmd("selectNone",["Deselect all","取消全选"],"SelNone",undefined,["Clear the current selection.","清除当前选区。"]),
+    cmd("undo",["Undo","撤销"],"Undo",undefined,["Undo the last document edit.","撤销上一次文档编辑。"]),
+    cmd("redo",["Redo","重做"],"Redo",undefined,["Redo the last undone document edit.","重做上一次撤销的文档编辑。"]),
   ]},
 ];

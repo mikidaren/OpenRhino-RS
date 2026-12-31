@@ -6,7 +6,7 @@ import type { PaneState } from "./cameraController";
 import type { PaneRect } from "./osnap";
 import type {InteractionProfile} from "./interactionProfile";
 import {subscribeViewportInteractionTransition} from "../rhino/interactionPreference";
-import {beginRhinoAdvancedCameraDrag,rhinoAdvancedCameraDragKind,type RhinoAdvancedCameraDrag} from "./rhinoAdvancedCameraDrag";
+import {beginRhinoAdvancedCameraDrag,rhinoAdvancedCameraDragKind,type RhinoAdvancedCameraDrag,type RhinoAdvancedCameraDragKind} from "./rhinoAdvancedCameraDrag";
 import {applyRhinoCameraKey,type RhinoCameraKeyAction} from "./rhinoCameraKeys";
 
 const MAXIMIZE_PRESETS={
@@ -14,7 +14,7 @@ const MAXIMIZE_PRESETS={
 } as const satisfies Record<string,CameraPreset>;
 type MaximizePresetAction=keyof typeof MAXIMIZE_PRESETS;
 export type ViewportCameraAction = "maximize"|"undoView"|"redoView"|"nextPane"|"previousPane"|"zoomWindow"|
-  "zoomExtents"|"zoomAllExtents"|"zoomSelected"|"zoomAllSelected"|MaximizePresetAction|RhinoCameraKeyAction;
+  "zoomExtents"|"zoomAllExtents"|"zoomSelected"|"zoomAllSelected"|"panTool"|"lensTool"|"lookTool"|MaximizePresetAction|RhinoCameraKeyAction;
 export type ViewportCameraActionPort = (action:ViewportCameraAction)=>boolean;
 
 type View = {
@@ -125,19 +125,19 @@ export function installViewportCameraActions(h:Host){
   let wheel:{pane:PaneState;end:()=>boolean;timer:number}|undefined;
   let drag:{id:number;end:()=>boolean}|undefined;
   type Advanced={id:number;canvas:HTMLCanvasElement;pane:PaneState;client:Pixel;rect:PaneRect;quad:boolean;
-    lease:RhinoAdvancedCameraDrag;end:()=>boolean;focalLengthMm?:number};
+    lease:RhinoAdvancedCameraDrag;end:()=>boolean;profile:InteractionProfile;toolbar:boolean;focalLengthMm?:number};
   let advanced:Advanced|undefined;
   let suppressedMenu:{canvas:HTMLCanvasElement;until:number}|undefined;
-  let armed=false,fence:{pane:PaneState; id:number; from:Pixel; box:HTMLElement}|undefined;
+  let armed=false,armedTool:RhinoAdvancedCameraDragKind|undefined,fence:{pane:PaneState; id:number; from:Pixel; box:HTMLElement}|undefined;
   const flushWheel=()=>{if(wheel){win?.clearTimeout(wheel.timer);wheel.end();wheel=undefined;}};
   const flushDrag=()=>{drag?.end();drag=undefined;};
-  const cancelWindow=()=>{const was=armed;armed=false;fence?.box.remove();fence=undefined;return was;};
+  const cancelWindow=()=>{const was=armed||!!armedTool;armed=false;armedTool=undefined;fence?.box.remove();fence=undefined;return was;};
   const local=(e:PointerEvent)=>{const r=h.wrap.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
   const limit=(p:Pixel,r:PaneRect)=>({x:Math.min(r.left+r.width,Math.max(r.left,p.x)),y:Math.min(r.top+r.height,Math.max(r.top,p.y))});
   const eat=(ev:Event)=>{ev.preventDefault();ev.stopImmediatePropagation();};
   function advancedLive(a:Advanced){
     const rect=h.rect(a.pane.preset);
-    return a.canvas===h.canvas()&&!h.busy()&&a.quad===h.quad()&&(h.profile?.()??"rhino")==="rhino"&&
+    return a.canvas===h.canvas()&&!h.busy()&&a.quad===h.quad()&&(h.profile?.()??"rhino")===a.profile&&
       h.paneAt(a.client.x,a.client.y)===a.pane&&a.rect.left===rect.left&&a.rect.top===rect.top&&
       a.rect.width===rect.width&&a.rect.height===rect.height;
   }
@@ -147,7 +147,7 @@ export function installViewportCameraActions(h:Host){
     advanced=undefined;
     if(commit)a.end();else a.lease.restore();
     try{a.canvas.releasePointerCapture?.(a.id);}catch{/* Pointer already released by host. */}
-    suppressedMenu={canvas:a.canvas,until:Date.now()+300};
+    if(!a.toolbar)suppressedMenu={canvas:a.canvas,until:Date.now()+300};
     h.focalLength?.(commit?a.focalLengthMm??null:null);h.invalidate();
   }
   function moveAdvanced(e:PointerEvent){
@@ -167,7 +167,7 @@ export function installViewportCameraActions(h:Host){
   }
   function beginWheel(e:WheelEvent){
     if(advanced&&e.target===h.canvas()){eat(e);return;}
-    if(!win||e.target!==h.canvas()||armed||h.busy())return;
+    if(!win||e.target!==h.canvas()||armed||armedTool||h.busy())return;
     const pane=h.paneAt(e.clientX,e.clientY);if(!pane)return;
     if(wheel?.pane!==pane)flushWheel();
     const end=wheel?.end??h.history.begin(pane);
@@ -176,14 +176,16 @@ export function installViewportCameraActions(h:Host){
   }
   function down(e:PointerEvent){
     const canvas=h.canvas();
-    if(!canvas||e.target!==canvas){if(armed)cancelWindow();return;}
-    if(armed&&e.button===2){cancelWindow();return;}
+    if(!canvas||e.target!==canvas){if(armed||armedTool)cancelWindow();return;}
+    if((armed||armedTool)&&e.button===2){cancelWindow();return;}
     if(advanced){eat(e);return;}
     suppressedMenu=undefined;
-    if(h.busy()){if(armed)cancelWindow();return;}
+    if(h.busy()){if(armed||armedTool)cancelWindow();return;}
     const pane=h.paneAt(e.clientX,e.clientY);if(!pane)return;
-    if(!armed&&!drag&&e.pointerType==="mouse"&&e.isPrimary&&(h.profile?.()??"rhino")==="rhino"){
-      const kind=rhinoAdvancedCameraDragKind(e,pane);
+    const profile=h.profile?.()??"rhino";
+    if(!armed&&!drag&&e.pointerType==="mouse"&&e.isPrimary){
+      const toolbar=!!armedTool&&profile==="sketchup"&&e.button===0;
+      const kind=toolbar?(armedTool==="pan"||pane.camera instanceof THREE.PerspectiveCamera?armedTool:undefined):(!armedTool&&profile==="rhino"?rhinoAdvancedCameraDragKind(e,pane):undefined);
       if(kind){
         const rect=h.rect(pane.preset),p=local(e);
         if(p.x>=rect.left&&p.x<=rect.left+rect.width&&p.y>=rect.top&&p.y<=rect.top+rect.height){
@@ -192,7 +194,8 @@ export function installViewportCameraActions(h:Host){
           const lease=beginRhinoAdvancedCameraDrag(kind,pane,{...p,width:rect.width,height:rect.height,left:rect.left});
           if(lease){
             eat(e);
-            advanced={id:e.pointerId,canvas,pane,rect,quad:h.quad(),client:{x:e.clientX,y:e.clientY},lease,end:h.history.begin(pane)};
+            armedTool=undefined;
+            advanced={id:e.pointerId,canvas,pane,rect,quad:h.quad(),client:{x:e.clientX,y:e.clientY},lease,end:h.history.begin(pane),profile,toolbar};
             try{canvas.setPointerCapture?.(e.pointerId);}catch{/* Window capture still tracks releases. */}
             canvas.focus?.({preventScroll:true});
             h.activate(pane.preset);h.focalLength?.(null);return;
@@ -200,6 +203,7 @@ export function installViewportCameraActions(h:Host){
         }
       }
     }
+    if(armedTool&&e.button===0&&e.isPrimary){cancelWindow();eat(e);return;}
     if(armed&&e.button===0&&e.isPrimary){
       eat(e);const box=h.wrap.ownerDocument.createElement("div");
       box.setAttribute("aria-hidden","true");
@@ -207,7 +211,7 @@ export function installViewportCameraActions(h:Host){
       h.wrap.appendChild(box);
       fence={pane,id:e.pointerId,from:local(e),box};paint(e);return;
     }
-    if(!armed&&!drag&&(e.button===1||e.button===2)){
+    if(!armed&&!armedTool&&!drag&&(e.button===1||e.button===2)){
       flushWheel();drag={id:e.pointerId,end:h.history.begin(pane)};
     }
   }
@@ -243,7 +247,7 @@ export function installViewportCameraActions(h:Host){
   function menu(e:MouseEvent){
     if(e.target===advanced?.canvas||(e.target===suppressedMenu?.canvas&&Date.now()<=suppressedMenu.until))eat(e);
   }
-  const unobserve=subscribeViewportInteractionTransition(()=>endAdvanced(false));
+  const unobserve=subscribeViewportInteractionTransition(()=>{endAdvanced(false);cancelWindow();});
   h.wrap.addEventListener("wheel",beginWheel,true);
   win?.addEventListener("pointerdown",down,true);
   win?.addEventListener("pointermove",paint,true);
@@ -265,6 +269,10 @@ export function installViewportCameraActions(h:Host){
     if(action==="zoomExtents"||action==="zoomAllExtents")return h.fitExtents?.(action==="zoomAllExtents")??false;
     if(action==="zoomSelected"||action==="zoomAllSelected")return h.fitExtents?.(action==="zoomAllSelected",true)??false;
     if(action==="zoomWindow"){armed=true;return true;}
+    if(action==="panTool"||action==="lensTool"||action==="lookTool"){
+      if((h.profile?.()??"rhino")!=="sketchup"||(action!=="panTool"&&!(pane.camera instanceof THREE.PerspectiveCamera)))return false;
+      armedTool=action==="panTool"?"pan":action==="lensTool"?"lens":"rotateCamera";return true;
+    }
     if(action==="nextPane"||action==="previousPane"){
       const index=QUAD_CAMERA_ORDER.indexOf(pane.preset),delta=action==="nextPane"?1:-1;
       const next=index===-1?(delta>0?0:QUAD_CAMERA_ORDER.length-1):(index+delta+QUAD_CAMERA_ORDER.length)%QUAD_CAMERA_ORDER.length;

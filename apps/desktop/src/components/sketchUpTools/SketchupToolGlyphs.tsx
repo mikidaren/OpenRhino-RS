@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 
 const point=(cx:number,cy:number)=><circle cx={cx} cy={cy} r="1.45" className="su-tool-icon__dot"/>;
 const blue="su-tool-icon__fill",red="su-tool-icon__accent";
-const tile=(children:ReactNode)=><><rect x="3" y="3" width="18" height="18" rx="3" className="su-tool-icon__dark"/><g className="su-tool-icon__light">{children}</g></>;
 
 // Original workbench symbols: no traced tool graphics, logo assets, or plugin code.
 const glyphs={
@@ -52,13 +51,14 @@ const glyphs={
   subtract:<><path d="M3 4h12v12H3Z" strokeDasharray="2 1"/><path d="M15 9h6v12H9v-5h6Z" className={blue}/><path d="M4 9h6" className={red}/></>,
   trim:<><path d="M3 4h12v5H9v6H3Zm6 5h12v12H9Z"/><path d="M9 9h6v6H9Z" strokeDasharray="1 2"/></>,
   split:<><path d="M3 4h10v4H8v6H3Zm6 5h5v5H9Zm6 0h6v12H9v-6h6Z" className={blue}/></>,
-  grid:tile(<path d="M7 7h10v10H7Zm0 5h10m-5-5v10"/>),
-  dots:tile(<path d="M8 9h.01m4 0h.01m4 0h.01M8 15h.01m4 0h.01m4 0h.01" strokeWidth="2"/>),
-  library:tile(<path d="M7 8h10v8H7Zm0 4h10"/>),
-  model:tile(<path d="m12 7 5 3v5l-5 3-5-3v-5Zm0 6 5-3m-5 3-5-3m5 3v5"/>),
-  letters:<><rect x="3" y="4" width="18" height="16" rx="2"/><text x="6" y="15" stroke="none" fill="currentColor" fontSize="8">AR</text></>,
-  unknownView:<><path d="m12 3 8 4v10l-8 4-8-4V7Zm0 8v10m-8-14 8 4 8-4" className={blue}/><path d="m4 17 16-10" className={red}/></>,
-} satisfies Record<string,ReactNode>;
+  group:<><rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray="2 2"/><rect x="6" y="6" width="7" height="7" className={blue}/><rect x="11" y="11" width="7" height="7" className={red}/></>,
+  ungroup:<><rect x="3" y="3" width="8" height="8" className={blue}/><rect x="13" y="13" width="8" height="8" className={red}/><path d="m13 11 7-7m-4 0h4v4M11 13l-7 7m0-4v4h4"/></>,
+  hide:<><path d="M3 12q9-13 18 0-9 13-18 0Z"/><circle cx="12" cy="12" r="3"/><path d="m4 20 16-16" className={red}/></>,
+  show:<><path d="M3 12q9-13 18 0-9 13-18 0Z"/><circle cx="12" cy="12" r="3" className={blue}/></>,
+  selectAll:<><rect x="3" y="3" width="18" height="18" rx="1" strokeDasharray="2 2"/><rect x="5" y="5" width="5" height="5" className={blue}/><rect x="14" y="5" width="5" height="5" className={blue}/><rect x="5" y="14" width="5" height="5" className={blue}/><rect x="14" y="14" width="5" height="5" className={blue}/></>,
+  selectNone:<><rect x="3" y="3" width="18" height="18" rx="1" strokeDasharray="2 2"/><path d="m6 6 12 12M18 6 6 18" className={red}/></>,
+  undo:<path d="M7 4 3 8l4 4M3 8h10c5 0 8 3 8 7s-3 6-7 6" className={red}/>,
+  redo:<path d="m17 4 4 4-4 4m4-4H11C6 8 3 11 3 15s3 6 7 6" className={red}/>,} satisfies Record<string,ReactNode>;
 export type SketchupToolGlyphName=keyof typeof glyphs;
 export function SketchupToolGlyph({name}:{name:SketchupToolGlyphName}){
   return <svg className="su-tool-icon" viewBox="0 0 24 24" width="22" height="22" fill="none"
