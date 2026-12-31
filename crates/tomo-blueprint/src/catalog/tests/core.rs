@@ -4,7 +4,7 @@ use super::*;
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 312);
+        assert_eq!(catalog.len(), 328);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -64,6 +64,15 @@ use super::*;
             "physics.hinge",
             "physics.direction_angle",
             "physics.sphere_collision",
+            "tree.partition_points",
+            "tree.flatten_points",
+            "tree.graft_points",
+            "tree.simplify_points",
+            "tree.shift_points",
+            "tree.replace_point_path_prefix",
+            "list.cross_reference_points",
+            "physics.clamp_length",
+            "physics.equalize_lengths",
             "curve.line",
             "curve.circle",
             "curve.rectangle",
@@ -188,6 +197,13 @@ use super::*;
             "solid.boolean_intersection",
             "solid.slice_plane",
             "solid.fillet_edge",
+            "brep.deconstruct_topology",
+            "brep.select_edges",
+            "brep.select_faces",
+            "solid.fillet_edges_exact",
+            "solid.chamfer_edges_exact",
+            "solid.shell_openings_exact",
+            "brep.extract_faces",
             "solid.chamfer_edge",
             "solid.shell",
             "solid.offset",

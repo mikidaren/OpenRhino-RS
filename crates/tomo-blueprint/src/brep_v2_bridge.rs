@@ -9,12 +9,14 @@ mod native_beams;
 mod native_primitives;
 #[path = "brep_v2_native_arrays.rs"]
 mod native_arrays;
+#[path = "brep_v2_native_topology.rs"]
+mod native_topology;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
-pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewVector};
+pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
-    math::editable_literal_pin, physics::physics_node, tree::valid_tree, vectors::vector_node, Evaluator,
+    math::editable_literal_pin, physics::physics_node, tree::valid_tree, vectors::vector_node, point_trees::point_tree_node, Evaluator,
 };
 use crate::{BlueprintGraph, NodeInstance, PinType, PinValue, TreeBranch};
 use std::collections::{HashMap, HashSet};
@@ -108,6 +110,8 @@ struct Resolution<'g> {
     engine: Evaluator<'g>,
     geometry_path: HashSet<String>,
     operands: HashMap<(String, String), BrepBodyV2>,
+    topology_sources: HashMap<(String, String), native_arrays::Produced>,
+    topology_path: HashSet<String>,
     calls: usize,
     visiting: HashSet<String>,
     ambiguous: HashSet<(String, String)>,
@@ -149,11 +153,11 @@ impl<'g> Resolution<'g> {
         // checks the original numeric value rather than truncating it.
         let list_conversion = match (&v, ty) {
             (PinValue::Float(value), PinType::Int)
-                if exact_list_source(&n.kind) || matches!(n.kind.as_str(), "list.domain_range" | "list.shift") => value.is_finite(),
+                if exact_list_source(&n.kind) || point_tree_node(&n.kind) || matches!(n.kind.as_str(), "list.domain_range" | "list.shift") => value.is_finite(),
             (PinValue::Vec3(point), PinType::Vec3List)
                 if vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") => finite_point(*point),
             (PinValue::Vec3List(_), PinType::Vec3List)
-                if vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") =>
+                if point_tree_node(&n.kind) || vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") =>
                 finite_point_list(&v, MAX_LIST_COUNT as usize),
             (PinValue::Vec3List(_), PinType::FloatList) if n.kind == "list.length" => {
                 finite_point_list(&v, MAX_LIST_COUNT as usize)
@@ -312,6 +316,7 @@ impl<'g> Resolution<'g> {
             .ok_or_else(|| bad(id, "unknown source node kind"))?;
         let list_source = exact_list_source(&n.kind);
         let vector_source = vector_node(&n.kind);
+        let point_tree_source = point_tree_node(&n.kind);
         let shift_source = n.kind == "list.shift";
         let tree_source = matches!(n.kind.as_str(), "tree.make_vec3" | "tree.cull_points");
         let physics_source = physics_node(&n.kind);
@@ -409,7 +414,7 @@ impl<'g> Resolution<'g> {
                 self.visiting.remove(id);
                 return Ok(());
             }
-            kind if list_source || tree_source || vector_source || shift_source || physics_source || domain_node(kind) || matches!(
+            kind if list_source || tree_source || vector_source || point_tree_source || shift_source || physics_source || domain_node(kind) || matches!(
                 kind,
                 "input.vec3" | "input.plane" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
@@ -431,6 +436,8 @@ impl<'g> Resolution<'g> {
             self.engine.compute_domain_node(&n)
         } else if tree_source {
             self.engine.compute_tree_node(&n)
+        } else if point_tree_source {
+            self.engine.compute_point_tree_node(&n)
         } else if vector_source {
             self.engine.compute_vector_node(&n)
         } else if shift_source {
@@ -461,7 +468,7 @@ impl<'g> Resolution<'g> {
                 .pin_type;
             // A flat point list can be counted without becoming profile
             // geometry. Geometry input pins still enforce their own limit.
-            let flat_points = (vector_source || shift_source || matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points"))
+            let flat_points = (vector_source || shift_source || point_tree_source || matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points"))
                 && ty == PinType::Vec3List
                 && finite_point_list(&v, MAX_LIST_COUNT as usize);
             if !flat_points && !valid(&v, ty) {
@@ -1145,6 +1152,8 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
         "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
         "list.copy_to_points" | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array" =>
             Ok(Some(MatchedGeometry::Produced(native_arrays::array(r, &n)?))),
+        "solid.fillet_edges_exact" | "solid.chamfer_edges_exact" | "solid.shell_openings_exact" | "brep.extract_faces" =>
+            Ok(Some(MatchedGeometry::Produced(native_topology::produce(r, &n)?))),
         "solid.offset" | "solid.shell" | "solid.cap_holes" => {
             let Some(source) = matched_operand(r, &n)? else { return Ok(None); };
             if source.len() > 256 { return Err(bad(&n.id, "edited output exceeds 256 bodies")); }
@@ -1259,10 +1268,20 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         ambiguous,
         geometry_path: HashSet::new(),
         operands: HashMap::new(),
+        topology_sources: HashMap::new(),
+        topology_path: HashSet::new(),
         calls: 0,
         engine,
         visiting: HashSet::new(),
     })
+}
+
+/// Resolve current graph-local topology references without publishing geometry.
+pub fn evaluate_exact_topology_refs(
+    graph: &BlueprintGraph, node: &str, port: &str,
+) -> Result<Vec<crate::NativeTopologyReference>> {
+    native_topology::references(&mut resolution(graph)?, node, port)?
+        .ok_or_else(|| bad(node, "no native topology reference output"))
 }
 
 /// Materialize scalar Expression results for the legacy graph runner using
@@ -1590,6 +1609,8 @@ pub fn evaluate_exact_preview_batch(
         r.geometry_path.clear();
         r.visiting.clear();
         r.operands.clear();
+        r.topology_sources.clear();
+        r.topology_path.clear();
         r.engine.cache.clear();
         let remaining = 256 - bodies.len();
         let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
@@ -1623,6 +1644,8 @@ pub fn evaluate_exact_preview_batch(
         r.geometry_path.clear();
         r.visiting.clear();
         r.operands.clear();
+        r.topology_sources.clear();
+        r.topology_path.clear();
         r.engine.cache.clear();
     }
     Ok(ExactPreviewBatch { bodies, visuals, diagnostics, groups })
@@ -2053,8 +2076,16 @@ impl Resolution<'_> {
             .get(&n.kind)
             .and_then(|s| s.inputs.iter().find(|p| p.id == pin))
             .map(|p| p.pin_type);
+        // A pure native topology node consumes either of the actual B-Rep
+        // outputs. Other legacy Geometry inputs keep their established wire
+        // contract; in particular curves or arbitrary mesh values do not
+        // become editable native topology.
+        let native_topology_input = pin == "geometry"
+            && matches!(n.kind.as_str(), "brep.deconstruct_topology" | "solid.fillet_edges_exact"
+                | "solid.chamfer_edges_exact" | "solid.shell_openings_exact")
+            && source_type == Some(PinType::Brep) && input_type == Some(PinType::Geometry);
         if !matches!(source_type, Some(PinType::Geometry | PinType::Brep))
-            || source_type != input_type
+            || (source_type != input_type && !native_topology_input)
         {
             return Err(bad(
                 &n.id,
@@ -2140,6 +2171,11 @@ impl Resolution<'_> {
                 let x=transform::rotate_body(&b,Vec3::zero(),Vec3::unit_x(),tilt,1e-9)?.body;
                 let z=transform::rotate_body(&x,Vec3::zero(),Vec3::unit_z(),facing,1e-9)?.body;
                 transform::move_body(&z,self.point(n,"origin")?,1e-9)?.body
+            }
+            "solid.fillet_edges_exact" | "solid.chamfer_edges_exact" | "solid.shell_openings_exact" | "brep.extract_faces" => {
+                let mut result = native_topology::produce(self, n)?.bodies;
+                if result.len() != 1 { return Err(bad(&n.id, "select the complete native feature list")); }
+                result.remove(0)
             }
             "solid.shell" | "solid.offset" => {
                 let body = self.operand_body(n,"geometry")?;

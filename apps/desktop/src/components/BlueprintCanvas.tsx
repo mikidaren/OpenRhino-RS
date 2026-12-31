@@ -3,7 +3,7 @@ import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { BlueprintHelpOverlay, blueprintHelpTrigger } from "./BlueprintHelpOverlay";
 import { supportedBlueprintVisualPorts } from "../core/blueprint/blueprintVisualPorts";
-import { blueprintPinLabel } from "../core/blueprint/blueprintComponentHelp";
+import { blueprintPinLabel, blueprintPinTypeLabel } from "../core/blueprint/blueprintComponentHelp";
 import { stopViewportToolKeys } from "./stopViewportToolKeys";
 import { BlueprintBoolListInput, BlueprintFloatListInput } from "./BlueprintFloatListInput";
 import type { ExactBlueprintBakeSelectionV2 } from "../core/blueprint/exactBlueprintBakeV2";
@@ -157,6 +157,7 @@ const PIN_COLORS: Record<PinType, string> = {
   Interval: "#e0a558",
   Curve: "#3dc1f5",
   Geometry: "#ff8c38",
+  Brep: "#ff8c38",
   FloatList: "#b388ff",
   BoolList: "#77d59e",
   CurveList: "#b388ff",
@@ -166,6 +167,7 @@ const PIN_COLORS: Record<PinType, string> = {
   BoolTree: "#77d59e",
   Vec3Tree: "#b388ff",
   PhysicsGoals: "#f2a56d",
+  EdgeRefs: "#53c1d3", FaceRefs: "#e9ac35", VertexRefs: "#a4ceef",
 };
 
 // Payload styling only. List-valued inputs still take a single incoming wire.
@@ -733,6 +735,11 @@ export interface WirePinEndpoint {
  * changing the compatibility of generic pins. */
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
   if (pinsCompatible(a.pinType, b.pinType)) return true;
+  const topologyBody = (input:WirePinEndpoint,source:WirePinEndpoint) =>
+    input.pinType === "Geometry" && input.pinId === "geometry" && source.pinType === "Brep" &&
+    (input.nodeKind === "brep.deconstruct_topology" || input.nodeKind === "solid.fillet_edges_exact" ||
+     input.nodeKind === "solid.chamfer_edges_exact" || input.nodeKind === "solid.shell_openings_exact");
+  if(topologyBody(a,b) || topologyBody(b,a)) return true;
   const cullItem = (input: WirePinEndpoint, source: WirePinEndpoint) =>
     input.nodeKind === "list.cull_bool_points" && (
       (input.pinId === "pattern" && input.pinType === "BoolList" && source.pinType === "Bool") ||
@@ -1083,7 +1090,7 @@ function useNumericScrubPointer(
 }
 
 function DragBar({
-  value,
+  language = "en", value,
   isInt = false,
   min,
   max,
@@ -1095,6 +1102,7 @@ function DragBar({
   onScrubHistory,
   onReset,
 }: NumericScrubLifecycle & {
+  language?: "en" | "zh-CN";
   value: number;
   isInt?: boolean;
   min: number;
@@ -1121,7 +1129,7 @@ function DragBar({
   if (!scrub.drag.current) rangeRef.current = { min, max };
   const { min: lo, max: hi } = rangeRef.current;
   const span = Math.max(1e-6, hi - lo);
-  const t = Math.min(1, Math.max(0, (value - lo) / span));
+  const fraction = Math.min(1, Math.max(0, (value - lo) / span));
 
   return (
     <div
@@ -1132,7 +1140,7 @@ function DragBar({
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={value}
-      title="Drag to scrub · Shift = fine · Alt = coarse · Double-click resets"
+      title={t(language, "bp.scrub")}
       {...scrub.pointer}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -1154,16 +1162,17 @@ function DragBar({
         }
       }}
     >
-      <span className="bp-dragbar__fill" style={{ width: `${t * 100}%` }} />
-      <span className="bp-dragbar__thumb" style={{ left: `${t * 100}%` }} />
+      <span className="bp-dragbar__fill" style={{ width: `${fraction * 100}%` }} />
+      <span className="bp-dragbar__thumb" style={{ left: `${fraction * 100}%` }} />
     </div>
   );
 }
 
 /** Coloured X / Y / Z label that scrubs its coordinate on horizontal drag. */
 function AxisScrubLabel({
-  axis, value, onChange, onScrubStart, onScrubEnd, onScrubHistory,
+  language = "en", axis, value, onChange, onScrubStart, onScrubEnd, onScrubHistory,
 }: NumericScrubLifecycle & {
+  language?: "en" | "zh-CN";
   axis: "x" | "y" | "z";
   value: number;
   onChange: (v: number) => void;
@@ -1175,7 +1184,7 @@ function AxisScrubLabel({
   return (
     <span
       className={`bp-vec-axis__label is-${axis}`}
-      title={`${axis.toUpperCase()} — drag to scrub · Shift ×0.1 · Alt ×10`}
+      title={`${axis.toUpperCase()} — ${language === "zh-CN" ? "拖动调值" : "drag to scrub"} · Shift ×0.1 · Alt ×10`}
       tabIndex={-1}
       {...scrub.pointer}
       onKeyDown={(e) => { if (!scrub.cancelKey(e)) scrub.historyKey(e); }}
@@ -1620,14 +1629,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         nodeHeight(specByKindRef.current.get(n.kind), n, connectedInputsRef.current),
       ]),
     );
-    const group = createCommentGroupFromNodes(g.nodes, ids, `Group ${commentGroups.length + 1}`, {
+    const group = createCommentGroupFromNodes(g.nodes, ids, `${t(language, "bp.group")} ${commentGroups.length + 1}`, {
       heights,
     });
     if (!group) return null;
     setCommentGroups((prev) => [...prev, group]);
     return group;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveSelectedIds, commentGroups.length]);
+  }, [effectiveSelectedIds, commentGroups.length, language]);
 
   /** Q-14B: align/distribute the effective selection in place. */
   const applyAlign = useCallback(
@@ -1747,8 +1756,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const hoverWireInfo = useMemo(() => {
     if (!hoverWire) return null;
     const wire = wireById.get(hoverWire);
-    return wire ? describeWire(wire, graph, specByKind, language) : null;
-  }, [graph, hoverWire, specByKind, language, wireById]);
+    if (!wire) return null;
+    const info = describeWire(wire, graph, specByKind, language);
+    const from = nodeById.get(wire.from_node), to = nodeById.get(wire.to_node);
+    const source = from && pinLookupByKind.get(from.kind)?.outputs.get(wire.from_pin);
+    const target = to && pinLookupByKind.get(to.kind)?.inputs.get(wire.to_pin);
+    const sourceName = source ? blueprintPinLabel(source, language, from?.kind) : info.sourcePinName;
+    const targetName = target ? blueprintPinLabel(target, language, to?.kind) : info.targetPinName;
+    const sourceType = blueprintPinTypeLabel(info.pinType, language === "zh-CN");
+    const targetType = blueprintPinTypeLabel(target?.pin_type ?? info.pinType, language === "zh-CN");
+    return {...info, typeBadge: sourceType, text: `${info.sourceNodeLabel} · ${sourceName} (${sourceType}) → ${info.targetNodeLabel} · ${targetName} (${targetType})`};
+  }, [graph, hoverWire, specByKind, language, wireById, nodeById, pinLookupByKind]);
 
   /* Q-23B: interactive minimap geometry (bottom-right, toggleable). */
   const MINIMAP_W = 152;
@@ -2582,7 +2600,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       );
     }
     return (
-      <button type="button" {...common} aria-label={`${blueprintPinLabel(pin, language, node.kind)} · ${pin.pin_type}`}>
+      <button type="button" {...common} aria-label={`${blueprintPinLabel(pin, language, node.kind)} · ${blueprintPinTypeLabel(pin.pin_type, language === "zh-CN")}`}>
         <span
           className="bp-pin-dot"
           style={{
@@ -2601,7 +2619,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (!editor) return null;
     const pin = spec?.outputs.find((p) => p.id === editor.pin && p.pin_type === editor.type);
     if (!pin) return null;
-    const label = `${node.label || spec?.title || node.kind} ${pin.name}`;
+    const label = `${getReadableNodeTitle(node, spec, language)} ${blueprintPinLabel(pin, language, node.kind)}`;
     const authored = node.params[editor.pin];
     const value = authored?.kind === editor.type ? authored : pin.default_value;
     if (editor.type === "FloatList") {
@@ -2654,19 +2672,19 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             value={val}
             isInt={isInt}
             className="bp-num-input bp-num-input--slider"
-            ariaLabel={`${node.label || spec?.title || "Slider"} value`}
-            title="Type a value, or drag the bar below (Shift = fine, Alt = coarse)"
+            ariaLabel={`${getReadableNodeTitle(node, spec, language)} ${language === "zh-CN" ? "数值" : "value"}`}
+            title={t(language, "bp.valueHint")}
             onCommit={commit}
           />
           <span className="bp-slider-readout">{isInt ? Math.round(val) : Number(val.toFixed(3))}</span>
         </div>
-        <DragBar
+        <DragBar language={language}
           value={val}
           isInt={isInt}
           min={min}
           max={max}
           bounded
-          ariaLabel={`${node.label || spec?.title || "Slider"} drag bar`}
+          ariaLabel={`${getReadableNodeTitle(node, spec, language)} ${t(language, "bp.dragBar")}`}
           onChange={(value) => commit(value, "scrub")}
           {...scrubLifecycle}
         />
@@ -2675,8 +2693,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             value={min}
             isInt={isInt}
             className="bp-num-input bp-num-input--bound"
-            ariaLabel={`${node.label || spec?.title || "Slider"} minimum`}
-            title="Range minimum"
+            ariaLabel={`${getReadableNodeTitle(node, spec, language)} ${language === "zh-CN" ? "下限" : "minimum"}`}
+            title={t(language, "bp.rangeMin")}
             onCommit={(v) =>
               updateNodeParam(node.id, "min", isInt ? { kind: "Int", value: Math.round(v) } : { kind: "Float", value: v })
             }
@@ -2686,8 +2704,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             value={max}
             isInt={isInt}
             className="bp-num-input bp-num-input--bound"
-            ariaLabel={`${node.label || spec?.title || "Slider"} maximum`}
-            title="Range maximum"
+            ariaLabel={`${getReadableNodeTitle(node, spec, language)} ${language === "zh-CN" ? "上限" : "maximum"}`}
+            title={t(language, "bp.rangeMax")}
             onCommit={(v) =>
               updateNodeParam(node.id, "max", isInt ? { kind: "Int", value: Math.round(v) } : { kind: "Float", value: v })
             }
@@ -2727,7 +2745,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               value={val}
               isInt={isInt}
               lengthNotice={lengthNotice}
-              ariaLabel={pin.name}
+              ariaLabel={blueprintPinLabel(pin, language, node.kind)}
               onCommit={(v) =>
                 updateNodeParam(node.id, pin.id, {
                   kind: isInt ? "Int" : "Float",
@@ -2735,12 +2753,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 } as PinValue)
               }
             />
-            <DragBar
+            <DragBar language={language}
               value={val}
               isInt={isInt}
               min={min}
               max={max}
-              ariaLabel={`${pin.name} drag bar`}
+              ariaLabel={`${blueprintPinLabel(pin, language, node.kind)} ${t(language, "bp.dragBar")}`}
               onChange={(v) =>
                 updateNodeParam(node.id, pin.id, {
                   kind: isInt ? "Int" : "Float",
@@ -2770,7 +2788,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               aria-pressed={val}
             >
               <span className="bp-bool-toggle__knob" />
-              {val ? "True" : "False"}
+              {t(language, val ? "bp.true" : "bp.false")}
             </button>
           </div>
         );
@@ -2786,7 +2804,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               value={val}
               onChange={(e) => updateNodeParam(node.id, pin.id, { kind: "String", value: e.target.value })}
               onKeyDown={(e) => e.stopPropagation()}
-              aria-label={pin.name}
+              aria-label={blueprintPinLabel(pin, language, node.kind)}
             />
           </div>
         );
@@ -2801,7 +2819,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               return <div className="bp-vec-axis" key={key}>
                 <span>{label}</span>
                 <NumericDraftInput literal value={interval[key]} className="bp-vec-input"
-                  ariaLabel={`${pin.name} ${label}`} onCommit={(value) =>
+                  ariaLabel={`${blueprintPinLabel(pin, language, node.kind)} ${label}`} onCommit={(value) =>
                     updateNodeParam(node.id, pin.id, { kind: "Interval", value: { ...interval, [key]: value } })} />
               </div>;
             })}
@@ -2823,20 +2841,20 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           const { min, max } = axisScrubRange(v);
           return (
             <div key={key} className={`bp-vec-axis is-${key}`}>
-              <AxisScrubLabel axis={key} value={v} onChange={(nv) => setAxis(key, nv, "scrub")} {...scrubLifecycle} />
+              <AxisScrubLabel language={language} axis={key} value={v} onChange={(nv) => setAxis(key, nv, "scrub")} {...scrubLifecycle} />
               <NumericDraftInput
                 value={v}
                 className="bp-vec-input"
                 lengthNotice={lengthNotice}
-                ariaLabel={`${pin.name} ${key}`}
-                title={`${pin.name} ${key.toUpperCase()} — drag ${key.toUpperCase()} to scrub`}
+                ariaLabel={`${blueprintPinLabel(pin, language, node.kind)} ${key}`}
+                title={`${blueprintPinLabel(pin, language, node.kind)} ${key.toUpperCase()} · ${language === "zh-CN" ? "拖动坐标调整" : `drag ${key.toUpperCase()} to scrub`}`}
                 onCommit={(nv) => setAxis(key, nv)}
               />
-              <DragBar
+              <DragBar language={language}
                 value={v}
                 min={min}
                 max={max}
-                ariaLabel={`${pin.name} ${key} drag bar`}
+                ariaLabel={`${blueprintPinLabel(pin, language, node.kind)} ${key} ${t(language, "bp.dragBar")}`}
                 onChange={(nv) => setAxis(key, nv, "scrub")}
                 {...scrubLifecycle}
               />
@@ -2938,7 +2956,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={() => void onCompile()}
           disabled={compiling}
-          title="Compile / Build blueprint (Ctrl+B)"
+          title={t(language, "bp.compileHint")}
         >
           {compiling ? <Hammer size={14} className="spin" /> : <Play size={14} />}
           {compiling ? t(language, "blueprint.building", "Building…") : t(language, "blueprint.build", "Compile")}
@@ -2951,12 +2969,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           role="switch"
           aria-checked={autoEval}
           onClick={() => onAutoEvalChange(!autoEval)}
-          title="Re-evaluate automatically when parameters change"
+          title={t(language, "bp.autoHint")}
         >
           <span className="bp-switch__track">
             <span className="bp-switch__knob" />
           </span>
-          Auto-Eval {t(language, "bp.autoEval", "")}
+          {t(language, "bp.autoEvalShort")}
         </button>
 
         {canInsertGuardrailExample(graph,catalog) && commentGroups.length===0 && (
@@ -3049,8 +3067,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={undoBlueprint}
           disabled={!ownsHistory() || history.past.length === 0}
-          title="Undo (Ctrl+Z)"
-          aria-label="Undo"
+          title={t(language, "bp.undoHint")}
+          aria-label={t(language, "bp.undo")}
         >
           <Undo2 size={14} />
         </button>
@@ -3060,8 +3078,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={redoBlueprint}
           disabled={!ownsHistory() || history.future.length === 0}
-          title="Redo (Ctrl+Y)"
-          aria-label="Redo"
+          title={t(language, "bp.redoHint")}
+          aria-label={t(language, "bp.redo")}
         >
           <Redo2 size={14} />
         </button>
@@ -3073,9 +3091,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             aria-haspopup="menu"
             aria-expanded={arrangeOpen}
             onClick={() => setArrangeOpen((v) => !v)}
-            title="Arrange actions"
+            title={t(language, "bp.arrangeHint")}
           >
-            Arrange ▾
+            {t(language, "bp.arrange")}
           </button>
           {arrangeOpen && (
             <div
@@ -3115,9 +3133,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
                 onClick={() => { wrapSelectedInCommentGroup(); setArrangeOpen(false); }}
                 disabled={selectedIds.length === 0 && !selectedNodeId}
-                title="Wrap selected nodes in a UE comment box (Ctrl+G)"
+                title={t(language, "bp.commentHint")}
               >
-                Comment Box
+                {t(language, "bp.comment")}
               </button>
               <button
                 type="button"
@@ -3126,9 +3144,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
                 onClick={() => { applyAlign("left"); setArrangeOpen(false); }}
                 disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 2}
-                title="Align selected nodes to the leftmost X (Shift+click to multi-select)"
+                title={t(language, "bp.leftHint")}
               >
-                Align Left
+                {t(language, "bp.left")}
               </button>
               <button
                 type="button"
@@ -3137,9 +3155,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
                 onClick={() => { applyAlign("top"); setArrangeOpen(false); }}
                 disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 2}
-                title="Align selected nodes to the topmost Y (Shift+click to multi-select)"
+                title={t(language, "bp.topHint")}
               >
-                Align Top
+                {t(language, "bp.top")}
               </button>
               <button
                 type="button"
@@ -3148,9 +3166,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
                 onClick={() => { applyAlign("distribute"); setArrangeOpen(false); }}
                 disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 3}
-                title="Distribute selected nodes evenly horizontally (needs 3+)"
+                title={t(language, "bp.distributeHint")}
               >
-                Distribute
+                {t(language, "bp.distribute")}
               </button>
               <button
                 type="button"
@@ -3158,9 +3176,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 className="bp-btn"
                 style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
                 onClick={() => { saveJson(); setArrangeOpen(false); }}
-                title="Download graph as .orbp JSON"
+                title={t(language, "bp.saveHint")}
               >
-                <Save size={14} /> {t(language, "blueprint.export", "Save .orbp")}
+                <Save size={14} /> {t(language, "bp.save")}
               </button>
             </div>
           )}
@@ -3170,17 +3188,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           className="bp-btn"
           style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={fitView}
-          title="Fit whole graph in view (F)"
+          title={t(language, "bp.fitHint")}
         >
-          Fit View
+          {t(language, "bp.fit")}
         </button>
 
         <span className="bp-toolbar__spacer" />
 
-        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={openAddNodeMenu} title="Add a node (or right-click the canvas)">
+        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={openAddNodeMenu} title={t(language, "bp.addHint")}>
           <Plus size={14} /> {t(language, "blueprint.addNode", "Add Node")}
         </button>
-        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={autoLayout} title="Arrange nodes left-to-right by wire depth">
+        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={autoLayout} title={t(language, "bp.layoutHint")}>
           <LayoutGrid size={14} /> {t(language, "bp.autoLayout", "Auto-Layout")}
         </button>
         <button
@@ -3188,26 +3206,26 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           className="bp-btn"
           style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={() => ghFileInputRef.current?.click()}
-          title="Import a Grasshopper .gh / .ghx file (or drop one onto the canvas)"
+          title={t(language, "bp.importHint")}
         >
-          <Upload size={14} /> Import .gh/.ghx
+          <Upload size={14} /> {t(language, "bp.importGh")}
         </button>
-        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} data-testid="bp-export-ghx-btn" onClick={exportGhx} title="Export Blueprint as Grasshopper .ghx XML">Export .ghx</button>
+        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} data-testid="bp-export-ghx-btn" onClick={exportGhx} title={t(language, "bp.exportHint")}>{t(language, "bp.exportGh")}</button>
         <button
           type="button"
           style={{ padding: "3px 7px", fontSize: 11 }}
           className={`bp-btn${showMinimap ? " is-on" : ""}`}
           aria-pressed={showMinimap}
           onClick={() => setShowMinimap((v) => !v)}
-          title="Toggle the interactive minimap (bottom-right)"
+          title={t(language, "bp.minimapHint")}
         >
-          Minimap
+          {t(language, "bp.minimap")}
         </button>
         <input
           ref={ghFileInputRef}
           type="file"
           accept=".gh,.ghx"
-          aria-label="Import Grasshopper .gh or .ghx file"
+          aria-label={t(language, "bp.importAria")}
           style={{ display: "none" }}
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -3305,7 +3323,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   pointerEvents: "auto",
                   cursor: "pointer",
                 }}
-                title={`${group.label} · ${group.nodeIds.length} node(s) — click to select group`}
+                title={language === "zh-CN" ? `${group.label} · ${group.nodeIds.length} 个节点，单击选中该组` : `${group.label} · ${group.nodeIds.length} node(s) — click to select group`}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   if (e.button === 0) {
@@ -3322,8 +3340,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 <span style={{ opacity: 0.75, fontWeight: 400 }}>({group.nodeIds.length})</span>
                 <button
                   type="button"
-                  aria-label={`Remove comment group ${group.label}`}
-                  title="Remove comment box"
+                  aria-label={`${t(language, "bp.removeComment")} · ${group.label}`}
+                  title={t(language, "bp.removeComment")}
                   style={{
                     marginLeft: "auto",
                     border: "none",
@@ -3369,10 +3387,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               const inFlow = !dataFlowHighlight.active || dataFlowHighlight.wireIds.has(w.id);
               const toPin = pinLookupByKind.get(toNode.kind)?.inputs.get(w.to_pin);
               const wireTitle = `${getReadableNodeTitle(fromNode, fromSpec, language)} · ${
-                fromPin?.name ?? w.from_pin
-              } (${pType}) → ${getReadableNodeTitle(toNode, toSpec, language)} · ${
-                toPin?.name ?? w.to_pin
-              } (${pType})`;
+                fromPin ? blueprintPinLabel(fromPin, language, fromNode.kind) : w.from_pin
+              } (${blueprintPinTypeLabel(pType, language === "zh-CN")}) → ${getReadableNodeTitle(toNode, toSpec, language)} · ${
+                toPin ? blueprintPinLabel(toPin, language, toNode.kind) : w.to_pin
+              } (${blueprintPinTypeLabel(toPin?.pin_type ?? pType, language === "zh-CN")})`;
               return (
                 <g key={w.id}>
                   <title>{wireTitle}</title>
@@ -3501,11 +3519,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                       {previewOff ? <EyeOff size={13} /> : <Eye size={13} />}
                     </button>
                   )}
-                  {spec?.is_pure && <span className="bp-node__badge">PURE</span>}
-                  {!spec?.is_pure && spec && <span className="bp-node__badge bp-node__badge--exec">EXEC</span>}
+                  {spec?.is_pure && <span className="bp-node__badge">{t(language, "bp.pure")}</span>}
+                  {!spec?.is_pure && spec && <span className="bp-node__badge bp-node__badge--exec">{t(language, "bp.exec")}</span>}
                   {badge && (
                     <span className={`bp-node__badge bp-node__badge--${badge.error ? "err" : "warn"}`} title={badge.title}>
-                      {badge.error ? "ERR" : "WARN"}
+                      {t(language, badge.error ? "bp.error" : "bp.warning")}
                     </span>
                   )}
                 </div>
@@ -3699,7 +3717,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 className={`bp-menu__chip${menuCategory === "All" ? " is-active" : ""}`}
                 aria-pressed={menuCategory === "All"}
                 onClick={() => setMenuCategory("All")}
-                title="Show all categories"
+                title={t(language, "bp.allHint")}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -3720,7 +3738,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   cursor: "pointer",
                 }}
               >
-                All
+                {t(language, "bp.all")}
                 <span style={{ fontFamily: "var(--mono)", fontSize: 9, opacity: 0.75 }}>
                   {menuMatchTotal}
                 </span>
@@ -3735,7 +3753,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                     className={`bp-menu__chip${isActive ? " is-active" : ""}`}
                     aria-pressed={isActive}
                     onClick={() => setMenuCategory(cat)}
-                    title={`Show only ${cat} nodes`}
+                    title={language === "zh-CN" ? `仅显示${blueprintCategoryLabel(cat, language)}节点` : `Show only ${cat} nodes`}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
@@ -3800,7 +3818,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                     >
                       <span className="bp-menu__item-title">{/[一-龥]/.test(menuSearch) ? menuIndex.title(spec) : offsetMenuTitle(spec, language)}</span>
                       <span className="bp-menu__item-kind">{spec.kind}</span>
-                      {spec.is_pure && <span className="bp-menu__item-pure">pure</span>}
+                      {spec.is_pure && <span className="bp-menu__item-pure">{language === "zh-CN" ? "纯计算" : "pure"}</span>}
                     </button>
                   ))}
                 </div>
@@ -3859,7 +3877,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           <div
             className="bp-minimap"
             data-bp-minimap="1"
-            title="Minimap — click or drag to pan"
+            title={t(language, "bp.minimapPan")}
             style={{
               position: "absolute",
               right: 12,
@@ -3935,9 +3953,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         <div className="bp-footer">
           <div
             className="bp-overlay bp-overlay--bl"
-            title={`${graph.nodes.length} nodes · ${graph.wires.length} wires · Del: remove · Click wire: cut`}
+            title={t(language, "bp.shortcuts")}
           >
-            <span className="bp-overlay__stats">{graph.nodes.length} nodes · {graph.wires.length} wires{commentGroups.length > 0 ? ` · ${commentGroups.length} comment box(es)` : ""}</span>
+            <span className="bp-overlay__stats">{language === "zh-CN" ? `${graph.nodes.length} 个节点 · ${graph.wires.length} 条连线${commentGroups.length ? ` · ${commentGroups.length} 个注释框` : ""}` : `${graph.nodes.length} nodes · ${graph.wires.length} wires${commentGroups.length ? ` · ${commentGroups.length} comment box(es)` : ""}`}</span>
             {ghImportNote && (
               <span
                 className="bp-overlay__gh"
@@ -3956,13 +3974,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               </span>
             )}
             {selectedIds.length > 1 ? (
-              <span className="bp-overlay__sel">{selectedIds.length} selected</span>
+              <span className="bp-overlay__sel">{language === "zh-CN" ? `已选 ${selectedIds.length} 个` : `${selectedIds.length} selected`}</span>
             ) : selectedNodeId && (
               <span className="bp-overlay__sel">
-                {nodeById.get(selectedNodeId)?.kind ?? selectedNodeId}
+                {getReadableNodeTitle(nodeById.get(selectedNodeId) ?? {kind: selectedNodeId}, specByKind.get(nodeById.get(selectedNodeId)?.kind ?? ""), language)}
               </span>
             )}
-            <span className="bp-overlay__dim">Shift+click: multi-select · Ctrl+G: comment box · F: fit · Del: remove · Click wire: cut</span>
+            <span className="bp-overlay__dim">{t(language, "bp.shortcuts")}</span>
           </div>
 
           <div className="bp-overlay bp-overlay--br">
@@ -3976,7 +3994,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 const cx = rect.width / 2, cy = rect.height / 2, p = panRef.current;
                 commitViewport({ x: cx - ((cx - p.x) / z0) * z1, y: cy - ((cy - p.y) / z0) * z1 }, z1);
               }}
-              aria-label="Zoom out"
+              aria-label={t(language, "bp.zoomOut")}
             >
               <Minus size={13} />
             </button>
@@ -3984,7 +4002,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               type="button"
               className="bp-zoom-btn bp-zoom-btn--label"
               onClick={fitView}
-              title="Fit whole graph in view (F)"
+              title={t(language, "bp.fitHint")}
             >
               <Maximize size={12} /> {Math.round(zoom * 100)}%
             </button>
@@ -3998,7 +4016,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 const cx = rect.width / 2, cy = rect.height / 2, p = panRef.current;
                 commitViewport({ x: cx - ((cx - p.x) / z0) * z1, y: cy - ((cy - p.y) / z0) * z1 }, z1);
               }}
-              aria-label="Zoom in"
+              aria-label={t(language, "bp.zoomIn")}
             >
               <ZoomIn size={13} />
             </button>
@@ -4006,10 +4024,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               type="button"
               className="bp-zoom-btn bp-zoom-btn--fit"
               onClick={fitView}
-              title="Fit whole graph in view"
-              aria-label="Fit whole graph in view"
+              title={t(language, "bp.fitAria")}
+              aria-label={t(language, "bp.fitAria")}
             >
-              <Maximize size={12} /> Fit
+              <Maximize size={12} /> {t(language, "bp.fitShort")}
             </button>
           </div>
         </div>

@@ -1,14 +1,15 @@
 import { isLengthField } from "./lengthDraft";
+import { EXTRA_PIN_ZH } from "./blueprintZhPorts";
 import { EXTRA_DEFINITION_ZH } from "./blueprintZhDefinitions";
 import type { NodeSpec, PinDef, PinType } from "../../types/blueprint";
 import { blueprintCategoryLabel, readableTitleForKind, type BlueprintLanguage } from "./blueprintReadability";
 
 const PIN_TYPES_ZH: Record<PinType, string> = {
   Exec: "执行信号", Float: "数值", Int: "整数", Bool: "布尔值", String: "文本",
-  Vec3: "三维点或向量", Plane: "平面", Interval: "区间", Curve: "曲线", Geometry: "几何",
+  Vec3: "三维点或向量", Plane: "平面", Interval: "区间", Curve: "曲线", Geometry: "几何", Brep:"原生边界表示",
   FloatList: "数值列表", BoolList: "布尔列表", CurveList: "曲线列表",
   GeometryList: "几何列表", Vec3List: "三维点或向量列表", FloatTree: "数值树",
-  BoolTree: "布尔树", Vec3Tree: "三维点或向量树", PhysicsGoals: "物理目标列表",
+  BoolTree: "布尔树", Vec3Tree: "三维点或向量树", PhysicsGoals: "物理目标列表", EdgeRefs:"原生边引用", FaceRefs:"原生面引用", VertexRefs:"原生顶点引用",
 };
 
 const PIN_ZH: Readonly<Record<string, string>> = {
@@ -44,6 +45,7 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   max_iterations: "迭代上限", force_tolerance: "力残差容差",
   iterations: "迭代次数", status: "求解状态", max_free_force: "最大未平衡力",
   max_distance_error: "最大长度误差", max_angle_error: "最大角度误差（rad）",
+  edges:"边引用列表",faces:"面引用列表",vertices:"顶点引用列表",min_lengths:"长度下界",max_lengths:"长度上界",from_prefix:"源路径前缀",to_prefix:"目标路径前缀",
   radii: "粒子半径", max_penetration: "最大穿透量",
 };
 
@@ -127,6 +129,22 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "vector.amplitude": "改变向量长度。",
   "vector.angle": "求两个非零向量的夹角。",
   "vector.rotate": "绕指定轴按角度旋转向量。",
+  "brep.deconstruct_topology": "读取原生边、面、顶点身份，保留源成员索引，不输出显示网格索引。",
+  "brep.select_edges": "按每个源成员从0起的索引筛选边；非零方向筛选双向平行直边，零向量不限制方向。",
+  "brep.select_faces": "按每个源成员从0起的索引筛选面；非零方向仅筛选外法线同向的平面。",
+  "solid.fillet_edges_exact": "对同一几何的选定原生边按半径倒圆，空选择保留输入。",
+  "solid.chamfer_edges_exact": "对同一几何的选定原生边按两侧等距倒角，空选择保留输入。",
+  "solid.shell_openings_exact": "按正向内缩厚度移除指定面并抽壳；无指定面时保留封闭空腔。",
+  "brep.extract_faces": "原位复制带真实修剪边界的开放面片，保留源实体。",
+  "physics.clamp_length": "仅当长度越过上下界时施加弹性修正，可仅设上界或下界。",
+  "physics.equalize_lengths": "使同组配对构件长度趋近当前均值，均值随其他目标变化。",
+  "tree.partition_points": "按指定数量顺序分组，保留末尾不足一组的点。",
+  "tree.flatten_points": "按原分支与点次序合并为单个列表。",
+  "tree.graft_points": "在路径后追加组内点索引，保留空分支。",
+  "tree.simplify_points": "移除共享路径索引，每条非空路径至少保留一级。",
+  "tree.shift_points": "各分支独立移位；开启循环时，正值将首项移到末尾。",
+  "tree.replace_point_path_prefix": "按分号分隔的路径索引替换前缀，重合分支顺序合并。",
+  "list.cross_reference_points": "每个A与每个B配对，以A优先顺序输出两组对应点。",
   "vector.display": "在基点显示箭头，不生成几何。",
   "plane.construct": "从原点及两轴构造平面。",
   "plane.deconstruct": "拆出平面的原点、轴与法向。",
@@ -148,6 +166,16 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
 };
 
 const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
+  "physics.clamp_length": {zh:["输入从0起的成对粒子索引。","填写上下界，单值广播；不需要的界限可留空。"],en:["Enter zero-based paired particle indices.","Set bounds; one value broadcasts and an unused bound can be empty."]},
+  "physics.equalize_lengths": {zh:["连接成对粒子索引。","使用独立组件为不同组分别求均值。"],en:["Connect paired particle indices.","Use separate components for independent group means."]},
+  "brep.deconstruct_topology": {zh:["连接原生几何。","按需接边或面筛选组件。","拓扑引用本身不烘焙。"],en:["Connect native geometry.","Connect an edge or face selector.","Topology references are not bakeable."]},
+  "brep.select_edges": {zh:["接入边引用。","每个成员从0编号；不填索引表示全选。","非零方向筛选双向平行直边。"],en:["Connect edge references.","Indices are zero-based per member; empty means all.","A nonzero direction filters parallel straight edges."]},
+  "brep.select_faces": {zh:["接入面引用。","每个成员从0编号；不填索引表示全选。","非零方向筛选外法线同向的平面。"],en:["Connect face references.","Indices are zero-based per member; empty means all.","A nonzero direction filters aligned outward planar normals."]},
+  "solid.fillet_edges_exact": {zh:["连接原几何及同源边引用。","填入倒圆半径（米）。","检查输出，烘焙时才写入CAD。"],en:["Wire geometry and its own edge references.","Set radius in metres.","Inspect the output; bake separately."]},
+  "solid.chamfer_edges_exact": {zh:["连接原几何及同源边引用。","填入两侧倒角距离（米）。","检查输出，烘焙时才写入CAD。"],en:["Wire geometry and its own edge references.","Set equal setbacks in metres.","Inspect the output; bake separately."]},
+  "solid.shell_openings_exact": {zh:["连接原几何及同源面引用。","填入向内厚度（米）。","无选面时保留封闭空腔。"],en:["Wire geometry and its own face references.","Enter inward thickness in metres.","No selected face leaves a sealed cavity."]},
+  "brep.extract_faces": {zh:["连接待提取面引用。","预览开放面片，原实体不变。","烘焙几何输出发布独立面片。"],en:["Connect selected native faces.","Preview the open sheets; originals are unchanged.","Bake the geometry output for independent sheets."]},
+
   "curve.line": { zh: ["连接起点与终点。", "将曲线输出接到下游。"], en: ["Connect a start point and an end point.", "Use the curve output downstream."] },
   "solid.beam": { zh: ["连接起点与终点。", "在精确模式使用等截面。"], en: ["Connect the start and end points.", "Use a constant section for native exact mode."] },
   "solid.offset": { zh: ["连接支持的闭合原生实体。", "输入偏移距离，正值外偏。", "检查全新的输出实体。"], en: ["Connect a supported closed native solid.", "Enter an offset distance; a positive value grows the solid.", "Use the new output solid."] },
@@ -174,10 +202,11 @@ export function blueprintPinLabel(pin: PinDef, language: BlueprintLanguage, kind
   if (language !== "zh-CN") return pin.name;
   if (pin.id === "start") return pin.pin_type === "Vec3" ? "起点" : "起值";
   if (pin.id === "end") return pin.pin_type === "Vec3" ? "终点" : "终值";
-  return PIN_ZH[pin.id] ?? pin.name;
+  return PIN_ZH[pin.id] ?? EXTRA_PIN_ZH[pin.id] ?? pin.name;
 }
 
-const typeLabel = (type: PinType, zh: boolean) => zh ? PIN_TYPES_ZH[type] ?? type : type;
+export const blueprintPinTypeLabel = (type: PinType, zh: boolean) => zh ? PIN_TYPES_ZH[type] ?? type : type;
+const typeLabel = blueprintPinTypeLabel;
 const pinSummary = (pins: readonly PinDef[], language: BlueprintLanguage, kind: string) =>
   pins.map(pin => `${blueprintPinLabel(pin, language, kind)} · ${typeLabel(pin.pin_type, language === "zh-CN")}`).join(" / ");
 
@@ -220,7 +249,8 @@ const NATIVE_LENGTHS: Readonly<Record<string, readonly string[]>> = {
   "solid.pyramid": ["radius", "top_radius", "height"],
   "solid.offset": ["signed_distance"], "transform.linear_array": ["step"],
   "transform.rectangular_array": ["step_x", "step_y", "step_z"],
-  "physics.spring": ["rest_lengths"], "physics.sphere_collision": ["radii"],
+  "physics.spring": ["rest_lengths"], "physics.clamp_length":["min_lengths","max_lengths"],
+  "solid.fillet_edges_exact":["radius"],"solid.chamfer_edges_exact":["distance"],"solid.shell_openings_exact":["thickness"], "physics.sphere_collision": ["radii"],
   "physics.solve": ["max_distance_error", "max_penetration"],
 };
 

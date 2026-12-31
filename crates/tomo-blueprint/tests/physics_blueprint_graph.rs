@@ -239,3 +239,78 @@ fn sphere_contacts_and_plane_goals_drive_real_native_marker_preview() {
         "{moving:?}"
     );
 }
+
+#[test]
+fn clamp_and_equalize_drive_native_markers_from_batch_length_goals() {
+    let graph = BlueprintGraph {
+        version: "1".into(),
+        name: "Adjustable cable spacing".into(),
+        description: String::new(),
+        nodes: vec![
+            node(
+                "anchor",
+                "physics.anchor",
+                &[("indices", Value::FloatList(vec![0., 2.]))],
+            ),
+            node(
+                "clamp",
+                "physics.clamp_length",
+                &[
+                    ("a", Value::FloatList(vec![0., 1.])),
+                    ("b", Value::FloatList(vec![1., 2.])),
+                    ("max_lengths", Value::FloatList(vec![2.])),
+                    ("stiffness", Value::Float(2.)),
+                ],
+            ),
+            node(
+                "equal",
+                "physics.equalize_lengths",
+                &[
+                    ("a", Value::FloatList(vec![0., 1.])),
+                    ("b", Value::FloatList(vec![1., 2.])),
+                    ("stiffness", Value::Float(3.)),
+                ],
+            ),
+            node("merge", "physics.merge_goals", &[]),
+            node(
+                "solve",
+                "physics.solve",
+                &[(
+                    "points",
+                    Value::Vec3List(vec![
+                        Vec3::zero(),
+                        Vec3::new(1., 0., 0.),
+                        Vec3::new(4., 0., 0.),
+                    ]),
+                )],
+            ),
+            node("markers", "solid.sphere", &[("radius", Value::Float(0.2))]),
+        ],
+        wires: vec![
+            wire("anchor", "goals", "merge", "a"),
+            wire("clamp", "goals", "merge", "b"),
+            wire("equal", "goals", "merge", "c"),
+            wire("merge", "goals", "solve", "goals"),
+            wire("solve", "points", "markers", "center"),
+        ],
+    };
+    let result = evaluate_exact_preview_batch(
+        &graph,
+        &[ExactOutputPin {
+            node: "markers".into(),
+            port: "geometry".into(),
+            body: BodyId("markers".into()),
+        }],
+    )
+    .unwrap();
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert_eq!(result.bodies.len(), 3);
+    let centers: Vec<_> = result
+        .bodies
+        .iter()
+        .map(|b| b.placement.frame().origin)
+        .collect();
+    assert_eq!(centers[0], Vec3::zero());
+    assert_eq!(centers[2], Vec3::new(4., 0., 0.));
+    assert!(centers[1].distance(Vec3::new(2., 0., 0.)) < 1e-6);
+}
