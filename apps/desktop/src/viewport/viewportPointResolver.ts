@@ -1,4 +1,5 @@
-import {pickPencilReferences,resolvePencilReference} from "./exactPencilReferenceV2";
+import {pickPencilReferences,resolvePencilReference,straightEndpointDirections} from "./exactPencilReferenceV2";
+import {createVisualLineInference,type VisualInferenceLine} from "./visualLineInference";
 import { makeThreeClippingPlane } from "./controlPoints";
 import { clippingSectionPlane } from "./rhino8";
 import { parseModelLength, type MeasurementUnit } from "../core/measurement";
@@ -20,6 +21,7 @@ import { queryViewportOsnap } from "./viewportOsnapQuery";
 import type { PointerPorts } from "./viewportPointerPorts";
 
 const pointDistance=(a:Pt,b:Pt)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+const visualInferenceByModifiers=new WeakMap<object,ReturnType<typeof createVisualLineInference>>();
 
 type QueryPorts = Pick<PointerPorts,
   "panesRef" | "callbacksRef" | "ndcForClient" | "cplaneRef" | "aidsRef" | "lastCursorRef" | "optionsRef" |
@@ -50,6 +52,12 @@ export function createViewportPointResolver({
       session,pane:preset,plane:cplaneRef.current,revision:referenceInputs.current.documentRevision??0,layout:layoutRef.current,
     } : undefined;
   }
+  const visualInference=visualInferenceByModifiers.get(rhinoModifiers)??createVisualLineInference({
+    scope:()=>{const pick=lastHoverPickRef.current;return pick&&pick.cameraKey===pickCameraKey(pick.pane)?directionScope(pick.pane):undefined;},
+    schedule:(fn,ms)=>setTimeout(fn,ms),cancel:id=>clearTimeout(id),
+    acquired:line=>{drawVisualInference(line,line.reference);lastHoverPickRef.current=null;},
+  });
+  visualInferenceByModifiers.set(rhinoModifiers,visualInference);
   function elevatorScope(preset:CameraPreset){
     const session=sessionRef.current;
     if(!session)return undefined;
@@ -193,7 +201,7 @@ export function createViewportPointResolver({
     return hit && sessionRef.current?.exactPencilReset && !visiblePencilPoint(hit.point,preset) ? null : hit;
   }
 
-  type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; gridAdjusted?:true; pencilAxis?:WorldAxis;
+  type InteractivePoint = {point:[number,number,number]; snap:SnapHit|null; gridAdjusted?:true; pencilAxis?:WorldAxis; visualInference?:VisualInferenceLine;
     pencilReference?: NonNullable<ReturnType<typeof inferPencilReference>>};
   function pencilReferenceClipped() {
     // Raycaster does not apply renderer planes; named sections still cut
@@ -287,6 +295,7 @@ export function createViewportPointResolver({
     commitPackedPick = false,
   ): InteractivePoint | null {
     const session = sessionRef.current;
+    if(!shiftKey)visualInference.releaseShift();
     if (session?.facePlane) {
       // This lock replaces the working plane for this command only. Never
       // project SmartTrack/Grid or a scene-wide snap onto the selected wall.
@@ -340,6 +349,22 @@ export function createViewportPointResolver({
       return { point: freePoint, snap: null };
     }
     const pencil = isSketchPencilSession(session);
+    if(!activeRhinoDirection(preset)&&!osnapSuspended()){
+      const ray=modelRayAt(clientX,clientY,preset);
+      if(ray){
+        const scope=directionScope(preset),base=session?.pickedPoints[session.pickedPoints.length-1];
+        const inferred=visualInference.resolve(scope,shiftKey,ray.ray,()=>{
+          const donors=base?straightEndpointDirections(snapSegmentsRef.current,base):[];
+          if(session?.commandName==="Polyline"&&session.pickedPoints.length>1)donors.push(session.pickedPoints[session.pickedPoints.length-2]);
+          return donors;
+        });
+        if(inferred){
+          smartTrack.clearTracking(preset);
+          if(!inferred.point)return null;
+          return {point:inferred.point,snap:null,visualInference:inferred.line};
+        }
+      }
+    }else visualInference.cancelPending();
     const autoAxis = (fallback: InteractivePoint | null): InteractivePoint | null => {
       // Real object snaps and explicit Ortho still win. Grid Snap spaces the
       // inferred distance without outranking a sketch axis.
@@ -430,6 +455,7 @@ export function createViewportPointResolver({
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */
   /* ---------------------------------------------------------------- */
   function clearPickMarker() {
+    visualInference.cancelPending();
     lastHoverPickRef.current = null;
     const group = previewGroupRef.current;
     if (!group) return;
@@ -439,6 +465,33 @@ export function createViewportPointResolver({
         disposeObject(child);
       }
     }
+  }
+
+  function drawVisualInference(line:VisualInferenceLine,point:Pt) {
+    const group=previewGroupRef.current;if(!group)return;
+    for(const child of [...group.children])if(child.name.startsWith("pick_point_visual_inference")){
+      group.remove(child);disposeObject(child);
+    }
+    const len=pointDistance(line.origin,point);
+    smartTrack.showVisualLineHud(len,line.kind,pointerLanguage.current,optionsRef.current?.units??"m");
+    const anchor=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshBasicMaterial({color:0x22d3ee,depthTest:false}));
+    anchor.position.set(...(line.kind==="hover"?line.reference:line.origin));
+    const pane=lastHoverPickRef.current?.pane;
+    const camera=pane&&panesRef.current.get(pane)?.camera;
+    anchor.scale.setScalar(THREE.MathUtils.clamp((camera?.position.distanceTo(anchor.position)??len)*0.014,0.12,2.2));
+    anchor.name="pick_point_visual_inference_anchor";anchor.renderOrder=23;group.add(anchor);
+    if(len<=1e-9)return;
+    const geo=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...line.origin),new THREE.Vector3(...point)]);
+    const guide=new THREE.Line(geo,new THREE.LineDashedMaterial({color:0xffd84d,depthTest:false,dashSize:len/18,gapSize:len/36}));
+    guide.name="pick_point_visual_inference_line";guide.renderOrder=22;guide.computeLineDistances();group.add(guide);
+  }
+
+  function clearVisualInference(){
+    const had=visualInference.clear(),group=previewGroupRef.current;
+    if(group)for(const child of [...group.children])if(child.name.startsWith("pick_point_visual_inference")){
+      group.remove(child);disposeObject(child);
+    }
+    if(had){lastHoverPickRef.current=null;smartTrack.hideHud();}
   }
 
   function renderPickMarker(
@@ -535,6 +588,9 @@ export function createViewportPointResolver({
     renderPickMarker(entry.point, entry.snap, preset, pencilAxis,
       !!computed.pencilReference || axisLock.current?.source === "reference", !!elev);
     const direction=activeRhinoDirection(preset);
+    if(computed.visualInference)drawVisualInference(computed.visualInference,entry.point);
+    if(!direction&&!elev&&!computed.visualInference&&!osnapSuspended())visualInference.observe(directionScope(preset),computed.snap);
+    else visualInference.cancelPending();
     if(direction&&previewGroupRef.current){
       const len=pointDistance(entry.point,direction.origin);
       if(len>1e-9){
@@ -584,7 +640,7 @@ export function createViewportPointResolver({
   return {
     pencilDonors, referenceScope, isSketchPencilSession, pencilReferenceClipped, referencePointer, livePencilEdge,
     clearPickMarker, computeInteractivePoint, cacheHoverPick, emitCursorMove,
-    osnapSuspended,setRhinoAlt,recordRhinoDirectionSample,toggleRhinoDirection,activeRhinoDirection,clearRhinoDirection:rhinoModifiers.direction.clear,
+    osnapSuspended,setRhinoAlt,recordRhinoDirectionSample,toggleRhinoDirection,activeRhinoDirection,clearVisualInference,clearRhinoDirection:()=>{clearVisualInference();return rhinoModifiers.direction.clear();},
     activeRhinoElevator,beginRhinoElevator,clearRhinoElevator,commitRhinoElevatorDistance,hasActiveRhinoElevator:()=>!!currentRhinoElevator(),
   };
 }

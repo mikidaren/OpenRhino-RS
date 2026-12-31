@@ -24,6 +24,17 @@ export function resolvePencilReference(pool:SnapSegment[],id:string,source:objec
   const edge=pools.get(pool)?.get(id);
   return edge?.source===source?edge:null;
 }
+/** Certified straight native edges and explicit polygonal curve endpoints. */
+export function straightEndpointDirections(pool:SnapSegment[],base:SnapSegment["a"]):SnapSegment["a"][]{
+  const result:SnapSegment["a"][]=[];
+  const same=(p:SnapSegment["a"])=>Math.hypot(p[0]-base[0],p[1]-base[1],p[2]-base[2])<=1e-8;
+  const add=(a:SnapSegment["a"],b:SnapSegment["a"])=>{
+    if(same(a)&&!same(b))result.push(b);else if(same(b)&&!same(a))result.push(a);
+  };
+  pools.get(pool)?.forEach(e=>add(e.a,e.b));
+  for(const s of pool)if(s.curve&&["Line","Polyline","Rectangle","Polygon"].includes(s.curve.kind))add(s.a,s.b);
+  return result;
+}
 export function pickPencilReferences(pool:SnapSegment[],pointer:Pointer,visible:(p:SnapSegment["a"])=>boolean):Reference[]{
   const rows=pools.get(pool);
   if(!rows)return [];

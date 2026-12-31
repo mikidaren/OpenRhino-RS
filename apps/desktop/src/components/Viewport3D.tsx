@@ -1364,7 +1364,7 @@ export default function Viewport3D({
   useEffect(()=>()=>{gestureOwner.current?.cancelSubGrip();},[exactSubPickV2,exactSubAllPicksV2,kernelViewportV2?.view]);
   useEffect(()=>()=>{gestureOwner.current?.cancelExactGumball();},[exactGumballSelectionV2,kernelViewportV2?.view]);
 
-  useLayoutEffect(() => { rhinoModifiers.direction.clear(); },
+  useLayoutEffect(() => { rhinoModifiers.direction.clear(); pointResolver.clearVisualInference(); },
     [rhinoModifiers,interactiveSession,interactionProfile,documentRevision,viewportLayout,cameraPreset,cplane]);
   /* Clear transient pick overlays when a session starts / ends. */
   useEffect(() => {

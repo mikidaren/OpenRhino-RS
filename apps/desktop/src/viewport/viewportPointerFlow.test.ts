@@ -12,6 +12,7 @@ import { KernelReadDisplay, type KernelViewportV2Binding } from "./kernelReadDis
 import { frontContextHit, type FrontHit } from "./frontContextHit";
 import { PointerOwner } from "./pointerOwner";
 import { createRhinoElevatorLock } from "./rhinoPointModifiers";
+import { createVisualLineInference } from "./visualLineInference";
 import { bindViewportPointerFlow } from "./useViewportPointerFlow";
 import type { DownInfo, PointerFlowHost } from "./viewportPointerPorts";
 
@@ -91,7 +92,7 @@ function fixture(lineElevatorTest=false) {
     lastHoverPickRef:ref(null),setHoverSnap:vi.fn(),setHoverScreen:vi.fn(),orbitingRef:ref(false),
     axisLock:ref(null),sketchPullRef:ref(null),referenceScope:()=>undefined, setReferenceCue:vi.fn(),setInferredAxis:vi.fn(),
     smartTrack:{clearTracking:vi.fn(),registerHovered:vi.fn(),removePoint:vi.fn()}, hoverGripMeshRef:ref(null),
-    computeInteractivePoint:vi.fn((_x?:number,_y?:number,preset:import("../types/blueprint").CameraPreset="top")=>{
+    computeInteractivePoint:vi.fn((_x?:number,_y?:number,preset:import("../types/blueprint").CameraPreset="top",_shift?:boolean)=>{
       const active=lock(preset);
       // Actual elevator resolution with an off-axis height snap, against
       // the real event-driven modifier state; ordinary pick is the fixture.
@@ -868,4 +869,23 @@ it("Rhino Line Ctrl is momentary after the first point, with matching hover and 
   f.host.beginRhinoElevator.mockClear();
   f.event("pointermove",{buttons:0,ctrlKey:true});
   expect(f.host.beginRhinoElevator).not.toHaveBeenCalled();
+});
+
+it.each(["Line","Polyline"])("Rhino %s Shift refreshes the held sloping inference and commits the same projected point",commandName=>{
+  const f=fixture(),pick=vi.fn();Object.assign(f.callbacks,{onViewportPickPoint:pick});f.element.focus();
+  f.host.sessionRef.current={commandName,stepIndex:1,prompt:"end",options:{},pickedPoints:[[1,2,3]],
+    pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:[]};
+  const scope={session:f.host.sessionRef.current,pane:"top" as const,plane:WORLD_TOP_CPLANE,revision:0,layout:"single" as const};
+  const inference=createVisualLineInference({scope:()=>scope,schedule:setTimeout,cancel:clearTimeout,acquired:()=>{}});
+  f.host.computeInteractivePoint.mockImplementation((_x,_y,_pane,shift)=>{
+    const hit=inference.resolve(scope,!!shift,new THREE.Ray(new THREE.Vector3(3,6,20),new THREE.Vector3(0,0,-1)),()=>[[2,4,6]]);
+    return {point:hit?.point??[3,6,0],snap:null};
+  });
+  const key=(type:string)=>(type==="keydown"?f.element:f.events).dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{key:"Shift",code:"ShiftLeft",shiftKey:type==="keydown",ctrlKey:false,metaKey:false,altKey:false,repeat:false,getModifierState:()=>false}));
+  f.event("pointermove",{buttons:0});key("keydown");
+  const calls=f.callbacks.onViewportHoverPoint.mock.calls,hover=calls[calls.length-1]?.[0];
+  expect(hover?.[2]).toBeCloseTo(9);
+  f.event("pointerdown",{shiftKey:true});f.event("pointerup",{shiftKey:true});
+  expect(pick.mock.calls[0]?.[0]).toEqual(hover);
+  key("keyup");expect(f.callbacks.onViewportHoverPoint).toHaveBeenLastCalledWith([3,6,0],null);
 });
