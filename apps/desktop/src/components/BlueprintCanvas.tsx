@@ -1313,6 +1313,15 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   // pointer. Until the user engages the menu, keep the first wheel at
   // the opening point on the canvas instead of scrolling a random item.
   const menuOrigin = useRef<{ x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const closeMenu = useCallback(() => {
+    // Unmounting the focused search field or button otherwise leaves focus
+    // on the document body, where CAD (not Blueprint) owns the next edit key.
+    if (menuRef.current?.contains(document.activeElement))
+      containerRef.current?.focus({ preventScroll: true });
+    menuOrigin.current = null;
+    setMenu(null);
+  }, []);
   const [menuSearch, setMenuSearch] = useState("");
   const [menuCategory, setMenuCategory] = useState<NodeCategory | "All">("All");
   /* P-3.5B: Grasshopper component ribbon. */
@@ -2095,8 +2104,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       if (e.target instanceof Element && e.target.closest(".bp-float-list-input")) return;
       const origin = menuOrigin.current;
       if (origin && atMenuOrigin(origin, e)) {
-        menuOrigin.current = null;
-        setMenu(null);
+        closeMenu();
       } else if (e.target instanceof Element && e.target.closest(".bp-menu")) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
@@ -2113,7 +2121,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [setViewportLive]);
+  }, [setViewportLive, closeMenu]);
 
   /* ---------------- keyboard ---------------- */
   useEffect(() => {
@@ -2126,7 +2134,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       if(isEditableTarget(e))return;
       if (e.key === "Escape") {
         e.preventDefault();
-        setMenu(null);
+        closeMenu();
         finishNodeDragRef.current(false);
         dragRef.current = null;
         setWireDrag(null);
@@ -2173,7 +2181,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNodes, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected]);
+  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNodes, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected, closeMenu]);
 
   /* ---------------- pointer starters ---------------- */
   const startNodeDrag = (e: React.PointerEvent, node: NodeInstance) => {
@@ -2252,7 +2260,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button === 2 && isEditableTarget(e)) return;
-    if (menu) setMenu(null);
+    if (menu) closeMenu();
     if (arrangeOpen) setArrangeOpen(false);
     const target = e.target as HTMLElement;
     const onNode = target.closest<HTMLElement>(".bp-node");
@@ -2330,7 +2338,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const g = graphRef.current;
     commitGraphEdit(g, { ...g, nodes: [...g.nodes, node] });
     setSelected(node.id);
-    setMenu(null);
+    closeMenu();
   };
 
   /* P-3.5B: spawn a ribbon component at the visible canvas center, nudged
@@ -3567,6 +3575,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         {menu && (!menu.node || menu.node === nodeById.get(menu.node.id)) && (
           <div
             className="bp-menu"
+            ref={menuRef}
             style={{
               left: menu.x,
               top: menu.y,
@@ -3583,7 +3592,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
               if (e.key === "Escape") {
                 e.preventDefault();
-                setMenu(null);
+                closeMenu();
                 return;
               }
               if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -3610,17 +3619,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               <div role="group" aria-label={menu.node.label || menu.node.kind} style={{ overflowY: "auto" }}>
                 <div className="bp-menu__search">{menu.node.label || menu.node.kind}</div>
                 <button type="button" className="bp-menu__item" autoFocus
-                  onClick={() => { setSelected(menu.node!.id); setMenu(null); }}>
+                  onClick={() => { setSelected(menu.node!.id); closeMenu(); }}>
                   {language === "zh-CN" ? "仅选此节点" : "Select only this node"}
                 </button>
                 {!menu.node.kind.startsWith("event.") && (
                   <button type="button" className="bp-menu__item"
-                    onClick={() => { duplicateNodes(menu.node!.id); setMenu(null); }}>
+                    onClick={() => { duplicateNodes(menu.node!.id); closeMenu(); }}>
                     {language === "zh-CN" ? "复制此节点" : "Duplicate this node"}
                   </button>
                 )}
                 <button type="button" className="bp-menu__item"
-                  onClick={() => { fitView(); setMenu(null); }}>
+                  onClick={() => { fitView(); closeMenu(); }}>
                   {language === "zh-CN" ? "缩放至全部节点" : "Fit all nodes"}
                 </button>
               </div>
@@ -3634,7 +3643,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 placeholder="Search actions…"
                 aria-label="Search nodes"
               />
-              <button type="button" className="bp-menu__close" onClick={() => setMenu(null)} aria-label="Close menu">
+              <button type="button" className="bp-menu__close" onClick={closeMenu} aria-label="Close menu">
                 <X size={14} />
               </button>
             </div>
