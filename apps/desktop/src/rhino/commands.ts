@@ -1579,7 +1579,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Text", aliases: ["Txt","-Text"], category: "Drafting",
+    name: "Text", aliases: ["Txt"], category: "Drafting",
     options: [
       opt("Point", "vec3", "0,0,0"),
       opt("Text", "string", "Text"),
@@ -2799,6 +2799,7 @@ function resolveCommandToken(
 ): {spec:RhinoCommandSpec; token:string} | null {
   const t = normalizeToken(token).toLowerCase();
   if (!t) return null;
+  if(t==="-text"){const spec=findCatalogSpec("text",context);return spec?{spec,token:t}:null;}
   // User-defined aliases from Rhino Options -> Aliases (backwards-compatible
   // optional parameter): keys are the typed alias, values the target command
   // name/token, e.g. { "BB": "Box", "mymove": "Move" }.
