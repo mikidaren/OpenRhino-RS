@@ -31,7 +31,7 @@ function fixture(layout:"single"|"4view"){
   const perspective=new THREE.PerspectiveCamera(48,1,0.1,100);perspective.position.set(6,-9,7);perspective.lookAt(0,0,0);
   const cameras=new Map(FOUR_PRESETS.map(preset=>[preset,preset==="perspective"?perspective:new THREE.OrthographicCamera(-4,4,4,-4)]));
   const controls=vi.fn(),panes=new Map([...cameras].map(([preset,camera])=>[preset,{preset,camera,controls:{update:controls},target:new THREE.Vector3(),viewHeight:8}]));
-  const renderer={setScissorTest:vi.fn(),setViewport:vi.fn(),setScissor:vi.fn(),render:vi.fn(),getPixelRatio:()=>1,domElement:{width:800,height:600}};
+  const renderer={setScissorTest:vi.fn(),setViewport:vi.fn(),setScissor:vi.fn(),render:vi.fn(),getPixelRatio:()=>1,domElement:Object.assign(new EventTarget(),{width:800,height:600})};
   const model={renderViews:(views:readonly unknown[],draw:(view:unknown)=>void)=>views.forEach(draw)};
   const pointerOwner=new PointerOwner(),finishGripDrag=vi.fn(),setMarquee=vi.fn(),updateControlsEnabled=vi.fn();
   const displayModeRef=ref<ViewportFrameLoopPorts["displayModeRef"]["current"]>("shaded");
