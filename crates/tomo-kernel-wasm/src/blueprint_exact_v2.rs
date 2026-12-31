@@ -11,7 +11,6 @@ use tomo_nurbs::brep::v2::{
     command::KernelReplyV2, session::KernelSessionV2, session_document::{DocumentIdV2, DocumentLayerV2}, BodyId, BrepBodyV2,
 };
 
-pub(crate) const MAX_BLUEPRINT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OUTPUTS: usize = tomo_blueprint::evaluator::brep_v2_bridge::MAX_EXACT_BLUEPRINT_BODIES;
 
 #[derive(Deserialize)]
@@ -40,23 +39,28 @@ fn identifier(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.trim() == s && !s.chars().any(char::is_control)
 }
 fn decode(raw: &str) -> Result<Input, String> {
-    if raw.len() > MAX_BLUEPRINT_BYTES {
-        return Err("Exact Blueprint request exceeds 4 MiB.".into());
-    }
     let p: Input = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-    // The raw transport bound and per-output dependency checks already limit
-    // resources. A valid graph is not refused just for its node or wire count.
-    if !(1..=MAX_OUTPUTS).contains(&p.outputs.len())
-        || p.outputs
+    validate_outputs(&p.outputs)?;
+    Ok(p)
+}
+fn validate_outputs(outputs: &[Output]) -> Result<(),String> {
+    // This is the existing checked native body transaction capacity,
+    // not a byte, node, wire or step limit on the authored graph.
+    if !(1..=MAX_OUTPUTS).contains(&outputs.len())
+        || outputs
             .iter()
             .any(|o| !identifier(&o.node) || !identifier(&o.port) || !identifier(&o.body.0))
     {
         return Err("Select exact output pins within native body capacity with valid document IDs.".into());
     }
-    Ok(p)
+    Ok(())
 }
-pub(crate) fn prepare_exact_blueprint_preview(raw: &str) -> Result<ExactPreviewBatch, String> {
-    let Input { graph, outputs, .. } = decode(raw)?;
+pub(crate) fn prepare_exact_blueprint_preview(graph_raw: &str, outputs_raw: &str) -> Result<ExactPreviewBatch, String> {
+    // The caller already borrowed each JSON subtree. Parse their actual data
+    // directly instead of allocating another graph-sized transport string.
+    let graph = serde_json::from_str(graph_raw).map_err(|e|e.to_string())?;
+    let outputs: Vec<Output> = serde_json::from_str(outputs_raw).map_err(|e|e.to_string())?;
+    validate_outputs(&outputs)?;
     if outputs.iter().any(|pin| pin.item.is_some()) {
         return Err("Select a Blueprint port, not an authored item, for preview.".into());
     }
