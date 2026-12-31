@@ -278,7 +278,8 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     if((raw.trim()&&!polar&&!inline)||parsed.inMacro||ownsAiSession||!ports.setArraySession||interactiveSessionRef.current){
       log("info",name+": use standalone viewport picks; ArrayPolar may specify Count, Angle, and Axis. No geometry changed.");return;
     }
-    const ready=startExactArrayV2(name,viewV2,exactPicks.get,exactV2,()=>cplaneRef.current,log,
+    const readPlane=name==="Array"?effectivePlane:()=>cplaneRef.current;
+    const ready=startExactArrayV2(name,viewV2,exactPicks.get,exactV2,readPlane,log,
       {Axis:polar?.Axis,draft:ports.exactArrayDraft,inlineLinear:inline,inlinePolar:polar&&(polar.count!==undefined||polar.angle!==undefined)?polar:undefined,readUnits:()=>rhinoOptionsRef.current.units,
         readView:documentStore.getKernelReadProjectionV2,
         readAuthority:()=>({selectionVersion:exactPicks.version,planeVersion:cplaneRef.version??0})});
