@@ -60,7 +60,7 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
       const aliases=ports.filter(p=>sameExactBlueprintOutput(node.kind,p,port));
       const chosen=aliases.find(p=>exposed.has(key(node.id,p))) ??
         (aliases.some(p=>connected.has(key(node.id,p)))?undefined:aliases[0]);
-      if(chosen!==port)continue;
+      if(aliases.length>1&&chosen!==port)continue;
       const address=key(node.id,port);
       // An explicit topology selection remains inspectable when its current
       // native reference output also drives a downstream solid feature.
