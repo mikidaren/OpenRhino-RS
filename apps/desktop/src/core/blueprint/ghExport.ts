@@ -278,19 +278,46 @@ function sliderState(node: NodeInstance) {
   const usableUpper = upper > lower ? upper : lower + 100;
   // Editing limits in Canvas can leave the current value outside them.
   // Widen only the exported range rather than moving driven geometry.
-  return {
-    kind, value, min: Math.min(lower, value), max: Math.max(usableUpper, value),
-    expanded: value < lower || value > usableUpper,
-  };
+  const min = Math.min(lower, value);
+  const max = Math.max(usableUpper, value);
+  let interval = kind === "Int" ? 1 : 0;
+  let digits = 3;
+  let changedArchivedAccuracy = false;
+  const archive = node.params.gh_slider_original;
+  if (archive?.kind === "String") {
+    try {
+      const raw: unknown = JSON.parse(archive.value);
+      if (Array.isArray(raw) && raw.length === 5 && raw.every(x => typeof x === "string" && x !== "")) {
+        const [savedInterval, savedDigits, savedMin, savedMax, savedValue] = raw.map(Number);
+        // Replay only the original record at the same numeric state. On an
+        // edit, do not export old constraints that may move the user's value.
+        if (/^[0-3]$/.test(raw[0]) && /^-?\d+$/.test(raw[1]) && savedDigits === (savedDigits | 0)) {
+          const matches = (key: string, expected: number) => {
+            const param = node.params[key];
+            return param?.kind === kind && Object.is(param.value, expected);
+          };
+          if ((savedInterval === 1) === (kind === "Int") &&
+              Object.is(savedMin, min) && Object.is(savedMax, max) &&
+              matches("min", savedMin) && matches("max", savedMax) && matches("value", savedValue)) {
+            interval = savedInterval;
+            digits = savedDigits;
+          } else {
+            changedArchivedAccuracy = savedInterval !== interval || savedDigits !== digits;
+          }
+        }
+      }
+    } catch { /* malformed provenance never replaces live slider values */ }
+  }
+  return { kind, value, min, max, interval, digits, changedArchivedAccuracy, expanded: value < lower || value > usableUpper };
 }
 
-function buildSliderChunk({ kind, value, min, max }: ReturnType<typeof sliderState>): string {
+function buildSliderChunk({ interval, digits, value, min, max }: ReturnType<typeof sliderState>): string {
   const item = (name: string, amount: number): string =>
     `<item name="${name}" type_name="gh_double" type_code="6">${numberText(amount)}</item>`;
   // Real GH_IO stores values as doubles and the slider accuracy in Interval
   // (GH_SliderAccuracy Float=0, Integer=1), independently of the value.
-  return `<chunk name="Slider"><items count="7">${countItem("Digits", 3)}${countItem("GripDisplay", 1)}` +
-    `${countItem("Interval", kind === "Int" ? 1 : 0)}${item("Max", max)}${item("Min", min)}` +
+  return `<chunk name="Slider"><items count="7">${countItem("Digits", digits)}${countItem("GripDisplay", 1)}` +
+    `${countItem("Interval", interval)}${item("Max", max)}${item("Min", min)}` +
     `${countItem("SnapCount", 0)}${item("Value", value)}</items></chunk>`;
 }
 
@@ -770,6 +797,9 @@ export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | nul
   if (graph.nodes.some(node => isSliderParameter(node.kind) && sliderState(node).expanded)) notices.push(zh
     ? "滑块当前值越过设定范围时，GHX 会扩展导出范围来保留当前值和几何；原范围请保存在 .orbp。"
     : "GHX widens slider limits when needed to keep the current value and geometry. Keep an .orbp to preserve the original limits.");
+  if (graph.nodes.some(node => isSliderParameter(node.kind) && sliderState(node).changedArchivedAccuracy)) notices.push(zh
+    ? "已改值或范围的导入滑块按当前整数或浮点模式导出，不套用原奇偶约束或精度。原设置保留在 .orbp。"
+    : "Imported sliders with edited values or limits export using the current Integer or Float mode without the original parity or precision settings. Keep an .orbp to retain those settings.");
   if (graph.nodes.some(node => isNumberParameter(node.kind) || node.kind === "input.int_literal")) notices.push(zh
     ? "GHX 保留 Number 和 Number List 的值。单个值若未接入可识别的输入，重读时可能只保留原始数据；尚不支持整数常量往返，也未验证 Rhino/Grasshopper 原生兼容性。请保留 .orbp。"
     : "GHX keeps Number and Number List values. A single value without a recognized input connection may reopen as raw data; Integer literals do not round-trip. Rhino/Grasshopper compatibility has not been verified. Keep an .orbp.");
