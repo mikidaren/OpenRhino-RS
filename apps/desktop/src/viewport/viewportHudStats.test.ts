@@ -60,3 +60,19 @@ it("hides the empty prompt during detached preview without counting uncommitted 
   expect(viewportHudStats([],[],undefined,blank,undefined,true)).toEqual({objectCount:0,triangleCount:0,vertexCount:0,showEmpty:false});
   expect(viewportHudStats([],[],undefined,blank)).toEqual({objectCount:0,triangleCount:0,vertexCount:0,showEmpty:true});
 });
+it("keeps genuinely visible Blueprint guides clear of the empty prompt without adding CAD objects",()=>{
+  const empty={caches:[],unavailable:[]}, id={id:"visual",node:"g",port:"display"};
+  const p={x:0,y:0,z:0}, q={x:1,y:0,z:0};
+  const visuals: import("../types/blueprintPreviewVisual").BlueprintPreviewVisual[]=[
+    {...id,kind:"points",points:[p]},
+    {...id,kind:"curve",origin:p,positions:[[0,0,0],[1,0,0]]},
+    {...id,kind:"curves",curves:[{origin:p,positions:[[0,0,0],[1,0,0]]}]},
+    {...id,kind:"vectors",arrows:[{base:p,vector:q}]},
+    {...id,kind:"mesh",points:[p,q,{x:0,y:1,z:0}],triangles:[0,1,2],edges:[0,1]},
+    {...id,kind:"topology",topologyKind:"edge",members:[{sourceNode:"s",sourcePort:"geometry",item:0,origin:p,items:[{topologyId:"e0",positions:[[0,0,0],[1,0,0]],indices:[]}]}]},
+  ];
+  for(const visual of visuals)expect(viewportHudStats([],[],undefined,empty,undefined,false,[visual]))
+    .toEqual({objectCount:0,triangleCount:0,vertexCount:0,showEmpty:false});
+  expect(viewportHudStats([],[],undefined,empty,undefined,false,[{...id,kind:"points",points:[]}]).showEmpty).toBe(true);
+  expect(viewportHudStats([],[],undefined,empty,undefined,false,[]).showEmpty).toBe(true);
+});

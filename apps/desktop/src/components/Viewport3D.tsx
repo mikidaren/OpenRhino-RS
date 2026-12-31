@@ -1558,7 +1558,7 @@ export default function Viewport3D({
         allCurves={allCurves}
         legacyView={kernelRead?.view}
         exactView={kernelViewportV2?.view}
-        hasNativePreview={!!kernelViewportV2?.nativePreview} hasNativeReference={nativeDwgReady}
+        hasNativePreview={!!kernelViewportV2?.nativePreview} hasNativeReference={nativeDwgReady} blueprintVisuals={result?.blueprintVisuals}
         referenceImages={referenceImages}
         selectedMeshIds={selectedMeshIds}
         selectedCurveIds={selectedCurveIds} selectedOrganization={selectedOrganization}
