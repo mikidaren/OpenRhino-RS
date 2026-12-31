@@ -193,20 +193,8 @@ const cases: readonly (readonly [string, BlueprintGraph])[] = [
       "bend",
       "geometry",
     )],
-  ["Catenary sag below chord", graphToSink(
-      [
-        node("cat", "curve.catenary", {
-          from: vecPin(-5, 0, 0),
-          to: vecPin(5, 0, 0),
-          sag: fv(2),
-          samples: iv(33),
-        }),
-      ],
-      [],
-      "output.curve_preview",
-      "cat",
-      "curve",
-    )],
+  // Catenary is now a native visual curve; its positive planner/geometry
+  // coverage lives in nativeRoofCurves.test.ts and native_roof_curves.rs.
   ["Make2D top projection", graphToSink(
       [
         boxNode("box", 2, 2, 2),
