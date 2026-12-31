@@ -379,7 +379,14 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
             .count()
             == 4
     {
-        return annulus::admit_display_annulus(b, tol, shell_work);
+        match annulus::admit_display_annulus(b, tol, shell_work) {
+            // A valid noncanonical native annulus can still be displayed by
+            // the certified kernel. Do not bypass explicit work-budget errors.
+            Err(e) if e == bad("only the canonical full coaxial annulus is admitted") => {
+                return native_display_admission(b, tol, shell_work);
+            }
+            result => return result,
+        }
     }
     if shell.kind == ShellKind::Outer
         && b.faces.iter().any(|f| {
@@ -395,19 +402,7 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         return arc_profile::admit_display(b, tol, shell_work);
     }
     if shell.kind != ShellKind::Outer || b.faces.len() != 3 || b.edges.len() != 3 {
-        // For other certified finite native carriers, count the actual
-        // bounded kernel display; no geometric proxy or hull is admitted.
-        let display =
-            tessellate(b, tol).map_err(|e| format!("exact render body {}: {e}", b.id.0))?;
-        let counts = Admission {
-            triangles: display.triangle_face_ids.len(),
-            points: display.mesh.positions.len(),
-            wire_segments: display.edge_segment_ids.len(),
-            ring_work: shell_work + display.triangle_face_ids.len(),
-            ..Admission::default()
-        };
-        counts.check()?;
-        return Ok(counts);
+        return native_display_admission(b, tol, shell_work);
     }
     let cylinder = b
         .faces
@@ -468,6 +463,21 @@ fn admitted(b: &BrepBodyV2, tol: f64) -> CliResult<Admission> {
         rounded_loft: false,
         convex_quad: false,
     })
+}
+
+fn native_display_admission(b: &BrepBodyV2, tol: f64, shell_work: usize) -> CliResult<Admission> {
+    // For other certified finite native carriers, count the actual
+    // bounded kernel display; no geometric proxy or hull is admitted.
+    let display = tessellate(b, tol).map_err(|e| format!("exact render body {}: {e}", b.id.0))?;
+    let counts = Admission {
+        triangles: display.triangle_face_ids.len(),
+        points: display.mesh.positions.len(),
+        wire_segments: display.edge_segment_ids.len(),
+        ring_work: shell_work + display.triangle_face_ids.len(),
+        ..Admission::default()
+    };
+    counts.check()?;
+    Ok(counts)
 }
 
 #[derive(Clone, Copy)]
