@@ -542,6 +542,7 @@ fn metadata(json: &str) -> Result<()> {
                     | "sunStudy"
                     | "layerStates"
                     | "referenceImages"
+                    | "environment"
             )
         })
     {

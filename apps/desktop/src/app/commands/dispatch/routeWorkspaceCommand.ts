@@ -1,3 +1,4 @@
+import {runWeatherCommand} from "../../../render/weatherPanelState";
 import type { CommandLog } from "./commandContracts";
 import { applySelectionFilterCommand } from "../../../rhino/macroRunner";
 import { findOptString } from "../../sceneHelpers";
@@ -83,6 +84,7 @@ export function routeWorkspaceCommand(ports: RouteWorkspaceCommandPorts, input: 
      toggles the floating SunStudyPanel, `SunOn` opens + syncs it and
      `SunOff` closes it — none of this may be delegated to a lazy pack
      that can only log. ----*/
+  if(runWeatherCommand(name))return;
   if (applySunStudyCommand(name)) {
     return;
   }

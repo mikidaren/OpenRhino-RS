@@ -11,11 +11,11 @@ import { contactSheet, type Tile, type Layout } from "./sheet";
 import { packFixtures, sceneFixtures } from "./fixtures";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState } from "react";
-import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
 import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
 import type { Scenes } from "../scenes/useScenes";
 import { enabled } from "../scenes/model";
-import { currentEnvironment } from "../viewport/hdri";
+import {weatherAtFrame} from "./weather";
+import { currentEnvironment,loadEnvironmentMap } from "../viewport/hdri";
 import {
   fullMeshes,
   releaseProjectionCache,
@@ -170,20 +170,20 @@ async function sequence(
         previous = furniture;
       }
       await output.setAtlas(await finishAtlas());
-      const env = light
+      const chosenEnvironment = light
         ? { sky: light.sky, visible: true }
         : option
           ? option.sky
           : enabled(v, "sky")
             ? (v.scene?.sky ?? v.render ?? sky)
             : sky;
-      if (environment !== env.sky) {
-        const map = env.sky
-          ? await new RGBELoader().loadAsync(import.meta.env.BASE_URL + "hdri/" + env.sky + ".hdr")
-          : undefined;
+      const env=motion?weatherAtFrame(chosenEnvironment,index,motion.fps):chosenEnvironment;
+      const environmentKey=JSON.stringify(env);
+      if(environment!==environmentKey){
+        const map=await loadEnvironmentMap(env);
         output.sky(map);
         map?.dispose();
-        environment = env.sky;
+        environment=environmentKey;
       }
       signal.throwIfAborted();
       output.visible = env.visible;

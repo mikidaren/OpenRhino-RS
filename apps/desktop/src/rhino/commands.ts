@@ -1493,6 +1493,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "Sun", aliases: ["SunStudy", "RenderSettings"], category: "Display",
   }),
+  c({name:"Clouds",aliases:["CloudSettings"],category:"Render",summary:"Set procedural cloud cover, height and appearance.",prompt:"Clouds: adjust the sky settings."}),
+  c({name:"Wind",aliases:["WindSettings"],category:"Render",summary:"Set cloud motion speed and direction.",prompt:"Wind: adjust cloud movement."}),
   c({
     name: "Grid", aliases: [], category: "Display",
   }),

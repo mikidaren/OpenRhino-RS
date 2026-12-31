@@ -14,13 +14,14 @@ import {FinishEditor} from "../tomoAsset/FinishEditor";
 import {fullMeshes,type Context} from "../tomoAsset/workspace";
 import { sceneAtmosphere } from "./sequence";
 import { SolarPanel } from "./SolarPanel";
+import {EmbeddedWeatherControls} from "./WeatherPanel";
 import { solarAngles } from "./solar";
 import { Batch } from "./Batch";
 import { liveDetailMaps } from "../materials/liveDetail";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { RenderSky } from "./RenderSky";
-import { useHdri, restoreEnvironment } from "../viewport/hdri";
+import { useHdri, setHdri } from "../viewport/hdri";
 import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
 import {SafeFrame,Output} from "./Output";
 import {aspectOf} from "./frame";
@@ -516,6 +517,7 @@ export default function RenderPane({
                 <RenderNumber label={t("饰面微倒角 mm","Edge bevel mm")} zh={zh} min={0} max={10} initial={0} step={0.5}
                   value={atmosphere.edgeBevelMm ?? 0} change={edgeBevelMm => grade(old => ({...old, edgeBevelMm}))}/>
                 <SolarPanel zh={zh} value={solar} change={setSolar} />
+                <EmbeddedWeatherControls zh={zh}/>
                 {!solar && <>
                   {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
                   {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
@@ -525,7 +527,7 @@ export default function RenderPane({
                   apply={({sky, atmosphere, ...sun}) => {
                     set(old => ({...old, ...sun}));
                     grade(atmosphere);
-                    restoreEnvironment({sky, visible});
+                    setHdri({sky, visible});
                   }}
                 />
               </>

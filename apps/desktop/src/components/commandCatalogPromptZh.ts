@@ -1,6 +1,8 @@
 // Locale entries are keyed by the exact authored English prompt, not command name.
 // A newer exact-mode prompt must match its own text, never inherit stale legacy instructions.
 export const commandCatalogPromptZh = new Map<string,string>([
+  ["Clouds: adjust the sky settings.","Clouds：调整云层和天空环境设置。"],
+  ["Wind: adjust cloud movement.","Wind：调整云层移动方向和速度。"],
   ["Point — pick a point to create","Point：点选一个位置以创建点。"],
   ["Points — pick points, press Enter/Space to finish","Points：连续指定点，按 Enter/Space 完成。"],
   ["Line — enter From and To points (e.g. Line 0,0,0 10,0,0)","Line：输入 From 和 To 两点（如 Line 0,0,0 10,0,0）。"],

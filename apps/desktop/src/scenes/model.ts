@@ -3,6 +3,7 @@ import type { CameraPreset, DisplayMode, RhinoOptionsState } from "../types/blue
 import type { CPlaneState } from "../viewport/cplane";
 import type { SceneLight } from "../viewport/lights";
 import type { ClippingPlaneConfig } from "../viewport/controlPoints";
+import {readSkyEnvironment,type SkyEnvironment} from "../render/weather";
 import type { SunStudyState } from "../rhino/sunStudy";
 import type { Tomo3DNamedView as View } from "../core/projectIO";
 
@@ -35,7 +36,7 @@ export type SceneData = Visibility & {
   style?: DisplayMode;
   sun?: { state: SunStudyState; lighting: RhinoOptionsState["render"] & { physicalSun?: import("../render/solar").Solar; designOptions?: import("./options").DesignOption[] } };
   axes?: CPlaneState;
-  sky?: { sky: string; visible: boolean };
+  sky?: SkyEnvironment;
   lights?: SceneLight[];
   quality?: boolean;
   atmosphere?: Atmosphere;
@@ -68,7 +69,7 @@ export function readScene(raw: unknown): SceneData | undefined {
   if (!["perspective", "top", "bottom", "left", "right", "front", "back", "isometric"].includes(String(s.preset)))
     delete data.preset;
   if (s.atmosphere && !validAtmosphere(s.atmosphere)) delete data.atmosphere;
-  if (s.sky && (!/^[a-z0-9_]*$/.test(s.sky.sky) || typeof s.sky.visible !== "boolean")) delete data.sky;
+  if(s.sky){const sky=readSkyEnvironment(s.sky);if(sky)data.sky=sky;else delete data.sky;}
   if (s.sections && (!s.sections.enabled || !s.sections.plane)) delete data.sections;
   for (const key of ["folder", "description"] as const) if (typeof s[key] !== "string") delete data[key];
   return data;

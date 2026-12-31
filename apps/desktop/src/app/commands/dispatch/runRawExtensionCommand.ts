@@ -1,3 +1,4 @@
+import {runWeatherCommand} from "../../../render/weatherPanelState";
 import { matchesPluginCommand } from "../../../plugins/commandNames";
 import type { CommandLog } from "./commandContracts";
 import { retainedExportNotice } from "../../../cad/retainedExportNotice";
@@ -54,6 +55,7 @@ export type NamedToolCommandPorts = Pick<RunRawExtensionCommandPorts,
 export function runNamedToolCommand(ports: NamedToolCommandPorts, commandToken: string, text: string) {
   const { setLastCommand, log, applySunStudyCommand, handleLayerStateCommand, handlePluginCommand, triggerImportGh } = ports;
   const projectToken = commandToken.toLowerCase();
+  const weather=runWeatherCommand(commandToken);if(weather){log("command",text);setLastCommand(weather);return;}
   /* Q-20B: `SunOn`/`SunOff` are not catalog entries, so handle the Sun
      Study family before catalog resolution (bare `Sun`/`SunStudy`
      toggle the panel too, exactly as in executeParsed). */
