@@ -76,15 +76,35 @@ fn apply(curve:Curve3D, transform:BatchTransformV2)->Result<Curve3D>{
     }
 }
 
-fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,path:&mut HashSet<String>)->Result<Option<NativeCurves>>{
+fn collect_curves(r:&mut Resolution<'_>, n:&NodeInstance,path:&mut HashSet<String>)->Result<NativeCurves>{
+    let singles=if n.kind=="list.collect_curves_dynamic"{8}else{12};
+    let mut curves=Vec::new();
+    for (pin,list) in ["list_a","list_b"].into_iter().map(|p|(p.to_owned(),true))
+        .chain((0..singles).map(|i|(format!("c{i}"),false))) {
+        let Some((node,port))=input_address(r,n,&pin)? else {
+            r.shape_source(n,&pin,if list{"curves"}else{"curve"})?;
+            continue;
+        };
+        let value=resolve_inner(r,&node,&port,path)?.ok_or_else(||bad(&n.id,format!("{pin} expects a native curve source")))?;
+        // A collection may contain ordered groups from either source socket;
+        // never retype an arbitrary sampled CurveList as native geometry.
+        if curves.len()+value.curves.len()>256{return Err(bad(&n.id,"native curve collection exceeds 256 outputs"));}
+        curves.extend(value.curves);
+    }
+    Ok(NativeCurves{curves,matched:true})
+}
+pub(super) fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,path:&mut HashSet<String>)->Result<Option<NativeCurves>>{
     let Some(n)=r.engine.node_clone(node) else{return Ok(None)};
     if visual_preview::curve_output(&n.kind,port) {
         return Ok(Some(NativeCurves{curves:vec![visual_preview::curve(r,&n)?],matched:false}));
     }
-    if port!="geometry"||!transform_node(&n.kind){return Ok(None);}
-    if path.len()>=32||!path.insert(node.into()){return Err(bad(node,"cyclic or over-budget curve transform graph"));}
+    let collection=port=="curves"&&matches!(n.kind.as_str(),"list.collect_curves"|"list.collect_curves_dynamic");
+    if !collection&&(port!="geometry"||!transform_node(&n.kind)){return Ok(None);}
+    if path.len()>=32||r.curve_visits>=1024||!path.insert(node.into()){return Err(bad(node,"cyclic or over-budget native curve graph"));}
+    r.curve_visits+=1;
     let key=(n.id.clone(),"geometry".into());
     let result=(||{
+        if collection{return collect_curves(r,&n,path).map(Some);}
         if r.ambiguous.contains(&key){return Err(bad(node,"multiple wires supply geometry"));}
         let Some(w)=r.engine.incoming.get(&key) else{return Ok(None)};
         let source=(w.from_node.clone(),w.from_pin.clone());
@@ -100,7 +120,9 @@ fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,path:&mut HashSet<Str
     path.remove(node);
     result
 }
+
 pub(super) fn resolve(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<NativeCurves>>{
+    r.curve_visits=0;
     resolve_inner(r,node,port,&mut HashSet::new())
 }
 
@@ -109,14 +131,29 @@ fn input_address(r:&Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Option<(Str
     if r.ambiguous.contains(&key){return Err(bad(&n.id,format!("multiple wires on {pin}")));}
     Ok(r.engine.incoming.get(&key).map(|w|(w.from_node.clone(),w.from_pin.clone())))
 }
-pub(super) fn required(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str)->Result<NativeCurves>{
-    let Some((node,port))=input_address(r,n,pin)? else{
-        // Preserve the existing literal and missing-wire diagnostics. Nonempty
-        // sampled Curve values do not become native authored curves.
-        r.shape_source(n,pin,"curve")?;
-        return Err(bad(&n.id,format!("missing exact curve on {pin}")));
+pub(super) fn optional(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str,output:&str)->Result<Option<NativeCurves>>{
+    let Some((node,port))=input_address(r,n,pin)? else {
+        r.shape_source(n,pin,output)?;
+        return Ok(None);
     };
-    resolve(r,&node,&port)?.ok_or_else(||bad(&n.id,format!("{pin} expects the curve output")))
+    resolve(r,&node,&port)?.map(Some).ok_or_else(||bad(&n.id,format!("{pin} expects the curve output")))
+}
+pub(super) fn required(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str)->Result<NativeCurves>{
+    optional(r,n,pin,"curve")?.ok_or_else(||bad(&n.id,format!("missing exact curve on {pin}")))
+}
+pub(super) fn single(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Curve3D>{
+    let source=required(r,n,pin)?;
+    let [curve]=source.curves.as_slice() else{return Err(bad(&n.id,format!("{pin} needs one native curve")));};
+    Ok(curve.clone())
+}
+pub(super) fn open_section(curve:Curve3D,node:&str)->Result<tomo_nurbs::NurbsCurve>{
+    if is_closed(&curve){return Err(bad(node,"this operation requires an open section"));}
+    match curve {
+        Curve3D::Line{start,end}=>Ok(tomo_nurbs::NurbsCurve::line(start,end)),
+        Curve3D::NurbsCurve{curve}=>Ok(curve),
+        Curve3D::Arc{frame,radius,angles}=>tomo_nurbs::NurbsCurve::arc_on_plane(frame,radius,angles.min.to_degrees(),angles.max.to_degrees()).map_err(|e|bad(node,e.to_string())),
+        _=>Err(bad(node,"expected an open native section")),
+    }
 }
 pub(super) fn is_closed(curve:&Curve3D)->bool{
     match curve{
