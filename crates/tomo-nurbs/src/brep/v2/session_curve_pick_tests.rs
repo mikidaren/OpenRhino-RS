@@ -1158,3 +1158,111 @@ fn graph_bound_line_chain_both_sides_preview_and_history_are_atomic() {
         }
     }
 }
+
+#[test]
+fn graph_bound_weighted_line_chain_through_point_uses_the_tilted_source_plane() {
+    let frame = KernelLocalPlaneV2 {
+        origin: p(10., 3., 4.),
+        x_axis: p(1., 0., 0.),
+        y_axis: p(0., 0.6, 0.8),
+        normal: p(0., -0.8, 0.6),
+    };
+    let source = id("source");
+    let output = id("through:1");
+    let mut s = KernelSessionV2::new("weighted-through-point").unwrap();
+    s.execute(KernelCommandV2::NurbsCurve {
+        id: source.clone(),
+        degree: 1,
+        knots: vec![0., 0., 2., 7., 7.],
+        controls: vec![[10.,3.,4.,1.], [30.,3.,4.,2.], [30.,15.,20.,0.5]],
+        closed: false,
+    }).unwrap();
+    let mut s = attach_source(s, false);
+    let original = curve(&s, "source");
+    let revision = s.revision();
+    let original_graph = s.document_graph().unwrap().clone();
+    let before = s.export_checkpoint_json().unwrap();
+    let command = |distance: Option<f64>, pick: [f64; 2]| {
+        serde_json::from_value::<KernelCommandV2>(json!({
+            "type": "curve_edit",
+            "edits": [{"operation":"offset_picked","curve":"source",
+                "chart":frame,"distance":distance,"pick":pick,"output_prefix":"through"}]
+        })).unwrap()
+    };
+    let draft = |edit| KernelCommandV2::Preview {
+        owner: "weighted-through-point".into(), base_revision: revision, edit: Box::new(edit),
+    };
+    let expect_line_chain = |candidate: &Curve3D| {
+        let Curve3D::NurbsCurve { curve } = candidate else { panic!("expected native polyline"); };
+        assert_eq!(curve.degree, 1);
+        assert!(!curve.closed);
+        assert_eq!(curve.knots, [0., 0., 1., 2., 2.]);
+        // Local rails run +X then +Y. Of the finite supports, the unique
+        // nearest foot from (5,-5) is (5,0), distance 5. The offset rail
+        // equations are Y=-5 and X=25. Their exact miter is (25,-5).
+        assert_eq!(curve.control_points.iter().map(|cp| cp.pos).collect::<Vec<_>>(),
+                   [p(10.,0.,0.), p(35.,0.,0.), p(35.,15.,20.)]);
+        assert!(curve.control_points.iter().all(|cp| cp.weight == 1.));
+    };
+    let preview_curve = |s: &KernelSessionV2, lease: &crate::brep::v2::command::PreviewLeaseV2| {
+        let Some(KernelEntityV2::Curve { curve, .. }) = s.preview_entity(lease, &output).unwrap()
+        else { panic!("missing staged offset"); };
+        curve.clone()
+    };
+    // Existing distance mode on the very same valid weighted rails/CPlane
+    // is the positive control. It stages the same result without writing.
+    let KernelOutputV2::Preview { lease, .. } =
+        s.execute(draft(command(Some(5.), [5.,-5.]))).unwrap().output
+    else { panic!("expected fixed distance native control"); };
+    let fixed = preview_curve(&s, &lease);
+    expect_line_chain(&fixed);
+    s.execute(KernelCommandV2::CancelPreview { lease }).unwrap();
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+
+    // These are still not determinate nonzero ThroughPoint offsets.
+    for bad in [[5.,0.], [15.,5.]] {
+        assert!(s.execute(draft(command(None, bad))).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+    let good = command(None, [5.,-5.]);
+    let KernelOutputV2::Preview { lease, change } = s.execute(draft(good.clone())).unwrap().output
+    else { panic!("expected weighted ThroughPoint native preview"); };
+    assert_eq!(change.upserted, [output.clone()]);
+    assert!(change.removed.is_empty());
+    assert_eq!(change.document_upserted.len(), 1);
+    let staged = preview_curve(&s, &lease);
+    expect_line_chain(&staged);
+    assert_eq!(staged, fixed);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    assert_eq!(s.document_graph(), Some(&original_graph));
+    let staged_graph = s.preview_document_graph(&lease).unwrap().unwrap().clone();
+    assert_eq!(staged_graph.objects.len(), 2);
+    let row = &original_graph.objects[0];
+    assert!(staged_graph.objects.contains(row));
+    let added = staged_graph.objects.iter().find(|r| r.id != row.id).unwrap();
+    assert_eq!(added.layer, row.layer);
+    assert_eq!(added.owner, row.owner);
+    assert_eq!(added.material_source, row.material_source);
+    s.execute(KernelCommandV2::CancelPreview { lease }).unwrap();
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let KernelOutputV2::Preview { lease, .. } = s.execute(draft(good)).unwrap().output
+    else { panic!("expected replacement preview after Esc"); };
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(curve(&s, "source"), original);
+    assert_eq!(curve(&s, "through:1"), staged);
+    assert_eq!(s.document_graph(), Some(&staged_graph));
+
+    let after = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("weighted-through-cold", &after).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), after);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(curve(&cold, "source"), original);
+    assert!(cold.entity(&output).is_none());
+    assert_eq!(cold.document_graph(), Some(&original_graph));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(curve(&cold, "through:1"), staged);
+    assert_eq!(curve(&cold, "source"), original);
+    assert_eq!(cold.document_graph(), Some(&staged_graph));
+}
