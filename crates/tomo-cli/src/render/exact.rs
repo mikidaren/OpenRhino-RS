@@ -1,7 +1,10 @@
 //! Read-only exact-body presentation on a bounded CPU raster with orthographic and finite ground-view projection.
 //! B-Rep remains authoritative; display triangles and semantic rails are
 //! transient and are neither returned as model geometry nor written to disk.
-use super::{camera_scene::CameraProjection, environment::SceneRenderOptions};
+use super::{
+    camera_scene::CameraProjection,
+    environment::{SceneRenderOptions, SunLight},
+};
 use super::{
     draw_dividers, draw_label, encode_png, light_dir, studio, studio_light_rgb, to_byte, Bg, Panel,
     PALETTE,
@@ -16,8 +19,11 @@ pub(crate) use occurrences::{render_document_assembly, render_document_assembly_
 mod annulus;
 #[path = "exact_arc_profile.rs"]
 mod arc_profile;
+#[path = "exact_shadow.rs"]
+mod shadow;
 #[path = "exact_stream.rs"]
 mod stream;
+use shadow::ShadowIndex;
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
     command::EntityIdV2, tessellate::tessellate, BrepBodyV2, Curve3D, EdgeId, Face, Orientation,
@@ -169,6 +175,7 @@ pub struct ExactRaster {
     /// Raster work bound checked before publication (legacy before allocation).
     pub projection_visit_budget: u64,
     pub camera: Option<serde_json::Value>,
+    pub directional_shadow: Option<serde_json::Value>,
     /// Actual orthographic raster mapping; display coordinates, not a survey.
     pub orthographic_projection: Option<serde_json::Value>,
     /// Bounded native assembly working-set and global depth composition
@@ -1126,6 +1133,49 @@ fn shade(v: Vertex, eye: Vec3, light: Vec3) -> Rgb {
     std::array::from_fn(|i| to_byte(base[i] * diff[i] + spec[i]))
 }
 
+// Native vertex normals are oriented in world space; do not flip them
+// toward the camera for geographic lighting.
+fn sun_shade(
+    d: &Display,
+    tri: [usize; 3],
+    ws: [f64; 3],
+    sun: SunLight,
+    shadow: Option<&ShadowIndex>,
+) -> CliResult<Rgb> {
+    let [a, b, c] = tri.map(|i| d.points[i]);
+    let n = (a.n * ws[0] + b.n * ws[1] + c.n * ws[2]).normalize();
+    let p = a.p * ws[0] + b.p * ws[1] + c.p * ws[2];
+    let base = a
+        .color
+        .map(|m| m.rgb.map(|c| f64::from(c) / 255.))
+        .unwrap_or(PALETTE[a.body % PALETTE.len()]);
+    let direct = n.dot(sun.direction).max(0.) * sun.intensity;
+    let visible = if direct > 0. {
+        shadow
+            .map(|map| map.visibility(p))
+            .transpose()?
+            .unwrap_or(1.)
+    } else {
+        1.
+    };
+    let light = sun.ambient + (1. - sun.ambient) * direct * visible;
+    Ok(base.map(|chan| to_byte(chan * light)))
+}
+fn new_shadow(o: ExactRasterOptions) -> Option<ShadowIndex> {
+    o.environment
+        .and_then(|e| e.sun)
+        .filter(|sun| sun.shadows && sun.intensity > 0.)
+        .map(|sun| ShadowIndex::new(sun.direction, o.chord_tolerance))
+}
+fn single_shadow(d: &Display, o: ExactRasterOptions) -> CliResult<Option<ShadowIndex>> {
+    let Some(mut index) = new_shadow(o) else {
+        return Ok(None);
+    };
+    index.add(d)?;
+    index.finish()?;
+    Ok(Some(index))
+}
+
 fn paint_surfaces(
     d: &Display,
     view: &View,
@@ -1133,17 +1183,22 @@ fn paint_surfaces(
     frame: &mut [Rgb],
     depth: &mut [f64],
     translucent: &mut Vec<Fragment>,
+    shadow: Option<&ShadowIndex>,
 ) -> CliResult<()> {
     let clipped = camera_display(d, view)?;
     let d = clipped.as_ref().unwrap_or(d);
     let light = light_dir();
     let p = project_all(view, d)?;
-    let mut colors = reserve(d.points.len())?;
-    colors.extend(
-        d.points
-            .iter()
-            .map(|&v| shade(v, view.panel.eye_dir, light)),
-    );
+    let sun = o.environment.and_then(|e| e.sun);
+    let mut colors = Vec::new();
+    if sun.is_none() {
+        colors = reserve(d.points.len())?;
+        colors.extend(
+            d.points
+                .iter()
+                .map(|&v| shade(v, view.panel.eye_dir, light)),
+        );
+    }
     for &tri in &d.triangles {
         let [a, b, c] = tri.map(|i| p[i]);
         let opacity = d.points[tri[0]].color.map_or(1., |m| m.opacity);
@@ -1175,13 +1230,17 @@ fn paint_surfaces(
                     } else {
                         ws
                     };
-                    let rgb = std::array::from_fn(|chan| {
-                        (ws[0] * f64::from(colors[tri[0]][chan])
-                            + ws[1] * f64::from(colors[tri[1]][chan])
-                            + ws[2] * f64::from(colors[tri[2]][chan]))
-                        .round()
-                        .clamp(0., 255.) as u8
-                    });
+                    let rgb = if let Some(sun) = sun {
+                        sun_shade(d, tri, ws, sun, shadow)?
+                    } else {
+                        std::array::from_fn(|chan| {
+                            (ws[0] * f64::from(colors[tri[0]][chan])
+                                + ws[1] * f64::from(colors[tri[1]][chan])
+                                + ws[2] * f64::from(colors[tri[2]][chan]))
+                            .round()
+                            .clamp(0., 255.) as u8
+                        })
+                    };
                     if opacity == 1. {
                         depth[k] = z;
                         frame[k] = rgb;
@@ -1283,12 +1342,23 @@ fn paint(
     d: &Display,
     views: &[View],
     o: ExactRasterOptions,
+    frame: Vec<Rgb>,
+    depth: Vec<f64>,
+) -> CliResult<Vec<Rgb>> {
+    let shadow = single_shadow(d, o)?;
+    paint_with_shadow(d, views, o, frame, depth, shadow.as_ref())
+}
+fn paint_with_shadow(
+    d: &Display,
+    views: &[View],
+    o: ExactRasterOptions,
     mut frame: Vec<Rgb>,
     mut depth: Vec<f64>,
+    shadow: Option<&ShadowIndex>,
 ) -> CliResult<Vec<Rgb>> {
     for view in views {
         let mut translucent = Vec::new();
-        paint_surfaces(d, view, o, &mut frame, &mut depth, &mut translucent)?;
+        paint_surfaces(d, view, o, &mut frame, &mut depth, &mut translucent, shadow)?;
         composite_translucent(&mut translucent, &mut frame, &mut depth);
         paint_rails(&d.rails, d.curve_only, view, o, &mut frame, &depth);
     }
@@ -1434,7 +1504,10 @@ pub fn render_exact_curves(
 }
 
 fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResult<ExactRaster> {
-    if d.curve_only && options.style == ExactStyle::Shaded {
+    if d.curve_only
+        && (options.style == ExactStyle::Shaded
+            || options.environment.and_then(|e| e.sun).is_some())
+    {
         return Err(bad("shaded style requires body surfaces"));
     }
     let panels = views(options, &d)?;
@@ -1443,7 +1516,8 @@ fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResul
     frame.resize(n, options.background.rgb());
     let mut depth = reserve(n)?;
     depth.resize(n, f64::NEG_INFINITY);
-    let image = paint(&d, &panels, options, frame, depth)?;
+    let shadow = single_shadow(&d, options)?;
+    let image = paint_with_shadow(&d, &panels, options, frame, depth, shadow.as_ref())?;
     raster_result(
         options,
         &panels,
@@ -1453,6 +1527,7 @@ fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResul
         visited,
         image,
         None,
+        shadow.as_ref().map(ShadowIndex::receipt),
     )
 }
 fn raster_result(
@@ -1464,6 +1539,7 @@ fn raster_result(
     visited: u64,
     image: Vec<Rgb>,
     assembly_partition: Option<serde_json::Value>,
+    directional_shadow: Option<serde_json::Value>,
 ) -> CliResult<ExactRaster> {
     let png = encode_png(options.width, options.height, &image);
     if png.len() > MAX_PNG_BYTES {
@@ -1479,6 +1555,7 @@ fn raster_result(
         },
         projection_visit_budget: visited,
         assembly_partition,
+        directional_shadow,
         orthographic_projection: panels.iter().all(|v| v.eye.is_none()).then(|| {
             let xyz = |v: Vec3| [v.x, v.y, v.z];
             serde_json::json!({

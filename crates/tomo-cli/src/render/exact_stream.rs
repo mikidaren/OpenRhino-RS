@@ -193,7 +193,8 @@ fn render_rows_with_rail_limit(
         frame.resize(n, o.background.rgb());
         let mut depth = reserve(n)?;
         depth.resize(n, f64::NEG_INFINITY);
-        let image = paint(&d, &panels, o, frame, depth)?;
+        let shadow = single_shadow(&d, o)?;
+        let image = paint_with_shadow(&d, &panels, o, frame, depth, shadow.as_ref())?;
         let mut meta = plan.receipt(
             d.triangles.len(),
             d.rails.len(),
@@ -212,11 +213,22 @@ fn render_rows_with_rail_limit(
             visited,
             image,
             Some(meta),
+            shadow.as_ref().map(ShadowIndex::receipt),
         );
     }
     // Establish the same camera from actual tessellated native points over
     // the complete body inventory before painting any partition.
     let panels = fit(rows, &plan, o)?;
+    let mut shadow = new_shadow(o);
+    if let Some(index) = shadow.as_mut() {
+        // A separate original-display pass builds one world-space caster
+        // index even when the view clips every caster.
+        for partition in &plan.partitions {
+            let d = plan.display(rows, partition, o.chord_tolerance)?;
+            index.add(&d)?;
+        }
+        index.finish()?;
+    }
     let mut frame = reserve(n)?;
     frame.resize(n, o.background.rgb());
     let mut depth = reserve(n)?;
@@ -233,7 +245,15 @@ fn render_rows_with_rail_limit(
         rails += d.rails.len();
         work_into(&panels, &d, &mut visits, MAX_ASSEMBLY_PIXEL_VISITS)?;
         for view in &panels {
-            paint_surfaces(&d, view, o, &mut frame, &mut depth, &mut translucent)?;
+            paint_surfaces(
+                &d,
+                view,
+                o,
+                &mut frame,
+                &mut depth,
+                &mut translucent,
+                shadow.as_ref(),
+            )?;
         }
         if let Some(cache) = rail_cache.as_mut() {
             if cache.len() + d.rails.len() > max_cached_rails {
@@ -252,6 +272,9 @@ fn render_rows_with_rail_limit(
         ExactView::Camera => 1,
         _ => 2,
     };
+    if shadow.is_some() {
+        passes += 1;
+    }
     let cached_rails = rail_cache.is_some();
     if o.style == ExactStyle::Edges {
         if let Some(cache) = rail_cache {
@@ -282,6 +305,7 @@ fn render_rows_with_rail_limit(
         visits,
         frame,
         Some(meta),
+        shadow.as_ref().map(ShadowIndex::receipt),
     )
 }
 
@@ -315,6 +339,76 @@ mod tests {
             style,
             environment: None,
         }
+    }
+    #[test]
+    fn native_sun_off_camera_caster_changes_receiver_not_partition() {
+        let ground = create_box(
+            BodyId("ground".into()),
+            RigidPlacement::try_from(Plane {
+                origin: Vec3::new(-4., -2., -0.2),
+                ..Plane::xy()
+            })
+            .unwrap(),
+            8.,
+            4.,
+            0.2,
+        )
+        .unwrap();
+        let caster = box_at("caster", Vec3::zero());
+        let rows = [
+            DisplayBody {
+                body: &ground,
+                translation: Vec3::zero(),
+                color: None,
+            },
+            DisplayBody {
+                body: &caster,
+                translation: Vec3::zero(),
+                color: None,
+            },
+        ];
+        let mut o = opts(ExactView::Camera, ExactStyle::Shaded);
+        let camera = crate::render::environment::CameraScene {
+            eye: Vec3::new(-1.2, 0.25, 2.5),
+            target: Vec3::new(-1.2, 0.25, 0.),
+            up: Vec3::unit_y(),
+            fov_deg: 20.,
+            near_m: 0.05,
+        };
+        let mut sun = SunLight {
+            direction: Vec3::new(1., 0., 1.).normalize(),
+            altitude_deg: 45.,
+            bearing_deg: 90.,
+            site: None,
+            intensity: 1.,
+            ambient: 0.2,
+            shadows: true,
+        };
+        o.environment = Some(SceneRenderOptions {
+            sun: Some(sun),
+            camera: Some(camera),
+        });
+        let n = pixels(o).unwrap();
+        let plan = Plan::new(&rows, o.chord_tolerance, 2).unwrap();
+        let d = plan
+            .display(&rows, &plan.partitions[0], o.chord_tolerance)
+            .unwrap();
+        let v = views(o, &d).unwrap();
+        let clipped = camera_display(&d, &v[0]).unwrap().unwrap();
+        assert!(!clipped.triangles.is_empty());
+        assert!(clipped.points.iter().all(|v| v.body == 0));
+        let full = render_rows(&rows, o, n, 2).unwrap();
+        let split = render_rows(&rows, o, n, 1).unwrap();
+        assert_eq!(full.png, split.png);
+        assert_eq!(full.directional_shadow, split.directional_shadow);
+        sun.shadows = false;
+        o.environment = Some(SceneRenderOptions {
+            sun: Some(sun),
+            camera: Some(camera),
+        });
+        let off = render_rows(&rows, o, n, 1).unwrap();
+        assert!(off.directional_shadow.is_none());
+        assert!(full.png != off.png);
     }
     #[test]
     fn real_native_global_camera_depth_and_rails_are_partition_invariant() {
