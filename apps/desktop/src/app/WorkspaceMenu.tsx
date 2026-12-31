@@ -16,8 +16,7 @@ type Props = Omit<RhinoMenuBarProps, "blueprintOpen" | "profileControl" | "right
   sunlight?: { elevation: number; change: (elevation: number) => void };
 };
 
-export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLayout,
-  stepExport, sunlight, renderActive,onRender, ...actions }: Props) {
+function RenderWarmup() {
   useEffect(() => {
     // Warm only when the main workspace has had time to settle. Pointer intent
     // can start this earlier without allocating a closed render surface.
@@ -31,6 +30,11 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
       if (idle !== undefined) window.cancelIdleCallback(idle);
     };
   }, []);
+  return null;
+}
+
+export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLayout,
+  stepExport, sunlight, renderActive,onRender, ...actions }: Props) {
   const layouts: { id: LayoutMode; label: string }[] = [
     { id: "split", label: t(language, "layout.split", "Split") },
     { id: "viewport", label: "3D" },
@@ -42,6 +46,7 @@ export function WorkspaceMenu({ language, layoutMode, runtime, chooseWorkspaceLa
       blueprintOpen={layoutMode !== "viewport"}
       language={language}
       profileControl={<>
+          <RenderWarmup />
           <button type="button" onPointerEnter={warmRenderPane} onFocus={warmRenderPane} onClick={(e) => { onRender?.(); if (e?.detail) e.currentTarget.blur(); }} aria-pressed={renderActive} style={{background:"#164d51",color:"white",border:0,borderRadius:4,padding:"4px 9px",cursor:"pointer",whiteSpace:"nowrap"}}>{language === "zh-CN" ? "TOMO 渲染" : "TOMO Render"}</button>
           <ViewportProfileSwitch language={language} /></>}
       rightSlot={
