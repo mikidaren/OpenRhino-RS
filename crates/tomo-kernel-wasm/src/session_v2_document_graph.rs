@@ -2,7 +2,7 @@
 //! session entities or ordinary body/edge picks; each definition is reused.
 use super::{display, json, preview_display_views, Value};
 use tomo_nurbs::brep::v2::session_document::{
-    DocumentGeometryV2, DocumentGraphV2, DocumentOwnerV2,
+    DocumentGeometryV2, DocumentGraphV2, DocumentObjectV2, DocumentOwnerV2,
 };
 
 // Match native DocumentGraphV2 row and membership budgets independently.
@@ -85,22 +85,38 @@ fn document_graph_display_impl(graph: &DocumentGraphV2, tolerance: f64, agent_re
                 entity_id
             }
         };
-        objects.push(json!({
-            "id":object.id,"name":object.name,"owner":object.owner,"mode":object.mode,
-            "layer":object.layer,"material":object.material,"material_source":object.material_source,
-            "entityId":entity_id,
-        }));
+        objects.push(object_row(object,&entity_id));
     }
-    let mut result=json!({
-        "status":"ready","unitSystem":graph.unit_system,
-        "metresPerUnit":graph.metres_per_unit,"sourceOmissions":graph.source_omissions,
-        "layers":graph.layers,"materials":graph.materials,"groups":graph.groups,
-        "definitions":graph.definitions,"instances":graph.instances,
-    });
-    result["objects"]=Value::Array(objects);
-    result["definitionViews"]=Value::Array(definitions);
+    let mut result=metadata_from_rows(graph,objects);
+    result["definitionViews"]=json!(definitions);
     result
 }
+
+fn object_row(object:&DocumentObjectV2,entity_id:&tomo_nurbs::brep::v2::command::EntityIdV2)->Value {
+    json!({"id":object.id,"name":object.name,"owner":object.owner,"mode":object.mode,
+        "layer":object.layer,"material":object.material,"material_source":object.material_source,"entityId":entity_id})
+}
+
+fn metadata_from_rows(graph:&DocumentGraphV2,objects:Vec<Value>)->Value {
+    json!({"status":"ready","unitSystem":graph.unit_system,
+        "metresPerUnit":graph.metres_per_unit,"sourceOmissions":graph.source_omissions,
+        "layers":graph.layers,"materials":graph.materials,"groups":graph.groups,
+        "definitions":graph.definitions,"objects":objects,"instances":graph.instances})
+}
+
+/// Graph metadata deliberately does not project or tessellate definition members.
+/// The caller uses the distinct display-index protocol, not a partial full read.
+pub(super) fn document_graph_metadata(graph:&DocumentGraphV2)->Value {
+    let objects=graph.objects.iter().map(|object|{
+        let id=match &object.geometry {
+            DocumentGeometryV2::SessionEntity{id}=>id.clone(),
+            DocumentGeometryV2::DefinitionEntity{entity}=>entity.id(),
+        };
+        object_row(object,&id)
+    }).collect();
+    metadata_from_rows(graph,objects)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

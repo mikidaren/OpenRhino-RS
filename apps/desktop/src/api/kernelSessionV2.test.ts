@@ -306,3 +306,21 @@ it.each(["wrong-id","legacy-in-authored","authored-in-legacy","authored-in-expli
   const pending=client.send(request);respond(2,response);
   expect(await pending).toMatchObject({kind:"transportError",code:"invalidReply"});
 });
+
+
+it("routes committed display metadata and pages as revision-bound passive reads, not edits",async()=>{
+  const {client,worker,respond}=web();
+  const opened=client.send(raw("paged","open"));respond(1,reply("paged","open",0));await opened;
+  const indexInput=raw("paged","read_display_index",0),index=client.send(indexInput);
+  expect(worker.postMessage).toHaveBeenLastCalledWith({id:2,input:indexInput});
+  const indexOutput=JSON.stringify({protocolVersion:2,ok:true,documentId:"paged",revision:0,result:{op:"read_display_index",roots:[]}});
+  respond(2,indexOutput);const indexReply=await index;if(indexReply.kind!=="reply")throw Error("no index reply");
+  expect(readKernelSessionReplyV2(indexReply).result.roots).toEqual([]);
+  const pageInput=JSON.stringify({...JSON.parse(raw("paged","read_display_page",0)),chordTolerance:.001,entityIds:["body-1"],definitionObjectIds:[]});
+  const pending=client.send(pageInput);expect(worker.postMessage).toHaveBeenLastCalledWith({id:3,input:pageInput});
+  const edit=client.send(raw("paged","execute",0));respond(3,reply("paged","read_display_page",0));
+  expect(await pending).toMatchObject({code:"staleRevision",uncertain:false});
+  respond(4,JSON.stringify({protocolVersion:2,ok:true,documentId:"paged",revision:1,result:{op:"execute",reply:{base_revision:0,revision:1}}}));
+  expect(await edit).toMatchObject({kind:"reply"});
+  expect(await client.send(pageInput)).toMatchObject({code:"staleRevision",uncertain:false});
+});

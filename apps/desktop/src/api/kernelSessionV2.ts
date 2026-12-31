@@ -5,10 +5,10 @@ import {isProjectPullFeatureV2} from "./kernelProjectPullV2";
 import {matchesSurfacePreparationV2,type SurfacePreparationTargetV2} from "./kernelPreparedSurfaceV2";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "query_surface_curvature", "query_control_lattice", "query_subd_conversion_quality", "inspect_definition_wall_thickness", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
+const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "read_display_index", "read_display_page", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "query_surface_curvature", "query_control_lattice", "query_subd_conversion_quality", "inspect_definition_wall_thickness", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
-const passiveRead = (op: Operation) => op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side" || op === "query_surface_curvature" || op === "query_control_lattice" || op === "query_subd_conversion_quality" || op === "inspect_definition_wall_thickness";
+const passiveRead = (op: Operation) => op === "read_display_index" || op === "read_display_page" || op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side" || op === "query_surface_curvature" || op === "query_control_lattice" || op === "query_subd_conversion_quality" || op === "inspect_definition_wall_thickness";
 const executesCommand = (op: Operation) => op==="accept_dxf" || op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
 type Header = { largeIfc?:boolean; pencilRead?:boolean; documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
@@ -207,7 +207,7 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
             return;
           }
           const parsed=accept(output,h,passive);
-          if (parsed!==undefined) settle(h.op==="read"||h.op==="checkpoint"
+          if (parsed!==undefined) settle(h.op==="read"||h.op==="checkpoint"||h.op==="read_display_index"||h.op==="read_display_page"
             ?retainKernelSessionReplyV2(output as string,parsed):{kind:"reply",output:output as string});
           else settle(fault("invalidReply", uncertain));
         },
