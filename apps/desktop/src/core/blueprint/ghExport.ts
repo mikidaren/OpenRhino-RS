@@ -476,7 +476,7 @@ function storedRangeDomain(value: PinValue | undefined): PinValue | undefined {
 
 function buildStockPort(
   node: NodeInstance, direction: "input" | "output", [pin, name, nickname, access]: StockPort,
-  index: number, sources: readonly string[], fallback?: PinValue, loftMode?: LoftMode,
+  index: number, sources: readonly string[], fallback?: PinValue, loftMode?: LoftMode, stepsExpression?: string,
 ): string {
   const fixed = (node.kind === "curve.circle" && pin === "normal") || (node.kind === "solid.pipe" && pin === "caps");
   const range = node.kind === "list.domain_range";
@@ -496,11 +496,72 @@ function buildStockPort(
   // An explicit TOMO3D collector is flat; stock Loft must not split it into GH branches.
   const mapping = loftMode !== undefined && pin === "curves" ? countItem("DataMapping", 1) : "";
   const accessItem = access === undefined ? "" : countItem("Access", access);
-  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length + (mapping ? 1 : 0) + (accessItem ? 1 : 0)}">` +
+  const expression = range && pin === "steps" && direction === "input" && stepsExpression !== undefined
+    ? stringItem("InternalExpression", stepsExpression) : "";
+  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length + (mapping ? 1 : 0) + (accessItem ? 1 : 0) + (expression ? 1 : 0)}">` +
     guidItem("InstanceGuid", stockPortGuid(node.id, node.kind, pin, direction)) +
     stringItem("Name", name) + stringItem("NickName", nickname) +
-    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") + mapping + accessItem +
+    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") + mapping + accessItem + expression +
     `</items>${defaults ? `<chunks count="1">${defaults}</chunks>` : ""}</chunk>`;
+}
+
+// Fold only the unedited adapter created by GH import. An edited or shared
+// subtraction remains a normal stock Subtraction, so GH follows the edited
+// graph instead of replaying a stale socket expression.
+function foldRangeStepsAdapters(graph: BlueprintGraph): { graph: BlueprintGraph; expressions: Map<string, string> } {
+  const expressions = new Map<string, string>();
+  const adapters = graph.nodes.filter(node => node.kind === "math.sub" && node.params.gh_range_steps_socket?.kind === "String");
+  if (!adapters.length) return { graph, expressions };
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  const incoming = new Map<string, Wire[]>(), outgoing = new Map<string, Wire[]>();
+  for (const wire of graph.wires) {
+    const to = incoming.get(wire.to_node) ?? [];
+    to.push(wire);
+    incoming.set(wire.to_node, to);
+    const from = outgoing.get(wire.from_node) ?? [];
+    from.push(wire);
+    outgoing.set(wire.from_node, from);
+  }
+  const folded = new Set<string>();
+  const routes = new Map<Wire, Wire | null>();
+  for (const helper of adapters) {
+    const marker = helper.params.gh_range_steps_socket, b = helper.params.b;
+    if (marker?.kind !== "String" ||
+        b?.kind !== "Float" || b.value !== 1 || Object.keys(helper.params).length !== 2) continue;
+    const ins = incoming.get(helper.id) ?? [], outs = outgoing.get(helper.id) ?? [];
+    const [input] = ins, [output] = outs;
+    if (ins.length !== 1 || outs.length !== 1 || input.to_pin !== "a" || output.from_pin !== "result") continue;
+    const source = nodes.get(input.from_node), target = nodes.get(output.to_node);
+    if (!source || !target || expressions.has(target.id)) continue;
+    const targetWires = incoming.get(target.id) ?? [];
+    const steps = target.kind === "list.domain_range" && output.to_pin === "steps" &&
+      targetWires.filter(wire => wire.to_pin === "steps").length === 1;
+    const count = target.kind === "list.range" && target.params.count_is_steps?.kind === "Bool" &&
+      target.params.count_is_steps.value && output.to_pin === "count" && targetWires.length === 1;
+    if (!steps && !count) continue;
+    try {
+      const provenance = JSON.parse(marker.value) as Partial<{
+        expression: string; target: string; toPin: string; fromNode: string; fromPin: string; fromKind: string;
+      }>;
+      if (typeof provenance?.expression !== "string" || !/^[ \t]*x[ \t]*-[ \t]*1[ \t]*$/.test(provenance.expression) ||
+          provenance.target !== target.id || provenance.toPin !== output.to_pin ||
+          provenance.fromNode !== source.id || provenance.fromPin !== input.from_pin || provenance.fromKind !== source.kind) continue;
+      expressions.set(target.id, provenance.expression);
+      folded.add(helper.id);
+      routes.set(input, { ...input, to_node: target.id, to_pin: output.to_pin });
+      routes.set(output, null);
+    } catch {
+      // Malformed provenance does not change the user's live graph.
+    }
+  }
+  return {
+    expressions,
+    graph: folded.size ? {
+      ...graph,
+      nodes: graph.nodes.filter(node => !folded.has(node.id)),
+      wires: graph.wires.flatMap(wire => routes.has(wire) ? routes.get(wire) ?? [] : wire),
+    } : graph,
+  };
 }
 
 function lowerLiteralDomains(graph: BlueprintGraph): BlueprintGraph {
@@ -704,6 +765,7 @@ function buildGeometryLiteralItems(node: NodeInstance): string[] {
 function buildNodeChunk(
   node: NodeInstance, index: number, wires: BlueprintGraph["wires"], sourceGuid: (wire: BlueprintGraph["wires"][number]) => string,
   point: PointExport | undefined, loftMode: LoftMode | undefined, literalStepsKind?: "Int" | "Float",
+  stepsExpression?: string,
 ): string {
   const literals = buildGeometryLiteralItems(node);
   if (literalStepsKind) literals.push(stringItem("TOMO3D_RangeLiteralSteps", literalStepsKind));
@@ -753,7 +815,7 @@ function buildNodeChunk(
         : undefined;
       chunks.push(buildStockPort(node, "input", port, i, sources,
         CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ??
-        (stock === SERIES_PORTS ? SERIES_DEFAULTS[port[0]] : fallback), loftMode));
+        (stock === SERIES_PORTS ? SERIES_DEFAULTS[port[0]] : fallback), loftMode, stepsExpression));
     });
     // These stock components have no counterpart to the TOMO3D resolution input.
     if (node.kind === "curve.circle" || node.kind === "solid.pipe") {
@@ -798,7 +860,8 @@ export function exportBlueprintToGhx(
   const documentName = options.title || graph.name;
   const title = documentName || "tomo3d_blueprint";
   const literalStepsKinds = new Map<string, "Int" | "Float">();
-  const lofts = lowerStockLofts(lowerLiteralStepRanges(lowerLiteralDomains(graph), literalStepsKinds));
+  const ranges = foldRangeStepsAdapters(graph);
+  const lofts = lowerStockLofts(lowerLiteralStepRanges(lowerLiteralDomains(ranges.graph), literalStepsKinds));
   graph = lofts.graph;
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
   const pointInputs = new Map<string, Set<string>>();
@@ -822,7 +885,8 @@ export function exportBlueprintToGhx(
     return paramGuid(wire.id, "out");
   };
   const nodeChunks = graph.nodes.map((node, index) =>
-    buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id), literalStepsKinds.get(node.id)));
+    buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id),
+      literalStepsKinds.get(node.id), ranges.expressions.get(node.id)));
   const mappedCount = graph.nodes.filter(node =>
     lofts.modes.has(node.id) || (TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined && !points.get(node.id)?.unresolved)).length;
 

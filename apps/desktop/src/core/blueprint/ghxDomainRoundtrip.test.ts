@@ -241,3 +241,78 @@ it.each([["Int",4],["Float",4],["default",5]] as const)(
     expect(legacyRange.params.count).toEqual(integer(steps + 1));
     expect(legacyRange.params.count_is_steps).toBeUndefined();
 });
+
+describe("stock GH Range Steps socket subtraction", () => {
+  const stockWithSocketFormula = () => {
+    const g = graph([
+      node("source", "input.int_slider", { value: integer(4) }),
+      node("domain", "math.construct_domain", { start: number(2), end: number(8) }),
+      node("range", "list.domain_range", { steps: integer(10) }),
+      node("length-a", "list.length"),
+      node("length-b", "list.length"),
+    ], [
+      wire("source", "value", "range", "steps"),
+      wire("domain", "domain", "range", "domain"),
+      wire("range", "values", "length-a", "values"),
+      wire("range", "values", "length-b", "values"),
+    ]);
+    const raw = exportBlueprintToGhx(g).xml;
+    const pattern = /(<chunk name="param_input" index="1"><items count=")(\d+)(">(?:(?!<\/items>)[^])*?<item name="Name"[^>]*>Steps<\/item>)([^]*?<\/items>)/;
+    expect(raw).toMatch(pattern);
+    return raw.replace(pattern, (_, begin, count, throughName, rest) =>
+      begin + (Number(count) + 1) + throughName +
+      '<item name="InternalExpression" type_name="gh_string" type_code="10">x-1</item>' + rest);
+  };
+
+  it("restores a native scalar route and folds only unchanged arithmetic back to the same stock Steps socket", () => {
+    const raw = stockWithSocketFormula();
+    const unadapted = parseGhxString(raw.replace('>x-1</item>', '>x+0</item>')).graph;
+    const first = parseGhxString(raw).graph;
+    const [range] = kinds(first, "list.domain_range");
+    const [source] = kinds(first, "input.int_slider");
+    const [helper] = kinds(first, "math.sub");
+    expect(helper.params.b).toEqual(number(1));
+    expect(first.nodes.filter(n => n.id !== helper.id).map(n => [n.id,n.position]))
+      .toEqual(unadapted.nodes.map(n => [n.id,n.position]));
+    const rawRoute = unadapted.wires.find(w => w.from_node === source.id && w.to_node === range.id && w.to_pin === "steps")!;
+    expect(first.wires.filter(w => w.from_node !== helper.id).map(w => w.to_node === helper.id ? { ...w, to_node: range.id, to_pin: "steps" } : w))
+      .toEqual(unadapted.wires);
+    expect(first.wires.find(w => w.from_node === source.id && w.to_node === helper.id)?.id).toBe(rawRoute.id);
+    expect(first.wires.find(w => w.from_node === source.id && w.to_node === helper.id))
+      .toMatchObject({ from_pin: "value", to_pin: "a" });
+    expect(from(helper, first)).toEqual([expect.objectContaining({ from_pin: "result", to_node: range.id, to_pin: "steps" })]);
+    expect(from(range, first).map(w => w.from_pin)).toEqual(["values", "values"]);
+    expect(range.params.steps).toEqual(number(10)); // inactive source stays authored.
+    source.params.value = integer(5);
+    const next = exportBlueprintToGhx(first);
+    // The parser inserts one Begin Build node; only the derived subtraction is folded.
+    expect(next.nodeCount).toBe(first.nodes.length - 1);
+    expect(next.mappedCount).toBe(5); // all original stock nodes, no extra Subtraction.
+    expect(next.xml).toContain('<item name="InternalExpression" type_name="gh_string" type_code="10">x-1</item>');
+    expect(next.xml).not.toContain("2c56ab33-c7cc-4129-886c-d5856b714010");
+    const reopened = parseGhxString(next.xml).graph;
+    expect(kinds(reopened, "math.sub")).toHaveLength(1);
+    expect(kinds(reopened, "input.int_slider")[0].params.value).toEqual(integer(5));
+    const [live] = kinds(reopened, "list.domain_range");
+    expect(from(live, reopened).map(w => w.from_pin)).toEqual(["values", "values"]);
+  });
+
+  it.each(["edited right operand", "shared result"] as const)("exports an explicit stock Subtraction for %s", (edit) => {
+    const first = parseGhxString(stockWithSocketFormula()).graph;
+    const [helper] = kinds(first, "math.sub");
+    if (edit === "edited right operand") helper.params.b = number(2);
+    else {
+      // A second numeric sink observes the same native result; the helper
+      // cannot be encoded as the private expression of just one socket.
+      first.nodes.push(node("extra", "solid.sphere"));
+      first.wires.push(wire(helper.id, "result", "extra", "radius"));
+    }
+    const next = exportBlueprintToGhx(first);
+    expect(next.xml).not.toContain('name="InternalExpression"');
+    expect(next.xml).toContain("2c56ab33-c7cc-4129-886c-d5856b714010");
+    const reopened = parseGhxString(next.xml).graph;
+    const [explicit] = kinds(reopened, "math.sub");
+    expect(explicit.params.b).toEqual(number(edit === "edited right operand" ? 2 : 1));
+    expect(from(explicit, reopened)).toHaveLength(edit === "shared result" ? 2 : 1);
+  });
+});

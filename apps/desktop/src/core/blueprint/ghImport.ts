@@ -2528,6 +2528,23 @@ function ghPersistentData(root: XNode): XNode | undefined {
   return undefined;
 }
 
+// Only lower the small, documented scalar transform witnessed on the stock
+// Range Steps socket. This is a native Subtraction node, not an expression
+// interpreter. The original text is retained for a lossless GHX re-export.
+function rangeStepsSubtractOne(param: GhParamInfo): string | undefined {
+  const fields = ghArchiveEntries(param.element);
+  const expressions = fields.filter(item => ghArchiveLabel(item) === "internalexpression");
+  const [expression] = expressions;
+  if (expressions.length !== 1 || expression.children.length ||
+      getAttrCI(expression, ["type_code", "type", "typecode"]) !== "10") return;
+  const lookup = itemLookup(param.items);
+  const mapping = lookup.get("datamapping");
+  if (lookup.get("sourcecount") !== "1" || expressionEmbeddedSources(param).length !== 1 ||
+      (mapping !== undefined && mapping !== "0") || hasGhTreeModifiers(param.items)) return;
+  const text = textContent(expression);
+  return /^[ \t]*x[ \t]*-[ \t]*1[ \t]*$/.test(text) ? text : undefined;
+}
+
 // GH_IO wraps children in XML <chunks>/<items>; binary has the same
 // ordered entries directly.
 function ghArchiveEntries(node: XNode): XNode[] {
@@ -3933,6 +3950,7 @@ function buildGraphFromRoot(
   const nodeById = new Map(nodes.map(node => [node.id, node]));
   const numericTransformSockets = new Set<string>();
   const radianWires = new Map<string, Wire[]>();
+  const stepsAdapters = new Map<string, { wire: Wire; expression: string; sourceGuid: string; portGuid: string }>();
   for (const candidate of candidates) {
     // Resolve source (param GUID wins, then object GUID).
     let sourceNodeId: string | undefined;
@@ -4102,6 +4120,19 @@ function buildGraphFromRoot(
       to_pin: toPin,
     };
     wires.push(wire);
+    if (targetComponent === GH_RANGE_GUID && targetObj && targetParam && !candidate.relayGuid &&
+        ((toSpec?.kind === "list.domain_range" && toPin === "steps") ||
+         (toSpec?.kind === "list.range" && toPin === "count")) &&
+        nativeRangeInput(targetParam) === "count" && ghIndexedParam(targetParam) === 1 &&
+        hasOneSource(domainInputWires(targetObj, "steps")) && specByKind.has("math.sub")) {
+      const expression = rangeStepsSubtractOne(targetParam);
+      const [source] = expressionEmbeddedSources(targetParam);
+      if (expression !== undefined && source.sourceGuid.toLowerCase() === sourceKey && targetParam.guid) {
+        stepsAdapters.set(targetNodeId, {
+          wire, expression, sourceGuid: source.sourceGuid, portGuid: targetParam.guid,
+        });
+      }
+    }
     if (stockAngle && targetObj && !stockRotateUsesDegrees(targetObj)) {
       const inputs = radianWires.get(targetNodeId) ?? [];
       inputs.push(wire);
@@ -4543,6 +4574,47 @@ function buildGraphFromRoot(
       color,
     });
   });
+
+  // Materialize only after the original graph layout and automatic output
+  // wiring: the imported scalar adapter must not move unrelated authored
+  // nodes or change their wire identities. Split only the consuming route.
+  for (const [target, { wire, expression, sourceGuid, portGuid }] of stepsAdapters) {
+    const source = nodeById.get(wire.from_node);
+    const sourceType = source && specByKind.get(source.kind)?.outputs.find(pin => pin.id === wire.from_pin)?.pin_type;
+    if (!source || (sourceType !== "Int" && sourceType !== "Float") ||
+        wires.filter(other => other.to_node === target && other.to_pin === wire.to_pin).length !== 1) continue;
+    const base = `gh_range_steps:${target}`;
+    let id = base, suffix = 2;
+    while (usedNodeIds.has(id)) id = `${base}:${suffix++}`;
+    usedNodeIds.add(id);
+    const toPin = wire.to_pin;
+    const targetNode = nodeById.get(target)!;
+    const adapter: NodeInstance = {
+      id, kind: "math.sub", label: "Range Steps: x − 1", position: [targetNode.position[0] - GH_NODE_WIDTH - 32, targetNode.position[1]],
+      params: {
+        b: fv(1),
+        gh_range_steps_socket: sv(JSON.stringify({
+          expression, sourceGuid, portGuid, target, toPin,
+          fromNode: source.id, fromPin: wire.from_pin, fromKind: source.kind,
+        })),
+      },
+    };
+    // Keep the adapter near its consuming socket without shifting any
+    // original node. Walk overlapping horizontal lanes in Y order.
+    const [x] = adapter.position;
+    const adapterHeight = heightOf(adapter);
+    const blockers = nodes.filter(n => n.position[0] < x + GH_NODE_WIDTH + 24 &&
+      n.position[0] + GH_NODE_WIDTH + 24 > x).sort((a,b) => a.position[1] - b.position[1]);
+    for (const n of blockers) {
+      const top = n.position[1] - 24;
+      const bottom = n.position[1] + heightOf(n) + 24;
+      if (adapter.position[1] < bottom && adapter.position[1] + adapterHeight > top) adapter.position[1] = bottom;
+    }
+    nodes.push(adapter);
+    wire.to_node = id;
+    wire.to_pin = "a";
+    wires.push({ id: `gh_wire_${++wireSeq}`, from_node: id, from_pin: "result", to_node: target, to_pin: toPin });
+  }
 
   const docInfo = findDocumentName(root);
   const sourceStem = options?.sourceName
