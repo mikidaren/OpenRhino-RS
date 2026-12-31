@@ -140,4 +140,163 @@ mod tests{
         cold.execute(KernelCommandV2::Redo{}).unwrap();
         assert_eq!(cold.document_graph().unwrap(),&after);assert_eq!(cold.entities().count(),6);
     }
+
+    // Both interactive world-plane Mirror and the exact cardinal packet use
+    // the same native cage reflection, not planar B-Rep substitutes.
+    #[test]
+    fn mirror_native_subd_box_keeps_winding_and_cold_history() {
+        use crate::brep::v2::{
+            command::KernelTransformAxisV2, native_subd,
+            session::session_batch_types::{BatchCopyV2, BatchDestinationV2, BatchTargetV2, BatchTransformV2},
+        };
+        use tomo_geom::Vec3;
+        let v = Vec3::new;
+        for oblique in [false, true] {
+            let mut s = KernelSessionV2::new("mirror-native-subd").unwrap();
+            let layer = uuid(1);
+            s.execute(serde_json::from_value::<KernelCommandV2>(json!({
+                "type":"document_edit","edit":{"kind":"initialize","edit":{
+                    "id":layer,"name":"Facade","parent":null,"material":null,
+                    "color":[120,100,80,0],"plot_color":[0,0,0,0],"plot_weight_mm":0.,
+                    "visible":true,"locked":false,"expanded":true}}
+            })).unwrap()).unwrap();
+            s.execute(KernelCommandV2::ExtraSubdOp {
+                op: ExtraSubdOpV2::Box {
+                    placement: RigidPlacement::try_from(Plane { origin: v(2.,1.,3.), ..Plane::xy() }).unwrap(),
+                    width: 2., depth: 1., height: 3., x_count: 1, y_count: 1, z_count: 1, flat: false,
+                },
+                output_prefix: "subd-mirror-source".into(), layer: Some(layer), object_ids: Some(vec![uuid(2)]),
+            }).unwrap();
+            let id = s.entities().next().unwrap().0.clone();
+            let original = s.body(&id).unwrap().clone();
+            let cage = native_subd::to_cage(&original).unwrap();
+            assert_eq!((original.vertices.len(), original.edges.len(), original.faces.len()), (8,12,6));
+            assert_eq!(cage.creases.len(), 12);
+            let graph = s.document_graph().unwrap().clone();
+            let before = s.export_checkpoint_json().unwrap();
+            let revision = s.revision();
+            let transform = if oblique {
+                BatchTransformV2::MirrorPlane { world_origin: v(2.,0.,0.), world_normal: v(1.,1.,0.) }
+            } else {
+                BatchTransformV2::Mirror { world_axis: KernelTransformAxisV2::X, world_coordinate: 0. }
+            };
+            let target = BatchTargetV2::Entity { id: id.clone() };
+            let edit = KernelCommandV2::TransformBatch {
+                targets: vec![target.clone()], transform: transform.clone(),
+            };
+            let start = |session: &mut KernelSessionV2| {
+                let reply = session.execute(KernelCommandV2::Preview {
+                    owner: "mirror-native-subd".into(), base_revision: revision, edit: Box::new(edit.clone()),
+                }).unwrap();
+                let KernelOutputV2::Preview { lease, .. } = reply.output else { panic!("native Mirror preview") };
+                lease
+            };
+            let first = start(&mut s);
+            let mirrored = s.preview_entity(&first, &id).unwrap().unwrap().body().unwrap().clone();
+            let output = native_subd::to_cage(&mirrored).unwrap();
+            assert_eq!(mirrored.schema, original.schema);
+            assert_eq!(output.creases, cage.creases);
+            assert_eq!(mirrored.id, original.id);
+            assert_eq!(mirrored.shells, original.shells);
+            for (src, dst) in original.vertices.iter().zip(&mirrored.vertices) {
+                assert_eq!(src.id,dst.id);
+                let p = original.placement.world_point(src.position).unwrap();
+                let q = mirrored.placement.world_point(dst.position).unwrap();
+                let expected = if oblique { v(2.-p.y,2.-p.x,p.z) } else { v(-p.x,p.y,p.z) };
+                assert!((q-expected).length() < 1e-12, "{q:?} vs {expected:?}");
+            }
+            for (src, dst) in original.edges.iter().zip(&mirrored.edges) {
+                assert_eq!((&src.id,&src.start,&src.end),(&dst.id,&dst.start,&dst.end));
+            }
+            for (src, dst) in original.faces.iter().zip(&mirrored.faces) {
+                assert_eq!((&src.id,&src.outer_loop),(&dst.id,&dst.outer_loop));
+            }
+            for (src, dst) in original.loops.iter().zip(&mirrored.loops) {
+                assert_eq!(src.id,dst.id);
+                assert!(src.coedges.iter().rev().eq(&dst.coedges));
+            }
+            for (src, dst) in original.coedges.iter().zip(&mirrored.coedges) {
+                assert_eq!((&src.id,&src.edge,&src.twin),(&dst.id,&dst.edge,&dst.twin));
+                assert_ne!(src.orientation,dst.orientation);
+            }
+            let mut signed = 0.;
+            for q in &output.faces {
+                let [a,b,c,d] = [q[0],q[1],q[2],q[3]].map(|i| output.vertices[i]);
+                signed += a.dot(b.cross(c)) + a.dot(c.cross(d));
+            }
+            assert!((signed / 6. - 6.).abs() < 1e-12, "reflected shell must remain outward");
+            let display = native_subd::display(&mirrored, 0.01).unwrap();
+            assert!(!display.mesh.indices.is_empty());
+            assert!(mirrored.faces.iter().all(|f| display.triangle_face_ids.contains(&f.id)));
+            assert!(mirrored.edges.iter().all(|e| display.edge_segment_ids.contains(&e.id)));
+            assert_eq!(s.export_checkpoint_json().unwrap(), before);
+            s.execute(KernelCommandV2::CancelPreview { lease: first }).unwrap();
+            assert_eq!(s.export_checkpoint_json().unwrap(), before);
+            let lease = start(&mut s);
+            s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+            assert_eq!(s.revision(), revision + 1);
+            assert_eq!(s.body(&id).unwrap(), &mirrored);
+            assert_eq!(s.document_graph().unwrap(), &graph);
+            let checkpoint = s.export_checkpoint_json().unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json("cold-subd-mirror", &checkpoint).unwrap();
+            assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert_eq!(cold.body(&id).unwrap(), &original);
+            assert_eq!(cold.document_graph().unwrap(), &graph);
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(cold.body(&id).unwrap(), &mirrored);
+            assert_eq!(cold.document_graph().unwrap(), &graph);
+
+            // Apply the same reflection to a fresh authored copy of the
+            // already mirrored body. A reflection is an involution; preserve
+            // the mirrored source and return the original world geometry.
+            let copy = EntityIdV2("mirrored-subd-copy".into());
+            cold.execute(KernelCommandV2::CopyBatch {
+                copies: vec![BatchCopyV2 { source: target.clone(), destination: BatchDestinationV2::Entity {
+                    entity_id: copy.clone(), object_id: Some(uuid(3)),
+                }}], transform: Some(transform),
+            }).unwrap();
+            assert_eq!(cold.body(&id).unwrap(), &mirrored);
+            let copied = cold.body(&copy).unwrap();
+            assert_eq!(copied.schema, original.schema);
+            let copied_cage = native_subd::to_cage(copied).unwrap();
+            assert_eq!(copied_cage.faces, cage.faces);
+            assert_eq!(copied_cage.creases, cage.creases);
+            for (src, dst) in original.vertices.iter().zip(&copied.vertices) {
+                assert_ne!(src.id,dst.id);
+                let p = original.placement.world_point(src.position).unwrap();
+                let q = copied.placement.world_point(dst.position).unwrap();
+                assert!((p-q).length() < 1e-12);
+            }
+            assert_eq!(cold.document_graph().unwrap().objects.len(), 2);
+            assert!(cold.document_graph().unwrap().objects.iter().all(|row| row.layer == graph.objects[0].layer));
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert!(cold.entity(&copy).is_none());
+            assert_eq!(cold.body(&id).unwrap(), &mirrored);
+
+            if !oblique {
+                let mut controls = KernelSessionV2::import_checkpoint_json("subd-move-scale-controls", &before).unwrap();
+                let delta = v(4.,-2.,1.);
+                controls.execute(KernelCommandV2::TransformBatch {
+                    targets: vec![target.clone()], transform: BatchTransformV2::Move { world_displacement: delta },
+                }).unwrap();
+                let moved = controls.body(&id).unwrap();
+                assert_eq!(moved.placement.frame().origin, original.placement.frame().origin + delta);
+                assert_eq!(moved.vertices, original.vertices);
+                let moved_origin = moved.placement.frame().origin;
+                controls.execute(KernelCommandV2::TransformBatch {
+                    targets: vec![target], transform: BatchTransformV2::Scale { world_pivot: moved_origin, factors: v(2.,1.,0.5) },
+                }).unwrap();
+                let scaled = controls.body(&id).unwrap();
+                let scaled_cage = native_subd::to_cage(scaled).unwrap();
+                assert_eq!(scaled_cage.faces, cage.faces);
+                assert_eq!(scaled_cage.creases, cage.creases);
+                for (src, dst) in original.vertices.iter().zip(&scaled.vertices) {
+                    assert_eq!(src.id,dst.id);
+                    assert_eq!(dst.position,v(src.position.x*2.,src.position.y,src.position.z*0.5));
+                }
+                assert_eq!(controls.document_graph().unwrap(), &graph);
+            }
+        }
+    }
 }
