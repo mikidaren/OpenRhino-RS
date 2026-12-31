@@ -865,3 +865,172 @@ fn failed_or_stale_bind_and_group_leaves_graph_and_redo_unchanged() {
     session.execute_at(revision, command("line-a", vec![uid(1)])).unwrap();
     assert_eq!(session.history_depths(), (2, 0));
 }
+
+#[test]
+fn default_layer_color_promotes_all_existing_roots_one_undo_and_cold_replay() {
+    use crate::brep::v2::primitives::create_box;
+    let mut s = KernelSessionV2::new("layer-color").unwrap();
+    let pose = RigidPlacement::try_from(tomo_geom::Plane::xy()).unwrap();
+    let names: Vec<_> = (0..14).map(|i| format!("root-{i}")).collect();
+    let bodies = names.iter().map(|name| create_box(BodyId(name.clone()), pose, 2., 1., 0.2).unwrap()).collect();
+    s.import_bodies_atomic_at(0, bodies).unwrap();
+    let before: Vec<_> = names.iter().map(|name| s.entity(&EntityIdV2(name.clone())).unwrap().clone()).collect();
+    let mut default = layer(100, None);
+    default.name = "Default".into();
+    let rows: Vec<_> = names.iter().enumerate().map(|(i, name)| {
+        let mut row = attach(i as u32 + 1, name, 100);
+        row.name.clear();
+        row
+    }).collect();
+    let rev = s.revision();
+    let original = s.export_checkpoint_json().unwrap();
+    let invalid = KernelCommandV2::DocumentEdit { edit: DocumentEditV2::BindAndColorLayer {
+        provision: Some(default.clone()), new_layer: None, attachments: rows[..13].to_vec(), id: default.id.clone(), color: [34, 99, 195],
+    }};
+    assert!(s.execute_at(rev, invalid).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), original);
+    run(&mut s, DocumentEditV2::BindAndColorLayer {
+        provision: Some(default.clone()), new_layer: None, attachments: rows.clone(), id: default.id.clone(), color: [34, 99, 195],
+    });
+    let graph = s.document_graph().unwrap().clone();
+    assert_eq!(graph.layers[0].color, [34, 99, 195, 0]);
+    assert_eq!(graph.layers[0].plot_weight_mm, default.plot_weight_mm);
+    assert_eq!(graph.objects, rows);
+    assert_eq!(s.history_depths(), (2, 0));
+    for (name, entity) in names.iter().zip(&before) {
+        assert_eq!(s.entity(&EntityIdV2(name.clone())), Some(entity));
+    }
+    for compact in [false, true] {
+        let export = |s: &KernelSessionV2| {
+            (if compact { s.export_checkpoint_json_compact() } else { s.export_checkpoint_json() }).unwrap()
+        };
+        let bytes = export(&s);
+        let mut cold = KernelSessionV2::import_checkpoint_json("color-cold", &bytes).unwrap();
+        assert_eq!(export(&cold), bytes);
+        assert_eq!(cold.document_graph(), Some(&graph));
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(cold.document_graph().is_none());
+        assert_eq!(cold.history_depths(), (1, 1));
+        assert_eq!(cold.entities().count(), 14);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.document_graph(), Some(&graph));
+        for (name, entity) in names.iter().zip(&before) {
+            assert_eq!(cold.entity(&EntityIdV2(name.clone())), Some(entity));
+        }
+    }
+}
+
+#[test]
+fn default_color_blank_and_partially_authored_named_graph_remain_editable() {
+    let mut blank = KernelSessionV2::new("blank-color").unwrap();
+    let mut default = layer(100, None);
+    default.name = "Default".into();
+    run(&mut blank, DocumentEditV2::BindAndColorLayer {
+        provision: Some(default.clone()), new_layer: None, attachments: vec![], id: default.id.clone(), color: [34, 99, 195],
+    });
+    let bytes = blank.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("blank-cold", &bytes).unwrap();
+    assert_eq!(cold.document_graph().unwrap().layers[0].color, [34, 99, 195, 0]);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.document_graph().is_none());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), blank.document_graph());
+
+    let mut s = two_lines_for_binding();
+    let named = layer(10, None);
+    run(&mut s, DocumentEditV2::Initialize(named.clone()));
+    let mut old_row = attach(1, "line-a", 10);
+    old_row.mode = DocumentObjectModeV2::Locked;
+    run(&mut s, DocumentEditV2::Attach(vec![old_row.clone()]));
+    let prior = s.document_graph().unwrap().clone();
+    let mut row = attach(2, "line-b", 100);
+    row.name.clear();
+    run(&mut s, DocumentEditV2::BindAndColorLayer {
+        provision: Some(default.clone()), new_layer: None, attachments: vec![row], id: default.id.clone(), color: [34, 99, 195],
+    });
+    let graph = s.document_graph().unwrap().clone();
+    assert_eq!(graph.layers[0], named);
+    assert_eq!(graph.objects[0], old_row);
+    assert_eq!(graph.layers[1].color, [34, 99, 195, 0]);
+    let bytes = s.export_checkpoint_json_compact().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("partially-authored-cold", &bytes).unwrap();
+    assert_eq!(cold.document_graph(), Some(&graph));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&prior));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&graph));
+}
+
+#[test]
+fn named_template_color_first_promotes_default_and_preserves_root_geometry() {
+    let mut s = two_lines_for_binding();
+    let mut default = layer(100, None);
+    default.name = "Default".into();
+    let mut target = layer(101, None);
+    target.name = "Layer 01".into();
+    target.visible = false;
+    target.locked = true;
+    let rows = ["line-a", "line-b"].into_iter().enumerate().map(|(i, name)| {
+        let mut row = attach(i as u32 + 1, name, 100);
+        row.name.clear();
+        row
+    }).collect();
+    run(&mut s, DocumentEditV2::BindAndColorLayer {
+        provision: Some(default.clone()), new_layer: Some(target.clone()), attachments: rows,
+        id: target.id.clone(), color: [34, 99, 195],
+    });
+    let actual = s.document_graph().unwrap().clone();
+    target.color = [34, 99, 195, 0];
+    assert_eq!(actual.layers, vec![default.clone(), target.clone()]);
+    assert!(actual.objects.iter().all(|row| row.layer == default.id));
+    let bytes = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("named-color-cold", &bytes).unwrap();
+    assert_eq!(cold.document_graph(), Some(&actual));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.document_graph().is_none());
+    assert_eq!(cold.entities().count(), 2);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&actual));
+}
+
+#[test]
+fn authored_named_color_preserves_existing_layer_plot_hierarchy_flags_and_object_material() {
+    let mut s = two_lines_for_binding();
+    let root = layer(100, None);
+    let mut named = layer(101, Some(root.id.clone()));
+    named.color = [8, 9, 10, 44];
+    named.plot_color = [91, 92, 93, 4];
+    named.expanded = false;
+    named.visible = false;
+    named.locked = true;
+    run(&mut s, DocumentEditV2::Initialize(root.clone()));
+    run(&mut s, DocumentEditV2::Layer(vec![LayerEditV2::Create { layer: named.clone() }]));
+    let material = DocumentMaterialV2 {
+        id: uid(200), name: "explicit-red".into(), face_bindings: vec![], plugin_id: None,
+        ambient: [2,3,4,0], diffuse: [173, 77, 47, 0], emission: [0;4], specular:[0;4],
+        reflection:[0;4], transparent:[0;4], ior:1.5, reflectivity:0.25, shine:12., transparency:0.125,
+        shareable:true, disable_lighting:false, fresnel:true, reflection_glossiness:0.25,
+        refraction_glossiness:0.5, fresnel_ior:1.54, render_material_id:None, use_texture_alpha:false,
+    };
+    run(&mut s, DocumentEditV2::CreateMaterial(material.clone()));
+    let mut row = attach(1, "line-a", 101);
+    row.material = Some(material.id.clone());
+    row.material_source = DocumentMaterialSourceV2::Object;
+    row.mode = DocumentObjectModeV2::Hidden;
+    run(&mut s, DocumentEditV2::Attach(vec![row]));
+    let prior = s.document_graph().unwrap().clone();
+    run(&mut s, DocumentEditV2::Layer(vec![LayerEditV2::SetAppearance {
+        id:named.id.clone(), color:[34,99,195,44], plot_color:named.plot_color,
+        plot_weight_mm:named.plot_weight_mm, expanded:named.expanded,
+    }]));
+    let mut expected = prior.clone();
+    expected.layers[1].color = [34,99,195,44];
+    assert_eq!(s.document_graph(), Some(&expected));
+    let bytes = s.export_checkpoint_json_compact().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("named-color-cold", &bytes).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&prior));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected));
+}

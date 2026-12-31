@@ -102,6 +102,15 @@ it('gives native layer color and deletion priority over legacy arrays, including
   expect(run.commit).not.toHaveBeenCalled();expect(run.refuseLayerDeletion).not.toHaveBeenCalled();
 });
 
+it("passes an actual template row's color picker change to the native command without legacy commit",()=>{
+  const m=model(),run={...m.run,tryExactLayer:vi.fn(()=>true)};
+  const info=collectWorkspaceLayers(m.scene.layers,m.scene.sceneMeshes,m.scene.sceneCurves);
+  const a=createLayerPanelActions(m.scene,info,inspectWorkspaceLayers(info),'en',run);
+  a.changeLayerColor("Default","#2263c3");
+  expect(run.tryExactLayer).toHaveBeenCalledWith({kind:"color",name:"Default",color:[34,99,195],shell:{visible:true,locked:false}});
+  expect(run.commit).not.toHaveBeenCalled();
+});
+
 it("counts exact v2 bodies, curves, and points on Default when no native documentGraph is present without double-counting ready graphs",()=>{
   const layers=collectWorkspaceLayers([{name:"Default",color:[12,34,56]}],[],[]);
   const noGraph={caches:[{bodyId:"b1"}],curveCaches:[{entityId:"c1"}],pointCaches:[{entityId:"p1"}]} as unknown as Parameters<typeof workspaceLayerObjectCounts>[1];

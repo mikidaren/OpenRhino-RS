@@ -14,6 +14,11 @@ function setup(){
     const e=command.edit;edits.push(e.kind);
     let layers:unknown[];
     if(e.kind==="initialize")layers=[e.edit];
+    else if(e.kind==="bind_and_color_layer"){
+      const value=e.edit as {provision:ExactDocumentGraphV2["layers"][number];new_layer:ExactDocumentGraphV2["layers"][number]|null;id:string;color:[number,number,number];attachments:unknown[]};
+      if(graph||!value.provision||value.attachments.length)return {kind:"rejected",code:"unexpectedBindings"};
+      layers=[value.provision,...(value.new_layer?[value.new_layer]:[])].map(row=>row.id===value.id?{...row,color:[...value.color,0]}:row);
+    }
     else if(e.kind==="layer"&&graph&&Array.isArray(e.edit)&&e.edit.length===1&&e.edit[0]?.kind==="create")layers=[...graph.layers,e.edit[0].layer];
     else return {kind:"rejected",code:"unexpectedFixtureEdit"};
     const read=readKernelDocumentGraphV2({status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],layers,objects:[],instances:[],materials:[],groups:[],definitions:[],definitionViews:[]});
@@ -49,7 +54,27 @@ describe("first native layer on a vacant Rhino document",()=>{
     const b=setup();b.nonempty();expect(b.gate.tryAdd(b.p,add("Grid"))).toBe(false);
     const p=setup();p.pendingOther();expect(p.gate.tryAdd(p.p,add("Grid"))).toBe(true);expect(p.edits).toEqual([]);
   });
-  it("does not turn a bare color/visibility action into a new native document",()=>{
+  it("choosing the Default color on an empty native canvas creates one authoritative graph, without changing current layer",async()=>{
+    const f=setup();
+    expect(f.gate.tryAdd(f.p,{kind:"color",name:"Default",color:[34,99,195]})).toBe(true);
+    expect(f.edits).toEqual([]);f.ready();await f.gate.settled();
+    expect(f.edits).toEqual(["bind_and_color_layer"]);
+    const graph=f.view()?.documentGraph;
+    expect(graph?.status==="ready"&&graph.layers).toEqual([expect.objectContaining({name:"Default",color:[34,99,195,0]})]);
+    expect(f.select).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("result","Updated the exact document layer.");
+  });
+  it("choosing an actual named template on a new empty canvas preserves Default and current layer",async()=>{
+    const f=setup();
+    expect(f.gate.tryAdd(f.p,{kind:"color",name:"Layer 01",color:[34,99,195],shell:{visible:true,locked:false}})).toBe(true);
+    f.ready();await f.gate.settled();
+    expect(f.edits).toEqual(["bind_and_color_layer"]);
+    const g=f.view()?.documentGraph;
+    expect(g?.status==="ready"&&g.layers).toEqual([expect.objectContaining({name:"Default"}),
+      expect.objectContaining({name:"Layer 01",color:[34,99,195,0]})]);
+    expect(f.select).not.toHaveBeenCalled();
+  });
+  it("does not turn a missing named color/visibility action into a new native document",()=>{
     const f=setup();expect(f.gate.tryAdd(f.p,{kind:"color",name:"Grid",color:[5,6,7]})).toBe(false);expect(f.edits).toEqual([]);
   });
 });

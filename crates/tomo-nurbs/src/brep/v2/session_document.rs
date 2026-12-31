@@ -817,7 +817,7 @@ pub use blocks::{BlockEditV2, BlockExplodeOutputV2, BlockExplodeLevelOutputV2, B
 mod mutation;
 pub use mutation::{PaintV2, PaintTargetV2, AuthoredLayerCreateV2, AuthoredNewLayerCreateV2, AuthoredPrimitiveV2, DocumentEditV2, AuthoredLayerCreateBatchV2, AuthoredLayerObjectV2, AuthoredProfileV2, AuthoredLoftSectionV2};
 
-pub(super) use mutation::{initial_bound_group_graph, initial_bound_mode_graph, validate_layer_provision_transition, verify_live_bindings};
+pub(super) use mutation::{initial_bound_default_layer_graph, initial_bound_group_graph, initial_bound_mode_graph, validate_layer_provision_transition, verify_live_bindings};
 pub(in crate::brep::v2) use mutation::{named_profile, loft_sections};
 
 #[path="session_batch_occurrence.rs"]

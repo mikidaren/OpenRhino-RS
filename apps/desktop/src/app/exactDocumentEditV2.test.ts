@@ -159,8 +159,53 @@ it('consumes native action without a legacy fallback when read graph or owner ca
   expect(f.log).toHaveBeenLastCalledWith('error','Layer: exact document is not writable.');
   f.replace({...f.current,documentGraph:undefined});
   expect(applyExactLayerPanelActionV2(f.host,color,f.log)).toBe(true);
-  expect(f.log).toHaveBeenLastCalledWith('error','Layer: an authored native layer graph is required.');
+  expect(f.log).toHaveBeenLastCalledWith('error','Layer: The layer name is ambiguous or missing.');
   expect(f.send).not.toHaveBeenCalled();
+});
+
+it("the Default color picker binds all 14 existing native roots in one transaction without changing geometry or current layer",async()=>{
+  const bodies=Array.from({length:12},(_,i)=>({bodyId:"body-"+i}));
+  const start={...view,caches:bodies,curveCaches:[{entityId:"curve"}],pointCaches:[{entityId:"point"}],unavailable:[]} as unknown as KernelReadProjectionV2;
+  const send=vi.fn(async()=>({kind:"published" as const,revision:9})),owner={execute:send},select=vi.fn(),log=vi.fn();
+  const host={view:()=>start,owner:()=>owner,mint:mint()};
+  expect(applyExactLayerPanelActionV2(host,{kind:"color",name:"Default",color:[34,99,195]},log,select)).toBe(true);
+  const layerId="00000000-0000-0000-0000-000000000001";
+  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+    kind:"bind_and_color_layer",edit:{id:layerId,color:[34,99,195],new_layer:null,provision:expect.objectContaining({id:layerId,name:"Default"}),
+      attachments:[...bodies.map(b=>b.bodyId),"curve","point"].map(id=>expect.objectContaining({
+        layer:layerId,owner:{kind:"model"},mode:"normal",material:null,material_source:"layer",geometry:{kind:"session_entity",id},
+      }))},
+  }}));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(select).not.toHaveBeenCalled();
+});
+
+it("promotes an actual named template row while binding implicit roots only to Default",async()=>{
+  const send=vi.fn(async()=>({kind:"published" as const,revision:9})),owner={execute:send},log=vi.fn();
+  expect(applyExactLayerPanelActionV2({view:()=>view,owner:()=>owner,mint:mint()},
+    {kind:"color",name:"Layer 01",color:[34,99,195],shell:{visible:false,locked:true}},log)).toBe(true);
+  const defaultId="00000000-0000-0000-0000-000000000001",targetId="00000000-0000-0000-0000-000000000002";
+  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+    kind:"bind_and_color_layer",edit:{id:targetId,color:[34,99,195],provision:expect.objectContaining({id:defaultId,name:"Default"}),
+      new_layer:expect.objectContaining({id:targetId,name:"Layer 01",visible:false,locked:true}),
+      attachments:["body","curve"].map(id=>expect.objectContaining({layer:defaultId,geometry:{kind:"session_entity",id}}))},
+  }}));
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("binds only previously loose Default roots and retains named layer and object material overrides",async()=>{
+  const allocate=mint(),base=planExactDocumentEditV2(view,["curve"],["Other"],allocate)!.graph;
+  const prior={...base.objects[0],layer:base.layers[1].id,mode:"locked" as const,material_source:"object" as const,material:"existing-material"};
+  const graph={...base,objects:[prior]};
+  const start={...view,documentGraph:graph,unavailable:[{entityId:"unavailable",kind:"body",code:"displayBudget"}]} as unknown as KernelReadProjectionV2;
+  const send=vi.fn(async()=>({kind:"published" as const,revision:9})),owner={execute:send},log=vi.fn();
+  expect(applyExactLayerPanelActionV2({view:()=>start,owner:()=>owner,mint:allocate},{kind:"color",name:"Default",color:[34,99,195]},log)).toBe(true);
+  await vi.waitFor(()=>expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+    kind:"bind_and_color_layer",edit:{provision:null,new_layer:null,id:base.layers[0].id,color:[34,99,195],attachments:["body","unavailable"].map(id=>
+      expect.objectContaining({layer:base.layers[0].id,geometry:{kind:"session_entity",id}}))},
+  }}));
+  expect(graph.objects[0]).toEqual(prior);
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 it("binds and groups two loose objects in a single native CAS",async ()=>{

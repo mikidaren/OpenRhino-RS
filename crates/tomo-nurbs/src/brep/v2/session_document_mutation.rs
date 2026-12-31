@@ -570,6 +570,14 @@ pub enum DocumentEditV2 {
         attachments: Vec<DocumentObjectV2>,
         group: DocumentGroupV2,
     },
+    /// Promote the implicit Default layer and bind its existing unowned roots atomically.
+    BindAndColorLayer {
+        provision: Option<DocumentLayerV2>,
+        new_layer: Option<DocumentLayerV2>,
+        attachments: Vec<DocumentObjectV2>,
+        id: DocumentIdV2,
+        color: [u8; 3],
+    },
     Ifc(Vec<IfcAssignment>),
     Group(GroupEditV2),
     Block(BlockEditV2),
@@ -590,6 +598,40 @@ fn empty_graph(layer: DocumentLayerV2) -> DocumentGraphV2 {
         objects: vec![],
         instances: vec![],
     }
+}
+
+/// The former implicit Default layer may be authored together with all existing roots.
+pub(in crate::brep::v2::session) fn initial_bound_default_layer_graph(
+    graph: &DocumentGraphV2,
+    live_count: usize,
+    is_live: impl Fn(&EntityIdV2) -> bool,
+) -> bool {
+    let Some(layer) = graph.layers.first() else { return false; };
+    if graph.layers.len() > 2 || graph.layers.get(1).is_some_and(|other| {
+        other.name.eq_ignore_ascii_case("Default") || other.parent.is_some() || other.material.is_some()
+    }) { return false; }
+    graph.unit_system == 4
+        && graph.metres_per_unit == 1.0
+        && graph.source_omissions.is_empty()
+        && graph.materials.is_empty()
+        && graph.groups.is_empty()
+        && graph.definitions.is_empty()
+        && graph.instances.is_empty()
+        && layer.name.eq_ignore_ascii_case("Default")
+        && layer.parent.is_none()
+        && layer.visible
+        && !layer.locked
+        && layer.material.is_none()
+        && graph.objects.len() == live_count
+        && graph.objects.iter().all(|row| {
+            row.mode == DocumentObjectModeV2::Normal
+                && row.layer == layer.id
+                && row.name.is_empty()
+                && matches!(row.owner, DocumentOwnerV2::Model)
+                && row.material.is_none()
+                && row.material_source == DocumentMaterialSourceV2::Layer
+                && matches!(&row.geometry, DocumentGeometryV2::SessionEntity { id } if is_live(id))
+        })
 }
 
 /// The initial graph shape produced by one Hide/Lock on unbound native roots.
@@ -870,6 +912,7 @@ impl KernelSessionV2 {
             (None, DocumentEditV2::Paint(PaintV2 { initialize: Some(layer), .. }))
             | (None, DocumentEditV2::BindAndSetMode { initialize: Some(layer), .. })
             | (None, DocumentEditV2::BindAndGroup { initialize: Some(layer), .. })
+            | (None, DocumentEditV2::BindAndColorLayer { provision: Some(layer), .. })
             | (None, DocumentEditV2::Initialize(layer))
             | (None, DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
             | (None, DocumentEditV2::CreateOnNewLayerBatch { layer, .. }) =>
@@ -878,6 +921,14 @@ impl KernelSessionV2 {
                 | DocumentEditV2::BindAndSetMode { initialize: Some(_), .. }
                 | DocumentEditV2::BindAndGroup { initialize: Some(_), .. }) => {
                 return Err(invalid("document graph already initialized").into());
+            }
+            (Some(old), DocumentEditV2::BindAndColorLayer { provision: Some(layer), .. }) => {
+                if old.graph().layers.iter().any(|l| l.name.eq_ignore_ascii_case("Default")) {
+                    return Err(invalid("Default layer is already authored").into());
+                }
+                let mut graph = old.graph().clone();
+                graph.layers.push(layer.clone());
+                graph
             }
             (Some(old), DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
             | (Some(old), DocumentEditV2::CreateOnNewLayerBatch { layer, .. }) => {
@@ -956,6 +1007,55 @@ impl KernelSessionV2 {
                 GroupEditV2::Group { id, name, members }.apply(&mut graph)?;
                 if old.is_none() && !initial_bound_group_graph(&graph, |id| self.entity(id).is_some()) {
                     return Err(invalid("initial group bindings must be on the new root layer").into());
+                }
+            }
+            DocumentEditV2::BindAndColorLayer { provision, new_layer, attachments, id, color } => {
+                if provision.as_ref().is_some_and(|p| {
+                    !p.name.eq_ignore_ascii_case("Default") || p.parent.is_some()
+                        || p.material.is_some() || !p.visible || p.locked
+                }) {
+                    return Err(invalid("invalid implicit Default layer").into());
+                }
+                if let Some(layer) = new_layer {
+                    if layer.id != id || layer.parent.is_some() || layer.material.is_some()
+                        || layer.name.eq_ignore_ascii_case("Default")
+                        || graph.layers.iter().any(|l| l.name.eq_ignore_ascii_case(&layer.name))
+                    {
+                        return Err(invalid("invalid new color layer").into());
+                    }
+                    layers::apply_layer_edits(&mut graph, &[LayerEditV2::Create { layer }])?;
+                }
+                let layer = graph.layers.iter().find(|layer| layer.id == id)
+                    .ok_or_else(|| invalid("unknown layer ID"))?;
+                let default = graph.layers.iter().find(|layer| layer.name.eq_ignore_ascii_case("Default"));
+                let expected: BTreeSet<_> = self.entities.keys().filter(|entity| {
+                    old.as_ref().is_none_or(|prior| !prior.model_ids.contains(*entity))
+                }).cloned().collect();
+                let actual: BTreeSet<_> = attachments.iter().filter_map(|row| {
+                    if default.is_none_or(|layer| row.layer != layer.id)
+                        || row.mode != DocumentObjectModeV2::Normal
+                        || !matches!(row.owner, DocumentOwnerV2::Model) || !row.name.is_empty()
+                        || row.material.is_some() || row.material_source != DocumentMaterialSourceV2::Layer
+                    { return None; }
+                    match &row.geometry {
+                        DocumentGeometryV2::SessionEntity { id } => Some(id.clone()),
+                        _ => None,
+                    }
+                }).collect();
+                if actual != expected || actual.len() != attachments.len() {
+                    return Err(invalid("Default layer promotion must bind exactly all unowned roots").into());
+                }
+                let appearance = LayerEditV2::SetAppearance {
+                    id, color: [color[0], color[1], color[2], layer.color[3]],
+                    plot_color: layer.plot_color, plot_weight_mm: layer.plot_weight_mm,
+                    expanded: layer.expanded,
+                };
+                if !attachments.is_empty() {
+                    attach_root_objects(self, &mut graph, attachments)?;
+                }
+                layers::apply_layer_edits(&mut graph, &[appearance])?;
+                if old.is_none() && !initial_bound_default_layer_graph(&graph, self.entities.len(), |id| self.entity(id).is_some()) {
+                    return Err(invalid("initial Default layer bindings are invalid").into());
                 }
             }
             DocumentEditV2::Layer(edits) => layers::apply_layer_edits(&mut graph, &edits)?,
