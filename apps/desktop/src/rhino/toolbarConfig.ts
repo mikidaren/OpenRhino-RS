@@ -270,7 +270,7 @@ const RIBBON_COMMAND_GLYPHS: Record<string, CadGlyph> = {
   Array: "arrayGrid", ArrayLinear: "arrayLinear", ArrayPolar: "arrayPolar", ArrayCrv: "arrayCrvTool",
   Trim: "trimTool", Split: "split", Group: "groupTool", Ungroup: "groupTool", Block: "blockTool", Insert: "blockTool",
   // Drafting
-  Dim: "dimLinear", DimAligned: "dimAligned", DimRotated: "dimLinear", DimAngle: "dimAngle", DimRadius: "dimRadius",
+  DimStyle:"optionsGear",DimContinue:"dimLinear", Dim: "dimLinear", DimAligned: "dimAligned", DimRotated: "dimLinear", DimAngle: "dimAngle", DimRadius: "dimRadius",
   DimDiameter: "dimDiameter", DimOrdinate: "dimLinear", DimCurveLength: "dimAligned",
   Leader: "leaderTool", Text: "textTool", Dot: "dotTool", Hatch: "hatchTool", HatchScale: "hatchTool",
   Centermark: "centermarkTool", RevCloud: "revCloud",
@@ -781,6 +781,7 @@ export function iconForCommand(name: string): LucideIcon {
 
 // Crisp, non-ambiguous short labels for ribbon buttons and sidebar flyouts.
 const SHORT_LABELS_EN: Record<string, string> = {
+  DimStyle:"Dim style",DimContinue:"Dim chain",
   TomoAI: "AI",
   Concept: "Concept",
   BatchRenderNamedViews: "Batch",
@@ -808,6 +809,7 @@ const SHORT_LABELS_EN: Record<string, string> = {
 };
 
 const SHORT_LABELS_ZH: Record<string, string> = {
+  DimStyle:"\u6807\u6ce8\u8bbe\u7f6e",DimContinue:"\u8fde\u7eed\u6807\u6ce8",
   // AI & Lab
   TomoAI: "AI助手",
   Concept: "概念模式",
@@ -1085,7 +1087,7 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Edit", commands: ["Join", "Trim", "Split", "Group", "Ungroup", "Block", "Insert", "Delete", "Undo", "Redo"] },
   ],
   Drafting: [
-    { label: "Dimension", commands: ["Dim", "DimAligned", "DimRotated", "DimAngle", "DimRadius", "DimDiameter", "DimOrdinate", "DimCurveLength"] },
+    { label: "Dimension", commands: ["DimStyle","DimContinue","Dim", "DimAligned", "DimRotated", "DimAngle", "DimRadius", "DimDiameter", "DimOrdinate", "DimCurveLength"] },
     { label: "Annotate", commands: ["Leader", "Text", "Dot", "Hatch", "HatchScale", "Centermark", "RevCloud"] },
     { label: "Drawing", commands: ["Make2D", "Contour", "Section", "Silhouette", "ClippingSections", "ClippingDrawings", "ExtractClippingSections", "ExtractClippingSlices"] },
     { label: "Layout", commands: ["Layout", "Detail", "LayoutProperties", "PrintPreview", "ClearAnnotations"] },

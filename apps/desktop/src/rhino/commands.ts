@@ -1517,6 +1517,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
 
   // ---- Drafting ----
+  c({name:"DimStyle",aliases:["DimensionSettings"],category:"Drafting",options:[]}),
+  c({name:"DimContinue",aliases:["ContinuousDimension","DimChain"],category:"Drafting",options:[opt("Direction","string","Auto")],interactive:true}),
   c({
     name: "Dim", aliases: ["Dimension"], category: "Drafting",
     options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,0,0"), opt("Gap", "number", "2")],

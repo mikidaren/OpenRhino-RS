@@ -205,6 +205,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     planned("插入点(N)","Insert Mesh Vertex"),planned("斜角(B)","Bevel Mesh"),planned("修复工具(R) ▸","Repair Tools ▸"),
     planned("编辑工具(E) ▸","Edit Tools ▸"),planned("渲染网格属性(O)…","Render Mesh Properties…")),
   menu("Drafting","出图","Drafting","D",
+    cmd("\u6807\u6ce8\u8bbe\u7f6e","Dimension settings","DimStyle"),cmd("\u8fde\u7eed\u6807\u6ce8","Continuous dimension","DimContinue"),
     cmd("直线尺寸标注(L)","Linear Dimension","Dim"),cmd("半径尺寸标注(R)","Radius Dimension","DimRadius"),
     cmd("直径尺寸标注(D)","Diameter Dimension","DimDiameter"),cmd("角度尺寸标注(N)","Angle Dimension","DimAngle"),
     group("dimensions","其它尺寸标注(O)","Other Dimensions",cmd("对齐标注","Aligned Dimension","DimAligned"),cmd("旋转标注","Rotated Dimension","DimRotated"),

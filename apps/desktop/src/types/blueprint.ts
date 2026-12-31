@@ -500,6 +500,10 @@ export interface InteractiveSessionState {
   exactPencilReset?: () => boolean;
   exactDocumentCancel?: () => void;
   editDotId?: string;
+  dimensionChainPlacing?:boolean;
+  dimensionEdit?:{id:string;geometry:import("../viewport/dimensionStyle").DimensionChainGeometry};
+  dimensionPlane?:import("../viewport/cplane").CPlaneState;
+  dimensionStyle?:import("../viewport/dimensionStyle").DimensionStyle;
   viewportPointFrame?: InteractiveViewportPointFrame;
   /** Frozen chart for native oriented Box; its ghost is a kernel preview, never a TS mesh. */
   exactBoxPlane?: import("../viewport/cplane").CPlaneState;

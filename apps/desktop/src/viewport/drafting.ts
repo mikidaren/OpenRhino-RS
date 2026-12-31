@@ -1,5 +1,6 @@
 import { axisBox } from "../core/geometry/axisBox";
 import { formatMeasurement, type MeasurementUnit } from "../core/measurement";
+import {DEFAULT_DIMENSION_STYLE,dimensionChainLayout,formatDimension,type DimensionChainGeometry,type DimensionStyle} from "./dimensionStyle";
 import * as THREE from "three";
 import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
 
@@ -18,11 +19,13 @@ export const PAPER_SIZES_MM: Record<PaperSize, { width: number; height: number }
 interface AnnotationBase {
   id: string;
   selected?: boolean;
+  style?:DimensionStyle;
 }
 
 export type DraftingAnnotation =
-  | (AnnotationBase & { kind: "dim_linear" | "dim_aligned"; p1: Vec3; p2: Vec3; gap: number; text?: string })
+  | (AnnotationBase & { kind: "dim_linear" | "dim_aligned"; p1: Vec3; p2: Vec3; gap: number; text?: string; axis?:Vec3; side?:Vec3; baseline?:Vec3 })
   | (AnnotationBase & { kind: "dim_rotated"; p1: Vec3; p2: Vec3; gap: number; angle?: number; text?: string })
+  | (AnnotationBase & { kind:"dim_chain" } & DimensionChainGeometry)
   | (AnnotationBase & { kind: "dim_angle"; vertex: Vec3; p1: Vec3; p2: Vec3 })
   | (AnnotationBase & { kind: "dim_radius"; center: Vec3; point: Vec3 })
   | (AnnotationBase & { kind: "dim_diameter"; center: Vec3; points: Vec3[] })
@@ -51,6 +54,7 @@ export interface LayoutSheet {
   date: string;
   drawingNo: string;
   details: DetailViewConfig[];
+  dimensionStyle?:DimensionStyle;
 }
 
 export function defaultLayoutSheet(): LayoutSheet {
@@ -845,7 +849,7 @@ function placeSheetDetail(polylines: Polyline2[], detail: DetailViewConfig, cell
   const ox = left + (iw - bw * scale) / 2;
   const oy = top + (ih - bh * scale) / 2;
   return {
-    scaleLabel: reason ? `Fit: not to scale (${reason})` : `1:${detail.scale}`,
+    scale,scaleLabel: reason ? `Fit: not to scale (${reason})` : `1:${detail.scale}`,
     map: (u:number,v:number):[number,number] => [ox+(u-b.minX)*scale, oy+(b.maxY-v)*scale],
   };
 }
@@ -853,9 +857,11 @@ function placeSheetDetail(polylines: Polyline2[], detail: DetailViewConfig, cell
 const xmlEscape = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-function sheetDetailMarkup(detail:DetailViewConfig, cell:SheetCell, meshes:TriMeshData[], curves:CurveData[]):string[] {
+function sheetDetailMarkup(detail:DetailViewConfig, cell:SheetCell, meshes:TriMeshData[], curves:CurveData[],annotations:readonly DraftingAnnotation[],style?:DimensionStyle):string[] {
   const {polylines}=collectMake2DPolylines(meshes,curves,detail.view,false);
-  const {map,scaleLabel}=placeSheetDetail(polylines,detail,cell);
+  const initial=projectDimensionRows(annotations,detail.view,style,detail.scale/1000);
+  const {map,scaleLabel,scale}=placeSheetDetail([...polylines,...initial.flatMap(row=>row.segments.map(pts=>({pts:[...pts],hidden:false})))],detail,cell);
+  const dimensionRows=projectDimensionRows(annotations,detail.view,style,1/scale);
   const paths=polylines.filter(line=>line.pts.length>=2).map(line=>{
     const d=line.pts.map(([u,v],i)=>{
       const [x,y]=map(u,v);
@@ -866,20 +872,22 @@ function sheetDetailMarkup(detail:DetailViewConfig, cell:SheetCell, meshes:TriMe
   return [
     `<rect x="${cell.x}" y="${cell.y}" width="${cell.w}" height="${cell.h}" fill="none" stroke="#888" stroke-width="0.35"/>`,
     ...paths,
+    ...dimensionRows.flatMap(row=>[...row.segments.map(([a,b])=>{const [x1,y1]=map(...a),[x2,y2]=map(...b);return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#111" stroke-width="0.18"/>`;}),
+      ...row.labels.map(label=>{const [x,y]=map(...label.point);return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="central" font-size="${row.style.textHeightMm}" font-family="sans-serif" fill="#111" transform="rotate(${row.angle},${x},${y})">${xmlEscape(label.text)}</text>`;})]),
     `<text x="${(cell.x+2).toFixed(2)}" y="${(cell.y+5).toFixed(2)}" font-family="sans-serif" font-size="4" fill="#111">${xmlEscape(detail.name)} (${xmlEscape(detail.view)}, ${scaleLabel})</text>`,
   ];
 }
 
-export function buildSheetDetailSvg(sheet: LayoutSheet, index:number, meshes:TriMeshData[], curves:CurveData[]):string {
+export function buildSheetDetailSvg(sheet: LayoutSheet, index:number, meshes:TriMeshData[], curves:CurveData[],annotations:readonly DraftingAnnotation[]=[]):string {
   const paper=PAPER_SIZES_MM[sheet.paperSize] ?? PAPER_SIZES_MM.A4;
   const cell=detailCells(sheet.details.length,paper.width,paper.height)[index];
   const detail=sheet.details[index];
   if (!cell || !detail) return "";
   const box={...cell,x:0,y:0};
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 ${box.w} ${box.h}">${sheetDetailMarkup(detail,box,meshes,curves).join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 ${box.w} ${box.h}">${sheetDetailMarkup(detail,box,meshes,curves,annotations,sheet.dimensionStyle).join("")}</svg>`;
 }
 
-export function buildSheetSvg(sheet: LayoutSheet, meshes: TriMeshData[], curves: CurveData[]): string {
+export function buildSheetSvg(sheet: LayoutSheet, meshes: TriMeshData[], curves: CurveData[],annotations:readonly DraftingAnnotation[]=[]): string {
   const paper = PAPER_SIZES_MM[sheet.paperSize] ?? PAPER_SIZES_MM.A4;
   const W = paper.width;
   const H = paper.height;
@@ -893,7 +901,7 @@ export function buildSheetSvg(sheet: LayoutSheet, meshes: TriMeshData[], curves:
     `<rect x="${margin}" y="${margin}" width="${W - margin * 2}" height="${H - margin * 2}" fill="none" stroke="#111" stroke-width="0.7"/>`,
   ];
   sheet.details.forEach((detail, i) => {
-    parts.push(...sheetDetailMarkup(detail, cells[i], meshes, curves));
+    parts.push(...sheetDetailMarkup(detail, cells[i], meshes, curves,annotations,sheet.dimensionStyle));
   });
   const tx = W - margin - titleW;
   const ty = H - margin - titleH;
@@ -910,7 +918,7 @@ export function buildSheetSvg(sheet: LayoutSheet, meshes: TriMeshData[], curves:
   return parts.join("\n");
 }
 
-export function buildSheetDxf(sheet: LayoutSheet, meshes: TriMeshData[], curves: CurveData[]): string {
+export function buildSheetDxf(sheet: LayoutSheet, meshes: TriMeshData[], curves: CurveData[],annotations:readonly DraftingAnnotation[]=[]): string {
   const paper = PAPER_SIZES_MM[sheet.paperSize] ?? PAPER_SIZES_MM.A4;
   const W = paper.width;
   const H = paper.height;
@@ -948,7 +956,12 @@ export function buildSheetDxf(sheet: LayoutSheet, meshes: TriMeshData[], curves:
   sheet.details.forEach((detail, i) => {
     const cell = cells[i];
     const { polylines } = collectMake2DPolylines(meshes, curves, detail.view, false);
-    const {map,scaleLabel}=placeSheetDetail(polylines,detail,cell);
+    const initial=projectDimensionRows(annotations,detail.view,sheet.dimensionStyle,detail.scale/1000);
+    const {map,scaleLabel,scale}=placeSheetDetail([...polylines,...initial.flatMap(row=>row.segments.map(pts=>({pts:[...pts],hidden:false})))],detail,cell);
+    for(const row of projectDimensionRows(annotations,detail.view,sheet.dimensionStyle,1/scale)){
+      for(const [a,b] of row.segments){const [x,y]=map(...a),[xx,yy]=map(...b);extras.push(dxfLine(x,H-y,xx,H-yy));}
+      for(const label of row.labels){const [x,y]=map(...label.point);extras.push(dxfText(x,H-y,row.style.textHeightMm,label.text));}
+    }
     for(const line of polylines) {
       allLines.push({
         hidden:line.hidden,
@@ -1159,6 +1172,8 @@ export function annotationAnchorPosition(ann: DraftingAnnotation): [number, numb
       return toTuple(ann.insertion);
     case "leader":
       return toTuple(ann.points[0] ?? v3(0, 0, 0));
+    case "dim_chain":
+      return toTuple(ann.baseline);
     case "dim_linear":
     case "dim_aligned":
     case "dim_rotated":
@@ -1193,15 +1208,45 @@ function centroidOrZero(points: Vec3[]): Vec3 {
   return mul(sum, 1 / points.length);
 }
 
+/** Existing linear annotations without an authored baseline retain their
+ * historical direction and signed position; new chains use actual picked axes. */
+export function annotationDimensionGeometry(ann:DraftingAnnotation):DimensionChainGeometry|undefined {
+  if(ann.kind==="dim_chain")return ann;
+  if(ann.kind!=="dim_linear"&&ann.kind!=="dim_aligned"&&ann.kind!=="dim_rotated")return;
+  if(ann.kind!=="dim_rotated"&&ann.axis&&ann.side&&ann.baseline)return {points:[ann.p1,ann.p2],axis:ann.axis,side:ann.side,baseline:ann.baseline};
+  const delta=sub(ann.p2,ann.p1);if(len(delta)<1e-9)return;
+  let axis=norm(delta);
+  if(ann.kind==="dim_rotated"&&ann.angle){const c=Math.cos(ann.angle),s=Math.sin(ann.angle);axis=norm(v3(axis.x*c-axis.y*s,axis.x*s+axis.y*c,axis.z));}
+  const side=perpXY(axis),gap=ann.gap??1;
+  return {points:[ann.p1,ann.p2],axis,side:gap<0?mul(side,-1):side,baseline:add(ann.p1,mul(side,gap))};
+}
+
+/** Vector layout shares actual adjacent lengths and witness/marker geometry
+ * with the viewport. Orthographic sheets only admit face-on annotation planes. */
+export function projectDimensionRows(annotations:readonly DraftingAnnotation[],view:DetailViewKind,globalStyle:DimensionStyle|undefined,modelPerMm:number){
+  const basis=viewBasis(view),project=(p:Vec3):[number,number]=>[dot(p,basis.u),dot(p,basis.v)];
+  return annotations.flatMap(ann=>{
+    const geometry=annotationDimensionGeometry(ann);if(!geometry)return [];
+    const normal=cross(geometry.axis,geometry.side);
+    if(view!=="perspective"&&Math.abs(dot(normal,basis.d))<1-1e-6)return [];
+    const style=globalStyle??ann.style??DEFAULT_DIMENSION_STYLE,layout=dimensionChainLayout(geometry,style,modelPerMm);
+    const [x,y]=project(geometry.axis);if(Math.hypot(x,y)<1e-9)return [];
+    let angle=-Math.atan2(y,x)*180/Math.PI;if(angle>90)angle-=180;if(angle< -90)angle+=180;
+    return [{id:ann.id,style,angle,segments:layout.segments.map(([a,b])=>[project(a),project(b)] as const),
+      labels:layout.labels.map(label=>({point:project(label.position),text:"text" in ann&&ann.text?ann.text:label.text}))}];
+  });
+}
+
 export function buildDraftingGroup(
   annotations: DraftingAnnotation[],
   selectedAnnotationId?: string | null,
   own: Own = () => {},
   units?: MeasurementUnit,
+  dimensionStyle?:DimensionStyle,
 ): THREE.Group {
   // Only generated labels change units. Keep source coordinates, authored
   // overrides and the legacy unitless renderer independent of display units.
-  const fmt = (n: number, power: 1 | 2 | 3 = 1) => units
+  const legacyFmt = (n: number, power: 1 | 2 | 3 = 1) => units
     ? formatMeasurement(n, power, units)
     : Number.isFinite(n) ? n.toFixed(2) : "0.00";
   const root = new THREE.Group();
@@ -1212,12 +1257,27 @@ export function buildDraftingGroup(
     const b = new DraftingBuilder(own, textRaster);
     const selected = ann.selected === true || (selectedAnnotationId != null && ann.id === selectedAnnotationId);
     const color = selected ? SELECTED_COLOR : DIM_COLOR;
-    const textH = 1;
+    const style=ann.kind.startsWith("dim_")?(dimensionStyle??ann.style??(ann.kind==="dim_chain"?DEFAULT_DIMENSION_STYLE:undefined)):undefined;
+    const fmt=(n:number,power:1|2|3=1)=>style?formatDimension(n,style,power):legacyFmt(n,power);
+    const textH=style?style.textHeightMm*style.modelScale/1000:1;
 
     switch (ann.kind) {
+      case "dim_chain": {
+        const layout=dimensionChainLayout(ann,style??DEFAULT_DIMENSION_STYLE);
+        for(const [a,c] of layout.segments)b.segment(a,c);
+        for(const label of layout.labels)b.text(label.position,label.text,layout.textHeight*(TEXT_FONT_PX+TEXT_PAD_PX*2)/TEXT_FONT_PX,selected);
+        break;
+      }
       case "dim_linear":
       case "dim_aligned":
       case "dim_rotated": {
+        if(style){
+          const geometry=annotationDimensionGeometry(ann);if(!geometry)break;
+          const layout=dimensionChainLayout(geometry,style);
+          for(const [a,c] of layout.segments)b.segment(a,c);
+          for(const label of layout.labels)b.text(label.position,ann.text??label.text,layout.textHeight*(TEXT_FONT_PX+TEXT_PAD_PX*2)/TEXT_FONT_PX,selected);
+          break;
+        }
         const dir = norm(sub(ann.p2, ann.p1));
         let measureDir = dir;
         if (ann.kind === "dim_rotated" && ann.angle) {
@@ -1473,7 +1533,9 @@ export function buildDraftingGroup(
     b.group.userData.annotationId = ann.id;
     b.group.traverse((obj) => {
       obj.userData.annotationId = ann.id;
-      if (ann.kind === "dot" && !obj.userData.isHitHelper) obj.userData.dotOverlay = true;
+      // A visible dimension label is also rendered without depth-test. Let
+      // it own its text hit, never give the whole chain or hit helper priority.
+      if ((ann.kind === "dot" && !obj.userData.isHitHelper) || (ann.kind==="dim_chain" && obj instanceof THREE.Sprite)) obj.userData.dotOverlay = true;
     });
     root.add(b.group);
   }

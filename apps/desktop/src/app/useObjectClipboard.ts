@@ -1,7 +1,9 @@
 import { copiedArchProps } from "./copiedArchProps";
 import { bindBlockInstanceSlots } from "./blockInstanceAliases";
 import { cloneCopiedGroups } from "./groupCopy";
-import { useCallback } from "react";
+import { useCallback,useRef } from "react";
+import type {DraftingAnnotation} from "../viewport/drafting";
+import {translateAnnotation} from "./auxiliaryObjectEdit";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { defaultArchProps } from "../rhino/arch";
 import { transformMeshLocal } from "../api/bridge";
@@ -18,6 +20,7 @@ type ClipboardPorts = {
   documentStore: {readonly session: object};
   isExactDocument?: () => boolean;
   groupBlock: GroupBlockController;
+  annotationsRef?:Live<DraftingAnnotation[]>; selectedAnnotationIdRef?:Live<string|null>; selectAnnotation?:(id:string|null)=>void;
   exactClipboard?: {
     copy(): boolean;
     paste(delta?: Pt): boolean;
@@ -39,16 +42,25 @@ type ClipboardPorts = {
 /** Capture the destination session at render, not when a deferred input callback resumes.
  * One successful scene transaction publishes both geometry and block ownership. */
 export function useObjectClipboard({
-  documentStore, isExactDocument, groupBlock, exactClipboard, sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef,
+  documentStore, isExactDocument, groupBlock, exactClipboard, annotationsRef,selectedAnnotationIdRef,selectAnnotation,sceneMeshesRef, sceneCurvesRef, archPropsMapRef, activeLayerRef,
   hiddenMeshIdsRef, selectedMeshIdsRef, lastCreatedIdsRef, subdCagesRef, resolveSelected,
   resolveSelectedCurves, refuseRectangleLegacyEdit, bakeTransformed, commit, uniqueCurveName, uniqueMeshName, log,
 }: ClipboardPorts) {
   const {clipboardRef, clipboardBlockLinksRef, clipboardGroupLinksRef, clipboardOwnerRef, blockInstancesRef, blocksRef, groupsRef, groupEditCtxRef} = groupBlock;
   const session = documentStore.session;
+  const annotationClipboard=useRef<DraftingAnnotation[]>([]);
+  const selectedAnnotations=()=>annotationsRef?.current.filter(a=>a.id===selectedAnnotationIdRef?.current||a.selected)??[];
+  const pasteAnnotations=(source:readonly DraftingAnnotation[],delta:Pt)=>{
+    if(!annotationsRef||!source.length)return false;
+    const copies=source.map(a=>({...translateAnnotation(clone(a),delta),id:uid("anno"),selected:source.length>1}));
+    if(commit({annotations:[...annotationsRef.current.map(a=>a.selected?{...a,selected:false}:a),...copies]})){selectAnnotation?.(copies.length===1?copies[0].id:null);log("result",`Copied ${copies.length} annotation(s).`);}
+    return true;
+  };
   /* Ctrl+V / Ctrl+D: duplicate the mesh+curve selection as a translated copy. */
   const offsetCopySelection = useCallback(
     (delta: Pt, label: string) => {
       if (documentStore.session !== session) return;
+      if(pasteAnnotations(selectedAnnotations(),delta))return;
       if (exactClipboard?.duplicate(delta) || isExactDocument?.()) return;
       if(refuseRectangleLegacyEdit(label,selectedMeshIdsRef.current)) return;
       const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
@@ -102,6 +114,9 @@ export function useObjectClipboard({
 
   const copySelectionToClipboard = useCallback(() => {
     if (documentStore.session !== session) return;
+    const picked=selectedAnnotations();
+    if(picked.length){annotationClipboard.current=picked.map(clone);log("result",`Copied ${picked.length} annotation(s).`);return;}
+    annotationClipboard.current=[];
     if (exactClipboard?.copy() || isExactDocument?.()) return;
     if(refuseRectangleLegacyEdit("Copy",selectedMeshIdsRef.current)) return;
     const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
@@ -133,6 +148,7 @@ export function useObjectClipboard({
     const staged = {meshes:meshes.map(clone),curves:curves.map(clone)};
     return () => {
       if (documentStore.session !== session) return;
+      annotationClipboard.current=[];
       clipboardOwnerRef.current = session;
       clipboardRef.current = staged;
       clipboardBlockLinksRef.current = [];
@@ -142,6 +158,7 @@ export function useObjectClipboard({
 
   const pasteClipboard = useCallback(() => {
     if (documentStore.session !== session) return;
+    if(pasteAnnotations(annotationClipboard.current,[.1,0,0]))return;
     if (exactClipboard?.paste() || isExactDocument?.()) return;
     const saved = clipboardRef.current;
     const liveLinks = clipboardOwnerRef.current === session ? clipboardBlockLinksRef.current.flatMap(link => {
@@ -229,5 +246,5 @@ export function useObjectClipboard({
       `Paste: ${meshes.length} object(s) / ${curves.length} curve(s) pasted with a ${fmtVec(delta)} offset.`,
     );
   }, [commit, log, uniqueCurveName, uniqueMeshName, documentStore, session]);
-  return { offsetCopySelection, copySelectionToClipboard, stageCutClipboard, pasteClipboard };
+  return { offsetCopySelection, copySelectionToClipboard, stageCutClipboard, pasteClipboard,hasAnnotationClipboard:()=>annotationClipboard.current.length>0 };
 }

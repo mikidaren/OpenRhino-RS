@@ -1,4 +1,5 @@
 import type { MeasurementUnit } from "../core/measurement";
+import type {DimensionStyle} from "./dimensionStyle";
 import type * as THREE from "three";
 import { buildDraftingGroup, type DraftingAnnotation } from "./drafting";
 
@@ -11,11 +12,11 @@ export class DraftingLayer {
 
   clear() { this.active?.release(); }
 
-  replace(scene: THREE.Scene, annotations: DraftingAnnotation[], selectedId: string | null, units?: MeasurementUnit) {
+  replace(scene: THREE.Scene, annotations: DraftingAnnotation[], selectedId: string | null, units?: MeasurementUnit,dimensionStyle?:DimensionStyle) {
     this.clear();
     if (!annotations.length) return;
     const owned = new Set<{ dispose(): void }>();
-    const group = buildDraftingGroup(annotations, selectedId, resource => owned.add(resource), units);
+    const group = buildDraftingGroup(annotations, selectedId, resource => owned.add(resource), units,dimensionStyle);
     const release = () => {
       if (this.active?.group !== group) return;
       this.active = null;

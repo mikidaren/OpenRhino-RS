@@ -2866,7 +2866,7 @@ function handleSel(c: NormCtx, cmdLower: string): true {
     }
     case "seldimangular": return annotationSelection(c, ["dim_angle"], "SelDimAngular");
     case "seldimcentermark": return annotationSelection(c, ["centermark"], "SelDimCentermark");
-    case "seldimlinear": return annotationSelection(c, ["dim_linear", "dim_aligned", "dim_rotated"], "SelDimLinear");
+    case "seldimlinear": return annotationSelection(c, ["dim_chain", "dim_linear", "dim_aligned", "dim_rotated"], "SelDimLinear");
     case "seldimordinate": return annotationSelection(c, ["dim_ordinate"], "SelDimOrdinate");
     case "seldimoverride": {
       const val = optStr(c, ["Value", "Override"]);

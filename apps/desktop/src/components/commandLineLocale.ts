@@ -8,6 +8,13 @@ import type { RhinoCommandSpec } from "../rhino/commands";
 // document IDs and command history remain the authoritative input/replay data.
 // Unknown diagnostics are displayed verbatim, not replaced by a generic apology.
 const phrases = new Map<string,string>([
+  ["Open dimension settings", "\u6253\u5f00\u6807\u6ce8\u8bbe\u7f6e"],
+  ["Pick reference points, Enter to finish, then pick the common dimension line","\u9009\u53d6\u53c2\u8003\u70b9\uff0c\u6309 Enter\uff0c\u7136\u540e\u653e\u7f6e\u5171\u540c\u6807\u6ce8\u7ebf"],
+  ["Pick dimension reference point","\u6307\u5b9a\u6807\u6ce8\u53c2\u8003\u70b9"],
+  ["Pick additional reference points, then Enter or right-click to place the chain","\u7ee7\u7eed\u9009\u70b9\uff0c\u6309 Enter \u6216\u53f3\u952e\uff0c\u7136\u540e\u653e\u7f6e\u6807\u6ce8\u94fe"],
+  ["Pick the common dimension line location","\u6307\u5b9a\u5171\u540c\u6807\u6ce8\u7ebf\u4f4d\u7f6e"],
+  ["Choose a distinct reference point","\u8bf7\u9009\u62e9\u4e0d\u540c\u7684\u53c2\u8003\u70b9"],
+  ["The references have no distinct projected intervals","\u53c2\u8003\u70b9\u6ca1\u6709\u4e0d\u540c\u7684\u6295\u5f71\u8ddd\u79bb"],
   ["Creating exact geometry; please wait", "正在创建精确几何，请稍候"],
   ["use the native viewport command", "请使用原生视口命令"],
   ["choose a current native layer and try again", "请选择当前原生图层后重试"],

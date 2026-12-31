@@ -7,7 +7,7 @@ const keyControls = [
   "Align", "Arc", "Array", "ArrayCrv", "ArrayLinear", "ArrayPolar", "Block", "BlockEdit",
   "BooleanDifference", "BooleanIntersection", "BooleanSplit", "BooleanUnion", "Box", "Cap",
   "Chamfer", "Circle", "ClippingDrawings", "ClippingSections", "Copy", "Curve", "Cylinder",
-  "Dim", "DimAligned", "DimAngle", "DimDiameter", "DimRadius", "Dot", "DupBorder", "DupEdge",
+  "DimStyle", "DimContinue", "Dim", "DimAligned", "DimAngle", "DimDiameter", "DimRadius", "Dot", "DupBorder", "DupEdge",
   "Explode", "Extend", "ExtractIsoCurve", "ExtrudeCrv", "Fillet", "Group", "Hatch", "Hide",
   "Inset", "Insert", "InterpCrv", "Join", "Layers", "Leader", "Line", "Lock", "Loft",
 ];
@@ -15,7 +15,7 @@ const keyControls = [
 it("covers the A–L priority set without duplicate command or cross-partition IDs", () => {
   expect(new Set([...entries.keys()].map(name => name.toLowerCase())).size).toBe(commandTooltipCatalogPartA.length);
   expect([...entries.keys()].every(name => /^[a-l]/i.test(name))).toBe(true);
-  expect(commandTooltipCatalogPartA.filter(entry => entry.tier === "P0")).toHaveLength(49);
+  expect(commandTooltipCatalogPartA.filter(entry => entry.tier === "P0")).toHaveLength(51);
   for (const command of keyControls) expect(entries.get(command)?.tier, command).toBe("P0");
 });
 

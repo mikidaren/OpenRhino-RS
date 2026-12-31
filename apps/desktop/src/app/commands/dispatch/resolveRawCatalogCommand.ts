@@ -28,6 +28,7 @@ export interface ResolveRawCatalogCommandPorts {
   exactV2: ReturnType<typeof createExactAppSessionV2>;
   exactEligible: () => boolean;
   currentExactProjection?:()=>KernelReadProjectionV2|undefined;
+  hasSelectedAnnotation?:()=>boolean;
 }
 
 export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPorts, text: string, inMacro: boolean, issue: (parsed: ParsedCommand, current?: () => boolean) => Promise<void>, ownsAiSession?: () => boolean) {
@@ -38,7 +39,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle|Plane3Point|PlaneVertical|ExtrudeCrvSolid)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
   const guard=parsed??resolveSketchCommandInput(text,sketchup,inMacro,rhinoOptionsRef.current.customAliases)??
     (!sketchup&&(exactV2.active?.()||exactEligible())?resolveSketchCommandInput(text,false,inMacro,rhinoOptionsRef.current.customAliases,{authority:"exactV2"}):undefined);
-  if(guard&&needsExactSceneGuardV2(guard.spec.name)){const refusal=exactSceneCommandRefusalV2(guard.spec.name,guard.rawArgs,{rhino:!sketchup,activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:ports.currentExactProjection?.()});
+  if(guard&&needsExactSceneGuardV2(guard.spec.name)&&!(guard.spec.name==="Delete"&&ports.hasSelectedAnnotation?.())){const refusal=exactSceneCommandRefusalV2(guard.spec.name,guard.rawArgs,{rhino:!sketchup,activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:ports.currentExactProjection?.()});
     if(refusal){log("info",refusal);return;}}
   if (!parsed) {
     // On an empty Rhino document the ribbon can introduce these tools,

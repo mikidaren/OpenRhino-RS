@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import {annotationDimensionGeometry} from "../viewport/drafting";
 import type { Data, Inputs } from "./Content";
 import type { Block, Page } from "./model";
 import { cutHeight } from "../bim/sections";
@@ -81,6 +82,7 @@ export function Insert({
       level === -1
         ? plane?.axis.toUpperCase() + " = " + plane?.position + " m"
         : (floor?.name ?? t("平面", "Plan")),
+    dimension:t("\u6807\u6ce8\u94fe","Dimension chain"),
     image: t("视图", "View"),
     summary: t("工程量", "Quantities"),
     openings: t("门窗表", "Doors & windows"),
@@ -97,6 +99,9 @@ export function Insert({
   });
   const add = (b: Block) =>
     apply({ blocks: [...p.blocks, b] }, p.blocks.length);
+  const [dimensionId,setDimensionId]=useState("");
+  const dimensions=(source?.annotations??[]).filter(a=>!!annotationDimensionGeometry(a));
+  const chosen=dimensions.find(a=>a.id===dimensionId)??dimensions[0];
   const current = useRef(p);
   current.current = p;
   useEffect(
@@ -183,6 +188,7 @@ export function Insert({
       <button disabled={!plane} onClick={() => add(block("section"))}>
         {t("平面 / 剖面", "Plan / section")}
       </button>
+      {chosen&&<><select aria-label={names.dimension} value={chosen.id} onChange={e=>setDimensionId(e.target.value)}>{dimensions.map((a,i)=><option key={a.id} value={a.id}>{names.dimension} {i+1}</option>)}</select><button onClick={()=>add({...block("dimension"),dimensionId:chosen.id})}>{names.dimension}</button></>}
       <button disabled={busy || !source} onClick={() => insert()}>
         {t("当前 3D 快照", "3D snapshot")}
       </button>
