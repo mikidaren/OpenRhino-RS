@@ -33,6 +33,7 @@ export function createPointerPress(
      closer of the picked mesh/curve wins; an empty-space double-click
      reports null so App can exit the active edit context. */
   const onDoubleClick = (e: MouseEvent) => {
+    if(viewportInteractionProfile()==="sketchup"&&callbacksRef.current.onPaintNativeAppearance){groupClicks.retire();return;}
     if(exactBinding.current?.controls?.current()||sessionRef.current || !groupClicks.consume(viewportInteractionGeneration()))return;
     const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
     const picked = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
@@ -161,10 +162,13 @@ export function createPointerPress(
     /* One combined pick (was pickAt + pickCurveAt = two full-scene
        mesh+curve raycasts). Kept for validated reuse at pointerup. */
     let downPick: ReturnType<typeof pickMeshAndCurveAt> | null = null;
-    const appearanceSample = e.button === 0 && !ctrlKey && !e.shiftKey && !e.altKey &&
+    const appearancePaint = e.button === 0 && !ctrlKey && !e.shiftKey && !e.altKey &&
+      !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
+      ? callbacksRef.current.onPaintNativeAppearance : undefined;
+    const appearanceSample = !appearancePaint && e.button === 0 && !ctrlKey && !e.shiftKey && !e.altKey &&
       !interactiveAtDown && !grabbedGumball && !startedOnGrip && capturedProfile === "sketchup"
       ? callbacksRef.current.onSampleMeshAppearance : undefined;
-    if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip && !appearanceSample) {
+    if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip && !appearanceSample && !appearancePaint) {
       downPick = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
       pickedId = downPick.meshId;
       pickedCurveId = downPick.curveId;
@@ -183,7 +187,7 @@ export function createPointerPress(
     }
     downInfoRef.current = {
       kernelViewAtDown:kernelBinding.current?.view, exactViewAtDown:exactBinding.current?.view,
-      appearanceSample,
+      appearanceSample, appearancePaint, appearanceCameraKey:appearancePaint?pickCameraKey(pane):undefined,
       interactionProfile: capturedProfile,
       interactionGeneration:capturedGeneration,
       sessionAtDown: sessionRef.current,
@@ -215,7 +219,7 @@ export function createPointerPress(
         !interactiveAtDown &&
         !grabbedGumball &&
         !startedOnGrip &&
-        !appearanceSample &&
+        !appearanceSample && !appearancePaint &&
         pickedId === null &&
         pickedCurveId === null &&
         !ctrlShiftSub,

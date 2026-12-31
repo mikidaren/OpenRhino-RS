@@ -5590,6 +5590,7 @@ export default function App() {
               onSampleMeshAppearance={sketchUpTrayVisible
                 ? nativePalette&&nativeMaterials.armed?nativeMaterials.click:sketchUpObjectPainting?paintSketchUpObject:sketchUpMaterialPicking?sampleSketchUpMaterial:undefined
                 : undefined}
+              onPaintNativeAppearance={sketchUpTrayVisible&&nativePalette&&nativeMaterials.tray.objectPainting?nativeMaterials.paintPicks:undefined}
               paintingWholeObject={sketchUpObjectPainting} paintingFace={nativeMaterials.tray.objectPainting}
               onSelectCurves={edgeFilter.session || revolveUI.active ? () => {} : loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,

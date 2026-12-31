@@ -528,4 +528,69 @@ fn native_material_face_layer_history() {
             }
         );
     }
+    // A bucket rectangle binds multiple exact faces together, not whole bodies.
+    // Then double-click paints the whole front body and clears its overrides
+    // in that same history entry, leaving the other body's finish untouched.
+    const BACK: &str = "00000000-0000-0000-0000-000000000005";
+    let mut rectangle = paint(
+        json!([{"kind":"face","id":FRONT,"face":"f1"},
+            {"kind":"face","id":FRONT,"face":"f2"},{"kind":"face","id":BACK,"face":"f1"}]),
+        steel.clone(),
+    );
+    rectangle["edit"]["edit"]["attach"] = json!([{
+        "id":BACK,"name":"Back","owner":{"kind":"model"},"mode":"normal","layer":LAYER,
+        "material":null,"material_source":"layer","geometry":{"kind":"session_entity","id":"back"}
+    }]);
+    assert_eq!(execute(&mut r, "cold", 9, rectangle)["revision"], 10);
+    let mut blue = white.clone();
+    blue["id"] = json!("00000000-0000-0000-0000-000000000006");
+    blue["name"] = json!("Blue");
+    blue["diffuse"] = json!([30, 80, 200, 0]);
+    let whole = paint(
+        json!([{"kind":"object","id":FRONT},{"kind":"clear_faces","id":FRONT}]),
+        blue.clone(),
+    );
+    assert_eq!(execute(&mut r, "cold", 10, whole)["revision"], 11);
+    let archive = checkpoint(&mut r, "cold", 11);
+    let opened = rpc(
+        &mut r,
+        json!({"op":"stage_open","protocolVersion":2,"documentId":"bucket-cold","archive":archive}),
+    );
+    assert_eq!(opened["ok"], true, "{opened}");
+    for (rev, undo) in [(11, false), (12, true), (13, false)] {
+        if rev > 11 {
+            let op = if undo { "undo" } else { "redo" };
+            assert_eq!(
+                execute(&mut r, "bucket-cold", rev - 1, json!({"type":op}))["revision"],
+                rev
+            );
+        }
+        let read = rpc(
+            &mut r,
+            json!({"op":"read","protocolVersion":2,"documentId":"bucket-cold","expectedRevision":rev,"chordTolerance":0.001}),
+        );
+        let graph = &read["result"]["documentGraph"];
+        let objects = graph["objects"].as_array().unwrap();
+        let front = objects.iter().find(|o| o["id"] == FRONT).unwrap();
+        let back = objects.iter().find(|o| o["id"] == BACK).unwrap();
+        assert_eq!(
+            &front["material"],
+            if undo { &white["id"] } else { &blue["id"] }
+        );
+        assert_eq!(back["material"], Value::Null);
+        let finish = graph["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == steel["id"])
+            .unwrap();
+        assert_eq!(
+            finish["face_bindings"],
+            if undo {
+                json!([[FRONT, "f1"], [FRONT, "f2"], [BACK, "f1"]])
+            } else {
+                json!([[BACK, "f1"]])
+            }
+        );
+    }
 }
