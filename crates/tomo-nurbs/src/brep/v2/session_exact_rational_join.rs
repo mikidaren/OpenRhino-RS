@@ -1,6 +1,6 @@
 //! Spatial Join for mixed analytic edges and exact open splines.
 use super::*;
-use crate::brep::v2::deterministic_curve_angles as angles;
+use crate::brep::v2::{deterministic_curve_angles as angles, projection::Dyadic};
 use crate::{curve_ops_r6::nurbs_join_clamped_c0, ControlPoint, NurbsCurve};
 use tomo_geom::Plane;
 
@@ -11,20 +11,28 @@ pub(super) fn joined(
 ) -> Result<Option<Curve3D>> {
     let mut sources = Vec::with_capacity(ids.len());
     let (mut line, mut arc, mut nurbs) = (false, false, false);
+    let mut first_arc_support = None;
+    let mut compound_arc = false;
     for id in ids {
         let Some(KernelEntityV2::Curve { curve, .. }) = session.entity(id) else {
             return Ok(None);
         };
         match curve {
             Curve3D::Line { .. } => line = true,
-            Curve3D::Arc { .. } => arc = true,
+            Curve3D::Arc { frame, radius, .. } => {
+                arc = true;
+                let support = (frame.origin, *radius, frame.normal);
+                let (origin, radius, normal) = *first_arc_support.get_or_insert(support);
+                compound_arc = compound_arc || origin != support.0 || radius != support.1
+                    || !parallel_arc_normals(normal, support.2)?;
+            },
             Curve3D::NurbsCurve { curve } if !curve.closed => nurbs = true,
             _ => return Ok(None),
         }
         sources.push(curve);
     }
-    if !(nurbs || line && arc) {
-        return Ok(None); // Preserve the established pure-arc route.
+    if !(nurbs || line && arc || compound_arc) {
+        return Ok(None); // Preserve the analytic route for same-support arcs.
     }
     let mut pieces: Vec<_> = sources.iter().map(|curve| {
         match *curve {
@@ -135,6 +143,25 @@ pub(super) fn joined(
     }
     let curve = nurbs_join_clamped_c0(pieces, closed).map_err(BrepV2Error::from)?;
     Ok(Some(Curve3D::NurbsCurve { curve }))
+}
+
+/// Arc support is unoriented: antiparallel frame normals describe the same
+/// plane. Compare canonical products so rounded cancellation or tiny products
+/// cannot flatten a spatial curve, and no exponent alignment is needed.
+fn parallel_arc_normals(a: Vec3, b: Vec3) -> Result<bool> {
+    if a == b || a == -b {
+        return Ok(true);
+    }
+    let d = Dyadic::from_f64;
+    let [ax, ay, az] = [d(a.x)?, d(a.y)?, d(a.z)?];
+    let [bx, by, bz] = [d(b.x)?, d(b.y)?, d(b.z)?];
+    for (u, v, w, x) in [(ay, bz, az, by), (az, bx, ax, bz), (ax, by, ay, bx)] {
+        let (left, right) = (u.mul(v)?, w.mul(x)?);
+        if (left.significand, left.exponent()) != (right.significand, right.exponent()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn endpoint_chain(ends: &[[Vec3; 2]], closed: bool) -> Result<Vec<(usize, bool)>> {
@@ -401,5 +428,251 @@ mod corner_join_tests {
         assert!(join_corner_parts(&line(p(-4e-10,0.),p(5e-10,0.)),&connector,&tail).is_err());
         let circle = Curve3D::Circle { frame: Plane::xy(), radius:2. };
         assert!(join_corner_parts(&circle,&connector,&tail).is_err());
+    }
+}
+
+#[cfg(test)]
+mod compound_arc_tests {
+    use super::*;
+    use crate::brep::v2::{ParameterRange, command::KernelCommandV2 as Cmd};
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    fn v(x: f64, y: f64) -> Vec3 {
+        Vec3::new(x, y, 0.)
+    }
+
+    fn id(name: &str) -> EntityIdV2 {
+        EntityIdV2(name.into())
+    }
+
+    fn arc(s: &mut KernelSessionV2, name: &str, origin: Vec3, radius: f64, min: f64, max: f64) {
+        s.execute(Cmd::Arc {
+            id: id(name),
+            placement: RigidPlacement::try_from(Plane { origin, ..Plane::xy() }).unwrap(),
+            radius,
+            angles: ParameterRange { min, max },
+        })
+        .unwrap();
+    }
+
+    fn join(closed: bool) -> Cmd {
+        Cmd::ReplaceExact {
+            edit: ExactReplacementV2::Join {
+                sources: vec![id("a"), id("b")],
+                result: id("joined"),
+                chart: KernelLocalPlaneV2 {
+                    origin: v(0., 0.),
+                    x_axis: Vec3::unit_x(),
+                    y_axis: Vec3::unit_y(),
+                    normal: Vec3::unit_z(),
+                },
+                closed,
+                object_ids: vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn previews_and_joins_tangent_quarter_arcs_of_different_supports() {
+        let mut s = KernelSessionV2::new("compound-arc").unwrap();
+        arc(&mut s, "a", v(0., 0.), 2., 0., FRAC_PI_2);
+        arc(&mut s, "b", v(0., -1.), 3., FRAC_PI_2, PI);
+        let revision = s.revision();
+        let history = s.history_depths();
+        let start_preview = |s: &mut KernelSessionV2| {
+            let KernelOutputV2::Preview { lease, .. } = s
+                .execute(Cmd::Preview {
+                    owner: "compound-arc".into(),
+                    base_revision: revision,
+                    edit: Box::new(join(false)),
+                })
+                .unwrap()
+                .output
+            else {
+                panic!("expected a native compound arc preview")
+            };
+            lease
+        };
+
+        let lease = start_preview(&mut s);
+        let previewed = s.preview_entity(&lease, &id("joined")).unwrap().unwrap().clone();
+        let KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. } = &previewed
+        else {
+            panic!("expected one editable exact spline, not a fitted polyline")
+        };
+        assert_eq!(curve.degree, 2);
+        assert_eq!(curve.knots, [0., 0., 0., 1., 1., 2., 2., 2.]);
+        let poles = &curve.control_points;
+        assert_eq!(poles.len(), 5);
+        assert_eq!(curve.evaluate(0.), v(2., 0.));
+        // Clamped end poles and the shared double-knot pole must be
+        // interpolated exactly; only compare input phase geometry with
+        // a roundoff bound, not these representable NURBS coordinates.
+        let (seam, end) = (poles[2].pos, poles[4].pos);
+        assert_eq!(curve.evaluate(1.), seam);
+        assert_eq!(curve.evaluate(2.), end);
+        assert_eq!((seam.y, seam.z, end.x, end.z), (2., 0., -3., 0.));
+        // Independent high-precision sin/cos of the authored binary64 phases:
+        // 2cos(FRAC_PI_2), 3cos(FRAC_PI_2), and 3sin(PI). Bounds cover
+        // half the ~6.12e-17 m seam separation and the final PI wrap's
+        // ~5.99e-16 m phase-evaluation error plus binary64 addition.
+        assert!((seam.x - 1.2246467991473532e-16).abs() < 3.1e-17);
+        assert!((seam.x - 1.8369701987210298e-16).abs() < 3.1e-17);
+        assert!((end.y + 1. - 3.6739403974420594e-16).abs() < 6.4e-16);
+        assert_eq!(
+            poles.iter().map(|p| p.weight.to_bits()).collect::<Vec<_>>(),
+            [1_f64.to_bits(), 0x3fe6_a09e_667f_3bcc, 1_f64.to_bits(),
+             0x3fe6_a09e_667f_3bcc, 1_f64.to_bits()],
+        );
+        for t in [0.125_f64, 0.25, 0.5, 0.75, 0.875] {
+            // Independent rational quarter-circle equation. Both authored
+            // supports retain their entire loci, not just the shared endpoint.
+            let a = (1. - t).powi(2);
+            let b = std::f64::consts::SQRT_2 * t * (1. - t);
+            let c = t * t;
+            let d = a + b + c;
+            let x = (a + b) / d;
+            let y = (b + c) / d;
+            assert!(curve.evaluate(t).distance(v(2. * x, 2. * y)) < 1e-12);
+            assert!(curve.evaluate(1. + t).distance(v(-3. * y, -1. + 3. * x)) < 1e-12);
+        }
+        for tangent in [poles[2].pos - poles[1].pos, poles[3].pos - poles[2].pos] {
+            assert!(tangent.x < 0. && tangent.y.abs() < 1e-12 && tangent.z == 0.);
+        }
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.history_depths(), history);
+        assert!(s.entity(&id("a")).is_some() && s.entity(&id("b")).is_some());
+        assert!(s.entity(&id("joined")).is_none());
+        s.execute(Cmd::CancelPreview { lease }).unwrap();
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.history_depths(), history);
+
+        let lease = start_preview(&mut s);
+        s.execute(Cmd::CommitPreview { lease }).unwrap();
+        assert_eq!(s.revision(), revision + 1);
+        assert_eq!(s.history_depths().0, history.0 + 1);
+        assert_eq!(s.entity(&id("joined")), Some(&previewed));
+        assert!(s.entity(&id("a")).is_none() && s.entity(&id("b")).is_none());
+        s.execute(Cmd::Undo {}).unwrap();
+        assert!(s.entity(&id("a")).is_some() && s.entity(&id("b")).is_some());
+        assert!(s.entity(&id("joined")).is_none());
+        s.execute(Cmd::Redo {}).unwrap();
+        assert_eq!(s.entity(&id("joined")), Some(&previewed));
+    }
+
+    #[test]
+    fn same_support_quarters_still_coalesce_to_an_analytic_arc() {
+        let mut s = KernelSessionV2::new("analytic-arc-join").unwrap();
+        arc(&mut s, "a", v(0., 0.), 2., 0., FRAC_PI_2);
+        arc(&mut s, "b", v(0., 0.), 2., FRAC_PI_2, PI);
+        s.execute(join(false)).unwrap();
+        let KernelEntityV2::Curve { curve: Curve3D::Arc { radius, angles, .. }, .. } =
+            s.entity(&id("joined")).unwrap()
+        else {
+            panic!("same support must keep the existing analytic arc representation")
+        };
+        assert_eq!((*radius, angles.min, angles.max), (2., 0., PI));
+    }
+
+    #[test]
+    fn joins_perpendicular_same_center_quarter_arcs_with_an_exact_g0_seam() {
+        let mut s = KernelSessionV2::new("spatial-arc-join").unwrap();
+        let x = Vec3::unit_x();
+        let y = Vec3::unit_y();
+        let z = Vec3::unit_z();
+        // In both authored frames the shared +Y endpoint is at angle zero,
+        // which the rational path evaluates exactly. A must reverse.
+        for (name, side) in [("a", x), ("b", z)] {
+            s.execute(Cmd::Arc {
+                id: id(name),
+                placement: RigidPlacement::try_from(Plane {
+                    origin: Vec3::zero(),
+                    x_axis: y,
+                    y_axis: side,
+                    normal: y.cross(side),
+                })
+                .unwrap(),
+                radius: 2.,
+                angles: ParameterRange { min: 0., max: FRAC_PI_2 },
+            })
+            .unwrap();
+        }
+        s.execute(join(false)).unwrap();
+        let KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. } =
+            s.entity(&id("joined")).unwrap()
+        else {
+            panic!("noncoplanar arcs require one exact spatial spline")
+        };
+        assert_eq!(curve.degree, 2);
+        assert_eq!(curve.knots, [0., 0., 0., 1., 1., 2., 2., 2.]);
+        assert_eq!(curve.control_points[2].pos, y * 2.);
+        assert_eq!(curve.evaluate(1.), y * 2.);
+        // Independent high-precision cosine of the binary64 pi/2
+        // phase, multiplied by exactly two. Only angle zero is a
+        // mathematically exact cardinal coordinate in this fixture.
+        let outer_y = f64::from_bits(0x3ca1_a626_3314_5c07);
+        assert_eq!(curve.evaluate(0.), x * 2. + y * outer_y);
+        assert_eq!(curve.evaluate(2.), z * 2. + y * outer_y);
+        assert_eq!(
+            curve.control_points.iter().map(|p| p.weight.to_bits()).collect::<Vec<_>>(),
+            [1_f64.to_bits(), 0x3fe6_a09e_667f_3bcc, 1_f64.to_bits(),
+             0x3fe6_a09e_667f_3bcc, 1_f64.to_bits()],
+        );
+        let expected = |t: f64| {
+            let a = (1. - t).powi(2);
+            let b = std::f64::consts::SQRT_2 * t * (1. - t);
+            let c = t * t;
+            let d = a + b + c;
+            (2. * (a + b) / d, 2. * (b + c) / d)
+        };
+        for t in [0.125, 0.25, 0.5, 0.75, 0.875] {
+            let (u, v) = expected(t);
+            assert!(curve.evaluate(t).distance(x * u + y * v) < 1e-12);
+            assert!(curve.evaluate(1. + t).distance(y * u + z * v) < 1e-12);
+        }
+        let poles = &curve.control_points;
+        let incoming = poles[2].pos - poles[1].pos;
+        let outgoing = poles[3].pos - poles[2].pos;
+        assert!(incoming.distance(x * -2.) < 1e-12 && outgoing.distance(z * 2.) < 1e-12);
+        assert!(incoming.dot(outgoing).abs() < 1e-12);
+        assert!(s.entity(&id("a")).is_none() && s.entity(&id("b")).is_none());
+        assert_eq!(s.entities().count(), 1);
+    }
+
+    #[test]
+    fn opposite_normal_same_support_quarters_keep_the_analytic_arc() {
+        let mut s = KernelSessionV2::new("opposite-normal-arc-join").unwrap();
+        arc(&mut s, "a", v(0., 0.), 2., 0., FRAC_PI_2);
+        // Physical support is identical; reversing B makes its chart interval
+        // continue A. Join must not replace the prior analytic representation.
+        s.execute(Cmd::Arc {
+            id: id("b"),
+            placement: RigidPlacement::try_from(Plane {
+                y_axis: -Vec3::unit_y(),
+                normal: -Vec3::unit_z(),
+                ..Plane::xy()
+            })
+            .unwrap(),
+            radius: 2.,
+            angles: ParameterRange { min: PI, max: 3. * FRAC_PI_2 },
+        })
+        .unwrap();
+        s.execute(join(false)).unwrap();
+        let KernelEntityV2::Curve { curve: Curve3D::Arc { radius, angles, .. }, .. } =
+            s.entity(&id("joined")).unwrap()
+        else {
+            panic!("antiparallel normals cannot turn a same-circle run into a NURBS")
+        };
+        assert_eq!((*radius, angles.min, angles.max), (2., 0., PI));
+    }
+
+    #[test]
+    fn arc_plane_predicate_distinguishes_exact_cancellation_from_rounded_zero() {
+        let e = f64::EPSILON;
+        let a = Vec3::new(1. + e, 1., 0.);
+        let b = Vec3::new(1., 1. - e, 0.);
+        // Binary64 (1+e)*(1-e) rounds to one, but the exact determinant is -e².
+        assert!(!parallel_arc_normals(a, b).unwrap());
+        assert!(parallel_arc_normals(a, a * -0.25).unwrap());
     }
 }
