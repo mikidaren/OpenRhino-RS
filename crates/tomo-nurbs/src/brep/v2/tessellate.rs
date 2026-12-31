@@ -399,14 +399,36 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         Natural::Sphere(a) => (0., a, true),
         Natural::Torus(a, b) => (a, b, false),
     };
-    // Along any parameter straight line inside a triangle, ||S''|| <=
-    // (sqrt(R+r)*|du| + sqrt(r)*|dv|)^2. Barycentric Taylor remainders
-    // are <= half that number. Allocate < tol/2 to this interpolation,
-    // reserving tol/4 for casting the knots to the f32 draw buffer.
-    let nu = count(TAU, 0.5 * (tol / (r + s)).sqrt(), 4)?;
+    let whole_sphere = sphere
+        && body.faces.iter().all(|f| f.domain.u.min == 0. && f.domain.u.max == TAU)
+        && match body.faces.as_slice() {
+            [face] => face.outer_loop.is_none()
+                && face.domain.v.min == -FRAC_PI_2 && face.domain.v.max == FRAC_PI_2,
+            [a, b] => matches!((&a.surface, &b.surface),
+                (Surface3D::Sphere { frame: fa, radius: ra }, Surface3D::Sphere { frame: fb, radius: rb })
+                    if fa == fb && ra == rb)
+                && ((a.domain.v.min, a.domain.v.max, b.domain.v.min, b.domain.v.max)
+                    == (0., FRAC_PI_2, -FRAC_PI_2, 0.)
+                    || (b.domain.v.min, b.domain.v.max, a.domain.v.min, a.domain.v.max)
+                    == (0., FRAC_PI_2, -FRAC_PI_2, 0.)),
+            _ => false,
+        };
+    // For a whole sphere, ||D²S[a,b]||²/r² =
+    // cos²(v)(a²+b²)² + sin²(v)(4a²b²+b⁴) <= 4(a²+b²)²/3.
+    // In the barycentric Taylor remainder the linear terms cancel.
+    // Parameter variance in a cell of width h is at most h²/4 on each
+    // axis, so the interpolation error is <= r*h²/(2*sqrt(3)).
+    // 1.3² < sqrt(3): keep the existing tol/2 interpolation allowance
+    // and the unchanged tol/4 f32 packing check. Other families keep
+    // their original sampling and the same overall tolerance.
+    let step = |radius: f64| {
+        let root = (tol / radius).sqrt();
+        if whole_sphere { (1.3 * root).next_down().min(FRAC_PI_2) } else { 0.5 * root }
+    };
+    let nu = count(TAU, step(r + s), 4)?;
     let nv = count(
         if sphere { PI } else { TAU },
-        0.5 * (tol / s).sqrt(),
+        step(s),
         if sphere { 2 } else { 4 },
     )?;
     let nv = if sphere { nv.div_ceil(2) * 2 } else { nv };

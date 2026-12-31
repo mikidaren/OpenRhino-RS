@@ -69,6 +69,46 @@ fn every_sphere_facet_is_outward_labelled_and_inside_chord_budget() {
     assert!(boundary.values().all(|&v| v == 0));
     assert_eq!(d.mesh, tessellate(&b, tol).unwrap().mesh);
 }
+
+#[test]
+fn full_split_sphere_has_compact_chord_certified_native_display() {
+    let radius = 2.;
+    let tol = 0.008;
+    let placement = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let b = super::super::primitives::create_sphere(BodyId("whole-grid".into()), placement, radius).unwrap();
+    let before = serde_json::to_string(&b).unwrap();
+    let d = tessellate(&b, tol).unwrap();
+    assert!(d.mesh.triangle_count() < 6_500);
+    let (wire, edge_ids) = tessellate_wires(&b.edges, tol).unwrap();
+    assert_eq!(d.mesh.edges, wire);
+    assert_eq!(d.edge_segment_ids, edge_ids);
+    assert_eq!(d.mesh.triangle_count(), d.triangle_face_ids.len());
+    let mut face_counts = [0, 0];
+    let mut shared = std::collections::BTreeMap::new();
+    for (xyz, face) in d.mesh.indices.chunks_exact(3).zip(&d.triangle_face_ids) {
+        let n = b.faces.iter().position(|f| f.id == *face).unwrap();
+        face_counts[n] += 1;
+        let [a, c, e] = [xyz[0], xyz[1], xyz[2]].map(|i| Vec3::from_f32(d.mesh.positions[i as usize]));
+        // A supporting-plane bound covers even the triangle interior.
+        let plane_normal = (c - a).cross(e - a).normalize();
+        assert!(radius - plane_normal.dot(a) <= 0.75 * tol);
+        let sign = if b.faces[n].domain.v.max > 0. { 1. } else { -1. };
+        assert!([a, c, e].iter().all(|p| sign*p.z >= -0.25*tol));
+        for [a,c] in [[xyz[0],xyz[1]],[xyz[1],xyz[2]],[xyz[2],xyz[0]]] {
+            shared.entry((a.min(c),a.max(c))).or_insert_with(Vec::new).push(n);
+        }
+    }
+    assert_eq!(face_counts, [d.mesh.triangle_count()/2; 2]);
+    assert!(shared.values().all(|adj| adj.len() == 2));
+    let equator = shared.iter().filter(|(_, f)| f[0] != f[1]).collect::<Vec<_>>();
+    assert!(equator.len() > 4);
+    for ((a,c),_) in equator {
+        assert_eq!(d.mesh.positions[*a as usize][2], 0.);
+        assert_eq!(d.mesh.positions[*c as usize][2], 0.);
+    }
+    assert_eq!(serde_json::to_string(&b).unwrap(), before);
+}
+
 #[test]
 fn circle_segments_have_stable_ids_and_true_sagitta_below_limit() {
     let e = circle();
