@@ -1,0 +1,221 @@
+//! Display-only outputs backed by the exact dependency resolver. These are
+//! not part of the body Bake catalogue and are never inserted into a session.
+use super::{bad, finite_point, longest, ExactOutputPin, Resolution, Result};
+use crate::{NodeInstance, PinType, PinValue};
+use tomo_geom::{Plane, Vec3};
+use tomo_nurbs::{
+    brep::v2::{
+        command::{EntityIdV2, KernelEntityV2},
+        Curve3D, ParameterRange,
+    },
+    NurbsCurve,
+};
+
+#[derive(Debug, Clone)]
+pub struct ExactPreviewVisual {
+    pub pin: ExactOutputPin,
+    pub value: ExactPreviewVisualValue,
+}
+#[derive(Debug, Clone)]
+pub enum ExactPreviewVisualValue {
+    Native(KernelEntityV2),
+    Points(Vec<Vec3>),
+    Vectors(Vec<PreviewVector>),
+}
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PreviewVector {
+    pub base: Vec3,
+    pub vector: Vec3,
+}
+
+/// This is a semantic whitelist, not a Vec3-as-point fallback: vector
+/// directions are intentionally displayed only by the explicit sink.
+fn point_output(kind: &str, port: &str) -> bool {
+    matches!(
+        (kind, port),
+        ("input.vec3" | "math.make_vec3", "vec")
+            | ("plane.closest_point", "point")
+            | ("plane.deconstruct", "origin")
+            | (
+                "list.make_vec3"
+                    | "list.move_points"
+                    | "list.cull_bool_points"
+                    | "list.curve_divide"
+                    | "tree.make_vec3"
+                    | "tree.cull_points"
+                    | "physics.solve",
+                "points"
+            )
+    )
+}
+fn curve_output(kind: &str, port: &str) -> bool {
+    port == "curve"
+        && matches!(
+            kind,
+            "curve.line"
+                | "curve.circle"
+                | "curve.circle_plane"
+                | "curve.arc"
+                | "curve.arc_plane"
+                | "curve.rectangle"
+                | "curve.rectangle_plane"
+                | "curve.polygon"
+                | "curve.polyline"
+                | "nurbs.curve_high_degree"
+        )
+}
+fn plane(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Plane> {
+    if n.kind.ends_with("_plane") {
+        match r.input(n, "plane", PinType::Plane)? {
+            PinValue::Plane(p) => Ok(p),
+            _ => Err(bad(&n.id, "expected a construction plane")),
+        }
+    } else {
+        Ok(Plane {
+            origin: r.point(n, "center")?,
+            ..Plane::xy()
+        })
+    }
+}
+fn polyline(n: &NodeInstance, points: &[Vec3]) -> Result<Curve3D> {
+    NurbsCurve::polyline(points, true)
+        .map(|curve| Curve3D::NurbsCurve { curve })
+        .map_err(|e| bad(&n.id, e.to_string()))
+}
+fn curve(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Curve3D> {
+    match n.kind.as_str() {
+        "curve.line" => {
+            let (start, end) = (r.point(n, "start")?, r.point(n, "end")?);
+            if start == end {
+                return Err(bad(&n.id, "zero-length line"));
+            }
+            Ok(Curve3D::Line { start, end })
+        }
+        "curve.polyline" | "nurbs.curve_high_degree" => Ok(Curve3D::NurbsCurve {
+            curve: r.shape_curve_with_closed(n, true)?,
+        }),
+        "curve.circle" | "curve.circle_plane" => Ok(Curve3D::Circle {
+            frame: plane(r, n)?,
+            radius: r.dim(n, "radius")?,
+        }),
+        "curve.arc" | "curve.arc_plane" => {
+            let mut frame = plane(r, n)?;
+            let radius = r.dim(n, "radius")?;
+            let a = r
+                .input(n, "start_deg", PinType::Float)?
+                .as_f64()
+                .ok_or_else(|| bad(&n.id, "invalid start angle"))?
+                .to_radians();
+            let b = r
+                .input(n, "end_deg", PinType::Float)?
+                .as_f64()
+                .ok_or_else(|| bad(&n.id, "invalid end angle"))?
+                .to_radians();
+            let (min, max) = if a <= b {
+                (a, b)
+            } else {
+                // Flipping both Y and normal preserves the true clockwise arc.
+                frame.y_axis = frame.y_axis * -1.;
+                frame.normal = frame.normal * -1.;
+                (-a, -b)
+            };
+            if !(max - min > 0. && (max - min).is_finite()) {
+                return Err(bad(&n.id, "arc sweep must be finite and nonzero"));
+            }
+            Ok(Curve3D::Arc {
+                frame,
+                radius,
+                angles: ParameterRange { min, max },
+            })
+        }
+        "curve.rectangle" | "curve.rectangle_plane" => {
+            let frame = plane(r, n)?;
+            let (x, y) = (r.dim(n, "width")? * 0.5, r.dim(n, "depth")? * 0.5);
+            polyline(
+                n,
+                &[
+                    frame.point_at(-x, -y),
+                    frame.point_at(x, -y),
+                    frame.point_at(x, y),
+                    frame.point_at(-x, y),
+                ],
+            )
+        }
+        "curve.polygon" => {
+            let frame = plane(r, n)?;
+            let rad = r.dim(n, "radius")?;
+            let sides = r
+                .input(n, "sides", PinType::Int)?
+                .as_i64()
+                .ok_or_else(|| bad(&n.id, "invalid polygon sides"))?;
+            if !(3..=4096).contains(&sides) {
+                return Err(bad(&n.id, "a polygon needs 3 to 4096 sides"));
+            }
+            let points = (0..sides)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * i as f64 / sides as f64;
+                    frame.point_at(rad * a.cos(), rad * a.sin())
+                })
+                .collect::<Vec<_>>();
+            polyline(n, &points)
+        }
+        _ => Err(bad(&n.id, "unsupported exact preview curve")),
+    }
+}
+
+pub(super) fn resolve(
+    r: &mut Resolution<'_>,
+    pin: &ExactOutputPin,
+) -> Result<Option<ExactPreviewVisual>> {
+    let Some(n) = r.engine.node_clone(&pin.node) else {
+        return Ok(None);
+    };
+    let id = EntityIdV2(pin.body.0.clone());
+    let value = if point_output(&n.kind, &pin.port) {
+        r.numeric_source(&pin.node)?;
+        let value = r
+            .engine
+            .cache
+            .get(&(pin.node.clone(), pin.port.clone()))
+            .cloned()
+            .ok_or_else(|| bad(&pin.node, "point output unavailable"))?;
+        match value {
+            PinValue::Vec3(point) if finite_point(point) => {
+                ExactPreviewVisualValue::Native(KernelEntityV2::Point { id, point })
+            }
+            PinValue::Vec3List(points) => ExactPreviewVisualValue::Points(points),
+            PinValue::Vec3Tree(tree) => {
+                ExactPreviewVisualValue::Points(tree.into_iter().flat_map(|b| b.items).collect())
+            }
+            _ => return Err(bad(&pin.node, "expected native points")),
+        }
+    } else if curve_output(&n.kind, &pin.port) {
+        ExactPreviewVisualValue::Native(KernelEntityV2::Curve {
+            id,
+            curve: curve(r, &n)?,
+        })
+    } else if n.kind == "vector.display" && pin.port == "display" {
+        let base = r.point_column(&n, "base")?;
+        let vector = r.point_column(&n, "vector")?;
+        let count = longest([base.len(), vector.len()]);
+        let arrows = (0..count)
+            .map(|i| {
+                Some(PreviewVector {
+                    base: base.item(i)?,
+                    vector: vector.item(i)?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| bad(&pin.node, "vector display inputs do not match"))?;
+        if arrows.iter().any(|a| !finite_point(a.base + a.vector)) {
+            return Err(bad(&pin.node, "vector display endpoint is non-finite"));
+        }
+        ExactPreviewVisualValue::Vectors(arrows)
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(ExactPreviewVisual {
+        pin: pin.clone(),
+        value,
+    }))
+}

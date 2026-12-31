@@ -201,6 +201,14 @@ function readyPoint(entityId:string,display:Record<string,unknown>):KernelPointC
   const point=cloneXyz(display.point);return point&&Object.freeze({entityId,point});
 }
 
+/** Validate a native derived preview without manufacturing a session read. */
+export function projectKernelCurveDisplayV2(id:string,display:unknown):KernelCurveRenderCacheV2|undefined {
+  return identity(id)&&record(display)&&display.kind==="curve"&&display.status==="ready"?readyCurve(id,display):undefined;
+}
+export function projectKernelPointDisplayV2(id:string,display:unknown):KernelPointCacheV2|undefined {
+  return identity(id)&&record(display)&&display.kind==="point"&&display.status==="ready"?readyPoint(id,display):undefined;
+}
+
 function projectNativeDocumentGraphV2(raw:unknown):ProjectedNativeGraphV2|undefined {
   const graph=readKernelDocumentGraphV2(raw);
   if(graph?.status!=="ready")return graph;

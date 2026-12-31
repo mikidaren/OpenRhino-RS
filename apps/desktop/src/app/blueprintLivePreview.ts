@@ -17,12 +17,16 @@ export function blueprintPreviewNodes(visible: EvaluationResult | null, current:
 export function accentBlueprintPreview(
   result: EvaluationResult | null, sources: ReadonlyMap<string,string>, selectedNode: string | null,
 ) {
-  if (!result || !selectedNode || !sources.size) return result;
+  if (!result || !selectedNode) return result;
   let changed = false;
   const meshes = result.meshes.map(mesh => {
     if (sources.get(mesh.id) !== selectedNode || mesh.vertexColors?.length) return mesh;
     changed = true;
     return {...mesh,color:[46,213,115] as [number,number,number],opacity:0.9};
   });
-  return changed ? {...result,meshes} : result;
+  const blueprintVisuals=result.blueprintVisuals?.map(visual=>{
+    if(visual.node!==selectedNode)return visual;
+    changed=true;return {...visual,accent:true};
+  });
+  return changed ? {...result,meshes,...(blueprintVisuals&&{blueprintVisuals})} : result;
 }

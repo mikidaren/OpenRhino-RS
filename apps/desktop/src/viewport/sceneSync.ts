@@ -36,12 +36,14 @@ import { buildClippingPlaneGizmo, buildControlPointOverlay } from "./controlPoin
 import { clippingSectionFrameCorners } from "./clippingSectionFrame";
 import { createDenseOrbitPass } from "./denseOrbit";
 import { createPreviewOrbitPass } from "./previewOrbitPass";
+import { syncBlueprintVisualOverlay } from "./blueprintVisualOverlay";
 export type ViewportSceneSyncContext = Record<string, any>;
 
 export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
   const { CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, dimmedCurveIds = [], hasActiveEditContext = false, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection } = ctx;
   const model = modelRef.current;
   if (!model) return;
+  syncBlueprintVisualOverlay(model.parent,result?.blueprintVisuals);
   const hidden = new Set(hiddenMeshIds);
   const locked = new Set(lockedMeshIds);
   const hiddenCurves = new Set(hiddenCurveIds);

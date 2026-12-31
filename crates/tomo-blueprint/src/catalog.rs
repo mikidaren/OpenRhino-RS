@@ -114,6 +114,7 @@ mod panelization;
 mod architectural_primitives;
 mod subd;
 mod transforms;
+mod native_edits;
 mod lists;
 mod outputs;
 mod rhino_research;
@@ -134,6 +135,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
     nodes.extend(architectural_primitives::nodes());
     nodes.extend(subd::nodes());
     nodes.extend(transforms::nodes());
+    nodes.extend(native_edits::nodes());
     nodes.extend(lists::nodes());
     nodes.extend(outputs::nodes());
     nodes.extend(rhino_research::nodes());

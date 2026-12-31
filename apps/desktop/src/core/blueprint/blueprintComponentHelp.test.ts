@@ -41,6 +41,31 @@ describe("localized Blueprint component usage", () => {
     expect(blueprintPinHelp(spec("curve.line").outputs[0], "en", false).title).toMatch(/Curve.*Output/);
   });
 
+  it("allows only the declared Visual Display ports to receive a single point or vector", () => {
+    const display = spec("vector.display");
+    expect(display.outputs).toHaveLength(0);
+    for (const input of display.inputs) {
+      expect(pinsCompatibleForWire({ pinType: "Vec3", pinId: "vec" },
+        { nodeKind: "vector.display", pinId: input.id, pinType: input.pin_type })).toBe(true);
+    }
+    expect(pinsCompatibleForWire({ pinType: "Vec3", pinId: "vec" },
+      { nodeKind: "physics.solve", pinId: "points", pinType: "Vec3List" })).toBe(false);
+    expect(blueprintNodeHelp(display, "zh-CN").steps).toContain("箭头不可选取或烘焙。");
+  });
+
+  it("exposes signed solid and axis-array parameters exactly as used by the native commands", () => {
+    const offset = spec("solid.offset");
+    expect(blueprintPinHelp(offset.inputs[1], "zh-CN", false, offset.kind).rows).toContainEqual({
+      label: "单位", value: "米（m）",
+    });
+    expect(spec("transform.polar_array").inputs.slice(-1)[0]?.default_value).toEqual({
+      kind: "Vec3", value: { x: 0, y: 0, z: 1 },
+    });
+    expect(spec("transform.rectangular_array").inputs.map(pin => pin.id)).toEqual([
+      "geometry", "count_x", "count_y", "count_z", "step_x", "step_y", "step_z",
+    ]);
+  });
+
   it("keeps dedicated physics wires compatible with one another but not with untyped geometry", () => {
     const anchor = spec("physics.anchor");
     const solver = spec("physics.solve");

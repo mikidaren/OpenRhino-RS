@@ -2,6 +2,7 @@ import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { BlueprintHelpOverlay, blueprintHelpTrigger } from "./BlueprintHelpOverlay";
+import { supportedBlueprintVisualPorts } from "../core/blueprint/blueprintVisualPorts";
 import { blueprintPinLabel } from "../core/blueprint/blueprintComponentHelp";
 import { stopViewportToolKeys } from "./stopViewportToolKeys";
 import { BlueprintBoolListInput, BlueprintFloatListInput } from "./BlueprintFloatListInput";
@@ -179,6 +180,7 @@ const PREVIEW_PIN_TYPES: PinType[] = ["Geometry", "GeometryList", "Curve", "Curv
 /** P-3.5B: nodes whose output can preview in the 3D viewport. */
 function supportsViewportPreview(spec: NodeSpec | undefined): boolean {
   if (!spec) return false;
+  if (supportedBlueprintVisualPorts(spec.kind).length) return true;
   if (spec.kind.startsWith("event.") || spec.kind.startsWith("output.")) return false;
   return spec.outputs.some((p) => PREVIEW_PIN_TYPES.includes(p.pin_type));
 }
@@ -737,6 +739,10 @@ export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): b
       (input.pinId === "points" && input.pinType === "Vec3List" && source.pinType === "Vec3")
     );
   if (cullItem(a, b) || cullItem(b, a)) return true;
+  const vectorDisplayItem = (input: WirePinEndpoint, source: WirePinEndpoint) =>
+    input.nodeKind === "vector.display" && (input.pinId === "base" || input.pinId === "vector") &&
+    input.pinType === "Vec3List" && source.pinType === "Vec3";
+  if (vectorDisplayItem(a, b) || vectorDisplayItem(b, a)) return true;
   const scaleFactor = (input: WirePinEndpoint, source: WirePinEndpoint) =>
     input.nodeKind === "transform.scale" && input.pinId === "factor" && input.pinType === "Vec3" &&
     (source.pinType === "Float" || source.pinType === "Int" || source.pinType === "FloatList");
@@ -1268,9 +1274,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     language = "en",
   } = props;
 
-  const previewedNodes = useMemo(() => new Set(
-    result?.exactBlueprint?.visuals?.map(({ node }) => node) ?? [],
-  ), [result]);
+  const previewedNodes = useMemo(() => new Set([
+    ...(result?.exactBlueprint?.visuals?.map(({ node }) => node) ?? []),
+    ...(result?.blueprintVisuals?.map(({ node }) => node) ?? []),
+  ]), [result]);
   const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
@@ -3446,7 +3453,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             /* P-3.5B: Grasshopper preview eye (only for geometry-producing nodes). */
             const canPreviewNode = supportsViewportPreview(spec);
             const previewOff = canPreviewNode && node.preview === false;
-            const showPreviewEye = canPreviewNode && (node.preview !== undefined || previewedNodes.has(node.id));
+            const showPreviewEye = canPreviewNode && (node.kind === "vector.display" || node.preview !== undefined || previewedNodes.has(node.id));
             const previewTitle = language === "zh-CN"
               ? (previewOff ? "显示视口预览" : "隐藏视口预览")
               : (previewOff ? "Show viewport preview" : "Hide viewport preview");

@@ -31,7 +31,7 @@ const CATEGORY_TAB: Record<NodeCategory, OrdinaryTab> = {
 
 const TRANSFORM_GROUPS = [
   { id: "affine", en: "Affine", zh: "仿射", kinds: ["scale", "scale_xyz", "shear"] },
-  { id: "array", en: "Array", zh: "阵列", kinds: ["linear_array", "polar_array"] },
+  { id: "array", en: "Array", zh: "阵列", kinds: ["linear_array", "polar_array", "rectangular_array"] },
   { id: "euclidean", en: "Euclidean", zh: "欧氏", kinds: ["move", "rotate_z", "rotate_axis", "mirror", "orient"] },
   { id: "morph", en: "Morph", zh: "形变", kinds: ["twist", "taper", "bend", "stretch"] },
 ];

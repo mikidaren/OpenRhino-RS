@@ -117,7 +117,7 @@ it("completes an intentionally muted exact Box without a native request or bakea
 });
 
 it.each([
-  ["unsupported standalone circle",node("curve.circle")],
+  ["unsupported standalone helix",node("curve.helix")],
   ["scalar-only slider",node("input.float_slider")],
   ["unknown plugin battery",node("gh.unmapped.synthetic")],
 ] as const)("%s refuses legacy guessing and never invokes geometry evaluation",async(_,item)=>{

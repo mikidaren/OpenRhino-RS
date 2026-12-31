@@ -24,6 +24,10 @@ pub(super) fn physics_node(kind: &str) -> bool {
             | "physics.load"
             | "physics.angle"
             | "physics.planarize"
+            | "physics.on_plane"
+            | "physics.direction_angle"
+            | "physics.hinge"
+            | "physics.sphere_collision"
             | "physics.merge_goals"
             | "physics.solve"
     )
@@ -66,12 +70,16 @@ fn rest_values(
     values: Vec<f64>,
     count: usize,
     pin: &str,
+    min: f64,
     max: f64,
 ) -> Result<Vec<Option<f64>>, String> {
     if values.is_empty() {
         return Ok(vec![None; count]);
     }
-    if values.iter().any(|v| !v.is_finite() || *v < 0. || *v > max) {
+    if values
+        .iter()
+        .any(|v| !v.is_finite() || *v < min || *v > max)
+    {
         return Err(format!("{pin} contains an invalid target"));
     }
     if values.len() == 1 {
@@ -167,6 +175,7 @@ impl Evaluator<'_> {
                     self.physics_numbers(node, "rest_lengths")?,
                     a.len(),
                     "rest_lengths",
+                    0.,
                     f64::MAX,
                 )?;
                 let stiffness = self.physics_stiffness(node)?;
@@ -201,6 +210,7 @@ impl Evaluator<'_> {
                     self.physics_numbers(node, "rest_angles")?,
                     a.len(),
                     "rest_angles",
+                    0.,
                     std::f64::consts::PI,
                 )?;
                 let stiffness = self.physics_stiffness(node)?;
@@ -243,6 +253,75 @@ impl Evaluator<'_> {
                 }
                 goals
             }
+            "physics.on_plane" => {
+                let particles = self.physics_indices(node, "indices")?;
+                let plane = self
+                    .physics_input(node, "plane")?
+                    .as_plane()
+                    .copied()
+                    .ok_or_else(|| "plane expects a plane".to_string())?;
+                let stiffness = self.physics_stiffness(node)?;
+                vec![Goal::OnPlane {
+                    particles,
+                    origin: plane.origin,
+                    normal: plane.normal,
+                    stiffness,
+                }]
+            }
+            "physics.hinge" | "physics.direction_angle" => {
+                let a = self.physics_indices(node, "a")?;
+                let b = self.physics_indices(node, "b")?;
+                let c = self.physics_indices(node, "c")?;
+                let d = self.physics_indices(node, "d")?;
+                for (pin, n) in [("b", b.len()), ("c", c.len()), ("d", d.len())] {
+                    match_count(pin, a.len(), n)?;
+                }
+                let hinge = node.kind == "physics.hinge";
+                let pi = std::f64::consts::PI;
+                let rest_angles = rest_values(
+                    self.physics_numbers(node, "rest_angles")?,
+                    a.len(),
+                    "rest_angles",
+                    if hinge { -pi } else { 0. },
+                    pi,
+                )?;
+                let stiffness = self.physics_stiffness(node)?;
+                a.into_iter()
+                    .zip(b)
+                    .zip(c)
+                    .zip(d)
+                    .zip(rest_angles)
+                    .map(|((((a, b), c), d), rest_radians)| {
+                        let particles = [a, b, c, d];
+                        if hinge {
+                            Goal::Hinge {
+                                particles,
+                                rest_radians,
+                                stiffness,
+                            }
+                        } else {
+                            Goal::DirectionAngle {
+                                particles,
+                                rest_radians,
+                                stiffness,
+                            }
+                        }
+                    })
+                    .collect()
+            }
+            "physics.sphere_collision" => {
+                let particles = self.physics_indices(node, "indices")?;
+                let radii = self.physics_numbers(node, "radii")?;
+                if radii.len() != 1 {
+                    match_count("radii", particles.len(), radii.len())?;
+                }
+                let stiffness = self.physics_stiffness(node)?;
+                vec![Goal::SphereCollision {
+                    particles,
+                    radii,
+                    stiffness,
+                }]
+            }
             "physics.merge_goals" => {
                 let mut goals = vec![];
                 for pin in ["a", "b", "c", "d"] {
@@ -264,9 +343,16 @@ impl Evaluator<'_> {
                 }
                 let mut sweep_work = points.len().saturating_add(goals.len());
                 for goal in &goals {
-                    if let Goal::Planarize { particles, .. } = goal {
-                        sweep_work = sweep_work.saturating_add(particles.len());
-                    }
+                    let extra = match goal {
+                        Goal::Planarize { particles, .. } | Goal::OnPlane { particles, .. } => {
+                            particles.len()
+                        }
+                        Goal::SphereCollision { particles, .. } => {
+                            particles.len().saturating_mul(27)
+                        }
+                        _ => 0,
+                    };
+                    sweep_work = sweep_work.saturating_add(extra);
                 }
                 let max_iterations =
                     (n as u64).min((MAX_SWEEP_WORK / sweep_work.max(1)).max(1) as u64) as usize;
@@ -299,6 +385,10 @@ impl Evaluator<'_> {
                     (
                         "max_angle_error".into(),
                         PinValue::Float(result.max_angle_error),
+                    ),
+                    (
+                        "max_penetration".into(),
+                        PinValue::Float(result.max_penetration),
                     ),
                 ]);
             }

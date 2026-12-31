@@ -34,6 +34,7 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
   graph:G,declaredBodyPorts:(kind:string)=>readonly string[],chordTolerance:number,
   isExplicitSink:(kind:string)=>boolean=()=>true,
   declaredVisualPorts?:(kind:string)=>readonly string[],
+  supportedVisualPorts?:(kind:string)=>readonly string[],
 ):Outcome<Request<G>>{
   if(!Number.isFinite(chordTolerance)||chordTolerance<=0)return fail("invalidTolerance","Invalid Blueprint preview tolerance.");
   const nodes=new Map(graph.nodes.map(node=>[node.id,node]));
@@ -45,14 +46,14 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
     if(!to||!from)return fail("invalidGraph","Blueprint has a dangling wire.");
     const address=key(wire.from_node,wire.from_pin);
     connected.add(address);
-    const sinkPin=exactBlueprintOutputInputPin(to.kind);
+    const sinkPin=exactBlueprintOutputInputPin(to.kind)??(supportedVisualPorts&&to.kind==="output.curve_preview"?"curve":undefined);
     if(sinkPin&&to.preview!==false&&isExplicitSink(to.kind)&&wire.to_pin===sinkPin)exposed.add(address);
   }
   const isTerminal=(address:string)=>!connected.has(address)||exposed.has(address);
   const outputs:Pin[]=[];
   let hasHiddenOutput=false;
   for(const node of graph.nodes){
-    const ports=declaredBodyPorts(node.kind),seen=new Set<string>();
+    const ports=[...declaredBodyPorts(node.kind),...(supportedVisualPorts?.(node.kind)??[])],seen=new Set<string>();
     const loftAliases=sameExactBlueprintOutput(node.kind,"geometry","brep")
       ? ports.filter(p=>sameExactBlueprintOutput(node.kind,p,"geometry")) : [];
     const loftPort=loftAliases.find(p=>exposed.has(key(node.id,p))) ??
