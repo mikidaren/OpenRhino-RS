@@ -38,7 +38,8 @@ describe("localized Blueprint component usage", () => {
     for(const kind of ["brep.deconstruct_topology","solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact"]){
       expect(pinsCompatibleForWire(nativeBrep,{pinId:"geometry",pinType:"Geometry",nodeKind:kind})).toBe(true);
     }
-    expect(pinsCompatibleForWire(nativeBrep,{pinId:"geometry",pinType:"Geometry",nodeKind:"transform.move"})).toBe(false);
+    expect(pinsCompatibleForWire(nativeBrep,{pinId:"geometry",pinType:"Geometry",nodeKind:"transform.move"})).toBe(true);
+    expect(pinsCompatibleForWire({...nativeBrep,nodeKind:"unverified.raw.brep"},{pinId:"geometry",pinType:"Geometry",nodeKind:"transform.move"})).toBe(false);
     const edge = {pinId:"edges",pinType:"EdgeRefs" as const,nodeKind:source.kind};
     expect(pinsCompatibleForWire(edge,{pinId:"edges",pinType:edit.inputs[1].pin_type,nodeKind:edit.kind})).toBe(true);
     for(const type of ["FaceRefs","Geometry","FloatList"] as const) {

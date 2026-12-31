@@ -1,0 +1,62 @@
+import type {NodeSpec,PinDef,PinType} from "../../types/blueprint";
+
+/** Ports below are native-catalogue contracts for the certified editable
+ * modeling chain, not display mesh conversions. Raw NurbsCurve/NurbsSurface
+ * carriers remain typed-only compatibility data until exact consuming routes
+ * exist; the Curve or Brep alias is the currently certified visual output. */
+const output=(id:string,name:string,pin_type:PinType):PinDef=>({id,name,pin_type,direction:"Output",default_value:null});
+const bodyAliases = new Set(["nurbs.cylinder","nurbs.sphere","nurbs.torus","nurbs.revolve","nurbs.loft","nurbs.sweep1","nurbs.sweep2","nurbs.extrude","nurbs.planar_trimmed"]);
+export const certifiedNativeBrepAliasKind=(kind:string|undefined|null):boolean=>kind!=null&&bodyAliases.has(kind);
+
+export function applyNativeTypedPorts(specs:NodeSpec[]):NodeSpec[]{
+  return specs.map(spec=>{
+    if(certifiedNativeBrepAliasKind(spec.kind)){
+      const brep=output("brep","Brep","Brep");
+      // Actual native body aliases are shown in native order, with the
+      // existing Geometry port intact for previously authored graphs.
+      const outputs=spec.outputs.filter(p=>p.id!=="brep");
+      return {...spec,outputs:spec.kind==="nurbs.planar_trimmed"||spec.kind==="nurbs.sweep2"?[brep,...outputs]:[...outputs,brep]};
+    }
+    if(spec.kind==="panel.diagrid_brep"){
+      return {...spec,inputs:spec.inputs.map(p=>p.id==="brep"?{...p,pin_type:"Brep",default_value:null}:p),
+        outputs:[output("frames_brep","Frames Brep","BrepList"),output("glass_brep","Glass Brep","BrepList"),...spec.outputs.filter(p=>p.id!=="frames_brep"&&p.id!=="glass_brep")]};
+    }
+    if(spec.kind==="output.nurbs_brep"){
+      return {...spec,inputs:spec.inputs.map(p=>p.id==="brep"?{...p,pin_type:"Brep",default_value:null}:p)};
+    }
+    return spec;
+  });
+}
+
+/** The port types alone do not establish that a Geometry value is native.
+ * Permit only explicitly implemented body routes; never blanket cast Mesh. */
+const bodyGeometryKinds=new Set([
+  "solid.box","solid.cylinder","solid.cone","solid.sphere","solid.ellipsoid","solid.torus","solid.tube",
+  "solid.tcone","solid.pyramid","solid.truncated_pyramid","solid.paraboloid","solid.beam",
+  "solid.extrude","solid.pipe","solid.sweep_rect","solid.loft_sections","solid.loft_tower","solid.plane",
+  "solid.cap_holes","solid.boolean_union","solid.boolean_difference","solid.boolean_intersection","solid.boolean_split",
+  "solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact",
+  "transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror",
+  "transform.linear_array","transform.rectangular_array","transform.polar_array","list.array_2d",
+  "list.beams_between","brep.extract_faces"
+]);
+const bodyTransformKinds=new Set(["transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror",
+  "transform.linear_array","transform.rectangular_array","transform.polar_array"]);
+type Endpoint=Readonly<{nodeKind?:string|null;pinId:string;pinType:PinType}>;
+const diagrid=(e:Endpoint)=>e.nodeKind==="panel.diagrid_brep"&&["frames_brep","glass_brep"].includes(e.pinId);
+const nativeBrepSink=(e:Endpoint)=>e.pinType==="Brep"&&e.pinId==="brep"&&(e.nodeKind==="output.nurbs_brep"||e.nodeKind==="panel.diagrid_brep");
+
+export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boolean {
+  // Native grouped BRep output can feed the native BRep output component;
+  // it is not a loose list coercion into arbitrary Geometry or a second panel.
+  if(input.nodeKind==="output.nurbs_brep"&&nativeBrepSink(input)&&source.pinType==="BrepList"&&diagrid(source))return true;
+  if(input.pinType==="Geometry"&&input.pinId==="geometry"&&bodyTransformKinds.has(input.nodeKind??"")&&
+      source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
+  // Legacy geometry aliases still work for exact sink and Diagrid source
+  // routes. The kernel separately validates each wired lineage.
+  if(nativeBrepSink(input)&&source.pinType==="Geometry"){
+    if(source.nodeKind==="panel.diagrid_brep"&&input.nodeKind==="output.nurbs_brep"&&["frames","glass"].includes(source.pinId))return true;
+    if(source.pinId==="geometry"&&(certifiedNativeBrepAliasKind(source.nodeKind)||bodyGeometryKinds.has(source.nodeKind??"")))return true;
+  }
+  return false;
+}

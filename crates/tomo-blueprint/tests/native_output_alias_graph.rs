@@ -1,0 +1,50 @@
+use tomo_blueprint::{BlueprintGraph,NodeInstance,PinValue,Wire,evaluator::brep_v2_bridge::{evaluate_exact_port,evaluate_exact_preview_batch,evaluate_exact_bake_pins,bake_exact_ports,evaluate_exact_document_output,ExactBakePin,ExactOutputPin}};
+use tomo_geom::Vec3;
+use tomo_nurbs::brep::v2::{BodyId,ShellKind,session::KernelSessionV2,command::KernelCommandV2};
+fn n(id:&str,kind:&str,p:&[(&str,PinValue)])->NodeInstance{NodeInstance{id:id.into(),kind:kind.into(),position:[0.;2],params:p.iter().map(|(k,v)|((*k).into(),v.clone())).collect(),label:None}}
+fn g(nodes:Vec<NodeInstance>,edges:&[(&str,&str,&str,&str)])->BlueprintGraph{BlueprintGraph{version:"1".into(),name:"Native output ownership".into(),description:String::new(),nodes,wires:edges.iter().map(|&(a,x,b,y)|Wire{id:format!("{a}.{x}/{b}.{y}"),from_node:a.into(),from_pin:x.into(),to_node:b.into(),to_pin:y.into()}).collect()}}
+fn v(x:f64,y:f64,z:f64)->PinValue{PinValue::Vec3(Vec3::new(x,y,z))}
+fn line(id:&str,start:PinValue,end:PinValue)->NodeInstance{n(id,"curve.line",&[("start",start),("end",end)])}
+fn circles_and_surfaces()->BlueprintGraph{
+ g(vec![n("cylinder","nurbs.cylinder",&[]),n("sphere","nurbs.sphere",&[]),n("torus","nurbs.torus",&[]),line("meridian",v(2.,0.,0.),v(2.,0.,3.)),n("revolve","nurbs.revolve",&[("angle_deg",PinValue::Float(90.))]),
+ line("rail_a",v(0.,0.,0.),v(0.,3.,0.)),line("rail_b",v(4.,0.,0.),v(4.,3.,0.)),line("section",v(0.,0.,0.),v(4.,0.,0.)),n("sweep1","nurbs.sweep1",&[]),n("sweep2","nurbs.sweep2",&[]),n("profiles","list.collect_curves",&[]),n("sections","list.collect_curves",&[]),n("loft","nurbs.loft",&[]),n("circle","curve.circle",&[]),n("extrude","nurbs.extrude",&[]),n("planar","nurbs.planar_trimmed",&[])],&[("meridian","curve","revolve","curve"),("rail_a","curve","sweep1","rail"),("section","curve","sweep1","profile"),("rail_a","curve","sweep2","rail1"),("rail_b","curve","sweep2","rail2"),("section","curve","profiles","c0"),("profiles","curves","sweep2","profiles"),("rail_a","curve","sections","c0"),("rail_b","curve","sections","c1"),("sections","curves","loft","curves"),("circle","curve","extrude","curve"),("circle","curve","planar","outer_curve")])
+}
+#[test]
+fn all_certified_brep_geometry_aliases_have_exact_same_native_body_and_no_duplicate_bake(){
+ let gr=circles_and_surfaces();let id=BodyId("same".into());let second=BodyId("second".into());
+ for node in ["cylinder","sphere","torus","revolve","sweep1","sweep2","loft","extrude","planar"]{
+  let a=evaluate_exact_port(&gr,node,"geometry",id.clone()).unwrap();let b=evaluate_exact_port(&gr,node,"brep",id.clone()).unwrap();assert_eq!(a,b,"{node}");
+  let mut doc=KernelSessionV2::new("alias").unwrap();
+  // Raw ports do not carry separate authored material sinks. Distinct names
+  // for the same body may not independently mint a second output.
+  assert!(bake_exact_ports(&gr,[(node,"geometry",&id),(node,"brep",&second)],&mut doc,0).is_err(),"duplicate {node}");
+  assert_eq!(doc.entities().count(),0);assert_eq!(doc.revision(),0);
+  assert!(evaluate_exact_bake_pins(&gr,&[ExactBakePin{node,port:"geometry",body:&id,item:None},ExactBakePin{node,port:"brep",body:&second,item:None}]).is_err(),"duplicate {node}");
+  // Repeating exactly the same port with distinct explicit document IDs is a
+  // deliberate copy, not a pair of alternate names for one output.
+  bake_exact_ports(&gr,[(node,"brep",&id),(node,"brep",&second)],&mut doc,0).unwrap();assert_eq!(doc.entities().count(),2);doc.execute(KernelCommandV2::Undo{}).unwrap();assert_eq!(doc.entities().count(),0);
+ }
+}
+fn diagrid()->BlueprintGraph{
+ g(vec![n("profile","curve.polyline",&[("points_json",PinValue::String("[[4,0,0],[3.8,0,2],[3,0,4]]".into())),("closed",PinValue::Bool(false))]),n("revolve","nurbs.revolve",&[]),n("panel","panel.diagrid_brep",&[("u_divs",PinValue::Int(2)),("v_divs",PinValue::Int(8))]),n("frames","output.nurbs_brep",&[("layer",PinValue::String("Frame".into()))]),n("glass","output.nurbs_brep",&[("layer",PinValue::String("Glazing".into())),("opacity",PinValue::Float(0.4))])],&[("profile","curve","revolve","curve"),("revolve","brep","panel","brep"),("panel","frames_brep","frames","brep"),("panel","glass_brep","glass","brep")])
+}
+#[test]
+fn diagrid_aliases_do_not_duplicate_members_or_merge_distinct_physical_groups(){
+ let gr=diagrid();let mut counts=vec![];
+ for (a,b) in [("frames","frames_brep"),("glass","glass_brep")] {
+  let batch=|port|evaluate_exact_preview_batch(&gr,&[ExactOutputPin{node:"panel".into(),port:String::from(port),body:BodyId("native".into())}]).unwrap();
+  let x=batch(a);let y=batch(b);assert!(x.diagnostics.is_empty()&&y.diagnostics.is_empty());assert_eq!(x.bodies,y.bodies);assert!(!x.bodies.is_empty());
+  let count=x.bodies.len();counts.push(count);
+  let ids=(0..2*count).map(|i|BodyId(format!("member:{i}"))).collect::<Vec<_>>();
+  let pins=ids.iter().enumerate().map(|(i,body)|ExactBakePin{node:"panel",port:if i<count{a}else{b},body,item:Some(i%count)}).collect::<Vec<_>>();
+  assert!(evaluate_exact_bake_pins(&gr,&pins).is_err(),"same physical Diagrid group duplicated via {a}/{b}");
+ }
+ let ids=(0..counts.iter().sum::<usize>()).map(|i|BodyId(format!("distinct:{i}"))).collect::<Vec<_>>();
+ let pins=ids.iter().enumerate().map(|(i,body)|ExactBakePin{node:"panel",port:if i<counts[0]{"frames_brep"}else{"glass"},body,item:Some(if i<counts[0]{i}else{i-counts[0]})}).collect::<Vec<_>>();
+ let bodies=evaluate_exact_bake_pins(&gr,&pins).unwrap();assert_eq!(bodies.len(),ids.len());
+ assert!(bodies[..counts[0]].iter().all(|b|b.shells[0].kind==ShellKind::Outer));assert!(bodies[counts[0]..].iter().all(|b|b.shells[0].kind==ShellKind::Open));
+ // The selected output-node API still publishes independent authored
+ // materials, and retains the source port rather than rewriting the user's graph.
+ let frames=evaluate_exact_document_output(&gr,"frames","frame").unwrap();let glass=evaluate_exact_document_output(&gr,"glass","glazing").unwrap();
+ assert_eq!(frames.source_port,"frames_brep");assert_eq!(glass.source_port,"glass_brep");assert_eq!(frames.layer,"Frame");assert_eq!(glass.layer,"Glazing");assert_eq!(glass.opacity,0.4);
+}

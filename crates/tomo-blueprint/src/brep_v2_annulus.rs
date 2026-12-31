@@ -6,26 +6,42 @@ fn circle(center: [f64;2],radius:f64)->Vec<ProfileSegment>{
     vec![ProfileSegment::Arc{center,radius,start_angle:0.,sweep_angle:TAU}]
 }
 pub(super) fn planar_trimmed(r:&mut Resolution<'_>,n:&NodeInstance,id:BodyId)->Result<BrepBodyV2>{
-    let outer=r.shape_source(n,"outer_curve","curve")?.ok_or_else(||bad(&n.id,"missing exact outer boundary"))?;
-    if outer.kind!="curve.circle"{return Err(bad(&n.id,"native planar trimmed currently supports circular boundaries"));}
-    let center=r.point(&outer,"center")?;
-    let radius=r.dim(&outer,"radius")?;
+    const T:f64=1e-9;
+    let Curve3D::Circle{frame:outer_frame,radius}=native_curve::single(r,n,"outer_curve")? else {
+        return Err(bad(&n.id,"native planar trimmed requires a circular outer boundary"));
+    };
+    let placement=RigidPlacement::try_from(outer_frame).map_err(BrepV2Error::from)?;
     let mut holes=Vec::new();
-    if let Some(hole)=r.shape_source(n,"holes","curve")?{
-        if hole.kind!="curve.circle"{return Err(bad(&n.id,"native planar trimmed requires an exact circular hole source"));}
-        let c=r.point(&hole,"center")?;
-        let d=c-center;
-        if d.z.abs()>1e-9{return Err(bad(&n.id,"noncoplanar exact hole"));}
-        holes.push(circle([d.x,d.y],r.dim(&hole,"radius")?));
+    if let Some(sources)=native_curve::optional(r,n,"holes","curves")? {
+        // The historical single-circle wire and a real ordered CurveList are
+        // both accepted. Every circle retains its analytic radius; no sampled
+        // outline or forced projection of a noncoplanar curve is constructed.
+        for hole in sources.curves {
+            let Curve3D::Circle{frame,radius}=hole else {
+                return Err(bad(&n.id,"native planar trimmed requires circular hole boundaries"));
+            };
+            RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+            let c=placement.local_point(frame.origin).map_err(BrepV2Error::from)?;
+            if c.z.abs()>T || outer_frame.normal.cross(frame.normal).length()*radius>T {
+                return Err(bad(&n.id,"hole is not in the outer boundary plane"));
+            }
+            // The native profile constructor certifies containment, disjoint
+            // boundaries and loop winding, including oppositely wound circles.
+            holes.push(circle([c.x,c.y],radius));
+        }
     }
-    let profile=PlanarProfile{frame:Plane{origin:center,..Plane::xy()},outer:circle([0.,0.],radius),holes};
+    let profile=PlanarProfile{frame:Plane::xy(),outer:circle([0.,0.],radius),holes};
     let thickness=r.finite_scalar(n,"thickness")?;
-    if thickness.abs()<=1e-12{
-        Ok(sweep_extrude::create_planar_srf(id,&profile,1e-9)?)
+    let mut body=if thickness==0. {
+        sweep_extrude::create_planar_srf(id,&profile,T)?
     }else{
-        // The authored outer skin is the planar profile; positive thickness grows inward.
-        Ok(sweep_extrude::create_extrude_profile(id,&profile,Vec3::unit_z()*(-thickness),1e-9)?)
-    }
+        // Preserve positive thickness growing inward, now along the actual
+        // common profile normal rather than world Z.
+        sweep_extrude::create_extrude_profile(id,&profile,Vec3::unit_z()*(-thickness),T)?
+    };
+    body.placement=placement;
+    validate::validate(&body,T)?;
+    Ok(body)
 }
 pub(super) fn revolve(r:&mut Resolution<'_>,n:&NodeInstance,id:BodyId)->Result<BrepBodyV2>{
     let source=r.shape_source(n,"curve","curve")?.ok_or_else(||bad(&n.id,"missing exact meridian"))?;

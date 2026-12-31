@@ -1853,10 +1853,25 @@ pub fn evaluate_exact_document_output(graph: &BlueprintGraph, output_node: &str,
 fn canonical_bake_port<'a>(r:&mut Resolution<'_>,node:&str,port:&'a str)->Result<&'a str>{
     if let Some(n)=r.engine.node_clone(node){
         if matches!(port,"geometry"|"list")&&n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)? {return Ok("list");}
-        if matches!(port,"geometry"|"brep")&&n.kind=="nurbs.extrude" {return Ok("geometry");}
+        // These exact node routes return the very same native body on both
+        // declared output sockets. A raw Bake selector has no independent
+        // material intent; a second alias must not mint another body.
+        if matches!(port,"geometry"|"brep")&&matches!(n.kind.as_str(),
+            "nurbs.cylinder"|"nurbs.sphere"|"nurbs.torus"|"nurbs.revolve"|"nurbs.loft"|
+            "nurbs.sweep1"|"nurbs.sweep2"|"nurbs.extrude"|"nurbs.planar_trimmed") {
+            return Ok("geometry");
+        }
+        // Frames and panes are genuinely different physical groups. Retain a
+        // separate owner for each group, including its typed BRepList name.
+        if n.kind=="panel.diagrid_brep"{
+            return Ok(match port {
+                "frames"|"frames_brep"=>"frames_brep",
+                "glass"|"glass_brep"=>"glass_brep",
+                _=>port,
+            });
+        }
     }
     Ok(port)
-
 }
 
 /// Resolve every leaf before the session receives any edit. An ordered

@@ -4,7 +4,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
-    time::{SystemTime, UNIX_EPOCH},
 };
 use tomo_geom::{Plane, Vec3};
 use tomo_nurbs::brep::v2::{
@@ -134,14 +133,8 @@ fn native_fixture() -> KernelSessionV2 {
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(format!(
-            "tomo-program-brief-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        // Windows clock ticks may coincide for two parallel tests in one process.
+        let p = std::env::temp_dir().join(format!("tomo-program-brief-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&p).unwrap();
         Self(p)
     }
@@ -150,6 +143,25 @@ impl Drop for Temp {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+#[test]
+fn parallel_program_brief_fixtures_have_distinct_directories() {
+    let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let start = start.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                Temp::new()
+            })
+        })
+        .collect();
+    let dirs: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(
+        dirs.iter().map(|d| &d.0).collect::<std::collections::HashSet<_>>().len(),
+        dirs.len()
+    );
+    assert!(dirs.iter().all(|d| d.0.is_dir()));
 }
 fn save(s: &KernelSessionV2, path: &Path) {
     fs::write(path, s.export_checkpoint_json_compact().unwrap()).unwrap();
