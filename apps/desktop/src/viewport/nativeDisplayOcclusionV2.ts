@@ -1,4 +1,5 @@
 import * as T from "three";
+import {captureRenderedCameraPoseV2} from "./settledCamera";
 
 /** Read-only presentation pair: the actual opaque native merged tile and its
  * strokes. Never pass proxy bounding geometry as an occluder. */
@@ -8,7 +9,7 @@ type GL=WebGL2RenderingContext;
 type Source={pair:NativeOcclusionPairV2;stamp:string};
 type Candidate=Source&{bounds:T.Box3;depth:number;area:number;triangles:number};
 type Query={q:WebGLQuery;candidate:Candidate};
-type State={key:string;gl:GL;hidden:Set<T.Object3D>;pending:Query[];timer?:ReturnType<typeof setTimeout>;attempt:number;issued:boolean};
+type State={key:string;poseCurrent:()=>boolean;gl:GL;hidden:Set<T.Object3D>;pending:Query[];timer?:ReturnType<typeof setTimeout>;attempt:number;issued:boolean};
 const MAX_OCCLUDERS=24, MAX_QUERIES=64, MAX_QUERY_TARGET_BYTES=256*1024*1024;
 const finite=(n:number)=>Number.isFinite(n);
 const basicOpaque=(m:T.Material)=>m.visible&&!m.transparent&&m.opacity===1&&m.depthWrite&&m.depthTest&&m.colorWrite&&
@@ -16,13 +17,14 @@ const basicOpaque=(m:T.Material)=>m.visible&&!m.transparent&&m.opacity===1&&m.de
   m.onBeforeCompile===T.Material.prototype.onBeforeCompile;
 function trustedSurface(o:T.Mesh):o is T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>{
   const m=o.material,g=o.geometry;
-  return m instanceof T.MeshStandardMaterial&&basicOpaque(m)&&!m.wireframe&&!m.map&&!m.alphaMap&&!m.displacementMap&&
+  return !(o instanceof T.InstancedMesh||o instanceof T.BatchedMesh||o instanceof T.SkinnedMesh)&&
+    m instanceof T.MeshStandardMaterial&&basicOpaque(m)&&!m.wireframe&&!m.map&&!m.alphaMap&&!m.displacementMap&&
     !m.vertexColors&&!g.morphAttributes.position?.length&&!g.groups.length&&g.drawRange.start===0&&g.drawRange.count===Infinity&&
     !!g.index&&g.getAttribute("position") instanceof T.BufferAttribute;
 }
 function trustedWire(o:T.LineSegments):boolean{
   const m=o.material,g=o.geometry;
-  return m instanceof T.LineBasicMaterial&&basicOpaque(m)&&m.linewidth<=1&&!m.map&&!m.polygonOffset&&
+  return !(g instanceof T.InstancedBufferGeometry)&&m instanceof T.LineBasicMaterial&&basicOpaque(m)&&m.linewidth<=1&&!m.map&&!m.polygonOffset&&
     !g.morphAttributes.position?.length&&!g.groups.length&&g.drawRange.start===0&&g.drawRange.count===Infinity;
 }
 function visible(o:T.Object3D){for(let p:T.Object3D|null=o;p;p=p.parent)if(!p.visible)return false;return true;}
@@ -219,15 +221,15 @@ export function createNativeDisplayOcclusionV2(requestFrame:()=>void){
     if(!(w>0&&h>0&&w<=renderer.capabilities.maxTextureSize&&h<=renderer.capabilities.maxTextureSize)){retire(camera);return draw();}
     const sources=pairs.map(pair=>source(pair,camera)).filter((row):row is Source=>!!row);
     if(sources.length<2){retire(camera);return draw();}
-    const key=[scene.uuid,camera.layers.mask,...camera.matrixWorld.elements,...camera.projectionMatrix.elements,
+    const key=[scene.uuid,camera.layers.mask,
       ...vp.toArray(),renderer.domElement.width,renderer.domElement.height,...sources.map(r=>r.stamp)].join("|");
     let state=states.get(camera);
     // First draw after any pose, model, material or pane change must be fully
     // visible. No delayed sample can survive a changed stamp.
-    if(!state||state.key!==key||state.gl!==gl){
+    if(!state||state.key!==key||state.gl!==gl||!state.poseCurrent()){
       retire(camera);
       if(states.size>=4){const oldest=states.keys().next().value;if(oldest)retire(oldest);}
-      state={key,gl,hidden:new Set(),pending:[],attempt:0,issued:false};states.set(camera,state);
+      state={key,poseCurrent:captureRenderedCameraPoseV2(camera),gl,hidden:new Set(),pending:[],attempt:0,issued:false};states.set(camera,state);
       // First paint is full and fast. Only a subsequent identical pane may
       // pay for the private depth capture; moving views never wait for it.
       requestFrame();return draw();

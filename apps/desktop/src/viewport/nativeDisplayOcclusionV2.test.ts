@@ -68,6 +68,8 @@ it("does not read unavailable GPU results, culls only a current pane, reveals fi
     const second=f.view.camera.clone();second.position.x=12;second.updateMatrixWorld(true);
     const other={...f.view,camera:second};expect(gate.render(other,f.pairs,()=>f.draw(other))).toBe(6);
     expect(gate.render(f.view,f.pairs,()=>f.draw())).toBe(2); // independent pane
+    f.view.camera.position.x+=1e-12;f.view.camera.updateMatrixWorld(true);
+    expect(gate.render(f.view,f.pairs,()=>f.draw())).toBe(2); // only numerical damping noise
     f.view.camera.position.x=1;f.view.camera.updateMatrixWorld(true);
     expect(gate.render(f.view,f.pairs,()=>f.draw())).toBe(6);
     expect(gate.render(f.view,f.pairs,()=>f.draw())).toBe(6);

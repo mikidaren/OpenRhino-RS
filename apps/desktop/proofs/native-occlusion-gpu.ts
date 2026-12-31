@@ -15,12 +15,12 @@ function cache(id:string,x:number,y:number,z:number):KernelRenderCacheV2{
 }
 function fixture(slit=false,transparent=false,hide=false,rev=1):KernelReadProjectionV2{
   const front:KernelRenderCacheV2[]=[],inside:KernelRenderCacheV2[]=[];
-  for(let x=0;x<2;x++)for(let z=0;z<4;z++)front.push(cache("wall-"+x+"-"+z,x*(slit?8.75:8.25),0,z*3));
+  for(let x=0;x<2;x++)for(let z=0;z<4;z++)front.push(cache("wall-"+x+"-"+z,x*(slit?8.30:8.25),0,z*3));
   if(!slit&&!transparent){
     for(let i=1;i<65;i++)for(let x=0;x<2;x++)for(let z=0;z<3;z++)for(let y=0;y<2;y++)
       inside.push(cache("inner-"+i+"-"+x+"-"+z+"-"+y,x?8:.5,i*16+3+y*6,z*3+1.5));
   }else{
-    // True 0.5m open slit between native wall blocks; target tile behind it.
+    // True 0.05m open slit between native wall blocks; target tile behind it.
     inside.push(cache("target-a",4.5,35,3),cache("target-b",4.5,35,6));
     // Keep body batching on with unrelated offscreen native objects.
     for(let i=0;i<128;i++)inside.push(cache("off-"+i,100+Math.floor(i/8)*16,32+(i%2)*6,3*Math.floor((i%8)/2)));
@@ -129,7 +129,7 @@ async function main(){
   // Thin slit/transparent front: target native BRep must remain visible.
   for(const [name,slit,transparent] of [["slit",true,false],["transparent",false,true]] as const){
     current=fixture(slit,transparent,false,(name==="slit"?4:5));display.sync(undefined,current);
-    const c=name==="slit"?makeCamera(4.5,-28,5.9,4.5,100,5.9):camera;
+    const c=name==="slit"?makeCamera(4.275,-28,5.9,4.275,100,5.9):camera;
     const base=draw(c,false),image=pixels(),hit=picked(c),s=await settle(c);
     const changed=diff(image,pixels()),samePick=JSON.stringify(hit)===JSON.stringify(picked(c));
     result.checks.push({name,baseCalls:base.calls,afterCalls:s.after.calls,changedPixels:changed,samePick,throughSlit:name==="slit"?hit?.bodyId.startsWith("target-"):undefined});
