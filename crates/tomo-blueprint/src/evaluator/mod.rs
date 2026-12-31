@@ -16,6 +16,7 @@ mod shape_compat;
 mod nurbs_subd;
 mod panel_arch;
 mod physics;
+mod physics_mesh;
 mod rhino_v9_nodes;
 mod solids;
 mod transforms;
@@ -628,6 +629,9 @@ impl<'a> Evaluator<'a> {
             return outputs;
         }
         if let Some(outputs) = self.compute_domain_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_physics_mesh_node(node) {
             return outputs;
         }
         if let Some(outputs) = self.compute_physics_node(node) {

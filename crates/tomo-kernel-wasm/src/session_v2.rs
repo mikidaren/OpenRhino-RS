@@ -1088,6 +1088,7 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
                 },
                 ExactPreviewVisualValue::Points(points)=>json!({"entityId":id,"display":{"kind":"blueprint_points","status":"ready","points":points}}),
                 ExactPreviewVisualValue::Vectors(arrows)=>json!({"entityId":id,"display":{"kind":"blueprint_vectors","status":"ready","arrows":arrows}}),
+                ExactPreviewVisualValue::Mesh{points,triangles,edges}=>json!({"entityId":id,"display":{"kind":"blueprint_mesh","status":"ready","points":points,"triangles":triangles,"edges":edges}}),
                 ExactPreviewVisualValue::Topology{kind,members}=>match blueprint_topology_visual::display(kind,&members,p.chord_tolerance) {
                     Ok(d)=>json!({"entityId":id,"display":d}),
                     Err(message)=>json!({"entityId":id,"display":{"kind":"blueprint_topology","status":"unavailable","code":"topologyDisplayUnavailable","message":message}}),
@@ -1102,6 +1103,7 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
                 Some("point")=>1,
                 Some("blueprint_points")=>d["points"].as_array().map_or(0,Vec::len),
                 Some("blueprint_vectors")=>d["arrows"].as_array().map_or(0,|a|a.len()*2),
+                Some("blueprint_mesh")=>d["points"].as_array().map_or(0,Vec::len)+d["triangles"].as_array().map_or(0,|a|a.len()*3)+d["edges"].as_array().map_or(0,|a|a.len()*2),
                 Some("blueprint_topology")=>blueprint_topology_visual::position_count(d),
                 Some("blueprint_curves")=>d["curves"].as_array().into_iter().flatten()
                     .map(|row|row["display"]["positions"].as_array().map_or(0,Vec::len)).sum(),
