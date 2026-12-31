@@ -1653,18 +1653,44 @@ fn trimmed_patch_display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Er
                 if ring.len() < 3 {
                     continue;
                 }
-                let base = mesh.positions.len() as u32;
+                let base = mesh.positions.len();
                 for &[a, z] in &ring {
                     let (p, du, dv) = local.derivatives(a, z);
                     let n = du.cross(dv).normalize();
-                    mesh.positions.push(packed(
+                    let xyz = packed(
                         raster_rebase(origin, p, t)
                             .ok_or_else(|| deg("trim position exceeds tolerance"))?,
                         t,
-                    )?);
+                    )?;
+                    // Clipping a valid trim at a nearly coincident grid
+                    // boundary can create two distinct UV corners which
+                    // represent the same f32 display point. Each position
+                    // has already passed the packing error budget. Coalesce
+                    // only adjacent identical raster corners; do not move
+                    // the exact trim, accept inverted triangles, or invent
+                    // any vertices.
+                    if mesh.positions.len() > base && mesh.positions.last() == Some(&xyz) {
+                        continue;
+                    }
+                    mesh.positions.push(xyz);
                     mesh.normals.push((if flip { -n } else { n }).to_f32());
                 }
-                for i in 1..ring.len() as u32 - 1 {
+                if mesh.positions.len() > base + 1
+                    && mesh.positions.last() == Some(&mesh.positions[base])
+                {
+                    mesh.positions.pop();
+                    mesh.normals.pop();
+                }
+                let len = mesh.positions.len() - base;
+                if len < 3 {
+                    // This clipped cell has no positive raster area. Its
+                    // collapsed corners remain represented by adjacent cells.
+                    mesh.positions.truncate(base);
+                    mesh.normals.truncate(base);
+                    continue;
+                }
+                let base = base as u32;
+                for i in 1..len as u32 - 1 {
                     if ids.len() == MAX_TRIANGLES {
                         return Err(deg("trim exceeds display budget"));
                     }
@@ -1677,6 +1703,9 @@ fn trimmed_patch_display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Er
                 }
             }
         }
+    }
+    if ids.is_empty() {
+        return Err(deg("trimmed face collapsed at f32 display precision"));
     }
     finish(b, mesh, ids, t)
 }
