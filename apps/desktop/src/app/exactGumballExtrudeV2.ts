@@ -2,7 +2,9 @@ import {createOrientedBoxDraftV2} from "./orientedBoxDraftV2";
 import type {ExactAuthoringLeaseV2,ExactPreviewOutputV2} from "./exactAuthoringV2";
 import type {ExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import type {M2Ghost,M2Command} from "./m2ToolPortsV2";
-import type {KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+
+import {surfaceExtrudeAxisMask} from "../viewport/surfaceExtrude";
 
 type Pt=readonly [number,number,number];
 type Source={kind:"curve";id:string}|{kind:"sheet";body:string};
@@ -15,10 +17,19 @@ export type ExactGumballExtrudeCommandV2=Readonly<{
  * rendered triangle counts. Mixed points/solid faces must never be skipped. */
 export function canExactGumballExtrudeV2(selection:ExactBatchSelectionV2|undefined):boolean {
   if(!selection||selection.points?.length||
-     selection.bodies.some(b=>(b as KernelRenderCacheV2&{planarSheet?:boolean}).planarSheet!==true))return false;
+     selection.bodies.some(b=>b.planarSheet!==true))return false;
   const ids=[...selection.bodies.map(b=>b.bodyId),...selection.curves.map(c=>c.entityId)];
   return ids.length>0&&ids.length<=256&&new Set(ids).size===ids.length&&
     selection.targets.length===ids.length&&new Set(selection.targets.map(t=>t.id)).size===ids.length&&selection.targets.every(t=>ids.includes(t.id));
+}
+
+/** Every selected native sheet must sweep a nonzero thickness. Curves do not
+ * constrain this mask. Older carriers without a normal keep their existing
+ * native execution validation rather than inventing a plane from display data. */
+export function exactGumballExtrudeAxisMaskV2(selection:ExactBatchSelectionV2|undefined,axes:readonly Pt[]):number {
+  if(!selection||!canExactGumballExtrudeV2(selection))return 0;
+  return selection.bodies.reduce((mask,body)=>body.planarSheetNormal?
+    mask&surfaceExtrudeAxisMask(body.planarSheetNormal,axes):mask,(1<<axes.length)-1);
 }
 
 export interface ExactGumballExtrudePortsV2 {
@@ -49,6 +60,10 @@ export function beginExactGumballExtrudeV2(ports:ExactGumballExtrudePortsV2,axis
      ports.view.revision!==ports.lease.revision||graph?.status==="unavailable"||authored!==(ports.layer!==null)){
     ports.log("info","Extrude: choose an editable selection and active layer.");return;
   }
+  const direction=axis.map(n=>n/norm) as [number,number,number];
+  if(exactGumballExtrudeAxisMaskV2(ports.selection,[direction])===0){
+    ports.log("info","Extrude: choose a direction that is not tangent to any selected planar surface.");return;
+  }
   const sourceMap=new Map<string,Source>([
     ...ports.selection.bodies.map(b=>[b.bodyId,{kind:"sheet",body:b.bodyId}] as const),
     ...ports.selection.curves.map(c=>[c.entityId,{kind:"curve",id:c.entityId}] as const),
@@ -66,7 +81,7 @@ export function beginExactGumballExtrudeV2(ports:ExactGumballExtrudePortsV2,axis
     });
   }catch{ports.log("error","Extrude: could not reserve new objects. Try again.");return;}
   const outputs=sources.map(({entity_id})=>({id:entity_id,kind:"body" as const}));
-  const direction=axis.map(n=>n/norm);
+
   function command(distance:number):ExactGumballExtrudeCommandV2|undefined {
     const [x,y,z]=direction.map(n=>n*distance);
     if(!Number.isFinite(distance)||![x,y,z].every(Number.isFinite)||Math.hypot(x,y,z)===0)return;

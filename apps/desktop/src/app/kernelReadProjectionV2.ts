@@ -7,6 +7,7 @@ export type KernelDisplayPlacementV2 = Readonly<{origin: Xyz; x_axis: Xyz; y_axi
 export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
   planarSheet?:boolean;
+  planarSheetNormal?:Tuple;
   openShell?:boolean;
   insertFaceIds?:readonly string[];
   panelFaceIds?:readonly string[];
@@ -154,7 +155,9 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   }
   const panelFaceIds=cloneVector(display.panelFaceIds,identity);
   const insertFaceIds=cloneVector(display.insertFaceIds,identity);
-  return Object.freeze({bodyId,...subd,...(panelFaceIds?.length?{panelFaceIds}:{}),...(rimQuadrants?.length?{rimQuadrants}:{}),...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}),...(topologyEdgeSnaps?{topologyEdgeSnaps}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(display.openShell===true?{openShell:true}:{}),...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
+  const sheetNormal=display.planarSheet===true?cloneTuples([display.planarSheetNormal])?.[0]:undefined;
+  const planarSheetNormal=sheetNormal&&Math.abs(Math.hypot(...sheetNormal)-1)<1e-8?sheetNormal:undefined;
+  return Object.freeze({bodyId,...subd,...(panelFaceIds?.length?{panelFaceIds}:{}),...(rimQuadrants?.length?{rimQuadrants}:{}),...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}),...(topologyEdgeSnaps?{topologyEdgeSnaps}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(planarSheetNormal?{planarSheetNormal}:{}),...(display.openShell===true?{openShell:true}:{}),...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */

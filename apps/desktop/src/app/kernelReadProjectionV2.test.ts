@@ -49,6 +49,16 @@ describe("v2 exact display projection", () => {
     expect(projectKernelReadReplyV2(reply(entry("unknown",{...ready(),planarSheet:"true"})),lease)?.caches[0].planarSheet).toBeUndefined();
   });
 
+  it("retains only a native finite unit sheet normal, never invents one from body placement",()=>{
+    const view=projectKernelReadReplyV2(reply(
+      entry("sheet",{...ready(),planarSheet:true,planarSheetNormal:[0,1,0]}),
+      entry("solid",{...ready(),planarSheet:false,planarSheetNormal:[0,0,1]}),
+      entry("legacy",{...ready(),planarSheet:true}),
+      entry("invalid",{...ready(),planarSheet:true,planarSheetNormal:[0,0,0]})),lease)!;
+    expect(view.caches.map(c=>c.planarSheetNormal)).toEqual([[0,1,0],undefined,undefined,undefined]);
+    expect(Object.isFrozen(view.caches[0].planarSheetNormal)).toBe(true);
+  });
+
   it("uses exact triangle/segment ordinals with body namespace; rejects copied, foreign, and stale caches", () => {
     const view = projectKernelReadReplyV2(reply(entry(first), entry(second)), lease)!;
     const [a, b] = view.caches;

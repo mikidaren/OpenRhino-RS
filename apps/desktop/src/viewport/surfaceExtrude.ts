@@ -15,7 +15,7 @@ export type SurfaceExtrudeHost = {
 
 // Frames supply unit axes. Check each component because a tilted surface
 // may legitimately sweep a different closed volume along all three axes.
-export function surfaceExtrudeAxisMask(normal: SurfaceExtrudeAxis, axes: readonly SurfaceExtrudeAxis[]) {
+export function surfaceExtrudeAxisMask(normal: Readonly<SurfaceExtrudeAxis>, axes: readonly Readonly<SurfaceExtrudeAxis>[]) {
   const length = Math.hypot(...normal);
   if (!(length > 0) || !Number.isFinite(length)) return 0;
   return axes.reduce((mask, [x, y, z], i) =>

@@ -560,6 +560,29 @@ fn oblique_source_extrusion_preserves_analytic_profiles_and_face_scope() {
     };
     assert_eq!(flag("wall-sheet"), true);
     assert_eq!(flag("solid"), false);
+    let normal = |id: &str| {
+        readback["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["entityId"] == id)
+            .unwrap()["display"]["planarSheetNormal"]
+            .clone()
+    };
+    assert_eq!(normal("wall-sheet"), json!([1.0, 0.0, 0.0]));
+    assert_eq!(normal("solid"), Value::Null);
+    let frozen = archive(&mut r, d, rev);
+    let tangent = extrusion(
+        Some(12),
+        vec![source_row(
+            json!({"kind":"sheet","body":"wall-sheet"}),
+            "tangent-result",
+            Some(401),
+        )],
+        pt(0., 2., 0.),
+    );
+    assert_eq!(exec(&mut r, d, rev, tangent)["ok"], false);
+    assert_eq!(archive(&mut r, d, rev), frozen);
     let face = top(body(&before, "solid"), 4.);
     let delta = pt(2., 0.25, 1.);
     let rows = vec![
