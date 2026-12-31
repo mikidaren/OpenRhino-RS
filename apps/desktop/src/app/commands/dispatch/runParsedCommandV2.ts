@@ -509,7 +509,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     if(allowed())exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(effectivePlane()),allowed);
     return;
   }
-  if(locked&&name==="Angle"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession)return exactAngle.start();
+  if(locked&&(name==="Angle"||name==="Distance")&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession)return exactAngle.start(name);
   if(locked&&name==="SelNone"){handleClearSubObject();selectedMeshIdsRef.current=[];selectedCurveIdsRef.current=[];setSelectedMeshIds([]);setSelectedCurveIds([]);log("info","SelNone: selection cleared.");return;}
   if(locked&&name==="ClearUndo"){log("info","ClearUndo: native exact session history cannot be cleared while the document is open.");return;}
   if(locked&&/^(SubDExtrude|ExtrudeSubD|Bevel|SubDBevel|Bridge|SubDCrease|ToSubD|QuadRemesh)$/.test(name)){

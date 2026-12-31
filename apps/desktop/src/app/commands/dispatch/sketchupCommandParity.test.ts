@@ -27,6 +27,7 @@ function makePorts(locked: boolean, eligibleBlank = false) {
   const startMove = vi.fn();
   const startPushPull = vi.fn(() => true);
   const startSurface = vi.fn();
+  const startMeasure = vi.fn();
   const setArraySession = vi.fn();
   const exactV2 = {
     locked: () => locked,
@@ -66,15 +67,26 @@ function makePorts(locked: boolean, eligibleBlank = false) {
     lineLayerReady: () => true,
     setArraySession,
     startExactPushPull: startPushPull,
+    exactAngle:{start:startMeasure},
     log,
     executeParsedBody: body,
   } as unknown as RunParsedCommandV2Ports;
-  return { raw, parsed, log, prompt, issue, body, startCurveEdit, startMove, startPushPull, startSurface, setArraySession };
+  return { raw, parsed, log, prompt, issue, body, startCurveEdit, startMove, startPushPull, startSurface, setArraySession, startMeasure };
 }
 
 afterEach(() => setViewportInteractionProfile("rhino"));
 
 describe("SketchUp exact-kernel command parity (Wave 1)", () => {
+  it.each(["rhino","sketchup"] as const)("routes bare native Distance in %s through the existing two-point measurement tool",async(profile)=>{
+    setViewportInteractionProfile(profile);
+    const f=makePorts(true),p=resolveSketchCommandInput("Distance",profile==="sketchup",false,{}, {authority:"exactV2"});
+    expect(p?.spec.name).toBe("Distance");
+    await resolveRawCatalogCommand(f.raw,"Distance",false,f.issue);
+    expect(f.prompt).not.toHaveBeenCalled();expect(f.issue).toHaveBeenCalledOnce();
+    await runParsedCommandV2(f.parsed,p!);
+    expect(f.startMeasure).toHaveBeenCalledWith("Distance");
+    expect(f.body).not.toHaveBeenCalled();
+  });
   it.each(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "Align"])(
     "routes %s to exactMove in SketchUp on a locked exact V2 document",
     async (cmd) => {
