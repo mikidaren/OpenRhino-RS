@@ -4,6 +4,9 @@ import { findCommandSpec } from "../rhino/commands";
 import { findCommandTooltipEntry } from "../rhino/commandTooltipCatalog";
 import { shortLabelForCommand } from "../rhino/toolbarConfig";
 import type { CommandTooltipTier } from "../rhino/commandTooltipCatalogTypes";
+import { toolIconHelp } from "../rhino/toolIconHelp";
+import { cloneElement } from "react";
+import { useRhinoCommandCopy, requestRhinoCommandCopy } from "./commandCopyPresentation";
 import { RhinoCommandTooltip } from "./RhinoCommandTooltip";
 import { RHINO_MENUS, type MenuEntry } from "./rhinoMenuCatalog";
 
@@ -36,15 +39,25 @@ type Props = {
   shortcut?: string;
   /** Toolbars may display a planned source macro, but never reinterpret it. */
   macroOnly?: boolean;
+  /** Exact authored variant/control wording; never parsed as a command. */
+  description?: string;
   children: ComponentProps<typeof RhinoCommandTooltip>["children"];
 };
-export function RhinoCommandHint({command, language, label, tier, planned, shortcut, macroOnly, children}: Props) {
+export function RhinoCommandHint({command, language, label, tier, planned, shortcut, macroOnly, description, children}: Props) {
   const spec = macroOnly ? undefined : findCommandSpec(command);
   const copy = macroOnly ? undefined : findCommandTooltipEntry(command, spec?.name);
   const canonical = copy?.command ?? spec?.name ?? command;
+  const fallback = toolIconHelp(command) ?? toolIconHelp(canonical);
+  useRhinoCommandCopy(false);
+  const demand = !copy && !fallback && !description && Boolean(spec);
+  const trigger = demand ? cloneElement(children, {
+    onPointerEnter: event => { children.props.onPointerEnter?.(event); requestRhinoCommandCopy(); },
+    onFocus: event => { children.props.onFocus?.(event); requestRhinoCommandCopy(); },
+  }) : children;
+  const detail = description ?? fallback?.[language === "zh-CN" ? 1 : 0] ?? (language === "en" ? spec?.summary || undefined : undefined) ?? label ?? command;
   const fullLabel = label ?? zhNames[canonical] ?? shortLabelForCommand(canonical, "zh-CN");
   return <RhinoCommandTooltip command={canonical} label={fullLabel} language={language}
     tier={tier ?? copy?.tier} planned={planned} aliases={copy?.aliases ?? spec?.aliases}
     shortcut={shortcut ?? spec?.shortcut} category={copy?.category ?? spec?.category}
-    copy={language === "zh-CN" ? copy?.zh : copy?.en}>{children}</RhinoCommandTooltip>;
+    description={detail} copy={description ? undefined : language === "zh-CN" ? copy?.zh : copy?.en}>{trigger}</RhinoCommandTooltip>;
 }

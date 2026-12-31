@@ -17,6 +17,7 @@ export interface RhinoCommandTooltipProps {
   shortcut?: string;
   category?: string;
   copy?: CommandTooltipText;
+  description?: string;
 }
 
 type BrowserElement = HTMLElement & { currentCSSZoom?: number };
@@ -24,7 +25,7 @@ type TooltipLease = { close: () => void };
 const activeByDocument = new WeakMap<Document, TooltipLease>();
 
 export function RhinoCommandTooltip({
-  children, command, label, language, tier, planned = false, aliases, shortcut, category, copy,
+  children, command, label, language, tier, planned = false, aliases, shortcut, category, copy, description,
 }: RhinoCommandTooltipProps) {
   const id = useId();
   const zh = language === "zh-CN";
@@ -96,7 +97,7 @@ export function RhinoCommandTooltip({
       win.removeEventListener("scroll", reflow, true);
       observer?.disconnect();
     };
-  }, [el, host, stage, command, language, label, copy, aliases, shortcut, category, planned, tier]);
+  }, [el, host, stage, command, language, label, copy, description, aliases, shortcut, category, planned, tier]);
 
   useEffect(() => {
     if (!el || !host) return;
@@ -163,6 +164,7 @@ export function RhinoCommandTooltip({
       onPointerLeave={e => { if (e.pointerType !== "touch") timing.current!.leave("card"); }}>
       <strong className="rhino-command-tooltip__title">{title}</strong>
       {stage === "detail" && <>
+        {!copy && description && <dl className="rhino-command-tooltip__copy"><div><dt>{zh ? "定义" : "Definition"}</dt><dd>{description}</dd></div></dl>}
         {copy && <dl className="rhino-command-tooltip__copy">
           <div><dt>{zh ? "定义" : "Definition"}</dt><dd>{copy.definition}</dd></div>
           <div><dt>{zh ? "适用" : "Use for"}</dt><dd>{copy.uses}</dd></div>

@@ -4,6 +4,7 @@ import { StandardRibbon } from "./StandardRibbon";
 import { RhinoLeftPalette } from "./RhinoLeftPalette";
 import { leftToolbarCatalogPartA } from "../rhino/leftToolbarCatalogPartA";
 import { leftToolbarCatalogPartB } from "../rhino/leftToolbarCatalogPartB";
+import { RhinoCommandTooltip } from "./RhinoCommandTooltip";
 import { RhinoCommandHint } from "./RhinoCommandHint";
 import { createPortal } from "react-dom";
 import { cadTool } from "./CadIcon";
@@ -269,13 +270,13 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           );
         })}
         </div>
-        <button ref={tabPickerButton} type="button" className="rhino-ribbon-tab"
+        <RhinoCommandTooltip command={lang === "zh-CN" ? "选择工具栏" : "Choose toolbar"} language={lang} description={lang === "zh-CN" ? "打开分类列表，切换功能区工具栏。" : "Open the list of tool categories and switch ribbon tabs."}><button ref={tabPickerButton} type="button" className="rhino-ribbon-tab"
           aria-label={lang === "zh-CN" ? "选择工具栏" : "Choose toolbar"}
           aria-expanded={tabPickerOpen} aria-controls="rhino-toolbar-picker"
           onKeyDown={event => {
             if (event.key === "Escape" && tabPickerOpen) { event.stopPropagation(); setTabPickerOpen(false); }
           }}
-          onClick={(e) => { setTabPickerOpen(open => !open); if (e.detail !== 0) e.currentTarget.blur(); }}>+</button>
+          onClick={(e) => { setTabPickerOpen(open => !open); if (e.detail !== 0) e.currentTarget.blur(); }}>+</button></RhinoCommandTooltip>
         <span style={{ flex: 1 }} />
         <span className="rhino-top-toolbar__actions rhino-ribbon__actions">
           {activeTab !== "Standard" && <>

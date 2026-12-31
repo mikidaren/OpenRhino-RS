@@ -4,6 +4,7 @@ import { t, type AppLanguage } from "../i18n/index";
 import { iconForCommand, RIBBON_GROUPS, shortLabelForCommand } from "../rhino/toolbarConfig";
 import { isRibbonCommandPlanned } from "../rhino/ribbonAvailability";
 import { cadTool } from "./CadIcon";
+import { RhinoCommandTooltip } from "./RhinoCommandTooltip";
 import { RhinoCommandHint } from "./RhinoCommandHint";
 import "./StandardRibbon.css";
 
@@ -36,7 +37,7 @@ export function StandardRibbon({lang,run,exactAuthority,onPlannedCommand}:{lang:
   const button = ([cmd,en,cn,Icon=iconForCommand(cmd)]:Action) => {
     const planned = isPlanned(cmd);
     return (
-      <RhinoCommandHint key={cmd} command={cmd} language={lang}>
+      <RhinoCommandHint key={cmd} command={cmd} language={lang} planned={planned}>
         <button type="button" data-command={cmd}
           onClick={e=>{
             if (cmd==="New" && !window.confirm(zh
@@ -67,16 +68,16 @@ export function StandardRibbon({lang,run,exactAuthority,onPlannedCommand}:{lang:
     {groups.map(g=><div role="group" key={g.en} aria-label={zh ? g.zh : g.en}>
       <span>{zh ? g.zh : g.en}</span>{g.actions.map(button)}
     </div>)}
-    <button type="button" aria-haspopup="dialog" onClick={()=>more.current?.showModal()}>
+    <RhinoCommandTooltip command={label} language={lang} description={zh ? "打开更多标准建模、编辑与分析工具。" : "Open additional standard modeling, editing and analysis tools."}><button type="button" aria-haspopup="dialog" onClick={()=>more.current?.showModal()}>
       <Ellipsis size={16} strokeWidth={1.7} aria-hidden="true" />{label}
-    </button>
+    </button></RhinoCommandTooltip>
     <dialog ref={more} aria-label={label} onKeyDown={e=>e.stopPropagation()}
       onClick={e=>{if(e.target===e.currentTarget) more.current?.close()}}>
       <div className="standard-tools__sheet">
         <header>{label}
-          <button type="button" aria-label={zh?"关闭":"Close"} onClick={()=>more.current?.close()}>
+          <RhinoCommandTooltip command={zh ? "关闭" : "Close"} language={lang} description={zh ? "关闭更多工具面板。" : "Close the additional tools panel."}><button type="button" aria-label={zh?"关闭":"Close"} onClick={()=>more.current?.close()}>
             <X size={16} strokeWidth={1.7} aria-hidden="true"/>
-          </button>
+          </button></RhinoCommandTooltip>
         </header>
         {groups.slice(1).map(g=><section key={g.en} className="standard-tools__compact">
           <h3>{zh ? g.zh : g.en}</h3>{g.actions.map(button)}

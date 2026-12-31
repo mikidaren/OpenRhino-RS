@@ -219,29 +219,29 @@ export function RhinoLayerPanel({
   return (
     <div style={ROOT_STYLE} role="region" aria-label={zh ? "图层管理器" : "Layer Manager"}>
       <div className="rhino-layer-tools" role="group" aria-label={zh ? "图层操作" : "Layer controls"}>
-        <button type="button" aria-label={zh ? "新建图层" : "New Layer"} onClick={openCreator}>
+        <button type="button" aria-label={zh ? "新建图层" : "New Layer"} title={zh ? "创建新的图层以组织模型物件。" : "Create a new layer to organize model objects."} onClick={openCreator}>
           <RhinoLayerToolIcon kind="newLayer" />
         </button>
         <button type="button" aria-label={zh ? "新建子图层" : "New Sublayer"} title={childUnavailable} disabled>
           <RhinoLayerToolIcon kind="newSublayer" />
         </button>
-        <button type="button" aria-label={zh ? "删除图层" : "Delete Layer"} disabled={deleteDisabled}
+        <button type="button" aria-label={zh ? "删除图层" : "Delete Layer"} title={zh ? "删除当前选中的图层。" : "Delete the selected layer."} disabled={deleteDisabled}
           onClick={() => { if (selected && !deleteDisabled) onDeleteLayer(selected); }}>
           <RhinoLayerToolIcon kind="delete" />
         </button>
-        <button type="button" aria-label={zh ? "向上移动图层" : "Move Layer Up"} disabled={!onMoveLayer || orderIndex <= 0}
+        <button type="button" aria-label={zh ? "向上移动图层" : "Move Layer Up"} title={zh ? "将选中图层在列表中上移。" : "Move the selected layer up in the list."} disabled={!onMoveLayer || orderIndex <= 0}
           onClick={() => { if (selected) onMoveLayer?.(selected, -1); }}>
           <RhinoLayerToolIcon kind="moveUp" />
         </button>
-        <button type="button" aria-label={zh ? "向下移动图层" : "Move Layer Down"}
+        <button type="button" aria-label={zh ? "向下移动图层" : "Move Layer Down"} title={zh ? "将选中图层在列表中下移。" : "Move the selected layer down in the list."}
           disabled={!onMoveLayer || orderIndex < 0 || orderIndex >= orderedLayers.length - 1}
           onClick={() => { if (selected) onMoveLayer?.(selected, 1); }}>
           <RhinoLayerToolIcon kind="moveDown" />
         </button>
-        <button type="button" aria-label={zh ? "过滤图层" : "Filter Layers"} onClick={() => search.current?.focus()}>
+        <button type="button" aria-label={zh ? "过滤图层" : "Filter Layers"} title={zh ? "按名称筛选图层列表。" : "Filter layers by name."} onClick={() => search.current?.focus()}>
           <RhinoLayerToolIcon kind="filter" />
         </button>
-        <button type="button" aria-label={zh ? "图层工具" : "Layer Tools"} aria-expanded={toolsOpen}
+        <button type="button" aria-label={zh ? "图层工具" : "Layer Tools"} title={zh ? "打开其他图层管理操作。" : "Open additional layer management actions."} aria-expanded={toolsOpen}
           onClick={() => setToolsOpen(open=>!open)}>
           <RhinoLayerToolIcon kind="tools" />
         </button>

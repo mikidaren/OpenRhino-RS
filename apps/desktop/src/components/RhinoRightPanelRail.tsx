@@ -5,6 +5,8 @@ import {
   DEFAULT_RHINO_RIGHT_PANELS, PANEL_RAIL_ORDER, RHINO_RAIL_PREFERENCES, RHINO_RIGHT_PANELS, TOMO_RIGHT_EXTENSIONS,
   type RhinoRightPanelId, type RhinoRightPanelPorts,
 } from "./rhinoRightPanelRegistry";
+import { RhinoCommandTooltip } from "./RhinoCommandTooltip";
+import { toolIconHelp } from "../rhino/toolIconHelp";
 import { RhinoPanelIcon } from "./RhinoPanelIcons";
 import "./RhinoRightPanelRail.css";
 
@@ -89,13 +91,13 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extr
   const listRows = (items: readonly (typeof entries)[number][]) => items.map(([id, chinese, english]) => {
     const label = zh ? chinese : english;
     const available = Boolean(enabledPanels[id]);
-    return <button type="button" key={id} data-panel-option={id} role="checkbox"
+    return <RhinoCommandTooltip key={id} command={label} language={language} planned={!available} description={toolIconHelp(id)?.[zh ? 1 : 0]}><button type="button" data-panel-option={id} role="checkbox"
       aria-checked={available && settings.enabled.includes(id)} aria-disabled={!available || undefined}
       title={available ? label : label + (zh ? "（规划中）" : " (Planned)")}
       onClick={(e) => { toggle(id, label); if (e.detail !== 0) e.currentTarget.blur(); }}>
       <span aria-hidden="true">{available && settings.enabled.includes(id) ? "☑" : "☐"}</span>
       <RhinoPanelIcon id={id} size={16} className="rhino9-panel-rail__option-icon" />{label}
-    </button>;
+    </button></RhinoCommandTooltip>;
   });
 
   return <nav ref={rail} className="right-rail rhino9-panel-rail" data-compact={settings.compact}
@@ -114,7 +116,7 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extr
         const entry = entries.find(item => item[0] === id)!;
         const label = entry[zh ? 1 : 2];
         const micro = zh ? (MICRO_ZH[id] ?? label.slice(0, 2)) : label.slice(0, 2);
-        return <button type="button" key={id} data-panel={id} className={isActive ? "is-active" : ""}
+        return <RhinoCommandTooltip key={id} command={label} language={language} description={toolIconHelp(id)?.[zh ? 1 : 0]}><button type="button" data-panel={id} className={isActive ? "is-active" : ""}
           aria-label={id === "Properties" ? (zh ? "打开属性" : "Open Properties") :
             id === "Layers" ? (zh ? "打开图层" : "Open Layers") : label} title={label}
           aria-pressed={isActive} onClick={(e) => {
@@ -123,18 +125,18 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extr
             if (e.detail !== 0) e.currentTarget.blur();
           }}>
           <RhinoPanelIcon id={id} size={22} />{!settings.compact && <span aria-hidden="true">{micro}</span>}
-        </button>;
+        </button></RhinoCommandTooltip>;
       })}
     </div>
     <div className="rhino9-panel-rail__tools">
-      <button ref={plus} type="button" aria-label={zh ? "自定义面板" : "Customize panels"}
+      <RhinoCommandTooltip command={zh ? "自定义面板" : "Customize panels"} language={language} description={zh ? "选择右侧工具栏中显示的面板。" : "Choose which panels are shown in the right-hand rail."}><button ref={plus} type="button" aria-label={zh ? "自定义面板" : "Customize panels"}
         aria-expanded={customize} aria-controls={popoverId} onClick={(e) => { setCustomize(value => !value); if (e.detail !== 0) e.currentTarget.blur(); }}>
         <Plus aria-hidden="true" />
-      </button>
-      <button type="button" aria-label={zh ? "纯图标模式" : "Icon-only mode"} aria-pressed={settings.compact}
+      </button></RhinoCommandTooltip>
+      <RhinoCommandTooltip command={zh ? "纯图标模式" : "Icon-only mode"} language={language} description={zh ? "切换面板图标的简洁显示。" : "Toggle compact icon-only presentation of the panel rail."}><button type="button" aria-label={zh ? "纯图标模式" : "Icon-only mode"} aria-pressed={settings.compact}
         onClick={(e) => { setSettings(prev => ({ ...prev, compact: !prev.compact })); if (e.detail !== 0) e.currentTarget.blur(); }}>
         <Settings aria-hidden="true" />
-      </button>
+      </button></RhinoCommandTooltip>
     </div>
     {customize && <div className="rhino9-panel-rail__popover" id={popoverId}
       aria-label={zh ? "自定义面板" : "Customize panels"}>
