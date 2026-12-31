@@ -1,7 +1,7 @@
 import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
 import {projectKernelBodyDisplayV2,projectKernelCurveDisplayV2,projectKernelPointDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
 import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
-import {blueprintTopologyPortKind,supportedBlueprintVisualPorts} from "./blueprintVisualPorts";
+import {blueprintTopologyPortKind,nativeBlueprintCurveLineage,supportedBlueprintVisualPorts} from "./blueprintVisualPorts";
 import {blueprintVisualPositionCount,readBlueprintVisualPayload} from "./blueprintVisualReceipt";
 import type {BlueprintPreviewPayload,BlueprintPreviewVisual} from "../../types/blueprintPreviewVisual";
 type Projected = {kind:"body";cache:KernelRenderCacheV2}|{kind:"visual";visual:BlueprintPreviewPayload};
@@ -77,8 +77,10 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       }
       const graphSnapshot=JSON.stringify(request.graph);
       const nodeKinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
-      const visualPin=(p:{node:string;port:string})=>supportedBlueprintVisualPorts(nodeKinds.get(p.node)??"").includes(p.port);
+      const isCurve=nativeBlueprintCurveLineage(graph);
+      const visualPin=(p:{node:string;port:string})=>isCurve(p.node,p.port)||supportedBlueprintVisualPorts(nodeKinds.get(p.node)??"").includes(p.port);
       const visualIds=new Set(request.outputs.filter(visualPin).map(p=>p.body));
+      const curveIds=new Set(request.outputs.filter(p=>isCurve(p.node,p.port)).map(p=>p.body));
       const topologyIds=new Map(request.outputs.map(p=>[p.body,blueprintTopologyPortKind(nodeKinds.get(p.node)??"",p.port)]));
       const blueprintVisuals:BlueprintPreviewVisual[]=[];
 
@@ -93,8 +95,9 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
         const input=`{"graph":${graphSnapshot},"outputs":${JSON.stringify(batch.outputs)},"chordTolerance":${batch.chordTolerance}}`;
         const result=readExactBlueprintPreviewResultV2<BlueprintGraph,Projected>(await ports.evaluate(input),batch,(id,raw)=>{
           if(visualIds.has(id)){
-            const visual=readBlueprintVisualPayload(raw,v=>nativeVisual(id,v));
+            const visual=readBlueprintVisualPayload(raw,(v,childId)=>nativeVisual(childId??id,v),id);
             const topology=topologyIds.get(id);
+            if(curveIds.has(id)!==(visual?.kind==="curve"||visual?.kind==="curves"))return;
             if(visual?.kind==="topology"?visual.topologyKind!==topology:topology!==undefined)return;
             return visual&&{kind:"visual",visual};
           }
