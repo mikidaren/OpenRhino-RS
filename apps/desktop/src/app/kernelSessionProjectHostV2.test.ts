@@ -1,3 +1,5 @@
+import {captureExactLayerCreationV2} from "./exactLayerCreationV2";
+import {reconcileNativeCurrentLayerV2} from "./workspaceLayers";
 import {describe, expect, it, vi} from "vitest";
 import {MAX_KERNEL_PROJECT_BYTES} from "./projectSizeProbe";
 import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
@@ -200,6 +202,31 @@ describe("a native-only current layer in an ordinary v2 file",()=>{
   it("keeps a shell Default on its prior route without a native layer reference",async()=>{
     const doc=await save("Default",[env]);expect(decodeKernelSessionProjectV2(doc.text)).not.toHaveProperty("pendingNativeLayer");
     const opened=await open(doc.text,[env],[]);expect(opened.projectMetadata.activeLayer).toBe("Default");expect(opened.nativeActiveLayerId).toBeUndefined();
+  });
+  it("saves immediately after Undo removed a newly added native-only current layer",async()=>{
+    const original={...metadata(),activeLayer:"QA-Empty",layers:shell};
+    const prior={...view([env,added])!,revision:6};
+    expect(nativeLayerMetadataV2(original,prior,{...active,revision:6}).activeLayer).toBe("QA-Empty");
+    const undone=view([env]);
+    const activeLayer=reconcileNativeCurrentLayerV2(prior,undone,shell,original.activeLayer);
+    expect(activeLayer).toBe("Envelope");
+    const session={},owner={};
+    const creation=captureExactLayerCreationV2(()=>({session,owner,view:undone,lease:active,
+      layerName:activeLayer!,layerVersion:1,workspaceRevision:1,selectionVersion:1,defaultWritable:false}),
+      ()=>"00000000-0000-0000-0000-000000000020",true);
+    expect(creation.kind).toBe("ready");
+    if(creation.kind!=="ready")throw Error(creation.reason);
+    const line={type:"line",id:"continued-line",start:{x:0,y:0,z:0},end:{x:2,y:0,z:0}};
+    expect(creation.wrap(line,active)).toMatchObject({kind:"ready",command:{type:"document_edit",
+      edit:{kind:"create_on_layer",edit:{layer:env.id,geometry:line}}}});
+    const send=vi.fn(async()=>checkpoint());
+    const download=await prepareKernelSessionDownloadV2(send,active,
+      ()=>nativeLayerMetadataV2({...original,activeLayer},undone,active),current,()=>undone);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(download.text)).toMatchObject({kernelCheckpoint:archive,projectMetadata:{activeLayer:"Envelope",layers:[...shell,{name:"Envelope",color:[33,81,164]}]}});
+    const reopened=await open(download.text,[env],[]);
+    expect(reopened.projectMetadata.activeLayer).toBe("Envelope");
+    expect([reopened.projection.undoDepth,reopened.projection.redoDepth]).toEqual([2,1]);
   });
   it("saves an active shell layer after Undo removed its native layer, preserving the checkpoint for cold Redo",async()=>{
     const original={...metadata(),activeLayer:"QA-Empty",layers:[...shell,

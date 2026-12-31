@@ -1,3 +1,5 @@
+import {useLayoutEffect,useRef} from "react";
+import {findNativeLayerV2} from "./exactLayerCreationV2";
 import type {ExactDocumentGraphV2,ExactLayerPanelActionV2} from "./exactDocumentEditV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type { CurveData, TriMeshData } from "../types/blueprint";
@@ -215,4 +217,37 @@ export function quickWorkspaceLayers(entries:readonly LayerStateEntry[], graph:K
     }
     return {...entry,visible,locked};
   });
+}
+
+
+/** Undo can remove a native-only layer without changing the shell layer list.
+ * Retire a vanished current-layer label only when a preceding committed read
+ * proves it belonged to this document; keep ordinary shell-layer selections. */
+export function reconcileNativeCurrentLayerV2(previous:KernelReadProjectionV2|undefined,current:KernelReadProjectionV2|undefined,
+    shell:readonly LayerState[],active:string):string|undefined {
+  if(!previous||!current||previous.documentId!==current.documentId||previous.revision>=current.revision||
+    previous.documentGraph?.status!=="ready"||current.documentGraph?.status==="unavailable"||
+    !previous.documentGraph.layers.some(layer=>layer.name===active)||shell.some(layer=>layer.name===active))return;
+  const graph=current.documentGraph;
+  if(graph?.status==="ready"&&graph.layers.some(layer=>layer.name===active))return;
+  const chooserRows=quickWorkspaceLayers(inspectWorkspaceLayers(collectWorkspaceLayers(shell,[],[],current)),graph);
+  const nativeNames=new Set(graph?.layers.map(layer=>layer.name.trim().toLowerCase()));
+  const isNative=(row:LayerStateEntry)=>nativeNames.has(row.name.trim().toLowerCase());
+  const rows=chooserRows.filter(row=>!isNative(row)||graph&&!!findNativeLayerV2(graph,row.name));
+  const native=rows.filter(isNative);
+  const writable=(row:LayerStateEntry)=>row.visible&&!row.locked;
+  return (native.find(row=>row.name==="Default"&&writable(row))??native.find(writable)??
+    rows.find(row=>row.name==="Default"&&writable(row))??rows.find(writable)??native[0]??rows[0])?.name;
+}
+
+export function useNativeCurrentLayerV2(session:object,view:KernelReadProjectionV2|undefined,shell:readonly LayerState[],
+    active:string,choose:(name:string)=>void) {
+  const prior=useRef<{session:object;view:KernelReadProjectionV2|undefined}>();
+  useLayoutEffect(()=>{
+    const previous=prior.current;
+    if(view?.documentGraph?.status!=="unavailable")prior.current={session,view};
+    if(previous?.session!==session)return;
+    const next=reconcileNativeCurrentLayerV2(previous.view,view,shell,active);
+    if(next)choose(next);
+  },[session,view,shell,active,choose]);
 }
