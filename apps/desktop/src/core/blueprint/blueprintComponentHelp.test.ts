@@ -48,6 +48,24 @@ describe("localized Blueprint component usage", () => {
       .toContainEqual({label:"单位",value:"米（m）"});
   });
 
+  it("only permits native curve lineage at the six certified geometry sockets", ()=>{
+    const source={pinId:"curve",pinType:"Curve" as const,nodeKind:"curve.rectangle"};
+    const profile={pinId:"curve",pinType:"Curve" as const,nodeKind:"solid.extrude"};
+    for(const kind of ["transform.move","transform.rotate_axis","transform.rotate_z","transform.scale","transform.scale_xyz","transform.mirror"]){
+      const geo={nodeKind:kind,pinType:"Geometry" as const,pinId:"geometry"};
+      expect(pinsCompatibleForWire(source,geo),kind).toBe(true);
+      expect(pinsCompatibleForWire(geo,profile),kind).toBe(true);
+      expect(pinsCompatibleForWire({...source,pinType:"CurveList"},geo),kind).toBe(false);
+      expect(pinsCompatibleForWire(source,{...geo,pinId:"center"}),kind).toBe(false);
+    }
+    for(const kind of ["solid.box","transform.twist","transform.merge"]){
+      const geo={nodeKind:kind,pinType:"Geometry" as const,pinId:"geometry"};
+      expect(pinsCompatibleForWire(source,geo),kind).toBe(false);
+    }
+    expect(blueprintNodeHelp(spec("solid.extrude"),"zh-CN").steps.join(" ")).toContain("开放曲线");
+    expect(blueprintNodeHelp(spec("list.array_2d"),"en").steps.join(" ")).toContain("same ordered native bodies");
+  });
+
   it("tells the user how to connect a line and preserves imported or user labels", () => {
     const line = spec("curve.line");
     expect(blueprintNodeHelp(line, "zh-CN")).toMatchObject({
