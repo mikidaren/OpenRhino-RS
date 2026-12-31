@@ -825,7 +825,7 @@ fn picked_both_sides_line_chain_keeps_elevation_and_publishes_left_right_atomica
         assert_eq!(preview.revision,revision);
         assert_eq!(change.upserted,vec![id("pair:1"),id("pair:2")]);
         assert_eq!(s.export_checkpoint_json().unwrap(),before);
-        let known_pick = |y| if pick[1]>0. { y } else { -y };
+        let known_pick = |y: f64| if pick[1]>0. { y } else { -y };
         for (point, expected) in [
             ([2.,known_pick(1.)],OffsetPreviewSideV2::Same),
             ([2.,known_pick(-1.)],OffsetPreviewSideV2::Opposite),
