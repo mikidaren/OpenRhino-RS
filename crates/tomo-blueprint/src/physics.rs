@@ -13,9 +13,23 @@ use tomo_geom::Vec3;
 mod contact_goals;
 use contact_goals::{hinge, ContactSet};
 
+#[path = "physics/surface_goals.rs"]
+mod surface_goals;
+use surface_goals::{apply_area, valid_triangles, PressureShell};
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PhysicsGoal {
+    /// Discrete membrane energy: tension times triangle area.
+    AreaTension {
+        triangles: Vec<[usize; 3]>,
+        tension: f64,
+    },
+    /// Signed pressure on closed, consistently wound triangulated shells.
+    Pressure {
+        triangles: Vec<[usize; 3]>,
+        pressure: f64,
+    },
     ClampLength {
         particles: [usize; 2],
         min_length: Option<f64>,
@@ -114,6 +128,8 @@ pub enum SolveError {
     InvalidTolerance,
     #[error("invalid physics goal at index {0}")]
     InvalidGoal(usize),
+    #[error("pressure goal {0} needs a nonzero closed triangle shell with consistent winding and valid particle indices")]
+    InvalidPressureShell(usize),
     #[error("particle {0} has conflicting anchor targets")]
     ConflictingAnchors(usize),
     #[error("physics solve exceeded the numeric range")]
@@ -121,6 +137,8 @@ pub enum SolveError {
 }
 
 enum Prepared<'a> {
+    AreaTension(&'a [[usize; 3]], f64),
+    Pressure(PressureShell<'a>),
     Spring([usize; 2], f64, f64, Vec3),
     Load(usize, Vec3),
     Angle([usize; 3], f64, f64),
@@ -188,6 +206,22 @@ fn prepare<'a>(
     for (index, goal) in goals.iter().enumerate() {
         let invalid = SolveError::InvalidGoal(index);
         let item = match *goal {
+            PhysicsGoal::AreaTension {
+                ref triangles,
+                tension,
+            } if strength(tension) && valid_triangles(points, triangles) => {
+                max_stiffness = max_stiffness.max(tension);
+                Prepared::AreaTension(triangles, tension)
+            }
+            PhysicsGoal::Pressure {
+                ref triangles,
+                pressure,
+            } if pressure.is_finite() => {
+                let shell = PressureShell::new(points, triangles, pressure)
+                    .ok_or(SolveError::InvalidPressureShell(index))?;
+                max_stiffness = max_stiffness.max(pressure.abs());
+                Prepared::Pressure(shell)
+            }
             PhysicsGoal::Anchor { particle, target } if exists(particle) => {
                 let target = target.unwrap_or(points[particle]);
                 if !finite(target) {
@@ -497,6 +531,10 @@ impl State {
         self.max_penetration = 0.;
         for goal in goals {
             match *goal {
+                Prepared::AreaTension(triangles, tension) => {
+                    apply_area(points, triangles, tension, self)?;
+                }
+                Prepared::Pressure(ref shell) => shell.apply(points, self)?,
                 Prepared::Spring([a, b], rest, stiffness, fallback) => {
                     let delta = points[b] - points[a];
                     let length = norm(delta);
