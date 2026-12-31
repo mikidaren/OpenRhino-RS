@@ -122,3 +122,20 @@ describe("localized Blueprint component usage", () => {
     expect(blueprintNodeHelp(solver, "zh-CN").steps).toContain("检查求解状态与残差。");
   });
 });
+
+it("describes indexed physics mesh, pressure and membrane usage without claiming native B-Rep", () => {
+  const catalog = buildCatalog();
+  const get = (kind: string) => catalog.find(n => n.kind === kind)!;
+  for (const kind of ["physics.mesh_topology", "physics.mesh_display", "physics.area_tension", "physics.pressure"]) {
+    const spec = get(kind);
+    expect(blueprintNodeHelp(spec, "zh-CN").steps.length).toBeGreaterThanOrEqual(3);
+    expect(blueprintNodeHelp(spec, "en").steps.length).toBeGreaterThanOrEqual(3);
+    expect(blueprintPinLabel(spec.inputs.find(p => p.id === "faces")!, "zh-CN", kind)).toContain("零基");
+  }
+  const mesh=get("physics.mesh_topology");
+  expect(blueprintPinHelp(mesh.inputs.find(p => p.id === "weld_tolerance")!, "zh-CN", false, mesh.kind).rows).toContainEqual({label:"单位",value:"米（m）"});
+  expect(mesh.inputs.find(p=>p.id==="weld_tolerance")?.default_value).toEqual({kind:"Float",value:0});
+  expect(get("physics.mesh_display").outputs).toEqual([]);
+  expect(blueprintNodeHelp(get("physics.mesh_display"),"en").steps.join(" ")).toContain("cannot be baked");
+  expect(blueprintNodeHelp(get("physics.pressure"),"zh-CN").steps.join(" ")).toContain("不作为结构验算");
+});
