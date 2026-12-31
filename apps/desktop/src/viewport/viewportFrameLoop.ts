@@ -115,7 +115,7 @@ export function startViewportFrames(
           !clippingSectionsRef.current?.some(section=>section.enabled) && !sceneLightsRef.current?.length &&
           renderer.clippingPlanes.length===0 && renderer.shadowMap.enabled && renderer.shadowMap.autoUpdate && !renderer.shadowMap.needsUpdate &&
           renderer.shadowMap.type===THREE.PCFSoftShadowMap;
-        if(eligible) nativeSun.render(scene,camera,sun??undefined,()=>renderer.render(scene,camera));
+        if(eligible) nativeSun.render(scene,camera,sun??undefined,()=>renderer.render(scene,camera),renderer.info.render);
         else {nativeSun.invalidate();renderer.render(scene,camera);}
       };
       if(display)display.renderBodies(draw);else draw();

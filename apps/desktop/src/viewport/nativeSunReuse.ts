@@ -71,19 +71,22 @@ function same(a:Stamp,scene:T.Scene,camera:T.Camera,sun:T.DirectionalLight){
  * Unsupported dynamic casters stay on the renderer's normal path. */
 export function createNativeSunReuse() {
   let warm:Stamp|undefined;
-  let epoch=0;
+  let epoch=0,lastFrame:number|undefined;
   const invalidate=()=>{warm=undefined;epoch++;};
-  function render(scene:T.Scene,camera:T.Camera,sun:T.DirectionalLight|undefined,draw:()=>void){
-    const previous=warm,issued=epoch;warm=undefined;
+  function render(scene:T.Scene,camera:T.Camera,sun:T.DirectionalLight|undefined,draw:()=>void,renderCounter?:{frame:number}){
+    // ViewCaptureToFile renders directly through this renderer. A different
+    // submission can replace the shadow map without replacing its texture.
+    const previous=lastFrame===renderCounter?.frame?warm:undefined,issued=epoch;warm=undefined;
+    const submit=()=>{try{draw();}finally{lastFrame=renderCounter?.frame;}};
     if (scene.onBeforeRender!==T.Object3D.prototype.onBeforeRender || scene.onAfterRender!==T.Object3D.prototype.onAfterRender ||
         !sun?.visible || !sun.castShadow || !sun.shadow.autoUpdate || sun.shadow.needsUpdate ||
-        !sun.layers.test(camera.layers)) {draw();return;}
+        !sun.layers.test(camera.layers)) {submit();return;}
     if (previous&&same(previous,scene,camera,sun)){
       sun.shadow.autoUpdate=false;
-      try {draw();if(issued===epoch)warm=previous;}
+      try {submit();if(issued===epoch)warm=previous;}
       finally {sun.shadow.autoUpdate=true;}
     } else {
-      draw();
+      submit();
       if(issued===epoch&&sun.shadow.map&&!sun.shadow.needsUpdate)warm=stamp(scene,camera,sun);
     }
   }

@@ -59,3 +59,13 @@ it("reuses an actual native body batch without changing resident picks and refre
   display.sync(undefined,{...view,revision:2,caches:[{...view.caches[0],placement:{...view.caches[0].placement,origin:{x:.25,y:0,z:0}}},...view.caches.slice(1)]});
   draw();draw();expect(f.updates.slice(-2)).toEqual([true,false]);display.dispose();
 });
+it("rebakes when ViewCaptureToFile directly renders through the same renderer",()=>{
+  const f=fixture(),counter={frame:0};
+  const draw=()=>{counter.frame++;f.draw()};
+  const render=()=>f.pass.render(f.scene,f.camera,f.sun,draw,counter);
+  render();render();expect(f.updates).toEqual([true,false]);
+  // Actual renderer.info.render.frame increments even if the map texture stays the same.
+  const map=f.sun.shadow.map;counter.frame++;
+  render();expect(f.sun.shadow.map).toBe(map);expect(f.updates[2]).toBe(true);
+  render();expect(f.updates[3]).toBe(false);
+});
