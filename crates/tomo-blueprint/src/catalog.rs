@@ -122,6 +122,7 @@ mod outputs;
 mod rhino_research;
 mod parametric_engineering;
 mod physics;
+mod physics_mesh;
 mod urban_microclimate;
 mod structural_acoustics;
 mod city_facade_crowd;
@@ -145,6 +146,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
     nodes.extend(rhino_research::nodes());
     nodes.extend(parametric_engineering::nodes());
     nodes.extend(physics::nodes());
+    nodes.extend(physics_mesh::nodes());
     nodes.extend(urban_microclimate::nodes());
     nodes.extend(structural_acoustics::nodes());
     nodes.extend(city_facade_crowd::nodes());

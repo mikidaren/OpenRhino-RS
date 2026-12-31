@@ -33,6 +33,13 @@ export function buildBlueprintVisual(visual:BlueprintPreviewVisual):Group {
     if(!visual.points.length)return group;
     const origin=point3(visual.points[0]);group.position.copy(origin);
     for(const p of visual.points)markers.push(...point3(p).sub(origin).toArray());
+  }else if(visual.kind==="mesh"){
+    if(!visual.points.length)return group;
+    const origin=point3(visual.points[0]);group.position.copy(origin);
+    const data=visual.points.flatMap(p=>point3(p).sub(origin).toArray());
+    if(visual.triangles.length)group.add(noPick(new Mesh(geometry(data).setIndex([...visual.triangles]),
+      new MeshBasicMaterial({color,side:DoubleSide,transparent:true,opacity:0.45,depthWrite:false}))));
+    if(visual.edges.length)group.add(noPick(new LineSegments(geometry(data).setIndex([...visual.edges]),new LineBasicMaterial({color}))));
   }else if(visual.kind==="topology"){
     // Batch by source member and keep the high-precision world anchor. The
     // face patch is the native trimmed-face display, not an authoring Mesh.
