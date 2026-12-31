@@ -173,3 +173,45 @@ fn compact_large_blueprint_previews_and_bakes_without_artificial_byte_limit() {
     assert_eq!(read["result"]["views"].as_array().unwrap().len(),1);
     assert_eq!(read["result"]["undoDepth"],1);
 }
+
+#[test]
+fn native_array_above_256_host_bake_is_one_edit_and_invalid_schedule_is_atomic() {
+    let graph = |step: f64| json!({
+        "version":"1","name":"Native array stations","description":"",
+        "nodes":[node("box","solid.box",json!({})),node("array","transform.linear_array",json!({
+            "count":pin("Int",json!(257)),
+            "step":pin("Vec3",json!({"x":step,"y":0.,"z":0.}))
+        }))],
+        "wires":[wire(("box","geometry"),("array","geometry"))]
+    });
+    let outputs: Vec<_> = (0..257).map(|i| json!({
+        "node":"array","port":"geometry","item":i,"body":format!("array-member-{i}")
+    })).collect();
+    let doc = "native-array";
+    let mut host = KernelDocumentRegistryV2::default();
+    assert_eq!(call(&mut host,doc,"open",json!({}))["ok"],true);
+    let checkpoint = |host: &mut KernelDocumentRegistryV2, revision| {
+        call(host,doc,"checkpoint",json!({"expectedRevision":revision}))["result"]["archive"].clone()
+    };
+    let before = checkpoint(&mut host,0);
+    let bake = |host: &mut KernelDocumentRegistryV2, step| {
+        call(host,doc,"bake_blueprint_exact",json!({
+            "expectedRevision":0,"blueprint":{"graph":graph(step),"outputs":outputs}
+        }))
+    };
+    assert_eq!(bake(&mut host,0.)["error"]["code"],"blueprintRejected");
+    assert_eq!(checkpoint(&mut host,0),before);
+    let r = bake(&mut host,4.2);
+    assert_eq!(r["ok"],true,"{r}");
+    assert_eq!(r["revision"],1);
+    let read = |host: &mut KernelDocumentRegistryV2, revision| {
+        call(host,doc,"read",json!({"expectedRevision":revision,"chordTolerance":0.01}))["result"].clone()
+    };
+    let after = read(&mut host,1);
+    assert_eq!(after["undoDepth"],1);
+    assert_eq!(after["views"].as_array().unwrap().len(),257);
+    assert_eq!(call(&mut host,doc,"execute",json!({"expectedRevision":1,"command":{"type":"undo"}}))["revision"],2);
+    assert_eq!(read(&mut host,2)["views"],json!([]));
+    assert_eq!(call(&mut host,doc,"execute",json!({"expectedRevision":2,"command":{"type":"redo"}}))["revision"],3);
+    assert_eq!(read(&mut host,3)["views"],after["views"]);
+}

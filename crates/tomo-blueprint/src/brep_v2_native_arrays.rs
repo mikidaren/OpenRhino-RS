@@ -2,7 +2,8 @@
 use super::*;
 use tomo_nurbs::brep::v2::command::EntityIdV2;
 use tomo_nurbs::brep::v2::session::session_batch_types::{
-    BatchArrayPatternV2, BatchDestinationV2, BatchTargetV2,
+    BatchArrayPatternV2, BatchDestinationV2, BatchTargetV2, MAX_BATCH_OUTPUTS,
+    MAX_BATCH_TARGETS, MAX_BATCH_WORK,
 };
 
 pub(super) struct Produced {
@@ -15,8 +16,8 @@ pub(super) fn source(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produce
     let mut bodies = Vec::new();
     let mut branches = None;
     if let Some(matched) = matched {
-        if matched.len() > 256 {
-            return Err(bad(&n.id, "native geometry input exceeds 256 bodies"));
+        if matched.len() > MAX_EXACT_BLUEPRINT_BODIES {
+            return Err(bad(&n.id, "native geometry input exceeds document import capacity"));
         }
         branches = matched.tree_branches();
         for i in 0..matched.len() {
@@ -33,15 +34,22 @@ fn count(r: &mut Resolution<'_>, n: &NodeInstance, pin: &str) -> Result<usize> {
     r.input(n, pin, PinType::Int)?
         .as_i64()
         .and_then(|v| usize::try_from(v).ok())
-        .filter(|&v| (1..=256).contains(&v))
-        .ok_or_else(|| bad(&n.id, format!("{pin} must be a positive count up to 256")))
+        .filter(|&v| v > 0)
+        .ok_or_else(|| bad(&n.id, format!("{pin} must be a positive count")))
 }
 
 fn checked_size(n: &NodeInstance, source: usize, stations: usize) -> Result<usize> {
     source
         .checked_mul(stations)
-        .filter(|&v| v <= 256)
-        .ok_or_else(|| bad(&n.id, "native array exceeds 256 bodies"))
+        .filter(|&v| v <= MAX_EXACT_BLUEPRINT_BODIES)
+        .ok_or_else(|| bad(&n.id, "native array exceeds document import capacity"))
+}
+
+fn check_station_schedule(n: &NodeInstance, stations: usize) -> Result<()> {
+    if stations.saturating_sub(1) > MAX_BATCH_OUTPUTS {
+        return Err(bad(&n.id, "array requires more stations than one native station schedule"));
+    }
+    Ok(())
 }
 
 fn repeated_branches(
@@ -169,6 +177,7 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
     let (stations, pattern) = match n.kind.as_str() {
         "transform.linear_array" => {
             let stations = count(r, n, "count")?;
+            check_station_schedule(n, stations)?;
             let step = r.point(n, "step")?;
             (
                 stations,
@@ -180,6 +189,7 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
         }
         "transform.polar_array" => {
             let stations = count(r, n, "count")?;
+            check_station_schedule(n, stations)?;
             let total = r.finite_scalar(n, "total_angle_deg")?;
             let denom = if total.abs() >= 360. - 1e-9 {
                 stations
@@ -202,7 +212,9 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
                 count(r, n, "count_y")?,
                 count(r, n, "count_z")?,
             ];
-            let stations = counts.iter().product();
+            let stations = counts.iter().try_fold(1usize, |total, &count| total.checked_mul(count))
+                .ok_or_else(|| bad(&n.id, "rectangular station count overflow"))?;
+            check_station_schedule(n, stations)?;
             let steps = [
                 r.point(n, "step_x")?,
                 r.point(n, "step_y")?,
@@ -229,31 +241,68 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
     if total == 0 || stations == 1 {
         return Ok(Produced { bodies, branches });
     }
-    let mut session = KernelSessionV2::new("blueprint:array")?;
-    session.import_bodies_atomic_at(0, bodies.clone())?;
-    let targets = bodies
-        .iter()
-        .map(|body| BatchTargetV2::Entity {
-            id: EntityIdV2::from(&body.id),
-        })
-        .collect();
-    let output_ids: Vec<_> = (source_len..total)
-        .map(|i| EntityIdV2(format!("array:leaf:{i}")))
-        .collect();
-    let outputs = output_ids
-        .iter()
-        .map(|id| BatchDestinationV2::Entity {
-            entity_id: id.clone(),
-            object_id: None,
-        })
-        .collect();
-    session.execute(KernelCommandV2::ArrayBatch {
-        targets,
-        pattern,
-        outputs,
-    })?;
-    for id in output_ids {
-        bodies.push(session.body(&id)?.clone());
+    // A graph output is an ordered list, not a single kernel command.
+    // Partition the source targets, never the authored station schedule.
+    // This preserves native direct-linear rounding and polar angles against
+    // the original source at every station, including across target groups.
+    let copies = stations - 1;
+    let max_targets = MAX_BATCH_TARGETS.min(MAX_BATCH_OUTPUTS / copies);
+    let mut copied: Vec<Option<BrepBodyV2>> = Vec::new();
+    copied.try_reserve_exact(total - source_len)
+        .map_err(|_| bad(&n.id, "array output cannot be allocated"))?;
+    copied.resize_with(total - source_len, || None);
+    let mut start = 0;
+    while start < source_len {
+        let mut end = start;
+        let mut work = 0usize;
+        while end < source_len && end - start < max_targets {
+            let body = &bodies[end];
+            // Native mixed-batch work counts body-qualified topology IDs;
+            // valid bodies have one unique ID per row of each topology type.
+            // The native command still validates every target and enforces
+            // its own work budget independently.
+            let source_work = [1, body.shells.len(), body.faces.len(), body.loops.len(),
+                body.coedges.len(), body.edges.len(), body.vertices.len()]
+                .into_iter().try_fold(0usize, |sum, count| sum.checked_add(count))
+                .and_then(|count| count.checked_mul(copies))
+                .ok_or_else(|| bad(&n.id, "native array work overflow"))?;
+            let next = work.checked_add(source_work)
+                .ok_or_else(|| bad(&n.id, "native array work overflow"))?;
+            if next > MAX_BATCH_WORK {
+                break;
+            }
+            work = next;
+            end += 1;
+        }
+        if start == end {
+            return Err(bad(&n.id, "one source exceeds native array work for the full station schedule"));
+        }
+        let mut session = KernelSessionV2::new("blueprint:array")?;
+        session.import_bodies_atomic_at(0, bodies[start..end].to_vec())?;
+        let targets = bodies[start..end].iter()
+            .map(|body| BatchTargetV2::Entity { id: EntityIdV2::from(&body.id) })
+            .collect();
+        let indices = (1..stations).flat_map(|station| {
+            (start..end).map(move |source| station * source_len + source)
+        });
+        let output_ids: Vec<_> = indices.clone()
+            .map(|i| EntityIdV2(format!("array:leaf:{i}")))
+            .collect();
+        let outputs = output_ids.iter().map(|id| BatchDestinationV2::Entity {
+            entity_id: id.clone(), object_id: None,
+        }).collect();
+        session.execute(KernelCommandV2::ArrayBatch {
+            targets,
+            pattern: pattern.clone(),
+            outputs,
+        })?;
+        for (index, id) in indices.zip(output_ids) {
+            copied[index - source_len] = Some(session.body(&id)?.clone());
+        }
+        start = end;
+    }
+    for body in copied {
+        bodies.push(body.ok_or_else(|| bad(&n.id, "native array omitted a station member"))?);
     }
     Ok(Produced { bodies, branches })
 }
@@ -293,4 +342,207 @@ pub(super) fn edit(
         }
         _ => return Err(bad(&n.id, "unknown native geometry edit")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Wire;
+
+    fn node(id: &str, kind: &str, params: &[(&str, PinValue)]) -> NodeInstance {
+        NodeInstance {
+            id: id.into(), kind: kind.into(), position: [0.; 2], label: None,
+            params: params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+        }
+    }
+
+    fn graph(sources: usize, stations: usize, step: Vec3) -> BlueprintGraph {
+        let link = |a: &str, b: &str| Wire {
+            id: format!("{a}/{b}"), from_node: a.into(), to_node: b.into(),
+            from_pin: "geometry".into(), to_pin: "geometry".into(),
+        };
+        BlueprintGraph {
+            version: "1".into(), name: "native-array-stations".into(), description: String::new(),
+            nodes: vec![
+                node("box", "solid.box", &[]),
+                node("sources", "transform.linear_array", &[
+                    ("count", PinValue::Int(sources as i64)),
+                    ("step", PinValue::Vec3(Vec3::new(0., 6., 0.))),
+                ]),
+                node("array", "transform.linear_array", &[
+                    ("count", PinValue::Int(stations as i64)), ("step", PinValue::Vec3(step)),
+                ]),
+            ],
+            wires: vec![link("box", "sources"), link("sources", "array")],
+        }
+    }
+
+    // An independent native call with explicit global station-major IDs.
+    // Different target partition boundaries must not change any exact body.
+    fn reference_group(
+        bodies: &[BrepBodyV2], stations: usize, pattern: BatchArrayPatternV2,
+        start: usize, end: usize,
+    ) -> Vec<(usize, BrepBodyV2)> {
+        let mut s = KernelSessionV2::new("reference").unwrap();
+        s.import_bodies_atomic_at(0, bodies[start..end].to_vec()).unwrap();
+        let targets = bodies[start..end].iter().map(|body| BatchTargetV2::Entity {
+            id: EntityIdV2::from(&body.id),
+        }).collect();
+        let ids: Vec<_> = (1..stations).flat_map(|station|
+            (start..end).map(move |source| station * bodies.len() + source)
+        ).map(|i| (i, EntityIdV2(format!("array:leaf:{i}")))).collect();
+        let outputs = ids.iter().map(|(_, id)| BatchDestinationV2::Entity {
+            entity_id: id.clone(), object_id: None,
+        }).collect();
+        s.execute(KernelCommandV2::ArrayBatch {
+            targets, pattern, outputs,
+        }).unwrap();
+        ids.into_iter().map(|(i, id)| (i, s.body(&id).unwrap().clone())).collect()
+    }
+
+    #[test]
+    fn exact_native_array_above_256_matches_full_station_schedule() {
+        let step = Vec3::new(4.2, 0.15, 0.23);
+        for (sources, stations, reference_chunk) in [(1,257,1), (1,1000,1), (2,257,1), (257,2,129)] {
+            let g = graph(sources, stations, step);
+            let mut r = resolution(&g).unwrap();
+            let original = source(&mut r, &g.nodes[2]).unwrap().bodies;
+            let actual = array(&mut r, &g.nodes[2]).unwrap().bodies;
+            assert_eq!(actual.len(), sources * stations);
+            assert_eq!(&actual[..sources], &original);
+            for start in (0..sources).step_by(reference_chunk) {
+                let end = (start + reference_chunk).min(sources);
+                let pattern = BatchArrayPatternV2::Linear {
+                    world_step: step, copies: (stations - 1) as u32,
+                };
+                for (i, expected) in reference_group(&original, stations, pattern, start, end) {
+                    assert_eq!(actual[i], expected, "station/source index {i}");
+                }
+            }
+            let p = evaluate_exact_preview_batch(&g, &[ExactOutputPin {
+                node: "array".into(), port: "geometry".into(), body: BodyId("preview".into()),
+            }]).unwrap();
+            assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+            assert_eq!(p.bodies.len(), actual.len());
+            assert_eq!(p.groups[0].members.len(), actual.len());
+            for (i, mut expected) in actual.into_iter().enumerate() {
+                expected.id = p.groups[0].members[i].clone();
+                assert_eq!(p.bodies[i], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn exact_native_array_large_polar_and_rectangular_keep_station_order() {
+        let mut polar = graph(2, 257, Vec3::zero());
+        let pivot = Vec3::new(10., 0., 0.);
+        let axis = Vec3::new(0., 0., 1.);
+        polar.nodes[2] = node("array", "transform.polar_array", &[
+            ("count", PinValue::Int(257)), ("center", PinValue::Vec3(pivot)),
+            ("axis", PinValue::Vec3(axis)), ("total_angle_deg", PinValue::Float(360.)),
+        ]);
+        let mut grid = graph(2, 272, Vec3::zero());
+        grid.nodes[2] = node("array", "transform.rectangular_array", &[
+            ("count_x", PinValue::Int(17)), ("count_y", PinValue::Int(16)),
+            ("count_z", PinValue::Int(1)),
+            ("step_x", PinValue::Vec3(Vec3::new(4.2, 0., 0.))),
+            ("step_y", PinValue::Vec3(Vec3::new(0., 6.15, 0.))),
+        ]);
+        let offsets: Vec<_> = (0..16).flat_map(|y| (0..17).map(move |x|
+            Vec3::new(4.2 * x as f64, 6.15 * y as f64, 0.))).skip(1).collect();
+        for (g, stations, pattern) in [
+            (polar, 257, BatchArrayPatternV2::PolarAngle {
+                world_pivot: pivot, world_axis: axis,
+                radians_step: (360.0_f64/257.).to_radians(), copies: 256,
+            }),
+            (grid, 272, BatchArrayPatternV2::Translations { world_displacements: offsets }),
+        ] {
+            let mut r = resolution(&g).unwrap();
+            let original = source(&mut r, &g.nodes[2]).unwrap().bodies;
+            let actual = array(&mut r, &g.nodes[2]).unwrap().bodies;
+            assert_eq!(&actual[..2], &original);
+            assert_eq!(actual.len(), 2 * stations);
+            for (i, expected) in reference_group(&original, stations, pattern, 0, 2) {
+                assert_eq!(actual[i], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn exact_native_array_shared_capacity_keeps_tree_branches_and_array2d_aliases() {
+        let mut g = graph(1, 129, Vec3::new(4.2, 0., 0.));
+        g.nodes[0] = node("box", "tree.sphere", &[
+            ("centers", PinValue::Vec3Tree(vec![
+                TreeBranch {path: vec![2], items: vec![Vec3::zero(), Vec3::new(0., 10., 0.)]},
+                TreeBranch {path: vec![7], items: vec![]},
+            ])),
+        ]);
+        let p = evaluate_exact_preview_batch(&g, &[ExactOutputPin {
+            node: "array".into(), port: "geometry".into(), body: BodyId("tree".into()),
+        }]).unwrap();
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        assert_eq!(p.bodies.len(), 258);
+        let branches = p.groups[0].branches.as_ref().unwrap();
+        for station in 0..129 {
+            assert_eq!(branches[2*station].path, vec![station as i32, 0, 2]);
+            assert_eq!(branches[2*station].start, 2*station);
+            assert_eq!(branches[2*station].count, 2);
+            assert_eq!(branches[2*station+1].path, vec![station as i32, 0, 7]);
+            assert_eq!(branches[2*station+1].start, 2*station+2);
+            assert_eq!(branches[2*station+1].count, 0);
+        }
+
+        let mut copy = graph(1, 1, Vec3::zero());
+        let offsets: Vec<_> = (0..300).map(|i| Vec3::new(i as f64*3.5, 0., 0.)).collect();
+        copy.nodes[2] = node("array", "list.copy_to_points", &[
+            ("points", PinValue::Vec3List(offsets.clone())),
+        ]);
+        let mut r = resolution(&copy).unwrap();
+        let original = source(&mut r, &copy.nodes[2]).unwrap().bodies;
+        let actual = array(&mut r, &copy.nodes[2]).unwrap().bodies;
+        assert_eq!(actual.len(), 300);
+        for (body, offset) in actual.iter().zip(offsets) {
+            assert_eq!(*body, original[0].moved_in_world(offset).unwrap());
+        }
+
+        let mut g = graph(1,1,Vec3::zero());
+        g.nodes[2] = node("array", "list.array_2d", &[
+            ("count_x", PinValue::Int(17)), ("count_y", PinValue::Int(16)),
+            ("merge", PinValue::Bool(true)),
+        ]);
+        let p = evaluate_exact_preview_batch(&g, &[
+            ExactOutputPin {node: "array".into(), port: "list".into(), body: BodyId("list".into())},
+            ExactOutputPin {node: "array".into(), port: "geometry".into(), body: BodyId("alias".into())},
+        ]).unwrap();
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        assert_eq!(p.bodies.len(), 272);
+        assert_eq!(p.groups[0].members.len(), 272);
+        assert_eq!(p.groups[1].alias_of, Some(BodyId("list".into())));
+    }
+
+    #[test]
+    fn exact_native_array_preserves_no_copy_and_atomic_bake() {
+        let g = graph(2, 1, Vec3::zero());
+        let mut r = resolution(&g).unwrap();
+        let original = source(&mut r, &g.nodes[2]).unwrap().bodies;
+        assert_eq!(array(&mut r, &g.nodes[2]).unwrap().bodies, original);
+
+        let g = graph(2, 257, Vec3::new(4.2, 0.15, 0.23));
+        let ids: Vec<_> = (0..514).map(|i| BodyId(format!("bake:{i}"))).collect();
+        let pins: Vec<_> = ids.iter().enumerate().map(|(i, id)| ExactBakePin {
+            node: "array", port: "geometry", body: id, item: Some(i),
+        }).collect();
+        let out = evaluate_exact_bake_pins(&g, &pins).unwrap();
+        let mut doc = KernelSessionV2::new("array-bake").unwrap();
+        doc.import_bodies_atomic_at(0, out.clone()).unwrap();
+        assert_eq!(doc.entities().count(), 514);
+        for b in &out { assert_eq!(doc.body(&EntityIdV2::from(&b.id)).unwrap(), b); }
+        doc.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(doc.entities().count(), 0);
+        doc.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(doc.entities().count(), 514);
+        let invalid = graph(2, 257, Vec3::zero());
+        assert!(evaluate_exact_bake_pins(&invalid, &pins).is_err());
+        assert_eq!(doc.entities().count(), 514);
+    }
 }
