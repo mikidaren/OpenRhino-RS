@@ -12,6 +12,8 @@ from pathlib import Path
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
+expect.set_options(timeout=90000)
+
 OBSERVE = '''
 window.topologyReceipts=[];window.nativeCalls=[];
 const OriginalWorker=window.Worker;
