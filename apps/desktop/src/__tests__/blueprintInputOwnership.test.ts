@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { replayCurveFlow } from "./fixtures/nativeCurveFlowReplay";
 import { fv, iv, vecPin } from "../core/blueprint/catalog";
 import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
 import { exactBlueprintPreviewRequestV2 } from "../core/blueprint/exactBlueprintPreviewV2";
@@ -56,10 +57,11 @@ it("reports an incompatible Move → Extrude without publishing fake geometry", 
     node("box","solid.box"), node("move","transform.move",{offset:vecPin(2,0,0)}), node("wall","solid.extrude"),
   ],[wire("source","box","geometry","move","geometry"),wire("bad-edge","move","geometry","wall","curve")]);
   const message="Blueprint node wall: curve expects the curve output";
-  const exact=exactFailure(message,sent=>expect(sent.wires).toContainEqual(source.wires[1]));
-  expect(await exact(reopen(source))).toMatchObject({
-    meshes:[],curves:[],exactBlueprint:{complete:false,pins:[]},diagnostics:[{severity:"error",message}],
+  const replay=replayCurveFlow("ownership-box-move");
+  expect(await replay.evaluate(reopen(source))).toMatchObject({
+    meshes:[],curves:[],exactBlueprint:{complete:true,pins:[{node:"wall",port:"geometry",status:"failed"}]},diagnostics:[{node_id:"wall",severity:"error",message}],
   });
+  expect(replay.attempts()).toBe(1);
 });
 it("round-trips shadowed scalar wires and execution wires without converting either into a different field assignment",async()=>{
   const source=listProject([a]);
