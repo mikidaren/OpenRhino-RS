@@ -6,7 +6,7 @@ import { blueprintCategoryLabel, readableTitleForKind, type BlueprintLanguage } 
 
 const PIN_TYPES_ZH: Record<PinType, string> = {
   Exec: "执行信号", Float: "数值", Int: "整数", Bool: "布尔值", String: "文本",
-  Vec3: "三维点或向量", Plane: "平面", Interval: "区间", Curve: "曲线", Geometry: "几何", Brep:"原生边界表示",
+  Vec3: "三维点或向量", Plane: "平面", Interval: "区间", Curve: "曲线", Geometry: "几何", Brep:"原生边界表示", BrepList:"原生边界表示列表", NurbsCurve:"原生 NURBS 曲线数据", NurbsSurface:"原生 NURBS 曲面数据",
   FloatList: "数值列表", BoolList: "布尔列表", CurveList: "曲线列表",
   GeometryList: "几何列表", Vec3List: "三维点或向量列表", FloatTree: "数值树",
   BoolTree: "布尔树", Vec3Tree: "三维点或向量树", PhysicsGoals: "物理目标列表", EdgeRefs:"原生边引用", FaceRefs:"原生面引用", VertexRefs:"原生顶点引用",
@@ -221,6 +221,11 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
 };
 
 export function blueprintPinLabel(pin: PinDef, language: BlueprintLanguage, kind?: string) {
+  if (pin.pin_type === "NurbsCurve") return language === "zh-CN" ? "原生 NURBS 曲线数据" : "Native NURBS curve data";
+  if (pin.pin_type === "NurbsSurface") return language === "zh-CN" ? "原生 NURBS 曲面数据" : "Native NURBS surface data";
+  if (pin.id === "frames_brep") return language === "zh-CN" ? "原生框架组" : "Native frames";
+  if (pin.id === "glass_brep") return language === "zh-CN" ? "原生玻璃组" : "Native glass";
+  if (pin.pin_type === "Brep" && pin.id === "brep") return language === "zh-CN" ? "原生边界表示" : "Native B-Rep";
   if (kind?.startsWith("physics.") && pin.id === "faces") return language === "zh-CN" ? "面索引树（零基）" : "Face index tree (zero-based)";
   if (kind === "vector.display" && pin.id === "base") return language === "zh-CN" ? "基点列表" : pin.name;
   if (kind === "solid.truncated_pyramid") {
@@ -305,7 +310,7 @@ export function blueprintPinHelp(pin: PinDef, language: BlueprintLanguage, conne
       { label: zh ? "连接" : "Wire", value: connected ? (zh ? "已连接" : "Connected") : (zh ? "未连接" : "Not connected") },
       ...(input && stored !== null ? [{ label: zh ? "预设值" : "Default", value: stored }] : []),
     ],
-    steps: [input
+    steps: (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
       ? (zh ? "从兼容的输出端口拉线到此处。" : "Drag a wire from a compatible output to this port.")
       : (zh ? "从此端口拉线到兼容的输入。" : "Drag a wire from this port to a compatible input.")],
   };

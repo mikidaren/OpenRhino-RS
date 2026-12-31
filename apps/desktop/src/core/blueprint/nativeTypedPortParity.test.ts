@@ -1,0 +1,72 @@
+import {describe, expect, it} from "vitest";
+import {buildCatalog} from "./catalog";
+import {pinsCompatibleForWire} from "../../components/BlueprintCanvas";
+import {blueprintPinTypeLabel,blueprintPinHelp} from "./blueprintComponentHelp";
+import {exactBlueprintPreviewRequestV2} from "./exactBlueprintPreviewV2";
+import {sameExactBlueprintOutput} from "./exactBlueprintOutputPins";
+import {prepareExactBlueprintBakeV2,resolveExactBlueprintBakeSelectionV2} from "./exactBlueprintBakeV2";
+import type {PinType} from "../../types/blueprint";
+
+const catalog=buildCatalog();
+const spec=(kind:string)=>catalog.find(n=>n.kind===kind)!;
+const ep=(nodeKind:string,pinId:string,pinType:string)=>({nodeKind,pinId,pinType:pinType as PinType});
+const bodyPorts=(kind:string)=>spec(kind).outputs.filter(p=>["Brep","BrepList","Geometry"].includes(p.pin_type)).map(p=>p.id);
+describe("native typed ports available in Web and Tauri",()=>{
+  it("exposes the actual two independent Diagrid native groups and typed sink while preserving old aliases",()=>{
+    expect(spec("panel.diagrid_brep").inputs.find(p=>p.id==="brep")).toMatchObject({pin_type:"Brep",default_value:null});
+    expect(spec("panel.diagrid_brep").outputs.map(p=>[p.id,p.pin_type])).toEqual([["frames_brep","BrepList"],["glass_brep","BrepList"],["frames","Geometry"],["glass","Geometry"]]);
+    expect(spec("output.nurbs_brep").inputs.find(p=>p.id==="brep")).toMatchObject({pin_type:"Brep",default_value:null});
+    for(const kind of ["nurbs.loft","nurbs.sweep1","nurbs.sweep2","nurbs.sphere","nurbs.revolve","nurbs.planar_trimmed"]){
+      expect(spec(kind).outputs.find(p=>p.id==="brep")).toMatchObject({pin_type:"Brep",default_value:null});
+    }
+  });
+  it("wires the certified ordered Diagrid BrepList to a native Brep sink and native Brep to transform, but refuses arbitrary raw geometry",()=>{
+    const sink=ep("output.nurbs_brep","brep","Brep");
+    for(const p of ["frames_brep","glass_brep"]){
+      expect(pinsCompatibleForWire(ep("panel.diagrid_brep",p,"BrepList"),sink)).toBe(true);
+    }
+    expect(pinsCompatibleForWire(ep("nurbs.revolve","brep","Brep"),ep("panel.diagrid_brep","brep","Brep"))).toBe(true);
+    expect(pinsCompatibleForWire(ep("nurbs.loft","brep","Brep"),ep("transform.move","geometry","Geometry"))).toBe(true);
+    expect(pinsCompatibleForWire(ep("nurbs.loft","geometry","Geometry"),sink)).toBe(true);
+    expect(pinsCompatibleForWire(ep("unknown.mesh","geometry","Geometry"),sink)).toBe(false);
+    expect(pinsCompatibleForWire(ep("unknown.group","items","BrepList"),sink)).toBe(false);
+    expect(pinsCompatibleForWire(ep("panel.diagrid_brep","frames_brep","BrepList"),ep("transform.move","geometry","Geometry"))).toBe(false);
+  });
+  it("renders type-specific, bilingual opaque native pin labels instead of inherited geometry labels",()=>{
+    for(const t of ["BrepList","NurbsCurve","NurbsSurface"] as PinType[]){
+      expect(blueprintPinTypeLabel(t,true)).toMatch(/\p{Script=Han}/u);
+      expect(blueprintPinTypeLabel(t,false)).toBe(t);
+    }
+    expect(blueprintPinHelp(spec("panel.diagrid_brep").outputs.find(p=>p.id==="frames_brep")!,"zh-CN",false,"panel.diagrid_brep").title).toMatch(/\p{Script=Han}/u);
+  });
+  it("requests certified solid/surface output aliases only once, but never collapses independent Diagrid frame and glass groups",()=>{
+    const kindList=["nurbs.loft","nurbs.sweep1","nurbs.sweep2","nurbs.sphere"];
+    for(const kind of kindList){
+      expect(sameExactBlueprintOutput(kind,"brep","geometry")).toBe(true);
+      const g={nodes:[{id:"n",kind}],wires:[]};
+      const p=exactBlueprintPreviewRequestV2(g,()=>["geometry","brep"],.001);
+      expect(p.ok&&p.value.outputs).toHaveLength(1);
+    }
+    const g={nodes:[{id:"diagrid",kind:"panel.diagrid_brep"}],wires:[]};
+    const p=exactBlueprintPreviewRequestV2(g,bodyPorts,.001);
+    expect(p.ok&&p.value.outputs.map(x=>x.port)).toEqual(["frames_brep","glass_brep"]);
+    expect(sameExactBlueprintOutput("panel.diagrid_brep","frames_brep","glass_brep")).toBe(false);
+  });
+
+  it("routes ordinary native Bake once for same-body aliases, and retains distinct physical Diagrid sinks",()=>{
+    const graph={nodes:[{id:"sweep",kind:"nurbs.sweep1"},{id:"frames",kind:"output.nurbs_brep"},{id:"glass",kind:"output.nurbs_brep"},{id:"diagrid",kind:"panel.diagrid_brep"}],
+      wires:[{from_node:"diagrid",from_pin:"frames_brep",to_node:"frames",to_pin:"brep"},{from_node:"diagrid",from_pin:"glass_brep",to_node:"glass",to_pin:"brep"}]};
+    const evaluate=exactBlueprintPreviewRequestV2(graph,bodyPorts,.001);
+    expect(evaluate.ok&&evaluate.value.outputs.map(p=>[p.node,p.port])).toEqual([["sweep","geometry"],["diagrid","frames_brep"],["diagrid","glass_brep"]]);
+    const pins=[{node:"sweep",port:"geometry",status:"ready" as const},{node:"diagrid",port:"frames_brep",status:"ready" as const,memberCount:36},{node:"diagrid",port:"glass_brep",status:"ready" as const,memberCount:14}];
+    const rendered={graph,evaluationRevision:1,complete:true,pins};
+    const selected=resolveExactBlueprintBakeSelectionV2(graph,pins,["frames","glass"]);
+    expect(selected).toEqual({kind:"pins",pins:[{node:"diagrid",port:"frames_brep"},{node:"diagrid",port:"glass_brep"}]});
+    const all=prepareExactBlueprintBakeV2(rendered,rendered,{kind:"all"},{documentId:"doc",revision:0},(node,port,item)=>[node,port,item??"one"].join(":"));
+    expect(all.kind==="ready"&&all.request.outputs).toHaveLength(51);
+    if(all.kind!=="ready") throw Error("not ready");
+    expect(all.request.outputs.filter(p=>p.node==="sweep")).toHaveLength(1);
+    expect(all.request.outputs.filter(p=>p.port==="frames_brep")).toHaveLength(36);
+    expect(all.request.outputs.filter(p=>p.port==="glass_brep")).toHaveLength(14);
+  });
+});

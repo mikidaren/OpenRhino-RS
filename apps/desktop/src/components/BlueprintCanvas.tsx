@@ -2,6 +2,7 @@ import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
 import { BlueprintHelpOverlay, blueprintHelpTrigger } from "./BlueprintHelpOverlay";
+import { nativeTypedPortsCompatible } from "../core/blueprint/nativeTypedPorts";
 import { isNativeCurveCollectionKind, isNativeCurveTransformKind, supportedBlueprintVisualPorts } from "../core/blueprint/blueprintVisualPorts";
 import { blueprintPinLabel, blueprintPinTypeLabel } from "../core/blueprint/blueprintComponentHelp";
 import { stopViewportToolKeys } from "./stopViewportToolKeys";
@@ -157,7 +158,10 @@ const PIN_COLORS: Record<PinType, string> = {
   Interval: "#e0a558",
   Curve: "#3dc1f5",
   Geometry: "#ff8c38",
-  Brep: "#ff8c38",
+  Brep: "#e97936",
+  BrepList: "#ffb078",
+  NurbsCurve: "#52b9c9",
+  NurbsSurface: "#d99d70",
   FloatList: "#b388ff",
   BoolList: "#77d59e",
   CurveList: "#b388ff",
@@ -171,7 +175,7 @@ const PIN_COLORS: Record<PinType, string> = {
 };
 
 // Payload styling only. List-valued inputs still take a single incoming wire.
-const LIST_TYPES: PinType[] = ["FloatList", "BoolList", "CurveList", "GeometryList", "Vec3List"];
+const LIST_TYPES: PinType[] = ["FloatList", "BoolList", "CurveList", "GeometryList", "Vec3List", "BrepList"];
 
 /* ------------------------------------------------------------------ */
 /* P-3.5B: Grasshopper ribbon + quick search + preview helpers          */
@@ -735,6 +739,7 @@ export interface WirePinEndpoint {
  * changing the compatibility of generic pins. */
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
   if (pinsCompatible(a.pinType, b.pinType)) return true;
+  if (nativeTypedPortsCompatible(a,b) || nativeTypedPortsCompatible(b,a)) return true;
   const topologyBody = (input:WirePinEndpoint,source:WirePinEndpoint) =>
     input.pinType === "Geometry" && input.pinId === "geometry" && source.pinType === "Brep" &&
     (input.nodeKind === "brep.deconstruct_topology" || input.nodeKind === "solid.fillet_edges_exact" ||
