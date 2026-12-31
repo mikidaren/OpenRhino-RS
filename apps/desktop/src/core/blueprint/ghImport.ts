@@ -983,6 +983,19 @@ function hasPlaneParam(obj: GhObjectInfo): boolean {
 /* ------------------------------------------------------------------ */
 
 function sliderKindFor(obj: GhObjectInfo): string {
+  if (obj.componentGuid.toLowerCase() === GH_SLIDER_GUID) {
+    const container = ghArchiveEntries(obj.element).find(child => ghArchiveLabel(child) === "container");
+    const slider = container && ghArchiveEntries(container).find(child => ghArchiveLabel(child) === "slider");
+    const interval = slider && ghArchiveEntries(slider).find(item =>
+      item.tag.toLowerCase() === "item" && ghArchiveLabel(item) === "interval");
+    // GH_IO names the serialized accuracy Interval, not SliderType.
+    // Do not infer Odd/Even quantization from the stored value.
+    if (interval) {
+      const accuracy = textContent(interval).trim();
+      if (accuracy === "1") return "input.int_slider";
+      if (accuracy === "0") return "input.float_slider";
+    }
+  }
   const typeText = [
     getNamedValue(obj.lookup, ["SliderType", "SliderClass", "Type"]),
     obj.typeName,
