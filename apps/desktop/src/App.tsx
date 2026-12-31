@@ -947,7 +947,7 @@ export default function App() {
   },[syncNativeSubDSelection]);
   const clearLegacySelection=useClearLegacySelectionV2(clearLegacySubObjects,selectedMeshIdsRef,selectedCurveIdsRef,setSelectedMeshIds,setSelectedCurveIds);
   const exactBlockFromView=useRef<ReturnType<typeof useExactPointToolsV2>["exactOrganization"]["startBlockEdit"]>();
-  const {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,readLastPublishedIds,armExactSelectionRetention,
+  const {openingPreview,exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview, clearExactSelectionV2,readLastPublishedIds,armExactSelectionRetention,
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2,
     solidTool, solidCancelRef,selectedExactGroup,exactGroupEdit,exactDrawingOccurrencesV2,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
@@ -5367,6 +5367,7 @@ export default function App() {
   return (
     <div className={rhinoChrome ? "app" : "app app--sketchup-chrome"} style={{ "--tomo-ui-scale": uiScale, ...dockWidths.style } as CSSProperties}>
       {textEditor.dialog}
+      {openingPreview}
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
       {interactionProfile !== "sketchup" && ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
       <WorkspaceMenu

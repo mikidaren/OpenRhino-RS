@@ -1,3 +1,4 @@
+import {useOpeningNativeDisplayPreviewV2} from "./useOpeningNativeDisplayPreviewV2";
 import {isNativeSubdCommandV2} from "./exactSubdToolV2";
 import {createExactControlEditToolV2} from "./exactControlEditToolV2";
 import {readNativeControlLatticeV2} from "./kernelControlLatticeV2";
@@ -160,7 +161,8 @@ export function detachedOwnershipV2<T>(array:T|undefined,other:boolean,pair:T|un
 export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef, hiddenMeshIdsRef,
   lockedMeshIdsRef, deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,readPointSession,setPointSession,exactBlockFromView}: Ports) {
   const kernelDocumentSession = documentStore.session;
-  const exactV2 = useMemo(() => createExactAppSessionV2(documentStore, isTauri), [documentStore, isTauri]);
+  const opening=useOpeningNativeDisplayPreviewV2(rhinoOptionsRef.current.appearance.language);
+  const exactV2 = useMemo(() => createExactAppSessionV2(documentStore,isTauri,undefined,undefined,opening.presenter), [documentStore,isTauri,opening.presenter]);
   const readV2=useSyncExternalStore(documentStore.subscribe,documentStore.getKernelReadProjectionV2);
   const bodyBindingV2=useMemo(()=>readV2?bindKernelViewportV2(readV2,exactV2.current):undefined,[readV2,exactV2]);
   const lineStartGate=useMemo(createExactLineStartGateV2,[]);
@@ -880,7 +882,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   }); // includes hidden, locked, changed plane and revoked selections on committed host renders
   useEffect(()=>exactPicks.subscribe(()=>{if(pair.stale())ordered.cancel(false);}),[exactPicks,pair,ordered]);
   const detachedView=owners.visible;
-  return {exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,armExactSelectionRetention:selectionRetention.arm,
+  return {openingPreview:opening.dialog,exactV2, exactSurface, readV2, lineStartGate, primitiveGate, exactPicks, paintBoxPreview,armExactSelectionRetention:selectionRetention.arm,
     clearExactSelectionV2, readLastPublishedIds:exactV2.lastPublishedIds, inspectExactMass, featurePicker, exactCurveEdit:curveTools, viewV2,
     onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2, selectedExactGroup,exactGroupEdit,exactDrawingOccurrencesV2,exitExactGroup,solidTool, solidCancelRef,
     arrayPreview:{...arrayPreview,view:detachedView},unionPreview};

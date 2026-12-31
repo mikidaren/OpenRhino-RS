@@ -1,3 +1,4 @@
+import {runNativeDisplayOpenV2,type NativeOpeningPreviewV2} from "./nativeDisplayOpenV2";
 import {readKernelSessionReplyV2,type KernelSessionReplyInputV2} from "../api/kernelSessionReplyV2";
 import {decodeIfcProjectSources,verifyIfcProjectSources,type IfcProjectSource,type CertifiedIfcSource} from "../bim/projectSources";
 import {findNativeLayerV2} from "./exactLayerCreationV2";
@@ -31,7 +32,7 @@ export type DecodedKernelSessionProjectV2=Readonly<{kind:"session";archive:Check
 export type KernelSessionProjectSourceV2=string|DecodedKernelSessionProjectV2;
 type Decoded = {kind:"legacy"} | {kind:"error"; message:string} | DecodedKernelSessionProjectV2;
 const admittedProjects=new WeakSet<DecodedKernelSessionProjectV2>();
-type ColdOpenOptions = Readonly<{documentId:string; chordTolerance:number; current:()=>boolean}>;
+type ColdOpenOptions = Readonly<{documentId:string; chordTolerance:number; current:()=>boolean; openingPreview?:NativeOpeningPreviewV2}>;
 export type ColdKernelOpenV2 = KernelReadLeaseV2 & Readonly<{
   token: object;
   projectMetadata: Tomo3DProjectFile;
@@ -278,7 +279,7 @@ export async function stageManagedKernelV2(projectId:string,port:Port,options:Co
     return decodeIfcProjectSources(JSON.parse(result.ifcSourcesJson),result.revision);
   });
 }
-async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpenOptions,revision:number,
+async function finishStage(port:Port,{documentId,chordTolerance,current,openingPreview}:ColdOpenOptions,revision:number,
     readMetadata:()=>Tomo3DProjectFile,pendingNativeLayer?:string,attachments?:readonly IfcProjectSource[],readAttachments?:()=>readonly IfcProjectSource[]|undefined):Promise<ColdKernelOpenV2> {
   const lease={documentId,revision};
   let retirement:Promise<void>|undefined;
@@ -289,9 +290,13 @@ async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpe
   try {
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
     let projectMetadata=readMetadata();
-    const snapshot=await request(port,{op:"read",documentId,expectedRevision:revision,chordTolerance});
+    let projection=openingPreview&&await runNativeDisplayOpenV2(port,lease,chordTolerance,stillCurrent,projectMetadata,openingPreview);
     if (!stillCurrent()) throw Error("Rust project open was superseded.");
-    const projection=projectKernelReadReplyV2(snapshot.raw,lease);
+    if(!projection){
+      const snapshot=await request(port,{op:"read",documentId,expectedRevision:revision,chordTolerance});
+      if(!stillCurrent())throw Error("Rust project open was superseded.");
+      projection=projectKernelReadReplyV2(snapshot.raw,lease);
+    }
     if (!projection) throw Error("Invalid Rust read receipt for the staged project.");
     const nativeActiveLayerId=pendingNativeLayer===undefined?undefined:resolveNativeLayer(pendingNativeLayer,projection,lease);
     const sourceRows=readAttachments?.()??attachments;
