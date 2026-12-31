@@ -191,6 +191,7 @@ fn render_rows_with_rail_limit(
         work_into(&panels, &d, &mut visited, MAX_ASSEMBLY_PIXEL_VISITS)?;
         let mut frame = reserve(n)?;
         frame.resize(n, o.background.rgb());
+        sky_background(&mut frame, &panels, o, plan.origin);
         let mut depth = reserve(n)?;
         depth.resize(n, f64::NEG_INFINITY);
         let shadow = single_shadow(&d, o)?;
@@ -231,6 +232,7 @@ fn render_rows_with_rail_limit(
     }
     let mut frame = reserve(n)?;
     frame.resize(n, o.background.rgb());
+    sky_background(&mut frame, &panels, o, plan.origin);
     let mut depth = reserve(n)?;
     depth.resize(n, f64::NEG_INFINITY);
     let mut translucent = Vec::new();
@@ -387,6 +389,7 @@ mod tests {
         o.environment = Some(SceneRenderOptions {
             sun: Some(sun),
             camera: Some(camera),
+            ..Default::default()
         });
         let n = pixels(o).unwrap();
         let plan = Plan::new(&rows, o.chord_tolerance, 2).unwrap();
@@ -405,6 +408,7 @@ mod tests {
         o.environment = Some(SceneRenderOptions {
             sun: Some(sun),
             camera: Some(camera),
+            ..Default::default()
         });
         let off = render_rows(&rows, o, n, 1).unwrap();
         assert!(off.directional_shadow.is_none());
@@ -471,6 +475,7 @@ mod tests {
                 fov_deg: 60.,
                 near_m: 0.2,
             }),
+            ..Default::default()
         });
         let legacy = render_exact_bodies(&refs, o).unwrap();
         let streamed = render_exact_assembly_with_batch_limit(&refs, o, 1).unwrap();

@@ -4,6 +4,7 @@
 use super::{
     camera_scene::CameraProjection,
     environment::{SceneRenderOptions, SunLight},
+    sky_scene::{self, SkyRadiance},
 };
 use super::{
     draw_dividers, draw_label, encode_png, light_dir, studio, studio_light_rgb, to_byte, Bg, Panel,
@@ -1323,6 +1324,52 @@ fn paint_rails(
         }
     }
 }
+/// Sky is drawn behind all ordinary/transparent body raster passes. For a
+/// perspective panel the inverse projection gives the actual world ray per
+/// pixel, including the existing ground preset's fitted film center. Parallel
+/// orthographic rays naturally see one constant environment direction.
+fn sky_background(frame: &mut [Rgb], views: &[View], o: ExactRasterOptions, world_origin: Vec3) {
+    let Some(environment) = o.environment else {
+        return;
+    };
+    let Some(sky) = environment.sky else {
+        return;
+    };
+    let sun = environment.sun.map(|s| s.direction);
+    let srgb = |v: f64| {
+        to_byte(if v <= 0.0031308 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1. / 2.4) - 0.055
+        })
+    };
+    for view in views {
+        let forward = -view.panel.eye_dir;
+        if let Some(eye) = view.eye {
+            let map = SkyRadiance::new(sky, eye + world_origin, sun);
+            for y in 0..view.panel.h {
+                let dy = view.mid[1]
+                    + (f64::from(view.panel.h) * 0.5 - (f64::from(y) + 0.5)) / view.px_per_m;
+                for x in 0..view.panel.w {
+                    let dx = view.mid[0]
+                        + ((f64::from(x) + 0.5) - f64::from(view.panel.w) * 0.5) / view.px_per_m;
+                    let ray = forward + view.right * dx + view.up * dy;
+                    frame[view.at(o.width, x, y)] = map.direction(ray).map(srgb);
+                }
+            }
+        } else {
+            let color = sky_scene::sample(sky, forward, world_origin, sun)
+                .rgb
+                .map(srgb);
+            for y in 0..view.panel.h {
+                for x in 0..view.panel.w {
+                    frame[view.at(o.width, x, y)] = color;
+                }
+            }
+        }
+    }
+}
+
 fn finish_labels(frame: &mut [Rgb], views: &[View], o: ExactRasterOptions) {
     for view in views {
         draw_label(
@@ -1514,6 +1561,7 @@ fn render_display(d: Display, options: ExactRasterOptions, n: usize) -> CliResul
     let visited = work(&panels, &d)?;
     let mut frame = reserve(n)?;
     frame.resize(n, options.background.rgb());
+    sky_background(&mut frame, &panels, options, d.world_origin);
     let mut depth = reserve(n)?;
     depth.resize(n, f64::NEG_INFINITY);
     let shadow = single_shadow(&d, options)?;
