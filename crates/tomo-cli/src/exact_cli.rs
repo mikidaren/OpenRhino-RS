@@ -1067,6 +1067,9 @@ pub(crate) use wall_thickness_cli::run_wall_thickness;
 #[path = "append_document_cli.rs"]
 mod append_document_cli;
 pub(crate) use append_document_cli::run as run_append_document;
+#[path = "native_asset_cli.rs"]
+mod native_asset_cli;
+pub(crate) use native_asset_cli::run as run_place_asset;
 #[path = "append_document_batch_cli.rs"]
 mod append_document_batch_cli;
 pub(crate) use append_document_batch_cli::run as run_append_document_batch;
