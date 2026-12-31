@@ -593,11 +593,6 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             SceneRenderOptions::parse(&input)
         })
         .transpose()?;
-    if environment.and_then(|e| e.sun).is_some() {
-        return Err(
-            "sun scene controls require the directional-light renderer; not yet supported".into(),
-        );
-    }
     let explicit_camera = environment.and_then(|e| e.camera).is_some();
     let view_name = options.get("--views", if explicit_camera { "camera" } else { "4view" });
     let view = ExactView::parse(match view_name {
@@ -671,6 +666,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             if let Some(scene) = environment {
                 receipt["scene"] = json!(scene);
             }
+            if let Some(shadow) = raster.directional_shadow {
+                receipt["directional_shadow"] = shadow;
+            }
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
@@ -721,6 +719,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             if let Some(scene) = environment {
                 receipt["scene"] = json!(scene);
             }
+            if let Some(shadow) = raster.directional_shadow {
+                receipt["directional_shadow"] = shadow;
+            }
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
@@ -755,6 +756,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             if let Some(scene) = environment {
                 receipt["scene"] = json!(scene);
             }
+            if let Some(shadow) = raster.directional_shadow {
+                receipt["directional_shadow"] = shadow;
+            }
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
@@ -783,6 +787,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     });
     if let Some(scene) = environment {
         receipt["scene"] = json!(scene);
+    }
+    if let Some(shadow) = raster.directional_shadow {
+        receipt["directional_shadow"] = shadow;
     }
     if let Some(camera) = raster.camera {
         receipt["camera"] = camera;
