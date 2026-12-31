@@ -53,3 +53,15 @@ it("keeps stale parity inert when current value or bounds are edited",()=>{
   expect(fields(exportBlueprintToGhx(graph).xml)).toMatchObject({Interval:3,Digits:1,Value:6,Max:24});
   expect(ghxCurveNotice(graph,false)).toBeNull();
 });
+
+// Canonical archives need no extra parameter; non-default Integer digits do.
+it.each([[0, 7.125, "Float"], [1, 7, "Int"]] as const)("keeps the canonical stock parameter shape for accuracy %s", (interval, value, kind) => {
+  const graph = reopen(archive(interval, 3, value));
+  expect(getSlider(graph).params).toEqual({ value: { kind, value }, min: { kind, value: 6 }, max: { kind, value: 24 } });
+  expect(fields(exportBlueprintToGhx(graph).xml)).toEqual({ Interval: interval, Digits: 3, Min: 6, Max: 24, Value: value });
+});
+it("retains non-default Integer digits without changing the live integer", () => {
+  const graph = reopen(archive(1, 2, 7));
+  expect(getSlider(graph).params.value).toEqual({ kind: "Int", value: 7 });
+  expect(fields(exportBlueprintToGhx(graph).xml)).toEqual({ Interval: 1, Digits: 2, Min: 6, Max: 24, Value: 7 });
+});

@@ -1796,8 +1796,11 @@ function buildSliderParams(obj: GhObjectInfo, kind: string): Record<string, PinV
   if (slider) {
     const fields = ghArchiveEntries(slider);
     const raw = ["interval", "digits", "min", "max", "value"].map(name => stockSliderField(fields, name) ?? "");
+    // Default stock records already round-trip through the three live parameters.
+    // Only archive settings that would otherwise be lost.
     if (raw.every(v => v !== "" && Number.isFinite(Number(v))) &&
-        /^[0-3]$/.test(raw[0]) && /^-?\d+$/.test(raw[1])) {
+        /^[0-3]$/.test(raw[0]) && /^-?\d+$/.test(raw[1]) &&
+        (Number(raw[0]) !== (isInt ? 1 : 0) || Number(raw[1]) !== 3)) {
       params.gh_slider_original = sv(JSON.stringify(raw));
     }
   }
