@@ -2808,3 +2808,82 @@ fn selected_hosted_window_pair_forks_once_and_edits_locally_after_cold() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), raw);
     println!("selected pair 1200x1200 ->1500x1350 ->1400x1250 mm; unselected remains 1200x1200; 19 family world members + one independent IFC slab, five definitions after one fork, stable root/group/material rows and cold graph; source revision {}",rev);
 }
+
+#[test]
+fn explode_level_promotes_nested_occurrence_then_expands_geometry_with_history() {
+    use crate::brep::v2::command::KernelCommandV2;
+    let mut s=open(graph(),vec![stock()]);
+    let cmd=|edit|KernelCommandV2::DocumentEdit{edit:DocumentEditV2::Block(edit)};
+    s.execute(cmd(BlockEditV2::Define{definition:definition(3,vec![u(2)]),model_objects:vec![u(2)]})).unwrap();
+    s.execute(cmd(BlockEditV2::Insert{instance:instance(4,3,-1.,10.)})).unwrap();
+    s.execute(cmd(BlockEditV2::Define{definition:definition(6,vec![u(4)]),model_objects:vec![u(4)]})).unwrap();
+    s.execute(cmd(BlockEditV2::Insert{instance:instance(7,6,-1.,20.)})).unwrap();
+    s.execute(cmd(BlockEditV2::Insert{instance:instance(8,6,1.,50.)})).unwrap();
+    let before=s.document_graph().unwrap().clone();
+    let old_leaf=s.resolve_document_occurrence_leaves(&u(7),4).unwrap()[0].clone();
+    let sibling=s.resolve_document_occurrence_leaves(&u(8),4).unwrap();
+    s.execute(cmd(BlockEditV2::ExplodeLevel{root:u(7),outputs:vec![BlockExplodeLevelOutputV2{
+        source_member:u(4),object_id:u(9),entity_id:None,
+    }]})).unwrap();
+    let promoted=s.document_graph().unwrap().clone();
+    assert!(!promoted.instances.iter().any(|i|i.id==u(7)));
+    let child=promoted.instances.iter().find(|i|i.id==u(9)).unwrap();
+    assert_eq!(child.owner,DocumentOwnerV2::Model);
+    assert_eq!(child.definition,u(3));
+    assert_eq!(s.resolve_document_occurrence_leaves(&u(9),4).unwrap()[0].geometry_to_world,old_leaf.geometry_to_world);
+    assert_eq!(s.resolve_document_occurrence_leaves(&u(8),4).unwrap(),sibling);
+    s.execute(KernelCommandV2::Undo{}).unwrap();
+    assert_eq!(s.document_graph().unwrap(),&before);
+    s.execute(KernelCommandV2::Redo{}).unwrap();
+    assert_eq!(s.document_graph().unwrap(),&promoted);
+    s.execute(cmd(BlockEditV2::ExplodeLevel{root:u(9),outputs:vec![BlockExplodeLevelOutputV2{
+        source_member:u(2),object_id:u(10),entity_id:Some(e("independent")),
+    }]})).unwrap();
+    let object=s.document_graph().unwrap().objects.iter().find(|o|o.id==u(10)).unwrap();
+    assert_eq!(object.owner,DocumentOwnerV2::Model);
+    assert_eq!(object.geometry,DocumentGeometryV2::SessionEntity{id:e("independent")});
+    let metrics=crate::brep::v2::measure::measure(s.body(&e("independent")).unwrap()).unwrap();
+    assert_eq!(metrics.centroid,Vec3::new(11.,1.5,2.));
+    assert_eq!(s.resolve_document_occurrence_leaves(&u(8),4).unwrap(),sibling);
+    s.execute(KernelCommandV2::Undo{}).unwrap();
+    assert_eq!(s.document_graph().unwrap(),&promoted);
+}
+
+#[test]
+fn explode_polysurface_preserves_exact_faces_paint_removal_and_cold_history() {
+    use crate::brep::v2::command::KernelCommandV2 as Cmd;
+    let (mut g,mut entities)=atomic_block_scene();
+    let placement=RigidPlacement::try_from(Plane{origin:Vec3::new(4.,7.,9.),..Plane::xy()}).unwrap();
+    let body=crate::brep::v2::primitives::create_box(BodyId("stock".into()),placement,2.,3.,4.).unwrap();
+    entities[0]=KernelEntityV2::Body{body:body.clone()};
+    let painted=body.faces[0].id.0.clone();
+    g.materials[0].face_bindings=vec![(u(2),painted.clone())];
+    let mut s=open(g.clone(),entities);
+    let before=s.document_graph().unwrap().clone();
+    let depth=s.history_depths();
+    s.execute(Cmd::ReplaceExact{edit:super::super::super::ExactReplacementV2::ExplodeObjects{
+        sources:vec![e("stock")],output_prefix:"separated".into(),
+    }}).unwrap();
+    assert!(s.entity(&e("stock")).is_none());
+    assert_eq!(s.history_depths().0,depth.0+1);
+    let after=s.document_graph().unwrap().clone();
+    let rows=after.objects.iter().filter(|r|matches!(&r.geometry,DocumentGeometryV2::SessionEntity{id} if id.0.starts_with("separated:"))).collect::<Vec<_>>();
+    assert_eq!(rows.len(),6);
+    for (j,face) in body.faces.iter().enumerate(){
+        let sheet=s.body(&e(&format!("separated:0:{j}"))).unwrap();
+        assert_eq!(sheet.placement,body.placement);
+        assert_eq!(sheet.faces,vec![face.clone()]);
+        assert_eq!(sheet.shells[0].kind,crate::brep::v2::ShellKind::Open);
+    }
+    assert!(rows.iter().all(|r|r.layer==before.objects[0].layer&&r.material==before.objects[0].material));
+    let painted_row=rows.iter().find(|r|matches!(&r.geometry,DocumentGeometryV2::SessionEntity{id} if id.0=="separated:0:0")).unwrap();
+    assert_eq!(after.materials[0].face_bindings,vec![(painted_row.id.clone(),painted)]);
+    let mut cold=KernelSessionV2::import_checkpoint_json("cold",&s.export_checkpoint_json().unwrap()).unwrap();
+    cold.execute(Cmd::Undo{}).unwrap();
+    assert_eq!(cold.document_graph(),Some(&before));
+    cold.execute(Cmd::Redo{}).unwrap();
+    assert_eq!(cold.document_graph(),Some(&after));
+    cold.execute(Cmd::DocumentEdit{edit:DocumentEditV2::Remove(vec![painted_row.id.clone()])}).unwrap();
+    assert!(cold.entity(&e("separated:0:0")).is_none());
+    assert!(cold.entity(&e("separated:0:1")).is_some());
+}

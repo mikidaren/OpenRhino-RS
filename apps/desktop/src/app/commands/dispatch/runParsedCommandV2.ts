@@ -66,7 +66,7 @@ export interface RunParsedCommandV2Ports {
   exactPicks: ReturnType<typeof createExactInteractionSelectionV2>;
   clearExactSelectionV2: () => void;
   featurePicker: ReturnType<typeof createWorkbenchFeaturePickerV2>;
-  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel"> & {retireOrdered?():boolean;control?:ReturnType<typeof import("../../exactControlEditToolV2").createExactControlEditToolV2>};
+  exactCurveEdit: Pick<ReturnType<typeof useExactWorkbenchV2>["exactCurveEdit"],"start"|"cancel"> & {finish?():unknown;retireOrdered?():boolean;control?:ReturnType<typeof import("../../exactControlEditToolV2").createExactControlEditToolV2>};
   viewV2: Parameters<typeof executeExactAppCommandV2>[5];
   solidTool: ReturnType<typeof useExactSolidPreviewV2>;
   exactArrayDraft?: ReturnType<typeof import("../../exactArrayDraftV2").createExactArrayDraftV2>;
@@ -311,6 +311,13 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
       else exactCurveEdit.start(name,raw,units,frame,allowed,outputLayer);
     }
     return;
+  }
+  if(locked&&name==="Explode"&&ports.exactOrganization?.hasExplodableOrganization()){
+    await ports.exactOrganization.run(parsed,ownsAiSession,()=>{
+      const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration();
+      exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(plane),()=>session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch));
+      void exactCurveEdit.finish?.();
+    });return;
   }
   if (locked && isOrderedExactEdit(name) && !(name==="Split"&&raw.trim())) {
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);

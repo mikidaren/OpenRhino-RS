@@ -52,16 +52,16 @@ describe("Rhino ordered exact commands",()=>{
       operation:"explode_curves",sources:["tilted-loop","polyline"],output_prefix:"fresh1"}}]]);
     expect(f.execute.mock.calls[0][1]).toBe(preview.peek.mock.lastCall?.[1]);
   });
-  it("collects postselected Explode curves, then Enter submits once without a preview gate",async()=>{
+  it("collects postselected curves and polysurfaces, then Enter submits one Explode transaction",async()=>{
     const f=fixture();
     expect(f.tool.start("Explode","","mm",frame)).toBe(true);
-    expect(f.report).toHaveBeenLastCalledWith("info","Explode: Select curves to explode into segments; press Enter.");
+    expect(f.report).toHaveBeenLastCalledWith("info","Explode: Select curves or polysurfaces to explode; press Enter.");
     f.tool.pick(hit("elbow"));
     f.tool.pickGroup([hit("rational-polycurve"),hit("solid","body")],"add");
     expect(f.execute).not.toHaveBeenCalled();
     await f.tool.finish();await tick();
     expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},{type:"replace_exact",edit:{
-      operation:"explode_curves",sources:["elbow","rational-polycurve"],output_prefix:"fresh1"}}]]);
+      operation:"explode_objects",sources:["elbow","rational-polycurve","solid"],output_prefix:"fresh1"}}]]);
     expect(f.mode()).toBeNull();
     expect(f.tool.active()).toBe(false);
     expect(f.peek).not.toHaveBeenCalled();
@@ -73,7 +73,7 @@ describe("Rhino ordered exact commands",()=>{
     expect(f.execute).not.toHaveBeenCalled();
     f.execute.mockResolvedValueOnce({kind:"unchanged"});
     f.tool.start("Explode","","m",frame);f.tool.pick(hit("line"));await f.tool.finish();await tick();
-    expect(f.report).toHaveBeenLastCalledWith("info","Explode: no selected curve has separate segments.");
+    expect(f.report).toHaveBeenLastCalledWith("info","Explode: no selected object has separate segments or faces.");
   });
   it("collects Join operands without mutating before Enter, including shared surfaces",async()=>{
     for(const kind of ["curve","body"] as const){

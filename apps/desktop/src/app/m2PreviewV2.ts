@@ -158,9 +158,9 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
   }
   if(!edit||!id(edit.output_prefix))return;
   const prefix=edit.output_prefix,divide=c.type==="divide_curve";
-  const explode=edit.operation==="explode_curves",targets=explode?edit.sources:edit.targets;
-  if(!divide&&(explode||edit.operation==="split_batch")&&ids(targets)&&targets.length&&(explode||sourceKinds?.length===targets.length)){
-    const kinds=explode?targets.map(()=>"curve" as const):sourceKinds!;
+  const explode=edit.operation==="explode_curves"||edit.operation==="explode_objects",targets=explode?edit.sources:edit.targets;
+  if(!divide&&(explode||edit.operation==="split_batch")&&ids(targets)&&targets.length&&(edit.operation==="explode_curves"||sourceKinds?.length===targets.length)){
+    const kinds=edit.operation==="explode_curves"?targets.map(()=>"curve" as const):sourceKinds!;
     const read=(v:string)=>{if(!v.startsWith(prefix+":"))return;const m=/^(0|[1-9]\d*):(0|[1-9]\d*)$/.exec(v.slice(prefix.length+1));return m?[Number(m[1]),Number(m[2])]:undefined;};
     return {owner:prefix,kind:v=>{const r=read(v);return r&&kinds[r[0]];},outputs:(up,rm)=>{
       const counts=targets.map(()=>0);

@@ -144,6 +144,11 @@ pub enum BlockEditV2 {
     },
     /// Explode one model occurrence, allocating explicit fresh identities
     /// for every resolved leaf without consuming the shared definition.
+    ExplodeLevel {
+        root: DocumentIdV2,
+        #[serde(deserialize_with = "named_rows")]
+        outputs: Vec<BlockExplodeLevelOutputV2>,
+    },
     Explode {
         root: DocumentIdV2,
         #[serde(deserialize_with = "named_rows")]
@@ -222,6 +227,13 @@ fn bounded_ids<'de, D: Deserializer<'de>, const LIMIT: usize>(d: D) -> std::resu
         }
     }
     d.deserialize_seq(Ids::<LIMIT>)
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockExplodeLevelOutputV2 {
+    pub source_member: DocumentIdV2,
+    pub object_id: DocumentIdV2,
+    pub entity_id: Option<EntityIdV2>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -795,6 +807,171 @@ pub(super) fn prepare_block_edit(
                 expected_pitch_mm,
                 new_pitch_mm,
             )?;
+        }
+        BlockEditV2::ExplodeLevel { root, outputs } => {
+            let parent = candidate
+                .instances
+                .iter()
+                .find(|i| i.id == root)
+                .cloned()
+                .ok_or_else(|| refuse("model occurrence missing"))?;
+            check_model(parent.mode, &parent.owner, parent.material_source)?;
+            check_layer(&candidate, &parent.layer)?;
+            let definition = candidate
+                .definitions
+                .iter()
+                .find(|d| d.id == parent.definition)
+                .ok_or_else(|| refuse("definition missing"))?
+                .clone();
+            if definition.members.len() != outputs.len()
+                || outputs.is_empty()
+                || outputs.len() > MAX_BLOCK_EDIT
+            {
+                return Err(refuse("direct member map count mismatch"));
+            }
+            let inherited = match parent.material_source {
+                DocumentMaterialSourceV2::Object => parent.material.clone(),
+                DocumentMaterialSourceV2::Layer => candidate
+                    .layers
+                    .iter()
+                    .find(|l| l.id == parent.layer)
+                    .and_then(|l| l.material.clone()),
+                DocumentMaterialSourceV2::Parent => {
+                    return Err(refuse("model occurrence inherited material"))
+                }
+            };
+            let leaves = session.resolve_document_occurrence_leaves(&root, MAX_BLOCK_EDIT)?;
+            let mut taken_ids = graph_ids(graph);
+            let mut explode_map = BTreeMap::<DocumentIdV2, DocumentIdV2>::new();
+            let mut exploded_object_ids = Vec::new();
+            for (member, output) in definition.members.iter().zip(outputs) {
+                if *member != output.source_member || !taken_ids.insert(output.object_id.clone()) {
+                    return Err(refuse("direct member identity mismatch"));
+                }
+                if let Some(original) = candidate.objects.iter().find(|o| o.id == *member).cloned()
+                {
+                    check_layer(&candidate, &original.layer)?;
+                    let Some(id) = output.entity_id else {
+                        return Err(refuse("direct object output entity missing"));
+                    };
+                    let Some(leaf) = leaves
+                        .iter()
+                        .find(|l| l.instance_path.len() == 1 && l.object_id == *member)
+                    else {
+                        return Err(refuse("direct leaf missing"));
+                    };
+                    let DocumentGeometryV2::DefinitionEntity { entity } = &original.geometry else {
+                        return Err(refuse("direct member geometry missing"));
+                    };
+                    let e = explode_entity(entity, leaf, &id)?;
+                    let mut o = original;
+                    o.id = output.object_id.clone();
+                    o.owner = DocumentOwnerV2::Model;
+                    o.mode = DocumentObjectModeV2::Normal;
+                    if o.material_source == DocumentMaterialSourceV2::Parent {
+                        o.material_source = DocumentMaterialSourceV2::Object;
+                        o.material = inherited.clone();
+                    }
+                    o.geometry = DocumentGeometryV2::SessionEntity { id: id.clone() };
+                    candidate.objects.push(o);
+                    delta.added.push((id, e));
+                } else if let Some(mut child) = candidate
+                    .instances
+                    .iter()
+                    .find(|i| i.id == *member)
+                    .cloned()
+                {
+                    check_layer(&candidate, &child.layer)?;
+                    if output.entity_id.is_some() {
+                        return Err(refuse(
+                            "nested occurrence does not create a geometry entity",
+                        ));
+                    }
+                    let mut composed = [[0.; 4]; 4];
+                    for i in 0..4 {
+                        for j in 0..4 {
+                            let mut value = Dyadic::ZERO;
+                            for k in 0..4 {
+                                value = value.add(
+                                    Dyadic::from_f64(parent.metre_transform[i][k])?
+                                        .mul(Dyadic::from_f64(child.metre_transform[k][j])?)?,
+                                )?;
+                            }
+                            composed[i][j] = value.to_f64()?;
+                        }
+                    }
+                    check_document_affine(&composed)?;
+                    child.metre_transform = composed;
+                    child.native_transform = composed;
+                    for i in 0..3 {
+                        child.native_transform[i][3] /= candidate.metres_per_unit;
+                    }
+                    child.id = output.object_id.clone();
+                    child.owner = DocumentOwnerV2::Model;
+                    child.mode = DocumentObjectModeV2::Normal;
+                    if child.material_source == DocumentMaterialSourceV2::Parent {
+                        child.material_source = DocumentMaterialSourceV2::Object;
+                        child.material = inherited.clone();
+                    }
+                    candidate.instances.push(child);
+                } else {
+                    return Err(refuse("direct definition member missing"));
+                }
+                explode_map.insert(member.clone(), output.object_id.clone());
+                exploded_object_ids.push(output.object_id);
+            }
+            // Clone definition-local groups whose members were exploded.
+            let orig_groups = graph.groups.clone();
+            let mut cloned_groups = BTreeSet::new();
+            loop {
+                let mut progressed = false;
+                for group in &orig_groups {
+                    if cloned_groups.contains(&group.id)
+                        || group.members.is_empty()
+                        || !group.members.iter().all(|m| explode_map.contains_key(m))
+                    {
+                        continue;
+                    }
+                    let members: Vec<DocumentIdV2> = group
+                        .members
+                        .iter()
+                        .map(|m| explode_map[m].clone())
+                        .collect();
+                    let new_id = mint_explode_group_id(&group.id, &members, &mut taken_ids);
+                    candidate.groups.push(DocumentGroupV2 {
+                        id: new_id.clone(),
+                        name: format!("{} (Exploded)", group.name),
+                        members,
+                    });
+                    explode_map.insert(group.id.clone(), new_id);
+                    cloned_groups.insert(group.id.clone());
+                    progressed = true;
+                }
+                if !progressed {
+                    break;
+                }
+            }
+            // Replace the exploded occurrence in any enclosing model groups.
+            for group in &mut candidate.groups {
+                if !group.members.contains(&root) {
+                    continue;
+                }
+                let mut seen = BTreeSet::new();
+                let mut next = Vec::new();
+                for m in &group.members {
+                    if *m == root {
+                        for oid in &exploded_object_ids {
+                            if seen.insert(oid.clone()) {
+                                next.push(oid.clone());
+                            }
+                        }
+                    } else if seen.insert(m.clone()) {
+                        next.push(m.clone());
+                    }
+                }
+                group.members = next;
+            }
+            candidate.instances.retain(|i| i.id != root);
         }
         BlockEditV2::Explode { root, outputs } => {
             if outputs.is_empty()
