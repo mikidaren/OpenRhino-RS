@@ -12,7 +12,7 @@ mod linear;
 pub(super) mod rational;
 #[path = "session_exact_split_points.rs"]
 mod points;
-pub(super) use points::clamp_spline_ends;
+pub(super) use points::{clamp_spline_ends, forward_spline_contacts};
 #[path = "session_exact_join_sheets.rs"]
 mod sheets;
 #[path = "session_wire_cut.rs"]

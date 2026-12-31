@@ -1,7 +1,7 @@
 //! Analytic continuation in the native support; only a forward contact with
 //! a finite boundary can change the selected endpoint.
 use super::*;
-use crate::brep::v2::projection::Dyadic;
+use crate::brep::v2::{projection::Dyadic, session::session_exact_replace::forward_spline_contacts};
 
 pub(in crate::brep::v2::session) fn extend_analytic(
     source: &Curve3D,
@@ -80,8 +80,19 @@ pub(in crate::brep::v2::session) fn extend_analytic(
                             }
                         }
                     }
-                    Curve3D::NurbsCurve { ref curve } =>
+                    Curve3D::NurbsCurve { ref curve } if curve.degree == 1 =>
                         line_to_linear_spline(origin, direction, curve, &mut best)?,
+                    Curve3D::NurbsCurve { ref curve } => {
+                        for point in forward_spline_contacts(curve, inside, origin)? {
+                            // A certified forward visit must not disappear
+                            // when its native point is materialized.
+                            let station = (point - origin).dot(direction);
+                            if !(station.is_finite() && station > 0.) {
+                                return Err(unsupported("extension endpoint cannot preserve its support at model precision"));
+                            }
+                            consider(origin, direction, point, &mut best, |_| Ok(true))?;
+                        }
+                    }
                     _ => line_to_circle(origin, direction, CircularSupport::new(cutter)?, &mut best)?,
                 }
             }
@@ -185,9 +196,6 @@ fn consider(o: Vec3, dir: Vec3, p: Vec3, best: &mut Stop, on_boundary: impl FnOn
 }
 
 fn line_to_linear_spline(o: Vec3, dir: Vec3, curve: &NurbsCurve, best: &mut Stop) -> Result<()> {
-    if curve.degree != 1 {
-        return Err(unsupported("higher-degree spline boundary needs isolated curve intersections"));
-    }
     let mut hits = Vec::new();
     let mut overlaps = Vec::new();
     for (i, poles) in curve.control_points.windows(2).enumerate() {

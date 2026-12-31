@@ -127,6 +127,59 @@ fn wave_m1_pick_extend_nearest_end_to_first_finite_boundary_undo() {
     }
 }
 #[test]
+fn extend_picked_stops_at_the_first_native_rational_boundary_and_replays_the_line() {
+    let mut s = create(vec![
+        line("source", p(0., 0., 0.), p(2., 0., 0.)),
+        line("far", p(7., -2., 0.), p(7., 2., 0.)),
+    ]);
+    s.execute(KernelCommandV2::NurbsCurve {
+        id: id("curved"), degree: 2, knots: vec![0., 0., 0., 1., 1., 1.],
+        controls: vec![[2., -1., 0., 1.], [4.5, 0., 0., 2.], [4., 1., 0., 1.]],
+        closed: false,
+    }).unwrap();
+    let boundary = curve(&s, "curved");
+    let old = segment(0., 0., 2., 0.);
+    // Homogeneous Y=2u-1, so the unique contact is at u=1/2.
+    // X=(2/4+4.5+4/4)/(1/4+1+1/4)=4, not a far linear stop.
+    let expected = segment(0., 0., 4., 0.);
+    let revision = s.revision();
+    let before = s.export_checkpoint_json().unwrap();
+    let edit = json!({"operation":"extend_picked","chart":xy(),"curve":"source",
+        "cutters":["far","curved"],"pick":[1.9,0.]});
+    let cmd: KernelCommandV2 = serde_json::from_value(json!({"type":"curve_edit","edits":[edit]})).unwrap();
+    let draft = || KernelCommandV2::Preview {
+        owner: "rational-boundary-extend".into(), base_revision: revision, edit: Box::new(cmd.clone()),
+    };
+    let KernelOutputV2::Preview { lease, change } = s.execute(draft()).unwrap().output
+        else { panic!("native Extend preview"); };
+    assert_eq!(change.upserted, [id("source")]);
+    assert!(change.removed.is_empty());
+    assert_eq!(s.preview_entity(&lease, &id("source")).unwrap(), Some(&KernelEntityV2::Curve {
+        id: id("source"), curve: expected.clone(),
+    }));
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(KernelCommandV2::CancelPreview { lease }).unwrap();
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+
+    let KernelOutputV2::Preview { lease, .. } = s.execute(draft()).unwrap().output
+        else { panic!("native Extend preview"); };
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(curve(&s, "source"), expected);
+    assert_eq!(curve(&s, "curved"), boundary);
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold", &checkpoint).unwrap();
+    assert_eq!(curve(&cold, "source"), expected);
+    assert_eq!(curve(&cold, "curved"), boundary);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(curve(&cold, "source"), old);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(curve(&cold, "source"), expected);
+    assert_eq!(curve(&cold, "curved"), boundary);
+}
+
+#[test]
 fn wave_m1_pick_rejects_split_node_tied_ends_zero_side_and_rolls_back_late_failure() {
     let mut s = base();
     let before = s.export_checkpoint_json().unwrap();

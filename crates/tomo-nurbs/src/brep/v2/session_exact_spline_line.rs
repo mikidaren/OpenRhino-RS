@@ -51,13 +51,32 @@ fn variations(row: &[H], k: usize) -> i32 {
     ends[0].max(ends[1]).max(0)
 }
 
-fn certificate(h: H, length: Iv, tolerance: f64) -> Result<bool,SplineLineError> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineDomain { Segment, BeyondEnd }
+
+impl LineDomain {
+    fn excludes(self, station: Iv, length: Iv) -> bool {
+        match self {
+            Self::Segment => outside(station, 0., length.hi),
+            Self::BeyondEnd => station.hi <= length.lo,
+        }
+    }
+
+    fn includes(self, station: Iv, length: Iv) -> bool {
+        match self {
+            Self::Segment => station.lo >= 0. && station.hi <= length.lo,
+            Self::BeyondEnd => station.lo > length.hi,
+        }
+    }
+}
+
+fn certificate(h: H, length: Iv, domain: LineDomain, tolerance: f64) -> Result<bool,SplineLineError> {
     let x=[div(h[0],h[3])?,div(h[1],h[3])?];
     let station=div(h[2],h[3])?;
-    if outside(station,0.,length.hi) || x.iter().any(|&v| outside(v,-tolerance,tolerance)) {
+    if domain.excludes(station, length) || x.iter().any(|&v| outside(v,-tolerance,tolerance)) {
         return Ok(false);
     }
-    if station.lo>=0. && station.hi<=length.lo && near(x,tolerance) { Ok(true) }
+    if domain.includes(station, length) && near(x,tolerance) { Ok(true) }
     else { Err(Unresolved) }
 }
 
@@ -126,6 +145,7 @@ pub(super) struct LineContact {
     pub(super) u: f64,
     pub(super) exact: Option<RootKey>,
     range: [f64;2],
+    station: Option<Iv>,
     proof: Option<Arc<Proof>>,
 }
 
@@ -161,7 +181,7 @@ fn positive_ratio([p,q]: [Dyadic;2]) -> Option<[Dyadic;2]> {
 // Solve p+2q*z+r*z² for z=t/(1-t) without dividing. With a
 // rational root both transverse coordinates and the knife's closed
 // longitudinal interval can be tested at the exact same source parameter.
-fn quadratic_contacts(c: &NurbsCurve, i: usize, a: [f64;3], b: [f64;3], axis: usize)
+fn quadratic_contacts(c: &NurbsCurve, i: usize, a: [f64;3], b: [f64;3], axis: usize, domain: LineDomain)
     -> Option<Vec<[Dyadic;2]>>
 {
     let ([s,t,x,w],length) = quadratic_rows(c,i,a,b,axis)?;
@@ -192,7 +212,11 @@ fn quadratic_contacts(c: &NurbsCurve, i: usize, a: [f64;3], b: [f64;3], axis: us
         };
         let station = eval(x)?;
         let remaining = eval(w)?.mul(length).ok()?.sub(station).ok()?;
-        if station.significand<0 || remaining.significand<0 { continue; }
+        let inside = match domain {
+            LineDomain::Segment => station.significand >= 0 && remaining.significand >= 0,
+            LineDomain::BeyondEnd => remaining.significand < 0,
+        };
+        if !inside { continue; }
         // Nonzero second residual is left to the existing engineering
         // tolerance path rather than changing its near-contact policy.
         if eval(s)?.significand!=0 || eval(t)?.significand!=0 { return None; }
@@ -202,7 +226,7 @@ fn quadratic_contacts(c: &NurbsCurve, i: usize, a: [f64;3], b: [f64;3], axis: us
 }
 
 fn represent_root([p,q]:[Dyadic;2], a:f64,b:f64,row:Vec<H>,tolerance:f64)
-    -> Result<(f64,[f64;2]),SplineLineError>
+    -> Result<(f64,[f64;2],Iv),SplineLineError>
 {
     let difference=|x,y|Dyadic::from_f64(x).ok()?.sub(Dyadic::from_f64(y).ok()?).ok();
     let mut lo=a;
@@ -229,7 +253,7 @@ fn represent_root([p,q]:[Dyadic;2], a:f64,b:f64,row:Vec<H>,tolerance:f64)
     // has magnitude <=1. A quarter tolerance longitudinal excursion and
     // half tolerance transverse offset keep the rounded cut within tol.
     if longitudinal.hi-longitudinal.lo<=tolerance*0.25 && near(residual,tolerance*0.5) {
-        Ok((cut,[lo,hi]))
+        Ok((cut,[lo,hi],longitudinal))
     }else{Err(Unresolved)}
 }
 
@@ -238,6 +262,41 @@ fn represent_root([p,q]:[Dyadic;2], a:f64,b:f64,row:Vec<H>,tolerance:f64)
 /// intervals and unresolvable multiplicities are not guessed.
 pub(super) fn spline_line_events(
     c: &NurbsCurve, start: Vec3, end: Vec3, tolerance: f64,
+) -> Result<Vec<LineContact>,SplineLineError> {
+    line_events(c, start, end, LineDomain::Segment, tolerance)
+}
+
+/// Continue the authored line past `end`. The original endpoints define
+/// its direction exactly; there is no synthetic far endpoint or ray limit.
+fn spline_forward_line_events(
+    c: &NurbsCurve, start: Vec3, end: Vec3, tolerance: f64,
+) -> Result<Vec<LineContact>,SplineLineError> {
+    line_events(c, start, end, LineDomain::BeyondEnd, tolerance)
+}
+
+pub(super) fn spline_forward_line_points(
+    c: &NurbsCurve, start: Vec3, end: Vec3, tolerance: f64,
+) -> Result<Vec<Vec3>,SplineLineError> {
+    let hits = spline_forward_line_events(c, start, end, tolerance)?;
+    let [a,b] = [start,end].map(|p| [p.x,p.y,p.z]);
+    let delta: [Iv;3] = std::array::from_fn(|i| sub(Iv::exact(b[i]),Iv::exact(a[i])));
+    let axis = (0..3).max_by(|&i,&j| amplitude(delta[i]).total_cmp(&amplitude(delta[j]))).unwrap();
+    let reversed = delta[axis].hi < 0.;
+    hits.into_iter().map(|hit| {
+        let point = c.evaluate(hit.u);
+        let world = [point.x,point.y,point.z];
+        if !world.into_iter().all(f64::is_finite) { return Err(Unresolved); }
+        let x = sub(Iv::exact(world[axis]), Iv::exact(a[axis]));
+        let station = if reversed { sub(Iv::exact(0.),x) } else { x };
+        // The signed dominant component is the same station measured by the
+        // event proof (before any projected or normalized ray coordinate).
+        // Do not let evaluation roundoff reorder distant visits.
+        if amplitude(sub(station,hit.station.ok_or(Unresolved)?)) <= tolerance { Ok(point) } else { Err(Unresolved) }
+    }).collect()
+}
+
+fn line_events(
+    c: &NurbsCurve, start: Vec3, end: Vec3, line_domain: LineDomain, tolerance: f64,
 ) -> Result<Vec<LineContact>,SplineLineError> {
     c.validate().map_err(|_| Invalid)?;
     if !(tolerance.is_finite() && tolerance>0.) { return Err(Invalid); }
@@ -263,6 +322,9 @@ pub(super) fn spline_line_events(
         Ok([mul(sub(rel[axes[0]],mul(l,ratios[0])),w),mul(sub(rel[axes[1]],mul(l,ratios[1])),w),mul(l,w),w])
     }).collect::<Result<Vec<_>,SplineLineError>>()?;
     let mut hits=Vec::new();
+    let ray_station = |h: H| -> Result<Option<Iv>,SplineLineError> {
+        if line_domain == LineDomain::BeyondEnd { Ok(Some(div(h[2],h[3])?)) } else { Ok(None) }
+    };
     let mut work=0usize;
     for i in c.degree..c.control_points.len() {
         let (a,b)=(c.knots[i],c.knots[i+1]);
@@ -271,19 +333,20 @@ pub(super) fn spline_line_events(
         let size=|k|amplitude(bound(&row,k));
         let primary=usize::from(size(1)>size(0));
         if c.degree==2 {
-            if let Some(roots)=quadratic_contacts(c,i,xyz(start),xyz(end),axis) {
+            if let Some(roots)=quadratic_contacts(c,i,xyz(start),xyz(end),axis,line_domain) {
                 work+=row.len()*row.len();
                 if work>MAX_BATCH_WORK {return Err(Unresolved);}
                 for ratio in roots {
-                    let (u,range,exact) = if ratio[0].significand==0 {
-                        (a,[a,a],None)
+                    let (u,range,exact,station) = if ratio[0].significand==0 {
+                        (a,[a,a],None,ray_station(row[0])?)
                     } else if ratio[1].significand==0 {
-                        (b,[b,b],None)
+                        let h = row[row.len()-1];
+                        (b,[b,b],None,ray_station(h)?)
                     } else {
-                        let (u,range)=represent_root(ratio,a,b,row.clone(),tolerance)?;
-                        (u,range,Some(root_key(i,ratio)))
+                        let (u,range,station)=represent_root(ratio,a,b,row.clone(),tolerance)?;
+                        (u,range,Some(root_key(i,ratio)),(line_domain == LineDomain::BeyondEnd).then_some(station))
                     };
-                    hits.push(LineContact { u,exact,range,proof:None });
+                    hits.push(LineContact { u,exact,range,station,proof:None });
                 }
                 continue;
             }
@@ -299,26 +362,33 @@ pub(super) fn spline_line_events(
             let w=bound(&row,3);
             let residual=[div(bound(&row,0),w)?,div(bound(&row,1),w)?];
             let longitudinal=div(bound(&row,2),w)?;
-            if outside(longitudinal,0.,length.hi) || residual.iter().any(|&v|outside(v,-tolerance,tolerance)) {continue;}
+            if line_domain.excludes(longitudinal, length) || residual.iter().any(|&v|outside(v,-tolerance,tolerance)) {continue;}
             if row.iter().all(|p|zero(p[0])&&zero(p[1])) {
                 // One interior point of a coincident span proves an interval
                 // of overlap even if the pole hull protrudes past the knife.
                 for h in [row[0],*row.last().unwrap()] {
                     let end=div(h[2],h[3])?;
-                    if end.lo>0.&&end.hi<length.lo { return Err(Overlap); }
+                    let overlaps = match line_domain {
+                        LineDomain::Segment => end.lo > 0. && end.hi < length.lo,
+                        LineDomain::BeyondEnd => end.lo > length.hi,
+                    };
+                    if overlaps { return Err(Overlap); }
                 }
-                if longitudinal.lo>=0.&&longitudinal.hi<=length.lo { return Err(Overlap); }
+                if line_domain.includes(longitudinal, length) { return Err(Overlap); }
             } else {
                 for (t,h) in [(a,row[0]),(b,*row.last().unwrap())] {
                     if zero(h[primary]) {
                         let range=[t,t];
-                        let hit=match certificate(h,length,tolerance) {
+                        let hit=match certificate(h,length,line_domain,tolerance) {
                             Ok(hit)=>hit,
-                            Err(Unresolved) if proof().is_some_and(|p|p.endpoint_in(range))=>true,
+                            Err(Unresolved) if line_domain == LineDomain::Segment
+                                && proof().is_some_and(|p|p.endpoint_in(range)) => true,
+                            Err(Unresolved) if line_domain == LineDomain::BeyondEnd
+                                && proof().is_some_and(|p|p.at_end(range)) => false,
                             Err(e)=>return Err(e),
                         };
                         if hit {
-                            hits.push(LineContact { u:t,exact:None,range,proof:proof().cloned() });
+                            hits.push(LineContact { u:t,exact:None,range,station:ray_station(h)?,proof:proof().cloned() });
                         }
                     }
                 }
@@ -332,19 +402,22 @@ pub(super) fn spline_line_events(
                 if distinct==Some(false) {continue;}
                 let shared=distinct==Some(true) && proof().is_some_and(|p|p.line_root_in(range));
                 if (crossing||shared) && near(residual,tolerance) && width<=tolerance {
-                    let inside=longitudinal.lo>=0. && longitudinal.hi<=length.lo;
-                    // At an exact finite endpoint the isolating interval
-                    // straddles the boundary. The common factor proves the
-                    // true hit; the existing spatial error budget certifies
-                    // its representable cut instead of clipping the interval.
-                    let endpoint=!inside && width<=tolerance*0.25 && near(residual,tolerance*0.5)
+                    let inside=line_domain.includes(longitudinal, length);
+                    // A finite segment includes its endpoints. The forward
+                    // ray excludes its origin, even when the rounded root
+                    // enclosure straddles that authored endpoint.
+                    let tight_endpoint=!inside && width<=tolerance*0.25 && near(residual,tolerance*0.5);
+                    if tight_endpoint && line_domain == LineDomain::BeyondEnd
+                        && proof().is_some_and(|p|p.at_end(range))
+                    { continue; }
+                    let endpoint=tight_endpoint && line_domain == LineDomain::Segment
                         && proof().is_some_and(|p|p.endpoint_in(range));
                     if inside || endpoint {
                         let canonical=proof().and_then(|p|p.rational_root(range)).and_then(|ratio|
                             represent_root(ratio,domain[0],domain[1],initial.clone(),tolerance).ok()
-                                .map(|(u,_)|(u,root_key(i,ratio))));
-                        let (u,exact)=canonical.map_or((a.midpoint(b),None),|(u,r)|(u,Some(r)));
-                        hits.push(LineContact {u,exact,range,proof:proof().cloned()});
+                                .map(|(u,_,station)|(u,root_key(i,ratio),station)));
+                        let (u,exact,station)=canonical.map_or((a.midpoint(b),None,longitudinal),|(u,r,s)|(u,Some(r),s));
+                        hits.push(LineContact {u,exact,range,station:(line_domain == LineDomain::BeyondEnd).then_some(station),proof:proof().cloned()});
                         continue;
                     }
                 }
@@ -380,6 +453,23 @@ mod tests {
     }
     fn quad(p:[Vec3;3]) -> NurbsCurve {
         curve(2,&[0.,0.,0.,1.,1.,1.],&[(p[0],1.),(p[1],2.),(p[2],1.)])
+    }
+
+    #[test]
+    fn forward_ray_has_no_synthetic_far_limit_and_excludes_the_old_endpoint() {
+        for x in [4., 1_048_576.] {
+            // Noncollinear poles; homogeneous Y=2u-1, so u=.5 and X=x.
+            let c = quad([xyz(x-2.,-1.,0.), xyz(x+0.5,0.,0.), xyz(x,1.,0.)]);
+            let a = xyz(0.,0.,0.);
+            let b = xyz(2.,0.,0.);
+            assert!(spline_line_events(&c,a,b,TOL).unwrap().is_empty());
+            let hits = spline_forward_line_events(&c,a,b,TOL).unwrap();
+            assert_eq!(hits.iter().map(|h|h.u).collect::<Vec<_>>(), [0.5]);
+            assert!((c.evaluate(hits[0].u).x-x).abs() <= TOL);
+            assert!(spline_forward_line_events(&c,b,a,TOL).unwrap().is_empty());
+            assert!(spline_forward_line_events(&c,a,xyz(x,0.,0.),TOL).unwrap().is_empty());
+            assert_eq!(spline_line_events(&c,b,xyz(x,0.,0.),TOL).unwrap().len(),1);
+        }
     }
 
     #[test]

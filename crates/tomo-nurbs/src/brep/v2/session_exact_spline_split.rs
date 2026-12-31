@@ -233,6 +233,21 @@ pub(super) fn split_points(c: &NurbsCurve, points: &[Vec3]) -> Result<Vec<Curve3
     split_stations(c,cuts)
 }
 
+/// Certified native visits to the continuation of an authored line.
+pub(in crate::brep::v2::session) fn forward_spline_contacts(
+    c: &NurbsCurve, inside: Vec3, endpoint: Vec3,
+) -> Result<Vec<Vec3>> {
+    line::spline_forward_line_points(c, inside, endpoint, GEOMETRY_TOLERANCE)
+        .map_err(|e| match e {
+            SplineLineError::Invalid => invalid("invalid spline or authored line support"),
+            SplineLineError::Overlap => invalid("spline boundary overlaps the line continuation"),
+            SplineLineError::Unresolved => BrepV2Error::UnsupportedGeometry {
+                operation: "Extend",
+                reason: "could not isolate the spline boundary contacts at model precision".into(),
+            }.into(),
+        })
+}
+
 fn line_stations(c: &NurbsCurve, cutters: &[&Curve3D]) -> Result<Vec<LineContact>> {
     let (a,b) = c.domain();
     let mut stations=Vec::new();

@@ -3,7 +3,7 @@ use crate::brep::v2::projection::Dyadic;
 use crate::NurbsCurve;
 #[path = "session_exact_spline_split.rs"]
 mod spline;
-pub(in crate::brep::v2::session) use spline::clamp_spline_ends;
+pub(in crate::brep::v2::session) use spline::{clamp_spline_ends, forward_spline_contacts};
 // Comparisons use represented Cartesian coordinates, never rounded projected
 // distances. Cross multiplication accepts e.g. x=1 on the segment x=0..3.
 pub(super) fn split_line(curve: &Curve3D, points: &[Vec3]) -> Result<Vec<Curve3D>> {
