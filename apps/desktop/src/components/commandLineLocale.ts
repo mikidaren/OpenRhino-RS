@@ -110,6 +110,10 @@ const phrases = new Map<string,string>([
   ["Enter a positive offset distance or choose ThroughPoint", "输入正偏移距离，或选择 ThroughPoint"],
   ["Click to accept the capped offset preview", "点选确认封端偏移预览"],
   ["Click the offset side", "点选偏移方向"],
+  ["Pick the block insertion base point (optional Name=)", "指定块插入基准点（可选 Name=）"],
+  ["use a nonempty name of at most 128 characters", "请输入不超过 128 个字符的非空名称"],
+  ["that name is already in use. Enter a different Name=", "该名称已被使用。请输入其他 Name="],
+  ["enter a valid Name= before picking the base point", "请在指定基准点前输入有效的 Name="],
   ["Pick the block insertion base point", "指定块插入基准点"],
   ["Enter the block name", "输入块名称"],
   ["Enter the name of an existing block", "输入已有块的名称"],
@@ -230,6 +234,8 @@ function translateBody(text:string):string|undefined {
 
 export function localizeCommandText(lang:AppLanguage,text:string):string {
   if(lang!=="zh-CN"||!text)return text;
+  const blockBase=/^Block: pick the insertion base point \(Name=(.*)\)\.$/s.exec(text);
+  if(blockBase)return `Block：指定块插入基准点（Name=${blockBase[1]}）。`;
   const catalog=commandCatalogPromptZh.get(text);if(catalog)return catalog;
   const expanded=optionPrompt(text);if(expanded)return expanded;
   const direct=translateBody(text);if(direct)return direct;
