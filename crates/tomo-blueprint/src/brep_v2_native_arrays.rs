@@ -112,6 +112,40 @@ fn rectangular_displacements(
     Ok(offsets)
 }
 
+/// The historic two-axis list uses ordinary model coordinates (X fastest;
+/// Y and Z share the row index), and zero counts and coincident stations
+/// are meaningful. Use the same exact native Move as Copy To Points rather
+/// than the rectangular-pattern restrictions on distinct nonzero stations.
+pub(super) fn array2d_merge(r:&mut Resolution<'_>,n:&NodeInstance)->Result<bool>{
+    r.input(n,"merge",PinType::Bool)?.as_bool().ok_or_else(||bad(&n.id,"invalid merge flag"))
+}
+pub(super) fn array2d_output(r:&mut Resolution<'_>,n:&NodeInstance,port:&str)->Result<Produced>{
+    if port=="geometry" && !array2d_merge(r,n)?{
+        return Ok(Produced{bodies:Vec::new(),branches:None});
+    }
+    let count=|r:&mut Resolution<'_>,pin:&str|->Result<usize>{
+        r.input(n,pin,PinType::Int)?.as_i64().map(|v|v.clamp(0,128) as usize)
+            .ok_or_else(||bad(&n.id,format!("invalid {pin}")))
+    };
+    let nx=count(r,"count_x")?;let ny=count(r,"count_y")?;
+    if nx==0||ny==0{return Ok(Produced{bodies:Vec::new(),branches:None});}
+    let steps=Vec3::new(r.finite_scalar(n,"step_x")?,r.finite_scalar(n,"step_y")?,r.finite_scalar(n,"step_z")?);
+    let input=source(r,n)?;
+    let source_len=input.bodies.len();
+    let stations=nx*ny;
+    let total=checked_size(n,source_len,stations)?;
+    let mut bodies=Vec::with_capacity(total);
+    for iy in 0..ny{
+        for ix in 0..nx{
+            // Always evaluate each station directly from the authored steps.
+            // Distinct station identities are preserved even at zero offsets.
+            let d=Vec3::new(ix as f64*steps.x,iy as f64*steps.y,iy as f64*steps.z);
+            for b in &input.bodies{bodies.push(b.moved_in_world(d)?);}
+        }
+    }
+    Ok(Produced{bodies,branches:repeated_branches(input.branches,stations,source_len)})
+}
+
 pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced> {
     let input = source(r, n)?;
     let source_len = input.bodies.len();

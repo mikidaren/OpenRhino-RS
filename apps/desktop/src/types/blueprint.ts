@@ -215,7 +215,7 @@ export interface EvaluationResult {
   blueprintVisuals?: readonly import("./blueprintPreviewVisual").BlueprintPreviewVisual[];
   /** Correlates the authored graph to previewable Rust ports; not geometry authority. */
   exactBlueprint?: Readonly<{
-    pins:readonly Readonly<{node:string;port:string;status:"ready"|"failed";memberCount?:number}>[];
+    pins:readonly Readonly<{node:string;port:string;status:"ready"|"failed";memberCount?:number;aliases?:readonly string[]}>[];
     complete:boolean;
     trees?:readonly BlueprintTreeReceipt[];
     visuals?:readonly Readonly<{entityId:string;node:string;port:string}>[];

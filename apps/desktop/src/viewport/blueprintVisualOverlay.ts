@@ -22,6 +22,13 @@ export function buildBlueprintVisual(visual:BlueprintPreviewVisual):Group {
     group.position.copy(point3(visual.origin));
     const positions=visual.positions.flatMap(t=>[...t]);
     if(positions.length)group.add(noPick(new Line(geometry(positions),new LineBasicMaterial({color}))));
+  }else if(visual.kind==="curves"){
+    // One logical source port may retain many independently placed exact
+    // curves (native longest-list matching). Never produce authored records.
+    for(const curve of visual.curves){
+      const child=new Group();child.position.copy(point3(curve.origin));group.add(child);
+      if(curve.positions.length)child.add(noPick(new Line(geometry(curve.positions.flatMap(p=>[...p])),new LineBasicMaterial({color}))));
+    }
   }else if(visual.kind==="points"){
     if(!visual.points.length)return group;
     const origin=point3(visual.points[0]);group.position.copy(origin);

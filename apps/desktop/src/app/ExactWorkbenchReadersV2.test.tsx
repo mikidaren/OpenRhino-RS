@@ -5,6 +5,7 @@ import {
   ExactRhinoStatusBar,
   collectExactSelectionV2,
   countExactObjectsV2,
+  countStatusObjectsOutsideExactV2,
   countExactSelectionV2,
 } from "./ExactWorkbenchReadersV2";
 import type { createExactInteractionSelectionV2 } from "./exactInteractionSelectionV2";
@@ -48,6 +49,17 @@ function makeSource(snapshot: ExactInteractionSelectionV2) {
 
 describe("ExactWorkbenchReadersV2 counters and multi-select", () => {
   const view = makeView(["body_1", "body_2"], ["curve_1"]);
+
+  it("excludes only exact Blueprint preview bodies from the committed CAD status count", () => {
+    const legacy = [{id:"legacy"}, {id:"deleted"}], deleted = ["deleted"];
+    // Two preview bodies are displayed; the committed native document is empty.
+    expect(countStatusObjectsOutsideExactV2(true, [], 2, [], 0)).toBe(0);
+    expect(countStatusObjectsOutsideExactV2(true, legacy, 3, deleted, 1)).toBe(2);
+    // A non-exact Blueprint retains the existing visible render-object count.
+    expect(countStatusObjectsOutsideExactV2(false, legacy, 3, deleted, 1)).toBe(4);
+    // Native count is independent of the Blueprint evaluation and added once.
+    expect(countStatusObjectsOutsideExactV2(true, [], 2, [], 0) + countExactObjectsV2(makeView(["a","b"]))).toBe(2);
+  });
 
   it("counts exact objects and deduplicated selections across single and group picks", () => {
     expect(countExactObjectsV2(undefined)).toBe(0);

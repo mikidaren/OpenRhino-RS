@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { pinsCompatibleForWire } from "../components/BlueprintCanvas";
-import { createExactBlueprintEvaluatorV2 } from "../core/blueprint/exactBlueprintBackendV2";
+import { replayCurveFlow, worldCurve, bounds } from "./fixtures/nativeCurveFlowReplay";
 import { prepareExactBlueprintBakeV2 } from "../core/blueprint/exactBlueprintBakeV2";
 import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../core/projectIO";
 import { scaleCurve, unsupportedScale2D } from "../rhino/translateCurves";
@@ -74,38 +74,49 @@ it.each([
   {mode:"collapsed elevated polyline",graph:{...elevated,nodes:elevated.nodes.map(n=>n.id==="s"?
       {...n,params:{...n.params,factor:vec(2,0,1)}}:n)}},
   {mode:"non-uniform circle",graph:circle},
-])("keeps the saved $mode fixture but fails closed at the curve-to-extrusion edge",async({graph})=>{
+] as const)("keeps the saved $mode fixture and publishes the actual native result",async({graph,mode})=>{
   const saved=deserializeTomo3DProject(serializeTomo3DProjectStrict({name:graph.name,blueprint:graph}));
   if(!saved.ok)throw Error("Curve fixture did not reopen");
   expect(saved.project.blueprint).toEqual(graph);
-  // Recorded exact WASM partial response, not standalone coordinate math:
-  // both the visible transform and the downstream extrusion fail independently.
-  const message="Blueprint node wall: curve expects the curve output";
-  const transformError=graph.nodes[2].kind==="transform.twist"
-    ?"Blueprint node s: unsupported exact solid node transform.twist"
-    :"Blueprint node s: incompatible source rect.curve for geometry";
-  const evaluate=createExactBlueprintEvaluatorV2({
-    catalog:async()=>JSON.stringify({"solid.extrude":["geometry"],"transform.scale":["geometry"],"transform.twist":["geometry"]}),
-    evaluate:async raw=>{
-      const request=JSON.parse(raw);
-      expect(request.graph).toEqual(graph);
-      expect(request.outputs).toEqual([
-        {node:"s",port:"geometry",body:"blueprint-preview:1"},
-        {node:"wall",port:"geometry",body:"blueprint-preview:2"},
-      ]);
-      return JSON.stringify({ok:true,partial:true,views:[],
-        diagnostics:[{...request.outputs[0],message:transformError},{...request.outputs[1],message}],
-      });
-    },
-  });
-  const result=await evaluate(saved.project.blueprint);
-  expect(result).toMatchObject({meshes:[],curves:[],exactBlueprint:{complete:true,pins:[
-    {node:"s",port:"geometry",status:"failed"},{node:"wall",port:"geometry",status:"failed"},
-  ]},diagnostics:[
-    {node_id:"s",severity:"error",message:transformError},{node_id:"wall",severity:"error",message},
-  ]});
-  expect(result.blueprintVisuals).toBeUndefined();
+  const replay=replayCurveFlow(`scale-${mode}`),result=await replay.evaluate(saved.project.blueprint);
+  expect(replay.attempts()).toBe(1);
+  expect(result.curves).toEqual([]);
+  expect(result.exactBlueprint?.complete).toBe(true);
   const receipt={...result.exactBlueprint!,graph,evaluationRevision:1};
-  expect(prepareExactBlueprintBakeV2(receipt,receipt,{kind:"all"},{documentId:"test",revision:0},()=>"never"))
-    .toEqual({kind:"rejected",reason:"unavailable"});
+  const lease={documentId:"test",revision:0};
+  const bake=(target:Parameters<typeof prepareExactBlueprintBakeV2>[2])=>prepareExactBlueprintBakeV2(receipt,receipt,target,lease,()=>"native-body");
+  if(mode==="twisted"||mode.startsWith("collapsed")){
+    const collapsed="unsupported geometry for exact batch curve transform: scale requires positive finite factors";
+    expect(result.diagnostics).toEqual(mode==="twisted"?[
+      {node_id:"s",severity:"error",message:"Blueprint node s: unsupported exact solid node transform.twist"},
+      {node_id:"wall",severity:"error",message:"Blueprint node wall: curve expects the curve output"},
+    ]:[{node_id:"s",severity:"error",message:collapsed},{node_id:"wall",severity:"error",message:collapsed}]);
+    expect(result.meshes).toEqual([]);
+    expect(result.blueprintVisuals).toBeUndefined();
+    expect(receipt.pins).toEqual(mode==="twisted"?[
+      {node:"s",port:"geometry",status:"failed"},{node:"wall",port:"geometry",status:"failed"},
+    ]:[{node:"wall",port:"geometry",status:"failed"}]);
+    expect(bake({kind:"all"})).toEqual({kind:"rejected",reason:"unavailable"});
+  }else if(mode==="non-uniform circle"){
+    expect(result.diagnostics).toEqual([{node_id:"wall",severity:"error",message:"Blueprint node wall: capped extrusion needs a certified closed native circle or planar line chain; turn Cap off for an open sheet"}]);
+    expect(result.meshes).toEqual([]);
+    expect(result.blueprintVisuals).toMatchObject([{node:"s",port:"geometry",kind:"curve"}]);
+    const points=worldCurve(result.blueprintVisuals?.[0]);
+    expect(points).toHaveLength(129);
+    expect(bounds(points)).toEqual([[-5,3],[-10,2],[0,0]]);
+    expect(receipt.pins).toEqual([{node:"wall",port:"geometry",status:"failed"}]);
+    expect(bake({kind:"all"})).toEqual({kind:"rejected",reason:"unavailable"});
+    expect(bake({kind:"node",node:"s"})).toEqual({kind:"rejected",reason:"empty"});
+  }else{
+    const elevated=mode==="elevated polyline",y0=elevated?-7:-4,y1=elevated?-1:0,z=elevated?7:0;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.blueprintVisuals).toMatchObject([{node:"s",port:"geometry",kind:"curve"}]);
+    expect(worldCurve(result.blueprintVisuals?.[0])).toEqual([[-5,y0,z],[3,y0,z],[3,y1,z],[-5,y1,z],[-5,y0,z]]);
+    expect(result.meshes).toHaveLength(1);
+    expect(result.meshes[0].positions).toHaveLength(24);
+    expect(bounds(result.meshes[0].positions)).toEqual([[-5,3],[y0,y1],[z,z+3]]);
+    expect(receipt.pins).toEqual([{node:"wall",port:"geometry",status:"ready"}]);
+    expect(bake({kind:"node",node:"s"})).toEqual({kind:"rejected",reason:"empty"});
+    expect(bake({kind:"all"})).toMatchObject({kind:"ready",request:{outputs:[{node:"wall",port:"geometry",body:"native-body"}]}});
+  }
 });

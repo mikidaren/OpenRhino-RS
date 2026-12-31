@@ -1,0 +1,212 @@
+//! True curve-valued graph outputs. Geometry-valued transform sockets preserve
+//! the type of their authored source rather than promoting a display polyline
+//! or treating every geometry output as a solid.
+use super::*;
+use tomo_nurbs::brep::v2::{
+    command::{EntityIdV2, KernelEntityV2},
+    session::session_batch_types::{BatchTargetV2, BatchTransformV2, ExtrudeSourceOutputV2, ExtrudeSourceV2},
+};
+
+pub(super) struct NativeCurves {
+    pub(super) curves: Vec<Curve3D>,
+    pub(super) matched: bool,
+}
+
+fn transform_node(kind: &str) -> bool {
+    matches!(kind, "transform.move" | "transform.rotate_z" | "transform.rotate_axis"
+        | "transform.scale" | "transform.scale_xyz" | "transform.mirror")
+}
+
+enum CurveTransform {
+    Move(Column<Vec3>),
+    RotateScale(RotateScale),
+    Mirror { origin: Column<Vec3>, normal: Column<Vec3> },
+}
+impl CurveTransform {
+    fn read(r:&mut Resolution<'_>,n:&NodeInstance)->Result<Self> {
+        Ok(match n.kind.as_str() {
+            "transform.move"=>Self::Move(r.point_column(n,"offset")?),
+            "transform.mirror"=>Self::Mirror{origin:r.point_column(n,"origin")?,normal:r.point_column(n,"normal")?},
+            _=>Self::RotateScale(r.rotate_scale(n)?),
+        })
+    }
+    fn len(&self)->usize{
+        match self{
+            Self::Move(column)=>column.len(),
+            Self::RotateScale(transform)=>transform.len(),
+            Self::Mirror{origin,normal}=>longest([origin.len(),normal.len()]),
+        }
+    }
+    fn is_list(&self)->bool{
+        match self{
+            Self::Move(column)=>column.is_list(),
+            Self::RotateScale(transform)=>transform.is_list(),
+            Self::Mirror{origin,normal}=>origin.is_list()||normal.is_list(),
+        }
+    }
+    fn operation(&self,n:&str,i:usize)->Result<BatchTransformV2>{
+        let missing=||bad(n,"missing matched curve transform input");
+        Ok(match self {
+            Self::Move(column)=>BatchTransformV2::Move{world_displacement:column.item(i).ok_or_else(missing)?},
+            Self::Mirror{origin,normal}=>BatchTransformV2::MirrorPlane{
+                world_origin:origin.item(i).ok_or_else(missing)?,world_normal:normal.item(i).ok_or_else(missing)?},
+            Self::RotateScale(RotateScale::Rotate{pivot,axis,degrees})=>{
+                let angle=degrees.item(i).ok_or_else(missing)?;
+                let angle=if angle.abs()>360.{angle%360.}else{angle};
+                BatchTransformV2::RotateAngle{world_pivot:pivot.item(i).ok_or_else(missing)?,
+                    world_axis:axis.item(i).ok_or_else(missing)?,radians:angle.to_radians()}
+            }
+            Self::RotateScale(RotateScale::Scale{pivot,factors})=>BatchTransformV2::Scale{
+                world_pivot:pivot.item(i).ok_or_else(missing)?,factors:factors.item(i).ok_or_else(missing)?},
+        })
+    }
+}
+
+// The production mixed native transform command already knows lines, conics
+// and rational NURBS, including engineering translation and arbitrary planes.
+// A temporary session is only an evaluator, never the user's document.
+fn apply(curve:Curve3D, transform:BatchTransformV2)->Result<Curve3D>{
+    let id=EntityIdV2("blueprint:curve:source".into());
+    let mut temp=KernelSessionV2::new("blueprint:curve-transform")?;
+    temp.import_entities_atomic_at(0,vec![KernelEntityV2::Curve{id:id.clone(),curve}])?;
+    temp.execute(KernelCommandV2::TransformBatch{targets:vec![BatchTargetV2::Entity{id:id.clone()}],transform})?;
+    match temp.entity(&id){
+        Some(KernelEntityV2::Curve{curve,..})=>Ok(curve.clone()),
+        _=>Err(bad("curve-transform","native transform did not return a curve")),
+    }
+}
+
+fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,path:&mut HashSet<String>)->Result<Option<NativeCurves>>{
+    let Some(n)=r.engine.node_clone(node) else{return Ok(None)};
+    if visual_preview::curve_output(&n.kind,port) {
+        return Ok(Some(NativeCurves{curves:vec![visual_preview::curve(r,&n)?],matched:false}));
+    }
+    if port!="geometry"||!transform_node(&n.kind){return Ok(None);}
+    if path.len()>=32||!path.insert(node.into()){return Err(bad(node,"cyclic or over-budget curve transform graph"));}
+    let key=(n.id.clone(),"geometry".into());
+    let result=(||{
+        if r.ambiguous.contains(&key){return Err(bad(node,"multiple wires supply geometry"));}
+        let Some(w)=r.engine.incoming.get(&key) else{return Ok(None)};
+        let source=(w.from_node.clone(),w.from_pin.clone());
+        let Some(source)=resolve_inner(r,&source.0,&source.1,path)? else{return Ok(None)};
+        let transform=CurveTransform::read(r,&n)?;
+        let count=longest([source.curves.len(),transform.len()]);
+        if count>256{return Err(bad(node,"native matched curves exceed 256 outputs"));}
+        let matched=source.matched||transform.is_list();
+        let curves=(0..count).map(|i|apply(source.curves[i.min(source.curves.len()-1)].clone(),transform.operation(node,i)?))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Some(NativeCurves{curves,matched}))
+    })();
+    path.remove(node);
+    result
+}
+pub(super) fn resolve(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<NativeCurves>>{
+    resolve_inner(r,node,port,&mut HashSet::new())
+}
+
+fn input_address(r:&Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Option<(String,String)>>{
+    let key=(n.id.clone(),pin.into());
+    if r.ambiguous.contains(&key){return Err(bad(&n.id,format!("multiple wires on {pin}")));}
+    Ok(r.engine.incoming.get(&key).map(|w|(w.from_node.clone(),w.from_pin.clone())))
+}
+pub(super) fn required(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str)->Result<NativeCurves>{
+    let Some((node,port))=input_address(r,n,pin)? else{
+        // Preserve the existing literal and missing-wire diagnostics. Nonempty
+        // sampled Curve values do not become native authored curves.
+        r.shape_source(n,pin,"curve")?;
+        return Err(bad(&n.id,format!("missing exact curve on {pin}")));
+    };
+    resolve(r,&node,&port)?.ok_or_else(||bad(&n.id,format!("{pin} expects the curve output")))
+}
+pub(super) fn is_closed(curve:&Curve3D)->bool{
+    match curve{
+        Curve3D::Circle{..}|Curve3D::Ellipse{..}=>true,
+        Curve3D::NurbsCurve{curve}=>curve.closed,
+        _=>false,
+    }
+}
+
+fn open_body(curve:Curve3D,id:BodyId,direction:Vec3)->Result<BrepBodyV2>{
+    let source=EntityIdV2("blueprint:extrude:source".into());
+    // Give the input and output independent temporary IDs; only the returned
+    // B-Rep's publication ID is reserved by the graph's caller.
+    let output=EntityIdV2("blueprint:extrude:output".into());
+    let mut temp=KernelSessionV2::new("blueprint:curve-extrude")?;
+    temp.import_entities_atomic_at(0,vec![KernelEntityV2::Curve{id:source.clone(),curve}])?;
+    temp.execute(KernelCommandV2::ExtrudeSourcesBatch{
+        sources:vec![ExtrudeSourceOutputV2{source:ExtrudeSourceV2::Curve{id:source},entity_id:output.clone(),object_id:None}],
+        world_displacement:direction,layer:None,
+    })?;
+    let mut body=temp.body(&output)?.clone();
+    body.id=id;Ok(body)
+}
+
+fn capped_profile(curve:&Curve3D,node:&str)->Result<(RigidPlacement,PlanarProfile)>{
+    Ok(match curve{
+        Curve3D::Circle{frame,radius}=>(
+            RigidPlacement::try_from(*frame).map_err(BrepV2Error::from)?,
+            PlanarProfile{frame:Plane::xy(),outer:vec![ProfileSegment::Arc{center:[0.,0.],radius:*radius,
+                start_angle:0.,sweep_angle:std::f64::consts::TAU}],holes:vec![]}),
+        Curve3D::NurbsCurve{curve} if curve.closed && curve.degree==1=>{
+            let points=curve.control_points.iter().map(|p|p.pos).collect::<Vec<_>>();
+            // Every whole degree-one span is an actual straight segment. Use
+            // its native control polygon, never sample its display tessellation.
+            if points.len()<3||curve.knots.first()!=curve.knots.get(1)||
+                curve.knots.last()!=curve.knots.get(curve.knots.len().saturating_sub(2))||
+                curve.start_point().distance(points[0])>1e-9||curve.end_point().distance(points[0])>1e-9{
+                return Err(bad(node,"the closed native line chain must have a real closed seam"));
+            }
+            closed_polyline_profile(&points,1e-9)?
+        }
+        _=>return Err(bad(node,"capped extrusion needs a certified closed native circle or planar line chain; turn Cap off for an open sheet")),
+    })
+}
+fn extrude_body(n:&NodeInstance,curve:Curve3D,capped:bool,direction:Vec3,id:BodyId)->Result<BrepBodyV2>{
+    if !capped||!is_closed(&curve){return open_body(curve,id,direction);}
+    let (placement,profile)=capped_profile(&curve,&n.id)?;
+    let frame=placement.frame();
+    let local=Vec3::new(direction.dot(frame.x_axis),direction.dot(frame.y_axis),direction.dot(frame.normal));
+    let mut body=sweep_extrude::create_extrude_profile(id,&profile,local,1e-9)?;
+    body.placement=placement;
+    validate::validate(&body,1e-9)?;
+    Ok(body)
+}
+
+fn capped(r:&mut Resolution<'_>,n:&NodeInstance)->Result<bool>{
+    Ok(n.kind!="solid.extrude"||r.input(n,"cap",PinType::Bool)?.as_bool()==Some(true))
+}
+// Retain the historical exact untransformed rectangle, circle, rectangle on
+// plane and closed polyline authoring constructors. The generic path is for
+// true transformed/new curves or matched direction columns.
+fn old_profile(r:&mut Resolution<'_>,n:&NodeInstance)->Result<bool>{
+    let Some((node,port))=input_address(r,n,"curve")? else{return Ok(true)};
+    let Some(source)=r.engine.node_clone(&node) else{return Ok(true)};
+    if port!="curve"{return Ok(false);}
+    Ok(match source.kind.as_str(){
+        "curve.rectangle"|"curve.rectangle_plane"|"curve.circle"=>true,
+        "curve.polyline"=>r.input(&source,"closed",PinType::Bool)?.as_bool()==Some(true),
+        _=>false,
+    })
+}
+pub(super) fn scalar_extrusion(r:&mut Resolution<'_>,n:&NodeInstance,id:BodyId)->Result<Option<BrepBodyV2>>{
+    let direction=r.point_column(n,"direction")?;
+    if !direction.is_list()&&old_profile(r,n)?{return Ok(None);}
+    let input=required(r,n,"curve")?;
+    if input.matched||direction.is_list(){return Err(bad(&n.id,"select the complete matched native extrusion output"));}
+    let curve=input.curves.into_iter().next().ok_or_else(||bad(&n.id,"missing native extrusion profile"))?;
+    let direction=direction.item(0).ok_or_else(||bad(&n.id,"missing extrusion direction"))?;
+    Ok(Some(extrude_body(n,curve,capped(r,n)?,direction,id)?))
+}
+pub(super) fn matched_extrusion(r:&mut Resolution<'_>,n:&NodeInstance)->Result<Option<native_arrays::Produced>>{
+    let direction=r.point_column(n,"direction")?;
+    if !direction.is_list()&&old_profile(r,n)?{return Ok(None);}
+    let input=required(r,n,"curve")?;
+    if !input.matched&&!direction.is_list(){return Ok(None);}
+    let count=longest([input.curves.len(),direction.len()]);
+    if count>256{return Err(bad(&n.id,"matched native extrusions exceed 256 bodies"));}
+    let capped=capped(r,n)?;
+    let bodies=(0..count).map(|i|extrude_body(n,input.curves[i.min(input.curves.len()-1)].clone(),capped,
+        direction.item(i).ok_or_else(||bad(&n.id,"missing extrusion direction"))?,
+        BodyId(format!("blueprint:curve:extrude:{i}")))).collect::<Result<Vec<_>>>()?;
+    Ok(Some(native_arrays::Produced{bodies,branches:None}))
+}

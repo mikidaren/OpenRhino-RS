@@ -1,3 +1,4 @@
+import type {BlueprintGraph} from "../../types/blueprint";
 import type {BlueprintTopologyKind} from "../../types/blueprintPreviewVisual";
 /** Exact Rust visual-only ports; mirror brep_v2_visual_preview.rs. Do not
  * infer Point from arbitrary Vec3 (e.g. rotation axis/normal/direction). */
@@ -26,4 +27,27 @@ export function blueprintTopologyPortKind(kind:string,port:string):BlueprintTopo
     if(!supportedBlueprintVisualPorts(kind).includes(port))return;
     return port==="edges"?"edge":port==="faces"?"face":port==="vertices"?"vertex":undefined;
   }
+}
+
+const curveTransforms=new Set(["transform.move","transform.rotate_z","transform.rotate_axis","transform.scale",
+  "transform.scale_xyz","transform.mirror"]);
+/** A Geometry transform socket preserves the actual authored source type.
+ * The graph's wires, never a returned Mesh or curve-looking label, decide
+ * whether the requested output can only be a native visual curve. */
+export function nativeBlueprintCurveLineage(graph:BlueprintGraph){
+  const nodes=new Map(graph.nodes.map(n=>[n.id,n.kind]));
+  const incoming=new Map<string,BlueprintGraph["wires"][number]|null>();
+  for(const w of graph.wires)if(w.to_pin==="geometry")incoming.set(w.to_node,incoming.has(w.to_node)?null:w);
+  return (node:string,port:string):boolean=>{
+    const seen=new Set<string>();
+    for(;;){
+      const kind=nodes.get(node);
+      if(!kind)return false;
+      if(port==="curve"&&curves.has(kind))return true;
+      if(port!=="geometry"||!curveTransforms.has(kind)||seen.has(node))return false;
+      seen.add(node);
+      const w=incoming.get(node);if(!w)return false;
+      node=w.from_node;port=w.from_pin;
+    }
+  };
 }

@@ -3,7 +3,7 @@ import type {ExactDocumentLayerV2} from "../../app/exactDocumentEditV2";
 
 // The transport adapter normalizes its Rust reply into these routing fields.
 // Geometry buffers, labels and scalar results never decide bake ownership.
-type Pin=Readonly<{node:string;port:string;status:"ready"|"failed";memberCount?:number}>;
+type Pin=Readonly<{node:string;port:string;status:"ready"|"failed";memberCount?:number;aliases?:readonly string[]}>;
 export type PublishedExactBlueprintV2<Graph>=Readonly<{
   graph:Graph; evaluationRevision:number; complete:boolean; pins:readonly Pin[];
 }>;
@@ -42,8 +42,10 @@ export function prepareExactBlueprintBakeV2<Graph>(
     const address=key(pin);
     if(!id(pin.node)||!id(pin.port)||seen.has(address))return reject("ambiguous");
     seen.add(address);
-    if(target.kind==="all"||(target.kind==="pins"?requested.delete(address):
-      pin.node===target.node&&(target.kind==="node"||pin.port===target.port)))selected.push(pin);
+    const addresses=[address,...(pin.aliases??[]).map(port=>key({node:pin.node,port}))];
+    const requestedHere=target.kind==="pins"?addresses.map(a=>requested.delete(a)).some(Boolean):false;
+    if(target.kind==="all"||(target.kind==="pins"?requestedHere:
+      pin.node===target.node&&(target.kind==="node"||pin.port===target.port||pin.aliases?.includes(target.port))))selected.push(pin);
   }
   if(requested.size)return reject("unavailable");
   if(!selected.length)return reject("empty");
@@ -74,7 +76,7 @@ function wiredSources(graph:RoutedGraph,kinds:ReadonlyMap<string,string>,pins:re
   const input=exactBlueprintOutputInputPin(kinds.get(node));
   if(!input)return [];
   const placed=graph.wires.filter(w=>w.to_node===node&&w.to_pin===input)
-    .flatMap(w=>pins.filter(p=>p.node===w.from_node&&sameExactBlueprintOutput(kinds.get(p.node),p.port,w.from_pin)));
+    .flatMap(w=>pins.filter(p=>p.node===w.from_node&&(sameExactBlueprintOutput(kinds.get(p.node),p.port,w.from_pin)||p.aliases?.includes(w.from_pin))));
   return [...new Map(placed.map(p=>[key(p),p])).values()];
 }
 
