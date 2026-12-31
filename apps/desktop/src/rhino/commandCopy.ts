@@ -35,7 +35,7 @@ export const COMMAND_COPY: readonly (readonly [name:string, summary:string, prom
   ["Revolve","Revolve a profile around an axis; Output=SubD previews an editable cage","Revolve — select a profile, then enter angle or press Enter/Space"],
   ["Loft","Loft a surface/solid through profile curves","Loft — select profile curves, press Enter/Space to finish"],
   ["Pipe","Pipe/sweep a circle radius along a path curve","Pipe options — enter radius or press Enter/Space to accept"],
-  ["PushPull","Push or pull a selected solid face along its normal (Rhino 8 Sub-Object PushPull)","PushPull — Ctrl+Shift+Click a solid face, then drag Gumball or enter Distance:"],
+  ["PushPull","Directly push or pull a face on its existing solid along its normal","PushPull — click a face, then move the mouse or enter a distance:"],
   ["Inset","Inset a selected solid face toward its centroid","Inset — Ctrl+Shift+Click a solid face, then enter Ratio:"],
   ["Ellipsoid","Create an ellipsoid solid by three radii (Rhino 6)","Ellipsoid options - enter radii or press Enter/Space to accept"],
   ["TCone","Create a truncated cone (frustum) solid (Rhino 6)","TCone options - enter radii/height or press Enter/Space to accept"],

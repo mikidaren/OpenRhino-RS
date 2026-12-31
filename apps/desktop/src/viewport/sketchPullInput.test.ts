@@ -65,7 +65,7 @@ function v2Gesture(endOn=false,rhino=false,preselected=false,ordinaryPull=false)
   const beginOrdinary=ordinaryPull?vi.fn(()=>toolLease):vi.fn(()=>undefined),beginLegacyExact=vi.fn(()=>false);
   const ordinarySelect=ordinaryPull?vi.fn(()=>true):vi.fn(()=>false);
   const paint=vi.fn((_source:unknown,_mesh:unknown,done:()=>void,_point?:unknown)=>{render=done;});
-  const clear=vi.fn(), hint=vi.fn();
+  const clear=vi.fn(), hint=vi.fn(),hover=vi.fn();
   const shellPreview=vi.fn((distance:number|null)=>distance===null?undefined:{kind:"shell" as const,mesh,distance:distance??1});
   const confirmTool=vi.fn(()=>true);
   const toolLease=ordinaryPull?{phase:"ready" as const,select:()=>true,preview:shellPreview,confirm:confirmTool,cancel:()=>{}}:undefined;
@@ -88,7 +88,7 @@ function v2Gesture(endOn=false,rhino=false,preselected=false,ordinaryPull=false)
     const eye=endOn?new Vector3(0,0,10):new Vector3(activePane==="right"?12:5,-7,10),hit=new Vector3(0,0,(clientX-20)/20);
     return new Ray(eye,hit.sub(eye).normalize());
   },pick:ordinary,frameV2:ordinaryPull?undefined:()=>frame,pickV2:ordinaryPull?undefined:setFront,selectedV2:()=>preselected?{kind:"face",pick:facePick,point:new Vector3(),normal:new Vector3(0,0,1)}:undefined  ,paint,paintV2:(_,done)=>{render=done;},
-  clear,hint,parseDistance:text=>parseModelLength(text,"m")});
+  clear,hint,hoverV2:hover,parseDistance:text=>parseModelLength(text,"m")});
   function event(type:string,attrs:Record<string,unknown>){
     const e=Object.assign(new Event(type,{cancelable:true}),attrs);canvas.dispatchEvent(e);return e.defaultPrevented;
   }
@@ -100,7 +100,7 @@ function v2Gesture(endOn=false,rhino=false,preselected=false,ordinaryPull=false)
     for(const f of active)f(0);
     await Promise.resolve();
   }
-  return {focusInput:()=>focus(commandInput),focusCanvas:()=>focus(canvas),canvasFocused:()=>doc.activeElement===canvas,lease,claim,ordinary,beginOrdinary,beginLegacyExact,ordinarySelect,markRendered,confirm,cancel,preview,shellPreview,paint,clear,hint,confirmTool,click,key,pointer,tick,start:app.start,
+  return {focusInput:()=>focus(commandInput),focusCanvas:()=>focus(canvas),canvasFocused:()=>doc.activeElement===canvas,lease,claim,hover,ordinary,beginOrdinary,beginLegacyExact,ordinarySelect,markRendered,confirm,cancel,preview,shellPreview,paint,clear,hint,confirmTool,click,key,pointer,tick,start:app.start,
     pane(next:string){activePane=next;},paintDone:()=>render(),newDoc:()=>{frame={};},block:()=>{blocked=true;},
     dispose(){app.dispose();vi.unstubAllGlobals();}};
 }
@@ -363,4 +363,42 @@ it("repeats the last confirmed ordinary Push/Pull distance on double-click, and 
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(confirm.mock.calls[1][0]).toMatchObject({distance:2});
   }finally{app.dispose();vi.unstubAllGlobals();}
+});
+
+
+it("direct native hover highlights only the current face without selecting or opening a preview; first click advances",async()=>{
+  const t=v2Gesture(false,true);
+  try{
+    expect(t.start("centerPull")).toBe(true);
+    t.pointer("pointermove",20);
+    expect(t.hover).toHaveBeenCalledWith(expect.objectContaining({pick:expect.objectContaining({id:"f-4"})}));
+    t.pointer("pointermove",21);expect(t.hover).toHaveBeenCalledTimes(1);
+    expect(t.claim).not.toHaveBeenCalled();expect(t.preview).not.toHaveBeenCalled();
+    t.click(20);expect(t.claim).toHaveBeenCalledOnce();expect(t.hover).toHaveBeenLastCalledWith(undefined);
+    t.pointer("pointermove",10);await t.tick();t.paintDone();
+    expect(t.preview).toHaveBeenLastCalledWith(expect.closeTo(-.5,10));
+    for(const k of ["1","m","Enter"])t.key(k);
+    await t.tick();t.paintDone();
+    expect(t.confirm).toHaveBeenCalledWith(expect.objectContaining({distance:-1}));
+  }finally{t.dispose();}
+});
+
+it("a denied exact hover clears the face cue and never selects an ordinary object",()=>{
+  const t=v2Gesture(false,true);
+  try{
+    t.start();t.pointer("pointermove",20);t.block();t.pointer("pointermove",21);
+    expect(t.hover).toHaveBeenLastCalledWith(undefined);
+    t.click(21);expect(t.claim).not.toHaveBeenCalled();expect(t.ordinary).not.toHaveBeenCalled();
+  }finally{t.dispose();}
+});
+
+it("clears a hovered face when the actual committed document frame changes before another move",async()=>{
+  const t=v2Gesture(false,true);
+  try{
+    t.start();t.pointer("pointermove",20);
+    expect(t.hover).toHaveBeenCalledTimes(1);
+    t.newDoc();await t.tick();
+    expect(t.hover).toHaveBeenLastCalledWith(undefined);
+    expect(t.claim).not.toHaveBeenCalled();
+  }finally{t.dispose();}
 });

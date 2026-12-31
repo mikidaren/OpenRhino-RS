@@ -2693,8 +2693,8 @@ const exactDetails: ReadonlyMap<string, ExactCommandDetails> = new Map<string, E
     options: [point, normal],
   }],
   ["PushPull", {
-    summary: "Push or pull one selected exact face by a signed distance",
-    prompt: "PushPull — select one exact face and specify a signed distance, for example PushPull -250mm.",
+    summary: "Directly push or pull a face on its existing exact solid",
+    prompt: "PushPull — click a face, then move the mouse or enter a distance.",
   }],
   ["MoveEdge", {
     summary: "Move one selected exact edge by a world displacement",
