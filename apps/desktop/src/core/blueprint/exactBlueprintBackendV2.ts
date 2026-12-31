@@ -83,7 +83,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       const blueprintVisuals:BlueprintPreviewVisual[]=[];
 
       const views:Array<Readonly<{node:string;port:string;item?:number;display:KernelRenderCacheV2}>>=[];
-      const readyPins:Array<Readonly<{node:string;port:string;status:"ready";memberCount?:number}>>=[];
+      const readyPins:Array<Readonly<{node:string;port:string;status:"ready";memberCount?:number;aliases?:readonly string[]}>>=[];
       const diagnostics:EvaluationResult["diagnostics"]=[];
       const trees:BlueprintTreeReceipt[]=[];
       const failedPins:Array<Readonly<{node:string;port:string;status:"failed"}>>=[];

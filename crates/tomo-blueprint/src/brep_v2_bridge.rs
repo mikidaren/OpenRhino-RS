@@ -1143,10 +1143,11 @@ fn matched_operand(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Option<Bo
 }
 
 fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<MatchedGeometry>> {
-    if port != "geometry" {
-        return Ok(None);
-    }
     let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
+    if n.kind=="list.array_2d" && matches!(port,"geometry"|"list"){
+        return Ok(Some(MatchedGeometry::Produced(native_arrays::array2d_output(r,&n,port)?)));
+    }
+    if port != "geometry" { return Ok(None); }
     match n.kind.as_str() {
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
         "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
@@ -1560,6 +1561,10 @@ pub struct ExactPreviewGroup {
     pub members: Vec<BodyId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branches: Option<Vec<ExactPreviewBranch>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alias_of: Option<BodyId>,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -1579,7 +1584,12 @@ fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize)
     let members = (0..matched.len()).map(|i| BodyId(format!("{}:item:{i}", pin.body.0))).collect::<Vec<_>>();
     let bodies = members.iter().enumerate().map(|(i, id)| matched.body(r, i, id.clone())).collect::<Result<_>>()?;
     let branches = matched.tree_branches();
-    Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members, branches }, bodies)))
+    // Alias authority is based on the actual evaluated Bool, not a parsed
+    // saved literal (the merge pin may be fed by an upstream toggle).
+    let aliases=if let Some(n)=r.engine.node_clone(&pin.node){
+        if n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)? {vec!["geometry".into(),"list".into()]} else {Vec::new()}
+    }else{Vec::new()};
+    Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members, branches, aliases, alias_of:None }, bodies)))
 }
 
 /// Evaluate preview pins independently while keeping all graph-level structural
@@ -1603,7 +1613,12 @@ pub fn evaluate_exact_preview_batch(
     let mut visuals = Vec::new();
     let mut groups = Vec::new();
     let mut used_members = HashSet::new();
+    let mut alias_owners: HashMap<(String,String),BodyId> = HashMap::new();
     for pin in outputs {
+        if let Some(owner)=alias_owners.get(&(pin.node.clone(),pin.port.clone())){
+            groups.push(ExactPreviewGroup{body:pin.body.clone(),members:vec![],branches:None,aliases:vec![],alias_of:Some(owner.clone())});
+            continue;
+        }
         // Isolate traversal state before and after every pin: a numeric or
         // geometry cycle on one pin must never poison a healthy sibling pin.
         r.geometry_path.clear();
@@ -1622,6 +1637,9 @@ pub fn evaluate_exact_preview_batch(
                 if let Some((group, members)) = group {
                     if group.members.iter().any(|id| ids.contains(id) || !used_members.insert(id.clone())) {
                         return Err(bad(&pin.node, "conflicting Blueprint preview member IDs"));
+                    }
+                    for alias in &group.aliases{
+                        alias_owners.insert((pin.node.clone(),alias.clone()),group.body.clone());
                     }
                     groups.push(group);
                     Ok(members)
@@ -1659,47 +1677,57 @@ pub struct ExactBakePin<'a> {
     pub item: Option<usize>,
 }
 
+fn array2d_canonical_port<'a>(r:&mut Resolution<'_>,node:&str,port:&'a str)->Result<&'a str>{
+    if matches!(port,"geometry"|"list"){
+        if let Some(n)=r.engine.node_clone(node){
+            if n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)?{return Ok("list");}
+        }
+    }
+    Ok(port)
+}
+
 /// Resolve every leaf before the session receives any edit. An ordered
 /// output bakes all published leaves with distinct document body IDs.
 pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<'_>]) -> Result<Vec<BrepBodyV2>> {
     if !(1..=256).contains(&outputs.len()) {
         return Err(bad("batch", "expected 1 to 256 selected exact bodies"));
     }
+    let mut r = resolution(graph)?;
+    let output_ports=outputs.iter().map(|pin|array2d_canonical_port(&mut r,pin.node,pin.port)).collect::<Result<Vec<_>>>()?;
     let mut ids = HashSet::new();
     let mut selections: HashMap<(&str, &str), HashSet<usize>> = HashMap::new();
-    for pin in outputs {
+    for (pin,&port) in outputs.iter().zip(&output_ports) {
         if !ids.insert(pin.body) {
             return Err(bad(pin.node, "duplicate requested body id"));
         }
         if let Some(item) = pin.item {
-            if !selections.entry((pin.node, pin.port)).or_default().insert(item) {
+            if !selections.entry((pin.node, port)).or_default().insert(item) {
                 return Err(bad(pin.node, "duplicate requested Blueprint item"));
             }
         }
     }
-    let mut r = resolution(graph)?;
     let mut matched = HashMap::new();
-    for pin in outputs {
-        let key = (pin.node, pin.port);
+    for (pin,&port) in outputs.iter().zip(&output_ports) {
+        let key = (pin.node, port);
         if matched.contains_key(&key) {
             continue;
         }
         let Some(items) = selections.get(&key) else { continue };
-        let geometry = matched_geometry(&mut r, pin.node, pin.port)?
+        let geometry = matched_geometry(&mut r, pin.node, port)?
             .ok_or_else(|| bad(pin.node, "the Blueprint output is not a matched list"))?;
         if items.len() != geometry.len() || items.iter().any(|i| *i >= geometry.len()) {
             return Err(bad(pin.node, "Bake needs every item of the current Blueprint output"));
         }
         matched.insert(key, geometry);
     }
-    outputs.iter().map(|pin| {
-        let key = (pin.node, pin.port);
+    outputs.iter().zip(&output_ports).map(|(pin,&port)| {
+        let key = (pin.node, port);
         if let Some(item) = pin.item {
             matched[&key].body(&mut r, item, pin.body.clone())
         } else if matched.contains_key(&key) {
             Err(bad(pin.node, "mixed scalar and matched selectors for one Blueprint port"))
         } else {
-            resolve_geometry(&mut r, pin.node, pin.port, pin.body.clone())
+            resolve_geometry(&mut r, pin.node, port, pin.body.clone())
         }
     }).collect()
 }
@@ -2084,8 +2112,14 @@ impl Resolution<'_> {
             && matches!(n.kind.as_str(), "brep.deconstruct_topology" | "solid.fillet_edges_exact"
                 | "solid.chamfer_edges_exact" | "solid.shell_openings_exact")
             && source_type == Some(PinType::Brep) && input_type == Some(PinType::Geometry);
-        if !matches!(source_type, Some(PinType::Geometry | PinType::Brep))
-            || (source_type != input_type && !native_topology_input)
+        let native_array_list=source_node.kind=="list.array_2d"&&w.from_pin=="list"&&source_type==Some(PinType::GeometryList)
+            &&pin=="geometry"&&input_type==Some(PinType::Geometry)
+            &&matches!(n.kind.as_str(),"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
+               |"transform.rectangular_array"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"
+               |"transform.scale"|"transform.scale_xyz"|"solid.offset"|"solid.shell"|"solid.cap_holes"
+               |"brep.deconstruct_topology"|"solid.fillet_edges_exact"|"solid.chamfer_edges_exact"|"solid.shell_openings_exact"|"brep.extract_faces");
+        if !native_array_list&&(!matches!(source_type, Some(PinType::Geometry | PinType::Brep))
+            || (source_type != input_type && !native_topology_input))
         {
             return Err(bad(
                 &n.id,
