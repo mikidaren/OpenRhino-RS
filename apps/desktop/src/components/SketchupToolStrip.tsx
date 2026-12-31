@@ -26,10 +26,11 @@ interface Props {
   onSketchPushPull?:()=>void;
   onZoomWindow?:()=>void;
   onPreviousView?:()=>void;
+  onPan?:()=>void; onFov?:()=>void; onLook?:()=>void;
   onFocusViewport?:()=>void;
 }
 
-export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull,onZoomWindow,onPreviousView,onFocusViewport,paintingObjects,onPrepareComponents}:Props){
+export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,onLayers,onProperties,onMaterials,onSketchPushPull,onZoomWindow,onPreviousView,onPan,onFov,onLook,onFocusViewport,paintingObjects,onPrepareComponents}:Props){
   const locale=language==="zh-CN"?1:0;
   const [preset,setPreset]=useState<SketchupToolPreset|"components"|null>(null);
   const [componentMenu,setComponentMenu]=useState<LocalComponentMenu|null>(null);
@@ -46,7 +47,7 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
   };
   const callbacks:Record<SketchupToolAction,(()=>void)|undefined>={
     select:onSelect,pull:onSketchPushPull,layers:onLayers,materials:onMaterials??onProperties,
-    zoomWindow:onZoomWindow, previousView:onPreviousView,
+    zoomWindow:onZoomWindow, previousView:onPreviousView, pan:onPan, fov:onFov, look:onLook,
     components:onPrepareComponents?()=>{
       const menu=onPrepareComponents();
       if(menu){setComponentMenu(menu);setPreset("components");}
@@ -61,7 +62,7 @@ export function SketchupToolStrip({language,activeCommand,onRunCommand,onSelect,
         const callback="action" in tool?callbacks[tool.action]:undefined;
         const action=command ? ()=>{onRunCommand(commandArgs?`${command} ${commandArgs}`:command);onFocusViewport?.();}
           : "preset" in tool ? ()=>setPreset(tool.preset)
-          : callback && ("action" in tool) && (tool.action==="select" || tool.action==="pull" || tool.action==="zoomWindow" || tool.action==="previousView")
+          : callback && ("action" in tool) && (tool.action==="select" || tool.action==="pull" || tool.action==="zoomWindow" || tool.action==="previousView" || tool.action==="pan" || tool.action==="fov" || tool.action==="look")
             ? ()=>{callback();onFocusViewport?.();} : callback;
         const disabledReason="unavailable" in tool ? tool.unavailable[locale]
           :"action" in tool && !callback ? tool.missing[locale] : undefined;

@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import {orbitDeltaAngles,type PaneState} from "./cameraController";
+import {orbitDeltaAngles,panCameraByDelta,type PaneState} from "./cameraController";
 
-export type RhinoAdvancedCameraDragKind = "parallelOrbit"|"rotateCamera"|"tiltView"|"lens";
+export type RhinoAdvancedCameraDragKind = "parallelOrbit"|"rotateCamera"|"tiltView"|"lens"|"pan";
 type MouseChord = Pick<MouseEvent,"button"|"ctrlKey"|"shiftKey"|"altKey"|"metaKey"> &
   Partial<Pick<MouseEvent,"getModifierState">>;
 type DragStart = Readonly<{x:number;y:number;width:number;height:number;left?:number}>;
@@ -64,6 +64,13 @@ export function beginRhinoAdvancedCameraDrag(kind:RhinoAdvancedCameraDragKind,pa
       if((!dx||kind==="lens"||kind==="tiltView")&&!dy){
         restorePose();
         return kind==="lens"?{focalLengthMm:focal}:{};
+      }
+      if(kind==="pan"){
+        restorePose();
+        panCameraByDelta(camera,controls.target,dx,dy,start.height,controls.panSpeed);
+        pane.target.copy(controls.target);
+        camera.updateMatrixWorld();
+        return {};
       }
       if(kind==="lens"&&perspective&&focal!==undefined){
         const mm=THREE.MathUtils.clamp(focal*Math.exp(-2.4*dy/start.height),Math.min(1,focal),Math.max(2000,focal));

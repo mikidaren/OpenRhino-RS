@@ -200,3 +200,44 @@ it("owns advanced right drags by pointer, records one undo and rolls back on can
   expect(invalidations).toBeGreaterThan(2);
   actions.dispose();
 });
+
+it.each(["panTool","lensTool","lookTool"] as const)("activates the SketchUp %s left-drag using the shared camera history",action=>{
+  const pane=fixture("perspective"),before=pose(pane),win=new EventTarget();
+  const wrap=Object.assign(new EventTarget(),{ownerDocument:{defaultView:win},getBoundingClientRect:()=>({left:0,top:0})}) as unknown as HTMLElement;
+  let capture:number|null=null,profile:"rhino"|"sketchup"="sketchup";
+  const canvas={setPointerCapture(id:number){capture=id;},releasePointerCapture(){capture=null;},focus(){}} as unknown as HTMLCanvasElement;
+  const focal:(number|null)[]=[];
+  const actions=installViewportCameraActions({wrap,canvas:()=>canvas,active:()=>pane,paneAt:()=>pane,
+    rect:()=>({left:0,top:0,width:800,height:600}),quad:()=>false,maximize:()=>{},activate:()=>{},
+    history:createViewportCameraHistory(),busy:()=>false,profile:()=>profile,invalidate:()=>{},focalLength:mm=>focal.push(mm)});
+  const event=(type:string,fields:Record<string,unknown>={})=>{
+    const ev=Object.assign(new Event(type,{cancelable:true}),{button:0,buttons:1,pointerId:7,pointerType:"mouse",isPrimary:true,
+      clientX:320,clientY:310,ctrlKey:false,shiftKey:false,altKey:false,metaKey:false,...fields});
+    Object.defineProperty(ev,"target",{value:canvas});win.dispatchEvent(ev);return ev.defaultPrevented;
+  };
+  // A normal left click remains selection; only an explicit toolbar mode claims it.
+  expect(event("pointerdown")).toBe(false);event("pointerup",{buttons:0});
+  expect(actions.run(action)).toBe(true);expect(event("pointerdown")).toBe(true);expect(capture).toBe(7);
+  expect(event("pointermove",{clientX:380,clientY:220})).toBe(true);
+  const moved=pose(pane);
+  if(action==="panTool"){
+    expect(moved.position).not.toEqual(before.position);near(moved.rotation,before.rotation);
+    near(pane.camera.position.clone().sub(new Vector3(...before.position)).toArray(),pane.controls.target.clone().sub(new Vector3(...before.target)).toArray());
+    expect(moved.fov).toBe(before.fov);
+  }else if(action==="lensTool"){
+    expect(moved.fov).toBeLessThan(before.fov!);near(moved.position,before.position);near(moved.target,before.target);
+    expect(focal.some(x=>typeof x==="number"&&x>0)).toBe(true);
+  }else{
+    near(moved.position,before.position);expect(moved.target).not.toEqual(before.target);expect(moved.fov).toBe(before.fov);
+  }
+  expect(event("pointerup",{clientX:380,clientY:220,buttons:0})).toBe(true);expect(capture).toBeNull();
+  expect(actions.run("undoView")).toBe(true);near(pose(pane).position,before.position);near(pose(pane).target,before.target);
+  expect(pose(pane).fov).toBe(before.fov);
+  // A canceled gesture does not create a document/view edit.
+  expect(actions.run(action)).toBe(true);expect(event("pointerdown")).toBe(true);
+  event("pointermove",{clientX:390,clientY:240});event("pointercancel",{buttons:0});
+  near(pose(pane).position,before.position);near(pose(pane).target,before.target);expect(pose(pane).fov).toBe(before.fov);
+  expect(event("pointerdown")).toBe(false);event("pointerup",{buttons:0});
+  profile="rhino";expect(actions.run(action)).toBe(false);expect(event("pointerdown")).toBe(false);
+  actions.dispose();
+});
