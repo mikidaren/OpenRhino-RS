@@ -184,23 +184,35 @@ export function resolveFastAutocompleteCommand(
   rankedSuggestions: readonly RhinoCommandSpec[],
   customAliases?: Record<string, string>,
   context?: RhinoCommandContext,
+  picked?: RhinoCommandSpec,
 ): string {
   const text = (typeof rawInput === "string" ? rawInput : "").trim();
-  if (!text) return text;
-  const exact = findCommandSpec(text, customAliases && typeof customAliases === "object" ? customAliases : undefined, context);
+  if (!text && !picked) return text;
+  const aliases = customAliases && typeof customAliases === "object" ? customAliases : undefined;
+  const exact = findCommandSpec(text, aliases, context);
+  // The selected catalog name can itself be a user alias. Find an ordinary
+  // invocation that the downstream parser will resolve to that same command.
+  const invocation = (spec: RhinoCommandSpec): string => {
+    const routesToSpec = (token: string) =>
+      /^[A-Za-z0-9_-]+$/.test(token) && findCommandSpec(token, aliases, context)?.name === spec.name;
+    if (routesToSpec(spec.name) || !findCommandSpec(spec.name, undefined, context)) return spec.name;
+    if (routesToSpec(text)) return text;
+    return [...spec.aliases, ...Object.keys(aliases ?? {})].find(routesToSpec) ?? "";
+  };
+  if (picked) return invocation(picked);
   if (exact) {
     const zoom = exact.name === "ZoomExtents" || exact.name === "ZoomSelected";
-    return zoom ? text : exact.name;
+    return zoom ? text : invocation(exact);
   }
   if (/^[A-Za-z][A-Za-z0-9]{1,}$/.test(text) && Array.isArray(rankedSuggestions) && rankedSuggestions.length > 0) {
     const top = rankedSuggestions[0]!;
     const p = text.toLowerCase();
     const nameStarts = typeof top?.name === "string" && top.name.toLowerCase().startsWith(p);
     const aliasStarts = Array.isArray(top?.aliases) && top.aliases.some((a: unknown) => typeof a === "string" && a.toLowerCase().startsWith(p));
-    const customStarts = !!customAliases && typeof customAliases === "object" && !Array.isArray(customAliases) && Object.entries(customAliases).some(
-      ([k, target]) => typeof k === "string" && typeof target === "string" && k.trim().toLowerCase().startsWith(p) && findCommandSpec(target, customAliases, context)?.name === top?.name,
+    const customStarts = !!aliases && !Array.isArray(aliases) && Object.entries(aliases).some(
+      ([k, target]) => typeof k === "string" && typeof target === "string" && k.trim().toLowerCase().startsWith(p) && findCommandSpec(target, aliases, context)?.name === top?.name,
     );
-    if (nameStarts || aliasStarts || customStarts) return top.name;
+    if (nameStarts || aliasStarts || customStarts) return invocation(top);
   }
   return text;
 }

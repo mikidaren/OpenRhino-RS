@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { suggestCommands } from "./commands";
+import { findCommandSpec, resolveCommandInput, suggestCommands } from "./commands";
+import { parseRhinoMacro } from "./macroRunner";
 import {
   EMPTY_COMMAND_USAGE,
   rankSuggestedCommands,
@@ -8,6 +9,28 @@ import {
 } from "./commandAutocompleteRank";
 
 describe("commandAutocompleteRank", () => {
+  it("preserves the command chosen at the bar when its catalog name is a custom alias", () => {
+    const aliases = { Move: "Copy" };
+    const move = findCommandSpec("Move")!;
+    const execute = (raw: string, picked?: typeof move) => {
+      const ranked = rankSuggestedCommands(raw, suggestCommands(raw, 12, aliases), EMPTY_COMMAND_USAGE, aliases);
+      const invocation = resolveFastAutocompleteCommand(raw, ranked, aliases, undefined, picked);
+      return parseRhinoMacro(invocation).map(part => resolveCommandInput(part, aliases)?.spec.name);
+    };
+    expect.soft(execute("M")).toEqual(["Move"]);
+    expect.soft(execute("mov")).toEqual(["Move"]);
+    expect.soft(execute("mov", move)).toEqual(["Move"]);
+    expect.soft(execute("Move", move)).toEqual(["Move"]);
+    expect.soft(execute("Move")).toEqual(["Copy"]);
+    expect.soft(execute("_Move")).toEqual(["Copy"]);
+    const more = { ...aliases, M: "Copy", UserMove: "Move" };
+    expect(resolveFastAutocompleteCommand("mov", [], more, undefined, move)).toBe("UserMove");
+    const noToken = { ...aliases, M: "Copy", "X;Delete": "Move" };
+    expect(resolveFastAutocompleteCommand("mov", [], noToken, undefined, move)).toBe("");
+    expect(resolveFastAutocompleteCommand("ZSA", [], aliases)).toBe("ZSA");
+    expect(resolveFastAutocompleteCommand("Move 1,0,0", [], aliases)).toBe("Move 1,0,0");
+  });
+
   it("fast-resolves common 2- and 3-letter prefixes to the top ranked command", () => {
     const cases: Array<[string, string]> = [
       ["ro", "Rotate"],
