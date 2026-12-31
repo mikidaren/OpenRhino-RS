@@ -108,6 +108,57 @@ describe("exactSetPtToolV2", () => {
     tool.cancel(false);
   });
 
+  it.each([true, false])("SetPt previews distinct local lengths on a rotated CPlane (preselection=%s)", async (preselected) => {
+    const rail = hit("curve", "curve");
+    const f = makePorts(preselected ? [rail] : []);
+    const tool = makeTool(f.ports);
+    tool.start("SetPt", "AlignToCPlane SetX=Yes SetZ=No", "mm", chart);
+    if (!preselected) {
+      expect(tool.pick(rail)).toBe(true);
+      await tool.finish();
+      expect(f.execute).not.toHaveBeenCalled();
+    }
+    for (const [text, y] of [["600", 2.6], ["1200mm", 3.2]] as const) {
+      expect(tool.text(text)).toBe(true);
+      await tick();
+      expect(f.peek).toHaveBeenLastCalledWith(lease, {
+        type: "transform_batch",
+        targets: [{ kind: "entity", id: "curve" }],
+        transform: { kind: "set_pt_in_frame", axes: [true, false, false], world_point: { x: 1, y, z: 3 }, frame: chart },
+      });
+      expect(f.execute).not.toHaveBeenCalled();
+    }
+    await tool.finish();
+    expect(f.execute.mock.calls).toEqual([f.peek.mock.lastCall]);
+  });
+
+  it("changes only the chosen local component on an oblique CPlane and keeps the multi-axis priority", async () => {
+    const oblique: KernelDisplayPlacementV2 = {
+      origin: chart.origin,
+      x_axis: {x: .6, y: .8, z: 0},
+      y_axis: {x: -.8, y: .6, z: 0},
+      normal: chart.normal,
+    };
+    const f = makePorts([hit("curve", "curve")]);
+    const tool = makeTool(f.ports);
+    // Explicit triples remain world points; (2, 3.2, 10) is local (1.56, -.08, 7).
+    tool.start("SetPt", "AlignToCPlane SetX=Yes SetY=Yes 2,3.2,10", "m", oblique);
+    await tick();
+    const target = () => (f.peek.mock.lastCall![1].transform as {world_point:{x:number;y:number;z:number}}).world_point;
+    expect(target()).toEqual({x:2,y:3.2,z:10});
+    expect(tool.text("500mm")).toBe(true); // Z wins while selected.
+    await tick();
+    expect(target()).toEqual({x:2,y:3.2,z:3.5});
+    expect(tool.text("SetZ=No 600mm")).toBe(true); // X wins when only X and Y are selected.
+    await tick();
+    const p = target();
+    expect(.6 * (p.x - 1) + .8 * (p.y - 2)).toBeCloseTo(.6, 14);
+    expect(-.8 * (p.x - 1) + .6 * (p.y - 2)).toBeCloseTo(-.08, 14);
+    expect(p.z).toBe(3.5);
+    tool.cancel(false);
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+
   it("CPlane set_pt_in_frame preserves the captured chart basis", async () => {
     const f = makePorts();
     const tool = makeTool(f.ports);

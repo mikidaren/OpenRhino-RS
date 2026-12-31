@@ -55,8 +55,17 @@ function setAxis(s: SetPtOptionsV2, axis: 0 | 1 | 2, value: boolean): boolean {
 }
 
 function setTargetComponent(s: SetPtOptionsV2, index: 0 | 1 | 2, value: number): boolean {
-  const base: Point = s.target ?? (s.alignTo === "cplane" ? s.chart.origin : { x: 0, y: 0, z: 0 });
-  const next: Point = { ...base };
+  if (s.alignTo === "cplane") {
+    const { origin, x_axis, y_axis, normal } = s.chart;
+    const axis = [x_axis, y_axis, normal][index];
+    const base = s.target ?? origin;
+    const previous = (base.x - origin.x) * axis.x + (base.y - origin.y) * axis.y + (base.z - origin.z) * axis.z;
+    // Move the world target only along the selected local axis.
+    const delta = value - previous;
+    s.target = { x: base.x + axis.x * delta, y: base.y + axis.y * delta, z: base.z + axis.z * delta };
+    return true;
+  }
+  const next: Point = { ...(s.target ?? { x: 0, y: 0, z: 0 }) };
   if (index === 0) next.x = value;
   else if (index === 1) next.y = value;
   else next.z = value;
