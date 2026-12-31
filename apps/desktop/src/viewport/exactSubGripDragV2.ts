@@ -1,6 +1,6 @@
 import type {SketchPullV2Lease,SketchPullV2Receipt} from "./sketchPullInput";
 
-export type GripOverlayV2={linked?:SketchPullV2Receipt["linked"];cache:SketchPullV2Receipt["cache"];distance?:number;mode?:SketchPullV2Receipt["mode"];rendered():void};
+export type GripOverlayV2={sourceView?:import("../app/kernelReadProjectionV2").KernelReadProjectionV2;linked?:SketchPullV2Receipt["linked"];cache:SketchPullV2Receipt["cache"];distance?:number;mode?:SketchPullV2Receipt["mode"];rendered():void};
 /** Coalesce pointer samples while Rust is working. Release commits only the
  * last distance after the renderer acknowledges that exact preview generation. */
 export function exactSubGripDragV2(lease:SketchPullV2Lease,paint:(view?:GripOverlayV2)=>void,

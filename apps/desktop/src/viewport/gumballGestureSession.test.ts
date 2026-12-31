@@ -7,6 +7,9 @@ import type { KernelReadProjectionV2 } from "../app/kernelReadProjectionV2";
 import type { GumballGestureHost } from "./gumballGesturePorts";
 import { createGumballGestureSession } from "./gumballGestureSession";
 import { KernelReadDisplay } from "./kernelReadDisplay";
+import {mountExactGripPreview} from "./exactGripPreviewSceneV2";
+import {bindKernelViewportV2} from "../app/kernelViewportV2";
+import {bindExactSubobjectEditV2} from "../app/exactSubobjectEditV2";
 import { PointerOwner } from "./pointerOwner";
 import { mountViewportGumball } from "./viewportGumballController";
 import { bindGumballPreviewFrames } from "./gumballCopyPreview";
@@ -659,4 +662,80 @@ it.each([["rotate","45"],["scale","2"]] as const)("shows an exact %s pose before
     expect(f.write).not.toHaveBeenCalled();
     f.t.session.applyGumballNumericInput(value);await f.frame();expect(f.write).toHaveBeenCalledOnce();
   }finally{f.dispose();}
+});
+
+it.each(["face","edge","vertex"] as const)("keeps the %s highlight when the committed grip revision arrives before preview cleanup", async kind=>{
+  const t=scene(),display=new KernelReadDisplay(),renderScene=new THREE.Scene();
+  renderScene.add(display.group);
+  const cache={bodyId:"box",placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
+    positions:[[0,0,0],[1,0,0],[0,1,0]] as [number,number,number][],
+    normals:[[0,0,1],[0,0,1],[0,0,1]] as [number,number,number][],indices:[0,1,2],
+    edges:[[0,0,0],[1,0,0]] as [number,number,number][],triangleFaceIds:["f1"],edgeSegmentIds:["e1"],
+    topologyVertices:[{id:"v1",position:[0,0,0] as const}]};
+  const before:KernelReadProjectionV2={documentId:"grip-highlight",revision:1,caches:[cache],undoDepth:1,redoDepth:0,unavailable:[]};
+  let current=before;
+  const bind=(view:KernelReadProjectionV2)=>{
+    const base=bindKernelViewportV2(view,()=>current);
+    return {...base,...bindExactSubobjectEditV2(base,()=>current),picked:vi.fn(),curve:{readLease:()=>current,picked:vi.fn()}};
+  };
+  let binding=bind(before);
+  display.sync(undefined,before);
+  const pick=binding.resolve(cache,kind,0)!;
+  display.setExactSelectionV2(before,pick,undefined,"subObject");
+  const highlight=()=>display.group.getObjectByName("exact-selected-"+kind);
+  expect(highlight()).toBeDefined();
+  let resolveCommit!:(accepted:boolean)=>void;
+  const confirmed=new Promise<boolean>(resolve=>{resolveCommit=resolve;});
+  const moved={...cache,placement:{...cache.placement,origin:{x:2,y:0,z:0}}};
+  const confirm=vi.fn(()=>confirmed),preview=vi.fn(async(distance:number|null)=>distance?{distance,cache:moved}:undefined);
+  let overlay:import("./exactSubGripDragV2").GripOverlayV2|undefined;
+  t.host.exactBinding.current=binding;
+  t.host.exactUi.current={exactSubPickV2:pick,hiddenMeshIds:[],hiddenCurveIds:[],
+    onBeginExactSubGripV2:()=>({closed:false,preview,markRendered:()=>true,confirm,cancel:vi.fn()})};
+  t.host.paintGrip=value=>{overlay=value;};
+  const {gumball,pointer,camera}=mountHandle(t);
+  let cleanup:ReturnType<typeof mountExactGripPreview>;
+  try{
+    pointer("pointerdown",60);pointer("pointermove",140);pointer("pointerup",140);
+    await vi.waitFor(()=>expect(overlay).toBeDefined());
+    const pending=overlay!;
+    cleanup=mountExactGripPreview(renderScene,display,before,pending,vi.fn());
+    expect(cleanup).toBeTypeOf("function");
+    pending.rendered();
+    await vi.waitFor(()=>expect(confirm).toHaveBeenCalledOnce());
+    // The commit's read projection publishes while the preview confirm promise
+    // is still pending. React remounts effects for the new revision first.
+    cleanup!();cleanup=undefined;
+    current={...before,revision:2,undoDepth:2,caches:[moved]};
+    binding=bind(current);
+    display.sync(undefined,current);
+    const rebound=display.rebindEditedSelectionV2(binding,{target:current,roots:{bodies:[],curves:[],points:[]},
+      subObjects:[pick]},()=>true,()=>true)!.subObjects[0];
+    expect(binding.owns(rebound)).toBe(true);
+    expect(binding.ownsBody(rebound)).toBe(false);
+    cleanup=mountExactGripPreview(renderScene,display,current,pending,vi.fn());
+    display.setExactSelectionV2(current,rebound,undefined,"subObject");
+    expect(highlight()).toBeDefined();
+
+    expect(highlight()!.parent!.parent!.matrix.elements[12]).toBe(2);
+    expect(cleanup).toBeUndefined();
+    resolveCommit(true);
+    await vi.waitFor(()=>expect(overlay).toBeUndefined());
+    expect(highlight()).toBeDefined();
+    // A second drag uses the rebound native pick and the new source projection.
+    // Cancellation leaves that selection intact.
+    t.host.exactBinding.current=binding;
+    t.host.exactUi.current={...t.host.exactUi.current,exactSubPickV2:rebound};
+    t.host.pivotRef.current!.position.set(0,0,0);
+    gumball.update(camera);
+    pointer("pointerdown",60);pointer("pointermove",100);
+    await vi.waitFor(()=>expect(overlay?.sourceView).toBe(current));
+    cleanup=mountExactGripPreview(renderScene,display,current,overlay!,vi.fn());
+    expect(cleanup).toBeTypeOf("function");
+    t.session.cancelHandleDrag();
+    cleanup!();cleanup=undefined;
+    expect(highlight()).toBeDefined();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(t.commit).not.toHaveBeenCalled();
+  }finally{resolveCommit(false);cleanup?.();gumball.dispose();display.dispose();}
 });
