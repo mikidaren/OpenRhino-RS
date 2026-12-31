@@ -564,6 +564,12 @@ pub enum DocumentEditV2 {
         targets: Vec<DocumentIdV2>,
         mode: DocumentObjectModeV2,
     },
+    /// Bind selected existing model roots and group them in one history entry.
+    BindAndGroup {
+        initialize: Option<DocumentLayerV2>,
+        attachments: Vec<DocumentObjectV2>,
+        group: DocumentGroupV2,
+    },
     Ifc(Vec<IfcAssignment>),
     Group(GroupEditV2),
     Block(BlockEditV2),
@@ -609,6 +615,38 @@ pub(in crate::brep::v2::session) fn initial_bound_mode_graph(
         && graph.objects.len() <= properties::MAX_PROPERTY_EDITS
         && graph.objects.iter().all(|row| {
             row.mode == first.mode
+                && row.layer == layer.id
+                && matches!(row.owner, DocumentOwnerV2::Model)
+                && row.material.is_none()
+                && row.material_source == DocumentMaterialSourceV2::Layer
+                && matches!(&row.geometry, DocumentGeometryV2::SessionEntity { id } if is_live(id))
+        })
+}
+
+/// The only grouped graph that can be introduced by an initial mutation.
+pub(in crate::brep::v2::session) fn initial_bound_group_graph(
+    graph: &DocumentGraphV2,
+    is_live: impl Fn(&EntityIdV2) -> bool,
+) -> bool {
+    let ([layer], [group]) = (graph.layers.as_slice(), graph.groups.as_slice()) else {
+        return false;
+    };
+    graph.unit_system == 4
+        && graph.metres_per_unit == 1.0
+        && graph.source_omissions.is_empty()
+        && graph.materials.is_empty()
+        && graph.definitions.is_empty()
+        && graph.instances.is_empty()
+        && layer.parent.is_none()
+        && layer.visible
+        && !layer.locked
+        && layer.material.is_none()
+        && !graph.objects.is_empty()
+        && group.members.len() == graph.objects.len()
+        && group.members.iter().collect::<BTreeSet<_>>()
+            == graph.objects.iter().map(|row| &row.id).collect()
+        && graph.objects.iter().all(|row| {
+            row.mode == DocumentObjectModeV2::Normal
                 && row.layer == layer.id
                 && matches!(row.owner, DocumentOwnerV2::Model)
                 && row.material.is_none()
@@ -831,11 +869,14 @@ impl KernelSessionV2 {
             (None, DocumentEditV2::Paint(PaintV2 { material: None, .. })) => return Ok(None),
             (None, DocumentEditV2::Paint(PaintV2 { initialize: Some(layer), .. }))
             | (None, DocumentEditV2::BindAndSetMode { initialize: Some(layer), .. })
+            | (None, DocumentEditV2::BindAndGroup { initialize: Some(layer), .. })
             | (None, DocumentEditV2::Initialize(layer))
             | (None, DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
             | (None, DocumentEditV2::CreateOnNewLayerBatch { layer, .. }) =>
                 empty_graph(layer.clone()),
-            (Some(_), DocumentEditV2::Initialize(_) | DocumentEditV2::BindAndSetMode { initialize: Some(_), .. }) => {
+            (Some(_), DocumentEditV2::Initialize(_)
+                | DocumentEditV2::BindAndSetMode { initialize: Some(_), .. }
+                | DocumentEditV2::BindAndGroup { initialize: Some(_), .. }) => {
                 return Err(invalid("document graph already initialized").into());
             }
             (Some(old), DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
@@ -903,6 +944,18 @@ impl KernelSessionV2 {
                 properties::apply_property_edits(&mut graph, &edits)?;
                 if old.is_none() && !initial_bound_mode_graph(&graph, |id| self.entity(id).is_some()) {
                     return Err(invalid("initial bindings must be on the new root layer").into());
+                }
+            }
+            DocumentEditV2::BindAndGroup { attachments, group, .. } => {
+                let members: BTreeSet<_> = group.members.iter().collect();
+                if attachments.iter().any(|row| !members.contains(&row.id)) {
+                    return Err(invalid("binding must belong to the requested group").into());
+                }
+                attach_root_objects(self, &mut graph, attachments)?;
+                let DocumentGroupV2 { id, name, members } = group;
+                GroupEditV2::Group { id, name, members }.apply(&mut graph)?;
+                if old.is_none() && !initial_bound_group_graph(&graph, |id| self.entity(id).is_some()) {
+                    return Err(invalid("initial group bindings must be on the new root layer").into());
                 }
             }
             DocumentEditV2::Layer(edits) => layers::apply_layer_edits(&mut graph, &edits)?,

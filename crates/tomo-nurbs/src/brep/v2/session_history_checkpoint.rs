@@ -783,7 +783,7 @@ use super::*;
 
                         } else {
                             let g = graph.graph();
-                            check(edit.records.is_empty() && g.layers.len() == 1
+                            let ungrouped = g.layers.len() == 1
                                 && g.unit_system == 4 && g.source_omissions.is_empty()
                                 && g.groups.is_empty() && g.definitions.is_empty() && g.instances.is_empty()
                                 && ((g.materials.is_empty() && g.objects.is_empty())
@@ -793,7 +793,9 @@ use super::*;
                                             session_document::DocumentGeometryV2::SessionEntity { id } if live.contains_key(id)))
                                         && (g.layers[0].material.as_ref() == Some(&g.materials[0].id)
                                             || g.objects.iter().any(|o| o.material.as_ref() == Some(&g.materials[0].id))
-                                            || !g.materials[0].face_bindings.is_empty()))),
+                                            || !g.materials[0].face_bindings.is_empty())));
+                            check(edit.records.is_empty()
+                                && (ungrouped || session_document::initial_bound_group_graph(g, |id| live.contains_key(id))),
                                 "initial graph mutation must initialize one layer")?;
                         }
                     } else {

@@ -727,3 +727,141 @@ fn binding_to_an_existing_graph_retains_unrelated_layer_and_row() {
     assert_eq!(cold.document_graph(), Some(&before));
     assert!(cold.entity(&EntityIdV2("line-b".into())).is_some());
 }
+
+fn group_row(i: u32, members: Vec<DocumentIdV2>) -> DocumentGroupV2 {
+    DocumentGroupV2 { id: uid(i), name: format!("group-{i}"), members }
+}
+
+fn assert_bound_group_replay(
+    session: &KernelSessionV2,
+    before: Option<&DocumentGraphV2>,
+    depth: usize,
+) {
+    let after = session.document_graph();
+    let geometry: Vec<_> = session.entities().map(|(id, e)| (id.clone(), e.clone())).collect();
+    let entities = |s: &KernelSessionV2| s.entities().map(|(id, e)| (id.clone(), e.clone())).collect::<Vec<_>>();
+    assert_eq!(session.history_depths(), (depth + 1, 0));
+    for export in [
+        KernelSessionV2::export_checkpoint_json,
+        KernelSessionV2::export_checkpoint_json_compact,
+    ] {
+        let bytes = export(session).unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("bound-group-cold", &bytes).unwrap();
+        assert_eq!(export(&cold).unwrap(), bytes);
+        assert_eq!(cold.document_graph(), after);
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.history_depths(), (depth, 1));
+        assert_eq!(cold.document_graph(), before);
+        assert_eq!(entities(&cold), geometry);
+
+        let undone = export(&cold).unwrap();
+        let mut redo = KernelSessionV2::import_checkpoint_json("bound-group-redo", &undone).unwrap();
+        assert_eq!(export(&redo).unwrap(), undone);
+        assert_eq!(redo.document_graph(), before);
+        redo.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(redo.history_depths(), (depth + 1, 0));
+        assert_eq!(redo.document_graph(), after);
+        assert_eq!(entities(&redo), geometry);
+    }
+}
+
+#[test]
+fn first_group_binds_loose_curves_in_one_history_entry() {
+    let mut session = two_lines_for_binding();
+    let root = layer(10, None);
+    let attachments = vec![attach(1, "line-a", 10), attach(2, "line-b", 10)];
+    let group = group_row(20, vec![uid(2), uid(1)]);
+    run(&mut session, DocumentEditV2::BindAndGroup {
+        initialize: Some(root.clone()), attachments: attachments.clone(), group: group.clone(),
+    });
+    let graph = session.document_graph().unwrap();
+    assert_eq!(graph.layers, vec![root]);
+    assert_eq!(graph.objects, attachments);
+    assert_eq!(graph.groups, vec![group]);
+    assert_bound_group_replay(&session, None, 2);
+
+    let mut broken: serde_json::Value = serde_json::from_str(&session.export_checkpoint_json().unwrap()).unwrap();
+    let grouped = &mut broken["edits"][2]["document"]["groups"][0]["members"];
+    grouped.as_array_mut().unwrap().pop();
+    let error = KernelSessionV2::import_checkpoint_json("partial-first-group", &broken.to_string()).err().expect("partial first group must be rejected");
+    assert!(error.to_string().contains("initial graph mutation"), "{error}");
+}
+
+#[test]
+fn group_binds_only_new_root_beside_existing_nested_group_on_named_layers() {
+    let mut session = two_lines_for_binding();
+    run(&mut session, DocumentEditV2::Initialize(layer(10, None)));
+    run(&mut session, DocumentEditV2::Layer(vec![LayerEditV2::Create { layer: layer(11, Some(uid(10))) }]));
+    run(&mut session, DocumentEditV2::Attach(vec![attach(1, "line-a", 11)]));
+    let nested = group_row(20, vec![uid(1)]);
+    run(&mut session, DocumentEditV2::Group(GroupEditV2::Group {
+        id: nested.id.clone(), name: nested.name.clone(), members: nested.members.clone(),
+    }));
+    let before = session.document_graph().unwrap().clone();
+    let group = group_row(21, vec![uid(20), uid(2)]);
+    let loose = attach(2, "line-b", 10);
+    run(&mut session, DocumentEditV2::BindAndGroup {
+        initialize: None, attachments: vec![loose.clone()], group: group.clone(),
+    });
+    let after = session.document_graph().unwrap();
+    assert_eq!(after.layers, before.layers);
+    assert_eq!(after.objects, vec![before.objects[0].clone(), loose]);
+    assert_eq!(after.groups, vec![nested, group]);
+    assert_bound_group_replay(&session, Some(&before), 6);
+    run(&mut session, DocumentEditV2::Group(GroupEditV2::Ungroup { id: uid(21) }));
+    let ungrouped = session.document_graph().unwrap();
+    assert_eq!(ungrouped.groups, before.groups);
+    assert_eq!(ungrouped.objects.len(), 2);
+}
+
+#[test]
+fn first_group_accepts_257_members_without_splitting_the_transaction() {
+    let mut session = KernelSessionV2::new("group-257").unwrap();
+    let roots: Vec<_> = (0..257).map(|i| {
+        let name = format!("point-{i}");
+        (attach(100 + i, &name, 10), KernelEntityV2::Point {
+            id: EntityIdV2(name), point: Vec3::new(f64::from(i % 20), f64::from(i / 20), 0.0),
+        })
+    }).collect();
+    let (attachments, geometry): (Vec<_>, Vec<_>) = roots.into_iter().unzip();
+    let group = group_row(20, attachments.iter().map(|row| row.id.clone()).collect());
+    session.import_entities_atomic_at(0, geometry).unwrap();
+    run(&mut session, DocumentEditV2::BindAndGroup {
+        initialize: Some(layer(10, None)), attachments: attachments.clone(), group: group.clone(),
+    });
+    let graph = session.document_graph().unwrap();
+    assert_eq!(graph.objects, attachments);
+    assert_eq!(graph.groups, vec![group]);
+    assert_eq!(session.entities().count(), 257);
+    assert_bound_group_replay(&session, None, 1);
+}
+
+#[test]
+fn failed_or_stale_bind_and_group_leaves_graph_and_redo_unchanged() {
+    let mut session = two_lines_for_binding();
+    session.execute(KernelCommandV2::Undo {}).unwrap();
+    let before = session.export_checkpoint_json().unwrap();
+    let revision = session.revision();
+    let command = |name, members| KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::BindAndGroup {
+            initialize: Some(layer(10, None)),
+            attachments: vec![attach(1, name, 10)],
+            group: group_row(20, members),
+        },
+    };
+    assert!(session.execute_at(revision - 1, command("line-a", vec![uid(1)])).is_err());
+    for invalid in [
+        command("line-a", vec![uid(99)]),
+        command("line-a", vec![uid(1), uid(99)]),
+        command("line-a", vec![uid(1), uid(1)]),
+        command("line-b", vec![uid(1)]),
+    ] {
+        assert!(session.execute_at(revision, invalid).is_err());
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.history_depths(), (1, 1));
+        assert!(session.document_graph().is_none());
+        assert_eq!(session.export_checkpoint_json().unwrap(), before);
+    }
+    session.execute_at(revision, command("line-a", vec![uid(1)])).unwrap();
+    assert_eq!(session.history_depths(), (2, 0));
+}
