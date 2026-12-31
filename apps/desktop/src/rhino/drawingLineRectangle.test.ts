@@ -61,3 +61,17 @@ describe("Rhino drawing command contracts", () => {
     },
   );
 });
+
+it("ordinary Polyline closes once at its first point, not another earlier point",()=>{
+  const a:Pt=[0,0,1],b:Pt=[4,0,1],c:Pt=[4,3,1];
+  const first=pick(startInteractiveSession("Polyline",{},[]),a).session!;
+  const second=pick(first,b).session!;
+  expect(pick(second,a).session?.pickedPoints).toEqual([a,b]);
+  const third=pick(second,c).session!;
+  expect(pick(third,b).status).toBe("continue");
+  expect(pick(third,c).session?.pickedPoints).toEqual([a,b,c]);
+  const completed=pick(third,a);
+  expect(completed.status).toBe("commit");
+  expect(completed.newCurves).toEqual([{kind:"Polyline",closed:true,points:[{x:0,y:0,z:1},{x:4,y:0,z:1},{x:4,y:3,z:1}]}]);
+  expect(computeInteractivePreview(third,a,[]).curves).toEqual(completed.newCurves);
+});

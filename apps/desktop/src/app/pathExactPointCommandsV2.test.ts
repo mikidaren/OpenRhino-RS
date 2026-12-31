@@ -137,11 +137,10 @@ it("Polyline PersistentClose keeps the real closing edge through mouse, typed le
   expect(back.points).toEqual(two.points);
   expect(back.options?.PersistentClose).toBe("Yes");
   expect(back.canFinish).toBe(false);
-  const seam=advance(triangle,{kind:"point",point:a});
-  expect(seam.acceptedPreview?.()?.guideLines).toEqual([
-    {from:a,to:b,dashed:false},{from:b,to:c,dashed:false},{from:c,to:a,dashed:false},
+  expect(triangle.preview?.(a)?.guideLines).toEqual([
+    {from:a,to:b,dashed:false},{from:b,to:c,dashed:false},{from:c,to:a,dashed:true},
   ]);
-  expect(seam.step({kind:"finish"})).toEqual({command});
+  expect(triangle.step({kind:"point",point:a})).toEqual({command});
   const open=advance(triangle,{kind:"text",text:"_PersistentClose=No"});
   expect(open.acceptedPreview?.()?.guideLines).toHaveLength(2);
   expect(open.step({kind:"finish"})).toEqual({command:{...command,closed:false}});

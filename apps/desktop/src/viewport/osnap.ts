@@ -368,6 +368,8 @@ export interface FindOsnapHitContext {
   canvasWrapEl: HTMLDivElement | null;
   paneRectForPreset?: (preset:CameraPreset,w:number,h:number)=>PaneRect;
   snapCandidates: SnapCandidate[];
+  /** Command-owned world points, not part of the document index. */
+  transientCandidates?: readonly SnapCandidate[];
   /** Private End/Mid packed prototype. Default callers still use snapCandidates. */
   experimentalPackedDiscrete?:(
     camera:OsnapPaneLike["camera"],pane:PaneRect,x:number,y:number,radius:number,
@@ -631,6 +633,8 @@ export function findOsnapHit(
   if(ctx.experimentalPackedDiscrete)
     ctx.experimentalPackedDiscrete(pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
   else visitSnapPointAperture(ctx.snapCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
+
+  ctx.transientCandidates?.forEach(acceptDiscrete);
 
   const prev = ctx.prevPoint ?? null;
 

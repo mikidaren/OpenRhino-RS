@@ -188,6 +188,7 @@ export function createViewportPointResolver({
       panes: panesRef.current, canvasWrapEl: canvasWrapRef.current,paneRectForPreset,
       candidates: snapCandidatesRef.current, segments: snapSegmentsRef.current,
       pickedPoints: sessionRef.current?.pickedPoints,
+      commandName: sessionRef.current?.commandName,
     }, facePoints, certify ? (segment, point, t) => certifyPencilEdge(segment, point, t, preset) : undefined);
     return hit && sessionRef.current?.exactPencilReset && !visiblePencilPoint(hit.point,preset) ? null : hit;
   }

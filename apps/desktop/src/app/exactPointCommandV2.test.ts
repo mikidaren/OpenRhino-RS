@@ -1,3 +1,4 @@
+import {pathExactPointCommandsV2 as path} from "./pathExactPointCommandsV2";
 import {expect,it,vi} from "vitest";
 import type {CameraPreset,InteractiveSessionState} from "../types/blueprint";
 import {WORLD_TOP_CPLANE} from "../viewport/cplane";
@@ -220,4 +221,38 @@ it("starts accepted preview after mounting the draft, and revokes it on draft or
   revision++;
   expect(seen[1].current()).toBe(false);
   expect(repaint).toHaveBeenCalledTimes(2);
+});
+
+it("Polyline automatically commits a snapped start once, with no repeated seam or residual draft",async()=>{
+  const lease={documentId:"doc",revision:2},execute=vi.fn().mockResolvedValue({kind:"published"});
+  const owner={controller:{execute}},command=capture(path.Polyline,"Polyline","",{current:()=>lease,active:()=>owner} as never);
+  command.pick([0,0,0]); command.pick([4,0,0]);
+  command.pick([0,0,0]); // only two distinct vertices: keep drawing
+  expect(command.session().pickedPoints).toHaveLength(2);
+  command.pick([4,3,0]); command.pick([4,0,0]); // an earlier non-start point is not Close
+  expect(command.session().pickedPoints).toHaveLength(4);
+  command.interactive().text("Undo");
+  expect(command.session().pickedPoints).toHaveLength(3);
+  const final=command.interactive();
+  expect(final.preview([0,0,0])?.guideLines).toHaveLength(3);
+  final.point([0,0,0]); final.point([0,0,0]);
+  await Promise.resolve();
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledWith(lease,{type:"polyline",id:"fixture",closed:true,
+    points:[{x:0,y:0,z:0},{x:4,y:0,z:0},{x:4,y:3,z:0}]});
+  expect(command.session()).toBeNull();
+  expect(final.preview([4,4,0])).toBeNull();
+});
+
+it("Polyline Enter still commits an open curve",async()=>{
+  const lease={documentId:"doc",revision:2},execute=vi.fn().mockResolvedValue({kind:"published"});
+  const owner={controller:{execute}},operation={current:()=>lease,active:()=>owner} as never;
+  const open=capture(path.Polyline,"Polyline","",operation);
+  open.pick([1,1,0]);open.pick([3,2,0]);
+  open.finish();
+  await Promise.resolve();
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledWith(lease,{type:"polyline",id:"fixture",closed:false,
+    points:[{x:1,y:1,z:0},{x:3,y:2,z:0}]});
+  expect(open.session()).toBeNull();
 });

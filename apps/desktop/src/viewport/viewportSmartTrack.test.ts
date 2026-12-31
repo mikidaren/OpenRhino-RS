@@ -158,3 +158,21 @@ it("keeps pencil orthogonal tracking without borrowing a 45 degree ray from a pa
   expect(s.controller.guide(s.current,"top",WORLD_TOP_CPLANE,WORLD_TOP_CPLANE,"en",undefined,()=>false)).toBeNull();
   expect(s.showHud).toHaveBeenLastCalledWith(null);
 });
+
+it("snaps only the live Polyline draft endpoints through the regular viewport aperture",()=>{
+  const camera=new OrthographicCamera(-5,5,5,-5,.1,100);camera.position.set(0,0,15);
+  const candidates:Parameters<typeof queryViewportOsnap>[3]["candidates"]=[];
+  const inputs:Parameters<typeof queryViewportOsnap>[3]={
+    aids:{...DEFAULT_AIDS,osnap:true,osnapFilters:{...DEFAULT_AIDS.osnapFilters,end:true}},
+    panes:new Map([["top",{camera,target:new Vector3()}]]),
+    canvasWrapEl:{getBoundingClientRect:()=>({left:0,top:0,width:1000,height:1000})} as HTMLDivElement,
+    layout:"single",options:undefined,candidates,segments:[],
+    commandName:"Polyline",pickedPoints:[[0,0,2],[2,0,2],[2,2,2]],
+  };
+  expect(queryViewportOsnap(504,503,"top",inputs)).toMatchObject({kind:"End",point:[0,0,2]});
+  expect(queryViewportOsnap(704,501,"top",inputs)).toMatchObject({kind:"End",point:[2,0,2]});
+  expect(queryViewportOsnap(704,301,"top",{...inputs,pickedPoints:inputs.pickedPoints?.slice(0,-1)})).toBeNull();
+  expect(queryViewportOsnap(504,503,"top",{...inputs,commandName:"Line"})).toBeNull();
+  expect(queryViewportOsnap(504,503,"top",{...inputs,aids:{...inputs.aids,osnap:false}})).toBeNull();
+  expect(candidates).toEqual([]);
+});
