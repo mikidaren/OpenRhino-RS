@@ -45,7 +45,7 @@ import type { useExactContourV2 } from "../../exactContourAppV2";
 import type { useExactMoveAppToolV2 } from "../../exactMoveAppToolV2";
 import type { useExactAngleAppToolV2 } from "../../exactAngleAppToolV2";
 import type { ParsedCommand } from "../../../rhino/commands";
-import {typedLineQueuesV2,type TypedLineQueueV2} from "./typedLineQueueV2";
+import {projectSaveBarriersV2,typedLineQueuesV2,type TypedLineQueueV2} from "./typedLineQueueV2";
 
 export interface RunParsedCommandV2Ports {
   documentStore: DocumentStore<LegacyCommandSnapshot>;
@@ -95,7 +95,7 @@ const directLineWrites=new WeakMap<()=>void,{
 }>();
 
 /** Queue only self-contained world-coordinate Line intents behind a known
- * typed Line or an already acknowledged write; never hold or retry a CAS. */
+ * typed Line, acknowledged write or a live raw project Save; never hold or retry a CAS. */
 function deferTypedLinePublication(ports:RunParsedCommandV2Ports,parsed:ParsedCommand,ownsAiSession?:()=>boolean):Promise<void>|undefined {
   const {exactV2,documentStore,rhinoOptionsRef,cplaneRef,exactPicks,interactiveSessionRef,lineStartGate,log}=ports;
   const key=lineStartGate?.reset,existing=key&&typedLineQueuesV2.get(key);
@@ -111,11 +111,15 @@ function deferTypedLinePublication(ports:RunParsedCommandV2Ports,parsed:ParsedCo
   if(existing?.active())return existing.add(parsed);
   const owner=exactV2.active(),base=exactV2.current?.(),controller=owner?.controller;
   const state=controller?.state?.();
-  if(!key||!owner||!base||!controller||state?.phase!=="pending"||interactiveSessionRef.current)return;
+  if(!key||!owner||!base||!controller||!state||interactiveSessionRef.current)return;
+  const save=projectSaveBarriersV2.get(key);
+  const saving=save?.sameDocument()&&!owner.engineering&&state.revision===base.revision&&
+    (state.phase==="ready"||state.phase==="pending")?save:undefined;
+  if(!saving&&state.phase!=="pending")return;
   const writing=directLineWrites.get(key),nextRevision=base.revision+1;
   const knownLine=state.revision===base.revision&&writing?.owner===owner&&
     writing.base.documentId===base.documentId&&writing.base.revision===base.revision;
-  if(!knownLine&&state.revision!==nextRevision)return;
+  if(!saving&&!knownLine&&state.revision!==nextRevision)return;
   const captureLayer=()=>ports.captureLayerCreation?.(viewportInteractionProfile()==="rhino");
   const layer=captureLayer();
   // A shell provision has no stable native layer ID to pin across publication.
@@ -126,8 +130,12 @@ function deferTypedLinePublication(ports:RunParsedCommandV2Ports,parsed:ParsedCo
   const stillCurrent=()=>ticket()&&documentStore.session===session&&documentStore.revision===workspaceRevision&&
     exactV2.active()===owner&&rhinoOptionsRef.current.units===units&&cplaneRef.current===plane&&cplaneRef.version===planeVersion&&
     ports.readPane?.()===pane&&exactPicks.version===selection&&!interactiveSessionRef.current&&isCurrentViewportGesture(generation);
-  let next=nextRevision,waiting=0;
-  let tail=new Promise<boolean>(resolve=>{
+  let next=saving?base.revision:nextRevision,waiting=0;
+  // Checkpoint releases the controller before validating/download of the
+  // prepared project finishes. Replaying on its ready event would race Save.
+  // The raw Save error is still reported by its caller. Whether a later
+  // Line can write is decided by the same ready-owner/revision fences.
+  let tail=saving ? saving.settled.then(()=>true) : new Promise<boolean>(resolve=>{
     const settled=()=>{
       const state=controller.state();
       if(state.phase==="pending")return;
