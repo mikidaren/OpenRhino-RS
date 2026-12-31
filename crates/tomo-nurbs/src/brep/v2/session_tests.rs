@@ -1439,6 +1439,180 @@ fn edge_collapse_vertical_box_to_right_wedge() {
 }
 
 #[test]
+fn gumball_edge_collapse_preserves_remote_holed_prism_caps() {
+    use crate::brep::v2::command::SubobjectTargetV2;
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+    use crate::brep::v2::sweep_extrude::ProfileSegment;
+    use super::session_document::AuthoredProfileV2;
+
+    fn ring(points: &[[f64; 2]]) -> Vec<ProfileSegment> {
+        points.iter().copied()
+            .zip(points.iter().copied().cycle().skip(1))
+            .map(|(start, end)| ProfileSegment::Line { start, end })
+            .collect()
+    }
+    let outer = ring(&[[0., 0.], [10., 0.], [10., 10.], [0., 10.]]);
+    let mut s = KernelSessionV2::new("edge-collapse-holed-caps").unwrap();
+    let setup = |s: &mut KernelSessionV2, name: &str, hole: &[[f64; 2]]| {
+        s.execute(KernelCommandV2::ExtrudeProfile {
+            id: BodyId(name.into()),
+            profile: AuthoredProfileV2 {
+                frame: RigidPlacement::try_from(Plane::xy()).unwrap(),
+                outer: outer.clone(),
+                holes: if hole.is_empty() { vec![] } else { vec![ring(hole)] },
+            },
+            displacement: Vec3::new(0., 0., 2.),
+        }).unwrap();
+        let body = s.body(&id(name)).unwrap();
+        let vertical_edge = |y| body.edges.iter().find_map(|e| match e.curve {
+            Curve3D::Line { start, end }
+                if start.x == 10. && end.x == 10. && start.y == y && end.y == y
+                    && (start.z - end.z).abs() == 2. => Some(e.id.clone()),
+            _ => None,
+        }).unwrap();
+        let (moving, kept) = (vertical_edge(0.), vertical_edge(10.));
+        (KernelCommandV2::TransformSubobject {
+            target: SubobjectTargetV2::Edge { body: id(name), edge: moving.clone() },
+            transform: BatchTransformV2::Move { world_displacement: Vec3::new(0., 10., 0.) },
+        }, moving, kept)
+    };
+
+    let (control, _, _) = setup(&mut s, "control", &[]);
+    s.execute(control).unwrap();
+    assert!((measure::measure(s.body(&id("control")).unwrap()).unwrap().volume - 100.).abs() < 1e-8);
+
+    // This hole survives the same diagonal cut boundary y=x, with a
+    // strictly positive clearance. The other fixture's hole does not.
+    let (motion, moving, kept) = setup(&mut s, "valid", &[[2., 6.], [2., 7.], [3., 7.], [3., 6.]]);
+    let (bad, _, _) = setup(&mut s, "outside", &[[6., 2.], [6., 3.], [7., 3.], [7., 2.]]);
+    let cp = s.export_checkpoint_json().unwrap();
+    assert!(preview(&mut s, "hole outside surviving face", bad).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), cp);
+    let before = s.body(&id("valid")).unwrap().clone();
+    assert!((measure::measure(&before).unwrap().volume - 198.).abs() < 1e-8);
+    let hole_loops = |b: &BrepBodyV2| b.faces.iter().filter(|f| !f.inner_loops.is_empty())
+        .map(|f| (f.id.clone(), f.inner_loops.clone())).collect::<Vec<_>>();
+
+    let lease = preview(&mut s, "collapse edge without touching the hole", motion).unwrap();
+    assert_eq!(s.export_checkpoint_json().unwrap(), cp);
+    let change = changed(s.execute(KernelCommandV2::CommitPreview { lease }).unwrap());
+    let body = s.body(&id("valid")).unwrap();
+    super::super::validate::validate(body, 1e-6).unwrap();
+    assert_eq!((body.vertices.len(), body.edges.len(), body.faces.len()), (14, 21, 9));
+    assert_eq!(hole_loops(body), hole_loops(&before));
+    assert_eq!(hole_loops(body).len(), 2);
+    for v in before.vertices.iter().filter(|v| v.position.x == 2. || v.position.x == 3.) {
+        assert!(body.vertices.iter().any(|w| w.id == v.id && w.position == v.position));
+    }
+    assert!(change.topology.merged.iter().any(|merge| {
+        merge.into.entity == TopologyId::Edge(kept.clone())
+            && merge.from.iter().any(|r| r.entity == TopologyId::Edge(moving.clone()))
+    }));
+    assert!((measure::measure(body).unwrap().volume - 98.).abs() < 1e-8);
+    let after = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("edge-collapse-holed-cold", &after).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), after);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.body(&id("valid")).unwrap(), &before);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.body(&id("valid")).unwrap(), body);
+}
+
+#[test]
+fn edge_collapse_does_not_discard_unselected_hole_of_open_face() {
+    use crate::brep::v2::command::SubobjectTargetV2;
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+    use crate::brep::v2::sweep_extrude::{create_extrude_profile, PlanarProfile, ProfileSegment};
+    use crate::brep::v2::{ShellKind, Surface3D};
+
+    fn ring(points: &[[f64; 2]]) -> Vec<ProfileSegment> {
+        points.iter().copied().zip(points.iter().copied().cycle().skip(1))
+            .map(|(start, end)| ProfileSegment::Line { start, end }).collect()
+    }
+    let setup = |s: &mut KernelSessionV2, name: &str, holed: bool| {
+        let body = BodyId(name.into());
+        let mut open = create_extrude_profile(
+            body.clone(),
+            &PlanarProfile {
+                frame: Plane::xy(),
+                outer: ring(&[[0., 0.], [10., 0.], [10., 10.], [0., 10.]]),
+                holes: if holed {
+                    vec![ring(&[[2., 6.], [2., 7.], [3., 7.], [3., 6.]])]
+                } else {
+                    vec![]
+                },
+            },
+            Vec3::new(0., 0., 2.),
+            GEOMETRY_TOLERANCE,
+        ).unwrap();
+
+        // Authentic two-face open B-Rep: keep the upper cap and its x=0
+        // neighbor, with the shared edge, pcurves and topology intact.
+        open.faces.retain(|f| f.id.0 == "top" || matches!(
+            f.surface, Surface3D::Plane { frame } if frame.normal.x < -0.99
+                && frame.origin.x == 0.
+        ));
+        assert_eq!(open.faces.len(), 2);
+        open.loops.retain(|l| open.faces.iter().any(|f|
+            f.outer_loop.as_ref() == Some(&l.id) || f.inner_loops.contains(&l.id)
+        ));
+        open.coedges.retain(|c| open.loops.iter().any(|l| l.coedges.contains(&c.id)));
+        let coedges: std::collections::BTreeSet<_> =
+            open.coedges.iter().map(|c| c.id.clone()).collect();
+        for c in &mut open.coedges {
+            if c.twin.as_ref().is_some_and(|t| !coedges.contains(t)) {
+                c.twin = None;
+            }
+        }
+        open.edges.retain(|e| open.coedges.iter().any(|c| c.edge == e.id));
+        open.vertices.retain(|v| open.edges.iter().any(|e| e.start == v.id || e.end == v.id));
+        open.shells[0].faces = open.faces.iter().map(|f| f.id.clone()).collect();
+        open.shells[0].kind = ShellKind::Open;
+        validate::validate(&open, GEOMETRY_TOLERANCE).unwrap();
+        let edge = open.edges.iter().find_map(|e| match e.curve {
+            Curve3D::Line { start, end }
+                if start.x == 10. && end.x == 10. && start.z == 2. && end.z == 2. =>
+                Some(e.id.clone()),
+            _ => None,
+        }).unwrap();
+        s.execute(KernelCommandV2::ImportBrep {
+            archive: serde_json::to_string(&open).unwrap(),
+        }).unwrap();
+        (open, KernelCommandV2::TransformSubobject {
+            target: SubobjectTargetV2::Edge { body: id(name), edge },
+            transform: BatchTransformV2::Move { world_displacement: Vec3::new(-10., 0., 0.) },
+        })
+    };
+
+    let mut s = KernelSessionV2::new("edge-collapse-open-caps").unwrap();
+    let (_, control) = setup(&mut s, "unholed", false);
+    s.execute(control).unwrap();
+    let remaining = s.body(&id("unholed")).unwrap();
+    assert_eq!((remaining.faces.len(), remaining.edges.len()), (1, 4));
+    validate::validate(remaining, GEOMETRY_TOLERANCE).unwrap();
+
+    let (before, motion) = setup(&mut s, "holed", true);
+    assert_eq!(before.faces.iter().map(|f| f.inner_loops.len()).sum::<usize>(), 1);
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let attempted = preview(&mut s, "collapse boundary of open holed cap", motion);
+    match attempted {
+        Ok(lease) => {
+            s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+            let result = s.body(&id("holed")).unwrap();
+            panic!("collapse published: {} faces, {} inner loops", result.faces.len(),
+                result.faces.iter().map(|f| f.inner_loops.len()).sum::<usize>());
+        }
+        Err(KernelSessionErrorV2::Geometry(BrepV2Error::InvalidParameter { field, reason })) => {
+            assert_eq!(field, "transform_edge");
+            assert_eq!(reason, "transform collapses a face that owns an inner loop");
+        }
+        Err(other) => panic!("unexpected collapse result: {other:?}"),
+    }
+    assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+    assert_eq!(s.body(&id("holed")).unwrap(), &before);
+}
+
+#[test]
 fn edge_collapse_rejects_zero_volume_solid() {
     use crate::brep::v2::command::SubobjectTargetV2;
     use crate::brep::v2::session::session_batch_types::BatchTransformV2;

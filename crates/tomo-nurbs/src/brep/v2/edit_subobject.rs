@@ -673,7 +673,7 @@ fn collapse_coincident_topology(
         return Ok((affected_vertices, Vec::new(), Vec::new()));
     }
 
-    // Validate straight edges and no holes on faces touching moved/merged vertices.
+    // Validate the straight masters incident to the collapse.
     for e in &body.edges {
         if affected_vertices.contains(&e.start) || affected_vertices.contains(&e.end) {
             if !matches!(e.curve, Curve3D::Line { .. }) {
@@ -709,25 +709,21 @@ fn collapse_coincident_topology(
         .map(|(i, v)| (v.id.clone(), i))
         .collect();
 
+    // Only the outer boundary is reclassified below. An untouched hole
+    // can stay on a rebuilt cap, and the normal face/shell validation
+    // certifies its containment and manifoldness after the weld.
+    let merged_vertices: BTreeSet<_> = vertex_merges.iter()
+        .flat_map(|(from, _)| from.iter().cloned())
+        .collect();
     for f in &body.faces {
-        if f.inner_loops.is_empty() {
-            continue;
-        }
-        let touches = f
-            .outer_loop
-            .iter()
-            .chain(f.inner_loops.iter())
-            .any(|lid| {
-                body.loops[loops_idx[lid]].coedges.iter().any(|cid| {
-                    let e = &body.edges[edges_idx[&body.coedges[coedges_idx[cid]].edge]];
-                    affected_vertices.contains(&e.start) || affected_vertices.contains(&e.end)
-                })
-            });
-        if touches {
-            return Err(unsupported(
-                op,
-                "collapsing vertices on a face with holes is not supported",
-            ));
+        let collapses_inner_loop = f.inner_loops.iter().any(|lid| {
+            body.loops[loops_idx[lid]].coedges.iter().any(|cid| {
+                let e = &body.edges[edges_idx[&body.coedges[coedges_idx[cid]].edge]];
+                merged_vertices.contains(&e.start) || merged_vertices.contains(&e.end)
+            })
+        });
+        if collapses_inner_loop {
+            return Err(unsupported(op, "collapsing a vertex on an inner loop is not supported"));
         }
     }
 
@@ -823,6 +819,14 @@ fn collapse_coincident_topology(
         for cid in kept_cids {
             surviving_coedge_ids.insert(cid);
         }
+    }
+
+    // A collapsed face has no carrier for its untouched inner boundary.
+    // Do not silently erase that trim when pruning the degenerate outer ring.
+    if body.faces.iter().any(|f| {
+        !f.inner_loops.is_empty() && !surviving_face_ids.contains(&f.id)
+    }) {
+        return Err(unstable(op, "transform collapses a face that owns an inner loop"));
     }
 
     body.faces.retain(|f| surviving_face_ids.contains(&f.id));
