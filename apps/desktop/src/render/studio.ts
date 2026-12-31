@@ -1,5 +1,5 @@
 import { edgeLayer, inkedPng, type Stroke } from "./edgeOverlay";
-import { finishBytes } from "../materials/placement";
+import { finishBytes, tileStride } from "../materials/placement";
 import { liveDetailGains, liveDetailMaps } from "../materials/liveDetail";
 import { bevelTiles } from "../materials/bevel";
 import { bevelWidths, watchFinishDetail } from "../materials/detailSettings";
@@ -26,12 +26,18 @@ interface Module {
   open(canvas: HTMLCanvasElement, webgpu: boolean): Promise<GPU>;
 }
 let loading: Promise<Module> | undefined;
-export async function start(canvas: HTMLCanvasElement) {
+export function prepareRenderer() {
   const url = new URL(import.meta.env.BASE_URL + "tomo-render/tomo_render.js", document.baseURI).href;
-  const moduleReady = (loading ??= import(/* @vite-ignore */ url).then(async (m: Module) => {
+  return (loading ??= import(/* @vite-ignore */ url).then(async (m: Module) => {
     await m.default();
     return m;
-  }));
+  }).catch(error => { loading = undefined; throw error; }));
+}
+export async function start(canvas: HTMLCanvasElement, deferMaterials = false) {
+  const moduleReady = prepareRenderer();
+  const maps = deferMaterials ? undefined : liveDetailMaps();
+  // A texture failure must be observed even while device creation is pending.
+  void maps?.catch(() => {});
   // Use the GL path for software-only adapters so modeling and rendering
   // share the browser compositor instead of starting a software Vulkan device.
   const web = navigator as {
@@ -42,12 +48,17 @@ export async function start(canvas: HTMLCanvasElement) {
       } | null>;
     };
   };
-  const [mod, adapter, maps] = await Promise.all([
-    moduleReady, web.gpu?.requestAdapter({ powerPreference: "high-performance" }), liveDetailMaps(),
+  const [mod, adapter] = await Promise.all([
+    moduleReady, web.gpu?.requestAdapter({ powerPreference: "high-performance" }),
   ]);
   const gpu = await mod.open(canvas, !!adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter));
-  gpu.finish_maps(maps);
-  return gpu;
+  try {
+    if (maps) gpu.finish_maps(await maps);
+    return gpu;
+  } catch (error) {
+    gpu.free();
+    throw error;
+  }
 }
 export type CameraSource = (preset?: PaneState["preset"]) => PaneState | undefined;
 export type Shot = {
@@ -162,6 +173,7 @@ export class Studio {
   private refreshEdges() {
     if (!this.solid) return;
     this.tiles = bevelTiles(this.vertices, this.rawTiles, this.solid, this.edgeBevelMm, this.metres, this.widths);
+    if (this.waitingForTextures) return;
     this.gpu.upload(this.vertices, this.solid, this.tiles, this.emission, this.masked ? this.assetMaps : new Uint8Array(),
       this.masked ? this.atlas : new Uint8Array(), this.placements);
     this.dirty = true;
@@ -247,7 +259,10 @@ export class Studio {
     readonly source: CameraSource,
     readonly error: (s: string) => void,
     public atlas: Uint8Array,
+    private materialsPending = false,
+    private onFirstFrame?: () => void,
   ) {
+    if (materialsPending) this.gainCount = 0;
     this.renderAtlas = atlas;
     this.gpu.grade(this.grading);
     const syncDetail = () => {
@@ -257,7 +272,7 @@ export class Studio {
         this.refreshEdges();
       }
       const gains = liveDetailGains();
-      if (gains.length === this.gainCount) this.gpu.finish_gains(gains);
+      if (!this.materialsPending && gains.length === this.gainCount) this.gpu.finish_gains(gains);
       this.dirty = true;
     };
     syncDetail();
@@ -276,6 +291,9 @@ export class Studio {
   private renderAtlas: Uint8Array;
   private placements = new Float32Array();
   private vertices: Float32Array = new Float32Array();
+  private sceneReady = false;
+  private needsTextures = false;
+  private get waitingForTextures() { return this.materialsPending && this.needsTextures; }
   private environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
   update(source: Source) {
     const empty = this.scene.bounds.isEmpty();
@@ -287,10 +305,14 @@ export class Studio {
     this.emission = emission;
     this.masked = masked;
     this.solid = solid;
-    this.gpu.upload(data, solid, this.tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array(), placements);
+    this.sceneReady = true;
+    // A plain scene can draw immediately. Never sample an unloaded texture
+    // (including cutouts) or display an invented material on a textured scene.
+    this.needsTextures = tiles.some((value, i) => i % tileStride === 0 && value !== 0);
+    if (!this.waitingForTextures) this.gpu.upload(data, solid, this.tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array(), placements);
     if (this.assetMaps !== assetMaps) {
       this.assetMaps = assetMaps;
-      this.rebuildAtlas();
+      if (!this.waitingForTextures) this.rebuildAtlas();
     }
     if (data.length) {
       this.radius = this.scene.bounds.getBoundingSphere(new T.Sphere()).radius || 1;
@@ -300,17 +322,20 @@ export class Studio {
     this.dirty = true;
   }
   async setAtlas(atlas: Uint8Array) {
-    if (atlas === this.atlas) return;
+    if (atlas === this.atlas && !this.materialsPending) return true;
     const pending = liveDetailMaps();
     const details = await pending;
-    if (pending !== liveDetailMaps() || this.disposed) return;
+    if (pending !== liveDetailMaps() || this.disposed) return false;
     this.gpu.finish_maps(details);
     const gains = liveDetailGains();
     this.gainCount = gains.length;
     this.gpu.finish_gains(gains);
     this.atlas = atlas;
-    if (this.masked) this.gpu.upload(this.vertices, this.solid, this.tiles, this.emission, this.assetMaps, atlas, this.placements);
+    const deferred = this.waitingForTextures;
+    this.materialsPending = false;
+    if (this.masked || deferred) this.gpu.upload(this.vertices, this.solid, this.tiles, this.emission, this.masked ? this.assetMaps : new Uint8Array(), this.masked ? atlas : new Uint8Array(), this.placements);
     this.rebuildAtlas();
+    return true;
   }
   private rebuildAtlas() {
     if (this.assetMaps.length) {
@@ -338,7 +363,7 @@ export class Studio {
     } else {
       this.environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
     }
-    this.uploadEnvironment();
+    if (!this.waitingForTextures) this.uploadEnvironment();
   }
   fit() {
     this.transition = undefined;
@@ -413,6 +438,7 @@ export class Studio {
     }
   };
   draw(now: number, exportWidth?: number, ratio=0) {
+    if (this.waitingForTextures || (this.onFirstFrame && !this.sceneReady)) return;
     const c = this.canvas;
     const cw = Number.isFinite(c?.clientWidth) ? c.clientWidth : 0;
     const ch = Number.isFinite(c?.clientHeight) ? c.clientHeight : 0;
@@ -533,6 +559,11 @@ export class Studio {
       );
     }
     this.dirty = !!exportWidth;
+    if (this.onFirstFrame && this.sceneReady) {
+      const notify = this.onFirstFrame;
+      this.onFirstFrame = undefined;
+      notify();
+    }
   }
   private pointerRay(x: number, y: number) {
     const rect = this.canvas.getBoundingClientRect(),

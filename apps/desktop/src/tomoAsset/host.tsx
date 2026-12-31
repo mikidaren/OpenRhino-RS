@@ -6,6 +6,7 @@ import {
 } from "../components/rhinoRightPanelRegistry";
 import type { DockTab } from "../app/types";
 import { downloadProject } from "../app/projectPersistence";
+import { loadRenderPane } from "../render/preparePane";
 import { AssetDialog, AssetShelf } from "./AssetPanel";
 import { Workspace, type Context } from "./workspace";
 export { Workspace, AssetShelf };
@@ -53,7 +54,7 @@ export function AssetPanels({
     </>
   );
 }
-const Pane = lazy(() => import("../render/RenderPane"));
+const Pane = lazy(loadRenderPane);
 export function StudioPane({
   host,
   ...props
@@ -66,7 +67,7 @@ export function StudioPane({
       ref={host}
       style={{ position: "relative", flex: "1 1 0", minWidth: 0, minHeight: 0 }}
     >
-      <Suspense fallback="TOMO Render…">
+      <Suspense fallback={<output role="status">{props.zh ? "正在加载 TOMO 渲染…" : "Loading TOMO Render…"}</output>}>
         <Pane {...props} sceneVisibility={props.scenes.visibility} />
       </Suspense>
     </section>

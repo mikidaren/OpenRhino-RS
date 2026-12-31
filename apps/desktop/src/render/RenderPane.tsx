@@ -16,6 +16,7 @@ import { sceneAtmosphere } from "./sequence";
 import { SolarPanel } from "./SolarPanel";
 import { solarAngles } from "./solar";
 import { Batch } from "./Batch";
+import { liveDetailMaps } from "../materials/liveDetail";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { RenderSky } from "./RenderSky";
@@ -24,7 +25,7 @@ import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
 import {SafeFrame,Output} from "./Output";
 import {aspectOf} from "./frame";
 import { MaterialLibrary } from "../materials/MaterialLibrary";
-import { Studio, start, type CameraSource } from "./studio";
+import { Studio, start, prepareRenderer, type CameraSource } from "./studio";
 import type { Source, Hit } from "./scene";
 import "./render.css";
 import { RenderNumber } from "./RenderNumber";
@@ -45,6 +46,8 @@ type Props = Source & {
   menuCommand?: { id: number; kind: RenderMenuCommandKind };
 };
 const defaults = { mm: 35, ev: -0.5, altitude: 37, azimuth: -128, vertical: false, aperture: 0, focus: 10 };
+// Warm the module without opening a surface or starting any render loop.
+export const warmRenderModule = () => prepareRenderer();
 export default function RenderPane({
   assetContext,scenes,
   sceneVisibility,
@@ -62,7 +65,9 @@ export default function RenderPane({
   const canvas = useRef<HTMLCanvasElement>(null);
   const [studio, ready] = useState<Studio>();
   const [error, fail] = useState("");
-  const [sync, link] = useState(false);
+  const [sync, link] = useState(true);
+  const [firstFrame, rendered] = useState(false);
+  const [materialsReady, prepared] = useState(false);
   const [walk, walking] = useState(false);
   const [height, eye] = useState(1.65);
   useEffect(() => {
@@ -114,18 +119,28 @@ export default function RenderPane({
     let live = true,
       instance: Studio | undefined;
     // StrictMode replays effects; only the mounted host may acquire this canvas.
-    const id = requestAnimationFrame(() =>
-      Promise.all([start(el), finishAtlas()])
-        .then(([gpu, atlas]) => {
+    const id = requestAnimationFrame(() => {
+      // Material decoding may run in parallel with device/pipeline setup. The
+      // first genuinely untextured frame does not depend on either atlas.
+      void Promise.all([finishAtlas(), liveDetailMaps()]).catch(e => { if (live) fail(String(e)); });
+      return start(el, true)
+        .then(gpu => {
           if (!live) {
             gpu.free();
             return;
           }
-          instance = new Studio(el, gpu, () => camera.current?.(), fail, atlas);
+          try {
+            instance = new Studio(el, gpu, () => camera.current?.(), message => { if (live) fail(message); }, new Uint8Array(), true, () => {
+              if (live) rendered(true);
+            });
+          } catch (error) {
+            gpu.free();
+            throw error;
+          }
           ready(instance);
         })
-        .catch((e) => fail(String(e))),
-    );
+        .catch((e) => { if (live) fail(String(e)); });
+    });
     return () => {
       live = false;
       cancelAnimationFrame(id);
@@ -152,7 +167,7 @@ export default function RenderPane({
           furniture:ctx && fullMeshes(ctx,left ? cache : undefined,left?.assets)});
         const request = finishAtlas();
         request.then(data => {
-          if (live && request === finishAtlas()) return studio.setAtlas(data);
+          if (live && request === finishAtlas()) return studio.setAtlas(data).then(loaded => { if (live && loaded) prepared(true); });
         }).catch(e => { if (live) fail(String(e)); });
       };
       update();
@@ -185,7 +200,7 @@ export default function RenderPane({
   const preview=useRef<HTMLCanvasElement>(null);
   const [trace, setTrace] = useState(false);
   useEffect(() => {
-    if (!studio) return;
+    if (!studio || !firstFrame || !materialsReady) return;
     render.current = {
       linked: split && sync,
       single: !split,
@@ -229,7 +244,7 @@ export default function RenderPane({
     return () => {
       render.current = null;
     };
-  }, [studio, render, atmosphere, params, sync, split, sky, visible, trace]);
+  }, [studio, firstFrame, materialsReady, render, atmosphere, params, sync, split, sky, visible, trace]);
   const [percent, progress] = useState<number | null>(null);
   const [history, record] = useState<StillRecord[]>([]);
   const [compare, comparing] = useState(false);
@@ -380,7 +395,7 @@ export default function RenderPane({
     return api.paint(value, [scope === "object" ? { bodyId: hit.bodyId } : hit]);
   }
   return (
-    <div className="tr-host" onKeyDown={(e) => e.stopPropagation()}>
+    <div className="tr-host" aria-busy={!firstFrame && !error} onKeyDown={(e) => e.stopPropagation()}>
       <div className="tr-tools">
         <strong>TOMO Render</strong>
         <button onClick={() => layout(split ? "viewport" : "split", true)}>
@@ -419,7 +434,7 @@ export default function RenderPane({
             <option key={w}>{w}</option>
           ))}
         </select>
-        <button disabled={!studio || !!error || compare} onClick={download}>
+        <button disabled={!studio || !firstFrame || !materialsReady || !!error || compare} onClick={download}>
           {percent === null
             ? trace
               ? region ? t("局部重渲", "Render region") : t("光追 PNG", "Trace PNG")
@@ -466,7 +481,7 @@ export default function RenderPane({
             show(next ? "material" : null);
           }}
         />
-        {studio && right && <OptionSplit owner={studio} option={right} source={{view,meshes,hidden}}
+        {studio && firstFrame && materialsReady && right && <OptionSplit owner={studio} option={right} source={{view,meshes,hidden}}
           assets={assetContext} report={api.report}/>}
         {compare && history.length > 0 && <Comparison frames={history} zh={zh} report={api.report}
           close={() => comparing(false)} />}
@@ -481,7 +496,7 @@ export default function RenderPane({
           <canvas ref={preview} aria-label={t("渐进预览","Progressive preview")}/>
           <progress value={percent??0} max={100}/>
         </div>
-        {error ? <output role="alert">{error}</output> : !studio ? <output>TOMO Render…</output> : null}
+        {error ? <output role="alert">{error}</output> : !firstFrame ? <output role="status">{studio ? t("正在准备场景和材质…", "Preparing scene and materials…") : t("正在启动渲染器…", "Starting renderer…")}</output> : null}
         {ruler.overlay}
         {fixtures.overlay}
         <aside style={{ display: panel && !ruler.active ? undefined : "none" }}>
@@ -582,9 +597,9 @@ export default function RenderPane({
                 </button>
               </>
             )}
-            {studio && panel==="camera" && <OptionControls zh={zh} studio={studio} source={{view,meshes,hidden}}
+            {studio && firstFrame && materialsReady && panel==="camera" && <OptionControls zh={zh} studio={studio} source={{view,meshes,hidden}}
               assets={assetContext} options={scenes.options} lights={lights} atmosphere={atmosphere}/>}
-            {studio && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch designs={options.items} active={left} body={hit?.bodyId} solar={solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
+            {studio && firstFrame && materialsReady && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch designs={options.items} active={left} body={hit?.bodyId} solar={solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
             {panel === "camera" && (
               <>
                 {views.map((v, i) => (
