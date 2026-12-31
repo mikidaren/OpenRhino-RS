@@ -7,8 +7,7 @@ import {
   type ProjectionCache,
   type Context,
 } from "../tomoAsset/workspace";
-import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
-import { currentEnvironment } from "../viewport/hdri";
+import { currentEnvironment,loadEnvironmentMap } from "../viewport/hdri";
 import type { Source } from "./scene";
 import { packFixtures } from "./fixtures";
 import type { Atmosphere } from "./atmosphere";
@@ -113,18 +112,9 @@ export function optionAssets(assets: Context, option: DesignOption) {
 export function optionSky(studio: Studio, option: DesignOption, fail: (msg: string) => void) {
   let active = true;
   studio.sky();
-  if (option.sky.sky)
-    new RGBELoader().load(
-      import.meta.env.BASE_URL + "hdri/" + option.sky.sky + ".hdr",
-      (map) => {
-        if (active) studio.sky(map);
-        map.dispose();
-      },
-      undefined,
-      (error) => {
-        if (active) fail(String(error));
-      },
-    );
+  void loadEnvironmentMap(option.sky).then(map=>{
+    if(active)studio.sky(map);map?.dispose();
+  }).catch(error=>{if(active)fail(String(error));});
   return () => {
     active = false;
   };

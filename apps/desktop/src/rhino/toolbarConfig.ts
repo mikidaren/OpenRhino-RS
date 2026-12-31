@@ -15,6 +15,7 @@ import {
   Camera,
   Circle,
   CircleDot,
+  Cloud,
   Command,
   Compass,
   Cone,
@@ -60,6 +61,7 @@ import {
   Torus,
   Triangle,
   Wand2,
+  Wind,
   Waypoints,
   Zap,
   ZoomIn,
@@ -394,6 +396,8 @@ export function iconForCommand(name: string): LucideIcon {
       return cad.Options;
     case "ViewCaptureToFile":
       return cad.ViewCaptureToFile;
+    case "Clouds":return Cloud;
+    case "Wind":return Wind;
     case "Sun":
       return cad.Sun;
     case "Move":
@@ -810,6 +814,7 @@ const SHORT_LABELS_EN: Record<string, string> = {
 
 const SHORT_LABELS_ZH: Record<string, string> = {
   DimStyle:"\u6807\u6ce8\u8bbe\u7f6e",DimContinue:"\u8fde\u7eed\u6807\u6ce8",
+  Clouds:"云",Wind:"风",
   // AI & Lab
   TomoAI: "AI助手",
   Concept: "概念模式",
@@ -1093,13 +1098,13 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Layout", commands: ["Layout", "Detail", "LayoutProperties", "PrintPreview", "ClearAnnotations"] },
   ],
   Render: [
-    { label: "Lights", commands: ["PointLight", "Spotlight", "DirectionalLight", "LinearLight", "RectangularLight", "Lights", "Sun"] },
+    { label: "Lights", commands: ["PointLight", "Spotlight", "DirectionalLight", "LinearLight", "RectangularLight", "Lights", "Sun", "Clouds", "Wind"] },
     { label: "Material & Mapping", commands: ["SetMaterial", "ApplyBoxMapping", "ApplyPlanarMapping", "ApplyCylindricalMapping", "ApplySphericalMapping", "ApplySurfaceMapping", "ClearMapping"] },
     { label: "Capture", commands: ["BatchRenderNamedViews", "ViewCaptureToFile"] },
   ],
   Display: [
     { label: "Display Mode", commands: ["Shaded", "Wireframe", "Ghosted", "XRay", "Rendered", "Arctic", "Technical", "Pen", "Concept", "Artistic", "Monochrome"] },
-    { label: "Render & Capture", commands: ["Sun", "ViewCaptureToFile", "Options"] },
+    { label: "Render & Capture", commands: ["Sun", "Clouds", "Wind", "ViewCaptureToFile", "Options"] },
     { label: "Aids", commands: ["Grid", "Ortho", "Osnap", "Gumball"] },
   ],
 

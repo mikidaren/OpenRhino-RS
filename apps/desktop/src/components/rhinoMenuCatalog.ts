@@ -262,7 +262,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     planned("以视图编辑灯光(E)","Edit Light by View"),planned("以反光编辑灯光(H)","Edit Light by Highlight"),
     planned("定聚光灯至视图(V)","Set Spot Light to View"),planned("设置视图至聚光灯(I)","Set View to Spot Light"),
     planned("打开上一次的渲染","Open Last Rendering"),planned("合并相同材质(M)","Merge Identical Materials"),
-    group("renderPanels","面板","Panels",cmd("灯光","Lights","Lights","P1"),cmd("太阳研究","Sun Study","Sun","P1")),
+    group("renderPanels","面板","Panels",cmd("灯光","Lights","Lights","P1"),cmd("太阳研究","Sun Study","Sun","P1"),cmd("云","Clouds","Clouds","P1"),cmd("风","Wind","Wind","P1")),
     planned("效果 ▸","Effects ▸"),action("显示安全框","Show Safe Frame","renderSafeFrame","P1"),action("安全框设置","Safe Frame Settings","renderSafeFrameSettings","P1"),
     action("目前的渲染器(C) ▸","Current Renderer ▸","render","P1"),action("渲染属性(O)…","Render Properties…","renderProperties","P1")),
   menu("Window","视窗","Window","W",

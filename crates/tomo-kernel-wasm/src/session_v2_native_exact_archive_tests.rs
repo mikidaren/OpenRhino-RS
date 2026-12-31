@@ -120,6 +120,24 @@ fn native_exact_archive_preserves_v2_checkpoint_and_metadata_until_explicit_prom
 }
 
 #[test]
+fn native_exact_archive_preserves_authored_weather_metadata_and_checkpoint() {
+    let doc = document();
+    let mut metadata: Value = serde_json::from_str(META).unwrap();
+    metadata["environment"] = json!({"sky":"kloppenheim_06","visible":true,"weather":{
+        "enabled":true,"shape":"cumulus","coverage":62,"density":0.8,"altitudeM":1800,
+        "thicknessM":900,"scaleM":1500,"softness":0.4,"brightness":1.1,"seed":52,
+        "quality":"high","animate":true,"windSpeedMps":7.5,"windBearingDeg":90,
+        "timeScale":30,"offsetEastM":250,"offsetNorthM":0}});
+    let wire = metadata.to_string();
+    let v2 = exact_v2(&doc).replace(META, &wire);
+    let archive = NativeExactProjectArchive::decode(v2.as_bytes()).unwrap();
+    let promoted = archive.adopt_v2(PROJECT).unwrap();
+    let cold = NativeExactProjectArchive::decode(&promoted.encode_v3().unwrap()).unwrap();
+    assert_eq!(cold.project_metadata_json(), wire);
+    assert_eq!(cold.checkpoint(), doc.checkpoint().unwrap());
+}
+
+#[test]
 fn native_exact_archive_cold_restores_ordinary_move_undo_redo_and_sparse_history() {
     let (mut doc, history) = array_draft();
     assert_eq!(history.native_generation(), Some(1));

@@ -2,6 +2,8 @@
 // This describes intent only; availability and command dispatch remain with the caller.
 type Help = readonly [en: string, zh: string];
 const rows: Record<string, Help> = {
+  Clouds:["Set procedural cloud coverage, altitude and appearance.","设置程序云的覆盖率、高度与外观。"],
+  Wind:["Set cloud travel direction, speed and preview motion.","设置云层运动方向、速度和预览动画。"],
   SuperLine: ["Draw connected edges to close or divide faces.", "连续绘制边线，闭合轮廓或分割现有面。"],
   Torus: ["Create a ring-shaped solid around an axis.", "绕轴创建环形实体。"],
   Help: ["Open command and keyboard shortcut help.", "查看命令与键盘快捷键说明。"],

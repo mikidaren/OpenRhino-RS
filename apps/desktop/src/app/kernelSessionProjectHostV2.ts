@@ -67,7 +67,7 @@ const envelopeKeys = ["app","schemaVersion","kernelRevision","kernelCheckpoint",
 const metadataKeys = new Set([
   "schemaVersion","app","savedAt","name","meshes","curves","layers","activeLayer","blueprint",
   "commentGroups","annotations","layoutSheet","namedViews","cplane","lights","displayMode","options",
-  "sunStudy","layerStates","referenceImages",
+  "sunStudy","layerStates","referenceImages","environment",
 ]);
 
 function sameJson(a:unknown,b:unknown):boolean {

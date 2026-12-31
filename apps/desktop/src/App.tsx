@@ -209,6 +209,8 @@ createSunStudyState, solarRenderAzimuth,
 formatSolarTime,
 } from "./rhino/sunStudy";
 import type { SunStudyState } from "./rhino/sunStudy";
+import {projectEnvironment,restoreEnvironment} from "./viewport/hdri";
+import {WeatherPanel} from "./render/WeatherPanel";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
 import { type SketchAxisLock } from "./viewport/sketchAxis";
@@ -3117,7 +3119,7 @@ export default function App() {
       lights:sceneLightsRef,displayMode:displayModeRef,referenceImages:referenceImagesRef,
       hiddenMeshIds:hiddenMeshIdsRef,hiddenCurveIds:hiddenCurveIdsRef,lockedMeshIds:lockedMeshIdsRef,lockedCurveIds:lockedCurveIdsRef,
       archPropsMap:archPropsMapRef,groups:groupsRef,blocks:blocksRef,blockInstances:blockInstancesRef,
-      sunStudy:sunStudyStateRef,layerStates:savedLayerStatesRef,
+      sunStudy:sunStudyStateRef,layerStates:savedLayerStatesRef,environment:{current:projectEnvironment().weather?projectEnvironment():undefined},
     },{options:optionsWithModelUnits(rhinoOptionsRef.current,snapshot.modelUnits),
       subdCages:Array.from(subdCagesRef.current,([meshId,cage])=>({meshId,cage})),historyLinks:[...historyLinksRef.current]});
 
@@ -3241,6 +3243,7 @@ export default function App() {
       const canonicalSun = createSunStudyState(p.sunStudy ?? DEFAULT_SUN_STUDY_STATE);
       setSunStudyState(canonicalSun);
       sunStudyStateRef.current = canonicalSun;
+      restoreEnvironment(p.environment??{sky:projectEnvironment().sky,visible:projectEnvironment().visible});
       const nextLayerStates = p.layerStates ?? [];
       savedLayerStatesRef.current = nextLayerStates;
       setSavedLayerStates(nextLayerStates);
@@ -5709,6 +5712,7 @@ export default function App() {
                 />
               </Suspense>
             )}
+            <WeatherPanel zh={lang==="zh-CN"} shifted={sunStudyOpen}/>
             {sunStudyOpen && (
               <Suspense fallback={null}>
                 <SunStudyPanel

@@ -284,7 +284,7 @@ export function useScenes(o: Inputs) {
     const finish = () => {
       const s = v.scene;
       const skySource = s?.sky ?? v.render;
-      if (enabled(v, "sky") && skySource) restoreEnvironment(skySource as { sky: string; visible: boolean });
+      if (enabled(v, "sky") && skySource) restoreEnvironment(skySource);
       if (s) {
         o.apply(s.sun ? {...s, sun:{...s.sun,lighting:{...s.sun.lighting,
           designOptions:o.capture().sun?.lighting.designOptions}}} : s);

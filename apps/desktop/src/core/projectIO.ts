@@ -53,6 +53,7 @@ import { validBook } from "../sheets/model";
 import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
 import {sanitizeDimensionStyle,isDimensionChainGeometry} from "../viewport/dimensionStyle";
 import type { SceneLight, SceneLightKind } from "../viewport/lights";
+import {readSkyEnvironment,type SkyEnvironment} from "../render/weather";
 import type { SunStudyState } from "../rhino/sunStudy";
 import type { SavedLayerState } from "../rhino/layerStates";
 import { sanitizeReferenceImages } from "./referenceImage";
@@ -179,6 +180,7 @@ export interface Tomo3DProjectFile {
   blocks?: Tomo3DBlockDef[];
   blockInstances?: Tomo3DBlockInstance[];
   sunStudy?: SunStudyState;
+  environment?:SkyEnvironment;
   layerStates?: SavedLayerState[];
   referenceImages?: ReferenceImage[];
   hiddenMeshIds?: string[];
@@ -215,6 +217,7 @@ export interface Tomo3DProjectState {
   blocks?: Tomo3DBlockDef[];
   blockInstances?: Tomo3DBlockInstance[];
   sunStudy?: SunStudyState;
+  environment?:SkyEnvironment;
   layerStates?: SavedLayerState[];
   referenceImages?: ReferenceImage[];
   hiddenMeshIds?: string[];
@@ -1009,6 +1012,7 @@ function buildProjectFrom(
   if (blockInstances !== undefined) project.blockInstances = blockInstances;
   const sunStudy = sanitizeSunStudy(source["sunStudy"]);
   if (sunStudy !== undefined) project.sunStudy = sunStudy;
+  const environment=readSkyEnvironment(source["environment"]);if(environment)project.environment=environment;
   const layerStates = sanitizeLayerStates(source["layerStates"]);
   if (layerStates !== undefined) project.layerStates = layerStates;
   const referenceImages = sanitizeReferenceImages(source["referenceImages"]);

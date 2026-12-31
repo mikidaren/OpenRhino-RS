@@ -1,4 +1,4 @@
-import { restoreEnvironment } from "../viewport/hdri";
+import { setHdri, useWeatherSettings } from "../viewport/hdri";
 
 export const skies = [
   ["kloppenheim_06", "克洛彭海姆 · 日光", "Kloppenheim · Daylight"],
@@ -11,15 +11,16 @@ export const skies = [
 ];
 
 export function RenderSky({ zh, sky, visible }: { zh: boolean; sky: string; visible: boolean }) {
+  const weather=useWeatherSettings();
   return <>
     <label>HDRI
-      <select value={sky} onChange={e => restoreEnvironment({ sky: e.target.value, visible })}>
+      <select value={sky} onChange={e => setHdri({ sky: e.target.value, visible })}>
         {skies.map(([id, cn, en]) => <option key={id} value={id}>{zh ? cn : en}</option>)}
       </select>
     </label>
-    {sky && <label>
+    {(sky||weather.enabled) && <label>
       <input type="checkbox" checked={visible}
-        onChange={e => restoreEnvironment({ sky, visible: e.target.checked })} />
+        onChange={e => setHdri({ sky, visible: e.target.checked })} />
       {zh ? "显示天空背景" : "Show sky background"}
     </label>}
   </>;
