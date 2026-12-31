@@ -12,8 +12,8 @@ const view:KernelReadProjectionV2={documentId:"native",revision:3,caches:[],unav
 const row:NativeControlLatticeV2={entityId:"curve",kind:"curve",dimensions:[4],degree:[2],knots:[[0,0,0,.5,1,1,1]],source:"stored_nurbs",editable:true,
   controls:[0,1,2,3].map(i=>({index:i,uIndex:i,position:[i,.23,i===1?1:0],weight:i===1?.75:1,greville:{parameter:[i/3],position:[i,.23,i===1?.4:0]}}))};
 const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
-function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row],autoDraw=true,memory=createSetPtMemoryV2()){
-  let current=view,session:InteractiveSessionState|null=null;
+function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row],autoDraw=true,memory=createSetPtMemoryV2(),initialView=view){
+  let current=initialView,session:InteractiveSessionState|null=null;
   const ports={view:()=>current,targets:()=>targets,read:vi.fn(async()=>lattices),
     peek:vi.fn(async (lease:KernelReadProjectionV2,_command:unknown):Promise<M2Ghost|undefined>=>({lease,bodies:[],curves:[{
       entityId:"curve",representation:"nurbs_polyline",positions:[[0,0,0],[1,1,0]],
@@ -24,8 +24,49 @@ function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve
     report:vi.fn(),session:()=>session,setSession:(s:InteractiveSessionState|null)=>{session=s;}};
   const tool=createExactControlEditToolV2(ports,memory);
   const ownCommit=()=>ports.execute.mockImplementation(async()=>{current={...current,revision:current.revision+1};return {kind:"published"};});
-  return {tool,ports,ownCommit,select:(a:typeof targets)=>{targets=a;tool.refresh();},advance:()=>{current={...view,revision:4};tool.refresh();}};
+  return {tool,ports,ownCommit,select:(a:typeof targets)=>{targets=a;tool.refresh();},advance:()=>{current={...initialView,revision:4};tool.refresh();}};
 }
+const brepCache={bodyId:"box",placement:{origin:{x:10,y:20,z:30},x_axis:{x:0,y:1,z:0},y_axis:{x:-1,y:0,z:0},normal:{x:0,y:0,z:1}},
+  topologyVertices:[{id:"opaque-vertex-a",position:[0,0,0] as const},{id:"opaque-vertex-b",position:[2,0,0] as const},
+    {id:"opaque-vertex-c",position:[2,3,5] as const}],positions:[[99,99,99] as const],normals:[[0,0,1] as const],indices:[],edges:[],triangleFaceIds:[],edgeSegmentIds:[]};
+const brepView:KernelReadProjectionV2={...view,caches:[brepCache]};
+describe("PointsOn native B-Rep vertices",()=>{
+  it("exposes local topology IDs transformed to world coordinates, not tessellation, and commits the selected vertices atomically",async()=>{
+    const f=fixture([{entity:"box"}],[],false,createSetPtMemoryV2(),brepView);
+    f.ports.peek.mockImplementation(async lease=>({lease,bodies:[brepCache],curves:[],points:[]}));
+    f.tool.start("PointsOn","","mm");await settle();const b=f.tool.binding()!;
+    expect(b.grips.map(g=>g.position)).toEqual([[10,20,30],[10,22,30],[7,22,35]]);
+    expect(b.grips.every(g=>!g.links)).toBe(true);
+    b.select([b.grips[0].key,b.grips[1].key],"replace");
+    const drag=b.begin(b.grips[0].key)!;drag.hover([.1,0,0]);await settle();drag.finish([.25,0,0]);await settle();
+    const command={type:"transform_subobjects",targets:[{kind:"vertex",body:"box",vertex:"opaque-vertex-a"},{kind:"vertex",body:"box",vertex:"opaque-vertex-b"}],transform:{kind:"move",world_displacement:{x:.25,y:0,z:0}}};
+    expect(f.ports.peek.mock.lastCall?.[1]).toEqual(command);expect(f.ports.execute).not.toHaveBeenCalled();
+    f.ports.paint.mock.lastCall?.[0]?.rendered?.();await settle();expect(f.ports.execute).toHaveBeenCalledOnce();expect(f.ports.execute).toHaveBeenCalledWith(brepView,command);
+  });
+  it("typed native move rejects unsupported geometry without write; PointsOff and an external revision retire selection",async()=>{
+    const f=fixture([{entity:"box"}],[],true,createSetPtMemoryV2(),brepView);
+    f.ports.peek.mockResolvedValue(undefined);f.tool.start("PointsOn","","mm");await settle();const b=f.tool.binding()!;
+    b.select([b.grips[2].key],"replace");f.tool.text("Delta=100mm,0,0");await settle();f.tool.finish();await settle();
+    expect(f.ports.peek.mock.lastCall?.[1]).toMatchObject({type:"transform_subobjects",targets:[{vertex:"opaque-vertex-c"}],transform:{kind:"move",world_displacement:{x:expect.closeTo(.1),y:0,z:0}}});
+    expect(f.ports.execute).not.toHaveBeenCalled();expect(f.ports.report).toHaveBeenLastCalledWith("info",expect.stringContaining("Geometry remains unchanged"));
+    f.tool.start("PointsOff","","mm");expect(f.tool.binding()).toBeUndefined();expect(b.current()).toBe(false);
+    f.tool.start("PointsOn","","mm");await settle();const next=f.tool.binding()!;f.advance();expect(next.current()).toBe(false);expect(f.tool.binding()).toBeUndefined();
+  });
+  it("drops the old grip selection when switching objects and retains native vertex IDs after a confirmed own revision",async()=>{
+    const f=fixture([{entity:"box"}],[],true,createSetPtMemoryV2(),brepView);
+    f.ports.peek.mockImplementation(async lease=>({lease,bodies:[brepCache],curves:[],points:[]}));
+    f.ownCommit();f.tool.start("PointsOn","","m");await settle();const first=f.tool.binding()!;
+    const key=first.grips[1].key;first.begin(key)!.finish([0,0,.5]);await settle();
+    const next=f.tool.binding()!;expect(first.current()).toBe(false);expect(next.selected).toEqual([key]);expect(next.view.revision).toBe(4);
+    f.select([{entity:"other"}]);await settle();expect(next.current()).toBe(false);expect(f.tool.binding()).toBeUndefined();
+    f.select([{entity:"box"}]);await settle();expect(f.tool.binding()?.selected).toEqual([]);
+  });
+  it("keeps genuine editable single-sheet poles instead of duplicate topology vertices and excludes SubD cages",async()=>{
+    const sheet:NativeControlLatticeV2={...row,entityId:"box",faceId:"surface",kind:"surface",dimensions:[2,2],degree:[1,1],knots:[[0,0,1,1],[0,0,1,1]],controls:row.controls.map((p,i)=>({...p,uIndex:i>>1,vIndex:i%2}))};
+    const f=fixture([{entity:"box"}],[sheet],true,createSetPtMemoryV2(),brepView);f.tool.start("PointsOn","","m");await settle();expect(f.tool.binding()?.grips).toHaveLength(4);
+    const g=fixture([{entity:"box"}],[],true,createSetPtMemoryV2(),{...brepView,caches:[{...brepCache,bodyClass:"subd"}]});g.tool.start("PointsOn","","m");await settle();expect(g.tool.binding()).toBeUndefined();
+  });
+});
 describe("native control edit workflow",()=>{
   it("shows authored poles, numeric units and commits one atomic native grip batch",async()=>{
     const {tool,ports}=fixture();
