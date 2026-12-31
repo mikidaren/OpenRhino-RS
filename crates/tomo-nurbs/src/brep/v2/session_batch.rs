@@ -373,7 +373,7 @@ impl KernelSessionV2 {
         }
         let op = op.map(normalized).transpose()?;
         let station = copies.into_iter().map(|c| (c, op.clone())).collect();
-        self.prepare_copy_plan(vec![station])
+        self.prepare_copy_plan(vec![station], None)
     }
     pub(super) fn prepare_array_batch(
         &self,
@@ -393,7 +393,7 @@ impl KernelSessionV2 {
         {
             return Err(invalid("translation stations require authored outputs in a document graph"));
         }
-        let stations = session_batch_array::array_stations(self, &pattern)?;
+        let (stations, direct) = session_batch_array::plan_array_stations(self, &pattern)?;
         if stations.len().checked_mul(targets.len()) != Some(outputs.len())
             || !(1..=MAX_BATCH_OUTPUTS).contains(&outputs.len())
         {
@@ -411,16 +411,17 @@ impl KernelSessionV2 {
                         source: source.clone(),
                         destination: out.next().ok_or_else(|| invalid("missing array output"))?,
                     },
-                    Some(op.clone()),
+                    op.clone(),
                 ));
             }
             plan.push(station);
         }
-        self.prepare_copy_plan(plan)
+        self.prepare_copy_plan(plan, direct)
     }
     fn prepare_copy_plan(
         &self,
         stations: Vec<Vec<(BatchCopyV2, Option<BatchTransformV2>)>>,
+        mut direct: Option<session_batch_array::DirectLinearStations>,
     ) -> Result<Option<EntityEdit>> {
         let index = Selection::new(self);
         let sources: BTreeSet<_> = stations
@@ -461,7 +462,11 @@ impl KernelSessionV2 {
                             return Err(invalid("linked copy requires a fresh authored object UUID; loose copy must omit it"));
                         }
                         add_work(&mut work, work_count(record))?;
-                        geometries.push(copied(record, entity_id.clone(), op.as_ref())?);
+                        let copy_record = copied(record, entity_id.clone(), op.as_ref())?;
+                        geometries.push(match direct.as_mut() {
+                            Some(direct) => direct.entity(station_idx, &copy.source, copy_record)?,
+                            None => copy_record,
+                        });
                         if let (Some(row), Some(id)) = (linked, object_id) {
                             if !document_ids.insert(id.clone()) {
                                 return Err(invalid("duplicate output document UUID"));
@@ -483,13 +488,15 @@ impl KernelSessionV2 {
                             return Err(invalid("duplicate output document UUID"));
                         }
                         add_work(&mut work, 1)?;
-                        let mut new = match op {
-                            Some(op) => doc::batch_occurrence::transform_batch_instance(
+                        let mut new = match (direct.as_mut(), op) {
+                            (Some(direct), _) => direct.instance(station_idx, &copy.source, row,
+                                index.graph.ok_or_else(|| invalid("missing graph"))?.metres_per_unit)?,
+                            (None, Some(op)) => doc::batch_occurrence::transform_batch_instance(
                                 index.graph.ok_or_else(|| invalid("missing graph"))?,
                                 row,
                                 &op,
                             )?,
-                            None => row.clone(),
+                            (None, None) => row.clone(),
                         };
                         station_map.insert(row.id.clone(), instance_id.clone());
                         allocated_ids.insert(instance_id.clone());

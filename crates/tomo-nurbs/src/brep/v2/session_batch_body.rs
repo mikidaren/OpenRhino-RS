@@ -85,7 +85,7 @@ fn affine_component(origin: f64, pivot: f64, factor: f64) -> Result<f64> {
         .map_err(|_| precision())?)
 }
 
-fn install_frame(mut body: BrepBodyV2, frame: Plane) -> Result<BrepBodyV2> {
+pub(super) fn install_frame(mut body: BrepBodyV2, frame: Plane) -> Result<BrepBodyV2> {
     body.placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
     validate::validate(&body, GEOMETRY_TOLERANCE)?;
     Ok(body)
