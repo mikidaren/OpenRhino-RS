@@ -48,8 +48,8 @@ pub(super) fn reference_body(r:&mut Resolution<'_>, reference:&Ref)->Result<Brep
 }
 
 fn enter<T>(r:&mut Resolution<'_>, node:&str, run:impl FnOnce(&mut Resolution<'_>)->Result<T>)->Result<T> {
-    if r.topology_path.len()>=32 || !r.topology_path.insert(node.into()) {
-        return Err(bad(node,"cyclic or over-budget native topology graph"));
+    if !r.topology_path.insert(node.into()) {
+        return Err(bad(node,"cyclic native topology graph"));
     }
     let result=run(r);
     r.topology_path.remove(node);
@@ -60,7 +60,7 @@ fn ref_type(port:&str)->Option<PinType> {
         "vertices"=>Some(PinType::VertexRefs),_=>None}
 }
 
-fn input_refs(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Vec<Ref>> {
+fn input_ref_address(r:&Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Option<Source>> {
     let ty=ref_type(pin).ok_or_else(||bad(&n.id,"unknown native topology pin"))?;
     let key=(n.id.clone(),pin.into());
     if r.ambiguous.contains(&key) { return Err(bad(&n.id,format!("multiple wires supply {pin}"))); }
@@ -72,8 +72,7 @@ fn input_refs(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Vec<Ref>> 
         if declared!=Some(ty) {
             return Err(bad(&n.id,format!("connect a native {pin} reference output")));
         }
-        return references(r,&source.0,&source.1)?
-            .ok_or_else(||bad(&n.id,format!("no current native {pin} source")));
+        return Ok(Some(source));
     }
     // The default is an empty selection; a literal nonempty reference would
     // let a saved graph bypass the actual source identity and current topology.
@@ -83,7 +82,15 @@ fn input_refs(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Vec<Ref>> 
         Some(PinValue::FaceRefs(v)) if ty==PinType::FaceRefs=>v.is_empty(),
         _=>false,
     };
-    if empty { Ok(Vec::new()) } else { Err(bad(&n.id,format!("connect live native {pin}; authored IDs are not references"))) }
+    if empty { Ok(None) } else { Err(bad(&n.id,format!("connect live native {pin}; authored IDs are not references"))) }
+}
+
+fn input_refs(r:&mut Resolution<'_>,n:&NodeInstance,pin:&str)->Result<Vec<Ref>> {
+    let Some(source) = input_ref_address(r, n, pin)? else {
+        return Ok(Vec::new());
+    };
+    references(r, &source.0, &source.1)?
+        .ok_or_else(|| bad(&n.id, format!("no current native {pin} source")))
 }
 
 fn deconstruct(r:&mut Resolution<'_>,n:&NodeInstance,port:&str)->Result<Vec<Ref>> {
@@ -116,8 +123,7 @@ fn vector_on_ref(r:&Resolution<'_>,reference:&Ref,port:&str)->Result<Option<Vec3
     vector.map(|v|b.placement.world_vector(v).map_err(BrepV2Error::from).map_err(ExactNodeError::from)).transpose()
 }
 
-fn select(r:&mut Resolution<'_>,n:&NodeInstance,port:&str)->Result<Vec<Ref>> {
-    let refs=input_refs(r,n,port)?;
+fn select(r:&mut Resolution<'_>,n:&NodeInstance,port:&str,refs:Vec<Ref>)->Result<Vec<Ref>> {
     let raw=r.input(n,"indices",PinType::FloatList)?;
     let values=if let PinValue::FloatList(v)=raw {v} else {vec![number(&raw).ok_or_else(||bad(&n.id,"indices must be numbers"))?]};
     let indices=values.iter().map(|&i| {
@@ -153,14 +159,59 @@ fn select(r:&mut Resolution<'_>,n:&NodeInstance,port:&str)->Result<Vec<Ref>> {
     Ok(selected)
 }
 
-/// Resolve only declared native reference outputs, recursively through explicit
-/// selectors; distinct geometry outputs on the same node remain independent.
+/// Resolve only declared native reference outputs. A selector has one typed
+/// reference-list input; trace that chain explicitly and apply filters in
+/// reverse order against the original native member references. Keep every
+/// traced node active during body resolution so cycles through native feature
+/// inputs are detected as well as cycles within the selector chain.
 pub(super) fn references(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<Vec<Ref>>> {
-    let Some(n)=r.engine.node_clone(node) else{return Ok(None)};
-    let is_deconstruct=n.kind=="brep.deconstruct_topology" && ref_type(port).is_some();
-    let is_select=matches!((n.kind.as_str(),port),("brep.select_edges","edges")|("brep.select_faces","faces"));
-    if !is_deconstruct && !is_select {return Ok(None);}
-    enter(r,node,|r|if is_deconstruct {deconstruct(r,&n,port)}else{select(r,&n,port)}).map(Some)
+    let mut current = (node.to_owned(), port.to_owned());
+    let mut entered = Vec::new();
+    let mut selectors: Vec<(NodeInstance, String)> = Vec::new();
+    let result = (|| {
+        let mut refs = loop {
+            let supported = r.engine.node_clone(&current.0).and_then(|n| {
+                let is_deconstruct = n.kind == "brep.deconstruct_topology" && ref_type(&current.1).is_some();
+                let is_select = matches!((n.kind.as_str(), current.1.as_str()),
+                    ("brep.select_edges", "edges") | ("brep.select_faces", "faces"));
+                (is_deconstruct || is_select).then_some((n, is_deconstruct))
+            });
+            let Some((n, is_deconstruct)) = supported else {
+                if let Some((consumer, pin)) = selectors.last() {
+                    return Err(bad(&consumer.id, format!("no current native {pin} source")));
+                }
+                return Ok(None);
+            };
+            if !r.topology_path.insert(n.id.clone()) {
+                return Err(bad(&n.id, "cyclic native topology graph"));
+            }
+            entered.push(n.id.clone());
+            if is_deconstruct {
+                let refs = deconstruct(r, &n, &current.1)?;
+                r.topology_path.remove(&n.id);
+                entered.pop();
+                break refs;
+            }
+            let source = input_ref_address(r, &n, &current.1)?;
+            selectors.push((n, current.1));
+            let Some(source) = source else {
+                break Vec::new();
+            };
+            current = source;
+        };
+        for (n, pin) in selectors.into_iter().rev() {
+            refs = select(r, &n, &pin, refs)?;
+            // Unwind the active path just as each previously recursive
+            // selector returned; completed dependencies are no longer active.
+            r.topology_path.remove(&n.id);
+            entered.pop();
+        }
+        Ok(Some(refs))
+    })();
+    for id in entered {
+        r.topology_path.remove(&id);
+    }
+    result
 }
 
 fn face_id(n:&NodeInstance,b:&BrepBodyV2,ordinal:usize)->FaceId {
@@ -237,4 +288,125 @@ fn extract(r:&mut Resolution<'_>,n:&NodeInstance)->Result<native_arrays::Produce
 
 pub(super) fn produce(r:&mut Resolution<'_>,n:&NodeInstance)->Result<native_arrays::Produced> {
     enter(r,&n.id,|r|if n.kind=="brep.extract_faces"{extract(r,n)}else{edit(r,n)})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Wire;
+
+    fn node(id: &str, kind: &str, params: &[(&str, PinValue)]) -> NodeInstance {
+        NodeInstance {
+            id: id.into(), kind: kind.into(), position: [0.; 2], label: None,
+            params: params.iter().map(|(k,v)| (k.to_string(),v.clone())).collect(),
+        }
+    }
+    fn wire(a: &str, p: &str, b: &str, q: &str) -> Wire {
+        Wire {
+            id: format!("{a}:{p}/{b}:{q}"), from_node: a.into(), from_pin: p.into(),
+            to_node: b.into(), to_pin: q.into(),
+        }
+    }
+
+    fn graph(depth: usize, faces: bool) -> (BlueprintGraph, String) {
+        let port = if faces { "faces" } else { "edges" };
+        let selector = if faces { "brep.select_faces" } else { "brep.select_edges" };
+        let edit = if faces { "brep.extract_faces" } else { "solid.chamfer_edges_exact" };
+        let mut graph = BlueprintGraph {
+            version: "1".into(), name: "native topology selector chain".into(),
+            description: String::new(),
+            nodes: vec![
+                node("box","solid.box",&[
+                    ("width",PinValue::Float(4.)), ("depth",PinValue::Float(3.)),
+                    ("height",PinValue::Float(2.)),
+                ]),
+                node("topology","brep.deconstruct_topology",&[]),
+                node("edit",edit,if faces { &[] } else { &[("distance",PinValue::Float(0.2))] }),
+            ],
+            wires: vec![wire("box","geometry","topology","geometry")],
+        };
+        if !faces { graph.wires.push(wire("box","geometry","edit","geometry")); }
+        let mut prev = "topology".to_owned();
+        for i in 0..depth {
+            let id = format!("selector-{i}");
+            let direction = if i == 0 { Vec3::unit_z() } else { Vec3::zero() };
+            graph.nodes.push(node(&id,selector,&[("direction",PinValue::Vec3(direction))]));
+            graph.wires.push(wire(&prev,port,&id,port));
+            prev = id;
+        }
+        graph.wires.push(wire(&prev,port,"edit",port));
+        (graph, prev)
+    }
+    fn pin(node: &str, port: &str, body: &str) -> ExactOutputPin {
+        ExactOutputPin{node:node.into(),port:port.into(),body:BodyId(body.into())}
+    }
+
+    #[test]
+    fn exact_native_topology_deep_edge_selectors_match_real_native_chamfer() {
+        let (shallow, shallow_end) = graph(1, false);
+        let (deep, deep_end) = graph(350, false);
+        let expected = evaluate_exact_topology_refs(&shallow,&shallow_end,"edges").unwrap();
+        let actual = evaluate_exact_topology_refs(&deep,&deep_end,"edges").unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(actual.len(), 4);
+        assert!(actual.iter().all(|r| r.source_node=="box" && r.source_port=="geometry" && r.item==0));
+        let p = evaluate_exact_preview_batch(&deep,&[pin(&deep_end,"edges","selection")]).unwrap();
+        assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+        let ExactPreviewVisualValue::Topology{members,..}=&p.visuals[0].value else {panic!("expected native references")};
+        assert_eq!(members.len(),1);
+        assert_eq!(members[0].topology_ids, actual.iter().map(|r|r.topology_id.clone()).collect::<Vec<_>>());
+
+        let expected = evaluate_exact_preview_batch(&shallow,&[pin("edit","geometry","preview")]).unwrap();
+        let actual = evaluate_exact_preview_batch(&deep,&[pin("edit","geometry","preview")]).unwrap();
+        assert!(actual.diagnostics.is_empty(), "{:?}", actual.diagnostics);
+        assert_eq!(actual.bodies, expected.bodies);
+        let body = &actual.bodies[0];
+        validate::validate(body,1e-9).unwrap();
+        assert!((tomo_nurbs::brep::v2::measure::measure(body).unwrap().volume-23.84).abs()<1e-9);
+        let id = BodyId("baked-chamfer".into());
+        let baked = evaluate_exact_bake_pins(&deep,&[ExactBakePin{
+            node:"edit",port:"geometry",body:&id,item:Some(0),
+        }]).unwrap();
+        let mut document = KernelSessionV2::new("native topology").unwrap();
+        document.import_bodies_atomic_at(0,baked.clone()).unwrap();
+        assert_eq!(document.body(&EntityIdV2::from(&id)).unwrap(),&baked[0]);
+        document.execute(KernelCommandV2::Undo{}).unwrap();
+        assert_eq!(document.entities().count(),0);
+        document.execute(KernelCommandV2::Redo{}).unwrap();
+        assert_eq!(document.body(&EntityIdV2::from(&id)).unwrap(),&baked[0]);
+    }
+
+    #[test]
+    fn exact_native_topology_deep_face_selectors_match_and_cycles_are_isolated() {
+        let (shallow, shallow_end) = graph(1, true);
+        let (mut deep, deep_end) = graph(40, true);
+        let expected = evaluate_exact_topology_refs(&shallow,&shallow_end,"faces").unwrap();
+        assert_eq!(expected.len(),1);
+        assert_eq!(evaluate_exact_topology_refs(&deep,&deep_end,"faces").unwrap(),expected);
+        let a = evaluate_exact_preview_batch(&shallow,&[pin("edit","geometry","sheet")]).unwrap();
+        let b = evaluate_exact_preview_batch(&deep,&[pin("edit","geometry","sheet")]).unwrap();
+        assert!(b.diagnostics.is_empty(), "{:?}", b.diagnostics);
+        assert_eq!(a.bodies,b.bodies);
+        assert_eq!(b.bodies[0].shells[0].kind,ShellKind::Open);
+        deep.wires.iter_mut().find(|w|w.to_node=="selector-0").unwrap().from_node=deep_end.clone();
+        let e = evaluate_exact_topology_refs(&deep,&deep_end,"faces").unwrap_err();
+        assert!(e.to_string().contains("cyclic native topology graph"), "{e}");
+        let p = evaluate_exact_preview_batch(&deep,&[
+            pin("edit","geometry","cyclic"),pin("box","geometry","healthy"),
+        ]).unwrap();
+        assert_eq!(p.bodies.len(),1);
+        assert_eq!(p.bodies[0].id,BodyId("healthy".into()));
+        assert_eq!(p.diagnostics.len(),1);
+
+        let (mut through_body, _) = graph(40,false);
+        // The feature's selected references may not depend on its own result.
+        through_body.wires.iter_mut().find(|w|w.to_node=="topology").unwrap().from_node="edit".into();
+        let p = evaluate_exact_preview_batch(&through_body,&[
+            pin("edit","geometry","cyclic"),pin("box","geometry","healthy"),
+        ]).unwrap();
+        assert_eq!(p.bodies.len(),1);
+        assert_eq!(p.bodies[0].id,BodyId("healthy".into()));
+        assert_eq!(p.diagnostics.len(),1);
+        assert!(p.diagnostics[0].message.contains("cyclic"),"{:?}",p.diagnostics);
+    }
 }
