@@ -31,8 +31,11 @@ type Ports={
   execute(lease:ExactAuthoringLeaseV2,command:object):Promise<{kind:string;code?:string}>;
   report(level:"info"|"error"|"result",message:string):void;
   language():AppLanguage;
+  componentMode?(kind:"edge"|"face"|undefined):void;
+  selectedComponents?():readonly KernelDisplayPickV2[];
 };
 type Draft={name:ModelCommand;lease:ExactAuthoringLeaseV2;args:Record<string,number>;picks:KernelDisplayPickV2[]};
+const requiredComponent=(name:ModelCommand)=>name==="DoorwayDifference"?undefined:name==="FilletEdgeChain"||name==="VariableFilletEdge"?"edge" as const:"face" as const;
 const same=(a:ExactAuthoringLeaseV2|null|undefined,b:ExactAuthoringLeaseV2)=>!!a&&a.documentId===b.documentId&&a.revision===b.revision;
 const minimum={FilletEdgeChain:2,VariableFilletEdge:1,ShellWithOpenings:1,SplitHeightfieldByPlane:2,DoorwayDifference:2} as const;
 const maximum={FilletEdgeChain:4096,VariableFilletEdge:1,ShellWithOpenings:Infinity,SplitHeightfieldByPlane:2,DoorwayDifference:2} as const;
@@ -44,7 +47,7 @@ export function createWorkbenchFeaturePickerV2(ports:Ports){
   let draft:Draft|undefined;
   const tr=(key:string)=>t(ports.language(),"feature."+key);
   const help=(d:Draft)=>ports.report("info",d.name+": "+tr(d.name)+ " ("+d.picks.length+")");
-  function cancel(announce=true){if(!draft)return false;const d=draft;draft=undefined;if(announce)ports.report("info",d.name+": "+tr("cancelled"));return true;}
+  function cancel(announce=true){if(!draft)return false;const d=draft;draft=undefined;ports.componentMode?.(undefined);if(announce)ports.report("info",d.name+": "+tr("cancelled"));return true;}
   function miss(){
     const d=draft;if(!d)return false;
     const intent=d.name==="DoorwayDifference"?"body":"subObject";
@@ -57,12 +60,14 @@ export function createWorkbenchFeaturePickerV2(ports:Ports){
     cancel(false);
     const lease=ports.current(),args=parameters(name,raw,unit);
     if(!lease||!args){ports.report("info",name+": "+tr(lease?"args."+name:"unavailable"));return;}
-    draft={name,lease,args,picks:[]};help(draft);
+    draft={name,lease,args,picks:[]};ports.componentMode?.(requiredComponent(name));
+    if(requiredComponent(name))for(const hit of ports.selectedComponents?.()??[])pick(hit,"subObject");
+    if(draft)help(draft);
   }
   function pick(p:KernelDisplayPickV2,intent:Intent){
     const d=draft;if(!d)return false;
     if(!same(ports.current(),d.lease)||!same(p,d.lease)){cancel(false);ports.report("error",d.name+": "+tr("expired"));return true;}
-    const type=d.name==="DoorwayDifference"?"body":d.name==="FilletEdgeChain"||d.name==="VariableFilletEdge"?"edge":"face";
+    const type=requiredComponent(d.name)??"body";
     const expected=type==="body"?"body":"subObject";
     const distinctBodies=d.name==="DoorwayDifference"||d.name==="SplitHeightfieldByPlane";
     if(!ports.owns(p,intent)||intent!==expected||(type!=="body"&&p.kind!==type)||
@@ -78,7 +83,7 @@ export function createWorkbenchFeaturePickerV2(ports:Ports){
       cancel(false);ports.report("error",d.name+": "+tr("expired"));return true;}
     if(d.picks.length<minimum[d.name]){help(d);return true;}
     const [a,b]=d.picks;const {name,args}=d;
-    draft=undefined;
+    draft=undefined;ports.componentMode?.(undefined);
     try {
       let command:object;
       switch(name){
@@ -93,5 +98,11 @@ export function createWorkbenchFeaturePickerV2(ports:Ports){
     }catch{ports.report("error",name+": "+tr("unconfirmed"));}
     return true;
   }
-  return {start,pick,miss,finish,cancel,active:()=>!!draft};
+  function pickComponents(hits:readonly KernelDisplayPickV2[],mode:"add"|"remove"|"replace"){
+    const d=draft;if(!d||!requiredComponent(d.name)||!same(ports.current(),d.lease))return [];
+    if(mode==="remove"){d.picks=d.picks.filter(p=>!hits.some(h=>ports.owns(h,"subObject")&&h.bodyId===p.bodyId&&h.kind===p.kind&&h.id===p.id));help(d);}
+    else {if(mode==="replace")d.picks=[];for(const h of hits)pick(h,"subObject");}
+    return draft?[...draft.picks]:[];
+  }
+  return {start,pick,pickComponents,miss,finish,cancel,active:()=>!!draft};
 }

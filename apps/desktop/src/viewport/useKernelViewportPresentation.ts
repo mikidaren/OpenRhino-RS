@@ -57,6 +57,8 @@ export function useKernelViewportPresentation({
     if(display&&kernelViewportV2)kernelViewportV2.retainSelection?.(display,kernelViewportV2);
     quadFrames.invalidate();
   }, [visible,kernelRead,kernelViewportV2,quadFrames]);
+  useEffect(()=>{kernelDisplayRef.current?.setComponentHoverV2();quadFrames.invalidate();},
+    [kernelViewportV2?.componentPicking,kernelViewportV2?.exclusiveComponentPicking,quadFrames]);
   useEffect(()=>{
     const display=kernelDisplayRef.current;display?.setControlGrips(kernelViewportV2?.controls);quadFrames.invalidate();
     return ()=>display?.setControlGrips();

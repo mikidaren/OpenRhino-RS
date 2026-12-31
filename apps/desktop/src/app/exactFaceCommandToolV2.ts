@@ -661,6 +661,7 @@ export function createExactFaceCommandToolV2(ports: ExactFaceCommandPortsV2) {
     active: () => !!draft,
     picking: () => !!draft && draft.phase !== "adjust",
     wantsFaces: () => draft?.phase === "face",
+    exclusiveFaces: () => draft?.phase === "face" && draft.name !== "OffsetSrf" && draft.name !== "ExtrudeSrf",
 
     pick(hits: readonly ExactSolidFeatureHitV2[], mode: Mode): boolean {
       const d = draft;
@@ -670,7 +671,7 @@ export function createExactFaceCommandToolV2(ports: ExactFaceCommandPortsV2) {
         ports.report("info", `${d.name}: document changed; select targets again.`);
         return true;
       }
-      if (d.busy) return true;
+      if (d.busy || d.phase === "adjust") return true;
       const valid = hits.filter(
         (h) => ports.owns(h) && acceptsHit(d.name, h, ports.readCache),
       );

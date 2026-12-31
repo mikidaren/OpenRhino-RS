@@ -1,4 +1,5 @@
-import {exactBatchPostSelectV2} from "./viewportPickController";
+import {exactBatchPostSelectV2,exclusiveComponentPick,COMMAND_EDGE_PICK_PX} from "./viewportPickController";
+import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import { isPlatformFunctionKey } from "../app/platformKeys";
 import * as THREE from "three";
 import { dollyPaneByDragDelta } from "./cameraController";
@@ -14,7 +15,7 @@ export function createPointerMove(
     "pickLightOrAnnotationAt" | "setMarquee" | "isDomOnlyMarqueeMove" | "pointsOnRef" | "pickGripAt" |
     "hoverGripMeshRef" | "emitCursorMove" | "setHoverScreen" | "setHoverSnap" | "smartTrack" |
     "clearPickMarker" | "exactBinding" | "kernelDisplayRef" | "modelRayAt" | "pickCurvesRef" |
-    "lockedCurveRef" | "layoutRef" | "rendererRef" | "passesSelectionFilter" | "selectionFilterRef"
+    "lockedCurveRef" | "lockedRef" | "exactUi" | "layoutRef" | "rendererRef" | "passesSelectionFilter" | "selectionFilterRef"
   >,
   wrap: HTMLDivElement, { refreshAfterNavigation, cancelRefresh, hoverAt, onLeave }: Pick<ReturnType<typeof createPointerHover>, "refreshAfterNavigation" | "cancelRefresh" | "hoverAt" | "onLeave">,
 ) {
@@ -25,7 +26,7 @@ export function createPointerMove(
     canPaintOnlyMarquee, isPlainMarqueePointer, pickCameraKey, pickLightOrAnnotationAt, setMarquee,
     isDomOnlyMarqueeMove, pointsOnRef, pickGripAt, hoverGripMeshRef, emitCursorMove, setHoverScreen,
     setHoverSnap, smartTrack, clearPickMarker, exactBinding, kernelDisplayRef, modelRayAt,
-    pickCurvesRef, lockedCurveRef, layoutRef, rendererRef, passesSelectionFilter, selectionFilterRef,
+    pickCurvesRef, lockedCurveRef,lockedRef,exactUi, layoutRef, rendererRef, passesSelectionFilter, selectionFilterRef,
   } = host;
   // Do not resume a display optimization in a mixed gesture after releasing
   // a key. Existing navigation still owns input; this only retires receipts.
@@ -186,6 +187,25 @@ export function createPointerMove(
             refreshGripColors();
           }
         }
+        const typed=exactBinding.current,display=kernelDisplayRef.current;
+        if(exclusiveComponentPick(typed)&&typed&&display&&(!sessionRef.current||sessionRef.current.exactComponentPostSelect?.())){
+          const entry=pane&&panesRef.current.get(pane);
+          let pick;
+          if(entry&&pane&&e.target===rendererRef.current?.domElement&&!e.altKey){
+            const ray=modelRayAt(e.clientX,e.clientY,pane),{camera,target}=entry;
+            const h=rect.height/(layoutRef.current==="4view"?2:1);
+            const pixelWorld=camera instanceof THREE.OrthographicCamera?(camera.top-camera.bottom)/camera.zoom/h:
+              2*camera.position.distanceTo(target)*Math.tan(camera.fov*Math.PI/360)/camera.zoom/h;
+            const edge=typed.componentPicking==="edge";
+            const hit=ray&&display.pickV2(typed,ray,camera,[...recordsRef.current.map(r=>r.object),...pickCurvesRef.current],
+              true,edge?COMMAND_EDGE_PICK_PX*pixelWorld:0,false,edge?{px:COMMAND_EDGE_PICK_PX,paneHeight:h}:undefined);
+            const candidate=hit&&hit.pick,scope=typed.groupEdit?.current(typed.view);
+            if(candidate&&!lockedRef.current.includes(candidate.bodyId)&&!exactUi.current.hiddenMeshIds.includes(candidate.bodyId)&&
+                (!scope||exactGroupEntityIdsV2(typed.view,[candidate.bodyId],scope).length))pick=candidate;
+          }
+          display.setComponentHoverV2(typed,pick);setHoverSnap(null);return;
+        }
+        display?.setComponentHoverV2();
         if (sessionRef.current) {
           if(pane)hoverAt(e.clientX,e.clientY,pane,e.shiftKey,rect);
           else onLeave();
@@ -211,11 +231,13 @@ export function createPointerMove(
           }
         }
       } else if (sessionRef.current) {
+        kernelDisplayRef.current?.setComponentHoverV2();
         setHoverScreen(null);
         setHoverSnap(null);
         smartTrack.hideHud();
         clearPickMarker();
       } else {
+        kernelDisplayRef.current?.setComponentHoverV2();
         const curve=exactBinding.current?.curve;
         if(curve?.hovering?.())curve.hover?.();
       }

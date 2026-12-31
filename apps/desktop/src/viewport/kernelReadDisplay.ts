@@ -35,7 +35,7 @@ export type KernelViewportBinding=Readonly<{
 export type ExactNativeBlockPickV2=NonNullable<ExactNativeBlockHitV2["pick"]>;
 export type KernelViewportV2Binding=ReturnType<typeof bindKernelViewportV2> & Readonly<{
   controls?:ExactControlGripPortV2;
-  orderedPicking?:boolean;componentPicking?:"edge"|"face";nativePreview?:NativeBatchGhostV2&{trimSources?:readonly string[]};
+  orderedPicking?:boolean;componentPicking?:"edge"|"face";exclusiveComponentPicking?:boolean;nativePreview?:NativeBatchGhostV2&{trimSources?:readonly string[]};
   retainSelection?:(display:KernelReadDisplay,binding:KernelViewportV2Binding)=>void;
   picked:(pick:KernelDisplayPickV2,intent:"body"|"subObject",extend?:boolean,groupHits?:ExactMarqueeSelectionV2)=>void;
   blockEdit?:Readonly<{readLease:ReadCurveLease;picked:(pick:ExactNativeBlockPickV2)=>boolean}>;
@@ -112,7 +112,7 @@ export class KernelReadDisplay {
   #bodyBatch=new ExactCadBodyBatch(this.group);
   #curveBatch=new ExactCadCurveBatch(this.group);
   #surfaceAnalysis:ExactSurfaceAnalysisV2;
-  constructor(onAnalysisPaint?:()=>void){
+  constructor(private readonly onAnalysisPaint?:()=>void){
     this.#surfaceAnalysis=new ExactSurfaceAnalysisV2(onAnalysisPaint);
   }
   renderBodies<T>(draw:()=>T,presentation?:NativeLodViewV2,
@@ -121,9 +121,11 @@ export class KernelReadDisplay {
        this.#nativeGhost||this.#activeMasks.size||this.#isolationScope)return draw();
     return this.#bodyBatch.render(this.#bodyById,()=>{
       const pairs=this.#native?.lodPairs();
-      const protect=(surface:THREE.Mesh)=>surface.material===this.#selectedSurface||
-        (this.#lodProtectedSources.size>0&&(this.#lodProtectedSources.has(surface.uuid)||
-          (surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.some(id=>this.#lodProtectedSources.has(id))===true));
+      const hoverUuid=this.#componentHover&&this.#bodyById.get(this.#componentHover.pick.bodyId)?.surface.uuid;
+      const protectedId=(id:string)=>id===hoverUuid||this.#lodProtectedSources.has(id);
+      const protect=(surface:THREE.Mesh)=>surface.material===this.#selectedSurface||protectedId(surface.uuid)||
+        ((!!hoverUuid||this.#lodProtectedSources.size>0)&&
+          (surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.some(protectedId)===true);
       const submit=()=>occlusion?occlusion(this.#bodyBatch.tilePairs.filter(pair=>!protect(pair.surface)),draw):draw();
       return renderNativeLodV2(this.#bodyBatch.lodPairs,presentation,protect,()=>
         pairs?.length?renderNativeLodV2(pairs,presentation,protect,submit,this.group):submit(),this.group);
@@ -169,6 +171,10 @@ export class KernelReadDisplay {
   #isolationScope?:{entityIds:ReadonlySet<string>;instanceIds:ReadonlySet<string>};
   #localOverlays:THREE.Group[]=[];
   #lodProtectedSources=new Set<string>();
+  #componentHover?:{pick:KernelDisplayPickV2;overlay:THREE.Group};
+  #componentHoverRoot=new THREE.Group();
+  #componentHoverWire=new THREE.LineBasicMaterial({color:0x11bde8});
+  #componentHoverFace=new THREE.MeshBasicMaterial({color:0x11bde8,transparent:true,opacity:.30,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
   #localFace=new THREE.MeshBasicMaterial({color:0xffae28,transparent:true,opacity:.47,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
   #surface=new THREE.MeshStandardMaterial({color:0xbbc7da,roughness:0.75,side:THREE.DoubleSide});
   #wire=new THREE.LineBasicMaterial({color:0x3a4658});
@@ -238,6 +244,7 @@ export class KernelReadDisplay {
       this.setControlGrips();
       this.setNativeBatchGhost();
       this.setCornerPreview();
+      this.setComponentHoverV2();this.#componentHoverRoot.removeFromParent();
       this.setExactSelectionV2(undefined);
       this.setExactCurveHighlightV2();
       this.setEditIsolationV2(undefined);
@@ -414,6 +421,7 @@ export class KernelReadDisplay {
     this.#cornerPreviewWire.clippingPlanes=planes;
     this.#localFace.clippingPlanes=planes;
     this.#selectedSurface.clippingPlanes=planes;
+    this.setComponentHoverV2();this.#componentHoverWire.clippingPlanes=planes;this.#componentHoverFace.clippingPlanes=planes;
     this.#selectedWire.clippingPlanes=planes;this.#selectedVertex.clippingPlanes=planes;
     this.#native?.setClipping(planes);
     this.#decoration?.clip(planes);
@@ -431,11 +439,11 @@ export class KernelReadDisplay {
   }
 
   pickV2(binding:KernelViewportV2Binding,ray:THREE.Raycaster,camera:THREE.Camera,
-         ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number,pencilPick=false):PickResultV2|undefined {
+         ordinary:THREE.Object3D[],allow:boolean,edgeRadius:number,pencilPick=false,aperture?:ExactCurvePickAperture):PickResultV2|undefined {
     // The cursor ray must still identify a single surface. A second native
     // sheet meeting its edge at equal depth does not hide the joint.
     const touching=pencilPick?(object:THREE.Object3D)=>this.#residents.some(r=>r.version===2&&r.surface===object):undefined;
-    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&!this.#native?.modelStyle(r.cache.bodyId)?.locked&&this.#frameV2===binding.view,true,touching);
+    const hit=this.#hit(ray,camera,ordinary,edgeRadius,r=>allow&&r.version===2&&!this.#native?.modelStyle(r.cache.bodyId)?.locked&&this.#frameV2===binding.view,true,touching,binding.componentPicking==="edge"?aperture:undefined);
     if(!hit||!("resident" in hit))return hit;
     const {resident,kind,index}=hit;
     if(resident.version!==2)return claim;
@@ -456,6 +464,23 @@ export class KernelReadDisplay {
     // A display normal is for pointer projection, never the authored face's edit authority.
     const normal=hit.hit.face?.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(resident.surface.matrixWorld));
     return {claimed:true,pick,point,normal};
+  }
+
+  /** Hover feedback is presentation only. The click re-picks and authenticates
+   * its own native topology ID; this marker is never an edit receipt. */
+  setComponentHoverV2(binding?:KernelViewportV2Binding,pick?:KernelDisplayPickV2) {
+    const old=this.#componentHover;
+    if(old&&binding?.view===this.#frameV2&&pick&&old.pick.bodyId===pick.bodyId&&old.pick.kind===pick.kind&&old.pick.id===pick.id)return;
+    if(old){old.overlay.removeFromParent();for(const child of old.overlay.children)(child as THREE.Mesh).geometry.dispose();this.#componentHover=undefined;this.onAnalysisPaint?.();}
+    if(!binding||binding.view!==this.#frameV2||!pick||pick.kind!==binding.componentPicking)return;
+    const row=this.#bodyById.get(pick.bodyId);
+    if(!row||!objectVisible(row.surface)||this.#native?.modelStyle(pick.bodyId)?.locked)return;
+    const overlay=localSelectionOverlay(row.cache,pick,this.#componentHoverFace,this.#componentHoverWire);
+    if(overlay){
+      if(!this.#componentHoverRoot.parent)this.group.add(this.#componentHoverRoot);
+      overlay.name="exact-command-component-hover";overlay.matrixAutoUpdate=false;overlay.matrix.copy(row.root.matrix);
+      this.#componentHoverRoot.add(overlay);this.#componentHover={pick,overlay};this.onAnalysisPaint?.();
+    }
   }
 
   /** No gesture wiring here. Callers must inhibit picking during transient
@@ -1167,7 +1192,7 @@ export class KernelReadDisplay {
       !!this.group.parent&&clippingCurrent()&&objectVisible(this.group),restore};
   }
 
-  #indexedBodies(ray:THREE.Raycaster,radius?:number){
+  #indexedBodies(ray:THREE.Raycaster,radius?:number|((box:THREE.Box3)=>number)){
     this.group.updateWorldMatrix(true,false);
     if(!this.group.matrixWorld.equals(identityPlacement)||this.#bodyById.size<128)return undefined;
     this.#bodyPickIndex??=new ExactCadBodyPickIndex(this.#bodyById);
@@ -1184,14 +1209,35 @@ export class KernelReadDisplay {
   }
 
   #hit(ray:THREE.Raycaster,camera:THREE.Camera,ordinary:THREE.Object3D[],
-       edgeRadius:number,allow:(resident:Resident)=>boolean,exactEdgeHalo=false,touching?:(object:THREE.Object3D)=>boolean) {
+       edgeRadius:number,allow:(resident:Resident)=>boolean,exactEdgeHalo=false,touching?:(object:THREE.Object3D)=>boolean,aperture?:ExactCurvePickAperture) {
+    const screenOffset=aperture&&camera instanceof THREE.PerspectiveCamera?(point:THREE.Vector3)=>{
+      const z=-point.clone().applyMatrix4(camera.matrixWorldInverse).z;
+      const direction=ray.ray.direction.clone().transformDirection(camera.matrixWorldInverse);
+      if(direction.z>=0)return Infinity;
+      const origin=ray.ray.origin.clone().applyMatrix4(camera.matrixWorldInverse);
+      const t=(-z-origin.z)/direction.z;
+      const cursor=origin.addScaledVector(direction,t).applyMatrix4(camera.projectionMatrix),q=point.clone().project(camera);
+      return Math.hypot((cursor.x-q.x)*camera.aspect,cursor.y-q.y)*aperture.paneHeight/2;
+    }:undefined;
+    const radiusForBounds=screenOffset?(box:THREE.Box3)=>{
+      const m=camera.matrixWorldInverse.elements,depth=Math.max((camera as THREE.PerspectiveCamera).near,-m[14]-Math.min(m[2]*box.min.x,m[2]*box.max.x)
+        -Math.min(m[6]*box.min.y,m[6]*box.max.y)-Math.min(m[10]*box.min.z,m[10]*box.max.z));
+      return perspectiveLineThresholdAtDepth(camera,depth,edgeRadius,aperture);
+    }:undefined;
+    const radiusForWire=(wire:THREE.LineSegments)=>{
+      if(!radiusForBounds)return edgeRadius;
+      if(!wire.geometry.boundingBox)wire.geometry.computeBoundingBox();
+      const bounds=wire.geometry.boundingBox?.clone().applyMatrix4(wire.matrixWorld);
+      return bounds?radiusForBounds(bounds):edgeRadius;
+    };
+    const inAperture=(h:THREE.Intersection)=>!screenOffset||screenOffset(h.point)<=aperture!.px;
     if(!this.#residents.length)return;
     const residents=this.#surfaceRowsOnRay(ray),owned=residents.map(r=>r.surface);
     const intersections=ray.intersectObjects(owned,false);
     const hit=intersections.find(h=>withinClip(camera,h.point));
     if(!hit){
       if(!exactEdgeHalo||!Number.isFinite(edgeRadius)||edgeRadius<=0||this.#surface.clippingPlanes?.length)return;
-      const nearby=this.#indexedBodies(ray,edgeRadius)??this.#bodyById.values(),outside=[...ordinary,...(this.#native?.occluders??[])].filter(objectVisible);
+      const nearby=this.#indexedBodies(ray,radiusForBounds??edgeRadius)??this.#bodyById.values(),outside=[...ordinary,...(this.#native?.occluders??[])].filter(objectVisible);
       const cursorCover=ray.intersectObjects(outside,false).find(h=>withinClip(camera,h.point));
       const blockers=(probe:THREE.Raycaster)=>[...this.#surfacesOnRay(probe),...outside],prior=ray.params.Line.threshold;
       const candidates:{resident:Extract<Resident,{version:2}>;kind:"edge";index:number;hit:THREE.Intersection}[]=[];
@@ -1199,16 +1245,17 @@ export class KernelReadDisplay {
       try {
         for(const resident of nearby){
           if(!allow(resident)||!objectVisible(resident.surface)||!objectVisible(resident.wire))continue;
-          const edges=ray.intersectObject(resident.wire,false).filter(h=>h.index!==undefined&&withinClip(camera,h.point)&&
+          ray.params.Line.threshold=radiusForWire(resident.wire);
+          const edges=ray.intersectObject(resident.wire,false).filter(h=>h.index!==undefined&&withinClip(camera,h.point)&&inAperture(h)&&
             (!cursorCover||cursorCover.distance>h.distance+1e-6));
-          const index=frontEdgeIndex(resident.cache,resident.wire,edges,ray,camera,blockers,resident.surface);
+          const index=frontEdgeIndex(resident.cache,resident.wire,edges,ray,camera,blockers,resident.surface,undefined,screenOffset);
           if(index===null)return claim;
           if(index===undefined)continue;
           const edge=edges.find(h=>Math.floor(h.index!/2)===index)!;
           candidates.push({resident,kind:"edge",index,hit:edge});
         }
       } finally {ray.params.Line.threshold=prior;}
-      candidates.sort((a,b)=>ray.ray.distanceSqToPoint(a.hit.point)-ray.ray.distanceSqToPoint(b.hit.point)||a.hit.distance-b.hit.distance);
+      candidates.sort((a,b)=>(screenOffset?screenOffset(a.hit.point)-screenOffset(b.hit.point):ray.ray.distanceSqToPoint(a.hit.point)-ray.ray.distanceSqToPoint(b.hit.point))||a.hit.distance-b.hit.distance);
       const [first,second]=candidates;
       if(first&&second&&first.hit.point.distanceToSquared(second.hit.point)<1e-12)return claim;
       return first;
@@ -1222,19 +1269,19 @@ export class KernelReadDisplay {
     if(!item||!allow(item)||hit.faceIndex==null)return claim;
     // A clipped, coincident or ambiguous front never authorizes an exact ID.
     if(intersections.some(h=>h.object!==hit.object&&withinClip(camera,h.point)&&Math.abs(h.distance-hit.distance)<=epsilon))return claim;
-    let kind:"face"|"edge"="face",index=hit.faceIndex;
+    let kind:"face"|"edge"="face",index=hit.faceIndex,componentHit=hit;
     const rayEdgeThreshold=ray.params.Line.threshold;
-    ray.params.Line.threshold=edgeRadius;
+    ray.params.Line.threshold=radiusForWire(item.wire);
     try {
       const edges=edgeRadius>0?ray.intersectObject(item.wire,false).filter(h=>
-        h.index!==undefined&&withinClip(camera,h.point)&&h.point.distanceTo(hit.point)<=edgeRadius*1.75):[];
+        h.index!==undefined&&withinClip(camera,h.point)&&inAperture(h)&&(aperture||h.point.distanceTo(hit.point)<=edgeRadius*1.75)):[];
       if(edges.length) {
         if(item.version===2){
           const outside=[...ordinary,...(this.#native?.occluders??[])].filter(objectVisible);
           const best=frontEdgeIndex(item.cache,item.wire,edges,ray,camera,
-            probe=>[...this.#surfacesOnRay(probe),...outside],item.surface,touching);
+            probe=>[...this.#surfacesOnRay(probe),...outside],item.surface,touching,screenOffset);
           if(best===null)return claim; // distinct authored edges geometrically overlap
-          if(best!==undefined){kind="edge";index=best;} // otherwise the visible face wins
+          if(best!==undefined){kind="edge";index=best;if(aperture)componentHit=edges.find(h=>Math.floor(h.index!/2)===best)??hit;} // otherwise the visible face wins
         } else {
           if(edges.length>1)return claim;
           kind="edge";index=Math.floor(edges[0]!.index!/2);
@@ -1243,7 +1290,7 @@ export class KernelReadDisplay {
     } finally {
       ray.params.Line.threshold=rayEdgeThreshold;
     }
-    return {resident:item,kind,index,hit};
+    return {resident:item,kind,index,hit:componentHit};
   }
 
   raycastSurfacePointV2(ray:THREE.Raycaster,camera:THREE.Camera):{point:[number,number,number];distance:number}|null {
@@ -1320,6 +1367,6 @@ export class KernelReadDisplay {
     this.group.removeFromParent();
     this.pointDisplay.dispose();
     this.#surface.dispose();this.#wire.dispose();this.#curve.dispose();this.#selectedCurveWire.dispose();this.#cornerPreviewWire.dispose();
-    this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#selectedVertex.dispose();this.#localFace.dispose();this.#trimMaskMaterial.dispose();
+    this.#componentHoverWire.dispose();this.#componentHoverFace.dispose();this.#selectedSurface.dispose();this.#selectedWire.dispose();this.#selectedVertex.dispose();this.#localFace.dispose();this.#trimMaskMaterial.dispose();
   }
 }

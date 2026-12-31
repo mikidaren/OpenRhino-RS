@@ -1,4 +1,4 @@
-import {type BufferGeometry,type Group,type LineSegments,type Mesh,type Ray} from "three";
+import {type Box3,type BufferGeometry,type Group,type LineSegments,type Mesh,type Ray} from "three";
 import {NativeOccurrenceIndexV2,type NativeOccurrenceV2} from "./nativeOccurrenceIndexV2";
 
 type Resident=Readonly<{root:Group;surface:Mesh;wire:LineSegments}>;
@@ -67,11 +67,12 @@ export class ExactCadBodyPickIndex<T extends Resident> {
       this.#maxAbs=Math.max(bounds.max.length(),bounds.min.length(),1);
     }
   }
-  query(ray:Ray,radius?:number):T[] {
+  query(ray:Ray,radius?:number|((box:Box3)=>number)):T[] {
     const edge=radius!==undefined, index=edge?this.#edges:this.#surfaces;
     const fallback=edge?this.#fallbackEdge:this.#fallbackSurface;
-    const allowance=(radius??0)+this.#maxAbs*Number.EPSILON*32;
-    if(!Number.isFinite(allowance))return [...this.#rows.values()];
+    const e=this.#maxAbs*Number.EPSILON*32;
+    const allowance=typeof radius==="function"?(box:Box3)=>radius(box)+e:(radius??0)+e;
+    if(typeof allowance==="number"&&!Number.isFinite(allowance))return [...this.#rows.values()];
     return [...index.queryRay(ray,allowance).map(r=>this.#rows.get(r.objectId)!),...fallback.values()];
   }
 }

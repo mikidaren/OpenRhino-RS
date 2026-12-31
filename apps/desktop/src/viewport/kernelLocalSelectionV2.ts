@@ -108,7 +108,7 @@ function overlapping(a:T.Vector3,b:T.Vector3,c:T.Vector3,d:T.Vector3,hit:T.Vecto
 /** Reject occluded candidates at their own projected locations, not merely at
  * the cursor. A corner tie is resolved by stable topology ID, not array order. */
 export function frontEdgeIndex(cache:KernelRenderCacheV2,wire:T.LineSegments,hits:T.Intersection[],
-    ray:T.Raycaster,camera:T.Camera,blockers:(probe:T.Raycaster)=>T.Object3D[],surface:T.Object3D,touching?:(object:T.Object3D)=>boolean){
+    ray:T.Raycaster,camera:T.Camera,blockers:(probe:T.Raycaster)=>T.Object3D[],surface:T.Object3D,touching?:(object:T.Object3D)=>boolean,screenOffset?:(point:T.Vector3)=>number){
   if(!(camera instanceof T.OrthographicCamera||camera instanceof T.PerspectiveCamera))return;
   const probe=new T.Raycaster(undefined,undefined,ray.near,ray.far);probe.layers.mask=ray.layers.mask;
   const candidates=hits.flatMap(hit=>{
@@ -118,7 +118,7 @@ export function frontEdgeIndex(cache:KernelRenderCacheV2,wire:T.LineSegments,hit
     const depth=probe.ray.origin.distanceTo(hit.point),eps=Math.max(1e-7,depth*1e-7);
     const covers=probe.intersectObjects(blockers(probe),false).filter(h=>h.point.clone().project(camera).z>=-1);
     if(covers.some(h=>h.distance<depth-eps||(h.object!==surface&&h.distance<=depth+eps&&!touching?.(h.object))))return [];
-    return [{index,id,point:hit.point,offset:ray.ray.distanceToPoint(hit.point),depth}];
+    return [{index,id,point:hit.point,offset:screenOffset?.(hit.point)??ray.ray.distanceToPoint(hit.point),depth}];
   });
   candidates.sort((a,b)=>Math.abs(a.offset-b.offset)>1e-8?a.offset-b.offset:Math.abs(a.depth-b.depth)>1e-7?a.depth-b.depth:a.id<b.id?-1:a.id>b.id?1:a.index-b.index);
   const best=candidates[0];if(!best)return;
