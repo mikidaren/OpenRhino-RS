@@ -11,6 +11,8 @@ mod native_primitives;
 mod native_arrays;
 #[path = "brep_v2_native_topology.rs"]
 mod native_topology;
+#[path = "brep_v2_native_curve.rs"]
+mod native_curve;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
@@ -263,30 +265,19 @@ impl<'g> Resolution<'g> {
         let count = number(&self.input_value(node, "count")?)
             .filter(|n| n.fract() == 0.0 && (1.0..=MAX_LIST_COUNT as f64).contains(n))
             .ok_or_else(|| bad(&node.id, "Divide needs a positive integer count"))? as u32;
-        let source = self.shape_source(node, "curve", "curve")?
-            .ok_or_else(|| bad(&node.id, "missing exact Divide curve"))?;
-        let has_kinks = node.params.contains_key("gh_divide_kinks") ||
-            self.engine.incoming.contains_key(&(node.id.clone(), "gh_divide_kinks".into()));
+        let has_kinks = node.params.contains_key("gh_divide_kinks")
+            || self.engine.incoming.contains_key(&(node.id.clone(), "gh_divide_kinks".into()));
         let divide_at_kinks = has_kinks &&
             self.input(node, "gh_divide_kinks", PinType::Bool)? == PinValue::Bool(true);
-        let (curve, closed) = match source.kind.as_str() {
-            "curve.line" => (Curve3D::Line {
-                start: self.point(&source, "start")?, end: self.point(&source, "end")?,
-            }, false),
-            "curve.circle" => (Curve3D::Circle {
-                frame: Plane { origin: self.point(&source, "center")?, ..Plane::xy() },
-                radius: self.dim(&source, "radius")?,
-            }, true),
-            "curve.polyline" | "nurbs.curve_high_degree" => {
-                if divide_at_kinks {
-                    return Err(bad(&node.id, "Divide at curve kinks is not available for this support"));
-                }
-                let curve = self.shape_curve_with_closed(&source, true)?;
-                let closed = curve.closed;
-                (Curve3D::NurbsCurve { curve }, closed)
-            }
-            _ => return Err(bad(&source.id, "unsupported exact Divide curve source")),
-        };
+        let input = native_curve::required(self, node, "curve")?;
+        if input.matched {
+            return Err(bad(&node.id, "Divide over a curve list needs per-curve point branches; connect a scalar curve"));
+        }
+        let curve = input.curves.into_iter().next().ok_or_else(|| bad(&node.id, "missing exact Divide curve"))?;
+        if divide_at_kinks && matches!(curve, Curve3D::NurbsCurve { .. }) {
+            return Err(bad(&node.id, "Divide at curve kinks is not available for this support"));
+        }
+        let closed = native_curve::is_closed(&curve);
         let segments = if stock || closed { count } else { (count - 1).max(1) };
         let mut points = curve.divide_points_by_count(segments, true, MAX_LIST_COUNT as usize)
             .map_err(|error| bad(&node.id, error.to_string()))?;
@@ -518,6 +509,12 @@ impl<'g> Resolution<'g> {
         ))
     }
     fn extrude(&mut self, n: &NodeInstance, body_id: BodyId) -> Result<BrepBodyV2> {
+        // The generic native profile path consumes curve-valued transforms;
+        // direct authored rectangular/circular charts retain their existing
+        // certified construction instead of being converted through display.
+        if let Some(body) = native_curve::scalar_extrusion(self, n, body_id.clone())? {
+            return Ok(body);
+        }
         let source = self
             .shape_source(n, "curve", "curve")?
             .ok_or_else(|| bad(&n.id, "missing exact profile wire"))?;
@@ -1143,11 +1140,13 @@ fn matched_operand(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Option<Bo
 }
 
 fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<MatchedGeometry>> {
-    if port != "geometry" {
+    let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
+    if port != "geometry" && !(port == "brep" && n.kind == "nurbs.extrude") {
         return Ok(None);
     }
-    let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
     match n.kind.as_str() {
+        "solid.extrude" | "nurbs.extrude" =>
+            Ok(native_curve::matched_extrusion(r, &n)?.map(MatchedGeometry::Produced)),
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
         "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
         "list.copy_to_points" | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array" =>
