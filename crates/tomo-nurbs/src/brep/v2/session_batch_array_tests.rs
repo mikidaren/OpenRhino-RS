@@ -194,3 +194,262 @@ fn explicit_translation_station_validation_is_bounded_and_ordered() {
     oversized.push(Vec3::unit_y());
     assert!(stations(oversized).is_err());
 }
+
+fn linear_wire(sources: &[&str], copies: u32, step: Vec3) -> KernelCommandV2 {
+    use serde_json::json;
+    let targets: Vec<_> = sources.iter().map(|id| json!({"kind":"entity","id":id})).collect();
+    let outputs: Vec<_> = (1..=copies).flat_map(|i| sources.iter().map(move |id|
+        json!({"kind":"entity","entity_id":format!("{id}-{i}")}))).collect();
+    serde_json::from_value(json!({"type":"array_batch","targets":targets,"outputs":outputs,
+        "pattern":{"kind":"linear","world_step":step,"copies":copies}})).unwrap()
+}
+
+#[test]
+fn array_linear_30mm_renders_256_copies_and_replays_one_undo() {
+    let mut s = KernelSessionV2::new("decimal-linear").unwrap();
+    let line = EntityIdV2("line".into());
+    s.execute(KernelCommandV2::Line {
+        id: line.clone(), start: Vec3::new(-3., -4., 0.), end: Vec3::new(3., -4., 0.),
+    }).unwrap();
+    let original = s.entity(&line).unwrap().clone();
+    let before = s.export_checkpoint_json().unwrap();
+    let command = linear_wire(&["line"], 256, Vec3::new(0., 0.03, 0.));
+    let preview = |edit: KernelCommandV2| KernelCommandV2::Preview {
+        owner: "decimal-hover".into(), base_revision: 1, edit: std::boxed::Box::new(edit),
+    };
+    let KernelOutputV2::Preview { lease, change } = s.execute(preview(command.clone())).unwrap().output
+    else { panic!("missing native array preview") };
+    assert_eq!(change.upserted.len(), 256);
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    s.execute(KernelCommandV2::CancelPreview { lease }).unwrap();
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+
+    let KernelOutputV2::Preview { lease, change } = s.execute(preview(command)).unwrap().output
+    else { panic!("missing native array preview") };
+    let candidate: Vec<_> = change.upserted.iter().map(|i| s.preview_entity(&lease, i).unwrap().unwrap().clone()).collect();
+    s.execute(KernelCommandV2::CommitPreview { lease }).unwrap();
+    assert_eq!((s.revision(), s.history_depths(), s.entities().count()), (2, (2, 0), 257));
+    let expected: Vec<_> = change.upserted.iter().map(|id| s.entity(id).unwrap().clone()).collect();
+    assert_eq!(expected, candidate);
+    let mut positions = BTreeSet::new();
+    for i in 1..=256 {
+        let Some(KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. })
+            = s.entity(&EntityIdV2(format!("line-{i}"))) else { panic!("missing copied line") };
+        assert_eq!((start.x, end.x, start.z, end.z), (-3., 3., 0., 0.));
+        assert_eq!(start.y, end.y);
+        assert!(positions.insert(start.y.to_bits()));
+        let ideal = Dyadic::from_f64(0.03).unwrap().mul(Dyadic::from_f64(i as f64).unwrap()).unwrap();
+        let moved = Dyadic::from_f64(start.y).unwrap().sub(Dyadic::from_f64(-4.).unwrap()).unwrap();
+        let err = moved.sub(ideal).unwrap();
+        let residual = (err.significand as f64 * 2f64.powi(err.exponent())).abs();
+        assert!(residual < 5e-16, "station {i}: residual {residual}");
+    }
+    let archive = s.export_checkpoint_json_compact().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("decimal-linear-cold", &archive).unwrap();
+    assert_eq!(cold.export_checkpoint_json_compact().unwrap(), archive);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 1);
+    assert_eq!(cold.entity(&line), Some(&original));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.entities().collect::<Vec<_>>(), s.entities().collect::<Vec<_>>());
+}
+
+#[test]
+fn array_linear_signed_decimal_mixed_roots_and_existing_exact_stations() {
+    use tomo_geom::Plane;
+    let mut s = KernelSessionV2::new("mixed-linear").unwrap();
+    let origin = Vec3::new(-1., 2., 0.);
+    s.execute(KernelCommandV2::Line {
+        id: EntityIdV2("line".into()), start: origin, end: origin + Vec3::unit_x(),
+    }).unwrap();
+    s.execute(KernelCommandV2::Point { id: EntityIdV2("point".into()), point: origin }).unwrap();
+    s.execute(KernelCommandV2::Box {
+        id: BodyId("box".into()), placement: RigidPlacement::try_from(Plane { origin, ..Plane::xy() }).unwrap(),
+        width: 2., depth: 3., height: 4.,
+    }).unwrap();
+
+    let dyadic = BatchArrayPatternV2::Linear { world_step: Vec3::new(0.125, -0.25, 0.), copies: 14 };
+    let (now, precision) = plan_array_stations(&s, &dyadic).unwrap();
+    assert!(precision.is_none());
+    assert_eq!(now, array_stations(&s, &dyadic).unwrap().into_iter().map(Some).collect::<Vec<_>>());
+
+    let command = linear_wire(&["line", "point", "box"], 12, Vec3::new(0.03, -0.07, 0.));
+    s.execute(command).unwrap();
+    assert_eq!(s.history_depths(), (4, 0));
+    assert_eq!(s.entities().count(), 39);
+    for i in 1..=12 {
+        let id = |name| EntityIdV2(format!("{name}-{i}"));
+        let goal = origin + Vec3::new(0.03, -0.07, 0.) * i as f64;
+        let Some(KernelEntityV2::Point { point, .. }) = s.entity(&id("point")) else { panic!("point missing") };
+        let Some(KernelEntityV2::Curve { curve: Curve3D::Line { start, end }, .. }) = s.entity(&id("line")) else { panic!("line missing") };
+        let body = s.body(&id("box")).unwrap();
+        assert!((*point - goal).length() < 1e-12);
+        assert_eq!(point, start);
+        assert!((*end - (*start + Vec3::unit_x())).length() < 1e-12);
+        assert_eq!(*point, body.placement.frame().origin);
+        assert_eq!(body.placement.frame().x_axis, Plane::xy().x_axis);
+        assert_eq!(body.placement.frame().y_axis, Plane::xy().y_axis);
+        assert!((measure::measure(body).unwrap().volume - 24.).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn array_linear_certifies_total_rounding_and_rejects_collapsed_stations_atomically() {
+    let origin = f64::from_bits(0x4176_f352_c6be_afc1);
+    let span = f64::from_bits(0x411e_81f3_0042_0fba);
+    for (name, coordinate, step, count, expected) in [
+        // At station 3, roundings +1.1642e-10m and +9.3132e-10m
+        // are individually small, but even the nearest exact target
+        // is +1.04774e-9m away. No binary64 point fits the tolerance.
+        ("two-roundings", origin, span, 3, "nearest array coordinate exceeds engineering tolerance"),
+        ("duplicate-position", 2.5, 2.5e-16, 16, "rounded array stations coincide at a source"),
+        ("far-coordinate", 2f64.powi(54), 0.03, 16, "nearest array coordinate exceeds engineering tolerance"),
+    ] {
+        let mut s = KernelSessionV2::new(name).unwrap();
+        s.execute(KernelCommandV2::Point {
+            id: EntityIdV2("point".into()), point: Vec3::new(coordinate, 0., 0.),
+        }).unwrap();
+        let before = s.export_checkpoint_json().unwrap();
+        let error = s.execute(linear_wire(&["point"], count, Vec3::new(step, 0., 0.))).unwrap_err();
+        assert!(error.to_string().contains(expected), "{name}: {error}");
+        assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    }
+}
+
+#[test]
+fn direct_array_linear_places_a_result_lost_by_double_rounding() {
+    let a = f64::from_bits(0x4160_b666_c1db_fa51);
+    let step = f64::from_bits(0x4123_e856_8ad7_1132);
+    let mut s = KernelSessionV2::new("direct-final").unwrap();
+    s.execute(KernelCommandV2::Point { id: EntityIdV2("point".into()), point: Vec3::new(a, 0., 0.) }).unwrap();
+    s.execute(linear_wire(&["point"], 5, Vec3::new(step, 0., 0.))).unwrap();
+    let Some(KernelEntityV2::Point { point, .. }) = s.entity(&EntityIdV2("point-5".into())) else { panic!("point missing") };
+    assert_eq!(point.x, (a + step * 5.).next_up());
+    let d = |p| Dyadic::from_f64(p).unwrap();
+    let ideal = d(a).add(d(step).mul(d(5.)).unwrap()).unwrap();
+    assert!(!displacement_fits(d(a + step * 5.), Dyadic::ZERO, ideal).unwrap());
+    assert!(displacement_fits(d(point.x), Dyadic::ZERO, ideal).unwrap());
+    assert_eq!(s.history_depths(), (2, 0));
+}
+
+#[test]
+fn nearest_linear_ratio_and_paired_nonmetre_instance() {
+    let d = |p| Dyadic::from_f64(p).unwrap();
+    let half = d(2f64.powi(-53));
+    let one = d(1.);
+    assert_eq!(nearest_ratio(one.add(half).unwrap(), one).unwrap(), 1.);
+    let next = d(1f64.next_up());
+    assert_eq!(nearest_ratio(next.add(half).unwrap(), one).unwrap(), 1f64.next_up().next_up());
+    assert_eq!(nearest_ratio(d(-1.), d(10.)).unwrap(), -0.1);
+    assert_eq!(nearest_ratio(d(f64::from_bits(1)), d(2.)).unwrap(), 0.);
+    assert_eq!(nearest_ratio(d(f64::from_bits(3)), d(2.)).unwrap(), f64::from_bits(2));
+    // Millimetre-native and canonical SI matrices must remain paired.
+    for i in 1..=256 {
+        let shift = d(-0.03).mul(d(f64::from(i))).unwrap();
+        let (native, metres) = instance_coordinate(4000., 4., 0.001, shift).unwrap();
+        assert_eq!(metres.to_bits(), (native * 0.001).to_bits());
+        assert!(displacement_fits(d(native).mul(d(0.001)).unwrap(), d(4000.).mul(d(0.001)).unwrap(), shift).unwrap());
+        assert!(displacement_fits(d(metres), d(4.), shift).unwrap());
+    }
+}
+
+#[test]
+fn decimal_linked_positions_accept_wide_exponent_and_tiny_station_components() {
+    let d = |p| Dyadic::from_f64(p).unwrap();
+    let cases = [
+        (0.0060756607350480624, -100.6600435418179, 989.),
+        (0.0010000000000000002, 0.6, 257.),
+        (1.0, 1e-60, 9.),
+        (0.0, 1e-60, 9.),
+    ];
+    let units = 0.001;
+    for (root, step, n) in cases {
+        let metres = root * units;
+        let delta = d(step).mul(d(n)).unwrap();
+        let (native, si) = instance_coordinate(root, metres, units, delta).unwrap();
+        assert_eq!(si.to_bits(), (native * units).to_bits());
+        assert!(displacement_fits(d(si), d(metres), delta).unwrap());
+        assert!(displacement_fits(d(native).mul(d(units)).unwrap(), d(root).mul(d(units)).unwrap(), delta).unwrap());
+    }
+    let small = d(1e-300);
+    let shift = d(0.03).mul(d(9.)).unwrap();
+    assert_eq!(translated(1e-300, shift).unwrap(), 0.27);
+    assert_eq!(translated(-1e-300, shift).unwrap(), 0.27f64.next_down());
+    assert_eq!(translated(1.0, small).unwrap(), 1.0);
+}
+
+#[test]
+fn native_mm_block_arrays_257_distinct_occurrences_and_cold_replays() {
+    use super::session_document::*;
+    use serde_json::json;
+    let id = |i: u32| DocumentIdV2(format!("00000000-0000-4000-8000-{i:012x}"));
+    let units = 0.001f64;
+    let root = 0.0010000000000000002f64;
+    let native_transform = [[1., 0., 0., root], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
+    let mut metre_transform = native_transform;
+    metre_transform[0][3] *= units;
+    let original = DocumentInstanceV2 {
+        id: id(3), name: "Footing occurrence".into(), owner: DocumentOwnerV2::Model,
+        mode: DocumentObjectModeV2::Normal, definition: id(2), layer: id(1),
+        material: None, material_source: DocumentMaterialSourceV2::Layer,
+        native_transform, metre_transform,
+    };
+    let graph = DocumentGraphV2 {
+        schema: DocumentGraphSchemaV2::V1, unit_system: 2, metres_per_unit: units, source_omissions: vec![],
+        layers: vec![DocumentLayerV2 {
+            id: id(1), name: "Foundation".into(), parent: None, material: None, color: [0; 4], plot_color: [0; 4],
+            plot_weight_mm: 0., visible: true, locked: false, expanded: true,
+        }],
+        materials: vec![], groups: vec![],
+        definitions: vec![DocumentDefinitionV2 {
+            id: id(2), name: "Shared footing".into(), description: String::new(), url: String::new(), url_tag: String::new(),
+            units: 2, metres_per_unit: units, custom_unit_name: String::new(), members: vec![id(4)],
+        }],
+        objects: vec![DocumentObjectV2 {
+            id: id(4), name: "Definition line".into(), owner: DocumentOwnerV2::Definition { id: id(2) },
+            mode: DocumentObjectModeV2::DefinitionMember, layer: id(1), material: None, material_source: DocumentMaterialSourceV2::Layer,
+            geometry: DocumentGeometryV2::DefinitionEntity { entity: std::sync::Arc::new(KernelEntityV2::Curve {
+                id: EntityIdV2("definition-line".into()), curve: Curve3D::Line { start: Vec3::zero(), end: Vec3::unit_x() },
+            }) },
+        }],
+        instances: vec![original.clone()],
+    };
+    let mut s = KernelSessionV2::new("wide-mm-instance").unwrap();
+    s.import_document_atomic_at(0, graph.clone(), vec![]).unwrap();
+    let expected_before = s.document_graph().unwrap().clone();
+    let step = Vec3::new(0.6, 1e-60, 0.03);
+    let outputs: Vec<_> = (1..=257).map(|n| json!({"kind":"instance","instance_id":id(10+n)})).collect();
+    let command = serde_json::from_value(json!({
+        "type":"array_batch","targets":[{"kind":"instance","id":id(3)}],
+        "pattern":{"kind":"linear","copies":257,"world_step":step},"outputs":outputs,
+    })).unwrap();
+    s.execute(command).unwrap();
+    assert_eq!(s.history_depths(), (2, 0));
+    let after = s.document_graph().unwrap();
+    assert_eq!(after.definitions, expected_before.definitions);
+    assert_eq!(after.objects, expected_before.objects);
+    assert_eq!(after.instances.len(), 258);
+    assert_eq!(after.instances[0], original);
+    assert_eq!(after.instances[257].native_transform[0][3], 154200.001);
+    let d = |p| Dyadic::from_f64(p).unwrap();
+    for (i, row) in after.instances.iter().enumerate().skip(1) {
+        assert_eq!(row.id, id(10+i as u32));
+        assert_eq!(row.definition, original.definition);
+        assert_eq!(row.layer, original.layer);
+        for (axis, value) in xyz(step).into_iter().enumerate() {
+            let a = row.native_transform[axis][3];
+            let si = row.metre_transform[axis][3];
+            assert_eq!(si.to_bits(), (a * units).to_bits());
+            let delta = d(value).mul(d(i as f64)).unwrap();
+            assert!(displacement_fits(d(a).mul(d(units)).unwrap(), d(original.native_transform[axis][3]).mul(d(units)).unwrap(), delta).unwrap());
+            assert!(displacement_fits(d(si), d(original.metre_transform[axis][3]), delta).unwrap());
+        }
+    }
+    let bytes = s.export_checkpoint_json_compact().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("mm-instance-cold", &bytes).unwrap();
+    assert_eq!(cold.export_checkpoint_json_compact().unwrap(), bytes);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&expected_before));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(after));
+}

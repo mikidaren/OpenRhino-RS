@@ -810,10 +810,13 @@ impl GeneralAffine {
 }
 
 fn checked_move_curve(curve: &Curve3D, delta: Vec3) -> Result<Curve3D> {
-    let shift = |p: Vec3| {
+    map_move_curve(curve, |p| {
         super::session_batch_body::checked_move_vec3(p, delta)
             .ok_or_else(|| refusal("translation exceeds binary64 precision"))
-    };
+    })
+}
+
+pub(super) fn map_move_curve(curve: &Curve3D, mut shift: impl FnMut(Vec3) -> Result<Vec3>) -> Result<Curve3D> {
     Ok(match curve {
         Curve3D::Line { start, end } => Curve3D::Line {
             start: shift(*start)?,
