@@ -225,7 +225,8 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
     if(!parsed.inMacro&&!ownsAiSession&&!interactiveSessionRef.current){
       const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration();
-      exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(plane),()=>session===documentStore.session&&
+      const chart=name==="Offset"?effectivePlane():plane;
+      exactCurveEdit.start(name,raw,units,exactFrameFromCPlaneV2(chart),()=>session===documentStore.session&&
         plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch));
     }else log("info",name+": use standalone Rhino viewport input. No geometry changed.");
     return;
