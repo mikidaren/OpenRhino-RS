@@ -63,7 +63,7 @@ const isSliderParameter = (kind: string) => kind === "input.float_slider" || kin
 
 // Stock port names and order from GH_IO's Construct/Deconstruct Domain
 // and Range records. Each component output owns one GUID, also on fan-out.
-type StockPort = readonly [pin: string, name: string, nickname: string];
+type StockPort = readonly [pin: string, name: string, nickname: string, access?: number];
 type StockPorts = { inputs: readonly StockPort[]; outputs: readonly StockPort[] };
 const DOMAIN_PORTS = new Map<string, StockPorts>([
   ["math.construct_domain", {
@@ -79,6 +79,18 @@ const DOMAIN_PORTS = new Map<string, StockPorts>([
     outputs: [["values", "Range", "R"]],
   }],
 ]);
+
+// Stock Series signature from McNeel's Sloped Roof GH archive.
+const GH_SERIES = { name: "Series", nickname: "Series", guid: "e64c5fb1-845c-4ab1-8911-5f338516ba67" };
+const SERIES_PORTS: StockPorts = {
+  inputs: [["start", "Start", "S"], ["step", "Step", "N"], ["count", "Count", "C"]],
+  outputs: [["values", "Series", "S", 1]],
+};
+const SERIES_DEFAULTS: Record<string, PinValue> = {
+  start: { kind: "Float", value: 0 },
+  step: { kind: "Float", value: 1 },
+  count: { kind: "Int", value: 5 },
+};
 
 const CONSTRUCT_POINT = { name: "Construct Point", nickname: "Pt", guid: "3581f42a-9592-4549-bd6b-1c0fc39d067b" };
 const POINT_AXES = ["x", "y", "z"] as const;
@@ -132,6 +144,7 @@ const POWER_PORTS: StockPorts = {
 };
 const stockPortsFor = (kind: string) =>
   kind === "solid.pipe" ? PIPE_PORTS : kind === "math.pow" ? POWER_PORTS
+    : kind === "list.series" ? SERIES_PORTS
     : isBinaryArithmetic(kind) ? ARITHMETIC_PORTS : CURVE_PORTS.get(kind) ?? DOMAIN_PORTS.get(kind);
 
 const UNIT_COMPONENTS = [
@@ -178,6 +191,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "input.float_tree": GH_NUMBER,
     "math.construct_domain": { name: "Construct Domain", nickname: "Dom", guid: "d1a28e95-cf96-4936-bf34-8bf142d731bf" },
     "math.deconstruct_domain": { name: "Deconstruct Domain", nickname: "DeDomain", guid: "825ea536-aebb-41e9-af32-8baeb2ecb590" },
+    "list.series": GH_SERIES,
     "list.domain_range": { name: "Range", nickname: "Range", guid: "9445ca40-cc73-4861-a455-146308676855" },
     "list.length": { name: "List Length", nickname: "Lng", guid: "1817fd29-20ae-4503-b542-f0fb651e67d7" },
     "input.vec3": GH_POINT,
@@ -425,13 +439,13 @@ function stockPersistent(value: PinValue | undefined, pointItem: "vector" | "Coo
 }
 
 function buildStockPort(
-  node: NodeInstance, direction: "input" | "output", [pin, name, nickname]: StockPort,
+  node: NodeInstance, direction: "input" | "output", [pin, name, nickname, access]: StockPort,
   index: number, sources: readonly string[], fallback?: PinValue, loftMode?: LoftMode,
 ): string {
   const fixed = (node.kind === "curve.circle" && pin === "normal") || (node.kind === "solid.pipe" && pin === "caps");
   const value = fixed ? fallback : node.params[pin] ?? fallback;
   const arithmetic = isBinaryArithmetic(node.kind);
-  const floatPort = arithmetic || node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
+  const floatPort = (node.kind === "list.series" && pin !== "count") || arithmetic || node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
     (pin === "radius" && (node.kind === "curve.circle" || node.kind === "solid.pipe"));
   const numeric = floatPort && value?.kind === "Int" ? { kind: "Float" as const, value: value.value } : value;
   const options = loftMode !== undefined && pin === "options" ? loftOptions(loftMode) : "";
@@ -439,10 +453,11 @@ function buildStockPort(
     ? options || stockPersistent(numeric, pin === "normal" ? "vector" : "Coordinate", arithmetic) : "";
   // An explicit TOMO3D collector is flat; stock Loft must not split it into GH branches.
   const mapping = loftMode !== undefined && pin === "curves" ? countItem("DataMapping", 1) : "";
-  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length + (mapping ? 1 : 0)}">` +
+  const accessItem = access === undefined ? "" : countItem("Access", access);
+  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length + (mapping ? 1 : 0) + (accessItem ? 1 : 0)}">` +
     guidItem("InstanceGuid", stockPortGuid(node.id, node.kind, pin, direction)) +
     stringItem("Name", name) + stringItem("NickName", nickname) +
-    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") + mapping +
+    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") + mapping + accessItem +
     `</items>${defaults ? `<chunks count="1">${defaults}</chunks>` : ""}</chunk>`;
 }
 
@@ -659,7 +674,8 @@ function buildNodeChunk(
           : node.kind === "math.mul" || (node.kind === "math.div" && port[0] === "b") ? 1 : 0 }
         : undefined;
       chunks.push(buildStockPort(node, "input", port, i, sources,
-        CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ?? fallback, loftMode));
+        CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ??
+        (stock === SERIES_PORTS ? SERIES_DEFAULTS[port[0]] : fallback), loftMode));
     });
     // These stock components have no counterpart to the TOMO3D resolution input.
     if (node.kind === "curve.circle" || node.kind === "solid.pipe") {
