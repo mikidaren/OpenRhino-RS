@@ -179,7 +179,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         : exactUi.current.exactSubPickV2===sub;
       const live=()=>!!view&&exactBinding.current?.view===view&&sameSelection()&&
         subAll.every(p=>!lockedRef.current.includes(p.bodyId)&&!(exactUi.current.hiddenMeshIds ?? []).includes(p.bodyId));
-      if(grip||subExtract||subTransform||(ctrlDown&&!altDown)||!live()){
+      if(!view||grip||subExtract||subTransform||(ctrlDown&&!altDown)||!live()){
         gumballRef.current?.cancelDrag();return;
       }
       const translateSub=handle.kind==="move"||handle.kind==="plane"||handle.kind==="center";
@@ -206,7 +206,8 @@ export function createGumballGestureSession(host: GumballGestureHost) {
         if(lease){
           if(!host.paintGrip){lease.cancel();gumballRef.current?.cancelDrag();return;}
           let detached=false;
-          const start=pivot.position.clone(),owner=exactSubGripDragV2(lease,host.paintGrip,live,ok=>{
+          const paint=host.paintGrip;
+          const start=pivot.position.clone(),owner=exactSubGripDragV2(lease,overlay=>paint(overlay&&{...overlay,sourceView:view}),live,ok=>{
             if(detached)return;
             grip=undefined;
             if(!ok&&live()){pivot.position.copy(start);pivot.updateMatrixWorld(true);}

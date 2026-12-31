@@ -15,6 +15,9 @@ export function exactGripPreviewColorsV2(mode:"offset"|"pull"|"edge"|undefined,d
 export function mountExactGripPreview(scene:THREE.Scene|null,display:KernelReadDisplay|null,
     view:KernelReadProjectionV2|undefined,overlay:(GripOverlayV2&{mode?:"offset"|"pull"|"edge";distance?:number})|undefined,invalidate:()=>void){
   if(!scene||!overlay||!view)return;
+  // A committed projection can publish before the grip confirm promise retires
+  // its paint state. Never mask a new resident with the preceding gesture.
+  if(overlay.sourceView&&overlay.sourceView!==view)return;
   const caches=[overlay.cache,...(overlay.linked??[])];
   const masks=caches.flatMap(c=>display?.maskV2(view,c.bodyId)??[]);
   if(masks.length!==caches.length)return;
