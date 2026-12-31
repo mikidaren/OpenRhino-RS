@@ -1,9 +1,10 @@
 //! Read-only exact-body presentation on a bounded CPU raster with orthographic and finite ground-view projection.
 //! B-Rep remains authoritative; display triangles and semantic rails are
 //! transient and are neither returned as model geometry nor written to disk.
+use super::{camera_scene::CameraProjection, environment::SceneRenderOptions};
 use super::{
-    Bg, PALETTE, Panel, draw_dividers, draw_label, encode_png, light_dir, studio, studio_light_rgb,
-    to_byte,
+    draw_dividers, draw_label, encode_png, light_dir, studio, studio_light_rgb, to_byte, Bg, Panel,
+    PALETTE,
 };
 use crate::scene::CliResult;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,8 +20,8 @@ mod arc_profile;
 mod stream;
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{
-    BrepBodyV2, Curve3D, EdgeId, Face, Orientation, PCurve2D, RigidPlacement, ShellKind, Surface3D,
-    command::EntityIdV2, tessellate::tessellate,
+    command::EntityIdV2, tessellate::tessellate, BrepBodyV2, Curve3D, EdgeId, Face, Orientation,
+    PCurve2D, RigidPlacement, ShellKind, Surface3D,
 };
 
 const MAX_SIDE: u32 = 4096;
@@ -100,6 +101,7 @@ pub enum ExactView {
     Iso,
     LowIso,
     Ground,
+    Camera,
     Quad,
 }
 impl ExactView {
@@ -111,9 +113,10 @@ impl ExactView {
             "iso" => Ok(Self::Iso),
             "low-iso" => Ok(Self::LowIso),
             "ground" => Ok(Self::Ground),
+            "camera" => Ok(Self::Camera),
             "4view" => Ok(Self::Quad),
             _ => Err(
-                "exact render view must be front, top, right, iso, low-iso, ground or 4view".into(),
+                "exact render view must be front, top, right, iso, low-iso, ground, camera or 4view".into(),
             ),
         }
     }
@@ -125,6 +128,7 @@ impl ExactView {
             Self::Iso => "iso",
             Self::LowIso => "low-iso",
             Self::Ground => "ground",
+            Self::Camera => "camera",
             Self::Quad => "4view",
         }
     }
@@ -153,6 +157,7 @@ pub struct ExactRasterOptions {
     pub chord_tolerance: f64,
     pub background: Bg,
     pub style: ExactStyle,
+    pub environment: Option<SceneRenderOptions>,
 }
 #[derive(Debug)]
 pub struct ExactRaster {
@@ -175,6 +180,9 @@ fn bad(reason: &str) -> String {
     format!("exact render: {reason}")
 }
 fn pixels(o: ExactRasterOptions) -> CliResult<usize> {
+    if (o.view == ExactView::Camera) != o.environment.and_then(|e| e.camera).is_some() {
+        return Err(bad("camera view requires explicit scene camera"));
+    }
     if !(8..=MAX_SIDE).contains(&o.width) || !(8..=MAX_SIDE).contains(&o.height) {
         return Err(bad("dimensions must be 8..=4096"));
     }
@@ -746,6 +754,7 @@ struct View {
     mid: [f64; 2],
     px_per_m: f64,
     eye: Option<Vec3>,
+    explicit: Option<CameraProjection>,
 }
 
 fn panel(view: ExactView, ox: u32, oy: u32, w: u32, h: u32) -> Panel {
@@ -759,6 +768,7 @@ fn panel(view: ExactView, ox: u32, oy: u32, w: u32, h: u32) -> Panel {
             "LOW ISO",
         ),
         ExactView::Ground => (Vec3::new(1., -1., 0.).normalize(), Vec3::unit_z(), "GROUND"),
+        ExactView::Camera => (Vec3::new(0., -1., 0.), Vec3::unit_z(), "CAMERA"),
         ExactView::Iso | ExactView::Quad => {
             (Vec3::new(1., -1., 1.).normalize(), Vec3::unit_z(), "ISO")
         }
@@ -886,11 +896,34 @@ impl ViewFit {
             mid: [self.lo[0] + 0.5 * dx, self.lo[1] + 0.5 * dy],
             px_per_m: scale,
             eye: self.eye,
+            explicit: None,
         })
     }
 }
 
+fn explicit_camera_view(o: ExactRasterOptions, world_origin: Vec3) -> Option<View> {
+    let scene = o.environment?.camera?;
+    let mut panel = panel(ExactView::Camera, 0, 0, o.width, o.height);
+    let camera = CameraProjection::new(scene, world_origin, panel.w, panel.h);
+    panel.eye_dir = -camera.forward;
+    panel.up_hint = camera.up;
+    panel.perspective = true;
+    Some(View {
+        panel,
+        right: camera.right,
+        up: camera.up,
+        mid: [0., 0.],
+        px_per_m: camera.focal_pixels,
+        eye: Some(camera.eye),
+        explicit: Some(camera),
+    })
+}
+
 fn views(o: ExactRasterOptions, display: &Display) -> CliResult<Vec<View>> {
+    if let Some(view) = explicit_camera_view(o, display.world_origin) {
+        return Ok(vec![view]);
+    }
+
     let bounds = if o.view == ExactView::Ground {
         let mut bounds = DisplayBounds::new();
         for vertex in &display.points {
@@ -952,12 +985,63 @@ impl View {
     }
 }
 
+/// For an explicit camera, clip transient display primitives only. Keep the
+/// full world display on its original shadow-caster and native authority path.
+fn camera_display(d: &Display, view: &View) -> CliResult<Option<Display>> {
+    let Some(camera) = view.explicit else {
+        return Ok(None);
+    };
+    let mut result = Display {
+        world_origin: d.world_origin,
+        points: reserve(d.triangles.len() * 3)?,
+        triangles: reserve(d.triangles.len())?,
+        rails: reserve(d.rails.len())?,
+        curve_only: d.curve_only,
+    };
+    let mut allocation_failed = false;
+    for &ids in &d.triangles {
+        camera.triangles(
+            ids.map(|id| d.points[id]),
+            |v| v.p,
+            |a, b, t| Vertex {
+                p: a.p.lerp(b.p, t),
+                n: a.n.lerp(b.n, t).normalize(),
+                ..a
+            },
+            |tri| {
+                if allocation_failed {
+                    return;
+                }
+                if result.points.try_reserve(3).is_err() || result.triangles.try_reserve(1).is_err()
+                {
+                    allocation_failed = true;
+                    return;
+                }
+                let index = result.points.len();
+                result.points.extend_from_slice(&tri);
+                result.triangles.push([index, index + 1, index + 2]);
+            },
+        );
+        if allocation_failed {
+            return Err(bad("camera clipped display allocation"));
+        }
+    }
+    result
+        .rails
+        .extend(d.rails.iter().filter_map(|rail| camera.rail(*rail)));
+    Ok(Some(result))
+}
+
 fn determinant(a: Screen, b: Screen, x: f64, y: f64) -> f64 {
     (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
 }
 fn steps(a: Screen, b: Screen) -> u32 {
     let span = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
-    if span < 0.5 { 0 } else { span.ceil() as u32 }
+    if span < 0.5 {
+        0
+    } else {
+        span.ceil() as u32
+    }
 }
 fn project_all(view: &View, display: &Display) -> CliResult<Vec<Screen>> {
     let mut p = reserve(display.points.len())?;
@@ -991,6 +1075,8 @@ fn charge_visits(total: &mut u64, visits: u64, limit: u64, dimension: &str) -> C
 }
 fn work_into(views: &[View], display: &Display, total: &mut u64, limit: u64) -> CliResult<()> {
     for view in views {
+        let clipped = camera_display(display, view)?;
+        let display = clipped.as_ref().unwrap_or(display);
         let p = project_all(view, display)?;
         for &tri in &display.triangles {
             let t = tri.map(|i| p[i]);
@@ -1048,6 +1134,8 @@ fn paint_surfaces(
     depth: &mut [f64],
     translucent: &mut Vec<Fragment>,
 ) -> CliResult<()> {
+    let clipped = camera_display(d, view)?;
+    let d = clipped.as_ref().unwrap_or(d);
     let light = light_dir();
     let p = project_all(view, d)?;
     let mut colors = reserve(d.points.len())?;
@@ -1143,6 +1231,14 @@ fn paint_rails(
         &[]
     };
     for &rail in rails {
+        let rail = if let Some(camera) = view.explicit {
+            let Some(segment) = camera.rail(rail) else {
+                continue;
+            };
+            segment
+        } else {
+            rail
+        };
         let [a, b] = rail.map(|p| view.screen(p));
         let n = steps(a, b).max(u32::from(curve_only));
         if n == 0 {
@@ -1406,10 +1502,19 @@ fn raster_result(
         }),
         camera: panels.first().and_then(|view| view.eye.map(|eye| {
             let xyz = |v: Vec3| [v.x,v.y,v.z];
-            serde_json::json!({"projection":"perspective","coordinate_frame":"renderer_rebased_metres",
+            let mut receipt=serde_json::json!({"projection":"perspective","coordinate_frame":"renderer_rebased_metres",
                 "eye":xyz(eye),"forward":xyz(-view.panel.eye_dir),"right":xyz(view.right),"up":xyz(view.up),
                 "film_center":view.mid,"focal_pixels":view.px_per_m,
-                "depth_representation":"reciprocal_camera_depth","camera_fit":"whole_model_ground_preset"})
+                "depth_representation":"reciprocal_camera_depth","camera_fit":"whole_model_ground_preset"});
+            if let Some(scene)=options.environment.and_then(|e|e.camera) {
+                receipt["camera_fit"]=serde_json::json!("explicit_world_eye_target_fov");
+                receipt["native_world_eye_m"]=serde_json::json!(xyz(scene.eye));
+                receipt["native_world_target_m"]=serde_json::json!(xyz(scene.target));
+                receipt["vertical_fov_deg"]=serde_json::json!(scene.fov_deg);
+                receipt["near_m"]=serde_json::json!(scene.near_m);
+                receipt["renderer_world_origin_m"]=serde_json::json!(xyz(world_origin));
+            }
+            receipt
         })),
     })
 }
@@ -1419,9 +1524,9 @@ mod tests {
     use super::*;
     use tomo_geom::Plane;
     use tomo_nurbs::brep::v2::{
-        BodyId, RigidPlacement,
         boolean::ops::BooleanOpV2,
         primitives::{create_box, create_cylinder, create_sphere},
+        BodyId, RigidPlacement,
     };
 
     fn options(view: ExactView) -> ExactRasterOptions {
@@ -1432,6 +1537,7 @@ mod tests {
             chord_tolerance: 0.001,
             background: Bg::Light,
             style: ExactStyle::Edges,
+            environment: None,
         }
     }
     fn box_at(id: &str, p: Vec3, [dx, dy, dz]: [f64; 3]) -> BrepBodyV2 {
@@ -1459,17 +1565,15 @@ mod tests {
         let opts = options(ExactView::Top);
         let edges = render_exact_curves(&[(&id, &line)], opts).unwrap();
         assert_eq!(edges.edge_segment_count, 1);
-        assert!(
-            render_exact_curves(
-                &[(&id, &line)],
-                ExactRasterOptions {
-                    style: ExactStyle::Shaded,
-                    ..opts
-                },
-            )
-            .unwrap_err()
-            .contains("requires body surfaces")
-        );
+        assert!(render_exact_curves(
+            &[(&id, &line)],
+            ExactRasterOptions {
+                style: ExactStyle::Shaded,
+                ..opts
+            },
+        )
+        .unwrap_err()
+        .contains("requires body surfaces"));
     }
 
     #[test]
@@ -1567,12 +1671,11 @@ mod tests {
         .unwrap();
         let seams = semantic_rails(&body).unwrap();
         assert_eq!(seams.len(), 2);
-        assert!(
-            body.edges
-                .iter()
-                .filter(|e| seams.contains(&e.id))
-                .all(|e| matches!(e.curve, Curve3D::Circle { .. }))
-        );
+        assert!(body
+            .edges
+            .iter()
+            .filter(|e| seams.contains(&e.id))
+            .all(|e| matches!(e.curve, Curve3D::Circle { .. })));
         let result = render_exact_bodies(&[&body], options(ExactView::Iso)).unwrap();
         assert!(result.triangle_count > 100 && result.edge_segment_count > 60);
         assert_eq!(result.edge_segment_count * 2, result.triangle_count);
@@ -1718,39 +1821,31 @@ mod tests {
     fn bonus_render_exact_limits_and_certified_curved_geometry() {
         let b = box_at("limit", Vec3::zero(), [1.; 3]);
         let opts = options(ExactView::Top);
-        assert!(
-            render_exact_bodies(&[], opts)
-                .unwrap_err()
-                .contains("1..=64")
-        );
-        assert!(
-            render_exact_bodies(&[&b, &b], opts)
-                .unwrap_err()
-                .contains("duplicate")
-        );
-        assert!(
-            render_exact_bodies(
-                &[&b],
-                ExactRasterOptions {
-                    width: 4096,
-                    height: 4096,
-                    ..opts
-                }
-            )
+        assert!(render_exact_bodies(&[], opts)
             .unwrap_err()
-            .contains("pixel budget")
-        );
-        assert!(
-            render_exact_bodies(
-                &[&b],
-                ExactRasterOptions {
-                    chord_tolerance: f64::NAN,
-                    ..opts
-                }
-            )
+            .contains("1..=64"));
+        assert!(render_exact_bodies(&[&b, &b], opts)
             .unwrap_err()
-            .contains("chord tolerance")
-        );
+            .contains("duplicate"));
+        assert!(render_exact_bodies(
+            &[&b],
+            ExactRasterOptions {
+                width: 4096,
+                height: 4096,
+                ..opts
+            }
+        )
+        .unwrap_err()
+        .contains("pixel budget"));
+        assert!(render_exact_bodies(
+            &[&b],
+            ExactRasterOptions {
+                chord_tolerance: f64::NAN,
+                ..opts
+            }
+        )
+        .unwrap_err()
+        .contains("chord tolerance"));
         let p = RigidPlacement::try_from(Plane::xy()).unwrap();
         // The native tessellator certifies finite spheres; the former
         // renderer family whitelist is no longer an admission restriction.
@@ -1760,39 +1855,33 @@ mod tests {
         assert!(rendered.png.starts_with(b"\x89PNG\r\n\x1a\n"));
         let mut invalid = s.clone();
         invalid.faces.clear();
-        assert!(
-            render_exact_bodies(&[&invalid], opts)
-                .unwrap_err()
-                .contains("source shell has no faces")
-        );
-        let c = create_cylinder(BodyId("too-dense".into()), p, 2e4, 1.).unwrap();
-        assert!(
-            render_exact_bodies(
-                &[&c],
-                ExactRasterOptions {
-                    chord_tolerance: 1e-6,
-                    ..opts
-                }
-            )
+        assert!(render_exact_bodies(&[&invalid], opts)
             .unwrap_err()
-            .contains("cylinder chord budget")
-        );
+            .contains("source shell has no faces"));
+        let c = create_cylinder(BodyId("too-dense".into()), p, 2e4, 1.).unwrap();
+        assert!(render_exact_bodies(
+            &[&c],
+            ExactRasterOptions {
+                chord_tolerance: 1e-6,
+                ..opts
+            }
+        )
+        .unwrap_err()
+        .contains("cylinder chord budget"));
         let boxes = (0..32)
             .map(|i| box_at(&format!("b{i:02}"), Vec3::zero(), [1.; 3]))
             .collect::<Vec<_>>();
         let refs = boxes.iter().collect::<Vec<_>>();
-        assert!(
-            render_exact_bodies(
-                &refs,
-                ExactRasterOptions {
-                    width: 2048,
-                    height: 2048,
-                    ..opts
-                }
-            )
-            .unwrap_err()
-            .contains("projected triangle raster budget")
-        );
+        assert!(render_exact_bodies(
+            &refs,
+            ExactRasterOptions {
+                width: 2048,
+                height: 2048,
+                ..opts
+            }
+        )
+        .unwrap_err()
+        .contains("projected triangle raster budget"));
     }
     #[test]
     fn translated_occurrences_occlude_on_each_iso_pixel_not_by_input_order() {
@@ -1842,7 +1931,7 @@ mod tests {
     #[test]
     fn native_annular_display_keeps_true_hole_and_bounded_requested_tolerance() {
         use tomo_nurbs::brep::v2::sweep_extrude::{
-            PlanarProfile, ProfileSegment, create_extrude_profile,
+            create_extrude_profile, PlanarProfile, ProfileSegment,
         };
         let ring = |radius| {
             vec![ProfileSegment::Arc {
@@ -1904,7 +1993,7 @@ mod tests {
     fn rounded_profile_display_keeps_native_arc_corners_and_shaft() {
         use std::f64::consts::{FRAC_PI_2, PI};
         use tomo_nurbs::brep::v2::sweep_extrude::{
-            PlanarProfile, ProfileSegment, create_extrude_profile,
+            create_extrude_profile, PlanarProfile, ProfileSegment,
         };
         let line = |start, end| ProfileSegment::Line { start, end };
         let arc = |center, start_angle, sweep_angle| ProfileSegment::Arc {
@@ -1993,11 +2082,9 @@ mod tests {
         assert_eq!(png.png, render_exact_bodies(&[&body], o).unwrap().png);
         assert_eq!(serde_json::to_vec(&body).unwrap(), raw);
         o.chord_tolerance = 1e-6;
-        assert!(
-            render_exact_bodies(&[&body], o)
-                .unwrap_err()
-                .contains("budget")
-        );
+        assert!(render_exact_bodies(&[&body], o)
+            .unwrap_err()
+            .contains("budget"));
 
         // A genuine capsule has the same six-face/twelve-edge count as a
         // canonical annulus but has planar side faces, not four annular bands.

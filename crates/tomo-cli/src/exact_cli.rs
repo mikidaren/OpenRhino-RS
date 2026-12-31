@@ -554,12 +554,12 @@ pub(crate) fn run_shadow(args: &[String]) -> CliResult<Value> {
 
 pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     use crate::render::{
+        environment::SceneRenderOptions,
         exact::{
             render_exact_assembly, render_exact_assembly_with_batch_limit, render_exact_bodies,
-            render_exact_curves,
-            ExactRasterOptions, ExactStyle, ExactView,
+            render_exact_curves, ExactRasterOptions, ExactStyle, ExactView,
         },
-        environment::SceneRenderOptions, Bg,
+        Bg,
     };
     let options = ToolArgs::new(
         args,
@@ -582,19 +582,33 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
     if crate::scene::extension(output) != "png" {
         return Err("exact CPU preview requires a .png output path".into());
     }
-    let environment = options.values.get("--scene").map(|path| {
-        let input = crate::exact_io::read_limited_utf8(Path::new(path), crate::exact_io::MAX_EXACT_READ_BYTES)?;
-        SceneRenderOptions::parse(&input)
-    }).transpose()?;
+    let environment = options
+        .values
+        .get("--scene")
+        .map(|path| {
+            let input = crate::exact_io::read_limited_utf8(
+                Path::new(path),
+                crate::exact_io::MAX_EXACT_READ_BYTES,
+            )?;
+            SceneRenderOptions::parse(&input)
+        })
+        .transpose()?;
+    if environment.and_then(|e| e.sun).is_some() {
+        return Err(
+            "sun scene controls require the directional-light renderer; not yet supported".into(),
+        );
+    }
     let explicit_camera = environment.and_then(|e| e.camera).is_some();
-    let view_name = options.get("--views", if explicit_camera {"camera"} else {"4view"});
+    let view_name = options.get("--views", if explicit_camera { "camera" } else { "4view" });
     let view = ExactView::parse(match view_name {
         "quad" => "4view",
         "isometric" => "iso",
         other => other,
     })?;
-    if (view==ExactView::Camera) != explicit_camera {
-        return Err("camera view requires a scene camera, and a scene camera requires camera view".into());
+    if (view == ExactView::Camera) != explicit_camera {
+        return Err(
+            "camera view requires a scene camera, and a scene camera requires camera view".into(),
+        );
     }
     let background = match options.get("--bg", "light") {
         "light" => Bg::Light,
@@ -641,7 +655,11 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
         };
         if assembly && session.document_graph().is_some() {
             let (raster, inventory) = if options.flag("--assembly-batch-bodies") {
-                crate::render::exact::render_document_assembly_with_batch_limit(&session, ro, batch_limit)?
+                crate::render::exact::render_document_assembly_with_batch_limit(
+                    &session,
+                    ro,
+                    batch_limit,
+                )?
             } else {
                 crate::render::exact::render_document_assembly(&session, ro)?
             };
@@ -650,7 +668,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             if let Some(partition) = raster.assembly_partition {
                 receipt["assembly_partition"] = partition;
             }
-            if let Some(scene)=environment { receipt["scene"]=json!(scene); }
+            if let Some(scene) = environment {
+                receipt["scene"] = json!(scene);
+            }
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
@@ -698,7 +718,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
                 "body_count":0,"curve_count":rows.len(),"line_count":line_count,"circle_count":circle_count,"profile":"curve_only_line_circle",
                 "chord_tolerance_m":chord_tolerance,"triangle_count_for_display":0,"edge_segment_count_for_display":raster.edge_segment_count,
                 "raster_visit_budget_used":raster.projection_visit_budget,"gpu":false});
-            if let Some(scene)=environment { receipt["scene"]=json!(scene); }
+            if let Some(scene) = environment {
+                receipt["scene"] = json!(scene);
+            }
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
@@ -730,7 +752,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
             if let Some(partition) = raster.assembly_partition {
                 receipt["assembly_partition"] = partition;
             }
-            if let Some(scene)=environment { receipt["scene"]=json!(scene); }
+            if let Some(scene) = environment {
+                receipt["scene"] = json!(scene);
+            }
             if let Some(camera) = raster.camera {
                 receipt["camera"] = camera;
             }
@@ -757,7 +781,9 @@ pub(crate) fn run_render(args: &[String]) -> CliResult<Value> {
         "edge_segment_count_for_display":raster.edge_segment_count,
         "raster_visit_budget_used":raster.projection_visit_budget, "gpu":false,
     });
-    if let Some(scene)=environment { receipt["scene"]=json!(scene); }
+    if let Some(scene) = environment {
+        receipt["scene"] = json!(scene);
+    }
     if let Some(camera) = raster.camera {
         receipt["camera"] = camera;
     }

@@ -136,6 +136,9 @@ impl Plan {
 }
 
 fn fit(rows: &[DisplayBody<'_>], plan: &Plan, o: ExactRasterOptions) -> CliResult<Vec<View>> {
+    if let Some(view) = explicit_camera_view(o, plan.origin) {
+        return Ok(vec![view]);
+    }
     let ground = if o.view == ExactView::Ground {
         let mut bounds = DisplayBounds::new();
         for partition in &plan.partitions {
@@ -276,7 +279,7 @@ fn render_rows_with_rail_limit(
 mod tests {
     use super::*;
     use tomo_geom::Plane;
-    use tomo_nurbs::brep::v2::{BodyId, primitives::create_box};
+    use tomo_nurbs::brep::v2::{primitives::create_box, BodyId};
 
     fn box_at(id: &str, origin: Vec3) -> BrepBodyV2 {
         create_box(
@@ -300,6 +303,7 @@ mod tests {
             chord_tolerance: 0.001,
             background: Bg::Light,
             style,
+            environment: None,
         }
     }
     #[test]
