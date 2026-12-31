@@ -26,6 +26,20 @@ async function saved() {
 }
 
 describe("v2 project host", () => {
+  it("reuses the admitted file envelope without reparsing the full archive before stage",async()=>{
+    const text=await saved(),parse=vi.spyOn(JSON,"parse");
+    try{
+      const decoded=decodeKernelSessionProjectV2(text);
+      if(decoded.kind!=="session")throw Error("no project");
+      const dispatch=vi.fn(async(raw:string)=>JSON.parse(raw).op==="stage_open"?stage():read());
+      const candidate=await stageColdKernelV2(decoded,dispatch,options);
+      expect(candidate.revision).toBe(7);
+      expect(JSON.parse(dispatch.mock.calls[0][0]).archive).toBe(archive);
+      expect(parse.mock.calls.filter(([input])=>input===text)).toHaveLength(1);
+      await expect(stageColdKernelV2({...decoded},dispatch,options)).rejects.toThrow(/admission/);
+      expect(dispatch).toHaveBeenCalledTimes(2);
+    }finally{parse.mockRestore();}
+  });
   it("downloads opaque Rust bytes and scene-free metadata at one revision", async () => {
     const dispatch=vi.fn(async (_raw:string)=>checkpoint());
     const download=await prepareKernelSessionDownloadV2(dispatch,active,metadata,current);

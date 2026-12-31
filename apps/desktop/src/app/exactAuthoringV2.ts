@@ -1,3 +1,4 @@
+import {readKernelSessionReplyV2,type KernelSessionReplyInputV2} from "../api/kernelSessionReplyV2";
 import {boundOffsetSourceV2,boundOffsetObjectIdsV2,decodeBoundOffsetV2,boundOffsetPublishedV2,type BoundOffsetBindingV2,type BoundOffsetSourceV2} from "./boundOffsetBindingV2";
 import {exactExtrudeBatchExpectedV2,isExactExtrudeBatchV2,matchesExactExtrudeBatchChangeV2,matchesExactExtrudeBatchProjectionV2,type ExactExtrudeBatchExpectedV2} from "./exactExtrudeBatchReceiptV2";
 import {blueprintProvisionIdentitiesV2,isBlueprintLayerProvisionV2,isLayerCreationCommandV2,layerCreationIdentityV2,layerCreationIdentitiesV2,layerCreationDisplayKindV2,matchesLayerCreationChangeV2,matchesLayerCreationProjectionV2} from "./exactLayerCreationV2";
@@ -86,7 +87,7 @@ export type StagedExactAuthoringCandidateV2<T> = ExactAuthoringLeaseV2 & Readonl
   retire(): Promise<void>;
 }>;
 type PrepareCheckpointV2<W> = (
-  lease: ExactAuthoringLeaseV2, current: () => boolean, send: (request: string) => Promise<string>,
+  lease: ExactAuthoringLeaseV2, current: () => boolean, send: (request: string) => Promise<KernelSessionReplyInputV2>,
 ) => Promise<W>;
 
 export interface ExactAuthoringPortsV2<T> {
@@ -161,7 +162,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     try {
       const r = await client.send(input,signal);
       if (r.kind === "transportError") return {ok:false,code:r.code,uncertain:r.uncertain};
-      const data = JSON.parse(r.output);
+      const data = readKernelSessionReplyV2(r);
       if (data.protocolVersion !== 2 || (data.documentId !== undefined && data.documentId !== documentId))
         return invalid;
       if (data.ok === false && typeof data.error?.code === "string") {
@@ -340,7 +341,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     let r:KernelSessionV2TransportReceipt;
     try{r=await client.applyTomoAi(id,{...expected,selectionIds});}catch{return quarantine("unknown");}
     if(r.kind==="transportError"){if(r.uncertain)return quarantine("unknown");settle("ready");return rejected(r.code);}
-    try{const data=JSON.parse(r.output),native=data.result?.reply;
+    try{const data=readKernelSessionReplyV2(r),native=data.result?.reply;
       if(data.protocolVersion!==2||data.ok!==true||data.documentId!==documentId||data.result?.op!=="execute"||data.revision!==revision+1||native?.revision!==revision+1||native?.base_revision!==revision||native.output?.kind!=="edited")return quarantine("unknown");
       revision=data.revision;return readAndPublish("committed",undefined,undefined,native.output.change);
     }catch{return quarantine("unknown");}
@@ -430,7 +431,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         throw Error(r.code);
       }
       try {
-        const data = JSON.parse(r.output);
+        const data = readKernelSessionReplyV2(r);
         if (data.protocolVersion !== 2 ||
             (data.documentId !== undefined && data.documentId !== pinned.documentId)) throw Error("invalidReply");
         if (data.ok === false && typeof data.error?.code === "string") {
@@ -442,7 +443,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
             data.result?.op !== "checkpoint" || typeof data.result.archive !== "string" || !data.result.archive.length)
           throw Error("invalidReply");
         acknowledged = true;
-        return r.output;
+        return r;
       } catch (e) { uncertain = true; throw e; }
     };
     try {

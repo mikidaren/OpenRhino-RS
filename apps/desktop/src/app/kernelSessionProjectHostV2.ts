@@ -1,3 +1,4 @@
+import {readKernelSessionReplyV2,type KernelSessionReplyInputV2} from "../api/kernelSessionReplyV2";
 import {decodeIfcProjectSources,verifyIfcProjectSources,type IfcProjectSource,type CertifiedIfcSource} from "../bim/projectSources";
 import {findNativeLayerV2} from "./exactLayerCreationV2";
 import {libraryMetadataFits} from "../api/projectLibraryPort";
@@ -17,7 +18,7 @@ export const KERNEL_SESSION_PROJECT_VERSION_V2 = "tomo3d.project.kernel-session/
 const SNAPSHOT_DATE = "2000-01-01T00:00:00.000Z";
 const utf8 = new TextEncoder();
 
-type Port = (request: string) => Promise<string>;
+type Port = (request: string) => Promise<KernelSessionReplyInputV2>;
 type CheckpointProjectV2 = Readonly<{
   app: "TOMO3D";
   schemaVersion: typeof KERNEL_SESSION_PROJECT_VERSION_V2;
@@ -26,8 +27,10 @@ type CheckpointProjectV2 = Readonly<{
   projectMetadata: Tomo3DProjectFile;
   ifcSources?:readonly IfcProjectSource[];
 }>;
-type Decoded = {kind:"legacy"} | {kind:"error"; message:string} |
-  {kind:"session"; archive:CheckpointProjectV2;pendingNativeLayer?:string};
+export type DecodedKernelSessionProjectV2=Readonly<{kind:"session";archive:CheckpointProjectV2;pendingNativeLayer?:string}>;
+export type KernelSessionProjectSourceV2=string|DecodedKernelSessionProjectV2;
+type Decoded = {kind:"legacy"} | {kind:"error"; message:string} | DecodedKernelSessionProjectV2;
+const admittedProjects=new WeakSet<DecodedKernelSessionProjectV2>();
 type ColdOpenOptions = Readonly<{documentId:string; chordTolerance:number; current:()=>boolean}>;
 export type ColdKernelOpenV2 = KernelReadLeaseV2 & Readonly<{
   token: object;
@@ -186,8 +189,10 @@ export function decodeKernelSessionProjectV2(text:string):Decoded {
     const pendingNativeLayer=externalLayerName(raw.projectMetadata);
     const ifcSources=own(raw,"ifcSources")?decodeIfcProjectSources(raw.ifcSources,raw.kernelRevision):undefined;
     // Framing only: an external label cannot be installed unless finishStage sees it in Rust.
-    return {kind:"session",...(pendingNativeLayer===undefined?{}:{pendingNativeLayer}),archive:{app:"TOMO3D",schemaVersion:KERNEL_SESSION_PROJECT_VERSION_V2,
-      kernelRevision:raw.kernelRevision,kernelCheckpoint:raw.kernelCheckpoint,projectMetadata:metadataEnvelope(raw.projectMetadata,pendingNativeLayer),...(ifcSources?{ifcSources}:{})}};
+    const decoded:DecodedKernelSessionProjectV2=Object.freeze({kind:"session",...(pendingNativeLayer===undefined?{}:{pendingNativeLayer}),archive:Object.freeze({app:"TOMO3D",schemaVersion:KERNEL_SESSION_PROJECT_VERSION_V2,
+      kernelRevision:raw.kernelRevision,kernelCheckpoint:raw.kernelCheckpoint,projectMetadata:metadataEnvelope(raw.projectMetadata,pendingNativeLayer),...(ifcSources?{ifcSources}:{})})});
+    admittedProjects.add(decoded);
+    return decoded;
   } catch(e) {
     return {kind:"error",message:e instanceof Error ? e.message : "Invalid V2 Rust project archive."};
   }
@@ -196,7 +201,7 @@ export function decodeKernelSessionProjectV2(text:string):Decoded {
 async function request(port:Port, command:Record<string,unknown>) {
   const text=await port(JSON.stringify({protocolVersion:2,...command}));
   let raw:unknown;
-  try { raw=JSON.parse(text); } catch { /* Correlation checks below reject malformed transport. */ }
+  try { raw=readKernelSessionReplyV2(text); } catch { /* Correlation checks below reject malformed transport. */ }
   const op=command.op;
   if (record(raw) && raw.protocolVersion === 2) {
     if (raw.ok === false && (raw.documentId === undefined || raw.documentId === command.documentId) &&
@@ -238,12 +243,13 @@ export async function prepareKernelSessionDownloadV2(
 /** An open candidate does not mutate any Store. The caller atomically adopts it only while
  * current and must call retire if it discards an accepted candidate. A failed/cancelled
  * candidate retires only its own acknowledged staging incarnation, never the prior document. */
-export async function stageColdKernelV2(text:string,port:Port,options:ColdOpenOptions):Promise<ColdKernelOpenV2> {
+export async function stageColdKernelV2(source:KernelSessionProjectSourceV2,port:Port,options:ColdOpenOptions):Promise<ColdKernelOpenV2> {
   const {documentId,chordTolerance,current}=options;
   if (!current()) throw Error("Rust project open was superseded.");
   if (!incarnation(documentId) || !Number.isFinite(chordTolerance) || chordTolerance <= 0)
     throw Error("Invalid V2 Rust project staging parameters.");
-  const decoded=decodeKernelSessionProjectV2(text);
+  const decoded=typeof source==="string"?decodeKernelSessionProjectV2(source):source;
+  if(typeof source!=="string"&&!admittedProjects.has(source))throw Error("Invalid V2 Rust project admission.");
   if (decoded.kind !== "session")
     throw Error(decoded.kind === "error" ? decoded.message : "Not a V2 Rust project.");
   const {archive}=decoded;
@@ -289,7 +295,7 @@ async function finishStage(port:Port,{documentId,chordTolerance,current}:ColdOpe
     if (!projection) throw Error("Invalid Rust read receipt for the staged project.");
     const nativeActiveLayerId=pendingNativeLayer===undefined?undefined:resolveNativeLayer(pendingNativeLayer,projection,lease);
     const sourceRows=readAttachments?.()??attachments;
-    const ifcSources=sourceRows?await verifyIfcProjectSources(sourceRows,port,lease,stillCurrent):undefined;
+    const ifcSources=sourceRows?await verifyIfcProjectSources(sourceRows,async input=>{const reply=await port(input);return typeof reply==="string"?reply:reply.output;},lease,stillCurrent):undefined;
     return Object.freeze({...lease,token:Object.freeze({}),projection,projectMetadata,...(nativeActiveLayerId?{nativeActiveLayerId}:{}),
       ...(ifcSources?{ifcSources}:{}),current:stillCurrent,retire});
   } catch(e) {

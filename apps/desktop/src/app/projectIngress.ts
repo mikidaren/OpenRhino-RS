@@ -1,3 +1,4 @@
+import type {KernelSessionProjectSourceV2} from "./kernelSessionProjectHostV2";
 import { unpack } from "../tomoAsset/archive";
 import { isTomo3DProjectFileName, probesProjectFile } from "../core/projectFileNames";
 import {
@@ -13,7 +14,7 @@ export type ConfirmedExactNewV2 = Readonly<{
   view: import("./kernelReadProjectionV2").KernelReadProjectionV2;
   current:()=>boolean;
 }>;
-export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:string,confirmedNew?:ConfirmedExactNewV2)=>Promise<boolean>;
+export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:KernelSessionProjectSourceV2,confirmedNew?:ConfirmedExactNewV2)=>Promise<boolean>;
 type CadGeometry = {meshes:TriMeshData[];curves:CurveData[]};
 type ProjectIngress = {
   restoreAssets?:(assets?:import("../tomoAsset/archive").ProjectAssets)=>void;
@@ -146,7 +147,10 @@ export function createProjectIngress({
       const decoded=decode(body);
       if(decoded.kind==="error"){log("error","Open: "+decoded.message);return true;}
       if(decoded.kind==="session") {
-        if(await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},file.name,false,body)&&ticket.current())restoreAssets?.(packageAssets);
+        // The admitted archive owns the opaque checkpoint; no later legacy
+        // route needs the full text while the native stage is running.
+        body="";
+        if(await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},file.name,false,decoded)&&ticket.current())restoreAssets?.(packageAssets);
         return true;
       }
     }

@@ -246,7 +246,7 @@ describe("desktop project extension routing",()=>{
       if(route==="drop")await f.ingress.onImportDroppedFiles([input],1);
       else await f.ingress[route==="open"?"onOpenProjectFile":"onImportFile"](picker(input));
       expect(f.apply).toHaveBeenCalledOnce();
-      expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},input.name,false,raw);
+      expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},input.name,false,{kind:"session",archive:JSON.parse(raw)});
       expect(f.geometry).not.toHaveBeenCalled();
     });
   }
@@ -280,7 +280,7 @@ describe("desktop project extension routing",()=>{
     const read=vi.spyOn(input,"text");
     await f.ingress.onOpenProjectFile(picker(input));
     expect(read).toHaveBeenCalledOnce();
-    expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},name,false,raw);
+    expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},name,false,{kind:"session",archive:JSON.parse(raw)});
     expect(f.geometry).not.toHaveBeenCalled();
   });
   it("retains the separate legacy limit for reserved .tomo files",async()=>{

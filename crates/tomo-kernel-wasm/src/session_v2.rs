@@ -316,10 +316,14 @@ fn failure(document_id: Option<&str>, revision: Option<u64>, code: &str, message
 }
 
 fn success(id: &str, revision: u64, result: Value) -> Value {
-    json!({
+    let mut reply = json!({
         "protocolVersion": PROTOCOL, "documentId": id, "ok": true,
-        "revision": revision, "result": result,
-    })
+        "revision": revision,
+    });
+    // Move the already-built value instead of serializing it into another
+    // Value tree. A full display/graph or checkpoint can be tens of MiB.
+    reply["result"] = result;
+    reply
 }
 
 fn kernel_failure(id: &str, revision: u64, e: &KernelSessionErrorV2) -> Value {
@@ -519,7 +523,11 @@ impl KernelDocumentRegistryV2 {
         let id = id.to_owned();
         match request {
             Request::Checkpoint { .. } => match session.checkpoint() {
-                Ok(archive) => success(&id, revision, json!({"op": "checkpoint", "archive": archive})),
+                Ok(archive) => {
+                    let mut result=json!({"op":"checkpoint"});
+                    result["archive"]=Value::String(archive);
+                    success(&id,revision,result)
+                },
                 Err(e) => checkpoint_failure(&id, Some(revision), &e),
             },
             Request::ExtrudeProfile { expected_revision, .. } => {
@@ -819,8 +827,9 @@ impl KernelDocumentRegistryV2 {
                 }
                 let (undo_depth, redo_depth) = session.history_depths();
                 let mut result=json!({
-                    "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
+                    "op": "read", "undoDepth": undo_depth, "redoDepth": redo_depth,
                 });
+                result["views"]=Value::Array(views);
                 if full {
                     result["supportsDelta"] = json!(true);
                     result["graphPatchVersion"] = json!(1);
@@ -859,8 +868,9 @@ fn delta_read(document: &JournaledSessionV2, base: u64, tolerance: f64, supports
     let (undo_depth, redo_depth) = session.history_depths();
     let mut result = json!({
         "op": "read", "baseRevision": base, "removedEntityIds": removed,
-        "undoDepth": undo_depth, "redoDepth": redo_depth, "views": views,
+        "undoDepth": undo_depth, "redoDepth": redo_depth,
     });
+    result["views"]=Value::Array(views);
     if delta.graph_changed {
         let patch = if supports_graph_patch && !delta.force_full_graph {
             session.document_graph().and_then(|graph| {
@@ -1205,7 +1215,9 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
             json!({"kind":"curve","status":"unavailable","code":"curveDisplayUnsupported"})
         }
     };
-    json!({"entityId": id, "display": data})
+    let mut row=json!({"entityId":id});
+    row["display"]=data;
+    row
 }
 
 #[cfg(test)]

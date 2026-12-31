@@ -189,6 +189,17 @@ impl JournaledSessionV2 {
     /// The caller reserves a fresh namespace only after complete validation.
     pub(crate) fn restore(namespace: &str, input: &str) -> Result<Self, ReplayErrorV2> {
         if input.len() > MAX_ARCHIVE_BYTES { return Err(ReplayErrorV2::Unavailable); }
+        // Canonical native archives begin with the schema field. The native
+        // import below still strictly parses and validates every field, record,
+        // geometry and history edit; only the redundant ignored-value scan
+        // is skipped. Unordered and legacy replay envelopes use the old probe.
+        if input.strip_prefix(r#"{"schema":"tomo.session-history/"#)
+            .is_some_and(|rest| matches!(rest.as_bytes(), [b'1'..=b'7', b'"', ..]))
+        {
+            let session=KernelSessionV2::import_checkpoint_json(namespace,input)
+                .map_err(|_|ReplayErrorV2::InvalidArchive)?;
+            return Ok(Self::from_session(session));
+        }
         #[derive(Deserialize)]
         struct Header { schema: String }
         let header: Header = serde_json::from_str(input).map_err(|_| ReplayErrorV2::InvalidArchive)?;
@@ -307,6 +318,17 @@ mod tests {
         assert_eq!(opened.session().revision(), 4);
     }
 
+    #[test]
+    fn canonical_schema_shortcut_retains_strict_native_archive_admission() {
+        let doc=JournaledSessionV2::new("canonical").unwrap();
+        let archive=doc.checkpoint().unwrap();
+        assert!(archive.starts_with(r#"{"schema":"tomo.session-history/"#));
+        let unordered=serde_json::from_str::<serde_json::Value>(&archive).unwrap().to_string();
+        assert_eq!(JournaledSessionV2::restore("unordered",&unordered).unwrap().checkpoint().unwrap(),archive);
+        let duplicate=archive.replacen(r#"{"schema":"# ,r#"{"schema":"tomo.session-history/1","schema":"#,1);
+        assert!(JournaledSessionV2::restore("duplicate",&duplicate).is_err());
+        assert!(JournaledSessionV2::restore("truncated",&archive[..archive.len()-1]).is_err());
+    }
     #[test]
     fn bounded_writer_keeps_exact_size_and_rejects_growth_before_appending() {
         use std::io::Write as _;

@@ -82,7 +82,7 @@ export function useLocalProjectAutosave({
       const decoded=decodeKernelSessionProjectV2(row.text);
       let applied=false;
       if(decoded.kind==="session") {
-        applied=await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},name,false,row.text);
+        applied=await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},name,false,decoded);
       } else if(decoded.kind==="legacy") {
         const result=await readOpenFile(ticket,{name,text:async()=>row.text});
         if(!ticket.unchanged())return kept();

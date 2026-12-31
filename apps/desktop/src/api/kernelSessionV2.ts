@@ -1,3 +1,4 @@
+import {retainKernelSessionReplyV2,type KernelSessionReplyV2} from "./kernelSessionReplyV2";
 import {createManagedProjectPort,type LibraryInvoke} from "./projectLibraryPort";
 import { invoke } from "@tauri-apps/api/core";
 import {isProjectPullFeatureV2} from "./kernelProjectPullV2";
@@ -13,7 +14,7 @@ type Header = { largeIfc?:boolean; pencilRead?:boolean; documentId: string; op: 
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
 export type KernelSessionV2TransportReceipt =
-  | { kind: "reply"; output: string }
+  | KernelSessionReplyV2
   | { kind: "transportError"; code: Fault; uncertain: boolean };
 
 export type TomoAiApplySource = {documentId:string;revision:number;selectionIds:string[];selectionVersion?:number;planeVersion?:number};
@@ -121,30 +122,30 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
   }
 
   function accept(output: unknown, h: Header, passive: boolean) {
-    if (typeof output !== "string") return false;
+    if (typeof output !== "string") return undefined;
     try {
       const r = JSON.parse(output);
-      if (r.protocolVersion !== 2 || (r.documentId !== undefined && r.documentId !== h.documentId)) return false;
-      if (r.ok === false) return typeof r.error?.code === "string";
-      if (r.ok !== true || r.documentId !== h.documentId || r.result?.op !== h.op || !isRevision(r.revision)) return false;
+      if (r.protocolVersion !== 2 || (r.documentId !== undefined && r.documentId !== h.documentId)) return undefined;
+      if (r.ok === false) return typeof r.error?.code === "string"?r:undefined;
+      if (r.ok !== true || r.documentId !== h.documentId || r.result?.op !== h.op || !isRevision(r.revision)) return undefined;
       const expected = h.expectedRevision ?? 0;
-      if (h.op === "open" && r.revision !== 0) return false;
+      if (h.op === "open" && r.revision !== 0) return undefined;
       // The staged incarnation restores the revision from Rust, not from the caller.
       if (!opensDocument(h.op) && r.revision !== expected &&
-          (!executesCommand(h.op) || r.revision !== expected + 1)) return false;
-      if ((h.op==="accept_dxf" || h.op === "planar_srf" || h.op === "bake_blueprint_exact" || h.op === "copy_bodies_translated") && r.revision !== expected + 1) return false;
+          (!executesCommand(h.op) || r.revision !== expected + 1)) return undefined;
+      if ((h.op==="accept_dxf" || h.op === "planar_srf" || h.op === "bake_blueprint_exact" || h.op === "copy_bodies_translated") && r.revision !== expected + 1) return undefined;
       if (executesCommand(h.op) && (r.result.reply?.base_revision !== expected ||
-          r.result.reply?.revision !== r.revision)) return false;
-      if(h.surface&&!matchesSurfacePreparationV2(h.surface,r.result.command))return false;
+          r.result.reply?.revision !== r.revision)) return undefined;
+      if(h.surface&&!matchesSurfacePreparationV2(h.surface,r.result.command))return undefined;
       if (h.op === "checkpoint" && (typeof r.result.archive !== "string" || r.result.archive.length === 0))
-        return false;
+        return undefined;
       if (h.op === "close") {
         live.delete(h.documentId);
         // The underlying incarnation cannot be reused after closing.
         quarantined.add(h.documentId);
       } else if (!passive) live.set(h.documentId, r.revision);
-      return true;
-    } catch { return false; }
+      return r;
+    } catch { return undefined; }
   }
 
   function warmup(): Promise<void> {
@@ -205,7 +206,9 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
             settle(fault("staleRevision"));
             return;
           }
-          if (accept(output, h, passive)) settle({ kind: "reply", output: output as string });
+          const parsed=accept(output,h,passive);
+          if (parsed!==undefined) settle(h.op==="read"||h.op==="checkpoint"
+            ?retainKernelSessionReplyV2(output as string,parsed):{kind:"reply",output:output as string});
           else settle(fault("invalidReply", uncertain));
         },
         unavailable: () => settle(fault("kernelUnavailable", uncertain)),
@@ -229,7 +232,9 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       const result=await (options.invokeTomoAiApply??invoke<unknown>)("tomoai_desktop_apply",{id,source}) as {state?:string;id?:string;documentId?:string;nativeRevision?:number;kernelReply?:unknown};
       const raw=JSON.stringify(result.kernelReply);
       if(result.id!==id||result.state!=="completed"||result.documentId!==documentId||result.nativeRevision!==revision+1||
-        (result.kernelReply as {revision?:number})?.revision!==revision+1||!accept(raw,{documentId,op:"execute",expectedRevision:revision},false)){quarantined.add(documentId);return fault("invalidReply",true);}
+        (result.kernelReply as {revision?:number})?.revision!==revision+1){quarantined.add(documentId);return fault("invalidReply",true);}
+      const parsed=accept(raw,{documentId,op:"execute",expectedRevision:revision},false);
+      if(parsed===undefined){quarantined.add(documentId);return fault("invalidReply",true);}
       return {kind:"reply",output:raw};
     }catch{quarantined.add(documentId);return fault("kernelUnavailable",true);}
     finally{busy.delete(documentId);}

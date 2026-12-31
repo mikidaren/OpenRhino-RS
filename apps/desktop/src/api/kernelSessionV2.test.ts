@@ -1,3 +1,4 @@
+import {readKernelSessionReplyV2} from "./kernelSessionReplyV2";
 import { describe, expect, it, vi } from "vitest";
 import { createKernelSessionV2Client } from "./kernelSessionV2";
 
@@ -20,6 +21,22 @@ function web() {
 }
 
 describe("v2 client", () => {
+  it("hands the already-correlated parsed read to consumers without parsing the same payload again",async()=>{
+    const output=JSON.stringify({protocolVersion:2,ok:true,documentId:"one",revision:0,result:{op:"read",views:[]}});
+    const invokeNative=vi.fn().mockResolvedValueOnce(reply("one","open",0)).mockResolvedValueOnce(output);
+    const client=createKernelSessionV2Client({native:true,invokeNative});
+    await client.send(raw("one","open"));
+    const parse=vi.spyOn(JSON,"parse");
+    try{
+      const response=await client.send(raw("one","read",0));
+      if(response.kind!=="reply")throw Error("no read");
+      const a=readKernelSessionReplyV2(response),b=readKernelSessionReplyV2(response);
+      expect(a).toBe(b);
+      expect(a.result.views).toEqual([]);
+      expect(response.output).toBe(output);
+      expect(parse.mock.calls.filter(([text])=>text===output)).toHaveLength(1);
+    }finally{parse.mockRestore();}
+  });
   it("uses the registered desktop endpoint and returns the original bytes", async () => {
     const input = raw("one", "open"), output = reply("one", "open", 0) + "  ";
     const invokeNative = vi.fn().mockResolvedValue(output), makeWorker = vi.fn();
