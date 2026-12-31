@@ -3585,6 +3585,42 @@ function buildGraphFromRoot(
     if (panelDomain) {
       params.start = fv(panelDomain.start);
       params.end = fv(panelDomain.end);
+    } else if (kind === "list.range" && hasRangeDomain && !domainWires.length) {
+      const domain = domainParam(obj, "domain");
+      const tree = domain && ghPersistentData(domain.element);
+      // GHX encodes the same interval as an A/B item instead of the binary
+      // decoder's comma-separated datum; do not concatenate its endpoints.
+      if (tree && !ghDataHasMultipleValues(tree)) {
+        const leaves = ghArchiveEntries(tree).filter(branch => ghArchiveLabel(branch) === "branch")
+          .flatMap(ghArchiveEntries).filter(leaf => ghArchiveLabel(leaf) === "item");
+        const data = leaves.flatMap(ghArchiveEntries).filter(item => ghArchiveLabel(item) === "interval");
+        const interval = data.length === 1 ? data[0] : undefined;
+        const endpoint = (axis: string) => interval?.children.find(child => child.tag.toLowerCase() === axis);
+        const a = endpoint("a"), b = endpoint("b");
+        const start = a && ghSingleNumber(textContent(a)), end = b && ghSingleNumber(textContent(b));
+        if (start !== undefined && end !== undefined) {
+          params.start = fv(start);
+          params.end = fv(end);
+          const mode = obj.lookup.get("tomo3drangeliteralsteps");
+          const stepsParam = domainParam(obj, "steps");
+          if ((mode === "Int" || mode === "Float") && !sourceRows.length && stepsParam && interval &&
+              getAttrCI(interval, ["type_code", "type", "typecode"]) === "60") {
+            const stepsTree = ghPersistentData(stepsParam.element);
+            const branches = stepsTree && ghArchiveEntries(stepsTree).filter(item => ghArchiveLabel(item) === "branch");
+            const leaves = stepsTree && branches?.length === 1 && !ghDataHasMultipleValues(stepsTree)
+              ? ghArchiveEntries(branches[0]).filter(item => ghArchiveLabel(item) === "item") : [];
+            const [datum, ...extra] = leaves.length === 1 ? ghArchiveEntries(leaves[0]) : [];
+            if (datum && !extra.length && !datum.children.length && ghArchiveLabel(datum) === "number" &&
+                getAttrCI(datum, ["type_code", "type", "typecode"]) === "3") {
+              const steps = ghSingleNumber(textContent(datum));
+              if (steps !== undefined && Number.isInteger(steps) && steps > 0 && steps <= 2147483647) {
+                params.count = mode === "Float" ? fv(steps) : iv(steps);
+                params.count_is_steps = bv(true);
+              }
+            }
+          }
+        }
+      }
     } else if (kind === "math.construct_domain") {
       for (const pin of ["start", "end"] as const) {
         const param = domainParam(obj, pin);

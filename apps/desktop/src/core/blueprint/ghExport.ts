@@ -76,7 +76,7 @@ const DOMAIN_PORTS = new Map<string, StockPorts>([
   }],
   ["list.domain_range", {
     inputs: [["domain", "Domain", "D"], ["steps", "Steps", "N"]],
-    outputs: [["values", "Range", "R"]],
+    outputs: [["values", "Range", "R", 1]],
   }],
 ]);
 
@@ -438,16 +438,58 @@ function stockPersistent(value: PinValue | undefined, pointItem: "vector" | "Coo
     `</chunk></chunks></chunk>`;
 }
 
+// The importer archives this inactive value separately from the live Domain
+// wire. Replay a single stock interval without changing the active graph.
+function storedRangeDomain(value: PinValue | undefined): PinValue | undefined {
+  if (value?.kind !== "String") return;
+  interface ArchiveNode {
+    tag?: string;
+    attrs?: { name?: string; type?: string; type_code?: string };
+    text?: string;
+    children: ArchiveNode[];
+  }
+  const name = (item: ArchiveNode) => item.tag === "chunk" ? item.attrs?.name : item.tag;
+  const entries = (item: ArchiveNode) => item.children.flatMap(child =>
+    child.tag === "items" || child.tag === "chunks" ? child.children : [child]);
+  try {
+    const archive: ArchiveNode = JSON.parse(value.value);
+    if (name(archive) !== "PersistentData") return;
+    const branches = entries(archive).filter(child => name(child) === "Branch");
+    if (branches.length !== 1) return;
+    const leaves = entries(branches[0]).filter(child => name(child) === "Item" &&
+      (child.tag === "chunk" || !child.attrs?.name));
+    if (leaves.length !== 1) return;
+    const fields = entries(leaves[0]);
+    if (fields.length !== 1) return;
+    const interval = fields[0];
+    if (interval.attrs?.name !== "Interval" || (interval.attrs.type ?? interval.attrs.type_code) !== "60") return;
+    const parts = interval.children.length
+      ? ["A", "B"].map(axis => interval.children.find(child => child.tag === axis)?.text ?? "")
+      : interval.text?.split(",");
+    if (parts?.length !== 2 || parts.some(part => !part.trim())) return;
+    const [start, end] = parts.map(Number);
+    if (Number.isFinite(start) && Number.isFinite(end)) return { kind: "Interval", value: { start, end } };
+  } catch {
+    // Old or unrelated metadata is not a replacement for live geometry.
+  }
+}
+
 function buildStockPort(
   node: NodeInstance, direction: "input" | "output", [pin, name, nickname, access]: StockPort,
   index: number, sources: readonly string[], fallback?: PinValue, loftMode?: LoftMode,
 ): string {
   const fixed = (node.kind === "curve.circle" && pin === "normal") || (node.kind === "solid.pipe" && pin === "caps");
-  const value = fixed ? fallback : node.params[pin] ?? fallback;
+  const range = node.kind === "list.domain_range";
+  const storedDomain = range && pin === "domain" && direction === "input" && sources.length
+    ? storedRangeDomain(node.params.gh_range_domain_persistent) : undefined;
+  const value = fixed ? fallback : node.params[pin] ?? storedDomain ?? fallback;
   const arithmetic = isBinaryArithmetic(node.kind);
   const floatPort = (node.kind === "list.series" && pin !== "count") || arithmetic || node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
     (pin === "radius" && (node.kind === "curve.circle" || node.kind === "solid.pipe"));
-  const numeric = floatPort && value?.kind === "Int" ? { kind: "Float" as const, value: value.value } : value;
+  const numeric = floatPort && value?.kind === "Int" ? { kind: "Float" as const, value: value.value }
+    : range && pin === "steps" && value?.kind === "Float" &&
+      !Object.is(value.value, -0) && Number.isInteger(value.value) && value.value >= -2147483648 && value.value <= 2147483647
+      ? { kind: "Int" as const, value: value.value } : value;
   const options = loftMode !== undefined && pin === "options" ? loftOptions(loftMode) : "";
   const defaults = direction === "input"
     ? options || stockPersistent(numeric, pin === "normal" ? "vector" : "Coordinate", arithmetic) : "";
@@ -488,6 +530,41 @@ function lowerLiteralDomains(graph: BlueprintGraph): BlueprintGraph {
     links.push({ id, from_node: id, from_pin: "domain", to_node: node.id, to_pin: "domain" });
   }
   return helpers.length ? { ...graph, nodes: [...graph.nodes, ...helpers], wires: [...graph.wires, ...links] } : graph;
+}
+
+// A stock Range with a literal Domain reopens as list.range. A positive
+// literal Steps value carries a marker to distinguish it from legacy Count.
+function lowerLiteralStepRanges(graph: BlueprintGraph, literalKinds: Map<string, "Int" | "Float">): BlueprintGraph {
+  const liveSteps = new Map<string, boolean>();
+  for (const wire of graph.wires) {
+    liveSteps.set(wire.to_node, wire.to_pin === "count" && !liveSteps.has(wire.to_node));
+  }
+  const endpoint = (value: PinValue | undefined, fallback: number) =>
+    value?.kind === "Int" && Number.isFinite(value.value) ? value.value : pinNumber(value, fallback, "Float");
+  const lowered = new Set<string>();
+  const nodes = graph.nodes.map(node => {
+    const mode = node.params.count_is_steps;
+    if (node.kind !== "list.range" || mode?.kind !== "Bool" || !mode.value || liveSteps.get(node.id) === false) return node;
+    const steps = node.params.count ?? { kind: "Int" as const, value: 5 };
+    if (!liveSteps.has(node.id)) {
+      // A stock Steps datum is a positive signed Int32. Never round an
+      // unsupported literal or mistake zero Steps for a one-sample Count.
+      if ((steps.kind !== "Int" && steps.kind !== "Float") || !Number.isInteger(steps.value) ||
+          steps.value <= 0 || steps.value > 2147483647) return node;
+      literalKinds.set(node.id, steps.kind);
+    }
+    const start = endpoint(node.params.start, 0);
+    const end = endpoint(node.params.end, 10);
+    lowered.add(node.id);
+    return { ...node, kind: "list.domain_range", params: {
+      domain: { kind: "Interval" as const, value: { start, end } },
+      steps,
+    } };
+  });
+  return lowered.size ? {
+    ...graph, nodes, wires: graph.wires.map(wire => lowered.has(wire.to_node) && wire.to_pin === "count"
+      ? { ...wire, to_pin: "steps" } : wire),
+  } : graph;
 }
 
 const SECTION_PINS = ["list_a", "list_b", ...Array.from({ length: 12 }, (_, i) => `c${i}`)];
@@ -626,9 +703,10 @@ function buildGeometryLiteralItems(node: NodeInstance): string[] {
 
 function buildNodeChunk(
   node: NodeInstance, index: number, wires: BlueprintGraph["wires"], sourceGuid: (wire: BlueprintGraph["wires"][number]) => string,
-  point: PointExport | undefined, loftMode: LoftMode | undefined,
+  point: PointExport | undefined, loftMode: LoftMode | undefined, literalStepsKind?: "Int" | "Float",
 ): string {
   const literals = buildGeometryLiteralItems(node);
+  if (literalStepsKind) literals.push(stringItem("TOMO3D_RangeLiteralSteps", literalStepsKind));
   if (loftMode !== undefined) {
     // TOMO3D readback preserves the exact parameterization and display settings.
     literals.push(boolItem("chord_length", loftMode === 0));
@@ -719,7 +797,8 @@ export function exportBlueprintToGhx(
   // Keep the legacy GUID seed for unnamed graphs across the display-name change.
   const documentName = options.title || graph.name;
   const title = documentName || "tomo3d_blueprint";
-  const lofts = lowerStockLofts(lowerLiteralDomains(graph));
+  const literalStepsKinds = new Map<string, "Int" | "Float">();
+  const lofts = lowerStockLofts(lowerLiteralStepRanges(lowerLiteralDomains(graph), literalStepsKinds));
   graph = lofts.graph;
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
   const pointInputs = new Map<string, Set<string>>();
@@ -743,7 +822,7 @@ export function exportBlueprintToGhx(
     return paramGuid(wire.id, "out");
   };
   const nodeChunks = graph.nodes.map((node, index) =>
-    buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id)));
+    buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id), literalStepsKinds.get(node.id)));
   const mappedCount = graph.nodes.filter(node =>
     lofts.modes.has(node.id) || (TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined && !points.get(node.id)?.unresolved)).length;
 
