@@ -240,6 +240,13 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
     }
   }
 
+  function showVisualLineHud(distance:number,kind:"extension"|"hover",language:"en"|"zh-CN",units:MeasurementUnit="m"){
+    const label=language==="zh-CN"
+      ? (kind==="extension"?"延长线":"推断参考线")
+      : (kind==="extension"?"Extension":"Inferred line");
+    host.showHud({label:`${label} · ${formatMeasurement(distance,1,units)}`});
+  }
+
   function registerSmartPointLocal(
     point: [number, number, number],
     kind?: SmartPoint["kind"],
@@ -436,5 +443,5 @@ export function createViewportSmartTrack(host: ViewportSmartTrackHost) {
       gridAdjusted: core.gridAdjusted || (gridGuideMoved ? true : undefined) };
   }
 
-  return { guide, registerHovered, removePoint, noteCandidate, alignElevation, showElevatorHud, clearCandidate, clearTracking, clearPoints, resetGrid, hideHud };
+  return { guide, registerHovered, removePoint, noteCandidate, alignElevation, showElevatorHud, showVisualLineHud, clearCandidate, clearTracking, clearPoints, resetGrid, hideHud };
 }

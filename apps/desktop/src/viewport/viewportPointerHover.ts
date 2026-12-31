@@ -104,6 +104,11 @@ export function createPointerHover(
     const axis = axisForKey(e), hold = wantsSketchInferenceShift(e), reference = wantsSketchReferenceKey(e);
     const canvas = rendererRef.current?.domElement;
     const session = sessionRef.current;
+    if(e.key==="Shift"&&interactionProfileRef.current==="rhino"&&canvas&&document.activeElement===canvas&&session&&axisCursor&&!downInfoRef.current&&pointerOwner.mode==="idle"){
+      const pane=paneAtClient(axisCursor.x,axisCursor.y);
+      if(pane)hoverAt(axisCursor.x,axisCursor.y,pane,true,wrap.getBoundingClientRect(),false);
+      return;
+    }
     const cycle=e.key==="Alt"&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.defaultPrevented&&!e.isComposing;
     if ((axis === null && !hold && !reference && !cycle) || !canvas || e.target !== canvas || document.activeElement !== canvas ||
         interactionProfileRef.current !== "sketchup" || !session || !canLockAxis(session) ||
@@ -183,7 +188,10 @@ export function createPointerHover(
     if (sessionRef.current === lock.session) refreshAxisCursor(lock.session,refresh);
   }
   const onAxisKeyUp = (e: KeyboardEvent) => {
-    if (e.key === "Shift" && !e.shiftKey) releasePencilShift(!downInfoRef.current);
+    if (e.key === "Shift" && !e.shiftKey) {
+      if(interactionProfileRef.current==="rhino"&&axisCursor){axisCursor.shift=false;refreshRhinoPoint();}
+      else releasePencilShift(!downInfoRef.current);
+    }
   };
   function refreshRhinoPoint() {
     const cursor=axisCursor, pane=cursor&&paneAtClient(cursor.x,cursor.y);
