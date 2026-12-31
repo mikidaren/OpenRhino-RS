@@ -19,7 +19,7 @@ use std::path::Path;
 
 use crate::catalog::node_catalog;
 use crate::graph::{BlueprintGraph, NodeInstance, Wire};
-use crate::types::{NodeSpec, PinValue};
+use crate::types::{NodeSpec, PinValue, TreeBranch};
 
 /// Node kind used for Grasshopper components with no TOMO3D mapping.
 /// The original Grasshopper name and nickname are preserved in the
@@ -29,6 +29,7 @@ const STOCK_EXPRESSION_GUID: &str = "9df5e896-552d-4c8c-b9ca-4fc147ffa022";
 const STOCK_EVALUATE_GUID: &str = "cc2b626f-6eff-4d08-9829-2877560693f4";
 const SCALAR_EXPRESSION_KIND: &str = "math.expression_scalar";
 const STOCK_NUMBER_GUID: &str = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
+const STOCK_TEXT_GUID: &str = "3ede854e-c753-40eb-84cb-b48008f14fd4";
 const STOCK_PANEL_GUID: &str = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
 const STOCK_SERIES_GUID: &str = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const STOCK_RANGE_GUID: &str = "9445ca40-cc73-4861-a455-146308676855";
@@ -1319,6 +1320,124 @@ fn number_values(tree: &Chunk) -> Option<Vec<f64>> {
     }).collect()
 }
 
+fn number_archive_leaf(item: &Chunk) -> Option<f64> {
+    if !item.name.eq_ignore_ascii_case("Item") || !item.children.is_empty() { return None; }
+    let [leaf] = item.items.as_slice() else { return None; };
+    if !leaf.name.eq_ignore_ascii_case("number") || !leaf.children.is_empty()
+        || leaf.type_code.is_some_and(|t| t != 6) { return None; }
+    parse_float_text(&leaf.text).filter(|value| value.is_finite())
+}
+
+fn indexed_number_chunks(children: &[Chunk]) -> Option<Vec<&Chunk>> {
+    let mut rows: Vec<_> = children.iter().collect();
+    if rows.iter().any(|row| row.index.is_some()) {
+        rows.sort_by_key(|row| row.index);
+        if rows.iter().enumerate().any(|(i, row)| row.index != i32::try_from(i).ok()) { return None; }
+    }
+    Some(rows)
+}
+
+fn number_branch_fields(chunk: &Chunk, allowed: &[&str]) -> bool {
+    let mut names = HashSet::new();
+    chunk.items.iter().all(|item| {
+        allowed.iter().any(|k| item.name.eq_ignore_ascii_case(k))
+            && names.insert(item.name.to_ascii_lowercase())
+    }) && chunk.direct_item("Count").is_none_or(|item| {
+        item.children.is_empty() && item.text.trim().parse::<usize>().ok() == Some(chunk.children.len())
+    })
+}
+
+fn number_tree_projection(source: &str) -> Option<HashMap<Vec<i32>, (usize, Vec<i32>)>> {
+    let rows: Vec<Vec<Vec<i32>>> = serde_json::from_str(source).ok()?;
+    let mut projected = HashMap::new();
+    let mut authored = HashSet::new();
+    for (order, row) in rows.into_iter().enumerate() {
+        let mut row = row.into_iter();
+        let stock = row.next()?;
+        let path = row.next().unwrap_or_else(|| stock.clone());
+        if row.next().is_some() || stock.is_empty() || stock.iter().any(|&index| index < 0)
+            || !authored.insert(path.clone()) || projected.insert(stock, (order, path)).is_some() {
+            return None;
+        }
+    }
+    Some(projected)
+}
+
+// Keep the native GH Number parser's tree shape separate from scalar inputs.
+// Marker 1 names an optional zero-segment branch by index; marker 2 maps
+// valid outward stock addresses back to their authored address and order.
+fn number_tree(tree: &Chunk, marker: Option<&str>) -> Option<Vec<TreeBranch<f64>>> {
+    let count = tree.children.len();
+    let (empty_index, projection) = match marker {
+        None if count < 2 => return None,
+        None | Some("1") => (None, None),
+        Some(marker) => {
+            if let Some(encoded) = marker.strip_prefix("2:") {
+                let projection = number_tree_projection(encoded)?;
+                if projection.len() != count { return None; }
+                (None, Some(projection))
+            } else {
+                let text = marker.strip_prefix("1:")?;
+                let index = text.parse::<usize>().ok()?;
+                if text != index.to_string() || index >= count { return None; }
+                (Some(index), None)
+            }
+        }
+    };
+    if !number_branch_fields(tree, &["Count"]) { return None; }
+    let mut stock_paths = HashSet::new();
+    let mut ordered = vec![None; count];
+    for (i, branch) in indexed_number_chunks(&tree.children)?.into_iter().enumerate() {
+        if !branch.name.eq_ignore_ascii_case("Branch") || !number_branch_fields(branch, &["Path", "Count"]) {
+            return None;
+        }
+        let field = branch.direct_item("Path")?;
+        if !field.children.is_empty() { return None; }
+        let stock: Vec<i32> = field.text.trim().strip_prefix('{')?.strip_suffix('}')?.split(';')
+            .map(|index| {
+                let digits = index.strip_prefix('-').unwrap_or(index);
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) { return None; }
+                index.parse().ok()
+            }).collect::<Option<_>>()?;
+        if !stock_paths.insert(stock.clone()) { return None; }
+        let (order, path) = if let Some(projection) = &projection {
+            projection.get(&stock)?.clone()
+        } else if empty_index == Some(i) {
+            if stock.len() != 1 { return None; }
+            (i, Vec::new())
+        } else { (i, stock) };
+        let items = indexed_number_chunks(&branch.children)?.into_iter()
+            .map(number_archive_leaf).collect::<Option<_>>()?;
+        ordered[order] = Some(TreeBranch { path, items });
+    }
+    ordered.into_iter().collect()
+}
+
+fn number_tree_markers(raw: &RawObject) -> impl Iterator<Item = &str> {
+    raw.container_items.iter().filter(|(name, _)| normalize_key(name) == "tomo3dnumbertree")
+        .map(|(_, value)| value.as_str())
+}
+
+fn number_literal_is_unmodified(raw: &RawObject) -> bool {
+    !raw.has_live_source
+        && !raw.inputs.iter().any(|input| !input.source_records.is_empty()
+            || input.declared_sources.is_some_and(|n| n > 0))
+        && !raw.container_items.iter().any(|(key, value)| {
+            match normalize_key(key).as_str() {
+                "datamapping" | "mapping" => !matches!(normalize_key(value).as_str(), "" | "0" | "none"),
+                "expression" => !value.trim().is_empty(),
+                "reverse" | "simplify" | "flatten" | "graft" => parse_bool_text(value) == Some(true),
+                _ => false,
+            }
+        })
+}
+
+fn standalone_number_values(tree: &Chunk) -> Option<Vec<f64>> {
+    let [branch] = tree.children.as_slice() else { return None; };
+    if !branch.children.iter().all(|item| number_archive_leaf(item).is_some()) { return None; }
+    number_values(tree)
+}
+
 // Retain shape and values for unsupported/multi-branch archives, not just
 // the first scalar. The structure mirrors the desktop importer's archive.
 fn chunk_archive(c: &Chunk) -> serde_json::Value {
@@ -1685,7 +1804,7 @@ fn stock_divide_scalar(param: &Chunk) -> Option<Result<String, &'static str>> {
     }
 }
 
-fn extract_params(obj: &Chunk, side: &str, stock_divide: bool, panel_input: bool) -> Vec<RawParam> {
+fn extract_params(obj: &Chunk, side: &str, stock_divide: bool, standalone_input: bool) -> Vec<RawParam> {
     let mut parts: Vec<&Chunk> = Vec::new();
     if let Some(container) = find_chunk(obj, side) {
         parts.extend(container.children.iter().filter(|child| matches!(
@@ -1699,8 +1818,8 @@ fn extract_params(obj: &Chunk, side: &str, stock_divide: bool, panel_input: bool
             .find(|c| c.name.eq_ignore_ascii_case("ParameterData"))
             .unwrap_or(container);
         parts.extend(params.children.iter().filter(|c| names.iter().any(|n| c.name.eq_ignore_ascii_case(n))));
-        if panel_input && parts.is_empty() && container.direct_item("Source").is_some() {
-            // Stock Panel's implicit port lives directly on Container.
+        if standalone_input && parts.is_empty() && container.direct_item("Source").is_some() {
+            // Stock Number and Panel's implicit source lives on Container.
             parts.push(container);
         }
     }
@@ -1888,7 +2007,7 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         .map(|i| (i.name.clone(), i.text.clone()))
         .collect();
     let stock_divide = stock_divide_guid(&guid);
-    let stock_panel = same_guid(&guid, STOCK_PANEL_GUID);
+    let standalone_input = same_guid(&guid, STOCK_PANEL_GUID) || same_guid(&guid, STOCK_NUMBER_GUID);
     let expression_original = is_gh_expression(&guid).then(|| chunk_archive(obj));
     RawObject {
         index,
@@ -1901,7 +2020,7 @@ fn extract_raw_object(obj: &Chunk, index: usize) -> RawObject {
         guid,
         instance_guid,
         pivot: extract_pivot(obj, index),
-        inputs: extract_params(obj, "Inputs", stock_divide, stock_panel),
+        inputs: extract_params(obj, "Inputs", stock_divide, standalone_input),
         outputs: extract_params(obj, "Outputs", false, false),
         slider,
         panel_text,
@@ -2319,6 +2438,7 @@ struct BuiltNode {
     node_id: String,
     kind: String,
     mapped: bool,
+    number_tree: Option<Vec<TreeBranch<f64>>>,
 }
 
 fn snake_key(name: &str) -> String {
@@ -2378,9 +2498,18 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
         let is_panel = norm == "panel" || norm.contains("ghpanel");
 
         let number = same_guid(&raw.guid, STOCK_NUMBER_GUID);
-        let literal = if number && !raw.has_live_source {
-            raw.persistent.as_ref().and_then(number_values)
-        } else { None };
+        let (tree, literal) = if number && number_literal_is_unmodified(&raw) {
+            let mut markers = number_tree_markers(&raw);
+            let marker = markers.next().map(str::trim);
+            // Identical records have one interpretation. Keep all records
+            // as provenance, and don't choose between conflicting versions.
+            let tree = if markers.all(|other| Some(other.trim()) == marker) && catalog.contains_key("input.float_tree") {
+                raw.persistent.as_ref().and_then(|data| number_tree(data, marker))
+            } else { None };
+            let literal = if marker.is_none() { raw.persistent.as_ref().and_then(standalone_number_values) }
+                else { None };
+            (tree, literal)
+        } else { (None, None) };
         let panel = if same_guid(&raw.guid, STOCK_PANEL_GUID) && !raw.has_live_source && raw.persistent.is_none() {
             raw.panel_text.as_deref()
         } else { None };
@@ -2391,6 +2520,8 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
             } else {
                 (FALLBACK_KIND.to_string(), false)
             }
+        } else if tree.is_some() {
+            ("input.float_tree".to_string(), true)
         } else if let Some(values) = &literal {
             let kind = if values.len() == 1 { "input.float_literal" } else { "input.float_list" };
             (kind.to_string(), true)
@@ -2472,6 +2603,7 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
             node_id,
             kind,
             mapped,
+            number_tree: tree,
         });
     }
 
@@ -2763,6 +2895,9 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
         let blocked = unresolved_stock_inputs.contains(&i);
         let label = node.raw.label_for(node.mapped && !blocked);
         let mut params = built_params(&node.kind, &node.raw);
+        if let Some(branches) = &node.number_tree {
+            params.insert("values".into(), PinValue::FloatTree(branches.clone()));
+        }
         let kind = if blocked {
             params.insert("gh_unresolved_live_input".into(), PinValue::String(node.kind.clone()));
             if node.raw.expression_original.is_some() { "gh.unmapped".to_string() }
@@ -2948,9 +3083,13 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
         }
     }
     if same_guid(&raw.guid, STOCK_NUMBER_GUID) {
+        let markers: Vec<_> = number_tree_markers(raw).collect();
+        if !markers.is_empty() {
+            params.insert("gh_number_tree_markers".into(), PinValue::String(serde_json::json!(markers).to_string()));
+        }
         if let Some(tree) = &raw.persistent {
             params.insert("gh_number_persistent".into(), PinValue::String(chunk_archive(tree).to_string()));
-            if let Some(values) = number_values(tree) {
+            if let Some(values) = standalone_number_values(tree) {
                 match kind {
                     "input.float_literal" if values.len() == 1 => {
                         params.insert("value".into(), PinValue::Float(values[0]));
@@ -2959,6 +3098,11 @@ fn built_params(kind: &str, raw: &RawObject) -> HashMap<String, PinValue> {
                     _ => {}
                 }
             }
+        }
+    }
+    if kind == FALLBACK_KIND && same_guid(&raw.guid, STOCK_TEXT_GUID) {
+        if let Some(tree) = &raw.persistent {
+            params.insert("gh_persistent_original".into(), PinValue::String(chunk_archive(tree).to_string()));
         }
     }
     if same_guid(&raw.guid, STOCK_PANEL_GUID) {
@@ -3383,10 +3527,116 @@ mod tests {
         let node = node_by_kind(&single, "input.float_list");
         assert_eq!(node.params["values"], PinValue::FloatList(vec![8.0, 0.0, -2.5]));
         let multi = parse_ghx_str(&one(&format!("{branch}<chunk name=\"Branch\" index=\"1\"><item name=\"Path\">{{9}}</item></chunk>"))).unwrap();
-        let node = node_by_kind(&multi, FALLBACK_KIND);
-        assert!(!node.params.contains_key("values"));
+        let node = node_by_kind(&multi, "input.float_tree");
+        assert_eq!(node.params["values"], PinValue::FloatTree(vec![
+            TreeBranch { path: vec![7, 2], items: vec![8.0, 0.0, -2.5] },
+            TreeBranch { path: vec![9], items: vec![] },
+        ]));
         let PinValue::String(json) = &node.params["gh_number_persistent"] else { panic!("expected archive text"); };
         assert!(json.contains("{7;2}") && json.contains("{9}"));
+    }
+
+    fn number_tree_ghx(marker: &str, branches: &str) -> String {
+        ghx_with(&format!(r#"<chunk name="Object">
+          <item name="GUID">{STOCK_NUMBER_GUID}</item><chunk name="Container">
+          <item name="Name">Number</item><item name="InstanceGuid">{ADD_GUID}</item>
+          {marker}<chunk name="PersistentData">{branches}</chunk></chunk></chunk>"#))
+    }
+
+    #[test]
+    fn native_number_tree_marker_restores_v2_order_and_reads_v1() {
+        let marker = |value: &str| format!(r#"<item name="TOMO3D_NumberTree">{value}</item>"#);
+        let branches = r#"<chunk name="Branch" index="2"><item name="Path">{7}</item>
+            <chunk name="Item" index="0"><item name="number" type_code="6">-2</item></chunk>
+            <chunk name="Item" index="1"><item name="number" type_code="6">0</item></chunk>
+            <chunk name="Item" index="2"><item name="number" type_code="6">0</item></chunk></chunk>
+          <chunk name="Branch" index="0"><item name="Path">{1}</item></chunk>
+          <chunk name="Branch" index="1"><item name="Path">{2}</item></chunk>"#;
+        let fixtures = [
+            ("2:[[[7],[-2147483648,-7,0]],[[2],[]],[[1]]]", branches, vec![
+                TreeBranch { path: vec![i32::MIN,-7,0], items: vec![-2.,0.,0.] },
+                TreeBranch { path: vec![], items: vec![] },
+                TreeBranch { path: vec![1], items: vec![] },
+            ]),
+            ("2:[[[7]],[[2]],[[1]]]", branches, vec![
+                TreeBranch { path: vec![7], items: vec![-2.,0.,0.] },
+                TreeBranch { path: vec![2], items: vec![] },
+                TreeBranch { path: vec![1], items: vec![] },
+            ]),
+            ("2:[]", r#"<item name="Count">0</item>"#, vec![]),
+            ("1", r#"<item name="Count">0</item>"#, vec![]),
+            ("1:0", r#"<chunk name="Branch" index="0"><item name="Path">{9}</item></chunk>"#,
+                vec![TreeBranch { path: vec![], items: vec![] }]),
+        ];
+        for (text, archive, expected) in fixtures {
+            let report = parse_ghx_str(&number_tree_ghx(&marker(text), archive)).unwrap();
+            let node = node_by_kind(&report, "input.float_tree");
+            assert_eq!(node.params["values"], PinValue::FloatTree(expected));
+            assert!(node.params.contains_key("gh_number_persistent"));
+        }
+        let text = "2:[[[9],[]]]";
+        let archive = r#"<chunk name="Branch" index="0"><item name="Path">{9}</item></chunk>"#;
+        let report = parse_ghx_str(&number_tree_ghx(&(marker(text) + &marker(text)), archive)).unwrap();
+        let node = node_by_kind(&report, "input.float_tree");
+        assert_eq!(node.params["values"], PinValue::FloatTree(vec![TreeBranch { path: vec![], items: vec![] }]));
+        let stored: Vec<String> = serde_json::from_str(node.params["gh_number_tree_markers"].as_str().unwrap()).unwrap();
+        assert_eq!(stored, [text, text]);
+    }
+
+    #[test]
+    fn native_number_tree_does_not_coerce_invalid_markers_unknown_leaves_or_live_data() {
+        let marker = |value: &str| format!(r#"<item name="TOMO3D_NumberTree">{value}</item>"#);
+        let float = r#"<chunk name="Branch" index="0"><item name="Path">{2}</item>
+            <chunk name="Item" index="0"><item name="number" type_code="6">-3</item></chunk></chunk>"#;
+        let float2 = format!(r#"{float}<chunk name="Branch" index="1"><item name="Path">{{5}}</item></chunk>"#);
+        let text_leaf = float.replace(r#"type_code="6""#, r#"type_code="10""#);
+        for (data, branches) in [
+            (marker("3:[[2]]"), float),
+            (marker("2:[[[2],[-1]],[[2],[-9]]]"), &float2),
+            (marker("2:[[[2],[]],[[5],[]]]"), &float2),
+            (marker("2:[[[2],[]],[[6],[-9]]]"), &float2),
+            (marker("1:9"), float),
+            (marker("2:[[[2]]]") + &marker("1"), float),
+            (marker("2:[[[2]]]"), &text_leaf),
+            ("".to_string(), &text_leaf),
+            (marker("2:[[[2]]]") + r#"<item name="Flatten">true</item>"#, float),
+            (marker("2:[[[2]]]") + r#"<item name="SourceCount">1</item>"#, float),
+        ] {
+            let report = parse_ghx_str(&number_tree_ghx(&data, branches)).unwrap();
+            let fallback = node_by_kind(&report, FALLBACK_KIND);
+            assert!(fallback.params.contains_key("gh_number_persistent"));
+            assert!(!fallback.params.contains_key("values"));
+            assert!(!fallback.params.contains_key("value"));
+        }
+        let competing = ["2:[[[2]]]", "1"];
+        let report = parse_ghx_str(&number_tree_ghx(&(marker(competing[0]) + &marker(competing[1])), float)).unwrap();
+        let fallback = node_by_kind(&report, FALLBACK_KIND);
+        let saved: Vec<String> = serde_json::from_str(fallback.params["gh_number_tree_markers"].as_str().unwrap()).unwrap();
+        assert_eq!(saved, competing);
+        let with_live = number_tree_ghx(&marker("2:[[[2]]]"), float).replace("</Archive>",
+            &format!(r#"<Wire From="{SLIDER_GUID}" To="{ADD_GUID}" SourceIndex="0" TargetIndex="0"/></Archive>"#));
+        let report = parse_ghx_str(&with_live).unwrap();
+        let fallback = node_by_kind(&report, FALLBACK_KIND);
+        assert!(fallback.params["gh_external_source_ports"].as_str().unwrap().contains(SLIDER_GUID));
+        assert!(!fallback.params.contains_key("values"));
+    }
+
+    #[test]
+    fn native_text_stays_opaque_and_keeps_type10_and_null_leaves() {
+        let archive = ghx_with(&format!(r#"<chunk name="Object"><item name="GUID">{STOCK_TEXT_GUID}</item>
+          <chunk name="Container"><item name="Name">Text</item><item name="InstanceGuid">{ADD_GUID}</item>
+          <chunk name="PersistentData"><chunk name="Branch" index="0"><item name="Path">{{0}}</item>
+          <chunk name="Item" index="0"><item name="null_string" type_code="1">true</item>
+            <item name="string" type_code="10"></item></chunk>
+          <chunk name="Item" index="1"><item name="null_string" type_code="1">false</item>
+            <item name="string" type_code="10">0</item></chunk></chunk></chunk></chunk></chunk>"#));
+        let report = parse_ghx_str(&archive).unwrap();
+        let fallback = node_by_kind(&report, FALLBACK_KIND);
+        let archive: serde_json::Value = serde_json::from_str(fallback.params["gh_persistent_original"].as_str().unwrap()).unwrap();
+        assert_eq!(archive["children"][0]["children"][1]["children"][0]["text"], "true");
+        assert_eq!(archive["children"][0]["children"][1]["children"][1]["attrs"]["type"], "10");
+        assert_eq!(archive["children"][0]["children"][2]["children"][1]["text"], "0");
+        assert!(!fallback.params.contains_key("values"));
     }
 
     #[test]
