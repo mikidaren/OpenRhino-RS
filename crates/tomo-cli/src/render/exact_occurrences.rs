@@ -1,6 +1,6 @@
 //! Read-only display of bounded translation-only native block occurrences. No BRep edits.
 use super::{DEFAULT_ASSEMBLY_BATCH_BODIES, MAX_RENDER_ASSEMBLY_BODIES};
-use super::{DisplayBody, ExactRaster, ExactRasterOptions, bad, pixels, stream};
+use super::{Diffuse, DisplayBody, ExactRaster, ExactRasterOptions, bad, pixels, stream};
 use crate::scene::CliResult;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -148,16 +148,18 @@ pub(crate) fn render_document_assembly_with_batch_limit(
     let objects: BTreeMap<_, _> = g.objects.iter().map(|o| (&o.id, o)).collect();
     let defs: BTreeMap<_, _> = g.definitions.iter().map(|d| (&d.id, d)).collect();
     let materials: BTreeMap<_, _> = g.materials.iter().map(|m| (&m.id, m)).collect();
-    let color=|p:&tomo_nurbs::brep::v2::session::session_document::DocumentEffectivePropertiesV2|->CliResult<Option<[u8;3]>>{
+    let color=|p:&tomo_nurbs::brep::v2::session::session_document::DocumentEffectivePropertiesV2|->CliResult<Option<Diffuse>>{
         let Some(id)=&p.material else{return Ok(None);};let m=materials.get(id).ok_or_else(||bad("missing effective document material"))?;
-        if m.diffuse[3]!=0||m.transparency!=0.||m.plugin_id.is_some()||m.render_material_id.is_some()||m.use_texture_alpha{return Err(bad("document assembly supports opaque native diffuse RGB materials only"));}
-        Ok(Some([m.diffuse[0],m.diffuse[1],m.diffuse[2]]))
+        if m.plugin_id.is_some()||m.render_material_id.is_some()||m.use_texture_alpha{return Err(bad("document assembly supports native diffuse materials without external render or texture alpha"));}
+        // Match the native viewport: explicit material transparency is the
+        // authored opacity source, not an opaque fallback.
+        Ok(Some(Diffuse{rgb:[m.diffuse[0],m.diffuse[1],m.diffuse[2]],opacity:1.-m.transparency}))
     };
-    let mut appearance_cache = BTreeMap::<Vec<AppearanceKey>, (bool, Option<[u8; 3]>)>::new();
+    let mut appearance_cache = BTreeMap::<Vec<AppearanceKey>, (bool, Option<Diffuse>)>::new();
     let mut appearance = |object: &DocumentIdV2,
                           path: &[DocumentIdV2],
                           signature: Vec<AppearanceKey>|
-     -> CliResult<(bool, Option<[u8; 3]>)> {
+     -> CliResult<(bool, Option<Diffuse>)> {
         if let Some(&receipt) = appearance_cache.get(&signature) {
             return Ok(receipt);
         }

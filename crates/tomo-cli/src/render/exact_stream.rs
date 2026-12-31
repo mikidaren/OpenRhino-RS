@@ -215,6 +215,7 @@ fn render_rows_with_rail_limit(
     frame.resize(n, o.background.rgb());
     let mut depth = reserve(n)?;
     depth.resize(n, f64::NEG_INFINITY);
+    let mut translucent = Vec::new();
     let (mut triangles, mut rails, mut visits) = (0_usize, 0_usize, 0_u64);
     // The common architectural case avoids a third native pass using a
     // bounded rail-only cache. If it would exceed the working-set limit
@@ -226,7 +227,7 @@ fn render_rows_with_rail_limit(
         rails += d.rails.len();
         work_into(&panels, &d, &mut visits, MAX_ASSEMBLY_PIXEL_VISITS)?;
         for view in &panels {
-            paint_surfaces(&d, view, o, &mut frame, &mut depth)?;
+            paint_surfaces(&d, view, o, &mut frame, &mut depth, &mut translucent)?;
         }
         if let Some(cache) = rail_cache.as_mut() {
             if cache.len() + d.rails.len() > max_cached_rails {
@@ -239,6 +240,7 @@ fn render_rows_with_rail_limit(
             }
         }
     }
+    composite_translucent(&mut translucent, &mut frame, &mut depth);
     let mut passes = if o.view == ExactView::Ground { 3 } else { 2 };
     let cached_rails = rail_cache.is_some();
     if o.style == ExactStyle::Edges {
@@ -344,23 +346,108 @@ mod tests {
     }
 
     #[test]
+    fn transparent_native_bodies_compose_across_partitions() {
+        let body = box_at("native", Vec3::zero());
+        let rows = [
+            DisplayBody {
+                body: &body,
+                translation: Vec3::new(0., 0., 0.),
+                color: Some(Diffuse {
+                    rgb: [220, 60, 30],
+                    opacity: 1.,
+                }),
+            },
+            DisplayBody {
+                body: &body,
+                translation: Vec3::new(0.2, 0.1, 2.5),
+                color: Some(Diffuse {
+                    rgb: [40, 160, 230],
+                    opacity: 0.34,
+                }),
+            },
+            DisplayBody {
+                body: &body,
+                translation: Vec3::new(0.6, 0., 5.),
+                color: Some(Diffuse {
+                    rgb: [100, 220, 120],
+                    opacity: 0.5,
+                }),
+            },
+        ];
+        let o = opts(ExactView::Top, ExactStyle::Shaded);
+        let n = pixels(o).unwrap();
+        let one = render_rows(&rows, o, n, 3).unwrap();
+        let streamed = render_rows(&rows, o, n, 1).unwrap();
+        assert_eq!(one.png, streamed.png);
+        let opaque = rows.map(|mut row| {
+            row.color.as_mut().unwrap().opacity = 1.;
+            row
+        });
+        assert_ne!(one.png, render_rows(&opaque, o, n, 1).unwrap().png);
+    }
+
+    #[test]
+    fn translucent_fragments_obey_opaque_depth_and_do_not_double_seams() {
+        let far = Fragment {
+            pixel: 0,
+            z: 1.,
+            body: 0,
+            rgb: [255, 255, 255],
+            opacity: 0.5,
+        };
+        let middle = Fragment {
+            pixel: 0,
+            z: 3.,
+            body: 1,
+            rgb: [255, 0, 0],
+            opacity: 0.5,
+        };
+        let front = Fragment {
+            pixel: 0,
+            z: 4.,
+            body: 2,
+            rgb: [0, 255, 0],
+            opacity: 0.5,
+        };
+        for mut fragments in [
+            vec![front, far, middle, middle],
+            vec![middle, middle, far, front],
+        ] {
+            let mut frame = [[0, 0, 255]];
+            let mut depth = [2.];
+            composite_translucent(&mut fragments, &mut frame, &mut depth);
+            assert_eq!(frame, [[64, 128, 64]]);
+            assert_eq!(depth, [4.]);
+        }
+    }
+
+    #[test]
     fn bounded_rail_cache_fallback_keeps_every_real_occurrence_and_depth() {
         let definition = box_at("shared", Vec3::new(0., 0., 0.));
         let rows = [
             DisplayBody {
                 body: &definition,
                 translation: Vec3::new(2., 0., 0.),
-                color: Some([201, 12, 40]),
+                color: Some(Diffuse {
+                    rgb: [201, 12, 40],
+                    opacity: 1.,
+                }),
             },
             DisplayBody {
                 body: &definition,
                 translation: Vec3::new(2.5, -1., 0.5),
-                color: Some([13, 190, 70]),
+                color: Some(Diffuse {
+                    rgb: [13, 190, 70],
+                    opacity: 1.,
+                }),
             },
             DisplayBody {
                 body: &definition,
                 translation: Vec3::new(-5., 3., 0.5),
-                color: Some([20, 30, 210]),
+                color: Some(Diffuse {
+                    rgb: [20, 30, 210],
+                    opacity: 1.,
+                }),
             },
         ];
         let o = opts(ExactView::Quad, ExactStyle::Edges);
