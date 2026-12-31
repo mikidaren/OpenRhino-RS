@@ -1,0 +1,140 @@
+{
+  "officialCommit": "a07b1d5cd9cc0f923d88aee51a00712a0a8fb047",
+  "deploymentRun": 53023405347,
+  "wasm": {
+    "path": "prism_bg-CMqp6JLO.wasm",
+    "bytes": 19956890,
+    "sha256": "f5fdcbc147dfbb5857da14c7c8eebbcb48bdf835352fff124b843c854c3ac290"
+  },
+  "evaluationWorker": {
+    "path": "evaluation.worker-BIplwWza.js",
+    "sha256": "c1ca25d77c71330ee0e71e781d59b63795603ad1796c52e064692e0c15051b09"
+  },
+  "transport": "Actual officially deployed Pages assets; shared immutable cache and same-origin hashed lazy resources; Linux headless Chromium SwiftShader, not hardware SLA",
+  "proofSha256": "bf330e07e8b99110333e2759d8146cd91e3d3c1790773b7d79acf1312b21d863",
+  "rawLogSha256": "06d370d4dfd9596e5169135dcce03f62e3d9aaa61eb2718f5c18023b446f20e1",
+  "assetManifestSha256": "e98db830c7e90dbcf71d2ab6162b882b01dc3b43eae89e7157b93cc2d3ed78d5",
+  "actualProcessExitCode": 0,
+  "results": [
+    {
+      "kind": "solid.fillet_edges_exact",
+      "catalog": 328,
+      "wire_clicks": 5,
+      "original_edges": 12,
+      "original_faces": 6,
+      "selected_ids": [
+        "e10",
+        "e11",
+        "e8",
+        "e9"
+      ],
+      "highlight_pixels_on": 2583,
+      "hidden": 2145,
+      "restored": 2583,
+      "actual_render_scene": {
+        "overlay": true,
+        "lines": 1,
+        "faces": 0,
+        "points": 0,
+        "colors": [
+          3069299
+        ]
+      },
+      "meshes": 1,
+      "preview_cad_writes": 0,
+      "writes": [
+        {
+          "op": "bake_blueprint_exact",
+          "command": null,
+          "revision": 1
+        },
+        {
+          "op": "execute",
+          "command": "undo",
+          "revision": 2
+        }
+      ],
+      "undo_empty": true,
+      "chinese_help": true
+    },
+    {
+      "kind": "solid.chamfer_edges_exact",
+      "catalog": 328,
+      "wire_clicks": 5,
+      "original_edges": 12,
+      "original_faces": 6,
+      "selected_ids": [
+        "e10",
+        "e11",
+        "e8",
+        "e9"
+      ],
+      "highlight_pixels_on": 2583,
+      "hidden": 2145,
+      "restored": 2583,
+      "actual_render_scene": {
+        "overlay": true,
+        "lines": 1,
+        "faces": 0,
+        "points": 0,
+        "colors": [
+          3069299
+        ]
+      },
+      "meshes": 1,
+      "preview_cad_writes": 0,
+      "writes": [
+        {
+          "op": "bake_blueprint_exact",
+          "command": null,
+          "revision": 1
+        },
+        {
+          "op": "execute",
+          "command": "undo",
+          "revision": 2
+        }
+      ],
+      "undo_empty": true,
+      "chinese_help": true
+    },
+    {
+      "kind": "solid.shell_openings_exact",
+      "catalog": 328,
+      "wire_clicks": 5,
+      "original_edges": 12,
+      "original_faces": 6,
+      "selected_ids": [
+        "f1"
+      ],
+      "highlight_pixels_on": 11714,
+      "hidden": 2247,
+      "restored": 11714,
+      "actual_render_scene": {
+        "overlay": true,
+        "lines": 0,
+        "faces": 1,
+        "points": 0,
+        "colors": [
+          3069299
+        ]
+      },
+      "meshes": 1,
+      "preview_cad_writes": 0,
+      "writes": [
+        {
+          "op": "bake_blueprint_exact",
+          "command": null,
+          "revision": 1
+        },
+        {
+          "op": "execute",
+          "command": "undo",
+          "revision": 2
+        }
+      ],
+      "undo_empty": true,
+      "chinese_help": true
+    }
+  ]
+}
