@@ -13,6 +13,8 @@ mod native_arrays;
 mod native_topology;
 #[path = "brep_v2_native_curve.rs"]
 mod native_curve;
+#[path = "brep_v2_native_curve_edit.rs"]
+mod native_curve_edit;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};

@@ -76,10 +76,16 @@ fn apply(curve:Curve3D, transform:BatchTransformV2)->Result<Curve3D>{
     }
 }
 
-fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,path:&mut HashSet<String>)->Result<Option<NativeCurves>>{
+pub(super) fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,path:&mut HashSet<String>)->Result<Option<NativeCurves>>{
     let Some(n)=r.engine.node_clone(node) else{return Ok(None)};
     if visual_preview::curve_output(&n.kind,port) {
         return Ok(Some(NativeCurves{curves:vec![visual_preview::curve(r,&n)?],matched:false}));
+    }
+    if port == "curve" && super::native_curve_edit::kind(&n.kind) {
+        if path.len()>=32||!path.insert(node.into()){return Err(bad(node,"cyclic or over-budget native curve edit graph"));}
+        let result=super::native_curve_edit::resolve(r,&n,path).map(Some);
+        path.remove(node);
+        return result;
     }
     if port!="geometry"||!transform_node(&n.kind){return Ok(None);}
     if path.len()>=32||!path.insert(node.into()){return Err(bad(node,"cyclic or over-budget curve transform graph"));}
