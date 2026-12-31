@@ -397,6 +397,7 @@ fn required_sources(command: &KernelCommandV2, change: &KernelChangeV2) -> Vec<E
             ExactReplacementV2::Join { sources, .. }
             | ExactReplacementV2::CloseCurve { sources, .. }
             | ExactReplacementV2::FilletCorners { sources, .. }
+            | ExactReplacementV2::ExplodeObjects { sources, .. }
             | ExactReplacementV2::ExplodeCurves { sources, .. } => sources.clone(),
         },
         _ => vec![],

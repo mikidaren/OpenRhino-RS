@@ -76,7 +76,7 @@ const uv=(p:XYZ,frame:KernelDisplayPlacementV2):[number,number]=>{
   return [dot(frame.x_axis),dot(frame.y_axis)];
 };
 const prompt=(d:Draft)=>d.step==="first"?
-  ({Join:"Select curves or surfaces to join; Enter confirms.",Explode:"Select curves to explode into segments; press Enter.",Split:"Select objects to split; press Enter before picking cutters.",Trim:"Select cutters; press Enter.",Extend:"Click one boundary, or window-select boundaries and press Enter.",Offset:"Select the curve to offset."})[d.name]:
+  ({Join:"Select curves or surfaces to join; Enter confirms.",Explode:"Select curves or polysurfaces to explode; press Enter.",Split:"Select objects to split; press Enter before picking cutters.",Trim:"Select cutters; press Enter.",Extend:"Click one boundary, or window-select boundaries and press Enter.",Offset:"Select the curve to offset."})[d.name]:
   d.step==="second"?({Split:"Select cutting objects, or type Point; Enter splits and keeps all pieces.",Trim:"Click pieces to remove; U undoes the last pick, Enter applies the edit.",Extend:"Click near the end of the curve to extend to the boundary:",Join:"",Explode:"",Offset:""})[d.name]:
   d.step==="points"?"Pick or enter split coordinates; U removes the last point, Enter confirms.":d.step==="distance"?"Enter a positive offset distance or choose ThroughPoint.":d.cap?"Click to accept the capped offset preview.":"Click the offset side.";
 const EPS=1e-9;
@@ -127,7 +127,7 @@ function buildOffsetGuide(s:Draft,cache:KernelCurveRenderCacheV2|undefined,point
   };
 }
 const same=(a:ExactAuthoringLeaseV2|undefined,b:ExactAuthoringLeaseV2)=>a?.documentId===b.documentId&&a.revision===b.revision;
-const fits=(d:Draft,h:EditHit)=>d.step==="first"?(d.name==="Split"?h.kind!=="point":d.name==="Join"?h.kind!=="point":h.kind==="curve"):
+const fits=(d:Draft,h:EditHit)=>d.step==="first"?(d.name==="Split"?h.kind!=="point":d.name==="Join"||d.name==="Explode"?h.kind!=="point":h.kind==="curve"):
   d.name==="Split"||h.kind==="curve";
 const finite=(p:XYZ)=>[p.x,p.y,p.z].every(Number.isFinite);
 const stageCap=(s:Draft)=>s.name==="Offset"?1:s.name==="Split"&&s.step==="second"?64-s.points.length:64;
@@ -325,7 +325,7 @@ export function createOrderedExactEditV2(p:Ports){
     if(s.name!=="Join"&&s.name!=="Explode")return;
     const sources=s.first.map(h=>h.id);
     s.selectionEdit=s.name==="Explode"&&sources.length?{type:"replace_exact",edit:{
-      operation:"explode_curves",sources,output_prefix:s.prefix}}:s.name==="Join"&&sources.length>=2?{type:"replace_exact",edit:{
+      operation:s.first.some(h=>h.kind==="body")?"explode_objects":"explode_curves",sources,output_prefix:s.prefix}}:s.name==="Join"&&sources.length>=2?{type:"replace_exact",edit:{
       operation:"join",sources,chart:s.frame,result:s.prefix,closed:false}}:undefined;
     if(!s.selectionEdit){selectionPreview.clear();return;}
     selectionPreview.show(s.lease,s.selectionEdit,s.first.map(h=>h.kind==="body"?"body":"curve"),()=>live(s)&&!s.busy);
@@ -415,7 +415,7 @@ export function createOrderedExactEditV2(p:Ports){
         return;
       }
       cancel(false);
-      if(s.name==="Explode"&&r.kind==="unchanged")p.report("info","Explode: no selected curve has separate segments.");
+      if(s.name==="Explode"&&r.kind==="unchanged")p.report("info","Explode: no selected object has separate segments or faces.");
       else p.report(r.kind==="published"?"result":"error",r.kind==="published"?s.name+": exact edit committed. One Undo restores the sources.":
         s.name+": "+(r.message??r.code??r.kind)+". Edit not confirmed.");
     }catch{if(d===s){cancel(false);p.report("error",s.name+": edit not confirmed.");}}
@@ -576,7 +576,7 @@ export function createOrderedExactEditV2(p:Ports){
       if(typeof options==="string"){p.report("error","Offset: "+options);return true;}
       Object.assign(s,options);
     }
-    d=s;p.setPicking?.(true);const selection=p.selected(),pre=name==="Explode"?selection.filter(h=>h.kind==="curve"):selection;
+    d=s;p.setPicking?.(true);const selection=p.selected(),pre=name==="Explode"?selection.filter(h=>h.kind!=="point"):selection;
     if(pre.length>stageCap(s)){p.report("error",name+": preselection exceeds this step’s "+stageCap(s)+"-object limit. Select again.");return true;}
     if(pre.length&&pre.every(h=>h.owns()&&fits(s,h))){
       s.first=[...pre];
@@ -593,7 +593,7 @@ export function createOrderedExactEditV2(p:Ports){
     if(s.step==="second"&&s.name!=="Split"){
       p.report("info",s.name+": click the curve at the intended side, not a group or marquee.");return true;
     }
-    if(s.name==="Explode")group=group.filter(h=>h.kind==="curve");
+    if(s.name==="Explode")group=group.filter(h=>h.kind!=="point");
     if(group.some(h=>!fits(s,h)||!h.owns())||(s.name==="Offset"&&group.length!==1)){
       p.report("info",s.name+": this selection includes an incompatible or unavailable object. No inputs added.");return true;
     }

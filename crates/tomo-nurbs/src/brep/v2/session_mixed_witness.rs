@@ -142,7 +142,7 @@ impl MixedOperation {
                 edit: ExactReplacementV2::FilletCorners { sources, .. },
             } => sources.len().saturating_mul(256),
             Self::Replacement {
-                edit: ExactReplacementV2::CloseCurve { sources, .. } | ExactReplacementV2::ExplodeCurves { sources, .. },
+                edit: ExactReplacementV2::CloseCurve { sources, .. } | ExactReplacementV2::ExplodeCurves { sources, .. } | ExactReplacementV2::ExplodeObjects { sources, .. },
             } => sources.len().saturating_mul(4096),
             Self::Replacement {
                 edit: ExactReplacementV2::WireCut { targets, .. },
@@ -190,6 +190,7 @@ impl MixedWitness {
                 edit: ExactReplacementV2::CloseCurve { .. }
                     | ExactReplacementV2::SplitBatch { .. }
                     | ExactReplacementV2::ExplodeCurves { .. }
+                    | ExactReplacementV2::ExplodeObjects { .. }
                     | ExactReplacementV2::FilletCorners { .. }
                     | ExactReplacementV2::Join { .. }
             })

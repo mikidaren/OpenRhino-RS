@@ -39,6 +39,11 @@ pub enum ExactReplacementV2 {
         sources: Vec<EntityIdV2>,
         output_prefix: String,
     },
+    ExplodeObjects {
+        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        sources: Vec<EntityIdV2>,
+        output_prefix: String,
+    },
     ExplodeCurves {
         #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
         sources: Vec<EntityIdV2>,
@@ -130,6 +135,8 @@ impl KernelSessionV2 {
                 self.prepare_architect_curve_replacement(sources, output_prefix, Some((chart, radius))),
             ExactReplacementV2::CloseCurve { sources, output_prefix } =>
                 self.prepare_architect_curve_replacement(sources, output_prefix, None),
+            ExactReplacementV2::ExplodeObjects { sources, output_prefix } =>
+                self.prepare_explode_objects(sources, output_prefix, true, true),
             ExactReplacementV2::ExplodeCurves { sources, output_prefix } =>
                 self.prepare_explode_curves(sources, output_prefix, true),
             ExactReplacementV2::WireCut { wire, targets, direction, depth, both_sides, keep_all, output_prefix } =>
@@ -355,6 +362,10 @@ impl KernelSessionV2 {
     pub(super) fn prepare_explode_curves(
         &self, sources: Vec<EntityIdV2>, prefix: String, rational: bool,
     ) -> Result<Option<EntityEdit>> {
+        self.prepare_explode_objects(sources, prefix, rational, false)
+    }
+
+    fn prepare_explode_objects(&self, sources: Vec<EntityIdV2>, prefix: String, rational: bool, include_bodies: bool) -> Result<Option<EntityEdit>> {
         if sources.is_empty() || !distinct(&sources) {
             return Err(invalid("Explode requires distinct sources"));
         }
@@ -364,6 +375,18 @@ impl KernelSessionV2 {
         // Cold replay charges both inserted segments and each retired source.
         let mut records_left = MAX_IMPORT_BATCH_BODIES;
         for (i, source) in sources.into_iter().enumerate() {
+            if include_bodies {
+                if let Some(KernelEntityV2::Body { body }) = self.entity(&source) {
+                    if body.faces.len()<=1 { continue; }
+                    records_left = records_left.checked_sub(1+body.faces.len()).ok_or_else(||invalid("Explode exceeds native history batch capacity"))?;
+                    let sheets = body.faces.iter().enumerate().map(|(j,face)| {
+                        let extracted=super::super::edit_subobject::extract_face(body,&face.id,BodyId(format!("{prefix}:{i}:{j}")),Vec3::zero(),GEOMETRY_TOLERANCE)?;
+                        Ok(KernelEntityV2::Body {body:extracted})
+                    }).collect::<Result<Vec<_>>>()?;
+                    changed.push(source.clone());parts.push((vec![source],sheets,vec![]));
+                    continue;
+                }
+            }
             let Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) = self.entity(&source) else {
                 if self.entity(&source).is_none() { return Err(KernelSessionErrorV2::MissingEntity(source)); }
                 continue; // A line, conic, point or body is not a polyline.
@@ -394,7 +417,7 @@ impl KernelSessionV2 {
         }
         if parts.is_empty() { return Ok(None); }
         self.check_exact_edit_access(&changed)?;
-        self.finish_replacement_parts_with_limit(parts, MAX_IMPORT_BATCH_BODIES)
+        self.finish_replacement_parts_with_policy(parts, MAX_IMPORT_BATCH_BODIES, false, include_bodies)
     }
 
     pub(super) fn check_exact_edit_access(&self, ids: &[EntityIdV2]) -> Result<()> {
@@ -433,15 +456,15 @@ impl KernelSessionV2 {
         self.finish_replacement_parts_with_limit(parts, 256)
     }
     pub(super) fn finish_replacement_parts_with_limit(&self, parts: Vec<Part>, output_limit: usize) -> Result<Option<EntityEdit>> {
-        self.finish_replacement_parts_with_policy(parts,output_limit,false)
+        self.finish_replacement_parts_with_policy(parts,output_limit,false,false)
     }
     /// A single merged surface takes the first picked root's properties and
     /// replaces the inputs in every owning group. Other replacement commands
     /// keep their existing strict metadata compatibility contract.
     pub(super) fn finish_surface_merge_replacement(&self,sources:&[EntityIdV2],output:KernelEntityV2,object_ids:Vec<DocumentIdV2>)->Result<Option<EntityEdit>> {
-        self.finish_replacement_parts_with_policy(vec![(sources.to_vec(),vec![output],object_ids)],1,true)
+        self.finish_replacement_parts_with_policy(vec![(sources.to_vec(),vec![output],object_ids)],1,true,false)
     }
-    fn finish_replacement_parts_with_policy(&self,parts:Vec<Part>,output_limit:usize,prefer_selected_metadata:bool)->Result<Option<EntityEdit>> {
+    fn finish_replacement_parts_with_policy(&self,parts:Vec<Part>,output_limit:usize,prefer_selected_metadata:bool, preserve_split_face_materials:bool)->Result<Option<EntityEdit>> {
         let mut graph = self.document_graph().cloned();
         let mut records = Vec::new();
         let mut ids = BTreeSet::new();
@@ -458,6 +481,7 @@ impl KernelSessionV2 {
                 return Err(invalid("invalid replacement arity"));
             }
             let out_ids = outputs.iter().map(KernelEntityV2::id).collect::<Vec<_>>();
+            let output_faces = if preserve_split_face_materials {outputs.iter().map(|e|e.body().map(|b|b.faces.iter().map(|f|f.id.0.clone()).collect::<BTreeSet<_>>()).unwrap_or_default()).collect::<Vec<_>>()}else{Vec::new()};
             let inserts = self.prepare_entity_batch(outputs.into_iter())?;
             for id in src.iter().chain(&out_ids) {
                 if !ids.insert(id.clone()) {
@@ -551,8 +575,15 @@ impl KernelSessionV2 {
                 row.id = uuid.clone();
                 row.geometry = DocumentGeometryV2::SessionEntity { id: entity_id };
                 g.objects.push(row);
+                if preserve_split_face_materials {
+                    for material in &mut g.materials {
+                        let transferred=material.face_bindings.iter().filter(|(owner,face)|retired.contains(owner)&&output_faces[i].contains(face)).map(|(_,face)|(uuid.clone(),face.clone())).collect::<Vec<_>>();
+                        material.face_bindings.extend(transferred);
+                    }
+                }
                 new_ids.push(uuid);
             }
+            if preserve_split_face_materials { for material in &mut g.materials {material.face_bindings.retain(|(owner,_)|!retired.contains(owner));} }
             g.objects.retain(|r| !retired.contains(&r.id));
             for group in &mut g.groups {
                 if let Some(idx) = group.members.iter().position(|id| retired.contains(id)) {

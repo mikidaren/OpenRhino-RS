@@ -55,9 +55,9 @@ export function useExactOrganizationV2(p:Ports){
       p.report("result",name+(result.kind==="published"?": exact document updated.":": already in that state."));
     }else p.report("error",name+": "+(result.kind==="rejected"?(result.message??result.code):"native edit was not confirmed."));
   }
-  async function run(parsed:ParsedCommand,ownsAiSession?:()=>boolean):Promise<boolean>{
+  async function run(parsed:ParsedCommand,ownsAiSession?:()=>boolean,explodeCurves?:()=>void):Promise<boolean>{
     const n=parsed.spec.name;
-    if(!isExactOrganizationNameV2(n))return false;
+    if(!isExactOrganizationNameV2(n)&&n!=="Explode")return false;
     const start=frame();
     if(!start||parsed.inMacro||ownsAiSession||p.sessionState()){
       p.report("info",n+": finish the active command and use a standalone Rhino exact document. No state changed.");
@@ -67,7 +67,42 @@ export function useExactOrganizationV2(p:Ports){
       p.report("info","Cut: the native session has no lossless mixed-object clipboard paste. Use Delete for removal with Undo. Neither geometry nor clipboard changed.");
       return true;
     }
-    if(n==="BlockManager"||n==="SelBlockInstance"||n==="ExplodeBlock"){
+    if(n==="Explode"||n==="ExplodeBlock"){
+      const selected=p.selection()??[];
+      const graph=start.view.documentGraph;
+      const apply=async()=>{
+        const ids=p.selection()??[];
+        if(n==="Explode"&&explodeCurves&&!hasExplodableOrganization()){explodeCurves();return;}
+        const done=await runExactDocumentEditV2(p,start.view,ids,[],ctx=>{
+          const grouped=prepareExactGroupEditV2("Ungroup",ctx.graph,ctx.objectIds);
+          if(n==="Explode"&&grouped.kind==="ready")return {edit:grouped.edit};
+          const root=ctx.graph.instances.find(i=>i.id===ctx.objectIds[0]&&i.owner.kind==="model"&&i.mode==="normal");
+          if(ctx.objectIds.length!==1||!root)return {error:"Select one editable block occurrence or complete group."};
+          const definition=ctx.graph.definitions.find(d=>d.id===root.definition);
+          if(!definition)return {error:"Block definition is missing."};
+          const outputs=definition.members.map(member=>{
+            const object=ctx.graph.objects.find(o=>o.id===member&&o.owner.kind==="definition"&&o.owner.id===definition.id);
+            const nested=ctx.graph.instances.find(i=>i.id===member&&i.owner.kind==="definition"&&i.owner.id===definition.id);
+            return object||nested?{source_member:member,object_id:crypto.randomUUID(),entity_id:object?crypto.randomUUID():null}:undefined;
+          });
+          if(!outputs.length||outputs.some(o=>!o))return {error:"A direct block member is missing; no geometry changed."};
+          return {edit:{kind:"block",edit:{operation:"explode_level",root:root.id,outputs}}};
+        },"forbid");
+        report(n,done);
+      };
+      if(!p.selectionAllowed()||p.hasSubSelection()){p.report("info",n+": select whole editable objects first.");return true;}
+      if(selected.length)await apply();
+      else {
+        if(graph?.status!=="ready"){p.report("info",n+": open an authored native document first.");return true;}
+        const mode:InteractiveSessionState={commandName:n,stepIndex:0,options:{__selecting:"Yes"},selectedTargetIds:[],pickedPoints:[],
+          prompt:n+": select objects to explode, then press Enter.",pickConstraint:{kind:"cplane"},canFinishWithEnter:true,
+          exactTransformPostSelect:()=>p.view()===start.view&&p.selectionAllowed()&&p.sessionState()===mode,
+          exactDocumentFinish(){if(p.view()!==start.view||!p.selectionAllowed()||p.sessionState()!==mode||!p.selection()?.length)return;p.present(null);void apply();}};
+        p.present(mode);
+      }
+      return true;
+    }
+    if(n==="BlockManager"||n==="SelBlockInstance"){
       const graph=start.view.documentGraph;
       if(graph?.status!=="ready"){p.report("info",n+": open an authored native document first.");return true;}
       if(n==="BlockManager"){
@@ -96,7 +131,6 @@ export function useExactOrganizationV2(p:Ports){
         p.report("info",`SelBlockInstance: ${count} visible unlocked block instance(s) in exact document${count?": "+visible.map(i=>i.name).join(", "):"."}`);
         return true;
       }
-      p.report("info","ExplodeBlock: the native exact session does not support exploding block instances yet. Use BlockEdit to edit definition geometry.");
       return true;
     }
     if(n==="Block"||n==="Insert"||n==="BlockEdit"){
@@ -215,7 +249,14 @@ export function useExactOrganizationV2(p:Ports){
     }else acceptProperties();
     return true;
   }
-  return {run,startBlockEdit:(picked:ExactBlockOccurrencePickV2)=>{if(viewportInteractionProfile()==="sketchup"){
+  const hasExplodableOrganization=()=>{
+    const view=p.view(),ids=p.selection()??[],graph=view?.documentGraph;
+    if(graph?.status!=="ready")return false;
+    if(!ids.length)return graph.instances.some(i=>i.owner.kind==="model")||graph.groups.length>0;
+    const objects=ids.map(id=>graph.objects.find(o=>o.owner.kind==="model"&&o.entityId===id)?.id??id);
+    return ids.some(id=>graph.instances.some(i=>i.id===id&&i.owner.kind==="model"))||prepareExactGroupEditV2("Ungroup",graph,objects).kind==="ready";
+  };
+  return {run,hasExplodableOrganization,startBlockEdit:(picked:ExactBlockOccurrencePickV2)=>{if(viewportInteractionProfile()==="sketchup"){
       p.startPencil(picked.instanceId);
     }else block.start("BlockEdit",undefined,picked);
     return true;}};

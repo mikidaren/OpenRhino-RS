@@ -97,3 +97,25 @@ it("routes LayIso and LayUniso to authored layer edits, preserving prior hidden 
  await a.run("LayUniso");
  expect(a.execute).toHaveBeenNthCalledWith(2,{documentId:"doc",revision:11},{type:"document_edit",edit:{kind:"layer",edit:[{kind:"set_visibility",id:"S",visible:true}]}});
 });
+
+it("routes ordinary Explode before and after selection to direct block or group edits",async()=>{
+ const a=fixture(), graph=a.view.documentGraph!;
+ if(graph.status!=="ready")throw Error("graph");
+ const base=graph.objects[0], member={...base,id:"member",owner:{kind:"definition" as const,id:"def"},mode:"definition_member" as const};
+ const mat=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]] as const;
+ const root={id:"root",name:"root",owner:{kind:"model" as const},mode:"normal" as const,layer:"L",material:null,material_source:"layer" as const,definition:"def",native_transform:mat,metre_transform:mat};
+ const nested={...root,id:"nested",owner:{kind:"definition" as const,id:"def"},mode:"definition_member" as const,definition:"child"};
+ const def={id:"def",name:"def",description:"",url:"",url_tag:"",units:4,metres_per_unit:1,custom_unit_name:"",members:["member","nested"]};
+ a.view={...a.view,documentGraph:{...graph,objects:[...graph.objects,member],instances:[root,nested],definitions:[def,{...def,id:"child",members:[]}]}};
+ a.selected=["root"];expect(a.tool.hasExplodableOrganization()).toBe(true);
+ await a.run("Explode");
+ expect(a.execute).toHaveBeenCalledWith({documentId:"doc",revision:10},{type:"document_edit",edit:{kind:"block",edit:{operation:"explode_level",root:"root",outputs:[
+    {source_member:"member",object_id:expect.any(String),entity_id:expect.any(String)},
+    {source_member:"nested",object_id:expect.any(String),entity_id:null}
+ ]}}});
+ a.selected=[];await a.run("Explode");expect(a.session?.options.__selecting).toBe("Yes");
+ a.selected=["root"];a.session?.exactDocumentFinish?.();await vi.waitFor(()=>expect(a.execute).toHaveBeenCalledTimes(2));
+ a.view={...a.view,documentGraph:{...graph,groups:[{id:"g",name:"Group",members:["obj-normal","obj-hidden"]}]}};
+ a.selected=["normal","hidden"];expect(a.tool.hasExplodableOrganization()).toBe(true);await a.run("Explode");
+ expect(a.execute).toHaveBeenLastCalledWith({documentId:"doc",revision:10},{type:"document_edit",edit:{kind:"group",edit:{op:"ungroup",id:"g"}}});
+});
