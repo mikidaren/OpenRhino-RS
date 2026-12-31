@@ -4,17 +4,21 @@ import { findCommandSpec, resolveCommandInput } from "../../rhino/commands";
 import { copyTranslationUsage, explicitCopyTranslation } from "../../rhino/namedTranslation";
 import { explicitScaleRotate, scaleRotateUsage } from "../../rhino/explicitScaleRotate";
 import {isExplicitExactLineV2} from "../exactLineV2";
-import {typedLineQueuesV2} from "./dispatch/typedLineQueueV2";
+import {projectSaveBarriersV2,typedLineQueuesV2} from "./dispatch/typedLineQueueV2";
 
 export type CommandOwner = () => boolean;
 
-export interface CommandLineLease { isCurrent(): boolean }
+const ordinaryProjectSave=(name:string)=>/^save(?:as|project|acopy)?$/i.test(name);
+const commandToken=(segment:string)=>segment.split(/\s+/,1)[0]!;
+
+export interface CommandLineLease { isCurrent(): boolean; sameDocument?(): boolean }
 
 /** A replacement document invalidates the line. An ordinary edit of this document does not. */
 export function beginCommandLineLease(slot: { current: { stopped: boolean } }, document: () => object): CommandLineLease {
   const generation = document();
   const intent = slot.current = { stopped: false };
-  return { isCurrent: () => !intent.stopped && slot.current === intent && document() === generation };
+  const sameDocument = () => document() === generation;
+  return { isCurrent: () => !intent.stopped && slot.current === intent && sameDocument(), sameDocument };
 }
 
 /** UI adapters read the active document at submission; no scene data or geometry engine belongs here. */
@@ -49,10 +53,14 @@ export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, 
     }
   }
   const waiting=typedLineQueuesV2.get(ports.resetLine)?.active()&&!owns?parseWorkbenchMacroV2(raw):undefined;
-  const continuation=waiting?.length===1?resolveCommandInput(waiting[0]!,ports.settings().aliases,{authority:"exactV2"}):undefined;
-  // A subsequent standalone, explicit Line can join the current FIFO. All
-  // other raw inputs revoke its existing ticket before normal dispatch.
-  if(!continuation||!isExplicitExactLineV2(continuation.spec.name,continuation.rawArgs))ports.resetLine();
+  const waitingSegment=waiting?.length===1?waiting[0]:undefined;
+  const waitingToken=waitingSegment&&commandToken(waitingSegment);
+  const continuation=waitingSegment?resolveCommandInput(waitingSegment,ports.settings().aliases,{authority:"exactV2"}):undefined;
+  const pendingSaveAdmission=waitingToken&&projectSaveBarriersV2.get(ports.resetLine)?.sameDocument()&&
+    ordinaryProjectSave(findCommandSpec(waitingToken,ports.settings().aliases)?.name??waitingToken.replace(/^[-_!]+/,""));
+  // A subsequent standalone, explicit Line can join the current FIFO.
+  // A refused additional Save is not a new command; leave queued input alone.
+  if(!pendingSaveAdmission&&(!continuation||!isExplicitExactLineV2(continuation.spec.name,continuation.rawArgs)))ports.resetLine();
   if (!raw.trim() && await ports.finishEmpty()) return;
   if (manual&&!owns&&ports.consumeToolText?.(raw)) return;
   const segments = parseWorkbenchMacroV2(raw);
@@ -61,15 +69,17 @@ export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, 
     ports.log("info", "Finish or cancel the active exact contour first.");
     return;
   }
-  const tokenOf = (segment: string) => segment.split(/\s+/, 1)[0]!;
+  let projectSave = false;
   if (segments.length === 1) {
-    const token = tokenOf(segments[0]!);
+    const token = commandToken(segments[0]!);
     const canonical = findCommandSpec(token, aliases)?.name ?? token.replace(/^[-_!]+/, "");
     // Refuse before replacing an owner's cold intent or cancelling its preview.
-    if (/^save(?:as|project|acopy)?$/i.test(canonical) && ports.refuseSave()) return;
+    projectSave = ordinaryProjectSave(canonical);
+    if (projectSave && ports.refuseSave()) return;
   }
+  if(pendingSaveAdmission)ports.resetLine();
   if (segments.some(segment => {
-    const token = tokenOf(segment);
+    const token = commandToken(segment);
     return /^[-_!]*new$/i.test(token) || findCommandSpec(token, aliases)?.name === "New";
   })) return ports.newDocument(segments);
   if (segments.length) ports.resetPrimitive();
@@ -92,10 +102,27 @@ export async function dispatchCommandLine(ports: CommandLinePorts, raw: string, 
       (!/["']/.test(raw) || segments.some(s => /^BoxBatch\b/i.test(s)))) {
     return ports.batch(raw, manual);
   }
-  const single = segments.length === 1 ? tokenOf(segments[0]!).toLowerCase() : "";
+  const single = segments.length === 1 ? commandToken(segments[0]!).toLowerCase() : "";
   if (single !== "save" && single !== "saveas") ports.cancelPreviewTools();
   if (!segments.length) {
     if (!raw.trim()) ports.repeat();
+    return;
+  }
+  if (projectSave && !owns && intent.sameDocument) {
+    const previous = projectSaveBarriersV2.get(ports.resetLine);
+    let complete!: ()=>void;
+    const issued = new Promise<void>(resolve => { complete=resolve; });
+    const settled = previous?.sameDocument()
+      ? Promise.all([previous.settled,issued]).then(()=>undefined) : issued;
+    const barrier = {sameDocument:intent.sameDocument,settled};
+    projectSaveBarriersV2.set(ports.resetLine,barrier);
+    try { await ports.issue(segments[0]!,false); }
+    finally {
+      complete();
+      void settled.then(()=>{
+        if(projectSaveBarriersV2.get(ports.resetLine)===barrier)projectSaveBarriersV2.delete(ports.resetLine);
+      });
+    }
     return;
   }
   if (inMacro) ports.log("info", `Macro: running ${segments.length} commands.`);
