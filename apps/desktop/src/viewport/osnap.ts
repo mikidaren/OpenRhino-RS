@@ -65,6 +65,8 @@ export function projectToContainer(
 export interface SnapCandidate {
   point: [number, number, number];
   kind: Exclude<OsnapKind, "Grid">;
+  /** Read-only native topology; resolve current sightline before ranking. */
+  nativeTopology?: true;
 }
 
 const recentCutoff=new WeakMap<SnapSegment[],number>();
@@ -368,6 +370,7 @@ export interface FindOsnapHitContext {
   canvasWrapEl: HTMLDivElement | null;
   paneRectForPreset?: (preset:CameraPreset,w:number,h:number)=>PaneRect;
   snapCandidates: SnapCandidate[];
+  acceptCandidate?: (candidate:SnapCandidate)=>boolean;
   /** Command-owned world points, not part of the document index. */
   transientCandidates?: readonly SnapCandidate[];
   /** Private End/Mid packed prototype. Default callers still use snapCandidates. */
@@ -628,7 +631,7 @@ export function findOsnapHit(
   const acceptDiscrete=(cand:SnapCandidate)=>{
     if (!enabled(cand.kind)) return;
     const hit=projectHit(cand.point);
-    if (hit) pushHit(cand.kind,hit);
+    if (hit && (!ctx.acceptCandidate||ctx.acceptCandidate(cand))) pushHit(cand.kind,hit);
   };
   if(ctx.experimentalPackedDiscrete)
     ctx.experimentalPackedDiscrete(pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);

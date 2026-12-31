@@ -15,6 +15,7 @@ export type KernelRenderCacheV2 = Readonly<{
   subdFlat?:boolean;
   subdCage?:Readonly<{vertexCount:number;faceCount:number;edgeCount:number}>;
   topologyVertices?: readonly Readonly<{id:string;position:Tuple}>[];
+  topologyEdgeSnaps?: readonly Readonly<{id:string;start:string;end:string;midpoint:Tuple}>[];
   placement: KernelDisplayPlacementV2;
   positions: readonly Tuple[];
   normals: readonly Tuple[];
@@ -117,6 +118,19 @@ function nativeVertices(value:unknown):KernelRenderCacheV2["topologyVertices"] {
   return Object.freeze(rows);
 }
 
+function nativeEdgeSnaps(value:unknown,vertices:KernelRenderCacheV2["topologyVertices"]):KernelRenderCacheV2["topologyEdgeSnaps"] {
+  if(!Array.isArray(value)||!vertices)return;
+  const ids=new Set<string>(),vertexIds=new Set(vertices.map(v=>v.id)),rows=[];
+  for(const row of value){
+    if(!record(row)||!identity(row.id)||ids.has(row.id)||!identity(row.start)||!identity(row.end)||
+       !vertexIds.has(row.start)||!vertexIds.has(row.end))return;
+    const midpoint=cloneTuples([row.midpoint])?.[0];
+    if(!midpoint)return;
+    ids.add(row.id);rows.push(Object.freeze({id:row.id,start:row.start,end:row.end,midpoint}));
+  }
+  return Object.freeze(rows);
+}
+
 function readyBody(bodyId: string, display: Record<string, unknown>): KernelRenderCacheV2 | undefined {
   const placement = clonePlacement(display.placement);
   const positions = cloneTuples(display.positions);
@@ -130,6 +144,7 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
       !edgeSegmentIds || edges.length !== edgeSegmentIds.length * 2) return;
   const rimQuadrants=cloneTuples(display.rimQuadrants);
   const topologyVertices=nativeVertices(display.topologyVertices);
+  const topologyEdgeSnaps=nativeEdgeSnaps(display.topologyEdgeSnaps,topologyVertices);
   let subd:Pick<KernelRenderCacheV2,"bodyClass"|"subdFlat"|"subdCage">={};
   if(display.bodyClass==="subd"){
     const cage=display.subdCage;
@@ -139,7 +154,7 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   }
   const panelFaceIds=cloneVector(display.panelFaceIds,identity);
   const insertFaceIds=cloneVector(display.insertFaceIds,identity);
-  return Object.freeze({bodyId,...subd,...(panelFaceIds?.length?{panelFaceIds}:{}),...(rimQuadrants?.length?{rimQuadrants}:{}),...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(display.openShell===true?{openShell:true}:{}),...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
+  return Object.freeze({bodyId,...subd,...(panelFaceIds?.length?{panelFaceIds}:{}),...(rimQuadrants?.length?{rimQuadrants}:{}),...(insertFaceIds?.length?{insertFaceIds}:{}),...(topologyVertices?{topologyVertices}:{}),...(topologyEdgeSnaps?{topologyEdgeSnaps}:{}), placement, positions, normals, indices, edges, triangleFaceIds, edgeSegmentIds,...(display.openShell===true?{openShell:true}:{}),...(typeof display.planarSheet==="boolean"?{planarSheet:display.planarSheet}:{})});
 }
 
 /** Validate a derived body display without inventing document authority. */

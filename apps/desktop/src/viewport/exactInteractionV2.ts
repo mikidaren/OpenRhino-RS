@@ -48,11 +48,11 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
   visible:(id:string)=>boolean, hiddenBodies:ReadonlySet<string>, hiddenCurves:ReadonlySet<string>,building?:CurveRun) {
   if(view.documentGraph?.status==="unavailable")return;
   const seen=new Set(candidates.map(c=>c.kind+":"+key(c.point)));
-  function add(kind:SnapCandidate["kind"],p:Point) {
+  function add(kind:SnapCandidate["kind"],p:Point,nativeTopology?:true) {
     const k=kind+":"+key(p);
-    if(!seen.has(k)){seen.add(k);candidates.push({kind,point:p});}
+    if(!seen.has(k)){seen.add(k);candidates.push({kind,point:p,...(nativeTopology?{nativeTopology}:{})});}
   }
-  const end=(p:Point)=>{add("End",p);add("Point",p);};
+  const end=(p:Point,nativeTopology?:true)=>{add("End",p,nativeTopology);add("Point",p,nativeTopology);};
   const mid=(a:Point,b:Point)=>add("Mid",[(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2]);
   const lineKey=(a:Point,b:Point)=>{
     const x=key(a),y=key(b);return x<y?x+"|"+y:y+"|"+x;
@@ -76,6 +76,20 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
   for(const body of view.caches){
     if(hiddenBodies.has(body.bodyId)||!visible(body.bodyId))continue;
     for(const p of body.rimQuadrants??[])add("Quad",world(p,body.placement));
+    // The native topology is the authority for discrete body snaps, not
+    // tessellation joints. Closed seams are Vertex but have no open End.
+    const nativeVerticesById=new Map((body.topologyVertices??[]).map(v=>[v.id,world(v.position,body.placement)]));
+    for(const p of nativeVerticesById.values())add("Vertex",p,true);
+    if(body.topologyEdgeSnaps){
+      for(const edge of body.topologyEdgeSnaps){
+        if(edge.start!==edge.end){
+          const a=nativeVerticesById.get(edge.start),b=nativeVerticesById.get(edge.end);
+          if(a&&b){end(a,true);end(b,true);}
+        }
+        add("Mid",world(edge.midpoint,body.placement),true);
+      }
+    }
+
     // Wire buffers are packed to f32. Use the original Rust vertex whenever
     // its packed coordinate identifies a unique point in this body.
     const vertices=new Map<string,readonly number[]|null>();
@@ -100,9 +114,9 @@ export function appendExactSnapsV2(candidates:SnapCandidate[],segments:SnapSegme
       }
       seg(a,b);
     }
-    for(const p of boundary.values())end(p);
+    if(!body.topologyEdgeSnaps)for(const p of boundary.values())end(p);
     for(const [id,{a,b,count}] of groups)if(count===1){
-      mid(a,b);
+      if(!body.topologyEdgeSnaps)mid(a,b);
       registerPencilReference(segments,JSON.stringify([body.bodyId,id]),a,b);
     }
   }
