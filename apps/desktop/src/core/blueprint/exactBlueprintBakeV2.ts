@@ -1,4 +1,4 @@
-import {exactBlueprintOutputInputPin,sameExactBlueprintOutput} from "./exactBlueprintOutputPins";
+import {exactBlueprintOutputInputPin,sameExactBlueprintOutput,MAX_EXACT_BLUEPRINT_BODIES} from "./exactBlueprintOutputPins";
 import type {ExactDocumentLayerV2} from "../../app/exactDocumentEditV2";
 
 // The transport adapter normalizes its Rust reply into these routing fields.
@@ -25,7 +25,7 @@ const revision=(r:number)=>Number.isSafeInteger(r)&&r>=0;
 const key=({node,port}:Address)=>JSON.stringify([node,port]);
 
 /** The caller must recheck both live publication and document lease if it awaits
- * after preparation. Use Rust to re-evaluate the exact graph and 256-or-fewer
+ * after preparation. Use Rust to re-evaluate the exact graph and native-capacity
  * selected ports in one CAS transaction. Never send preview geometry as input. */
 export function prepareExactBlueprintBakeV2<Graph>(
   rendered:PublishedExactBlueprintV2<Graph>|null,current:PublishedExactBlueprintV2<Graph>|null,
@@ -50,7 +50,7 @@ export function prepareExactBlueprintBakeV2<Graph>(
   if(target.kind==="node"&&selected.length!==1)return reject("ambiguous");
   if(selected.some(pin=>pin.status!=="ready"))return reject("unavailable");
   const number=selected.reduce((count,pin)=>count+(pin.memberCount??1),0);
-  if(!Number.isSafeInteger(number)||number>256||
+  if(!Number.isSafeInteger(number)||number>MAX_EXACT_BLUEPRINT_BODIES||
      selected.some(pin=>pin.memberCount!==undefined&&(!Number.isSafeInteger(pin.memberCount)||pin.memberCount<1)))
     return reject("limit");
   const ids=new Set<string>(),outputs:Output[]=[];

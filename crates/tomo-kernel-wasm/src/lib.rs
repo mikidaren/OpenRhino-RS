@@ -74,7 +74,7 @@ pub fn exact_blueprint_body_ports_v2() -> String {
         .into_iter()
         .filter_map(|spec| {
             let out: Vec<_> = spec.outputs.into_iter()
-                .filter(|p| matches!(p.pin_type, PinType::Geometry | PinType::Brep))
+                .filter(|p| matches!(p.pin_type, PinType::Geometry | PinType::Brep | PinType::BrepList))
                 .map(|p| p.id)
                 .collect();
             (!out.is_empty()).then_some((spec.kind,out))

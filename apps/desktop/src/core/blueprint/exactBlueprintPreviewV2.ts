@@ -1,5 +1,5 @@
 import type {BlueprintTreeRange,BlueprintTreeReceipt} from "../../types/blueprint";
-import {exactBlueprintOutputInputPin,sameExactBlueprintOutput} from "./exactBlueprintOutputPins";
+import {exactBlueprintOutputInputPin,sameExactBlueprintOutput,MAX_EXACT_BLUEPRINT_BODIES} from "./exactBlueprintOutputPins";
 
 type Pin=Readonly<{node:string;port:string;body:string}>;
 type Graph=Readonly<{
@@ -54,14 +54,13 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
   let hasHiddenOutput=false;
   for(const node of graph.nodes){
     const ports=[...declaredBodyPorts(node.kind),...(supportedVisualPorts?.(node.kind)??[])],seen=new Set<string>();
-    const loftAliases=sameExactBlueprintOutput(node.kind,"geometry","brep")
-      ? ports.filter(p=>sameExactBlueprintOutput(node.kind,p,"geometry")) : [];
-    const loftPort=loftAliases.find(p=>exposed.has(key(node.id,p))) ??
-      (loftAliases.some(p=>connected.has(key(node.id,p)))?undefined:loftAliases[0]);
     for(const port of ports){
       if(!valid(port)||seen.has(port))return fail("invalidCatalog","Invalid Blueprint output port.");
       seen.add(port);
-      if(loftAliases.includes(port)&&port!==loftPort)continue;
+      const aliases=ports.filter(p=>sameExactBlueprintOutput(node.kind,p,port));
+      const chosen=aliases.find(p=>exposed.has(key(node.id,p))) ??
+        (aliases.some(p=>connected.has(key(node.id,p)))?undefined:aliases[0]);
+      if(aliases.length>1&&chosen!==port)continue;
       const address=key(node.id,port);
       // An explicit topology selection remains inspectable when its current
       // native reference output also drives a downstream solid feature.
@@ -69,7 +68,7 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
         &&supportedVisualPorts?.(node.kind).includes(port);
       if(!isTerminal(address)&&!selectionVisual)continue;
       if(node.preview===false){hasHiddenOutput=true;continue;}
-      if(outputs.length===256)return fail("outputLimit","Exact Blueprint preview exceeds 256 outputs.");
+      if(outputs.length===MAX_EXACT_BLUEPRINT_BODIES)return fail("outputLimit","Exact Blueprint preview exceeds native body capacity.");
       // Ephemeral request-correlation ID; never use it as an authoring ID.
       outputs.push(Object.freeze({node:node.id,port,body:"blueprint-preview:"+(outputs.length+1)}));
     }
@@ -105,7 +104,7 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
     if(!Array.isArray(reply.groups))return fail("invalidReply","Invalid exact Blueprint output groups.");
     for(const group of reply.groups){
       if(!record(group)||typeof group.body!=="string"||!planned.has(group.body)||groups.has(group.body)||
-        !Array.isArray(group.members)||group.members.length>256)
+        !Array.isArray(group.members)||group.members.length>MAX_EXACT_BLUEPRINT_BODIES)
         return fail("invalidReply","Exact Blueprint response has a foreign or duplicate output group.");
       const members:string[]=[];
       for(const [index,member] of group.members.entries()){

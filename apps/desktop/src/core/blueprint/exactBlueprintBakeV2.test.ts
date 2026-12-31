@@ -74,7 +74,7 @@ it("selects the original list port but assigns one fresh body and authored objec
   expect(bake(single,single,{kind:"all"},lease,mint)).toMatchObject({kind:"ready",request:{
     outputs:[{node:"sphere",port:"geometry",item:0,body:"sphere/geometry/0"}],
   }});
-  const big={...group,pins:[{node:"sphere",port:"geometry",status:"ready" as const,memberCount:256},group.pins[1]]};
+  const big={...group,pins:[{node:"sphere",port:"geometry",status:"ready" as const,memberCount:32768},group.pins[1]]};
   const guarded=vi.fn(mint);
   expect(bake(big,big,{kind:"all"},lease,guarded)).toEqual({kind:"rejected",reason:"limit"});
   expect(guarded).not.toHaveBeenCalled();

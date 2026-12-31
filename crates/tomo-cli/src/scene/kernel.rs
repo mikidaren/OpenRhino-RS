@@ -285,7 +285,13 @@ fn context(args: &[String]) -> CliResult<Value> {
     serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
+#[path = "kernel_blueprint.rs"]
+mod blueprint;
+
 pub(crate) fn run_kernel(args: &[String]) -> CliResult<Value> {
+    if args.first().is_some_and(|arg| arg == "bake-blueprint") {
+        return blueprint::run(&args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "context") {
         return context(&args[1..]);
     }

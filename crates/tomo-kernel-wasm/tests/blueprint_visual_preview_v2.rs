@@ -252,3 +252,16 @@ fn zero_and_empty_vectors_are_display_values_not_degenerate_cad_objects() {
     assert_eq!(row(&r, "empty")["arrows"], json!([]));
     assert!(r.get("diagnostics").is_none());
 }
+
+#[test]
+fn exact_preview_of_valid_large_graph_is_not_rejected_by_node_count() {
+    let mut nodes = (0..4470)
+        .map(|i| node(&format!("value_{i}"), "param.number", json!({})))
+        .collect::<Vec<_>>();
+    nodes.push(node("box", "solid.box", json!({"width":f(2.),"depth":f(3.),"height":f(4.)})));
+    let g = graph(nodes, vec![]);
+    let response = preview(&g, json!([pin("box","geometry","large-graph-body")]));
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["views"].as_array().unwrap().len(), 1);
+    assert!(response.get("diagnostics").is_none());
+}

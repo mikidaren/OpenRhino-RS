@@ -1,0 +1,75 @@
+use serde_json::{json,Value};
+use std::{fs, process::Command};
+use tomo_nurbs::brep::v2::{session::KernelSessionV2,command::{KernelCommandV2,KernelEntityV2},ShellKind};
+
+fn pin(kind:&str, value:Value)->Value {json!({"kind":kind,"value":value})}
+fn node(id:&str,kind:&str,params:Value)->Value{json!({"id":id,"kind":kind,"position":[0.,0.],"params":params})}
+fn wire(from:&str,port:&str,to:&str,input:&str)->Value{json!({"id":format!("{from}:{port}:{to}:{input}"),"from_node":from,"from_pin":port,"to_node":to,"to_pin":input})}
+fn run(nodes:Vec<Value>,wires:Vec<Value>)->(std::path::PathBuf,std::process::Output) {
+    let dir=std::env::temp_dir().join(format!("tomo-blueprint-bake-{}",uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let graph=json!({"version":"1.0","name":"Native proof","description":"","nodes":nodes,"wires":wires});
+    fs::write(dir.join("source.json"),serde_json::to_vec(&graph).unwrap()).unwrap();
+    let output=Command::new(env!("CARGO_BIN_EXE_tomo3d")).current_dir(&dir)
+        .args(["kernel","bake-blueprint","source.json","--checkpoint-out","native.json","--project-out","native.tomo3d.json"]).output().unwrap();
+    (dir,output)
+}
+
+#[test]
+fn native_blueprint_output_is_one_exact_document_edit() {
+    let (dir,result)=run(vec![
+        node("box","solid.box",json!({"width":pin("Float",json!(2.)),"depth":pin("Float",json!(3.)),"height":pin("Float",json!(4.))})),
+        node("output","output.viewport",json!({"name":pin("String",json!("Test box")),"layer":pin("String",json!("Structure")),"r":pin("Int",json!(60)),"g":pin("Int",json!(70)),"b":pin("Int",json!(80))})),
+    ],vec![wire("box","geometry","output","geometry")]);
+    assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+    let report:Value=serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["body_count"],1);
+    assert_eq!(report["revision"],1);
+    let raw=fs::read_to_string(dir.join("native.json")).unwrap();
+    let project:Value=serde_json::from_str(&fs::read_to_string(dir.join("native.tomo3d.json")).unwrap()).unwrap();
+    assert_eq!(project["schemaVersion"],"tomo3d.project.kernel-session/2");
+    assert_eq!(project["kernelCheckpoint"],raw);
+    assert_eq!(project["projectMetadata"]["blueprint"]["nodes"][0]["id"],"box");
+    let mut session=KernelSessionV2::import_checkpoint_json("cold-blueprint",&raw).unwrap();
+    let graph=session.document_graph().unwrap().clone();
+    assert_eq!(graph.metres_per_unit,1.);
+    assert_eq!(graph.layers[0].name,"Structure");
+    assert_eq!(graph.materials[0].diffuse,[60,70,80,0]);
+    assert_eq!(graph.objects[0].name,"Test box");
+    assert_eq!(session.entities().count(),1);
+    session.execute(KernelCommandV2::Undo{}).unwrap();
+    assert_eq!(session.entities().count(),0);
+    session.execute(KernelCommandV2::Redo{}).unwrap();
+    assert_eq!(session.document_graph(),Some(&graph));
+    assert_eq!(session.entities().count(),1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn native_diagrid_publishes_true_closed_frames_and_curved_trimmed_panes() {
+    let (dir,result)=run(vec![
+        node("profile","curve.polyline",json!({"points_json":pin("String",json!("[[4,0,0],[3.8,0,2],[3,0,4]]")),"closed":pin("Bool",json!(false))})),
+        node("revolve","nurbs.revolve",json!({})),
+        node("panel","panel.diagrid_brep",json!({"u_divs":pin("Int",json!(2)),"v_divs":pin("Int",json!(8))})),
+        node("frames","output.nurbs_brep",json!({"layer":pin("String",json!("Frame"))})),
+        node("glass","output.nurbs_brep",json!({"layer":pin("String",json!("Glazing")),"opacity":pin("Float",json!(0.4))})),
+    ],vec![wire("profile","curve","revolve","curve"),wire("revolve","brep","panel","brep"),
+        wire("panel","frames_brep","frames","brep"),wire("panel","glass_brep","glass","brep")]);
+    assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+    let session=KernelSessionV2::import_checkpoint_json("cold-grid",&fs::read_to_string(dir.join("native.json")).unwrap()).unwrap();
+    let mut closed=0;
+    let mut open=0;
+    for (_,entity) in session.entities(){
+        let KernelEntityV2::Body{body}=entity else{panic!("unexpected non-BRep")};
+        if body.shells.iter().any(|shell|shell.kind==ShellKind::Open){
+            open+=1;
+            assert_eq!(body.faces.len(),1);
+            assert!(matches!(body.faces[0].surface,tomo_nurbs::brep::v2::Surface3D::NurbsSurface{..}));
+        }else{closed+=1;}
+    }
+    assert!(closed>0&&open>0);
+    let g=session.document_graph().unwrap();
+    assert_eq!(g.layers.len(),2);
+    assert!((g.materials[1].transparency-0.6).abs()<1e-12);
+    fs::remove_dir_all(dir).unwrap();
+}

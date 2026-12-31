@@ -5,6 +5,10 @@
 mod curved_wall;
 #[path = "brep_v2_native_beams.rs"]
 mod native_beams;
+#[path = "brep_v2_diagrid.rs"]
+mod diagrid;
+#[path = "brep_v2_annulus.rs"]
+mod annulus;
 #[path = "brep_v2_native_primitives.rs"]
 mod native_primitives;
 #[path = "brep_v2_native_arrays.rs"]
@@ -39,6 +43,9 @@ pub enum ExactNodeError {
     Session(#[from] KernelSessionErrorV2),
 }
 type Result<T> = std::result::Result<T, ExactNodeError>;
+
+/// Same body cardinality as the native checked import batch.
+pub const MAX_EXACT_BLUEPRINT_BODIES: usize = 32_768;
 
 #[path = "exact_tower.rs"]
 mod exact_tower;
@@ -1010,6 +1017,7 @@ enum MatchedGeometry {
     Sphere(SphereItems),
     Beams(native_beams::BeamList),
     Produced(native_arrays::Produced),
+    Diagrid(diagrid::Diagrid),
     TreeSphere { centers: Vec<TreeBranch<Vec3>>, radius: f64, node: String },
     Move {
         node: NodeInstance,
@@ -1032,7 +1040,7 @@ impl MatchedGeometry {
             Self::Move { source, offsets, .. } => Self::matched_branches(source.as_deref(), offsets.len())?,
             Self::RotateScale { source, transform, .. } => Self::matched_branches(source.as_deref(), transform.len())?,
             Self::Produced(p) => return p.branches.clone(),
-            Self::Sphere(_) | Self::Beams(_) => return None,
+            Self::Sphere(_) | Self::Beams(_) | Self::Diagrid(_) => return None,
         };
         let mut start = 0;
         for branch in &mut branches {
@@ -1075,6 +1083,7 @@ impl MatchedGeometry {
             Self::Sphere(sphere) => sphere.len(),
             Self::Beams(beams) => beams.len(),
             Self::Produced(p) => p.bodies.len(),
+            Self::Diagrid(g) => g.len(),
             Self::TreeSphere { centers, .. } => centers.iter().map(|b| b.items.len()).sum(),
             Self::Move { source, offsets, .. } => {
                 longest([source.as_deref().map_or(1, Self::len), offsets.len()])
@@ -1104,6 +1113,7 @@ impl MatchedGeometry {
                 let mut body = p.bodies.get(item).ok_or_else(|| bad("array", "missing item"))?.clone();
                 body.id = id; Ok(body)
             }
+            Self::Diagrid(g) => g.body(item, id),
             Self::TreeSphere { centers, radius, node } => {
                 let center = centers.iter().flat_map(|branch| branch.items.iter()).nth(item)
                     .ok_or_else(|| bad(node, "missing Sphere tree leaf"))?;
@@ -1143,10 +1153,11 @@ fn matched_operand(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Option<Bo
 }
 
 fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<MatchedGeometry>> {
-    if port != "geometry" {
-        return Ok(None);
-    }
     let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
+    if n.kind == "panel.diagrid_brep" && matches!(port,"frames_brep"|"glass_brep"|"frames"|"glass") {
+        return Ok(Some(MatchedGeometry::Diagrid(diagrid::Diagrid::resolve(r,&n,port)?)));
+    }
+    if port != "geometry" { return Ok(None); }
     match n.kind.as_str() {
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
         "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
@@ -1407,6 +1418,8 @@ fn resolve_geometry_inner(
     let body = match n.kind.as_str() {
         "tree.sphere" => return Err(bad(node_id, "Tree Spheres are an ordered output; select its complete item list")),
         "list.beams_between" => return Err(bad(node_id, "Beams Between is an ordered output; select its complete item list")),
+        "nurbs.planar_trimmed" => annulus::planar_trimmed(r,n,body_id)?,
+        "nurbs.revolve" => annulus::revolve(r,n,body_id)?,
         "solid.revolve" => {
             let source = r
                 .shape_source(n, "curve", "curve")?
@@ -1437,7 +1450,7 @@ fn resolve_geometry_inner(
         "solid.pipe" | "solid.sweep_rect" => r.straight_solid_sweep(n, body_id)?,
         "solid.loft_tower" => exact_tower::body(r, n, body_id)?,
         "solid.loft_sections" => r.ruled_sections(n, body_id)?,
-        "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.revolve" => {
+        "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" => {
             r.shape_surface(n, body_id)?
         }
         "solid.plane" => {
@@ -1574,10 +1587,10 @@ fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize)
         return Ok(None);
     };
     if matched.len() > remaining {
-        return Err(bad(&pin.node, "exact Blueprint preview exceeds its 256-body budget"));
+        return Err(bad(&pin.node, "exact Blueprint preview exceeds native body capacity"));
     }
     let members = (0..matched.len()).map(|i| BodyId(format!("{}:item:{i}", pin.body.0))).collect::<Vec<_>>();
-    let bodies = members.iter().enumerate().map(|(i, id)| matched.body(r, i, id.clone())).collect::<Result<_>>()?;
+    let bodies = members.iter().enumerate().map(|(i, id)| { r.calls=0; matched.body(r, i, id.clone()) }).collect::<Result<_>>()?;
     let branches = matched.tree_branches();
     Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members, branches }, bodies)))
 }
@@ -1588,8 +1601,8 @@ pub fn evaluate_exact_preview_batch(
     graph: &BlueprintGraph,
     outputs: &[ExactOutputPin],
 ) -> Result<ExactPreviewBatch> {
-    if !(1..=256).contains(&outputs.len()) {
-        return Err(bad("batch", "expected 1 to 256 selected outputs"));
+    if !(1..=MAX_EXACT_BLUEPRINT_BODIES).contains(&outputs.len()) {
+        return Err(bad("batch", "invalid selected exact output count"));
     }
     let mut ids = HashSet::new();
     for pin in outputs {
@@ -1612,7 +1625,8 @@ pub fn evaluate_exact_preview_batch(
         r.topology_sources.clear();
         r.topology_path.clear();
         r.engine.cache.clear();
-        let remaining = 256 - bodies.len();
+        r.calls = 0;
+        let remaining = MAX_EXACT_BLUEPRINT_BODIES - bodies.len();
         let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
             if let Some(visual) = visual {
                 visuals.push(visual);
@@ -1628,7 +1642,7 @@ pub fn evaluate_exact_preview_batch(
                 } else if remaining > 0 {
                     Ok(vec![resolve_geometry(&mut r, &pin.node, &pin.port, pin.body.clone())?])
                 } else {
-                    Err(bad(&pin.node, "exact Blueprint preview exceeds its 256-body budget"))
+                    Err(bad(&pin.node, "exact Blueprint preview exceeds native body capacity"))
                 }
             })
         });
@@ -1659,11 +1673,61 @@ pub struct ExactBakePin<'a> {
     pub item: Option<usize>,
 }
 
+/// One selected output node, evaluated natively with its authored display metadata.
+/// Exact members retain their deterministic list order. No tessellated fallback.
+pub struct ExactDocumentOutput {
+    pub node: String,
+    pub source_node: String,
+    pub source_port: String,
+    pub name: String,
+    pub layer: String,
+    pub color: [u8; 3],
+    pub opacity: f64,
+    pub roughness: Option<f64>,
+    pub metalness: Option<f64>,
+    pub bodies: Vec<BrepBodyV2>,
+}
+
+/// Resolve a complete selected output using the same native resolver as editor Bake.
+/// The caller assigns a unique prefix in the destination document.
+pub fn evaluate_exact_document_output(graph: &BlueprintGraph, output_node: &str, prefix: &str) -> Result<ExactDocumentOutput> {
+    let mut r = resolution(graph)?;
+    let n = graph.node(output_node).ok_or_else(|| bad(output_node, "missing output node"))?;
+    let input = match n.kind.as_str() {
+        "output.nurbs_brep" => "brep",
+        "output.viewport" => "geometry",
+        _ => return Err(bad(output_node, "select a NURBS B-Rep or Viewport output node")),
+    };
+    let (source_node, source_port) = r.geometry_input_source(n, input)?;
+    let name = r.input(n, "name", PinType::String)?.as_str().unwrap_or("").to_owned();
+    let layer = r.input(n, "layer", PinType::String)?.as_str().unwrap_or("").to_owned();
+    let mut color = [0; 3];
+    for (i, pin) in ["r", "g", "b"].iter().enumerate() {
+        color[i] = r.input(n, pin, PinType::Int)?.as_i64().unwrap_or(0).clamp(0, 255) as u8;
+    }
+    let mut scalar = |pin| -> Result<Option<f64>> {
+        if input != "brep" { return Ok(None); }
+        let v = r.finite_scalar(n, pin)?;
+        Ok((v >= 0.0).then_some(v.clamp(0.0, 1.0)))
+    };
+    let opacity = scalar("opacity")?.unwrap_or(1.0);
+    let roughness = scalar("roughness")?;
+    let metalness = scalar("metalness")?;
+    let body_id = |i| BodyId(format!("{prefix}:{i}"));
+    let bodies = if let Some(matched) = matched_geometry(&mut r, &source_node, &source_port)? {
+        (0..matched.len()).map(|i| { r.calls=0; matched.body(&mut r, i, body_id(i)) }).collect::<Result<Vec<_>>>()?
+    } else {
+        vec![resolve_geometry(&mut r, &source_node, &source_port, body_id(0))?]
+    };
+    if bodies.is_empty() { return Err(bad(output_node, "selected exact output is empty")); }
+    Ok(ExactDocumentOutput { node: n.id.clone(), source_node, source_port, name, layer, color, opacity, roughness, metalness, bodies })
+}
+
 /// Resolve every leaf before the session receives any edit. An ordered
 /// output bakes all published leaves with distinct document body IDs.
 pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<'_>]) -> Result<Vec<BrepBodyV2>> {
-    if !(1..=256).contains(&outputs.len()) {
-        return Err(bad("batch", "expected 1 to 256 selected exact bodies"));
+    if !(1..=MAX_EXACT_BLUEPRINT_BODIES).contains(&outputs.len()) {
+        return Err(bad("batch", "invalid selected exact body count"));
     }
     let mut ids = HashSet::new();
     let mut selections: HashMap<(&str, &str), HashSet<usize>> = HashMap::new();
@@ -1693,6 +1757,7 @@ pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<
         matched.insert(key, geometry);
     }
     outputs.iter().map(|pin| {
+        r.calls = 0;
         let key = (pin.node, pin.port);
         if let Some(item) = pin.item {
             matched[&key].body(&mut r, item, pin.body.clone())
@@ -1705,7 +1770,7 @@ pub fn evaluate_exact_bake_pins(graph: &BlueprintGraph, outputs: &[ExactBakePin<
 }
 
 /// Publish a mix of geometry ports (including two outputs of a split) in
-/// one checked transaction. Consume at most 257 input items, even for an
+/// one checked transaction. Consume at most native body capacity plus one, even for an
 /// unbounded caller-supplied iterator.
 pub fn bake_exact_ports<'a>(
     graph: &BlueprintGraph,
@@ -1727,9 +1792,9 @@ fn evaluate_ports<'a>(
     graph: &BlueprintGraph,
     outputs: impl IntoIterator<Item = (&'a str, &'a str, &'a BodyId)>,
 ) -> Result<Vec<BrepBodyV2>> {
-    let outputs: Vec<_> = outputs.into_iter().take(257).collect();
-    if !(1..=256).contains(&outputs.len()) {
-        return Err(bad("batch", "expected 1 to 256 selected outputs"));
+    let outputs: Vec<_> = outputs.into_iter().take(MAX_EXACT_BLUEPRINT_BODIES + 1).collect();
+    if !(1..=MAX_EXACT_BLUEPRINT_BODIES).contains(&outputs.len()) {
+        return Err(bad("batch", "invalid selected exact output count"));
     }
     let mut ids = HashSet::new();
     let mut r = resolution(graph)?;
@@ -1738,6 +1803,7 @@ fn evaluate_ports<'a>(
         if !ids.insert(id) {
             return Err(bad(node, "duplicate requested body id"));
         }
+        r.calls = 0;
         bodies.push(resolve_geometry(&mut r, node, port, id.clone())?);
     }
     Ok(bodies)
@@ -2084,8 +2150,10 @@ impl Resolution<'_> {
             && matches!(n.kind.as_str(), "brep.deconstruct_topology" | "solid.fillet_edges_exact"
                 | "solid.chamfer_edges_exact" | "solid.shell_openings_exact")
             && source_type == Some(PinType::Brep) && input_type == Some(PinType::Geometry);
-        if !matches!(source_type, Some(PinType::Geometry | PinType::Brep))
-            || (source_type != input_type && !native_topology_input)
+        let native_brep_list_sink = pin == "brep" && n.kind == "output.nurbs_brep"
+            && source_type == Some(PinType::BrepList) && input_type == Some(PinType::Brep);
+        if !(matches!(source_type, Some(PinType::Geometry | PinType::Brep))
+            && (source_type == input_type || native_topology_input) || native_brep_list_sink)
         {
             return Err(bad(
                 &n.id,

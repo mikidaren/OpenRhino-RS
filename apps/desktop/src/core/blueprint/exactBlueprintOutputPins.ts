@@ -9,8 +9,12 @@ export function exactBlueprintOutputInputPin(kind:string|undefined):"geometry"|"
 }
 
 
-/** Both Rust Loft output names reference the same evaluated B-Rep. */
+/** Exact aliases describe one native authored output, not a second body. */
+export const MAX_EXACT_BLUEPRINT_BODIES = 32768;
 export function sameExactBlueprintOutput(kind:string|undefined,a:string,b:string):boolean {
-  return a===b||(kind==="nurbs.loft"&&
-    (a==="geometry"||a==="brep")&&(b==="geometry"||b==="brep"));
+  if(a===b)return true;
+  if(kind==="panel.diagrid_brep")
+    return [["frames","frames_brep"],["glass","glass_brep"]].some(pair=>pair.includes(a)&&pair.includes(b));
+  return ["nurbs.loft","nurbs.revolve","nurbs.cylinder","nurbs.torus","nurbs.planar_trimmed"].includes(kind??"")&&
+    (a==="geometry"||a==="brep")&&(b==="geometry"||b==="brep");
 }
