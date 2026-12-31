@@ -148,3 +148,65 @@ fn divide_uses_the_same_transformed_native_line_not_a_display_polyline(){
     assert_eq!(points.len(),5);
     for (i,p) in points.iter().enumerate(){assert!(p.distance(Vec3::new(0.65+i as f64,1.23,1.75))<1e-9);}
 }
+
+#[test]
+fn moved_circle_rotated_about_world_x_preserves_conic_frame_and_closed_extrusion() {
+    let center = Vec3::new(0.15, 0.23, 0.75) + Vec3::new(1.25, -0.5, 0.3);
+    let angle = 30_f64.to_radians();
+    let normal = Vec3::unit_z().rotate_axis(Vec3::unit_x(), angle);
+    let center = center.rotate_axis(Vec3::unit_x(), angle);
+    let gr = g(vec![
+        n("source", "curve.circle", &[("center", v(0.15, 0.23, 0.75)), ("radius", f(2.))]),
+        n("move", "transform.move", &[("offset", v(1.25, -0.5, 0.3))]),
+        n("turn", "transform.rotate_axis", &[("origin", v(0., 0., 0.)), ("axis", v(1., 0., 0.)), ("angle_deg", f(30.))]),
+        extrude(normal * 2., true),
+    ], &[("source", "curve", "move", "geometry"), ("move", "geometry", "turn", "geometry"), ("turn", "geometry", "extrude", "curve")]);
+    let Curve3D::Circle { frame, radius } = native_visual(&gr, "turn") else { panic!("native conic") };
+    assert!((radius - 2.).abs() < 1e-9);
+    assert!(frame.origin.distance(center) < 1e-9);
+    assert!(frame.normal.distance(normal) < 1e-9);
+    assert!(frame.x_axis.cross(frame.y_axis).distance(normal) < 1e-9);
+    let body = solid(&gr);
+    assert_eq!(body.shells[0].kind, ShellKind::Outer);
+    let props = measure(&body).unwrap();
+    assert!((props.volume - 8. * std::f64::consts::PI).abs() < 1e-7);
+    assert!(props.centroid.distance(center + normal) < 1e-7);
+}
+
+#[test]
+fn nonuniform_scaled_circle_extrudes_as_an_open_rational_native_wall() {
+    use tomo_nurbs::brep::v2::Surface3D;
+    let center = Vec3::new(0.15, 0.23, 0.75);
+    let gr = g(vec![
+        n("source", "curve.circle", &[("center", PinValue::Vec3(center)), ("radius", f(2.))]),
+        n("scale_xyz", "transform.scale_xyz", &[("center", PinValue::Vec3(center)), ("sx", f(1.5)), ("sy", f(0.75)), ("sz", f(1.))]),
+        extrude(Vec3::new(0., 0., 3.), false),
+    ], &[("source", "curve", "scale_xyz", "geometry"), ("scale_xyz", "geometry", "extrude", "curve")]);
+    let Curve3D::NurbsCurve { curve } = native_visual(&gr, "scale_xyz") else { panic!("native rational ellipse") };
+    assert!(curve.closed);
+    assert_eq!(curve.degree, 2);
+    assert!(curve.control_points.iter().any(|p| (p.weight - 1.).abs() > 1e-9));
+    let on_ellipse = |p: Vec3| {
+        let q = p - center;
+        assert!(((q.x / 3.).powi(2) + (q.y / 1.5).powi(2) - 1.).abs() < 1e-9);
+    };
+    let (a, b) = curve.domain();
+    for i in 0..=32 {
+        let p = curve.evaluate(a + (b-a) * i as f64 / 32.);
+        on_ellipse(p);
+        assert!((p.z - center.z).abs() < 1e-9);
+    }
+    let body = solid(&gr);
+    assert_eq!(body.shells[0].kind, ShellKind::Open);
+    assert!(!body.faces.is_empty());
+    for face in &body.faces {
+        let Surface3D::NurbsSurface { surface } = &face.surface else { panic!("true rational wall, not planar tessellation") };
+        assert!(surface.control_points.iter().any(|p| (p.weight - 1.).abs() > 1e-9));
+        let u = (face.domain.u.min + face.domain.u.max) / 2.;
+        let start = body.placement.world_point(surface.evaluate(u, 0.)).unwrap();
+        let end = body.placement.world_point(surface.evaluate(u, 1.)).unwrap();
+        on_ellipse(start);
+        assert!((start.z - center.z).abs() < 1e-9);
+        assert!((end - start).distance(Vec3::new(0., 0., 3.)) < 1e-9);
+    }
+}
