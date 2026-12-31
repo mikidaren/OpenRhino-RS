@@ -21,6 +21,8 @@ use tomo_nurbs::brep::v2::{
 mod reviewed_dxf;
 #[path = "session_v2_document_graph.rs"]
 mod document_graph;
+#[path = "session_v2_display_pages.rs"]
+mod display_pages;
 #[path = "session_v2_wall_parameters.rs"]
 mod wall_parameters;
 #[path = "session_v2_exchange.rs"]
@@ -244,6 +246,19 @@ enum Request {
         command: KernelCommandV2,
         delta_chord_tolerance: Option<f64>,
     },
+    ReadDisplayIndex {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+    },
+    ReadDisplayPage {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        chord_tolerance: f64,
+        entity_ids: Vec<EntityIdV2>,
+        definition_object_ids: Vec<tomo_nurbs::brep::v2::session_document::DocumentIdV2>,
+    },
     Read {
         protocol_version: u16,
         document_id: String,
@@ -294,6 +309,8 @@ impl Request {
             | Self::QueryCardinalFaceHit { protocol_version, document_id, expected_revision, .. }
             | Self::MeasureAngle { protocol_version, document_id, expected_revision, .. }
             | Self::MeasureCurveLength { protocol_version, document_id, expected_revision, .. }
+            | Self::ReadDisplayIndex {protocol_version,document_id,expected_revision}
+            | Self::ReadDisplayPage {protocol_version,document_id,expected_revision,..}
             | Self::Read { protocol_version, document_id, expected_revision, .. }
             | Self::Close { protocol_version, document_id, expected_revision } => {
                 (*protocol_version, document_id, Some(*expected_revision))
@@ -493,7 +510,7 @@ impl KernelDocumentRegistryV2 {
         // Make2D borrows only the pinned session and returns derived drawing bytes.
         // Never route an arbitrary export or editing command through this read exemption.
         if session.managed && !matches!(request,
-            Request::Read { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
+            Request::Read { .. } | Request::ReadDisplayIndex { .. } | Request::ReadDisplayPage { .. } | Request::Checkpoint { .. } | Request::QueryCardinalFaceHit { .. }
             | Request::QueryOffsetPreviewSide { .. } | Request::InspectDefinitionWallThickness { .. } | Request::InspectMassProperties { .. }
             | Request::QuerySubdConversionQuality { .. }
             | Request::QueryControlLattice { .. }
@@ -746,6 +763,19 @@ impl KernelDocumentRegistryV2 {
                     Err(e) => kernel_failure(&id, revision, &e),
                 }
             }
+            Request::ReadDisplayIndex { .. } => match display_pages::index(session.session()) {
+                Ok(result)=>success(&id,revision,result),
+                Err(message)=>failure(Some(&id),Some(revision),"displayIndexInvalid",message),
+            },
+            Request::ReadDisplayPage { chord_tolerance,entity_ids,definition_object_ids,.. } => {
+                if !chord_tolerance.is_finite() || chord_tolerance<=0. {
+                    return failure(Some(&id),Some(revision),"invalidTolerance","Chord tolerance must be finite and positive");
+                }
+                match display_pages::page(session.session(),chord_tolerance,&entity_ids,&definition_object_ids) {
+                    Ok(result)=>success(&id,revision,result),
+                    Err(message)=>failure(Some(&id),Some(revision),"displayPageInvalid",&message),
+                }
+            },
             Request::Read {
                 chord_tolerance, entity_id, entity_ids, pencil, preview_lease, base_revision, base_chord_tolerance, base_graph_patch_version, ..
             } => {
