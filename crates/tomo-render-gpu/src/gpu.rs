@@ -1,5 +1,6 @@
 mod detail;
 use super::emission;
+use super::packed_stream::packed_rows;
 use super::field::{self, SIDE};
 use wasm_bindgen::prelude::*;
 use wgpu::{util::DeviceExt, *};
@@ -473,8 +474,7 @@ impl Renderer {
             })
             .collect();
     }
-    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8], finishes: &[u8], placements: &[f32]) {
-        let runs: Vec<_> = crate::instances::runs(placements).collect();
+    fn refresh_scene(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8], finishes: &[u8], runs: &[crate::instances::Run]) {
         self.count = (vertices.len() / 12) as u32;
         self.solid = solid;
         self.light_matrix = None;
@@ -492,7 +492,7 @@ impl Renderer {
         let emitters = emission::patches(vertices, emission);
         self.queue
             .write_buffer(&self.emitters, 0, bytemuck::cast_slice(&emitters));
-        let field = field::build(&vertices[..solid as usize * 12], &runs, crate::trace::finish::Masks { tiles, maps, finishes });
+        let field = field::build(&vertices[..solid as usize * 12], runs, crate::trace::finish::Masks { tiles, maps, finishes });
         self.queue
             .write_buffer(&self.frame, 256, bytemuck::cast_slice(&field.origin_scale));
         self.queue.write_texture(
@@ -505,32 +505,45 @@ impl Renderer {
             },
             self.field.size(),
         );
+    }
+    pub fn upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], maps: &[u8], finishes: &[u8], placements: &[f32]) {
+        let runs: Vec<_> = crate::instances::runs(placements).collect();
+        self.refresh_scene(vertices, solid, tiles, emission, maps, finishes, &runs);
         self.draws = None;
         self.mesh = (!vertices.is_empty()).then(|| {
-            // Keep the acceleration structures on the original 12-float ABI.
-            let mut stream = Vec::with_capacity(self.count as usize * 22);
-            for (i, row) in vertices.chunks_exact(12).enumerate() {
-                stream.extend_from_slice(row);
-                let tile = i / 3 * crate::TILE_STRIDE;
-                let uv = tile + 1 + (i % 3) * 2;
-                stream.push(tiles[tile]);
-                stream.extend_from_slice(&tiles[uv..uv + 2]);
-                let radiance = i / 3 * 3;
-                stream.extend_from_slice(if emission.is_empty() {
-                    &[0.; 3]
-                } else {
-                    &emission[radiance..radiance + 3]
-                });
-                stream.extend_from_slice(&tiles[tile + 7..tile + 10]);
-                stream.push(tiles[tile + 10 + i % 3]);
-            }
+            let mut stream = packed_rows(vertices, tiles, emission, 0..self.count as usize);
             self.draws = Some(instances::Draws::new(&self.device, solid, &runs, &mut stream));
             self.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: None,
                 contents: bytemuck::cast_slice(&stream),
-                usage: BufferUsages::VERTEX,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
             })
         });
+    }
+    /// Replace only changed vertex ranges in an unchanged plain stream. The
+    /// exact shadow/light field and sorted glass are refreshed from the complete
+    /// current geometry; instance matrices use the normal draw planner.
+    pub fn patch_upload(&mut self, vertices: &[f32], solid: u32, tiles: &[f32], emission: &[f32], placements: &[f32], dirty: &[u32]) {
+        let runs: Vec<_> = crate::instances::runs(placements).collect();
+        let compatible = self.mesh.is_some() && self.draws.as_ref().is_some_and(|d| !d.has_proxy)
+            && self.count as usize * 12 == vertices.len() && self.solid == solid
+            && !runs.iter().any(|r| r.proxy) && dirty.len() % 2 == 0
+            && dirty.chunks_exact(2).all(|r| r[0] % 3 == 0 && r[1] % 3 == 0 && r[0].checked_add(r[1]).is_some_and(|end| end <= self.count));
+        if !compatible {
+            self.upload(vertices, solid, tiles, emission, &[], &[], placements);
+            return;
+        }
+        self.refresh_scene(vertices, solid, tiles, emission, &[], &[], &runs);
+        let buffer = self.mesh.as_ref().unwrap();
+        for range in dirty.chunks_exact(2) {
+            if range[1] == 0 { continue; }
+            let start = range[0] as usize;
+            let stream = packed_rows(vertices, tiles, emission, start..start + range[1] as usize);
+            self.queue.write_buffer(buffer, start as u64 * 88, bytemuck::cast_slice(&stream));
+        }
+        // Without motion proxies Draws never appends geometry; retain the
+        // existing vertex buffer but publish the latest native placements.
+        self.draws = Some(instances::Draws::new(&self.device, solid, &runs, &mut Vec::new()));
     }
     pub fn draw(
         &mut self,

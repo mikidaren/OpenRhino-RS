@@ -17,6 +17,7 @@ interface GPU {
   finish_gains(gains: Uint8Array): void;
   grade(values: Float32Array): void;
   upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, maps: Uint8Array, finishes: Uint8Array, placements: Float32Array): void;
+  patch_upload?(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, placements: Float32Array, dirty: Uint32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array, assetBase: number): void;
   draw(w: number, h: number, params: Float32Array, moving: boolean, style: number, metres: number): void;
   free(): void;
@@ -297,7 +298,8 @@ export class Studio {
   private environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
   update(source: Source) {
     const empty = this.scene.bounds.isEmpty();
-    const { data, placements, solid, tiles, emission, assetMaps, masked } = this.scene.build(source);
+    const { data, placements, solid, tiles, emission, assetMaps, masked, patch } = this.scene.build(source,undefined,true);
+    const previousPlacements = this.placements;
     this.placements = placements;
     this.vertices = data;
     this.rawTiles = tiles;
@@ -308,8 +310,13 @@ export class Studio {
     this.sceneReady = true;
     // A plain scene can draw immediately. Never sample an unloaded texture
     // (including cutouts) or display an invented material on a textured scene.
-    this.needsTextures = tiles.some((value, i) => i % tileStride === 0 && value !== 0);
-    if (!this.waitingForTextures) this.gpu.upload(data, solid, this.tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array(), placements);
+    this.needsTextures = patch===undefined && tiles.some((value, i) => i % tileStride === 0 && value !== 0);
+    if (!this.waitingForTextures) {
+      if (patch && !masked && !this.needsTextures && this.tiles===tiles && this.gpu.patch_upload) {
+        if (patch.length || placements.length!==previousPlacements.length || placements.some((v,i)=>v!==previousPlacements[i])) this.gpu.patch_upload(data, solid, tiles, emission, placements, patch);
+      }
+      else this.gpu.upload(data, solid, this.tiles, emission, masked ? assetMaps : new Uint8Array(), masked ? this.atlas : new Uint8Array(), placements);
+    }
     if (this.assetMaps !== assetMaps) {
       this.assetMaps = assetMaps;
       if (!this.waitingForTextures) this.rebuildAtlas();
@@ -638,7 +645,8 @@ export class Studio {
       edges: this.stroke && { stroke: this.stroke, mask: this.guideMask(), segments: this.scene.segments() },
       grading: this.grading,
       fixtures: this.fixtures,
-      vertices: this.vertices,
+      // Exports may outlive a later live-sync edit of the resident buffer.
+      vertices: this.vertices.slice(),
       placements: this.placements,
       tiles: this.tiles,
       emission: this.emission,
