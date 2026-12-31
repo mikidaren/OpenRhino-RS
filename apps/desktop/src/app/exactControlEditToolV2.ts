@@ -6,6 +6,7 @@ import type {ExactControlGripPortV2} from "../viewport/exactControlGripsV2";
 import type {ExactPointPickV2} from "../viewport/exactPointResidentsV2";
 import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
 import type {NativeControlEditCommandV2,NativeControlActionV2,NativeControlTargetV2,NativeControlEditV2} from "./controlEditCommandV2";
+import {exactSubGripFrameV2} from "./exactSubGripFrameV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import {paintPreviewFrameV2,type PreviewFrameV2} from "./splitResultPreviewV2";
 import {applySetPtOptionTextV2,setPtOptionPillsV2,sharedSetPtMemoryV2,type SetPtOptionsV2} from "./exactSetPtToolV2";
@@ -16,10 +17,15 @@ type Target=NativeControlTargetV2;
 type Vec=readonly [number,number,number];
 type PoleSetPtCommand={type:"curve_edit";edits:{operation:"set_curve_control_coordinates";curve:string;
   indices:number[];axes:[boolean,boolean,boolean];world_point:{x:number;y:number;z:number};frame?:KernelDisplayPlacementV2}[]};
-type Command=NativeControlEditCommandV2|PoleSetPtCommand;
+type TopologyTransform={kind:"move";world_displacement:ReturnType<typeof xyz>}|
+  {kind:"rotate_angle";world_pivot:ReturnType<typeof xyz>;world_axis:ReturnType<typeof xyz>;radians:number}|
+  {kind:"scale";world_pivot:ReturnType<typeof xyz>;factors:ReturnType<typeof xyz>};
+type VertexTarget={kind:"vertex";body:string;vertex:string};
+type TopologyCommand={type:"transform_subobjects";targets:VertexTarget[];transform:TopologyTransform};
+type Command=NativeControlEditCommandV2|PoleSetPtCommand|TopologyCommand;
 type ReadWholePoints=(view:KernelReadProjectionV2)=>readonly ExactPointPickV2[];
 const noWholePoints:ReadWholePoints=()=>[];
-const isSetPt=(cmd:Command)=>cmd.type==="curve_edit"||cmd.edits.every(e=>e.action.operation==="set_coordinates");
+const isSetPt=(cmd:Command)=>cmd.type==="curve_edit"||cmd.type==="control_edit"&&cmd.edits.every(e=>e.action.operation==="set_coordinates");
 type Grip=ExactControlGripPortV2["grips"][number];
 type Row=NativeControlLatticeV2;
 type Mode="pole"|"edit"|"insert"|"remove"|"cage";
@@ -34,7 +40,7 @@ type Ports={
   session?():InteractiveSessionState|null;setSession?(s:InteractiveSessionState|null):void;
   report(level:"info"|"error"|"result",message:string):void;
 };
-type Entry={grip:Grip;row:Row;index:number};
+type Entry={grip:Grip;row?:Row;index:number;vertex?:VertexTarget};
 type Cage={min:Vec;max:Vec;counts:[number,number,number]};
 const xyz=(v:Vec)=>({x:v[0],y:v[1],z:v[2]});
 const plus=(a:Vec,b:Vec):Vec=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
@@ -59,6 +65,17 @@ function controlEntries(rows:readonly Row[],mode:Mode):Entry[]{
       }
       return {row,index:p.index,grip:{key:key(row,p.index),entityId:row.entityId,
         kind:mode==="edit"?"edit":"pole",position:mode==="edit"?p.greville.position:p.position,links}};
+    });
+  });
+}
+/** Solid points are durable native topology, not display mesh vertices or an invented NURBS net. */
+function topologyEntries(view:KernelReadProjectionV2,targets:readonly Target[],rows:readonly Row[]):Entry[]{
+  return view.caches.flatMap(cache=>{
+    if(cache.bodyClass==="subd"||!targets.some(t=>t.entity===cache.bodyId&&!t.face)||rows.some(r=>r.entityId===cache.bodyId))return [];
+    return (cache.topologyVertices??[]).flatMap((v,index)=>{
+      const frame=exactSubGripFrameV2(cache,{documentId:view.documentId,revision:view.revision,bodyId:cache.bodyId,kind:"vertex",id:v.id});
+      if(!frame||!frame.center.every(Number.isFinite))return [];
+      return [{index,vertex:{kind:"vertex",body:cache.bodyId,vertex:v.id},grip:{key:JSON.stringify([cache.bodyId,"vertex",v.id]),entityId:cache.bodyId,kind:"pole",position:frame.center}} as Entry];
     });
   });
 }
@@ -194,11 +211,12 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
       rows=result.filter(r=>r.editable&&targets.some(t=>t.entity===r.entityId&&(!t.face||t.face===r.faceId)));
       cage=mode==="cage"?makeCage(rows,counts):undefined;
       entries=cage?cageEntries(rows,cage):controlEntries(rows,mode!);
+      if(mode==="pole")entries.push(...topologyEntries(next,targets,rows));
       const desired=resume?.keys??seed;
       if(desired){selected=new Set(entries.filter(e=>desired.has(e.grip.key)).map(e=>e.grip.key));resume=undefined;seed=undefined;}
       if(selected.size&&mode==="remove"&&!initialArgs)topology(entries.find(e=>selected.has(e.grip.key)));
-      if(!entries.length)p.report("info","Select an editable native curve or surface.");
-      else p.report("info",mode==="insert"?"Pick the new control point; Parameter refines knots without changing shape.":mode==="remove"?"Select the pole or U/V row to remove.":mode==="cage"?"Drag cage points; select several with Shift.":"Drag native points or select and enter world coordinates.");
+      if(!entries.length)p.report("info","Select native curves, surfaces or B-Reps.");
+      else p.report("info",entries.some(e=>e.vertex)?"B-Rep topology vertices: select or drag; native geometry must remain valid.":mode==="insert"?"Pick the new control point; Parameter refines knots without changing shape.":mode==="remove"?"Select the pole or U/V row to remove.":mode==="cage"?"Drag cage points; select several with Shift.":"Drag native points or select and enter world coordinates.");
       p.changed();
       const raw=initialArgs;initialArgs="";if(raw)text(raw);showOptions();
     }).catch(e=>{if(!controller.signal.aborted&&abort===controller){abort=undefined;p.report("error",String(e));}});
@@ -232,7 +250,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
         frame=paint(command,ghost);
       }else if(frame.status==="unavailable")frame=paint(command,frame.ghost);
       if(!frame&&!isSetPt(command)){
-        p.report("info","The control edit cannot be previewed. Adjust the point and retry.");return;
+        p.report("info",command.type==="transform_subobjects"?"The native B-Rep vertex edit cannot be validated. Geometry remains unchanged; try a valid planar deformation.":"The control edit cannot be previewed. Adjust the point and retry.");return;
       }
       // Keep a certified native preview and let the real viewport take its
       // first draw opportunity. A result outside the view does not need a pan.
@@ -261,7 +279,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     const groups=new Map<Row,number[]>();
     for(const e of entries){
       if(!selected.has(e.grip.key))continue;
-      if(e.row.source!=="stored_nurbs"||(e.row.kind==="surface"&&!e.row.faceId))return;
+      if(!e.row||e.row.source!=="stored_nurbs"||(e.row.kind==="surface"&&!e.row.faceId))return;
       const indices=groups.get(e.row)??[];indices.push(e.index);groups.set(e.row,indices);
     }
     return groups.size?groups:undefined;
@@ -288,8 +306,16 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
       }
     }else clearGhost();
   }
-  function commandForMove(keys:ReadonlySet<string>,delta:Vec):NativeControlEditCommandV2|undefined {
+  function selectedVertices(keys:ReadonlySet<string>){return entries.filter(e=>keys.has(e.grip.key)&&e.vertex).map(e=>e.vertex!);}
+  function topologyCommand(keys:ReadonlySet<string>,transform:TopologyTransform):TopologyCommand|undefined {
+    const vertices=selectedVertices(keys);
+    if(vertices.length!==keys.size){p.report("info","Edit B-Rep vertices and curve/surface control points separately.");return;}
+    if(vertices.length>256){p.report("info","Select up to 256 native B-Rep vertices per edit.");return;}
+    return vertices.length?{type:"transform_subobjects",targets:vertices,transform}:undefined;
+  }
+  function commandForMove(keys:ReadonlySet<string>,delta:Vec):Command|undefined {
     if(!delta.every(Number.isFinite))return;
+    if(selectedVertices(keys).length)return topologyCommand(keys,{kind:"move",world_displacement:xyz(delta)});
     return commandForTransform(keys,point=>plus(point,delta));
   }
   function commandForTransform(keys:ReadonlySet<string>,map:(point:Vec)=>Vec):NativeControlEditCommandV2|undefined {
@@ -342,6 +368,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
   }
   function select(keys:readonly string[],how:"replace"|"add"|"remove"){
     if(!current()||writing)return;
+    if(mode==="pole"&&entries.some(e=>e.vertex))clearGhost();
     if(how==="replace")selected.clear();
     for(const k of keys)if(entries.some(e=>e.grip.key===k)){if(how==="remove")selected.delete(k);else selected.add(k);}
     p.changed();
@@ -425,7 +452,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
       if(transform==="rotate")angleValue=n;else scaleValue=n;
       const a=n*Math.PI/180,c=Math.cos(a),h=Math.sin(a);
       const rotationAxis=transform==="rotate"?readRotationAxis():axis;
-      const cmd=commandForTransform(selected,point=>{
+      const cmd=selectedVertices(selected).length?topologyCommand(selected,transform==="scale"?{kind:"scale",world_pivot:xyz(center),factors:xyz([n,n,n])}:{kind:"rotate_angle",world_pivot:xyz(center),world_axis:xyz(rotationAxis),radians:a}):commandForTransform(selected,point=>{
         const v=minus(point,center);if(transform==="scale")return plus(center,[v[0]*n,v[1]*n,v[2]*n]);
         const [x,y,z]=rotationAxis,dot=x*v[0]+y*v[1]+z*v[2],cross=[y*v[2]-z*v[1],z*v[0]-x*v[2],x*v[1]-y*v[0]];
         return plus(center,[0,1,2].map(i=>v[i]*c+cross[i]*h+rotationAxis[i]*dot*(1-c)) as [number,number,number]);
@@ -451,7 +478,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     readRotationAxis=readConstructionPlane?()=>{const {x,y,z}=readConstructionPlane().normal;return [x,y,z];}:()=>axis;
     const rawParam=Number(option(raw,"Parameter")??.5);const rawIdx=Number(option(raw,"Index")??0);
     readWholePoints=readPointSelection;units=unit;const mag=normal?Math.hypot(normal.x,normal.y,normal.z):0;axis=normal&&mag?[normal.x/mag,normal.y/mag,normal.z/mag]:[0,0,1];view=undefined;selectionKey="";direction=directionOption(raw)??"u";counts=[2,2,2];parameterValue=Number.isFinite(rawParam)&&rawParam>0&&rawParam<1?rawParam:.5;indexValue=Number.isInteger(rawIdx)&&rawIdx>=0?rawIdx:0;angleValue=0;scaleValue=1;initialArgs=raw.trim();refresh();
-    if(!p.targets().length)p.report("info","Select editable native curves or surfaces.");showOptions();
+    if(!p.targets().length)p.report("info","Select native curves, surfaces or B-Reps.");showOptions();
     return true;
   }
   function finish(){if(!mode)return false;if(staged){void commit(staged);return true;}if(!ready||!entries.length)refresh();return false;}

@@ -16,4 +16,13 @@ describe("native control-net draft receipts",()=>{
     expect(m2PreviewIds(plan,{upserted:["foreign"],removed:[]})).toBeUndefined();
     expect(m2PreviewIds(plan,{upserted:["rail"],removed:["sheet"]})).toBeUndefined();
   });
+  it("certifies native vertex-deformation output bodies without authorizing foreign or removed entities",()=>{
+    const command={type:"transform_subobjects",targets:[{kind:"vertex",body:"box",vertex:"v1"},{kind:"vertex",body:"box",vertex:"v2"}],transform:{kind:"move",world_displacement:{x:1,y:0,z:0}}};
+    const plan=m2PreviewPlan(command)!;
+    expect(m2PreviewIds(plan,{upserted:["box"],removed:[]})).toEqual(["box"]);
+    expect(m2PreviewRows(plan,["box"],[row("box","body")])).toBe(true);
+    expect(m2PreviewIds(plan,{upserted:["other"],removed:[]})).toBeUndefined();
+    expect(m2PreviewIds(plan,{upserted:["box"],removed:["box"]})).toBeUndefined();
+    expect(m2PreviewPlan({...command,targets:[command.targets[0],command.targets[0]]})).toBeUndefined();
+  });
 });

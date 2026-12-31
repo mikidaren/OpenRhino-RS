@@ -33,6 +33,13 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
     return {kind:entity=>targets.get(entity),owner:targets.keys().next().value!,
       outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.has(entity))};
   }
+  if(c.type==="transform_subobjects"&&record(c.transform)&&Array.isArray(c.targets)&&
+    c.targets.length>0&&c.targets.length<=256&&c.targets.every(t=>record(t)&&t.kind==="vertex"&&id(t.body)&&id(t.vertex))){
+    const keys=c.targets.map(t=>JSON.stringify([t.body,t.vertex]));
+    if(new Set(keys).size!==keys.length)return;
+    const bodies=[...new Set(c.targets.map(t=>t.body as string))];
+    return {kind:"body",owner:bodies[0],outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(body=>bodies.includes(body))};
+  }
   if(c.type==="transform_batch"&&record(c.transform)&&
     Array.isArray(c.targets)&&c.targets.every(target=>record(target)&&target.kind==="entity")){
     const targets=c.targets.map(target=>target.id);
