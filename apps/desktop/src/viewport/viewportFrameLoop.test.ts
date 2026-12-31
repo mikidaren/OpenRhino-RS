@@ -156,3 +156,22 @@ it("offers the actual occlusion render callback only for idle shaded panes, not 
   f.ports.gfxQualityRef.current.lodEnabled=false;expect(paint()).toBeUndefined();
   display.dispose();
 });
+
+
+it("passes each real pane camera for view-demand tiles only when no shadow caster is active",()=>{
+  const f=fixture("single"),display=new KernelReadDisplay();
+  f.scene.add(display.group);f.resources.kernelDisplayRef.current=display;
+  const sun=new THREE.DirectionalLight();sun.castShadow=false;f.resources.keyLightRef.current=sun;f.scene.add(sun);
+  f.renderer.shadowMap.enabled=true; // Shaded mode retains shadowMap.enabled even with its sun off.
+  const spy=vi.spyOn(display,"renderBodies");
+  const paint=()=>{f.ports.quadFrames.invalidate();const running=startViewportFrames(f.frame,f.ports);running.stop();running.removeFocusListeners();
+    return spy.mock.calls[spy.mock.calls.length-1][3];};
+  expect(paint()).toBe(f.cameras.get("perspective"));
+  sun.castShadow=true;expect(paint()).toBeUndefined();
+  sun.castShadow=false;Object.assign(f.ports.sceneLightsRef,{current:[{}]});expect(paint()).toBeUndefined();
+  Object.assign(f.ports.sceneLightsRef,{current:undefined});
+  const holder=new THREE.Group();holder.name="sceneLights";f.scene.add(holder);expect(paint()).toBeUndefined();f.scene.remove(holder);
+  f.renderer.shadowMap.enabled=false;expect(paint()).toBe(f.cameras.get("perspective"));
+  f.ports.gfxQualityRef.current.lodEnabled=false;expect(paint()).toBeUndefined();
+  display.dispose();
+});

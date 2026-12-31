@@ -135,9 +135,15 @@ export function startViewportFrames(
         !subObjectRef.current&&!subObjectDragRef.current.copy&&!clippingPlaneRef.current?.enabled&&
         !clippingSectionsRef.current?.some(section=>section.enabled);
       if(!occlusionReady)nativeOcclusion.invalidate();
+      // Shaded/Concept retain shadowMap.enabled even when the user disables
+      // the sun. Only the known no-caster path can defer offscreen proxies.
+      const sun=keyLightRef.current;
+      const noShadows=!renderer.shadowMap.enabled||(!!sun&&!sun.castShadow&&!sceneLightsRef.current?.length&&
+        !scene.children.some(child=>child.name==="sceneLights"||(child instanceof THREE.Light&&child.castShadow)));
+      const demandCamera=noShadows&&gfxQualityRef.current.lodEnabled?camera:undefined;
       let sampled=false;
       if(display)display.renderBodies(draw,editing?undefined:{camera,viewportHeightPx:height,quality:gfxQualityRef.current},
-        occlusionReady?(pairs,submit)=>{sampled=true;return nativeOcclusion.render({renderer,scene,camera,enabled:true},pairs,submit);}:undefined);
+        occlusionReady?(pairs,submit)=>{sampled=true;return nativeOcclusion.render({renderer,scene,camera,enabled:true},pairs,submit);}:undefined,demandCamera);
       else draw();
       if(occlusionReady&&!sampled)nativeOcclusion.invalidate();
     });
