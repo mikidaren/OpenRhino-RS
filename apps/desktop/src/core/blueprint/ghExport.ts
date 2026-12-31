@@ -1,3 +1,4 @@
+import { GH_LIST_ITEM_GUID, GH_LIST_ITEM_ORIGINAL, listItemPin, listItemPortXml, readListItemParameterData } from "./ghListItemArchive";
 import type { BlueprintGraph, NodeInstance, PinValue, Wire } from "../../types/blueprint";
 
 export interface GhxExportResult {
@@ -762,6 +763,7 @@ function buildGeometryLiteralItems(node: NodeInstance): string[] {
   return items;
 }
 
+const listItemPortGuid = (node: string, pin: string) => deterministicGuid(`list-item:${node}:out:${pin}`);
 function buildNodeChunk(
   node: NodeInstance, index: number, wires: BlueprintGraph["wires"], sourceGuid: (wire: BlueprintGraph["wires"][number]) => string,
   point: PointExport | undefined, loftMode: LoftMode | undefined, literalStepsKind?: "Int" | "Float",
@@ -781,9 +783,10 @@ function buildNodeChunk(
   const [x, y] = node.position;
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
   const incoming = wires.filter((wire) => wire.to_node === node.id);
+  const listItem = readListItemParameterData(node.params.gh_list_item_parameter_data);
   const unit = point?.unit;
   const slider = isSliderParameter(node.kind) ? sliderState(node) : undefined;
-  const component = loftMode !== undefined ? GH_LOFT : unit ?? (point && !point.unresolved && !point.standalone
+  const component = listItem ? { name: "List Item", nickname: "Item", guid: GH_LIST_ITEM_GUID } : loftMode !== undefined ? GH_LOFT : unit ?? (point && !point.unresolved && !point.standalone
     ? CONSTRUCT_POINT : componentFor(point?.unresolved ? "gh.unmapped" : node.kind));
   const stock: StockPorts | undefined = loftMode !== undefined ? LOFT_PORTS : unit
     ? { inputs: [[unit.axis, "Factor", "F"]], outputs: [["vec", "Unit vector", "V"]] }
@@ -793,7 +796,20 @@ function buildNodeChunk(
     `<chunk name="Attributes"><items count="1"><item name="Pivot" type_name="gh_drawing_pointf" type_code="31"><X>${x}</X><Y>${y}</Y></item></items></chunk>`,
   ];
   // Stock standalone parameters use the Container InstanceGuid for fan-out.
-  if (slider) {
+  if (listItem) {
+    const original = node.params.gh_list_item_original;
+    if (original?.kind === "String") literals.push(stringItem(GH_LIST_ITEM_ORIGINAL, original.value));
+    chunks.push(listItemPortXml(listItem, (port, direction, i) => {
+      const slot = listItemPin(port, i, direction);
+      const pin = node.kind !== "list.get_float" ? slot : slot === "list" ? "values" : slot === "item" ? "value" : slot;
+      if (direction === "out") return { guid: listItemPortGuid(node.id, pin) };
+      const index = node.params.index;
+      const indexValue = node.kind === "list.get_float" && slot === "index" && index?.kind === "Int" &&
+        Number.isInteger(index.value) && index.value >= -2147483648 && index.value <= 2147483647 ? index.value : undefined;
+      return { guid: deterministicGuid(`list-item:${node.id}:in:${pin}`), indexValue,
+        sources: incoming.filter(w => w.to_pin === pin).map(sourceGuid) };
+    }));
+  } else if (slider) {
     // Older TOMO3D readers infer mode from SliderType, not stock Interval.
     literals.push(countItem("SourceCount", 0), stringItem("SliderType", slider.kind === "Int" ? "Integer" : "Float"));
     chunks.push(buildSliderChunk(slider));
@@ -829,7 +845,7 @@ function buildNodeChunk(
       `<chunk name="param_output" index="${wireIndex}"><items count="2">${guidItem("InstanceGuid", paramGuid(wire.id, "out"))}${stringItem("Name", wire.from_pin)}</items></chunk>`,
     );
   });
-  if (!stock && !slider) incoming.forEach((wire, wireIndex) => {
+  if (!stock && !slider && !listItem) incoming.forEach((wire, wireIndex) => {
     chunks.push(
       `<chunk name="param_input" index="${wireIndex}"><items count="3">${guidItem("InstanceGuid", paramGuid(wire.id, "in"))}${stringItem("Name", wire.to_pin)}${guidItem("Source", sourceGuid(wire))}</items></chunk>`,
     );
@@ -874,8 +890,12 @@ export function exportBlueprintToGhx(
   }
   const points = new Map(graph.nodes.filter(node => node.kind === "math.make_vec3" || node.kind === "input.vec3")
     .map(node => [node.id, planPoint(node, pointInputs.get(node.id) ?? new Set<string>())]));
+  const nodeById = new Map(graph.nodes.map(node => [node.id, node]));
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
+    const source = nodeById.get(wire.from_node);
+    if (source && readListItemParameterData(source.params.gh_list_item_parameter_data))
+      return listItemPortGuid(wire.from_node, wire.from_pin);
     const point = points.get(wire.from_node);
     if (isNumberParameter(kind) || isSliderParameter(kind) || point?.standalone) return deterministicGuid(`node:${wire.from_node}`);
     const ports = lofts.modes.has(wire.from_node) ? LOFT_PORTS

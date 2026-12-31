@@ -1,3 +1,4 @@
+import { GH_LIST_ITEM_GUID, GH_LIST_ITEM_ORIGINAL, listItemPin, readListItemParameterData } from "./ghListItemArchive";
 /*
  * Browser Grasshopper `.gh` / `.ghx` importer (Wave Q-23B) — pure TS.
  *
@@ -2271,6 +2272,8 @@ function ghNumberConsumerType(
   const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
   if (component === GH_REVERSE_LIST_GUID && spec.kind === "list.reverse_float" && pinId === "values" &&
       nativeReverseListPort(param, undefined, "Input")) return "ReverseNumbers";
+  if (component === GH_LIST_ITEM_GUID && spec.kind === "list.get_float" && pinId === "values" &&
+      ghIndexedParam(param) === 0) return "FloatList";
   if (component === GH_SERIES_GUID && spec.kind === "list.series" && pinId === "count" && isStockSeriesCount(param)) {
     return "SeriesCount";
   }
@@ -3294,6 +3297,36 @@ function buildGraphFromRoot(
       ? ghLiteralNumberTree(obj, numberArchive, marker) : undefined;
     if (nativeNumberTree) selected = {kind:"input.float_tree",mapped:true};
     const sourceRows = incoming.get(obj) ?? [];
+    if (component === GH_LIST_ITEM_GUID) {
+      const legacy = specByKind.get("list.get_float");
+      const values = legacy?.inputs.find(pin => pin.id === "values");
+      // Keep legacy scalar execution when its original FloatList connection
+      // is compatible. Stock trees and generic point producers are not floats.
+      const listItemTarget = (wire: WireCandidate) => wire.targetParam ?? paramOwner(wire.targetGuid)?.param;
+      const requiresArchivalPorts = sourceRows.some(wire => {
+        const target = listItemTarget(wire);
+        return (target ? listItemPin(target.element, 0, "in") : wire.targetIndex === 2 ? "wrap" : "") === "wrap";
+      }) || pinListsFor(obj).outputs.length > 1;
+      const hasLegacyFloatList = !requiresArchivalPorts && values && sourceRows.some(wire => {
+        const target = wire.targetParam ?? paramOwner(wire.targetGuid)?.param;
+        if (target ? ghIndexedParam(target) !== 0 : (wire.targetIndex ?? 0) !== 0) return false;
+        const producer = objectOwner(wire.sourceGuid);
+        if (!producer || producer === obj) return false;
+        if (producer.componentGuid.toLowerCase() === GH_NUMBER_PARAM_GUID && !incoming.get(producer)?.length) {
+          const archive = ghPersistentData(producer.element);
+          if (archive && !ghNumberTreeMarkers(producer.element).length &&
+              !producer.lookup.has("tomo3dnumbertree") && ghLiteralNumberValues(producer,archive)?.length) return true;
+        }
+        const source = wire.sourceParam ?? paramOwner(wire.sourceGuid)?.param;
+        const outputs = specByKind.get(chooseKind(producer,upstreamLiterals).kind)?.outputs
+          .filter(pin => pin.pin_type !== "Exec") ?? [];
+        const output = (source && matchPinByParam(outputs,source)) ??
+          outputs[wire.sourceIndex ?? -1] ?? (outputs.length === 1 ? outputs[0] : undefined);
+        return output?.pin_type === "FloatList";
+      });
+      if (!hasLegacyFloatList) selected = { kind: GH_UNMAPPED_KIND, mapped: false,
+        reason: "Stock List Item ports and authored data are preserved without substituting a scalar for a generic list" };
+    }
     const terminalSurface = component === GH_SURFACE_PARAM_GUID ? terminalSurfaceInput(obj, sourceRows) : undefined;
     const pointPort = (candidate: WireCandidate) => stockPointPort(component,
       candidate.targetParam ?? paramOwner(candidate.targetGuid)?.param, candidate.targetIndex, "Input");
@@ -3513,6 +3546,18 @@ function buildGraphFromRoot(
         targetPort:terminalSurface.targetIndex,
       }}));
     }
+    if (component === GH_LIST_ITEM_GUID) {
+      const container = ghArchiveEntries(obj.element).find(el => ghArchiveLabel(el) === "container");
+      const entries = container && ghArchiveEntries(container);
+      const portArchive = entries?.find(el => ghArchiveLabel(el) === "parameterdata");
+      if (portArchive) {
+        params.gh_list_item_parameter_data = sv(JSON.stringify(portArchive));
+        const original = entries?.find(el => ghArchiveLabel(el) === normKey(GH_LIST_ITEM_ORIGINAL));
+        const receipt = original ? readListItemParameterData(sv(textContent(original))) : undefined;
+        params.gh_list_item_original = sv(receipt ? JSON.stringify(receipt) : JSON.stringify(portArchive));
+      }
+    }
+
     const explicit = explicitNumericWires.get(obj) ?? [];
     if (explicit.length) {
       const key = expressionObject ? "gh_expression_external_wires" : "gh_external_source_ports";
@@ -3759,7 +3804,7 @@ function buildGraphFromRoot(
       const inputs = new Map<string, string>();
       const outputs = new Map<string, string>();
       lists.inputs.forEach((p, i) => {
-        const pinId = uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
+        const pinId = component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "in") : uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
         inputs.set(pinId, pinId);
       });
       // Standalone parameters can get their source from an archive-level
@@ -3771,7 +3816,7 @@ function buildGraphFromRoot(
       }
       if (liveCurve && !lists.outputs.length) outputs.set("curve", "curve");
       lists.outputs.forEach((p, i) => {
-        const pinId = uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
+        const pinId = component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "out") : uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
         outputs.set(pinId, pinId);
       });
       unmappedPinsByNodeId.set(nodeId, { inputs, outputs });
@@ -3805,6 +3850,9 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(sourceNodeId);
     if (spec) {
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === "list.get_float" && sourceObj.componentGuid.toLowerCase() === GH_LIST_ITEM_GUID) {
+        return (sourceParam ? ghIndexedParam(sourceParam) : sourceIndex ?? 0) === 0 ? "value" : undefined;
+      }
       if (kind === SCALAR_EXPRESSION) {
         return sourceParam ? ghIndexedParam(sourceParam) === 0 ? "result" : undefined
           : sourceIndex === undefined || sourceIndex === 0 ? "result" : undefined;
@@ -3867,6 +3915,10 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === "list.get_float" && targetComponent === GH_LIST_ITEM_GUID) {
+        const slot = targetParam ? ghIndexedParam(targetParam) : targetIndex ?? 0;
+        return slot === 0 ? "values" : slot === 1 ? "index" : undefined;
+      }
       if (kind === SCALAR_EXPRESSION) {
         const index = targetParam ? ghIndexedParam(targetParam) : targetIndex;
         return index === 0 || index === 1 ? `v${index}` : undefined;
