@@ -7,6 +7,7 @@ import {NativeOccurrenceBucketV2,canBatchNativeOccurrenceV2,nativeOccurrenceTile
 import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
 import {applyEmission} from "../materials/emission";
+import {nativeLodMemberRadiusV2,type NativeLodPairV2} from "./nativeDisplayLodV2";
 import {styleExactPresentation,type ExactPresentationRole} from "./exactDisplayModes";
 import {applyEditVeilToMaterial} from "./editIsolationStyle";
 import type {KernelPointCacheV2,KernelCurveRenderCacheV2,KernelDisplayPlacementV2,KernelRenderCacheV2} from "../app/kernelReadProjectionV2";
@@ -216,6 +217,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   }
   type Desired={leaf:BlockLeaf;geo:Asset;transform:THREE.Matrix4;relative:THREE.Matrix4;surface?:THREE.MeshStandardMaterial;wire:THREE.Material};
   const snapRows:Pick<Desired,"leaf"|"transform">[]=[];
+  let lodPairs:NativeLodPairV2[]=[];
   function refresh(next:DisplayGraphV2,nextVisibility?:import("../scenes/model").Visibility){
     let appearanceChanged=false;
     if(!appearanceSignature||next!==graph){
@@ -303,7 +305,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
         if(bucket.mesh.count)bucket.clear();
       }else{bucket.dispose();buckets.delete(k);}
     }
-    bucketByMesh.clear();occluders.length=0;
+    bucketByMesh.clear();occluders.length=0;lodPairs=[];
     for(const [k,{items,rows,anchor}] of batchRows){
       let bucket=buckets.get(k);
       if(!bucket){
@@ -316,6 +318,8 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
         for(const row of rows)bucket.upsert(row);
       }
       bucketByMesh.set(bucket.mesh,bucket);occluders.push(bucket.mesh);
+      const radius=nativeLodMemberRadiusV2(bucket.geometry,bucket.edgePrototype);
+      lodPairs.push({surface:bucket.mesh,wire:bucket.edges,maxMemberRadius:radius*rows.reduce((scale,row)=>Math.max(scale,row.transform.getMaxScaleOnAxis()),0)});
     }
     for(const [id,old] of fallback)if(!fallbackRows.has(id)){old.object.removeFromParent();fallback.delete(id);}
     leaves.clear();
@@ -348,6 +352,11 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     for(const [id,holder] of fallbackRoots)if(!activeRoots.has(id)){holder.removeFromParent();fallbackRoots.delete(id);}
     for(const geo of retired){geo.fill?.dispose();geo.lines.dispose();if(geo.fill)usedGeometry.delete(geo.fill);usedGeometry.delete(geo.lines);}
     retired.clear();root.updateWorldMatrix(true,true);
+    for(const row of fallback.values()){
+      const leaf=leaves.get(row.pick),wire=row.object.children[1];
+      if(leaf&&!selectedInstances.has(leaf.instanceId)&&!isolatedInstances?.has(leaf.instanceId)&&
+        row.pick instanceof THREE.Mesh&&wire instanceof THREE.LineSegments)lodPairs.push({surface:row.pick,wire});
+    }
   }
   // Use the displayed occurrence path, including nested placements and
   // visibility. Keep the kernel's double precision vertices and edge IDs.
@@ -372,7 +381,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     if(bucket&&hit.instanceId!==undefined){const row=bucket.identityAt(hit.instanceId);return row&&metadata.get(occurrenceKey(row));}
     return leaves.get(hit.object);
   };
-  return {root,occluders,get complete(){return complete;},sync:refresh,pencilSnaps,
+  return {root,occluders,get complete(){return complete;},sync:refresh,pencilSnaps,lodPairs:()=>lodPairs,
     instanceGroup:(id:string)=>fallbackRoots.get(id),
     instanceVisible:(id:string)=>eligibleCounts.has(id)&&root.visible,
     instanceQuaternion:(id:string):THREE.Quaternion|undefined=>{
