@@ -484,3 +484,145 @@ fn make2d_exact_native_files_preserve_real_opening_and_never_clobber() {
         .unwrap();
     }
 }
+
+fn authored_loose_scene(bodies: &[BrepBodyV2], with_occurrence: bool) -> KernelSessionV2 {
+    use tomo_nurbs::brep::v2::session_document::*;
+    let uid = |i: usize| DocumentIdV2(format!("00000000-0000-4000-8000-{i:012x}"));
+    let layers = (0..bodies.len())
+        .map(|i| DocumentLayerV2 {
+            id: uid(10 + i),
+            name: format!("Construction {}", i + 1),
+            parent: None,
+            material: None,
+            color: [0; 4],
+            plot_color: [0; 4],
+            plot_weight_mm: 0.25,
+            visible: true,
+            locked: false,
+            expanded: true,
+        })
+        .collect();
+    let entities: Vec<_> = bodies
+        .iter()
+        .cloned()
+        .map(|body| KernelEntityV2::Body { body })
+        .collect();
+    let objects: Vec<_> = entities
+        .iter()
+        .enumerate()
+        .map(|(i, e)| DocumentObjectV2 {
+            id: uid(30 + i),
+            name: format!("Component {}", i + 1),
+            owner: DocumentOwnerV2::Model,
+            mode: DocumentObjectModeV2::Normal,
+            layer: uid(10 + i),
+            material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            geometry: DocumentGeometryV2::SessionEntity { id: e.id() },
+        })
+        .collect();
+    let mut graph = DocumentGraphV2 {
+        schema: DocumentGraphSchemaV2::V1,
+        unit_system: 4,
+        metres_per_unit: 1.,
+        source_omissions: vec![],
+        layers,
+        materials: vec![],
+        groups: vec![DocumentGroupV2 {
+            id: uid(60),
+            name: "Floor group".into(),
+            members: objects.iter().map(|o| o.id.clone()).collect(),
+        }],
+        definitions: vec![],
+        objects,
+        instances: vec![],
+    };
+    // An uninstantiated definition is not physical geometry in model space.
+    let mut template = graph.objects[0].clone();
+    template.id = uid(61);
+    template.owner = DocumentOwnerV2::Definition { id: uid(62) };
+    template.mode = DocumentObjectModeV2::DefinitionMember;
+    template.geometry = DocumentGeometryV2::DefinitionEntity {
+        entity: KernelEntityV2::Body {
+            body: box_body("template", Vec3::new(0., 0., 0.)),
+        }
+        .into(),
+    };
+    graph.objects.push(template);
+    graph.definitions.push(DocumentDefinitionV2 {
+        id: uid(62),
+        name: "Unused prototype".into(),
+        description: String::new(),
+        url: String::new(),
+        url_tag: String::new(),
+        units: 4,
+        metres_per_unit: 1.,
+        custom_unit_name: String::new(),
+        members: vec![uid(61)],
+    });
+    if with_occurrence {
+        let transform = [
+            [1., 0., 0., 8.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., 0., 0., 1.],
+        ];
+        graph.instances.push(DocumentInstanceV2 {
+            id: uid(63),
+            name: "Placed prototype".into(),
+            owner: DocumentOwnerV2::Model,
+            mode: DocumentObjectModeV2::Normal,
+            definition: uid(62),
+            layer: uid(10),
+            material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            native_transform: transform,
+            metre_transform: transform,
+        });
+    }
+    let mut session = KernelSessionV2::new("authored-drawing").unwrap();
+    session
+        .import_document_atomic_at(0, graph, entities)
+        .unwrap();
+    session
+}
+
+#[test]
+fn authored_loose_body_scene_preserves_complete_hlr_and_native_vectors_after_cold_open() {
+    let bodies = vec![
+        box_body("floor", Vec3::new(0., 0., 0.)),
+        create_box(
+            BodyId("upper".into()),
+            pose(Vec3::new(1., 1., 2.5)),
+            2., 1., 1.,
+        ).unwrap(),
+    ];
+    let bare = seeded(bodies.clone());
+    let authored = authored_loose_scene(&bodies, false);
+    let saved = authored.export_checkpoint_json().unwrap();
+    let cold = KernelSessionV2::import_checkpoint_json("cold-drawing", &saved).unwrap();
+    for view in [ExactView::Top, ExactView::Front, ExactView::Right] {
+        let opt = ExactMake2dOptions {
+            view,
+            ..Default::default()
+        };
+        let expected = build_exact_packet(&bare, &opt).unwrap();
+        assert_eq!(build_exact_packet(&cold, &opt).unwrap(), expected);
+    }
+    assert_eq!(
+        batch_front_elevation(&cold).unwrap(),
+        batch_front_elevation(&bare).unwrap()
+    );
+    assert_eq!(cold.export_checkpoint_json().unwrap(), saved);
+}
+
+#[test]
+fn authored_scene_with_linked_occurrence_is_not_silently_truncated() {
+    let bodies = vec![
+        box_body("floor", Vec3::zero()),
+        box_body("upper", Vec3::new(1., 1., 3.)),
+    ];
+    let session = authored_loose_scene(&bodies, true);
+    let error = build_exact_packet(&session, &Default::default()).unwrap_err();
+    assert_eq!(error.kind, ExactFailure::Unsupported);
+}

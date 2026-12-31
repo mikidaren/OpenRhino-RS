@@ -961,9 +961,19 @@ fn build_isolated_cylinder_packet(
 }
 
 fn exact_scene(session: &KernelSessionV2) -> ExactResult<Vec<&BrepBodyV2>> {
-    if session.document_graph().is_some() {
+    // Native document ownership validation binds model-space loose objects to
+    // session.entities(). Layers, groups, materials and unused definitions do
+    // not add physical geometry to this complete committed-body scene.
+    // Actual model Block occurrences, however, require occurrence transforms
+    // and qualified provenance; never silently omit their occlusion.
+    if session.document_graph().is_some_and(|graph| {
+        graph.instances.iter().any(|instance| {
+            instance.owner
+                == tomo_nurbs::brep::v2::session_document::DocumentOwnerV2::Model
+        })
+    }) {
         return Err(unsupported(
-            "assembly/document graphs require an explicit complete-assembly view contract",
+            "model Block instances require an explicit complete-assembly view contract",
         ));
     }
     let mut bodies = Vec::new();
