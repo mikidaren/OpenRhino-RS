@@ -655,7 +655,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "list.array_2d", "List Array 2D", "List", true,
-      "Pure node replicating a geometry over a count_x by count_y grid with translation (ix*step_x, iy*step_y, iy*step_z), so step_y builds a plan grid and step_z stacks facade floors. merge=true also outputs one merged geometry preserving color and name.",
+      "Pure node replicating a geometry over a count_x by count_y grid with translation (ix*step_x, iy*step_y, iy*step_z), so step_y builds a plan grid and step_z stacks facade floors. merge=true exposes the same ordered native bodies through Geometry and List; false leaves Geometry empty.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("count_x", "Int", iv(4)), inp("count_y", "Int", iv(3)),

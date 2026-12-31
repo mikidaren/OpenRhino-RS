@@ -9,8 +9,8 @@ export function exactBlueprintOutputInputPin(kind:string|undefined):"geometry"|"
 }
 
 
-/** Both Rust Loft output names reference the same evaluated B-Rep. */
+/** Both exact Loft/Extrude output names reference the same evaluated B-Rep. */
 export function sameExactBlueprintOutput(kind:string|undefined,a:string,b:string):boolean {
-  return a===b||(kind==="nurbs.loft"&&
+  return a===b||((kind==="nurbs.loft"||kind==="nurbs.extrude")&&
     (a==="geometry"||a==="brep")&&(b==="geometry"||b==="brep"));
 }

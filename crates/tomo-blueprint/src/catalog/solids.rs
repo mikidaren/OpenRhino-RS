@@ -110,7 +110,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Extrude",
             Solid,
             true,
-            "Exact Rust extrusion along a direction vector, with optional planar caps.",
+            "Exact Rust extrusion along a direction vector. Cap closes certified planar profiles; open curves produce sheets. Transformed native curves retain their authored geometry.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("direction", Vec3, v(0.0, 0.0, 1.0)),

@@ -20,6 +20,7 @@ pub struct ExactPreviewVisual {
 #[derive(Debug, Clone)]
 pub enum ExactPreviewVisualValue {
     Native(KernelEntityV2),
+    Curves(Vec<KernelEntityV2>),
     Points(Vec<Vec3>),
     Vectors(Vec<PreviewVector>),
     Topology { kind: PreviewTopologyKind, members: Vec<PreviewTopologyMember> },
@@ -86,7 +87,7 @@ fn point_output(kind: &str, port: &str) -> bool {
             )
     )
 }
-fn curve_output(kind: &str, port: &str) -> bool {
+pub(super) fn curve_output(kind: &str, port: &str) -> bool {
     port == "curve"
         && matches!(
             kind,
@@ -120,7 +121,7 @@ fn polyline(n: &NodeInstance, points: &[Vec3]) -> Result<Curve3D> {
         .map(|curve| Curve3D::NurbsCurve { curve })
         .map_err(|e| bad(&n.id, e.to_string()))
 }
-fn curve(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Curve3D> {
+pub(super) fn curve(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Curve3D> {
     match n.kind.as_str() {
         "curve.line" => {
             let (start, end) = (r.point(n, "start")?, r.point(n, "end")?);
@@ -229,11 +230,16 @@ pub(super) fn resolve(
             }
             _ => return Err(bad(&pin.node, "expected native points")),
         }
-    } else if curve_output(&n.kind, &pin.port) {
-        ExactPreviewVisualValue::Native(KernelEntityV2::Curve {
-            id,
-            curve: curve(r, &n)?,
-        })
+    } else if let Some(value) = super::native_curve::resolve(r, &pin.node, &pin.port)? {
+        if value.matched {
+            ExactPreviewVisualValue::Curves(value.curves.into_iter().enumerate().map(|(i,curve)|
+                KernelEntityV2::Curve { id:EntityIdV2(format!("{}:curve:{i}",pin.body.0)),curve }).collect())
+        } else {
+            ExactPreviewVisualValue::Native(KernelEntityV2::Curve {
+                id,
+                curve:value.curves.into_iter().next().ok_or_else(||bad(&pin.node,"missing exact curve"))?,
+            })
+        }
     } else if n.kind == "vector.display" && pin.port == "display" {
         let base = r.point_column(&n, "base")?;
         let vector = r.point_column(&n, "vector")?;

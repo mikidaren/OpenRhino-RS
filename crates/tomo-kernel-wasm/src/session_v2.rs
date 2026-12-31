@@ -1077,6 +1077,15 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             let id=visual.pin.body.clone();
             let row=match visual.value {
                 ExactPreviewVisualValue::Native(entity)=>display(&entity.id(), &entity, p.chord_tolerance),
+                ExactPreviewVisualValue::Curves(entities)=>{
+                    let rows=entities.iter().map(|entity|display(&entity.id(),entity,p.chord_tolerance)).collect::<Vec<_>>();
+                    if let Some(unavailable)=rows.iter().find(|row|row["display"]["status"]!="ready"){
+                        json!({"entityId":id,"display":{"kind":"blueprint_curves","status":"unavailable",
+                            "code":"matchedCurveDisplayUnavailable","message":unavailable["display"]["code"]}})
+                    }else{
+                        json!({"entityId":id,"display":{"kind":"blueprint_curves","status":"ready","curves":rows}})
+                    }
+                },
                 ExactPreviewVisualValue::Points(points)=>json!({"entityId":id,"display":{"kind":"blueprint_points","status":"ready","points":points}}),
                 ExactPreviewVisualValue::Vectors(arrows)=>json!({"entityId":id,"display":{"kind":"blueprint_vectors","status":"ready","arrows":arrows}}),
                 ExactPreviewVisualValue::Topology{kind,members}=>match blueprint_topology_visual::display(kind,&members,p.chord_tolerance) {
@@ -1094,6 +1103,8 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
                 Some("blueprint_points")=>d["points"].as_array().map_or(0,Vec::len),
                 Some("blueprint_vectors")=>d["arrows"].as_array().map_or(0,|a|a.len()*2),
                 Some("blueprint_topology")=>blueprint_topology_visual::position_count(d),
+                Some("blueprint_curves")=>d["curves"].as_array().into_iter().flatten()
+                    .map(|row|row["display"]["positions"].as_array().map_or(0,Vec::len)).sum(),
                 _=>d["positions"].as_array().map_or(0,Vec::len),
             };
             if positions>350_000{return Err("Exact Blueprint preview exceeds its display budget.".into());}
