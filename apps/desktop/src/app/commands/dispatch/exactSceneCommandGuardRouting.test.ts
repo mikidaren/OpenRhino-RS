@@ -28,6 +28,23 @@ describe("no unsafe empty native command fallback",()=>{
     expect(clear).toHaveBeenCalledOnce();
     expect(f.body).not.toHaveBeenCalled();
   });
+  it("routes Rhino multi-face Delete atomically without selecting the parent",async()=>{
+    setViewportInteractionProfile("rhino");
+    const f=setup(false,true),execute=vi.fn(async()=>({kind:"published"})),clear=vi.fn();
+    const current={...view,caches:[{}]};
+    const a={bodyId:"panel",kind:"face",id:"face1",documentId:"d",revision:0};
+    const b={...a,id:"face2"};
+    const snapshot={view:current,body:{pick:b,previous:a,intent:"subObject"}};
+    Object.assign(f.parsed.exactV2,{locked:()=>true,active:()=>({controller:{execute}}),current:()=>({documentId:"d",revision:0})});
+    Object.assign(f.parsed,{featurePicker:{cancel:vi.fn()},exactCurveEdit:{cancel:vi.fn()},exactSurface:{cancel:vi.fn()},solidTool:{cancel:vi.fn()},
+      documentStore:{getKernelReadProjectionV2:()=>current},viewV2:{view:current,owns:(p:unknown)=>p===a||p===b},
+      clearExactSelectionV2:clear,exactPicks:{get:()=>snapshot}});
+    await runParsedCommandV2(f.parsed,resolveSketchCommandInput("Delete",false,false,{})!);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute).toHaveBeenCalledWith({documentId:"d",revision:0},{type:"remove_faces",targets:[{body:"panel",face:"face1"},{body:"panel",face:"face2"}]});
+    expect(clear).toHaveBeenCalledOnce();
+    expect(f.body).not.toHaveBeenCalled();
+  });
   it.each([["sketchup","SuperLine"],["sketchup","Line"],["sketchup","L"],["rhino","SuperLine"]] as const)("routes %s %s only to the exact pencil",async (profile,command)=>{
     setViewportInteractionProfile(profile);
     const f=setup(false,true),start=vi.fn(),owner={};

@@ -427,20 +427,38 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(name==="ExtrudeCrvSolid"){log("info",name+": use a writable exact Rhino document with a closed planar curve.");return;}
   if(!isExactSolidFeatureV2(name))solidTool.cancel(); if(locked&&isExactSurfaceFeatureV2(name)&&!isExactJsonCommandDraft(name+" "+raw)){exactCurveEdit.cancel(false);if(!parsed.inMacro&&!ownsAiSession)exactSurface.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(effectivePlane()),creation);else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} if(!locked&&(name==="PlanarSrf"||name==="Loft")&&!isExactJsonCommandDraft(name+" "+raw)&&viewportInteractionProfile()==="rhino"&&exactEligible()){log("info","Exact "+name+": draw or select exact curves first. No geometry changed.");return;} exactSurface.cancel(false); if(locked&&isExactCurveEditV2(name)){if(!parsed.inMacro&&!ownsAiSession)exactCurveEdit.start(name,raw,rhinoOptionsRef.current.units,exactFrameFromCPlaneV2(cplaneRef.current));else log("info","Exact "+name+" needs ordered viewport picks, not a macro.");return;} exactCurveEdit.cancel(false); if(isExactCurveV2(name)&&(locked||viewportInteractionProfile()==="rhino"&&exactEligible())){const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,rev=documentStore.revision;return executeExactAppCurveV2(exactV2,name,raw,units,effectivePlane(),uid("curve"),exactEligible,()=>documentStore.session===session&&documentStore.revision===rev&&cplaneRef.current===plane&&rhinoOptionsRef.current.units===units&&layerCurrent()&&!interactiveSessionRef.current&&ownsAiSession?.()!==false,log,creation);} if(locked&&name==="Delete"&&!raw.trim()&&!parsed.inMacro&&!ownsAiSession){
     const snapshot=exactPicks.get(),owner=exactV2.active(),lease=exactV2.current(),view=documentStore.getKernelReadProjectionV2();
-    const pick=snapshot.body?.intent==="subObject"?snapshot.body.pick:undefined;
-    if(!rhino&&(pick?.kind==="edge"||pick?.kind==="face")){
-      if(!owner||!lease||!viewV2||!view||view!==snapshot.view||view!==viewV2.view||!viewV2.owns?.(pick)||
-        view.documentId!==lease.documentId||view.revision!==lease.revision){
-        log("info",lang==="zh-CN"?"请重新选择内框面或分界边。":"Select the insert or divider again.");return;
+    const components=snapshot.subObjects??(snapshot.body?.intent==="subObject"
+      ?[...(snapshot.body.previous?[snapshot.body.previous]:[]),snapshot.body.pick]:[]);
+    if(components.length){
+      if(!owner||!lease||!viewV2||!view||view!==snapshot.view||view!==viewV2.view||
+        view.documentId!==lease.documentId||view.revision!==lease.revision||components.some(p=>!viewV2.owns?.(p))){
+        log("info",lang==="zh-CN"?"请重新选择可编辑的面或共面分界边。":"Delete: select the editable faces or divider again.");return;
       }
-      const result=await owner.controller.execute(lease,pick.kind==="face"
-        ? {type:"erase_insert",target:{body:pick.bodyId,face:pick.id}}
-        : {type:"heal_edge",target:{body:pick.bodyId,edge:pick.id}});
+      if(snapshot.group||snapshot.curve||snapshot.drawingOccurrences?.length){
+        log("info",lang==="zh-CN"?"请将子物体与完整物体分别选择后删除。":"Delete: select faces or a divider separately from whole objects.");return;
+      }
+      const pick=components[0]!;
+      const faceOnly=components.every(p=>p.kind==="face");
+      if(!faceOnly&&(components.length!==1||pick.kind!=="edge")){
+        log("info",lang==="zh-CN"?"请选择面或一条共面分界边；不能独立删除 B-Rep 顶点。":"Delete: select faces or one coplanar divider; deleting a B-Rep vertex is not a valid standalone edit.");return;
+      }
+      // SketchUp has a native inner-rim insert command. Rhino and multiple
+      // selected faces instead remove exactly the chosen B-Rep faces.
+      const command=faceOnly
+        ? !rhino&&components.length===1
+          ? {type:"erase_insert",target:{body:pick.bodyId,face:pick.id}}
+          : {type:"remove_faces",targets:components.map(p=>({body:p.bodyId,face:p.id}))}
+        : {type:"heal_edge",target:{body:pick.bodyId,edge:pick.id}};
+      let result=await owner.controller.execute(lease,command);
+      // A rejected insert is not a committed edit; a normal selected surface
+      // may still be removed using the exact face command, never its parent.
+      if(command.type==="erase_insert"&&result.kind==="rejected"&&result.message?.includes("face enclosed by an inner rim")&&exactPicks.get()===snapshot){
+        result=await owner.controller.execute(lease,{type:"remove_faces",targets:[{body:pick.bodyId,face:pick.id}]});
+      }
       if(result.kind==="published"){
         if(exactPicks.get()===snapshot)clearExactSelectionV2();
-        if(pick.kind==="face")log("result",lang==="zh-CN"?"已删除内框面。重描一条孔边可恢复面。":"Removed insert. Retrace a rim edge to fill the opening.");
-        else log("result",lang==="zh-CN"?"已删除分界边并合面。":"Removed divider and healed coplanar faces.");
-      }else log("info",result.kind==="rejected"&&result.message||(lang==="zh-CN"?"请选择内框面或共面分界边。":"Select an insert or a coplanar divider."));
+        log("result",faceOnly?(lang==="zh-CN"?"已删除选中面，可撤销。":"Deleted the selected face(s). Undo restores them."):(lang==="zh-CN"?"已删除分界边并合并共面。":"Removed divider and healed coplanar faces."));
+      }else log("info",result.kind==="rejected"&&result.message||"Delete: the selected topology cannot be removed without an invalid body.");
       return;
     }
     const targets=view&&view===viewV2?.view?resolveExactBatchSelectionV2(snapshot,viewV2)?.targets:undefined;

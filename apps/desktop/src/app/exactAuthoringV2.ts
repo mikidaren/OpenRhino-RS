@@ -169,7 +169,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         const type=op==="execute"&&payload&&"command" in payload?(payload.command as {type?:unknown})?.type:undefined;
         const edit=type==="preview"?(payload as {command?:{edit?:{type?:unknown}}}).command?.edit?.type:undefined;
         const solidPreview=typeof edit==="string"&&["fillet_edge","chamfer_edge","fillet_edges","chamfer_edges","shell_solid","offset_solid","shell_solids","offset_solids","cap_solids","boolean_many","boolean_sets","extrude_sources_batch"].includes(edit);
-        const detailAllowed=typeof type==="string"&&["super_line","super_line_ring","super_line_trace","super_line_project","super_line_split","resize_super_line","heal_edge","erase_insert","transform_batch","transform_subobject","transform_subobjects","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
+        const detailAllowed=typeof type==="string"&&["super_line","super_line_ring","super_line_trace","super_line_project","super_line_split","resize_super_line","heal_edge","erase_insert","remove_faces","transform_batch","transform_subobject","transform_subobjects","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
           (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
         const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
         return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};
