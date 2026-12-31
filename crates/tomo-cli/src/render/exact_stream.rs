@@ -194,12 +194,15 @@ fn render_rows_with_rail_limit(
         let mut depth = reserve(n)?;
         depth.resize(n, f64::NEG_INFINITY);
         let image = paint(&d, &panels, o, frame, depth)?;
-        let meta = plan.receipt(
+        let mut meta = plan.receipt(
             d.triangles.len(),
             d.rails.len(),
             1,
             o.style == ExactStyle::Edges,
         );
+        if o.view == ExactView::Camera {
+            meta["camera_fit"] = serde_json::json!("explicit_world_eye_target_fov");
+        }
         return raster_result(
             o,
             &panels,
@@ -244,7 +247,11 @@ fn render_rows_with_rail_limit(
         }
     }
     composite_translucent(&mut translucent, &mut frame, &mut depth);
-    let mut passes = if o.view == ExactView::Ground { 3 } else { 2 };
+    let mut passes = match o.view {
+        ExactView::Ground => 3,
+        ExactView::Camera => 1,
+        _ => 2,
+    };
     let cached_rails = rail_cache.is_some();
     if o.style == ExactStyle::Edges {
         if let Some(cache) = rail_cache {
@@ -262,7 +269,10 @@ fn render_rows_with_rail_limit(
         }
     }
     finish_labels(&mut frame, &panels, o);
-    let meta = plan.receipt(triangles, rails, passes, cached_rails);
+    let mut meta = plan.receipt(triangles, rails, passes, cached_rails);
+    if o.view == ExactView::Camera {
+        meta["camera_fit"] = serde_json::json!("explicit_world_eye_target_fov");
+    }
     raster_result(
         o,
         &panels,
@@ -349,6 +359,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn explicit_camera_clips_behind_and_near_bodies_across_partitions() {
+        let boxes = [
+            box_at("ahead", Vec3::new(0., 4., 0.)),
+            box_at("through-near", Vec3::new(0., 0., 0.)),
+            box_at("behind", Vec3::new(0., -6., 0.)),
+        ];
+        let refs = boxes.iter().collect::<Vec<_>>();
+        let mut o = opts(ExactView::Camera, ExactStyle::Edges);
+        o.environment = Some(SceneRenderOptions {
+            sun: None,
+            camera: Some(super::super::environment::CameraScene {
+                eye: Vec3::new(0., 0., 1.),
+                target: Vec3::new(0., 5., 1.),
+                up: Vec3::unit_z(),
+                fov_deg: 60.,
+                near_m: 0.2,
+            }),
+        });
+        let legacy = render_exact_bodies(&refs, o).unwrap();
+        let streamed = render_exact_assembly_with_batch_limit(&refs, o, 1).unwrap();
+        assert_eq!(legacy.png, streamed.png);
+        assert_eq!(legacy.camera, streamed.camera);
+        assert_eq!(legacy.triangle_count, streamed.triangle_count);
+        assert_eq!(
+            streamed.assembly_partition.unwrap()["camera_fit"],
+            "explicit_world_eye_target_fov"
+        );
+    }
     #[test]
     fn transparent_native_bodies_compose_across_partitions() {
         let body = box_at("native", Vec3::zero());
