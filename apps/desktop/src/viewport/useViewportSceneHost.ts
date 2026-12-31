@@ -15,6 +15,7 @@ import { MultiViewModel } from "./multiViewModel";
 import { KernelReadDisplay } from "./kernelReadDisplay";
 import { createReferencePlanes } from "./referencePlanes";
 import { createSunOrbitReuse } from "./sunOrbit";
+import {createFirstCadShaderWarmup} from "./firstCadShaderWarmup";
 import { createGumballShaderWarmup } from "./gumballShaderWarmup";
 import { createGumballFirstPaintGate } from "./gumballFirstPaint";
 import type { mountViewportGumball } from "./viewportGumballController";
@@ -31,6 +32,7 @@ export type ViewportFrameScene = {
   model: MultiViewModel; panes: ReturnType<typeof createPaneCameras>;
   gumball: ReturnType<typeof mountViewportGumball>["gumball"];
   gumballShaders: ReturnType<typeof createGumballShaderWarmup>;
+  firstCadShaders:ReturnType<typeof createFirstCadShaderWarmup>;
   firstGumballPaint: ReturnType<typeof createGumballFirstPaintGate>;
   sunOrbit: ReturnType<typeof createSunOrbitReuse>; pilotSlot?: CadPilotSlot;
   withPaneGrid<T>(preset:CameraPreset,draw:()=>T):T;
@@ -233,8 +235,9 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
   pivotRef.current=pivot;
   gumballRef.current=gumball;
   const gumballShaders=createGumballShaderWarmup(renderer,gumball.root,scene);
+  const firstCadShaders=createFirstCadShaderWarmup(renderer,scene,(camera,target)=>kernelDisplay.primeDefaultCadPrograms(renderer,camera,target));
   const firstGumballPaint=createGumballFirstPaintGate();
-  const resetGumballPaint=()=>{gumballShaders.reset();firstGumballPaint.reset();quadFrames.invalidate();};
+  const resetGumballPaint=()=>{firstCadShaders.reset();gumballShaders.reset();firstGumballPaint.reset();quadFrames.invalidate();};
   renderer.domElement.addEventListener("webglcontextrestored",resetGumballPaint);
 
   /* --- one camera + OrbitControls per preset --- */
@@ -270,11 +273,11 @@ export function mountViewportSceneHost(resources: ViewportSceneResources,
   resize();
 
 
-  const frames = startFrames({ mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders,
+  const frames = startFrames({ mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders, firstCadShaders,
     withPaneGrid:(preset,draw)=>withPaneCPlaneGrid(gridRef.current,cplaneRef.current,preset,draw) });
   return () => {
     frames.stop();
-    gumballShaders.dispose();
+    firstCadShaders.dispose();gumballShaders.dispose();
     renderer.domElement.removeEventListener("webglcontextrestored",resetGumballPaint);
     stopWatchingCanvas();
     clearGrip();

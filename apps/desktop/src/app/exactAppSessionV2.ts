@@ -1,4 +1,5 @@
 import type {KernelSessionProjectSourceV2} from "./kernelSessionProjectHostV2";
+import {slowExactCreationNotice} from "./slowExactCreationNotice";
 import {installIfcProjectSources,projectIfcSources} from "../bim/projectSources";
 import {viewportInteractionProfile} from "../rhino/interactionPreference";
 import {registerNativeSubdQualityV2} from "./nativeSubdQualityV2";
@@ -292,7 +293,7 @@ export async function runExactAppPrimitiveV2(ports: {
   creation?:import("./exactLayerCreationV2").ExactLayerCreationV2;
   pickAllowed:boolean; canStart():boolean; valid():boolean; eligible():boolean;
   operation:ReturnType<typeof createExactAppSessionV2>; pinned?:PinnedPrimitiveOwnerV2; id():string;
-  arm(submit:(pick:PrimitivePick)=>Promise<void>,valid:()=>boolean):void; report(result:string):void;
+  arm(submit:(pick:PrimitivePick)=>Promise<void>,valid:()=>boolean):void; report(result:string):void; progress?():void;
 }) {
   const {name,raw,units,plane,operation}=ports, input=parseExactPrimitiveV2(name,raw,units);
   const refuse=()=>ports.report("invalid exact placement or unavailable isolated project");
@@ -326,14 +327,19 @@ export async function runExactAppPrimitiveV2(ports: {
     const opening=Promise.resolve().then(()=>valid()?prepare():undefined)
       .then(r=>{ready=r; settled=true;},()=>{settled=true;});
     ports.arm(async pick=>{
-      await opening;
-      if(!ready&&!pinned&&!operation.active()&&ports.valid()&&ports.eligible())ready=await prepare();
-      if(!ready||!current(ready))return refuse();
-      await submit(ready,pick);
+      const clearNotice=ports.progress&&slowExactCreationNotice(valid,ports.progress);
+      try{
+        await opening;
+        if(!ready&&!pinned&&!operation.active()&&ports.valid()&&ports.eligible())ready=await prepare();
+        if(!ready||!current(ready))return refuse();
+        await submit(ready,pick);
+      }finally{clearNotice?.();}
     },valid);
     return;
   }
-  return submit(await prepare(),{intent:input.intent,frame:exactFrameFromCPlaneV2(plane)});
+  const clearNotice=ports.progress&&slowExactCreationNotice(ports.valid,ports.progress);
+  try{return await submit(await prepare(),{intent:input.intent,frame:exactFrameFromCPlaneV2(plane)});}
+  finally{clearNotice?.();}
 }
 
 export function exactFrameFromCPlaneV2(plane:CPlaneState):ExactPrimitiveFrameV2 {

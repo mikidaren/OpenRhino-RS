@@ -9,6 +9,7 @@ import type {createExactAppSessionV2} from "./exactAppSessionV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
+import {CREATING_EXACT_GEOMETRY,slowExactCreationNotice} from "./slowExactCreationNotice";
 import {createOrientedBoxDraftV2} from "./orientedBoxDraftV2";
 
 type Operation=ReturnType<typeof createExactAppSessionV2>;
@@ -28,7 +29,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
   type Gesture={
     plane:CPlaneState;raw:CPlaneState;frame:InteractiveViewportPointFrame;session:InteractiveSessionState;units:MeasurementUnit;
     creation?:ExactLayerCreationV2;hostValid():boolean;owner?:Owner;lease?:ExactAuthoringLeaseV2;opening:Promise<void>;
-    points:Pt[];center:boolean;pendingLength?:number;id:string;pending:boolean;lastHover?:Pt;
+    points:Pt[];center:boolean;pendingLength?:number;id:string;pending:boolean;committing:boolean;lastHover?:Pt;
     draft:ReturnType<typeof createOrientedBoxDraftV2>;
   };
   let active:Gesture|undefined;
@@ -52,7 +53,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
     const s:InteractiveSessionState={commandName:"Box",stepIndex:step,prompt,options:{Center:g.center?"Yes":"No"},
       pickedPoints:g.points.map(p=>[...p]),pickConstraint:b?{kind:"surface-distance",basePoint:boxOffset(plane,g.points[0]!,boxChart(plane,g.points[0]!,b).u,boxChart(plane,g.points[0]!,b).v),axis:cplaneZAxis(plane)}:{kind:"cplane"},
       canFinishWithEnter:step===2||(step===1&&g.pendingLength!==undefined),selectedTargetIds:[],sourceCurve:null,exactBoxPlane:freeFirst?undefined:plane,viewportPointFrame:freeFirst?undefined:g.frame,
-      exactDocumentCancel:()=>{if(active===g&&!g.pending)void stop(g);},
+      exactDocumentCancel:()=>{if(active===g&&!g.committing)void stop(g);},
       exactDocumentPoint(point,source){
         if(g.session!==s||source?.session!==s||(!freeFirst&&source.frame!==g.frame)||source.generation!==viewportInteractionGeneration())return;
         if(freeFirst){g.plane=copyBoxPlane(primitiveBoxPlane(g.raw,source.pane??ports().readPreset(),true));g.frame={...g.frame,plane:g.plane};}
@@ -109,19 +110,23 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
     const cmd=orientedBoxCommand(g.plane,a,b,p,g.center,g.id);
     if(!cmd){refuse(g,"Box: choose a nonzero height along the construction plane normal.");return;}
     g.pending=true;
-    // No commit can race the in-flight peek or its native cancel receipt.
-    await g.draft.retire();await g.opening;
-    if(!current(g)||!g.owner?.controller.canSave()||!g.lease){
-      ports().report("info","Box: stale exact placement. No geometry was created.");await stop(g);return;
-    }
+    const clearNotice=slowExactCreationNotice(()=>current(g,false),()=>ports().report("info","Box: "+CREATING_EXACT_GEOMETRY));
     try {
+      // Escape can still retire a queued final point until the native edit
+      // actually dispatches. An in-flight commit is never replayed/cancelled.
+      await g.draft.retire();await g.opening;
+      if(active!==g)return;
+      if(!current(g)||!g.owner?.controller.canSave()||!g.lease){
+        ports().report("info","Box: stale exact placement. No geometry was created.");return;
+      }
       const prepared=g.creation?.wrap(cmd,g.lease);
       if(prepared?.kind==="rejected"){ports().report("info","Box: "+prepared.reason);return;}
+      g.committing=true;
       const r=await g.owner.controller.execute(g.lease,prepared?.command??cmd);
       if(r.kind==="published"){ports().committed();ports().report("result","Created exact Box.");}
       else ports().report("error","Box: "+r.kind+". No mesh fallback was used.");
     }catch{ports().report("error","Box: kernel result could not be confirmed.");}
-    finally{await stop(g);}
+    finally{clearNotice();await stop(g);}
   }
   return {
     start(start:Start){
@@ -131,7 +136,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
       const plane=copyBoxPlane(start.plane),rawCopy=copyBoxPlane(raw),frame:InteractiveViewportPointFrame={
         plane,basePlane:raw,preset,anyPane:true};
       const gesture={} as Gesture;
-      Object.assign(gesture,{plane,frame,raw,creation:start.creation,units:start.units,points:[],center:false,id:p.id(),pending:false,
+      Object.assign(gesture,{plane,frame,raw,creation:start.creation,units:start.units,points:[],center:false,id:p.id(),pending:false,committing:false,
         hostValid:()=>{
           const q=ports();
           return start.valid()&&q.modelAllowed()&&q.readPlane()===raw&&boxPlaneEquals(q.readPlane(),rawCopy)&&
@@ -161,6 +166,9 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
           if(!lease||!original.controller.canSave())return;
           g.owner=original;g.lease=lease;
         }else{
+          // Only the pre-request warmup is retryable. An actual open/edit is
+          // not replayed just because its outcome is unknown.
+          if(p.operation.warmup)await p.operation.warmup().catch(()=>{});
           const owner=await p.operation.ensure(()=>current(g,false)&&ports().eligible());
           if(!current(g,false))return;
           g.owner=owner;g.lease=p.operation.current();
@@ -181,7 +189,7 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
         if(current(g))g.draft.hover(cmd);
       }
     },
-    cancel(){if(active&&!active.pending)void stop(active);},
+    cancel(){if(active&&!active.committing)void stop(active);},
   };
 }
 

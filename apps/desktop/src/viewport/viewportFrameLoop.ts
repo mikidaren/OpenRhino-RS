@@ -88,7 +88,7 @@ export type ViewportFrameLoopPorts = Pick<ViewportSceneResources,
   };
 
 export function startViewportFrames(
-  { mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders, withPaneGrid }: ViewportFrameScene,
+  { mount, renderer, scene, model, panes, gumball, sunOrbit, pilotSlot, firstGumballPaint, gumballShaders, firstCadShaders, withPaneGrid }: ViewportFrameScene,
   ports:ViewportFrameLoopPorts,
 ) {
   const {
@@ -439,6 +439,7 @@ export function startViewportFrames(
       return true;
       });
       if(repaintGizmo)quadFrames.invalidate();
+      if(active&&mount.clientWidth>0&&mount.clientHeight>0)firstCadShaders.afterDraw(active.camera,()=>!document.hidden&&!sessionRef.current&&pointerOwner.mode==="idle");
       if(active&&aidsRef.current.gumball&&mount.clientWidth>0&&mount.clientHeight>0)gumballShaders.afterDraw(active.camera);
     };
     loop();

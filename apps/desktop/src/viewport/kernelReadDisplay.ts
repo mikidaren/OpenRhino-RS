@@ -187,6 +187,20 @@ export class KernelReadDisplay {
       ...(this.#native?.occluders??[]),...this.#curveWires.map(r=>r.wire),...ordinary]);
   }
 
+  /** Compile just the actual resting CAD materials, with no model entity,
+   * draw or temporary scene insertion. The empty attributes match the
+   * resident shader signature; no geometry buffer is uploaded. */
+  primeDefaultCadPrograms(renderer:Pick<THREE.WebGLRenderer,"compile">,camera:THREE.Camera,scene:THREE.Scene){
+    const scratch=new THREE.Group();
+    const faces=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute([],3))
+      .setAttribute("normal",new THREE.Float32BufferAttribute([],3)).setIndex([]);
+    const edges=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute([],3));
+    const surface=new THREE.Mesh(faces,this.#surface);surface.castShadow=true;surface.receiveShadow=true;
+    scratch.add(surface,new THREE.LineSegments(edges,this.#wire),new THREE.LineSegments(edges,this.#curve));
+    try{renderer.compile(scratch,camera,scene);}
+    finally{faces.dispose();edges.dispose();scratch.clear();}
+  }
+
   setMode(mode:DisplayMode) {
     if(this.#mode===mode)return;
     this.#curveBatch.invalidate();
