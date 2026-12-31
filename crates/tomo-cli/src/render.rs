@@ -20,6 +20,7 @@ use crate::scene::{load_any, CliResult};
 mod studio;
 pub(crate) mod environment;
 mod camera_scene;
+mod sky_scene;
 pub(crate) mod exact;
 
 // ---------------------------------------------------------------------------

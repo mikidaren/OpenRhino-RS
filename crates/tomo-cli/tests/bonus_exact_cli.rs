@@ -573,3 +573,77 @@ fn explicit_scene_camera_is_world_fixed_and_never_refits_to_model() {
     assert!(!invalid.status.success() && !scratch.path("invalid.png").exists());
     assert_eq!(fs::read(checkpoint).unwrap(), original);
 }
+
+#[test]
+fn real_cli_clear_and_overcast_sky_use_same_camera_native_model_and_sun() {
+    let scratch = Scratch::new();
+    let checkpoint = scratch.path("weather.checkpoint.json");
+    author_box(&checkpoint);
+    let original = fs::read(&checkpoint).unwrap();
+    let scene = |coverage| {
+        serde_json::json!({
+            "schema":"tomo.render-scene/1",
+            "camera":{"eye":[0.,-8.,1.5],"target":[0.,0.,1.5],"fov_deg":50.},
+            "sun":{"direction":[1.,-1.,1.],"intensity":1.,"ambient":0.55,"shadows":true},
+            "sky":{"shape":"stratus","coverage":coverage,"density":0.95,"seed":17}
+        })
+    };
+    let mut receipts = Vec::new();
+    for (name, coverage) in [("clear", 0.), ("overcast", 100.), ("repeat", 100.)] {
+        let json_name = format!("{name}.json");
+        let png_name = format!("{name}.png");
+        fs::write(
+            scratch.path(&json_name),
+            serde_json::to_vec(&scene(coverage)).unwrap(),
+        )
+        .unwrap();
+        let o = scratch.command(&[
+            "render-exact",
+            "weather.checkpoint.json",
+            "--scene",
+            &json_name,
+            "--out",
+            &png_name,
+            "--width",
+            "240",
+            "--height",
+            "160",
+            "--style",
+            "shaded",
+        ]);
+        assert!(o.status.success(), "{:?}", o);
+        let r = json_result(&o);
+        assert_eq!(r["body_count"], 1);
+        assert_eq!(r["scene"]["sky"]["coverage"], coverage);
+        assert_eq!(
+            r["scene"]["cloud_light"]["unattenuated_direct_intensity"],
+            1.
+        );
+        assert_eq!(
+            r["scene"]["cloud_light"]["reference_world_m"],
+            serde_json::json!([0., 0., 0.])
+        );
+        receipts.push(r);
+    }
+    assert_eq!(receipts[0]["scene"]["cloud_light"]["transmission"], 1.);
+    assert!(
+        receipts[1]["scene"]["cloud_light"]["transmission"]
+            .as_f64()
+            .unwrap()
+            < 0.5
+    );
+    assert_eq!(
+        receipts[0]["scene"]["sun"]["direction"],
+        receipts[1]["scene"]["sun"]["direction"]
+    );
+    assert_eq!(receipts[0]["camera"], receipts[1]["camera"]);
+    assert_ne!(
+        fs::read(scratch.path("clear.png")).unwrap(),
+        fs::read(scratch.path("overcast.png")).unwrap()
+    );
+    assert_eq!(
+        fs::read(scratch.path("overcast.png")).unwrap(),
+        fs::read(scratch.path("repeat.png")).unwrap()
+    );
+    assert_eq!(fs::read(checkpoint).unwrap(), original);
+}

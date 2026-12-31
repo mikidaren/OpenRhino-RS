@@ -1,12 +1,25 @@
 /** Scene-only presentation controls. Nothing here mutates the native document. */
+use super::sky_scene::{self, SkySettings};
 use crate::scene::CliResult;
 use serde::{Deserialize, Serialize};
 use tomo_geom::Vec3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct SceneRenderOptions {
     pub sun: Option<SunLight>,
     pub camera: Option<CameraScene>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sky: Option<SkySettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_light: Option<CloudLight>,
+}
+
+/// Uniform approximate atmospheric attenuation, not geometric cloud shadows.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub(crate) struct CloudLight {
+    reference_world_m: [f64; 3],
+    transmission: f64,
+    unattenuated_direct_intensity: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -48,6 +61,7 @@ struct SceneInput {
     schema: String,
     sun: Option<SunInput>,
     camera: Option<CameraInput>,
+    sky: Option<SkySettings>,
 }
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -126,12 +140,35 @@ impl SceneRenderOptions {
         if raw.schema != "tomo.render-scene/1" {
             return Err(invalid("expected schema tomo.render-scene/1"));
         }
-        let sun = raw.sun.map(SunInput::resolve).transpose()?;
+        let mut sun = raw.sun.map(SunInput::resolve).transpose()?;
         let camera = raw.camera.map(CameraInput::resolve).transpose()?;
-        if sun.is_none() && camera.is_none() {
-            return Err(invalid("provide sun or camera settings"));
+        let sky = raw.sky.map(SkySettings::validate).transpose()?;
+        if sun.is_none() && camera.is_none() && sky.is_none() {
+            return Err(invalid("provide sun, camera or sky settings"));
         }
-        Ok(Self { sun, camera })
+        // Uniform direct-light attenuation from the actual weather field at a
+        // fixed world reference (not the camera and not a fake cloud caster).
+        // Ambient remains an authored diffuse term, as with desktop.
+        let cloud_light = sky.zip(sun.as_mut()).map(|(sky, light)| {
+            let reference = Vec3::zero();
+            let transmission =
+                sky_scene::sample(sky, light.direction, reference, Some(light.direction))
+                    .transmission;
+            let proof = CloudLight {
+                reference_world_m: [0., 0., 0.],
+                transmission,
+                unattenuated_direct_intensity: light.intensity,
+            };
+            light.intensity *= transmission;
+            light.shadows &= light.intensity > 0.;
+            proof
+        });
+        Ok(Self {
+            sun,
+            camera,
+            sky,
+            cloud_light,
+        })
     }
 }
 
@@ -428,17 +465,13 @@ mod tests {
         assert_eq!(unix_day([1970, 1, 1]), 0);
         assert_eq!(unix_day([2000, 1, 1]), 10957);
         assert!(parse_time("24:00").is_err());
-        assert!(
-            SceneRenderOptions::parse(
-                r#"{"schema":"tomo.render-scene/1","camera":{"eye":[0,0,1],"target":[0,0,0]}}"#
-            )
-            .is_err()
-        );
-        assert!(
-            SceneRenderOptions::parse(
-                r#"{"schema":"tomo.render-scene/1","sun":{"direction":[0,0,0]}}"#
-            )
-            .is_err()
-        );
+        assert!(SceneRenderOptions::parse(
+            r#"{"schema":"tomo.render-scene/1","camera":{"eye":[0,0,1],"target":[0,0,0]}}"#
+        )
+        .is_err());
+        assert!(SceneRenderOptions::parse(
+            r#"{"schema":"tomo.render-scene/1","sun":{"direction":[0,0,0]}}"#
+        )
+        .is_err());
     }
 }
