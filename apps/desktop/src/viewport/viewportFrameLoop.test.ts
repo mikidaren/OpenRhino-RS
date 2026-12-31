@@ -51,7 +51,7 @@ function fixture(layout:"single"|"4view"){
   // Three scene/camera and the RAF gates are real. Only the WebGL renderer,
   // controls transport and model composite are test doubles (no GPU needed).
   const frame={mount:{clientWidth:800,clientHeight:600},renderer,scene,model,panes,gumball:{root:gumballRoot,dragging:false},
-    sunOrbit:{invalidate:vi.fn()},firstGumballPaint:createGumballFirstPaintGate(),gumballShaders:{afterDraw:vi.fn()},
+    sunOrbit:{invalidate:vi.fn()},firstGumballPaint:createGumballFirstPaintGate(),gumballShaders:{afterDraw:vi.fn()},firstCadShaders:{afterDraw:vi.fn()},
     withPaneGrid:(preset:CameraPreset,draw:()=>unknown)=>withPaneCPlaneGrid(grid,WORLD_TOP_CPLANE,preset,draw)} as unknown as ViewportFrameScene;
   return {windowTarget,scheduled,cancelled,resources,scene,grid,cameras,renderer,ports,frame,displayModeRef,sessionRef,pointerOwner,finishGripDrag,setMarquee,updateControlsEnabled,controls};
 }
