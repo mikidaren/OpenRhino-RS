@@ -22,6 +22,7 @@ type Kind = "Array" | "ArrayLinear" | "ArrayPolar";
 type NativeArrayPattern =
   | {kind:"linear"; world_step:Vec3; copies:number}
   | {kind:"rectangular"; counts:[number,number,number]; world_steps:[Vec3,Vec3,Vec3]}
+  | {kind:"translations"; world_displacements:Vec3[]}
   | {kind:"polar"; world_pivot:Vec3; world_axis:Vec3; quarter_turn_step:number; copies:number}
   | {kind:"polar_angle"; world_pivot:Vec3; world_axis:Vec3; radians_step:number; copies:number};
 
@@ -144,7 +145,8 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
       ...(selection.points??[]).map(p=>[p.entityId,"point"] as const),
     ]);
     function plan(pattern:NativeArrayPattern){
-      const count=pattern.kind==="rectangular"?pattern.counts.reduce((a,b)=>a*b,1)-1:pattern.copies;
+      const count=pattern.kind==="rectangular"?pattern.counts.reduce((a,b)=>a*b,1)-1:
+        pattern.kind==="translations"?pattern.world_displacements.length:pattern.copies;
       const outputs=count<maxItems?mintExactBatchDestinationsV2(selection!,view,count):[];
       return {type:"array_batch" as const,targets:selection!.targets,pattern,outputs};
     }
@@ -242,9 +244,17 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
 function acceptedPattern(outcome:SessionStepOutcome):NativeArrayPattern|undefined {
   if(outcome.status!=="commit")return;
   if(outcome.cellEdit){
-    const {cell,worldSteps}=outcome.cellEdit;
+    const {cell,offsets,worldSteps}=outcome.cellEdit;
     const [nx,ny,nz]=cell.counts, [x,y,z]=worldSteps;
-    return {kind:"rectangular",counts:[nx,ny,nz],world_steps:[xyz(x),xyz(y),xyz(z)]};
+    if(worldSteps.every(step=>step.filter(v=>v!==0).length<=1))
+      return {kind:"rectangular",counts:[nx,ny,nz],world_steps:[xyz(x),xyz(y),xyz(z)]};
+    // Scaled binary64 axes of a tilted CPlane need not be exactly orthogonal.
+    // Reuse its visible stations (Z fastest) in native output order (X fastest).
+    const stations:Vec3[]=[];
+    for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+      if(i||j||k)stations.push(xyz(offsets[(i*ny+j)*nz+k-1]));
+    }
+    return {kind:"translations",world_displacements:stations};
   }
   const step=outcome.transformAction;
   if(step?.kind==="array_linear" && step.arrayVector && step.arrayCount)

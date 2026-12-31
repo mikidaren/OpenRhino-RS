@@ -9,7 +9,7 @@ import type {KernelCurveRenderCacheV2,KernelReadProjectionV2,KernelRenderCacheV2
 import type {createExactAppSessionV2} from "./exactAppSessionV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import {applyInteractivePoint,applyInteractiveTextInput,computeInteractivePreview,finishInteractiveSession} from "../rhino/interactive";
-import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE} from "../viewport/cplane";
+import {cplaneFromPoints,WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE} from "../viewport/cplane";
 import type {InteractiveSessionState as State} from "../types/blueprint";
 
 type Selection=ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
@@ -375,4 +375,48 @@ it("requires explicit rectangular confirmation after actual native preview ackno
   const confirmed=textOutcome(session,"");expect(confirmed.status).toBe("commit");
   applyExactArrayOutcomeV2(g,confirmed);await flush();
   expect(p.commitPreviewOutputs).toHaveBeenCalledTimes(1);expect(p.execute).not.toHaveBeenCalled();
+});
+
+it("stages signed oblique CPlane stations in native X-fastest order for mixed objects",async()=>{
+  const plane=cplaneFromPoints([2,3,4],[0,4,4],[-1,-3,9])!;
+  const expected=[];
+  for(let z=0;z<2;z++)for(let y=0;y<3;y++)for(let x=0;x<2;x++){
+    if(!x&&!y&&!z)continue;
+    const a=-.6*x/Math.sqrt(5),b=.45*y/Math.sqrt(70),c=-.3*z/Math.sqrt(14);
+    expected.push(xyz(-2*a-3*b+c,a-6*b+2*c,5*b+3*c));
+  }
+  for(const cancel of [false,true]){
+    const p=setup("Array",false,plane,true,true);
+    p.select();
+    const selected=finishInteractiveSession(p.session,"Default").session!;
+    const base=["2","3","2","XSpacing=-600mm","YSpacing=450mm"].reduce(text,selected);
+    const ready=textOutcome(base,"ZSpacing=-300mm"),s=ready.session!,g=s.exactArray!;
+    applyExactArrayOutcomeV2(g,ready);
+    const early=finishInteractiveSession(s,"Default");
+    expect(early.status).toBe("continue");
+    applyExactArrayOutcomeV2(g,early);
+    await flush();
+    expect(p.previewOutputs).toHaveBeenCalledTimes(1);
+    const [, ,rows,request]=p.previewOutputs.mock.calls[0]!;
+    expect(rows.map(row=>row.kind)).toEqual(Array.from({length:11},()=>["body","body","curve","point"]).flat());
+    const packet=request as {pattern:{kind:string;world_displacements?:ReturnType<typeof xyz>[]}};
+    expect(packet.pattern.kind).toBe("translations");
+    const stations=packet.pattern.world_displacements!;
+    expect(stations).toHaveLength(11);
+    for(const [i,{x,y,z}] of stations.entries()){
+      expect(x).toBeCloseTo(expected[i]!.x,14);
+      expect(y).toBeCloseTo(expected[i]!.y,14);
+      expect(z).toBeCloseTo(expected[i]!.z,14);
+    }
+    const native=p.overlay()!;
+    if(cancel)s.exactDocumentCancel?.();
+    native.rendered(native.lease.outputs.map(o=>o.id),native.projection);
+    await flush();
+    expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+    if(!cancel)applyExactArrayOutcomeV2(g,finishInteractiveSession(s,"Default"));
+    await flush();
+    expect(p.commitPreviewOutputs).toHaveBeenCalledTimes(cancel?0:1);
+    expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(cancel?1:0);
+    expect(p.execute).not.toHaveBeenCalled();
+  }
 });
