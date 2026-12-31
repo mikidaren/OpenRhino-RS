@@ -1,6 +1,6 @@
 import * as T from "three";
 import {expect,it,vi} from "vitest";
-import {applyInteractivePoint,computeInteractivePreview,finishInteractiveSession,startInteractiveSession} from "../rhino/interactive";
+import {applyInteractivePoint,computeInteractivePreview,finishInteractiveSession,startInteractiveSession,startDimensionBaselineEdit} from "../rhino/interactive";
 import {createDimensionAnnotation} from "../app/dimensionAnnotation";
 import {DocumentStore} from "../app/documentStore";
 import {captureMetadata} from "../app/kernelSessionProjectHostV2";
@@ -32,6 +32,7 @@ it("collects live references, Enter switches to baseline, and one real metadata 
   const capture=()=>structuredClone(rows),restore=(a:DraftingAnnotation[])=>{rows=a;};
   expect(store.commit({annotations:[annotation]},capture,()=>restore([annotation]))).toBe(true);
   expect(store.undo(capture,restore)).toBe(true);expect(rows).toEqual([]);expect(store.redo(capture,restore)).toBe(true);expect(rows).toEqual([annotation]);
+  const edited=applyInteractivePoint(startDimensionBaselineEdit(annotation.id,annotation,style),[0,4,0],"Default",[]);expect(edited.createAction?.editDimensionId).toBe(annotation.id);expect(edited.createAction?.dimensionGeometry).toMatchObject({points:annotation.points,baseline:{x:0,y:4,z:0},side:{x:0,y:1,z:0}});
   const moved=translateAnnotation(annotation,[1,2,3]);expect(moved).toMatchObject({baseline:{x:1,y:1,z:3},points:[{x:1,y:3,z:3},{x:2.25,y:3,z:3},{x:4,y:4,z:3}]});
   const sheet={...defaultLayoutSheet(),dimensionStyle:style};
   const state={name:"Dimension project",meshes:[],curves:[],annotations:[annotation],layoutSheet:sheet};

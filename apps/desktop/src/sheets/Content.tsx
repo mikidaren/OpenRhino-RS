@@ -42,7 +42,7 @@ export function useData(
   return useMemo(
     () => ({
       index,
-      map,annotations:source?.annotations,dimensionStyle:source?.dimensionStyle,
+      map,...(source?.annotations?{annotations:source.annotations}:{}),...(source?.dimensionStyle?{dimensionStyle:source.dimensionStyle}:{}),
       zh,
       loading: need && !!source?.view && !!source.session && !map,
     }),
