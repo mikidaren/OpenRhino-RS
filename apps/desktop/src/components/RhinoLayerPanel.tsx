@@ -33,6 +33,9 @@ export interface RhinoLayerPanelProps {
   orderedLayers?: readonly string[];
   onMoveLayer?: (name: string, direction: -1 | 1) => boolean;
   documentSession?: object;
+  hierarchy?: {parents:Readonly<Record<string,string|null>>;eligible:ReadonlySet<string>};
+  onReparentLayer?: (name:string,parent:string|null)=>void;
+  onCreateSublayer?: (name:string,parent:string)=>void;
 }
 
 /** Native `<input type="color">` requires `#rrggbb`; App colors may arrive as
@@ -129,7 +132,7 @@ export function RhinoLayerPanel({
   onImportCad,
   orderedLayers = [],
   onMoveLayer,
-  documentSession,
+  documentSession,hierarchy,onReparentLayer,onCreateSublayer,
 }: RhinoLayerPanelProps) {
   const zh = language === "zh-CN";
   const review=useSyncExternalStore(subscribeNativeTomoAiInspection,readNativeTomoAiInspection,()=>undefined);
@@ -144,22 +147,32 @@ export function RhinoLayerPanel({
   };
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
+  const [newParent,setNewParent]=useState<string|null>(null);
+  const dragging=useRef<string|null>(null);
+  const [dragName,setDragName]=useState<string|null>(null),[dropTarget,setDropTarget]=useState<string|null>(null);
+  const endDrag=()=>{dragging.current=null;setDragName(null);setDropTarget(null);};
   const [newLayerName, setNewLayerName] = useState("");
   const [selection, setSelection] = useState<string | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    setSelection(null); setQuery(""); setCreating(false); setToolsOpen(false); setMenu(null);
+    setSelection(null); setQuery(""); setCreating(false); setToolsOpen(false); setMenu(null);setNewParent(null);endDrag();
   }, [documentSession]);
 
   const queryNorm = query.trim().toLowerCase();
-  const filtered = useMemo(
-    () =>
-      queryNorm
-        ? layers.filter((l) => l.name.toLowerCase().includes(queryNorm))
-        : layers,
-    [layers, queryNorm],
-  );
+  // Native parent relationships determine order and indentation; filtering never mutates them.
+  const depth=new Map<string,number>(),ordered:LayerEntry[]=[];
+  const visit=(parent:string|null,n:number)=>{for(const layer of layers){if(!depth.has(layer.name)&&(hierarchy?.parents[layer.name]??null)===parent){depth.set(layer.name,n);ordered.push(layer);visit(layer.name,n+1);}}};
+  visit(null,0);
+  for(const layer of layers)if(!depth.has(layer.name)){depth.set(layer.name,0);ordered.push(layer);}
+  const filtered=ordered.filter(layer=>!queryNorm||layer.name.toLowerCase().includes(queryNorm));
+  const canDrop=(source:string|null,parent:string|null)=>{
+    if(!source||!hierarchy?.eligible.has(source)||!onReparentLayer||source===parent||(hierarchy.parents[source]??null)===parent)return false;
+    if(parent!==null&&!hierarchy.eligible.has(parent))return false;
+    for(let node=parent;node;node=hierarchy.parents[node]??null)if(node===source)return false;
+    return true;
+  };
+  const drop=(parent:string|null)=>{const source=dragging.current;if(canDrop(source,parent))onReparentLayer?.(source!,parent);endDrag();};
 
   const [menu, setMenu] = useState<{ name: string; x: number; y: number; row: HTMLElement;
     prepare?: RhinoLayerPanelProps["prepareLayerMove"]; move?: () => void } | null>(null);
@@ -192,7 +205,8 @@ export function RhinoLayerPanel({
     newLayerName.trim().length > 0 &&
     layers.some((l) => l.name.toLowerCase() === newLayerName.trim().toLowerCase());
 
-  const openCreator = (): void => {
+  const openCreator = (parent:string|null=null): void => {
+    setNewParent(parent);
     setNewLayerName(nextLayerName(layers));
     setCreating(true);
   };
@@ -201,7 +215,7 @@ export function RhinoLayerPanel({
     e.preventDefault();
     const name = newLayerName.trim();
     if (!name || newNameTaken) return;
-    onAddLayer(name);
+    if(newParent!==null)onCreateSublayer?.(name,newParent);else onAddLayer(name);
     setSelection(name);
     setCreating(false);
     setNewLayerName("");
@@ -219,10 +233,10 @@ export function RhinoLayerPanel({
   return (
     <div style={ROOT_STYLE} role="region" aria-label={zh ? "图层管理器" : "Layer Manager"}>
       <div className="rhino-layer-tools" role="group" aria-label={zh ? "图层操作" : "Layer controls"}>
-        <button type="button" aria-label={zh ? "新建图层" : "New Layer"} title={zh ? "创建新的图层以组织模型物件。" : "Create a new layer to organize model objects."} onClick={openCreator}>
+        <button type="button" aria-label={zh ? "新建图层" : "New Layer"} title={zh ? "创建新的图层以组织模型物件。" : "Create a new layer to organize model objects."} onClick={()=>openCreator()}>
           <RhinoLayerToolIcon kind="newLayer" />
         </button>
-        <button type="button" aria-label={zh ? "新建子图层" : "New Sublayer"} title={childUnavailable} disabled>
+        <button type="button" aria-label={zh ? "新建子图层" : "New Sublayer"} title={hierarchy&&onCreateSublayer?(zh?"在选中图层下创建子图层":"Create a child of the selected layer"):childUnavailable} disabled={!selected||!hierarchy?.eligible.has(selected)||!onCreateSublayer} onClick={()=>{if(selected)openCreator(selected);}}>
           <RhinoLayerToolIcon kind="newSublayer" />
         </button>
         <button type="button" aria-label={zh ? "删除图层" : "Delete Layer"} title={zh ? "删除当前选中的图层。" : "Delete the selected layer."} disabled={deleteDisabled}
@@ -388,9 +402,12 @@ export function RhinoLayerPanel({
         )}
       </div>
 
+      <div className="rhino-layer-table-scroll" role="table" aria-label={zh ? "图层列表" : "Layers"}>
+      <div className="rhino-layer-table-content">
       {/* ── Column header ──────────────────────────────────────────── */}
       <div
         aria-hidden="true"
+        className="rhino-layer-table-header"
         style={{
           ...layerGrid,
           padding: "2px 5px",
@@ -427,11 +444,8 @@ export function RhinoLayerPanel({
       </div>
 
       {/* ── Dense layer table ──────────────────────────────────────── */}
-      <div
-        role="table"
-        aria-label={zh ? "图层列表" : "Layers"}
-        style={{ overflowY: "auto", minHeight: 0, flex: "1 1 auto" }}
-      >
+      <div role="rowgroup">
+        {dragName&&canDrop(dragName,null)&&<div className="rhino-layer-root-drop" onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect="move";}} onDrop={e=>{e.preventDefault();drop(null);}}>{zh?"拖到此处移至根图层":"Drop here to move to root"}</div>}
         {filtered.map((layer) => {
           const isActive = layer.name === activeLayer;
           const canMakeCurrent = !isActive && layer.visible && !layer.locked;
@@ -454,6 +468,13 @@ export function RhinoLayerPanel({
               role="row"
               aria-selected={selected === layer.name}
               tabIndex={0}
+              draggable={!!hierarchy?.eligible.has(layer.name)&&!!onReparentLayer}
+              title={hierarchy?.eligible.has(layer.name)?(zh?"拖到另一个图层设为子图层":"Drag onto another layer to make a sublayer"):undefined}
+              onDragStart={e=>{if(!hierarchy?.eligible.has(layer.name))return;dragging.current=layer.name;setDragName(layer.name);e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",layer.name);}}
+              onDragEnd={endDrag}
+              onDragOver={e=>{if(canDrop(dragging.current,layer.name)){e.preventDefault();e.dataTransfer.dropEffect="move";setDropTarget(layer.name);}}}
+              onDragLeave={()=>setDropTarget(current=>current===layer.name?null:current)}
+              onDrop={e=>{e.preventDefault();e.stopPropagation();drop(layer.name);}}
               onClick={() => setSelection(layer.name)}
               onKeyDown={event => {
                 if (event.target === event.currentTarget && (event.key === " " || event.key === "Enter")) {
@@ -471,7 +492,7 @@ export function RhinoLayerPanel({
                 ...layerGrid,
                 minHeight: 24,
                 padding: "2px 5px",
-                background: selected === layer.name ? "#24304a" : "#1b212b",
+                background: dropTarget===layer.name?"#335b7b":selected === layer.name ? "#24304a" : "#1b212b",
                 borderBottom: "1px solid #202834",
                 boxSizing: "border-box",
                 minWidth: 0,
@@ -516,7 +537,7 @@ export function RhinoLayerPanel({
                   alignItems: "center",
                   gap: 5,
                   minWidth: 0,
-                  padding: "1px 2px",
+                  padding: `1px 2px 1px ${2+(depth.get(layer.name)??0)*12}px`,
                   border: "none",
                   borderRadius: 3,
                   background: "transparent",
@@ -690,6 +711,8 @@ export function RhinoLayerPanel({
           </div>
         )}
       </div>
+      </div>
+      </div>
 
       {menu && target && createPortal(
         <div style={{ position: "fixed", inset: 0, zIndex: 10000 }}
@@ -724,6 +747,7 @@ export function RhinoLayerPanel({
               onClick={() => { setMenu(null); onSelectActiveLayer(target.name); }}>
               {zh ? "设为当前图层" : "Set current layer"}
             </button>
+            {canDrop(target.name,null)&&<button type="button" role="menuitem" className="vp-title-menu__item" onClick={()=>{setMenu(null);onReparentLayer?.(target.name,null);}}>{zh?"移至根图层":"Move to root"}</button>}
             {prepareLayerMove && <button type="button" role="menuitem" data-layer-move="" className="vp-title-menu__item"
               disabled={!menu.move || menu.prepare !== prepareLayerMove || !target.visible || target.locked}
               onClick={() => {

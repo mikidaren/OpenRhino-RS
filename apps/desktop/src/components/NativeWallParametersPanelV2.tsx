@@ -26,7 +26,7 @@ export function NativeWallParametersPanelV2({nativeGraph,blueprint,changeBluepri
     },error=>{if(active)setMessage(String(error instanceof Error?error.message:error))});
     return()=>{active=false};
   },[expanded,currentBinding,scope,revision,refresh]);
-  if(!graph&&!controls.length)return null;
+  if(!controls.length&&!graph?.objects.some(o=>o.owner.kind==="definition"))return null;
   async function bind(){
     setBusy(true);setMessage("");
     try{
