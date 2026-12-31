@@ -1766,10 +1766,18 @@ fn evaluate_ports<'a>(
     }
     let mut ids = HashSet::new();
     let mut r = resolution(graph)?;
+    let mut owners=HashMap::new();
     let mut bodies = Vec::with_capacity(outputs.len());
     for (node, port, id) in outputs {
         if !ids.insert(id) {
             return Err(bad(node, "duplicate requested body id"));
+        }
+        // Scalar Bake also has to respect one evaluated native output owner.
+        // Explicit repeated requests of the same port retain their separate
+        // authored IDs; two names for the same output are not a second copy.
+        let canonical=canonical_bake_port(&mut r,node,port)?;
+        if let Some(previous)=owners.insert((node,canonical),port){
+            if previous!=port{return Err(bad(node,"duplicate requested Blueprint output alias"));}
         }
         bodies.push(resolve_geometry(&mut r, node, port, id.clone())?);
     }

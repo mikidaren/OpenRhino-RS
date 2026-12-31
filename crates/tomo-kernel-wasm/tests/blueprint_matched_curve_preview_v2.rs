@@ -52,3 +52,31 @@ fn matched_closed_rectangles_keep_brep_and_geometry_as_the_same_native_group(){
  assert_eq!(r["groups"][0]["aliases"],json!(["geometry","brep"]));assert_eq!(r["groups"][1]["aliasOf"],"g");
  for row in r["views"].as_array().unwrap(){assert_eq!(row["display"]["kind"],"body");assert_eq!(row["display"]["openShell"],false);}
 }
+#[test]
+fn scalar_extrude_aliases_cannot_double_author_but_explicit_same_port_copies_remain_atomic(){
+    let g=graph(vec![n("profile","curve.rectangle",json!({"width":f(4.),"depth":f(2.)})),
+        n("extrude","nurbs.extrude",json!({"direction":p(0.,0.,3.)}))],
+        vec![wire("profile","curve","extrude","curve")]);
+    let mut reg=KernelDocumentRegistryV2::default();
+    assert_eq!(call(&mut reg,"open",json!({}))["ok"],true);
+    let before=call(&mut reg,"checkpoint",json!({"expectedRevision":0}));
+    let duplicate=call(&mut reg,"bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":{"graph":g,
+        "outputs":[pin("extrude","geometry","duplicate-a"),pin("extrude","brep","duplicate-b")]}}));
+    assert_eq!(duplicate["ok"],false,"{duplicate}");
+    assert!(duplicate["error"]["message"].as_str().unwrap_or("").contains("duplicate requested Blueprint output alias"),"{duplicate}");
+    assert_eq!(call(&mut reg,"checkpoint",json!({"expectedRevision":0})),before);
+    // Distinct explicitly requested same-port IDs retain the established copy
+    // contract. Both publish together, not a second edit of the alias output.
+    let committed=call(&mut reg,"bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":{"graph":g,
+        "outputs":[pin("extrude","geometry","copy-a"),pin("extrude","geometry","copy-b")]}}));
+    assert_eq!(committed["ok"],true,"{committed}");assert_eq!(committed["revision"],1);
+    let read=call(&mut reg,"read",json!({"expectedRevision":1,"chordTolerance":0.001}));
+    assert_eq!(read["result"]["views"].as_array().unwrap().len(),2);
+    for id in ["copy-a","copy-b"]{assert!(read["result"]["views"].as_array().unwrap().iter().any(|v|v["entityId"]==id&&v["display"]["kind"]=="body"));}
+    let undone=call(&mut reg,"execute",json!({"expectedRevision":1,"command":{"type":"undo"}}));
+    assert_eq!(undone["revision"],2,"{undone}");
+    assert_eq!(call(&mut reg,"read",json!({"expectedRevision":2,"chordTolerance":0.001}))["result"]["views"],json!([]));
+    let redone=call(&mut reg,"execute",json!({"expectedRevision":2,"command":{"type":"redo"}}));
+    assert_eq!(redone["revision"],3,"{redone}");
+    assert_eq!(call(&mut reg,"read",json!({"expectedRevision":3,"chordTolerance":0.001}))["result"]["views"].as_array().unwrap().len(),2);
+}
