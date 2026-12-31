@@ -703,6 +703,19 @@ impl<'g> Resolution<'g> {
                 "do not reinterpret smooth or aligned lofts as authored ruled sections",
             ));
         }
+        let mut native=Vec::new();
+        for pin in ["a","b","c","d"] {
+            if let Some(value)=native_curve::optional(self,n,pin,"curve")? {
+                native.extend(value.curves);
+            }
+        }
+        if let [a,b]=native.as_slice() {
+            if matches!(a,Curve3D::Line{..})&&matches!(b,Curve3D::Line{..}) {
+                return Ok(sweep_extrude::create_loft(id,&[
+                    native_curve::open_section(a.clone(),&n.id)?,native_curve::open_section(b.clone(),&n.id)?,
+                ],1e-9)?);
+            }
+        }
         let mut sections = Vec::new();
         for pin in ["a", "b", "c", "d"] {
             if let Some(c) = self.shape_source(n, pin, "curve")? {
@@ -713,15 +726,6 @@ impl<'g> Resolution<'g> {
             return Err(bad(&n.id,"this ruled loft needs two sections; a multi-band loft must preserve intermediate creases"));
         };
         let cap = self.input(n, "cap", PinType::Bool)?.as_bool() == Some(true);
-        let line_pair = a.kind == "curve.line" && b.kind == "curve.line";
-        if line_pair {
-            // cap applies only to closed input loops, not open lines.
-            return Ok(sweep_extrude::create_loft(
-                id,
-                &[self.shape_curve(a)?, self.shape_curve(b)?],
-                1e-9,
-            )?);
-        }
         if !cap
             || ![a, b]
                 .iter()
@@ -778,6 +782,9 @@ impl<'g> Resolution<'g> {
     // width & depth follow the catalog's side/up convention.
     fn straight_solid_sweep(&mut self, n: &NodeInstance, id: BodyId) -> Result<BrepBodyV2> {
         let rail=native_curve::single(self,n,"curve")?;
+        self.sweep_rail(n,id,rail)
+    }
+    fn sweep_rail(&mut self,n:&NodeInstance,id:BodyId,rail:Curve3D)->Result<BrepBodyV2>{
         if n.kind=="solid.pipe" {
             if let Some(body)=native_primitives::circular_pipe(self,n,&rail,&id)?{return Ok(body);}
         }
@@ -1100,6 +1107,12 @@ fn matched_geometry(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Op
     match n.kind.as_str() {
         "solid.extrude" | "nurbs.extrude" =>
             Ok(native_curve::matched_extrusion(r, &n)?.map(MatchedGeometry::Produced)),
+        "solid.pipe" | "solid.sweep_rect" => {
+            let curves=native_curve::required(r,&n,"curve")?;
+            if !curves.matched{return Ok(None);}
+            let bodies=curves.curves.into_iter().enumerate().map(|(i,rail)|r.sweep_rail(&n,BodyId(format!("blueprint:sweep:{i}")),rail)).collect::<Result<Vec<_>>>()?;
+            Ok(Some(MatchedGeometry::Produced(native_arrays::Produced{bodies,branches:None})))
+        }
         "solid.sphere" => Ok(sphere_items(r, node, port)?.filter(SphereItems::list).map(MatchedGeometry::Sphere)),
         "list.beams_between" => Ok(Some(MatchedGeometry::Beams(native_beams::BeamList::resolve(r, &n)?))),
         "list.copy_to_points" | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array" =>

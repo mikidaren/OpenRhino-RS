@@ -48,3 +48,26 @@ fn swept_moved_open_profile_and_rail_use_native_geometry(){
     assert!(p(0.,0.).distance(Vec3::new(2.15,1.23,1.))<1e-9);
     assert!(p(1.,1.).distance(Vec3::new(6.15,4.23,1.))<1e-9);
 }
+
+#[test]
+fn same_transformed_lines_work_in_the_simple_ruled_loft_component(){
+    let gr=g(vec![line("low"),n("lift","transform.move",&[("offset",v(0.,2.4,1.25))]),n("loft","solid.loft_sections",&[])],&[("low","curve","lift","geometry"),("low","curve","loft","a"),("lift","geometry","loft","b")]);
+    let b=solid(&gr,"loft");assert_eq!(b.shells[0].kind,ShellKind::Open);
+    let Surface3D::NurbsSurface{surface}=&b.faces[0].surface else{panic!("native surface")};
+    assert!(b.placement.world_point(surface.evaluate(1.,1.)).unwrap().distance(Vec3::new(4.15,2.63,2.))<1e-9);
+}
+#[test]
+fn ordered_curve_collection_creates_two_independent_pipe_and_beam_members(){
+    let gr=g(vec![line("low"),n("lift","transform.move",&[("offset",v(0.,2.4,1.25))]),n("all","list.collect_curves",&[]),n("rect","solid.sweep_rect",&[("width",f(0.4)),("depth",f(0.2))]),n("pipe","solid.pipe",&[("radius",f(0.25))])],&[("low","curve","lift","geometry"),("low","curve","all","c0"),("lift","geometry","all","c1"),("all","curves","rect","curve"),("all","curves","pipe","curve")]);
+    for node in ["rect","pipe"] {
+        let p=evaluate_exact_preview_batch(&gr,&[ExactOutputPin{node:node.into(),port:"geometry".into(),body:BodyId(format!("preview-{node}"))}]).unwrap();
+        assert!(p.diagnostics.is_empty(),"{:?}",p.diagnostics);assert_eq!(p.bodies.len(),2);
+        let ids=[BodyId("first".into()),BodyId("second".into())];
+        let mut doc=KernelSessionV2::new("members").unwrap();
+        let bodies=evaluate_exact_bake_pins(&gr,&ids.iter().enumerate().map(|(i,id)|ExactBakePin{node,port:"geometry",body:id,item:Some(i)}).collect::<Vec<_>>()).unwrap();
+        for (i,b) in bodies.iter().enumerate(){assert_eq!(b.shells[0].kind,ShellKind::Outer);let mut expected=p.bodies[i].clone();expected.id=b.id.clone();assert_eq!(b,&expected);}
+        assert!((measure(&bodies[1]).unwrap().centroid-measure(&bodies[0]).unwrap().centroid).distance(Vec3::new(0.,2.4,1.25))<1e-8);
+        doc.import_bodies_atomic_at(0,bodies).unwrap();doc.execute(KernelCommandV2::Undo{}).unwrap();assert_eq!(doc.entities().count(),0);
+        doc.execute(KernelCommandV2::Redo{}).unwrap();assert_eq!(doc.entities().count(),2);
+    }
+}
