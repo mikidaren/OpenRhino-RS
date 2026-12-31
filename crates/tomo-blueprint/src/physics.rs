@@ -9,6 +9,9 @@
 use serde::{Deserialize, Serialize};
 use tomo_geom::Vec3;
 
+#[path = "physics/mesh_topology.rs"]
+pub mod mesh_topology;
+
 #[path = "physics/contact_goals.rs"]
 mod contact_goals;
 use contact_goals::{hinge, ContactSet};

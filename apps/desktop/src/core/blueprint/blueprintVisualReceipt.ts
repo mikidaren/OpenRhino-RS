@@ -1,3 +1,4 @@
+import {readBlueprintMeshVisual} from "./blueprintMeshVisualReceipt";
 import {readBlueprintTopologyVisual} from "./blueprintTopologyVisualReceipt";
 import type {BlueprintPreviewPayload,PreviewXYZ} from "../../types/blueprintPreviewVisual";
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -12,6 +13,7 @@ export function readBlueprintVisualPayload(raw:unknown,native:(raw:unknown)=>Blu
   if(!record(raw)||raw.status!=="ready")return;
   if(raw.kind==="point"||raw.kind==="curve")return native(raw);
   if(raw.kind==="blueprint_topology")return readBlueprintTopologyVisual(raw);
+  if(raw.kind==="blueprint_mesh")return readBlueprintMeshVisual(raw);
   if(raw.kind==="blueprint_points"){
     if(!exact(raw,["kind","status","points"])||!Array.isArray(raw.points)||raw.points.length>350000)return;
     const points=raw.points.map(xyz);if(points.some(p=>!p))return;
@@ -30,5 +32,5 @@ export function readBlueprintVisualPayload(raw:unknown,native:(raw:unknown)=>Blu
   }
 }
 export function blueprintVisualPositionCount(payload:BlueprintPreviewPayload):number{
-  switch(payload.kind){case "points":return payload.points.length;case "curve":return payload.positions.length;case "vectors":return payload.arrows.length*2;case "topology":return payload.members.reduce((n,m)=>n+m.items.reduce((c,i)=>c+i.positions.length,0),0);}
+  switch(payload.kind){case "points":return payload.points.length;case "curve":return payload.positions.length;case "vectors":return payload.arrows.length*2;case "mesh":return payload.points.length+payload.triangles.length+payload.edges.length;case "topology":return payload.members.reduce((n,m)=>n+m.items.reduce((c,i)=>c+i.positions.length,0),0);}
 }

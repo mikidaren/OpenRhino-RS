@@ -15,6 +15,7 @@ export type BlueprintPreviewPayload =
   | Readonly<{kind:"points";points:readonly PreviewXYZ[]}>
   | Readonly<{kind:"curve";origin:PreviewXYZ;positions:readonly PreviewTuple[]}>
   | Readonly<{kind:"vectors";arrows:readonly Readonly<{base:PreviewXYZ;vector:PreviewXYZ}>[]}>
+  | Readonly<{kind:"mesh";points:readonly PreviewXYZ[];triangles:readonly number[];edges:readonly number[]}>
   | BlueprintTopologyVisual;
 export type BlueprintPreviewVisual = BlueprintPreviewPayload & Readonly<{
   id:string;node:string;port:string;accent?:boolean;
