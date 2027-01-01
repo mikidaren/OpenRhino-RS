@@ -787,7 +787,11 @@ export function syncLightingAndEnvironment(ctx: ViewportSceneSyncContext): void 
     );
     key.target.position.set(cx, cy, targetZ);
     key.target.updateMatrixWorld(true);
-    key.castShadow = isShadowMode && shadowsEnabled && shadowMapSz > 0;
+    // Physical Rendered sun below the horizon contributes no direct light.
+    // Shadow visibility is independent, while SketchUp keeps its deliberate
+    // fixed non-solar shading when the user turns shadows off.
+    const directSunVisible = !isRendered || fixedShading || el > 0;
+    key.castShadow = isShadowMode && shadowsEnabled && directSunVisible && shadowMapSz > 0;
     key.shadow.camera.left = -fit.half;
     key.shadow.camera.right = fit.half;
     key.shadow.camera.top = fit.half;
@@ -804,7 +808,7 @@ export function syncLightingAndEnvironment(ctx: ViewportSceneSyncContext): void 
     const style=(inSketchUp && trayLightOpt) || envStyleOpt;
     const envDim=style === "overcast" ? 0.55 : style === "sky" ? 1.15 : 1;
     key.intensity = isShadowMode
-      ? finiteOr(sunIntensityOpt, 3) * envDim
+      ? (directSunVisible ? finiteOr(sunIntensityOpt, 3) * envDim : 0)
       : isRendered ? 3.0 : 2.4;
   }
   if (ambientRef.current) {

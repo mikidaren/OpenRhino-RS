@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DirectionalLight } from "three";
+import { DirectionalLight,AmbientLight } from "three";
 import { syncLightingAndEnvironment } from "../viewport/sceneSync";
 import { computeSolarPosition, createSunStudyState, patchSunStudyState, solarPositionForState, solarRenderAzimuth } from "./sunStudy";
 
@@ -47,4 +47,18 @@ describe("Sun Study site and real light direction", () => {
       light.dispose();
     }
   });
+});
+
+it("uses no direct solar light below the horizon in Rendered mode without dimming ambient or confusing shadow off with sun off",()=>{
+  const light=new DirectionalLight(),ambient=new AmbientLight();const empty={current:null};
+  const update=(altitude:number,shadows:boolean,profile="rhino")=>syncLightingAndEnvironment({
+    ambientRef:{current:ambient},hemiRef:empty,shadowCatcherRef:empty,rendererRef:empty,sceneRef:empty,optionsRef:empty,keyLightRef:{current:light},
+    sceneBounds:{cx:0,cy:0,minZ:0,maxZ:10,radius:10},displayMode:"rendered",gfxQuality:{shadowMapSize:1024},interactionProfile:profile,
+    sunElevationDeg:altitude,sunAzimuthDeg:90,shadowsEnabledOpt:shadows,sunIntensityOpt:3,ambientIntensityOpt:.5,
+  });
+  update(12,true);expect(light.intensity).toBe(3);expect(light.castShadow).toBe(true);expect(ambient.intensity).toBe(.5);
+  update(12,false);expect(light.intensity).toBe(3);expect(light.castShadow).toBe(false);
+  update(0,true);expect(light.intensity).toBe(0);expect(light.castShadow).toBe(false);expect(ambient.intensity).toBe(.5);
+  update(-5,true);expect(light.intensity).toBe(0);expect(light.castShadow).toBe(false);expect(ambient.intensity).toBe(.5);
+  update(-5,false,"sketchup");expect(light.intensity).toBe(3);expect(light.position.z).toBeGreaterThan(light.target.position.z);
 });
