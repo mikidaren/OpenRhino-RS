@@ -83,6 +83,15 @@ const DOMAIN_PORTS = new Map<string, StockPorts>([
 
 // Stock Series signature from McNeel's Sloped Roof GH archive.
 const GH_SERIES = { name: "Series", nickname: "Series", guid: "e64c5fb1-845c-4ab1-8911-5f338516ba67" };
+const STOCK_TRIG = {
+  sin: { name: "Sine", nickname: "Sin", guid: "7663efbb-d9b8-4c6a-a0da-c3750a7bbe77" },
+  cos: { name: "Cosine", nickname: "Cos", guid: "d2d2a900-780c-4d58-9a35-1f9d8d35df6f" },
+};
+type TrigExport = { pin: keyof typeof STOCK_TRIG; degrees: boolean };
+function trigPorts(trig: TrigExport): StockPorts {
+  return { inputs: [["angle_deg", "Value", "x"]], outputs: [[trig.pin, "Result", "y"]] };
+}
+
 const SERIES_PORTS: StockPorts = {
   inputs: [["start", "Start", "S"], ["step", "Step", "N"], ["count", "Count", "C"]],
   outputs: [["values", "Series", "S", 1]],
@@ -477,7 +486,7 @@ function storedRangeDomain(value: PinValue | undefined): PinValue | undefined {
 
 function buildStockPort(
   node: NodeInstance, direction: "input" | "output", [pin, name, nickname, access]: StockPort,
-  index: number, sources: readonly string[], fallback?: PinValue, loftMode?: LoftMode, stepsExpression?: string,
+  index: number, sources: readonly string[], fallback?: PinValue, loftMode?: LoftMode, stepsExpression?: string, trigDegrees?: boolean,
 ): string {
   const fixed = (node.kind === "curve.circle" && pin === "normal") || (node.kind === "solid.pipe" && pin === "caps");
   const range = node.kind === "list.domain_range";
@@ -485,7 +494,7 @@ function buildStockPort(
     ? storedRangeDomain(node.params.gh_range_domain_persistent) : undefined;
   const value = fixed ? fallback : node.params[pin] ?? storedDomain ?? fallback;
   const arithmetic = isBinaryArithmetic(node.kind);
-  const floatPort = (node.kind === "list.series" && pin !== "count") || arithmetic || node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
+  const floatPort = trigDegrees !== undefined || (node.kind === "list.series" && pin !== "count") || arithmetic || node.kind === "math.make_vec3" || node.kind === "input.vec3" ||
     (pin === "radius" && (node.kind === "curve.circle" || node.kind === "solid.pipe"));
   const numeric = floatPort && value?.kind === "Int" ? { kind: "Float" as const, value: value.value }
     : range && pin === "steps" && value?.kind === "Float" &&
@@ -497,12 +506,13 @@ function buildStockPort(
   // An explicit TOMO3D collector is flat; stock Loft must not split it into GH branches.
   const mapping = loftMode !== undefined && pin === "curves" ? countItem("DataMapping", 1) : "";
   const accessItem = access === undefined ? "" : countItem("Access", access);
+  const units = direction === "input" && trigDegrees !== undefined ? boolItem("UseDegrees", trigDegrees) : "";
   const expression = range && pin === "steps" && direction === "input" && stepsExpression !== undefined
     ? stringItem("InternalExpression", stepsExpression) : "";
-  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length + (mapping ? 1 : 0) + (accessItem ? 1 : 0) + (expression ? 1 : 0)}">` +
+  return `<chunk name="param_${direction}" index="${index}"><items count="${4 + sources.length + (mapping ? 1 : 0) + (accessItem ? 1 : 0) + (expression ? 1 : 0) + (units ? 1 : 0)}">` +
     guidItem("InstanceGuid", stockPortGuid(node.id, node.kind, pin, direction)) +
     stringItem("Name", name) + stringItem("NickName", nickname) +
-    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") + mapping + accessItem + expression +
+    countItem("SourceCount", sources.length) + sources.map((id, i) => guidItem("Source", id, i)).join("") + mapping + accessItem + expression + units +
     `</items>${defaults ? `<chunks count="1">${defaults}</chunks>` : ""}</chunk>`;
 }
 
@@ -563,6 +573,62 @@ function foldRangeStepsAdapters(graph: BlueprintGraph): { graph: BlueprintGraph;
       wires: graph.wires.flatMap(wire => routes.has(wire) ? routes.get(wire) ?? [] : wire),
     } : graph,
   };
+}
+
+// Only collapse the exclusive unit multiplier inserted for this exact stock
+// socket. An edited/shared multiplier remains an ordinary GH Multiplication
+// and the trig socket accepts its already-degree value without reconversion.
+function projectStockTrig(graph: BlueprintGraph): { graph: BlueprintGraph; plans: Map<string, TrigExport> } {
+  const plans = new Map<string, TrigExport>();
+  if (!graph.nodes.some(node => node.kind === "math.sin_cos" && node.params.gh_trig_output)) return { graph, plans };
+  const drop = new Set<string>();
+  const replacements = new Map<string, NodeInstance>(), routes = new Map<Wire, Wire | null>();
+  const byId = new Map(graph.nodes.map(node => [node.id, node]));
+  const into = new Map<string, Wire[]>(), out = new Map<string, Wire[]>();
+  for (const wire of graph.wires) {
+    const incoming = into.get(wire.to_node) ?? [];
+    incoming.push(wire);
+    into.set(wire.to_node, incoming);
+    const outgoing = out.get(wire.from_node) ?? [];
+    outgoing.push(wire);
+    out.set(wire.from_node, outgoing);
+  }
+  for (const node of graph.nodes) {
+    const pin = node.params.gh_trig_output, mode = node.params.gh_trig_degrees;
+    if (node.kind !== "math.sin_cos" || pin?.kind !== "String" || (pin.value !== "sin" && pin.value !== "cos") ||
+        mode?.kind !== "Bool" || out.get(node.id)?.some(w => w.from_pin !== pin.value)) continue;
+    let degrees = true;
+    const raw = node.params.gh_trig_original_angle, angle = node.params.angle_deg;
+    const fallbackMatches = raw?.kind === "Float"
+      ? angle?.kind === "Float" && Object.is(angle.value, raw.value * (180 / Math.PI))
+      : angle === undefined;
+    if (!mode.value && fallbackMatches) {
+      const inputs = into.get(node.id) ?? [];
+      if (!inputs.length) degrees = false;
+      const [route] = inputs;
+      const helper = route && byId.get(route.from_node);
+      if (inputs.length === 1 && route.to_pin === "angle_deg" && route.from_pin === "result" &&
+          helper?.kind === "math.mul" && Object.keys(helper.params).length === 2 &&
+          helper.params.b?.kind === "Float" && helper.params.b.value === 180 / Math.PI &&
+          helper.params.gh_trig_angle_target?.kind === "String" && helper.params.gh_trig_angle_target.value === node.id &&
+          out.get(helper.id)?.length === 1) {
+        const sources = into.get(helper.id) ?? [];
+        if (sources.length === 1 && sources[0].to_pin === "a" && sources[0].from_node !== node.id) {
+          routes.set(sources[0], { ...sources[0], to_node: node.id, to_pin: "angle_deg" });
+          routes.set(route, null);
+          drop.add(helper.id);
+          degrees = false;
+        }
+      }
+      if (!degrees && raw?.kind === "Float")
+        replacements.set(node.id, { ...node, params: { ...node.params, angle_deg: raw } });
+    }
+    plans.set(node.id, { pin: pin.value, degrees });
+  }
+  return { plans, graph: {
+    ...graph, nodes: graph.nodes.filter(node => !drop.has(node.id)).map(node => replacements.get(node.id) ?? node),
+    wires: graph.wires.flatMap(wire => routes.has(wire) ? routes.get(wire) ?? [] : wire),
+  } };
 }
 
 function lowerLiteralDomains(graph: BlueprintGraph): BlueprintGraph {
@@ -767,7 +833,7 @@ const listItemPortGuid = (node: string, pin: string) => deterministicGuid(`list-
 function buildNodeChunk(
   node: NodeInstance, index: number, wires: BlueprintGraph["wires"], sourceGuid: (wire: BlueprintGraph["wires"][number]) => string,
   point: PointExport | undefined, loftMode: LoftMode | undefined, literalStepsKind?: "Int" | "Float",
-  stepsExpression?: string,
+  stepsExpression?: string, trig?: TrigExport,
 ): string {
   const literals = buildGeometryLiteralItems(node);
   if (literalStepsKind) literals.push(stringItem("TOMO3D_RangeLiteralSteps", literalStepsKind));
@@ -786,9 +852,9 @@ function buildNodeChunk(
   const listItem = readListItemParameterData(node.params.gh_list_item_parameter_data);
   const unit = point?.unit;
   const slider = isSliderParameter(node.kind) ? sliderState(node) : undefined;
-  const component = listItem ? { name: "List Item", nickname: "Item", guid: GH_LIST_ITEM_GUID } : loftMode !== undefined ? GH_LOFT : unit ?? (point && !point.unresolved && !point.standalone
+  const component = trig ? STOCK_TRIG[trig.pin] : listItem ? { name: "List Item", nickname: "Item", guid: GH_LIST_ITEM_GUID } : loftMode !== undefined ? GH_LOFT : unit ?? (point && !point.unresolved && !point.standalone
     ? CONSTRUCT_POINT : componentFor(point?.unresolved ? "gh.unmapped" : node.kind));
-  const stock: StockPorts | undefined = loftMode !== undefined ? LOFT_PORTS : unit
+  const stock: StockPorts | undefined = trig ? trigPorts(trig) : loftMode !== undefined ? LOFT_PORTS : unit
     ? { inputs: [[unit.axis, "Factor", "F"]], outputs: [["vec", "Unit vector", "V"]] }
     : point ? point.unresolved || point.standalone ? undefined : POINT_PORTS : stockPortsFor(node.kind);
 
@@ -831,7 +897,7 @@ function buildNodeChunk(
         : undefined;
       chunks.push(buildStockPort(node, "input", port, i, sources,
         CURVE_DEFAULTS[node.kind]?.[port[0]] ?? arithmeticDefault ??
-        (stock === SERIES_PORTS ? SERIES_DEFAULTS[port[0]] : fallback), loftMode, stepsExpression));
+        (stock === SERIES_PORTS ? SERIES_DEFAULTS[port[0]] : fallback), loftMode, stepsExpression, trig?.degrees));
     });
     // These stock components have no counterpart to the TOMO3D resolution input.
     if (node.kind === "curve.circle" || node.kind === "solid.pipe") {
@@ -876,7 +942,8 @@ export function exportBlueprintToGhx(
   const documentName = options.title || graph.name;
   const title = documentName || "tomo3d_blueprint";
   const literalStepsKinds = new Map<string, "Int" | "Float">();
-  const ranges = foldRangeStepsAdapters(graph);
+  const trig = projectStockTrig(graph);
+  const ranges = foldRangeStepsAdapters(trig.graph);
   const lofts = lowerStockLofts(lowerLiteralStepRanges(lowerLiteralDomains(ranges.graph), literalStepsKinds));
   graph = lofts.graph;
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
@@ -898,7 +965,8 @@ export function exportBlueprintToGhx(
       return listItemPortGuid(wire.from_node, wire.from_pin);
     const point = points.get(wire.from_node);
     if (isNumberParameter(kind) || isSliderParameter(kind) || point?.standalone) return deterministicGuid(`node:${wire.from_node}`);
-    const ports = lofts.modes.has(wire.from_node) ? LOFT_PORTS
+    const trigSource = trig.plans.get(wire.from_node);
+    const ports = trigSource ? trigPorts(trigSource) : lofts.modes.has(wire.from_node) ? LOFT_PORTS
       : point ? point.unresolved ? undefined : POINT_PORTS : stockPortsFor(kind);
     if (ports?.outputs.some(port => port[0] === wire.from_pin))
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
@@ -906,7 +974,7 @@ export function exportBlueprintToGhx(
   };
   const nodeChunks = graph.nodes.map((node, index) =>
     buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id),
-      literalStepsKinds.get(node.id), ranges.expressions.get(node.id)));
+      literalStepsKinds.get(node.id), ranges.expressions.get(node.id), trig.plans.get(node.id)));
   const mappedCount = graph.nodes.filter(node =>
     lofts.modes.has(node.id) || (TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined && !points.get(node.id)?.unresolved)).length;
 

@@ -44,6 +44,10 @@ const GH_RELAY_GUID = "b6236720-8d88-4289-93c3-ac4c99f9b97b";
 const GH_SLIDER_GUID = "57da07bd-ecab-415d-9d86-af36d7073abc";
 const GH_NUMBER_PARAM_GUID = "3e8ca6be-fda8-4aaf-b5c0-3c54c8bb7312";
 const GH_TEXT_PARAM_GUID = "3ede854e-c753-40eb-84cb-b48008f14fd4";
+const GH_TRIG_OUTPUT = new Map<string, "sin" | "cos">([
+  ["7663efbb-d9b8-4c6a-a0da-c3750a7bbe77", "sin"],
+  ["d2d2a900-780c-4d58-9a35-1f9d8d35df6f", "cos"],
+]);
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const GH_REVERSE_LIST_GUID = "6ec97ea8-c559-47a2-8d0f-ce80c794d1f4";
@@ -1258,6 +1262,13 @@ function chooseKind(
 ): { kind: string; mapped: boolean; reason?: string } {
   const component = obj.componentGuid.toLowerCase();
   if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
+  if (GH_TRIG_OUTPUT.has(component)) {
+    const value = findParamByNames(obj, ["Value", "x"]);
+    const persistent = value && ghPersistentData(value.element);
+    if (persistent && ghDataHasMultipleValues(persistent))
+      return { kind: GH_UNMAPPED_KIND, mapped: false, reason: "The authored angle list needs a list-valued trigonometry node" };
+    return { kind: "math.sin_cos", mapped: true };
+  }
   if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
   if (component === GH_SERIES_GUID) return { kind: "list.series", mapped: true };
   if (component === GH_REVERSE_LIST_GUID) return { kind: "list.reverse_float", mapped: true };
@@ -1763,6 +1774,17 @@ function stockRotateUsesDegrees(obj: GhObjectInfo): boolean {
   return !!angle && parseBoolText(itemLookup(angle.items).get("usedegrees")) === true;
 }
 
+function nativeStockTrigInput(param: GhParamInfo | undefined, index?: number): boolean {
+  if (!param) return index === undefined || index === 0;
+  return param.direction !== "Output" && [normKey(param.name), normKey(param.nickName)]
+    .some(key => key === "value" || key === "x") && (ghIndexedParam(param) ?? index ?? 0) === 0;
+}
+
+function stockTrigUsesDegrees(obj: GhObjectInfo): boolean {
+  const value = findParamByNames(obj, ["Value", "x"]);
+  return !!value && parseBoolText(itemLookup(value.items).get("usedegrees")) === true;
+}
+
 function isStockScaleFactor(component: string | undefined, kind: string | undefined, pin: string): boolean {
   return component === GH_SCALE_GUID && kind === "transform.scale" && pin === "factor";
 }
@@ -1968,9 +1990,22 @@ function buildMappedParams(
     case "transform.bend":
       setNum("angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG || undefined);
       break;
-    case "math.sin_cos":
-      setNum("angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG || undefined);
+    case "math.sin_cos": {
+      const trig = GH_TRIG_OUTPUT.get(obj.componentGuid.toLowerCase());
+      if (!trig) {
+        setNum("angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG || undefined);
+        break;
+      }
+      const degrees = stockTrigUsesDegrees(obj);
+      const value = ghSingleNumber(getItemOrParam(obj, ["Value", "x"]));
+      params.gh_trig_output = sv(trig);
+      params.gh_trig_degrees = bv(degrees);
+      if (value !== undefined) {
+        params.gh_trig_original_angle = fv(value);
+        setNum("angle_deg", value * (degrees ? 1 : RAD_TO_DEG));
+      }
       break;
+    }
     case "transform.polar_array": {
       if (angleText() !== undefined) {
         setNum("total_angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG);
@@ -2282,6 +2317,8 @@ function ghNumberConsumerType(
     // Range accepts a live numeric source before checking the authored Steps.
     return "Float";
   }
+  if (component && GH_TRIG_OUTPUT.has(component) && spec.kind === "math.sin_cos" &&
+      pinId === "angle_deg" && nativeStockTrigInput(param)) return "Float";
   if (isStockScaleFactor(component, spec.kind, pinId)) return "Float";
   if (component === GH_DIVIDE_CURVE_GUID && spec.kind === "list.curve_divide" &&
       nativeDividePort(param, undefined, "Input") === "count") return "Float";
@@ -3537,6 +3574,10 @@ function buildGraphFromRoot(
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
     if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
+    if (!mapped && GH_TRIG_OUTPUT.has(component)) {
+      const original = findParamByNames(obj, ["Value", "x"]);
+      if (original) params.gh_trig_angle_archive = sv(JSON.stringify(original.element));
+    }
     if (terminalSurface) {
       params.gh_opaque_surface_source = bv(true);
       params.gh_surface_original = sv(JSON.stringify({component:obj.element, source:{
@@ -3850,6 +3891,8 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(sourceNodeId);
     if (spec) {
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
+      const trig = kind === "math.sin_cos" ? GH_TRIG_OUTPUT.get(sourceObj.componentGuid.toLowerCase()) : undefined;
+      if (trig) return (sourceParam ? lists?.outputs.indexOf(sourceParam) : sourceIndex ?? 0) === 0 ? trig : undefined;
       if (kind === "list.get_float" && sourceObj.componentGuid.toLowerCase() === GH_LIST_ITEM_GUID) {
         return (sourceParam ? ghIndexedParam(sourceParam) : sourceIndex ?? 0) === 0 ? "value" : undefined;
       }
@@ -3915,6 +3958,8 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
+      if (kind === "math.sin_cos" && targetComponent && GH_TRIG_OUTPUT.has(targetComponent))
+        return nativeStockTrigInput(targetParam, targetIndex) ? "angle_deg" : undefined;
       if (kind === "list.get_float" && targetComponent === GH_LIST_ITEM_GUID) {
         const slot = targetParam ? ghIndexedParam(targetParam) : targetIndex ?? 0;
         return slot === 0 ? "values" : slot === 1 ? "index" : undefined;
@@ -4002,6 +4047,7 @@ function buildGraphFromRoot(
   const nodeById = new Map(nodes.map(node => [node.id, node]));
   const numericTransformSockets = new Set<string>();
   const radianWires = new Map<string, Wire[]>();
+  const radianTrigWires = new Map<string, Wire[]>();
   const stepsAdapters = new Map<string, { wire: Wire; expression: string; sourceGuid: string; portGuid: string }>();
   for (const candidate of candidates) {
     // Resolve source (param GUID wins, then object GUID).
@@ -4098,6 +4144,7 @@ function buildGraphFromRoot(
     const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
     const stockAngle = targetComponent === GH_ROTATE_GUID && toSpec?.kind === "transform.rotate_axis" && toPin === "angle_deg";
+    const stockTrig = targetComponent !== undefined && GH_TRIG_OUTPUT.has(targetComponent) && toSpec?.kind === "math.sin_cos" && toPin === "angle_deg";
     const stockFactor = isStockScaleFactor(targetComponent, toSpec?.kind, toPin);
     const stockCull = targetComponent === GH_CULL_PATTERN_GUID && toSpec?.kind === "list.cull_bool_points";
     if (boolPanel && boolUsage !== undefined) {
@@ -4143,7 +4190,7 @@ function buildGraphFromRoot(
         (targetComponent === GH_DIVIDE_CURVE_GUID && toSpec?.kind === "list.curve_divide") ||
         (GH_UNIT_VECTOR_AXES.has(targetComponent ?? "") && toSpec?.kind === "math.make_vec3") ||
         toSpec?.kind === "list.domain_range" || toSpec?.kind === "math.construct_domain" ||
-        toSpec?.kind === "math.deconstruct_domain" || stockAngle || stockFactor;
+        toSpec?.kind === "math.deconstruct_domain" || stockAngle || stockTrig || stockFactor;
       warnings.push(
         `${retained ? "Preserved" : "Skipped"} Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );
@@ -4184,6 +4231,11 @@ function buildGraphFromRoot(
           wire, expression, sourceGuid: source.sourceGuid, portGuid: targetParam.guid,
         });
       }
+    }
+    if (stockTrig && targetObj && !stockTrigUsesDegrees(targetObj)) {
+      const inputs = radianTrigWires.get(targetNodeId) ?? [];
+      inputs.push(wire);
+      radianTrigWires.set(targetNodeId, inputs);
     }
     if (stockAngle && targetObj && !stockRotateUsesDegrees(targetObj)) {
       const inputs = radianWires.get(targetNodeId) ?? [];
@@ -4351,6 +4403,26 @@ function buildGraphFromRoot(
     }
     wires.push({
       id: `gh_angle_value_${angleAdapterSeq}`, from_node: id, from_pin: "values",
+      to_node: target, to_pin: "angle_deg",
+    });
+  }
+
+  // Native Sin/Cos is a scalar degree node. Convert each stock radian
+  // socket independently; leave the authored source and its other uses intact.
+  for (const [target, inputs] of radianTrigWires) {
+    let id: string;
+    do id = `gh_trig_angle_${++angleAdapterSeq}`; while (usedNodeIds.has(id));
+    usedNodeIds.add(id);
+    nodes.push({
+      id, kind: "math.mul", label: "Radians → Degrees", position: [0, 0],
+      params: { b: fv(RAD_TO_DEG), gh_trig_angle_target: sv(target) },
+    });
+    for (const wire of inputs) {
+      wire.to_node = id;
+      wire.to_pin = "a";
+    }
+    wires.push({
+      id: `gh_trig_angle_value_${angleAdapterSeq}`, from_node: id, from_pin: "result",
       to_node: target, to_pin: "angle_deg",
     });
   }
