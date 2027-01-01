@@ -158,7 +158,18 @@ jobs:
                   pending.value.save_as(str(root/name))
                   return json.loads((root/name).read_text())
               def select_group():
-                  page.locator('[data-bp-comment-group="whole"] [title]').first.click()
+                  header=page.locator('[data-bp-comment-group="whole"] [title]').first
+                  expect(header).to_be_visible()
+                  # Fit-to-nodes can leave a frame header above the canvas. Physically pan
+                  # the canvas down rather than bypassing hit-testing with force-click.
+                  rect=canvas().bounding_box(); hb=header.bounding_box()
+                  if hb["y"]<rect["y"]+30 or hb["y"]+hb["height"]>rect["y"]+rect["height"]-30:
+                      shift=max(-250,min(250,rect["y"]+95-hb["y"]))
+                      x=rect["x"]+rect["width"]*.75;y=rect["y"]+rect["height"]*.40
+                      page.mouse.move(x,y);page.mouse.down(button="middle")
+                      page.mouse.move(x,y+shift,steps=12);page.mouse.up(button="middle")
+                      page.wait_for_timeout(200)
+                  header.locator("span").first.click()
                   expect(canvas()).to_be_focused()
                   expect(page.locator(".bp-node.is-selected")).to_have_count(4)
               def select_single():
