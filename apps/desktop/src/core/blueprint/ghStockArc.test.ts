@@ -80,3 +80,73 @@ describe("stock GH Arc exact plane and angle domain",()=>{
     expect(cold(graph).wires.find(w=>w.to_pin==="radius")?.from_pin).toBe("gh_arc_length");
   });
 });
+
+describe("opaque stock Arc archive", () => {
+  const producer = obj(8, id(80), "Unknown plane", port("output",0,81,"Plane","P"));
+  const radians = obj(9, id(90), "Unknown angle", port("output",0,91,"Radians","R"));
+  const consumer = (node: number, pin: number, source: number) =>
+    obj(node,id(node+80), "Unknown consumer", port("input",0,pin,"Input","I",src(source)));
+  const graph = () => load(producer + radians + slider + arc(src(91)+angle(-1,2),src(81)+plane) +
+    consumer(20,21,14) + consumer(30,31,14) + consumer(40,41,15));
+  it("re-emits original component, dormant typed values and both ordered output identities", () => {
+    let g=graph();
+    // An unrecognized live input makes Arc an archive in TOMO, not an XY substitute.
+    const original=g.nodes.find(n=>n.params.gh_stock_arc_original);
+    expect(original).toBeDefined();
+    if (!original) throw new Error("Missing Arc");
+    expect(original.kind).toBe("gh.unmapped");
+    for(let round=0;round<2;round++){
+      const xml=exportBlueprintToGhx(g).xml;
+      expect(xml).toContain(GH_ARC_GUID);
+      expect(xml).toContain('<Oz>2</Oz>');
+      expect(xml).toContain('<item name="number" type_name="gh_double" type_code="6">3</item>');
+      expect(xml).toContain('<A>-1</A><B>2</B>');
+      g=parseGhxString(xml).graph;
+      const node=g.nodes.find(n=>n.params.gh_stock_arc_original)!;
+      expect(node.kind).toBe("gh.unmapped");
+      expect(g.wires.filter(w=>w.from_node===node.id).map(w=>w.from_pin))
+        .toEqual(["curve","curve","gh_arc_length"]);
+      expect(g.wires.filter(w=>w.to_node===node.id).map(w=>w.to_pin)).toEqual(["plane","gh_arc_angle"]);
+    }
+  });
+  it("rewrites current links including deleted and repatched inputs, not dormant Source fields", () => {
+    const g=graph();
+    const original=g.nodes.find(n=>n.params.gh_stock_arc_original)!;
+    expect(original.kind).toBe("gh.unmapped");
+    const sliderNode=g.nodes.find(n=>n.id===id(5))!;
+    g.wires=g.wires.filter(w=>w.to_node!==original.id || w.to_pin==="gh_arc_angle");
+    g.wires.push({id:"rerouted",from_node:sliderNode.id,from_pin:"value",to_node:original.id,to_pin:"radius"});
+    for(const reloaded of [cold(g),cold(cold(g))]){
+      const node=reloaded.nodes.find(n=>n.params.gh_stock_arc_original)!;
+      expect(node.kind).toBe("gh.unmapped");
+      expect(reloaded.wires.filter(w=>w.to_node===node.id).map(w=>w.to_pin)).toEqual(["radius","gh_arc_angle"]);
+    }
+  });
+  it("keeps genuinely missing authored input dormant until the user repairs it", () => {
+    const g=load(slider+arc(src(999)+angle(-1,2)));
+    const first=cold(cold(g));
+    const opaque=first.nodes.find(n=>n.params.gh_stock_arc_original)!;
+    expect(opaque.kind).toBe("gh.unmapped");
+    expect(opaque.params.gh_stock_arc_missing_inputs).toEqual({kind:"String",value:"gh_arc_angle"});
+    expect(first.wires.filter(w=>w.to_node===opaque.id)).toEqual([]);
+    const input=first.nodes.find(n=>n.kind==="input.float_slider")!;
+    first.wires.push({id:"explicit-repair",from_node:input.id,from_pin:"value",to_node:opaque.id,to_pin:"gh_arc_angle"});
+    const repaired=cold(cold(first));
+    const mapped=arcNode(repaired);
+    expect(mapped.params.gh_stock_arc_missing_inputs).toBeUndefined();
+    expect(repaired.wires.filter(w=>w.to_node===mapped.id).map(w=>w.to_pin)).toEqual(["end_deg"]);
+    expect(mapped.params.start_deg).toEqual({kind:"Float",value:0});
+  });
+  it("can execute legal authored values again after the user deletes the opaque upstream links", () => {
+    const g=cold(graph());
+    const opaque=g.nodes.find(n=>n.params.gh_stock_arc_original)!;
+    expect(opaque.kind).toBe("gh.unmapped");
+    g.wires=g.wires.filter(w=>w.to_node!==opaque.id);
+    const repaired=cold(cold(g));
+    const mapped=arcNode(repaired);
+    expect(mapped.params.plane).toEqual({kind:"Plane",value:expectedPlane});
+    expect(mapped.params.radius).toEqual({kind:"Float",value:3});
+    expect(mapped.params.gh_arc_radians).toEqual({kind:"Interval",value:{start:-1,end:2}});
+  });
+
+});
