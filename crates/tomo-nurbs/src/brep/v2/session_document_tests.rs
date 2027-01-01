@@ -659,6 +659,47 @@ fn j2_occurrence_nested_exact_affine_and_body_frame_cold_history() {
 }
 
 #[test]
+fn j2_factorized_near_cardinal_orientation_keeps_source_and_reflection() {
+    let (mut g, model) = fixture();
+    let (sin, cos) = 90_f64.to_radians().sin_cos();
+    assert_ne!(cos, 0.);
+    let rotation = [
+        [cos, -sin, 0., 0.],
+        [sin, cos, 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ];
+    let mut reflection = rotation;
+    reflection[0][0] = -cos;
+    reflection[1][0] = -sin;
+    occurrence_matrix(&mut g.instances[0], rotation, 0.001);
+    occurrence_matrix(&mut g.instances[1], reflection, 0.001);
+    occurrence_matrix(&mut g.instances[2], occurrence_identity(), 0.001);
+    let mut session = KernelSessionV2::new("near-cardinal-factors").unwrap();
+    session.import_document_atomic_at(0, g.clone(), model).unwrap();
+    let before = session.export_checkpoint_json().unwrap();
+    let roots = [uid(62), uid(63)];
+    let rows = session.resolve_document_occurrence_factors_batch(&roots, 2).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].instance_metre_transforms, vec![rotation, occurrence_identity()]);
+    assert_eq!(rows[1].instance_metre_transforms, vec![reflection, occurrence_identity()]);
+    assert!(!rows[0].orientation_reversed);
+    assert!(rows[1].orientation_reversed);
+    assert_eq!(rows[0].entity_id, rows[1].entity_id);
+    assert_eq!(session.document_graph(), Some(&g));
+    assert_eq!(session.export_checkpoint_json().unwrap(), before);
+    let cold = KernelSessionV2::import_checkpoint_json("cold-near-cardinal", &before).unwrap();
+    assert_eq!(cold.resolve_document_occurrence_factors_batch(&roots, 2).unwrap(), rows);
+    // Reuse the original native transform admission boundary, including
+    // a truly singular and a nonsingular but uncertified cancellation case.
+    for last in [1., 1f64.next_up()] {
+        let uncertain = [[1., 1., 0., 0.], [1., last, 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
+        assert!(check_document_affine(&uncertain).is_err());
+        assert!(document_affine_reversed(&uncertain).is_err());
+    }
+}
+
+#[test]
 fn j2_occurrence_shared_dag_path_order_and_atomic_leaf_budget() {
     let (mut g, model) = fixture();
     let mut other = g.instances[2].clone();

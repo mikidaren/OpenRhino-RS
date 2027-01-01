@@ -111,6 +111,7 @@ fn author(s: &Scratch, name: &str, kind: &str) -> u64 {
                 [0., 0., 0., 1.]
             ]),
             "halfscaled" => rotated(1.5,37.,0.5),
+            "near-cardinal" => rotated(1.5,90.,1.),
             _ => m(1.5),
         };
         c.push(instance(SLOT, UNIT, "slot", child));
@@ -435,4 +436,28 @@ fn imported_exact_exchange_copy_has_real_quad_preview_and_retains_history_marker
     assert_eq!(s.read("cold.json"), cold);
     assert_eq!(s.read("source.json"), original);
     assert_eq!(s.read("copy/exchange.3dm"), exchange);
+}
+
+#[test]
+fn near_cardinal_authored_factor_renders_without_source_mutation() {
+    let s = Scratch::new();
+    let mut session = KernelSessionV2::new("near-cardinal-preview").unwrap();
+    session.execute(KernelCommandV2::Box {
+        id: BodyId("unit-body".into()),
+        placement: RigidPlacement::try_from(Plane::xy()).unwrap(),
+        width: 4., depth: 2., height: 3.,
+    }).unwrap();
+    s.write("seed.json", session.export_checkpoint_json().unwrap().as_bytes());
+    let rev = author(&s, "near-cardinal", "near-cardinal");
+    let before = s.read("near-cardinal.json");
+    let q = good(s.run(&["kernel", "3dm-occurrences", "near-cardinal.json", "--root", R0,
+        "--expect-revision", &rev.to_string(), "--factorized"]));
+    let factors = &q["leaves"][0]["instance_metre_transforms"];
+    assert_eq!(factors[1], rotated(1.5, 90., 1.));
+    assert_ne!(factors[1][0][0], json!(0.));
+    let r = good(render_style(&s, "near-cardinal.json", "near-cardinal.png", Some("shaded")));
+    assert_eq!(r["body_count"], 2);
+    assert_eq!(r["assembly"]["affine_occurrence_body_count"], 2);
+    assert_eq!(r["triangle_count_for_display"], 24);
+    assert_eq!(s.read("near-cardinal.json"), before);
 }
