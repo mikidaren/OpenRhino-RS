@@ -1,6 +1,6 @@
 //! Native Blueprint output selection, exact document publication, and source binding.
 use super::*;
-use tomo_blueprint::{BlueprintGraph, evaluator::brep_v2_bridge::evaluate_exact_document_output};
+use tomo_blueprint::{BlueprintGraph, evaluator::brep_v2_bridge::ExactDocumentEvaluator};
 use tomo_nurbs::brep::v2::session_document::{
     DocumentGeometryV2, DocumentGraphSchemaV2, DocumentGraphV2, DocumentIdV2,
     DocumentLayerV2, DocumentMaterialSourceV2, DocumentMaterialV2, DocumentObjectModeV2,
@@ -10,6 +10,62 @@ use tomo_nurbs::brep::v2::session_document::{
 const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <output-node-id> ...] [--project-out <new.tomo3d.json>]";
 
 fn uuid() -> DocumentIdV2 { DocumentIdV2(Uuid::new_v4().to_string()) }
+
+// A standalone .orbp stores authored groups alongside nodes/wires. The
+// desktop project reads them from projectMetadata, not the typed graph.
+// Match its known comment-group fields and defaults, not arbitrary JSON.
+fn project_comment_groups(raw: &Value) -> Option<Vec<Value>> {
+    let groups = raw.get("commentGroups")?.as_array()?;
+    Some(groups.iter().enumerate().filter_map(|(i, entry)| {
+        let group = entry.as_object()?;
+        let nonempty = |key: &str| group.get(key).and_then(Value::as_str)
+            .filter(|value| !value.trim_matches(|c: char| {
+                (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}'
+            }).is_empty());
+        let number = |key: &str| group.get(key)
+            .filter(|value| value.as_f64().is_some_and(f64::is_finite))
+            .cloned().unwrap_or_else(|| json!(0));
+        let nodes = group.get("nodeIds").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(Value::as_str).collect::<Vec<_>>();
+        Some(json!({
+            "id": nonempty("id").map(str::to_owned).unwrap_or_else(|| format!("group_{}", i + 1)),
+            "label": group.get("label").and_then(Value::as_str).unwrap_or(""),
+            "nodeIds": nodes,
+            "x": number("x"), "y": number("y"), "width": number("width"), "height": number("height"),
+            "color": nonempty("color").unwrap_or("#888888"),
+        }))
+    }).collect())
+}
+
+
+// Field order matches the existing sorted JSON object. The native carrier
+// stays borrowed; no second checkpoint string or whole archive is staged
+// in memory. The caller still certifies the carrier before publication.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BlueprintProjectArchive<'a> {
+    app: &'static str,
+    kernel_checkpoint: &'a str,
+    kernel_revision: u64,
+    project_metadata: Value,
+    schema_version: &'static str,
+}
+
+fn publish_blueprint_project(
+    target: &Path, checkpoint: &str, revision: u64, metadata: Value,
+) -> CliResult<()> {
+    let archive = BlueprintProjectArchive {
+        app: "TOMO3D", kernel_checkpoint: checkpoint, kernel_revision: revision,
+        project_metadata: metadata, schema_version: "tomo3d.project.kernel-session/2",
+    };
+    publish_with(target, |file| {
+        use std::io::Write;
+        let mut buffered = io::BufWriter::with_capacity(256 * 1024, file);
+        serde_json::to_writer(&mut buffered, &archive).map_err(io::Error::other)?;
+        buffered.flush()
+    })
+}
+
 
 pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let Some(input) = args.first().filter(|v| !v.starts_with("--")) else {
@@ -47,9 +103,10 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     };
     let mut model = Vec::new();
     let mut bindings = Vec::new();
+    let evaluator = ExactDocumentEvaluator::new(&graph).map_err(|e| e.to_string())?;
     for id in selected {
         let prefix = format!("blueprint:{}", Uuid::new_v4());
-        let output = evaluate_exact_document_output(&graph, &id, &prefix).map_err(|e| e.to_string())?;
+        let output = evaluator.evaluate(&id, &prefix).map_err(|e| e.to_string())?;
         let layer_name = if output.layer.trim().is_empty() { "Default".to_owned() } else { output.layer };
         let rgb = [output.color[0], output.color[1], output.color[2], 0];
         let layer = if let Some(layer) = native.layers.iter().find(|l| l.name.eq_ignore_ascii_case(&layer_name)) {
@@ -100,7 +157,7 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     // The existing desktop /2 archive pairs the same opaque native checkpoint
     // with scene-free editable Blueprint metadata. Preserve authored graph
     // preview preferences in addition to the typed native graph fields.
-    let project_text = if project_target.is_some() {
+    let project_metadata = if project_target.is_some() {
         let mut editable = serde_json::to_value(&graph).map_err(|e|e.to_string())?;
         if let (Some(original),Some(nodes)) = (raw_graph["nodes"].as_array(),editable["nodes"].as_array_mut()) {
             for (source,node) in original.iter().zip(nodes) {
@@ -115,14 +172,20 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
         if editable["name"].as_str().is_none_or(|v|v.trim().is_empty()) { editable["name"]=json!(name); }
         if editable["version"].as_str().is_none_or(|v|v.trim().is_empty()) { editable["version"]=json!("1.0"); }
         // Match the desktop captureMetadata canonical snapshot timestamp.
-        let archive=json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2",
-            "kernelRevision":session.revision(),"kernelCheckpoint":text,
-            "projectMetadata":{"schemaVersion":2,"app":"TOMO3D","savedAt":"2000-01-01T00:00:00.000Z",
-            "name":name,"meshes":[],"curves":[],"layers":layers,"activeLayer":first,"blueprint":editable}});
-        Some(serde_json::to_string(&archive).map_err(|e|e.to_string())?)
+        let mut metadata = json!({"schemaVersion":2,"app":"TOMO3D","savedAt":"2000-01-01T00:00:00.000Z",
+            "name":name,"meshes":[],"curves":[],"layers":layers,"activeLayer":first,"blueprint":editable});
+        if let Some(groups) = project_comment_groups(&raw_graph) {
+            metadata["commentGroups"] = Value::Array(groups);
+        }
+        Some(metadata)
     } else {None};
+    let revision = session.revision();
+    drop(reopened);
+    drop(session);
     publish(&target, &text)?;
-    if let (Some(path),Some(project_text))=(project_target,project_text){publish(&path,&project_text)?; }
+    if let (Some(path), Some(metadata)) = (project_target, project_metadata) {
+        publish_blueprint_project(&path, &text, revision, metadata)?;
+    }
     Ok(json!({"ok":true,"command":"kernel bake-blueprint","source_graph":input,"checkpoint_out":path,
-        "revision":session.revision(),"body_count":body_count,"units":"m","project_out":project,"bindings":bindings}))
+        "revision":revision,"body_count":body_count,"units":"m","project_out":project,"bindings":bindings}))
 }

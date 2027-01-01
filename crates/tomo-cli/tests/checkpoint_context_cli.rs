@@ -232,3 +232,38 @@ fn checkpoint_context_attests_actual_forward_history_without_exporting_it() {
     assert_eq!(pin(&fs::read(&successor).unwrap()), successor_pin);
     fs::remove_dir_all(dir).unwrap();
 }
+
+
+#[test]
+fn checkpoint_context_large_buffered_projection_preserves_bytes_and_no_clobber() {
+    let dir = std::env::temp_dir().join(format!("tomo-checkpoint-buffered-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let mut session = KernelSessionV2::new("buffered-projection").unwrap();
+    let bodies = (0..24).map(|i| {
+        let frame = Plane { origin: Vec3::new(i as f64 * 4., 0., 0.), ..Plane::xy() };
+        create_box(BodyId(format!("native-column-{i}")),
+            RigidPlacement::try_from(frame).unwrap(), 1., 2., 3.).unwrap()
+    }).collect();
+    session.import_bodies_atomic_at(0, bodies).unwrap();
+    let source = session.export_checkpoint_json_compact().unwrap();
+    let input = dir.join("archive.json");
+    fs::write(&input, source.as_bytes()).unwrap();
+    let sha = pin(source.as_bytes());
+    let a = dir.join("first.json");
+    let b = dir.join("second.json");
+    assert!(context(&input, 1, &sha, Some(&a)).status.success());
+    assert!(context(&input, 1, &sha, Some(&b)).status.success());
+    let bytes = fs::read(&a).unwrap();
+    assert!(bytes.len() > 64 * 1024, "exercise multiple buffer flushes");
+    assert_eq!(bytes, fs::read(&b).unwrap());
+    let actual: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(actual["active_entities"].as_array().unwrap().len(), 24);
+    assert_eq!(actual["undo_depth"], 1);
+    let inline = context(&input, 1, &sha, None);
+    assert!(inline.status.success());
+    assert_eq!(actual, serde_json::from_slice::<Value>(&inline.stdout).unwrap());
+    assert!(!context(&input, 1, &sha, Some(&a)).status.success());
+    assert_eq!(bytes, fs::read(&a).unwrap());
+    assert_eq!(pin(&fs::read(&input).unwrap()), sha);
+    fs::remove_dir_all(dir).unwrap();
+}

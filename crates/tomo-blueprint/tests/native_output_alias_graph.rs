@@ -1,4 +1,4 @@
-use tomo_blueprint::{BlueprintGraph,NodeInstance,PinValue,Wire,evaluator::brep_v2_bridge::{evaluate_exact_port,evaluate_exact_preview_batch,evaluate_exact_bake_pins,bake_exact_ports,evaluate_exact_document_output,ExactBakePin,ExactOutputPin}};
+use tomo_blueprint::{BlueprintGraph,NodeInstance,PinValue,Wire,evaluator::brep_v2_bridge::{evaluate_exact_port,evaluate_exact_preview_batch,evaluate_exact_bake_pins,bake_exact_ports,evaluate_exact_document_output,ExactDocumentEvaluator,ExactBakePin,ExactOutputPin}};
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{BodyId,ShellKind,session::KernelSessionV2,command::KernelCommandV2};
 fn n(id:&str,kind:&str,p:&[(&str,PinValue)])->NodeInstance{NodeInstance{id:id.into(),kind:kind.into(),position:[0.;2],params:p.iter().map(|(k,v)|((*k).into(),v.clone())).collect(),label:None}}
@@ -263,4 +263,49 @@ fn a_stock_move_of_a_curve_cannot_publish_a_brep_sink_or_bake_a_body() {
     assert!(evaluate_exact_bake_pins(&graph, &[ExactBakePin {
         node: "move", port: "geometry", body: &id, item: None,
     }]).is_err());
+}
+
+#[test]
+fn prepared_document_outputs_keep_source_order_ids_metadata_and_failure_isolation() {
+    let mut graph = diagrid();
+    graph.nodes.push(n("broken", "output.viewport", &[]));
+    let prepared = ExactDocumentEvaluator::new(&graph).unwrap();
+    let expected_error = evaluate_exact_document_output(&graph, "broken", "bad").err().unwrap().to_string();
+
+    for (node, prefix) in [("glass", "panes"), ("broken", "bad"), ("frames", "steel"), ("glass", "second-panes")] {
+        if node == "broken" {
+            assert_eq!(prepared.evaluate(node, prefix).err().unwrap().to_string(), expected_error);
+            continue;
+        }
+        let exact = prepared.evaluate(node, prefix).unwrap();
+        let reference = evaluate_exact_document_output(&graph, node, prefix).unwrap();
+        assert_eq!(exact.node, reference.node);
+        assert_eq!(exact.source_node, reference.source_node);
+        assert_eq!(exact.source_port, reference.source_port);
+        assert_eq!(exact.name, reference.name);
+        assert_eq!(exact.layer, reference.layer);
+        assert_eq!(exact.color, reference.color);
+        assert_eq!(exact.opacity, reference.opacity);
+        assert_eq!(exact.roughness, reference.roughness);
+        assert_eq!(exact.metalness, reference.metalness);
+        assert!(!exact.bodies.is_empty());
+        assert_eq!(exact.bodies, reference.bodies);
+        for (i, body) in exact.bodies.iter().enumerate() {
+            assert_eq!(body.id.0, format!("{prefix}:{i}"));
+        }
+    }
+}
+
+#[test]
+fn preparing_an_edited_graph_resolves_the_new_slider_without_stale_geometry() {
+    let mut graph = g(vec![
+        n("width", "input.float_slider", &[("value", PinValue::Float(2.0))]),
+        n("solid", "solid.box", &[]),
+        n("out", "output.viewport", &[]),
+    ], &[("width", "value", "solid", "width"), ("solid", "geometry", "out", "geometry")]);
+    let before = ExactDocumentEvaluator::new(&graph).unwrap().evaluate("out", "model").unwrap();
+    graph.nodes[0].params.insert("value".into(), PinValue::Float(4.0));
+    let after = ExactDocumentEvaluator::new(&graph).unwrap().evaluate("out", "model").unwrap();
+    assert_ne!(before.bodies, after.bodies);
+    assert_eq!(after.bodies, evaluate_exact_document_output(&graph, "out", "model").unwrap().bodies);
 }

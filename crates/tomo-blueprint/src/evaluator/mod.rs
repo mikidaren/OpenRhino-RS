@@ -26,6 +26,7 @@ mod vectors;
 mod point_trees;
 
 use std::collections::{hash_map::Entry, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 #[cfg(test)]
@@ -277,10 +278,10 @@ fn default_outputs(spec: &NodeSpec) -> Vec<(String, PinValue)> {
 
 struct Evaluator<'a> {
     graph: &'a BlueprintGraph,
-    catalog: HashMap<String, NodeSpec>,
-    nodes: HashMap<String, NodeInstance>,
-    incoming: HashMap<(String, String), &'a Wire>,
-    outgoing: HashMap<(String, String), Vec<String>>,
+    catalog: Arc<HashMap<String, NodeSpec>>,
+    nodes: Arc<HashMap<String, NodeInstance>>,
+    incoming: Arc<HashMap<(String, String), &'a Wire>>,
+    outgoing: Arc<HashMap<(String, String), Vec<String>>>,
     cache: HashMap<(String, String), PinValue>,
     visiting: HashSet<String>,
     stock_divides: Option<Box<brep_v2_bridge::StockDivideStationSource<'a>>>,
@@ -355,15 +356,38 @@ impl<'a> Evaluator<'a> {
         }
         Evaluator {
             graph,
-            catalog,
-            nodes,
-            incoming,
-            outgoing,
+            catalog: Arc::new(catalog),
+            nodes: Arc::new(nodes),
+            incoming: Arc::new(incoming),
+            outgoing: Arc::new(outgoing),
             cache: HashMap::new(),
             visiting: HashSet::new(),
             stock_divides: None,
             unavailable_expression_dependencies: HashSet::new(),
             diagnostics,
+            timings: Vec::new(),
+            meshes: Vec::new(),
+            curves: Vec::new(),
+            nurbs_solids: Vec::new(),
+            nurbs_curves: Vec::new(),
+            step_export_path: None,
+        }
+    }
+
+    // Exact document outputs can share normalized graph indexes. All
+    // evaluation, diagnostics and execution state remains outlet-local.
+    fn fresh_indexed(&self) -> Self {
+        Evaluator {
+            graph: self.graph,
+            catalog: self.catalog.clone(),
+            nodes: self.nodes.clone(),
+            incoming: self.incoming.clone(),
+            outgoing: self.outgoing.clone(),
+            cache: HashMap::new(),
+            visiting: HashSet::new(),
+            stock_divides: None,
+            unavailable_expression_dependencies: HashSet::new(),
+            diagnostics: self.diagnostics.clone(),
             timings: Vec::new(),
             meshes: Vec::new(),
             curves: Vec::new(),
