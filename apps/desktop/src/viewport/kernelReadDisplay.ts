@@ -10,7 +10,7 @@ import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidents
 import {collectExactCurveHits,perspectiveLineThresholdAtDepth,type ExactCurvePickAperture} from "./exactCurvePickV2";
 import {createNativeGhostSurfaceV2,createNativeGhostWireV2,mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
 import * as THREE from "three";
-import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
+import {exactGroupEntityIdsV2,exactGroupPickSetsV2} from "../app/exactGroupEditV2";
 import {collectExactSubMarquee} from "./exactSubMarquee";
 import {frontEdgeIndex,frontNativeVertex,localSelectionOverlay} from "./kernelLocalSelectionV2";
 import {marqueeRectFromState,computeMarqueeCurveSelection,type MarqueeState} from "./marqueeSelect";
@@ -1006,13 +1006,19 @@ export class KernelReadDisplay {
       allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve,subtract=false):ExactMarqueeSelectionV2 {
     const {view}=binding, graph=view.documentGraph;
     if(this.#frameV2!==view)return {bodies:[],curves:[]};
-    if(graph?.status!=="ready"||!graph.groups.length)return hits;
+    if(graph?.status!=="ready")return hits;
+    const rootInstances=new Set(graph.instances.filter(i=>i.owner.kind==="model"&&i.mode==="normal").map(i=>i.id));
+    const eligibleInstance=(id:string)=>rootInstances.has(id)&&allowBody(id)&&!!this.#native?.instanceVisible(id);
+    const drawingOccurrences=(hits.drawingOccurrences??[]).filter(eligibleInstance);
+    if(!graph.groups.length)return hits.drawingOccurrences?{...hits,drawingOccurrences}:hits;
+
     const scope=binding.groupEdit?.current(view), lease=binding.curve?.readLease;
+    const epoch=this.#commandSelectionEpoch;
+    const current=()=>this.#frameV2===view&&this.#commandSelectionEpoch===epoch&&binding.groupEdit?.current(view)===scope;
     const seeds=[...hits.bodies.filter(p=>!!binding.bodyEditSelection(p)).map(p=>p.bodyId),
       ...(hits.points??[]).filter(p=>binding.ownsPoint(p)).map(p=>p.entityId),
       ...hits.curves.filter(p=>binding.ownsCurve(p)).map(p=>p.entityId),
-      ...(hits.drawingOccurrences??[])];
-    const rootInstances=new Set(graph.instances.filter(i=>i.owner.kind==="model"&&i.mode==="normal").map(i=>i.id));
+      ...drawingOccurrences];
     const bodies=new Map<string,KernelDisplayPickV2>(),curves=new Map<string,ExactCurvePickV2>();
     const points=new Map<string,ExactPointPickV2>();
     const instances=new Set<string>();
@@ -1020,7 +1026,7 @@ export class KernelReadDisplay {
     const memberPick=(id:string)=>{
       if(receipts.has(id))return receipts.get(id);
       if(rootInstances.has(id)){
-        const value=this.#native?.instanceVisible(id)?id:undefined;
+        const value=eligibleInstance(id)?id:undefined;
         receipts.set(id,value);
         return value;
       }
@@ -1028,21 +1034,21 @@ export class KernelReadDisplay {
       let pick:KernelDisplayPickV2|ExactCurvePickV2|ExactPointPickV2|undefined;
       if(body&&allowBody(id)&&(objectVisible(body.surface)||(subtract&&this.#canSubtractMasked(body.surface)))&&
           !this.#native?.modelStyle(id)?.locked){
-        pick=binding.resolveBody(body.cache);
+        pick=binding.resolveBody(body.cache,()=>current()&&this.#bodyById.get(id)===body&&allowBody(id)&&
+          (objectVisible(body.surface)||(subtract&&this.#canSubtractMasked(body.surface)))&&!this.#native?.modelStyle(id)?.locked);
       }else if(curve&&lease&&allowCurve(id)&&!curve.locked&&objectVisible(curve.wire)&&
         !this.#wire.clippingPlanes?.length&&this.#currentCurveView(view,lease)){
         const receipt=this.#curveReceipt(view,curve);
-        if(binding.mintCurveAuthority(receipt,()=>this.ownsExactCurvePickV2(view,lease,receipt)))pick=receipt;
+        if(binding.mintCurveAuthority(receipt,()=>current()&&allowCurve(id)&&this.ownsExactCurvePickV2(view,lease,receipt)))pick=receipt;
       }
       if(!body&&!curve&&lease&&allowPoint(id)){
         const point=this.pointDisplay.receipt(id,view,lease);
-        if(point&&binding.mintPointAuthority(point,()=>this.pointDisplay.owns(point,view,lease)))pick=point;
+        if(point&&binding.mintPointAuthority(point,()=>current()&&allowPoint(id)&&this.pointDisplay.owns(point,view,lease)))pick=point;
       }
       receipts.set(id,pick);
       return pick;
     };
-    for(const seed of new Set(seeds)){
-      const members=exactGroupEntityIdsV2(view,[seed],scope);
+    for(const members of exactGroupPickSetsV2(view,seeds,scope)){
       const picks=members.map(memberPick);
       if(picks.some(p=>!p))continue;
       for(const pick of picks){
@@ -1090,12 +1096,12 @@ export class KernelReadDisplay {
     }
     const points=lease?this.pointDisplay.marquee(view,lease,m,camera,pane)
       .filter(p=>allowPoint(p.entityId)&&binding.mintPointAuthority(p,()=>this.pointDisplay.owns(p,view,lease))):[];
-    const instanceHits=this.#native?.drawingMarquee(m,camera,pane)??[];
-    const rootInstances=new Set(view.documentGraph?.status==="ready"?
-      view.documentGraph.instances.filter(i=>i.owner.kind==="model").map(i=>i.id):[]);
-    const drawingOccurrences=exactGroupEntityIdsV2(view,[...instanceHits,...bodies.map(p=>p.bodyId),...curves.map(p=>p.entityId),...points.map(p=>p.entityId)],binding.groupEdit?.current(view)).filter(id=>rootInstances.has(id));
-    const expanded=this.expandExactGroupSelectionV2(binding,{bodies,curves,...(points.length?{points}:{})},allowBody,allowCurve,allowPoint,subtract);
-    return {...expanded,...(drawingOccurrences.length?{drawingOccurrences}:{})};
+    const drawingOccurrences=this.#native?.drawingMarquee(m,camera,pane)??[];
+    // Actual occurrence hits are seeds of the very same complete-group
+    // resolver as body/curve/point hits. Never add occurrence IDs back after a
+    // group's members have failed the all-or-none renderer eligibility check.
+    return this.expandExactGroupSelectionV2(binding,{bodies,curves,...(points.length?{points}:{}),
+      ...(drawingOccurrences.length?{drawingOccurrences}:{})},allowBody,allowCurve,allowPoint,subtract);
   }
 
   maskV2(view:KernelReadProjectionV2,bodyId:string) {
