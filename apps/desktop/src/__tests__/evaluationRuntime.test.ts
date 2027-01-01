@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EvaluationRuntime, sameEvaluationInputs } from "../core/blueprint/evaluationRuntime";
 import { workerBackend } from "../core/blueprint/workerBackend";
-import type { BlueprintGraph, EvaluationResult } from "../types/blueprint";
+import {PreviewPublicationSender} from "../core/blueprint/previewPublicationDelta";
+import type { BlueprintGraph, EvaluationResult, TriMeshData } from "../types/blueprint";
 
 function graph(value = 1): BlueprintGraph {
   return {
@@ -362,6 +363,54 @@ describe("browser evaluation transport", () => {
     expect(spawn).toHaveBeenCalledOnce();
     expect(port.terminate).not.toHaveBeenCalled();
     expect(fallback).not.toHaveBeenCalled();
+    runtime.dispose();
+  });
+
+  it("keeps omitted meshes by exact generation and asks for a full replay after a missing base", async () => {
+    const {backend, fallback, port} = setup();
+    const sender=new PreviewPublicationSender();
+    const mesh=(id:string,z:number):TriMeshData=>({id,name:id,layer:"Default",color:[214,92,92],
+      positions:[[0,0,z],[1,0,z],[0,1,z]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],edges:[]});
+    const exact=(meshes:TriMeshData[]):EvaluationResult=>({...output,meshes,exactBlueprint:{complete:true,pins:[],
+      visuals:meshes.map(m=>({entityId:m.id,node:m.id,port:"geometry"}))}});
+    const a=mesh("a",1),b=mesh("b",2);
+    const first=backend.evaluate(graph());
+    port.onmessage!(new MessageEvent("message",{data:structuredClone(sender.encode(exact([a,b])))}));
+    const old=await first;
+    const second=backend.evaluate(graph(2)),next=exact([a,mesh("b",3)]);
+    port.onmessage!(new MessageEvent("message",{data:structuredClone(sender.encode(next))}));
+    const updated=await second;
+    expect(updated).toEqual(next);expect(updated.meshes[0]).toBe(old.meshes[0]);
+    const last=backend.evaluate(graph(3)),value=exact([a,mesh("b",4)]),packet=sender.encode(value);
+    if(!("delta" in packet))throw Error("expected preview delta");
+    port.onmessage!(new MessageEvent("message",{data:structuredClone({delta:{...packet.delta,baseGeneration:99999}})}));
+    expect(port.postMessage).toHaveBeenNthCalledWith(4,null);
+    expect(port.postMessage).toHaveBeenNthCalledWith(5,graph(3));
+    sender.reset();port.onmessage!(new MessageEvent("message",{data:structuredClone(sender.encode(value))}));
+    expect(await last).toEqual(value);expect(fallback).not.toHaveBeenCalled();
+    backend.dispose();
+  });
+
+  it("decodes the next delta even when the preceding Worker result was superseded before GUI publication", async () => {
+    const {backend,port}=setup(),sender=new PreviewPublicationSender();
+    const mesh=(id:string,z:number):TriMeshData=>({id,name:id,layer:"Default",color:[214,92,92],
+      positions:[[0,0,z]],normals:[[0,0,1]],indices:[],edges:[]});
+    const exact=(meshes:TriMeshData[]):EvaluationResult=>({...output,meshes,exactBlueprint:{complete:true,pins:[],
+      visuals:meshes.map(m=>({entityId:m.id,node:m.id,port:"geometry"}))}});
+    const publish=vi.fn(),runtime=new EvaluationRuntime(graph(),backend,publish,vi.fn());
+    const unchanged=mesh("keep",4),old=mesh("changing",1);
+    const first=runtime.build();
+    runtime.change(graph(2));
+    const second=runtime.build();
+    expect(await first).toEqual({state:"superseded"});
+    port.onmessage!(new MessageEvent("message",{data:structuredClone(sender.encode(exact([unchanged,old])))}));
+    await vi.waitFor(()=>expect(port.postMessage).toHaveBeenCalledTimes(2));
+    const newer=exact([unchanged,mesh("changing",2)]),wire=sender.encode(newer);
+    expect(wire).toHaveProperty("delta");
+    port.onmessage!(new MessageEvent("message",{data:structuredClone(wire)}));
+    expect(await second).toMatchObject({state:"ready",result:newer});
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(runtime.currentEvaluation?.result).toEqual(newer);
     runtime.dispose();
   });
 

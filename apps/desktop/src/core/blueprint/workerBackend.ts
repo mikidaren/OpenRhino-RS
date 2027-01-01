@@ -1,7 +1,8 @@
 import type { BlueprintGraph, EvaluationResult } from "../../types/blueprint";
 import type { EvaluationBackend } from "./evaluationRuntime";
+import {PreviewPublicationReceiver,type PreviewPublicationReply} from "./previewPublicationDelta";
 
-export type EvaluationReply = { result: EvaluationResult } | { error: string };
+export type EvaluationReply = PreviewPublicationReply | { error: string };
 
 function createWorker() {
   return new Worker(new URL("./evaluation.worker.ts", import.meta.url), { type: "module" });
@@ -16,10 +17,12 @@ export function workerBackend(
   let worker: Worker | undefined;
   let unavailable = false;
   let cancel: (() => void) | undefined;
+  const publication=new PreviewPublicationReceiver();
 
   function close() {
     worker?.terminate();
     worker = undefined;
+    publication.reset();
   }
 
   return {
@@ -48,10 +51,19 @@ export function workerBackend(
           clear();
           reject(new Error("Blueprint worker disposed"));
         };
+        let replayed=false;
         port.onmessage = ({ data }: MessageEvent<EvaluationReply>) => {
-          clear();
-          if ("error" in data) reject(new Error(data.error));
-          else resolve(data.result);
+          if(data&&"error" in data){
+            publication.reset();clear();reject(new Error(data.error));return;
+          }
+          let result:EvaluationResult|undefined;
+          try {result=publication.accept(data);} catch {publication.reset();}
+          if(result){clear();resolve(result);return;}
+          if(replayed){retry();return;}
+          // A missing private basis cannot publish partial results. Keep the
+          // Worker warm, but request a fresh full authoritative evaluation.
+          replayed=true;publication.reset();
+          try {port.postMessage(null);port.postMessage(graph);} catch {retry();}
         };
         port.onerror = retry;
         port.onmessageerror = retry;
@@ -65,6 +77,7 @@ export function workerBackend(
     resetPreview() {
       // Idle project changes keep the initialized WASM worker, not its receipt.
       if(!worker||cancel)return;
+      publication.reset();
       try {worker.postMessage(null);} catch {close();}
     },
     dispose() {

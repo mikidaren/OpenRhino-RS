@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EvaluationReply } from "../core/blueprint/workerBackend";
+import {PreviewPublicationReceiver} from "../core/blueprint/previewPublicationDelta";
 import type { BlueprintGraph } from "../types/blueprint";
 
 const { init, catalogue, evaluate } = vi.hoisted(() => ({
@@ -48,11 +49,14 @@ async function buildIn(host: "worker" | "main-thread fallback") {
     { postMessage };
   vi.stubGlobal("self", scope);
   await import("../core/blueprint/evaluation.worker");
+  const publication=new PreviewPublicationReceiver();
   return async (data: BlueprintGraph) => {
     await scope.onmessage!({ data });
     const reply = postMessage.mock.lastCall![0];
     if ("error" in reply) throw Error(reply.error);
-    return reply.result;
+    const result=publication.accept(reply);
+    if(!result)throw Error("Invalid worker preview generation");
+    return result;
   };
 }
 
