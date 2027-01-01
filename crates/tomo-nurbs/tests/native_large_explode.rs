@@ -255,7 +255,7 @@ fn authored_4096_box_replay_budget_rejects_before_publication() {
     assert_eq!(s.export_checkpoint_json_compact().unwrap(), before);
     // The early failure reserved neither geometry nor document output IDs.
     s.execute(explode(&ids[..1], false, "reusable")).unwrap();
-    assert!(s.body(&entity_id("reusable:0:0")).is_some());
+    assert!(s.body(&entity_id("reusable:0:0")).is_ok());
     let archive = s.export_checkpoint_json_compact().unwrap();
     let mut cold =
         KernelSessionV2::import_checkpoint_json("cold-after-rejection", &archive).unwrap();
@@ -305,8 +305,8 @@ fn explode_replay_budget_accounts_for_undo_history_and_discarded_redo() {
     let mut cold =
         KernelSessionV2::import_checkpoint_json("cold-explode-branch", &archive).unwrap();
     cold.execute(KernelCommandV2::Undo {}).unwrap();
-    assert!(cold.body(&entity_id("root-1")).is_some());
+    assert!(cold.body(&entity_id("root-1")).is_ok());
     cold.execute(KernelCommandV2::Redo {}).unwrap();
-    assert!(cold.body(&entity_id("branch:0:0")).is_some());
-    assert!(cold.body(&entity_id("root-0")).is_some());
+    assert!(cold.body(&entity_id("branch:0:0")).is_ok());
+    assert!(cold.body(&entity_id("root-0")).is_ok());
 }
