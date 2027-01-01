@@ -67,6 +67,10 @@ import { t } from "../i18n";
 import { buildNodeMenuSearch } from "../core/blueprint/nodeMenuSearch";
 import { buildBlueprintNodeGroupLabels, locateBlueprintNodes } from "../core/blueprint/locateBlueprintNodes";
 import {
+  createBlueprintEditorHistory, pushEditorSnapshot, stepEditorHistory, removeDeletedGroupMembers,
+  type BlueprintEditorHistory, type BlueprintCommentGroup,
+} from "../core/blueprint/documentHistory";
+import {
   CAPSULE_STRIP_H,
   READABILITY_STRIP_H,
   SUBTITLE_STRIP_H,
@@ -219,68 +223,11 @@ function cloneValue(v: PinValue): PinValue {
 /* Undo / redo history (Ctrl+Z / Ctrl+Y) + node duplicate (Ctrl+D)     */
 /* ------------------------------------------------------------------ */
 
-export const BLUEPRINT_HISTORY_LIMIT = 50;
-
-export interface BlueprintHistoryState {
-  past: BlueprintGraph[];
-  future: BlueprintGraph[];
-}
-
-export function createBlueprintHistory(): BlueprintHistoryState {
-  return { past: [], future: [] };
-}
-
-export function cloneBlueprintGraph(graph: BlueprintGraph): BlueprintGraph {
-  return structuredClone(graph);
-}
-
-/** Push a pre-change snapshot; clears redo, capped at 50 snapshots. */
-export function pushBlueprintSnapshot(
-  history: BlueprintHistoryState,
-  snapshot: BlueprintGraph,
-): BlueprintHistoryState {
-  const past = [...history.past, cloneBlueprintGraph(snapshot)].slice(
-    -BLUEPRINT_HISTORY_LIMIT,
-  );
-  return { past, future: [] };
-}
-
-/**
- * Pop the newest past snapshot as the new current graph, pushing the
- * outgoing graph onto the redo stack. No-op (same history reference)
- * when there is nothing to undo.
- */
-export function undoBlueprintSnapshot(
-  history: BlueprintHistoryState,
-  currentGraph: BlueprintGraph,
-): { history: BlueprintHistoryState; graph: BlueprintGraph } {
-  if (history.past.length === 0) return { history, graph: currentGraph };
-  const previous = history.past[history.past.length - 1] as BlueprintGraph;
-  const nextHistory: BlueprintHistoryState = {
-    past: history.past.slice(0, -1),
-    future: [cloneBlueprintGraph(currentGraph), ...history.future].slice(
-      0,
-      BLUEPRINT_HISTORY_LIMIT,
-    ),
-  };
-  return { history: nextHistory, graph: cloneBlueprintGraph(previous) };
-}
-
-/** Mirror of undoBlueprintSnapshot for the redo stack. */
-export function redoBlueprintSnapshot(
-  history: BlueprintHistoryState,
-  currentGraph: BlueprintGraph,
-): { history: BlueprintHistoryState; graph: BlueprintGraph } {
-  if (history.future.length === 0) return { history, graph: currentGraph };
-  const next = history.future[0] as BlueprintGraph;
-  const nextHistory: BlueprintHistoryState = {
-    past: [...history.past, cloneBlueprintGraph(currentGraph)].slice(
-      -BLUEPRINT_HISTORY_LIMIT,
-    ),
-    future: history.future.slice(1),
-  };
-  return { history: nextHistory, graph: cloneBlueprintGraph(next) };
-}
+export {
+  BLUEPRINT_HISTORY_LIMIT, createBlueprintHistory, cloneBlueprintGraph, pushBlueprintSnapshot,
+  undoBlueprintSnapshot, redoBlueprintSnapshot,
+} from "../core/blueprint/documentHistory";
+export type { BlueprintHistoryState, BlueprintCommentGroup } from "../core/blueprint/documentHistory";
 
 export function duplicateBlueprintNode(
   graph: BlueprintGraph,
@@ -295,16 +242,6 @@ export function duplicateBlueprintNode(
 /* Q-14B: UE comment groups, multi-node align + fit transforms (pure)  */
 /* ------------------------------------------------------------------ */
 
-export interface BlueprintCommentGroup {
-  id: string;
-  label: string;
-  nodeIds: string[];
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  color: string;
-}
 
 export type BlueprintAlignMode =
   | "left"
@@ -1535,7 +1472,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const graphHistoryOwner = props.graphHistoryOwner;
   const documentDomain = graphHistoryOwner?.session;
   const historyDomainRef = useRef(documentDomain);
-  const [history, setHistory] = useState<BlueprintHistoryState>(() => createBlueprintHistory());
+  const [history, setHistory] = useState<BlueprintEditorHistory>(() => createBlueprintEditorHistory());
   const historyRef = useRef(history);
   historyRef.current = history;
   const applyingHistoryRef = useRef(false);
@@ -1556,7 +1493,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     numericScrub.current = null;
     if (dragRef.current?.kind === "node") dragRef.current = null;
     applyingHistoryRef.current = false;
-    const empty = createBlueprintHistory();
+    const empty = createBlueprintEditorHistory();
     historyRef.current = empty;
     setHistory(empty);
     setSelected(null);
@@ -1566,14 +1503,27 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const recordGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph) => {
     lastGraphRef.current = after;
     lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
-    setHistory((h) => pushBlueprintSnapshot(h, before));
+    const groupsBefore = commentGroupsRef.current;
+    setHistory((h) => pushEditorSnapshot(h, before, groupsBefore, "graph"));
   }, []);
 
-  const commitGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph) => {
+  const commitGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph, groupsAfter?: BlueprintCommentGroup[]) => {
     if (after === before) return;
     if (ownsHistory()) recordGraphEdit(before, after);
+    if (groupsAfter && groupsAfter !== commentGroupsRef.current) setCommentGroups(groupsAfter);
     onGraphChangeRef.current(after);
-  }, [ownsHistory, recordGraphEdit]);
+  }, [ownsHistory, recordGraphEdit, setCommentGroups]);
+
+  const commitGroupEdit = useCallback((groupsAfter: BlueprintCommentGroup[]) => {
+    const groupsBefore = commentGroupsRef.current;
+    if (groupsAfter === groupsBefore) return;
+    if (ownsHistory()) {
+      const currentGraph = graphRef.current;
+      setHistory(h => pushEditorSnapshot(h, currentGraph, groupsBefore, "groups"));
+      lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
+    }
+    setCommentGroups(groupsAfter);
+  }, [ownsHistory, setCommentGroups]);
 
   const ownsNodeDrag = useCallback((drag: NodeDrag) =>
     historyDomainRef.current === drag.session &&
@@ -1595,35 +1545,24 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const finishNodeDragRef = useRef(finishNodeDrag);
   finishNodeDragRef.current = finishNodeDrag;
 
-  const undoBlueprint = useCallback(() => {
+  const travelEditorHistory = useCallback((direction: "undo" | "redo") => {
     if (!ownsHistory()) return;
-    const { history: nextHistory, graph: previous } = undoBlueprintSnapshot(
-      historyRef.current,
-      graphRef.current,
+    const { history: nextHistory, state } = stepEditorHistory(
+      historyRef.current, graphRef.current, commentGroupsRef.current, direction,
     );
     if (nextHistory === historyRef.current) return;
-    applyingHistoryRef.current = true;
-    lastGraphRef.current = previous;
     lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
     setHistory(nextHistory);
-    onGraphChangeRef.current(cloneBlueprintGraph(previous));
-    setSelected(null);
-  }, [ownsHistory, setSelected]);
-
-  const redoBlueprint = useCallback(() => {
-    if (!ownsHistory()) return;
-    const { history: nextHistory, graph: next } = redoBlueprintSnapshot(
-      historyRef.current,
-      graphRef.current,
-    );
-    if (nextHistory === historyRef.current) return;
-    applyingHistoryRef.current = true;
-    lastGraphRef.current = next;
-    lastHistoryPushAtRef.current = Number.NEGATIVE_INFINITY;
-    setHistory(nextHistory);
-    onGraphChangeRef.current(cloneBlueprintGraph(next));
-    setSelected(null);
-  }, [ownsHistory, setSelected]);
+    setCommentGroups(state.groups);
+    if (state.graph) {
+      applyingHistoryRef.current = true;
+      lastGraphRef.current = state.graph;
+      onGraphChangeRef.current(state.graph);
+      setSelected(null);
+    }
+  }, [ownsHistory, setCommentGroups, setSelected]);
+  const undoBlueprint = useCallback(() => travelEditorHistory("undo"), [travelEditorHistory]);
+  const redoBlueprint = useCallback(() => travelEditorHistory("redo"), [travelEditorHistory]);
 
   const duplicateNodes = useCallback(
     (nodeId?: string) => {
@@ -1654,10 +1593,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       heights,
     });
     if (!group) return null;
-    setCommentGroups((prev) => [...prev, group]);
+    commitGroupEdit([...commentGroupsRef.current, group]);
     return group;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveSelectedIds, commentGroups.length, language]);
+  }, [effectiveSelectedIds, commentGroups.length, language, commitGroupEdit]);
 
   /** Q-14B: align/distribute the effective selection in place. */
   const applyAlign = useCallback(
@@ -1680,7 +1619,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       ...g,
       nodes: g.nodes.filter((n) => !ids.has(n.id)),
       wires: g.wires.filter((w) => !ids.has(w.from_node) && !ids.has(w.to_node)),
-    });
+    }, removeDeletedGroupMembers(commentGroupsRef.current, ids));
     setSelected(null);
   }, [commitGraphEdit, effectiveSelectedIds, setSelected]);
 
@@ -1929,7 +1868,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const now = Date.now();
     if (now - lastHistoryPushAtRef.current < 500) return;
     lastHistoryPushAtRef.current = now;
-    setHistory((h) => pushBlueprintSnapshot(h, previous));
+    const groupsBefore = commentGroupsRef.current;
+    setHistory((h) => pushEditorSnapshot(h, previous, groupsBefore, "graph"));
   }, [graph, graphHistoryOwner, ownsHistory]);
 
   const beginNumericScrub = () => {
@@ -1978,7 +1918,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         ...g,
         nodes: g.nodes.filter((n) => n.id !== nodeId),
         wires: g.wires.filter((w) => w.from_node !== nodeId && w.to_node !== nodeId),
-      });
+      }, removeDeletedGroupMembers(commentGroupsRef.current, new Set([nodeId])));
       setSelected(null);
     },
     [commitGraphEdit, setSelected],
@@ -3407,11 +3347,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 background: "rgba(240, 196, 56, 0.10)",
                 borderRadius: 10,
                 pointerEvents: "none",
-                zIndex: 0,
               }}
             >
               <div
                 style={{
+                  position: "relative",
+                  zIndex: 1,
                   display: "flex",
                   alignItems: "center",
                   gap: 6,
@@ -3426,12 +3367,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   if (e.button === 0) {
-                    setSelectedIds([...group.nodeIds]);
-                    const first = group.nodeIds[0];
-                    if (first) {
-                      setInternalSelected(first);
-                      props.onSelectedNodeChange?.(first);
-                    }
+                    const ids = group.nodeIds.filter(id => nodeById.has(id));
+                    containerRef.current?.focus({ preventScroll: true });
+                    setSelected(ids[0] ?? null, ids);
                   }
                 }}
               >
@@ -3453,7 +3391,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setCommentGroups((prev) => prev.filter((g) => g.id !== group.id));
+                    commitGroupEdit(commentGroupsRef.current.filter((g) => g.id !== group.id));
                   }}
                 >
                   <X size={12} />
@@ -3566,7 +3504,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 className={`bp-node${isSelected ? " is-selected" : ""}`}
                 data-bp-id={node.id} data-bp-kind={node.kind} data-bp-overview="1"
                 title={node.label ?? node.kind}
-                style={{ left: node.position[0], top: node.position[1], width: NODE_WIDTH,
+                style={{ left: node.position[0], top: node.position[1], zIndex: 2, width: NODE_WIDTH,
                   height: nodeHeightById.get(node.id) ?? estimatedNodeHeight(node),
                   background: color, opacity: isSelected ? 1 : 0.85,
                   borderRadius: 0, boxShadow: "none", borderWidth: 0 }}
@@ -3608,6 +3546,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 style={{
                   left: node.position[0],
                   top: node.position[1],
+                  zIndex: 2,
                   width: NODE_WIDTH,
                   opacity: flowDimmed ? 0.45 : previewOff ? 0.68 : 1,
                   outline: flowDimmed
