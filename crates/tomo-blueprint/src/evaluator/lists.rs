@@ -38,6 +38,27 @@ pub(super) fn range_steps_count(value: PinValue) -> Option<i64> {
 /// recursion on hostile input such as thousands of opening parentheses.
 const MAX_EXPR_DEPTH: usize = 100;
 
+fn range_sample(start: f64, end: f64, span: f64, index: f64, steps: f64) -> f64 {
+    let sample = start + span * index / steps;
+    if sample.is_finite() {
+        return sample;
+    }
+    let t = index / steps;
+    if span.is_finite() {
+        start + span * t
+    } else {
+        // The convex combination stays finite even if the full span overflows.
+        start * (1.0 - t) + end * t
+    }
+}
+
+fn series_sample(start: f64, step: f64, index: f64) -> f64 {
+    let sample = start + step * index;
+    // Preserve ordinary rounding; only fuse the operations when separate
+    // multiplication may have overflowed before cancellation against start.
+    if sample.is_finite() { sample } else { step.mul_add(index, start) }
+}
+
 pub(super) fn point_move(points: &[Vec3], offsets: &[Vec3]) -> Option<Vec<Vec3>> {
     if points.is_empty() || offsets.is_empty() { return Some(Vec::new()); }
     (0..points.len().max(offsets.len())).map(|i| {
@@ -125,7 +146,7 @@ impl<'a> Evaluator<'a> {
                     values.push(start);
                 } else if count > 1 {
                     let span = end - start;
-                    values.extend((0..count-1).map(|i| start + span * i as f64 / (count - 1) as f64));
+                    values.extend((0..count-1).map(|i| range_sample(start, end, span, i as f64, (count - 1) as f64)));
                     values.push(end);
                 }
                 vec![("values".into(), PinValue::FloatList(values))]
@@ -137,7 +158,7 @@ impl<'a> Evaluator<'a> {
                 let Some(mut values) = self.reserve_numeric_values(node, count) else {
                     return Some(Vec::new());
                 };
-                values.extend((0..count).map(|i| start + step * i as f64));
+                values.extend((0..count).map(|i| series_sample(start, step, i as f64)));
                 vec![("values".into(), PinValue::FloatList(values))]
             }
             "list.reverse_float" => {
@@ -1028,6 +1049,25 @@ mod tests {
             assert!(matches!(e.evaluate_output("range", "values"), PinValue::FloatList(values) if values.is_empty()));
             assert!(e.diagnostics.iter().any(|d| d.severity == "error" && d.message.contains("steps must be")));
         }
+    }
+
+    #[test]
+    fn finite_numeric_samples_preserve_ordinary_rounding_and_signed_zero() {
+        for (start, end) in [(-0.0_f64, 0.0_f64), (0.0, -0.0), (-7.3, 2.9), (9.0, -6.0), (1.2e-304, 2.1e-304)] {
+            let span = end - start;
+            for index in 0..100 {
+                let i = f64::from(index);
+                assert_eq!(range_sample(start, end, span, i, 100.0).to_bits(),
+                    (start + span * i / 100.0).to_bits());
+            }
+        }
+        for (start, step) in [(-0.0_f64, -0.0_f64), (-0.0, 0.0), (4.0, -0.75), (1.0, 0.00001)] {
+            for index in 0..101 {
+                let i = f64::from(index);
+                assert_eq!(series_sample(start, step, i).to_bits(), (start + step * i).to_bits());
+            }
+        }
+        assert!(series_sample(1.6e308, 1.6e308, 2.0).is_infinite());
     }
 
     fn assert_no_errors(result: &crate::graph::EvaluationResult) {

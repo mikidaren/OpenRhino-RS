@@ -3386,6 +3386,53 @@ mod tests {
     }
 
     #[test]
+    fn finite_intermediates_in_numeric_lists_drive_exact_scaled_geometry() {
+        let low = -1.6e308;
+        let high = 1.6e308;
+        let offset = 1.0e307;
+        let end = 1.7e308;
+        for (producer, index, samples) in [
+            (node("numbers", "list.range", &[
+                ("start", PinValue::Float(low)), ("end", PinValue::Float(high)), ("count", PinValue::Int(3)),
+            ]), 2, vec![low, 0.0, high]),
+            (node("numbers", "list.range", &[
+                ("start", PinValue::Float(high)), ("end", PinValue::Float(low)),
+                ("count", PinValue::Int(2)), ("count_is_steps", PinValue::Bool(true)),
+            ]), 0, vec![high, 0.0, low]),
+            (node("numbers", "list.range", &[
+                ("start", PinValue::Float(offset)), ("end", PinValue::Float(end)), ("count", PinValue::Int(4)),
+            ]), 2, vec![offset, offset + (end - offset) / 3.0, offset + (end - offset) * (2.0 / 3.0), end]),
+            (node("numbers", "list.series", &[
+                ("start", PinValue::Float(low)), ("step", PinValue::Float(high)), ("count", PinValue::Int(3)),
+            ]), 2, vec![low, 0.0, high]),
+        ] {
+            let mut g = sphere_from_list(producer, PinValue::Int(index));
+            let PinValue::FloatList(actual) = Evaluator::new(&g).evaluate_output("numbers", "values") else {
+                panic!("expected full numeric list");
+            };
+            assert_eq!(actual, samples);
+            g.nodes.push(node("scale", "math.mul", &[("b", PinValue::Float(1e-308))]));
+            g.wires[1] = wire("item", "value", "scale", "a");
+            g.wires.push(wire("scale", "result", "ball", "radius"));
+            let expected = samples[index as usize] * 1e-308;
+            let body = evaluate_exact_node(&g, "ball", id("finite")).unwrap();
+            assert_eq!(sphere_radius(&body), expected);
+            let mut session = KernelSessionV2::new("finite-numeric-list").unwrap();
+            assert_eq!(bake_exact_node(&g, "ball", id("finite"), &mut session, 0).unwrap().revision, 1);
+            assert_eq!(session.body(&EntityIdV2("finite".into())).unwrap(), &body);
+        }
+
+        let bad = sphere_from_list(node("numbers", "list.series", &[
+            ("start", PinValue::Float(high)), ("step", PinValue::Float(high)), ("count", PinValue::Int(2)),
+        ]), PinValue::Int(1));
+        let mut session = KernelSessionV2::new("overflow-numeric-list").unwrap();
+        assert!(bake_exact_node(&bad, "ball", id("overflow"), &mut session, 0)
+            .unwrap_err().to_string().contains("non-finite or invalid result on values"));
+        assert_eq!(session.revision(), 0);
+        assert_eq!(session.entities().count(), 0);
+    }
+
+    #[test]
     fn exact_numeric_lists_keep_every_sample_past_100000() {
         for (producer, expected_item) in [
             (node("numbers", "list.series", &[
