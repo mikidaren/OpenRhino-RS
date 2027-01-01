@@ -6,4 +6,3 @@ export type PhysicsSolveReport=Readonly<{node:string}&(
   {status:"equilibrium"|"iteration_limit"|"stalled";metrics:PhysicsSolveMetrics}|
   {status:"invalid"|"unavailable";metrics?:never}
 )>;
-
