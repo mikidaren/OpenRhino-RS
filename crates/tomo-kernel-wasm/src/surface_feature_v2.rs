@@ -359,10 +359,7 @@ fn extrude_source_plane(source:&Curve3D, frame:Plane)->Plane {
 }
 fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>,both_sides:bool,authored:bool)->Result<KernelCommandV2,String>{
     validate_request(frame,distance)?;
-    if both_sides {
-        if solid == Some(false) {
-            return Err("BothSides does not yet support an uncapped extrusion.".into());
-        }
+    if both_sides && solid != Some(false) {
         if !matches!(source, Curve3D::Circle { .. }) &&
             !matches!(source, Curve3D::NurbsCurve { curve } if curve.closed && curve.degree == 1) {
             return Err("BothSides needs an exact circle or a closed exact linear profile.".into());
@@ -381,12 +378,24 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
             _ => None,
         };
         if let Some(curve) = closed {
+            // A single translated wall keeps shared rulings across the full
+            // span, with the unmodified source at its middle—not two shells.
+            let half = frame.normal * distance.abs();
+            let (origin, sweep) = if both_sides {
+                (-half, half * 2.)
+            } else {
+                (Vec3::zero(), displacement)
+            };
             return Ok(KernelCommandV2::Sweep1 {
                 id,
-                placement: RigidPlacement::try_from(Plane::xy()).map_err(|e| e.to_string())?,
-                rail: Curve3D::Line { start: Vec3::zero(), end: displacement },
+                placement: RigidPlacement::try_from(Plane { origin, ..Plane::xy() })
+                    .map_err(|e| e.to_string())?,
+                rail: Curve3D::Line { start: Vec3::zero(), end: sweep },
                 profile: Curve3D::NurbsCurve { curve },
             });
+        }
+        if both_sides {
+            return Err("BothSides needs a closed exact profile for an uncapped extrusion.".into());
         }
     }
     let uv=|point:Vec3|{ let v=point-frame.origin; [v.dot(frame.x_axis),v.dot(frame.y_axis)] };

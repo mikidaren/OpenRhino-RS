@@ -332,11 +332,64 @@ fn extrude_both_sides_prepares_closed_centered_solid_keeps_source_and_cold_undo(
     }
 }
 #[test]
+fn extrude_both_sides_uncapped_keeps_the_original_world_section_and_shared_rims() {
+    let frame = Plane { origin: Vec3::new(2., 3., 5.), ..Plane::xy() };
+    let ellipse = tomo_nurbs::nurbs_ellipse(frame, 2., 1.).unwrap();
+    let ellipse_command = KernelCommandV2::NurbsCurve {
+        id: EntityIdV2("source".into()),
+        degree: ellipse.degree,
+        knots: ellipse.knots.clone(),
+        controls: ellipse.control_points.iter().map(|c| [c.pos.x, c.pos.y, c.pos.z, c.weight]).collect(),
+        closed: true,
+    };
+    for mut session in [
+        both_sides_rect(5.),
+        surface_session("open-circle", vec![circle("source", frame, 1.)]),
+        surface_session("open-ellipse", vec![ellipse_command]),
+    ] {
+        let source_id = EntityIdV2("source".into());
+        let source = curve(&session, &source_id).unwrap().clone();
+        let mut feature = json!({"type":"extrude_curve","bodyId":"result","profile":"source",
+            "frame":Plane::xy(),"distance":0.45,"bothSides":true,"sourcePlane":true,"solid":false,"authored":true});
+        let before = session.export_checkpoint_json().unwrap();
+        let positive = prepare_surface_feature(&session, &feature.to_string()).unwrap();
+        feature["distance"] = json!(-0.45);
+        let negative = prepare_surface_feature(&session, &feature.to_string()).unwrap();
+        assert_eq!(positive, negative);
+        let KernelCommandV2::Sweep1 { profile: Curve3D::NurbsCurve { curve: profile }, .. } = &negative else {
+            panic!("expected a single typed straight sweep");
+        };
+        assert_eq!(session.export_checkpoint_json().unwrap(), before);
+        session.execute_at(1, negative.clone()).unwrap();
+        let body = imported_body(&session, "result");
+        assert_eq!(body.shells.len(), 1);
+        assert_eq!(body.shells[0].kind, ShellKind::Open);
+        assert_eq!((body.faces.len(), body.edges.len()), (4, 12));
+        assert_eq!(body.coedges.iter().filter(|c| c.twin.is_none()).count(), 8);
+        assert_eq!(body.coedges.iter().filter(|c| c.twin.is_some()).count(), 8);
+        for face in &body.faces {
+            let Surface3D::NurbsSurface { surface } = &face.surface else { panic!("side must remain NURBS"); };
+            let u = (face.domain.u.min + face.domain.u.max) * 0.5;
+            for (v, offset) in [(0., -0.45), (0.5, 0.), (1., 0.45)] {
+                let actual = body.placement.world_point(surface.evaluate(u, v)).unwrap();
+                assert!(actual.distance(profile.evaluate(u) + Vec3::new(0., 0., offset)) < 1e-10);
+            }
+        }
+        assert_eq!(curve(&session, &source_id).unwrap(), &source);
+        session.execute_at(2, KernelCommandV2::Undo {}).unwrap();
+        assert!(session.entity(&EntityIdV2("result".into())).is_none());
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-open-sweep", &session.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute_at(3, KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(imported_body(&cold, "result"), body);
+    }
+}
+
+#[test]
 fn extrude_both_sides_refuses_unsupported_inputs_without_preparing_single_sided_fallback() {
     let f=json!({"type":"extrude_curve","bodyId":"result","profile":"source",
                  "frame":Plane::xy(),"distance":2.,"bothSides":true});
     for (s,extra) in [
-        (line_session(),json!({})),(both_sides_rect(0.),json!({"solid":false})),
+        (line_session(),json!({})),(line_session(),json!({"solid":false})),
         (both_sides_rect(0.),json!({"direction":Vec3::unit_x()})),
         (both_sides_rect(0.),json!({"bothSides":"Yes"})),
         (both_sides_rect(0.),json!({"distance":0.})),
@@ -474,12 +527,12 @@ fn native_circle_both_sides_uses_source_frame_arc_supports_and_one_reversible_im
     }
 }
 #[test]
-fn native_circle_both_sides_fails_closed_for_wrong_plane_open_or_invalid_radius() {
+fn native_circle_both_sides_rejects_wrong_solid_plane_or_degenerate_dimension() {
     let dist=2.;
     let s=surface_session("refuse",vec![circle("source",Plane::xy(),4.)]);
     let before=s.export_checkpoint_json().unwrap();
-    for (work,solid) in [(Plane::yz(),true),(Plane{origin:Vec3::new(0.,0.,1e-12),..Plane::xy()},true),(Plane::xy(),false)]{
-        let req=json!({"type":"extrude_curve","bodyId":"bad","profile":"source","frame":work,"distance":dist,"bothSides":true,"solid":solid});
+    for (work,solid,height) in [(Plane::yz(),true,dist),(Plane{origin:Vec3::new(0.,0.,1e-12),..Plane::xy()},true,dist),(Plane::xy(),false,0.)]{
+        let req=json!({"type":"extrude_curve","bodyId":"bad","profile":"source","frame":work,"distance":height,"bothSides":true,"solid":solid});
         assert!(prepare_surface_feature(&s,&req.to_string()).is_err());
     }
     assert_eq!(s.export_checkpoint_json().unwrap(),before);
