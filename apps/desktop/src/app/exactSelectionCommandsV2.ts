@@ -18,9 +18,8 @@ type Ports=Readonly<{
  * Failure leaves the prior selection intact. */
 export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean {
   const curveSubtype=name==="SelLine"||name==="SelPolyline"||name==="SelOpenCrv"||name==="SelClosedCrv";
-  const filter=name==="SelCrv"||curveSubtype?"curve":name==="SelPt"?"point":name==="SelSubD"?"body":name==="SelBlockInstance"?"instance":name==="SelAll"||name==="Invert"||name==="SelLast"?"all":undefined;
+  const filter=name==="SelCrv"||curveSubtype?"curve":name==="SelPt"?"point":name==="SelSubD"||name==="SelSrf"||name==="SelPolysrf"?"body":name==="SelBlockInstance"?"instance":name==="SelAll"||name==="Invert"||name==="SelLast"?"all":undefined;
   const reject=(reason:string)=>{ports.log("info",name+": "+reason+" No selection changed.");return true;};
-  if(name==="SelSrf"||name==="SelPolysrf")return reject("Native surface and polysurface classification is unavailable.");
   if(!filter)return false;
   const snapshot=ports.picks.get(),view=ports.currentView(),lease=ports.currentLease();
   if(!view||!lease||view.documentId!==lease.documentId||view.revision!==lease.revision)
@@ -29,20 +28,35 @@ export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean
   const ids=name==="SelLast"?new Set(ports.lastPublishedIds?.()??[]):undefined;
   if(ids?.size===0)return reject("No recent exact edit in this document.");
   const cacheById=new Map((view.curveCaches??[]).map(c=>[c.entityId,c]));
-  const subdIds=name==="SelSubD"?new Set(view.caches.filter(c=>c.bodyClass==="subd").map(c=>c.bodyId)):undefined;
+  const bodyById=new Map(view.caches.map(c=>[c.bodyId,c]));
+  let unknownClassification=false;
   const matches:ExactRootSelectionPurposeV2["matches"]=curveSubtype?(id,kind)=>{
     if(kind!=="curve")return false;
     const c=cacheById.get(id);if(!c)return false;
-    if(name==="SelLine")return c.representation==="line";
-    if(name==="SelPolyline")return c.representation==="nurbs_polyline"||c.representation==="conic_polyline";
-    const a=c.positions[0],b=c.positions[c.positions.length-1];
-    const closed=c.positions.length>=3&&!!a&&!!b&&Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])<=1e-6;
-    return name==="SelClosedCrv"?closed:!closed;
-  }:subdIds?(id,kind)=>kind==="body"&&subdIds.has(id):undefined;
+    const native=c.nativeSelection;
+    if(name==="SelLine")return native?native.kind==="line":c.representation==="line";
+    if(name==="SelPolyline"){
+      if(native)return native.kind==="polyline";
+      if(c.representation==="line"||c.representation==="conic_polyline")return false;
+      unknownClassification=true;return false;
+    }
+    if(native)return name==="SelClosedCrv"?native.closed:!native.closed;
+    if(c.representation==="line")return name==="SelOpenCrv";
+    unknownClassification=true;return false;
+  }:name==="SelSubD"||name==="SelSrf"||name==="SelPolysrf"?(id,kind)=>{
+    if(kind!=="body")return false;
+    const body=bodyById.get(id);if(!body)return false;
+    if(name==="SelSubD")return body.bodyClass==="subd";
+    if(body.bodyClass==="subd")return false;
+    const native=body.nativeSelection;
+    if(!native){unknownClassification=true;return false;}
+    return native.kind===(name==="SelSrf"?"surface":"polysurface");
+  }:undefined;
   const read=ports.readCandidates(filter,ids,{matches});
   if(!read||read.binding.view!==view)return reject("Current exact viewport is unavailable.");
   const {binding,result}=read;
   if(result.kind==="refused")return reject(result.reason);
+  if(unknownClassification)return reject("Native object classification is unavailable in this kernel. No objects were partially selected.");
   const {bodies,curves,points,drawingOccurrences}=result.hits;
   if(!bodies.every(binding.ownsBody)||!curves.every(binding.ownsCurve)||!(points??[]).every(binding.ownsPoint)||
     !ownsExactRootOccurrenceSelectionV2(binding,result.hits))

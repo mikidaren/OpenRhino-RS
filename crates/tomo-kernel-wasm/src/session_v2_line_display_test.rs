@@ -31,7 +31,7 @@ fn exact_line_display_keeps_rust_owner_and_anchored_offset_across_replay() {
     let command=json!({"type":"line","id":"survey-line","start":start,"end":end});
     assert_eq!(execute(&mut registry,"line-author",0,command.clone())["revision"],1);
     let row=read(&mut registry,"line-author",1);
-    assert_eq!(row,json!([{"entityId":"survey-line","display":{
+    assert_eq!(row,json!([{"entityId":"survey-line","nativeSelection":{"kind":"line","closed":false},"display":{
         "kind":"curve","status":"ready","representation":"line",
         "placement":{"origin":start,"x_axis":{"x":1.0,"y":0.0,"z":0.0},
             "y_axis":{"x":0.0,"y":1.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0}},

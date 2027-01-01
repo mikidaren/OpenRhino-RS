@@ -1307,6 +1307,36 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
         }
     };
     let mut row=json!({"entityId":id});
+    // Selection classification belongs to the native entity, not the
+    // sampled display polyline or triangle count. Keep this additive
+    // metadata on the outer row: older hosts' strict curve-display shape
+    // remains unchanged.
+    if data["status"]=="ready" {
+        let selection=match entity {
+            KernelEntityV2::Body { body } => {
+                let kind=if matches!(&body.schema,tomo_nurbs::brep::v2::BrepSchemaV2::SubD(_)) { "subd" }
+                    else if body.faces.len()==1 { "surface" } else { "polysurface" };
+                Some(json!({"kind":kind,"faceCount":body.faces.len()}))
+            }
+            KernelEntityV2::Curve { curve,.. } => {
+                let (kind,closed)=match curve {
+                    Curve3D::Line { .. } => ("line",false),
+                    Curve3D::Arc { angles,.. } => ("arc",angles.max-angles.min==std::f64::consts::TAU),
+                    Curve3D::Circle { .. } => ("circle",true),
+                    Curve3D::Ellipse { .. } => ("ellipse",true),
+                    Curve3D::NurbsCurve { curve } => {
+                        let polyline=curve.degree==1&&curve.knots.windows(2).skip(curve.degree)
+                            .take(curve.control_points.len().saturating_sub(curve.degree))
+                            .filter(|pair|pair[0]<pair[1]).take(2).count()==2;
+                        (if polyline {"polyline"} else {"nurbs"},curve.closed)
+                    }
+                };
+                Some(json!({"kind":kind,"closed":closed}))
+            }
+            KernelEntityV2::Point { .. } => None
+        };
+        if let Some(selection)=selection { row["nativeSelection"]=selection; }
+    }
     row["display"]=data;
     row
 }
@@ -1318,3 +1348,6 @@ mod loft_tests;
 #[cfg(test)]
 #[path = "session_v2_line_display_test.rs"]
 mod line_display_tests;
+#[cfg(test)]
+#[path = "session_v2_native_selection_tests.rs"]
+mod native_selection_tests;
