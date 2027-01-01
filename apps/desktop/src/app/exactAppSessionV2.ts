@@ -118,6 +118,7 @@ export function createExactAppSessionV2(
     registerNativeSubdQualityV2(view,(input,signal)=>client.send(input,signal),current);
   }
   function prepare(id:string, client:Client, getBinding:()=>Binding|undefined) {
+    let previousCommittedProjection:KernelReadProjectionV2|undefined;
     return createExactAuthoringV2({documentId:id,chordTolerance:CHORD_TOLERANCE,client,project:projectKernelReadReplyV2,
       onCommitted:edit=>{
         const binding=getBinding(), graph=edit.projection.documentGraph;
@@ -127,6 +128,19 @@ export function createExactAppSessionV2(
           if(graph?.status==="ready"&&Array.isArray(document_upserted)){
             const rows=new Set(document_upserted);
             for(const obj of graph.objects)if(obj.owner.kind==="model"&&rows.has(obj.id))ids.add(obj.entityId);
+            for(const inst of graph.instances)if(inst.owner.kind==="model"&&rows.has(inst.id))ids.add(inst.id);
+          }
+          // Legacy native Block/Insert receipts can commit graph topology
+          // without listing document row IDs. Identify only newly published
+          // model root occurrences from the actual adjacent committed frames.
+          // Never infer IDs from an opened archive or a detached preview.
+          const prior=previousCommittedProjection;
+          if(graph?.status==="ready"&&edit.declaredNewOccurrenceId&&edit.change.document_changed===true&&
+            (!Array.isArray(document_upserted)||!document_upserted.length)&&
+            prior?.documentId===edit.lease.documentId&&prior.revision+1===edit.lease.revision&&prior.documentGraph?.status==="ready"){
+            const previousRoots=new Set(prior.documentGraph.instances.filter(i=>i.owner.kind==="model").map(i=>i.id));
+            if(!previousRoots.has(edit.declaredNewOccurrenceId)&&graph.instances.some(inst=>inst.id===edit.declaredNewOccurrenceId&&inst.owner.kind==="model"))
+              ids.add(edit.declaredNewOccurrenceId);
           }
           lastEdit={binding,revision:edit.lease.revision,ids:[...ids]};
         }
@@ -134,7 +148,10 @@ export function createExactAppSessionV2(
       deltaRead:{canUseBase:kernelReadProjectionSupportsDeltaV2,project:projectKernelReadDeltaV2},
       publish:(projection,lease)=>{
         bindCurvature(projection,client);
-        return getBinding()?.accept(projection,lease) ?? false;
+        const prior=store.getKernelReadProjectionV2();
+        const accepted=getBinding()?.accept(projection,lease) ?? false;
+        previousCommittedProjection=accepted&&prior?.documentId===projection.documentId&&prior.revision+1===projection.revision?prior:undefined;
+        return accepted;
       },
       leaseOwner:{
         current:()=>getBinding()?.current(),

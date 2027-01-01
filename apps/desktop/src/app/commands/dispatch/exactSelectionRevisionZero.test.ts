@@ -30,12 +30,12 @@ it("routes an active ready empty exact owner rather than falling through to ordi
     exactEligible:()=>false,
     exactSelectionCommand:(name:string)=>dispatchExactSelectionCommandV2(name,{
       currentView:store.getKernelReadProjectionV2,currentLease:exactV2.current,picks,log,
-      readCandidates:filter=>{
+      readCandidates:(filter,ids,purpose)=>{
         const view=store.getKernelReadProjectionV2();
         if(!view||!visible)return;
         display.sync(undefined,view);
         const binding={...bindKernelViewportV2(view,exactV2.current),picked:()=>{},curve:{readLease:exactV2.current,picked:()=>{}}};
-        return {binding,result:display.selectLooseRootsV2(binding,filter,()=>true,()=>true)};
+        return {binding,result:display.selectLooseRootsV2(binding,filter,()=>true,()=>true,()=>true,ids,purpose)};
       },
     }),
   } as unknown as RunParsedCommandV2Ports;

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {describe,it,expect,vi} from "vitest";
-import {KernelReadDisplay,type ExactRootSelectionFilterV2} from "../viewport/kernelReadDisplay";
+import {KernelReadDisplay,type ExactRootSelectionFilterV2,type ExactRootSelectionPurposeV2} from "../viewport/kernelReadDisplay";
 import {projectKernelReadReplyV2,type KernelReadProjectionV2,type KernelReadLeaseV2} from "./kernelReadProjectionV2";
 import {bindKernelViewportV2} from "./kernelViewportV2";
 import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
@@ -22,7 +22,7 @@ function scene(view=makeView()){
   const binding={...bindKernelViewportV2(view,active),picked:vi.fn(),curve:{readLease:active,picked:vi.fn()}};
   const display=new KernelReadDisplay(),scene=new THREE.Scene();scene.add(display.group);display.sync(undefined,view);
   const blocked=new Set<string>(),allow=(id:string)=>!blocked.has(id);
-  const readCandidates=(filter:ExactRootSelectionFilterV2,onlyIds?:ReadonlySet<string>)=>({binding,result:display.selectLooseRootsV2(binding,filter,allow,allow,allow,onlyIds)});
+  const readCandidates=(filter:ExactRootSelectionFilterV2,onlyIds?:ReadonlySet<string>,purpose?:ExactRootSelectionPurposeV2)=>({binding,result:display.selectLooseRootsV2(binding,filter,allow,allow,allow,onlyIds,purpose)});
   const ports={readCandidates,currentView:()=>currentView,currentLease:active,picks,log};
   return {display,scene,binding,blocked,picks,log,ports,command:(name:string)=>dispatchExactSelectionCommandV2(name,ports),
     targets:()=>resolveExactBatchSelectionV2(picks.get(),binding)?.targets.map(t=>t.id)??[],
@@ -69,7 +69,7 @@ describe("exact whole-root command selection",()=>{
     s.retire();expect(s.binding.ownsBody(fourth)).toBe(false);
     s.display.dispose();
   });
-  it("refuses incomplete and organized graphs, absent renderer, unsupported native classification and stale/forged selections without replacing selection",()=>{
+  it("refuses incomplete graphs, absent renderer, unsupported native classification and stale/forged selections without replacing selection",()=>{
     const s=scene();s.command("SelCrv");
     const prior=s.picks.get();
     for(const name of ["SelSrf","SelPolysrf"]) {expect(s.command(name)).toBe(true);expect(s.picks.get()).toBe(prior);}
@@ -92,7 +92,7 @@ describe("exact whole-root command selection",()=>{
       layers:[layer("l",null,true,false)],groups:[{id:"g",name:"Group",members:["o"]}],objects:[{id:"o",entityId:"body",name:"Body",
       mode:"normal",owner:{kind:"model"},layer:"l",material:null,material_source:"layer"}],
       instances:[],definitions:[],definitionViews:[],materials:[]}});
-    organized.command("SelAll");expect(organized.picks.get().view).toBeUndefined();expect(organized.log.mock.lastCall?.[1]).toContain("Groups");
+    organized.command("SelAll");expect(organized.targets()).toEqual(["body","line","point"]);
     dispatchExactSelectionCommandV2("SelLast",{...organized.ports,lastPublishedIds:()=>["line","point"]});
     expect(organized.targets()).toEqual(["line","point"]);
     organized.display.dispose();
