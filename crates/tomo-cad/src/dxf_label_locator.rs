@@ -20,6 +20,8 @@ pub struct DxfLabelLocator {
     pub authored_layer: String,
     pub effective_layer: String,
     pub block_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_insert_array: Option<crate::model::CadInsertArray>,
     pub raw_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_encoding: Option<DxfTextEncodingEvidence>,
@@ -340,6 +342,7 @@ impl LocatorReader<'_, '_> {
             block_name: (kind == "INSERT")
                 .then(|| scalar(f, 2).ok().flatten().and_then(decoded_name))
                 .flatten(),
+            source_insert_array: None,
             display_text: text
                 .as_ref()
                 .map(|s| crate::model::dxf_display_text(s, kind == "MTEXT")),
@@ -424,8 +427,10 @@ impl LocatorReader<'_, '_> {
             if sequence.as_ref().is_some_and(|(_,_,container)|*container) {
                 record.source_attribute_sequence_owner_basis=Some("same_verified_block_record_owner");
             }
+            let parsed_grid=insert_grid(&f);
+            record.source_insert_array=parsed_grid.as_ref().ok().cloned().flatten();
             let mut placed = (|| -> R<(String,Option<crate::model::CadInsertArray>,Vec3,Vec3,Vec3,f64,Pose)> {
-                let grid=insert_grid(&f)?;
+                let grid=parsed_grid?;
                 if grid.is_some() && !matches!(flag,Ok(0)) {
                     return Err(invalid("attributed INSERT array requires verified cell bindings"));
                 }

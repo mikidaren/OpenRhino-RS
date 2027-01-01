@@ -1468,10 +1468,9 @@ fn walk_drawing<'a>(
             if let Some(grid)=insert_array {
                 let count=grid.cell_count().ok_or_else(||CadError::InvalidDxf("invalid INSERT array".into()))?;
                 if count>MAX_INSERT_VISITS.saturating_sub(visits) {return Err(CadError::InvalidDxf("expanded INSERT record limit exceeded".into()));}
-                let col=grid.rotated_offset(crate::model::CadInsertCell{row:0,column:1},*rotation_deg)
-                    .map(|p|node.pose.vector(p)).ok_or_else(||CadError::InvalidDxf("INSERT array offset overflow".into()))?;
-                let row=grid.rotated_offset(crate::model::CadInsertCell{row:1,column:0},*rotation_deg)
-                    .map(|p|node.pose.vector(p)).ok_or_else(||CadError::InvalidDxf("INSERT array offset overflow".into()))?;
+                let (rows,columns)=grid.counts().ok_or_else(||CadError::InvalidDxf("invalid INSERT array".into()))?;
+                let col=if columns>1{grid.rotated_offset(crate::model::CadInsertCell{row:0,column:1},*rotation_deg).map(|p|node.pose.vector(p)).ok_or_else(||CadError::InvalidDxf("INSERT array offset overflow".into()))?}else{[0.;3]};
+                let row=if rows>1{grid.rotated_offset(crate::model::CadInsertCell{row:1,column:0},*rotation_deg).map(|p|node.pose.vector(p)).ok_or_else(||CadError::InvalidDxf("INSERT array offset overflow".into()))?}else{[0.;3]};
                 if !grid.unique_positions(*insertion,*rotation_deg)||!grid.unique_mapped_positions(col,row,|cell|{
                     let shifted=grid.shifted_position(*insertion,cell,*rotation_deg)?;
                     let pose=node.pose.insert(block.base_point,*scale,*rotation_deg,shifted).ok()?;

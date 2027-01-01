@@ -201,8 +201,9 @@ impl CadInsertArray {
         true
     }
     pub(crate) fn unique_positions(&self,position:[f64;3],angle:f64)->bool {
-        let Some(col)=self.rotated_offset(CadInsertCell{row:0,column:1},angle)else{return false;};
-        let Some(row)=self.rotated_offset(CadInsertCell{row:1,column:0},angle)else{return false;};
+        let Some((rows,columns))=self.counts()else{return false;};
+        let col=if columns>1{let Some(v)=self.rotated_offset(CadInsertCell{row:0,column:1},angle)else{return false;};v}else{[0.;3]};
+        let row=if rows>1{let Some(v)=self.rotated_offset(CadInsertCell{row:1,column:0},angle)else{return false;};v}else{[0.;3]};
         self.unique_mapped_positions(col,row,|cell|self.shifted_position(position,cell,angle))
     }
     /// Array spacing is in the INSERT OCS before rotation and independent of

@@ -99,6 +99,8 @@ pub struct SourceDisposition {
     pub occurrence_path: Vec<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub array_cells: Vec<ArraySourceCell>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_insert_array: Option<crate::model::CadInsertArray>,
     pub accepted_segments: usize,
     pub disposition: String,
     pub reason: Option<String>,
@@ -289,8 +291,8 @@ pub(crate) fn insert_grid(f:&[Field])->R<Option<crate::model::CadInsertArray>> {
     if columns==1&&rows==1{return Ok(None);}
     let grid=crate::model::CadInsertArray {
         columns, rows,
-        column_spacing:if columns>1{optional(f,44,0.)?}else{0.},
-        row_spacing:if rows>1{optional(f,45,0.)?}else{0.},
+        column_spacing:if columns>1{optional(f,44,0.)?}else{optional(f,44,0.).unwrap_or(0.)},
+        row_spacing:if rows>1{optional(f,45,0.)?}else{optional(f,45,0.).unwrap_or(0.)},
     };
     grid.cell_count().ok_or(invalid("invalid INSERT array"))?;
     Ok(Some(grid))
@@ -305,8 +307,9 @@ fn unique_grid_world(grid:&crate::model::CadInsertArray,position:Vec3,normal:Vec
         let offset=vector(grid.rotated_offset(cell,angle).ok_or(invalid("INSERT array offset overflow"))?);
         Ok(components(parent.direction(ocs.direction(offset*unit))))
     };
-    let col=step(CadInsertCell{row:0,column:1})?;
-    let row=step(CadInsertCell{row:1,column:0})?;
+    let (rows,columns)=grid.counts().ok_or(invalid("invalid INSERT grid"))?;
+    let col=if columns>1{step(CadInsertCell{row:0,column:1})?}else{[0.;3]};
+    let row=if rows>1{step(CadInsertCell{row:1,column:0})?}else{[0.;3]};
     Ok(grid.unique_mapped_positions(col,row,|cell|{
         let shifted=vector(grid.shifted_position(components(position),cell,angle)?);
         let pose=parent.compose(Pose::insert(normal,metric_point(shifted,unit).ok()?,block_base,scale,angle).ok()?).ok()?;
@@ -728,6 +731,7 @@ impl Reader<'_, '_> {
             layer: "0".into(),
             occurrence_path: path.to_vec(),
             array_cells: self.array_cells.clone(),
+            source_insert_array: None,
             accepted_segments: 0,
             disposition: "pending".into(),
             reason: None,
@@ -780,8 +784,10 @@ impl Reader<'_, '_> {
         }
         let kind = r.value.to_ascii_uppercase();
         if kind == "INSERT" {
+            let parsed_grid=insert_grid(&f);
+            self.report.source_records[i].source_insert_array=parsed_grid.as_ref().ok().cloned().flatten();
             let ins = (|| -> R<(String, Option<crate::model::CadInsertArray>, Vec3, Vec3, Vec3, f64, Pose)> {
-                let grid=insert_grid(&f)?;
+                let grid=parsed_grid?;
                 let attached=integer(&f,66,Some(0))?;
                 if attached!=0 && !(attached==1 && sequence_basis.is_some() && grid.is_none()) {
                     return Err(invalid("uncertified INSERT array or attributes"));

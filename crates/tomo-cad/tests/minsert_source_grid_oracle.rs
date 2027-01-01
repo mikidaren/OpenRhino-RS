@@ -42,6 +42,14 @@ fn six_array_cells_preserve_unscaled_spacing_reflection_and_source_identity() {
     let labels = inspect_dxf_label_locators(dxf.as_bytes(), POLICY, 0, 64).unwrap();
     let profile = inspect_exact_dxf_geometry(dxf.as_bytes(), POLICY).unwrap();
     assert_eq!(profile.curves.len(), 6);
+    assert_eq!(
+        profile.source_records[0]
+            .source_insert_array
+            .as_ref()
+            .unwrap(),
+        grid
+    );
+    assert_eq!(labels.rows[0].source_insert_array.as_ref().unwrap(), grid);
     assert_eq!(preview.curves.len(), 6);
     assert_eq!(preview.texts.len(), 6);
     let labels: Vec<_> = labels.rows.iter().filter(|l| l.kind == "MTEXT").collect();
@@ -125,6 +133,26 @@ fn zero_spacing_collapses_duplicate_cells_and_ordinary_insert_ids_are_unchanged(
             .curves
             .len(),
         2
+    );
+    let root = read_exact_dxf_geometry(grid.as_bytes(), POLICY).unwrap();
+    let declared = root.source_records[0].source_insert_array.as_ref().unwrap();
+    assert_eq!(
+        (
+            declared.rows,
+            declared.columns,
+            declared.row_spacing,
+            declared.column_spacing
+        ),
+        (2, 3, 5., 0.)
+    );
+    assert_eq!(
+        inspect_dxf_label_locators(grid.as_bytes(), POLICY, 0, 64)
+            .unwrap()
+            .rows[0]
+            .source_insert_array
+            .as_ref()
+            .unwrap(),
+        declared
     );
     let ordinary = drawing(LINE, "");
     let a = read_exact_dxf_geometry(ordinary.as_bytes(), POLICY).unwrap();
