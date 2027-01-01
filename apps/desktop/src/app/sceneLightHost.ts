@@ -48,3 +48,13 @@ export function replaceSceneLight(rows:readonly SceneLight[],id:string,patch:Par
   if(JSON.stringify(light)===JSON.stringify(next))return;
   return rows.map(l=>l.id===id?next:l);
 }
+
+
+export function stageSceneLightRows(current:readonly SceneLight[],next:readonly SceneLight[],editable:(light:SceneLight)=>boolean,layer:ReturnType<typeof lightLayerIdentity>){
+  const before=new Map(current.map(l=>[l.id,l])),after=new Map(next.map(l=>[l.id,l]));
+  if(after.size!==next.length)return undefined;
+  const same=(a:SceneLight|undefined,b:SceneLight|undefined)=>JSON.stringify(a)===JSON.stringify(b);
+  if(current.some(l=>!editable(l)&&!same(l,after.get(l.id)))||next.some(l=>!same(l,before.get(l.id))&&!validSceneLight(l)))return undefined;
+  if(current.length===next.length&&current.every((l,i)=>same(l,next[i])))return current;
+  return next.map(l=>l.layer||before.has(l.id)?l:{...l,...layer});
+}

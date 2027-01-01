@@ -2,7 +2,7 @@ import {describe,expect,it,vi} from "vitest";
 import {resolveCommandInput} from "../rhino/commands";
 import {createSceneLight,SCENE_LIGHT_KINDS,type SceneLight} from "../core/sceneLightModel";
 import {routeSceneLightCommand,lightFromPlacement} from "./sceneLightCommands";
-import {editableSceneLight,replaceSceneLight} from "./sceneLightHost";
+import {editableSceneLight,effectiveSceneLight,replaceSceneLight,stageSceneLightRows} from "./sceneLightHost";
 import {deserializeTomo3DProject,serializeTomo3DProject} from "../core/projectIO";
 import type {InteractiveSessionState} from "../types/blueprint";
 
@@ -38,6 +38,16 @@ describe("single scene light command owner",()=>{
   it("does not select or delete locked/hidden fixtures on ClearLights",()=>{
     const f=fixture();const locked=createSceneLight("PointLight",{locked:true}),hidden=createSceneLight("PointLight",{hidden:true}),open=createSceneLight("PointLight");
     f.set([locked,hidden,open]);f.route("SelLight");expect(f.selected()).toBe(open.id);f.route("ClearLights");expect(f.rows()).toEqual([locked,hidden]);
+  });
+  it("honors stable native layer ID even after rename and inherited masks",()=>{
+    const light=createSceneLight("Spotlight",{layer:"OldName",layerId:"child"});
+    const graph={status:"ready",layers:[{id:"parent",name:"Parent",parent:null,visible:false,locked:false},{id:"child",name:"Renamed",parent:"parent",visible:true,locked:true}]} as unknown as import("./kernelReadProjectionV2").KernelReadProjectionV2["documentGraph"];
+    expect(effectiveSceneLight(light,[],graph)).toMatchObject({hidden:true,locked:true});
+    const ordinary=createSceneLight("PointLight");delete ordinary.layer;
+    const next=createSceneLight("PointLight");delete next.layer;
+    expect(stageSceneLightRows([ordinary],[ordinary,next],()=>true,{layer:"Active"})?.map(l=>l.layer)).toEqual([undefined,"Active"]);
+    expect(stageSceneLightRows([light],[{...light,intensity:9}],()=>false,{layer:"Default"})).toBeUndefined();
+    expect(stageSceneLightRows([light],[light,light],()=>true,{layer:"Default"})).toBeUndefined();
   });
   it("roundtrips editable authored light fields and preserves ordinary layer masks",()=>{
     const light=createSceneLight("RectangularLight",{width:3,height:4,up:[0,1,0],layer:"Fixtures",layerId:"native-light-layer",hidden:false,locked:false});

@@ -64,3 +64,16 @@ it("uses one native-depth host journal for a light, annotation, light move and d
   publish(4,2,0,"redo");expect(store.redo(capture,restore)).toBe(true);expect(state.lights).toEqual([moved]);expect(store.redo(capture,restore)).toBe(true);expect(state.lights).toEqual([]);
   expect(binding.holdAuthoring()).toBe(true);expect(patch([light])).toBe(false);binding.releaseAuthoring();
 });
+
+
+it("does not seize an ordinary document's existing history when a light is authored",()=>{
+  type Row=import("../core/sceneLightModel").SceneLight;
+  const store=new DocumentStore<Row[]>();let lights:Row[]=[];
+  const capture=()=>structuredClone(lights);
+  expect(store.commit({sceneMeshes:[],sceneCurves:[]},capture,()=>{})).toBe(true);
+  const lamp:Row={id:"ordinary",name:"Ordinary",kind:"PointLight",position:[0,0,2],target:[0,0,0],color:"#fff",intensity:1,distance:0,angleDeg:45,enabled:true,castShadow:false};
+  expect(store.commit({sceneLights:[lamp]},capture,()=>{lights=[lamp];})).toBe(true);
+  expect(store.bindKernelReadProjectionV2("not-allowed")).toBeUndefined();
+  expect(store.undo(capture,next=>{lights=next;})).toBe(true);expect(lights).toEqual([]);
+  expect(store.redo(capture,next=>{lights=next;})).toBe(true);expect(lights).toEqual([lamp]);
+});

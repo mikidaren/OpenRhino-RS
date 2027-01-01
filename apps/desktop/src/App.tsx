@@ -335,7 +335,7 @@ import type { ClippingSectionState } from "./viewport/rhino8";
    DEFAULT_ANALYSIS_OVERLAYS) so App never statically imports it. */
 import type { AnalysisOverlayState } from "./viewport/analysisModes";
 import { createSceneLight,type SceneLight } from "./core/sceneLightModel";
-import {effectiveSceneLight,editableSceneLight,lightLayerIdentity,replaceSceneLight,validSceneLight} from "./app/sceneLightHost";
+import {effectiveSceneLight,editableSceneLight,lightLayerIdentity,replaceSceneLight,stageSceneLightRows} from "./app/sceneLightHost";
 import {lightFromPlacement,routeSceneLightCommand} from "./app/sceneLightCommands";
 import {SceneLightInspector} from "./components/SceneLightInspector";
 import { useWorkspaceUiScale } from "./viewport/useWorkspaceUiScale";
@@ -1284,7 +1284,7 @@ export default function App() {
     [documentStore, takeSnapshot, publishPatch, replaceResult, log],
   );
 
-  const commitLightRows=useCallback((rows:SceneLight[])=>{const current=sceneLightsRef.current;if(JSON.stringify(rows)===JSON.stringify(current))return true;if(rows.some(l=>!validSceneLight(l))||current.some(old=>!sceneLightEditable(old)&&JSON.stringify(old)!==JSON.stringify(rows.find(l=>l.id===old.id)))){log("info","Light edit refused: invalid geometry or hidden/locked light.");return false;}return commit({sceneLights:rows.map(l=>l.layer?l:{...l,...lightLayerIdentity(activeLayerRef.current,documentStore.getKernelReadProjectionV2()?.documentGraph)})});},[commit,sceneLightEditable,documentStore,log]);
+  const commitLightRows=useCallback((rows:SceneLight[])=>{const current=sceneLightsRef.current,next=stageSceneLightRows(current,rows,sceneLightEditable,lightLayerIdentity(activeLayerRef.current,documentStore.getKernelReadProjectionV2()?.documentGraph));if(!next){log("info","Light edit refused: invalid geometry or hidden/locked light.");return false;}return next===current||commit({sceneLights:[...next]});},[commit,sceneLightEditable,documentStore,log]);
   const appendSceneLight=useCallback(async(source:SceneLight)=>{const session=documentStore.session,revision=documentStore.revision,layer=activeLayerRef.current;
     if(!documentStore.getKernelReadProjectionV2()&&exactEligible()){const current=()=>documentStore.session===session&&documentStore.revision===revision&&activeLayerRef.current===layer&&exactEligible();const owner=await exactV2.ensure(current);if(!owner||!current()){log("info","Light creation could not open the exact document. No light was added.");return false;}}
     const light={...source,...lightLayerIdentity(layer,documentStore.getKernelReadProjectionV2()?.documentGraph)};if(!sceneLightEditable(light)){log("info","Choose a visible unlocked layer for the light.");return false;}if(!commitLightRows([...sceneLightsRef.current,light]))return false;selectSceneLight(light.id);return true;
