@@ -14,11 +14,11 @@ jobs:
       - name: Checkout exact combined candidate
         uses: actions/checkout@v4
         with:
-          ref: 3582a79bc8bdf68c0bf10200b5deea7b8fce487d
+          ref: 04b759cbc03163d1535a489ea6c76f2a86c321e2
       - name: Verify pinned source
         run: |
-          test "$(git rev-parse HEAD)" = 3582a79bc8bdf68c0bf10200b5deea7b8fce487d
-          test "$(git rev-parse HEAD^{tree})" = dfc4ce2aed5486b4c6b9231fb82df0bf29eed7c6
+          test "$(git rev-parse HEAD)" = 04b759cbc03163d1535a489ea6c76f2a86c321e2
+          test "$(git rev-parse HEAD^{tree})" = 6888309026cfa8f21b02ae09ddd852be421e4dbf
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -100,7 +100,8 @@ jobs:
       - name: Upload isolated exact artifact
         uses: actions/upload-artifact@v4
         with:
-          name: incremental-preview-exact-3582a79b
+          name: incremental-preview-exact-04b759cb
           path: acceptance
           if-no-files-found: error
           retention-days: 3
+          include-hidden-files: true
