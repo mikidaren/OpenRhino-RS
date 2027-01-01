@@ -147,7 +147,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     return {kind:"quarantined",write,revision};
   }
   async function request(
-    op: Operation, signal?: AbortSignal, payload?: WritePayload | {pencil:unknown} | {boxDraft:unknown} | PreviewReadV2 | OffsetSideReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
+    op: Operation, signal?: AbortSignal, payload?: WritePayload | {pencil:unknown} | {boxDraft:unknown} | {creationDraft:unknown} | PreviewReadV2 | OffsetSideReadV2 | {feature:ExactSurfaceFeatureV2} | ReadBaseV2,
     preparedInput?:string,
   ): Promise<Reply> {
     let input: string;
@@ -718,13 +718,18 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
   }
   /** A native Box appearance is a passive read, not a transient write.
    * The authoring slot remains free for the user's actual final click. */
-  async function peekBoxDraft(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal){
+  function peekBoxDraft(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal){
+    return peekDetachedCreationDraft(expected,command,"boxDraft",kind=>kind==="box"||kind==="box_mm",signal);
+  }
+  function peekCreationDraft(expected:ExactAuthoringLeaseV2,command:unknown,signal?:AbortSignal){
+    return peekDetachedCreationDraft(expected,command,"creationDraft",kind=>kind==="cylinder"||kind==="cone"||kind==="planar_srf"||kind==="loft_sections",signal);
+  }
+  async function peekDetachedCreationDraft(expected:ExactAuthoringLeaseV2,command:unknown,scope:"boxDraft"|"creationDraft",allowed:(kind:unknown)=>boolean,signal?:AbortSignal){
     const identity=layerCreationIdentityV2(command),raw=command as {type?:string;id?:string}|undefined;
-    const box=(kind:unknown)=>kind==="box"||kind==="box_mm";
-    const id=identity?(box(identity.kind)?identity.entityId:undefined):box(raw?.type)?raw?.id:undefined;
+    const id=identity?(allowed(identity.kind)?identity.entityId:undefined):allowed(raw?.type)?raw?.id:undefined;
     if(typeof id!=="string"||!id)return rejected("invalidPreviewTarget");
     const before=readyError(expected);if(before)return rejected(before);
-    const r=await request("read",signal,{boxDraft:command});
+    const r=await request("read",signal,scope==="boxDraft"?{boxDraft:command}:{creationDraft:command});
     const after=readyError(expected);if(after)return rejected(after);
     if(!r.ok||signal?.aborted)return rejected(r.ok?"cancelled":r.code);
     const rows=(r.data as {result?:{views?:{entityId?:unknown;display?:{kind?:unknown;status?:unknown}}[]}}).result?.views;
@@ -880,5 +885,5 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("closed");
     return {kind:"closed",revision};
   }
-  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,previewSolidBatchReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekPencil,peekBoxDraft,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,lockReason,subscribeState:(fn:()=>void)=>{stateListeners.add(fn);return()=>{stateListeners.delete(fn);};},state:()=>({phase,revision})};
+  return {open,stageOpen,refresh,applyTomoAi,acceptDxf,prepareSurfaceFeature,execute,extrudeProfile,loftSections,planarSrf,bakeBlueprint,copyBodiesTranslated,librarySave,checkpoint,queryStep,queryMeasurement,previewEdit,previewOutputs,previewUnionReplacement,previewBooleanReplacement,previewEdgeReplacement,previewSolidBatchReplacement,markPreviewUnionReplacementRendered,commitPreviewUnionReplacement,peekCornerConnector,peekOffsetCurve,prepareOffsetPair,peekLayerBox,peekLayerBody,peekLayerGeometry,peekPencil,peekBoxDraft,peekCreationDraft,peekM2,peekExtrudeOutputs,markPreviewRendered,markPreviewOutputsRendered,cancelPreview,cancelPreviewOutputs,commitPreview,commitPreviewOutputs,close,canSave,canOpenAnother,lockReason,subscribeState:(fn:()=>void)=>{stateListeners.add(fn);return()=>{stateListeners.delete(fn);};},state:()=>({phase,revision})};
 }

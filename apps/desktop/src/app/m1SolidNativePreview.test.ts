@@ -9,8 +9,9 @@ function fixture(authored=true){
   const lease={documentId:"doc",revision:4};
   const peekM2=vi.fn(async(_lease:unknown,_cmd:unknown)=>({kind:"projection",projection:{caches:[{bodyId:"body"}]}}));
   const peekLayerBody=vi.fn(peekM2.getMockImplementation()!);
+  const peekCreationDraft=vi.fn(async(_lease:unknown,_cmd:unknown,_signal?:AbortSignal)=>({kind:"projection",projection:{caches:[{bodyId:"body"}]}}));
   const execute=vi.fn(async(_lease:unknown,_cmd:unknown)=>({kind:"published"}));
-  const owner={controller:{peekM2,peekLayerBody,execute}};
+  const owner={controller:{peekM2,peekLayerBody,peekCreationDraft,execute}};
   const wrap=(geometry:Readonly<Record<string,unknown>>)=>({kind:"ready" as const,command:authored?{type:"document_edit",edit:{geometry}}:geometry});
   const paintNativePreview=vi.fn<(ghost:unknown)=>void>();
   const operation={active:()=>owner,current:()=>lease};
@@ -19,7 +20,7 @@ function fixture(authored=true){
     operation:operation as never,eligible:()=>true,current:()=>true,session:()=>session,setSession:s=>{session=s;},
     creation:{kind:"ready",authored,current:()=>true,wrap},log:vi.fn(),paintNativePreview,
   });
-  return {peekM2,peekLayerBody,execute,paintNativePreview,session:()=>session!,cancel(){session?.exactDocumentCancel?.();session=null;}};
+  return {peekM2,peekLayerBody,peekCreationDraft,execute,paintNativePreview,session:()=>session!,cancel(){session?.exactDocumentCancel?.();session=null;}};
 }
 it.each([true,false])("round solid hover uses native peek (authored=%s), then exactly one write",async authored=>{
   const f=fixture(authored);
@@ -27,18 +28,19 @@ it.each([true,false])("round solid hover uses native peek (authored=%s), then ex
   f.session().exactCurveConstruction!.text("2m");
   const t=f.session().exactCurveConstruction!;
   t.hover!([1,-2,3]);await flush();
-  const peek=authored?f.peekLayerBody:f.peekM2;
+  const peek=f.peekCreationDraft;
+  expect(f.peekLayerBody).not.toHaveBeenCalled();expect(f.peekM2).not.toHaveBeenCalled();
   expect(peek).toHaveBeenCalledOnce();
   expect(f.execute).not.toHaveBeenCalled();
   expect(f.paintNativePreview).toHaveBeenLastCalledWith(expect.objectContaining({bodies:[{bodyId:"body"}]}));
   t.point([1,-2,3]);await flush();
   expect(f.execute).toHaveBeenCalledOnce();
-  expect(f.execute.mock.calls[0]).toEqual(peek.mock.calls[0]);
+  expect(f.execute.mock.calls[0]).toEqual(peek.mock.calls[0]?.slice(0,2));
 });
 it("never commits or paints after Escape retires a pending ghost",async()=>{
   const f=fixture();
   let release!:()=>void;
-  f.peekLayerBody.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve({kind:"projection",projection:{caches:[{bodyId:"body"}]}}); }));
+  f.peekCreationDraft.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve({kind:"projection",projection:{caches:[{bodyId:"body"}]}}); }));
   f.session().exactCurveConstruction!.point([1,2,3]);f.session().exactCurveConstruction!.text("2m");
   f.session().exactCurveConstruction!.hover!([1,-2,3]);await flush();
   f.cancel();release();await flush();
@@ -53,7 +55,17 @@ it("a verified native refusal keeps the gesture usable for a corrected preview",
   t.hover!([1,-2,3]);await flush();t.point([1,-2,3]);await flush();
   expect(f.session()).toBeTruthy();
   t.hover!([1,-3,3]);await flush();
-  expect(f.peekLayerBody).toHaveBeenCalledTimes(2);
+  expect(f.peekCreationDraft).toHaveBeenCalledTimes(2);
   t.point([1,-3,3]);await flush();
   expect(f.execute).toHaveBeenCalledTimes(2);expect(f.session()).toBeNull();
+});
+
+it("final click is not queued behind a still-pending native creation read",async()=>{
+  const f=fixture();let release!:()=>void;
+  f.peekCreationDraft.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve({kind:"projection",projection:{caches:[{bodyId:"body"}]}});}));
+  f.session().exactCurveConstruction!.point([1,2,3]);f.session().exactCurveConstruction!.text("2m");
+  const t=f.session().exactCurveConstruction!;t.hover!([1,-2,3]);await flush();
+  t.point([1,-2,3]);await flush();expect(f.execute).toHaveBeenCalledOnce();
+  expect(f.peekCreationDraft.mock.calls[0]?.[2]?.aborted).toBe(true);
+  release();await flush();expect(f.paintNativePreview.mock.calls.every(([g])=>g===undefined)).toBe(true);
 });

@@ -47,7 +47,8 @@ function setup() {
         return raw({...frame(),ok:true,result:{op:r.op,archive:"opaque-rust-archive"}});
       }
       if (r.op === "read" && failure === "read") return {kind:"transportError",code:"timedOut",uncertain:true};
-      return raw({...frame(),ok:true,result:{op:r.op,views:r.boxDraft?[{entityId:r.boxDraft.id??r.boxDraft.edit?.edit?.geometry?.id,display:{kind:"body",status:"ready"}}]:[]}});
+      const draft=r.boxDraft??r.creationDraft;
+      return raw({...frame(),ok:true,result:{op:r.op,views:draft?[{entityId:draft.id??draft.edit?.edit?.geometry?.id,display:{kind:"body",status:"ready"}}]:[]}});
     } },
     project: (_reply, lease) => failure === "projection" ? undefined : lease,
     publish: (projection, lease) => {
@@ -506,4 +507,20 @@ it("Box draft is a passive native read and cannot hold the Store or publish a la
   const write=c.execute(lease,cmd);expect(await late).toMatchObject({kind:"rejected"});expect(await write).toMatchObject({kind:"published",revision:1});
   expect(t.sent.map(r=>r.op)).toEqual(["open","read","read","read","execute","read"]);
   expect(t.sent[2]).toMatchObject({boxDraft:cmd,expectedRevision:0});
+});
+
+ it.each(["cylinder","cone","planar_srf","loft_sections"])("%s draft stays passive and stale reply never publishes",async(type)=>{
+  const t=setup(),c=t.controller;await c.open();const lease=t.published()!,cmd={type,id:"hover-body"};
+  expect(await c.peekCreationDraft(lease,cmd)).toMatchObject({kind:"projection"});
+  expect(t.held()).toBe(false);expect(c.lockReason()).toBeUndefined();
+  const late=c.peekCreationDraft(lease,cmd);expect(c.canSave()).toBe(true);expect(t.held()).toBe(false);
+  const write=c.execute(lease,cmd);expect(await late).toMatchObject({kind:"rejected"});expect(await write).toMatchObject({kind:"published",revision:1});
+  expect(t.sent.map(r=>r.op)).toEqual(["open","read","read","read","execute","read"]);
+  expect(t.sent[2]).toMatchObject({creationDraft:cmd,expectedRevision:0});
+});
+it("creation draft rejects unrelated commands without sending native request",async()=>{
+  const t=setup(),c=t.controller;await c.open();const lease=t.published()!;
+  for(const type of ["undo","box","sphere","extrude_sources_batch","control_edit"])
+    expect(await c.peekCreationDraft(lease,{type,id:"no"})).toMatchObject({kind:"rejected",code:"invalidPreviewTarget"});
+  expect(t.sent.map(r=>r.op)).toEqual(["open","read"]);
 });

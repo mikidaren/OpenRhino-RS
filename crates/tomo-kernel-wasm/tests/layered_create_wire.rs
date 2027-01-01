@@ -502,3 +502,73 @@ fn passive_box_drafts_are_exact_and_leave_no_lease_or_history() {
         assert_eq!(read(&mut r, doc, rev+3)["views"][0]["display"], last_display);
     }
 }
+
+#[test]
+fn passive_point_creation_drafts_never_lease_allocate_or_provision_until_commit() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let placement = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let geometries = [
+        json!({"type":"cylinder","id":"hover-body","placement":placement,"radius":2.,"height":1.25}),
+        json!({"type":"cone","id":"hover-body","placement":placement,"radius":2.,"height":1.25}),
+        json!({"type":"planar_srf","id":"hover-body","profile":{"frame":placement,"outer":[
+            {"kind":"line","start":[0.,0.],"end":[2.,0.]},{"kind":"line","start":[2.,0.],"end":[2.,1.25]},
+            {"kind":"line","start":[2.,1.25],"end":[0.,1.25]},{"kind":"line","start":[0.,1.25],"end":[0.,0.]}],"holes":[]}}),
+        json!({"type":"loft_sections","id":"hover-body","sections":[
+            {"degree":1,"knots":[0.,0.,1.,1.],"controls":[[-2.,0.,0.,1.],[0.,0.,0.,1.]]},
+            {"degree":1,"knots":[0.,0.,1.,1.],"controls":[[-2.,0.,1.25,1.],[0.,1.,0.,1.]]}]}),
+    ];
+    for geometry in geometries {
+        for mode in ["raw", "existing", "new"] {
+            let doc = format!("passive-{}-{mode}", geometry["type"].as_str().unwrap());
+            let doc = doc.as_str();
+            assert_eq!(call(&mut r,doc,"open",json!({}))["revision"],0);
+            let rev = if mode == "existing" { edit(&mut r,doc,0,doc_edit("initialize",layer(10,None))); 1 } else { 0 };
+            let command = match mode {
+                "raw" => geometry.clone(),
+                "existing" => create(20,10,geometry.clone()),
+                _ => doc_edit("create_on_new_layer",json!({"layer":layer(11,None),"object_id":uid(20),"geometry":geometry})),
+            };
+            let before = checkpoint(&mut r,doc,rev);
+            let before_read = read(&mut r,doc,rev);
+            let draft = |r: &mut KernelDocumentRegistryV2| call(r,doc,"read",json!({"expectedRevision":rev,"chordTolerance":0.001,"creationDraft":command}));
+            let first = draft(&mut r);
+            assert_eq!(first["ok"],true,"{first}");
+            assert_eq!(first["revision"],rev);
+            assert_eq!(first["result"]["undoDepth"],rev);
+            assert_eq!(first["result"]["redoDepth"],0);
+            let views = first["result"]["views"].as_array().unwrap();
+            assert_eq!(views.len(),1);
+            assert_eq!(views[0]["entityId"],"hover-body");
+            assert_eq!(views[0]["display"]["kind"],"body");
+            assert_eq!(views[0]["display"]["status"],"ready");
+            assert_eq!(draft(&mut r),first);
+            assert_eq!(checkpoint(&mut r,doc,rev),before);
+            assert_eq!(read(&mut r,doc,rev),before_read);
+            let mixed = call(&mut r,doc,"read",json!({"expectedRevision":rev,"chordTolerance":0.001,"creationDraft":command,"entityId":"hover-body"}));
+            assert_eq!(mixed["ok"],false);
+            let mixed = call(&mut r,doc,"read",json!({"expectedRevision":rev,"chordTolerance":0.001,"creationDraft":command,"boxDraft":{"type":"undo"}}));
+            assert_eq!(mixed["ok"],false);
+            let wrong = call(&mut r,doc,"read",json!({"expectedRevision":rev,"chordTolerance":0.001,"creationDraft":{"type":"undo"}}));
+            assert_eq!(wrong["ok"],false);
+            if mode == "existing" {
+                let invalid_layer = create(20,99,geometry.clone());
+                assert_eq!(call(&mut r,doc,"read",json!({"expectedRevision":rev,"chordTolerance":0.001,"creationDraft":invalid_layer}))["ok"],false);
+            }
+            let held = edit(&mut r,doc,rev,json!({"type":"preview","owner":"real-lease","base_revision":rev,"edit":command}));
+            assert_eq!(draft(&mut r)["ok"],false);
+            edit(&mut r,doc,rev,json!({"type":"cancel_preview","lease":held["result"]["reply"]["output"]["lease"]}));
+            assert_eq!(draft(&mut r),first);
+            assert_eq!(checkpoint(&mut r,doc,rev),before);
+            assert_eq!(edit(&mut r,doc,rev,command)["revision"],rev+1);
+            let after=read(&mut r,doc,rev+1);
+            assert_eq!(after["undoDepth"],rev+1);
+            assert_eq!(after["views"][0]["display"],views[0]["display"]);
+            edit(&mut r,doc,rev+1,json!({"type":"undo"}));
+            let undone=read(&mut r,doc,rev+2);
+            assert_eq!(undone["views"],before_read["views"]);
+            assert_eq!(undone["documentGraph"],before_read["documentGraph"]);
+            edit(&mut r,doc,rev+2,json!({"type":"redo"}));
+            assert_eq!(read(&mut r,doc,rev+3)["views"],after["views"]);
+        }
+    }
+}
