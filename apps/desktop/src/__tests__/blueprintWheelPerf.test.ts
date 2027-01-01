@@ -307,6 +307,27 @@ describe("connected pin index and anchor cache", () => {
 /* ------------------------------------------------------------------ */
 
 describe("fit transform still frames the whole graph", () => {
+  it("fits the actual bounds of a very tall graph without clipping at 10%", () => {
+    const nodes = [makeNode("a", -120, -400), makeNode("b", 3020, 159456)];
+    const heights = new Map([["a", 300], ["b", 300]]);
+    const fit = computeFitTransform(nodes, 1516, 506, { padding: 20, heights });
+    expect(fit.zoom).toBeGreaterThan(0);
+    expect(fit.zoom).toBeLessThan(0.01);
+    for (const n of nodes) {
+      expect(n.position[0] * fit.zoom + fit.x).toBeGreaterThanOrEqual(20 - 1e-8);
+      expect((n.position[0] + 248) * fit.zoom + fit.x).toBeLessThanOrEqual(1496 + 1e-8);
+      expect(n.position[1] * fit.zoom + fit.y).toBeGreaterThanOrEqual(20 - 1e-8);
+      expect((n.position[1] + 300) * fit.zoom + fit.y).toBeLessThanOrEqual(486 + 1e-8);
+    }
+    // When fitted below the old wheel floor, one wheel event must not jump
+    // to 10%/22%; normal cursor anchoring is retained.
+    const cursor = { x: 758, y: 253 }, pan = { x: fit.x, y: fit.y };
+    const next = computeWheelZoom(pan, fit.zoom, cursor, -120, { minZoom: fit.zoom });
+    expect(next.zoom).toBeCloseTo(fit.zoom * Math.exp(0.144), 12);
+    expect((cursor.y - next.pan.y) / next.zoom).toBeCloseTo((cursor.y - pan.y) / fit.zoom, 8);
+    expect(computeWheelZoom(pan, fit.zoom, cursor, 120, {minZoom: fit.zoom}).zoom).toBe(fit.zoom);
+  });
+
   it("computeFitTransform is unchanged for a simple two-node graph", () => {
     const fit = computeFitTransform(
       [makeNode("a", 0, 0), makeNode("b", 500, 0)],

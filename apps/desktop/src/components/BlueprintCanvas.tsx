@@ -479,7 +479,8 @@ export function alignNodesPositions<T extends NodePositionLike>(
 /**
  * Pure fit-view transform centering all nodes in a viewport of
  * `viewportW` x `viewportH` with `padding` px margin, zoom clamped to
- * [minZoom, maxZoom] (defaults mirror the canvas Fit button).
+ * an optional explicit minimum and maximum. By default Fit can frame a
+ * graph of any finite extent, rather than clipping large authored graphs.
  */
 export function computeFitTransform<T extends NodePositionLike>(
   nodes: readonly T[],
@@ -492,7 +493,7 @@ export function computeFitTransform<T extends NodePositionLike>(
   if (!Number.isFinite(viewportW) || !Number.isFinite(viewportH) || viewportW <= 0 || viewportH <= 0) return fallback;
   const nodeWidth = options?.nodeWidth ?? NODE_WIDTH;
   const pad = options?.padding ?? 40;
-  const minZoom = options?.minZoom ?? 0.22;
+  const minZoom = options?.minZoom ?? 0;
   const maxZoom = options?.maxZoom ?? 1.05;
   let minX = Infinity;
   let minY = Infinity;
@@ -510,6 +511,7 @@ export function computeFitTransform<T extends NodePositionLike>(
   const availW = Math.max(1, viewportW - pad * 2);
   const availH = Math.max(1, viewportH - pad * 2);
   const zoom = Math.min(maxZoom, Math.max(minZoom, Math.min(availW / bw, availH / bh)));
+  if (!Number.isFinite(zoom) || zoom <= 0) return fallback;
   const x = pad + (availW - bw * zoom) / 2 - minX * zoom;
   const y = pad + (availH - bh * zoom) / 2 - minY * zoom;
   return { x, y, panX: x, panY: y, zoom, scale: zoom };
@@ -702,7 +704,8 @@ const GRID_BACKGROUND_IMAGE = [
 ].join(",");
 
 function gridBackground(pan: { x: number; y: number }, zoom: number): React.CSSProperties {
-  const minor = 24 * zoom;
+  // Avoid a dense subpixel grid obscuring the real graph in overview.
+  const minor = Math.max(8, 24 * zoom);
   return {
     backgroundImage: GRID_BACKGROUND_IMAGE,
     backgroundSize: `${minor}px ${minor}px, ${minor}px ${minor}px, ${minor}px ${minor}px, ${minor * 5}px ${minor * 5}px, ${minor * 5}px ${minor * 5}px`,
@@ -1302,6 +1305,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const worldRef = useRef<HTMLDivElement | null>(null);
   const [pan, setPan] = useState({ x: 42, y: 34 });
   const [zoom, setZoom] = useState(0.92);
+  // Fit can lower the interactive zoom floor to frame the actual graph.
+  const zoomFloorRef = useRef(0.10);
   /* Container size for viewport culling; 0x0 (unknown) renders everything. */
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
@@ -1836,6 +1841,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const container = containerRef.current;
     const g = graphRef.current;
     if (!container || g.nodes.length === 0) {
+      zoomFloorRef.current = 0.10;
       commitViewport({ x: 42, y: 34 }, 0.92);
       return;
     }
@@ -1851,10 +1857,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     );
     const fit = computeFitTransform(g.nodes, cw, ch, {
       padding: 20,
-      minZoom: 0.10,
       maxZoom: 1.05,
       heights,
     });
+    zoomFloorRef.current = Math.min(0.10, fit.zoom);
     commitViewport({ x: fit.x, y: fit.y }, fit.zoom);
   }, [commitViewport]);
 
@@ -2153,6 +2159,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         zoomRef.current,
         { x: e.clientX - rect.left, y: e.clientY - rect.top },
         e.deltaY,
+        { minZoom: zoomFloorRef.current },
       );
       // Zoom is the only degree of freedom. At either clamp, a fresh pan
       // object (even with identical coordinates) would repaint the graph.
@@ -2922,6 +2929,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
      dragged — these must never vanish mid-gesture. A null viewport
      (container size not measured yet) renders the whole graph. */
   const viewportRect = visibleWorldRect(pan, zoom, containerSize, VIEWPORT_OVERSCAN_PX);
+  // At widths below ~20 screen pixels, compact real-position nodes are
+  // more useful than thousands of unreadable DOM form controls. All nodes
+  // and wires remain in the authoritative graph and detail returns on zoom.
+  const overviewMode = zoom * NODE_WIDTH < 20;
   const forcedVisibleNodeIds = new Set<string>();
   if (selectedNodeId) forcedVisibleNodeIds.add(selectedNodeId);
   for (const id of selectedIds) forcedVisibleNodeIds.add(id);
@@ -3399,6 +3410,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               const pType: PinType = fromPin?.pin_type ?? "Geometry";
               const color = PIN_COLORS[pType];
               const isExec = pType === "Exec";
+              if (overviewMode) return <path key={w.id} d={d} className="bp-wire"
+                style={{ stroke: isExec ? "#f5f7fa" : color, strokeWidth: 0.35 / zoom, opacity: 0.65, filter: "none", pointerEvents: "none" }} />;
               const isHover = hoverWire === w.id;
               /* Q-23B: data-flow dimming + hover tooltip text (native <title>
                  plus the pill rendered below the world layer). */
@@ -3471,6 +3484,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const spec = specByKind.get(node.kind);
             const isSelected = node.id === selectedNodeId || selectedIds.includes(node.id);
             const badge = badges.get(node.id);
+            if (overviewMode) {
+              const color = spec ? CATEGORY_COLORS[spec.category] : "#3a4654";
+              return <div key={node.id}
+                className={`bp-node${isSelected ? " is-selected" : ""}`}
+                data-bp-id={node.id} data-bp-kind={node.kind} data-bp-overview="1"
+                title={node.label ?? node.kind}
+                style={{ left: node.position[0], top: node.position[1], width: NODE_WIDTH,
+                  height: nodeHeightById.get(node.id) ?? estimatedNodeHeight(node),
+                  background: color, opacity: isSelected ? 1 : 0.85,
+                  borderRadius: 0, boxShadow: "none", borderWidth: 0 }}
+                onPointerDown={(e) => handleNodePointerSelect(e, node)} />;
+            }
             /* Q-23B readability: bilingual title + semantic subtitle +
                one-line parameter capsule on every node. */
             const readableTitle = getReadableNodeTitle(node, spec, language);
@@ -4009,7 +4034,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               className="bp-zoom-btn"
               onClick={() => {
                 const rect = containerRef.current?.getBoundingClientRect();
-                const z0 = zoomRef.current, z1 = Math.max(0.10, z0 * 0.85);
+                const z0 = zoomRef.current, z1 = Math.max(zoomFloorRef.current, z0 * 0.85);
                 if (!rect || z0 <= 0) { commitViewport(panRef.current, z1); return; }
                 const cx = rect.width / 2, cy = rect.height / 2, p = panRef.current;
                 commitViewport({ x: cx - ((cx - p.x) / z0) * z1, y: cy - ((cy - p.y) / z0) * z1 }, z1);
@@ -4024,7 +4049,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               onClick={fitView}
               title={t(language, "bp.fitHint")}
             >
-              <Maximize size={12} /> {Math.round(zoom * 100)}%
+              <Maximize size={12} /> {zoom < 0.01 ? (zoom * 100).toFixed(2) : zoom < 0.10 ? (zoom * 100).toFixed(1) : Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
