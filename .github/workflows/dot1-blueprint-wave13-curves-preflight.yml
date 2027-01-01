@@ -14,12 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'fbeaa2f09ccac0f41f0f656eec68b8518fac8775'
+          ref: '256708ced1f327df6885a36d1c7e8d5ee89c3845'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = fbeaa2f09ccac0f41f0f656eec68b8518fac8775
-          test "$(git rev-parse HEAD^{tree})" = 67e7b33bf734c4bdda66fb5a4f4ef271443590d9
+          test "$(git rev-parse HEAD)" = 256708ced1f327df6885a36d1c7e8d5ee89c3845
+          test "$(git rev-parse HEAD^{tree})" = ea12f4010a120b24aa49a175406fd26e77f92e16
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -57,7 +57,7 @@ jobs:
           (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: curves-exact-fbeaa2f0
+          name: curves-exact-256708ce
           retention-days: 3
           include-hidden-files: true
           if-no-files-found: error
@@ -75,12 +75,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'fbeaa2f09ccac0f41f0f656eec68b8518fac8775'
+          ref: '256708ced1f327df6885a36d1c7e8d5ee89c3845'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = fbeaa2f09ccac0f41f0f656eec68b8518fac8775
-          test "$(git rev-parse HEAD^{tree})" = 67e7b33bf734c4bdda66fb5a4f4ef271443590d9
+          test "$(git rev-parse HEAD)" = 256708ced1f327df6885a36d1c7e8d5ee89c3845
+          test "$(git rev-parse HEAD^{tree})" = ea12f4010a120b24aa49a175406fd26e77f92e16
       - uses: dtolnay/rust-toolchain@stable
       - name: Targeted native point curve and frame graphs
         shell: bash
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: curves-native-test-fbeaa2f0
+          name: curves-native-test-256708ce
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
