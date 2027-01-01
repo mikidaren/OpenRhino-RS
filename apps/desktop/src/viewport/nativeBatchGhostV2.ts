@@ -7,13 +7,18 @@ import type {KernelCurveRenderCacheV2,KernelPointCacheV2,KernelReadLeaseV2,Kerne
 export type NativeBatchGhostV2=Readonly<{pencil?:boolean;lease:KernelReadLeaseV2;bodies:readonly KernelRenderCacheV2[];
   curves:readonly KernelCurveRenderCacheV2[];points:readonly KernelPointCacheV2[];curveSeam?:string;graph?:DisplayGraphV2;rendered?():void}>;
 
-export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhostV2,planes:THREE.Plane[]|null){
+export function createNativeGhostSurfaceV2(){
+  // Same construction-guide styling as the existing native solid preview.
+  return new THREE.MeshStandardMaterial({color:0x1e90ff,transparent:true,opacity:.68,depthWrite:false,
+    side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+}
+
+export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhostV2,planes:THREE.Plane[]|null,
+  borrowedSurface?:THREE.MeshStandardMaterial){
   if(!(ghost.bodies.length+ghost.curves.length+ghost.points.length+(ghost.graph?.instances.length??0)))return;
   const root=new THREE.Group(),cleanup:(()=>void)[]=[];
   root.name="exact-native-batch-preview";
-  // Same construction-guide styling as the existing native solid preview.
-  const surface=new THREE.MeshStandardMaterial({color:0x1e90ff,transparent:true,opacity:.68,depthWrite:false,
-    side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+  const surface=borrowedSurface??createNativeGhostSurfaceV2();
   const wire=new THREE.LineBasicMaterial({color:0x8ff6ff,depthWrite:false});
   const dot=new THREE.PointsMaterial({color:0x8ff6ff,size:7,sizeAttenuation:false,depthWrite:false});
   let live=true,seen=false;
@@ -23,7 +28,7 @@ export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhos
   function dispose(){
     if(!live)return;
     live=false;graphDisplay?.dispose();root.removeFromParent();for(const fn of cleanup)fn();
-    root.clear();surface.dispose();wire.dispose();dot.dispose();
+    root.clear();if(!borrowedSurface)surface.dispose();wire.dispose();dot.dispose();
   }
   const prepare=(o:THREE.Mesh|THREE.Line|THREE.Points)=>{
     o.raycast=()=>{};
