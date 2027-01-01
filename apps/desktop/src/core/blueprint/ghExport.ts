@@ -1,3 +1,4 @@
+import { readStockConstructPlaneArchive, stockConstructPlaneXml, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
 import { readStockAreaArchive, stockAreaArchiveXml, stockAreaWireState } from "./ghStockAreaArchive";
 import { readStockExpressionArchive, stockExpressionArchiveXml } from "./ghStockExpressionArchive";
 import { foldStockRotate3D, readStockRotate3DArchive, stockRotate3DXml, rotate3dEdits, rotate3dWireState, STOCK_ROTATE3D_EXPORT } from "./ghStockRotate3DArchive";
@@ -1045,6 +1046,9 @@ export function exportBlueprintToGhx(
   }));
   const deconstructGuid = (id:string, pin:string, direction:"in"|"out") =>
     deterministicGuid(`stock-deconstruct-point:${id}:${direction}:${pin}`);
+  const constructPlanes = new Map(graph.nodes.filter(n => n.kind === "gh.unmapped" && n.params.gh_stock_construct_plane_original)
+    .map(n => [n.id,readStockConstructPlaneArchive(n.params.gh_stock_construct_plane_original)]));
+  const constructPlaneGuid = (id:string,pin:string,dir:"in"|"out") => deterministicGuid(`stock-construct-plane:${id}:${dir}:${pin}`);
   const areas = new Map(graph.nodes.filter(n => n.kind === "gh.unmapped" && n.params.gh_stock_area_original)
     .map(n => [n.id, readStockAreaArchive(n.params.gh_stock_area_original)]));
   const areaGuid = (id:string, pin:string, dir:"in"|"out") => deterministicGuid(`stock-area:${id}:${dir}:${pin}`);
@@ -1066,6 +1070,10 @@ export function exportBlueprintToGhx(
   // must not turn their one socket into independently named outputs.
   const rotateOpaqueSockets=new Set(graph.wires.filter(w=>rotations.get(w.to_node)&&kinds.get(w.from_node)==="gh.unmapped")
     .map(w=>`${w.from_node}\0${w.from_pin}`));
+  // A divide point or tangent feeding the stock frame may fan out elsewhere.
+  // The generic emitter must declare one socket, not a new output per consumer.
+  const planeSourceSockets = new Set(graph.wires.filter(w => constructPlanes.get(w.to_node))
+    .map(w => `${w.from_node}\0${w.from_pin}`));
   const areaOpaqueSockets = new Set(graph.wires.filter(w => areas.get(w.to_node) && kinds.get(w.from_node) === "gh.unmapped")
     .map(w => `${w.from_node}\0${w.from_pin}`));
   const rotateGuid=(id:string,pin:string,dir:"in"|"out")=>deterministicGuid(`stock-rotate3d:${id}:${dir}:${pin}`);
@@ -1086,6 +1094,7 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
+    if (constructPlanes.get(wire.from_node)) return constructPlaneGuid(wire.from_node,wire.from_pin,"out");
     if (areas.get(wire.from_node)) return areaGuid(wire.from_node,wire.from_pin,"out");
     if (expressions.get(wire.from_node)) return expressionGuid(wire.from_node,wire.from_pin,"out");
     if (rotations.get(wire.from_node)) return rotateGuid(wire.from_node,wire.from_pin,"out");
@@ -1115,9 +1124,25 @@ export function exportBlueprintToGhx(
       return deterministicGuid(`rotate3d-shared-existing-source:${opaqueSocket}`);
     if (areaOpaqueSockets.has(opaqueSocket))
       return deterministicGuid(`area-shared-existing-source:${opaqueSocket}`);
+    if (planeSourceSockets.has(opaqueSocket))
+      return deterministicGuid(`construct-plane-shared-existing-source:${opaqueSocket}`);
     return paramGuid(wire.id,"out");
   };
   const nodeChunks = graph.nodes.map((node, index) => {
+    const constructPlane = constructPlanes.get(node.id);
+    if (constructPlane) {
+      const inputs = graph.wires.filter(w => w.to_node === node.id);
+      const missing = new Set<string>(), receipt = node.params.gh_stock_construct_plane_missing;
+      if (receipt?.kind === "String") try {
+        const saved: unknown = JSON.parse(receipt.value);
+        if (saved && typeof saved === "object") for (const [pin,state] of Object.entries(saved)) {
+          if (constructPlane.inputs.has(pin) && state === constructPlaneWireState(inputs.filter(w => w.to_pin === pin)))
+            missing.add(pin);
+        }
+      } catch { /* Invalid provenance cannot create a wire. */ }
+      return stockConstructPlaneXml(constructPlane,index,deterministicGuid(`node:${node.id}`),node.position,
+        (pin,dir) => constructPlaneGuid(node.id,pin,dir),pin => inputs.filter(w => w.to_pin === pin).map(sourceGuid),missing);
+    }
     const area = areas.get(node.id);
     if (area) {
       const inputs = graph.wires.filter(w => w.to_node === node.id);
