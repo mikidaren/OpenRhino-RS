@@ -1,8 +1,9 @@
-//! Length of certified standalone V2 curves. No display tessellation or
-//! numerical integration: only supported analytic/straight-span formulas.
+//! Length of authored standalone V2 curves without display tessellation.
+//! Keep legacy analytic formulas; other native NURBS use kernel arc length,
+//! numerically integrated within the existing Divide tolerance when needed.
 use std::f64::consts::TAU;
 use tomo_geom::Vec3;
-use tomo_nurbs::brep::v2::{BrepV2Error, Curve3D, RigidPlacement};
+use tomo_nurbs::brep::v2::{session::KernelSessionErrorV2, BrepV2Error, Curve3D, RigidPlacement};
 
 fn unsupported(reason: &str) -> BrepV2Error {
     BrepV2Error::UnsupportedGeometry {
@@ -24,8 +25,8 @@ fn span(a: Vec3, b: Vec3) -> Result<f64, BrepV2Error> {
     checked_positive(d.x.hypot(d.y).hypot(d.z))
 }
 
-/// Report the length in metres from authored geometry, or refuse any
-/// representation for which this helper cannot prove a supported class.
+/// Report the length in metres from authored geometry, using numerical
+/// arc length on the native support when no analytic formula is used.
 pub fn exact_curve_length_v2(curve: &Curve3D) -> Result<f64, BrepV2Error> {
     match curve {
         Curve3D::Line { start, end } => span(*start, *end),
@@ -41,7 +42,7 @@ pub fn exact_curve_length_v2(curve: &Curve3D) -> Result<f64, BrepV2Error> {
             }
             checked_positive(checked_positive(*radius)? * angle)
         }
-        Curve3D::NurbsCurve { curve } => {
+        authored @ Curve3D::NurbsCurve { curve } => {
             let n = curve.control_points.len();
             // Match the exact authored Polyline/Rectangle codec, not the
             // closed flag or a visual approximation of curve shape.
@@ -51,7 +52,10 @@ pub fn exact_curve_length_v2(curve: &Curve3D) -> Result<f64, BrepV2Error> {
                 !curve.knots[1..=n].iter().enumerate().all(|(i, &k)| k == i as f64) ||
                 !curve.control_points.iter().all(|p| p.weight == 1.)
             {
-                return Err(unsupported("expected the certified degree-one polyline/rectangle encoding"));
+                return authored.station_arc_length().map_err(|error| match error {
+                    KernelSessionErrorV2::Geometry(geometry) => geometry,
+                    other => unsupported(&other.to_string()),
+                });
             }
             let first = curve.control_points[0].pos;
             let last = curve.control_points[n - 1].pos;
@@ -116,11 +120,17 @@ mod tests {
         assert_eq!(exact_curve_length_v2(&arc).unwrap(),PI);
     }
     #[test]
-    fn unsupported_basis_and_overflow_refuse_instead_of_estimating() {
-        let id=EntityIdV2("curve".into());
-        let weighted=authored(KernelCommandV2::NurbsCurve {id,degree:2,knots:vec![0.,0.,0.,1.,1.,1.],
-            controls:vec![[0.,0.,0.,1.],[1.,1.,0.,0.5],[2.,0.,0.,1.]],closed:false});
-        assert!(matches!(exact_curve_length_v2(&weighted),Err(BrepV2Error::UnsupportedGeometry{..})));
+    fn other_native_nurbs_use_authored_rational_geometry() {
+        let id=||EntityIdV2("curve".into());
+        let weighted=authored(KernelCommandV2::NurbsCurve {id:id(),degree:1,knots:vec![2.,2.,3.,7.,7.],
+            controls:vec![[0.,0.,0.,2.],[3.,0.,0.,3.],[3.,4.,0.,5.]],closed:false});
+        assert_eq!(exact_curve_length_v2(&weighted).unwrap(),7.);
+        let rational_arc=authored(KernelCommandV2::NurbsCurve {id:id(),degree:2,knots:vec![2.,2.,2.,7.,7.,7.],
+            controls:vec![[2.,0.,0.,1.],[2.,2.,0.,std::f64::consts::FRAC_1_SQRT_2],[0.,2.,0.,1.]],closed:false});
+        assert!((exact_curve_length_v2(&rational_arc).unwrap()-PI).abs() <= 1e-9);
+    }
+    #[test]
+    fn unsupported_geometry_and_overflow_still_refuse_instead_of_estimating() {
         assert!(exact_curve_length_v2(&Curve3D::Line {start:p(-f64::MAX,0.),end:p(f64::MAX,0.)}).is_err());
         assert!(exact_curve_length_v2(&Curve3D::Ellipse {frame:Plane::xy(),radius_x:2.,radius_y:1.}).is_err());
     }
