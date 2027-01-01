@@ -47,7 +47,7 @@ function setup() {
         return raw({...frame(),ok:true,result:{op:r.op,archive:"opaque-rust-archive"}});
       }
       if (r.op === "read" && failure === "read") return {kind:"transportError",code:"timedOut",uncertain:true};
-      return raw({...frame(),ok:true,result:{op:r.op,views:[]}});
+      return raw({...frame(),ok:true,result:{op:r.op,views:r.boxDraft?[{entityId:r.boxDraft.id??r.boxDraft.edit?.edit?.geometry?.id,display:{kind:"body",status:"ready"}}]:[]}});
     } },
     project: (_reply, lease) => failure === "projection" ? undefined : lease,
     publish: (projection, lease) => {
@@ -496,4 +496,14 @@ it("peeks authored Sphere in the native body lane and retires the disposable lea
   expect((await t.controller.peekLayerBody(t.expected(),cmd)).kind).toBe("projection");
   expect(t.sent.slice(2).map(x=>x.op)).toEqual(["execute","read","execute"]);
   expect(t.held()).toBe(false);expect(t.edits()).toBe(0);
+});
+
+it("Box draft is a passive native read and cannot hold the Store or publish a late hover",async()=>{
+  const t=setup(),c=t.controller;await c.open();const lease=t.published()!,cmd={type:"box_mm",id:"b",origin_mm:[0,0,0],size_mm:[2000,2000,3000]};
+  const result=await c.peekBoxDraft(lease,cmd);
+  expect(result.kind).toBe("projection");expect(t.held()).toBe(false);expect(c.lockReason()).toBeUndefined();
+  const late=c.peekBoxDraft(lease,cmd);expect(c.canSave()).toBe(true);expect(t.held()).toBe(false);
+  const write=c.execute(lease,cmd);expect(await late).toMatchObject({kind:"rejected"});expect(await write).toMatchObject({kind:"published",revision:1});
+  expect(t.sent.map(r=>r.op)).toEqual(["open","read","read","read","execute","read"]);
+  expect(t.sent[2]).toMatchObject({boxDraft:cmd,expectedRevision:0});
 });

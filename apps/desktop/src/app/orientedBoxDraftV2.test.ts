@@ -40,3 +40,18 @@ it("invalid hover retires an in-flight preview and cannot resurrect it, while la
   queue.hover({type:"box",height:4});await flush();releases[1]!(ghost(4));await flush();
   expect(paint).toHaveBeenLastCalledWith(ghost(4));
 });
+
+it("passive Box keeps a completed frame through valid motion and lets confirmation supersede a delayed read",async()=>{
+  const paint=vi.fn(),signals:AbortSignal[]=[],resolutions:((g:M2Ghost)=>void)[]=[];
+  const peek=vi.fn((_command,signal?:AbortSignal)=>new Promise<M2Ghost>(resolve=>{signals.push(signal!);resolutions.push(resolve);}));
+  const queue=createOrientedBoxDraftV2({current:()=>true,readOnly:true,peek,paint});
+  queue.hover({type:"box",height:1});await flush();resolutions[0]!(ghost(1));await flush();
+  expect(paint).toHaveBeenLastCalledWith(ghost(1));
+  for(let h=2;h<=30;h++){queue.hover({type:"box",height:h});await flush();}
+  expect(peek).toHaveBeenCalledTimes(2);expect(paint).toHaveBeenCalledTimes(1);
+  resolutions[1]!(ghost(2));await flush();expect(peek).toHaveBeenCalledTimes(3);
+  expect(peek.mock.calls[2]![0]).toEqual({type:"box",height:30});
+  expect(paint).toHaveBeenLastCalledWith(ghost(1));
+  await queue.retire();expect(signals[2]!.aborted).toBe(true);
+  resolutions[2]!(ghost(30));await flush();expect(paint).toHaveBeenLastCalledWith(undefined);
+});

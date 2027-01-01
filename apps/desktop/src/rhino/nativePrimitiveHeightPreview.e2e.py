@@ -8,6 +8,7 @@ import json
 import os
 import re
 import runpy
+import time
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -17,17 +18,19 @@ Live = runpy.run_path(str(DESKTOP / "proofs/wave-m2-workbench.py"))["Live"]
 
 
 # Delay a genuine preview reply, without modifying its bytes or geometry, so
-# a true third click reaches the picker while its own kernel lease is busy.
+# a true third click reaches the picker while a passive native read is pending.
 QUICK_PREVIEW = r"""
 let delayed = new WeakMap();
 proof.quickPending = false;
 proof.quickClickWhilePending = false;
+proof.quickWriteWhilePending = false;
 const sendWithObserver = Worker.prototype.postMessage;
 Worker.prototype.postMessage = function(msg,...rest) {
   if (typeof msg?.input === 'string') {
     try {
-      const c = JSON.parse(msg.input).command;
-      if (c?.type === 'preview' && c.edit?.type === 'box') {
+      const r = JSON.parse(msg.input), c=r.command;
+      if (proof.quickPending && (c?.type==='box'||c?.type==='box_mm')) proof.quickWriteWhilePending=true;
+      if (r.op === 'read' && r.boxDraft) {
         delayed.set(this,msg.id);
         proof.quickPending=true;
       }
@@ -59,6 +62,14 @@ def check(browser, url, case, evidence):
     try:
         if case=="quick":
             config["observer"]+=QUICK_PREVIEW
+        # Read-only Box drafts must never trigger the public authoring-lock banner.
+        config["observer"]+=r"""
+proof.previewLockFlashes=0;
+new MutationObserver(records=>{
+  for (const record of records) for (const added of record.addedNodes)
+    if (added.nodeType===1 && (added.matches?.('[data-testid=exact-preview-lock-banner]') || added.querySelector?.('[data-testid=exact-preview-lock-banner]'))) proof.previewLockFlashes++;
+}).observe(document,{childList:true,subtree:true});
+"""
         app = Live(browser, url)
     finally:
         config["observer"]=observer
@@ -82,7 +93,7 @@ def check(browser, url, case, evidence):
             !s.getObjectByName('exact-native-batch-preview')?.children.length)""")
 
     def native_hover(mark):
-        return app.wait("""n=>proof.calls.slice(n).find(c=>c.request.op==='read'&&c.request.previewLease&&
+        return app.wait("""n=>proof.calls.slice(n).find(c=>c.request.op==='read'&&(c.request.boxDraft||c.request.previewLease)&&
             c.reply.ok&&c.reply.revision===1&&c.reply.result.views.length===1&&
             c.reply.result.views[0].display.kind==='body'&&proof.paintedRows(c.reply.result.views))""", mark)
 
@@ -129,23 +140,42 @@ def check(browser, url, case, evidence):
                 app.wait("()=>proof.quickPending")
                 pointer(h[-1], True)
                 assert app.p.evaluate("proof.quickClickWhilePending"), "No click observed during the native hover"
+
             else:
                 for i, point in enumerate(h):
                     step_mark = app.mark()
+                    start = time.perf_counter()
                     pointer(point)
                     receipt = native_hover(step_mark)
+                    latency_ms=round((time.perf_counter()-start)*1000,2)
                     row = receipt["reply"]["result"]["views"][0]
                     span = placed_span(row)
                     assert abs(span-abs(point[axis])) < .035, (span,point,row)
-                    lease=receipt["request"]["previewLease"]
-                    edit=app.wait("""l=>proof.calls.find(c=>c.request.command?.type==='preview'&&
+                    lease=receipt["request"].get("previewLease")
+                    edit=receipt["request"].get("boxDraft") or app.wait("""l=>proof.calls.find(c=>c.request.command?.type==='preview'&&
                         c.reply.result?.reply?.output?.lease?.session===l.session&&
                         c.reply.result.reply.output.lease.generation===l.generation)?.request.command.edit""",lease)
-                    proof.append({"span":span,"entity":row["entityId"],"lease":lease,"edit":edit})
+                    proof.append({"span":span,"entity":row["entityId"],"lease":lease,"edit":edit,"pointerToActualDrawMs":latency_ms})
                     assert_no_write(mark)
                     if evidence:
                         app.canvas.screenshot(path=str(evidence / f"height{i}.png"))
-                assert proof[0]["lease"] != proof[1]["lease"] and proof[0]["span"] < proof[1]["span"], proof
+                assert proof[0]["span"] < proof[1]["span"], proof
+                if case=="burst":
+                    burst_mark=app.mark()
+                    pointer(h[0])
+                    start=time.perf_counter()
+                    app.p.mouse.move(*app.xy(h[-1]),steps=32)
+                    app.wait("""n=>proof.calls.slice(n).some(c=>c.request.boxDraft&&c.reply.ok&&
+                        Math.abs(c.request.boxDraft.height-2.45)<.035&&proof.paintedRows(c.reply.result.views))""",burst_mark)
+                    burst={"pointerSteps":32,"toFinalDrawMs":round((time.perf_counter()-start)*1000,2),
+                           "passiveReads":app.p.evaluate("n=>proof.calls.slice(n).filter(c=>c.request.boxDraft).length",burst_mark)}
+                    assert 0<burst["passiveReads"]<=33, burst
+                if primitive=="Box":
+                    assert all(p["lease"] is None for p in proof), proof
+                    assert app.p.evaluate("n=>!proof.calls.slice(n).some(c=>c.request.command?.type==='preview'||c.request.command?.type==='cancel_preview')",mark)
+                    assert app.p.evaluate("proof.previewLockFlashes")==0
+                else:
+                    assert proof[0]["lease"] != proof[1]["lease"], proof
                 if case == "escape":
                     app.p.keyboard.press("Escape")
                     no_ghost()
@@ -163,6 +193,11 @@ def check(browser, url, case, evidence):
                 assert abs(commit["height"]-shown["height"]) < 1e-10, (commit,shown)
 
         published = app.read(2)
+        if primitive=="Box":
+            assert app.p.evaluate("proof.previewLockFlashes")==0
+        if case=="quick":
+            assert app.p.evaluate("proof.quickWriteWhilePending"), "Final confirmation queued behind the delayed read"
+            app.wait("()=>!proof.quickPending")
         no_ghost()
         assert published["undoDepth"] == before["undoDepth"]+1
         assert sum(v["display"]["kind"]=="body" and v["display"]["status"]=="ready" for v in published["views"])==1
@@ -174,7 +209,7 @@ def check(browser, url, case, evidence):
             app.p.keyboard.press("Control+"+key)
             assert app.committed(history_mark,command)["reply"]["revision"] == rev
             assert app.read(rev)["views"] == views
-        extra={"clickDuringPreview":True} if case=="quick" else {}
+        extra={"clickDuringPreview":True} if case=="quick" else {"burst":burst} if case=="burst" else {}
         if case=="top":
             with app.p.expect_download() as download:
                 app.issue("Save File=box-height-cold.tomo3d.json")
@@ -199,13 +234,32 @@ def check(browser, url, case, evidence):
             finally:
                 cold.p.close()
             extra["independentColdUndoRedo"]=True
-        return {"case":case,"heightDraws":proof,"singleCommit":commit,"undoRedo":True,**extra}
+        return {"case":case,"heightDraws":proof,"singleCommit":commit,"undoRedo":True,
+                "previewLockFlashes":app.p.evaluate("proof.previewLockFlashes"),**extra}
     finally:
         if evidence:
             (evidence / "worker.json").write_text(json.dumps(app.p.evaluate("proof.calls"),indent=2))
             (evidence / "errors.json").write_text(json.dumps(app.errors))
-            (evidence / "dom.txt").write_text(app.p.locator("body").aria_snapshot())
+            (evidence / "dom.txt").write_text(app.p.locator("body").aria_snapshot(),encoding="utf-8")
         app.p.close()
+
+
+def check_cold(browser,url):
+    # Blank document: three physical clicks are permitted even while the kernel opens.
+    app=Live(browser,url)
+    try:
+        start=time.perf_counter();mark=app.mark()
+        app.issue("Box")
+        expect(app.p.locator(".command-bar__prompt-text")).to_contain_text(re.compile("first corner",re.I))
+        app.click((-2,-1,0));app.click((1,1,0));app.click((1,1,2.45))
+        commit=app.committed(mark,"box")
+        assert commit["reply"]["revision"]==1
+        published=app.read(1)
+        assert published["undoDepth"]==1 and len(published["views"])==1
+        assert app.p.evaluate("n=>!proof.calls.slice(n).some(c=>c.request.command?.type==='preview'||c.request.command?.type==='cancel_preview')",mark)
+        assert not app.p.locator('[data-testid="exact-preview-lock-banner"]').count()
+        return {"case":"cold","initialCommandToPublishedMs":round((time.perf_counter()-start)*1000,2),"singleCommit":True}
+    finally: app.p.close()
 
 
 def main():
@@ -214,7 +268,7 @@ def main():
     cli.add_argument("cases",nargs="*")
     args=cli.parse_args()
     root=os.getenv("TOMO_BOX_EVIDENCE")
-    cases=args.cases or ["top","escape","quick","typed-mm","front","cylinder"]
+    cases=args.cases or ["top","escape","quick","typed-mm","front","burst","cold","cylinder"]
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ["CHROMIUM_PATH"],
                                   args=["--use-angle=swiftshader","--enable-unsafe-swiftshader"])
@@ -222,7 +276,7 @@ def main():
             directory=Path(root)/case if root else None
             if directory:
                 directory.mkdir(parents=True,exist_ok=True)
-            print(json.dumps(check(browser,args.url,case,directory)),flush=True)
+            print(json.dumps(check_cold(browser,args.url) if case=="cold" else check(browser,args.url,case,directory)),flush=True)
         browser.close()
 
 

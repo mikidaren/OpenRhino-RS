@@ -145,16 +145,15 @@ export function createOrientedBoxToolV2(ports:()=>Ports) {
         }});
       const g=active=gesture;
       g.draft=createOrientedBoxDraftV2({
-        current:()=>current(g),
+        current:()=>current(g),readOnly:true,
         paint:ghost=>{if(active===g)ports().paint(ghost);},
-        async peek(command){
+        async peek(command,signal){
           if(!current(g)||!g.owner||!g.lease)return;
           const prepared=g.creation?.wrap(command,g.lease);
           if(prepared?.kind==="rejected")return;
-          // A validated Default-layer capture can still return a bare Box.
-          const r=prepared&&g.creation?.authored
-            ?await g.owner.controller.peekLayerBox(g.lease,prepared.command)
-            :await g.owner.controller.peekM2(g.lease,prepared?.command??command);
+          // Identical native validation for authored and implicit layers,
+          // with no authoring lease on cursor-only motion.
+          const r=await g.owner.controller.peekBoxDraft(g.lease,prepared?.command??command,signal);
           if(!current(g)||r.kind!=="projection")return;
           const v=r.projection;return {lease:g.lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
         },

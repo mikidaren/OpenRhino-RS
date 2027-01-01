@@ -833,6 +833,31 @@ impl KernelSessionV2 {
         Ok(self.commit(p.edit, revision))
     }
 
+    /// Detached, revision-bound Box display only. Reuse the same native
+    /// prepare and layer validation as a real edit, without staging a lease,
+    /// allocating identities, or modifying checkpoint/history.
+    pub fn box_draft_candidate(&self, command: KernelCommandV2) -> Result<(EntityIdV2, Arc<KernelEntityV2>)> {
+        use session_document::{AuthoredPrimitiveV2, DocumentEditV2};
+        let allowed = match &command {
+            KernelCommandV2::Box { .. } | KernelCommandV2::BoxMm { .. } => true,
+            KernelCommandV2::DocumentEdit { edit: DocumentEditV2::CreateOnLayer(create) } =>
+                matches!(&create.geometry, AuthoredPrimitiveV2::Box { .. } | AuthoredPrimitiveV2::BoxMm { .. }),
+            KernelCommandV2::DocumentEdit { edit: DocumentEditV2::CreateOnNewLayer(create) } =>
+                matches!(&create.geometry, AuthoredPrimitiveV2::Box { .. } | AuthoredPrimitiveV2::BoxMm { .. }),
+            _ => false,
+        };
+        if !allowed || self.preview.is_some() {
+            return Err(KernelSessionErrorV2::NotPreviewable);
+        }
+        let edit = self.prepare(command)?.ok_or(KernelSessionErrorV2::PreviewUnchanged)?;
+        self.check_document_geometry_edit(&edit)?;
+        let [row] = edit.records.as_slice() else { return Err(KernelSessionErrorV2::NotPreviewable); };
+        let Some(value) = row.after.as_ref().filter(|v| row.before.is_none() && matches!(v.as_ref(), KernelEntityV2::Body { .. })) else {
+            return Err(KernelSessionErrorV2::NotPreviewable);
+        };
+        Ok((row.id.clone(), value.clone()))
+    }
+
     fn body_insert(&self, body: BrepBodyV2) -> Result<Option<EntityEdit>> {
         checked_placement(body.placement)?;
         validate::validate(&body, GEOMETRY_TOLERANCE)?;

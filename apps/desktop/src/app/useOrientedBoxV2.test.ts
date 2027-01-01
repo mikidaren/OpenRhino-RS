@@ -12,7 +12,8 @@ function fixture(capture:boolean|"default"=false,raw= WORLD_FRONT_CPLANE,cold?:(
     plane=copyBoxPlane(raw),hoverPoint:CPlanePt=[0,0,0];
   const execute=vi.fn(async()=>({kind:"published"})),peekM2=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
   const peekLayerBox=vi.fn(async()=>({kind:"projection",projection:{caches:[]}}));
-  const owner={controller:{canSave:()=>true,execute,peekM2,peekLayerBox}};
+  const peekBoxDraft=vi.fn(async(_lease:unknown,_cmd:unknown,_signal?:AbortSignal)=>({kind:"projection",projection:{caches:[]}}));
+  const owner={controller:{canSave:()=>true,execute,peekM2,peekLayerBox,peekBoxDraft}};
   let opened=!cold;
   const operation={active:()=>opened?owner:undefined,current:()=>opened?({documentId:"box-doc",revision}):undefined,
     ensure:vi.fn(async()=>{await cold?.();opened=true;return owner;})};
@@ -30,7 +31,7 @@ function fixture(capture:boolean|"default"=false,raw= WORLD_FRONT_CPLANE,cold?:(
     ?{type:"document_edit",edit:{kind:"create_on_layer",edit:{object_id:"object-id",layer:"layer-id",geometry:command}}}
     :command});
   const creation=capture?{kind:"ready" as const,authored,current:()=>layerEpoch===0,wrap}:undefined;
-  return {tool,execute,peekM2,peekLayerBox,wrap,report,paint,committed,operation,owner,get session(){return session;},
+  return {tool,execute,peekM2,peekLayerBox,peekBoxDraft,wrap,report,paint,committed,operation,owner,get session(){return session;},
     start(){tool.start({plane,rawPlane:plane,units:"m",valid:()=>valid&&(creation?.current()??true),creation});},
     pane(next:CameraPreset){preset=next;tool.reconcile();},
     text(v:string){session!.exactDocumentText!(v);},
@@ -45,7 +46,7 @@ it("uses a pinned actual owner, mouse point brands, local dimensions and one nat
   f.point([1,2,3]);expect(f.session?.stepIndex).toBe(1);
   f.point([3,2.0000002,6]);expect(f.session?.stepIndex).toBe(2);
   expect(f.session?.pickConstraint).toEqual({kind:"surface-distance",basePoint:[3,2,6],axis:[0,-1,0]});
-  f.hover([3,-2,6]);await flush();expect(f.peekM2).toHaveBeenCalledTimes(1);
+  f.hover([3,-2,6]);await flush();expect(f.peekBoxDraft).toHaveBeenCalledTimes(1);
   f.text("-400cm");f.text("4m");await flush();
   expect(f.execute).toHaveBeenCalledTimes(1);
   expect(f.execute).toHaveBeenCalledWith({documentId:"box-doc",revision:1},
@@ -66,7 +67,7 @@ it("does not label a rotated ordinary Box as an integer-mm certificate",async()=
 
 it("clears native ghost on zero-height invalid hover, but explicit numeric confirmation remains valid",async()=>{
   const f=fixture();f.start();f.text("1,2,3");f.text("2m 3m");await flush();
-  f.hover([3,-2,6]);await flush();expect(f.peekM2).toHaveBeenCalledTimes(1);
+  f.hover([3,-2,6]);await flush();expect(f.peekBoxDraft).toHaveBeenCalledTimes(1);
   expect(f.paint).toHaveBeenLastCalledWith(expect.objectContaining({lease:{documentId:"box-doc",revision:1}}));
   f.hover([3,2,6]);await flush();expect(f.paint).toHaveBeenLastCalledWith(undefined);
   expect(f.execute).not.toHaveBeenCalled();
@@ -77,22 +78,22 @@ it("peeks the bare native Box returned by an unbound Default-layer capture",asyn
   const f=fixture("default");f.start();await flush();
   f.point([-2,0,-1]);f.point([2,0,2]);f.hover([2,-3,2]);await flush();
   expect(f.peekLayerBox).not.toHaveBeenCalled();
-  expect(f.peekM2).toHaveBeenCalledOnce();
-  expect(f.peekM2).toHaveBeenCalledWith({documentId:"box-doc",revision:1},expect.objectContaining({
+  expect(f.peekBoxDraft).toHaveBeenCalledOnce();
+  expect(f.peekBoxDraft).toHaveBeenCalledWith({documentId:"box-doc",revision:1},expect.objectContaining({
     type:"box",id:"stable-box",width:4,depth:3,height:3,
-  }));
+  }),expect.any(AbortSignal));
   expect(f.paint).toHaveBeenLastCalledWith(expect.objectContaining({lease:{documentId:"box-doc",revision:1}}));
   expect(f.execute).not.toHaveBeenCalled();
   f.point([2,-3,2]);await flush();
   expect(f.execute).toHaveBeenCalledOnce();
-  expect(f.execute.mock.calls[0]).toEqual(f.peekM2.mock.calls[0]);
+  expect(f.execute.mock.calls[0]).toEqual(f.peekBoxDraft.mock.calls[0].slice(0,2));
 });
 
 it("uses the same authored object and body for native hover and confirmed write; a retired layer intent cannot be reused",async()=>{
   const f=fixture(true);f.start();await flush();f.point([1,2,3]);f.text("2m 3m");f.hover([3,-2,6]);await flush();
-  expect(f.peekLayerBox).toHaveBeenCalledOnce();expect(f.peekM2).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+  expect(f.peekBoxDraft).toHaveBeenCalledOnce();expect(f.peekLayerBox).not.toHaveBeenCalled();expect(f.peekM2).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
   f.point([3,-2,6]);await flush();expect(f.execute).toHaveBeenCalledOnce();
-  expect(f.execute.mock.calls[0]).toEqual(f.peekLayerBox.mock.calls[0]);
+  expect(f.execute.mock.calls[0]).toEqual(f.peekBoxDraft.mock.calls[0].slice(0,2));
   expect(f.execute).toHaveBeenCalledWith({documentId:"box-doc",revision:1},expect.objectContaining({type:"document_edit"}));
   const g=fixture(true);g.start();await flush();g.point([1,2,3]);g.text("2m 3m");g.revoke.layer();g.point([3,-2,6]);g.tool.reconcile();await flush();
   expect(g.execute).not.toHaveBeenCalled();expect(g.session).toBe(null);
