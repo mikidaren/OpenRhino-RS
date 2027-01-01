@@ -237,15 +237,19 @@ describe("App global keyboard listener integration",()=>{
     f.doc.querySelector.mockReturnValueOnce(new NodeTarget());
     f.key("r",f.canvas);expect(f.a.executeRaw).not.toHaveBeenCalledWith("Rectangle");
     const node=new NodeTarget();node.parent=f.pane;
+    const graphCopy=vi.fn((event:Event)=>{(event as Event&{message?:string}).message="Copied Blueprint nodes.";});
+    f.pane.addEventListener("tomo3d:blueprint-copy",graphCopy);
     f.emit(f.doc,"pointerdown",node);
     f.key("c",f.canvas,{ctrlKey:true});
     expect(f.a.copySelection).not.toHaveBeenCalled();
+    expect(graphCopy).toHaveBeenCalledOnce();
     expect(f.ports.log).toHaveBeenCalledTimes(1);
     f.ports.documentStore.session={};
     f.key("c",f.canvas,{ctrlKey:true});
     expect(f.a.copySelection).toHaveBeenCalledTimes(1);
     f.emit(f.doc,"pointerdown",node);f.emit(f.win,"blur",f.canvas);
     f.key("c",f.canvas,{ctrlKey:true});expect(f.a.copySelection).toHaveBeenCalledTimes(2);
+    expect(graphCopy).toHaveBeenCalledOnce();
     f.stop();
   });
   it("routes SketchUp single-key tools, Shift+Z, view history and group chords on a focused canvas",()=>{
