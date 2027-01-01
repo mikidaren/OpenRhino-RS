@@ -28,6 +28,7 @@ import {sketchUpTrayBackground} from "./sketchUpTrayAppearance";
 import {FOUR_PRESETS} from "./constants";
 import {loadCadPilotSlot} from "./cadPilotSlot";
 import {perspectiveCadBatch} from "./perspectiveCadCurveBatch";
+import {blueprintOpaquePreviewBatch} from "./blueprintOpaquePreviewBatch";
 import {setQuadPaneSurface} from "./quadPaneSurface";
 import {createNativeSunReuse} from "./nativeSunReuse";
 import {createNativeDisplayOcclusionV2} from "./nativeDisplayOcclusionV2";
@@ -107,6 +108,7 @@ export function startViewportFrames(
     renderer.domElement.addEventListener("webglcontextrestored",nativeSun.invalidate);
     renderer.domElement.addEventListener("webglcontextlost",nativeOcclusion.invalidate);
     renderer.domElement.addEventListener("webglcontextrestored",nativeOcclusion.invalidate);
+    const blueprintFills=blueprintOpaquePreviewBatch(model);
     const renderPane=(preset:CameraPreset,camera:THREE.Camera)=>withPaneGrid(preset,()=>{
       const display=kernelDisplayRef.current, draw=()=>{
         const sun=keyLightRef.current;
@@ -118,8 +120,12 @@ export function startViewportFrames(
           !clippingSectionsRef.current?.some(section=>section.enabled) && !sceneLightsRef.current?.length &&
           renderer.clippingPlanes.length===0 && renderer.shadowMap.enabled && renderer.shadowMap.autoUpdate && !renderer.shadowMap.needsUpdate &&
           renderer.shadowMap.type===THREE.PCFSoftShadowMap;
-        if(eligible) nativeSun.render(scene,camera,sun??undefined,()=>renderer.render(scene,camera),renderer.info.render);
-        else {nativeSun.invalidate();renderer.render(scene,camera);}
+        const submit=()=>blueprintFills.draw(camera,!editing&&displayModeRef.current==="shaded"&&
+          !selectedRef.current.length&&renderer.sortObjects&&!renderer.getRenderTarget()&&!renderer.clippingPlanes.length&&
+          !clippingPlaneRef.current?.enabled&&!clippingSectionsRef.current?.some(s=>s.enabled),
+        ()=>renderer.render(scene,camera));
+        if(eligible) nativeSun.render(scene,camera,sun??undefined,submit,renderer.info.render);
+        else {nativeSun.invalidate();submit();}
       };
       // The native display is a scene sibling of modelGroup. Apply LOD only
       // inside this pane draw; exact pick residents and other panes stay full.
@@ -465,7 +471,7 @@ export function startViewportFrames(
     };
     loop();
     return {
-      stop() { cancelAnimationFrame(raf); unbindGumballFrames(); cameraGuide.dispose(); renderer.domElement.removeEventListener("webglcontextrestored",nativeSun.invalidate);
+      stop() { cancelAnimationFrame(raf); blueprintFills.replace([]); unbindGumballFrames(); cameraGuide.dispose(); renderer.domElement.removeEventListener("webglcontextrestored",nativeSun.invalidate);
         renderer.domElement.removeEventListener("webglcontextlost",nativeOcclusion.invalidate);
         renderer.domElement.removeEventListener("webglcontextrestored",nativeOcclusion.invalidate);nativeOcclusion.dispose(); },
       removeFocusListeners,
