@@ -10,8 +10,10 @@ describe("native viewport scene emitters",()=>{
     const emitter=holder.children.find(v=>v instanceof THREE.RectAreaLight) as THREE.RectAreaLight;
     expect(emitter.width).toBe(4);expect(emitter.height).toBe(3);
     expect(emitter.position.toArray()).toEqual([2,3,4]);
-    const panel=holder.getObjectByName("rectangular_panel") as THREE.Mesh;
-    expect((panel.geometry as THREE.PlaneGeometry).parameters).toMatchObject({width:4,height:3});
+    const panel=holder.getObjectByName("rectangular_panel") as THREE.LineSegments;
+    panel.geometry.computeBoundingBox();
+    const size=panel.geometry.boundingBox!.getSize(new THREE.Vector3());
+    expect(size.toArray()).toEqual([4,3,0]);
     expect(new THREE.Vector3(0,0,-1).applyQuaternion(emitter.quaternion).distanceTo(new THREE.Vector3(0,0,-1))).toBeLessThan(1e-10);
   });
   it("honors hidden vs disabled vs locked, independent of CAD geometry",()=>{
@@ -39,6 +41,33 @@ describe("native viewport scene emitters",()=>{
       expect(pick(buildSceneLightsGroup([{...light,locked:true}]))).toBeNull();
       expect(pick(buildSceneLightsGroup([{...light,hidden:true}]))).toBeNull();
     }
+  });
+  it("does not intercept a model surface through the empty interior of a visible wireframe lamp",()=>{
+    const camera=new THREE.OrthographicCamera(-10,10,10,-10,.1,80);
+    camera.position.set(0,0,20);camera.lookAt(0,0,0);camera.updateProjectionMatrix();camera.updateMatrixWorld();
+    const area=createSceneLight("RectangularLight",{id:"area",position:[0,0,2],target:[0,0,0],width:12,height:12,up:[0,1,0]});
+    const group=buildSceneLightsGroup([area]);
+    const box=new THREE.Mesh(new THREE.BoxGeometry(12,12,1));box.updateWorldMatrix(true,true);
+    const width=1000,height=1000;
+    const host={panes:new Map([["top",{camera}]]),containerRect:()=>({left:0,top:0,width,height}),layout:()=>"single",lightsGroup:group} as unknown as ViewportPickHost;
+    const screen=(p:[number,number,number])=>{const ndc=new THREE.Vector3(...p).project(camera);return {ndc,x:(ndc.x+1)*width/2,y:(1-ndc.y)*height/2};};
+    const interior=screen([3,1,2]),ray=new THREE.Raycaster();ray.setFromCamera(interior.ndc,camera);
+    expect(ray.intersectObject(box).length).toBeGreaterThan(0);
+    expect(pickLightOrAnnotationAt(host,interior.x,interior.y,"top").lightId).toBeNull();
+    const edge=screen([6,1,2]);
+    expect(pickLightOrAnnotationAt(host,edge.x+3,edge.y,"top").lightId).toBe("area");
+    const source=screen([0,0,2]);
+    expect(pickLightOrAnnotationAt(host,source.x,source.y,"top").lightId).toBe("area");
+    // A spotlight cone is likewise only an outline. A ray aimed through an
+    // empty cone section must reach the box, not an unseen triangulated face.
+    host.lightsGroup=buildSceneLightsGroup([createSceneLight("Spotlight",{id:"spot",position:[0,0,10],target:[0,0,0],angleDeg:30})]);
+    const coneInterior=screen([3,.45,2]);
+    expect(pickLightOrAnnotationAt(host,coneInterior.x,coneInterior.y,"top").lightId).toBeNull();
+    // Distinct target in perspective/side view remains a normal light gizmo hit.
+    camera.position.set(0,-20,5);camera.up.set(0,0,1);camera.lookAt(0,0,5);camera.updateMatrixWorld();
+    const target=screen([0,0,0]);
+    expect(pickLightOrAnnotationAt(host,target.x,target.y,"top").lightId).toBe("spot");
+
   });
   it("spot cone extends from the source toward target rather than opposite",()=>{
     const light=createSceneLight("Spotlight",{id:"spot",position:[0,0,10],target:[0,0,0],distance:0,angleDeg:30});

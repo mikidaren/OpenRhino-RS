@@ -152,7 +152,8 @@ export function buildSceneLightsGroup(
         const coneGeo = new THREE.ConeGeometry(coneR, coneLen, 20, 3, true);
         coneGeo.rotateX(-Math.PI / 2); // apex (+Y) -> -Z
         coneGeo.translate(0, 0, coneLen / 2); // source apex at origin, target along +Z
-        const cone = new THREE.Mesh(coneGeo, mat);
+        const cone = new THREE.LineSegments(new THREE.WireframeGeometry(coneGeo),lineMaterial(color,selected));
+        coneGeo.dispose();
         cone.name = "spotlight_cone";
         gizmo.add(cone);
         break;
@@ -183,9 +184,10 @@ export function buildSceneLightsGroup(
         // Copy the exact emitter's orientation; the local XY plane represents
         // the light area, not an independently guessed renderer orientation.
         gizmo.quaternion.copy(threeLight.quaternion);
-        const panel = new THREE.Mesh(new THREE.PlaneGeometry(areaWidth,areaHeight),mat);
+        const plane=new THREE.PlaneGeometry(areaWidth,areaHeight);
+        const panel = new THREE.LineSegments(new THREE.WireframeGeometry(plane),lineMaterial(color,selected));
+        plane.dispose();
         panel.name=light.kind==="LinearLight"?"linear_bar":"rectangular_panel";
-        mat.side=THREE.DoubleSide;
         gizmo.add(panel);
         break;
       }
@@ -201,6 +203,15 @@ export function buildSceneLightsGroup(
         gizmo.add(inner);
         break;
       }
+    }
+    if(light.kind==="Spotlight"||light.kind==="LinearLight"||light.kind==="RectangularLight")mat.dispose();
+    if(light.kind==="Spotlight"||light.kind==="DirectionalLight"){
+      // A real target marker at the authored aim point; no fake solid pick
+      // volume and no ambiguity between the lamp icon and its target.
+      const r=Math.min(.45,Math.max(.1,dirLen*.04));
+      const axes=[new THREE.Vector3(r,0,0),new THREE.Vector3(0,r,0),new THREE.Vector3(0,0,r)];
+      const marker=new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(axes.flatMap(a=>[tgt.clone().sub(a),tgt.clone().add(a)])),lineMaterial(color,selected));
+      marker.name="light_target";marker.renderOrder=30;holder.add(marker);
     }
     /* Render gizmos subtly over the model without hiding geometry. */
     gizmo.traverse((obj) => {
