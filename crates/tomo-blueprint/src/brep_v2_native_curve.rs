@@ -13,6 +13,74 @@ pub(super) struct NativeCurves {
     pub(super) matched: bool,
 }
 
+// Collector values are ordered sequences of arena entries, not eagerly
+// duplicated vectors. The resolver owns the arena for one demanded output;
+// non-collector operations retain their existing native input/output API.
+#[derive(Clone, Copy)]
+pub(super) struct CurveValue {
+    root: Option<usize>,
+    matched: bool,
+}
+
+enum CurveEntry {
+    Leaf(Vec<Curve3D>),
+    Concat(Vec<usize>),
+}
+
+#[derive(Default)]
+pub(super) struct CurveArena {
+    entries: Vec<(usize, CurveEntry)>,
+}
+
+impl CurveArena {
+    fn store(&mut self, value: NativeCurves) -> CurveValue {
+        let root = if value.curves.is_empty() {
+            None
+        } else {
+            let index = self.entries.len();
+            self.entries.push((value.curves.len(), CurveEntry::Leaf(value.curves)));
+            Some(index)
+        };
+        CurveValue { root, matched: value.matched }
+    }
+
+    fn concat(&mut self, parts: Vec<usize>, node: &str) -> Result<CurveValue> {
+        let root = match parts.as_slice() {
+            [] => None,
+            [only] => Some(*only),
+            _ => {
+                let count = parts.iter().try_fold(0usize, |total, &index| {
+                    total.checked_add(self.entries[index].0)
+                }).ok_or_else(|| bad(node, "native curve occurrence count cannot be represented"))?;
+                let index = self.entries.len();
+                self.entries.push((count, CurveEntry::Concat(parts)));
+                Some(index)
+            }
+        };
+        Ok(CurveValue { root, matched: true })
+    }
+
+    fn len(&self, value: CurveValue) -> usize {
+        value.root.map_or(0, |index| self.entries[index].0)
+    }
+
+    fn materialize(&self, value: CurveValue, node: &str) -> Result<NativeCurves> {
+        let mut curves = Vec::new();
+        if let Some(root) = value.root {
+            curves.try_reserve_exact(self.entries[root].0)
+                .map_err(|_| bad(node, "native curve output cannot be allocated"))?;
+            let mut stack = vec![root];
+            while let Some(index) = stack.pop() {
+                match &self.entries[index].1 {
+                    CurveEntry::Leaf(items) => curves.extend(items.iter().cloned()),
+                    CurveEntry::Concat(parts) => stack.extend(parts.iter().rev().copied()),
+                }
+            }
+        }
+        Ok(NativeCurves { curves, matched: value.matched })
+    }
+}
+
 fn transform_node(kind: &str) -> bool {
     matches!(kind, "transform.move" | "transform.rotate_z" | "transform.rotate_axis"
         | "transform.scale" | "transform.scale_xyz" | "transform.mirror")
@@ -77,45 +145,59 @@ fn apply(curve:Curve3D, transform:BatchTransformV2)->Result<Curve3D>{
     }
 }
 
-fn collect_curves(r:&mut Resolution<'_>, n:&NodeInstance,path:&mut HashSet<String>)->Result<NativeCurves>{
-    let singles=if n.kind=="list.collect_curves_dynamic"{8}else{12};
-    let mut curves=Vec::new();
-    for (pin,list) in ["list_a","list_b"].into_iter().map(|p|(p.to_owned(),true))
+fn collect_curves(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<CurveValue> {
+    let singles = if n.kind == "list.collect_curves_dynamic" { 8 } else { 12 };
+    let mut parts = Vec::new();
+    for (pin, list) in ["list_a","list_b"].into_iter().map(|p|(p.to_owned(),true))
         .chain((0..singles).map(|i|(format!("c{i}"),false))) {
         let Some((node,port))=input_address(r,n,&pin)? else {
             r.shape_source(n,&pin,if list{"curves"}else{"curve"})?;
             continue;
         };
-        let value=resolve_inner(r,&node,&port,path)?.ok_or_else(||bad(&n.id,format!("{pin} expects a native curve source")))?;
-        // A collection may contain ordered groups from either source socket;
-        // never retype an arbitrary sampled CurveList as native geometry.
-        if curves.len()+value.curves.len()>256{return Err(bad(&n.id,"native curve collection exceeds 256 outputs"));}
-        curves.extend(value.curves);
+        let value = resolve_value(r, &node, &port)?
+            .ok_or_else(|| bad(&n.id, format!("{pin} expects a native curve source")))?;
+        // Concatenate occurrences in authored order. Shared nonempty
+        // collectors appear on each input path; empty/unary nodes fold.
+        if let Some(root) = value.root {
+            parts.push(root);
+        }
     }
-    Ok(NativeCurves{curves,matched:true})
-}
-// Dependencies for curves, collectors and curve edits share one iterative
-// resolver. Like the body resolver, it stops only on a real cycle or an
-// existing native output/work budget, not graph depth or visit count.
-pub(super) fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,_path:&mut HashSet<String>)->Result<Option<NativeCurves>>{
-    let request=(node.to_owned(),port.to_owned());
-    if let Some(value)=r.curve_ready.get(&request){return Ok(value.clone());}
-    if r.curve_path.contains(node){return Err(bad(node,"cyclic native curve graph"));}
-    r.curve_pending=Some(request);
-    Err(bad(node,"native curve dependency pending"))
+    r.curve_arena.concat(parts, &n.id)
 }
 
-fn resolve_one(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<NativeCurves>>{
+// The demanded dependency resolver retains one index per completed node.
+// Path-only cycle checks still distinguish shared inputs from recursion.
+fn resolve_value(r: &mut Resolution<'_>, node: &str, port: &str) -> Result<Option<CurveValue>> {
+    let request = (node.to_owned(), port.to_owned());
+    if let Some(value) = r.curve_ready.get(&request) {
+        return Ok(*value);
+    }
+    if r.curve_path.contains(node) {
+        return Err(bad(node, "cyclic native curve graph"));
+    }
+    r.curve_pending = Some(request);
+    Err(bad(node, "native curve dependency pending"))
+}
+
+pub(super) fn resolve_inner(r:&mut Resolution<'_>,node:&str,port:&str,_path:&mut HashSet<String>)->Result<Option<NativeCurves>>{
+    resolve_value(r, node, port)?
+        .map(|value| r.curve_arena.materialize(value, node))
+        .transpose()
+}
+
+fn resolve_one(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<CurveValue>>{
     let Some(n)=r.engine.node_clone(node) else{return Ok(None)};
     if visual_preview::curve_output(&n.kind,port) {
-        return Ok(Some(NativeCurves{curves:vec![visual_preview::curve(r,&n)?],matched:false}));
+        let curve = visual_preview::curve(r, &n)?;
+        return Ok(Some(r.curve_arena.store(NativeCurves { curves: vec![curve], matched: false })));
     }
     let mut path=HashSet::new();
     if port=="curves"&&matches!(n.kind.as_str(),"list.collect_curves"|"list.collect_curves_dynamic"){
-        return collect_curves(r,&n,&mut path).map(Some);
+        return collect_curves(r,&n).map(Some);
     }
     if port=="curve"&&super::native_curve_edit::kind(&n.kind){
-        return super::native_curve_edit::resolve(r,&n,&mut path).map(Some);
+        let value = super::native_curve_edit::resolve(r, &n, &mut path)?;
+        return Ok(Some(r.curve_arena.store(value)));
     }
     if port!="geometry"||!transform_node(&n.kind){return Ok(None);}
     let key=(n.id.clone(),"geometry".into());
@@ -124,14 +206,18 @@ fn resolve_one(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<NativeC
     let source=(w.from_node.clone(),w.from_pin.clone());
     // Follow the authored carrier before computing a transform: ordinary
     // B-Rep chains must not be mistaken for native curves.
-    let Some(source)=resolve_inner(r,&source.0,&source.1,&mut path)? else{return Ok(None)};
+    let Some(source)=resolve_value(r,&source.0,&source.1)? else{return Ok(None)};
     let transform=CurveTransform::read(r,&n)?;
-    let count=longest([source.curves.len(),transform.len()]);
+    let count=longest([r.curve_arena.len(source),transform.len()]);
     if count>256{return Err(bad(node,"native matched curves exceed 256 outputs"));}
     let matched=source.matched||transform.is_list();
+    if count == 0 {
+        return Ok(Some(r.curve_arena.store(NativeCurves { curves: Vec::new(), matched })));
+    }
+    let source = r.curve_arena.materialize(source, node)?;
     let curves=(0..count).map(|i|apply(source.curves[i.min(source.curves.len()-1)].clone(),transform.operation(node,i)?))
         .collect::<Result<Vec<_>>>()?;
-    Ok(Some(NativeCurves{curves,matched}))
+    Ok(Some(r.curve_arena.store(NativeCurves { curves, matched })))
 }
 
 pub(super) fn resolve(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<NativeCurves>>{
@@ -147,7 +233,9 @@ pub(super) fn resolve(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<
                 Ok(value)=>{
                     r.curve_path.remove(&current.0);
                     stack.pop();
-                    if stack.is_empty(){return Ok(value);}
+                    if stack.is_empty(){
+                        return value.map(|value| r.curve_arena.materialize(value, node)).transpose();
+                    }
                     r.curve_ready.insert(current,value);
                 }
                 Err(error)=>{
@@ -163,6 +251,7 @@ pub(super) fn resolve(r:&mut Resolution<'_>,node:&str,port:&str)->Result<Option<
     r.curve_pending=None;
     r.curve_path.clear();
     r.curve_ready.clear();
+    r.curve_arena.entries.clear();
     result
 }
 
@@ -286,4 +375,25 @@ pub(super) fn matched_extrusion(r:&mut Resolution<'_>,n:&NodeInstance)->Result<O
         direction.item(i).ok_or_else(||bad(&n.id,"missing extrusion direction"))?,
         BodyId(format!("blueprint:curve:extrude:{i}")))).collect::<Result<Vec<_>>>()?;
     Ok(Some(native_arrays::Produced{bodies,branches:None}))
+}
+
+#[cfg(test)]
+mod curve_arena_tests {
+    use super::*;
+
+    #[test]
+    fn memoized_curve_occurrence_count_is_checked_without_expanding_the_tree() {
+        let mut arena = CurveArena::default();
+        let value = arena.store(NativeCurves {
+            curves: vec![Curve3D::Line {start: Vec3::zero(), end: Vec3::unit_x()}],
+            matched: false,
+        });
+        let mut root = value.root.unwrap();
+        for _ in 1..usize::BITS {
+            root = arena.concat(vec![root, root], "repeat").unwrap().root.unwrap();
+        }
+        assert_eq!(arena.entries.len(), usize::BITS as usize);
+        assert!(arena.concat(vec![root, root], "overflow").is_err());
+        assert_eq!(arena.entries.len(), usize::BITS as usize);
+    }
 }
