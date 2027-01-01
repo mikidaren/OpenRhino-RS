@@ -14,12 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'abfe7ab82e081c3bee8ee8a924b3ac88aebe9237'
+          ref: '846e3c871285f6f9ff5d0687ada9c86997c15fab'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = abfe7ab82e081c3bee8ee8a924b3ac88aebe9237
-          test "$(git rev-parse HEAD^{tree})" = c0b5d21894841454b62efbeae601b0bc942d6d43
+          test "$(git rev-parse HEAD)" = 846e3c871285f6f9ff5d0687ada9c86997c15fab
+          test "$(git rev-parse HEAD^{tree})" = f5a6b601caa7fccfa283bfc52569a8cfc9d87684
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -58,7 +58,7 @@ jobs:
           (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: group-clipboard-exact-abfe7ab8
+          name: group-clipboard-exact-846e3c87
           retention-days: 3
           include-hidden-files: true
           if-no-files-found: error
