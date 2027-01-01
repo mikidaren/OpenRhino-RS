@@ -1,7 +1,8 @@
 import type { BlueprintGraph, EvaluationResult } from "../../types/blueprint";
-import type { EvaluationBackend } from "./evaluationRuntime";
+import type { BlueprintEvaluationOutput,EvaluationBackend } from "./evaluationRuntime";
 import {PreviewPublicationReceiver,type PreviewPublicationReply} from "./previewPublicationDelta";
 
+export type EvaluationRequest = BlueprintGraph|{graph:BlueprintGraph;output:BlueprintEvaluationOutput};
 export type EvaluationReply = PreviewPublicationReply | { error: string };
 
 function createWorker() {
@@ -26,14 +27,15 @@ export function workerBackend(
   }
 
   return {
-    async evaluate(graph) {
-      if (unavailable) return fallback(graph);
+    async evaluate(graph,output) {
+      const runFallback=()=>output?fallback(graph,output):fallback(graph);
+      if (unavailable) return runFallback();
       if (cancel) throw new Error("Blueprint worker is busy");
       try {
         worker ??= spawn();
       } catch {
         unavailable = true;
-        return fallback(graph);
+        return runFallback();
       }
       const port = worker;
       return new Promise<EvaluationResult>((resolve, reject) => {
@@ -45,7 +47,7 @@ export function workerBackend(
           clear();
           close();
           unavailable = true;
-          resolve(fallback(graph));
+          resolve(runFallback());
         }
         cancel = () => {
           clear();
@@ -54,7 +56,12 @@ export function workerBackend(
         let replayed=false;
         port.onmessage = ({ data }: MessageEvent<EvaluationReply>) => {
           if(data&&"error" in data){
-            publication.reset();clear();reject(new Error(data.error));return;
+            if(!output)publication.reset();clear();reject(new Error(data.error));return;
+          }
+          if(output){
+            // A focused draft is a separate receipt, never the full graph delta basis.
+            if(data&&"result" in data){clear();resolve(data.result);return;}
+            retry();return;
           }
           let result:EvaluationResult|undefined;
           try {result=publication.accept(data);} catch {publication.reset();}
@@ -68,7 +75,7 @@ export function workerBackend(
         port.onerror = retry;
         port.onmessageerror = retry;
         try {
-          port.postMessage(graph);
+          port.postMessage(output?{graph,output}:graph);
         } catch {
           retry();
         }

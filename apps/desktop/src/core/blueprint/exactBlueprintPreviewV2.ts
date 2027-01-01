@@ -38,6 +38,7 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
   isExplicitSink:(kind:string)=>boolean=()=>true,
   declaredVisualPorts?:(kind:string)=>readonly string[],
   supportedVisualPorts?:(kind:string)=>readonly string[],
+  focus?:Readonly<{node:string;port:string}>,
 ):Outcome<Request<G>>{
   if(!Number.isFinite(chordTolerance)||chordTolerance<=0)return fail("invalidTolerance","Invalid Blueprint preview tolerance.");
   const nodes=new Map(graph.nodes.map(node=>[node.id,node]));
@@ -75,12 +76,14 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
         &&supportedVisualPorts?.(node.kind).includes(port);
       if(!isTerminal(address)&&!selectionVisual)continue;
       if(node.preview===false){hasHiddenOutput=true;continue;}
+      if(focus&&(node.id!==focus.node||port!==focus.port))continue;
       if(outputs.length===MAX_EXACT_BLUEPRINT_BODIES)return fail("outputLimit","Exact Blueprint preview exceeds native body capacity.");
       // Ephemeral request-correlation ID; never use it as an authoring ID.
       outputs.push(Object.freeze({node:node.id,port,body:"blueprint-preview:"+(outputs.length+1)}));
     }
   }
   if(!outputs.length){
+    if(focus)return fail("noExactOutputs","The selected Blueprint output is no longer present.");
     // Only use the full visual-pin catalogue to distinguish silence on
     // purpose from a visible terminal which has no native body port.
     const visibleTerminal=declaredVisualPorts&&(

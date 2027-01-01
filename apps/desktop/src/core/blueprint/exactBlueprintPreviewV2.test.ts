@@ -240,3 +240,17 @@ it("selects the exact diagrid BrepList aliases once and does not also expose its
     ready:[{node:"diagrid",port:"frames_brep",memberCount:496},{node:"diagrid",port:"glass_brep",memberCount:221}],
   }});
 });
+
+it("plans a single focused draft before the full visible-output capacity check",()=>{
+  const count=32768;
+  const nodes=Array.from({length:count},(_,i)=>({id:"box"+i,kind:"box"}));
+  const original={nodes,wires:[]};
+  expect(prepare(original,declared,.001)).toMatchObject({ok:true});
+  const draft={nodes:[...nodes,{id:"draft",kind:"box"}],wires:[]};
+  expect(prepare(draft,declared,.001)).toMatchObject({ok:false,error:{code:"outputLimit"}});
+  const selected=prepare(draft,declared,.001,undefined,undefined,undefined,{node:"draft",port:"geometry"});
+  expect(selected).toMatchObject({ok:true,value:{outputs:[{node:"draft",port:"geometry",body:"blueprint-preview:1"}]}});
+  if(!selected.ok)throw Error("not planned");
+  expect(selected.value.graph).toBe(draft);
+  expect(prepare(draft,declared,.001,undefined,undefined,undefined,{node:"missing",port:"geometry"}).ok).toBe(false);
+});

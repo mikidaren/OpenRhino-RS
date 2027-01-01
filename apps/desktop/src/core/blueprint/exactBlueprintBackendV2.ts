@@ -75,14 +75,14 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
       throw Error("Invalid Rust Blueprint catalogue pins.");
     return new Map<string,string[]>(rows);
   };
-  const evaluate=async (graph:BlueprintGraph):Promise<EvaluationResult>=>{
+  const evaluate=async (graph:BlueprintGraph,output?:import("./evaluationRuntime").BlueprintEvaluationOutput):Promise<EvaluationResult>=>{
     const start=performance.now();
-    if(graph.nodes.length===0){reuse?.reset();return blank(start,[],true);}
+    if(graph.nodes.length===0){if(!output)reuse?.reset();return blank(start,[],true);}
     try{
       const map=await(catalogue??=readCatalogue().catch(e=>{catalogue=undefined;throw e;}));
       const bodyPorts=(kind:string)=>map.get(kind)??[];
-      const planned=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,undefined,supportedBlueprintVisualPorts);
-      if(!planned.ok){reuse?.reset();return blank(start,[{severity:"error",message:planned.error.message}]);}
+      const planned=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,undefined,supportedBlueprintVisualPorts,output);
+      if(!planned.ok){if(!output)reuse?.reset();return blank(start,[{severity:"error",message:planned.error.message}]);}
       const request=planned.value;
       if(!request.outputs.length){
         reuse?.reset();
@@ -110,8 +110,8 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
       const failedPins:Array<Readonly<{node:string;port:string;status:"failed"}>>=[];
       const chunks=Array.from({length:Math.ceil(request.outputs.length/nativePreviewBatchSize)},(_,index)=>
         request.outputs.slice(index*nativePreviewBatchSize,(index+1)*nativePreviewBatchSize));
-      const pending=chunks.length>1?reuse?.begin(graph,chunks,request.chordTolerance):undefined;
-      if(!pending)reuse?.reset();
+      const pending=!output&&chunks.length>1?reuse?.begin(graph,chunks,request.chordTolerance):undefined;
+      if(!pending&&!output)reuse?.reset();
       const receipts:ExactBlueprintPreviewResultV2<Projected>[]=[];
       let positions=0,receiptWeight=0;
       for(const [index,outputs] of chunks.entries()){
@@ -206,7 +206,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){
-      reuse?.reset();
+      if(!output)reuse?.reset();
       return blank(start,[{severity:"error",message:error instanceof Error?error.message:"Exact Rust Blueprint evaluation unavailable."}]);
     }
   };

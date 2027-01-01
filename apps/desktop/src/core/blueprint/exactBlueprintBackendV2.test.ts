@@ -297,3 +297,34 @@ it("reuses only validated worker chunks unaffected by live smaller-branch edits,
   await warm({...make(4),name:revised.name});
   expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
 });
+
+it("evaluates the selected exact output without projecting unrelated terminal bodies",async()=>{
+  const both:BlueprintGraph={...graph,nodes:[...graph.nodes,{id:"other",kind:"solid.box",position:[220,0],params:{}}]};
+  const evaluate=vi.fn(async(input:string)=>{
+    const q=JSON.parse(input);expect(q.graph).toEqual(both);
+    expect(q.outputs.map(({node,port}:any)=>[node,port])).toEqual([["other","geometry"]]);
+    return JSON.stringify({ok:true,views:[{entityId:q.outputs[0].body,display:{kind:"body",status:"ready",positions:[[0,0,0],[1,0,0],[0,1,0]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],edges:[],triangleFaceIds:["face"],edgeSegmentIds:[],placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}}}}]});
+  });
+  const preview=createExactBlueprintEvaluatorV2({catalog:async()=>JSON.stringify({"solid.box":["geometry"]}),evaluate});
+  expect((await preview(both,{node:"other",port:"geometry"})).exactBlueprint?.pins).toEqual([{node:"other",port:"geometry",status:"ready"}]);
+  expect(evaluate).toHaveBeenCalledOnce();
+
+});
+
+it("keeps ordinary worker batch reuse independent of focused draft success and failure",async()=>{
+  const input=boxes(65), requests:Request[]=[];
+  const warm=createExactBlueprintEvaluatorV2({catalog:catalogue,evaluate:async raw=>{
+    const b:Request=JSON.parse(raw);requests.push(b);return displayReply(b);
+  }},{reuseWorkerBatches:true});
+  const ordinary=await warm(input);
+  expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
+  const draft={...input,nodes:[...input.nodes,{id:"draft",kind:"solid.box",position:[0,0] as [number,number],params:{}}]};
+  expect((await warm(draft,{node:"draft",port:"geometry"})).exactBlueprint?.pins)
+    .toEqual([{node:"draft",port:"geometry",status:"ready"}]);
+  expect(requests.splice(0).map(b=>b.outputs.map(p=>p.node))).toEqual([["draft"]]);
+  expect((await warm(draft,{node:"missing",port:"geometry"})).diagnostics).toHaveLength(1);
+  expect(requests).toHaveLength(0);
+  const resumed=await warm(input);
+  expect(requests).toHaveLength(0);
+  for(let i=0;i<65;i++)expect(resumed.meshes[i]).toBe(ordinary.meshes[i]);
+});
