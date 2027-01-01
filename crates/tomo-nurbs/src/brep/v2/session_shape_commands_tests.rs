@@ -595,3 +595,51 @@ fn wavea_shape_existing_world_and_local_edit_routes_remain_exact_when_cold_repla
     }
     step_exchange(&mut cold, &b);
 }
+
+#[test]
+fn straight_sweep_of_closed_profile_keeps_exact_open_rims_and_history() {
+    let origin = p(2., 3., 5.);
+    let delta = p(0., 0., -2.);
+    let basis = Plane { origin, ..Plane::xy() };
+    let rectangle = NurbsCurve::new(
+        1,
+        vec![0., 0., 1., 2., 3., 4., 4.],
+        [p(0., 0., 0.), p(2., 0., 0.), p(2., 3., 0.), p(0., 3., 0.), p(0., 0., 0.)]
+            .into_iter().map(|point| ControlPoint::new(origin + point, 1.)).collect(),
+        true,
+    ).unwrap();
+    let circle = NurbsCurve::circle_on_plane(basis, 2.).unwrap();
+    let ellipse = crate::nurbs_ellipse(basis, 2., 1.).unwrap();
+    let mut s = KernelSessionV2::new("closed-section-sweep").unwrap();
+    for (name, profile) in [("rectangle", rectangle), ("circle", circle), ("ellipse", ellipse)] {
+        let r = execute_wire(&mut s, KernelCommandV2::Sweep1 {
+            id: key(name),
+            placement: frame(),
+            rail: line(p(2., 4., 8.), p(2., 4., 8.) + delta),
+            profile: Curve3D::NurbsCurve { curve: profile.clone() },
+        });
+        let b = check_created(&s, name, r);
+        assert_eq!(b.faces.len(), 4);
+        assert_eq!(b.edges.len(), 12);
+        assert_eq!(b.coedges.iter().filter(|c| c.twin.is_none()).count(), 8);
+        assert_eq!(b.coedges.iter().filter(|c| c.twin.is_some()).count(), 8);
+        for face in &b.faces {
+            let Surface3D::NurbsSurface { surface } = &face.surface else {
+                panic!("side is not an exact NURBS surface");
+            };
+            let u = 0.37 * face.domain.u.min + 0.63 * face.domain.u.max;
+            near(surface.evaluate(u, 0.), profile.evaluate(u));
+            near(surface.evaluate(u, 0.4), profile.evaluate(u) + delta * 0.4);
+            near(surface.evaluate(u, 1.), profile.evaluate(u) + delta);
+        }
+        assert!(measure(&b).is_err());
+        s.execute(KernelCommandV2::Undo {}).unwrap();
+        assert!(s.body(&eid(name)).is_err());
+        let checkpoint = s.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("cold-closed-section", &checkpoint).unwrap();
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.body(&eid(name)).unwrap(), &b);
+        s.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(s.body(&eid(name)).unwrap(), &b);
+    }
+}
