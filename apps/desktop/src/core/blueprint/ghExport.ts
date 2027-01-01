@@ -1,3 +1,4 @@
+import { readStockAreaArchive, stockAreaArchiveXml, stockAreaWireState } from "./ghStockAreaArchive";
 import { readStockExpressionArchive, stockExpressionArchiveXml } from "./ghStockExpressionArchive";
 import { foldStockRotate3D, readStockRotate3DArchive, stockRotate3DXml, rotate3dEdits, rotate3dWireState, STOCK_ROTATE3D_EXPORT } from "./ghStockRotate3DArchive";
 import { readStockDeconstructPoint, stockDeconstructPointXml, deconstructPointSourceState } from "./ghStockDeconstructPoint";
@@ -1044,6 +1045,9 @@ export function exportBlueprintToGhx(
   }));
   const deconstructGuid = (id:string, pin:string, direction:"in"|"out") =>
     deterministicGuid(`stock-deconstruct-point:${id}:${direction}:${pin}`);
+  const areas = new Map(graph.nodes.filter(n => n.kind === "gh.unmapped" && n.params.gh_stock_area_original)
+    .map(n => [n.id, readStockAreaArchive(n.params.gh_stock_area_original)]));
+  const areaGuid = (id:string, pin:string, dir:"in"|"out") => deterministicGuid(`stock-area:${id}:${dir}:${pin}`);
   const expressionInputs=new Map<string,Wire[]>();
   for(const w of graph.wires)if(nodeById.get(w.to_node)?.params.gh_expression_original){
     const rows=expressionInputs.get(w.to_node)??[];rows.push(w);expressionInputs.set(w.to_node,rows);
@@ -1062,6 +1066,8 @@ export function exportBlueprintToGhx(
   // must not turn their one socket into independently named outputs.
   const rotateOpaqueSockets=new Set(graph.wires.filter(w=>rotations.get(w.to_node)&&kinds.get(w.from_node)==="gh.unmapped")
     .map(w=>`${w.from_node}\0${w.from_pin}`));
+  const areaOpaqueSockets = new Set(graph.wires.filter(w => areas.get(w.to_node) && kinds.get(w.from_node) === "gh.unmapped")
+    .map(w => `${w.from_node}\0${w.from_pin}`));
   const rotateGuid=(id:string,pin:string,dir:"in"|"out")=>deterministicGuid(`stock-rotate3d:${id}:${dir}:${pin}`);
   const negativeInputs = new Map<string, Wire[]>(), negativeOutputs = new Map<string, Wire[]>();
   for (const wire of graph.wires) {
@@ -1080,6 +1086,7 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
+    if (areas.get(wire.from_node)) return areaGuid(wire.from_node,wire.from_pin,"out");
     if (expressions.get(wire.from_node)) return expressionGuid(wire.from_node,wire.from_pin,"out");
     if (rotations.get(wire.from_node)) return rotateGuid(wire.from_node,wire.from_pin,"out");
     if (deconstructs.has(wire.from_node)) return deconstructGuid(wire.from_node,wire.from_pin,"out");
@@ -1104,10 +1111,21 @@ export function exportBlueprintToGhx(
     if (ports?.outputs.some(port => port[0] === wire.from_pin))
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
     const opaqueSocket=`${wire.from_node}\0${wire.from_pin}`;
-    return rotateOpaqueSockets.has(opaqueSocket)
-      ? deterministicGuid(`rotate3d-shared-existing-source:${opaqueSocket}`) : paramGuid(wire.id,"out");
+    if (rotateOpaqueSockets.has(opaqueSocket))
+      return deterministicGuid(`rotate3d-shared-existing-source:${opaqueSocket}`);
+    if (areaOpaqueSockets.has(opaqueSocket))
+      return deterministicGuid(`area-shared-existing-source:${opaqueSocket}`);
+    return paramGuid(wire.id,"out");
   };
   const nodeChunks = graph.nodes.map((node, index) => {
+    const area = areas.get(node.id);
+    if (area) {
+      const inputs = graph.wires.filter(w => w.to_node === node.id);
+      const missing = node.params.gh_stock_area_missing;
+      return stockAreaArchiveXml(area,index,deterministicGuid(`node:${node.id}`),node.position,
+        (pin,dir) => areaGuid(node.id,pin,dir), pin => inputs.filter(w => w.to_pin === pin).map(sourceGuid),
+        missing?.kind === "String" && missing.value === stockAreaWireState(inputs.filter(w => w.to_pin === "geometry")));
+    }
     const expression=expressions.get(node.id);
     if(expression){
       const inputs=expressionInputs.get(node.id)??[];
