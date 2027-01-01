@@ -740,9 +740,11 @@ pub fn nurbs_crv_2view(
 /// positions exactly, with first derivatives scaled by
 /// `bulge0` / `bulge1` (`C'(0) = bulge0 * c0'(end)`,
 /// `C'(1) = bulge1 * c1'(start)`); the quintic additionally
-/// matches the second derivatives (`C''(0) = c0''(end)`,
-/// `C''(1) = c1''(start)`). The bulges must be positive and
-/// finite.
+/// matches the second derivatives of the locally reparameterized
+/// source curves: `C''(0) = bulge0² * c0''(end)`,
+/// `C''(1) = bulge1² * c1''(start)`. This preserves the geometric
+/// curvature vector even when the parameter speed changes. The
+/// bulges must be positive and finite.
 ///
 /// For a Bezier curve `C'(0) = p (P1 - P0)`,
 /// `C'(1) = p (P_p - P_{p-1})`, `C''(0) = p (p - 1) (P2 - 2 P1 +
@@ -786,13 +788,15 @@ pub fn nurbs_blend_curves(
     }
     let s0 = c0.second_derivative(c0_hi);
     let s1 = c1.second_derivative(c1_lo);
-    // P1/P4 from the (scaled) first derivatives; P2/P3 from the
-    // second derivatives: P2 = S0/20 - P0 + 2 P1,
-    // P3 = S1/20 - P5 + 2 P4.
+    // Chain rule for a local parameter rate b: first derivatives
+    // scale by b, second derivatives by b². Without the square, the
+    // geometric curvature vector changes by 1/b² despite matching
+    // endpoint and tangent direction. Preserve the existing G1 speed
+    // controls and default-bulge control points.
     let p1 = start + d0.scale(bulge0 / 5.0);
-    let p2 = start.scale(-1.0) + p1.scale(2.0) + s0.scale(1.0 / 20.0);
+    let p2 = start.scale(-1.0) + p1.scale(2.0) + s0.scale(bulge0).scale(bulge0 / 20.0);
     let p4 = end - d1.scale(bulge1 / 5.0);
-    let p3 = end.scale(-1.0) + p4.scale(2.0) + s1.scale(1.0 / 20.0);
+    let p3 = end.scale(-1.0) + p4.scale(2.0) + s1.scale(bulge1).scale(bulge1 / 20.0);
     let cps = vec![
         ControlPoint::unweighted(start),
         ControlPoint::unweighted(p1),
@@ -1640,14 +1644,14 @@ mod tests {
             1e-9,
         );
 
-        // Bulges scale only the first derivatives; the matched
-        // second derivatives are unchanged.
+        // Changing first-derivative speed requires squared scaling
+        // of the second derivative for geometric G2.
         let scaled = nurbs_blend_curves(&c0, &c1, true, 0.5, 2.0).unwrap();
         assert_eq!(scaled.degree, 5);
         vec_approx(scaled.derivative(0.0), Vec3::new(3.0, 0.0, 0.0), 1e-12);
         vec_approx(scaled.derivative(1.0), Vec3::new(0.0, 12.0, 0.0), 1e-12);
-        vec_approx(scaled.second_derivative(0.0), Vec3::new(0.0, -12.0, 0.0), 1e-9);
-        vec_approx(scaled.second_derivative(1.0), Vec3::new(12.0, 0.0, 0.0), 1e-9);
+        vec_approx(scaled.second_derivative(0.0), Vec3::new(0.0, -3.0, 0.0), 1e-9);
+        vec_approx(scaled.second_derivative(1.0), Vec3::new(48.0, 0.0, 0.0), 1e-9);
         vec_approx(scaled.evaluate(0.0), Vec3::new(6.0, 2.0, 0.0), 1e-12);
         vec_approx(scaled.evaluate(1.0), Vec3::new(6.0, 2.0, 0.0), 1e-12);
     }
