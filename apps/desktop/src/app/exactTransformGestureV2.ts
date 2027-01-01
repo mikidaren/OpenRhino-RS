@@ -13,7 +13,8 @@ import {explicitOptions,numeric,triple} from "./exactTypedEditV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactMoveFrameV2} from "./exactTwoPointMoveV2";
 
-import {exactSubGripFrameV2} from "./exactSubGripFrameV2";
+import {exactSubGripFrameV2,exactSubObjectGumballFrameV2} from "./exactSubGripFrameV2";
+import {exactSelectedComponentsV2} from "./exactSubobjectSetV2";
 import {exactMmMoveCommand,hasMmSuffix,moveMmGesture,type ExactMoveMm} from "./exactMoveMillimetresV2";
 
 type Axis="x"|"y"|"z";
@@ -29,40 +30,60 @@ type BatchTransform =
   | {kind:"mirror";world_axis:Axis;world_coordinate:number}
   | {kind:"mirror_plane";world_origin:Vec3;world_normal:Vec3};
 export type SubobjectTargetV2={kind:"face";body:string;face:string}|{kind:"edge";body:string;edge:string}|{kind:"vertex";body:string;vertex:string};
-export type ExactSubobjectSelectionV2={pick:import("./kernelReadProjectionV2").KernelDisplayPickV2;center:CPlanePt;target:SubobjectTargetV2;layer?:string;objectId?:string};
+export type ExactSubobjectSelectionV2={pick:import("./kernelReadProjectionV2").KernelDisplayPickV2;center:CPlanePt;target:SubobjectTargetV2;layer?:string;objectId?:string;
+  components?:readonly {pick:import("./kernelReadProjectionV2").KernelDisplayPickV2;target:SubobjectTargetV2}[]};
 export type ExactTransformCommandV2=ExactMoveMm
   | {type:"transform_batch";targets:readonly ExactBatchTargetV2[];transform:BatchTransform}
   | {type:"copy_batch";copies:readonly {source:ExactBatchTargetV2;destination:ExactBatchDestinationV2}[];transform:BatchTransform}
   | {type:"array_batch";targets:readonly ExactBatchTargetV2[];pattern:{kind:"translations";world_displacements:Vec3[]};outputs:readonly ExactBatchDestinationV2[]}
   | {type:"extract_subobject";source:SubobjectTargetV2;output_id:string;world_displacement:Vec3;layer?:string;object_id?:string}
   | {type:"copy_transform_subobject";source:SubobjectTargetV2;output_id:string;transform:BatchTransform;layer?:string;object_id?:string}
-  | {type:"transform_subobject";target:SubobjectTargetV2;transform:BatchTransform};
+  | {type:"transform_subobject";target:SubobjectTargetV2;transform:BatchTransform}
+  | {type:"transform_subobjects";targets:readonly SubobjectTargetV2[];transform:BatchTransform};
 export function resolveExactSubobjectSelectionV2(
   snapshot:ReturnType<ReturnType<typeof import("./exactInteractionSelectionV2").createExactInteractionSelectionV2>["get"]>,
   binding:ReturnType<typeof import("./kernelViewportV2").bindKernelViewportV2>&{owns?:(pick:ExactSubobjectSelectionV2["pick"])=>boolean},
 ):ExactSubobjectSelectionV2|undefined{
-  const body=snapshot.body;
-  if(snapshot.view!==binding.view||body?.intent!=="subObject")return;
-  const pick=body.pick,cache=binding.view.caches.find(c=>c.bodyId===pick.bodyId);
-  if(!cache)return;
-  const validFace=pick.kind==="face"&&!!binding.faceEditSelection([pick]);
-  const validEdge=pick.kind==="edge"&&!binding.ownsBody(pick)&&
-    pick.documentId===binding.view.documentId&&pick.revision===binding.view.revision&&
-    cache.edgeSegmentIds.includes(pick.id);
-  const validVertex=pick.kind==="vertex"&&binding.owns?.(pick)===true;
-  if(!validFace&&!validEdge&&!validVertex)return;
-  const target:SubobjectTargetV2=pick.kind==="face"
-    ?{kind:"face",body:pick.bodyId,face:pick.id}
-    :pick.kind==="vertex"?{kind:"vertex",body:pick.bodyId,vertex:pick.id}:{kind:"edge",body:pick.bodyId,edge:pick.id};
-  const grip=exactSubGripFrameV2(cache,pick);
-  if(validVertex&&!grip)return; // A native vertex has its own precise displayed world position.
-  const center:CPlanePt=grip?.center??[cache.placement.origin.x,cache.placement.origin.y,cache.placement.origin.z];
+  if(snapshot.view!==binding.view||snapshot.body?.intent==="body"||snapshot.curve||
+    snapshot.group?.bodies.length||snapshot.group?.curves.length||snapshot.group?.points?.length||
+    snapshot.drawingOccurrences?.length||binding.view.documentGraph?.status==="unavailable")return;
+  const picks=exactSelectedComponentsV2(snapshot);
+  if(!picks.length)return;
   const graph=binding.view.documentGraph;
+  const components=[] as NonNullable<ExactSubobjectSelectionV2["components"]>[number][];
+  const caches=new Map(binding.view.caches.map(c=>[c.bodyId,c]));
+  for(const pick of picks){
+    const cache=caches.get(pick.bodyId);
+    if(!cache||pick.documentId!==binding.view.documentId||pick.revision!==binding.view.revision||
+       binding.ownsBody(pick)||binding.owns?.(pick)!==true)return;
+    if(graph?.status==="ready"){
+      const object=graph.objects.find(o=>o.entityId===pick.bodyId);
+      if(object){
+        const layer=graph.layers.find(l=>l.id===object.layer);
+        if(object.mode==="hidden"||object.mode==="locked"||layer?.visible===false||layer?.locked===true)return;
+      }
+    }
+    const validFace=pick.kind==="face"&&!!binding.faceEditSelection([pick]);
+    const validEdge=pick.kind==="edge"&&cache.edgeSegmentIds.includes(pick.id);
+    const validVertex=pick.kind==="vertex"&&!!cache.topologyVertices?.some(v=>v.id===pick.id);
+    if(!validFace&&!validEdge&&!validVertex)return;
+    const target:SubobjectTargetV2=pick.kind==="face"?{kind:"face",body:pick.bodyId,face:pick.id}:
+      pick.kind==="vertex"?{kind:"vertex",body:pick.bodyId,vertex:pick.id}:{kind:"edge",body:pick.bodyId,edge:pick.id};
+    components.push({pick,target});
+  }
+  const {pick,target}=components[components.length-1]!,cache=caches.get(pick.bodyId)!;
+  const frame=components.length>1?exactSubObjectGumballFrameV2(binding.view.caches,picks):exactSubGripFrameV2(cache,pick);
+  if((components.length>1||pick.kind==="vertex")&&!frame)return;
+  const center:CPlanePt=frame?.center??[cache.placement.origin.x,cache.placement.origin.y,cache.placement.origin.z];
   const layer=graph?.status==="ready"?(graph.objects.find(o=>o.entityId===pick.bodyId)?.layer??graph.layers.find(l=>l.visible&&!l.locked)?.id):undefined;
   const objectId=layer?crypto.randomUUID():undefined;
-  return {pick,center,target,layer,objectId};
+  return {pick,center,target,layer,objectId,...components.length>1?{components}: {}};
 }
-export function exactSubobjectTransformCommandV2(sub:ExactSubobjectSelectionV2,transform:BatchTransform,copy:boolean):ExactTransformCommandV2{
+export function exactSubobjectTransformCommandV2(sub:ExactSubobjectSelectionV2,transform:BatchTransform,copy:boolean):ExactTransformCommandV2|undefined{
+  if(sub.components?.length){
+    if(copy)return;
+    return {type:"transform_subobjects",targets:sub.components.map(c=>c.target),transform};
+  }
   if(copy){
     const output={source:sub.target,output_id:`${sub.pick.kind==="face"?"sheet":sub.pick.kind==="vertex"?"pt":"crv"}_${crypto.randomUUID().slice(0,8)}`,
       ...(sub.layer&&sub.objectId?{layer:sub.layer,object_id:sub.objectId}:{})};
@@ -337,7 +358,8 @@ export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
   function valid(state:NonNullable<typeof active>) {
     const now=ports().read(),before=state.current;
     return sameExactTransformFrameV2(before.frame,now?.frame)&&now?.binding.view===before.binding.view&&
-      now.selection===before.selection&&now.units===before.units&&ports().readSession()===state.session;
+      now.selection===before.selection&&now.units===before.units&&ports().readSession()===state.session&&
+      (!state.subobject||!!resolveExactSubobjectSelectionV2(now.selection,now.binding));
   }
   async function submit(state:NonNullable<typeof active>,run:()=>ReturnType<ExactMoveToolPortsV2["execute"]>){
     if(state.pending||!valid(state))return;
@@ -367,6 +389,7 @@ export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
     return submit(state,()=>{
       if(state.subobject){
         const lease={documentId,revision}, command=exactSubobjectTransformCommandV2(state.subobject,transform,copy);
+        if(!command)return Promise.resolve({kind:"rejected",code:"multiSubobjectCopyUnsupported",message:"Copying multiple sub-objects requires a native multi-output extraction; no geometry changed."});
         if(!ports().alignPreview)return ports().execute(lease,command);
         const current=()=>active===state&&valid(state);
         previewing=state;
@@ -437,7 +460,7 @@ export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
   return {
     start(name:string,ghost:TriMeshData,current:Current,targets:ExactBatchSelectionV2|undefined,options:InteractiveSessionState["options"],subobject?:ExactSubobjectSelectionV2){
       const frame=current.frame;
-      const ids=targets?targets.targets.map(t=>t.id):subobject?[subobject.pick.id]:[];
+      const ids=targets?targets.targets.map(t=>t.id):subobject?.components?subobject.components.map(c=>c.pick.id):subobject?[subobject.pick.id]:[];
       const session={
         ...startInteractiveSession(name,options,ids),exactGhostMesh:ghost,
         ...(name==="Scale"&&viewportInteractionProfile()==="sketchup"?{scaleLengthMode:"factor" as const}:{}),

@@ -29,6 +29,7 @@ type ArmPrimitive = Parameters<typeof runExactAppPrimitiveV2>[0]["arm"];
 type Ports = Pick<Workbench, "exactV2" | "viewV2" | "exactPicks" | "primitiveGate" | "paintBoxPreview"> & {
   documentStore: Pick<DocumentStore<unknown>, "session" | "revision" | "subscribe" | "getKernelReadProjectionV2">;
   armExactSelectionRetention?:Workbench["armExactSelectionRetention"];
+  subobjectAllowed?(bodyId:string):boolean;
   exactEligible(): boolean;
   log: ExactLineToolPortsV2["report"];
   units: MeasurementUnit;
@@ -225,7 +226,14 @@ export function useExactPointToolsV2(ports: Ports) {
   const readFrame=()=>frameForView(true);
   const readTransform=(getFrame:()=>ReturnType<typeof frameForTransform>)=>{
     const frame=getFrame(),selection=ports.exactPicks.get();
-    return frame&&ports.viewV2?{frame,selection,binding:ports.viewV2,units:ports.readUnits()}:undefined;
+    const binding=ports.viewV2;
+    if(!frame||!binding)return;
+    // Current host visibility can change without a native model revision.
+    // Keep every original pick in the snapshot; reject the complete component
+    // command if any member is no longer available, never promote the root.
+    const editable=ports.subobjectAllowed?{...binding,owns:(pick:Parameters<typeof binding.owns>[0])=>
+      binding.owns(pick)&&live.current.subobjectAllowed?.(pick.bodyId)!==false}:binding;
+    return {frame,selection,binding:editable,units:ports.readUnits()};
   };
   const point = {readSession:ports.readSession, setSession:ports.setSession, observe, report:ports.log};
   const execute: ExactLineToolPortsV2["execute"] = (lease, command,creation,instance) => {
@@ -259,7 +267,7 @@ export function useExactPointToolsV2(ports: Ports) {
     async execute(lease,command){
       const owner=ports.exactV2.active();
       if(!owner)return {kind:"rejected",code:"ownerUnavailable"};
-      const retire=command.type==="transform_subobject"||command.type==="extract_subobject"||command.type==="copy_transform_subobject"
+      const retire=command.type==="transform_subobject"||command.type==="transform_subobjects"||command.type==="extract_subobject"||command.type==="copy_transform_subobject"
         ?ports.armExactSelectionRetention?.(ports.exactPicks.get()):undefined;
       try {
         const result=await owner.controller.execute(lease,command);

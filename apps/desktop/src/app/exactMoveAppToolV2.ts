@@ -7,7 +7,7 @@ import {explicitMoveDelta} from "./exactMoveMillimetresV2";
 import {explicitOptions} from "./exactTypedEditV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {startInteractiveSession} from "../rhino/interactive";
-import {exactSelectionTransformGhostV2,exactSubobjectTransformGhostV2,transformGhostCenter} from "./exactTransformGhostV2";
+import {exactSelectionTransformGhostV2,exactSubobjectTransformGhostV2,exactSubobjectsTransformGhostV2,transformGhostCenter} from "./exactTransformGhostV2";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {useEffect,useMemo,useRef} from "react";
 import type {MeasurementUnit} from "../core/measurement";
@@ -72,7 +72,7 @@ export function createExactMoveAppToolV2(ports:()=>ExactAlignAppPortsV2){
           ?exactBatchTransformCommandV2(selection,current.binding.view,prepared.transform,prepared.copy)
           :subobject&&exactSubobjectTransformCommandV2(subobject,prepared.transform,prepared.copy);
       }
-      if(!command){host.report("info",name+": native destination budget exceeded.");return;}
+      if(!command){host.report("info",subobject?.components?.length?name+": multiple sub-object copy is not supported. No geometry changed.":name+": native destination budget exceeded.");return;}
       const {documentId,revision}=current.frame,lease={documentId,revision};
       clearExplicit();
       let ticket:typeof pendingExplicit;
@@ -81,7 +81,8 @@ export function createExactMoveAppToolV2(ports:()=>ExactAlignAppPortsV2){
           const p=ports(),now=p.readExplicit?.()??p.read();
           return pendingExplicit===next&&!p.readSession()&&now?.selection===current.selection&&
             now.frame.owner===current.frame.owner&&now.frame.documentId===documentId&&now.frame.revision===revision&&
-            now.frame.viewportGeneration===current.frame.viewportGeneration;
+            now.frame.viewportGeneration===current.frame.viewportGeneration&&
+            (!subobject||!!resolveExactSubobjectSelectionV2(now.selection,now.binding));
         }};
         ticket=pendingExplicit=next;
         // Complete text is already confirmation. Give its native result the
@@ -135,15 +136,18 @@ export function createExactMoveAppToolV2(ports:()=>ExactAlignAppPortsV2){
       }
       const subobject=current&&resolveExactSubobjectSelectionV2(current.selection,current.binding);
       if(current&&subobject){
+        if(name==="Copy"&&subobject.components?.length){host.report("info","Copy: multiple sub-object extraction is not supported. No geometry changed.");return;}
         const cache=current.binding.view.caches.find(c=>c.bodyId===subobject.pick.bodyId);
-        transform.start(name,exactSubobjectTransformGhostV2(cache,subobject.pick,subobject.center),current,undefined,options,subobject);
+        const ghost=subobject.components?exactSubobjectsTransformGhostV2(current.binding.view,subobject.components.map(c=>c.pick),subobject.center):
+          exactSubobjectTransformGhostV2(cache,subobject.pick,subobject.center);
+        transform.start(name,ghost,current,undefined,options,subobject);
         return;
       }
       const frame=host.readFrame?.();
       if(!frame){host.report("info",name+": switch to a model viewport to transform objects.");return;}
       const hasSub=!!(current?.selection.subObjects?.length||current?.selection.body?.intent==="subObject");
       const prompt=hasSub
-        ? name+": select whole objects (bodies, surfaces, curves, or points; press Esc to clear sub-object selection), then press Enter."
+        ? name+": current sub-object selection cannot be transformed. Reselect editable components, or press Esc and select whole objects."
         : name+": select objects (bodies, surfaces, curves, or points), then press Enter.";
       const session={...startInteractiveSession(name,options,[]),canFinishWithEnter:true,
         exactTransformPostSelect:waitingCurrent,prompt};

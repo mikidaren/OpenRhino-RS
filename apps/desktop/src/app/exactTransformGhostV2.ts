@@ -146,3 +146,32 @@ export function transformGhostCenter(ghost:TriMeshData|undefined):P|undefined {
   }) as P;
   return center.every(Number.isFinite)?center:undefined;
 }
+
+/** Detached display-only references for a multi-component gesture. Native
+ * deformation/validation is still a single transform_subobjects command. */
+export function exactSubobjectsTransformGhostV2(view:KernelReadProjectionV2,
+  picks:readonly {kind:string;id:string;bodyId:string}[],center:P):TriMeshData {
+  const ghost:TriMeshData={id:"interactive-exact-components",name:"Exact component preview",layer:"Preview",color:[255,217,77],positions:[],normals:[],indices:[],edges:[]};
+  const byId=new Map(view.caches.map(c=>[c.bodyId,c]));
+  const markers:P[]=[];
+  for(const pick of picks){
+    const cache=byId.get(pick.bodyId);
+    let at=center;
+    if(cache&&pick.kind==="vertex"){
+      const v=cache.topologyVertices?.find(v=>v.id===pick.id);
+      if(v)at=worldPoint(cache.placement,v.position,true);
+    }
+    const child=exactSubobjectTransformGhostV2(cache,pick,at);
+    const offset=ghost.positions.length;
+    const points=child.previewPointCount??0;
+    for(let i=0;i<child.positions.length-points;i++){
+      ghost.positions.push(child.positions[i]!);ghost.normals.push(child.normals[i]!);
+    }
+    for(const i of child.indices)ghost.indices.push(i+offset);
+    for(const edge of child.edges)ghost.edges.push(edge);
+    for(const pt of child.positions.slice(child.positions.length-points))markers.push(pt);
+  }
+  for(const pt of markers){ghost.positions.push(pt);ghost.normals.push([0,0,0]);}
+  if(markers.length)ghost.previewPointCount=markers.length;
+  return ghost;
+}
