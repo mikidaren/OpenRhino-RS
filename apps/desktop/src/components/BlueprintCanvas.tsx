@@ -1,3 +1,5 @@
+import {massPropertiesPresentation} from "../core/blueprint/massPropertiesReport";
+import {currentMassPropertiesReports} from "../core/blueprint/massPropertiesReportPresentation";
 import { viewportInteractionProfile } from "../rhino/interactionPreference";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { GrasshopperRibbon } from "./GrasshopperRibbon";
@@ -1297,6 +1299,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   } = props;
 
   const solverReports=useMemo(()=>currentPhysicsReports(result,graph),[result,graph]);
+  const massReports=useMemo(()=>currentMassPropertiesReports(result,graph),[result,graph]);
   const previewedNodes = useMemo(() => new Set([
     ...(result?.exactBlueprint?.visuals?.map(({ node }) => node) ?? []),
     ...(result?.blueprintVisuals?.map(({ node }) => node) ?? []),
@@ -3560,7 +3563,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               : semanticSubtitle(node, spec, language);
             const report=solverReports.get(node.id);
             const physics=report&&physicsReportPresentation(report,language);
-            const capsule = physics?.text??parameterSummary(node, spec, language);
+            const mass=massReports.get(node.id);
+            const quantities=mass&&massPropertiesPresentation(mass,language);
+            const capsule = physics?.text??quantities?.text??parameterSummary(node, spec, language);
             const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
               ? "upstream"
               : dataFlowHighlight.downstreamNodeIds.has(node.id)
@@ -3647,7 +3652,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </div>
                 <div
                   className="bp-node__capsule"
-                  title={physics?.title??capsule}
+                  data-bp-mass-report={quantities ? "ready" : undefined}
+                  title={physics?.title??quantities?.title??capsule}
                   style={{
                     height: CAPSULE_STRIP_H,
                     margin: "2px 8px 4px",
@@ -3699,6 +3705,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                           <span className="bp-pin-label bp-pin-label--out"
                             {...pinHelpTrigger(node.kind, pin, pinConnected(connectedOutputsByNodeId, node.id, pin.id))}>
                             {blueprintPinLabel(pin, language, node.kind)}
+                            {quantities?.port(pin.id)&&<span data-bp-quantity={pin.id} title={quantities.port(pin.id)}> {quantities.port(pin.id)?.split(" · ")[0]}</span>}
                           </span>
                           {renderPin(node, pin, "Output")}
                         </div>

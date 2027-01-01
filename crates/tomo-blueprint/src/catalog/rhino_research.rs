@@ -153,9 +153,9 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![output("curves", CurveList, empty_curve_list())]),
         // ---- B-Rep mass / curvature / plane split nodes (pure) -------
         spec("math.brep_mass_props", "B-Rep Mass Properties", Math, true,
-            "Pure node reporting area, enclosed volume and centroid of a B-Rep solid or mesh (tomo_nurbs::brep_mass_properties), tessellated at 16x16 per face. Accepts an exact B-Rep or a display mesh; empty inputs fall back to a 2x2x2 box.",
-            vec![input("geometry", Geometry, empty_geometry())],
-            vec![output("area", Float, f(0.0)), output("volume", Float, f(0.0)), output("centroid", Vec3, v(0.0, 0.0, 0.0))]),
+            "Native B-Rep quantities in SI units: surface area (m²), enclosed volume (m³), world centroid (m), and mass (kg) from density (kg/m³). A sheet can report area without enclosed volume; certified intervals and unavailable quantities are never substituted with scalar zeros.",
+            vec![input("geometry", Geometry, empty_geometry()), input("density", Float, f(1.0))],
+            vec![output("volume", Float, f(0.0)), output("surface_area", Float, f(0.0)), output("area", Float, f(0.0)), output("centroid", Vec3, v(0.0, 0.0, 0.0)), output("center_of_mass", Vec3, v(0.0, 0.0, 0.0)), output("center", Vec3, v(0.0, 0.0, 0.0)), output("mass", Float, f(0.0))]),
         spec("solid.brep_split_plane", "B-Rep Split by Plane", Solid, true,
             "Pure node splitting a B-Rep solid or mesh by the plane through origin with the given normal (tomo_nurbs::brep_split_with_plane); front is the positive side of the normal and back the negative side, each capped on the plane and tessellated to geometry. Empty inputs fall back to a 2x2x2 box.",
             vec![input("geometry", Geometry, empty_geometry()), input("origin", Vec3, v(0.0, 0.0, 0.0)), input("normal", Vec3, v(0.0, 0.0, 1.0))],

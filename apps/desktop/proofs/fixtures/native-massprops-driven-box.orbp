@@ -1,0 +1,207 @@
+{
+  "version": "1.0",
+  "name": "Native quantity-driven model",
+  "description": "Native volume drives a second parametric box; density only changes mass.",
+  "nodes": [
+    {
+      "id": "height",
+      "kind": "input.float_slider",
+      "position": [
+        0,
+        50
+      ],
+      "params": {
+        "value": {
+          "kind": "Float",
+          "value": 4
+        },
+        "min": {
+          "kind": "Float",
+          "value": 2
+        },
+        "max": {
+          "kind": "Float",
+          "value": 6
+        },
+        "step": {
+          "kind": "Float",
+          "value": 1
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "density",
+      "kind": "input.float_slider",
+      "position": [
+        0,
+        300
+      ],
+      "params": {
+        "value": {
+          "kind": "Float",
+          "value": 1000
+        },
+        "min": {
+          "kind": "Float",
+          "value": 100
+        },
+        "max": {
+          "kind": "Float",
+          "value": 3000
+        },
+        "step": {
+          "kind": "Float",
+          "value": 100
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "source",
+      "kind": "solid.box",
+      "position": [
+        290,
+        50
+      ],
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 2
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 3
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 10,
+            "y": 20,
+            "z": 30
+          }
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "mass",
+      "kind": "math.brep_mass_props",
+      "position": [
+        580,
+        50
+      ],
+      "params": {
+        "density": {
+          "kind": "Float",
+          "value": 1000
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "sourceView",
+      "kind": "output.viewport",
+      "position": [
+        580,
+        480
+      ],
+      "params": {},
+      "preview": true
+    },
+    {
+      "id": "divide",
+      "kind": "math.div",
+      "position": [
+        870,
+        50
+      ],
+      "params": {
+        "b": {
+          "kind": "Float",
+          "value": 6
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "target",
+      "kind": "solid.box",
+      "position": [
+        1160,
+        50
+      ],
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 4
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 20,
+            "y": 20,
+            "z": 30
+          }
+        }
+      },
+      "preview": true
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from_node": "height",
+      "from_pin": "value",
+      "to_node": "source",
+      "to_pin": "height"
+    },
+    {
+      "id": "w2",
+      "from_node": "density",
+      "from_pin": "value",
+      "to_node": "mass",
+      "to_pin": "density"
+    },
+    {
+      "id": "w3",
+      "from_node": "source",
+      "from_pin": "geometry",
+      "to_node": "mass",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w4",
+      "from_node": "source",
+      "from_pin": "geometry",
+      "to_node": "sourceView",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w5",
+      "from_node": "mass",
+      "from_pin": "volume",
+      "to_node": "divide",
+      "to_pin": "a"
+    },
+    {
+      "id": "w6",
+      "from_node": "divide",
+      "from_pin": "result",
+      "to_node": "target",
+      "to_pin": "width"
+    }
+  ]
+}

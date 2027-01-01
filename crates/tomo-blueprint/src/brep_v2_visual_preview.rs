@@ -19,6 +19,7 @@ pub struct ExactPreviewVisual {
 }
 #[derive(Debug, Clone)]
 pub enum ExactPreviewVisualValue {
+    MassProperties(Vec<super::mass_properties::MassPropertiesRow>),
     Native(KernelEntityV2),
     Curves(Vec<KernelEntityV2>),
     Points(Vec<Vec3>),
@@ -74,6 +75,7 @@ fn point_output(kind: &str, port: &str) -> bool {
     matches!(
         (kind, port),
         ("input.vec3" | "math.make_vec3", "vec")
+            | ("math.brep_mass_props", "centroid" | "center_of_mass" | "center")
             | ("plane.closest_point", "point")
             | ("plane.deconstruct", "origin")
             | (
@@ -217,10 +219,13 @@ pub(super) fn resolve(
         return Ok(None);
     };
     let id = EntityIdV2(pin.body.0.clone());
-    let value = if let Some(value)=topology(r,pin)? {
+    let value = if n.kind=="math.brep_mass_props" && pin.port=="quantity_report" {
+        r.numeric_source_port(&pin.node,Some(&pin.port))?;
+        ExactPreviewVisualValue::MassProperties(r.mass_reports.get(&pin.node).cloned().ok_or_else(||bad(&pin.node,"native quantity report missing"))?)
+    } else if let Some(value)=topology(r,pin)? {
         value
     } else if point_output(&n.kind, &pin.port) {
-        r.numeric_source(&pin.node)?;
+        r.numeric_source_port(&pin.node,Some(&pin.port))?;
         let value = r
             .engine
             .cache

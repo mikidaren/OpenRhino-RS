@@ -19,6 +19,7 @@ export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
   switch(kind){
     case "input.vec3": case "math.make_vec3":return ["vec"];
     case "plane.closest_point":return ["point"];
+    case "math.brep_mass_props":return ["quantity_report"];
     case "plane.deconstruct":return ["origin"];
     case "physics.mesh_display":
     case "vector.display":return ["display"]; // internal receipt, not a data pin

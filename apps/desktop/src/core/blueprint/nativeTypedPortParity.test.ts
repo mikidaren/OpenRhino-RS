@@ -32,6 +32,14 @@ describe("native typed ports available in Web and Tauri",()=>{
     expect(pinsCompatibleForWire(ep("unknown.group","items","BrepList"),sink)).toBe(false);
     expect(pinsCompatibleForWire(ep("panel.diagrid_brep","frames_brep","BrepList"),ep("transform.move","geometry","Geometry"))).toBe(false);
   });
+  it("connects authored Diagrid frame and glazing lists to read-only Mass Properties without coercing other BrepLists",()=>{
+    const quantities=ep("math.brep_mass_props","geometry","Geometry");
+    for(const port of ["frames_brep","glass_brep"]){
+      expect(pinsCompatibleForWire(ep("panel.diagrid_brep",port,"BrepList"),quantities)).toBe(true);
+    }
+    expect(pinsCompatibleForWire(ep("panel.diagrid_brep","other","BrepList"),quantities)).toBe(false);
+    expect(pinsCompatibleForWire(ep("unknown.group","items","BrepList"),quantities)).toBe(false);
+  });
   it("renders type-specific, bilingual opaque native pin labels instead of inherited geometry labels",()=>{
     for(const t of ["BrepList","NurbsCurve","NurbsSurface"] as PinType[]){
       expect(blueprintPinTypeLabel(t,true)).toMatch(/\p{Script=Han}/u);
