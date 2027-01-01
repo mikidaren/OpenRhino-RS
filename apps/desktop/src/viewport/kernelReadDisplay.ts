@@ -8,7 +8,7 @@ import {renderNativeLodV2,type NativeLodViewV2,type NativeLodPairV2} from "./nat
 import {ExactCadCurveBatch} from "./exactCadCurveBatch";
 import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidentsV2";
 import {collectExactCurveHits,perspectiveLineThresholdAtDepth,type ExactCurvePickAperture} from "./exactCurvePickV2";
-import {createNativeGhostSurfaceV2,mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
+import {createNativeGhostSurfaceV2,createNativeGhostWireV2,mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
 import * as THREE from "three";
 import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import {collectExactSubMarquee} from "./exactSubMarquee";
@@ -150,6 +150,9 @@ export class KernelReadDisplay {
     if(port?.current()&&port.view===this.#frameV2)this.#controlGrips=mountExactControlGripsV2(this.group,port);
   }
   #nativeGhost?:ReturnType<typeof mountNativeBatchGhostV2>;
+  // Pin the actual default translucent preview programs to this renderer's
+  // lifetime. Scratch geometry is never mounted or uploaded.
+  #nativeGhostShaderSeed?:{surface:THREE.MeshStandardMaterial;wire:THREE.LineBasicMaterial};
   #nativeGhostSurface?:{view:KernelReadProjectionV2;lease:NativeBatchGhostV2["lease"];bodyId:string;material:THREE.MeshStandardMaterial};
   #disposeNativeGhostSurface(){
     this.#nativeGhostSurface?.material.dispose();this.#nativeGhostSurface=undefined;
@@ -206,7 +209,12 @@ export class KernelReadDisplay {
       .setAttribute("normal",new THREE.Float32BufferAttribute([],3)).setIndex([]);
     const edges=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute([],3));
     const surface=new THREE.Mesh(faces,this.#surface);surface.castShadow=true;surface.receiveShadow=true;
-    scratch.add(surface,new THREE.LineSegments(edges,this.#wire),new THREE.LineSegments(edges,this.#curve));
+    this.#nativeGhostShaderSeed??={surface:createNativeGhostSurfaceV2(),wire:createNativeGhostWireV2()};
+    const seed=this.#nativeGhostShaderSeed;
+    seed.surface.clippingPlanes=this.#wire.clippingPlanes;seed.wire.clippingPlanes=this.#wire.clippingPlanes;
+    const previewSurface=new THREE.Mesh(faces,seed.surface);previewSurface.castShadow=true;previewSurface.receiveShadow=true;
+    scratch.add(surface,new THREE.LineSegments(edges,this.#wire),new THREE.LineSegments(edges,this.#curve),
+      previewSurface,new THREE.LineSegments(edges,seed.wire));
     try{renderer.compile(scratch,camera,scene);}
     finally{faces.dispose();edges.dispose();scratch.clear();}
   }
@@ -1385,6 +1393,7 @@ export class KernelReadDisplay {
     this.pencilBatch.dispose();
     this.sync(undefined);
     this.#disposeNativeGhostSurface();
+    this.#nativeGhostShaderSeed?.surface.dispose();this.#nativeGhostShaderSeed?.wire.dispose();this.#nativeGhostShaderSeed=undefined;
     this.#bodyBatch.dispose();
     this.#curveBatch.dispose();
     this.group.removeFromParent();

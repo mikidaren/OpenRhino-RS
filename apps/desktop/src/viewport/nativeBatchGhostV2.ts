@@ -13,13 +13,17 @@ export function createNativeGhostSurfaceV2(){
     side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
 }
 
+export function createNativeGhostWireV2(){
+  return new THREE.LineBasicMaterial({color:0x8ff6ff,depthWrite:false});
+}
+
 export function mountNativeBatchGhostV2(parent:THREE.Group,ghost:NativeBatchGhostV2,planes:THREE.Plane[]|null,
   borrowedSurface?:THREE.MeshStandardMaterial){
   if(!(ghost.bodies.length+ghost.curves.length+ghost.points.length+(ghost.graph?.instances.length??0)))return;
   const root=new THREE.Group(),cleanup:(()=>void)[]=[];
   root.name="exact-native-batch-preview";
   const surface=borrowedSurface??createNativeGhostSurfaceV2();
-  const wire=new THREE.LineBasicMaterial({color:0x8ff6ff,depthWrite:false});
+  const wire=createNativeGhostWireV2();
   const dot=new THREE.PointsMaterial({color:0x8ff6ff,size:7,sizeAttenuation:false,depthWrite:false});
   let live=true,seen=false;
   let graphDisplay:ReturnType<typeof nativeDocumentDisplayV2>|undefined;
