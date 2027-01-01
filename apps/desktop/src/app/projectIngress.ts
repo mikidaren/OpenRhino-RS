@@ -95,13 +95,27 @@ export function createProjectIngress({
   // Return false only for plain non-project JSON in the shared importer.
   async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
     let packageAssets:import("../tomoAsset/archive").ProjectAssets|undefined;
+    let oldCliProject=false;
     if(/\.tomo3d$/i.test(file.name)){
       try {
-        const {project,assets}=await unpack(file);
+        // Older CLI Bake wrote the raw /2 JSON under the package suffix.
+        // Its writer begins with a root object. Only the strict V2 decoder
+        // and real native stage below may admit this compatibility path.
+        const prefix=new Uint8Array(await file.slice(0,1).arrayBuffer());
         if(!ticket.current())return true;
-        if(project.size>MAX_KERNEL_PROJECT_BYTES||!restoreAssets)throw Error();
-        packageAssets=assets;
-        file=new File([project],file.name+".json");
+        oldCliProject=prefix[0]===0x7b;
+        if(oldCliProject){
+          if(file.size>MAX_KERNEL_PROJECT_BYTES){
+            log("error","Open: project file exceeds "+projectByteLimitLabel(MAX_KERNEL_PROJECT_BYTES)+".");
+            return true;
+          }
+        }else{
+          const {project,assets}=await unpack(file);
+          if(!ticket.current())return true;
+          if(project.size>MAX_KERNEL_PROJECT_BYTES||!restoreAssets)throw Error();
+          packageAssets=assets;
+          file=new File([project],file.name+".json");
+        }
       } catch {
         if(ticket.current())log("error","Open: invalid TOMO Asset package.");
         return true;
@@ -130,6 +144,10 @@ export function createProjectIngress({
         return true;
       }
     }
+    if(oldCliProject&&!tryKernel){
+      if(ticket.current())log("error","Open: invalid TOMO Asset package.");
+      return true;
+    }
     if (tryKernel) {
       let body:string;
       try { body=await file.text(); }
@@ -146,6 +164,9 @@ export function createProjectIngress({
       if(!ticket.current())return true;
       const decoded=decode(body);
       if(decoded.kind==="error"){log("error","Open: "+decoded.message);return true;}
+      if(oldCliProject&&decoded.kind!=="session"){
+        log("error","Open: invalid TOMO Asset package.");return true;
+      }
       if(decoded.kind==="session") {
         // The admitted archive owns the opaque checkpoint; no later legacy
         // route needs the full text while the native stage is running.
