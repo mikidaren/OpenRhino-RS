@@ -1,3 +1,4 @@
+import {associatePhysicsReportGraph} from "./physicsSolveReports";
 import type { BlueprintGraph, EvaluationResult } from "../../types/blueprint";
 
 export interface EvaluationBackend {
@@ -174,6 +175,7 @@ export class EvaluationRuntime {
         if (job.sample) this.clearTimer();
         this.published = {result:outcome.result,revision:++this.revision,graph:job.graph};
       }
+      if(outcome.state==="ready")associatePhysicsReportGraph(outcome.result,job.graph);
       job.finish(outcome);
       this.publish(outcome, job.graph);
     } else if (this.latest) {
