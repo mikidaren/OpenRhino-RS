@@ -1,3 +1,4 @@
+import { GH_GRAPH_MAPPER_GUID } from "./ghStockGraphMapperArchive";
 import { STOCK_ARC_ARCHIVE_MARKER, STOCK_ARC_MISSING_MARKER, stockArcMissingInputs } from "./ghStockArcArchive";
 import { GH_PANEL_GUID } from "./ghStockPanelArchive";
 import { GH_CIRCLE_PLANE_GUID } from "./ghStockCircle";
@@ -1284,7 +1285,8 @@ function chooseKind(
   if (component === GH_CIRCLE_PLANE_GUID) return { kind: "curve.circle_plane", mapped: true };
   if (component === GH_CONSTRUCT_DOMAIN_GUID) return { kind: "math.construct_domain", mapped: true };
   if (component === GH_DECONSTRUCT_DOMAIN_GUID) return { kind: "math.deconstruct_domain", mapped: true };
-  if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
+  if (component === GH_PANEL_GUID || component === GH_GRAPH_MAPPER_GUID)
+    return { kind: GH_UNMAPPED_KIND, mapped: false };
   if (component === GH_NUMBER_PARAM_GUID) return {
     kind: GH_UNMAPPED_KIND,
     mapped: false,
@@ -3707,6 +3709,8 @@ function buildGraphFromRoot(
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
     if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
+    if (component === GH_GRAPH_MAPPER_GUID)
+      params.gh_stock_graph_mapper_archive = sv(JSON.stringify(obj.element));
     if (!mapped && (component === GH_GRAFT_TREE || component === GH_PATH_MAPPER))
       params.gh_stock_tree_archive = sv(JSON.stringify(obj.element));
     if (stockArc) stockArcImports.set(nodeId,{ archived: archivedArc,
