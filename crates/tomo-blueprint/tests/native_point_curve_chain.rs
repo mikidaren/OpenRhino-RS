@@ -128,3 +128,44 @@ fn native_blend_keeps_authored_endpoint_order_and_extrudes() {
         assert_eq!(body.shells[0].kind,ShellKind::Open);
     }
 }
+
+#[test]
+fn nondefault_g2_blend_bulges_preserve_signed_endpoint_curvature_in_native_graph() {
+    let finite = |value: f64| serde_json::json!({"kind":"Float","value":value});
+    let arc = |id, y, radius, start_deg, end_deg| node(id,"curve.arc",serde_json::json!({
+        "center":{"kind":"Vec3","value":{"x":0.0,"y":y,"z":0.0}},
+        "radius":finite(radius), "start_deg":finite(start_deg), "end_deg":finite(end_deg),
+    }));
+    let near = |actual: Vec3, expected: Vec3| {
+        assert!(actual.distance(expected) < 1e-9, "{actual:?} vs {expected:?}");
+    };
+    let curvature = |curve: &NurbsCurve, u: f64| {
+        let velocity = curve.derivative(u);
+        let speed_squared = velocity.dot(velocity);
+        assert!(speed_squared > 0.0);
+        let acceleration = curve.second_derivative(u);
+        (acceleration - velocity.scale(acceleration.dot(velocity) / speed_squared))
+            .scale(1.0 / speed_squared)
+    };
+    for (bulge0, bulge1) in [(0.5, 2.0), (1.0, 1.0), (2.0, 0.5)] {
+        let g = graph(
+            vec![
+                arc("a", 0.0, 2.0, 0.0, 90.0),
+                arc("b", 9.0, 3.0, -90.0, 0.0),
+                node("blend","nurbs.blend_curves",serde_json::json!({
+                    "g2":{"kind":"Bool","value":true},
+                    "bulge0":finite(bulge0), "bulge1":finite(bulge1),
+                })),
+            ],
+            &[("a","curve","blend","c0"),("b","curve","blend","c1")],
+        );
+        let curve = exact_curve(&g, "blend");
+        assert_eq!(curve.degree, 5);
+        near(curve.evaluate(0.0), Vec3::new(0.0, 2.0, 0.0));
+        near(curve.evaluate(1.0), Vec3::new(0.0, 6.0, 0.0));
+        near(curve.tangent(0.0), Vec3::new(-1.0, 0.0, 0.0));
+        near(curve.tangent(1.0), Vec3::new(1.0, 0.0, 0.0));
+        near(curvature(&curve, 0.0), Vec3::new(0.0, -0.5, 0.0));
+        near(curvature(&curve, 1.0), Vec3::new(0.0, 1.0 / 3.0, 0.0));
+    }
+}
