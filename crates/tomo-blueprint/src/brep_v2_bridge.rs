@@ -1868,6 +1868,12 @@ pub fn evaluate_exact_document_output(graph: &BlueprintGraph, output_node: &str,
     Ok(ExactDocumentOutput { node: n.id.clone(), source_node, source_port, name, layer, color, opacity, roughness, metalness, bodies })
 }
 
+fn certified_scalar_brep_alias(kind: &str) -> bool {
+    matches!(kind,
+        "nurbs.cylinder" | "nurbs.sphere" | "nurbs.torus" | "nurbs.revolve" |
+        "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.extrude" | "nurbs.planar_trimmed")
+}
+
 /// Certified aliases have one native result identity. Array2D is the only
 /// value-dependent pair; the authored flag is evaluated rather than inferred
 /// from saved literals. The canonical port and pair order retain the existing
@@ -1880,9 +1886,7 @@ fn exact_output_alias(r: &mut Resolution<'_>, node: &str, port: &str)
         native_arrays::array2d_merge(r, &n)? {
         return Ok(Some(("list", ["geometry", "list"])));
     }
-    if matches!(port, "geometry" | "brep") && matches!(n.kind.as_str(),
-        "nurbs.cylinder" | "nurbs.sphere" | "nurbs.torus" | "nurbs.revolve" |
-        "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.extrude" | "nurbs.planar_trimmed") {
+    if matches!(port, "geometry" | "brep") && certified_scalar_brep_alias(&n.kind) {
         return Ok(Some(("geometry", ["geometry", "brep"])));
     }
     if n.kind == "panel.diagrid_brep" {
@@ -2312,8 +2316,7 @@ impl Resolution<'_> {
             .get(&key)
             .copied()
             .ok_or_else(|| bad(&n.id, format!("missing exact geometry input {pin}")))?;
-        // The exact API may resolve a declared B-Rep directly. That is not
-        // permission to wire a Brep pin to a Geometry input (or vice versa).
+        // A declared type alone does not certify a cross-type native body route.
         let source_node = self
             .engine
             .node_clone(&w.from_node)
@@ -2338,6 +2341,17 @@ impl Resolution<'_> {
             && matches!(n.kind.as_str(), "brep.deconstruct_topology" | "solid.fillet_edges_exact"
                 | "solid.chamfer_edges_exact" | "solid.shell_openings_exact")
             && source_type == Some(PinType::Brep) && input_type == Some(PinType::Geometry);
+        // The stock Move consumes a certified scalar B-Rep spelling and
+        // publishes Geometry. Resolve its actual native operand/result below;
+        // this does not coerce a curve or a display mesh into a B-Rep.
+        let native_brep_move = n.kind == "transform.move" && pin == "geometry"
+            && source_type == Some(PinType::Brep) && w.from_pin == "brep"
+            && input_type == Some(PinType::Geometry)
+            && certified_scalar_brep_alias(&source_node.kind);
+        let native_move_brep_sink = n.kind == "output.nurbs_brep" && pin == "brep"
+            && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
+            && w.from_pin == "geometry"
+            && (source_node.kind == "transform.move" || certified_scalar_brep_alias(&source_node.kind));
         let native_brep_list_sink = pin == "brep" && n.kind == "output.nurbs_brep"
             && source_type == Some(PinType::BrepList) && input_type == Some(PinType::Brep);
         let native_array_list=source_node.kind=="list.array_2d"&&w.from_pin=="list"&&source_type==Some(PinType::GeometryList)
@@ -2347,7 +2361,8 @@ impl Resolution<'_> {
                |"transform.scale"|"transform.scale_xyz"|"solid.offset"|"solid.shell"|"solid.cap_holes"
                |"brep.deconstruct_topology"|"solid.fillet_edges_exact"|"solid.chamfer_edges_exact"|"solid.shell_openings_exact"|"brep.extract_faces");
         if !(matches!(source_type, Some(PinType::Geometry | PinType::Brep))
-            && (source_type == input_type || native_topology_input) || native_brep_list_sink || native_array_list)
+            && (source_type == input_type || native_topology_input)
+            || native_brep_move || native_move_brep_sink || native_brep_list_sink || native_array_list)
         {
             return Err(bad(
                 &n.id,

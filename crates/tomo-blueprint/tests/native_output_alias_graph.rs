@@ -162,3 +162,105 @@ fn diagrid_bake_from_two_alias_owners_retains_geometry_and_atomic_history() {
     assert_eq!((panes.layer.as_str(), panes.source_port.as_str(), panes.bodies.len()), ("Glazing", "glass_brep", 14));
     assert_eq!(panes.opacity, 0.4);
 }
+
+#[test]
+fn stock_move_keeps_a_certified_brep_exact_through_both_authored_sinks_and_bake() {
+    use tomo_nurbs::brep::v2::command::EntityIdV2;
+    use tomo_nurbs::brep::v2::session_document::{DocumentIdV2, DocumentLayerV2};
+
+    let shift = Vec3::new(0.6, -2.0, 3.0);
+    let graph = g(
+        vec![
+            n("source", "nurbs.cylinder", &[]),
+            n("move", "transform.move", &[("offset", PinValue::Vec3(shift))]),
+            n("viewport", "output.viewport", &[]),
+            n("typed", "output.nurbs_brep", &[
+                ("name", PinValue::String("Moved column".into())),
+                ("layer", PinValue::String("Structure".into())),
+            ]),
+            n("sibling", "output.nurbs_brep", &[]),
+        ],
+        &[
+            ("source", "brep", "move", "geometry"),
+            ("move", "geometry", "viewport", "geometry"),
+            ("move", "geometry", "typed", "brep"),
+            ("source", "geometry", "sibling", "brep"),
+        ],
+    );
+    let body_id = BodyId("published:0".into());
+    let source = evaluate_exact_port(&graph, "source", "brep", body_id.clone()).unwrap();
+    let expected = source.moved_in_world(shift).unwrap();
+    assert_ne!(source.placement, expected.placement);
+    assert_eq!(source.shells[0].kind, ShellKind::Outer);
+
+    let viewport = evaluate_exact_document_output(&graph, "viewport", "published").unwrap();
+    let typed = evaluate_exact_document_output(&graph, "typed", "published").unwrap();
+    let sibling = evaluate_exact_document_output(&graph, "sibling", "published").unwrap();
+    assert_eq!((&*typed.source_node, &*typed.source_port), ("move", "geometry"));
+    assert_eq!((&*typed.name, &*typed.layer), ("Moved column", "Structure"));
+    assert_eq!(typed.bodies, vec![expected.clone()]);
+    assert_eq!(viewport.bodies, typed.bodies);
+    assert_eq!(sibling.bodies, vec![source]);
+
+    let preview = evaluate_exact_preview_batch(&graph, &[ExactOutputPin {
+        node: "move".into(), port: "geometry".into(), body: body_id.clone(),
+    }]).unwrap();
+    assert!(preview.diagnostics.is_empty());
+    assert_eq!(preview.bodies, vec![expected.clone()]);
+    let baked = evaluate_exact_bake_pins(&graph, &[ExactBakePin {
+        node: "move", port: "geometry", body: &body_id, item: None,
+    }]).unwrap();
+    assert_eq!(baked, preview.bodies);
+
+    let mut doc = KernelSessionV2::new("stock-move-brep").unwrap();
+    let layer_id = DocumentIdV2("00000000-0000-4000-8000-000000000001".into());
+    let object_id = DocumentIdV2("00000000-0000-4000-8000-000000000002".into());
+    let entity_id = EntityIdV2(body_id.0);
+    doc.import_bodies_on_new_layer_at(0, DocumentLayerV2 {
+        id: layer_id.clone(), name: typed.layer, parent: None, material: None,
+        color: [52, 65, 79, 0], plot_color: [52, 65, 79, 0], plot_weight_mm: 0.25,
+        visible: true, locked: false, expanded: true,
+    }, vec![(object_id.clone(), baked.into_iter().next().unwrap())]).unwrap();
+    assert_eq!(doc.history_depths(), (1, 0));
+    let check = |doc: &KernelSessionV2| {
+        assert_eq!(doc.entities().count(), 1);
+        assert_eq!(doc.body(&entity_id).unwrap(), &expected);
+        let owned = doc.document_graph().unwrap();
+        assert_eq!(owned.layers[0].name, "Structure");
+        assert_eq!(owned.objects[0].id, object_id);
+        assert_eq!(owned.objects[0].layer, layer_id);
+    };
+    check(&doc);
+    let archive = doc.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-stock-move-brep", &archive).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), archive);
+    check(&cold);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 0);
+    assert!(cold.document_graph().is_none());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    check(&cold);
+}
+
+#[test]
+fn a_stock_move_of_a_curve_cannot_publish_a_brep_sink_or_bake_a_body() {
+    let graph = g(
+        vec![
+            line("source", v(0., 0., 0.), v(1., 0., 0.)),
+            n("move", "transform.move", &[("offset", v(1., 2., 3.))]),
+            n("sink", "output.nurbs_brep", &[]),
+        ],
+        &[("source", "curve", "move", "geometry"), ("move", "geometry", "sink", "brep")],
+    );
+    let id = BodyId("not-a-body".into());
+    let preview = evaluate_exact_preview_batch(&graph, &[ExactOutputPin {
+        node: "move".into(), port: "geometry".into(), body: id.clone(),
+    }]).unwrap();
+    assert!(preview.diagnostics.is_empty());
+    assert_eq!(preview.visuals.len(), 1);
+    assert!(preview.bodies.is_empty());
+    assert!(evaluate_exact_document_output(&graph, "sink", "invalid").is_err());
+    assert!(evaluate_exact_bake_pins(&graph, &[ExactBakePin {
+        node: "move", port: "geometry", body: &id, item: None,
+    }]).is_err());
+}
