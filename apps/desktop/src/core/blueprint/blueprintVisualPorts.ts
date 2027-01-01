@@ -7,7 +7,7 @@ const curves = new Set(["curve.line","curve.circle","curve.circle_plane","curve.
   "curve.join_native","curve.offset_native","nurbs.rebuild_curve","curve.sub_curve","curve.catenary","curve.parabola","curve.hyperbola"]);
 const curveCollections = new Set(["list.collect_curves","list.collect_curves_dynamic"]);
 export const isNativeCurveCollectionKind=(kind:string|undefined|null)=>!!kind&&curveCollections.has(kind);
-const points = new Set(["list.make_vec3","list.move_points","list.cull_bool_points","list.curve_divide",
+const points = new Set(["list.make_vec3","list.move_points","list.cull_bool_points","list.curve_divide","nurbs.perp_frames",
   "tree.make_vec3","tree.cull_points","physics.solve","physics.mesh_topology"]);
 export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
   if(kind==="brep.deconstruct_topology")return ["edges","faces","vertices"];
