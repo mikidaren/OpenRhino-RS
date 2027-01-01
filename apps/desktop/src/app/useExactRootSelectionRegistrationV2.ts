@@ -1,23 +1,30 @@
 import {useCallback,useLayoutEffect,useRef,type MutableRefObject,type Dispatch,type SetStateAction} from "react";
 import {dispatchExactSelectionCommandV2} from "./exactSelectionCommandsV2";
+import {readExactLayerHitsV2,selectExactLayerObjectsV2} from "./exactLayerSelectionV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {KernelReadDisplay,KernelViewportV2Binding} from "../viewport/kernelReadDisplay";
 import type {SelectionFilterState} from "../components/SelectionFilterBar";
 
 type Commands=Parameters<typeof dispatchExactSelectionCommandV2>[1];
-export type ExactRootSelectionReadRefV2=MutableRefObject<Commands["readCandidates"]|undefined>;
+type CandidateRead=(...args:[...Parameters<Commands["readCandidates"]>,scope?:"layer"])=>ReturnType<Commands["readCandidates"]>;
+export type ExactRootSelectionReadRefV2=MutableRefObject<CandidateRead|undefined>;
 type Ref<T>=Readonly<{current:T}>;
 
 /** One stable command entry, with a live renderer registration owned by the
  * viewport. Do not retain a selection result across command invocations. */
 export function useExactRootCommandV2(ports:Omit<Commands,"readCandidates">&{onApplied:()=>void}){
-  const readExactRootSelectionRef=useRef<Commands["readCandidates"]>();
+  const readExactRootSelectionRef=useRef<CandidateRead>();
   const live=useRef(ports);live.current=ports;
   const exactSelectionCommand=useCallback((name:string)=>{
     const p=live.current;
     return dispatchExactSelectionCommandV2(name,{...p,readCandidates:(filter,ids)=>readExactRootSelectionRef.current?.(filter,ids),
       log:(level,message)=>{if(level==="result")p.onApplied();p.log(level,message);}});
   },[]);
-  return {readExactRootSelectionRef,exactSelectionCommand};
+  const selectExactLayer=useCallback((view:KernelReadProjectionV2|undefined,ids:readonly string[])=>{
+    const p=live.current;
+    return selectExactLayerObjectsV2(view,ids,{...p,readCandidates:targets=>readExactRootSelectionRef.current?.("all",targets,"layer")});
+  },[]);
+  return {readExactRootSelectionRef,exactSelectionCommand,selectExactLayer};
 }
 
 /** The existing exact viewport clears legacy selection without touching model
@@ -88,7 +95,7 @@ export function useExactRootSelectionRegistrationV2(ports:Registration){
   useLayoutEffect(()=>{
     const ref=live.current.readExactRootSelectionRef;
     if(!ref)return;
-    const read:NonNullable<typeof ref.current>=(filter,ids)=>{
+    const read:NonNullable<typeof ref.current>=(filter,ids,scope)=>{
       const p=live.current,display=p.kernelDisplayRef.current,binding=p.exactBinding.current,mount=p.mountRef.current;
       const current=()=>!!display&&!!binding&&!!mount?.isConnected&&!!mount.clientWidth&&!!mount.clientHeight&&
         live.current.kernelDisplayRef.current===display&&live.current.exactBinding.current?.view===binding.view&&
@@ -100,7 +107,8 @@ export function useExactRootSelectionRegistrationV2(ports:Registration){
         !live.current.lockedCurveRef.current.includes(id)&&live.current.passesSelectionFilter("curve",live.current.selectionFilterRef.current);
       const allowPoint=(id:string)=>current()&&!live.current.exactUi.current.hiddenCurveIds.includes(id)&&
         !live.current.lockedCurveRef.current.includes(id)&&live.current.passesSelectionFilter("point",live.current.selectionFilterRef.current);
-      return {binding,result:display.selectLooseRootsV2(binding,filter,allowBody,allowCurve,allowPoint,ids)};
+      return {binding,result:scope==="layer"&&ids?readExactLayerHitsV2(display,binding,ids,allowBody,allowCurve,allowPoint):
+        display.selectLooseRootsV2(binding,filter,allowBody,allowCurve,allowPoint,ids)};
     };
     ref.current=read;
     return ()=>{if(ref.current===read)ref.current=undefined;};
