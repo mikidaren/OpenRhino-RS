@@ -107,8 +107,10 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
         mappingWidgetVisible,
       }),
     );
+    // Detached native Blueprint previews are intentionally locked to CAD
+    // selection. Draw batching borrows their already-styled fills, not pick authority.
     if(nativePreviewIds)previewFills.push(result?.meshes[meshIndex]===mesh&&nativePreviewIds.has(mesh.id)&&
-      !locked.has(mesh.id)&&!dimmed.has(mesh.id)?records[records.length-1].object:undefined);
+      !dimmed.has(mesh.id)?records[records.length-1].object:undefined);
     // Bind render identity at construction, even before opt-in. The front probe
     // still authorizes a click only while the feature is enabled.
     rectangleHitReceipts.current.bind(records[records.length-1].object,mesh);
