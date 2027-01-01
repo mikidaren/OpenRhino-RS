@@ -94,6 +94,10 @@ class Work(Workbench):
 def main(w):
     for id,direction,pin,kind in [('source','Output','curve','Curve'),('fillet','Input','curve','Curve'),('fillet','Input','radius','Float'),('fillet','Output','curve','Curve'),('divide','Input','curve','Curve'),('sheet','Input','curve','Curve')]:
         expect(w.pin(id,direction,pin)).to_have_attribute('data-pin-type',kind)
+    # Fresh nodes expose only the two physical inputs; old graphs keep their
+    # saved samples wire under the compatibility metadata.
+    active=w.node('fillet').locator('[data-bp-pin][data-pin-dir="Input"]').evaluate_all("els=>els.map(el=>el.getAttribute('data-pin-id'))")
+    assert active==['curve','radius'],active
     w.hover_help('fillet','.bp-node__title','曲线圆角','半径')
     w.wire('source','curve','fillet','curve');w.wire('radius','value','fillet','radius')
     low=w.build(0,['fillet']);actual_low=world(receipt_curve(low,'fillet'));wlow=path_witness(actual_low,.5)
