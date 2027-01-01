@@ -334,7 +334,13 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let occlusion=clamp(nearby.a*1.45+foot*0.38,0.0,0.68);
     let bounce=nearby.rgb*(0.28*scene.irradiance.rgb+0.12*sunlight);
     let diffuse=base*(1-metal)*(ambient*(1.0-occlusion)+bounce+direct*(1.0-0.18*foot)+emissiveLight(v.pos,p,n));
-    return vec4f(film(v.emission+lampSurface+diffuse+fresnel*(reflection*(1.0-occlusion)+spec*direct)),1.0);
+    // A broad rough dielectric lobe integrates a distribution of incident
+    // angles, not the smooth mirror's grazing Fresnel. Use the standard
+    // roughness-aware Schlick environment approximation for opaque
+    // dielectrics; direct response, metallic weighting and glass stay intact.
+    let roughIBL=f0+(max(vec3f(1.0-rough),f0)-f0)*pow(1.0-nv,5.0);
+    let indirectFresnel=mix(roughIBL,fresnel,metal);
+    return vec4f(film(v.emission+lampSurface+diffuse+indirectFresnel*reflection*(1.0-occlusion)+fresnel*spec*direct),1.0);
 }
 
 // The sample and history passes use only group zero. Reuse the frame binding
