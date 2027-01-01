@@ -1,0 +1,224 @@
+{
+  "version": "1.0",
+  "name": "Mixed-hole floorplate / 混合洞口楼板",
+  "description": "Two native closed point-chain boundaries, circular courtyard and signed thickness slider.",
+  "nodes": [
+    {
+      "id": "outerPoints",
+      "kind": "list.make_vec3",
+      "position": [
+        0,
+        0
+      ],
+      "params": {
+        "xs": {
+          "kind": "FloatList",
+          "value": [
+            0.15,
+            8.15,
+            8.15,
+            0.15
+          ]
+        },
+        "ys": {
+          "kind": "FloatList",
+          "value": [
+            0.23,
+            0.23,
+            6.23,
+            6.23
+          ]
+        },
+        "zs": {
+          "kind": "FloatList",
+          "value": [
+            0.75
+          ]
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "outer",
+      "kind": "list.polyline_from_points",
+      "position": [
+        295,
+        0
+      ],
+      "params": {
+        "closed": {
+          "kind": "Bool",
+          "value": true
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "corePoints",
+      "kind": "list.make_vec3",
+      "position": [
+        0,
+        350
+      ],
+      "params": {
+        "xs": {
+          "kind": "FloatList",
+          "value": [
+            5.45,
+            6.85,
+            6.85,
+            5.45
+          ]
+        },
+        "ys": {
+          "kind": "FloatList",
+          "value": [
+            2.53,
+            2.53,
+            3.93,
+            3.93
+          ]
+        },
+        "zs": {
+          "kind": "FloatList",
+          "value": [
+            0.75
+          ]
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "core",
+      "kind": "list.polyline_from_points",
+      "position": [
+        295,
+        350
+      ],
+      "params": {
+        "closed": {
+          "kind": "Bool",
+          "value": true
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "round",
+      "kind": "curve.circle",
+      "position": [
+        295,
+        680
+      ],
+      "params": {
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 2.15,
+            "y": 3.23,
+            "z": 0.75
+          }
+        },
+        "radius": {
+          "kind": "Float",
+          "value": 0.8
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "holes",
+      "kind": "list.collect_curves",
+      "position": [
+        595,
+        350
+      ],
+      "params": {},
+      "preview": false
+    },
+    {
+      "id": "thickness",
+      "kind": "input.float_slider",
+      "position": [
+        595,
+        680
+      ],
+      "params": {
+        "value": {
+          "kind": "Float",
+          "value": 0
+        },
+        "min": {
+          "kind": "Float",
+          "value": -0.5
+        },
+        "max": {
+          "kind": "Float",
+          "value": 0.5
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "plate",
+      "kind": "nurbs.planar_trimmed",
+      "position": [
+        900,
+        120
+      ],
+      "params": {},
+      "preview": true
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from_node": "outerPoints",
+      "from_pin": "points",
+      "to_node": "outer",
+      "to_pin": "points"
+    },
+    {
+      "id": "w2",
+      "from_node": "corePoints",
+      "from_pin": "points",
+      "to_node": "core",
+      "to_pin": "points"
+    },
+    {
+      "id": "w3",
+      "from_node": "core",
+      "from_pin": "curve",
+      "to_node": "holes",
+      "to_pin": "c0"
+    },
+    {
+      "id": "w4",
+      "from_node": "round",
+      "from_pin": "curve",
+      "to_node": "holes",
+      "to_pin": "c1"
+    },
+    {
+      "id": "w5",
+      "from_node": "outer",
+      "from_pin": "curve",
+      "to_node": "plate",
+      "to_pin": "outer_curve"
+    },
+    {
+      "id": "w6",
+      "from_node": "holes",
+      "from_pin": "curves",
+      "to_node": "plate",
+      "to_pin": "holes"
+    },
+    {
+      "id": "w7",
+      "from_node": "thickness",
+      "from_pin": "value",
+      "to_node": "plate",
+      "to_pin": "thickness"
+    }
+  ]
+}
