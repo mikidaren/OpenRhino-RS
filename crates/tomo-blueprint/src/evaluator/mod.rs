@@ -12,7 +12,7 @@ mod lists;
 mod tree;
 mod math;
 mod math_expression;
-mod shape_compat;
+pub(crate) mod shape_compat;
 mod nurbs_subd;
 mod panel_arch;
 mod physics;
@@ -301,18 +301,10 @@ impl<'a> Evaluator<'a> {
             .into_iter()
             .map(|s| (s.kind.clone(), s))
             .collect();
-        let old_center_nodes: HashSet<_> = graph.wires.iter()
-            .filter(|w| w.to_pin == "center").map(|w| w.to_node.as_str()).collect();
+        let old_center_nodes = shape_compat::old_center_wire_nodes(graph);
         let mut nodes: HashMap<String, NodeInstance> = HashMap::new();
         for node in &graph.nodes {
-            let mut node = node.clone();
-            // `transform.translate` is the documented name for the
-            // translate node; the catalog calls it `transform.move`.
-            if node.kind == "transform.translate" {
-                node.kind = "transform.move".to_string();
-            }
-            let old_center_wire = old_center_nodes.contains(node.id.as_str());
-            shape_compat::normalize_params(&mut node, old_center_wire);
+            let node = shape_compat::normalized_node(node, old_center_nodes.contains(node.id.as_str()));
             nodes.insert(node.id.clone(), node);
         }
         let mut incoming: HashMap<(String, String), &'a Wire> = HashMap::new();

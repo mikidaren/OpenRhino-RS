@@ -1,7 +1,8 @@
 //! Input compatibility for the two existing Web shape catalogs.
-use crate::{NodeInstance, PinValue};
+use crate::{BlueprintGraph, NodeInstance, PinValue};
+use std::collections::HashSet;
 
-pub(super) fn canonical_pin<'a>(kind: &str, pin: &'a str) -> &'a str {
+pub(crate) fn canonical_pin<'a>(kind: &str, pin: &'a str) -> &'a str {
     match (kind, pin) {
         ("solid.paraboloid", "center") | ("solid.truncated_pyramid", "base") => "origin",
         ("solid.truncated_pyramid", "sides") => "count",
@@ -11,7 +12,37 @@ pub(super) fn canonical_pin<'a>(kind: &str, pin: &'a str) -> &'a str {
     }
 }
 
-pub(super) fn normalize_params(node: &mut NodeInstance, old_center_wire: bool) {
+/// The existing evaluator's catalog alias, shared by editor-facing consumers.
+pub(crate) fn canonical_node_kind(kind: &str) -> &str {
+    if kind == "transform.translate" {
+        "transform.move"
+    } else {
+        kind
+    }
+}
+
+/// The saved legacy center wire is part of the historical paraboloid default.
+pub(crate) fn old_center_wire_nodes(graph: &BlueprintGraph) -> HashSet<&str> {
+    graph
+        .wires
+        .iter()
+        .filter(|wire| wire.to_pin == "center")
+        .map(|wire| wire.to_node.as_str())
+        .collect()
+}
+
+/// Canonical evaluation copy. The authored graph is never rewritten.
+pub(crate) fn normalized_node(node: &NodeInstance, old_center_wire: bool) -> NodeInstance {
+    let mut node = node.clone();
+    let canonical = canonical_node_kind(&node.kind);
+    if canonical != node.kind {
+        node.kind = canonical.to_string();
+    }
+    normalize_params(&mut node, old_center_wire);
+    node
+}
+
+fn normalize_params(node: &mut NodeInstance, old_center_wire: bool) {
     if !matches!(
         node.kind.as_str(),
         "solid.paraboloid" | "solid.truncated_pyramid"
