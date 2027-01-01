@@ -31,7 +31,7 @@ function fixture() {
   vi.stubGlobal("document",{baseURI:"http://localhost/"});
   const canvas = { width: 0, height: 0, clientWidth: 320, clientHeight: 240 } as HTMLCanvasElement;
   const gpu = { set_fixtures: vi.fn(), finish_maps: vi.fn(), finish_gains: vi.fn(), grade: vi.fn(),
-    upload: vi.fn(), patch_upload:vi.fn(), environment: vi.fn(), draw: vi.fn(), free: vi.fn() };
+    upload: vi.fn(), patch_upload:vi.fn(), environment: vi.fn(), sky_environment:vi.fn(),set_shadows_enabled:vi.fn(),draw: vi.fn(), free: vi.fn() };
   const first = vi.fn(), camera = new T.PerspectiveCamera(45, 4 / 3);
   camera.position.set(4, -6, 3);
   const target = new T.Vector3(1, 0, 0);
@@ -169,4 +169,17 @@ it("retains native glass order and refreshes the exact material stream when a fi
     const repainted=scene.build(sourceOf(paint));expected=fresh.build(sourceOf(paint));
     expect(repainted.data).toEqual(expected.data);expect(scene.labels).toEqual(fresh.labels);expect(repainted.solid).toBe(expected.solid);fresh.dispose();
   }finally{scene.dispose();}
+});
+
+it("updates sky alone after the first real environment and does not resubmit identical maps or toggle shadows twice",()=>{
+  const {studio,gpu}=fixture();
+  const a=new T.DataTexture(new Uint16Array([0x3c00,0x3c00,0x3c00,0x3c00]),1,1),b=new T.DataTexture(new Uint16Array([0x4000,0x3c00,0x3c00,0x3c00]),1,1);
+  try {
+    studio.sky(a);expect(gpu.environment).toHaveBeenCalledTimes(1);expect(gpu.sky_environment).not.toHaveBeenCalled();
+    studio.sky(a);expect(gpu.environment).toHaveBeenCalledTimes(1);
+    studio.sky(b);expect(gpu.environment).toHaveBeenCalledTimes(1);expect(gpu.sky_environment).toHaveBeenCalledTimes(1);
+    expect(gpu.sky_environment.mock.calls[0][2]).not.toEqual(gpu.environment.mock.calls[0][2]);
+    studio.shadowsEnabled=false;studio.shadowsEnabled=false;expect(gpu.set_shadows_enabled.mock.calls).toEqual([[false]]);
+    studio.shadowsEnabled=true;expect(gpu.set_shadows_enabled.mock.calls).toEqual([[false],[true]]);
+  } finally{a.dispose();b.dispose();studio.dispose();}
 });
