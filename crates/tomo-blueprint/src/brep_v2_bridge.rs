@@ -19,6 +19,8 @@ mod native_topology;
 mod native_curve;
 #[path = "brep_v2_native_curve_edit.rs"]
 mod native_curve_edit;
+#[path = "brep_v2_perp_frames.rs"]
+mod perp_frames;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
@@ -403,6 +405,7 @@ impl<'g> Resolution<'g> {
                     }
                 }
             }
+            "nurbs.perp_frames" => return perp_frames::resolve(self, &n),
             "list.curve_divide" => {
                 self.divide_curve_points(&n)?;
                 return Ok(());
