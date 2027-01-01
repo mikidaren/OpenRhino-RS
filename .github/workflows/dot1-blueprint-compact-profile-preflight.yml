@@ -1,0 +1,81 @@
+name: DOT1 compact native preview targeted preflight
+
+on:
+  push:
+    branches: [test/dot1-blueprint-compact-profile-native-ts-20270101]
+
+permissions:
+  contents: read
+
+jobs:
+  native-profile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 76e0a08e1b33e138b82d40129cc891801bbdcfc0
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 76e0a08e1b33e138b82d40129cc891801bbdcfc0
+          test "$(git rev-parse HEAD^{tree})" = ed2933890c38702e61ee2482de0f33d325e914d5
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native compact profile and existing display contracts
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_compact_preview_v2 --test blueprint_wire_v2 --test blueprint_visual_preview_v2 --test blueprint_topology_preview_v2 --test blueprint_mesh_preview_v2 --test blueprint_mass_properties_v2 --test native_subd_wire 2>&1 | tee acceptance/native-integration.log
+      - name: Actual native SubD full profile fallback
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --lib session_v2::compact_preview_tests 2>&1 | tee acceptance/native-subd-unit.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compact-preview-native-targeted-76e0a08e
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-profile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 76e0a08e1b33e138b82d40129cc891801bbdcfc0
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 76e0a08e1b33e138b82d40129cc891801bbdcfc0
+          test "$(git rev-parse HEAD^{tree})" = ed2933890c38702e61ee2482de0f33d325e914d5
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/core/blueprint/blueprintCompactPreviewV2.test.ts src/app/kernelReadProjectionV2.test.ts src/core/blueprint/exactBlueprintBackendV2.test.ts src/core/blueprint/exactBlueprintPreviewV2.test.ts src/core/blueprint/previewPublicationDelta.test.ts src/__tests__/evaluationRuntime.test.ts src/api/blueprintWasmRecovery.test.ts src/core/blueprint/nativeArray2DAlias.test.ts src/core/blueprint/nativeDiagridAlias.test.ts src/core/blueprint/physicsSolveReports.test.ts src/core/blueprint/massPropertiesReport.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compact-preview-frontend-targeted-76e0a08e
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
