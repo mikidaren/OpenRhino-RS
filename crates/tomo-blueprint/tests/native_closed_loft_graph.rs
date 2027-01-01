@@ -59,3 +59,13 @@ fn native_point_polylines_and_transformed_sections_use_real_corresponding_corner
   assert_eq!((b.vertices.len(),b.edges.len(),b.faces.len()),(12,20,10));
   assert!(volume_centroid(&b,1e-9).unwrap().volume>0.);
 }
+
+#[test]
+fn decimal_translated_sections_remain_valid_native_solids(){
+  let g=graph(vec![rect("a",4.,2.,Vec3::new(0.15,0.23,2.)),rect("b",4.,2.,Vec3::new(0.15,0.23,7.)),loft()],
+    vec![w("a","curve","loft","a"),w("b","curve","loft","b")]);
+  let b=evaluate_exact_node(&g,"loft",BodyId("decimal".into())).unwrap();
+  assert_eq!(b.shells[0].kind,ShellKind::Outer);
+  assert_eq!((b.vertices.len(),b.edges.len(),b.faces.len()),(8,12,6));
+  assert!((volume_centroid(&b,1e-9).unwrap().volume-40.).abs()<1e-8);
+}
