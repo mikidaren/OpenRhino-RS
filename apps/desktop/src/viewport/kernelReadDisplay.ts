@@ -8,7 +8,7 @@ import {renderNativeLodV2,type NativeLodViewV2,type NativeLodPairV2} from "./nat
 import {ExactCadCurveBatch} from "./exactCadCurveBatch";
 import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidentsV2";
 import {collectExactCurveHits,perspectiveLineThresholdAtDepth,type ExactCurvePickAperture} from "./exactCurvePickV2";
-import {mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
+import {createNativeGhostSurfaceV2,mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
 import * as THREE from "three";
 import {exactGroupEntityIdsV2} from "../app/exactGroupEditV2";
 import {collectExactSubMarquee} from "./exactSubMarquee";
@@ -150,6 +150,10 @@ export class KernelReadDisplay {
     if(port?.current()&&port.view===this.#frameV2)this.#controlGrips=mountExactControlGripsV2(this.group,port);
   }
   #nativeGhost?:ReturnType<typeof mountNativeBatchGhostV2>;
+  #nativeGhostSurface?:{view:KernelReadProjectionV2;lease:NativeBatchGhostV2["lease"];bodyId:string;material:THREE.MeshStandardMaterial};
+  #disposeNativeGhostSurface(){
+    this.#nativeGhostSurface?.material.dispose();this.#nativeGhostSurface=undefined;
+  }
   #bodyById=new Map<string,BodyResident>();
   #bodyPickIndex?:ExactCadBodyPickIndex<BodyResident>;
   #activeMasks=new Map<THREE.Object3D,()=>void>();
@@ -242,7 +246,7 @@ export class KernelReadDisplay {
       this.#retireUnionMask?.();
       this.#commandSelectionEpoch++;
       this.setControlGrips();
-      this.setNativeBatchGhost();
+      this.setNativeBatchGhost();this.#disposeNativeGhostSurface();
       this.setCornerPreview();
       this.setComponentHoverV2();this.#componentHoverRoot.removeFromParent();
       this.setExactSelectionV2(undefined);
@@ -1333,8 +1337,26 @@ export class KernelReadDisplay {
     this.#nativeGhost?.dispose();this.#nativeGhost=undefined;
     for(const row of this.#trimMaskedCurves)row.wire.material=this.#highlightedCurves.has(row)?this.#selectedCurveWire:row.resting;
     this.#trimMaskedCurves.clear();
-    if(!view||this.#frameV2!==view||ghost?.lease.documentId!==view.documentId||ghost.lease.revision!==view.revision)return;
-    this.#nativeGhost=mountNativeBatchGhostV2(this.group,ghost,this.#wire.clippingPlanes);
+    if(!ghost){
+      // The presentation effect clears before mounting its successor in the same commit.
+      const retired=this.#nativeGhostSurface;
+      if(retired)queueMicrotask(()=>{
+        if(!this.#nativeGhost&&this.#nativeGhostSurface===retired)this.#disposeNativeGhostSurface();
+      });
+      return;
+    }
+    if(!view||this.#frameV2!==view||ghost.lease.documentId!==view.documentId||ghost.lease.revision!==view.revision){
+      this.#disposeNativeGhostSurface();return;
+    }
+    // Only the unstyled, flat, single-body overlay can borrow this owner's material.
+    const body=ghost.bodies.length===1&&!ghost.graph&&!ghost.curves.length&&!ghost.points.length&&!ghost.trimSources?.length
+      ?ghost.bodies[0]:undefined;
+    const surface=this.#nativeGhostSurface;
+    if(!body||surface?.view!==view||surface.lease!==ghost.lease||surface.bodyId!==body.bodyId)
+      this.#disposeNativeGhostSurface();
+    if(body)this.#nativeGhostSurface??={view,lease:ghost.lease,bodyId:body.bodyId,material:createNativeGhostSurfaceV2()};
+    this.#nativeGhost=mountNativeBatchGhostV2(this.group,ghost,this.#wire.clippingPlanes,this.#nativeGhostSurface?.material);
+    if(!this.#nativeGhost)this.#disposeNativeGhostSurface();
     if(ghost.curves.length&&!this.#nativeGhost)return;
     for(const id of ghost.trimSources??[]){
       const row=this.#curveById.get(id);if(!row)continue;
@@ -1362,6 +1384,7 @@ export class KernelReadDisplay {
   dispose() {
     this.pencilBatch.dispose();
     this.sync(undefined);
+    this.#disposeNativeGhostSurface();
     this.#bodyBatch.dispose();
     this.#curveBatch.dispose();
     this.group.removeFromParent();

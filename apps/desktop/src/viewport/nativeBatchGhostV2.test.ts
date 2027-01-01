@@ -92,3 +92,64 @@ describe("native multi-output overlay",()=>{
     d.dispose();
   });
 });
+
+describe("single-body native ghost material ownership",()=>{
+  const single=(lease=view,bodyId="a",paint=rendered(),width=1):NativeBatchGhostV2=>{
+    const g=ghost(paint);
+    return {lease,rendered:paint,bodies:[{...g.bodies[0]!,bodyId,positions:[[0,0,0],[width,0,0],[0,1,0]]}],curves:[],points:[]};
+  };
+  const body=(d:KernelReadDisplay,id="a")=>d.group.getObjectByName("preview-body:"+id)?.children[0] as
+    THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
+  const disposal=(material:THREE.Material)=>{const fn=vi.fn();material.addEventListener("dispose",fn);return fn;};
+  it("reuses only the surface between heights but draws new geometry with a fresh receipt",async()=>{
+    const d=new KernelReadDisplay();d.sync(undefined,view);
+    const a=rendered(),b=rendered();d.setNativeBatchGhost(view,single(view,"a",a));
+    const first=body(d),wire=first.parent!.children[1] as THREE.Line;
+    const freed=disposal(first.material),freedWire=disposal(wire.material as THREE.Material),freedGeometry=vi.fn();
+    first.geometry.addEventListener("dispose",freedGeometry);
+    const draw=(r:THREE.Object3D)=>(r.onAfterRender as Function)({getRenderTarget:()=>null});
+    draw(first);d.setNativeBatchGhost();expect(body(d)).toBeUndefined();
+    d.setNativeBatchGhost(view,single(view,"a",b,2));
+    const next=body(d);expect(next.material).toBe(first.material);
+    expect(next.parent!.children[1]).not.toBe(wire);expect(freedWire).toHaveBeenCalledTimes(1);
+    expect(next.geometry).not.toBe(first.geometry);
+    expect(next.geometry.getAttribute("position").getX(1)).toBe(2);
+    expect(freedGeometry).toHaveBeenCalledTimes(1);
+    const plane=new THREE.Plane(new THREE.Vector3(0,0,1),.1);d.clip([plane]);
+    expect(next.material.clippingPlanes).toEqual([plane]);
+    expect(d.isExactVisibleV2(view,"a")).toBe(false);
+    draw(next);await Promise.resolve();expect(a).not.toHaveBeenCalled();expect(b).toHaveBeenCalledTimes(1);
+    expect(freed).not.toHaveBeenCalled();
+    d.setNativeBatchGhost();expect(body(d)).toBeUndefined();
+    await Promise.resolve();expect(freed).toHaveBeenCalledTimes(1);
+    d.dispose();expect(freed).toHaveBeenCalledTimes(1);
+  });
+  it("isolates viewport, lease reference, body identity, and view reference",async()=>{
+    const a=new KernelReadDisplay(),b=new KernelReadDisplay();
+    a.sync(undefined,view);b.sync(undefined,view);
+    a.setNativeBatchGhost(view,single());b.setNativeBatchGhost(view,single());
+    const other=body(b).material;expect(body(a).material).not.toBe(other);
+    const old=disposal(body(a).material),nextLease={...view};
+    a.setNativeBatchGhost(view,single(nextLease));expect(old).toHaveBeenCalledTimes(1);
+    const diffId=disposal(body(a).material);
+    a.setNativeBatchGhost(view,single(nextLease,"b"));expect(diffId).toHaveBeenCalledTimes(1);
+    const frame={...view},diffView=disposal(body(a,"b").material);
+    a.sync(undefined,frame);expect(diffView).toHaveBeenCalledTimes(1);
+    a.setNativeBatchGhost(frame,single(nextLease,"b"));
+    const last=disposal(body(a,"b").material);
+    a.dispose();await Promise.resolve();expect(last).toHaveBeenCalledTimes(1);
+    expect(body(b).material).toBe(other);b.dispose();
+  });
+  it("does not borrow for mixed or masked previews and retires after an invalid successor",()=>{
+    const d=new KernelReadDisplay();d.sync(undefined,view);d.setNativeBatchGhost(view,single());
+    const first=disposal(body(d).material);
+    d.setNativeBatchGhost(view,ghost(rendered()));expect(first).toHaveBeenCalledTimes(1);
+    const mixed=disposal(body(d).material);
+    d.setNativeBatchGhost(view,{...single(),trimSources:["source"]});expect(mixed).toHaveBeenCalledTimes(1);
+    const masked=disposal(body(d).material);
+    d.setNativeBatchGhost(view,single());expect(masked).toHaveBeenCalledTimes(1);
+    const valid=disposal(body(d).material),broken=single();
+    d.setNativeBatchGhost(view,{...broken,bodies:[{...broken.bodies[0]!,positions:[[NaN,0,0]]}]});
+    expect(body(d)).toBeUndefined();expect(valid).toHaveBeenCalledTimes(1);d.dispose();
+  });
+});
