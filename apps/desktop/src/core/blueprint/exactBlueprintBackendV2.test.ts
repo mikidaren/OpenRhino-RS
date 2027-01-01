@@ -247,3 +247,49 @@ it("treats an empty native branch as complete without creating geometry or a Bak
     .toEqual({kind:"rejected",reason:"empty"});
   expect(mint).not.toHaveBeenCalled();
 });
+
+it("reuses only validated worker chunks unaffected by live smaller-branch edits, preserving the full result",async()=>{
+  const make=(width:number):BlueprintGraph=>{
+    const input=boxes(65);
+    input.nodes.unshift({...graph.nodes[0],params:{value:{kind:"Float",value:width}}});
+    input.wires=[{...graph.wires[0],to_node:"box65"}];
+    return input;
+  };
+  const requests:Request[]=[];
+  let refuseDirty=false;
+  const ports={
+    catalog:catalogue,
+    async evaluate(input:string){
+      const batch:Request=JSON.parse(input);requests.push(batch);
+      const dirty=batch.outputs.some(row=>row.node==="box65");
+      if(dirty&&refuseDirty)return JSON.stringify({ok:false,error:{code:"invalid",message:"Unrecognized width"}});
+      const value=batch.graph.nodes[0].params.value;
+      return displayReply(batch,dirty&&value.kind==="Float"?value.value:3);
+    },
+  };
+  const warm=createExactBlueprintEvaluatorV2(ports,{reuseWorkerBatches:true});
+  const fresh=createExactBlueprintEvaluatorV2(ports);
+  const projection=(r:Awaited<ReturnType<typeof warm>>)=>({...r,total_duration_ms:0});
+  await warm(make(3));
+  expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
+  for(const width of [4,5,3]){
+    const actual=await warm(make(width));
+    expect(requests.splice(0).map(b=>b.outputs.map(pin=>pin.node))).toEqual([["box65"]]);
+    const baseline=await fresh(make(width));
+    expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
+    expect(projection(actual)).toEqual(projection(baseline));
+  }
+  const revised={...make(3),name:"Other graph"};
+  await warm(revised);
+  expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
+  refuseDirty=true;
+  expect(await warm({...make(4),name:revised.name}))
+    .toMatchObject({exactBlueprint:{complete:false,pins:[]},meshes:[],diagnostics:[{message:"Unrecognized width"}]});
+  expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([1]);
+  refuseDirty=false;
+  await warm({...make(5),name:revised.name});
+  expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
+  warm.resetPreviewReuse();
+  await warm({...make(4),name:revised.name});
+  expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
+});
