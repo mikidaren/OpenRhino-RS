@@ -181,7 +181,7 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let (raw_graph,graph)=crate::blueprint_parameters_cli::load_authored_graph(input)?;
     let editor_clusters = raw_graph.get("clusters");
     if let Some(clusters) = editor_clusters { validate_editor_clusters(clusters, &graph)?; }
-    let (graph,applied_parameters)=if assignments.is_empty() {
+    let (graph,applied_parameters)=if assignments.is_empty() && !tomo_blueprint::has_authored_parameter_formulas(&raw_graph) {
         (graph,vec![])
     } else {
         let applied=crate::blueprint_parameters_cli::apply_public_assignments(&graph,&raw_graph,&assignments)?;

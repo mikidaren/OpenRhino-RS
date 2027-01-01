@@ -225,7 +225,8 @@ export function resolveBlueprintClusterPort(graph:BlueprintGraph,nodeId:string,p
 }
 
 export function duplicateBlueprintCluster(graph:BlueprintGraph,id:string,uid:(kind:"node"|"wire"|"cluster")=>string,
-  {copyInternalWires=true}: {copyInternalWires?:boolean} = {}) {
+  {copyInternalWires=true,formulaDraftCopies}: {copyInternalWires?:boolean;formulaDraftCopies?:Map<string,string>} = {}) {
+
   const cluster=graph.clusters?.find(c=>c.id===id);if(!cluster)return null;
   const copies=new Map<string,string>(), members=new Set(cluster.nodeIds);
   const occupied=new Set([...graph.nodes.map(n=>n.id),...(graph.clusters??[]).map(c=>c.id),...graph.wires.map(w=>w.id)]);
@@ -244,7 +245,8 @@ export function duplicateBlueprintCluster(graph:BlueprintGraph,id:string,uid:(ki
       const nodeId=copies.get(p.nodeId)!;return {...p,nodeId,id:portKey(p.direction,nodeId,p.pinId)};
     })};
   return {graph:cloneClusterPublicParameters(withClusters({...graph,nodes:[...graph.nodes,...nodes],wires:wires.length?[...graph.wires,...wires]:graph.wires},
-    [...graph.clusters??[],cloned]),copies,id,cloned.id,()=>allocate("node")),clusterId:cloned.id,copies};
+    [...graph.clusters??[],cloned]),copies,id,cloned.id,()=>allocate("node"),formulaDraftCopies),clusterId:cloned.id,copies};
+
 }
 
 /** Move displayed nodes/proxies while preserving hidden members' relative layout. */

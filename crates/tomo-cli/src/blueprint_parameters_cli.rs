@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs::File, io};
 use tomo_blueprint::{
-    apply_parameter_overrides, describe_parameter_surface, AppliedParameterOverrides,
+    apply_parameter_overrides, describe_parameter_inputs, describe_parameter_surface, AppliedParameterOverrides,
     BlueprintGraph, ParameterOverride, PinType, PinValue,
 };
 
@@ -49,7 +49,7 @@ pub(crate) fn apply_public_assignments(
     raw: &Value,
     assignments: &[String],
 ) -> CliResult<AppliedParameterOverrides> {
-    let description = describe_parameter_surface(graph, raw).map_err(|e| e.to_string())?;
+    let description = describe_parameter_inputs(graph, raw).map_err(|e| e.to_string())?;
     if !description.has_parameter_surface {
         return Err("missing_surface: graph has no authored public parameterSurface".into());
     }

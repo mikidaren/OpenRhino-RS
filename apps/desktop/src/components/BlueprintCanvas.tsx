@@ -1,6 +1,7 @@
 import {BlueprintViewportIndex} from "../core/blueprint/blueprintViewportIndex";
 import {BlueprintPublicParameterPanel} from "./BlueprintPublicParameterPanel";
-import {reconcilePublicParameters,describeParameterSurface,displayNumber,storageNumber,sliderDomain,type ParameterDescriptor} from "../core/blueprint/parameterSurface";
+import {remapBlueprintParameterFormulas,describeBlueprintParameters} from "../api/bridge";
+import {reconcilePublicParameters,applyClonedParameterFormulas,hasAuthoredParameterFormulas,snapshotFormulaValues,describeParameterSurface,displayNumber,storageNumber,sliderDomain,type ParameterDescriptor} from "../core/blueprint/parameterSurface";
 import {massPropertiesPresentation} from "../core/blueprint/massPropertiesReport";
 import {currentMassPropertiesReports} from "../core/blueprint/massPropertiesReportPresentation";
 import { viewportInteractionProfile } from "../rhino/interactionPreference";
@@ -1655,13 +1656,16 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     (nodeId?: string) => {
       const g = graphRef.current;
       const selection = nodeId ? [nodeId] : effectiveSelectedIds();
-      const { graph: next, copiedIds } = duplicateBlueprintEditorSelection(g, selection, activeClusterIdRef.current, uid);
+      const formulaCopies=new Map<string,string>();
+      const { graph: next, copiedIds } = duplicateBlueprintEditorSelection(g, selection, activeClusterIdRef.current, uid,formulaCopies);
       const primary=copiedIds[copiedIds.length-1];
       if(!primary)return;
-      commitGraphEdit(g,next);
-      if(next.clusters?.some(c=>c.id===primary)){
+      const publish=(completed:BlueprintGraph)=>{if(graphRef.current!==g){setClusterNotice("Graph changed; retry duplication.");return;}commitGraphEdit(g,completed);
+      if(completed.clusters?.some(c=>c.id===primary)){
         setSelected(null);setSelectedProxyId(primary);setSelectedIds(copiedIds);
-      }else setSelected(primary,copiedIds);
+      }else setSelected(primary,copiedIds);};
+      if(formulaCopies.size&&hasAuthoredParameterFormulas(g.parameterSurface)){void remapBlueprintParameterFormulas(g,formulaCopies).then(async reply=>{if(!reply.ok){setClusterNotice(reply.error);return;}try{const candidate=applyClonedParameterFormulas(next,formulaCopies,reply.formulas);const verified=await describeBlueprintParameters(candidate);if(!verified.ok){setClusterNotice(verified.error);return;}publish(snapshotFormulaValues(candidate,verified.parameters));}catch(error){setClusterNotice(String(error));}});return;}
+      publish(next);
     },
     [commitGraphEdit, effectiveSelectedIds, setSelected],
   );
@@ -3424,7 +3428,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
       {publicParametersOpen&&<BlueprintPublicParameterPanel graph={graph} catalog={catalog} language={language}
         selectedNode={graph.nodes.find(n=>n.id===selectedNodeId)} clusterId={activeCluster?.id??graph.clusters?.find(c=>c.id===selectedNodeId)?.id??null}
-        allocate={()=>uid("public_parameter")} onGraphEdit={next=>commitGraphEdit(graphRef.current,next)} renderValue={renderPublicValue}/>}
+        allocate={()=>uid("public_parameter")} onGraphEdit={(next,expected)=>{if(graphRef.current!==expected)return false;commitGraphEdit(expected,next);return true;}} renderValue={renderPublicValue}/>}
 
       {/* ---------- Canvas ---------- */}
       <div

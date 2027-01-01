@@ -93,7 +93,7 @@ impl Op {
 
 #[derive(Debug)]
 enum Token { Literal(Quantity), Reference(usize), Operator(Op) }
-struct Compiled { postfix: Vec<Token>, references: Vec<usize>, literal_only: bool }
+struct Compiled { postfix: Vec<Token>, references: Vec<usize>, reference_spans: Vec<(usize,usize,usize)>, literal_only: bool }
 fn blank(source: &str, i: &mut usize) {
     while let Some(c) = source[*i..].chars().next().filter(|c| c.is_whitespace()) { *i += c.len_utf8(); }
 }
@@ -101,7 +101,7 @@ fn name_start(b: u8) -> bool { b.is_ascii_alphabetic() || b == b'_' }
 fn name_continue(b: u8) -> bool { name_start(b) || b.is_ascii_digit() || b == b'.' }
 fn compile(source: &str, aliases: &HashMap<&str, usize>) -> Result<Compiled, String> {
     let mut out = Vec::new(); let mut operators = Vec::new(); let mut references = BTreeSet::new();
-    let mut literal_only = true; let mut want_value = true; let mut i = 0;
+    let mut literal_only = true; let mut want_value = true; let mut i = 0; let mut reference_spans=Vec::new();
     let bytes = source.as_bytes();
     while i < bytes.len() {
         blank(source, &mut i);
@@ -135,14 +135,14 @@ fn compile(source: &str, aliases: &HashMap<&str, usize>) -> Result<Compiled, Str
                     let end = source[start..].find('}').map(|v| start + v).ok_or("unclosed public parameter reference")?;
                     let name = &source[start..end];
                     let index = *aliases.get(name).ok_or_else(|| format!("unknown public parameter {name}"))?;
-                    references.insert(index); out.push(Token::Reference(index)); literal_only = false; want_value = false; i = end + 1;
+                    reference_spans.push((i,end+1,index)); references.insert(index); out.push(Token::Reference(index)); literal_only = false; want_value = false; i = end + 1;
                 }
                 b if name_start(b) => {
                     let start = i; i += 1;
                     while bytes.get(i).is_some_and(|&b| name_continue(b)) { i += 1; }
                     let name = &source[start..i];
                     let index = *aliases.get(name).ok_or_else(|| format!("unknown public parameter {name}"))?;
-                    references.insert(index); out.push(Token::Reference(index)); literal_only = false; want_value = false;
+                    reference_spans.push((start,i,index)); references.insert(index); out.push(Token::Reference(index)); literal_only = false; want_value = false;
                 }
                 _ => return Err(format!("expected a number, parameter or '(' at byte {i}")),
             }
@@ -168,9 +168,26 @@ fn compile(source: &str, aliases: &HashMap<&str, usize>) -> Result<Compiled, Str
         if op == Op::Open { return Err("unclosed parenthesis".into()); }
         out.push(Token::Operator(op));
     }
-    Ok(Compiled { postfix: out, references: references.into_iter().collect(), literal_only })
+    Ok(Compiled { postfix: out, references: references.into_iter().collect(), reference_spans, literal_only })
 }
 
+// Use the same parsed references as the evaluator, never substitute textual
+// substrings or mistake a numeric literal's unit for a parameter alias.
+pub(crate) fn rewrite_references(source:&str, aliases:&HashMap<&str,usize>,remap:&HashMap<usize,&str>)->Result<String,String>{
+    let expression=compile(source,aliases)?;
+    let mut result=String::with_capacity(source.len());
+    let mut offset=0;
+    for (start,end,index) in expression.reference_spans {
+        if let Some(target)=remap.get(&index) {
+            if target.is_empty()||target.contains('}') {return Err("invalid copied parameter identity".into());}
+            result.push_str(&source[offset..start]);
+            result.push_str("${");result.push_str(target);result.push('}');
+            offset=end;
+        }
+    }
+    result.push_str(&source[offset..]);
+    Ok(result)
+}
 pub(crate) struct FormulaRow<'a> {
     pub id: &'a str,
     pub key: &'a str,
@@ -291,5 +308,15 @@ mod tests {
         let exprs=(0..2048).map(|i|if i==0 {"1m".into()}else{format!("p{}+1m",i-1)}).collect::<Vec<_>>();
         let r=names.iter().zip(&exprs).map(|(name,expr)|row(name,name,"m",0.,Some(expr))).collect::<Vec<_>>();
         assert_eq!(evaluate(&r).unwrap()[2047],2048.);
+    }
+}#[cfg(test)]
+mod rewrite_tests {
+    use super::*;
+    #[test] fn copied_references_preserve_external_aliases_units_and_literals(){
+        let aliases=HashMap::from([("thickness",0),("t-id",0),("thickness2",1),("mm",2),("external",3)]);
+        let clone=HashMap::from([(0,"new-id")]);
+        let out=rewrite_references(" 2mm + thickness*2 + ${t-id} + thickness2 + mm + external ",&aliases,&clone).unwrap();
+        assert_eq!(out," 2mm + ${new-id}*2 + ${new-id} + thickness2 + mm + external ");
+        assert!(rewrite_references("2mm + unknown",&aliases,&clone).is_err());
     }
 }

@@ -111,6 +111,27 @@ const webBlueprintEvaluator = createExactBlueprintEvaluatorV2({
   async evaluate(request){return (await openBlueprintWasm()).evaluate_exact_blueprint_v2(request);},
 });
 
+/** Formula calculations and clone reference edits have one native authority. */
+export async function describeBlueprintParameters(graph:BlueprintGraph):Promise<
+  {ok:true;parameters:import("../core/blueprint/parameterSurface").ParameterDescriptor[]}|{ok:false;error:string}>{
+  try{
+    const raw=JSON.stringify(graph);
+    const text=isTauriRuntime()?await invoke<string>("describe_blueprint_parameters_v1",{graph:raw}):(await openBlueprintWasm()).describe_blueprint_parameters_v1(raw);
+    const reply=JSON.parse(text);
+    if(reply?.ok===true&&Array.isArray(reply.description?.parameters))return {ok:true,parameters:reply.description.parameters};
+    return {ok:false,error:typeof reply?.error==="string"?reply.error:"Invalid public formula reply"};
+  }catch(error){return {ok:false,error:String(error)};}
+}
+export async function remapBlueprintParameterFormulas(graph:BlueprintGraph,copies:ReadonlyMap<string,string>):Promise<
+  {ok:true;formulas:Record<string,string>}|{ok:false;error:string}>{
+  try{
+    const request=JSON.stringify({graph,copies:Object.fromEntries(copies)});
+    const text=isTauriRuntime()?await invoke<string>("remap_blueprint_parameter_formulas_v1",{request}):(await openBlueprintWasm()).remap_blueprint_parameter_formulas_v1(request);
+    const reply=JSON.parse(text);
+    if(reply?.ok===true&&reply.formulas&&typeof reply.formulas==="object"&&!Array.isArray(reply.formulas)&&Object.values(reply.formulas).every(v=>typeof v==="string"))return {ok:true,formulas:reply.formulas};
+    return {ok:false,error:typeof reply?.error==="string"?reply.error:"Invalid copied formula reply"};
+  }catch(error){return {ok:false,error:String(error)};}
+}
 export async function evaluateBlueprint(graph: BlueprintGraph): Promise<EvaluationResult> {
   return isTauriRuntime()?nativeBlueprintEvaluator(graph):webBlueprintEvaluator(graph);
 }

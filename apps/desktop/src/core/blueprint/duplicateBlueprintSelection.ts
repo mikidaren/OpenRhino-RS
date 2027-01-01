@@ -49,13 +49,13 @@ export function duplicateBlueprintSelection(
 /** Treat visible cluster proxies and ordinary nodes as one selected subgraph. */
 export function duplicateBlueprintEditorSelection(
   graph: BlueprintGraph, selection: readonly string[], activeClusterId: string | null,
-  uid: (kind: "node" | "wire" | "cluster") => string,
+  uid: (kind: "node" | "wire" | "cluster") => string, formulaDraftCopies?: Map<string,string>,
 ): { graph: BlueprintGraph; copiedIds: string[] } {
   let next = graph;
   const selected = new Set(selection), copies = new Map<string, string>();
   const copiedIds: string[] = [];
   for (const id of selected) {
-    const duplicate = duplicateBlueprintCluster(next, id, uid, { copyInternalWires: false });
+    const duplicate = duplicateBlueprintCluster(next, id, uid, { copyInternalWires: false, formulaDraftCopies });
     if (!duplicate) continue;
     next = duplicate.graph;
     copiedIds.push(duplicate.clusterId);

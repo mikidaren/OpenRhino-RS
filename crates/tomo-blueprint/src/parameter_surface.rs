@@ -4,7 +4,8 @@
 //! A valid legacy graph needs no public surface, and broken or future authoring
 //! metadata does not prevent ordinary geometry evaluation. Only callers which
 //! explicitly describe or override the public surface validate this metadata.
-//! The node parameter (or its actual catalog default) is the sole current value.
+//! Literal rows use their actual backing node parameter/catalog default. Formula rows
+//! are explicit opt-in and resolved into a temporary typed graph before evaluation.
 
 use std::collections::{HashMap, HashSet};
 
@@ -333,6 +334,11 @@ struct ClusterMembership {
     node_ids: Vec<String>,
 }
 
+/// An explicit formula opts a graph into evaluation-time public metadata validation.
+pub fn has_authored_parameter_formulas(authored:&Value)->bool {
+    authored.get("parameterSurface").and_then(|surface|surface.get("parameters")).and_then(Value::as_array).is_some_and(|parameters| parameters.iter().any(|p| p.get("formula").is_some_and(|v|!v.is_null())))
+}
+
 /// Describe the optional public surface in the authored graph JSON. Pass the
 /// same graph decoded as `BlueprintGraph`; all pins/values/wires are verified
 /// against this typed graph and the real node catalog, never inferred by label.
@@ -598,7 +604,7 @@ fn resolve_formulas(description: &mut ParameterSurfaceDescription) -> Result<Vec
         });
     }
     let values = parameter_formulas::evaluate(&rows)
-        .map_err(|e| error("invalid_formula", Some(&e.key), e.message))?;
+        .map_err(|e| error("invalid_formula", Some(&e.key), format!("{}: {}",e.key,e.message)))?;
     let mut derived = Vec::new();
     drop(rows);
     for (index, value) in indexes.into_iter().zip(values) {
@@ -681,7 +687,7 @@ pub fn apply_parameter_overrides(
             ));
         }
         if p.formula.is_some() {
-            return Err(error("derived_parameter", Some(&request.parameter), "edit or remove the formula instead of overriding its derived value"));
+            return Err(error("derived_parameter", Some(&request.parameter), "change the dependency parameters, or edit/remove the formula instead of overriding its derived value"));
         }
         if !valid_scalar(&request.value, p.pin_type) || in_options(p, &request.value) == Some(false)
         {
@@ -728,4 +734,37 @@ pub fn apply_parameter_overrides(
         graph: updated,
         applied,
     })
+}
+
+/// Re-map only parsed references to controls copied together with the formula.
+/// Return expressions keyed by the new stable parameter identity. External
+/// controls remain referenced exactly as authored.
+pub fn remap_parameter_formulas(graph:&BlueprintGraph,authored:&Value,copies:&HashMap<String,String>)->Result<HashMap<String,String>,ParameterSurfaceError>{
+    let description=describe_parameter_surface(graph,authored)?;
+    let mut aliases=HashMap::new();
+    let mut ids=HashMap::new();
+    for (i,d) in description.parameters.iter().enumerate(){
+        aliases.insert(d.parameter.id.as_str(),i);
+        aliases.insert(d.parameter.key.as_str(),i);
+        ids.insert(d.parameter.id.as_str(),i);
+    }
+    let mut remap=HashMap::new();
+    let mut destinations=HashSet::new();
+    for (old,new) in copies {
+        let index=ids.get(old.as_str()).copied().ok_or_else(||error("unknown_parameter",Some(old),"copy source is not an authored parameter ID"))?;
+        if new.is_empty()||new.contains('}')||aliases.contains_key(new.as_str())||!destinations.insert(new.as_str()){
+            return Err(error("invalid_copy",Some(old),"copied parameter identity must be new and unique"));
+        }
+        remap.insert(index,new.as_str());
+    }
+    let mut result=HashMap::new();
+    for (&i,&new) in &remap {
+        let parameter=&description.parameters[i].parameter;
+        if let Some(formula)=&parameter.formula {
+            let rewritten=parameter_formulas::rewrite_references(formula,&aliases,&remap)
+                .map_err(|message|error("invalid_formula",Some(&parameter.key),message))?;
+            result.insert(new.to_owned(),rewritten);
+        }
+    }
+    Ok(result)
 }

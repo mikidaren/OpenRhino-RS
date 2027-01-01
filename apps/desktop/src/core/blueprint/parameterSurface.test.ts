@@ -1,7 +1,7 @@
 import {describe,expect,it} from "vitest";
 import type {BlueprintGraph,BlueprintPublicParameter,NodeInstance,Wire} from "../../types/blueprint";
 import {buildCatalog,fv,iv,bv,sv} from "./catalog";
-import {describeParameterSurface,displayNumber,storageNumber,sliderDomain,withPublicParameters,reconcilePublicParameters,editableParameterPins,readParameterSurface} from "./parameterSurface";
+import {describeParameterSurface,displayNumber,storageNumber,sliderDomain,withPublicParameters,reconcilePublicParameters,editableParameterPins,readParameterSurface,applyClonedParameterFormulas,snapshotFormulaValues} from "./parameterSurface";
 import {duplicateBlueprintCluster,packBlueprintCluster,unpackBlueprintCluster} from "./blueprintClusters";
 import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../projectIO";
 import {serializeStandaloneBlueprint} from "./standaloneBlueprintFile";
@@ -75,6 +75,28 @@ describe("public Blueprint parameter surface",()=>{
     }
     expect(readParameterSurface(withPublicParameters(base,[p("bad","flag","value","Bool",{formula:"1"})]).parameterSurface).ok).toBe(false);
     expect(readParameterSurface(withPublicParameters(base,[{...row,formula:" "}]).parameterSurface).ok).toBe(false);
+  });
+  it("formula cluster copies require a complete parser-backed rewrite receipt before publication",()=>{
+    const base=graph([node("a","input.float_literal",{value:fv(200)}),node("b","input.float_literal",{value:fv(3)}),node("external","input.float_literal",{value:fv(2)})]);
+    let g=packBlueprintCluster(base,["a","b"],catalog,"mod","Module");
+    const thickness=p("thickness","a","value","Float",{scope:"cluster",clusterId:"mod",storageUnit:"mm"});
+    const height=p("height","b","value","Float",{scope:"cluster",clusterId:"mod",storageUnit:"m",formula:"2.8m + thickness + external"});
+    g=withPublicParameters(g,[thickness,height,p("external","external")]);
+    let k=0;const allocate=(kind:string)=>kind+"_copy_"+ ++k;
+    expect(()=>duplicateBlueprintCluster(g,"mod",allocate)).toThrow("native reference remapper");
+    const copies=new Map<string,string>();const draft=duplicateBlueprintCluster(g,"mod",allocate,{formulaDraftCopies:copies})!;
+    expect(copies.size).toBe(2);
+    expect(()=>applyClonedParameterFormulas(draft.graph,copies,{})).toThrow("Incomplete");
+    const h=copies.get(height.id)!,t=copies.get(thickness.id)!;
+    const reply={[h]:"2.8m + ${"+t+"} + external"};
+    const final=applyClonedParameterFormulas(draft.graph,copies,reply);
+    expect(read(final).find(p=>p.id===h)?.formula).toBe(reply[h]);
+    expect(read(final).find(p=>p.id===height.id)?.formula).toBe(height.formula);
+    expect(g.nodes).toHaveLength(3);
+    const resolved=read(final).map(p=>p.id===h?{...p,current:fv(3.2)}:p);
+    const snap=snapshotFormulaValues(final,resolved),target=read(final).find(p=>p.id===h)!.target;
+    expect(snap.nodes.find(n=>n.id===target.nodeId)?.params[target.paramKey]).toEqual(fv(3.2));
+    expect(final.nodes.find(n=>n.id===target.nodeId)?.params[target.paramKey]).toEqual(fv(3));
   });
   it("round-trips valid and future/invalid metadata without altering old graphs",()=>{
     const base=graph([node("x","input.float_literal",{value:fv(12)})]);
