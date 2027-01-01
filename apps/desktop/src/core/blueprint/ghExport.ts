@@ -1,3 +1,4 @@
+import { readStockPanelArchive, stockPanelXml } from "./ghStockPanelArchive";
 import { GH_REMAP_GUID, STOCK_REMAP_EXPORT, foldStockScalarRemaps } from "./ghStockScalarRemap";
 import { readStockStreamArchive, stockStreamXml } from "./ghStockStreamArchive";
 import { readStockTreeArchive, stockTreeXml } from "./ghStockTreeArchive";
@@ -970,6 +971,8 @@ export function exportBlueprintToGhx(
   const streamPortGuid = (id: string, original: string) => deterministicGuid(`stock-stream:${id}:${original}`);
   const treeArchives = new Map(graph.nodes.map(node => [node.id, readStockTreeArchive(node.params.gh_stock_tree_archive)]));
   const treePortGuid = (node: string, port: string) => deterministicGuid(`stock-tree:${node}:${port}`);
+  const panelArchives = new Map(graph.nodes.filter(node=>node.kind==="gh.unmapped")
+    .map(node=>[node.id,readStockPanelArchive(node.params.gh_stock_panel_archive)]));
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
@@ -978,6 +981,7 @@ export function exportBlueprintToGhx(
     const tree = treeArchives.get(wire.from_node);
     if (tree?.standalone) return deterministicGuid(`node:${wire.from_node}`);
     if (tree?.outputGuid) return treePortGuid(wire.from_node, tree.outputGuid);
+    if(panelArchives.get(wire.from_node)) return deterministicGuid(`node:${wire.from_node}`);
     if (source && readListItemParameterData(source.params.gh_list_item_parameter_data))
       return listItemPortGuid(wire.from_node, wire.from_pin);
     const point = points.get(wire.from_node);
@@ -995,9 +999,13 @@ export function exportBlueprintToGhx(
     if (tree) return stockTreeXml(tree, index, deterministicGuid(`node:${node.id}`),
       original => treePortGuid(node.id, original),
       graph.wires.filter(wire => wire.to_node === node.id).map(sourceGuid));
-    return stream ? stockStreamXml(stream, index, deterministicGuid(`node:${node.id}`), node.position,
+    if (stream) return stockStreamXml(stream, index, deterministicGuid(`node:${node.id}`), node.position,
       original => streamPortGuid(node.id, original),
-      pin => graph.wires.filter(wire => wire.to_node === node.id && wire.to_pin === pin).map(sourceGuid))
+      pin => graph.wires.filter(wire => wire.to_node === node.id && wire.to_pin === pin).map(sourceGuid));
+    const panel = panelArchives.get(node.id);
+    return panel ? stockPanelXml(panel, index, deterministicGuid(`node:${node.id}`), node.params.user_text,
+      graph.wires.filter(wire => wire.to_node === node.id).map(sourceGuid),
+      node.params.gh_panel_unresolved_count, node.params.gh_panel_unresolved_sources, node.params.gh_panel_unresolved_consumer)
       : buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id),
         literalStepsKinds.get(node.id), ranges.expressions.get(node.id), trig.plans.get(node.id));
   });

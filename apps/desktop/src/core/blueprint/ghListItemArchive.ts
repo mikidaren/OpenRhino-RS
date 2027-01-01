@@ -22,7 +22,7 @@ const field = (node: ArchiveNode) => node.tag.toLowerCase() === "item" && node.a
 const types: Record<string, string> = {
   "1": "gh_bool", "2": "gh_byte", "3": "gh_int32", "4": "gh_int64",
   "5": "gh_single", "6": "gh_double", "7": "gh_decimal", "9": "gh_guid", "10": "gh_string",
-  "31": "gh_drawing_pointf", "35": "gh_drawing_rectanglef", "51": "gh_point3d", "60": "gh_interval1d",
+  "31": "gh_drawing_pointf", "35": "gh_drawing_rectanglef", "36": "gh_drawing_color", "51": "gh_point3d", "60": "gh_interval1d",
 };
 const structured: Record<string, readonly string[]> = {
   "31": ["X", "Y"], "35": ["X", "Y", "W", "H"], "51": ["X", "Y", "Z"], "60": ["A", "B"],
@@ -37,7 +37,9 @@ function xmlField(node: ArchiveNode): string {
   // The complete original remains separately archived even for an
   // unfamiliar binary datum without a known XML representation.
   if (!code || !name) return "";
-  const parts = node.children.length ? node.children : structured[code]?.map((tag, i) =>
+  const color = code === "36" && /^#[0-9a-f]{8}$/i.test(node.text)
+    ? [{ tag: "ARGB", text: node.text.slice(1).match(/../g)!.map(byte => parseInt(byte,16)).join(";") }] : undefined;
+  const parts = node.children.length ? node.children : color ?? structured[code]?.map((tag, i) =>
     ({ tag, text: node.text.split(",")[i] ?? "" })) ?? [];
   const text = parts.length ? parts.map(part => /^[a-z][a-z0-9]*$/i.test(part.tag)
     ? `<${part.tag}>${esc(part.text)}</${part.tag}>` : "").join("") : esc(node.text);
