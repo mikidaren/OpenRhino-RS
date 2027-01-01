@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8"><link rel="icon" href="data:,"><title>Native retained sky and solar shadows</title>
+<style>body{margin:0}canvas{width:256px;height:256px}</style>
+<canvas id="view" width="256" height="256"></canvas>
+<script type="module">
+import init,{open} from "../public/tomo-render/tomo_render.js";
+const stats={depthPasses:0,atlasUploads:0,skyUploads:0,skyAllocations:0,bindGroups:0,glTexture3DUploads:0,glTexture2DUploads:0};
+function instrument(proto,name,fn){if(!proto?.[name])return;const orig=proto[name];proto[name]=function(...args){fn(...args);return orig.apply(this,args)};}
+instrument(globalThis.GPUCommandEncoder?.prototype,"beginRenderPass",d=>{if(d.depthStencilAttachment && d.colorAttachments.length===0)stats.depthPasses++});
+instrument(globalThis.GPUQueue?.prototype,"writeTexture",(dest,data,layout,size)=>{const w=size.width??size[0],h=size.height??size[1];if(w===512&&h===512)stats.atlasUploads++;else if(w===64||w===128)stats.skyUploads++;});
+instrument(globalThis.GPUDevice?.prototype,"createTexture",d=>{const s=d.size,w=s.width??s[0];if(w===64||w===128)stats.skyAllocations++;});
+instrument(globalThis.GPUDevice?.prototype,"createBindGroup",()=>stats.bindGroups++);
+for(const name of ["texImage3D","texSubImage3D"])instrument(globalThis.WebGL2RenderingContext?.prototype,name,()=>stats.glTexture3DUploads++);
+for(const name of ["texImage2D","texSubImage2D"])instrument(globalThis.WebGL2RenderingContext?.prototype,name,()=>stats.glTexture2DUploads++);
+const rendererMode=new URLSearchParams(location.search).get("mode");
+await init(); const r=await open(document.querySelector("canvas"),rendererMode==="gpu");
+const vertices=[],tiles=[];
+function quad(x0,x1,y0,y1,z,layer){
+ for(const tri of [[[x0,y0],[x1,y0],[x1,y1]],[[x0,y0],[x1,y1],[x0,y1]]]){
+   for(const [x,y] of tri)vertices.push(x,y,z,0,0,1,0.55,0.55,0.55,1,0,0.85);
+   tiles.push(layer,...tri.flatMap(([x,y])=>[x/2,y/2]),0,0,0,1,1,1);
+ }
+}
+quad(-4,4,-4,4,0,1);quad(-.75,.75,-.75,.75,1.5,0);
+const atlas=new Uint8Array(512*512*4);
+for(let y=0;y<512;y++)for(let x=0;x<512;x++){
+ const idx=4*(y*512+x), c=((x>>6)+(y>>6))%2;atlas.set(c?[245,215,180,255]:[115,80,55,255],idx);
+}
+function sky(n,c){const a=new Uint8Array(n*n*4);for(let i=0;i<a.length;i+=4)a.set([...c,255],i);return a;}
+const skies={a:[64,[100,110,125]],b:[64,[150,90,60]],c:[128,[80,130,160]]};
+function setSky(key,full=false){
+ const [n,c]=skies[key]; const data=sky(n,c); if(full)r.environment(n,n,data,atlas,0);else r.sky_environment(n,n,data);
+}
+r.grade(new Float32Array([1,1,1,1,1,1,0,0,0,0,0,0]));
+setSky("a",true);
+const f=new Float32Array();r.upload(new Float32Array(vertices),vertices.length/12,new Float32Array(tiles),f,new Uint8Array(),atlas,f);
+const vp=[.25,0,0,0,0,.25,0,0,0,0,-.1,0,0,0,.8,1];
+const inverse=[4,0,0,0,0,4,0,0,0,0,-10,0,0,0,8,1];
+function draw(shadows=true,direction=1){
+ r.set_shadows_enabled(shadows);
+ const s=Math.sqrt(.5), dx=direction*s;
+ // light x basis follows sun on the X/Z plane.
+ const light=[s*.2,0,-dx*.1,0,0,.2,0,0,-dx*.2,0,-s*.1,0,0,0,.8,1];
+ r.draw(256,256,new Float32Array([...vp,...inverse,...light,0,0,8,1,dx,0,s,1,256,256,1,1]),false,0,1);
+}
+window.proof={stats,r,draw,setSky};draw();
+</script>
