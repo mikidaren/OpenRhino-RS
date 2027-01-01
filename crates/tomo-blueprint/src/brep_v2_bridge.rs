@@ -22,6 +22,8 @@ mod native_curve_edit;
 #[path = "brep_v2_mass_properties.rs"]
 mod mass_properties;
 pub use mass_properties::MassPropertiesRow;
+#[path = "brep_v2_perp_frames.rs"]
+mod perp_frames;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
@@ -418,6 +420,7 @@ impl<'g> Resolution<'g> {
                 }
             }
             "math.brep_mass_props" => return mass_properties::resolve(self,&n,port),
+            "nurbs.perp_frames" => return perp_frames::resolve(self, &n),
             "list.curve_divide" => {
                 self.divide_curve_points(&n)?;
                 return Ok(());
