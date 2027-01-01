@@ -1,12 +1,7 @@
 import type { DraftingAnnotation } from "../viewport/drafting";
-import type { SceneLight } from "../viewport/lights";
+export {translateSceneLight} from "../core/sceneLightModel";
 import type { Vec3 } from "../types/blueprint";
 type Pt = [number, number, number];
-
-export function translateSceneLight(light: SceneLight, [dx, dy, dz]: Pt): SceneLight {
-  const shift = ([x, y, z]: Pt): Pt => [x + dx, y + dy, z + dz];
-  return { ...light, position: shift(light.position), target: shift(light.target) };
-}
 
 export function translateAnnotation(annotation: DraftingAnnotation, [dx, dy, dz]: Pt): DraftingAnnotation {
   const shift = ({x, y, z}: Vec3): Vec3 => ({x:x+dx, y:y+dy, z:z+dz});

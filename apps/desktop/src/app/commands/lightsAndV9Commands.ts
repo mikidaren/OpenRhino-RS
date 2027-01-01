@@ -1,7 +1,5 @@
 /* Pre-seeded verbatim UTF-8 slice from App.tsx L11657-L12165. */
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { createSceneLight } from "../../viewport/lights";
-import type { SceneLight, SceneLightKind } from "../../viewport/lights";
 import type { UvMappingMode } from "../../viewport/uvMapping";
 import { tomoAiCommandPrompt } from "../../ai/commandPrompt";
 import { drawingInputNotice, usesLocalDrawingCandidate } from "../../ai/drawingIntent";
@@ -24,94 +22,6 @@ export async function executeLightsAndV9Command(ctx: LightsAndV9CommandContext, 
   } = ctx;
   /* ---- Wave R6-6B1: Rhino 6 scene lights + UV texture mapping ---- */
   {
-    const lightKindByCommand: Record<string, SceneLightKind> = {
-      PointLight: "PointLight",
-      Spotlight: "Spotlight",
-      DirectionalLight: "DirectionalLight",
-      LinearLight: "LinearLight",
-      RectangularLight: "RectangularLight",
-    };
-    const boolOpt = (aliases: string[], fallback: boolean): boolean => {
-      const raw = (findOptString(options, aliases) ?? "").trim().toLowerCase();
-      if (raw === "true" || raw === "1" || raw === "yes" || raw === "on") return true;
-      if (raw === "false" || raw === "0" || raw === "no" || raw === "off") return false;
-      return fallback;
-    };
-    if (lightKindByCommand[name]) {
-      const kind = lightKindByCommand[name] as SceneLightKind;
-      lightNameSeqRef.current += 1;
-      const requestedName = (findOptString(options, ["Name"]) ?? "").trim();
-      const light = createSceneLight(kind, {
-        name: requestedName || `${kind} ${lightNameSeqRef.current}`,
-        position: vec(["Position", "Point"], [0, 0, 30]),
-        target: vec(["Target"], [0, 0, 0]),
-        color: (findOptString(options, ["Color"]) ?? "").trim() || undefined,
-        intensity: Math.max(0, num(["Intensity"], kind === "PointLight" ? 1.2 : 2)),
-        distance: findOptString(options, ["Distance"]) !== undefined ? Math.max(0, num(["Distance"], 0)) : undefined,
-        angleDeg: num(["Angle", "AngleDeg"], 45),
-        enabled: boolOpt(["Enabled"], true),
-        castShadow: boolOpt(["CastShadow", "Shadow"], kind === "Spotlight" || kind === "DirectionalLight"),
-      });
-      const next = [...sceneLightsRef.current, light];
-      sceneLightsRef.current = next;
-      setSceneLights(next);
-      selectedLightIdRef.current = light.id;
-      setSelectedLightId(light.id);
-      log(
-        "result",
-        `${kind}: created “${light.name}” at (${fmt2(light.position[0])}, ${fmt2(light.position[1])}, ${fmt2(light.position[2])}) ` +
-          `intensity ${fmt2(light.intensity)}${light.enabled ? "" : " (disabled)"} — gizmo shown in viewport (SelLight / ClearLights).`,
-      );
-      return true;
-    }
-    if (name === "Lights") {
-      const list = sceneLightsRef.current;
-      if (list.length === 0) {
-        log("info", "Lights: no scene lights yet — PointLight / Spotlight / DirectionalLight / LinearLight / RectangularLight creates one.");
-      } else {
-        log(
-          "result",
-          `Lights (${list.length}): ${list
-            .map((l: any) => `${l.name} [${l.kind}, intensity ${fmt2(l.intensity)}${l.enabled ? "" : ", off"}]`)
-            .join("; ")}`,
-        );
-      }
-      return true;
-    }
-    if (name === "SelLight") {
-      const list = sceneLightsRef.current;
-      if (list.length === 0) {
-        log("info", "SelLight: no scene lights to select — create one first (e.g. PointLight).");
-        return true;
-      }
-      const requested = (findOptString(options, ["Name"]) ?? "").trim().toLowerCase();
-      let picked: SceneLight | undefined;
-      if (requested) {
-        picked = list.find((l: any) => l.name.toLowerCase() === requested || l.id.toLowerCase() === requested);
-        if (!picked) {
-          log("info", `SelLight: no light named “${requested}” — lights: ${list.map((l: any) => l.name).join(", ")}.`);
-          return true;
-        }
-      } else {
-        const idx = list.findIndex((l: any) => l.id === selectedLightIdRef.current);
-        picked = list[(idx + 1) % list.length] ?? list[0];
-      }
-      if (!picked) return true;
-      selectedLightIdRef.current = picked.id;
-      setSelectedLightId(picked.id);
-      log("result", `SelLight: selected “${picked.name}” (${picked.kind}, intensity ${fmt2(picked.intensity)}${picked.enabled ? "" : ", off"}) — its gizmo is highlighted.`);
-      return true;
-    }
-    if (name === "ClearLights") {
-      const count = sceneLightsRef.current.length;
-      sceneLightsRef.current = [];
-      setSceneLights([]);
-      selectedLightIdRef.current = null;
-      setSelectedLightId(null);
-      log("result", count > 0 ? `ClearLights: removed ${count} scene light(s).` : "ClearLights: no scene lights to clear.");
-      return true;
-    }
-  
     const uvModeByCommand: Record<string, UvMappingMode> = {
       ApplyBoxMapping: "box",
       ApplyPlanarMapping: "planar",

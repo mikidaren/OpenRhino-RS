@@ -21,6 +21,7 @@ import { canonicalMillimetrePoint, isBoundedMillimetre, millimetreBoxBounds, mil
   millimetresToMetres, parseWholeMillimetrePair, parseWholeMillimetres } from "../core/architecturalMillimetres";
 import { distanceReport } from "./distanceExplicit";
 import {DEFAULT_DIMENSION_STYLE,dimensionDirection,makeDimensionChain,dimensionChainLayout,repositionDimensionChain,type DimensionChainGeometry} from "../viewport/dimensionStyle";
+import type { SceneLightKind } from "../viewport/lights";
 import type { ExactPrimitiveFrameV2, ExactPrimitiveIntentV2 } from "../app/exactPrimitiveV2";
 
 type Pt = [number, number, number];
@@ -29,7 +30,7 @@ export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
   "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
   "InterpCrv", "Arc", "ArcCenter", "Pie", "Polygon", "Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance", "Angle",
   "ArrayLinear", "ArrayPolar", "Array", "Block", "Insert",
-  "Dot", "Text", "Leader", "Dim", "DimAligned", "DimContinue", "PointLight", "Spotlight",
+  "Dot", "Text", "Leader", "Dim", "DimAligned", "DimContinue", "PointLight", "Spotlight", "DirectionalLight", "LinearLight", "RectangularLight",
 ]);
 const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
 function canonical(name: string): string { return CANON.get(name.trim().toLowerCase()) ?? name.trim(); }
@@ -73,7 +74,8 @@ export interface SessionStepOutcome {
   editDot?: { id: string; text: string };
   blockAction?: {name:"Block"|"Insert"; options:Record<string,string>; point:Pt; ids:string[]};
   createAction?: {
-    kind: "dot" | "text" | "leader" | "dim" | "dim_aligned" | "dim_chain" | "point_light" | "spotlight";
+    kind: "dot" | "text" | "leader" | "dim" | "dim_aligned" | "dim_chain" | "point_light" | "spotlight" | "directional_light" | "linear_light" | "rectangular_light";
+    light?: LightPlacement;
     points: [number, number, number][];
     text?: string;
     dimensionGeometry?:DimensionChainGeometry;
@@ -138,6 +140,36 @@ function isYes(v: string | undefined): boolean { return ["yes", "true", "1", "on
 function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Center"])); }
 function rect3PointYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["3Point"])); }
 function arcThroughYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["ThroughPoint"])); }
+export type LightPlacement = {
+  kind: SceneLightKind; position: Pt; target: Pt; width?: number; height?: number; up?: Pt;
+};
+export function lightPlacement(kind: SceneLightKind, points: Pt[], frame = WORLD_TOP_CPLANE): LightPlacement | null {
+  if (!points.every(p=>p.every(Number.isFinite)) || !points[0]) return null;
+  const a=points[0];
+  if(kind==="PointLight")return {kind,position:copyPt(a),target:add(a,[0,0,-1])};
+  const b=points[1]; if(!b)return null;
+  const width=dist(a,b); if(!validRhinoLineLength(width))return null;
+  if(kind==="Spotlight"||kind==="DirectionalLight")return {kind,position:copyPt(a),target:copyPt(b)};
+  const right=normPt(sub(b,a),[1,0,0]);
+  const mul=(p:Pt,n:number):Pt=>[p[0]*n,p[1]*n,p[2]*n];
+  let up:Pt, height:number;
+  if(kind==="RectangularLight"){
+    const c=points[2];if(!c)return null;
+    const perp=sub(sub(c,a),mul(right,dot(sub(c,a),right)));
+    height=Math.hypot(...perp);if(!validRhinoLineLength(height))return null;
+    up=normPt(perp,[0,1,0]);
+  }else{
+    const normal=cplaneZAxis(frame);
+    const projected=sub(normal,mul(right,dot(normal,right)));
+    const fallback=Math.abs(right[2])<0.9 ? [0,0,1] as Pt : [1,0,0] as Pt;
+    const north=normPt(projected,normPt(sub(fallback,mul(right,dot(fallback,right))),[0,1,0]));
+    up=normPt(cross(north,right),[0,1,0]);
+    height=width*0.02;
+  }
+  const position=kind==="RectangularLight"?add(add(a,mul(right,width/2)),mul(up,height/2)):add(a,mul(right,width/2));
+  const target=sub(position,normPt(cross(right,up),[0,0,1]));
+  return {kind,position,target,width,height,up};
+}
 function rect3PointCorners(p0: Pt, p1: Pt, p2: Pt): { corners: [Pt, Pt, Pt, Pt]; w: number; d: number } | null {
   const edge = sub(p1, p0);
   const w = Math.hypot(edge[0], edge[1], edge[2]);
@@ -335,7 +367,10 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       if (n === 1) return P(1, "Second dimension point:");
       return P(2, "Dimension line location (or Enter):", cplane(), true);
     case "PointLight": return P(0, "Pick PointLight position (Z height or CPlane point):");
-    case "Spotlight": return n === 0 ? P(0, "Pick Spotlight target point:") : P(1, "Pick Spotlight light position:");
+    case "Spotlight": case "DirectionalLight":
+      return n === 0 ? P(0, "Pick light source position:") : P(1, "Pick light target point:");
+    case "LinearLight": return n === 0 ? P(0, "Pick linear light start:") : P(1, "Pick linear light end:");
+    case "RectangularLight": return P(n, ["Pick rectangular light first corner:", "Pick rectangular light edge end:", "Pick rectangular light width point:"][Math.min(n,2)]!);
     default: return P(0, `${cmd}:`);
   }
 }
@@ -373,6 +408,7 @@ export function startInteractiveSession(
     pickConstraint: { kind: "cplane" }, canFinishWithEnter: false,
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
+  if(["LinearLight","RectangularLight"].includes(cmd))base.rectanglePlane=normalizeCPlane(rectanglePlane??WORLD_TOP_CPLANE);
   if(["Dim","DimAligned","DimContinue"].includes(cmd))base.dimensionPlane=normalizeCPlane(rectanglePlane??WORLD_TOP_CPLANE);
   if(cmd==="Text"){base.textAnnotationContent=textPlacementContent(merged);delete merged.__TextContent;}
   if (cmd === "Dot" && !dotText(base)) {
@@ -1236,11 +1272,17 @@ export function applyInteractivePoint(
       if(!geometry)return continueOut(cloneSession(session),{logMessage:"Pick distinct dimension references."});
       return commitOut({ createAction: { kind: cmd === "DimAligned" ? "dim_aligned" : "dim", points: picked.slice(0, 3),dimensionGeometry:geometry }, logMessage: `${cmd}: dimension added.` });
     }
-    case "PointLight":
-      return commitOut({ createAction: { kind: "point_light", points: [pt] }, logMessage: `PointLight: (${fmt2(pt[0])}, ${fmt2(pt[1])}, ${fmt2(pt[2])})` });
-    case "Spotlight":
-      if (picked.length < 2) return continueOut(cloneSession(session, picked));
-      return commitOut({ createAction: { kind: "spotlight", points: picked.slice(0, 2) }, logMessage: "Spotlight created." });
+    case "PointLight": case "Spotlight": case "DirectionalLight": case "LinearLight": case "RectangularLight": {
+      const kind = cmd as SceneLightKind;
+      const required = kind === "PointLight" ? 1 : kind === "RectangularLight" ? 3 : 2;
+      if (!pt.every(Number.isFinite) || (picked.length === 2 && !validRhinoLineLength(dist(picked[0]!, pt))))
+        return continueOut(session, {logMessage:"Pick distinct light points."});
+      if (picked.length < required) return continueOut(cloneSession(session,picked));
+      const light = lightPlacement(kind,picked,session.rectanglePlane??WORLD_TOP_CPLANE);
+      if (!light) return continueOut(session,{logMessage:"Pick distinct non-collinear light points."});
+      const actionKind = {PointLight:"point_light",Spotlight:"spotlight",DirectionalLight:"directional_light",LinearLight:"linear_light",RectangularLight:"rectangular_light"} as const;
+      return commitOut({createAction:{kind:actionKind[kind],points:picked,light},logMessage:`${cmd} created.`});
+    }
     case "ExtrudeCrv": return commitFromPoints(session, [pt], activeLayer);
     default: return continueOut(cloneSession(session, picked));
   }
@@ -1752,10 +1794,28 @@ export function computeInteractivePreview(
       labelAt(`PointLight Z ${fmt(cursor[2])}`, cursor);
       break;
     }
-    case "Spotlight": {
+    case "Spotlight": case "DirectionalLight": {
       if (!p0) break;
-      guide(cursor, p0, false);
-      labelAt("Spotlight", cursor);
+      if (validRhinoLineLength(dist(p0,cursor)))guide(p0,cursor,false);
+      labelAt(cmd,cursor);break;
+    }
+    case "LinearLight": {
+      if(!p0)break;
+      const placed=lightPlacement("LinearLight",[p0,cursor],session.rectanglePlane??WORLD_TOP_CPLANE);
+      if(placed?.up&&placed.height){
+        const signedHalf=placed.up.map(v=>v*placed.height!/2) as Pt;
+        const corners=[add(p0,signedHalf),add(cursor,signedHalf),sub(cursor,signedHalf),sub(p0,signedHalf)];
+        corners.forEach((p,i)=>guide(p,corners[(i+1)%4]!,false));
+        labelAt(`L ${formatMeasurement(placed.width!,1,units)}`,cursor);
+      }
+      break;
+    }
+    case "RectangularLight": {
+      if(!p0)break;
+      if(!p1){guide(p0,cursor,false);break;}
+      const rect=rect3PointCorners(p0,p1,cursor);
+      if(rect){rect.corners.forEach((p,i)=>guide(p,rect.corners[(i+1)%4]!,false));
+        labelAt(`W ${formatMeasurement(rect.w,1,units)} × H ${formatMeasurement(rect.d,1,units)}`,cursor);}
       break;
     }
     case "ExtrudeCrv": {

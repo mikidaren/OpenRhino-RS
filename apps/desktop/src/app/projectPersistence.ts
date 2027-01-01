@@ -152,7 +152,7 @@ export function createProjectReplace({
       const p=c.projectMetadata;
       const patch:Partial<DocSnapshot>={exactRegistry:null,sceneMeshes:[],sceneCurves:[],graph:p.blueprint,
         modelUnits:p.options?.units??DEFAULT_RHINO_OPTIONS.units,cplane:p.cplane??WORLD_TOP_CPLANE,
-        layoutSheet:p.layoutSheet??blankLayoutSheet,commentGroups:p.commentGroups??[],annotations:p.annotations??[],
+        layoutSheet:p.layoutSheet??blankLayoutSheet,commentGroups:p.commentGroups??[],annotations:p.annotations??[],sceneLights:p.lights??[],
         referenceImages:p.referenceImages??[],layers:p.layers,activeLayer:p.activeLayer,selectedMeshIds:[],selectedCurveIds:[]};
       if(!publish(patch,{opened:c,current,managedPrior:prior}))return false;
       restored=p;return true;
@@ -242,6 +242,7 @@ export function createProjectReplace({
         historyLinks: p.historyLinks ?? [],
         commentGroups: p.commentGroups ?? [],
         annotations: p.annotations ?? [],
+        sceneLights: p.lights ?? [],
         groups: (p.groups ?? []).map(({name,ids})=>({name,ids})),
         blocks: p.blocks ?? [],
         blockInstances: nextBlockInstances,
@@ -282,7 +283,7 @@ export function createProjectReplace({
         const exactPatch={graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds,
           exactRegistry:null,sceneMeshes:[],sceneCurves:[],referenceImages:p.referenceImages??[]};
         if(!await adoptV2(v2Archive,coldCurrent,(candidate)=>{
-          const installed=publish({...exactPatch,layers:candidate.projectMetadata.layers,activeLayer:candidate.projectMetadata.activeLayer},{opened:candidate,current:coldCurrent});
+          const installed=publish({...exactPatch,layers:candidate.projectMetadata.layers,activeLayer:candidate.projectMetadata.activeLayer,sceneLights:candidate.projectMetadata.lights??[]},{opened:candidate,current:coldCurrent});
           if(installed)openedProjection=candidate.projection;
           return installed;
         })){

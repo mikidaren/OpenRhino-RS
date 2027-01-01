@@ -87,7 +87,7 @@ export interface GapFillR610Ctx {
   setViewportLayout?: (layout: ViewportLayout) => void;
   setTurntable?: (on: boolean) => void;
   setPointsOn?: (on: boolean) => void;
-  setSceneLights?: (lights: SceneLight[]) => void;
+  setSceneLights?: (lights: SceneLight[]) => boolean|void;
   setSelectedLightId?: (id: string | null) => void;
   setCplane?: (cplane: CPlaneState) => void;
   getCplane?: () => CPlaneState;
@@ -262,7 +262,7 @@ export interface NormCtx {
   setViewportLayout(l: ViewportLayout): void;
   setTurntable(on: boolean): void;
   setPointsOn(on: boolean): void;
-  setSceneLights(lights: SceneLight[]): void;
+  setSceneLights(lights: SceneLight[]): boolean|void;
   setSelectedLightId(id: string | null): void;
   setAnnotations(anns: DraftingAnnotation[]): void;
   setCplane(cp: CPlaneState): void;
@@ -402,7 +402,7 @@ export function normalizeCtx(ctx: GapFillR610Ctx, rawArgs: string): NormCtx {
     setViewportLayout: (l) => call(ctx.setViewportLayout as never, l),
     setTurntable: (on) => call(ctx.setTurntable as never, on),
     setPointsOn: (on) => call(ctx.setPointsOn as never, on),
-    setSceneLights: (l) => call(ctx.setSceneLights as never, l),
+    setSceneLights: (l) => ctx.setSceneLights?.(l),
     setSelectedLightId: (id) => call(ctx.setSelectedLightId as never, id),
     setAnnotations: (a) => call(ctx.setAnnotations as never, a),
     setCplane: (cp) => call(ctx.setCplane as never, cp),
@@ -3213,7 +3213,7 @@ function handleSetSpotlightToView(c: NormCtx): true {
   const next = [...lights];
   if (idx >= 0) next[idx] = spot;
   else next.push(spot);
-  c.setSceneLights(next);
+  if(c.setSceneLights(next)===false)return done(c,"info","Light update refused; nothing changed.");
   c.setSelectedLightId(spot.id);
   return done(c, "result", `SetSpotlightToView: spotlight aimed from the ${preset} camera position (${fmt(pos[0])}, ${fmt(pos[1])}, ${fmt(pos[2])}) at (${fmt(target[0])}, ${fmt(target[1])}, ${fmt(target[2])}).`);
 }

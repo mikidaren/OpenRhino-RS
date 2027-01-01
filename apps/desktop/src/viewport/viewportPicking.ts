@@ -227,6 +227,43 @@ export function pickCameraKey(host: ViewportPickHost, preset: CameraPreset): str
   return pickViewKey(pane.camera, { ...area, left: rect.left + area.left, top: rect.top + area.top });
 }
 
+/** Screen-space light outlines and source handles. A wireframe lamp must never
+ * intercept the empty interior of its cone/panel as an invisible solid surface.
+ * Existing CAD object/curve and annotation raycasts remain untouched. */
+function lightOutlineHits(root:THREE.Object3D,camera:THREE.Camera,ndc:THREE.Vector2,area:PaneRect,ray:THREE.Raycaster):THREE.Intersection[]{
+  const hits:THREE.Intersection[]=[];
+  const project=(p:THREE.Vector3)=>{
+    const q=p.clone().project(camera);
+    return new THREE.Vector3((q.x-ndc.x)*area.width/2,(q.y-ndc.y)*area.height/2,q.z);
+  };
+  root.traverseVisible(obj=>{
+    if(!obj.userData.lightId||obj.userData.lightPickable===false)return;
+    if(obj.userData.isHitHelper){
+      const point=obj.getWorldPosition(new THREE.Vector3()),p=project(point);
+      if(p.z>=-1&&p.z<=1&&Math.hypot(p.x,p.y)<=9)hits.push({object:obj,point,distance:ray.ray.origin.distanceTo(point)});
+      return;
+    }
+    if(!(obj instanceof THREE.Line))return;
+    const positions=obj.geometry.getAttribute("position"),index=obj.geometry.index;
+    if(!positions)return;
+    const count=index?.count??positions.count,step=obj instanceof THREE.LineSegments?2:1;
+    let best:THREE.Intersection|undefined,bestPixels=6;
+    for(let i=0;i+1<count;i+=step){
+      const a=new THREE.Vector3().fromBufferAttribute(positions,index?index.getX(i):i).applyMatrix4(obj.matrixWorld);
+      const b=new THREE.Vector3().fromBufferAttribute(positions,index?index.getX(i+1):i+1).applyMatrix4(obj.matrixWorld);
+      const p=project(a),q=project(b);
+      if((p.z<-1&&q.z<-1)||(p.z>1&&q.z>1))continue;
+      const dx=q.x-p.x,dy=q.y-p.y,length=dx*dx+dy*dy;
+      const t=length>0?THREE.MathUtils.clamp(-(p.x*dx+p.y*dy)/length,0,1):0;
+      const pixels=Math.hypot(p.x+t*dx,p.y+t*dy);
+      if(pixels<=bestPixels){
+        const point=a.lerp(b,t);bestPixels=pixels;best={object:obj,point,distance:ray.ray.origin.distanceTo(point)};
+      }
+    }
+    if(best)hits.push(best);
+  });
+  return hits;
+}
 /** Light / annotation gizmo under the cursor (recursive raycast). */
 export function pickLightOrAnnotationAt(
   host: ViewportPickHost,
@@ -249,14 +286,17 @@ export function pickLightOrAnnotationAt(
   // Selecting an annotation replaces its render group; a second click can
   // arrive before WebGL has populated the new group's world matrices.
   for (const target of targets) target.updateWorldMatrix(true, true);
-  const hits = ray.intersectObjects(targets, true);
+  const hits = ray.intersectObjects(targets,true).filter(hit=>!(hit.object.userData.lightId&&(hit.object instanceof THREE.Line||hit.object.userData.isHitHelper)));
+  if(host.lightsGroup)hits.push(...lightOutlineHits(host.lightsGroup,pane.camera,ndc,paneRect(host,preset),ray));
+  hits.sort((a,b)=>a.distance-b.distance);
   const dot = hits.find(hit => hit.object.userData.dotOverlay && hit.object.visible && !hit.object.userData.isHitHelper);
   if (dot) return {lightId: null, annotationId: dot.object.userData.annotationId as string, dotOverlay: true};
   for (const hit of hits) {
     let obj: THREE.Object3D | null = hit.object;
     while (obj) {
       const lightId = obj.userData.lightId as string | undefined;
-      if (lightId) return { lightId, annotationId: null };
+      if (lightId && obj.userData.lightPickable !== false) return { lightId, annotationId: null };
+      if (lightId) break;
       const annotationId = obj.userData.annotationId as string | undefined;
       if (annotationId) return { lightId: null, annotationId };
       obj = obj.parent;

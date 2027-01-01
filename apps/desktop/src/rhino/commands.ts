@@ -1426,6 +1426,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("CastShadow", "bool", "true"),
       opt("Name", "string", ""),
     ],
+    interactive: true,
   }),
   c({
     name: "LinearLight", aliases: ["LineLight"], category: "Render",
@@ -1438,8 +1439,12 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Angle", "number", "45"),
       opt("Enabled", "bool", "true"),
       opt("CastShadow", "bool", "false"),
+      { ...opt("Width", "number", ""), explicitOnly: true },
+      { ...opt("Height", "number", ""), explicitOnly: true },
+      { ...opt("Up", "vec3", ""), explicitOnly: true },
       opt("Name", "string", ""),
     ],
+    interactive: true,
   }),
   c({
     name: "RectangularLight", aliases: ["RectLight", "AreaLight"], category: "Render",
@@ -1452,8 +1457,12 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Angle", "number", "45"),
       opt("Enabled", "bool", "true"),
       opt("CastShadow", "bool", "false"),
+      { ...opt("Width", "number", ""), explicitOnly: true },
+      { ...opt("Height", "number", ""), explicitOnly: true },
+      { ...opt("Up", "vec3", ""), explicitOnly: true },
       opt("Name", "string", ""),
     ],
+    interactive: true,
   }),
   c({
     name: "Lights", aliases: ["LightList"], category: "Render",
@@ -1465,6 +1474,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "ClearLights", aliases: ["DeleteLights"], category: "Render",
   }),
+  ...["ShowLights","UnlockLights"].map(name=>c({name,aliases:[],category:"Render",options:[opt("Name","string","")]})),
   // ---- Rhino 6 UV texture mapping ----
   c({
     name: "ApplyBoxMapping", aliases: ["BoxMapping"], category: "Render",

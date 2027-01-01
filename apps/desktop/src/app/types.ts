@@ -37,6 +37,7 @@ export interface DocSnapshot {
   commentGroups?: import("../core/projectIO").Tomo3DCommentGroup[];
   layerIsolation?: import("../cad/layerIsolation").LayerIsolationState | null;
   annotations?: import("../viewport/drafting").DraftingAnnotation[];
+  sceneLights?: import("../core/sceneLightModel").SceneLight[];
   referenceImages?: import("../core/referenceImage").ReferenceImage[];
   cadLineReferences?: import("../cad/retainedDxfArchive").RetainedDxfAssets;
   sketchRectangleOwners?: import("./sketchRectangleOwners").SketchRectangleOwners;

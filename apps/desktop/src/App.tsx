@@ -334,8 +334,10 @@ import type { ClippingSectionState } from "./viewport/rhino8";
    initializer value is inlined below (same values as
    DEFAULT_ANALYSIS_OVERLAYS) so App never statically imports it. */
 import type { AnalysisOverlayState } from "./viewport/analysisModes";
-import { createSceneLight } from "./viewport/lights";
-import type { SceneLight } from "./viewport/lights";
+import { createSceneLight,type SceneLight } from "./core/sceneLightModel";
+import {effectiveSceneLight,editableSceneLight,lightLayerIdentity,replaceSceneLight,stageSceneLightRows,subscribeSceneLightSelection} from "./app/sceneLightHost";
+import {lightFromPlacement,routeSceneLightCommand} from "./app/sceneLightCommands";
+import {SceneLightInspector} from "./components/SceneLightInspector";
 import { useWorkspaceUiScale } from "./viewport/useWorkspaceUiScale";
 import type { UvMappingMode } from "./viewport/uvMapping";
 import {
@@ -952,7 +954,10 @@ export default function App() {
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2,
     solidTool, solidCancelRef,selectedExactGroup,exactGroupEdit,exactDrawingOccurrencesV2,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
-  const {readExactRootSelectionRef,exactSelectionCommand,selectExactLayer}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,lastPublishedIds:readLastPublishedIds,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
+  const sceneLightEditable=useCallback((light:SceneLight)=>editableSceneLight(light,layersRef.current,documentStore.getKernelReadProjectionV2()?.documentGraph),[documentStore]);
+  const selectSceneLight=useCallback((id:string|null)=>{if(id&&!sceneLightsRef.current.some(l=>l.id===id&&sceneLightEditable(l)))return false;if(id){clearLegacySelection();clearExactSelectionV2();cadAnnotationPick.current=null;selectedAnnotationIdRef.current=null;setSelectedAnnotationId(null);blueprintFocusRef.current=false;setSelectedClippingSectionId(null);setDockTab("properties");}selectedLightIdRef.current=id;setSelectedLightId(id);return true;},[sceneLightEditable,clearLegacySelection,clearExactSelectionV2]);
+  useEffect(()=>subscribeSceneLightSelection(exactPicks,()=>selectedLightIdRef.current,()=>selectSceneLight(null)),[exactPicks,selectSceneLight]);
+  const {readExactRootSelectionRef,exactSelectionCommand,selectExactLayer}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,lastPublishedIds:readLastPublishedIds,log,onApplied:()=>{clearLegacySelection();selectSceneLight(null);blueprintFocusRef.current=false;}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -1106,10 +1111,12 @@ export default function App() {
     documentStore.checkpoint(takeSnapshot);
   }, [documentStore, takeSnapshot]);
 
+  const publishLightRows=useCallback((rows:SceneLight[])=>{sceneLightsRef.current=rows;setSceneLights(rows);if(!rows.some(l=>l.id===selectedLightIdRef.current)){selectedLightIdRef.current=null;setSelectedLightId(null);}},[]);
   const applySnapshot = useCallback((snap: LegacySnapshot, scope:DocumentUndoScope="full") => {
     if(scope==="annotations"){
       const next=clone(snap.annotations??[]);annotationsRef.current=next;setAnnotations(next);
       if(snap.layoutSheet)writeLayoutSheet(clone(snap.layoutSheet));
+      publishLightRows(clone(snap.sceneLights??[]));
       if(!next.some(a=>a.id===selectedAnnotationIdRef.current)){selectedAnnotationIdRef.current=null;setSelectedAnnotationId(null);}
       return;
     }
@@ -1164,13 +1171,10 @@ export default function App() {
       annotationsRef.current = s.annotations;
       setAnnotations(s.annotations);
     }
-    if (s.sceneLights !== undefined) {
-      sceneLightsRef.current = s.sceneLights;
-      setSceneLights(s.sceneLights);
-    }
+    if (s.sceneLights !== undefined) publishLightRows(s.sceneLights);
     replaceReferenceImages(savedReferences ?? []);
     setActivePrompt(null);
-  }, [changeGraph, replaceReferenceImages, restoreRelations,writeLayoutSheet]);
+  }, [changeGraph, replaceReferenceImages, restoreRelations,writeLayoutSheet,publishLightRows]);
 
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextScene: ReturnType<typeof documentStore.getSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
@@ -1181,10 +1185,8 @@ export default function App() {
       if (patch.layoutSheet !== undefined) writeLayoutSheet(patch.layoutSheet);
       if (patch.referenceImages !== undefined) replaceReferenceImages(patch.referenceImages);
       if (patch.layerIsolation !== undefined) layerIsolationRef.current = patch.layerIsolation;
-      if (patch.annotations !== undefined) {
-        annotationsRef.current = patch.annotations;
-        setAnnotations(patch.annotations);
-      }
+      if (patch.annotations !== undefined) {annotationsRef.current=patch.annotations;setAnnotations(patch.annotations);}
+      if(patch.sceneLights!==undefined)publishLightRows(patch.sceneLights);
       applyRelations(patch, nextOwners);
       if (patch.subdCages !== undefined) subdCagesRef.current = new Map(patch.subdCages);
       if (patch.graph !== undefined) {
@@ -1241,7 +1243,7 @@ export default function App() {
         setArchPropsMap(patch.archPropsMap);
       }
     },
-    [applyRelations, changeGraph, replaceReferenceImages, writeLayoutSheet],
+    [applyRelations, changeGraph, replaceReferenceImages, writeLayoutSheet,publishLightRows],
   );
 
   const commit = useCallback(
@@ -1282,6 +1284,13 @@ export default function App() {
     [documentStore, takeSnapshot, publishPatch, replaceResult, log],
   );
 
+  const commitLightRows=useCallback((rows:SceneLight[],recoverMasks=false)=>{const current=sceneLightsRef.current,next=stageSceneLightRows(current,rows,sceneLightEditable,lightLayerIdentity(activeLayerRef.current,documentStore.getKernelReadProjectionV2()?.documentGraph),recoverMasks);if(!next){log("info","Light edit refused: invalid geometry or hidden/locked light.");return false;}return next===current||commit({sceneLights:[...next]});},[commit,sceneLightEditable,documentStore,log]);
+  const appendSceneLight=useCallback(async(source:SceneLight)=>{const session=documentStore.session,revision=documentStore.revision,layer=activeLayerRef.current;
+    if(!documentStore.getKernelReadProjectionV2()&&exactEligible()){const current=()=>documentStore.session===session&&documentStore.revision===revision&&activeLayerRef.current===layer&&exactEligible();const owner=await exactV2.ensure(current);if(!owner||!current()){log("info","Light creation could not open the exact document. No light was added.");return false;}}
+    const light={...source,...lightLayerIdentity(layer,documentStore.getKernelReadProjectionV2()?.documentGraph)};if(!sceneLightEditable(light)){log("info","Choose a visible unlocked layer for the light.");return false;}if(!commitLightRows([...sceneLightsRef.current,light]))return false;selectSceneLight(light.id);return true;
+  },[commitLightRows,documentStore,sceneLightEditable,selectSceneLight,log,exactV2]);
+  const updateSceneLight=useCallback((id:string,patch:Partial<SceneLight>)=>{const light=sceneLightsRef.current.find(l=>l.id===id);if(!light||!sceneLightEditable(light))return false;const rows=replaceSceneLight(sceneLightsRef.current,id,patch);return !!rows&&commitLightRows(rows);},[sceneLightEditable,commitLightRows]);
+  const handleMoveLight=useCallback((id:string,delta:Pt)=>{const light=sceneLightsRef.current.find(l=>l.id===id);return !!light&&updateSceneLight(id,translateSceneLight(light,delta));},[updateSceneLight]);
   const optionsDocumentSession=documentStore.session,optionsDocumentRevision=documentStore.revision;
   const graphHistoryOwner = useMemo(() => ({
     get session() { return documentStore.session; },
@@ -1305,7 +1314,7 @@ export default function App() {
   const [assets]=useState(()=>new Workspace(()=>documentStore.revision,documentStore.getKernelReadProjectionV2));
   const doUndo = useCallback(() => {
     if(assets.undoLatest(false))return;
-    if(documentStore.canTravelNativeAnnotations("undo")&&documentStore.undo(takeSnapshot,applySnapshot)){log("result","Annotation Undo complete.");return;}
+    if(documentStore.canTravelNativeAnnotations("undo")&&documentStore.undo(takeSnapshot,applySnapshot)){log("result","Auxiliary Undo complete.");return;}
     if((!documentStore.canTravelBlueprint("undo")||!exactV2.active()?.controller.canSave())&&exactV2.history("undo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
@@ -1321,8 +1330,8 @@ export default function App() {
 
   const doRedo = useCallback(() => {
     if(assets.undoLatest(true))return;
-    if(documentStore.canTravelNativeAnnotations("redo")&&documentStore.redo(takeSnapshot,applySnapshot)){log("result","Annotation Redo complete.");return;}
-    if(!documentStore.canRedoNativeHistoryV2()){log("info","Redo: previous native redo branch was replaced by an annotation edit.");return;}
+    if(documentStore.canTravelNativeAnnotations("redo")&&documentStore.redo(takeSnapshot,applySnapshot)){log("result","Auxiliary Redo complete.");return;}
+    if(!documentStore.canRedoNativeHistoryV2()){log("info","Redo: previous native redo branch was replaced by a host object edit.");return;}
     if((!documentStore.canTravelBlueprint("redo")||!exactV2.active()?.controller.canSave())&&exactV2.history("redo"))return;
     const kernel=defaultKernelCommand.current;
     if(kernel?.ownsHistory()) {
@@ -2439,6 +2448,7 @@ export default function App() {
   const submitExactPick=useRef<((p:NonNullable<SessionStepOutcome["exactPrimitiveV2"]>)=>Promise<void>) | null>(null),exactContourCancel=useRef<()=>void>(),exactMoveCancel=useRef<()=>void>();
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
+      const lightOptions=interactiveSessionRef.current?.options??{};
       if (outcome.exactPrimitiveV2) {
         const submit=submitExactPick.current;submitExactPick.current=null;
         interactiveSessionRef.current=null;setInteractiveSession(null);
@@ -2496,9 +2506,11 @@ export default function App() {
       const commandName = interactiveSessionRef.current?.commandName ?? "Command", exactArray=interactiveSessionRef.current?.exactArray;
       interactiveSessionRef.current = outcome.session;
       setInteractiveSession(outcome.session);
+      if(outcome.createAction?.light){const light=lightFromPlacement(outcome.createAction.light,lightOptions,rhinoOptionsRef.current.units);if(!light)log("error","Invalid light parameters.");else void appendSceneLight(light).then(ok=>{if(ok)log("result",outcome.logMessage??light.kind+" created.");});return;}
       if (outcome.blockAction) { const b=outcome.blockAction; blockInstancesCommand({name:b.name,options:b.options,targetIds:b.ids,
         num:(names,fallback)=>Number(b.options[names[0]!] ?? fallback),vec:()=>b.point,applySelection:()=>{}});return; }
       if(exactArray){applyExactArrayOutcomeV2(exactArray,outcome);if(!outcome.session){if(outcome.logMessage)log("info",outcome.logMessage);return;}}
+      if(transform?.kind==="move"&&transform.translate&&transform.targetIds.length===1&&sceneLightsRef.current.some(l=>l.id===transform.targetIds[0])){if(transform.copy)log("info","Move: Copy is not supported for scene lights.");else if(handleMoveLight(transform.targetIds[0]!,transform.translate))log("result",outcome.logMessage??"Moved light.");return;}
       if(outcome.transformAction && refuseRectangleLegacyEdit(commandName,outcome.transformAction.targetIds)) return;
       if (componentTransform && outcome.transformAction) {
         const action = outcome.transformAction;
@@ -2756,14 +2768,6 @@ export default function App() {
         const appendAnnotation = (annotation: DraftingAnnotation) => {
           if (commit({annotations: [...annotationsRef.current, annotation]})) setSelectedAnnotationId(annotation.id);
         };
-        const appendLight = (light: SceneLight) => {
-          if (documentStore.hasKernelHistoryAuthority()) { log("info", "Light placement requires an ordinary document. Nothing changed."); return; }
-          pushHistory();
-          const next = [...sceneLightsRef.current, light];
-          sceneLightsRef.current = next;
-          setSceneLights(next);
-          setSelectedLightId(light.id);
-        };
         if (createAct.kind === "dot") {
           appendAnnotation({ id: uid("anno"), kind: "dot", position: toVec(p), radius: 0.45, text: createAct.text });
         } else if (createAct.kind === "text") {
@@ -2784,19 +2788,13 @@ export default function App() {
           });
         } else if (createAct.kind === "dim" || createAct.kind === "dim_aligned" || createAct.kind === "dim_chain") {
           const dimension=createDimensionAnnotation(createAct,createAct.editDimensionId??uid("anno"),layoutSheetRef.current.dimensionStyle);if(dimension){if(createAct.editDimensionId)commit({annotations:annotationsRef.current.map(a=>a.id===dimension.id?dimension:a)});else appendAnnotation(dimension);}
-        } else if (createAct.kind === "point_light") {
-          appendLight(createSceneLight("PointLight", { position: p }));
-        } else if (createAct.kind === "spotlight") {
-          const target = createAct.points[0] ?? [0, 0, 0];
-          const position = createAct.points[1] ?? [target[0], target[1], target[2] + 15];
-          appendLight(createSceneLight("Spotlight", { target, position }));
         }
       }
       if (outcome.status === "commit" && !outcome.logMessage) {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, takeSnapshot, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, readOrdinaryScale, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, publishPatch, takeSnapshot, uniqueCurveName, uniqueMeshName,appendSceneLight,handleMoveLight],
   );
   const { beginInteractiveSession } = useCommandSessionStart({
     documentStore, setActivePrompt, setLastCommand, setInteractiveSession, setHoverPoint,
@@ -3212,11 +3210,7 @@ export default function App() {
           /* bookmarks stay in memory */
         }
       }
-      const nextLights = p.lights ?? [];
-      setSceneLights(nextLights);
-      sceneLightsRef.current = nextLights;
-      selectedLightIdRef.current = null;
-      setSelectedLightId(null);
+      selectSceneLight(null);
       if (p.displayMode) {
         setDisplayMode(p.displayMode);
         displayModeRef.current = p.displayMode;
@@ -3530,8 +3524,8 @@ export default function App() {
     selectedLightIdRef, selectedMeshIdsRef, setAids, setAnalysisOverlays, setAnnotations,
     setCameraPreset, setCaptureSignal, setClippingPlane, setCplane, setDisplayMode,
     setFitSelectedSignal, setFitSignal, setLastCommand, setMappingWidgetVisible, setOptionsOpen,
-    setOptionsSection, setOsnapFilters, setPointsOn, setRhinoOptions, setSceneLights,
-    setSelectedLightId, setStatus, setTurntable, setUvMappings, setViewportLayout,
+    setOptionsSection, setOsnapFilters, setPointsOn, setRhinoOptions, setSceneLights:commitLightRows,
+    setSelectedLightId:selectSceneLight, setStatus, setTurntable, setUvMappings, setViewportLayout,
     startInteractiveSession, turntableRef, uniqueCurveName, uniqueMeshName,
     updateInteractiveSelection, uvMappingsRef, validR610, viewportLayoutRef,
   }));
@@ -3710,6 +3704,7 @@ export default function App() {
   const quantities=useExactQuantityWorkbenchV2({exactV2,exactPicks,documentStore,units:rhinoOptions.units,selectedMeshIdsRef,selectedCurveIdsRef,lang,log,exactAngle});
   const textEditor=useTextAnnotationDialog({document:documentStore,annotations:annotationsRef,busy:()=>!!(interactiveSessionRef.current||activePrompt),unit:rhinoOptions.units,lang,plane:()=>textEffectivePlane(cplaneRef.current,viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current),place:options=>beginInteractiveSession("Text",options,[]),commit,log});
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
+    if(ownsAiSession?.()===false)return;const lightRoute=routeSceneLightCommand(parsed,{rows:()=>sceneLightsRef.current,selected:()=>selectedLightIdRef.current,unit:()=>rhinoOptionsRef.current.units,editable:sceneLightEditable,select:selectSceneLight,append:appendSceneLight,commit:commitLightRows,begin:beginInteractiveSession,log});if(lightRoute){await lightRoute;return;}
     const drawing=make2dDrawing.route(parsed,ownsAiSession);if(drawing)return drawing; const quantity=quantities.route(parsed,ownsAiSession);if(quantity)return quantity;
     const industrial=routeIndustrialExportB3(parsed,{exactV2,exactPicks,view:documentStore.getKernelReadProjectionV2(),unit:rhinoOptionsRef.current.units,projectName:projectNameRef.current,lang,log},ownsAiSession);if(industrial)return industrial;
     if (routeRhinoZoom(parsed,viewportInteractionProfile(),cameraActionRef.current,log,ownsAiSession)) return;
@@ -3738,7 +3733,7 @@ export default function App() {
       });
     },
   }, parsed, ownsAiSession);
-  }, [textEditor.openCreate,arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, captureLayerCreation, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
+  }, [sceneLightEditable,selectSceneLight,appendSceneLight,commitLightRows,beginInteractiveSession,textEditor.openCreate,arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, captureLayerCreation, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -4084,6 +4079,7 @@ export default function App() {
   const handleSelectMeshes = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
+      if(ids.length&&mode!=="remove")selectSceneLight(null);
       if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick(mode === "replace");
       const locked = new Set(lockedMeshIdsRef.current);
       const deleted = new Set(deletedMeshIdsRef.current);
@@ -4106,15 +4102,10 @@ export default function App() {
         setInteractiveSession(updated);
       }
     },
-    [releaseComponentPick],
+    [releaseComponentPick,selectSceneLight],
   );
 
   /* P-4J: movable lights & annotations (gizmo drag / nudge). */
-  const handleMoveLight = useCallback((id: string, delta: Pt) => {
-    if (!sceneLightsRef.current.some(l => l.id === id)) return;
-    if (documentStore.hasKernelHistoryAuthority()) { log("info", "Light movement requires an ordinary document. Nothing changed."); return; }
-    pushHistory(); sceneLightsRef.current = sceneLightsRef.current.map(l => l.id === id ? translateSceneLight(l, delta) : l); setSceneLights(sceneLightsRef.current);
-  }, [documentStore, log, pushHistory]);
   const editDotLabel = (id: string) => {
     if(textEditor.openEdit(id))return true;
     const ann=annotationsRef.current.find(a=>a.id===id);if(!ann||(ann.kind!=="dot"&&ann.kind!=="dim_chain"))return false;
@@ -4130,6 +4121,7 @@ export default function App() {
   const handleSelectCurves = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
+      if(ids.length&&mode!=="remove")selectSceneLight(null);
       if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick(mode === "replace");
       const hidden = new Set(hiddenCurveIdsRef.current);
       const locked = new Set(lockedCurveIdsRef.current);
@@ -4160,7 +4152,7 @@ export default function App() {
         setInteractiveSession(updated);
       }
     },
-    [releaseComponentPick],
+    [releaseComponentPick,selectSceneLight],
   );
 
   // Selection changes retire the panel's confirmation capability. Only
@@ -5183,7 +5175,7 @@ export default function App() {
       if(mask.includes("axes")&&axes)setCplane(axes);
       if(mask.includes("style")&&style)setDisplayMode(style);
       if(mask.includes("sun")&&sun){setSunStudyState(sun.state);setRhinoOptions(prev=>({...prev,render:sun.lighting}));}
-      if(mask.includes("lights")&&lights)setSceneLights(lights);
+      if(mask.includes("lights")&&lights)commitLightRows(lights);
       if(mask.includes("sections")&&sections){
         setClippingPlane(sections.plane);
         setClippingSections(list=>list.map(s=>({...s,enabled:sections.enabled[s.id]??s.enabled})));
@@ -5199,6 +5191,7 @@ export default function App() {
     return next;
   }, [archPropsMap, allMeshesRender]);
 
+  const sceneLightsForViewport=useMemo(()=>sceneLights.map(light=>effectiveSceneLight(light,layers,readV2?.documentGraph,name=>scenes.layerVisible(name,true))),[sceneLights,layers,readV2?.documentGraph,scenes.visibility]);
   const layersForInspector = useMemo(() => inspectWorkspaceLayers(layerInfos).map(l=>({...l,visible:scenes.layerVisible(l.name,l.visible)})), [layerInfos,scenes.visibility]);
   const blankNativeLayer=useMemo(()=>createBlankNativeLayerV2<NonNullable<ReturnType<typeof exactV2.active>>>(),[exactV2]);
   const { toggleLayerVisible, toggleLayerLock, changeLayerColor, addLayer, deleteLayer,
@@ -5655,17 +5648,14 @@ export default function App() {
               captureCameraRef={captureCameraRef}
               restoreCameraSignal={restoreCameraSignal}
               analysisOverlays={analysisOverlays}
-              sceneLights={sceneLights}
+              sceneLights={sceneLightsForViewport}
               selectedLightId={selectedLightId}
               selectedAnnotationId={selectedAnnotationId}
-              onSelectLight={(id) => {
-                setSelectedLightId(id);
-                if (id) { cadAnnotationPick.current = null; setSelectedAnnotationId(null); }
-              }}
+              onSelectLight={selectSceneLight}
               onSelectAnnotation={(id) => {
                 rememberAnnotationPick(annotationsRef.current, id ? [id] : []);
                 setSelectedAnnotationId(id);
-                if (id) {setSelectedLightId(null);clearExactSelectionV2();}
+                if (id) {selectSceneLight(null);clearExactSelectionV2();}
               }}
               onDoubleClickAnnotation={editDotLabel}
               onMoveLight={handleMoveLight}
@@ -5992,6 +5982,7 @@ export default function App() {
 
             {rhinoChrome && <RhinoDockResizeHandle side="right" controller={dockWidths.right} language={lang} />}
             <div key={visibleDockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
+              {visibleDockTab==="properties"&&sceneLights.filter(l=>l.id===selectedLightId).map(light=><SceneLightInspector key={light.id} light={light} unit={rhinoOptions.units} zh={lang==="zh-CN"} editable={sceneLightEditable(light)} update={patch=>updateSceneLight(light.id,patch)}/>)}
               {visibleDockTab==="assets"&&<AssetShelf zh={lang==="zh-CN"} w={assets}/>}
               {visibleDockTab==="tomoai"&&<NativeTomoAIPanel conversation={nativeAiConversation} inspect={inspectDxf} language={lang} floorPort={floorUnderlays}/>}
               {visibleDockTab==="materials"&&(nativePalette||curveLayerPalette)?<RhinoMaterials api={nativeMaterials} layerOnly={curveLayerPalette} zh={lang==="zh-CN"} render={()=>setDisplayMode("rendered")}/>:

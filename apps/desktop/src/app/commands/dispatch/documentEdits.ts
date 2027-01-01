@@ -185,13 +185,13 @@ export function routeDocumentEdits(ports: DocumentEditsPorts, input: DocumentEdi
     const selectedLight = selectedLightIdRef.current;
     const selectedAnnotation = selectedAnnotationIdRef.current;
     if (selectedLight) {
-      pushHistory();
-      const nextLights = sceneLightsRef.current.filter((l) => l.id !== selectedLight);
-      sceneLightsRef.current = nextLights;
-      setSceneLights(nextLights);
-      selectedLightIdRef.current = null;
-      setSelectedLightId(null);
-      log("result", "Delete: removed light. Undo (Ctrl+Z) restores it.");
+      const light=sceneLightsRef.current.find(l=>l.id===selectedLight);
+      if(!light||light.hidden||light.locked||layersRef.current.some(l=>l.name===(light.layer??"Default")&&(l.layerHidden||l.layerLocked)))return;
+      if(commit({sceneLights:sceneLightsRef.current.filter(l=>l.id!==selectedLight)})){
+        selectedLightIdRef.current=null;setSelectedLightId(null);
+        log("result","Delete: removed light. Undo (Ctrl+Z) restores it.");
+      }
+      return; // Never combine an auxiliary light ID with the geometric Delete route.
     }
     if (selectedAnnotation) {
       pushHistory();

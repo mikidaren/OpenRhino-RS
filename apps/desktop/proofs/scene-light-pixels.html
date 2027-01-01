@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Scene light illumination proof</title></head><body>
+<script type="module">
+import * as THREE from "three";
+import {buildSceneLightsGroup,createSceneLight,SCENE_LIGHT_KINDS} from "../src/viewport/lights.ts";
+// Same renderer, fixed camera and native viewport emitter builder; omit gizmo
+// overlay here to make the measured pixel difference surface illumination only.
+const renderer = new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});
+renderer.setSize(128,128); renderer.setClearColor(0x000000);document.body.append(renderer.domElement);
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(50,1,.1,100);camera.position.set(0,-3,5);camera.lookAt(0,0,0);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(6,6),new THREE.MeshStandardMaterial({color:0xaaaaaa,roughness:.7}));scene.add(floor);
+scene.add(new THREE.AmbientLight(0xffffff,.1));
+const gl=renderer.getContext();
+const read=()=>{renderer.render(scene,camera);const p=new Uint8Array(128*128*4);gl.readPixels(0,0,128,128,gl.RGBA,gl.UNSIGNED_BYTE,p);return p;};
+const results=[];
+for(const kind of SCENE_LIGHT_KINDS){
+  const source=createSceneLight(kind,{id:kind,position:[0,0,2],target:[0,0,0],up:[0,1,0],width:2,height:kind==="LinearLight"?.08:1.5,intensity:8,castShadow:false,color:"#ffffff"});
+  const capture=(enabled)=>{
+    const group=buildSceneLightsGroup([{...source,enabled}]);
+    group.children.forEach(holder=>holder.children.forEach(obj=>{if(obj.name.endsWith("__gizmo")||obj.userData.isHitHelper)obj.visible=false;}));
+    scene.add(group);const pixels=read();scene.remove(group);return pixels;
+  };
+  const off=capture(false),on=capture(true);
+  let changed=0, brighter=0;
+  for(let i=0;i<off.length;i+=4){
+    const diff=on[i]+on[i+1]+on[i+2]-off[i]-off[i+1]-off[i+2];
+    if(Math.abs(diff)>3)changed++;
+    if(diff>3)brighter++;
+  }
+  results.push({kind,changed,brighter});
+}
+window.sceneLightPixelResults=results;
+</script>
+</body></html>

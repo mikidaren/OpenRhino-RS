@@ -53,7 +53,7 @@ import { dotPt, isCPlaneState, type CPlaneState } from "../viewport/cplane";
 import { validBook } from "../sheets/model";
 import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
 import {sanitizeDimensionStyle,isDimensionChainGeometry} from "../viewport/dimensionStyle";
-import type { SceneLight, SceneLightKind } from "../viewport/lights";
+import type { SceneLight, SceneLightKind } from "./sceneLightModel";
 import {readSkyEnvironment,type SkyEnvironment} from "../render/weather";
 import type { SunStudyState } from "../rhino/sunStudy";
 import type { SavedLayerState } from "../rhino/layerStates";
@@ -724,6 +724,13 @@ function sanitizeLights(value: unknown): SceneLight[] | undefined {
         enabled: typeof entry["enabled"] === "boolean" ? entry["enabled"] : defaults.enabled,
         castShadow:
           typeof entry["castShadow"] === "boolean" ? entry["castShadow"] : defaults.castShadow,
+        ...(typeof entry["width"]==="number"&&Number.isFinite(entry["width"])&&entry["width"]>0?{width:entry["width"]}:{}),
+        ...(typeof entry["height"]==="number"&&Number.isFinite(entry["height"])&&entry["height"]>0?{height:entry["height"]}:{}),
+        ...(Array.isArray(entry["up"])&&entry["up"].length===3&&entry["up"].every(v=>typeof v==="number"&&Number.isFinite(v))&&Math.hypot(...entry["up"])>0?{up:toVec3Tuple(entry["up"],[0,1,0])}:{}),
+        ...(nonEmptyString(entry["layer"])?{layer:nonEmptyString(entry["layer"])??undefined}:{}),
+        ...(nonEmptyString(entry["layerId"])?{layerId:nonEmptyString(entry["layerId"])??undefined}:{}),
+        ...(typeof entry["hidden"]==="boolean"?{hidden:entry["hidden"]}:{}),
+        ...(typeof entry["locked"]==="boolean"?{locked:entry["locked"]}:{}),
       },
     ];
   });

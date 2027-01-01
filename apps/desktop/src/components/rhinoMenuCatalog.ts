@@ -259,6 +259,7 @@ export const RHINO_MENUS:readonly MenuSpec[]=[
     cmd("建立聚光灯(C)","Spot Light","Spotlight","P1"),cmd("点光源(L)","Point Light","PointLight","P1"),
     cmd("平行光(D)","Directional Light","DirectionalLight","P1"),cmd("矩形灯光(C)","Rectangular Light","RectangularLight","P1"),
     cmd("管状灯(L)","Linear Light","LinearLight","P1"),
+    cmd("\u706f\u5149\u5217\u8868","Light List","Lights","P0"),cmd("\u663e\u793a\u9690\u85cf\u706f\u5149","Show Lights","ShowLights","P0"),cmd("\u89e3\u9501\u706f\u5149","Unlock Lights","UnlockLights","P0"),
     planned("以视图编辑灯光(E)","Edit Light by View"),planned("以反光编辑灯光(H)","Edit Light by Highlight"),
     planned("定聚光灯至视图(V)","Set Spot Light to View"),planned("设置视图至聚光灯(I)","Set View to Spot Light"),
     planned("打开上一次的渲染","Open Last Rendering"),planned("合并相同材质(M)","Merge Identical Materials"),

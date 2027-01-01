@@ -33,7 +33,7 @@ const SELECTION_FIELDS=new Set<keyof DocSnapshot>(["selectedMeshIds","selectedCu
 // These host fields are written by the standalone checkpoint codec. They
 // may change without starting a competing legacy geometry Undo journal.
 const KERNEL_HOST_FIELDS=new Set<keyof DocSnapshot>([...SELECTION_FIELDS,"modelUnits","cplane",
-  "layoutSheet","commentGroups","annotations","referenceImages","graph","layers","activeLayer"]);
+  "layoutSheet","commentGroups","annotations","sceneLights","referenceImages","graph","layers","activeLayer"]);
 export type SketchRectanglePromotionReceipt = Readonly<{source:TriMeshData;mesh:TriMeshData;distance:number}>;
 type AuthoredDivision = NonNullable<Parameters<typeof stageSketchRectanglePairs>[4]>;
 export type AuthoredRectangleTicket = Readonly<{source:TriMeshData;owner:SketchRectangleOwner;session:object}>;
@@ -382,7 +382,7 @@ export class DocumentStore<E> {
     const next=stage(this.#scene,patch,mode,promotion,authored);
     if (!next) return false;
     this.#rectanglePromotion=undefined;
-    const annotationAnchor=mode==="record"&&fields.length>0&&fields.every(key=>key==="annotations"||key==="layoutSheet")?this.#annotationAnchor():undefined;
+    const annotationAnchor=mode==="record"&&fields.length>0&&fields.every(key=>key==="annotations"||key==="layoutSheet"||key==="sceneLights")?this.#annotationAnchor():undefined;
     if(annotationAnchor){
       const before=capture();
       this.#history.commit(()=>this.#capture(capture,scope),()=>publish(next),"update");
