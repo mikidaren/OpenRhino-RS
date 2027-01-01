@@ -1,4 +1,4 @@
-name: DOT1 Blueprint Grid and Hinges isolated preflight
+name: DOT1 Blueprint Grid and Hinges actual merge-tree verification
 on:
   push:
     branches: [test/dot1-blueprint-grid-hinge-preflight-20270101]
@@ -6,107 +6,101 @@ on:
 permissions:
   contents: read
 jobs:
-  native:
+  actual-merge-tree:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           ref: '83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8'
+          fetch-depth: 20
           persist-credentials: false
-      - name: Verify exact source
+      - name: Pin exact tested source and latest main
+        shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8
-          test "$(git rev-parse HEAD^{tree})" = 9beeb65be597485d11b1a3c96f67be602cd99766
           mkdir -p acceptance-logs
-          git rev-parse HEAD > acceptance-logs/candidate-head.txt
-          git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Targeted mesh topology unit tests
+          set -euo pipefail
+          {
+            test "$(git rev-parse HEAD)" = 83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8
+            test "$(git rev-parse HEAD^{tree})" = 9beeb65be597485d11b1a3c96f67be602cd99766
+            git fetch --no-tags --depth=20 origin main
+            test "$(git rev-parse FETCH_HEAD)" = c06f35cbffca0a72d7a0a25250c570fb3c0c0167
+            git rev-parse HEAD > acceptance-logs/candidate-head.txt
+            git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
+            git rev-parse FETCH_HEAD > acceptance-logs/main-head.txt
+            common=$(git merge-base HEAD FETCH_HEAD)
+            test "$common" = 587179cd90a976262fa6650adb7beb65f255af8a
+            echo "$common" > acceptance-logs/common-base.txt
+            git show -s --format='%H%n%T%n%P%n%an <%ae>%n%cn <%ce>%n%B' HEAD
+            git show -s --format='%H%n%T%n%P%n%an <%ae>%n%cn <%ce>%n%B' FETCH_HEAD
+            test "$(git show -s --format=%ae HEAD)" = "101031404+mikidaren@users.noreply.github.com"
+            test "$(git show -s --format=%ce HEAD)" = "101031404+mikidaren@users.noreply.github.com"
+            ! git show -s --format=%B HEAD | grep -qi '^Co-authored-by:'
+          } 2>&1 | tee acceptance-logs/pinned-source.log
+      - name: Actual Git merge-tree; preserve exact source changes and slab
         shell: bash
-        run: cargo test --locked -p tomo-blueprint --lib physics::mesh_topology::tests 2>&1 | tee acceptance-logs/native-topology.log
-      - name: Native grid hinge graph and existing form finding regressions
-        shell: bash
-        run: cargo test --locked -p tomo-blueprint --test physics_grid_hinge_graph --test physics_mesh_graph --test physics_constraint_contacts --test physics_surface_goals --test physics_blueprint_graph --test physics_form_finding --test physics_length_goals 2>&1 | tee acceptance-logs/native-physics-graphs.log
+        run: |
+          set -euo pipefail
+          main=$(cat acceptance-logs/main-head.txt)
+          head=$(cat acceptance-logs/candidate-head.txt)
+          base=$(cat acceptance-logs/common-base.txt)
+          set +e
+          git merge-tree --write-tree "$main" "$head" > acceptance-logs/merge-tree.log 2>&1
+          rc=$?
+          set -e
+          cat acceptance-logs/merge-tree.log
+          echo "$rc" > acceptance-logs/merge-tree-exit.txt
+          test "$rc" -eq 0
+          merged=$(head -1 acceptance-logs/merge-tree.log)
+          git cat-file -e "$merged^{tree}"
+          echo "$merged" > acceptance-logs/result-tree.txt
+          git diff --check "$main" "$merged"
+          git diff --name-only "$base" "$head" | sort > acceptance-logs/expected-delta-paths.txt
+          git diff --name-only "$main" "$merged" | sort > acceptance-logs/merged-delta-paths.txt
+          cmp acceptance-logs/expected-delta-paths.txt acceptance-logs/merged-delta-paths.txt
+          test "$(wc -l < acceptance-logs/merged-delta-paths.txt)" -eq 15
+          git diff --name-only "$base" "$main" | sort > acceptance-logs/current-main-delta-paths.txt
+          comm -12 acceptance-logs/expected-delta-paths.txt acceptance-logs/current-main-delta-paths.txt > acceptance-logs/overlap.txt
+          git ls-tree -r "$merged" > acceptance-logs/merged-tree-manifest.txt
+          sha256sum acceptance-logs/merged-tree-manifest.txt > acceptance-logs/merged-tree-manifest.sha256
+          cat acceptance-logs/overlap.txt acceptance-logs/result-tree.txt acceptance-logs/merged-tree-manifest.sha256
+          python - "$base" "$head" "$main" "$merged" <<'PY' 2>&1 | tee acceptance-logs/semantic-parity.log
+          from collections import defaultdict
+          from pathlib import Path
+          import subprocess,sys
+          base,head,main,tree=sys.argv[1:]
+          def git(*args):
+              return subprocess.check_output(["git",*args],text=True)
+          def delta(a,b):
+              result=defaultdict(list);filename=None
+              for line in git("diff","--no-ext-diff","--unified=0",a,b).splitlines():
+                  if line.startswith("diff --git "): filename=line.split(" b/",1)[1]
+                  elif filename and line[:1] in "+-" and not line.startswith(("+++ ","--- ")): result[filename].append(line)
+              return dict(result)
+          grid=delta(base,head)
+          merged_grid=delta(main,tree)
+          assert grid==merged_grid, {f:(grid.get(f),merged_grid.get(f)) for f in set(grid)|set(merged_grid) if grid.get(f)!=merged_grid.get(f)}
+          old_current=delta(base,main)
+          preserved_current=delta(head,tree)
+          assert old_current==preserved_current, {f:(old_current.get(f),preserved_current.get(f)) for f in set(old_current)|set(preserved_current) if old_current.get(f)!=preserved_current.get(f)}
+          overlaps=set(grid)&set(old_current)
+          assert overlaps=={"apps/desktop/src/core/blueprint/blueprintComponentHelp.ts","apps/desktop/src/core/blueprint/catalog.ts"},overlaps
+          for p in sorted(set(grid)-overlaps):
+              assert git("rev-parse",f"{head}:{p}") == git("rev-parse",f"{tree}:{p}"),p
+          for p in sorted(set(old_current)-overlaps):
+              assert git("rev-parse",f"{main}:{p}") == git("rev-parse",f"{tree}:{p}"),p
+          help_text=git("show",f"{tree}:apps/desktop/src/core/blueprint/blueprintComponentHelp.ts")
+          catalog=git("show",f"{tree}:apps/desktop/src/core/blueprint/catalog.ts")
+          assert "physics.grid_mesh" in help_text and "physics.mesh_topology" in help_text and "闭合平面折线" in help_text
+          assert "solid.tensile_membrane" in catalog and "nurbs.planar_trimmed" in catalog
+          print("All 15 Grid/Hinge exact added/deleted lines preserved; all current-main alias/slab added/deleted lines preserved.")
+          print("13 non-overlap Grid source blobs byte-identical; both overlap files retain actual slab and grid changes.")
+          print("Actual merged tree",tree)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: grid-hinge-native-logs-83b0d9f2
+          name: grid-hinge-83b0-actual-merge-tree-c06f35cb
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
-  frontend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: '83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8'
-          persist-credentials: false
-      - name: Verify exact source
-        run: |
-          test "$(git rev-parse HEAD)" = 83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8
-          test "$(git rev-parse HEAD^{tree})" = 9beeb65be597485d11b1a3c96f67be602cd99766
-          mkdir -p acceptance-logs
-          git rev-parse HEAD > acceptance-logs/candidate-head.txt
-          git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
-      - id: deps
-        run: npm --prefix apps/desktop ci
-      - name: TypeScript
-        working-directory: apps/desktop
-        shell: bash
-        run: npx tsc --noEmit 2>&1 | tee ../../acceptance-logs/tsc.log
-      - name: Real catalog help, compatibility, and architecture regressions
-        if: ${{ always() && steps.deps.outcome == 'success' }}
-        working-directory: apps/desktop
-        shell: bash
-        run: npx vitest run src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/exactCatalogDescriptions.test.ts src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/physicsSolveReports.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: grid-hinge-frontend-logs-83b0d9f2
-          path: acceptance-logs
-          retention-days: 3
-          if-no-files-found: warn
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - name: Cache locked wasm-bindgen CLI
-        id: bindgen
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
-      - name: Install locked wasm-bindgen CLI
-        if: steps.bindgen.outputs.cache-hit != 'true'
-        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
-      - name: Standard web build
-        shell: bash
-        run: npm --prefix apps/desktop run build 2>&1 | tee acceptance-logs/web-build.log
-      - name: Verify bundle
-        working-directory: apps/desktop
-        shell: bash
-        run: node scripts/build-kernel.mjs --verify-dist 2>&1 | tee ../../acceptance-logs/verify-dist.log
-      - name: Record exact provenance and every artifact digest
-        run: |
-          git rev-parse HEAD > candidate-head.txt
-          git rev-parse HEAD^{tree} > candidate-tree.txt
-          (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: grid-hinge-exact-83b0d9f2
-          retention-days: 3
-          include-hidden-files: true
-          if-no-files-found: error
-          path: |
-            apps/desktop/dist
-            apps/desktop/src/api/generated
-            candidate-head.txt
-            candidate-tree.txt
-            candidate-sha256.txt
-            acceptance-logs
