@@ -409,7 +409,7 @@ pub fn describe_parameter_inputs(
     // Normalize only actual exposed targets once; an authored graph can have
     // thousands of internal nodes and is not duplicated merely to describe it.
     let mut normalized = HashMap::new();
-    let memberships: Vec<ClusterMembership> = if surface
+    let memberships: Vec<ClusterMembership> = if authored.get("clusters").is_some() || surface
         .parameters
         .iter()
         .any(|p| p.scope == ParameterScope::Cluster)

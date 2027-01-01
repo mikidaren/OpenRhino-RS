@@ -761,3 +761,22 @@ fn formula_errors_and_literal_override_precedence_never_write_source() {
     let mut int=public("int","count","integer","value","Output","Int","number");int["formula"]=json!("2.5");
     let bad=authored(&graph,vec![int]);assert!(describe_parameter_surface(&graph,&bad).unwrap_err().message.contains("integral"));
 }
+
+#[test]
+fn explicit_global_surface_checks_unique_real_cluster_members_without_nesting(){
+    let graph=fixture();
+    let mut raw=authored(&graph,vec![width_public(),height_public()]);
+    assert_eq!(describe_parameter_surface(&graph,&raw).unwrap().parameters.len(),2);
+    raw["clusters"]=json!([{"id":"one","nodeIds":["width"]},{"id":"two","nodeIds":["box","integer"]}]);
+    assert_eq!(describe_parameter_surface(&graph,&raw).unwrap().parameters.len(),2);
+    let valid=raw.clone();
+    raw["clusters"][1]["nodeIds"]=json!(["box","width"]);
+    assert_eq!(describe_parameter_surface(&graph,&raw).unwrap_err().code,"invalid_clusters");
+    let mut formula=valid.clone();
+    formula["parameterSurface"]["parameters"][1]["formula"]=json!("building.width+1");
+    assert_eq!(describe_parameter_surface(&graph,&formula).unwrap().parameters[1].current,PinValue::Float(3.));
+    formula["clusters"][1]["nodeIds"]=json!(["box","width"]);
+    assert_eq!(apply_parameter_overrides(&graph,&formula,&[]).unwrap_err().code,"invalid_clusters");
+    raw["clusters"][1]["nodeIds"]=json!(["one","box"]);
+    assert_eq!(describe_parameter_surface(&graph,&raw).unwrap_err().code,"invalid_clusters");
+}
