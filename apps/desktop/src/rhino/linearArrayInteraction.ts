@@ -2,7 +2,7 @@ import type { CurveData, InteractiveSessionState, TriMeshData } from "../types/b
 
 export function linearArrayCount(session: InteractiveSessionState): number | undefined {
   const count = Number(session.options.Items ?? Object.entries(session.options).find(([key]) => /^(items|number)$/i.test(key))?.[1]);
-  return Number.isInteger(count) && count >= 2 && count <= 1000 ? count : undefined;
+  return Number.isInteger(count) && count >= 2 && count <= (session.exactArray?.maxItems ?? 1000) ? count : undefined;
 }
 
 type Point = [number, number, number];

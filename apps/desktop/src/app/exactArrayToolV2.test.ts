@@ -27,16 +27,17 @@ const view:KernelReadProjectionV2={...lease,caches:[cache,surface],curveCaches:[
 const click=(s:State,p:[number,number,number])=>applyInteractivePoint(s,p,"Default",[]).session!;
 const textOutcome=(s:State,value:string)=>applyInteractiveTextInput(s,value,[0,0,0],"Default",[]);
 const text=(s:State,value:string)=>textOutcome(s,value).session!;
-const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_TOP_CPLANE,useNativePreview=false,withPoint=false,inlineLinear?:{count:number;step?:[number,number,number]},inlinePolar?:ExactPolarArrayOptionsV2)=>{
+const setup=(name:"Array"|"ArrayLinear"|"ArrayPolar",selected=true,plane=WORLD_TOP_CPLANE,useNativePreview=false,withPoint=false,inlineLinear?:{count:number;step?:[number,number,number]},inlinePolar?:ExactPolarArrayOptionsV2,customView?:KernelReadProjectionV2,instances?:string[])=>{
   const point={entityId:"point",point:{x:4,y:6,z:1}};
-  const sourceView=withPoint?{...view,pointCaches:[point]}:view;
+  const sourceView=customView??(withPoint?{...view,pointCaches:[point]}:view);
   const binding=bindKernelViewportV2(sourceView,()=>lease);
   const linePick={...lease,kind:"curve" as const,entityId:"line"};
   binding.mintCurveAuthority(linePick,()=>true);
   const pointPick={...lease,kind:"point" as const,entityId:point.entityId};
   if(withPoint)binding.mintPointAuthority(pointPick,()=>true);
-  const original:Selection={view:sourceView,group:{bodies:[binding.resolveBody(cache)!,binding.resolveBody(surface)!],curves:[linePick],
-    ...(withPoint?{points:[pointPick]}:{})}};
+  const original:Selection={view:sourceView,group:{bodies:sourceView.caches.map(c=>binding.resolveBody(c)!),
+    curves:sourceView.curveCaches?.length?[linePick]:[],...(withPoint?{points:[pointPick]}:{})},
+    ...(instances?.length?{drawingOccurrences:instances}:{})};
   let selection=selected?original:{};
   type Receipt = {kind:"published";revision:number} | {kind:"rejected";code:string;message:string};
   const execute=vi.fn(async (_lease:unknown,_packet:unknown):Promise<Receipt>=>({kind:"published",revision:8}));
@@ -113,9 +114,11 @@ it("refuses stale selection without leaving previews or sending a command",()=>{
   expect(ghosts(s,[100,100,0]).meshes).toHaveLength(6);
   context.select({});
   expect(ghosts(s,[0,0,0]).meshes).toEqual([]);
-  applyExactArrayOutcomeV2(s.exactArray!,finishInteractiveSession(s,"Default"));
+  const stale=finishInteractiveSession(s,"Default");
+  expect(stale.status).toBe("cancel");
+  expect(stale.logMessage).toMatch(/Selection, revision/);
+  applyExactArrayOutcomeV2(s.exactArray!,stale);
   expect(context.execute).not.toHaveBeenCalled();
-  expect(context.report).toHaveBeenCalledWith("info",expect.stringMatching(/stale selection/));
 });
 
 it("keeps the center, count, angle and confirmation steps separate and rotates mixed copies",()=>{
@@ -133,15 +136,18 @@ it("keeps the center, count, angle and confirmation steps separate and rotates m
   expectOneBatch(context,3,{kind:"polar",world_pivot:xyz(10,20,30),world_axis:xyz(0,0,1),quarter_turn_step:1,copies:3});
 });
 
-it("rejects non-quarter-turn polar steps without previewing or applying inaccurate copies",()=>{
+it("allows a deliberate non-quarter native polar array with a display guide, never inaccurate authored ghosts",()=>{
   const context=setup("ArrayPolar");
   const count=text(click(context.session,[0,0,0]),"3");
-  const refusal=textOutcome(count,"360");
-  expect(refusal.status).toBe("continue");
-  expect(refusal.logMessage).toMatch(/quarter turns/);
-  expect(ghosts(refusal.session!,[15,20,30]).curves).toEqual([]);
-  expect(finishInteractiveSession(refusal.session!,"Default").status).toBe("continue");
+  const ready=textOutcome(count,"360");
+  expect(ready.status).toBe("continue");
+  applyExactArrayOutcomeV2(count.exactArray!,ready);
+  expect(context.report).toHaveBeenCalledWith("info",expect.stringMatching(/guide only, 6 planned native copies/));
   expect(context.execute).not.toHaveBeenCalled();
+  const confirm=finishInteractiveSession(ready.session!,"Default");
+  expect(confirm.status).toBe("commit");
+  applyExactArrayOutcomeV2(count.exactArray!,confirm);
+  expectOneBatch(context,2,{kind:"polar_angle",world_pivot:xyz(0,0,0),world_axis:xyz(0,0,1),radians_step:2*Math.PI/3,copies:2});
 });
 
 it("uses the active CPlane's signed normal for polar stations",()=>{
@@ -190,7 +196,8 @@ it("routes final exact ArrayLinear mouse picks to a real draft before accepting 
 
 it("requests actual point output rows and respects the native 256-output cap",async()=>{
   const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,true);
-  expect(p.session.exactArray?.maxItems).toBe(65); // 64 stations * 4 mixed sources
+  expect(p.session.exactArray?.maxItems).toBe(1025); // actual native output capacity
+  expect(p.session.exactArray?.previewMaxItems).toBe(65); // native 256-output preview only
   const one=click(text(p.session,"3"),[1,2,5]);
   applyExactArrayOutcomeV2(one.exactArray!,applyInteractivePoint(one,[2,4,8],"Default",[]));
   await flush();
@@ -267,18 +274,25 @@ it("preserves actual two picks for an explicit count without a vector",async()=>
   expect(p.previewOutputs.mock.calls[0][3]).toMatchObject({pattern:{kind:"linear",world_step:xyz(0,8,0),copies:2}});
   expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
 });
-it("does not allow an inline array without certified preview or beyond selection budget",async()=>{
+it("allows valid inline guide arrays without a native preview; rejects only real output capacity",async()=>{
   for(const [count,native] of [[3,false],[1000,true]] as const){
     const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,native,false,{count,step:[0,8,0]});
-    expect(p.session).toBeNull();await flush();expect(p.previewOutputs).not.toHaveBeenCalled();expect(p.execute).not.toHaveBeenCalled();
+    expect(p.session.prompt).toMatch(/guide only/);
+    await flush();expect(p.previewOutputs).not.toHaveBeenCalled();expect(p.execute).not.toHaveBeenCalled();
+    applyExactArrayOutcomeV2(p.session.exactArray!,finishInteractiveSession(p.session,"Default"));
+    await flush();
+    expectOneBatch(p,count-1,{kind:"linear",world_step:xyz(0,8,0),copies:count-1});
   }
+  const oversized=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,false,{count:1367,step:[0,8,0]});
+  expect(oversized.session).toBeNull();expect(oversized.execute).not.toHaveBeenCalled();
 });
 
 it("validates the existing ArrayLinear Count/Number and unit-bearing Step options",()=>{
   expect(parseExactLinearArrayInlineV2("","m")).toBeUndefined();
   expect(parseExactLinearArrayInlineV2("Number=3 Step=1000,2m,-250mm","mm")).toEqual({count:3,step:[1,2,-.25]});
   expect(parseExactLinearArrayInlineV2("Count=2","m")).toEqual({count:2});
-  for(const v of ["Count=0","Count=1001","Count=2 Count=3","Count=2 Number=2","Step=1,0,0","Count=2 Step=0,0,0","Count=3 Step=1e308,0,0","Count=2 Step=1bad,0,0","Count=2 Step=1,0","Count=2 Unknown=5"])
+  expect(parseExactLinearArrayInlineV2("Count=4097","m")).toEqual({count:4097});
+  for(const v of ["Count=0","Count=4098","Count=2 Count=3","Count=2 Number=2","Step=1,0,0","Count=2 Step=0,0,0","Count=3 Step=1e308,0,0","Count=2 Step=1bad,0,0","Count=2 Step=1,0","Count=2 Unknown=5"])
     expect(typeof parseExactLinearArrayInlineV2(v,"m")).toBe("string");
 });
 
@@ -419,4 +433,68 @@ it("stages signed oblique CPlane stations in native X-fastest order for mixed ob
     expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(cancel?1:0);
     expect(p.execute).not.toHaveBeenCalled();
   }
+});
+
+const largeView=(n:number):KernelReadProjectionV2=>({...view,caches:Array.from({length:n},(_,i)=>({...cache,bodyId:"source-"+i})),curveCaches:[]});
+it("1024 picked native roots use a finite guide but one complete 1024-output ArrayLinear command",async()=>{
+  const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,false,{count:2,step:[3,0,0]},undefined,largeView(1024));
+  const s=p.session!;
+  expect(s.exactArray?.maxItems).toBe(5);
+  expect(s.exactArray?.previewMaxItems).toBe(1);
+  expect(s.prompt).toMatch(/1024 planned native copies/);
+  expect(ghosts(s,[2,0,0]).meshes).toHaveLength(0);
+  expect(p.previewOutputs).not.toHaveBeenCalled();expect(p.execute).not.toHaveBeenCalled();
+  applyExactArrayOutcomeV2(s.exactArray!,finishInteractiveSession(s,"Default"));await flush();
+  expect(p.execute).toHaveBeenCalledTimes(1);
+  const cmd=p.execute.mock.calls[0]![1] as {targets:{id:string}[];outputs:{entity_id:string}[];pattern:unknown};
+  expect(cmd.targets.map(t=>t.id)).toEqual(Array.from({length:1024},(_,i)=>"source-"+i));
+  expect(cmd.outputs).toHaveLength(1024);expect(new Set(cmd.outputs.map(o=>o.entity_id)).size).toBe(1024);
+  expect(cmd.pattern).toEqual({kind:"linear",world_step:xyz(3,0,0),copies:1});
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
+});
+it("1024-root rectangular cell uses the native product capacity instead of the legacy ghost budget",async()=>{
+  const p=setup("Array",true,WORLD_TOP_CPLANE,true,false,undefined,undefined,largeView(1024));
+  let s=["2","1","1"].reduce(text,p.session);
+  s=click(click(s,[0,0,0]),[3,0,0]);
+  expect(s.unitCell?.limit).toBe(5);
+  expect(ghosts(s,[3,0,0]).dimensionLabel).toMatch(/1024 planned copies/);
+  expect(ghosts(s,[3,0,0]).meshes).toHaveLength(0);
+  applyExactArrayOutcomeV2(s.exactArray!,finishInteractiveSession(s,"Default"));await flush();
+  expect(p.execute).toHaveBeenCalledTimes(1);
+  expect(p.execute.mock.calls[0][1]).toMatchObject({pattern:{kind:"rectangular",counts:[2,1,1],world_steps:[xyz(3,0,0),xyz(0,0,0),xyz(0,0,0)]},
+    targets:Array.from({length:1024},(_,i)=>({kind:"entity",id:"source-"+i})),outputs:Array.from({length:1024},()=>({kind:"entity",entity_id:expect.any(String),object_id:null}))});
+});
+it("retains one complete associated object and occurrence destination, without changing the source definition",async()=>{
+  const docView:KernelReadProjectionV2={...view,caches:[cache],curveCaches:[],documentGraph:{
+    status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],groups:[],materials:[],definitions:[{id:"def",name:"Definition",members:["member"],description:"",url:"",url_tag:"",units:4,metres_per_unit:1,custom_unit_name:""}],
+    layers:[{id:"layer",name:"Layer",parent:null,visible:true,locked:false,expanded:true,material:null,color:[0,0,0,255],plot_color:[0,0,0,255],plot_weight_mm:0}],
+    objects:[{id:"obj",name:"Object",owner:{kind:"model"},mode:"normal",layer:"layer",material:null,material_source:"layer",entityId:cache.bodyId},{id:"member",name:"Member",owner:{kind:"definition",id:"def"},mode:"definition_member",layer:"layer",material:null,material_source:"layer",entityId:"member-body"}],
+    instances:[{id:"occ",name:"Occurrence",definition:"def",owner:{kind:"model"},mode:"normal",layer:"layer",material:null,material_source:"layer",
+      native_transform:[[1,0,0,4],[0,1,0,0],[0,0,1,0],[0,0,0,1]],metre_transform:[[1,0,0,4],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}],definitionViews:[{objectId:"member",cache:{...cache,bodyId:"member-body"}}]
+  }};
+  const p=setup("ArrayLinear",true,WORLD_TOP_CPLANE,true,false,{count:2,step:[5,0,0]},undefined,docView,["occ"]);
+  expect(p.session.prompt).toMatch(/2 planned native copies/);expect(p.previewOutputs).not.toHaveBeenCalled();
+  applyExactArrayOutcomeV2(p.session.exactArray!,finishInteractiveSession(p.session,"Default"));await flush();
+  expect(p.execute).toHaveBeenCalledTimes(1);
+  expect(p.execute.mock.calls[0][1]).toMatchObject({type:"array_batch",targets:[{kind:"entity",id:"solid"},{kind:"instance",id:"occ"}],
+    pattern:{kind:"linear",world_step:xyz(5,0,0),copies:1},outputs:[{kind:"entity",entity_id:expect.any(String),object_id:expect.any(String)},{kind:"instance",instance_id:expect.any(String)}]});
+  expect(p.previewOutputs).not.toHaveBeenCalled();
+});
+it("waiting for a retired native lease is mandatory when changing from a small preview to a larger guide",async()=>{
+  const p=setup("ArrayPolar",true,WORLD_TOP_CPLANE,true);
+  const ready=textOutcome(text(click(p.session,[1,2,3]),"12"),"360");
+  const s=ready.session!,g=s.exactArray!;applyExactArrayOutcomeV2(g,ready);await flush();
+  expect(p.overlay()).toBeDefined();
+  let done:(r:{kind:"unchanged";revision:7})=>void=()=>{};
+  p.cancelPreviewOutputs.mockImplementationOnce(()=>new Promise(resolve=>{done=resolve;}));
+  const count=textOutcome(s,"Items=100");applyExactArrayOutcomeV2(g,count);
+  const guide=textOutcome(count.session!,"360");applyExactArrayOutcomeV2(g,guide);
+  await flush();
+  expect(p.cancelPreviewOutputs).toHaveBeenCalledTimes(1);
+  applyExactArrayOutcomeV2(g,finishInteractiveSession(guide.session!,"Default"));
+  await flush();expect(p.execute).not.toHaveBeenCalled();
+  done({kind:"unchanged",revision:7});await flush();await flush();
+  expect(p.execute).toHaveBeenCalledTimes(1);
+  expect(p.execute.mock.calls[0][1]).toMatchObject({pattern:{kind:"polar_angle",copies:99}});
+  expect(p.commitPreviewOutputs).not.toHaveBeenCalled();
 });
