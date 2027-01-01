@@ -1,5 +1,6 @@
-//! Read-only display of bounded translation-only native block occurrences. No BRep edits.
+//! Read-only display of bounded native block occurrences. No BRep edits.
 use super::{DEFAULT_ASSEMBLY_BATCH_BODIES, MAX_RENDER_ASSEMBLY_BODIES};
+use super::occurrence_transform::{OccurrenceTransform, translation_only};
 use super::{Diffuse, DisplayBody, ExactRaster, ExactRasterOptions, bad, pixels, stream};
 use crate::scene::CliResult;
 use serde::Serialize;
@@ -17,11 +18,14 @@ pub(crate) struct AssemblyInventory {
     pub model_body_count: usize,
     pub model_instance_count: usize,
     pub occurrence_body_count: usize,
+    #[serde(skip_serializing_if = "zero_count")]
+    pub affine_occurrence_body_count: usize,
     pub hidden_body_count: usize,
     pub authored_material_body_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compatibility_empty_history_bytes: Option<u64>,
 }
+fn zero_count(n: &usize) -> bool { *n == 0 }
 // The renderer observes only effective visibility and diffuse material color.
 // Cache the native resolver's receipt for identical authored appearance
 // signatures; IDs differ, but layer, mode, material source and material IDs,
@@ -64,11 +68,6 @@ fn compatibility_history(omissions: &[DocumentSourceOmissionV2]) -> CliResult<Op
         _ => Err(bad("document assembly contains source omissions")),
     }
 }
-fn translation_only(m: &[[f64; 4]; 4]) -> bool {
-    m[3] == [0., 0., 0., 1.]
-        && (0..3)
-            .all(|a| m[a][3].is_finite() && (0..3).all(|b| m[a][b] == if a == b { 1. } else { 0. }))
-}
 // Charge the full repeated expansion, including hidden/empty branches.
 fn count_definition(
     id: &DocumentIdV2,
@@ -91,11 +90,6 @@ fn count_definition(
     for member in &def.members {
         work = work.saturating_add(1);
         if let Some(i) = instances.get(member) {
-            if !translation_only(&i.metre_transform) {
-                return Err(bad(
-                    "document assembly supports translation-only block occurrences",
-                ));
-            }
             let (n, w) =
                 count_definition(&i.definition, defs, instances, objects, memo, depth + 1)?;
             leaves = leaves.saturating_add(n);
@@ -197,6 +191,7 @@ pub(crate) fn render_document_assembly_with_batch_limit(
             rows.push(DisplayBody {
                 body,
                 translation: Vec3::zero(),
+                transform: None,
                 color,
             });
         } else {
@@ -206,7 +201,7 @@ pub(crate) fn render_document_assembly_with_batch_limit(
     if session.entities().any(|(id, _)| !seen.contains(id)) {
         return Err(bad("document assembly has unbound native root geometry"));
     }
-    if nested {
+    if nested || g.instances.iter().any(|i| !translation_only(&i.metre_transform)) {
         let im: BTreeMap<_, _> = g.instances.iter().map(|i| (&i.id, i)).collect();
         let mut roots: Vec<_> = g
             .instances
@@ -221,11 +216,6 @@ pub(crate) fn render_document_assembly_with_batch_limit(
         let mut stats = BTreeMap::new();
         let (mut total, mut work) = (inventory.model_body_count, 0usize);
         for root in &roots {
-            if !translation_only(&root.metre_transform) {
-                return Err(bad(
-                    "document assembly supports translation-only block occurrences",
-                ));
-            }
             let (n, w) = count_definition(&root.definition, &defs, &im, &objects, &mut stats, 0)?;
             total = total.saturating_add(n);
             work = work.saturating_add(w);
@@ -239,7 +229,7 @@ pub(crate) fn render_document_assembly_with_batch_limit(
             Vec::new()
         } else {
             session
-                .resolve_document_occurrence_leaves_batch(&roots_ids, expected_total)
+                .resolve_document_occurrence_factors_batch(&roots_ids, expected_total)
                 .map_err(|e| bad(&e.to_string()))?
         };
         if leaves.len() != expected_total {
@@ -259,10 +249,9 @@ pub(crate) fn render_document_assembly_with_batch_limit(
                 if leaf.root_instance_id != root.id
                     || leaf.instance_path.first() != Some(&root.id)
                     || leaf.definition_path.len() != leaf.instance_path.len()
-                    || leaf.orientation_reversed
-                    || !translation_only(&leaf.definition_to_world)
+                    || leaf.instance_metre_transforms.len() != leaf.instance_path.len()
                 {
-                    return Err(bad("invalid translation-only document occurrence"));
+                    return Err(bad("invalid native document occurrence"));
                 }
                 let o = *objects
                     .get(&leaf.object_id)
@@ -296,12 +285,18 @@ pub(crate) fn render_document_assembly_with_batch_limit(
                 let (visible, color) = appearance(&o.id, &leaf.instance_path, signature)?;
                 if visible {
                     inventory.authored_material_body_count += usize::from(color.is_some());
-                    // display_rows applies body.placement itself.
-                    let m = leaf.definition_to_world;
+                    // The native factors are in definition coordinates;
+                    // display_rows applies the actual body frame first.
+                    let factors = &leaf.instance_metre_transforms;
+                    let t = OccurrenceTransform::new(factors, leaf.orientation_reversed)?;
+                    let (translation, transform) = if factors.iter().all(translation_only) {
+                        (t.point(Vec3::zero(), options.chord_tolerance)?, None)
+                    } else {
+                        inventory.affine_occurrence_body_count += 1;
+                        (Vec3::zero(), Some(t))
+                    };
                     rows.push(DisplayBody {
-                        body,
-                        translation: Vec3::new(m[0][3], m[1][3], m[2][3]),
-                        color,
+                        body, translation, transform, color,
                     });
                 } else {
                     inventory.hidden_body_count += 1;
@@ -362,6 +357,7 @@ pub(crate) fn render_document_assembly_with_batch_limit(
                 rows.push(DisplayBody {
                     body,
                     translation,
+                    transform: None,
                     color,
                 });
             } else {

@@ -13,6 +13,9 @@ use super::{
 use crate::scene::CliResult;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
+#[path = "exact_occurrence_transform.rs"]
+mod occurrence_transform;
+use occurrence_transform::OccurrenceTransform;
 #[path = "exact_occurrences.rs"]
 mod occurrences;
 pub(crate) use occurrences::{render_document_assembly, render_document_assembly_with_batch_limit};
@@ -623,6 +626,7 @@ fn sorted_body_rows<'a>(input: &[&'a BrepBodyV2], cap: usize) -> CliResult<Vec<D
         .map(|body| DisplayBody {
             body,
             translation: Vec3::zero(),
+            transform: None,
             color: None,
         })
         .collect())
@@ -631,11 +635,25 @@ fn sorted_body_rows<'a>(input: &[&'a BrepBodyV2], cap: usize) -> CliResult<Vec<D
 fn display_bounded(input: &[&BrepBodyV2], tol: f64, cap: usize) -> CliResult<Display> {
     display_rows(&sorted_body_rows(input, cap)?, tol, cap)
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct DisplayBody<'a> {
     body: &'a BrepBodyV2,
     translation: Vec3,
+    transform: Option<OccurrenceTransform>,
     color: Option<Diffuse>,
+}
+impl DisplayBody<'_> {
+    fn local_tolerance(&self, tol: f64) -> CliResult<f64> {
+        self.transform.as_ref().map_or(Ok(tol), |t| t.local_tolerance(tol))
+    }
+    fn placed_origin(&self, tol: f64) -> CliResult<Vec3> {
+        let p = self.body.placement.frame().origin;
+        if let Some(t) = &self.transform {
+            t.point(p, tol)
+        } else {
+            add3(p, self.translation, tol)
+        }
+    }
 }
 fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Display> {
     if !(1..=cap).contains(&rows.len()) {
@@ -645,10 +663,9 @@ fn display_rows(rows: &[DisplayBody<'_>], tol: f64, cap: usize) -> CliResult<Dis
     }
     let plans = rows
         .iter()
-        .map(|r| admitted(r.body, tol))
+        .map(|r| admitted(r.body, r.local_tolerance(tol)?))
         .collect::<CliResult<Vec<_>>>()?;
-    let first = rows[0];
-    let origin = add3(first.body.placement.frame().origin, first.translation, tol)?;
+    let origin = rows[0].placed_origin(tol)?;
     display_planned_rows(rows, &plans, tol, origin, 0)
 }
 
@@ -677,10 +694,11 @@ fn display_planned_rows(
     };
     for (i, (row, plan)) in rows.iter().zip(plans).enumerate() {
         let body = row.body;
+        let local_tol = row.local_tolerance(tol)?;
         let derived = if plan.convex_quad {
-            tomo_nurbs::brep::v2::tessellate::tessellate_convex_quad_boundary(body, tol)
+            tomo_nurbs::brep::v2::tessellate::tessellate_convex_quad_boundary(body, local_tol)
         } else {
-            tessellate(body, tol)
+            tessellate(body, local_tol)
         }
         .map_err(|e| format!("exact render body {}: {e}", body.id.0))?;
         let mesh = derived.mesh;
@@ -696,12 +714,17 @@ fn display_planned_rows(
             return Err(bad("kernel display data violated its admitted layout"));
         }
         let frame = body.placement;
-        let placed_origin = add3(frame.frame().origin, row.translation, tol)?;
+        let placed_origin = row.placed_origin(tol)?;
         let delta = add3(placed_origin, -origin, tol)?;
         let p = |v: [f32; 3]| {
             let v = frame
                 .world_vector(Vec3::from_f32(v))
                 .map_err(|e| bad(&e.to_string()))?;
+            let v = if let Some(t) = &row.transform {
+                t.vector(v, tol)?
+            } else {
+                v
+            };
             add3(delta, v, tol)
         };
         let base = out.points.len();
@@ -712,10 +735,15 @@ fn display_planned_rows(
             if n.dot(n) < 0.5 || n.dot(n) > 2. {
                 return Err(bad("kernel display contains an invalid normal"));
             }
+            let n = if let Some(t) = &row.transform {
+                t.normal(n)?
+            } else {
+                n.normalize()
+            };
             out.points.push(Vertex {
                 color: row.color,
                 p: p(*point)?,
-                n: n.normalize(),
+                n,
                 body: body_offset + i,
             });
         }
@@ -726,7 +754,10 @@ fn display_planned_rows(
             {
                 return Err(bad("unowned display triangle"));
             }
-            let q = [idx[0], idx[1], idx[2]].map(|i| i as usize + base);
+            let mut q = [idx[0], idx[1], idx[2]].map(|i| i as usize + base);
+            if row.transform.as_ref().is_some_and(|t| t.reflected()) {
+                q.swap(1, 2);
+            }
             let [a, b, c] = q.map(|i| out.points[i].p);
             let orient = (b - a)
                 .cross(c - a)
@@ -2014,6 +2045,7 @@ mod tests {
         let near = DisplayBody {
             body: &body,
             translation: Vec3::new(1.95, -2., 2.),
+            transform: None,
             color: Some(Diffuse {
                 rgb: [230, 0, 0],
                 opacity: 1.,
@@ -2022,13 +2054,14 @@ mod tests {
         let far = DisplayBody {
             body: &body,
             translation: Vec3::new(-0.05, 0., 0.),
+            transform: None,
             color: Some(Diffuse {
                 rgb: [0, 0, 230],
                 opacity: 1.,
             }),
         };
         let o = options(ExactView::Iso);
-        for rows in [[near, far], [far, near]] {
+        for rows in [[near.clone(), far.clone()], [far, near]] {
             let d = display_rows(&rows, o.chord_tolerance, 2).unwrap();
             assert_eq!(d.triangles.len(), 24);
             assert_eq!(d.rails.len(), 24);
