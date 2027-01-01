@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::parameter_formulas::{self, FormulaRow, FormulaUnit};
 use crate::{
     evaluator::shape_compat, node_catalog, BlueprintGraph, PinDirection, PinType, PinValue,
 };
@@ -48,6 +49,13 @@ pub enum ParameterUnit {
 }
 
 impl ParameterUnit {
+    fn formula_unit(self) -> FormulaUnit {
+        // Reuse the authored storage unit, never the UI display unit.
+        FormulaUnit::named(match self {
+            Self::M => "m", Self::Mm => "mm", Self::Deg => "deg", Self::Rad => "rad",
+            Self::Ratio => "ratio", Self::Percent => "percent", Self::Unitless => "unitless",
+        }).expect("known public storage unit")
+    }
     fn dimension(self) -> u8 {
         match self {
             Self::M | Self::Mm => 1,
@@ -103,6 +111,9 @@ pub struct PublicParameter {
     pub default_value: Option<PinValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<ParameterOption>>,
+    /// Optional dependency expression; materialized into the same backing pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -248,6 +259,11 @@ fn check_metadata(p: &PublicParameter) -> Result<(), ParameterSurfaceError> {
             "control is incompatible with the pin's scalar type",
         ));
     }
+    if let Some(formula) = &p.formula {
+        if formula.trim().is_empty() || !is_number || !matches!(p.control, ParameterControl::Number | ParameterControl::Slider) {
+            return Err(invalid(p, "a formula requires a nonempty numeric number/slider expression"));
+        }
+    }
     let storage = p.storage_unit.unwrap_or(ParameterUnit::Unitless);
     let display = p.display_unit.unwrap_or(storage);
     if storage.dimension() != display.dimension()
@@ -321,7 +337,9 @@ struct ClusterMembership {
 /// same graph decoded as `BlueprintGraph`; all pins/values/wires are verified
 /// against this typed graph and the real node catalog, never inferred by label.
 /// A version/metadata error is confined to this public-surface operation.
-pub fn describe_parameter_surface(
+/// This input snapshot validates targets and types but does not evaluate formulas;
+/// the override parser can therefore inspect types before applying literal changes.
+pub fn describe_parameter_inputs(
     graph: &BlueprintGraph,
     authored: &Value,
 ) -> Result<ParameterSurfaceDescription, ParameterSurfaceError> {
@@ -560,6 +578,66 @@ pub fn describe_parameter_surface(
     })
 }
 
+/// Evaluate the authored dependency formulas against the current scalar
+/// snapshot. Existing literal controls keep their original representation;
+/// only derived values are materialized. All formulas are validated before a
+/// graph copy is changed, so one bad formula cannot leave partial edits.
+fn resolve_formulas(description: &mut ParameterSurfaceDescription) -> Result<Vec<usize>, ParameterSurfaceError> {
+    if !description.parameters.iter().any(|d| d.parameter.formula.is_some()) {
+        return Ok(Vec::new());
+    }
+    let mut indexes = Vec::new();
+    let mut rows = Vec::new();
+    for (i, descriptor) in description.parameters.iter().enumerate() {
+        let Some(value) = numeric(&descriptor.current) else { continue; };
+        let p = &descriptor.parameter;
+        indexes.push(i);
+        rows.push(FormulaRow {
+            id: &p.id, key: &p.key, unit: p.storage_unit.unwrap_or(ParameterUnit::Unitless).formula_unit(),
+            value, formula: p.formula.as_deref(),
+        });
+    }
+    let values = parameter_formulas::evaluate(&rows)
+        .map_err(|e| error("invalid_formula", Some(&e.key), e.message))?;
+    let mut derived = Vec::new();
+    drop(rows);
+    for (index, value) in indexes.into_iter().zip(values) {
+        let d = &mut description.parameters[index];
+        let p = &d.parameter;
+        if p.formula.is_none() { continue; }
+        let current = match p.pin_type {
+            PinType::Float => PinValue::Float(value),
+            PinType::Int => {
+                let integer = value.round();
+                let roundoff = (2.0 * f64::EPSILON * value.abs().max(1.0)).min(1e-9);
+                if !integer.is_finite() || integer.abs() > MAX_SAFE_JS_INT as f64 || (value - integer).abs() > roundoff {
+                    return Err(error("invalid_formula", Some(&p.key), "formula must produce a portable integral value"));
+                }
+                PinValue::Int(integer as i64)
+            }
+            _ => return Err(invalid(p, "formula target is not a number")),
+        };
+        if !valid_scalar(&current, p.pin_type) {
+            return Err(error("invalid_formula", Some(&p.key), "formula result is not a portable scalar"));
+        }
+        d.outside_recommended_range = outside_range(p, &current);
+        d.current_in_options = in_options(p, &current);
+        d.current = current;
+        derived.push(index);
+    }
+    Ok(derived)
+}
+
+/// The actual public view, including any authored derived formulas. Legacy
+/// surfaces without formulas keep the original scalar-only behavior.
+pub fn describe_parameter_surface(
+    graph: &BlueprintGraph,
+    authored: &Value,
+) -> Result<ParameterSurfaceDescription, ParameterSurfaceError> {
+    let mut description = describe_parameter_inputs(graph, authored)?;
+    resolve_formulas(&mut description)?;
+    Ok(description)
+}
 /// Atomic typed overrides of the exact exposed graph controls. All requests
 /// are resolved and checked before creating the updated graph copy; no source
 /// graph/metadata is rewritten. Bounds and steps are advisory editor domains,
@@ -569,7 +647,9 @@ pub fn apply_parameter_overrides(
     authored: &Value,
     overrides: &[ParameterOverride],
 ) -> Result<AppliedParameterOverrides, ParameterSurfaceError> {
-    let description = describe_parameter_surface(graph, authored)?;
+    // Resolve literal overrides first; a valid override may fix an otherwise
+    // undefined formula (e.g. a divisor currently zero).
+    let mut description = describe_parameter_inputs(graph, authored)?;
     if !description.has_parameter_surface && !overrides.is_empty() {
         return Err(error(
             "missing_surface",
@@ -583,7 +663,7 @@ pub fn apply_parameter_overrides(
         lookup.insert(descriptor.parameter.key.as_str(), i);
     }
     let mut overridden = HashSet::new();
-    let mut changes = Vec::with_capacity(overrides.len());
+    let mut requests = Vec::with_capacity(overrides.len());
     for request in overrides {
         let Some(&i) = lookup.get(request.parameter.as_str()) else {
             return Err(error(
@@ -600,6 +680,9 @@ pub fn apply_parameter_overrides(
                 "parameter overridden more than once (including aliases)",
             ));
         }
+        if p.formula.is_some() {
+            return Err(error("derived_parameter", Some(&request.parameter), "edit or remove the formula instead of overriding its derived value"));
+        }
         if !valid_scalar(&request.value, p.pin_type) || in_options(p, &request.value) == Some(false)
         {
             return Err(error(
@@ -608,9 +691,16 @@ pub fn apply_parameter_overrides(
                 "override must match the declared portable scalar type and authored enum choices",
             ));
         }
-        changes.push((p, &request.value));
+        requests.push((i, &request.value));
     }
 
+    drop(lookup);
+    let mut changed = Vec::with_capacity(overrides.len());
+    for (i, value) in requests {
+        description.parameters[i].current = value.clone();
+        changed.push(i);
+    }
+    changed.extend(resolve_formulas(&mut description)?);
     let mut updated = graph.clone();
     let indexes: HashMap<_, _> = updated
         .nodes
@@ -618,8 +708,11 @@ pub fn apply_parameter_overrides(
         .enumerate()
         .map(|(i, node)| (node.id.clone(), i))
         .collect();
-    let mut applied = Vec::with_capacity(changes.len());
-    for (p, value) in changes {
+    let mut applied = Vec::with_capacity(changed.len());
+    for i in changed {
+        let descriptor = &description.parameters[i];
+        let p = &descriptor.parameter;
+        let value = &descriptor.current;
         let index = indexes[&p.target.node_id]; // already verified on this source graph
         updated.nodes[index]
             .params

@@ -702,3 +702,62 @@ fn legacy_inbound_wire_canonical_pin_is_never_publicly_overridden() {
     )
     .is_err());
 }
+
+fn formula_fixture() -> (BlueprintGraph, Value) {
+    let mut g=fixture();
+    g.nodes[0].params.insert("value".into(), PinValue::Float(4.));
+    g.nodes[1].params.insert("depth".into(), PinValue::Float(2.));
+    g.nodes.push(node("thickness", "input.float_literal", &[("value", PinValue::Float(200.))]));
+    g.nodes.push(node("base", "input.float_literal", &[("value", PinValue::Float(2.8))]));
+    g.nodes.push(node("gap", "input.float_literal", &[("value", PinValue::Float(0.))]));
+    let mut width=width_public(); width["storageUnit"]=json!("m");
+    let mut height=height_public(); height["storageUnit"]=json!("m");
+    height["formula"]=json!("building.base + thickness + gap");
+    height["max"]=json!(3.0); // recommendation, not a formula clamp
+    let mut thickness=public("thickness-id","thickness","thickness","value","Output","Float","number");
+    thickness["storageUnit"]=json!("mm"); thickness["displayUnit"]=json!("m");
+    let mut base=public("base-id","building.base","base","value","Output","Float","number"); base["storageUnit"]=json!("m");
+    let mut gap=public("gap-id","gap","gap","value","Output","Float","number"); gap["storageUnit"]=json!("m");
+    let raw=authored(&g,vec![height,width,thickness,base,gap]);
+    (g,raw)
+}
+
+#[test]
+fn derived_parameter_controls_change_real_native_box_atomically_in_storage_units() {
+    let (graph, raw)=formula_fixture(); let source=graph.clone(); let authored_source=raw.clone();
+    let d=describe_parameter_surface(&graph,&raw).unwrap();
+    assert_eq!(d.parameters[0].current,PinValue::Float(3.));
+    assert_eq!(d.parameters[0].parameter.formula.as_deref(),Some("building.base + thickness + gap"));
+    let initial=apply_parameter_overrides(&graph,&raw,&[]).unwrap();
+    assert!((volume(&initial.graph)-24.).abs()<1e-9);
+    assert_eq!(initial.applied.len(),1);
+    let edit=apply_parameter_overrides(&graph,&raw,&[override_with("thickness-id", PinValue::Float(400.))]).unwrap();
+    assert!((volume(&edit.graph)-25.6).abs()<1e-9);
+    assert_eq!(edit.applied.len(),2);
+    assert_eq!(edit.applied[0].key,"thickness");
+    assert!(edit.applied[1].outside_recommended_range);
+    let materialized=describe_parameter_surface(&edit.graph,&raw).unwrap();
+    let PinValue::Float(current) = &materialized.parameters[0].current else { panic!("expected derived height") };
+    assert!((*current-3.2).abs()<1e-9);
+    assert_eq!(graph,source); assert_eq!(raw,authored_source);
+    let e=apply_parameter_overrides(&graph,&raw,&[override_with("building.height",PinValue::Float(9.))]).unwrap_err();
+    assert_eq!(e.code,"derived_parameter"); assert_eq!(graph,source);
+}
+
+#[test]
+fn formula_errors_and_literal_override_precedence_never_write_source() {
+    let (graph,raw)=formula_fixture(); let original=graph.clone();
+    for (formula,needle) in [("building.width+30deg","matching dimensions"),("unknown+1m","unknown public parameter"),
+        ("1m/0","division by zero"),("building.height+1m","cyclic parameter")]{
+        let mut bad=raw.clone();bad["parameterSurface"]["parameters"][0]["formula"]=json!(formula);
+        let e=apply_parameter_overrides(&graph,&bad,&[override_with("thickness",PinValue::Float(300.))]).unwrap_err();
+        assert_eq!(e.code,"invalid_formula");assert!(e.message.contains(needle),"{e:?}");assert_eq!(graph,original);
+    }
+    let mut divisor=raw.clone();divisor["parameterSurface"]["parameters"][0]["formula"]=json!("1m / (gap / 1m)");
+    assert_eq!(describe_parameter_surface(&graph,&divisor).unwrap_err().code,"invalid_formula");
+    let fixed=apply_parameter_overrides(&graph,&divisor,&[override_with("gap",PinValue::Float(0.5))]).unwrap();
+    assert!((volume(&fixed.graph)-16.).abs()<1e-9);
+    assert_eq!(graph,original);
+    let mut int=public("int","count","integer","value","Output","Int","number");int["formula"]=json!("2.5");
+    let bad=authored(&graph,vec![int]);assert!(describe_parameter_surface(&graph,&bad).unwrap_err().message.contains("integral"));
+}
