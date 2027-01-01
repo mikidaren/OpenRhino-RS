@@ -1,4 +1,18 @@
 use super::*;
+
+fn point_shift_offset(offset: i64, len: usize, wrap: bool) -> isize {
+    let len = len as i64;
+    // Reduce the authored integer before converting to the target's isize.
+    // A point slice's length fits in isize even on wasm32.
+    if len == 0 {
+        0
+    } else if wrap {
+        offset.rem_euclid(len) as isize
+    } else {
+        offset.clamp(-len, len) as isize
+    }
+}
+
 impl<'a> Evaluator<'a> {
     pub(super) fn v9_list_cull_pattern(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
                 let points = self.in_vec3_list_v9(node, "points");
@@ -33,9 +47,9 @@ impl<'a> Evaluator<'a> {
     }
     pub(super) fn v9_list_shift(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
                 let points = self.in_vec3_list_v9(node, "points");
-                let offset = self.in_i64(node, "offset") as isize;
+                let offset = self.in_i64(node, "offset");
                 let wrap = self.in_bool(node, "wrap");
-                let shifted = shift_list(&points, offset, wrap);
+                let shifted = shift_list(&points, point_shift_offset(offset, points.len(), wrap), wrap);
                 vec![out("points", PinValue::Vec3List(shifted))]
     }
     pub(super) fn v9_list_weave(&mut self, node: &NodeInstance) -> Vec<(String, PinValue)> {
@@ -247,5 +261,121 @@ impl<'a> Evaluator<'a> {
                     out("values", PinValue::FloatList(values)),
                     out("average", PinValue::Float(average)),
                 ]
+    }
+}
+
+#[cfg(test)]
+mod shift_integer_tests {
+    use super::*;
+    use crate::{
+        evaluator::brep_v2_bridge::{evaluate_exact_bake_pins, evaluate_exact_preview_batch, ExactBakePin, ExactOutputPin},
+        BlueprintGraph, Wire,
+    };
+    use std::collections::BTreeSet;
+    use tomo_nurbs::brep::v2::{
+        command::{EntityIdV2, KernelCommandV2},
+        session::KernelSessionV2,
+        BodyId,
+    };
+
+    #[test]
+    fn shift_integer_is_reduced_before_the_target_width_conversion() {
+        // Assert the pre-cast stage, not only equivalent outputs on a 64-bit host.
+        let wide = (1_i64 << 32) + 2;
+        for (offset, wrapping, nonwrapping) in [
+            (wide, 3, 5), (-wide, 2, -5),
+            (i64::MAX, 2, 5), (i64::MIN, 2, -5),
+            (0, 0, 0), (2, 2, 2), (-2, 3, -2),
+        ] {
+            let as_wasm32 = |wrap| i32::try_from(point_shift_offset(offset, 5, wrap)).unwrap();
+            assert_eq!(as_wasm32(true), wrapping);
+            assert_eq!(as_wasm32(false), nonwrapping);
+            assert_eq!(point_shift_offset(offset, 0, true), 0);
+            assert_eq!(point_shift_offset(offset, 0, false), 0);
+        }
+        for narrow in [(wide as i32) as isize, (-wide as i32) as isize] {
+            let original = [1, 2, 3, 3, 5];
+            // Explicit-width replay of the prior wasm32 failure: the narrowed
+            // offsets manufactured three objects in the no-wrap case.
+            assert_eq!(shift_list(&original, narrow, false).len(), 3);
+        }
+    }
+
+    fn graph(points: &[Vec3], offset: i64, wrap: bool, count: bool) -> BlueprintGraph {
+        let node = |id: &str, kind: &str, params: &[(&str, PinValue)]| NodeInstance {
+            id: id.into(), kind: kind.into(), label: None, position: [0., 0.],
+            params: params.iter().map(|(k, v)| ((*k).into(), v.clone())).collect(),
+        };
+        let wire = |a: &str, b: &str, c: &str, d: &str| Wire {
+            id: format!("{a}:{b}:{c}:{d}"), from_node: a.into(), from_pin: b.into(),
+            to_node: c.into(), to_pin: d.into(),
+        };
+        let mut nodes = vec![
+            node("offset", "input.int_slider", &[("value", PinValue::Int(offset))]),
+            node("shift", "list.shift", &[("points", PinValue::Vec3List(points.to_vec())), ("wrap", PinValue::Bool(wrap))]),
+            node("ball", "solid.sphere", &[("radius", PinValue::Float(0.5))]),
+        ];
+        let mut wires = vec![wire("offset", "value", "shift", "offset")];
+        if count {
+            nodes.push(node("length", "list.length", &[]));
+            nodes.push(node("positive", "math.add", &[("b", PinValue::Float(1.))]));
+            wires.extend([wire("shift", "points", "length", "values"), wire("length", "count", "positive", "a"),
+                wire("positive", "result", "ball", "radius")]);
+        } else {
+            wires.push(wire("shift", "points", "ball", "center"));
+        }
+        BlueprintGraph { version: "1.0".into(), name: "wide exact shift".into(), description: String::new(), nodes, wires }
+    }
+
+    fn publish_and_reopen(graph: &BlueprintGraph, centers: &[Vec3], radius: f64) {
+        let output = ExactOutputPin { node: "ball".into(), port: "geometry".into(), body: BodyId("out".into()) };
+        let preview = evaluate_exact_preview_batch(graph, &[output.clone()]).unwrap();
+        assert!(preview.diagnostics.is_empty(), "{:?}", preview.diagnostics);
+        let ids = if let Some(group) = preview.groups.first() {
+            assert_eq!(group.members.iter().collect::<BTreeSet<_>>().len(), centers.len());
+            group.members.clone()
+        } else {
+            assert_eq!(centers.len(), 1);
+            vec![output.body]
+        };
+        let pins = ids.iter().enumerate().map(|(item, id)| ExactBakePin {
+            node: "ball", port: "geometry", body: id, item: (!preview.groups.is_empty()).then_some(item),
+        }).collect::<Vec<_>>();
+        let baked = evaluate_exact_bake_pins(graph, &pins).unwrap();
+        assert_eq!(baked, preview.bodies);
+        assert_eq!(baked.iter().map(|b| b.placement.frame().origin).collect::<Vec<_>>(), centers);
+        for body in &baked {
+            assert!(body.faces.iter().all(|face| matches!(
+                face.surface, tomo_nurbs::brep::v2::Surface3D::Sphere { radius: actual, .. } if actual == radius
+            )));
+        }
+        let mut doc = KernelSessionV2::new("shift-publish").unwrap();
+        assert_eq!(doc.import_bodies_atomic_at(0, baked).unwrap().revision, 1);
+        assert_eq!(doc.history_depths(), (1, 0));
+        let checkpoint = doc.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("shift-cold", &checkpoint).unwrap();
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.entities().count(), 0);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        for body in &preview.bodies {
+            assert_eq!(cold.body(&EntityIdV2::from(&body.id)).unwrap(), body);
+        }
+    }
+
+    #[test]
+    fn shift_integer_preserves_exact_brep_wrap_and_empty_no_wrap() {
+        let authored = [1., 2., 3., 3., 5.].map(|x| Vec3::new(x, 0., 0.));
+        let wide = 4_294_967_298;
+        for (offset, rotate) in [(wide, 3), (-wide, 2), (i64::MAX, 2), (i64::MIN, 2), (0, 0)] {
+            let mut expected = authored;
+            expected.rotate_left(rotate);
+            publish_and_reopen(&graph(&authored, offset, true, false), &expected, 0.5);
+        }
+        publish_and_reopen(&graph(&authored, 2, false, false), &authored[2..], 0.5);
+        publish_and_reopen(&graph(&authored, -2, false, false), &authored[..3], 0.5);
+        for offset in [wide, -wide, i64::MAX, i64::MIN] {
+            publish_and_reopen(&graph(&authored, offset, false, true), &[Vec3::zero()], 1.);
+            publish_and_reopen(&graph(&[], offset, true, true), &[Vec3::zero()], 1.);
+        }
     }
 }
