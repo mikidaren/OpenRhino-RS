@@ -11,10 +11,18 @@ export function exactBlueprintOutputInputPin(kind:string|undefined):"geometry"|"
 
 /** Exact aliases describe one native authored output, not a second body. */
 export const MAX_EXACT_BLUEPRINT_BODIES = 32768;
+const GEOMETRY_PAIR:readonly string[]=Object.freeze(["geometry","brep"]);
+const DIAGRID_PAIRS:readonly (readonly string[])[]=Object.freeze([
+  Object.freeze(["frames","frames_brep"]),Object.freeze(["glass","glass_brep"]),
+]);
+
+/** Canonical ordered static pair. Array2D is deliberately absent:
+ * geometry and list share an owner only when the evaluated receipt says so. */
+export function exactBlueprintStaticAliasPair(kind:string|undefined,port:string):readonly string[]|undefined {
+  if(kind==="panel.diagrid_brep")return DIAGRID_PAIRS.find(pair=>pair.includes(port));
+  if(["nurbs.loft","nurbs.extrude","nurbs.revolve","nurbs.cylinder","nurbs.torus","nurbs.planar_trimmed","nurbs.sweep1","nurbs.sweep2","nurbs.sphere"].includes(kind??"")&&
+    GEOMETRY_PAIR.includes(port))return GEOMETRY_PAIR;
+}
 export function sameExactBlueprintOutput(kind:string|undefined,a:string,b:string):boolean {
-  if(a===b)return true;
-  if(kind==="panel.diagrid_brep")
-    return [["frames","frames_brep"],["glass","glass_brep"]].some(pair=>pair.includes(a)&&pair.includes(b));
-  return ["nurbs.loft","nurbs.extrude","nurbs.revolve","nurbs.cylinder","nurbs.torus","nurbs.planar_trimmed","nurbs.sweep1","nurbs.sweep2","nurbs.sphere"].includes(kind??"")&&
-    (a==="geometry"||a==="brep")&&(b==="geometry"||b==="brep");
+  return a===b||!!exactBlueprintStaticAliasPair(kind,a)?.includes(b);
 }

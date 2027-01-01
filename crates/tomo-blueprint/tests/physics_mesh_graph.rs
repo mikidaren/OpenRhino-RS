@@ -100,3 +100,59 @@ fn matched_native_curves_and_particle_mesh_coexist_in_one_read_only_batch() {
     assert!(batch.visuals.iter().any(|v| matches!(&v.value,ExactPreviewVisualValue::Mesh{points,triangles,..} if points.len()==9 && triangles.len()==8)));
     assert!(batch.visuals.iter().any(|v| matches!(&v.value,ExactPreviewVisualValue::Curves(curves) if curves.len()==2)));
 }
+
+#[test]
+fn same_mesh_and_particle_preview_pins_report_one_actual_solver_at_each_budget() {
+    use tomo_blueprint::evaluator::physics_report::PhysicsSolverReportStatus as Status;
+    let mut g = roof();
+    let pins = [
+        ExactOutputPin { node: "mesh-view".into(), port: "display".into(), body: BodyId("mesh".into()) },
+        ExactOutputPin { node: "solve".into(), port: "points".into(), body: BodyId("particles".into()) },
+    ];
+    for n in [0, 1, 1200] {
+        g.nodes.iter_mut().find(|n| n.id == "solve").unwrap().params.insert("max_iterations".into(), PinValue::Int(n));
+        let batch = evaluate_exact_preview_batch(&g, &pins).unwrap();
+        assert!(batch.diagnostics.is_empty(), "{:?}", batch.diagnostics);
+        assert!(batch.bodies.is_empty());
+        let ExactPreviewVisualValue::Mesh { points, .. } = &batch.visuals[0].value else { panic!("mesh") };
+        let ExactPreviewVisualValue::Points(sol) = &batch.visuals[1].value else { panic!("particles") };
+        assert_eq!(points, sol);
+        assert_eq!(points.len(), 9);
+        assert_eq!(batch.physics_reports.len(), 1);
+        let report = &batch.physics_reports[0];
+        let metrics = report.metrics.as_ref().unwrap();
+        assert_eq!(report.node, "solve");
+        assert_eq!(metrics.particle_count, points.len());
+        if n < 2 {
+            assert_eq!(report.status, Status::IterationLimit);
+            assert_eq!(metrics.iterations, n as u64);
+            assert!(metrics.max_free_force > 1e-6);
+        } else {
+            assert_eq!(report.status, Status::Equilibrium);
+            assert!(metrics.iterations > 1 && metrics.iterations <= n as u64);
+            assert!(metrics.max_free_force <= 1e-6);
+            assert!(points[4].z < 4. && metrics.max_distance_error > 0.);
+        }
+        let mesh_only = evaluate_exact_preview_batch(&g, &pins[..1]).unwrap();
+        assert_eq!(batch.physics_reports, mesh_only.physics_reports);
+        println!("roof preview budget={n}: {:?}", report);
+    }
+    g.nodes.iter_mut().find(|n| n.id == "solve").unwrap().params.insert("force_tolerance".into(), PinValue::Float(0.));
+    let batch = evaluate_exact_preview_batch(&g, &pins).unwrap();
+    assert!(batch.visuals.is_empty() && batch.bodies.is_empty());
+    assert_eq!(batch.diagnostics.len(), 2);
+    assert_eq!(batch.physics_reports.len(), 1);
+    assert_eq!(batch.physics_reports[0].node, "solve");
+    assert_eq!(batch.physics_reports[0].status, Status::Invalid);
+    assert!(batch.physics_reports[0].metrics.is_none());
+    // Reach only the independent native curve, not the now-invalid solver.
+    g.nodes.push(node("line", "curve.line", &[
+        ("start", PinValue::Vec3(Vec3::zero())), ("end", PinValue::Vec3(Vec3::unit_x()))
+    ]));
+    let unrelated = evaluate_exact_preview_batch(&g, &[
+        ExactOutputPin { node: "line".into(), port: "curve".into(), body: BodyId("line-preview".into()) }
+    ]).unwrap();
+    assert!(unrelated.diagnostics.is_empty());
+    assert_eq!(unrelated.visuals.len(), 1);
+    assert!(unrelated.physics_reports.is_empty());
+}
