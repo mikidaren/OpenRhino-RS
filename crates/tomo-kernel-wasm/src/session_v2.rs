@@ -1108,7 +1108,8 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             if positions>350_000{return Err("Exact Blueprint preview exceeds its display budget.".into());}
             views.push(row);
         }
-        let mut reply = json!({"ok":true,"views":views});
+        let mut reply = json!({"ok":true});
+        reply["views"] = Value::Array(views);
         if !batch.physics_reports.is_empty() {
             reply["physicsReports"] = json!(batch.physics_reports);
         }

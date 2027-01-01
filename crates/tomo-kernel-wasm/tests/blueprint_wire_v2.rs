@@ -93,6 +93,55 @@ fn preview_isolates_one_cyclic_box_from_a_healthy_box() {
     assert!(diagnostics[0]["message"].as_str().is_some_and(|m| m.contains("add")), "{r}");
 }
 
+#[test]
+fn preview_reply_preserves_order_and_full_rows_for_repeated_pins_and_partial_visuals() {
+    let mut q = input(3.25);
+    q["chordTolerance"] = json!(0.001);
+    q["graph"]["nodes"].as_array_mut().unwrap().push(json!({
+        "id": "line", "kind": "curve.line", "position": [0, 300], "params": {
+            "start": {"kind": "Vec3", "value": {"x": 1.5, "y": 2., "z": 3.}},
+            "end": {"kind": "Vec3", "value": {"x": 1.5, "y": 6., "z": 3.}}
+        }
+    }));
+    let healthy = json!([
+        {"node":"box", "port":"geometry", "body":"body-B"},
+        {"node":"line", "port":"curve", "body":"line-visual"},
+        {"node":"box", "port":"geometry", "body":"body-A"}
+    ]);
+    q["outputs"] = healthy.clone();
+    let raw = evaluate_exact_blueprint_v2(&q.to_string());
+    let r: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r.get("partial").is_none() && r.get("diagnostics").is_none(), "{r}");
+    let views = r["views"].as_array().unwrap();
+    assert_eq!(views.iter().map(|row| row["entityId"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["body-B", "body-A", "line-visual"]);
+    assert_eq!(views[0]["display"], views[1]["display"]);
+    let d = &views[0]["display"];
+    assert_eq!(d["status"], "ready");
+    for key in ["positions", "normals", "indices", "edges", "triangleFaceIds", "edgeSegmentIds",
+        "topologyVertices", "topologyEdgeSnaps"] {
+        assert!(d[key].as_array().is_some_and(|rows| !rows.is_empty()), "missing {key}: {d}");
+    }
+    assert_eq!(views[2]["display"]["positions"], json!([[0.,0.,0.],[0.,4.,0.]]));
+    assert_eq!(evaluate_exact_blueprint_v2(&q.to_string()), raw);
+    q["outputs"].as_array_mut().unwrap().insert(1,
+        json!({"node": "missing-node", "port": "geometry", "body": "missing-body"}));
+    let mixed_raw = evaluate_exact_blueprint_v2(&q.to_string());
+    let mixed: Value = serde_json::from_str(&mixed_raw).unwrap();
+    assert_eq!(mixed["ok"], true, "{mixed}");
+    assert_eq!(mixed["partial"], true);
+    assert_eq!(mixed["views"], r["views"]);
+    assert_eq!(mixed.get("groups"), r.get("groups"));
+    assert_eq!(mixed.get("physicsReports"), r.get("physicsReports"));
+    let diagnostics = mixed["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0]["node"], "missing-node");
+    assert_eq!(diagnostics[0]["port"], "geometry");
+    assert_eq!(diagnostics[0]["body"], "missing-body");
+    assert_eq!(evaluate_exact_blueprint_v2(&q.to_string()), mixed_raw);
+}
+
 const DEFAULT_LAYER: &str = "00000000-0000-0000-0000-000000000051";
 const WALLS_LAYER: &str = "00000000-0000-0000-0000-000000000052";
 const ROOF_LAYER: &str = "00000000-0000-0000-0000-000000000053";

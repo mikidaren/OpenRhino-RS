@@ -51,6 +51,11 @@ fn matched_closed_rectangles_keep_brep_and_geometry_as_the_same_native_group(){
  assert_eq!(r["views"].as_array().unwrap().len(),2);
  assert_eq!(r["groups"][0]["aliases"],json!(["geometry","brep"]));assert_eq!(r["groups"][1]["aliasOf"],"g");
  for row in r["views"].as_array().unwrap(){assert_eq!(row["display"]["kind"],"body");assert_eq!(row["display"]["openShell"],false);}
+ let mixed=preview(&g,&json!([pin("extrude","geometry","g"),pin("missing","geometry","bad"),pin("extrude","brep","b")]));
+ assert_eq!(mixed["ok"],true,"{mixed}");assert_eq!(mixed["partial"],true);
+ assert_eq!(mixed["views"],r["views"]);assert_eq!(mixed["groups"],r["groups"]);
+ assert_eq!(mixed["diagnostics"].as_array().unwrap().len(),1);
+ assert_eq!(mixed["diagnostics"][0]["body"],"bad");
 }
 #[test]
 fn scalar_extrude_aliases_cannot_double_author_but_explicit_same_port_copies_remain_atomic(){
