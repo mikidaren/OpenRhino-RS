@@ -1,5 +1,5 @@
-//! Curve edits use the existing production native CurveEdit transaction in a
-//! private evaluator session. Never approximate authored curves with samples.
+//! Native curve construction and edits. Use exact kernel constructors or the
+//! production CurveEdit transaction; never refit a sampled display curve.
 use super::*;
 use super::native_curve::{resolve_inner, NativeCurves};
 use tomo_nurbs::brep::v2::{
@@ -8,7 +8,10 @@ use tomo_nurbs::brep::v2::{
 };
 
 pub(super) fn kind(kind: &str) -> bool {
-    matches!(kind, "curve.join_native" | "curve.offset_native" | "nurbs.rebuild_curve" | "curve.sub_curve" | "curve.fillet_corners")
+    matches!(kind,
+        "curve.join_native" | "curve.offset_native" | "nurbs.rebuild_curve" | "curve.sub_curve" | "curve.fillet_corners"
+        | "list.polyline_from_points" | "list.nurbs_from_points" | "nurbs.blend_curves"
+    )
 }
 
 fn chart(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<KernelLocalPlaneV2> {
@@ -140,10 +143,60 @@ fn fillet_corners(r: &mut Resolution<'_>, n: &NodeInstance, path: &mut HashSet<S
     Ok(NativeCurves { curves, matched })
 }
 
+fn from_points(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<NativeCurves> {
+    let PinValue::Vec3List(points) = r.input(n, "points", PinType::Vec3List)? else {
+        return Err(bad(&n.id, "connect an ordered point list"));
+    };
+    let closed = flag(r, n, "closed")?;
+    let curve = if n.kind == "list.polyline_from_points" {
+        tomo_nurbs::NurbsCurve::polyline(&points, closed)
+    } else {
+        // This saved node takes control points, not interpolation points.
+        // As with the original clamped/periodic evaluator, degree is capped
+        // by the available control points. Samples are display-only legacy data.
+        tomo_nurbs::NurbsCurve::from_control_points(&points, 3, closed)
+    }.map_err(|error| bad(&n.id, error.to_string()))?;
+    if curve.degree == 0 { return Err(bad(&n.id, "at least two distinct points are required")); }
+    Ok(NativeCurves { curves: vec![Curve3D::NurbsCurve { curve }], matched: false })
+}
+
+fn blend(r: &mut Resolution<'_>, n: &NodeInstance, path: &mut HashSet<String>) -> Result<NativeCurves> {
+    let a = source(r, n, "c0", path)?;
+    let b = source(r, n, "c1", path)?;
+    let matched = a.matched || b.matched;
+    let g2 = flag(r, n, "g2")?;
+    let bulge0 = r.finite_scalar(n, "bulge0")?;
+    let bulge1 = r.finite_scalar(n, "bulge1")?;
+    let count = longest([a.curves.len(), b.curves.len()]);
+    let exact_nurbs = |source: &Curve3D| {
+        if matches!(source, Curve3D::Ellipse { .. }) {
+            // The general conversion refits an ellipse from 32 samples.
+            // Do not use that approximation as exact input geometry here.
+            return Err(bad(&n.id, "Blend needs a native line, arc, circle or NURBS curve"));
+        }
+        tomo_nurbs::brep::v2::extra_curve_ops::curve3d_to_nurbs(source)
+            .map_err(|error| bad(&n.id, error.to_string()))
+    };
+    let curves = (0..count).map(|i| {
+        let a = exact_nurbs(&a.curves[i.min(a.curves.len() - 1)])?;
+        let b = exact_nurbs(&b.curves[i.min(b.curves.len() - 1)])?;
+        // The authored pin direction is part of the graph contract. Do
+        // not use the interactive operation's nearest-end reorientation.
+        let curve = tomo_nurbs::nurbs_blend_curves(&a, &b, g2, bulge0, bulge1)
+            .map_err(|error| bad(&n.id, error.to_string()))?;
+        Ok(Curve3D::NurbsCurve { curve })
+    }).collect::<Result<Vec<_>>>()?;
+    Ok(NativeCurves { curves, matched })
+}
+
 pub(super) fn resolve(r: &mut Resolution<'_>, n: &NodeInstance, path: &mut HashSet<String>) -> Result<NativeCurves> {
     if n.kind=="nurbs.rebuild_curve"{return rebuild(r,n,path);}
     if n.kind=="curve.sub_curve"{return subcurve(r,n,path);}
     if n.kind=="curve.fillet_corners"{return fillet_corners(r,n,path);}
+    if matches!(n.kind.as_str(), "list.polyline_from_points" | "list.nurbs_from_points") {
+        return from_points(r, n);
+    }
+    if n.kind == "nurbs.blend_curves" { return blend(r, n, path); }
     let chart = chart(r, n)?;
     if n.kind == "curve.join_native" {
         let source = source(r, n, "curves", path)?;

@@ -1,0 +1,207 @@
+{
+  "version": "1.0",
+  "name": "Structural frame stations / 垂直标架布件",
+  "description": "Native architectural profile and frame study",
+  "nodes": [
+    {
+      "id": "rail",
+      "kind": "curve.line",
+      "position": [
+        0,
+        20
+      ],
+      "params": {
+        "start": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          }
+        },
+        "end": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 4
+          }
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "count",
+      "kind": "input.int_slider",
+      "position": [
+        0,
+        250
+      ],
+      "params": {
+        "value": {
+          "kind": "Int",
+          "value": 3
+        },
+        "min": {
+          "kind": "Int",
+          "value": 2
+        },
+        "max": {
+          "kind": "Int",
+          "value": 8
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "frames",
+      "kind": "nurbs.perp_frames",
+      "position": [
+        300,
+        20
+      ],
+      "params": {
+        "count": {
+          "kind": "Int",
+          "value": 3
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "box",
+      "kind": "solid.box",
+      "position": [
+        300,
+        340
+      ],
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 1
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "tangent",
+      "kind": "vector.display",
+      "position": [
+        600,
+        20
+      ],
+      "params": {},
+      "preview": true
+    },
+    {
+      "id": "normal",
+      "kind": "vector.display",
+      "position": [
+        600,
+        200
+      ],
+      "params": {},
+      "preview": true
+    },
+    {
+      "id": "binormal",
+      "kind": "vector.display",
+      "position": [
+        600,
+        380
+      ],
+      "params": {},
+      "preview": true
+    },
+    {
+      "id": "copies",
+      "kind": "list.copy_to_points",
+      "position": [
+        600,
+        560
+      ],
+      "params": {},
+      "preview": true
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from_node": "rail",
+      "from_pin": "curve",
+      "to_node": "frames",
+      "to_pin": "curve"
+    },
+    {
+      "id": "w2",
+      "from_node": "count",
+      "from_pin": "value",
+      "to_node": "frames",
+      "to_pin": "count"
+    },
+    {
+      "id": "w3",
+      "from_node": "frames",
+      "from_pin": "points",
+      "to_node": "tangent",
+      "to_pin": "base"
+    },
+    {
+      "id": "w4",
+      "from_node": "frames",
+      "from_pin": "tangents",
+      "to_node": "tangent",
+      "to_pin": "vector"
+    },
+    {
+      "id": "w5",
+      "from_node": "frames",
+      "from_pin": "points",
+      "to_node": "normal",
+      "to_pin": "base"
+    },
+    {
+      "id": "w6",
+      "from_node": "frames",
+      "from_pin": "normals",
+      "to_node": "normal",
+      "to_pin": "vector"
+    },
+    {
+      "id": "w7",
+      "from_node": "frames",
+      "from_pin": "points",
+      "to_node": "binormal",
+      "to_pin": "base"
+    },
+    {
+      "id": "w8",
+      "from_node": "frames",
+      "from_pin": "binormals",
+      "to_node": "binormal",
+      "to_pin": "vector"
+    },
+    {
+      "id": "w9",
+      "from_node": "box",
+      "from_pin": "geometry",
+      "to_node": "copies",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w10",
+      "from_node": "frames",
+      "from_pin": "points",
+      "to_node": "copies",
+      "to_pin": "points"
+    }
+  ]
+}
