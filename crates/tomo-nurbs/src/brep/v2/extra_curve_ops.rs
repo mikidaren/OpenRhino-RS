@@ -15,6 +15,9 @@ use tomo_geom::{Plane, Vec3};
 
 #[path = "wave5_crv_seam.rs"]
 mod seam;
+#[cfg(test)]
+#[path = "extra_curve_match_g1_average_tests.rs"]
+mod match_g1_average_tests;
 
 const TOL: f64 = 1e-9;
 const MAX_OUTPUTS: usize = 256;
@@ -537,6 +540,36 @@ fn elevate_nurbs_degree(curve: &NurbsCurve, target_degree: usize) -> Result<Nurb
         .map_err(|e| invalid("change_degree", e.to_string()))
 }
 
+fn match_clamped_end(curve: &NurbsCurve, at_end: bool) -> bool {
+    let (lo, hi) = curve.domain();
+    if at_end {
+        curve.knots[curve.control_points.len()..].iter().all(|&u| u == hi)
+    } else {
+        curve.knots[..=curve.degree].iter().all(|&u| u == lo)
+    }
+}
+
+fn match_regular_direction(v: Vec3) -> Option<Vec3> {
+    let scale = v.x.abs().max(v.y.abs()).max(v.z.abs());
+    if !finite3(v) || scale == 0.0 { return None; }
+    let scaled = Vec3::new(v.x / scale, v.y / scale, v.z / scale);
+    Some(scaled * (1.0 / len3(scaled)))
+}
+
+/// Insert an independent tangent handle by an exact homogeneous degree
+/// elevation of a clamped two-pole curve. Reuse its original endpoint poles
+/// verbatim after dehomogenizing, including the author's weight scale.
+fn match_g1_independent_handles(mut curve: NurbsCurve) -> Result<NurbsCurve, BrepV2Error> {
+    if curve.control_points.len() == 2 {
+        let endpoints = [curve.control_points[0], curve.control_points[1]];
+        curve = crate::curve_ops_r6::nurbs_change_degree(&curve, 2)
+            .map_err(|e| invalid("match_curve", e.to_string()))?;
+        curve.control_points[0] = endpoints[0];
+        curve.control_points[2] = endpoints[1];
+    }
+    Ok(curve)
+}
+
 /// 3. MatchCurve (G0/G1/G2 with optional average).
 pub fn match_curve(
     source: &Curve3D,
@@ -545,10 +578,15 @@ pub fn match_curve(
     average: bool,
 ) -> Result<(Curve3D, Option<Curve3D>), BrepV2Error> {
     let mut ns = curve3d_to_nurbs(source)?;
-    let nt = curve3d_to_nurbs(target)?;
+    let mut nt = curve3d_to_nurbs(target)?;
     let cont = continuity.min(2);
+    let clamped_open = |c: &NurbsCurve| !c.closed && match_clamped_end(c, false) && match_clamped_end(c, true);
+    let average_g1 = average && cont == 1 && clamped_open(&ns) && clamped_open(&nt);
     let min_deg = (cont as usize + 1).max(1);
-    if ns.degree < min_deg && ns.num_control_points() >= min_deg + 1 {
+    if average_g1 {
+        ns = match_g1_independent_handles(ns)?;
+        nt = match_g1_independent_handles(nt)?;
+    } else if ns.degree < min_deg && ns.num_control_points() >= min_deg + 1 {
         ns = elevate_nurbs_degree(&ns, min_deg)?;
     } else if ns.degree < min_deg {
         let count = (min_deg + 1).max(ns.num_control_points());
@@ -572,6 +610,19 @@ pub fn match_curve(
     let sp = ns.evaluate(s_u);
     let tp = nt.evaluate(t_u);
     let meet = if average { (sp + tp) * 0.5 } else { tp };
+    // At a clamped rational endpoint, positive weights and knot spans
+    // scale the adjacent-pole direction without changing its orientation.
+    // Move the target tangent handle with the endpoint for G1 Average.
+    let target_handle = if average_g1 {
+        let last = nt.control_points.len() - 1;
+        let (i, j) = if t_at_start { (0, 1) } else { (last, last - 1) };
+        let interior = nt.control_points[j].pos - nt.control_points[i].pos;
+        let inward = match_regular_direction(interior)
+            .ok_or_else(|| invalid("match_curve", "target endpoint has no regular tangent"))?;
+        Some((j, interior, inward))
+    } else {
+        None
+    };
 
     let mut cps = ns.control_points.clone();
     let n = cps.len();
@@ -581,16 +632,25 @@ pub fn match_curve(
 
     if cont >= 1 && n >= 2 {
         let idx1 = if s_at_end { n - 2 } else { 1 };
-        let t_dir_raw = nt.derivative(t_u);
-        if let Some(t_unit) = unit_or_none(t_dir_raw) {
+        let outward = if let Some((_, _, target_inward)) = target_handle {
+            // Interior directions at a smooth joint oppose one another,
+            // regardless of the stored parameter orientation of either curve.
+            Some(-target_inward)
+        } else {
+            unit_or_none(nt.derivative(t_u)).map(|t_unit| {
+                if (s_at_end && t_at_start) || (!s_at_end && !t_at_start) {
+                    -t_unit
+                } else {
+                    t_unit
+                }
+            })
+        };
+        if let Some(outward) = outward {
             let handle_len = len3(cps[idx1].pos - (meet - delta_p)).max(len3(s1 - s0) * 0.1).max(TOL);
-            // Point the neighbor handle away from the target curve direction.
-            let outward = if (s_at_end && t_at_start) || (!s_at_end && !t_at_start) {
-                -t_unit
-            } else {
-                t_unit
-            };
             cps[idx1].pos = meet + outward * handle_len;
+            if target_handle.is_some() && cps[idx1].pos == meet {
+                return Err(invalid("match_curve", "source tangent handle collapses at the matched position"));
+            }
         }
     }
     if cont >= 2 && n >= 3 {
@@ -613,6 +673,12 @@ pub fn match_curve(
         let tn = tcps.len();
         let tidx = if t_at_start { 0 } else { tn - 1 };
         tcps[tidx].pos = meet;
+        if let Some((neighbor, offset, _)) = target_handle {
+            tcps[neighbor].pos = meet + offset;
+            if tcps[neighbor].pos == meet {
+                return Err(invalid("match_curve", "target tangent handle collapses at the matched position"));
+            }
+        }
         let updated = NurbsCurve::new(nt.degree, nt.knots.clone(), tcps, nt.closed)
             .map_err(|e| invalid("match_curve", e.to_string()))?;
         Some(validated_nurbs(updated)?)
