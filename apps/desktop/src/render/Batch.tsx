@@ -1,3 +1,4 @@
+import {savedViewUsesCapturedSun} from "./environmentSync";
 import { projectOption, type DesignOption } from "../scenes/options";
 import { designMatrix } from "./matrix";
 import { MotionPanel } from "./MotionPanel";
@@ -189,10 +190,10 @@ async function sequence(
       output.visible = env.visible;
       const metres = source.view ? 1 : (assets?.unit ?? 1);
       const tone = option?.atmosphere ?? sceneAtmosphere(v, atmosphere);
-      const sun = time ?? (enabled(v, "sun") ? v.scene?.sun?.lighting.physicalSun : solar);
+      const sun = time ?? (enabled(v, "sun") ? ((savedViewUsesCapturedSun(v.render)||!v.render&&v.scene?.sun)?undefined:v.scene?.sun?.lighting.physicalSun) : solar);
       output.setFixtures(packFixtures(option?.lights ?? sceneFixtures(v, lights ?? [])));
       const shot = pose ? { ...pose } : sceneShot(base, v, w / h);
-      if (option) Object.assign(shot, option.exposure);
+      if (option) Object.assign(shot, option.exposure,{shadowsEnabled:option.exposure.shadowsEnabled??true});
       if (light) Object.assign(shot, { ev: light.ev, altitude: light.altitude, azimuth: light.azimuth });
       else if (sun && (!option || time)) Object.assign(shot, solarAngles(sun));
       const { eye, target, ...settings } = shot;

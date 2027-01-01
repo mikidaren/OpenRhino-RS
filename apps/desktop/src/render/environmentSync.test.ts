@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {resolveRenderEnvironment} from "./environmentSync";
+import {resolveRenderEnvironment,savedViewUsesCapturedSun} from "./environmentSync";
 import {solarAngles} from "./solar";
 import {serializeTomo3DProjectStrict,deserializeTomo3DProject} from "../core/projectIO";
 const manual={altitude:37,azimuth:-128,shadowsEnabled:true};
@@ -16,7 +16,16 @@ it("unlinked render preserves independent manual, physical and selected option s
   expect(resolveRenderEnvironment(false,live,manual,physical,option)).toEqual(option);
 });
 it("persists an actual below-horizon render view and its shadow switch",()=>{
-  const v={id:"v",name:"Sunrise",createdAt:0,position:[1,2,3] as [number,number,number],target:[0,0,0] as [number,number,number],render:{mm:35,vertical:false,ev:-.5,altitude:-3.25,azimuth:-120,aperture:0,focus:10,sky:"",visible:true,shadowsEnabled:false}};
+  const v={id:"v",name:"Sunrise",createdAt:0,position:[1,2,3] as [number,number,number],target:[0,0,0] as [number,number,number],render:{mm:35,vertical:false,ev:-.5,altitude:-3.25,azimuth:-120,aperture:0,focus:10,sky:"",visible:true,shadowsEnabled:false,sunSource:"viewport" as const}};
   const result=deserializeTomo3DProject(serializeTomo3DProjectStrict({name:"Sun",namedViews:[v]}));
   expect(result.ok&&result.project.namedViews?.[0].render).toEqual(v.render);
+});
+
+it("legacy design sky defaults to enabled shadows and finite captured sun source is not stale physical site",()=>{
+  expect(resolveRenderEnvironment(false,live,{...manual,shadowsEnabled:false},undefined,{altitude:20,azimuth:40})).toEqual({altitude:20,azimuth:40,shadowsEnabled:true});
+  expect(savedViewUsesCapturedSun({sunSource:"viewport"})).toBe(true);
+  expect(savedViewUsesCapturedSun({sunSource:"manual"})).toBe(true);
+  expect(savedViewUsesCapturedSun({sunSource:"option"})).toBe(true);
+  expect(savedViewUsesCapturedSun({sunSource:"physical"})).toBe(false);
+  expect(savedViewUsesCapturedSun({})).toBe(false);
 });

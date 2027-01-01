@@ -11,5 +11,9 @@ export function resolveRenderEnvironment(linked:boolean, live:ViewportSun, manua
     azimuth:((live.sunAzimuthDeg+180)%360+360)%360-180,
     shadowsEnabled:live.shadowsEnabled,
   };
-  return {...manual,...physical&&solarAngles(physical),...option};
+  return {...manual,...physical&&solarAngles(physical),...option,...option?{shadowsEnabled:option.shadowsEnabled??true}:{}};
 }
+
+export type RenderSunSource="viewport"|"manual"|"physical"|"option";
+// Legacy captures had no source marker; their physical site retains its prior behavior.
+export const savedViewUsesCapturedSun=(v?:{sunSource?:RenderSunSource})=>!!v?.sunSource&&v.sunSource!=="physical";

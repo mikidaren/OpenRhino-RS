@@ -1,3 +1,4 @@
+import {savedViewUsesCapturedSun} from "../render/environmentSync";
 import type { OptionState, Selection } from "./options";
 import { useState, useRef, useEffect, useMemo, type MutableRefObject } from "react";
 import type { Tomo3DNamedView as View, RenderViewSettings } from "../core/projectIO";
@@ -241,7 +242,10 @@ export function useScenes(o: Inputs) {
       fov: model?.fov,
     };
     // The option library belongs to the project, never to a camera.
-    if (scene.sun) scene.sun = {...scene.sun,lighting:{...scene.sun.lighting,designOptions:undefined}};
+    if (scene.sun) scene.sun = {...scene.sun,lighting:{...scene.sun.lighting,designOptions:undefined,
+      // A captured or modeling-only solar direction is not a saved edit to
+      // the separate right-panel physical site configuration.
+      physicalSun: !shot||savedViewUsesCapturedSun(shot.render)?undefined:scene.sun.lighting.physicalSun}};
     const id = old?.id ?? crypto.randomUUID();
     const view: View = {
       id,
@@ -288,7 +292,8 @@ export function useScenes(o: Inputs) {
       if (enabled(v, "sky") && skySource) restoreEnvironment(skySource);
       if (s) {
         o.apply(s.sun ? {...s, sun:{...s.sun,lighting:{...s.sun.lighting,
-          designOptions:o.capture().sun?.lighting.designOptions}}} : s);
+          designOptions:o.capture().sun?.lighting.designOptions,
+          physicalSun: !v.render||savedViewUsesCapturedSun(v.render)?o.capture().sun?.lighting.physicalSun:s.sun.lighting.physicalSun}}} : s);
         if (enabled(v, "layers") || enabled(v, "objects")) {
           const base = documentVisibility();
           setVisibility((prev) => {

@@ -100,17 +100,17 @@ export interface Tomo3DCommentGroup {
 /** Matches `NamedViewBookmark` in components/NamedViewsPopover. */
 export interface RenderViewSettings {
   mm:number; vertical:boolean; ev:number; altitude:number; azimuth:number;
-  aperture:number; focus:number; sky:string; visible:boolean; shadowsEnabled?:boolean;
+  aperture:number; focus:number; sky:string; visible:boolean; shadowsEnabled?:boolean; sunSource?:import("../render/environmentSync").RenderSunSource;
 }
 
 function readRenderView(v:unknown):RenderViewSettings|undefined {
   if(!isRecord(v))return;
-  const {mm,vertical,ev,altitude,azimuth,aperture,focus,sky,visible,shadowsEnabled}=v;
+  const {mm,vertical,ev,altitude,azimuth,aperture,focus,sky,visible,shadowsEnabled,sunSource}=v;
   const within=(n:unknown,lo:number,hi:number):n is number=>typeof n==="number"&&n>=lo&&n<=hi;
   if(within(mm,1,2000)&&within(ev,-3,3)&&within(altitude,-90,90)&&within(azimuth,-180,180)&&
     within(aperture,0,80)&&within(focus,.5,100)&&typeof sky==="string"&&/^[a-z0-9_]*$/.test(sky)&&
-    typeof vertical==="boolean"&&typeof visible==="boolean"&&(shadowsEnabled===undefined||typeof shadowsEnabled==="boolean"))
-    return {mm,vertical,ev,altitude,azimuth,aperture,focus,sky,visible,...shadowsEnabled!==undefined?{shadowsEnabled}: {}};
+    typeof vertical==="boolean"&&typeof visible==="boolean"&&(shadowsEnabled===undefined||typeof shadowsEnabled==="boolean")&&(sunSource===undefined||sunSource==="viewport"||sunSource==="manual"||sunSource==="physical"||sunSource==="option"))
+    return {mm,vertical,ev,altitude,azimuth,aperture,focus,sky,visible,...shadowsEnabled!==undefined?{shadowsEnabled}: {},...sunSource!==undefined?{sunSource}: {}};
 }
 
 export interface Tomo3DNamedView {
