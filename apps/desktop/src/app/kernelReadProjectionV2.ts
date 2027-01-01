@@ -4,8 +4,11 @@ type Xyz = Readonly<{x: number; y: number; z: number}>;
 
 export type KernelReadLeaseV2 = Readonly<{documentId: string; revision: number}>;
 export type KernelDisplayPlacementV2 = Readonly<{origin: Xyz; x_axis: Xyz; y_axis: Xyz; normal: Xyz}>;
+export type NativeBodySelectionV2=Readonly<{kind:"surface"|"polysurface"|"subd";faceCount:number}>;
+export type NativeCurveSelectionV2=Readonly<{kind:"line"|"polyline"|"nurbs"|"arc"|"circle"|"ellipse";closed:boolean}>;
 export type KernelRenderCacheV2 = Readonly<{
   bodyId: string;
+  nativeSelection?:NativeBodySelectionV2;
   planarSheet?:boolean;
   planarSheetNormal?:Tuple;
   openShell?:boolean;
@@ -30,6 +33,7 @@ export type KernelPointCacheV2 = Readonly<{entityId:string;point:Xyz}>;
 export type KernelLineRenderCacheV2 = Readonly<{
   entityId: string;
   representation: "line";
+  nativeSelection?:NativeCurveSelectionV2;
   placement: KernelDisplayPlacementV2;
   positions: readonly [Tuple, Tuple];
 }>;
@@ -37,6 +41,7 @@ export type KernelLineRenderCacheV2 = Readonly<{
 export type KernelCurveRenderCacheV2 = KernelLineRenderCacheV2 | Readonly<{
   entityId: string;
   representation: "nurbs_polyline" | "conic_polyline";
+  nativeSelection?:NativeCurveSelectionV2;
   placement: KernelDisplayPlacementV2;
   positions: readonly Tuple[];
 }>;
@@ -247,6 +252,25 @@ function readResult(reply:unknown,current:KernelReadLeaseV2) {
   return result as Record<string,unknown>&{views:unknown[];undoDepth:number;redoDepth:number};
 }
 
+/** Optional exact native classification, deliberately separate from the
+ * tessellated display structure. No inference from sample counts or seams. */
+function bodySelection(raw:unknown,cache:KernelRenderCacheV2):NativeBodySelectionV2|undefined{
+  if(!exactFields(raw,["kind","faceCount"])||!counter(raw.faceCount)||!raw.faceCount)return;
+  const kind=raw.kind,count=raw.faceCount;
+  if(cache.bodyClass==="subd"?kind!=="subd":kind!==(count===1?"surface":"polysurface"))return;
+  if(kind!=="surface"&&kind!=="polysurface"&&kind!=="subd")return;
+  return Object.freeze({kind,faceCount:count});
+}
+function curveSelection(raw:unknown,cache:KernelCurveRenderCacheV2):NativeCurveSelectionV2|undefined{
+  if(!exactFields(raw,["kind","closed"])||typeof raw.closed!=="boolean")return;
+  const kind=raw.kind,closed=raw.closed;
+  if(kind!=="line"&&kind!=="polyline"&&kind!=="nurbs"&&kind!=="arc"&&kind!=="circle"&&kind!=="ellipse")return;
+  if(cache.representation==="line"?(kind!=="line"||closed):cache.representation==="conic_polyline"?
+    (kind!=="arc"&&kind!=="circle"&&kind!=="ellipse"||(kind==="circle"||kind==="ellipse")&&!closed):
+    kind!=="polyline"&&kind!=="nurbs")return;
+  return Object.freeze({kind,closed});
+}
+
 function readViews(views:readonly unknown[], seen:Set<string>) {
   const caches: KernelRenderCacheV2[] = [];
   const pointCaches: KernelPointCacheV2[]=[];
@@ -259,7 +283,9 @@ function readViews(views:readonly unknown[], seen:Set<string>) {
     if (display.kind === "body" && display.status === "ready") {
       const cache = readyBody(entityId, display);
       if (!cache) return;
-      caches.push(cache);
+      const nativeSelection=bodySelection(view.nativeSelection,cache);
+      if(view.nativeSelection!==undefined&&!nativeSelection)return;
+      caches.push(nativeSelection?Object.freeze({...cache,nativeSelection}):cache);
     } else if(display.kind==="point" && display.status==="ready") {
       const cache=readyPoint(entityId,display);
       if(!cache)return;
@@ -267,7 +293,9 @@ function readViews(views:readonly unknown[], seen:Set<string>) {
     } else if (display.kind === "curve" && display.status === "ready") {
       const cache = readyCurve(entityId, display);
       if (!cache) return;
-      curveCaches.push(cache);
+      const nativeSelection=curveSelection(view.nativeSelection,cache);
+      if(view.nativeSelection!==undefined&&!nativeSelection)return;
+      curveCaches.push(nativeSelection?Object.freeze({...cache,nativeSelection}):cache);
     } else if ((display.kind === "body" || display.kind === "curve") && display.status === "unavailable" &&
         identity(display.code) && (display.message === undefined || typeof display.message === "string")) {
       const {kind, code, message} = display;
