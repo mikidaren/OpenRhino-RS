@@ -1,3 +1,4 @@
+import { GH_DISPATCH_GUID, inspectStockDispatch, stockDispatchPin, stockDispatchMask, stockDispatchPlainPort, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
 import { GH_CONSTRUCT_PLANE_GUID, inspectStockConstructPlane, constructPlanePin, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
 import { GH_AREA_GUID, inspectStockArea, stockAreaPin, stockAreaWireState } from "./ghStockAreaArchive";
 import { GH_EXPRESSION_GUID, GH_EVALUATE_GUID, inspectStockExpression, stockExpressionPin, stockStaticFormula } from "./ghStockExpressionArchive";
@@ -3249,6 +3250,7 @@ function buildGraphFromRoot(
     rows.push(w);
     explicitNumericWires.set(obj, rows);
   }
+  const dispatches = new Map<string,{archive:NonNullable<ReturnType<typeof inspectStockDispatch>>;expected:Map<string,number>}>();
   const constructPlanes = new Map<string,{expected:Map<string,number>; missing:ReadonlySet<string>}>();
   const areaArchives = new Map<string,{expected:number; missing:boolean}>();
   const expressionArchives = new Map<string,{source:NonNullable<ReturnType<typeof inspectStockExpression>>;expected:Map<string,number>}>();
@@ -3695,9 +3697,11 @@ function buildGraphFromRoot(
     const rotate3d = component === GH_ROTATE3D_GUID ? inspectStockRotate3D(obj.element) : undefined;
     const deconstructPoint = component === GH_DECONSTRUCT_POINT_GUID ? inspectStockDeconstructPoint(obj.element) : undefined;
     const negative = component === GH_NEGATIVE_GUID;
+    const dispatch = component === GH_DISPATCH_GUID ? inspectStockDispatch(obj.element) : undefined;
     const constructPlane = component === GH_CONSTRUCT_PLANE_GUID ? inspectStockConstructPlane(obj.element) : undefined;
     const area = component === GH_AREA_GUID ? inspectStockArea(obj.element) : undefined;
-    const refusal = component === GH_CONSTRUCT_PLANE_GUID ? "Construct Plane retains the authored Point and both axes without substituting a normal-only plane"
+    const refusal = component === GH_DISPATCH_GUID ? "Dispatch preserves the authored list, Boolean pattern and both outputs"
+      : component === GH_CONSTRUCT_PLANE_GUID ? "Construct Plane retains the authored Point and both axes without substituting a normal-only plane"
       : component === GH_AREA_GUID ? "Stock Area geometry and centroid are preserved without substituting XY section properties"
       : stockPoint && !pointValue
       ? "The original Point parameter has live, empty or non-scalar data; no point was substituted"
@@ -3749,6 +3753,20 @@ function buildGraphFromRoot(
     const params: Record<string, PinValue> = mapped
       ? pointValue ? stockPointParams(pointValue) : unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
+    if (dispatch) {
+      const inputs=pinListsFor(obj).inputs, rows=incoming.get(obj)??[];
+      const expected=new Map([...dispatch.inputsState].map(([pin,p])=>[pin,p.expected]));
+      for(const [i,p] of inputs.entries()){
+        const slot=ghIndexedParam(p)??i, pin=stockDispatchPin(slot,"in");
+        const current = new Set(rows.filter(w=>{
+          const target=w.targetParam??paramOwner(w.targetGuid)?.param;
+          return (target?ghIndexedParam(target)??inputs.indexOf(target):w.targetIndex??0)===slot;
+        }).map(sourceIdentity)).size;
+        expected.set(pin,Math.max(expected.get(pin)??0,current));
+      }
+      dispatches.set(nodeId,{archive:dispatch,expected});
+      params.gh_stock_dispatch_original=sv(JSON.stringify(obj.element));
+    }
     if (constructPlane) {
       const inputs = pinListsFor(obj).inputs, rows = incoming.get(obj) ?? [];
       const expected = new Map(constructPlane.expectedSources);
@@ -4149,7 +4167,7 @@ function buildGraphFromRoot(
       if (literal) literal.warning = warnings.length;
       const boolPanel = booleanPanels.get(nodeId);
       if (boolPanel) boolPanel.warning = warnings.length;
-      if (!negative && !deconstructPoint && !rotate3d) warnings.push(
+      if (!negative && !deconstructPoint && !rotate3d && !dispatch) warnings.push(
         `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`,
       );
     } else {
@@ -4183,6 +4201,7 @@ function buildGraphFromRoot(
       lists.inputs.forEach((p, i) => {
         const stockSlot = archiveExpression && stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"in");
         const pinId = stockSlot ? stockSlot==="formula"?"expression":stockSlot
+          : dispatch ? stockDispatchPin(ghIndexedParam(p)??i,"in")
           : constructPlane ? constructPlanePin(ghIndexedParam(p)??i,"in")
           : area ? stockAreaPin(ghIndexedParam(p)??i,"in")
           : rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"in")
@@ -4202,6 +4221,7 @@ function buildGraphFromRoot(
       if (liveCurve && !lists.outputs.length) outputs.set("curve", "curve");
       lists.outputs.forEach((p, i) => {
         const pinId = archiveExpression ? stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"out")
+          : dispatch ? stockDispatchPin(ghIndexedParam(p)??i,"out")
           : constructPlane ? constructPlanePin(ghIndexedParam(p)??i,"out")
           : area ? stockAreaPin(ghIndexedParam(p)??i,"out")
           : rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"out")
@@ -4246,6 +4266,8 @@ function buildGraphFromRoot(
     const sourceExpression = expressionArchives.get(sourceNodeId)?.source;
     if(sourceExpression && kind!==SCALAR_EXPRESSION)
       return stockExpressionPin(sourceExpression.flavor,sourceParam?ghIndexedParam(sourceParam)??lists?.outputs.indexOf(sourceParam)??0:sourceIndex??0,"out");
+    if (dispatches.has(sourceNodeId))
+      return stockDispatchPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (constructPlanes.has(sourceNodeId))
       return constructPlanePin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (areaArchives.has(sourceNodeId))
@@ -4337,6 +4359,8 @@ function buildGraphFromRoot(
       const slot=stockExpressionPin(targetExpression.flavor,targetParam?ghIndexedParam(targetParam)??lists?.inputs.indexOf(targetParam)??0:targetIndex??0,"in");
       return slot==="formula"?"expression":slot;
     }
+    if (dispatches.has(targetNodeId))
+      return stockDispatchPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
     if (constructPlanes.has(targetNodeId))
       return constructPlanePin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
     if (areaArchives.has(targetNodeId))
@@ -5056,6 +5080,61 @@ function buildGraphFromRoot(
     warnings.push(`Preserved Remap Numbers '${id}': a live input was unresolved, so its dormant literal was not used.`);
   }
   lowerStockScalarRemaps(nodes,wires,usedNodeIds);
+  // Stock Dispatch is generic. First keep its original graph and only
+  // then lower the actual flat point-list + static mask native equivalent.
+  const dispatchInputs=new Map<string,Wire[]>(), dispatchOutputs=new Map<string,Wire[]>();
+  for(const w of wires){
+    if(dispatches.has(w.to_node)){
+      const rows=dispatchInputs.get(w.to_node)??[];rows.push(w);dispatchInputs.set(w.to_node,rows);
+    }
+    if(dispatches.has(w.from_node)){
+      const rows=dispatchOutputs.get(w.from_node)??[];rows.push(w);dispatchOutputs.set(w.from_node,rows);
+    }
+  }
+  const dispatchCandidates=new Set<string>();
+  for(const [id,{archive,expected}] of dispatches){
+    const node=nodeById.get(id)!, inputs=dispatchInputs.get(id)??[];
+    const missing=[...expected].flatMap(([pin,n])=>{
+      const links=inputs.filter(w=>w.to_pin===pin);
+      return archive.missing.has(pin)||links.length<n?[[pin,stockDispatchWireState(links)]]:[];
+    });
+    if(missing.length)node.params.gh_stock_dispatch_missing=sv(JSON.stringify(Object.fromEntries(missing)));
+    if(!missing.length)dispatchCandidates.add(id);
+  }
+  if(specByKind.has("list.dispatch")){
+    // Iterate only the acyclic promoted portion, so a proven point-list
+    // Dispatch output can also feed a second compatible stock Dispatch.
+    const queue=[...dispatchCandidates];
+    for(let index=0;index<queue.length;index++){
+      const id=queue[index];
+      if(!dispatchCandidates.has(id))continue;
+      const {archive}=dispatches.get(id)!;
+      const node=nodeById.get(id)!, inputs=dispatchInputs.get(id)??[],outputs=dispatchOutputs.get(id)??[];
+      const mask=stockDispatchMask(archive,inputs.some(w=>w.to_pin==="pattern"));
+      const list=archive.inputs.get("list");
+      if(!list||archive.inputs.size!==2||archive.outputs.size!==2||mask.kind!=="flat"||mask.authored.path!=="{0}"||
+        !stockDispatchPlainPort(list)||[...archive.outputs.values()].some(p=>!stockDispatchPlainPort(p))||
+        inputs.some(w=>w.to_pin!=="list")||inputs.length>1||
+        outputs.some(w=>{
+          const target=specByKind.get(kindByNodeId.get(w.to_node)??"");
+          const type=target?.inputs.find(p=>p.id===w.to_pin)?.pin_type;
+          // Exact List Length accepts point lists despite its scalar-list catalog label.
+          const length=target?.kind==="list.length"&&w.to_pin==="values";
+          return !["list_a","list_b"].includes(w.from_pin)||!!type&&!length&&!pinTypesCompatible("Vec3List",type);
+        }))continue;
+      const input=inputs[0];
+      const points=input?undefined:stockDispatchStoredPoints(list);
+      if(input?specByKind.get(kindByNodeId.get(input.from_node)??"")?.outputs.find(p=>p.id===input.from_pin)?.pin_type!=="Vec3List":!points)continue;
+      node.params={gh_stock_dispatch_original:node.params.gh_stock_dispatch_original,
+        pattern:sv(mask.effective.map(v=>v?"1":"0").join(",")),...(points?{points:{kind:"Vec3List" as const,value:points}}:{})};
+      if(input)input.to_pin="points";
+      node.kind="list.dispatch";kindByNodeId.set(id,node.kind);mappedCount++;unmappedCount--;
+      dispatchCandidates.delete(id);
+      for(const w of outputs)if(dispatchCandidates.has(w.to_node))queue.push(w.to_node);
+    }
+  }
+  for(const id of dispatches.keys())if(kindByNodeId.get(id)===GH_UNMAPPED_KIND)
+    warnings.push(`Preserved Grasshopper Dispatch '${id}': the native point-list path does not cover this authored list, pattern or output.`);
   const livePlaneCurveWires=new Map<string,Wire[]>();
   for(const w of wires) if(stockPlaneCurveInputs.has(w.to_node)||stockArcImports.has(w.to_node)) {
     const list=livePlaneCurveWires.get(w.to_node)??[]; list.push(w); livePlaneCurveWires.set(w.to_node,list);

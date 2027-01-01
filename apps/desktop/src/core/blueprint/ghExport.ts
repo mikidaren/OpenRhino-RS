@@ -1,3 +1,4 @@
+import { readStockDispatchArchive, stockDispatchArchiveXml, stockDispatchEditedMask, stockDispatchMask, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
 import { readStockConstructPlaneArchive, stockConstructPlaneXml, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
 import { readStockAreaArchive, stockAreaArchiveXml, stockAreaWireState } from "./ghStockAreaArchive";
 import { readStockExpressionArchive, stockExpressionArchiveXml } from "./ghStockExpressionArchive";
@@ -1046,6 +1047,9 @@ export function exportBlueprintToGhx(
   }));
   const deconstructGuid = (id:string, pin:string, direction:"in"|"out") =>
     deterministicGuid(`stock-deconstruct-point:${id}:${direction}:${pin}`);
+  const dispatches=new Map(graph.nodes.filter(n=>(n.kind==="gh.unmapped"||n.kind==="list.dispatch")&&n.params.gh_stock_dispatch_original)
+    .map(n=>[n.id,readStockDispatchArchive(n.params.gh_stock_dispatch_original)]));
+  const dispatchGuid=(id:string,pin:string,dir:"in"|"out")=>deterministicGuid(`stock-dispatch:${id}:${dir}:${pin}`);
   const constructPlanes = new Map(graph.nodes.filter(n => n.kind === "gh.unmapped" && n.params.gh_stock_construct_plane_original)
     .map(n => [n.id,readStockConstructPlaneArchive(n.params.gh_stock_construct_plane_original)]));
   const constructPlaneGuid = (id:string,pin:string,dir:"in"|"out") => deterministicGuid(`stock-construct-plane:${id}:${dir}:${pin}`);
@@ -1074,6 +1078,7 @@ export function exportBlueprintToGhx(
   // The generic emitter must declare one socket, not a new output per consumer.
   const planeSourceSockets = new Set(graph.wires.filter(w => constructPlanes.get(w.to_node))
     .map(w => `${w.from_node}\0${w.from_pin}`));
+  const dispatchSources=new Set(graph.wires.filter(w=>dispatches.get(w.to_node)).map(w=>`${w.from_node}\0${w.from_pin}`));
   const areaOpaqueSockets = new Set(graph.wires.filter(w => areas.get(w.to_node) && kinds.get(w.from_node) === "gh.unmapped")
     .map(w => `${w.from_node}\0${w.from_pin}`));
   const rotateGuid=(id:string,pin:string,dir:"in"|"out")=>deterministicGuid(`stock-rotate3d:${id}:${dir}:${pin}`);
@@ -1094,6 +1099,7 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
+    if(dispatches.get(wire.from_node))return dispatchGuid(wire.from_node,wire.from_pin,"out");
     if (constructPlanes.get(wire.from_node)) return constructPlaneGuid(wire.from_node,wire.from_pin,"out");
     if (areas.get(wire.from_node)) return areaGuid(wire.from_node,wire.from_pin,"out");
     if (expressions.get(wire.from_node)) return expressionGuid(wire.from_node,wire.from_pin,"out");
@@ -1126,9 +1132,31 @@ export function exportBlueprintToGhx(
       return deterministicGuid(`area-shared-existing-source:${opaqueSocket}`);
     if (planeSourceSockets.has(opaqueSocket))
       return deterministicGuid(`construct-plane-shared-existing-source:${opaqueSocket}`);
+    if(dispatchSources.has(opaqueSocket))return deterministicGuid(`dispatch-shared-existing-source:${opaqueSocket}`);
     return paramGuid(wire.id,"out");
   };
   const nodeChunks = graph.nodes.map((node, index) => {
+    const dispatch=dispatches.get(node.id);
+    if(dispatch){
+      const inputs=graph.wires.filter(w=>w.to_node===node.id);
+      const wiresFor=(pin:string)=>inputs.filter(w=>w.to_pin===pin||pin==="list"&&node.kind==="list.dispatch"&&w.to_pin==="points");
+      const missing=new Set<string>(),receipt=node.params.gh_stock_dispatch_missing;
+      if(receipt?.kind==="String")try{
+        const saved:unknown=JSON.parse(receipt.value);
+        if(saved&&typeof saved==="object")for(const [pin,state] of Object.entries(saved))
+          if(dispatch.inputs.has(pin)&&state===stockDispatchWireState(wiresFor(pin)))missing.add(pin);
+      }catch{/* Invalid provenance cannot create a wire. */}
+      const pattern=node.kind==="list.dispatch"&&!wiresFor("pattern").length?stockDispatchEditedMask(node.params.pattern):undefined;
+      const authored=stockDispatchMask(dispatch);
+      const edit=pattern&&authored.kind==="flat"&&JSON.stringify(pattern)!==JSON.stringify(authored.effective)?pattern:undefined;
+      const storedList=dispatch.inputs.get("list"),points=node.params.points;
+      const originalPoints=storedList&&stockDispatchStoredPoints(storedList);
+      const pointEdit=node.kind==="list.dispatch"&&originalPoints&&points?.kind==="Vec3List"&&!wiresFor("list").length&&
+        points.value.every(p=>[p.x,p.y,p.z].every(Number.isFinite))&&JSON.stringify(points.value)!==JSON.stringify(originalPoints)
+        ? points.value:undefined;
+      return stockDispatchArchiveXml(dispatch,index,deterministicGuid(`node:${node.id}`),node.position,
+        (pin,dir)=>dispatchGuid(node.id,pin,dir),pin=>wiresFor(pin).map(sourceGuid),missing,undefined,edit,pointEdit);
+    }
     const constructPlane = constructPlanes.get(node.id);
     if (constructPlane) {
       const inputs = graph.wires.filter(w => w.to_node === node.id);
