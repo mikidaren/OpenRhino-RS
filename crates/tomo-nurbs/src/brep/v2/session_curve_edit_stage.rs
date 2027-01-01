@@ -344,6 +344,20 @@ impl Staged<'_> {
         if incoming == outgoing || setbacks.iter().any(|d| !d.is_finite() || *d <= 0.) {
             return Err(invalid("choose two distinct lines and positive chamfer distances"));
         }
+        let arc_edit = match (self.source(&incoming)?, self.source(&outgoing)?) {
+            (Curve3D::Line { start, end }, arc @ Curve3D::Arc { .. }) =>
+                Some(super::replacement::chamfer_line_arc(*start, *end, arc, picks, setbacks)?),
+            (arc @ Curve3D::Arc { .. }, Curve3D::Line { start, end }) => {
+                let (line, arc, p, q) = super::replacement::chamfer_line_arc(
+                    *start, *end, arc, [picks[1], picks[0]], [setbacks[1], setbacks[0]])?;
+                Some((arc, line, q, p))
+            }
+            _ => None,
+        };
+        if let Some((a,b,start,end)) = arc_edit {
+            return self.publish_picked_chamfer([incoming,outgoing],connector,a,b,
+                Curve3D::Line {start,end},connector_only,join);
+        }
         let ends = |id| match self.source(id)? {
             Curve3D::Line { start, end } => Ok((*start, *end)),
             _ => Err(invalid("choose two straight lines for this chamfer")),
@@ -385,7 +399,12 @@ impl Staged<'_> {
         };
         let (a, start) = trim(a0, a1, u, sa, ca, picks[0], setbacks[0])?;
         let (b, end) = trim(b0, b1, v, sb, cb, picks[1], setbacks[1])?;
-        let bridge=Curve3D::Line {start,end};
+        self.publish_picked_chamfer([incoming,outgoing],connector,a,b,
+            Curve3D::Line {start,end},connector_only,join)
+    }
+
+    fn publish_picked_chamfer(&mut self, [incoming,outgoing]: [EntityIdV2;2], connector: EntityIdV2,
+        a: Curve3D, b: Curve3D, bridge: Curve3D, connector_only: bool, join: bool) -> Result<()> {
         if join {return self.publish_joined_corner([incoming,outgoing],connector,&a,&bridge,&b);}
         let owner = if self.session.document_graph().is_some() {
             Some(self.chamfer_connector_owner(&incoming, &outgoing)?)
@@ -394,7 +413,7 @@ impl Staged<'_> {
             self.replace(incoming, a)?;
             self.replace(outgoing, b)?;
         }
-        self.create(connector.clone(), Curve3D::Line { start, end })?;
+        self.create(connector.clone(), bridge)?;
         if let Some(owner) = owner { self.add_linked_pick(&owner, connector, false)?; }
         Ok(())
     }

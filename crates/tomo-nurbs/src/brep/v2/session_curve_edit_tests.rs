@@ -1267,3 +1267,116 @@ fn unary_conic_edits_preserve_the_original_phase_and_shifted_plane() {
     assert!(matches!(curve(&s, "through:1"), Curve3D::Arc { frame: f, angles, radius }
         if f == frame && angles == kept && (radius - 4.).abs() < 1e-9));
 }
+
+#[test]
+fn analytic_line_arc_chamfer_keeps_original_types_and_pick_order_in_an_unwrapped_plane() {
+    let shift = std::f64::consts::TAU;
+    let frame = Plane {
+        origin: p(10., 20., 31.),
+        x_axis: p(0.6, 0.8, 0.),
+        y_axis: Vec3::unit_z(),
+        normal: p(0.8, -0.6, 0.),
+    };
+    let pt = |x, y| frame.point_at(x, y);
+    let authored = Curve3D::Arc {
+        frame,
+        radius: 2.,
+        angles: ParameterRange { min: std::f64::consts::PI+shift, max: 2.*shift },
+    };
+    let arc = |t: f64| pt(2.*t.cos(), 2.*t.sin());
+    let start = pt(-4., -1.);
+    let end = pt(2., -1.);
+    let line_endpoint = pt(-3_f64.sqrt()-0.75, -1.);
+    let contact = shift + 7.*std::f64::consts::PI/6.;
+    let q = arc(contact+0.625);
+    let a = line("line", start, end);
+    let b = KernelEntityV2::Curve { id:id("arc"), curve:authored.clone() };
+    let xyz = |w:Vec3|json!({"x":w.x,"y":w.y,"z":w.z});
+    for reverse in [false,true] {
+        let mut s = create(vec![a.clone(),b.clone()]);
+        let default="00000000-0000-4000-8000-000000000010";
+        let named="00000000-0000-4000-8000-000000000011";
+        let layer=|id,name,parent|json!({"id":id,"name":name,"parent":parent,"material":null,
+            "color":[230,60,180,255],"plot_color":[0,0,0,255],"plot_weight_mm":0.25,
+            "visible":true,"locked":false,"expanded":true});
+        let bound=|id,entity|json!({"id":id,"name":entity,"owner":{"kind":"model"},
+            "mode":"normal","layer":named,"material":null,"material_source":"layer",
+            "geometry":{"kind":"session_entity","id":entity}});
+        for edit in [
+            json!({"kind":"initialize","edit":layer(default,"Default",None::<&str>)}),
+            json!({"kind":"layer","edit":[{"kind":"create","layer":layer(named,"STAIR-CORNER",Some(default))}]}),
+            json!({"kind":"attach","edit":[bound("00000000-0000-4000-8000-000000000020","line"),
+                bound("00000000-0000-4000-8000-000000000021","arc")]}),
+        ] {
+            s.execute(serde_json::from_value(json!({"type":"document_edit","edit":edit})).unwrap()).unwrap();
+        }
+        let original_graph=s.document_graph().unwrap().clone();
+        let (first,last,picks,setbacks) = if reverse {
+            ("arc","line",[xyz(arc(1.5*std::f64::consts::PI)),xyz(pt(-3.,-1.))],[1.25,0.75])
+        } else {
+             ("line","arc",[xyz(pt(-3.,-1.)),xyz(arc(1.5*std::f64::consts::PI))],[0.75,1.25])
+        };
+        let cmd = |first_setback| serde_json::from_value::<KernelCommandV2>(json!({
+            "type":"curve_edit","edits":[{"operation":"chamfer_2d_directed",
+            "incoming":first,"outgoing":last,"connector":"bevel","chart":xy(),"extend":false,
+            "first_setback":first_setback,"second_setback":setbacks[1],"retained_picks":picks}]
+        })).unwrap();
+        let before = s.export_checkpoint_json().unwrap();
+        assert!(s.execute(cmd(50.)).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+        let command=cmd(setbacks[0]);
+        let rev=s.revision();
+        let KernelOutputV2::Preview {lease,..}=s.execute(KernelCommandV2::Preview {
+            owner:"arc-chamfer".into(),base_revision:rev,edit:Box::new(command.clone())
+        }).unwrap().output else { panic!("expected native arc chamfer preview"); };
+        assert_eq!(s.revision(),rev);
+        s.execute(KernelCommandV2::CancelPreview {lease}).unwrap();
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+        let committed=s.execute(command).unwrap();
+        assert_eq!(committed.revision,rev+1);
+        let Curve3D::Arc {frame:out,radius,angles}=curve(&s,"arc") else {panic!("must retain analytic arc")};
+        assert_eq!(out,frame);
+        assert_eq!(radius,2.);
+        assert!((angles.min-contact-0.625).abs()<1e-12);
+        assert_eq!(angles.max,2.*shift);
+        assert!(matches!(curve(&s,"line"),Curve3D::Line {start:a,end:b}
+            if a==start && b.distance(line_endpoint)<1e-12));
+        let (x,y)=if reverse {(q,line_endpoint)} else {(line_endpoint,q)};
+        assert!(matches!(curve(&s,"bevel"),Curve3D::Line {start,end}
+            if start.distance(x)<1e-12 && end.distance(y)<1e-12));
+        let graph=s.document_graph().unwrap();
+        assert_eq!(graph.objects.len(),3);
+        assert!(graph.objects.iter().all(|o| o.layer.0==named));
+        let mut cold=KernelSessionV2::import_checkpoint_json("cold-arc-chamfer",&s.export_checkpoint_json().unwrap()).unwrap();
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(curve(&cold,"arc"),authored);
+        assert_eq!(curve(&cold,"line"),Curve3D::Line {start,end});
+        assert!(cold.entity(&id("bevel")).is_none());
+        assert_eq!(cold.document_graph().unwrap(),&original_graph);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(curve(&cold,"bevel"),curve(&s,"bevel"));
+        assert_eq!(curve(&cold,"arc"),curve(&s,"arc"));
+        assert_eq!(cold.document_graph(),s.document_graph());
+    }
+}
+
+#[test]
+fn analytic_chamfer_does_not_jump_to_another_contact_when_the_chosen_ray_is_too_short() {
+    let r=Curve3D::Arc {frame:Plane {origin:p(0.,1.,0.),..Plane::xy()},radius:2.,
+        angles:ParameterRange {min:std::f64::consts::PI,max:std::f64::consts::TAU}};
+    let mut s=create(vec![line("line",p(-4.,0.,0.),p(2.,0.,0.)),
+        KernelEntityV2::Curve {id:id("arc"),curve:r.clone()}]);
+    let cmd=|a,b|serde_json::from_value::<KernelCommandV2>(json!({"type":"curve_edit","edits":[{
+        "operation":"chamfer_2d_directed","incoming":"line","outgoing":"arc","connector":"bevel",
+        "chart":xy(),"extend":false,"first_setback":a,"second_setback":b,
+        "retained_picks":[{"x":1.9,"y":0.,"z":0.},{"x":1.,"y":-0.7320508075688772,"z":0.}]
+    }]})).unwrap();
+    let original=s.export_checkpoint_json().unwrap();
+    assert!(s.execute(cmd(0.75,1.25)).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(),original);
+    s.execute(cmd(0.125,1.25)).unwrap();
+    let Curve3D::Line {start,end}=curve(&s,"bevel") else {panic!("expected exact native line")};
+    let phase=11.*std::f64::consts::PI/6.-0.625;
+    assert!(start.distance(p(3_f64.sqrt()+0.125,0.,0.))<1e-12);
+    assert!(end.distance(p(2.*phase.cos(),1.+2.*phase.sin(),0.))<1e-12);
+}
