@@ -887,27 +887,30 @@ export class KernelReadDisplay {
       const style=this.#native?.modelStyle(id);
       return current()&&permit(id)&&!definitions.has(id)&&!style?.hidden&&!style?.locked;
     };
+    const bodyCaches=new Map(view.caches.map(c=>[c.bodyId,c]));
+    const curveCaches=new Map(view.curveCaches?.map(c=>[c.entityId,c]));
+    const pointCaches=new Map(view.pointCaches?.map(c=>[c.entityId,c]));
     const bodyPicks:KernelDisplayPickV2[]=[],curvePicks:ExactCurvePickV2[]=[],pointPicks:ExactPointPickV2[]=[],componentPicks:KernelDisplayPickV2[]=[];
     const seen=new Set<string>();
     const unique=(id:string)=>{if(seen.has(id))return false;seen.add(id);return true;};
     // Validate current residents before minting each selection. Any invalid
     // member loses the result as a whole, rather than selecting a subset.
     for(const id of roots.bodies){
-      const row=this.#bodyById.get(id),cache=view.caches.find(c=>c.bodyId===id);
+      const row=this.#bodyById.get(id),cache=bodyCaches.get(id);
       const valid=()=>!!row&&row.cache===cache&&this.#bodyById.get(id)===row&&allowed(id,allowBody)&&objectVisible(row.surface);
       if(!row||!valid()||!unique(id))return;
       const pick=binding.resolveBody(row.cache,valid);
       if(!pick)return;bodyPicks.push(pick);
     }
     for(const id of roots.curves){
-      const row=this.#curveById.get(id),cache=view.curveCaches?.find(c=>c.entityId===id);
+      const row=this.#curveById.get(id),cache=curveCaches.get(id);
       if(!row||row.cache!==cache||!allowed(id,allowCurve)||row.locked||!objectVisible(row.wire)||!unique(id))return;
       const pick=this.#curveReceipt(view,row);
       if(!binding.mintCurveAuthority(pick,()=>allowed(id,allowCurve)&&!row.locked&&this.ownsExactCurvePickV2(view,read,pick)))return;
       curvePicks.push(pick);
     }
     for(const id of roots.points){
-      const cache=view.pointCaches?.find(c=>c.entityId===id);
+      const cache=pointCaches.get(id);
       if(!cache||this.pointDisplay.cache(id)!==cache||!allowed(id,allowPoint)||!this.pointDisplay.editable(id)||!unique(id))return;
       const pick=this.pointDisplay.receipt(id,view,read);
       if(!pick||!binding.mintPointAuthority(pick,()=>allowed(id,allowPoint)&&this.pointDisplay.owns(pick,view,read)))return;
@@ -917,7 +920,7 @@ export class KernelReadDisplay {
     // remapped by Rust, not the stale tessellation ordinal or nearest hit.
     if(subObjects.length&&(bodyPicks.length||curvePicks.length||pointPicks.length))return;
     for(const {bodyId,kind,id} of subObjects){
-      const row=this.#bodyById.get(bodyId),cache=view.caches.find(c=>c.bodyId===bodyId);
+      const row=this.#bodyById.get(bodyId),cache=bodyCaches.get(bodyId);
       if(!row||row.cache!==cache||!allowed(bodyId,allowBody)||!objectVisible(row.surface)||
          !unique(JSON.stringify([bodyId,kind,id])))return;
       const index=kind==="vertex"?(row.cache.topologyVertices?.findIndex(v=>v.id===id)??-1):(kind==="face"?row.cache.triangleFaceIds:row.cache.edgeSegmentIds).indexOf(id);
@@ -926,8 +929,9 @@ export class KernelReadDisplay {
       if(!pick||pick.bodyId!==bodyId||pick.kind!==kind||pick.id!==id||binding.ownsBody(pick))return;
       componentPicks.push(pick);
     }
-    const drawingOccurrences=(roots.instances??[]).filter(id=>
-      graph?.status==="ready"&&graph.instances.some(i=>i.id===id&&i.owner.kind==="model"&&i.mode==="normal")&&!!this.#native?.instanceVisible(id));
+    const instanceIds=new Set(graph?.status==="ready"?graph.instances.filter(i=>i.owner.kind==="model"&&i.mode==="normal").map(i=>i.id):[]);
+    const drawingOccurrences=roots.instances??[];
+    if(new Set(drawingOccurrences).size!==drawingOccurrences.length||drawingOccurrences.some(id=>!instanceIds.has(id)||!this.#native?.instanceVisible(id)))return;
     return {bodies:bodyPicks,curves:curvePicks,points:pointPicks,subObjects:componentPicks,
       ...(drawingOccurrences.length?{drawingOccurrences}:{})};
   }
@@ -1039,7 +1043,6 @@ export class KernelReadDisplay {
     };
     for(const seed of new Set(seeds)){
       const members=exactGroupEntityIdsV2(view,[seed],scope);
-      if(members.length>256)continue;
       const picks=members.map(memberPick);
       if(picks.some(p=>!p))continue;
       for(const pick of picks){

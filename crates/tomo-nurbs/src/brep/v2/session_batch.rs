@@ -94,16 +94,22 @@ impl<'a> Selection<'a> {
     }
 }
 fn check_targets(targets: &[BatchTargetV2]) -> Result<()> {
-    if !(1..=MAX_BATCH_TARGETS).contains(&targets.len())
+    if !(1..=MAX_ROOT_BATCH_TARGETS).contains(&targets.len())
         || targets.iter().collect::<BTreeSet<_>>().len() != targets.len()
     {
-        return Err(invalid("expected distinct 1 to 256 batch targets"));
+        return Err(invalid(&format!("expected 1 to {MAX_ROOT_BATCH_TARGETS} distinct root batch targets")));
     }
     Ok(())
 }
 fn work_count(record: &KernelEntityV2) -> usize {
     match record {
-        KernelEntityV2::Body { body } => topology_refs(body).len(),
+        // Stored entities are already validated: topology identities are unique
+        // within each typed table. Counting rows avoids allocating/cloning a
+        // full topology set just to account for work; the later identity
+        // comparison and commit still verify the actual topology refs.
+        KernelEntityV2::Body { body } => [body.shells.len(),body.faces.len(),body.loops.len(),
+            body.coedges.len(),body.edges.len(),body.vertices.len()]
+            .into_iter().fold(1usize,usize::saturating_add),
         KernelEntityV2::Curve {
             curve: Curve3D::NurbsCurve { curve },
             ..
@@ -118,6 +124,19 @@ fn add_work(total: &mut usize, more: usize) -> Result<()> {
     if *total > MAX_BATCH_WORK {
         return Err(invalid("batch geometry work budget"));
     }
+    Ok(())
+}
+/// Whole roots are processed independently into one staged EntityEdit. Keep
+/// the expensive per-entity work bound and checked aggregate accounting, but
+/// do not apply the Array fan-out envelope to a finite linear root selection:
+/// 10,000 existing small bodies are not one huge topology operation.
+fn add_root_work(total: &mut usize, more: usize) -> Result<()> {
+    if more > MAX_BATCH_WORK {
+        return Err(invalid("single root geometry work budget"));
+    }
+    *total = total
+        .checked_add(more)
+        .ok_or_else(|| invalid("root batch geometry work overflow"))?;
     Ok(())
 }
 fn normalized(op: BatchTransformV2) -> Result<BatchTransformV2> {
@@ -303,7 +322,7 @@ impl KernelSessionV2 {
         for target in &targets {
             match index.select(target)? {
                 Selected::Entity { record, .. } => {
-                    add_work(&mut work, work_count(record))?;
+                    add_root_work(&mut work, work_count(record))?;
                     let e = transformed(record, &op)?;
                     if &e != record.as_ref() {
                         records.push(RecordDelta {
@@ -314,7 +333,7 @@ impl KernelSessionV2 {
                     }
                 }
                 Selected::Instance(row) => {
-                    add_work(&mut work, 1)?;
+                    add_root_work(&mut work, 1)?;
                     let g = index
                         .graph
                         .ok_or_else(|| invalid("missing occurrence graph"))?;
@@ -372,12 +391,12 @@ impl KernelSessionV2 {
         copies: Vec<BatchCopyV2>,
         op: Option<BatchTransformV2>,
     ) -> Result<Option<EntityEdit>> {
-        if !(1..=MAX_BATCH_OUTPUTS).contains(&copies.len()) {
+        if !(1..=MAX_ROOT_COPY_OUTPUTS).contains(&copies.len()) {
             return Err(invalid("copy output budget"));
         }
         let op = op.map(normalized).transpose()?;
         let station = copies.into_iter().map(|c| (c, op.clone())).collect();
-        self.prepare_copy_plan(vec![station], None)
+        self.prepare_copy_plan(vec![station], None, false)
     }
     pub(super) fn prepare_array_batch(
         &self,
@@ -420,21 +439,49 @@ impl KernelSessionV2 {
             }
             plan.push(station);
         }
-        self.prepare_copy_plan(plan, direct)
+        self.prepare_copy_plan(plan, direct, true)
     }
     fn prepare_copy_plan(
         &self,
         stations: Vec<Vec<(BatchCopyV2, Option<BatchTransformV2>)>>,
         mut direct: Option<session_batch_array::DirectLinearStations>,
+        array_fanout: bool,
     ) -> Result<Option<EntityEdit>> {
         let index = Selection::new(self);
-        let sources: BTreeSet<_> = stations
-            .iter()
-            .flat_map(|s| s.iter())
-            .map(|(c, _)| &c.source)
-            .collect();
-        if sources.is_empty() || sources.len() > MAX_BATCH_TARGETS {
+        let mut sources: BTreeMap<&BatchTargetV2, usize> = BTreeMap::new();
+        for (copy, _) in stations.iter().flatten() {
+            let count = sources.entry(&copy.source).or_default();
+            *count = count.checked_add(1).ok_or_else(|| invalid("copy source count overflow"))?;
+        }
+        if sources.is_empty() || sources.len() > MAX_ROOT_BATCH_TARGETS {
             return Err(invalid("copy selection budget"));
+        }
+        // Fail before cloning geometry if the known bound root additions cannot
+        // fit in the same real capacity enforced by ValidatedDocumentV2.
+        if let Some(document) = self.document.as_ref() {
+            let additions = sources.iter().try_fold(0usize, |sum, (source, count)| {
+                let linked = matches!(source, BatchTargetV2::Entity { id } if index.objects.contains_key(id));
+                sum.checked_add(if linked { *count } else { 0 })
+            }).ok_or_else(|| invalid("copy document root count overflow"))?;
+            if document.model_ids.len().checked_add(additions)
+                .is_none_or(|n| n > doc::MAX_AUTHORED_MODEL_ROOTS) {
+                return Err(invalid("copy would exceed the authored document root capacity"));
+            }
+        }
+        // Direct CopyBatch can deliberately repeat a source. That is genuine
+        // fan-out, not independent existing roots; preserve the existing aggregate
+        // work envelope for it and ArrayBatch. Account before materialization.
+        let fanout = array_fanout || sources.values().any(|count| *count > 1);
+        if fanout {
+            let mut total = 0;
+            for (source, count) in &sources {
+                let source_work = match index.select(source)? {
+                    Selected::Entity { record, .. } => work_count(record),
+                    Selected::Instance(_) => 1,
+                };
+                add_work(&mut total, source_work.checked_mul(*count)
+                    .ok_or_else(|| invalid("batch geometry work overflow"))?)?;
+            }
         }
         let mut graph = index.graph.cloned();
         let mut geometries = Vec::new();
@@ -465,7 +512,7 @@ impl KernelSessionV2 {
                         if linked.is_some() != object_id.is_some() {
                             return Err(invalid("linked copy requires a fresh authored object UUID; loose copy must omit it"));
                         }
-                        add_work(&mut work, work_count(record))?;
+                        if !fanout { add_root_work(&mut work, work_count(record))?; }
                         let copy_record = copied(record, entity_id.clone(), op.as_ref())?;
                         geometries.push(match direct.as_mut() {
                             Some(direct) => direct.entity(station_idx, &copy.source, copy_record)?,
@@ -491,7 +538,7 @@ impl KernelSessionV2 {
                         if !document_ids.insert(instance_id.clone()) {
                             return Err(invalid("duplicate output document UUID"));
                         }
-                        add_work(&mut work, 1)?;
+                        if !fanout { add_root_work(&mut work, 1)?; }
                         let mut new = match (direct.as_mut(), op) {
                             (Some(direct), _) => direct.instance(station_idx, &copy.source, row,
                                 index.graph.ok_or_else(|| invalid("missing graph"))?.metres_per_unit)?,

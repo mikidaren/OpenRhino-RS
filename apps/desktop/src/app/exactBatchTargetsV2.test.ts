@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {mintExactBatchDestinationsV2,resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import {mintExactBatchDestinationsV2,mintExactCopyDestinationsV2,resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import {bindKernelViewportV2} from "./kernelViewportV2";
 import type {KernelReadProjectionV2,KernelRenderCacheV2} from "./kernelReadProjectionV2";
@@ -44,5 +44,28 @@ describe("proven mixed exact batch selection",()=>{
     expect(resolveExactBatchSelectionV2(picks.get(),binding)?.targets).toEqual([{kind:"entity",id:"line"}]);
     retire();
     expect(resolveExactBatchSelectionV2(picks.get(),binding)).toBeUndefined();
+  });
+});
+
+
+describe("large exact root operations",()=>{
+  it("keeps 257, 1024 and 10000 authentic picked root IDs; direct Copy does not inherit Array fan-out",()=>{
+    for(const count of [257,1024,10000]){
+      const caches=Array.from({length:count},(_,i)=>({...body,bodyId:"root-"+i}));
+      const current:KernelReadProjectionV2={...view,caches,documentGraph:undefined};
+      const binding=bindKernelViewportV2(current,()=>lease);
+      const picks=createExactInteractionSelectionV2();
+      const bodies=caches.map(c=>binding.resolveBody(c)!);
+      picks.marquee(current,{bodies,curves:[]},"replace");
+      const selection=resolveExactBatchSelectionV2(picks.get(),binding)!;
+      expect(selection.targets.map(t=>t.id)).toEqual(caches.map(c=>c.bodyId));
+      let seq=0;
+      const copied=mintExactCopyDestinationsV2(selection,current,1,()=>String(++seq));
+      expect(copied).toHaveLength(count);
+      expect(new Set(copied.map(c=>c.kind==="entity"?c.entity_id:"")).size).toBe(count);
+      expect(mintExactBatchDestinationsV2(selection,current,1,()=>String(++seq))).toHaveLength(count<=4096?count:0);
+      picks.marquee(current,{bodies:[...bodies.slice(0,-1),{...bodies[bodies.length-1]!}],curves:[]},"replace");
+      expect(resolveExactBatchSelectionV2(picks.get(),binding)).toBeUndefined();
+    }
   });
 });

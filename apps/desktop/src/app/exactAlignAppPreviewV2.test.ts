@@ -9,11 +9,11 @@ import {WORLD_FRONT_CPLANE,WORLD_TOP_CPLANE} from "../viewport/cplane";
 import {m2PreviewIds,m2PreviewPlan,m2PreviewRows} from "./m2PreviewV2";
 import type {SplitPreviewPortV2} from "./splitResultPreviewV2";
 
-function fixture(cplane:CPlaneState=WORLD_TOP_CPLANE) {
+function fixture(cplane:CPlaneState=WORLD_TOP_CPLANE,count=2) {
   const lease={documentId:"Align",revision:4},owner={};
   const frame={...lease,owner,cplane,viewportGeneration:7};
   const placement={origin:{x:1,y:-2,z:3},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
-  const view:KernelReadProjectionV2={...lease,caches:[],curveCaches:[
+  const view:KernelReadProjectionV2={...lease,caches:[],curveCaches:count>2?Array.from({length:count},(_,i)=>({entityId:"root-"+i,placement,representation:"line" as const,positions:[[0,0,0],[3,0,0]] as const })) : [
     {entityId:"a",placement,representation:"line",positions:[[0,0,0],[3,0,0]]},
     {entityId:"b",placement:{...placement,origin:{x:5,y:2,z:3}},representation:"line",positions:[[0,0,0],[3,0,0]]},
   ],unavailable:[],undoDepth:4,redoDepth:0};
@@ -107,4 +107,17 @@ it.each(["align","align_along"])("accepts only changed selected IDs in a native 
   expect(m2PreviewIds(plan,{upserted:["line"],removed:[]})).toEqual(["line"]);
   expect(m2PreviewIds(plan,{upserted:["unselected"],removed:[]})).toBeUndefined();
   expect(m2PreviewRows(plan,["line"],[{entityId:"line",display:{status:"ready",kind:"curve"}}])).toBe(true);
+});
+
+
+it("keeps the geometric Align guide and one confirmed root batch above the actual M2 preview window",async()=>{
+  const f=fixture(WORLD_TOP_CPLANE,1024);f.start();const p=[-3,1,0] as [number,number,number];
+  const mode=f.session!.exactCurveConstruction!;
+  expect(mode.preview(p)?.guideLines).toHaveLength(1);
+  mode.hover!(p);
+  await Promise.resolve();
+  expect(f.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+  f.choose(p);await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledOnce());
+  expect(f.peek).not.toHaveBeenCalled();
+  expect((f.execute.mock.calls[0]![1] as AlignCommandV2).targets).toHaveLength(1024);
 });

@@ -3,7 +3,10 @@ import type {M2Command} from "./m2ToolPortsV2";
 type Kind="point"|"body"|"curve";
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const id=(x:unknown):x is string=>typeof x==="string"&&!!x.trim();
-const ids=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=256&&x.every(id)&&new Set(x).size===x.length;
+// Native preview_entities transport accepts at most 256 displayed outputs.
+// This is a review-frame constraint, never a root edit eligibility limit.
+const MAX_M2_PREVIEW_IDS=256;
+const ids=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=MAX_M2_PREVIEW_IDS&&x.every(id)&&new Set(x).size===x.length;
 const matches=(a:string[],b:string[])=>a.length===b.length&&a.every(v=>b.includes(v));
 type Plan={kind:Kind|"native_entity"|((id:string)=>Kind|undefined);owner:string;outputs(up:string[],removed:string[]):boolean;removalRead?:true;removedProbe?:string};
 /** Only outputs promised by these operation contracts may be rendered. No

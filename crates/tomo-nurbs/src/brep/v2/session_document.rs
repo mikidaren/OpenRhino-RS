@@ -21,7 +21,7 @@ use std::{
 // together in both live admission and the checkpoint reader.
 const MAX_ROWS: usize = super::MAX_IMPORT_BATCH_BODIES + 32_768;
 // Total authored model bindings, independent of the arbitrary archive import transaction.
-const MAX_AUTHORED_MODEL_ROOTS: usize = 32_768;
+pub(super) const MAX_AUTHORED_MODEL_ROOTS: usize = 32_768;
 const MAX_LINKS: usize = 131_072;
 const MAX_TREE_DEPTH: usize = 64;
 const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;

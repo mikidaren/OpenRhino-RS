@@ -42,7 +42,12 @@ pub(in crate::brep::v2) fn read_batch_points<'de, D: serde::Deserializer<'de>>(
     read_limited::<D, _, MAX_BATCH_OUTPUTS>(d)
 }
 
+// Keep the established topology/subobject and extraction-work envelope.
+// Root commands instead stage one native edit within the existing actual
+// document/atomic entity import capacity.
 pub const MAX_BATCH_TARGETS: usize = 256;
+pub const MAX_ROOT_BATCH_TARGETS: usize = super::MAX_IMPORT_BATCH_BODIES;
+pub const MAX_ROOT_COPY_OUTPUTS: usize = super::MAX_IMPORT_BATCH_BODIES;
 pub const MAX_BATCH_OUTPUTS: usize = 4096;
 pub const MAX_BATCH_WORK: usize = 262_144;
 
@@ -235,12 +240,12 @@ fn read_translation_stations<'de, D: serde::Deserializer<'de>>(
 pub(in crate::brep::v2) fn read_batch_targets<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<BatchTargetV2>, D::Error> {
-    read_limited::<D, _, MAX_BATCH_TARGETS>(d)
+    read_limited::<D, _, MAX_ROOT_BATCH_TARGETS>(d)
 }
 pub(in crate::brep::v2) fn read_batch_copies<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<BatchCopyV2>, D::Error> {
-    read_limited::<D, _, MAX_BATCH_OUTPUTS>(d)
+    read_limited::<D, _, MAX_ROOT_COPY_OUTPUTS>(d)
 }
 pub(in crate::brep::v2) fn read_batch_outputs<'de, D: serde::Deserializer<'de>>(
     d: D,

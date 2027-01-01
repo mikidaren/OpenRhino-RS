@@ -61,7 +61,7 @@ const planeOK=(f:ExactMoveFrameV2)=>{
 const same=(a:ExactMoveFrameV2,b:ExactMoveFrameV2)=>planeOK(b)&&a.owner===b.owner&&a.documentId===b.documentId&&
   a.revision===b.revision&&a.viewportGeneration===b.viewportGeneration&&a.cplane===b.cplane&&a.baseCPlane===b.baseCPlane;
 function selectedIds(s:Current["selection"]):string[]|undefined {
-  if(!s||!s.targets.length||s.targets.length>256)return;
+  if(!s||!s.targets.length)return;
   const all=[...s.bodies.map(b=>b.bodyId),...s.curves.map(c=>c.entityId),...(s.points??[]).map(p=>p.entityId)];
   const ids=s.targets.map(t=>t.kind==="entity"?t.id:"");
   const owners=new Set(all);
@@ -74,7 +74,8 @@ export function createExactAlignToolV2(ports:Ports){
   function current(checkTargets:boolean):Current|undefined{
     const c=ports.read();if(!frame||!c||!same(frame,c.frame))return;
     if(checkTargets){
-      const now=selectedIds(c.selection);if(!now||now.length!==ids.length||ids.some(id=>!now.includes(id)))return;
+      const now=selectedIds(c.selection);if(!now||now.length!==ids.length)return;
+      const currentIds=new Set(now);if(ids.some(id=>!currentIds.has(id)))return;
     }
     return c;
   }
