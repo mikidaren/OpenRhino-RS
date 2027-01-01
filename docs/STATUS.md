@@ -4,6 +4,8 @@
 
 ## 1. Current Baseline
 
+- **0.3.8-Beta release source** (2027-01-01): release cut includes the merged desktop interaction, large-scene performance, native Blueprint/CLI and environment-rendering changes since #1448; see [CHANGELOG.md](../CHANGELOG.md). Installer smoke and deployed distributions remain subject to their exact release-source workflows. Historical benchmark and installer evidence below remains pinned to its original version.
+
 - **0.3.7-Beta release source** (2026-12-31): six interactive fixes #1437, #1438, #1441, #1442, #1443, #1444 merged. The existing release and Pages workflows verify the version-specific distribution; see [CHANGELOG.md](../CHANGELOG.md). Historical benchmark and installer evidence below remains pinned to its original version.
 
 - **Web / desktop release**: `v0.3.6-Beta` / `v0.3.5`; Pack 1–5 tested engineering baseline `main` `21540a35` (PRs `#1119`, `#1124`, `#1137`, `#1140`, `#1141`, `#1142`, exact-head Windows CI green). Latest `main` tip reflected in this status sync: `2dd41e8` (`#1368`). The three-round browser result below remains pinned to its tested tree, not a claim about untested subsequent changes. Existing Windows MSI/NSIS cold-reopen gate remains verified.
