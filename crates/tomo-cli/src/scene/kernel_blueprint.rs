@@ -1,6 +1,6 @@
 //! Native Blueprint output selection, exact document publication, and source binding.
 use super::*;
-use tomo_blueprint::{BlueprintGraph, evaluator::brep_v2_bridge::evaluate_exact_document_output};
+use tomo_blueprint::{BlueprintGraph, evaluator::brep_v2_bridge::ExactDocumentEvaluator};
 use tomo_nurbs::brep::v2::session_document::{
     DocumentGeometryV2, DocumentGraphSchemaV2, DocumentGraphV2, DocumentIdV2,
     DocumentLayerV2, DocumentMaterialSourceV2, DocumentMaterialV2, DocumentObjectModeV2,
@@ -47,9 +47,10 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     };
     let mut model = Vec::new();
     let mut bindings = Vec::new();
+    let evaluator = ExactDocumentEvaluator::new(&graph).map_err(|e| e.to_string())?;
     for id in selected {
         let prefix = format!("blueprint:{}", Uuid::new_v4());
-        let output = evaluate_exact_document_output(&graph, &id, &prefix).map_err(|e| e.to_string())?;
+        let output = evaluator.evaluate(&id, &prefix).map_err(|e| e.to_string())?;
         let layer_name = if output.layer.trim().is_empty() { "Default".to_owned() } else { output.layer };
         let rgb = [output.color[0], output.color[1], output.color[2], 0];
         let layer = if let Some(layer) = native.layers.iter().find(|l| l.name.eq_ignore_ascii_case(&layer_name)) {
