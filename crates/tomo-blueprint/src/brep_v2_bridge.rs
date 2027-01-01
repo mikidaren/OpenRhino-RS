@@ -2492,7 +2492,7 @@ impl Resolution<'_> {
             || pin == "geometry" && n.kind == "math.brep_mass_props" && source_type == Some(PinType::BrepList);
         let native_array_list=source_node.kind=="list.array_2d"&&w.from_pin=="list"&&source_type==Some(PinType::GeometryList)
             &&pin=="geometry"&&input_type==Some(PinType::Geometry)
-            &&matches!(n.kind.as_str(),"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
+            &&matches!(n.kind.as_str(),"output.viewport"|"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
                |"transform.rectangular_array"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"
                |"transform.scale"|"transform.scale_xyz"|"solid.offset"|"solid.shell"|"solid.cap_holes"
                |"math.brep_mass_props"|"brep.deconstruct_topology"|"solid.fillet_edges_exact"|"solid.chamfer_edges_exact"|"solid.shell_openings_exact"|"brep.extract_faces");
