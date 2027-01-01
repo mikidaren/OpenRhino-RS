@@ -52,6 +52,15 @@ fn check_station_schedule(n: &NodeInstance, stations: usize) -> Result<()> {
     Ok(())
 }
 
+fn source_copy_work(n: &NodeInstance, body: &BrepBodyV2, copies: usize) -> Result<usize> {
+    // Existing mixed-batch cost of body-qualified topology allocations.
+    [1, body.shells.len(), body.faces.len(), body.loops.len(),
+        body.coedges.len(), body.edges.len(), body.vertices.len()]
+        .into_iter().try_fold(0usize, |sum, count| sum.checked_add(count))
+        .and_then(|count| count.checked_mul(copies))
+        .ok_or_else(|| bad(&n.id, "native array work overflow"))
+}
+
 fn repeated_branches(
     branches: Option<Vec<ExactPreviewBranch>>,
     stations: usize,
@@ -174,7 +183,7 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
             branches: repeated_branches(input.branches, offsets.len(), source_len),
         });
     }
-    let (stations, pattern) = match n.kind.as_str() {
+    let (stations, pattern, identity) = match n.kind.as_str() {
         "transform.linear_array" => {
             let stations = count(r, n, "count")?;
             check_station_schedule(n, stations)?;
@@ -185,6 +194,7 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
                     world_step: step,
                     copies: (stations - 1) as u32,
                 },
+                step == Vec3::zero(),
             )
         }
         "transform.polar_array" => {
@@ -204,6 +214,9 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
                     radians_step: (total / denom as f64).to_radians(),
                     copies: (stations - 1) as u32,
                 },
+                // Compare the authored angle, not a converted step that
+                // could be rounded to zero from a nonzero parameter.
+                total == 0.,
             )
         }
         "transform.rectangular_array" => {
@@ -231,6 +244,7 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
                 BatchArrayPatternV2::Translations {
                     world_displacements,
                 },
+                false,
             )
         }
         _ => return Err(bad(&n.id, "unknown native array")),
@@ -239,6 +253,29 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
     let branches = repeated_branches(input.branches, stations, source_len);
     let mut bodies = input.bodies;
     if total == 0 || stations == 1 {
+        return Ok(Produced { bodies, branches });
+    }
+    if identity {
+        if let BatchArrayPatternV2::PolarAngle { world_axis, .. } = pattern {
+            // Match the existing native polar axis contract. The pivot and
+            // axis are already typed finite points from the graph.
+            let length = world_axis.length();
+            if !length.is_finite() || length <= 1e-12 {
+                return Err(bad(&n.id, "polar angle requires a finite pivot and nonzero rotation axis"));
+            }
+        }
+        for body in &bodies {
+            if source_copy_work(n, body, stations - 1)? > MAX_BATCH_WORK {
+                return Err(bad(&n.id, "one source exceeds native array work for the full station schedule"));
+            }
+        }
+        // These are distinct Blueprint occurrences, not movements in a CAD
+        // ArrayBatch. The publishing path assigns each its own BodyId.
+        bodies.try_reserve_exact(total - source_len)
+            .map_err(|_| bad(&n.id, "array output cannot be allocated"))?;
+        for _ in 1..stations {
+            bodies.extend_from_within(..source_len);
+        }
         return Ok(Produced { bodies, branches });
     }
     // A graph output is an ordered list, not a single kernel command.
@@ -256,16 +293,7 @@ pub(super) fn array(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Produced
         let mut end = start;
         let mut work = 0usize;
         while end < source_len && end - start < max_targets {
-            let body = &bodies[end];
-            // Native mixed-batch work counts body-qualified topology IDs;
-            // valid bodies have one unique ID per row of each topology type.
-            // The native command still validates every target and enforces
-            // its own work budget independently.
-            let source_work = [1, body.shells.len(), body.faces.len(), body.loops.len(),
-                body.coedges.len(), body.edges.len(), body.vertices.len()]
-                .into_iter().try_fold(0usize, |sum, count| sum.checked_add(count))
-                .and_then(|count| count.checked_mul(copies))
-                .ok_or_else(|| bad(&n.id, "native array work overflow"))?;
+            let source_work = source_copy_work(n, &bodies[end], copies)?;
             let next = work.checked_add(source_work)
                 .ok_or_else(|| bad(&n.id, "native array work overflow"))?;
             if next > MAX_BATCH_WORK {
@@ -541,8 +569,101 @@ mod tests {
         assert_eq!(doc.entities().count(), 0);
         doc.execute(KernelCommandV2::Redo {}).unwrap();
         assert_eq!(doc.entities().count(), 514);
-        let invalid = graph(2, 257, Vec3::zero());
+        let invalid = graph(2, 0, Vec3::zero());
         assert!(evaluate_exact_bake_pins(&invalid, &pins).is_err());
         assert_eq!(doc.entities().count(), 514);
     }
+
+    #[test]
+    fn exact_blueprint_array_live_zero_preserves_native_occurrences_trees_and_cold_bake() {
+        use std::collections::BTreeSet;
+        let p = Vec3::new(4.,0.,0.);
+        let q = Vec3::new(8.,0.,0.);
+        let centers = [p,q];
+        for polar in [false,true] {
+            let mut g = graph(1,3,Vec3::zero());
+            g.nodes[0] = node("box","tree.sphere",&[
+                ("centers",PinValue::Vec3Tree(vec![
+                    TreeBranch {path:vec![2],items:centers.to_vec()},
+                    TreeBranch {path:vec![7],items:vec![]},
+                ])),
+            ]);
+            let slider_index = g.nodes.len();
+            g.nodes.push(node("slider","input.float_slider",&[]));
+            let wire = |a:&str,b:&str,c:&str,d:&str| Wire {
+                id:format!("{a}:{b}:{c}:{d}"),from_node:a.into(),from_pin:b.into(),to_node:c.into(),to_pin:d.into(),
+            };
+            if polar {
+                g.nodes[2] = node("array","transform.polar_array",&[("count",PinValue::Int(3))]);
+                g.wires.push(wire("slider","value","array","total_angle_deg"));
+            } else {
+                g.nodes.push(node("step","input.vec3",&[]));
+                g.wires.push(wire("slider","value","step","x"));
+                g.wires.push(wire("step","vec","array","step"));
+            }
+            let request = ExactOutputPin {node:"array".into(),port:"geometry".into(),body:BodyId("station".into())};
+            for sign in [-1.,0.,1.] {
+                g.nodes[slider_index].params.insert("value".into(),PinValue::Float(sign*if polar {90.} else {2.}));
+                let g: BlueprintGraph = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+                let preview = evaluate_exact_preview_batch(&g,&[request.clone()]).unwrap();
+                assert!(preview.diagnostics.is_empty(),"{:?}",preview.diagnostics);
+                let group = &preview.groups[0];
+                assert_eq!(preview.bodies.len(),6);
+                assert_eq!(group.members.iter().collect::<BTreeSet<_>>().len(),6);
+                let branches = group.branches.as_ref().unwrap();
+                for station in 0..3 {
+                    assert_eq!((branches[2*station].path.clone(),branches[2*station].start,branches[2*station].count),
+                        (vec![station as i32,0,2],2*station,2));
+                    assert_eq!((branches[2*station+1].path.clone(),branches[2*station+1].start,branches[2*station+1].count),
+                        (vec![station as i32,0,7],2*station+2,0));
+                    for (i, center) in centers.iter().enumerate() {
+                        let body = &preview.bodies[2*station+i];
+                        let expected = if polar {
+                            let angle = sign * station as f64 * std::f64::consts::FRAC_PI_4;
+                            Vec3::new(center.x*angle.cos(),center.x*angle.sin(),0.)
+                        } else { *center + Vec3::new(sign * station as f64 * 2.,0.,0.) };
+                        assert!(body.placement.frame().origin.distance(expected) < 1e-12);
+                        if sign == 0. {
+                            let mut exact = preview.bodies[i].clone();
+                            exact.id = body.id.clone();
+                            assert_eq!(*body,exact);
+                        }
+                    }
+                }
+                if sign != 0. {continue;}
+                let pins = group.members.iter().enumerate().map(|(i,id)| ExactBakePin {
+                    node:"array",port:"geometry",body:id,item:Some(i),
+                }).collect::<Vec<_>>();
+                let evaluated = evaluate_exact_bake_pins(&g,&pins).unwrap();
+                assert_eq!(evaluated,preview.bodies);
+                let mut doc = KernelSessionV2::new("zero-array").unwrap();
+                assert_eq!(doc.import_bodies_atomic_at(0,evaluated).unwrap().revision,1);
+                assert_eq!(doc.history_depths(),(1,0));
+                let archive = doc.export_checkpoint_json().unwrap();
+                let mut cold = KernelSessionV2::import_checkpoint_json("cold-array",&archive).unwrap();
+                assert_eq!(cold.export_checkpoint_json().unwrap(),archive);
+                cold.execute(KernelCommandV2::Undo {}).unwrap();
+                assert_eq!(cold.entities().count(),0);
+                cold.execute(KernelCommandV2::Redo {}).unwrap();
+                for body in &preview.bodies {
+                    assert_eq!(cold.body(&EntityIdV2::from(&body.id)).unwrap(),body);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn exact_blueprint_zero_array_does_not_expand_invalid_polar_inputs_or_rounded_steps() {
+        for (angle,axis) in [(0.,Vec3::zero()),(f64::from_bits(1),Vec3::unit_z())] {
+            let mut g = graph(1,3,Vec3::zero());
+            g.nodes[2] = node("array","transform.polar_array",&[
+                ("count",PinValue::Int(3)),("total_angle_deg",PinValue::Float(angle)),("axis",PinValue::Vec3(axis)),
+            ]);
+            let preview = evaluate_exact_preview_batch(&g,&[ExactOutputPin {
+                node:"array".into(),port:"geometry".into(),body:BodyId("polar-bad".into()),
+            }]).unwrap();
+            assert!(preview.bodies.is_empty() && !preview.diagnostics.is_empty());
+        }
+    }
+
 }
