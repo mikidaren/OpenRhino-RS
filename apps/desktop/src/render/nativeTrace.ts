@@ -27,7 +27,7 @@ export function renderPacket(id: number, input: TraceInput, pass: Pass, upload: 
   const view = new DataView(bytes.buffer);
   bytes.set([84, 82, 48, 49]);
   view.setUint32(4, id, true);
-  view.setUint32(8, Number(upload) | (color && pass.transparent ? 2 : 0) | (color && pass.denoise ? 4 : 0), true);
+  view.setUint32(8, Number(upload) | (color && pass.transparent ? 2 : 0) | (color && pass.denoise ? 4 : 0) | (color && input.shadowsEnabled===false ? 8 : 0), true);
   view.setUint32(12, color ? pass.spp : 0, true);
   view.setUint32(16, input.stride, true);
   view.setFloat32(20, color ? 0 : pass.far, true);

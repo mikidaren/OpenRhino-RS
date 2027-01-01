@@ -14,6 +14,7 @@ type RenderPort = {
   single: boolean;
   capture: () => Pick<View, "position" | "target"> & {
     render: RenderViewSettings;
+    environment?:SceneData["sky"];
     quality: boolean;
     atmosphere: SceneData["atmosphere"];
     canvas: HTMLCanvasElement;
@@ -228,7 +229,7 @@ export function useScenes(o: Inputs) {
     const scene: SceneData = {
       ...o.capture(),
       ...snapshot(),
-      sky: currentEnvironment(),
+      sky: independent&&shot?.environment?shot.environment:currentEnvironment(),
       quality: shot?.quality,
       atmosphere: shot?.atmosphere ?? old?.scene?.atmosphere,
       mask,

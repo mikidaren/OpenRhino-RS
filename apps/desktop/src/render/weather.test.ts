@@ -1,6 +1,6 @@
 import {afterEach,expect,it,vi} from "vitest";
 import {advanceWind,weatherAtFrame,buildWeatherRadiance,cloudPresets,defaultWeather,validWeather,type WeatherSettings} from "./weather";
-import {configureWeather,recordedWeatherTexture,retainWeather,weatherForSave} from "./weatherTexture";
+import {configureWeather,recordedWeatherTexture,retainWeather,weatherForSave,weatherStatusSnapshot} from "./weatherTexture";
 import {changeWeather,currentEnvironment,projectEnvironment,restoreEnvironment,setHdri} from "../viewport/hdri";
 import {captureMetadata} from "../app/kernelSessionProjectHostV2";
 import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../core/projectIO";
@@ -50,7 +50,7 @@ it("runs one active producer, advances phase and releases it when the last consu
   const first=retainWeather(),second=retainWeather();
   try{
     vi.advanceTimersByTime(1);expect(FakeWorker.all).toHaveLength(1);const producer=FakeWorker.all[0];expect(producer.requests).toHaveLength(1);producer.complete();
-    vi.advanceTimersByTime(250);expect(producer.requests).toHaveLength(2);producer.complete();
+    vi.advanceTimersByTime(250);expect(producer.requests).toHaveLength(1);vi.advanceTimersByTime(1250);expect(producer.requests).toHaveLength(2);producer.complete();
     expect(weatherForSave(moving).offsetEastM).toBeGreaterThan(0);
     first();expect(producer.terminated).toBe(false);
     second();expect(producer.terminated).toBe(true);vi.advanceTimersByTime(1000);expect(producer.requests).toHaveLength(2);
@@ -73,4 +73,30 @@ it("routes the actual adjacent Clouds and Wind toolbar commands into the shared 
   expect(await submitNamedTool("Clouds")).toContain("last:Clouds");expect(weatherPanelSnapshot()).toBe("clouds");
   expect(await submitNamedTool("WindSettings")).toContain("last:Wind");expect(weatherPanelSnapshot()).toBe("wind");
   await submitNamedTool("Wind");expect(weatherPanelSnapshot()).toBeNull();
+});
+
+it("keeps a valid sky during background generation, pauses the producer, and skips invisible clear-sky motion",()=>{
+  vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+  class FakeWorker {
+    static all:FakeWorker[]=[];requests:{id:number;settings:WeatherSettings}[]=[];terminated=false;
+    onmessage?:((e:{data:unknown})=>void);onerror?:((e:{message:string})=>void);
+    constructor(){FakeWorker.all.push(this);}
+    postMessage(r:{id:number;settings:WeatherSettings}){this.requests.push(r);}
+    complete(){const r=this.requests[this.requests.length-1];this.onmessage?.({data:{id:r.id,...buildWeatherRadiance(r.settings,16,8)}});}
+    terminate(){this.terminated=true;}
+  }
+  vi.stubGlobal("Worker",FakeWorker);
+  const moving={...settings,animate:true,windSpeedMps:50,timeScale:10};
+  configureWeather(moving);const release=retainWeather();
+  try {
+    vi.advanceTimersByTime(1);const first=FakeWorker.all[0];expect(weatherStatusSnapshot()).toMatchObject({available:false,pending:true});
+    first.complete();expect(weatherStatusSnapshot()).toMatchObject({available:true,pending:false});
+    vi.advanceTimersByTime(750);expect(first.requests).toHaveLength(2);expect(weatherStatusSnapshot()).toMatchObject({available:true,pending:false});
+    configureWeather({...weatherForSave(moving),animate:false});
+    expect(first.terminated).toBe(true);vi.advanceTimersByTime(3000);expect(first.requests).toHaveLength(2);expect(FakeWorker.all).toHaveLength(1);
+    configureWeather({...weatherForSave(moving),coverage:0});vi.advanceTimersByTime(41);const clear=FakeWorker.all[1];clear.complete();
+    expect(clear.terminated).toBe(true);vi.advanceTimersByTime(5000);expect(clear.requests).toHaveLength(1);
+    configureWeather({...weatherForSave(moving),coverage:90,animate:false});vi.advanceTimersByTime(41);const failed=FakeWorker.all[2];failed.onerror?.({message:"test transient fault"});
+    expect(weatherStatusSnapshot()).toEqual({available:true,pending:false,error:"test transient fault"});
+  } finally {release();configureWeather(defaultWeather);}
 });

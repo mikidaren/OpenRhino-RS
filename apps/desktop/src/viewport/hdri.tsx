@@ -29,7 +29,7 @@ const useSky=()=>useSyncExternalStore(subscribe,snapshot,snapshot);
 
 export function restoreEnvironment({sky,visible,weather}:SkyEnvironment){
   const next=validWeather(weather)??defaultWeather;
-  update({sky,visible,failed:false,weather:next});configureWeather(next);
+  update({sky,visible,failed:false,weather:next});configureWeather(next,true);
 }
 export function setHdri({sky,visible}:Pick<SkyEnvironment,"sky"|"visible">){update({sky,visible,failed:false});}
 export const useWeatherSettings=()=>useSky().weather;

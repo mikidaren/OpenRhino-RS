@@ -20,6 +20,8 @@ interface GPU {
   patch_upload?(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, placements: Float32Array, dirty: Uint32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array, assetBase: number): void;
   set_shadow_resolution?(requested: number): number;
+  set_shadows_enabled?(enabled:boolean):void;
+  sky_environment?(w:number,h:number,data:Uint8Array):void;
   draw(w: number, h: number, params: Float32Array, moving: boolean, style: number, metres: number): void;
   free(): void;
 }
@@ -71,6 +73,7 @@ export type Shot = {
   ev: number;
   altitude: number;
   azimuth: number;
+  shadowsEnabled?:boolean;
   aperture: number;
   focus: number;
 };
@@ -159,6 +162,14 @@ export class Studio {
   ev = -0.5;
   altitude = 37;
   azimuth = -45;
+  private solarShadows=true;
+  get shadowsEnabled(){return this.solarShadows;}
+  set shadowsEnabled(enabled:boolean|undefined){
+    const next=enabled??true;
+    if(next===this.solarShadows)return;
+    if(!this.gpu.set_shadows_enabled){if(!next)this.error("Renderer does not support disabling solar shadows; reload the updated renderer.");return;}
+    this.gpu.set_shadows_enabled(next);this.solarShadows=next;this.dirty=true;
+  }
   mm = 35;
   lastMotion = 0;
   raf = 0;
@@ -356,12 +367,18 @@ export class Studio {
     }
     this.uploadEnvironment();
   }
+  private environmentUploaded=false;
   private uploadEnvironment() {
     const { stride, sky } = this.environment;
     this.gpu.environment(stride, sky.length / (4 * stride), sky, this.renderAtlas, this.atlas.length / finishBytes);
+    this.environmentUploaded=true;
     this.dirty = true;
   }
+  private lastSkyMap?:T.DataTexture;
+  private hasSkyMap=false;
   sky(map?: T.DataTexture) {
+    if(this.hasSkyMap&&map===this.lastSkyMap)return;
+    this.lastSkyMap=map;this.hasSkyMap=true;
     if (map) {
       const { width, height, data } = map.image;
       const bytes = new Uint8Array(data.length);
@@ -371,7 +388,11 @@ export class Studio {
     } else {
       this.environment = { stride: 1, sky: new Uint8Array([78, 87, 98, 255]) };
     }
-    if (!this.waitingForTextures) this.uploadEnvironment();
+    if (!this.waitingForTextures) {
+      const {stride,sky}=this.environment;
+      if(this.environmentUploaded&&this.gpu.sky_environment){this.gpu.sky_environment(stride,sky.length/(4*stride),sky);this.dirty=true;}
+      else this.uploadEnvironment();
+    }
   }
   fit() {
     this.transition = undefined;
@@ -400,6 +421,7 @@ export class Studio {
       ev: this.transition?.lens?.ev ?? this.ev,
       altitude: this.altitude,
       azimuth: this.azimuth,
+      shadowsEnabled:this.shadowsEnabled,
       aperture: this.aperture,
       focus: this.focus,
     };
@@ -534,8 +556,10 @@ export class Studio {
     const count = exportWidth ? samples : moving ? 1 : samples;
     const end = exportWidth ? count : this.sample + 1;
     const projection = cropped(this.current,aspect,ratio);
-    const shadowSize = this.gpu.set_shadow_resolution?.(shadowResolution(w, h, moving && !exportWidth)) ?? 2048;
-    fitShadow(light, projection, this.scene.shadowBounds, r, shadowSize);
+    if(this.shadowsEnabled){
+      const shadowSize = this.gpu.set_shadow_resolution?.(shadowResolution(w, h, moving && !exportWidth)) ?? 2048;
+      fitShadow(light, projection, this.scene.shadowBounds, r, shadowSize);
+    }
     for (; this.sample < end; this.sample++) {
       const cam = sampleCamera(
         projection as T.PerspectiveCamera | T.OrthographicCamera,
@@ -646,6 +670,7 @@ export class Studio {
       height,
       edges: this.stroke && { stroke: this.stroke, mask: this.guideMask(), segments: this.scene.segments() },
       grading: this.grading,
+      shadowsEnabled:this.shadowsEnabled,
       fixtures: this.fixtures,
       // Exports may outlive a later live-sync edit of the resident buffer.
       vertices: this.vertices.slice(),

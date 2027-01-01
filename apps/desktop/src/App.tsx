@@ -5731,7 +5731,7 @@ export default function App() {
           </div>
         )}
 
-        {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} scenes={{...scenes,visibility:bimVisibility}} camera={renderCamera} menuCommand={renderMenuCmd}
+        {inRender&&<StudioPane host={blueprintPaneRef} assetContext={assetContext} zh={lang==="zh-CN"} split={layoutMode==="split"} viewportSun={rhinoOptions.render} scenes={{...scenes,visibility:bimVisibility}} camera={renderCamera} menuCommand={renderMenuCmd}
           layout={chooseWorkspaceLayoutButton} view={bim.sections.render} api={nativeMaterials} meshes={bim.sections.withCaps(result?.exactBlueprint?sceneMeshes:allMeshesRender)} hidden={viewportHiddenIds}/>}
         {!inRender&&layoutMode !== "viewport" && (
           <section

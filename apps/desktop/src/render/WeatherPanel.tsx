@@ -15,8 +15,8 @@ export function WeatherControls({zh,mode}:{zh:boolean;mode:WeatherPanelMode}) {
   const presetLabels={clear:t("晴空","Clear"),scattered:t("疏散积云","Scattered"),broken:t("多云","Broken clouds"),overcast:t("阴天层云","Overcast"),cirrus:t("高空卷云","High cirrus")};
   return <div className="weather-fields" data-weather-mode={mode}>
     <label className="weather-check"><input type="checkbox" checked={w.enabled} onChange={e=>changeWeather({enabled:e.target.checked})}/>{t("启用程序天空与云","Enable procedural sky & clouds")}</label>
-    {w.enabled&&status.pending&&<p role="status">{t("正在生成天空…","Updating sky…")}</p>}
-    {w.enabled&&status.error&&<p role="alert">{t("程序天空生成失败，保留 HDRI。","Procedural sky failed; HDRI retained.")} {status.error}</p>}
+    {w.enabled&&!status.available&&status.pending&&<p role="status">{t("正在生成天空…","Updating sky…")}</p>}
+    {w.enabled&&status.error&&<p role="alert">{status.available?t("天空更新失败，保留上一帧。","Sky update failed; previous sky retained."):t("程序化天空失败，保留 HDRI。","Procedural sky failed; HDRI retained.")} {status.error}</p>}
     {mode==="clouds"?<>
       <div className="weather-presets" aria-label={t("云预设","Cloud presets")}>{Object.entries(cloudPresets).map(([id,preset])=><button type="button" key={id} onClick={()=>changeWeather({...preset,enabled:true})}>{presetLabels[id as keyof typeof presetLabels]}</button>)}</div>
       <label className="weather-select">{t("云类型","Cloud type")}<select aria-label={t("云类型","Cloud type")} value={w.shape} onChange={e=>changeWeather({shape:e.target.value as WeatherSettings["shape"]})}><option value="cumulus">{t("积云","Cumulus")}</option><option value="stratus">{t("层云","Stratus")}</option><option value="cirrus">{t("卷云","Cirrus")}</option></select></label>
