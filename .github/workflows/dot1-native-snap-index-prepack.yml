@@ -1,23 +1,21 @@
-name: DOT1 native snap index isolated generic browser fallback
+name: DOT1 native snap index isolated exact merge tree
 on:
   push:
     branches: [test/dot1-native-snap-index-prepack-20270101]
     paths: ['.github/workflows/dot1-native-snap-index-prepack.yml']
-
 permissions:
   contents: read
-  actions: read
-
 jobs:
-  browser:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 'f0d8454d39f8471a3d03a95e1b1704a40589834f'
+          fetch-depth: 0
           persist-credentials: false
-      - name: Verify exact source and isolated workflow identity
+      - name: Exact main and candidate merge tree
         shell: bash
         run: |
           set -euo pipefail
@@ -27,198 +25,29 @@ jobs:
           test "$(git show -s --format='%an <%ae>' FETCH_HEAD)" = 'mikidaren <101031404+mikidaren@users.noreply.github.com>'
           test "$(git show -s --format='%cn <%ce>' FETCH_HEAD)" = 'mikidaren <101031404+mikidaren@users.noreply.github.com>'
           test "$(git diff-tree --no-commit-id --name-only -r FETCH_HEAD)" = '.github/workflows/dot1-native-snap-index-prepack.yml'
-          mkdir -p "$RUNNER_TEMP/evidence"
-      - uses: actions/download-artifact@v4
-        with:
-          name: github-pages
-          run-id: 53138535980
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/official
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-snap-index-exact-f0d8454d
-          run-id: 53140817560
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/candidate
-      - name: Verify exact candidate and same-base native artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(cat "$RUNNER_TEMP/candidate/candidate-head.txt")" = f0d8454d39f8471a3d03a95e1b1704a40589834f
-          test "$(cat "$RUNNER_TEMP/candidate/candidate-tree.txt")" = 8c443ed716b9f72f37d3ff3f3fe6d709f14ed7b0
-          (cd "$RUNNER_TEMP/candidate/apps/desktop" && sha256sum --check ../../candidate-sha256.txt) | tee "$RUNNER_TEMP/evidence/candidate-manifest.log"
-          test "$(wc -l < "$RUNNER_TEMP/evidence/candidate-manifest.log")" = 238
-          mkdir -p "$RUNNER_TEMP/official-dist"
-          tar -xf "$RUNNER_TEMP/official/artifact.tar" -C "$RUNNER_TEMP/official-dist"
-          find "$RUNNER_TEMP/official-dist" "$RUNNER_TEMP/candidate/apps/desktop/dist" -name '*.wasm' -type f -exec sha256sum {} + | tee "$RUNNER_TEMP/evidence/wasm-manifest.log"
-          test "$(find "$RUNNER_TEMP/official-dist" -name 'prism_bg-*.wasm' -exec sha256sum {} + | cut -d' ' -f1)" = 3cd3b89a7487bbba25422baf81cd5dbf101a2b1483b5bd681440cd14a534e8ef
-          test "$(find "$RUNNER_TEMP/candidate/apps/desktop/dist" -name 'prism_bg-*.wasm' -exec sha256sum {} + | cut -d' ' -f1)" = 3cd3b89a7487bbba25422baf81cd5dbf101a2b1483b5bd681440cd14a534e8ef
-          test "$(sha256sum "$RUNNER_TEMP/official-dist/tomo-render/tomo_render_bg.wasm" | cut -d' ' -f1)" = 98d4aa213b7795459e5838d3acf774051e1f23c6334a5f3726d12d2af1aab8e8
-          test "$(sha256sum "$RUNNER_TEMP/candidate/apps/desktop/dist/tomo-render/tomo_render_bg.wasm" | cut -d' ' -f1)" = 98d4aa213b7795459e5838d3acf774051e1f23c6334a5f3726d12d2af1aab8e8
-          cp "$RUNNER_TEMP/candidate/candidate-head.txt" "$RUNNER_TEMP/candidate/candidate-tree.txt" "$RUNNER_TEMP/evidence/"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install official Playwright Chromium
-        run: |
-          python -m pip install playwright
-          python -m playwright install --with-deps chromium
-          python -m pip show playwright > "$RUNNER_TEMP/evidence/playwright-version.txt"
-      - name: Real synthetic native snap A/B
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/generic-native-snap.py" <<'PY'
-          import argparse,hashlib,json,re,threading
-          from pathlib import Path
-          from urllib.parse import urlsplit
-          from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
-          from playwright.sync_api import expect,sync_playwright
-          OBS=r"""
-          (()=>{
-          const Worker0=window.Worker;window.results=[];window.writes=[];
-          window.Worker=class extends Worker0{constructor(url,opts){super(url,opts);
-           if(String(url).includes('evaluation.worker'))this.addEventListener('message',e=>{if(e.data?.result)results.push(e.data.result)});
-           if(String(url).includes('kernelSessionV2.worker')){const post=this.postMessage.bind(this);this.postMessage=(m,...a)=>{if(typeof m?.input==='string'){const q=JSON.parse(m.input);if(['execute','bake_blueprint_exact','undo','redo'].includes(q.op))writes.push(q)}return post(m,...a)}}
-          }};
-          const tuple=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite),pid=id=>typeof id==='string'&&id.startsWith('gh-preview::');
-          const rec=a=>Array.isArray(a)&&a.length&&a.some(r=>pid(r.id)&&r.object?.isMesh&&r.object.geometry);
-          const snap=a=>Array.isArray(a)&&a.length&&tuple(a[0]?.point)&&typeof a[0]?.kind==='string'&&a.slice(0,32).every(x=>tuple(x.point)&&typeof x.kind==='string');
-          function refs(f){const out=[];for(let h=f?.memoizedState;h&&typeof h==='object'&&'memoizedState'in h;h=h.next){const r=h.memoizedState;
-          if(r&&typeof r==='object'&&Object.hasOwn(r,'current'))out.push(r);
-          if(r&&typeof r==='object'&&r.recordsRef&&r.panesRef&&r.modelRef&&r.sceneRef)for(const c of Object.values(r))if(c&&typeof c==='object'&&Object.hasOwn(c,'current'))out.push(c)}return [...new Set(out)]}
-          function find(){const el=document.querySelector('.pane--viewport .viewport3d');if(!el)throw Error('viewport missing');const key=Object.keys(el).find(k=>k.startsWith('__reactFiber$'));if(!key)throw Error('fiber missing');
-          for(let f=el[key];f;f=f.return)for(const a of [f,f.alternate]){if(!a)continue;const rr=refs(a),rs=rr.filter(r=>rec(r.current)),ss=rr.filter(r=>snap(r.current));if(rs.length!==1||ss.length!==1)continue;
-          const maps=rr.filter(r=>r.current instanceof Map&&r.current.size&&[...r.current.entries()].some(([id,v])=>pid(id)&&v?.id===id&&Array.isArray(v.positions)));if(maps.length!==1)throw Error('mesh map ambiguous');
-          const count=rs[0].current.filter(r=>pid(r.id)).length,map=maps[0].current,ps=[a.memoizedProps?.result,a.alternate?.memoizedProps?.result].filter(r=>r?.exactBlueprint?.complete&&r.meshes?.length===count&&r.meshes.every(m=>map.get(m.id)===m));
-          const distinct=[...new Set(ps)];if(distinct.length!==1)throw Error('host result ambiguous');
-          const panes=rr.find(r=>r.current instanceof Map&&r.current.size&&[...r.current.values()].every(x=>x?.camera?.isCamera));
-          return {rr,records:rs[0].current,snapRows:ss[0].current,result:distinct[0],panes}}
-          throw Error('viewport refs unavailable')}
-          function project(p){const x=find(),pane=x.panes?.current.get('perspective');if(!pane)throw Error('perspective missing');const q=pane.target.clone().set(...p).project(pane.camera),r=document.querySelector('.pane--viewport .viewport3d canvas').getBoundingClientRect();return {x:r.left+(q.x+1)*r.width/2,y:r.top+(1-q.y)*r.height/2,z:q.z,left:r.left,right:r.right,top:r.top,bottom:r.bottom}}
-          function hover(){const h=find().rr.map(r=>r.current).filter(o=>o&&tuple(o.point)&&typeof o.clientX==='number'&&typeof o.clientY==='number'&&typeof o.pane==='string'&&'snap'in o&&'stepIndex'in o);if(h.length!==1)throw Error('hover missing');return h[0]}
-          const sha=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x)))),v=>v.toString(16).padStart(2,'0')).join('');
-          window.qa={find,project,hover,sha};
-          })();
-          """
-          INDEX="""async()=>{
-          const rows=qa.find().snapRows,idx=window.exactBuilder(rows),q=[idx.root],ids=new Map([[idx.root,0]]);
-          for(let i=0;i<q.length;i++)for(const c of q[i].children??[]){ids.set(c,q.length);q.push(c)}
-          const bounds=new Float64Array(q.length*6),links=new Uint32Array(q.length*4);
-          for(let i=0;i<q.length;i++){const n=q[i],b=i*6,k=i*4,kids=n.children;bounds.set(n.min,b);bounds.set(n.max,b+3);links[k]=n.from;links[k+1]=n.to;links[k+2]=kids?ids.get(kids[0]):0xffffffff;links[k+3]=kids?ids.get(kids[1]):0xffffffff}
-          const all=new Uint8Array(bounds.byteLength+links.byteLength+idx.order.byteLength);all.set(new Uint8Array(bounds.buffer));all.set(new Uint8Array(links.buffer),bounds.byteLength);all.set(new Uint8Array(idx.order.buffer),bounds.byteLength+links.byteLength);
-          const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',all)),v=>v.toString(16).padStart(2,'0')).join('');
-          return {sha,nodes:q.length,bounds:Array.from(bounds),links:Array.from(links),order:Array.from(idx.order)};
-          }"""
-          def server(dist):
-           root=Path(dist).resolve()
-           class H(SimpleHTTPRequestHandler):
-            def __init__(self,*a,**kw):super().__init__(*a,directory=str(root),**kw)
-            def translate_path(self,p):
-             p=urlsplit(p).path
-             for prefix in ('/TOMO3D/','/OpenRhino-RS/'):
-              if p.startswith(prefix):p=p[len(prefix)-1:];break
-             return super().translate_path(p)
-            extensions_map={**SimpleHTTPRequestHandler.extensions_map,'.js':'text/javascript','.wasm':'application/wasm'}
-            def end_headers(self):
-             self.send_header('Cross-Origin-Opener-Policy','same-origin');self.send_header('Cross-Origin-Embedder-Policy','require-corp');super().end_headers()
-            def log_message(self,*a):pass
-           s=ThreadingHTTPServer(('127.0.0.1',0),H);threading.Thread(target=s.serve_forever,daemon=True).start();return s
-          def graph():
-           f=lambda v:{"kind":"Float","value":v}
-           p=lambda x,y,z:{"kind":"Vec3","value":{"x":x,"y":y,"z":z}}
-           nodes=[]
-           for j in range(10):
-            for i in range(10):
-             nodes.append({"id":f"box-{j}-{i}","kind":"solid.box","position":[i*250,j*170],"preview":True,"params":{"width":f(1.75),"depth":f(1.5),"height":f(2.25+.25*(i%3)),"center":p((i-4.5)*3.25+.125,(j-4.5)*3.25+.25,.125*(j%3))}})
-           return {"version":"1.0","name":"Generic 100 native snap boxes","description":"Synthetic acceptance fixture only","nodes":nodes,"wires":[]}
-          def extract(dist):
-           p=list(Path(dist).glob('assets/Viewport3D-*.js'));assert len(p)==1,p
-           s=p[0].read_text();matches=list(re.finditer(r'Uint32Array\.from\([A-Za-z_$][\w$]*\.keys\(\)\)',s));assert len(matches)==1
-           start=s.rfind('function ',0,matches[0].start());m=re.match(r'function ([A-Za-z_$][\w$]*)\([^()]*\)\{',s[start:]);assert m
-           opening=start+m.end()-1;depth=0
-           for i in range(opening,len(s)):
-            if s[i]=='{':depth+=1
-            elif s[i]=='}':
-             depth-=1
-             if depth==0:break
-           body=s[start:i+1]
-           assert 'Math.min' in body and '.subarray(' in body and 'root:' in body
-           leaf=re.search(r'if\([^)]*<=([A-Za-z_$][\w$]*|32)\)return ',body);assert leaf
-           lv=leaf.group(1);decl='' if lv=='32' else f'const {lv}=32;'
-           if decl:assert re.search(r'(?:const |,)'+re.escape(lv)+r'=32(?:[,;])',s[max(0,start-350):start])
-           fnsha=hashlib.sha256(body.encode()).hexdigest();assert fnsha in ('2f5ae696a9aa39f89641cd536204ce678e0ebd7366b453cfae3c3f19bc2d4176','f01e27845a7ffe6804c474b94f597e39f2acbe67e7f7c2af0b5899083270b98f'),fnsha
-           return {'body':body,'name':m.group(1),'leaf':decl,'asset':p[0].name,'assetSHA':hashlib.sha256(p[0].read_bytes()).hexdigest(),'functionSHA':fnsha,'prepack':'Float64Array' in body}
-          def issue(page,c):
-           bar=page.locator('.command-bar__input');bar.fill(c);bar.press('Enter')
-          def auto_off(page):
-           a=page.locator('.bp-toolbar').get_by_role('switch',name='自动求值',exact=True);expect(a).to_be_visible()
-           if a.get_attribute('aria-checked')=='true':a.click()
-           expect(a).to_have_attribute('aria-checked','false')
-          def hover(page,known=None):
-           if known is None:
-            targets=page.evaluate("""()=>{const rows=qa.find().snapRows,out=[];for(let i=0;i<rows.length&&out.length<24;i+=7){const row=rows[i];if(row.kind!=='End')continue;const p=qa.project(row.point);if(p.z< -1||p.z>1||p.x<p.left+30||p.x>p.right-30||p.y<p.top+30||p.y>p.bottom-30)continue;if(out.every(v=>Math.hypot(v.x-p.x,v.y-p.y)>20))out.push({index:i,point:row.point,kind:row.kind,x:p.x,y:p.y})}return out}""")
-           else:
-            targets=page.evaluate("""known=>known.map(t=>{const r=qa.find().snapRows[t.index],p=qa.project(r.point);if(JSON.stringify(r.point)!==JSON.stringify(t.point)||r.kind!==t.kind)throw Error('known point changed');return {...t,x:p.x,y:p.y}})""",known)
-           assert targets,'no actual visible snap candidates';issue(page,'Line');hits=[];attempts=[]
-           try:
-            for p in targets:
-             page.mouse.move(p['x'],p['y'],steps=2)
-             try:
-              page.wait_for_function("""p=>{try{const h=qa.hover();return Math.abs(h.clientX-p.x)<3&&Math.abs(h.clientY-p.y)<3&&!!h.snap}catch{return false}}""",arg=p,timeout=3500)
-              h=page.evaluate('()=>{const r=qa.hover();return {point:r.point,snap:r.snap,clientX:r.clientX,clientY:r.clientY,pane:r.pane,stepIndex:r.stepIndex}}')
-              ok=h['point']==p['point']==h['snap']['point'] and h['snap']['kind']=='End'
-              attempts.append({'aim':p,'hover':h,'exact':ok})
-              if ok:hits.append({'aim':p,'hover':h})
-             except Exception as e:attempts.append({'aim':p,'error':str(e).splitlines()[0]})
-             if len(hits)==4:break
-           finally:page.keyboard.press('Escape')
-           assert len(hits)==4,attempts
-           return hits,attempts
-          def actual(browser,label,dist,out,known=None):
-           srv=server(dist);page=browser.new_page(locale='zh-CN',viewport={'width':1280,'height':900});page.set_default_timeout(120000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)));page.add_init_script(OBS)
-           try:
-            idx=extract(dist);page.goto(f'http://127.0.0.1:{srv.server_port}/',wait_until='domcontentloaded')
-            if not page.locator('.bp-root').is_visible():issue(page,'Grasshopper')
-            auto_off(page);page.get_by_label('Open TOMO3D project').set_input_files({'name':'generic-snap-grid.orbp','mimeType':'application/json','buffer':json.dumps(graph()).encode()})
-            expect(page.locator('.command-bar__log-text').filter(has_text='generic-snap-grid.orbp').last).to_be_visible();auto_off(page)
-            b=page.get_by_role('button',name='实时 3D 预览',exact=True)
-            if b.get_attribute('aria-pressed')!='true':b.click()
-            page.locator('.bp-btn--compile').click()
-            page.wait_for_function("()=>results.some(r=>r.exactBlueprint?.complete&&r.meshes?.length===100)",timeout=120000)
-            page.wait_for_function("()=>{try{const x=qa.find();return x.result.meshes.length===100&&x.records.filter(r=>r.id.startsWith('gh-preview::')).length===100&&x.snapRows.length>128}catch{return false}}",timeout=120000)
-            native=page.evaluate("""async()=>{const x=qa.find(),r=results.find(r=>r.exactBlueprint?.complete&&r.meshes?.length===100);if(r.diagnostics?.length)throw Error('native diagnostics');if(await qa.sha(r.meshes)!==await qa.sha(x.result.meshes))throw Error('host/native mismatch');const rows=x.snapRows.map(p=>({point:[...p.point],kind:p.kind,...(p.nativeTopology===true?{nativeTopology:true}:{})}));return {meshCount:r.meshes.length,meshSHA:await qa.sha(r.meshes),meshes:r.meshes,snapCount:rows.length,snapSHA:await qa.sha(rows),snapRows:rows}}""")
-            page.evaluate("({body,name,leaf})=>{window.exactBuilder=(new Function(leaf+body+';return '+name))();}",idx)
-            packed=page.evaluate(INDEX);(out/f'{label}-native.json').write_text(json.dumps(native));(out/f'{label}-packed.json').write_text(json.dumps(packed))
-            hits,attempts=hover(page,known);writes=page.evaluate('writes');assert not errors and not writes,(errors,writes)
-            expect(page.locator('.rhino-status-bar__selection-total')).to_contain_text(re.compile(r'0\s*个对象'))
-            receipt={'label':label,'meshCount':native['meshCount'],'meshSHA':native['meshSHA'],'snapCount':native['snapCount'],'snapSHA':native['snapSHA'],'packedSHA':packed['sha'],'treeNodes':packed['nodes'],'builder':{k:v for k,v in idx.items() if k!='body'},'trustedHovers':hits,'attempts':attempts,'nativeWrites':writes,'pageErrors':errors}
-            (out/f'{label}-receipt.json').write_text(json.dumps(receipt,indent=2));print(label,native['meshCount'],native['snapCount'],native['snapSHA'],packed['sha'],'4 trusted End hovers',flush=True)
-            try:page.locator('.pane--viewport .viewport3d canvas').first.screenshot(path=str(out/f'{label}-viewport.png'),timeout=15000)
-            except Exception as e:print('Optional screenshot failed',str(e).splitlines()[0],flush=True)
-            return receipt,packed
-           finally:page.close();srv.shutdown();srv.server_close()
-          if __name__=='__main__':
-           p=argparse.ArgumentParser();p.add_argument('official');p.add_argument('candidate');p.add_argument('out');a=p.parse_args();out=Path(a.out);out.mkdir(parents=True,exist_ok=True);(out/'generic-snap-grid.orbp').write_text(json.dumps(graph(),indent=2));expect.set_options(timeout=120000)
-           with sync_playwright() as pw:
-            b=pw.chromium.launch(headless=True,args=['--no-sandbox','--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
-            try:
-             old,oi=actual(b,'official',a.official,out);new,ni=actual(b,'candidate',a.candidate,out,[h['aim'] for h in old['trustedHovers']])
-             for k in ('meshCount','meshSHA','snapCount','snapSHA','packedSHA','treeNodes'):assert old[k]==new[k],k
-             assert oi==ni and not old['builder']['prepack'] and new['builder']['prepack']
-             assert [h['hover']['point'] for h in old['trustedHovers']]==[h['hover']['point'] for h in new['trustedHovers']]
-             r={'fixture':'synthetic generic 100 native boxes, not V6','browser':b.version,'nativeMeshes':old['meshCount'],'snapCount':old['snapCount'],'meshSHA':old['meshSHA'],'orderedSnapSHA':old['snapSHA'],'packedIndexSHA':old['packedSHA'],'trustedHoversEach':4,'sameWorldWinners':True,'zeroCADWrites':True,'noPerformanceClaim':True};(out/'comparison.json').write_text(json.dumps(r,indent=2));print(json.dumps(r),flush=True)
-            finally:b.close()
-          
-          PY
-          python -m py_compile "$RUNNER_TEMP/generic-native-snap.py"
-          cp "$RUNNER_TEMP/generic-native-snap.py" "$RUNNER_TEMP/evidence/"
-          python "$RUNNER_TEMP/generic-native-snap.py" "$RUNNER_TEMP/official-dist" "$RUNNER_TEMP/candidate/apps/desktop/dist" "$RUNNER_TEMP/evidence" 2>&1 | tee "$RUNNER_TEMP/evidence/browser.log"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-snap-index-generic-browser-f0d8454d
-          retention-days: 3
-          include-hidden-files: true
-          if-no-files-found: error
-          path: ${{ runner.temp }}/evidence
+          git fetch --no-tags origin main
+          test "$(git rev-parse FETCH_HEAD)" = c06f35cbffca0a72d7a0a25250c570fb3c0c0167
+          test "$(git merge-base HEAD FETCH_HEAD)" = 587179cd90a976262fa6650adb7beb65f255af8a
+          echo "candidate=$(git rev-parse HEAD)"
+          echo "candidate_tree=$(git rev-parse HEAD^{tree})"
+          echo "main_parent=$(git rev-parse FETCH_HEAD)"
+          echo "common_base=$(git merge-base HEAD FETCH_HEAD)"
+          expected=$(printf '%s\n' apps/desktop/src/viewport/snapPointIndex.ts apps/desktop/src/viewport/snapPointIndexPrepack.test.ts)
+          actual=$(git diff --name-only 587179cd90a976262fa6650adb7beb65f255af8a HEAD | sort)
+          test "$actual" = "$expected"
+          intersection=$(comm -12 <(git diff --name-only 587179cd90a976262fa6650adb7beb65f255af8a HEAD | sort) <(git diff --name-only 587179cd90a976262fa6650adb7beb65f255af8a FETCH_HEAD | sort))
+          test -z "$intersection"
+          echo "intersection=empty"
+          merged=$(git merge-tree --write-tree FETCH_HEAD HEAD)
+          echo "actual_merge_tree=$merged"
+          for p in apps/desktop/src/viewport/snapPointIndex.ts apps/desktop/src/viewport/snapPointIndexPrepack.test.ts; do
+            original=$(git rev-parse "HEAD:$p")
+            retained=$(git rev-parse "$merged:$p")
+            test "$original" = "$retained"
+            case "$p" in
+              *Prepack.test.ts) test "$original" = d123ceab4f1d332efbe3dd58b1e6730155ea6b54 ;;
+              *) test "$original" = 233872041a300a2858701211198d0b4648209bcb ;;
+            esac
+            echo "candidate_blob=$original merged_blob=$retained path=$p"
+          done
+          echo 'EXACT_MERGE_TREE_PASS'
