@@ -1,5 +1,9 @@
-//! Endpoint-local geometric G2 for regular clamped open rational curves.
+//! Endpoint-local geometric G2 for clamped open rational curves.
 use super::*;
+
+#[path = "extra_curve_match_stationary.rs"]
+mod stationary;
+use stationary::{stationary_jet, Stationary};
 
 pub(super) fn clamped_open(c: &NurbsCurve) -> bool {
     let (lo, hi) = c.domain();
@@ -86,42 +90,24 @@ impl End {
             return Self::represented(first,self.difference(c,2),self.factor(c))
                 .ok_or_else(||invalid("match_curve","target curvature is not representable"));
         }
-        // A stationary parameter is not a cusp when the complete local
-        // positive support is exactly on one ray. Its geometric jet is
-        // the first nonzero direction and zero normal curvature.
-        let poles=(1..=c.degree).map(|i|self.difference(c,i)).collect::<Vec<_>>();
-        if let Some((handle,t))=poles.iter().copied().find_map(|v|direction(v).map(|t|(v,t))) {
-            // Exact binary64 collinearity at ordinary coordinate scales is
-            // important here: arbitrarily small real transverse terms may
-            // still make a parameter-stationary curve's curvature unbounded.
-            let determinant_zero=|a:f64,b:f64,c:f64,d:f64|{
-                let x=a*b;
-                let y=c*d;
-                x.is_finite()&&x==y&&
-                    (x.is_normal()||(a==0.||b==0.)&&(c==0.||d==0.))&&
-                    a.mul_add(b,-x)==c.mul_add(d,-y)
-            };
-            if poles.iter().all(|&v| v==Vec3::zero()||
-                t.dot(v)>0. &&
-                determinant_zero(handle.x,v.y,handle.y,v.x)&&
-                determinant_zero(handle.y,v.z,handle.z,v.y)&&
-                determinant_zero(handle.z,v.x,handle.x,v.z)
-            ){
-                return Ok(Jet{handle:handle*(1./3.),tangent:t,curvature:Vec3::zero()});
+        match stationary_jet(c, self.at_end) {
+            Stationary::Finite { tangent, curvature } => {
+                // The vanishing parameter speed is not a geometric G2
+                // constraint. Use an actual local pole scale as a preferred
+                // handle, then solve on the represented coordinate grid.
+                let scale = (2..=c.degree)
+                    .map(|i| length(self.difference(c, i)))
+                    .find(|&h| h > 0. && h.is_finite())
+                    .unwrap_or(0.);
+                Ok(Jet { handle: tangent * (scale / 3.), tangent, curvature })
             }
+            Stationary::Divergent { .. } =>
+                Err(invalid("match_curve", "target cusp has no finite geometric curvature")),
+            Stationary::Constant =>
+                Err(invalid("match_curve", "target endpoint span is constant and has no one-sided tangent")),
+            Stationary::Unrepresentable =>
+                Err(invalid("match_curve", "target stationary geometric curvature is not representable")),
         }
-        // Explicit semicuspidal branch: first nonzero power is t² and
-        // the cubic coefficient has a transverse component. Geometric
-        // curvature diverges; a higher-order stationary jet is not
-        // automatically diagnosed as a cusp.
-        if c.degree>=3 && poles[0]==Vec3::zero() {
-            if let (Some(t),Some(d3))=(direction(poles[1]),direction(poles[2])) {
-                if angle(d3,t)>32.*f64::EPSILON {
-                    return Err(invalid("match_curve","target cusp has no finite geometric curvature"));
-                }
-            }
-        }
-        Err(invalid("match_curve","cannot recover this stationary target endpoint's geometric curvature"))
     }
 
     fn replace(self,c:&mut NurbsCurve,point:Vec3,jet:Jet)->Result<(),BrepV2Error>{
@@ -235,8 +221,15 @@ pub(super) fn matched(mut a: NurbsCurve, mut b: NurbsCurve, average: bool)
     let opposite=|j:Jet|Jet{handle:-j.handle,tangent:-j.tangent,..j};
     ea.replace(&mut a,meet,opposite(target))?;
     let b=if average {
-        b=independent_jet_handles(b)?;
-        eb.replace(&mut b,meet,target)?;
+        // At an already shared point the curved stationary target has
+        // the desired intrinsic jet. Preserve its original locus and
+        // parameterization rather than making its speed nonzero.
+        if meet != endpoints_b[best.2] || eb.difference(&b, 1) != Vec3::zero()
+            || target.curvature == Vec3::zero()
+        {
+            b=independent_jet_handles(b)?;
+            eb.replace(&mut b,meet,target)?;
+        }
         let joined=opposite(eb.read(&b)?);
         // Test the resulting pair, not two tolerances independently. If
         // moving B changed its representable jet, derive A from that
@@ -438,6 +431,106 @@ mod tests {
         assert_eq!(a1.domain(),a.domain());
         for u in [0.,0.25,0.5,1.,1.25,1.75,2.] {
             assert!(a1.evaluate(u).distance(a.evaluate(u))<1e-13);
+        }
+    }
+}
+
+#[cfg(test)]
+mod stationary_integration {
+    use super::*;
+
+    fn profile(p: usize, knots: Vec<f64>, controls: &[(f64, f64, f64)]) -> NurbsCurve {
+        NurbsCurve::new(p, knots, controls.iter().map(|&(x, y, w)|
+            ControlPoint::new(Vec3::new(x, y, 0.), w)).collect(), false).unwrap()
+    }
+
+    fn source(end_x: f64) -> NurbsCurve {
+        profile(3, [vec![0.; 4], vec![1.; 4]].concat(),
+            &[(-12., 1., 1.), (-8., 2., 1.), (end_x-1., 0., 1.), (end_x, 0., 1.)])
+    }
+
+    fn solve(a: &NurbsCurve, b: &NurbsCurve, average: bool)
+        -> Result<(Curve3D, Option<Curve3D>), BrepV2Error>
+    {
+        match_curve(&Curve3D::NurbsCurve { curve: a.clone() },
+            &Curve3D::NurbsCurve { curve: b.clone() }, 2, average)
+    }
+
+    fn unpack(c: Curve3D) -> NurbsCurve {
+        let Curve3D::NurbsCurve { curve } = c else { panic!("expected exact NURBS"); };
+        curve
+    }
+
+    fn assert_a(a: &NurbsCurve, fitted: &NurbsCurve, joint_x: f64, end: bool, k_y: f64) {
+        let u = if end { fitted.domain().1 } else { fitted.domain().0 };
+        let p = fitted.evaluate(u);
+        let d = fitted.derivative(u);
+        let v = d * (if end { -1. } else { 1. });
+        let accel = fitted.second_derivative(u);
+        let k = (accel - d * (accel.dot(d) / d.dot(d))) * (1. / d.dot(d));
+        assert!(p.distance(Vec3::new(joint_x, 0., 0.)) < 1e-14, "{p:?}");
+        assert!(v.x < 0. && v.y.abs() < 1e-14, "{v:?}");
+        assert!(k.distance(Vec3::new(0., k_y, 0.)) < 1e-12, "{k:?}");
+        let far = if end { 0 } else { a.num_control_points()-1 };
+        assert_eq!(a.control_points[far], fitted.control_points[far]);
+        assert_eq!(a.knots, fitted.knots);
+    }
+
+    #[test]
+    fn stationary_match_g2_preserves_finite_weighted_and_split_target_loci_at_both_ends() {
+        let quartic = [vec![0.; 5], vec![1.; 5]].concat();
+        let plain = profile(4, quartic.clone(),
+            &[(0.,0.,1.),(0.,0.,1.),(0.5,0.,1.),(1.5,0.,1.),(3.,9.,1.)]);
+        let rational = profile(4, quartic,
+            &[(0.,0.,1.),(0.,0.,1.25),(14.,0.,1.5),(36.,0.,1.75),(63.,7938.,2.)]);
+        let split = profile(4, vec![0.,0.,0.,0.,0.,0.25,0.75,1.,1.,1.,1.,1.],
+            &[(0.,0.,1.),(0.,0.,1.),(3./32.,0.,1.),(19./32.,0.,1.),
+              (51./32.,27./16.,1.),(21./8.,27./4.,1.),(3.,9.,1.)]);
+        for expected in [plain, rational, split] {
+            for reverse_a in [false, true] {
+                let a = if reverse_a { source(0.).reverse() } else { source(0.) };
+                for b in [expected.clone(), expected.reverse()] {
+                    for average in [false, true] {
+                        let (updated, target) = solve(&a, &b, average).unwrap();
+                        assert_a(&a, &unpack(updated), 0., !reverse_a, 2.);
+                        assert_eq!(target.map(unpack), average.then(|| b.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stationary_match_g2_averages_moving_join_without_overwriting_far_poles() {
+        let a = source(-0.5);
+        let b = profile(4, [vec![0.; 5], vec![1.; 5]].concat(),
+            &[(0.,0.,1.),(0.,0.,1.),(0.5,0.,1.),(1.5,0.,1.),(3.,9.,1.)]);
+        let (a1,b1) = solve(&a, &b, true).unwrap();
+        assert_a(&a, &unpack(a1), -0.25, true, 2.);
+        let b1 = unpack(b1.unwrap());
+        assert_eq!(&b1.control_points[3..], &b.control_points[3..]);
+        assert_eq!(b1.knots, b.knots);
+        let d = b1.derivative(0.);
+        let a = b1.second_derivative(0.);
+        let k = (a - d * (a.dot(d) / d.dot(d))) * (1. / d.dot(d));
+        assert!(k.distance(Vec3::new(0., 2., 0.)) < 1e-12);
+    }
+
+    #[test]
+    fn stationary_match_g2_distinguishes_zero_curvature_from_divergent_cusp() {
+        let flat = profile(5, [vec![0.; 6], vec![1.; 6]].concat(),
+            &[(0.,0.,1.),(0.,0.,1.),(1.,0.,1.),(3.,0.,1.),(6.,0.,1.),(10.,100.,1.)]);
+        // The tiny but genuine t^3 transverse coefficient still diverges.
+        let cusp = profile(3, [vec![0.; 4], vec![1.; 4]].concat(),
+            &[(0.,0.,1.),(0.,0.,1.),(1.,0.,1.),(3.,1e-100,1.)]);
+        let a = source(0.);
+        for average in [false, true] {
+            let (updated, _) = solve(&a, &flat, average).unwrap();
+            assert_a(&a, &unpack(updated), 0., true, 0.);
+            for b in [cusp.clone(), cusp.reverse()] {
+                assert!(solve(&a, &b, average).unwrap_err().to_string()
+                    .contains("no finite geometric curvature"));
+            }
         }
     }
 }
