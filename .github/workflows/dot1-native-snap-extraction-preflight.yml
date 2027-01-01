@@ -1,0 +1,62 @@
+name: DOT1 isolated native snap extraction preflight
+on:
+  push:
+    branches:
+      - test/dot1-native-snap-extraction-preflight-20270101
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c4cab37f14aab503728fce5e287bc468b4d8e366
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/snap-extraction-proof"
+          test "$(git rev-parse HEAD)" = "c4cab37f14aab503728fce5e287bc468b4d8e366"
+          test "$(git show -s --format=%T HEAD)" = "a333765fff187cb982aaa0adaf2611c219f7301a"
+          git show -s --format='%H %T %P%n%an <%ae>%n%cn <%ce>%n%B' HEAD | tee "$RUNNER_TEMP/snap-extraction-proof/source.txt"
+          git ls-tree HEAD -- apps/desktop/src/viewport/osnap.ts apps/desktop/src/viewport/osnapExactCandidateOrder.test.ts | tee -a "$RUNNER_TEMP/snap-extraction-proof/source.txt"
+          test -z "$(git status --porcelain)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install locked desktop dependencies
+        id: install
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npm ci 2>&1 | tee "$RUNNER_TEMP/snap-extraction-proof/npm-ci.log"
+      - name: TypeScript no emit
+        if: steps.install.outcome == 'success'
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npm run typecheck 2>&1 | tee "$RUNNER_TEMP/snap-extraction-proof/typecheck.log"
+      - name: Actual snapping and pointer tests including architecture
+        if: always() && steps.install.outcome == 'success'
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          npx vitest run --pool=threads src/viewport/osnap*.test.ts src/viewport/*Snap*.test.ts src/viewport/snap*.test.ts src/viewport/*Pointer*.test.ts src/viewport/pointer*.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee "$RUNNER_TEMP/snap-extraction-proof/vitest.log"
+      - name: Upload receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-snap-extraction-exact-c4cab37f
+          path: ${{ runner.temp }}/snap-extraction-proof/
+          if-no-files-found: error
+          retention-days: 3
