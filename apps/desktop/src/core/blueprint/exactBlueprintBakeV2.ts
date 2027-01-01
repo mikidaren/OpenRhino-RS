@@ -90,9 +90,12 @@ export function resolveExactBlueprintBakeTargetV2(graph:RoutedGraph,pins:readonl
 /** Union the selected native owners, not the whole preview or its mesh IDs. */
 export function resolveExactBlueprintBakeSelectionV2(graph:RoutedGraph,pins:readonly Pin[],nodeIds:readonly string[]):Target|undefined{
   const wanted=new Set(nodeIds);
-  if(wanted.size<=1)return nodeIds.length?resolveExactBlueprintBakeTargetV2(graph,pins,nodeIds[0]):undefined;
-  const kinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
+  if(!wanted.size)return;
   const selected=pins.filter(p=>wanted.has(p.node));
+  // A selected producer owns all of its published ports, even when it is the
+  // only selected node. Keep single-output targeting for a single port/sink.
+  if(wanted.size===1&&selected.length<=1)return resolveExactBlueprintBakeTargetV2(graph,pins,nodeIds[0]);
+  const kinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
   const direct=new Set(selected.map(p=>p.node));
   for(const node of wanted){
     if(direct.has(node))continue;
