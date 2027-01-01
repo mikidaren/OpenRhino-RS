@@ -1,5 +1,5 @@
 import {expect,it,vi} from "vitest";
-import {createExactGroupInteractionV2,exactGroupEntityIdsV2,exactGroupInspectorSummaryV2,
+import {createExactGroupInteractionV2,exactGroupEntityIdsV2,exactGroupPickSetsV2,exactGroupInspectorSummaryV2,
   prepareExactGroupEditV2,type ExactGroupGraphV2} from "./exactGroupEditV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 
@@ -74,4 +74,33 @@ it("does not let a stale group editing context cross document ownership or an Un
   expect(edit.current(frame(graph([set,parent]),1,"another document"))).toBeUndefined();
   edit.doubleClick(view,["line","body","surface"]);
   expect(edit.current(frame(graph([set]),2))).toBeUndefined();
+});
+
+
+it.each([257,1024])("groups and ungroups %i authored members without scope truncation",count=>{
+  const objects=Array.from({length:count},(_,i)=>object("doc-"+i,"body-"+i));
+  const g={...graph(),objects};const ids=objects.map(o=>o.id);const entities=objects.map(o=>o.entityId);
+  const plan=prepareExactGroupEditV2("Group",g,ids,{Name:"Large"},()=>uuid);
+  expect(plan).toMatchObject({kind:"ready",edit:{kind:"group",edit:{op:"group",members:ids}}});
+  const grouped={...g,groups:[{id:uuid,name:"Large",members:ids}]};
+  expect(exactGroupEntityIdsV2(frame(grouped),entities)).toEqual(entities);
+  expect(prepareExactGroupEditV2("Ungroup",grouped,ids)).toEqual({kind:"ready",edit:{kind:"group",edit:{op:"ungroup",id:uuid}}});
+  expect(prepareExactGroupEditV2("Group",{...g,objects:[...objects.slice(0,-1),{...objects[count-1],mode:"locked"}]},ids,{},()=>uuid)).toMatchObject({kind:"refused"});
+});
+
+
+it("deduplicates complete group pick sets without merging overlapping authorization scopes",()=>{
+  const objects=Array.from({length:10000},(_,i)=>object("doc-"+i,"body-"+i));
+  const members=objects.map(o=>o.id),entities=objects.map(o=>o.entityId);
+  const large={id:"large",name:"Large",members};
+  const g={...graph(),objects,groups:[large]};
+  expect(exactGroupPickSetsV2(frame(g),entities)).toEqual([entities]);
+  // Every distinct outermost-parent combination is still independently checked
+  // against the viewport's authenticated visible member receipts.
+  const overlapping=frame(graph([{id:"left",name:"Left",members:["a","b"]},{id:"right",name:"Right",members:["b","c"]}]));
+  expect(exactGroupPickSetsV2(overlapping,["line","body","surface","outside"])).toEqual([
+    ["line","body"],["line","body","surface"],["body","surface"],["outside"],
+  ]);
+  const nested=frame(graph([set,parent]));
+  expect(exactGroupPickSetsV2(nested,["line","body","surface","outside"],"parent")).toEqual([["line","body"],["surface"]]);
 });

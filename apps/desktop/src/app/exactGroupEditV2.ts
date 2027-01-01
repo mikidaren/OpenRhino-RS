@@ -67,7 +67,7 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export function prepareExactGroupEditV2(name:"Group"|"Ungroup",graph:ExactGroupGraphV2,selectionObjectIds:readonly string[],
     options:Record<string,string>={},mint:()=>string=()=>crypto.randomUUID()):Prepared {
   const index=groupIndex(graph), ids=new Set(selectionObjectIds);
-  if(!ids.size||ids.size!==selectionObjectIds.length||ids.size>256||
+  if(!ids.size||ids.size!==selectionObjectIds.length||
     [...ids].some(id=>!index.entityById.has(id)))return refused("Select visible whole native objects before editing group membership.");
   const requested=Object.entries(options).find(([key])=>["name","group"].includes(fold(key)))?.[1].trim();
   const completed=index.complete(ids);
@@ -114,39 +114,56 @@ export function exactWholeSelectionEntityIdsV2(snapshot:Snapshot,view:KernelRead
 
 /** Resolve root occurrences and nested group membership from the committed document
  * only. This maps IDs, not edit proofs; the renderer authenticates expanded hits. */
-export function exactGroupEntityIdsV2(view:KernelReadProjectionV2,hits:readonly string[],editingId?:string):string[] {
-  if(view.documentGraph?.status!=="ready"||!view.documentGraph.groups.length)return [...hits];
-  const index=groupIndex(view.documentGraph), scope=editingId?index.groups.get(editingId):undefined;
-  if(scope){
-    const allowed=index.leaves(scope);
-    const directChildGroups=scope.members.map(id=>index.groups.get(id)).filter((g):g is Group=>!!g);
-    const result=new Set<string>();
-    for(const hit of hits){
-      const objectId=index.idByEntity.get(hit);
-      if(!objectId||!allowed.has(objectId))continue;
-      const child=directChildGroups.find(g=>index.leaves(g).has(objectId));
-      if(child){
-        for(const member of index.leaves(child)){
-          const id=index.entityById.get(member);
-          if(id)result.add(id);
-        }
-      }else{
-        result.add(hit);
-      }
+/** Each result remains an all-or-nothing expansion of one hit's exact group scope.
+ * Equal parent-group sets share one expansion; overlapping groups with different
+ * parent sets remain independent. This avoids re-expanding a large group's
+ * thousands of leaves for every marquee hit without accepting partial groups. */
+export function exactGroupPickSetsV2(view:KernelReadProjectionV2,hits:readonly string[],editingId?:string):readonly (readonly string[])[] {
+  if(view.documentGraph?.status!=="ready"||!view.documentGraph.groups.length)return [...new Set(hits)].map(hit=>[hit]);
+  const index=groupIndex(view.documentGraph),scope=editingId?index.groups.get(editingId):undefined;
+  const result:string[][]=[],seen=new Set<string>();
+  const emit=(key:string,ids:Iterable<string>)=>{
+    if(seen.has(key))return;
+    seen.add(key);result.push([...ids]);
+  };
+  const entities=(groups:readonly Group[])=>{
+    const ids=new Set<string>();
+    for(const group of groups)for(const member of index.leaves(group)){
+      const entity=index.entityById.get(member);if(entity)ids.add(entity);
     }
-    return [...result];
+    return ids;
+  };
+  if(scope){
+    const allowed=index.leaves(scope),childByMember=new Map<string,Group>();
+    // The previous scoped pick chooses the first direct child group containing
+    // a leaf in authored scope order; preserve that behavior for overlaps.
+    for(const id of scope.members){
+      const child=index.groups.get(id);if(!child)continue;
+      for(const member of index.leaves(child))if(!childByMember.has(member))childByMember.set(member,child);
+    }
+    for(const hit of hits){
+      const objectId=index.idByEntity.get(hit);if(!objectId||!allowed.has(objectId))continue;
+      const child=childByMember.get(objectId);
+      const key=child?"group:"+child.id:"root:"+hit;
+      if(!seen.has(key))emit(key,child?entities([child]):[hit]);
+    }
+    return result;
   }
-  const result=new Set<string>();
   for(const hit of hits){
     const objectId=index.idByEntity.get(hit);
     const parents=objectId?index.outermost(index.ancestors([objectId])):[];
-    if(!parents.length){result.add(hit);continue;}
-    for(const parent of parents)for(const member of index.leaves(parent)){
-      const id=index.entityById.get(member);
-      if(id)result.add(id);
-    }
+    if(!parents.length){emit("root:"+hit,[hit]);continue;}
+    // Include the first-encountered complete group set once. JSON array encoding
+    // prevents ambiguous concatenations; only group IDs, not all member IDs,
+    // are used for the dedup key.
+    const key="groups:"+JSON.stringify(parents.map(group=>group.id).sort());
+    if(!seen.has(key))emit(key,entities(parents));
   }
-  return [...result];
+  return result;
+}
+
+export function exactGroupEntityIdsV2(view:KernelReadProjectionV2,hits:readonly string[],editingId?:string):string[] {
+  return [...new Set(exactGroupPickSetsV2(view,hits,editingId).flat())];
 }
 
 function exactSelectedGroup(view:KernelReadProjectionV2,entityIds:readonly string[],editingId?:string) {

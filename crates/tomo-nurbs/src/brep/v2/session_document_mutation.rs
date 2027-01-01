@@ -654,7 +654,7 @@ pub(in crate::brep::v2::session) fn initial_bound_mode_graph(
         && !layer.locked
         && layer.material.is_none()
         && matches!(first.mode, DocumentObjectModeV2::Hidden | DocumentObjectModeV2::Locked)
-        && graph.objects.len() <= properties::MAX_PROPERTY_EDITS
+        && graph.objects.len() <= MAX_AUTHORED_MODEL_ROOTS
         && graph.objects.iter().all(|row| {
             row.mode == first.mode
                 && row.layer == layer.id
