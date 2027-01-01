@@ -311,6 +311,13 @@ pub(super) fn good_uuid(id: &DocumentIdV2) -> bool {
 /// approximates an uncertain inverse. Reflection, shear and anisotropic scale
 /// are legitimate affine placements with a certified nonzero determinant.
 pub(crate) fn check_document_affine(m: &[[f64; 4]; 4]) -> std::result::Result<(), BrepV2Error> {
+    document_affine_reversed(m).map(|_| ())
+}
+
+/// Certified orientation of an already represented affine factor. Uses the
+/// exact same admission predicate as native document transform validation;
+/// no flattened determinant, inverse or rounded matrix is published.
+fn document_affine_reversed(m: &[[f64; 4]; 4]) -> std::result::Result<bool, BrepV2Error> {
     if m[3] != [0., 0., 0., 1.] || m.iter().flatten().any(|x| !x.is_finite()) {
         return Err(invalid("instance transform must be finite and affine"));
     }
@@ -342,7 +349,7 @@ pub(crate) fn check_document_affine(m: &[[f64; 4]; 4]) -> std::result::Result<()
     {
         return Err(invalid("instance transform is singular or ill-conditioned"));
     }
-    Ok(())
+    Ok(sum.is_sign_negative())
 }
 
 fn check_transforms(value: &DocumentInstanceV2, metres: f64) -> Result<()> {

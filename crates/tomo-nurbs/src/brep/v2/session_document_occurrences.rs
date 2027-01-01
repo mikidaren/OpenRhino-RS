@@ -1,7 +1,7 @@
 //! Bounded read-only traversal of represented native block occurrences.
 //! The document graph remains the authority; no geometry is exploded or baked.
 use super::{
-    check_document_affine, DocumentGeometryV2, DocumentGraphV2, DocumentIdV2, DocumentInstanceV2,
+    check_document_affine, document_affine_reversed, DocumentGeometryV2, DocumentGraphV2, DocumentIdV2, DocumentInstanceV2,
     DocumentMaterialSourceV2, DocumentObjectV2, DocumentOwnerV2, KernelEntityV2, KernelSessionV2,
     Result, MAX_TREE_DEPTH,
 };
@@ -164,11 +164,16 @@ impl Walk<'_> {
         {
             return Err(refusal("occurrence path exceeds depth budget or is cyclic").into());
         }
-        let transform = exact_matrix(&instance.metre_transform)?;
         let (composed, reversed) = if let Some(parent) = parent {
+            let transform = exact_matrix(&instance.metre_transform)?;
             (Some(compose(parent, &transform)?), false)
         } else {
-            (None, parent_reversed ^ determinant_reversed(&transform)?)
+            // The graph admits each factor with a certified determinant sign.
+            // Its sign is sufficient here: e.g. a near-cardinal rotation can
+            // have determinant 1 + cos(theta)^2, whose exact numerator is too
+            // wide for the bounded dyadic carrier used by flat compositions.
+            // Keep every authored factor; only combine the certified parity.
+            (None, parent_reversed ^ document_affine_reversed(&instance.metre_transform)?)
         };
         let index = *self
             .definitions
