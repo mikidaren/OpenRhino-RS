@@ -836,10 +836,20 @@ impl<'g> Resolution<'g> {
                 self.engine.incoming.get(&(n.id.clone(),(*pin).into()))
             ).all(|wire| wire.from_pin=="curve" && self.engine.nodes.get(&wire.from_node)
                 .is_some_and(|source|matches!(source.kind.as_str(),"curve.rectangle"|"curve.polyline")));
-            if !legacy {
-                return Ok(tomo_nurbs::brep::v2::ruled_tower::create_from_rings(id,&rings,1e-9)?);
+            if legacy {
+                // Retain the original analytic prism only when its strict
+                // coordinate reconstruction actually succeeds. A normal
+                // decimal origin may fail that exact-bit authoring chart
+                // even though every true native corner fits a checked local
+                // plane within modelling tolerance.
+                if let Ok(body)=self.translated_loft(n,id.clone(),cap) { return Ok(body); }
             }
+            return Ok(tomo_nurbs::brep::v2::ruled_tower::create_from_rings(id,&rings,1e-9)?);
         }
+        self.translated_loft(n,id,cap)
+    }
+
+    fn translated_loft(&mut self,n:&NodeInstance,id:BodyId,cap:bool)->Result<BrepBodyV2>{
         let mut sections = Vec::new();
         for pin in ["a", "b", "c", "d"] {
             if let Some(c) = self.shape_source(n, pin, "curve")? {
