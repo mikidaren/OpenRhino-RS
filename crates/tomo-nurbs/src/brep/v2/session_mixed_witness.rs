@@ -228,6 +228,45 @@ fn graph_edit(edit: &EntityEdit) -> bool {
         && edit.document.is_some()
 }
 impl KernelSessionV2 {
+    // Same accounting as compact/legacy export, including existing Undo
+    // history and lifetime IDs. A new commit discards Redo entries but not
+    // the IDs reserved by them. No revision or reservation is published here.
+    fn check_explode_checkpoint_budget(&self, witness: &MixedWitness, allocated_count: usize, records: usize) -> Result<()> {
+        let mut work = 0;
+        let mut live_count = 0usize;
+        for row in &self.undo {
+            if let Some(w) = &row.mixed_witness {
+                w.charge(live_count, allocated_count, row.records.len(), &mut work)
+                    .map_err(|_| invalid("Explode exceeds native save/replay work capacity; reduce the selection or use a new project"))?;
+            }
+            live_count += row.records.iter().filter(|r| r.before.is_none()).count();
+            live_count = live_count.checked_sub(row.records.iter().filter(|r| r.after.is_none()).count())
+                .ok_or_else(|| invalid("invalid live count"))?;
+        }
+        witness.charge(live_count, allocated_count, records, &mut work)
+            .map_err(|_| invalid("Explode exceeds native save/replay work capacity; reduce the selection or use a new project"))
+    }
+
+    // Before the non-linear authored graph rewrite, use the same witness
+    // charge and exact already-staged replacement counts. A loose-only
+    // Explode has no graph witness and is not subject to this separate budget.
+    pub(super) fn preflight_explode_parts(&self, sources: Vec<EntityIdV2>, prefix: String,
+        include_bodies: bool, parts: &[session_exact_replace::Part], records: usize) -> Result<()> {
+        let Some(graph) = self.document_graph() else { return Ok(()); };
+        let authored: BTreeSet<_> = graph.objects.iter().filter_map(|row| match &row.geometry {
+            session_document::DocumentGeometryV2::SessionEntity { id } => Some(id),
+            _ => None,
+        }).collect();
+        let added = parts.iter().filter(|(src,_,_)| src.iter().any(|id| authored.contains(id)))
+            .map(|(_,out,_)| out.len()).sum::<usize>();
+        if added == 0 { return Ok(()); }
+        let edit = if include_bodies { ExactReplacementV2::ExplodeObjects { sources, output_prefix: prefix } }
+            else { ExactReplacementV2::ExplodeCurves { sources, output_prefix: prefix } };
+        let witness = MixedWitness { base_revision: self.revision,
+            operation: MixedOperation::Replacement { edit }, rational_explode: false };
+        self.check_explode_checkpoint_budget(&witness, self.allocated_document.len().saturating_add(added), records)
+    }
+
     pub(super) fn prepare_mixed_candidate(&self, op: MixedOperation) -> Result<Option<EntityEdit>> {
         // Loose scenes and ordinary legacy commands never copy command data.
         let proof = (self.document.is_some() && op.permitted()).then(|| MixedWitness {
@@ -246,6 +285,15 @@ impl KernelSessionV2 {
                 row.before.as_deref(),
                 Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) if curve.degree > 1
             ));
+            if matches!(&witness.operation, MixedOperation::Replacement {
+                edit: ExactReplacementV2::ExplodeCurves { .. } | ExactReplacementV2::ExplodeObjects { .. }
+            }) {
+                let mut allocated = self.allocated_document.clone();
+                if let Some(graph) = &edit.document {
+                    allocated.extend(session_document::graph_ids(graph.graph()));
+                }
+                self.check_explode_checkpoint_budget(&witness, allocated.len(), edit.records.len())?;
+            }
             edit.mixed_witness = Some(witness);
         }
         Ok(Some(edit))

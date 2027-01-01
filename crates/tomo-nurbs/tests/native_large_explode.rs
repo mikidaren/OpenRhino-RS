@@ -44,7 +44,6 @@ fn explode(ids: &[EntityIdV2], curves_only: bool, prefix: &str) -> KernelCommand
     serde_json::from_str(&wire.to_string()).unwrap()
 }
 fn source(count: usize, body_count: usize) -> (KernelSessionV2, Vec<KernelEntityV2>) {
-    let mut s = KernelSessionV2::new("large-explode").unwrap();
     let entities = (0..count)
         .map(|i| {
             let id = entity_id(format!("root-{i}"));
@@ -62,7 +61,12 @@ fn source(count: usize, body_count: usize) -> (KernelSessionV2, Vec<KernelEntity
             }
         })
         .collect::<Vec<_>>();
-    s.import_entities_atomic_at(0, entities.clone()).unwrap();
+    let s = authored_scene(&entities);
+    (s, entities)
+}
+fn authored_scene(entities: &[KernelEntityV2]) -> KernelSessionV2 {
+    let mut s = KernelSessionV2::new("large-explode").unwrap();
+    s.import_entities_atomic_at(0, entities.to_vec()).unwrap();
     s.execute(KernelCommandV2::DocumentEdit {
         edit: DocumentEditV2::Initialize(DocumentLayerV2 {
             id: doc_id(1),
@@ -97,7 +101,7 @@ fn source(count: usize, body_count: usize) -> (KernelSessionV2, Vec<KernelEntity
         ),
     })
     .unwrap();
-    (s, entities)
+    s
 }
 fn exercise(count: usize, body_count: usize) {
     let (mut s, original) = source(count, body_count);
@@ -225,4 +229,84 @@ fn true_source_and_output_history_budgets_reject_without_write() {
     // Pairwise ordinary Join is intentionally unchanged.
     let join = serde_json::json!({"type":"replace_exact","edit":{"operation":"join","sources":(0..65).map(|i|format!("p{i}")).collect::<Vec<_>>(),"result":"joined","closed":false,"chart":{"origin":{"x":0.,"y":0.,"z":0.},"x_axis":{"x":1.,"y":0.,"z":0.},"y_axis":{"x":0.,"y":1.,"z":0.},"normal":{"x":0.,"y":0.,"z":1.}}}});
     assert!(serde_json::from_str::<KernelCommandV2>(&join.to_string()).is_err());
+}
+
+#[test]
+fn explode_1024_boxes_saved_and_cold() {
+    exercise(1024, 1024);
+}
+
+#[test]
+fn authored_4096_box_replay_budget_rejects_before_publication() {
+    let (mut s, original) = source(4096, 4096);
+    let ids = original.iter().map(KernelEntityV2::id).collect::<Vec<_>>();
+    let before = s.export_checkpoint_json_compact().unwrap();
+    let revision = s.revision();
+    let depth = s.history_depths();
+    // 28,672 journal records are valid by themselves, but this authored
+    // replacement exceeds the existing real cumulative replay-work budget.
+    let err = s.execute(explode(&ids, false, "reusable")).unwrap_err();
+    assert!(
+        err.to_string().contains("save/replay work capacity"),
+        "{err}"
+    );
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.history_depths(), depth);
+    assert_eq!(s.export_checkpoint_json_compact().unwrap(), before);
+    // The early failure reserved neither geometry nor document output IDs.
+    s.execute(explode(&ids[..1], false, "reusable")).unwrap();
+    assert!(s.body(&entity_id("reusable:0:0")).is_some());
+    let archive = s.export_checkpoint_json_compact().unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("cold-after-rejection", &archive).unwrap();
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph().unwrap().objects.len(), 4096);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph().unwrap().objects.len(), 4101);
+}
+
+#[test]
+fn explode_replay_budget_accounts_for_undo_history_and_discarded_redo() {
+    // The existing model counts every source in a witness, even a harmless
+    // line that is unchanged by Explode. This preserves the genuine current
+    // work accounting and tests cumulative limits without inventing huge geometry.
+    let (_, mut entities) = source(2, 2);
+    let mut lines = Vec::new();
+    for i in 0..2047 {
+        let id = entity_id(format!("unchanged-line-{i}"));
+        lines.push(id.clone());
+        entities.push(KernelEntityV2::Curve {
+            id,
+            curve: Curve3D::Line {
+                start: Vec3::new(i as f64 * 2., 0., 10.),
+                end: Vec3::new(i as f64 * 2. + 1., 0., 10.),
+            },
+        });
+    }
+    let mut s = authored_scene(&entities);
+    let mut first = vec![entity_id("root-0")];
+    first.extend(lines.clone());
+    let mut second = vec![entity_id("root-1")];
+    second.extend(lines);
+    s.execute(explode(&first, false, "first")).unwrap();
+    let archive = s.export_checkpoint_json_compact().unwrap();
+    let err = s.execute(explode(&second, false, "branch")).unwrap_err();
+    assert!(
+        err.to_string().contains("save/replay work capacity"),
+        "{err}"
+    );
+    assert_eq!(s.export_checkpoint_json_compact().unwrap(), archive);
+    // Undo moves the first witness to Redo; a new Explode discards that row,
+    // not its lifetime output IDs. The future export uses precisely this history.
+    s.execute(KernelCommandV2::Undo {}).unwrap();
+    s.execute(explode(&second, false, "branch")).unwrap();
+    assert_eq!(s.history_depths().1, 0);
+    let archive = s.export_checkpoint_json_compact().unwrap();
+    let mut cold =
+        KernelSessionV2::import_checkpoint_json("cold-explode-branch", &archive).unwrap();
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert!(cold.body(&entity_id("root-1")).is_some());
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert!(cold.body(&entity_id("branch:0:0")).is_some());
+    assert!(cold.body(&entity_id("root-0")).is_some());
 }

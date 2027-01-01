@@ -408,7 +408,7 @@ impl KernelSessionV2 {
         let mut changed = Vec::new();
         // Cold replay charges both inserted segments and each retired source.
         let mut records_left = MAX_IMPORT_BATCH_BODIES;
-        for (i, source) in sources.into_iter().enumerate() {
+        for (i, source) in sources.iter().cloned().enumerate() {
             if include_bodies {
                 if let Some(KernelEntityV2::Body { body }) = self.entity(&source) {
                     if body.faces.len()<=1 { continue; }
@@ -451,6 +451,7 @@ impl KernelSessionV2 {
         }
         if parts.is_empty() { return Ok(None); }
         self.check_exact_edit_access(&changed)?;
+        self.preflight_explode_parts(sources, prefix, include_bodies, &parts, MAX_IMPORT_BATCH_BODIES - records_left)?;
         self.finish_replacement_parts_with_policy(parts, MAX_IMPORT_BATCH_BODIES, false, include_bodies)
     }
 
