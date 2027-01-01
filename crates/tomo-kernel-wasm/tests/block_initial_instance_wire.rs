@@ -443,3 +443,54 @@ fn compact_v7_exact_wire_retains_shared_block_and_redo_after_cold_open() {
     assert_same_scene(&read(&mut r, cold, 26), &final_view);
     assert_eq!(read(&mut r, cold, 26)["undoDepth"], 24);
 }
+
+#[test]
+fn first_loose_root_block_atomic_wire_keeps_native_geometry_and_cold_redo() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let doc = "first-loose-block-live";
+    let cold = "first-loose-block-cold";
+    assert_eq!(call(&mut r, doc, "open", json!({}))["revision"], 0);
+    edit(&mut r, doc, 0, json!({"type":"box","id":"loose-stock",
+        "placement":RigidPlacement::try_from(Plane::xy()).unwrap(),"width":3.,"depth":2.,"height":4.}));
+    edit(&mut r, doc, 1, json!({"type":"line","id":"loose-line",
+        "start":{"x":4.,"y":2.,"z":0.},"end":{"x":6.,"y":2.,"z":0.}}));
+    edit(&mut r, doc, 2, json!({"type":"point","id":"unselected-sentinel","point":{"x":9.,"y":9.,"z":9.}}));
+    let before = read(&mut r, doc, 3);
+    assert!(before["documentGraph"].is_null());
+    let saved_before = checkpoint(&mut r, doc, 3);
+    let attachments:Vec<_> = [(20,"loose-stock"),(21,"loose-line")].iter().map(|(id,entity)|json!({
+        "id":uid(*id),"name":"","owner":{"kind":"model"},"mode":"normal","layer":uid(1),
+        "material":null,"material_source":"layer","geometry":{"kind":"session_entity","id":entity}
+    })).collect();
+    let mut definition=block_definition();
+    definition["units"]=json!(4);
+    let mut instance=first_identity(1);
+    for key in ["native_transform","metre_transform"] {instance[key][0][3]=json!(1.);}
+    let command=doc_edit("bind_and_block",json!({
+        "initialize":layer(1,None),"attachments":attachments,
+        "block":{"operation":"define_at_base_with_initial_instance","definition":definition,
+            "model_objects":[uid(20),uid(21)],"instance":instance}
+    }));
+    let mut bad=command.clone();
+    bad["edit"]["edit"]["attachments"][0]["geometry"]["id"]=json!("missing-root");
+    assert_eq!(execute(&mut r,doc,3,bad)["ok"],false);
+    assert_eq!(checkpoint(&mut r,doc,3),saved_before);
+    let result=edit(&mut r,doc,3,command);
+    assert_eq!(result["revision"],4);
+    let after=read(&mut r,doc,4);
+    assert_eq!(after["undoDepth"],4);
+    assert_eq!(after["views"].as_array().unwrap().len(),1);
+    assert_eq!(after["views"][0]["entityId"],"unselected-sentinel");
+    assert_eq!(after["documentGraph"]["instances"],json!([instance]));
+    assert_eq!(after["documentGraph"]["definitionViews"].as_array().unwrap().len(),2);
+    let archive=checkpoint(&mut r,doc,4);
+    let wire:Value=serde_json::from_str(&archive).unwrap();
+    assert_eq!(wire["schema"],"tomo.session-history/6");
+    assert_eq!(wire["witnessed"],json!([3]));
+    assert_eq!(call(&mut r,cold,"stage_open",json!({"archive":archive}))["revision"],4);
+    assert_eq!(read(&mut r,cold,4),after);
+    edit(&mut r,cold,4,json!({"type":"undo"}));
+    assert_same_scene(&read(&mut r,cold,5),&before);
+    edit(&mut r,cold,5,json!({"type":"redo"}));
+    assert_same_scene(&read(&mut r,cold,6),&after);
+}
