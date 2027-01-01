@@ -1,3 +1,4 @@
+import {overviewPanDecision,type OverviewPanCoverage} from "../core/blueprint/overviewPanCoverage";
 import {BlueprintViewportIndex} from "../core/blueprint/blueprintViewportIndex";
 import {BlueprintPublicParameterPanel} from "./BlueprintPublicParameterPanel";
 import {reconcilePublicParameters,describeParameterSurface,displayNumber,storageNumber,sliderDomain,type ParameterDescriptor} from "../core/blueprint/parameterSurface";
@@ -1430,6 +1431,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const panRef = useRef(pan);
   const zoomRef = useRef(zoom);
   const wheelRafRef = useRef<number | null>(null);
+  // Coverage belongs to the last committed React graph, never merely the
+  // transform already applied imperatively to the DOM.
+  const committedViewportRef=useRef<{pan:typeof pan;zoom:number;coverage?:OverviewPanCoverage}>({pan,zoom});
+  const measuredViewportSizeRef=useRef(containerSize);
   const onGraphChangeRef = useRef(onGraphChange);
   onGraphChangeRef.current = onGraphChange;
   const selectedNodeIdRef = useRef(selectedNodeId);
@@ -1471,15 +1476,30 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     });
   }, []);
 
+  /** Before hit tests or gesture completion, publish any live viewport not
+   * already represented by the committed coverage (including deferred pan). */
+  const flushPendingViewport=useCallback(()=>{
+    const committed=committedViewportRef.current,live=panRef.current;
+    if(wheelRafRef.current===null&&committed.zoom===zoomRef.current&&committed.pan.x===live.x&&committed.pan.y===live.y)return;
+    cancelPendingViewportCommit();
+    flushSync(()=>{setZoom(zoomRef.current);setPan(panRef.current);});
+  },[cancelPendingViewportCommit]);
   /** Live viewport update: refs + DOM now, React state this frame. */
   const setViewportLive = useCallback(
     (nextPan: { x: number; y: number }, nextZoom: number) => {
       panRef.current = nextPan;
       zoomRef.current = nextZoom;
       applyViewportToDom(nextPan, nextZoom);
+      if(dragRef.current?.kind==="pan"&&typeof requestAnimationFrame==="function"){
+        const coverage=committedViewportRef.current.coverage,size=measuredViewportSizeRef.current;
+        const sameSize=coverage&&Math.abs(coverage.size.width-size.width)<0.5&&Math.abs(coverage.size.height-size.height)<0.5;
+        const decision=overviewPanDecision(sameSize?coverage:undefined,nextPan,nextZoom,VIEWPORT_OVERSCAN_PX);
+        if(decision==="defer")return;
+        if(decision==="flush"){flushPendingViewport();return;}
+      }
       scheduleViewportCommit();
     },
-    [applyViewportToDom, scheduleViewportCommit],
+    [applyViewportToDom, scheduleViewportCommit,flushPendingViewport],
   );
 
   /** Immediate viewport update (fit, zoom buttons, discrete pans). */
@@ -1495,27 +1515,22 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     [applyViewportToDom, cancelPendingViewportCommit],
   );
 
-  /**
-   * Flush a pending wheel/pan commit synchronously before any DOM hit
-   * test (elementFromPoint): the culled node/wire set and pin positions
-   * must reflect the live viewport, not the last committed frame.
-   * No-op when nothing is pending.
-   */
-  const flushPendingViewport = useCallback(() => {
-    if (wheelRafRef.current === null) return;
-    cancelPendingViewportCommit();
-    flushSync(() => {
-      setZoom(zoomRef.current);
-      setPan(panRef.current);
-    });
-  }, [cancelPendingViewportCommit]);
-
   /* Keep culling in sync with resize and initially hidden workspaces. */
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const update = () => {
-      const rect = el.getBoundingClientRect();
+      const rect = el.getBoundingClientRect(),previous=measuredViewportSizeRef.current;
+      measuredViewportSizeRef.current={width:rect.width,height:rect.height};
+      if(Math.abs(previous.width-rect.width)>=0.5||Math.abs(previous.height-rect.height)>=0.5){
+        // A resize can expose new area without another pointer event. Publish
+        // its new size together with the latest live pan/zoom rather than
+        // letting deferred coverage remain tied to the old viewport.
+        const committed=committedViewportRef.current,live=panRef.current;
+        if(committed.zoom!==zoomRef.current||committed.pan.x!==live.x||committed.pan.y!==live.y){
+          cancelPendingViewportCommit();setZoom(zoomRef.current);setPan(live);
+        }
+      }
       setContainerSize((prev) =>
         Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
           ? prev
@@ -1527,7 +1542,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [cancelPendingViewportCommit]);
 
   /* Drop a pending viewport commit on unmount. */
   useEffect(() => cancelPendingViewportCommit, [cancelPendingViewportCommit]);
@@ -2154,6 +2169,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         if (e.pointerId === drag.pointerId) finishNodeDrag(true);
         return;
       }
+      if(drag?.kind==="pan")flushPendingViewport();
       dragRef.current = null;
       // Right-click (without drag) opens the context menu; right-drag pans.
       if (drag && drag.kind === "pan" && drag.button === 2 && !drag.moved) {
@@ -2193,15 +2209,27 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       const drag = dragRef.current;
       if (drag?.kind === "node" && e.pointerId === drag.pointerId) finishNodeDrag(false);
       else if (drag?.kind === "wire" || drag?.kind === "pan") {
+        if(drag.kind==="pan")flushPendingViewport();
         dragRef.current = null;
         setWireDrag(null);
         setHoverPin(null);
       }
     };
+    const endBlurredPan=()=>{
+      // Some hosts lose pointer-up when switching windows/tabs. Only retire
+      // a pan here; editing/wire cancellation retains its existing policy.
+      if(dragRef.current?.kind!=="pan")return;
+      flushPendingViewport();dragRef.current=null;
+    };
+    const onVisibility=()=>{if(document.hidden)endBlurredPan();};
+    window.addEventListener("blur",endBlurredPan);
+    document.addEventListener("visibilitychange",onVisibility);
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
     return () => {
+      window.removeEventListener("blur",endBlurredPan);
+      document.removeEventListener("visibilitychange",onVisibility);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
@@ -2255,6 +2283,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         e.preventDefault();
         closeMenu();
         finishNodeDragRef.current(false);
+        if(dragRef.current?.kind==="pan")flushPendingViewport();
         dragRef.current = null;
         setWireDrag(null);
         setHoverPin(null);
@@ -2300,7 +2329,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNodes, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected, closeMenu]);
+  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNodes, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected, closeMenu,flushPendingViewport]);
 
   /* ---------------- pointer starters ---------------- */
   const startNodeDrag = (e: React.PointerEvent, node: NodeInstance) => {
@@ -3084,6 +3113,15 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const visibleNodes=drawGraph?nodeCandidates.filter(node=>forcedVisibleNodeIds.has(node.id)||
     isNodeInViewport(node,heightForNode(node),viewportRect,NODE_WIDTH)):[];
   const wireCandidates=viewportIndexes?.wires.candidates(viewportRect,hoverWire?new Set([hoverWire]):undefined)??displayedGraph.wires;
+  useLayoutEffect(()=>{
+    committedViewportRef.current={pan,zoom,coverage:drawGraph&&overviewMode&&!showMinimap&&viewportIndexes&&viewportRect?
+      {rect:viewportRect,size:containerSize,zoom}:undefined};
+    // React may commit an unrelated render while a pure pan is deferred.
+    // Keep JSX state-based; restore the latest live transform before paint
+    // rather than reading a potentially stale mutable ref during rendering.
+    const live=panRef.current;
+    if(live.x!==pan.x||live.y!==pan.y||zoomRef.current!==zoom)applyViewportToDom(live,zoomRef.current);
+  },[pan,zoom,drawGraph,overviewMode,showMinimap,viewportIndexes,viewportRect,containerSize,applyViewportToDom]);
   // Geometry of the viewport only determines membership. A node whose
   // content and handlers did not change can keep its last committed React
   // element (and controls) when pan/zoom leaves it mounted.
@@ -3399,7 +3437,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           style={{ padding: "3px 7px", fontSize: 11 }}
           className={`bp-btn${showMinimap ? " is-on" : ""}`}
           aria-pressed={showMinimap}
-          onClick={() => setShowMinimap((v) => !v)}
+          onClick={() => {flushPendingViewport();setShowMinimap((v) => !v);}}
           title={t(language, "bp.minimapHint")}
         >
           {t(language, "bp.minimap")}
@@ -3432,6 +3470,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         ref={containerRef}
         tabIndex={-1}
         onPointerDownCapture={event=>{
+          flushPendingViewport();
           if(event.button!==0||isEditableTarget(event))return;
           const target=event.target;
           if(target instanceof Element&&target.closest("input, textarea, select, [contenteditable], button, a[href]"))return;
