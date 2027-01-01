@@ -1,3 +1,4 @@
+import {readPhysicsSolveReports,type PhysicsSolveReport} from "./physicsSolveReports";
 import type {BlueprintTreeRange,BlueprintTreeReceipt} from "../../types/blueprint";
 import {exactBlueprintOutputInputPin,exactBlueprintStaticAliasPair,sameExactBlueprintOutput,MAX_EXACT_BLUEPRINT_BODIES} from "./exactBlueprintOutputPins";
 
@@ -26,6 +27,7 @@ export type ExactBlueprintPreviewResultV2<Display> = Readonly<{
   diagnostics: readonly ExactBlueprintPreviewDiagnosticV2[];
   partial: boolean;
   trees?: readonly BlueprintTreeReceipt[];
+  physicsReports?:readonly PhysicsSolveReport[];
 }>;
 
 /** Derive terminal, visible body pins from declared Rust catalogue ports, not
@@ -222,7 +224,9 @@ export function readExactBlueprintPreviewResultV2<G extends Graph,Display>(
       ready.push(Object.freeze({node,port}));
     }
   }
+  const physicsReports=readPhysicsSolveReports(reply.physicsReports,new Set(request.graph.nodes.filter(n=>n.kind==="physics.solve"&&n.preview!==false).map(n=>n.id)));
   return {ok:true,value:Object.freeze({
+    ...(physicsReports.length&&{physicsReports:Object.freeze(physicsReports)}),
     items:Object.freeze(items),ready:Object.freeze(ready),diagnostics:Object.freeze(diagnostics),partial:reply.partial===true,
     ...(trees.length&&{trees:Object.freeze(trees)}),
   })};

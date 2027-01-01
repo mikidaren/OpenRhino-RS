@@ -1,3 +1,4 @@
+import {mergePhysicsSolveReports,type PhysicsSolveReport} from "./physicsSolveReports";
 import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
 import {projectKernelBodyDisplayV2,projectKernelCurveDisplayV2,projectKernelPointDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
 import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
@@ -89,6 +90,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       const readyPins:Array<Readonly<{node:string;port:string;status:"ready";memberCount?:number;aliases?:readonly string[]}>>=[];
       const diagnostics:EvaluationResult["diagnostics"]=[];
       const trees:BlueprintTreeReceipt[]=[];
+      const physicsReports=new Map<string,PhysicsSolveReport>();
       const failedPins:Array<Readonly<{node:string;port:string;status:"failed"}>>=[];
       let positions=0;
       for(let offset=0;offset<request.outputs.length;offset+=nativePreviewBatchSize){
@@ -115,6 +117,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
           else blueprintVisuals.push({...row.display.visual,id:`gh-visual::${JSON.stringify([row.node,row.port])}`,node:row.node,port:row.port});
         }
         trees.push(...(result.value.trees??[]));
+        mergePhysicsSolveReports(physicsReports,result.value.physicsReports??[]);
         for(const pin of result.value.ready)if(!visualPin(pin))readyPins.push({...pin,status:"ready"});
         for(const d of result.value.diagnostics){
           diagnostics.push({node_id:d.node,severity:"error",message:d.message});
@@ -129,6 +132,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       return {...blank(start,diagnostics,true),meshes,...(blueprintVisuals.length&&{blueprintVisuals:Object.freeze(blueprintVisuals)}),exactBlueprint:{complete:true,
         pins:[...readyPins,...failedPins],
         ...(trees.length&&{trees}),
+        ...(physicsReports.size&&{physicsReports:Object.freeze([...physicsReports.values()])}),
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){

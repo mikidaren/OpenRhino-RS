@@ -221,6 +221,7 @@ export interface EvaluationResult {
     pins:readonly Readonly<{node:string;port:string;status:"ready"|"failed";memberCount?:number;aliases?:readonly string[]}>[];
     complete:boolean;
     trees?:readonly BlueprintTreeReceipt[];
+    physicsReports?:readonly import("./blueprintPhysicsReport").PhysicsSolveReport[];
     visuals?:readonly Readonly<{entityId:string;node:string;port:string}>[];
   }>;
   meshes: TriMeshData[];
