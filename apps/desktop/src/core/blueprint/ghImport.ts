@@ -1,3 +1,4 @@
+import { GH_STOCK_POINT_GUID, inspectStockPoint, stockPointNeedsArchive, stockPointParams, stockPointSourceState } from "./ghStockPointArchive";
 import { GH_NEGATIVE_GUID, MISSING_NEGATIVE_INPUT, isNegativeScalar, negativeSourceState, stockNegativePin } from "./ghStockNegative";
 import { GH_GRAPH_MAPPER_GUID } from "./ghStockGraphMapperArchive";
 import { STOCK_ARC_ARCHIVE_MARKER, STOCK_ARC_MISSING_MARKER, stockArcMissingInputs } from "./ghStockArcArchive";
@@ -3377,6 +3378,7 @@ function buildGraphFromRoot(
   const booleanPanels = new Map<string, { values: boolean[]; consumers: boolean[]; label: string; warning?: number }>();
   const stockPlaneCurveInputs = new Map<string, string[]>();
   const authoredScalarSliders = new Set<string>();
+  const stockPointRelays = new Map<string, { expected: number; missing: boolean }>();
   const stockNegative = new Map<string, { complete: boolean; missing: boolean; count: number; literal?: PinValue }>();
   const stockArcImports = new Map<string, { archived: boolean; required: Map<string,number>; missing: string[] }>();
   const stockRemapWires = new Map<string, readonly string[]>();
@@ -3666,8 +3668,16 @@ function buildGraphFromRoot(
       return !value&&!!ghPersistentData(p.element);
     });
     const archivedArc = stockArc && obj.lookup.get(STOCK_ARC_ARCHIVE_MARKER.toLowerCase()) === "1";
+    const stockPoint = component === GH_STOCK_POINT_GUID ? inspectStockPoint(obj.element) : undefined;
+    const pointRows = stockPoint ? incoming.get(obj) ?? [] : [];
+    const pointCount = stockPoint ? Math.max(stockPoint.declared, stockPoint.sources.length, new Set(pointRows.map(sourceIdentity)).size) : 0;
+    const pointValue = stockPoint && !pointCount && !stockPoint.missing && !hasGhTreeModifiers(obj.items)
+      && specByKind.has("input.vec3") ? stockPoint.stored?.point : undefined;
+    if (pointValue) selected = {kind:"input.vec3",mapped:true};
     const negative = component === GH_NEGATIVE_GUID;
-    const refusal = negative ? "Negative is preserved until its scalar source is resolved"
+    const refusal = stockPoint && !pointValue
+      ? "The original Point parameter has live, empty or non-scalar data; no point was substituted"
+      : negative ? "Negative is preserved until its scalar source is resolved"
       : unknownPlaneCurveInput ? `The stock ${stockArc?"Arc":"Circle"} has an unresolved or branched input; no default curve was substituted`
       : hasRangeDomain && domainWires.length && !liveRange
       ? "The connected Grasshopper Range inputs were kept instead of using the inactive default; the Domain or Steps source is not one supported value"
@@ -3711,8 +3721,12 @@ function buildGraphFromRoot(
     const opaquePersistence = !mapped && !expressionObject &&
       component !== GH_NUMBER_PARAM_GUID && component !== GH_PANEL_GUID ? ghOpaqueParameterData(obj.element) : undefined;
     const params: Record<string, PinValue> = mapped
-      ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
+      ? pointValue ? stockPointParams(pointValue) : unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
+    if (stockPoint && (!pointValue || stockPointNeedsArchive(stockPoint))) {
+      params.gh_stock_point_original = sv(JSON.stringify(obj.element));
+      if (!pointValue) stockPointRelays.set(nodeId, {expected:pointCount,missing:stockPoint.missing});
+    }
     if (negative) {
       const { inputs, outputs } = pinListsFor(obj);
       const input = inputs[0], output = outputs[0];
@@ -3738,7 +3752,7 @@ function buildGraphFromRoot(
       stockNegative.set(nodeId, { complete, missing, count, literal });
       params.gh_stock_negative_original = sv(JSON.stringify(obj.element));
     }
-    if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
+    if (opaquePersistence && !stockPoint) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
     if (component === GH_GRAPH_MAPPER_GUID)
       params.gh_stock_graph_mapper_archive = sv(JSON.stringify(obj.element));
     if (!mapped && (component === GH_GRAFT_TREE || component === GH_PATH_MAPPER))
@@ -4115,6 +4129,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(sourceNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(sourceNodeId);
+    if (sourceObj.componentGuid.toLowerCase() === GH_STOCK_POINT_GUID)
+      return (sourceIndex ?? 0) === 0 ? "vec" : undefined;
     if (sourceObj.componentGuid.toLowerCase() === GH_NEGATIVE_GUID)
       return stockNegativePin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0, true);
     if ((kind==="curve.arc_plane" || kind===GH_UNMAPPED_KIND) && sourceObj.componentGuid.toLowerCase()===GH_ARC_GUID)
@@ -4191,6 +4207,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
+    if (targetComponent === GH_STOCK_POINT_GUID)
+      return kind === GH_UNMAPPED_KIND && (targetIndex ?? 0) === 0 ? "vec" : undefined;
     if (targetComponent === GH_NEGATIVE_GUID)
       return stockNegativePin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0, false);
     if(((kind==="curve.arc_plane"||kind===GH_UNMAPPED_KIND)&&targetComponent===GH_ARC_GUID)||
@@ -4655,6 +4673,17 @@ function buildGraphFromRoot(
     if (port === "values" && pin && pin.pin_type !== "FloatList" && !matchedNumericItem) {
       warnings.push(`Preserved Grasshopper Number List wire ${wire.from_node}.values -> ${wire.to_node}.${wire.to_pin}: this ${pin.pin_type} input cannot consume the authored list.`);
     }
+  }
+
+  const pointWires = new Map<string, Wire[]>();
+  for (const w of wires) if (w.to_pin === "vec" && stockPointRelays.has(w.to_node)) {
+    const rows = pointWires.get(w.to_node) ?? [];
+    rows.push(w); pointWires.set(w.to_node, rows);
+  }
+  for (const [id, point] of stockPointRelays) {
+    const rows = pointWires.get(id) ?? [];
+    if (point.missing || rows.length < point.expected)
+      nodeById.get(id)!.params.gh_stock_point_missing = sv(stockPointSourceState(rows));
   }
 
   // A Float declaration alone does not prove that an arbitrary GH producer
@@ -5621,7 +5650,10 @@ function readBinItemValueNative(reader: BinReader, type: number): string {
     case 60:
       return f64List(reader, 2);
     case 51:
-      return f64List(reader, 3);
+      return Array.from({length:3}, () => {
+        const value = reader.f64();
+        return Object.is(value,-0) ? "-0" : String(value);
+      }).join(",");
     case 52:
     case 61:
       return f64List(reader, 4);
