@@ -15,13 +15,23 @@ function build(candidates: readonly SnapCandidate[]): PointIndex {
   const safe = Array.isArray(candidates) ? candidates : [];
   const cands = safe;
   const order = Uint32Array.from(cands.keys());
+  // Sanitize each immutable snapshot coordinate once. Partitioning still uses
+  // the same binary64 values, split plane, swaps and stable sort as before.
+  // This temporary buffer is not retained by the resulting spatial tree.
+  const xyz = new Float64Array(cands.length * 3);
+  for (let i = 0; i < cands.length; i++) {
+    const cand = cands[i];
+    const p = cand && Array.isArray(cand.point) ? cand.point : [0,0,0];
+    for (let axis = 0; axis < 3; axis++) {
+      xyz[i * 3 + axis] = typeof p[axis] === "number" && Number.isFinite(p[axis]) ? p[axis] : 0;
+    }
+  }
   function partition(from: number, to: number): Node {
     const min: Triple = [Infinity,Infinity,Infinity], max: Triple = [-Infinity,-Infinity,-Infinity];
     for (let i = from; i < to; i++) {
-      const cand = cands[order[i]];
-      const p = cand && Array.isArray(cand.point) ? cand.point : [0,0,0];
+      const base = order[i] * 3;
       for (let axis = 0; axis < 3; axis++) {
-        const v = typeof p[axis] === "number" && Number.isFinite(p[axis]) ? p[axis] : 0;
+        const v = xyz[base + axis];
         min[axis] = Math.min(min[axis], v);
         max[axis] = Math.max(max[axis], v);
       }
@@ -37,9 +47,7 @@ function build(candidates: readonly SnapCandidate[]): PointIndex {
     const plane = .5 * min[axis] + .5 * max[axis];
     let split = from;
     for (let i = from; i < to; i++) {
-      const cand = cands[order[i]];
-      const p = cand && Array.isArray(cand.point) ? cand.point : [0,0,0];
-      const v = typeof p[axis] === "number" && Number.isFinite(p[axis]) ? p[axis] : 0;
+      const v = xyz[order[i] * 3 + axis];
       if (v < plane) {
         const id = order[i];
         order[i] = order[split];
@@ -50,11 +58,7 @@ function build(candidates: readonly SnapCandidate[]): PointIndex {
       // A single position (often duplicated across kinds) needs no split.
       if (min[axis] === max[axis]) return node;
       order.subarray(from,to).sort((a,b) => {
-        const pa = cands[a] && Array.isArray(cands[a].point) ? cands[a].point[axis] : 0;
-        const pb = cands[b] && Array.isArray(cands[b].point) ? cands[b].point[axis] : 0;
-        const va = typeof pa === "number" && Number.isFinite(pa) ? pa : 0;
-        const vb = typeof pb === "number" && Number.isFinite(pb) ? pb : 0;
-        return va - vb;
+        return xyz[a * 3 + axis] - xyz[b * 3 + axis];
       });
       split = from + Math.floor((to - from) / 2);
     }
