@@ -219,7 +219,10 @@ fn architect_curve_close_preserves_old_rational_parameterization_and_adds_exact_
     let mid = c.evaluate(1.5);
     assert_eq!((mid.y, mid.z), (0., 0.));
     assert!(mid.x > 0. && mid.x < 4.);
-    assert!(run(&mut s, close_cmd(&["c:1"])).is_err());
+    let closed_checkpoint = s.export_checkpoint_json().unwrap();
+    assert!(matches!(run(&mut s, close_cmd(&["c:1"])).unwrap().output, KernelOutputV2::Unchanged));
+    assert_eq!(s.export_checkpoint_json().unwrap(), closed_checkpoint);
+    assert_eq!(contour(&s, "c:1"), c);
 }
 #[test]
 fn architect_curve_close_tiny_gap_and_saturated_knot_keep_source_parameters() {
@@ -342,9 +345,9 @@ fn architect_curve_close_rejects_degenerate_arc_and_never_partially_replaces() {
     let mut s = initial();
     run(&mut s, json!({"type":"arc","id":"one","placement":xy(),"radius":4.,
         "angles":{"min":0.1,"max":1.0}})).unwrap();
-    run(&mut s, json!({"type":"circle","id":"closed","placement":xy(),"radius":2.})).unwrap();
+    run(&mut s, json!({"type":"line","id":"collinear","start":p(0.,0.,0.),"end":p(2.,1.,0.)})).unwrap();
     let before = s.export_checkpoint_json().unwrap();
-    assert!(run(&mut s, close_cmd(&["one", "closed"])).is_err());
+    assert!(run(&mut s, close_cmd(&["one", "collinear"])).unwrap_err().to_string().contains("open noncollinear"));
     assert_eq!(s.export_checkpoint_json().unwrap(), before);
     run(&mut s, close_cmd(&["one"])).unwrap();
     assert!(contour(&s, "c:1").closed);
@@ -482,4 +485,75 @@ fn architect_curve_rejects_unresolvable_short_large_radius_arc_and_overlong_outp
     bad["output_prefix"] = json!("x".repeat(193));
     assert!(run(&mut s, bad).is_err());
     assert_eq!(old, s.export_checkpoint_json().unwrap());
+}
+
+#[test]
+fn architect_close_leaves_closed_inputs_and_named_bindings_untouched() {
+    let mut s = initial();
+    run(&mut s, json!({"type":"arc","id":"one","placement":xy(),"radius":3.,
+        "angles":{"min":0.,"max":1.1}})).unwrap();
+    run(&mut s, json!({"type":"circle","id":"circle","placement":xy(),"radius":2.})).unwrap();
+    poly(&mut s, "loop", &[(0., 0.), (2., 0.), (2., 2.), (0., 2.)], true);
+    attached(&mut s, false);
+
+    let mut closed_row = s.document_graph().unwrap().objects[0].clone();
+    closed_row.id = DocumentIdV2("00000000-0000-0000-0000-000000000003".into());
+    closed_row.name = "Closed object".into();
+    closed_row.geometry = DocumentGeometryV2::SessionEntity { id: id("circle") };
+    s.execute(KernelCommandV2::DocumentEdit {
+        edit: DocumentEditV2::Attach(vec![closed_row.clone()]),
+    }).unwrap();
+    let graph = s.document_graph().unwrap().clone();
+    let circle = s.entity(&id("circle")).unwrap().clone();
+    let loop_entity = s.entity(&id("loop")).unwrap().clone();
+    let source = s.entity(&id("one")).unwrap().clone();
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let revision = s.revision();
+
+    let noop = close_cmd(&["circle", "loop"]);
+    assert!(matches!(run(&mut s, noop.clone()).unwrap().output, KernelOutputV2::Unchanged));
+    assert!(matches!(run(&mut s, json!({"type":"preview","owner":"close","base_revision":revision,"edit":noop})),
+        Err(KernelSessionErrorV2::PreviewUnchanged)));
+    assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+
+    let mut loose = initial();
+    loose.import_entities_atomic_at(0, vec![source.clone(), circle.clone()]).unwrap();
+    run(&mut loose, close_cmd(&["one", "circle"])).unwrap();
+    assert!(contour(&loose, "c:1").closed);
+    assert!(loose.entity(&id("c:2")).is_none());
+    assert_eq!(loose.entity(&id("circle")), Some(&circle));
+
+    let edit = close_cmd(&["circle", "one", "loop"]);
+    let preview = |s: &mut KernelSessionV2| {
+        let reply = run(s, json!({"type":"preview","owner":"close","base_revision":revision,"edit":edit})).unwrap();
+        let KernelOutputV2::Preview { lease, change } = reply.output else { panic!("missing CloseCrv preview"); };
+        assert_eq!(change.upserted, vec![id("c:2")]);
+        assert_eq!(change.removed, vec![id("one")]);
+        assert!(matches!(s.preview_entity(&lease, &id("c:2")).unwrap(),
+            Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) if curve.closed));
+        lease
+    };
+    let lease = preview(&mut s);
+    s.execute(KernelCommandV2::CancelPreview { lease }).unwrap();
+    assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+    let lease = preview(&mut s);
+    assert_eq!(s.execute(KernelCommandV2::CommitPreview { lease }).unwrap().revision, revision + 1);
+    assert_eq!(s.entity(&id("circle")), Some(&circle));
+    assert_eq!(s.entity(&id("loop")), Some(&loop_entity));
+    assert!(s.entity(&id("c:1")).is_none() && s.entity(&id("c:3")).is_none());
+    assert!(s.entity(&id("one")).is_none());
+    let after = s.document_graph().unwrap();
+    assert!(after.objects.contains(&closed_row));
+    let new = after.objects.iter().find(|row| {
+        matches!(&row.geometry, DocumentGeometryV2::SessionEntity { id: key } if *key == id("c:2"))
+    }).unwrap();
+    assert_eq!(new.layer, graph.objects[0].layer);
+    assert_eq!(new.name, graph.objects[0].name);
+    let mut cold = KernelSessionV2::import_checkpoint_json("mixed-close-cold", &s.export_checkpoint_json().unwrap()).unwrap();
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&graph));
+    assert_eq!(cold.entity(&id("one")), Some(&source));
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(after));
+    assert_eq!(cold.entity(&id("c:2")), s.entity(&id("c:2")));
 }
