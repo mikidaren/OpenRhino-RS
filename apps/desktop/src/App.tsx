@@ -3187,9 +3187,7 @@ export default function App() {
       setFocusReference(undefined);
       setReferencesOpen(false);
     },
-    async afterPublish(p,{ticket,creating,example,sourceName,focusImage}) {
-      // Clip tools are not serialized with a project. Reset only after a
-      // successful replacement so canceled or invalid opens preserve the cut.
+    async afterPublish(p,{ticket,creating,example,sourceName,focusImage,standaloneBlueprint}) {
       const clip: ClippingPlaneConfig = { enabled: false, axis: "z", position: 18, flip: false };
       clippingPlaneRef.current = clip;
       setClippingPlane(clip);
@@ -3277,8 +3275,7 @@ export default function App() {
           target: [0, 0, 10],
         });
       }
-      const view = example && nextNamedViews[0];
-      let ready = Boolean(view);
+      const view = example && nextNamedViews[0]; let ready = Boolean(view);
       if (view) {
         setLayoutMode("viewport");
         setViewportLayout("single");
@@ -3288,14 +3285,15 @@ export default function App() {
         setRightDockOpen(true);
         setDockTab("layers");
       } else {
-        const compileRes = await compileGraph();
+        const compileRes = await graphRef.buildAfterOpen(standaloneBlueprint);
         if (!ticket.current() || compileRes.state === "superseded") return {ready:false,superseded:true,visibilityOnOpen};
+        if (compileRes.state === "deferred") { setLayoutMode(layout => layout === "viewport" ? "split" : layout); return {ready:true,visibilityOnOpen,previewDeferred:true}; }
         ready = compileRes.state === "ready";
         if (ready) setFitSignal((s) => s + 1);
       }
       return {ready,visibilityOnOpen};
     },
-  }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, compileGraph, exactV2, focusReferenceInView, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions]);
+  }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, exactV2, focusReferenceInView, graphRef, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions]);
 
   const restoreAutosave = useLocalProjectAutosave({assets,
     pencilStarted:!!interactiveSession?.exactPencilReset && interactiveSession.pickedPoints.length===1,
