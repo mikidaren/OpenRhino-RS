@@ -477,6 +477,7 @@ function sanitizeGraph(value: unknown, fallbackName: string): BlueprintGraph {
     nodes,
     wires,
     ...(value["clusters"]===undefined?{}:{clusters:readBlueprintClusters(value["clusters"],nodes,wires)}),
+    ...(Object.prototype.hasOwnProperty.call(value,"parameterSurface")?{parameterSurface:structuredClone(value["parameterSurface"])}:{}),
     ...(value["nativeWallControls"]===undefined?{}:{nativeWallControls:readNativeWallControlsV1(value["nativeWallControls"])}),
   };
 }

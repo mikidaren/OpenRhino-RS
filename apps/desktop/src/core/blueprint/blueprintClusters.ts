@@ -1,3 +1,4 @@
+import {cloneClusterPublicParameters} from "./parameterSurface";
 import type { BlueprintCluster, BlueprintClusterPort, BlueprintGraph, NodeInstance, NodeSpec, PinDef, PinDirection, PinType, Wire } from "../../types/blueprint";
 
 const knownPinTypes: ReadonlySet<string> = new Set<PinType>([
@@ -241,8 +242,8 @@ export function duplicateBlueprintCluster(graph:BlueprintGraph,id:string,uid:(ki
     nodeIds:cluster.nodeIds.map(n=>copies.get(n)!),ports:cluster.ports.map(p=>{
       const nodeId=copies.get(p.nodeId)!;return {...p,nodeId,id:portKey(p.direction,nodeId,p.pinId)};
     })};
-  return {graph:withClusters({...graph,nodes:[...graph.nodes,...nodes],wires:[...graph.wires,...wires]},
-    [...graph.clusters??[],cloned]),clusterId:cloned.id};
+  return {graph:cloneClusterPublicParameters(withClusters({...graph,nodes:[...graph.nodes,...nodes],wires:[...graph.wires,...wires]},
+    [...graph.clusters??[],cloned]),copies,id,cloned.id,()=>allocate("node")),clusterId:cloned.id};
 }
 
 /** Move displayed nodes/proxies while preserving hidden members' relative layout. */

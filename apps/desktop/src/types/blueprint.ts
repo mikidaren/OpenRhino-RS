@@ -211,6 +211,24 @@ export interface BlueprintCluster {
   ports: BlueprintClusterPort[];
 }
 
+/** A public parameter is metadata pointing to the canonical flat graph value. */
+export type BlueprintParameterScalar = Extract<PinValue,{kind:"Float"|"Int"|"Bool"|"String"}>;
+export type BlueprintParameterUnit = "m"|"mm"|"deg"|"rad"|"ratio"|"percent"|"unitless";
+export type BlueprintParameterControl = "slider"|"number"|"toggle"|"text"|"enum";
+export type BlueprintPublicParameter = {
+  id:string;key:string;label:string;group?:string;order?:number;
+  scope:"global"|"cluster";clusterId?:string;
+  target:{nodeId:string;paramKey:string;pinDirection:PinDirection};
+  pinType:BlueprintParameterScalar["kind"];control:BlueprintParameterControl;
+  storageUnit?:BlueprintParameterUnit;displayUnit?:BlueprintParameterUnit;
+  min?:number;max?:number;step?:number;defaultValue?:BlueprintParameterScalar;
+  options?:{label:string;value:BlueprintParameterScalar}[];
+};
+export interface BlueprintParameterSurface {
+  schema:"tomo.blueprint.parameter-surface/1";
+  parameters:BlueprintPublicParameter[];
+}
+
 export interface BlueprintGraph {
   version: string;
   name: string;
@@ -219,6 +237,8 @@ export interface BlueprintGraph {
   wires: Wire[];
   /** Presentation and interface only: native evaluation always sees the flat graph. */
   clusters?: BlueprintCluster[];
+  /** Future/malformed package metadata round-trips; only public authoring validates it. */
+  parameterSurface?: unknown;
   /** Immutable native output relations. Current values are read from the native owner. */
   nativeWallControls?: NativeWallThicknessBindingV1[];
 }

@@ -1,3 +1,5 @@
+import {BlueprintPublicParameterPanel} from "./BlueprintPublicParameterPanel";
+import {reconcilePublicParameters,describeParameterSurface,displayNumber,storageNumber,sliderDomain,type ParameterDescriptor} from "../core/blueprint/parameterSurface";
 import {massPropertiesPresentation} from "../core/blueprint/massPropertiesReport";
 import {currentMassPropertiesReports} from "../core/blueprint/massPropertiesReportPresentation";
 import { viewportInteractionProfile } from "../rhino/interactionPreference";
@@ -1078,6 +1080,7 @@ function DragBar({
   min,
   max,
   bounded = false,
+  preferredStep,
   ariaLabel,
   onChange,
   onScrubStart,
@@ -1092,6 +1095,7 @@ function DragBar({
   max: number;
   /** True for real range sliders; false lets an inline field scrub past min/max. */
   bounded?: boolean;
+  preferredStep?:number;
   ariaLabel?: string;
   onChange: (v: number) => void;
   onReset?: () => void;
@@ -1100,9 +1104,9 @@ function DragBar({
   const resolve = (v: number, l: number, h: number) => {
     const limit = Math.max(Math.abs(l), Math.abs(h)) * 1e4;
     const clamped = bounded ? Math.min(h, Math.max(l, v)) : Math.min(limit, Math.max(-limit, v));
-    return isInt ? Math.round(clamped) : Math.round(clamped * 1000) / 1000;
+    return isInt?Math.round(clamped):preferredStep?clamped:Math.round(clamped * 1000) / 1000;
   };
-  const stepFor = (span: number) => isInt ? Math.max(1, Math.round(span / 120)) : span / 160;
+  const stepFor = (span: number) => preferredStep??(isInt ? Math.max(1, Math.round(span / 120)) : span / 160);
   const scrub = useNumericScrubPointer(value, () => {
     const { min: lo, max: hi } = rangeRef.current;
     const step = stepFor(Math.max(1e-6, hi - lo));
@@ -1268,6 +1272,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   } = props;
 
   const [openClusterId,setOpenClusterId]=useState<string|null>(null);
+  const [publicParametersOpen,setPublicParametersOpen]=useState(true);
   const [selectedProxyId,setSelectedProxyId]=useState<string|null>(null);
   const [clusterNotice,setClusterNotice]=useState<string|null>(null);
   const activeCluster=graph.clusters?.find(c=>c.id===openClusterId);
@@ -1564,11 +1569,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   const commitGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph, groupsAfter?: BlueprintCommentGroup[]) => {
     if (after === before) return;
-    const next=pruneBlueprintClusters(after);
+    const next=reconcilePublicParameters(before,pruneBlueprintClusters(after),catalog);
     if (ownsHistory()) recordGraphEdit(before, next);
     if (groupsAfter && groupsAfter !== commentGroupsRef.current) setCommentGroups(groupsAfter);
     onGraphChangeRef.current(next);
-  }, [ownsHistory, recordGraphEdit, setCommentGroups]);
+  }, [ownsHistory, recordGraphEdit, setCommentGroups,catalog]);
 
   const commitGroupEdit = useCallback((groupsAfter: BlueprintCommentGroup[]) => {
     const groupsBefore = commentGroupsRef.current;
@@ -1998,6 +2003,23 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (mode === "literal") recordGraphEdit(g, next);
     onGraphChangeRef.current(next, mode === "scrub" ? mode : undefined);
   }, [recordGraphEdit]);
+
+  const parameterDescription=useMemo(()=>describeParameterSurface(graph,catalog),[graph,catalog]);
+  const publicCount=parameterDescription.ok?parameterDescription.parameters.length:0;
+  const publicByCluster=useMemo(()=>{const counts=new Map<string,number>();if(parameterDescription.ok)for(const p of parameterDescription.parameters)if(p.clusterId)counts.set(p.clusterId,(counts.get(p.clusterId)??0)+1);return counts;},[parameterDescription]);
+  const renderPublicValue=(parameter:ParameterDescriptor)=>{
+    const p=parameter,v=p.current;
+    const label=p.label+(p.displayUnit&&p.displayUnit!=="unitless"?` (${p.displayUnit})`:p.storageUnit&&p.storageUnit!=="unitless"?` (${p.storageUnit})`:"");
+    const write=(value:typeof v,mode:"scrub"|"literal"="literal")=>updateNodeParam(p.target.nodeId,p.target.paramKey,value,mode);
+    const reset=p.defaultValue&&<button className="bp-btn" type="button" onClick={()=>write(p.defaultValue!)}>{language==="zh-CN"?"\u6062\u590d\u9ed8\u8ba4":"Reset"}</button>;
+    if(p.control==="enum")return <><select aria-label={label} value={String(p.options!.findIndex(o=>o.value.kind===v.kind&&o.value.value===v.value))} onChange={e=>{const selected=p.options![Number(e.target.value)];if(selected)write(selected.value);}}>{!p.currentInOptions&&<option value="-1" disabled>{String(v.value)} (custom)</option>}{p.options!.map((o,i)=><option key={i} value={i}>{o.label}</option>)}</select>{reset}</>;
+    if(v.kind==="Bool")return <><input type="checkbox" aria-label={label} checked={v.value} onChange={e=>write({kind:"Bool",value:e.target.checked})}/>{reset}</>;
+    if(v.kind==="String")return <><input aria-label={label} key={p.id+v.value} defaultValue={v.value} onBlur={e=>{if(e.target.value!==v.value)write({kind:"String",value:e.target.value});}} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();}}/>{reset}</>;
+    const shown=displayNumber(v.value,p),node=graph.nodes.find(n=>n.id===p.target.nodeId),domain=node&&p.control==="slider"?sliderDomain(p,node):undefined;
+    const integer=v.kind==="Int"&&displayNumber(1,p)===1;
+    const change=(d:number,mode:"scrub"|"literal")=>{const value=storageNumber(d,p);if(value&&value.kind===v.kind)write(value,mode);};
+    return <><NumericDraftInput literal isInt={integer} value={shown} ariaLabel={label} onCommit={d=>change(d,"literal")}/>{domain&&<DragBar language={language} value={shown} isInt={integer} min={domain[0]} max={domain[1]} bounded preferredStep={p.step!==undefined?displayNumber(p.step,p):v.kind==="Int"&&!integer?displayNumber(1,p):undefined} ariaLabel={label+" slider"} onChange={d=>change(d,"scrub")} {...scrubLifecycle}/>}<small>{label!==p.label?label.slice(p.label.length+1):""}</small>{reset}</>;
+  };
 
   const deleteNode = useCallback(
     (nodeId: string) => {
@@ -3307,6 +3329,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           {t(language, "bp.fit")}
         </button>
 
+        <button type="button" className="bp-btn" data-testid="bp-public-parameters-toggle" aria-expanded={publicParametersOpen} onClick={()=>setPublicParametersOpen(x=>!x)}>{language==="zh-CN"?"\u516c\u5f00\u53c2\u6570":"Public Parameters"} · {publicCount}</button>
         <span className="bp-toolbar__spacer" />
 
         <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={() => openNodeMenu(true)}
@@ -3356,6 +3379,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       {clusterNotice&&<div role="status" style={{padding:"4px 8px",color:"#fbbf24"}}>{clusterNotice}</div>}
       <GrasshopperRibbon catalog={catalog} language={language} categoryColors={CATEGORY_COLORS}
         onInsert={spawnNodeAtViewCenter} data-testid="gh-component-ribbon" />
+
+      {publicParametersOpen&&<BlueprintPublicParameterPanel graph={graph} catalog={catalog} language={language}
+        selectedNode={graph.nodes.find(n=>n.id===selectedNodeId)} clusterId={activeCluster?.id??graph.clusters?.find(c=>c.id===selectedNodeId)?.id??null}
+        allocate={()=>uid("public_parameter")} onGraphEdit={next=>commitGraphEdit(graphRef.current,next)} renderValue={renderPublicValue}/>}
 
       {/* ---------- Canvas ---------- */}
       <div
@@ -3607,8 +3634,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const mass=massReports.get(node.id);
             const quantities=mass&&massPropertiesPresentation(mass,language);
             const cluster=graph.clusters?.find(c=>c.id===node.id);
-            const capsule=cluster?(language==="zh-CN"?`${cluster.nodeIds.length} 节点 · ${cluster.ports.length} 端口`:
-              `${cluster.nodeIds.length} nodes · ${cluster.ports.length} ports`):
+            const capsule=cluster?(language==="zh-CN"?`${cluster.nodeIds.length} \u8282\u70b9 \u00b7 ${cluster.ports.length} \u7aef\u53e3 \u00b7 ${publicByCluster.get(cluster.id)??0} \u516c\u5f00\u53c2\u6570`:
+              `${cluster.nodeIds.length} nodes \u00b7 ${cluster.ports.length} ports \u00b7 ${publicByCluster.get(cluster.id)??0} public`):
               isBoundary?(language==="zh-CN"?"切线将断开外部连接":"Cutting disconnects outer graph"):physics?.text??quantities?.text??parameterSummary(node,spec,language);
             const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
               ? "upstream"
