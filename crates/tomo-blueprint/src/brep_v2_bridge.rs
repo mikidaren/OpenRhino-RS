@@ -476,7 +476,7 @@ impl<'g> Resolution<'g> {
                 kind,
                 "input.vec3" | "input.plane" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
-                    | "math.clamp" | "math.remap" | "math.sin_cos"
+                    | "math.clamp" | "math.remap" | "math.sin_cos" | "math.graph_mapper"
             ) => {
                 for pin in &spec.inputs {
                     self.input(&n, &pin.id, pin.pin_type)?;
@@ -510,12 +510,12 @@ impl<'g> Resolution<'g> {
             self.engine.compute_math_node(&n)
         })
         .ok_or_else(|| bad(id, "missing numeric evaluator"))?;
-        // List Item already defines an empty list as a warning with value
-        // zero. Keep that value for downstream expressions; the final
-        // primitive still validates its own dimensions.
+        // List Item (empty -> 0) and Graph Mapper (unknown shape ->
+        // unchanged values) already define usable results with a warning.
+        // The usual finite output and downstream dimension checks still apply.
         if let Some(d) = self.engine.diagnostics[before..]
             .iter()
-            .find(|d| n.kind != "list.get_float" || d.severity != "warning")
+            .find(|d| d.severity != "warning" || !matches!(n.kind.as_str(), "list.get_float" | "math.graph_mapper"))
         {
             return Err(bad(id, &d.message));
         }
@@ -2807,6 +2807,109 @@ mod tests {
         assert!(result.diagnostics.is_empty(),"{:?}",result.diagnostics);
         assert_eq!(result.groups[0].members.len(),2);
         assert_eq!(result.bodies.iter().map(|b|b.placement.frame().origin).collect::<Vec<_>>(),[Vec3::new(351.,0.,0.),Vec3::new(354.,0.,0.)]);
+    }
+
+    #[test]
+    fn graph_mapper_legacy_shapes_drive_exact_native_radii() {
+        let samples = [12., 4., 8., 8., 10.];
+        for (kind, p0, p1) in [
+            ("bezier", 0.25, 0.75),
+            ("gaussian", 0.5, 0.2),
+            ("sine", 0., 1.),
+            ("power", 2., 0.),
+        ] {
+            let mut nodes = vec![
+                node("samples", "input.float_list", &[("values", PinValue::FloatList(samples.to_vec()))]),
+                node("shape", "input.float_slider", &[("value", PinValue::Float(p0))]),
+                node("mapper", "math.graph_mapper", &[
+                    ("kind", PinValue::String(kind.into())),
+                    ("p1", PinValue::Float(p1)),
+                ]),
+            ];
+            let mut wires = vec![wire("samples", "values", "mapper", "values"), wire("shape", "value", "mapper", "p0")];
+            let records: Vec<_> = (0..samples.len()).map(|i| {
+                let (pick, lift, ball) = (format!("pick-{i}"), format!("lift-{i}"), format!("ball-{i}"));
+                nodes.push(node(&pick, "list.get_float", &[("index", PinValue::Int(i as i64))]));
+                nodes.push(node(&lift, "math.add", &[("b", PinValue::Float(2.))]));
+                nodes.push(node(&ball, "solid.sphere", &[]));
+                wires.extend([
+                    wire("mapper", "values", &pick, "values"),
+                    wire(&pick, "value", &lift, "a"),
+                    wire(&lift, "result", &ball, "radius"),
+                ]);
+                (ball, id(&format!("sphere-{i}")))
+            }).collect();
+            let mut g = graph(nodes, wires);
+            let read_radii = |g: &BlueprintGraph| {
+                let PinValue::FloatList(expected) = Evaluator::new(g).evaluate_output("mapper", "values") else {
+                    panic!("expected legacy Graph Mapper FloatList");
+                };
+                assert_eq!(expected.len(), samples.len());
+                assert_eq!(expected[2], expected[3], "repeated samples survive in their authored positions");
+                let outputs: Vec<_> = records.iter().map(|(node, body)|
+                    ExactOutputPin { node: node.clone(), port: "geometry".into(), body: body.clone() }).collect();
+                let preview = evaluate_exact_preview_batch(g, &outputs).unwrap();
+                assert!(preview.diagnostics.is_empty(), "{kind}: {:?}", preview.diagnostics);
+                let mut session = KernelSessionV2::new("graph-mapper").unwrap();
+                bake_exact_ports(g, records.iter().map(|(node, body)| (node.as_str(), "geometry", body)),
+                    &mut session, 0).unwrap();
+                assert_eq!((session.revision(), session.entities().count()), (1, expected.len()));
+                assert_eq!(preview.bodies.len(), expected.len());
+                for ((preview_body, (_, body_id)), &expected) in preview.bodies.iter().zip(&records).zip(&expected) {
+                    let baked = session.body(&EntityIdV2(body_id.0.clone())).unwrap();
+                    for body in [preview_body, baked] {
+                        assert!(body.faces.iter().all(|face|
+                            matches!(&face.surface, Surface3D::Sphere { radius, .. } if (*radius - (2. + expected)).abs() < 1e-12)));
+                    }
+                }
+                expected
+            };
+            let first = read_radii(&g);
+            g.nodes[1].params.insert("value".into(), PinValue::Float(p0 + 0.1));
+            assert_ne!(read_radii(&g), first, "{kind}: live shape edit did not reach exact outputs");
+        }
+    }
+
+    #[test]
+    fn graph_mapper_exact_bridge_keeps_empty_singleton_and_unknown_fallback() {
+        for (kind, input) in [
+            ("power", PinValue::FloatList(Vec::new())),
+            ("power", PinValue::FloatList(vec![14.])),
+            ("sine", PinValue::Float(9.)),
+            ("gaussian", PinValue::Int(11)),
+            ("unrecognized-shape", PinValue::FloatList(vec![4., 8., 8.])),
+        ] {
+            let g = graph(
+                vec![
+                    node("mapper", "math.graph_mapper", &[("values", input), ("kind", PinValue::String(kind.into()))]),
+                    node("count", "list.length", &[]),
+                    node("lift", "math.add", &[("b", PinValue::Float(2.))]),
+                    node("sphere", "solid.sphere", &[]),
+                ],
+                vec![
+                    wire("mapper", "values", "count", "values"),
+                    wire("count", "count", "lift", "a"),
+                    wire("lift", "result", "sphere", "radius"),
+                ],
+            );
+            let PinValue::FloatList(expected) = Evaluator::new(&g).evaluate_output("mapper", "values") else {
+                panic!("expected legacy Graph Mapper FloatList");
+            };
+            let mut resolver = resolution(&g).unwrap();
+            resolver.numeric_source("mapper").unwrap();
+            if kind == "unrecognized-shape" {
+                assert!(resolver.engine.diagnostics.iter().any(|d| d.severity == "warning" &&
+                    d.message.contains("unknown kind 'unrecognized-shape'") &&
+                    d.message.contains("Returning values unchanged")));
+            }
+            let PinValue::FloatList(values) = &resolver.engine.cache[&("mapper".into(), "values".into())] else {
+                panic!("expected exact Graph Mapper FloatList");
+            };
+            assert_eq!(values, &expected);
+            let body = evaluate_exact_node(&g, "sphere", id("count-sphere")).unwrap();
+            assert!(body.faces.iter().all(|f|
+                matches!(&f.surface, Surface3D::Sphere { radius, .. } if *radius == 2. + expected.len() as f64)));
+        }
     }
 
     #[test]
