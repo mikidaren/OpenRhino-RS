@@ -410,16 +410,29 @@ fn separate(
         if e.distance(bb[0].pos) > t {
             return false;
         }
-        let ta = p(e - aa[aa.len() - 2].pos);
-        let tb = p(bb[1].pos - e);
-        if ta.length() > t && tb.length() > t {
-            let sum = ta * (1. / ta.length()) + tb * (1. / tb.length());
-            if sum.length() > t {
-                let n = sum.normalize();
-                if aa[..aa.len() - 1].iter().all(|c| (c.pos - e).dot(n) < -t)
-                    && bb[1..].iter().all(|c| (c.pos - e).dot(n) > t)
-                {
-                    return true;
+        // A positive-weight rational span may repeat its stored endpoint
+        // pole (e.g. a straight quadratic cell when its exact midpoint
+        // cannot be represented). Repeating that same position does not
+        // enlarge either convex hull. For the shared-endpoint separation
+        // proof, use the last/first *different* stored pole and keep every
+        // other pole strictly on its original side of the dividing plane.
+        // Do not skip merely close points or distinct projected-coincident
+        // poles: those can indicate a genuine fold along the sweep axis.
+        if let (Some(i), Some(j)) = (
+            aa.iter().rposition(|c| c.pos != e),
+            bb.iter().position(|c| c.pos != bb[0].pos),
+        ) {
+            let ta = p(e - aa[i].pos);
+            let tb = p(bb[j].pos - e);
+            if ta.length() > t && tb.length() > t {
+                let sum = ta * (1. / ta.length()) + tb * (1. / tb.length());
+                if sum.length() > t {
+                    let n = sum.normalize();
+                    if aa[..=i].iter().all(|c| (c.pos - e).dot(n) < -t)
+                        && bb[j..].iter().all(|c| (c.pos - e).dot(n) > t)
+                    {
+                        return true;
+                    }
                 }
             }
         }
@@ -462,6 +475,97 @@ mod tests {
         )
         .unwrap();
         assert!(sweep_curve_wall(BodyId("crossing".into()), &c, Vec3::unit_z(), 1e-9).is_err());
+    }
+
+    #[test]
+    fn adjacent_rational_arc_and_repeated_endpoint_line_have_separated_hulls() {
+        let p = |x, y| Vec3::new(x, y, 0.);
+        let span = |points: [(Vec3, f64); 3]| NurbsCurve::new(
+            2, vec![0., 0., 0., 1., 1., 1.],
+            points.into_iter().map(|(p, w)| crate::ControlPoint::new(p, w)).collect(),
+            false,
+        ).unwrap();
+        let e = p(1., 0.);
+        let arc = span([(p(0., -1.), 1.), (p(1., -1.), std::f64::consts::FRAC_1_SQRT_2), (e, 1.)]);
+        // The second pole intentionally coincides with the start. With
+        // positive weights this is a nonconstant, strictly directed line.
+        let line = span([(e, 1.), (e, 1.), (p(1., 2.), 1.)]);
+        let project = |v: Vec3| p(v.x, v.y);
+        let mut budget = 8192;
+        assert!(separate(&arc, &line, &project, 1e-9, true, 0, &mut budget));
+        assert!(!separate(&arc, &line, &project, 1e-9, false, 0, &mut 8192));
+        // A repeated endpoint does not authorize a reversing overlapping line.
+        let approach = span([(p(1., -2.), 1.), (e, 1.), (e, 1.)]);
+        let reverse = span([(e, 1.), (e, 1.), (p(1., -1.), 1.)]);
+        assert!(!separate(&approach, &reverse, &project, 1e-9, true, 0, &mut 8192));
+        // Repeated terminal controls are equally valid when both spans are
+        // genuinely directed away from opposite sides of their shared endpoint.
+        assert!(separate(&approach, &line, &project, 1e-9, true, 0, &mut 8192));
+    }
+
+    #[test]
+    fn tilted_native_rounded_rectangle_sweeps_without_changing_repeated_poles() {
+        use crate::brep::v2::{
+            command::{EntityIdV2, KernelCommandV2, KernelEntityV2, KernelLocalPlaneV2},
+            session::{ExactReplacementV2, KernelSessionV2},
+            session::session_batch_types::{ExtrudeSourceOutputV2, ExtrudeSourceV2},
+        };
+        let frame = Plane {
+            origin: Vec3::new(0.15, 0.23, 1.2),
+            x_axis: Vec3::unit_x(),
+            y_axis: Vec3::new(0., 0.6, 0.8),
+            normal: Vec3::new(0., -0.8, 0.6),
+        };
+        let corners = [(-3., -2.), (3., -2.), (3., 2.), (-3., 2.)]
+            .map(|(x, y)| frame.point_at(x, y));
+        let profile = NurbsCurve::polyline(&corners, true).unwrap();
+        for radius in [1., 1.25] {
+            let mut session = KernelSessionV2::new("rounded-wall-repeat").unwrap();
+            let input = EntityIdV2("profile".into());
+            let source = EntityIdV2("fillet:1".into());
+            let output = EntityIdV2("wall".into());
+            session.import_entities_atomic_at(0, vec![KernelEntityV2::Curve {
+                id: input.clone(), curve: Curve3D::NurbsCurve { curve: profile.clone() },
+            }]).unwrap();
+            let xy = Plane::xy();
+            session.execute(KernelCommandV2::ReplaceExact {
+                edit: ExactReplacementV2::FilletCorners {
+                    sources: vec![input], output_prefix: "fillet".into(),
+                    chart: KernelLocalPlaneV2 { origin: xy.origin, x_axis: xy.x_axis,
+                        y_axis: xy.y_axis, normal: xy.normal }, radius,
+                },
+            }).unwrap();
+            let Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) =
+                session.entity(&source) else { panic!("expected native composite fillet"); };
+            assert!(curve.closed && curve.control_points.windows(2).any(|p| p[0].pos == p[1].pos));
+            let exact_curve = curve.clone();
+            session.execute(KernelCommandV2::ExtrudeSourcesBatch {
+                sources: vec![ExtrudeSourceOutputV2 { source: ExtrudeSourceV2::Curve { id: source.clone() },
+                    entity_id: output.clone(), object_id: None }],
+                world_displacement: frame.normal * 2., layer: None,
+            }).unwrap();
+            let body = session.body(&output).unwrap().clone();
+            assert_eq!(body.faces.len(), 8);
+            assert_eq!(body.shells[0].kind, ShellKind::Open);
+            crate::brep::v2::validate::validate(&body, 1e-9).unwrap();
+            let display = crate::brep::v2::tessellate::tessellate(&body, 0.001).unwrap();
+            assert!(display.mesh.triangle_count() > 0);
+            assert_eq!(display.triangle_face_ids.len(), display.mesh.triangle_count());
+            assert!(body.faces.iter().all(|f| display.triangle_face_ids.contains(&f.id)));
+            assert_eq!(display.mesh.positions.len(), display.mesh.normals.len());
+            assert!(display.mesh.normals.iter().all(|n| {
+                (Vec3::from_f32(*n).length() - 1.).abs() < 1e-6
+            }));
+            let expected = KernelEntityV2::Curve { id: source.clone(), curve: Curve3D::NurbsCurve { curve: exact_curve } };
+            assert_eq!(session.entity(&source), Some(&expected));
+            let mut cold = KernelSessionV2::import_checkpoint_json("cold-rounded-wall", &session.export_checkpoint_json().unwrap()).unwrap();
+            assert_eq!(cold.body(&output).unwrap(), &body);
+            cold.execute(KernelCommandV2::Undo {}).unwrap();
+            assert!(cold.entity(&output).is_none());
+            assert_eq!(cold.entity(&source), Some(&expected));
+            cold.execute(KernelCommandV2::Redo {}).unwrap();
+            assert_eq!(cold.body(&output).unwrap(), &body);
+        }
     }
 
     #[test]

@@ -111,7 +111,7 @@ export const EXTRA_DEFINITION_ZH: Readonly<Record<string, string>> = {
   "curve.elmo_rebuild": "按弧长重采样并光顺控制点。",
   "curve.inflate": "将曲线沿平面法向外扩。",
   "curve.stretch": "基于固定平面沿指定轴拉伸曲线。",
-  "curve.fillet_corners": "替换折线内角为平滑过渡。",
+  "curve.fillet_corners": "按指定实际半径圆整开放或闭合线性折线，保留原生有理圆弧及切接直线；相邻圆角重叠时不自动缩小半径。",
   "curve.sub_curve": "按原生曲线参数域的比例截取曲线，非弧长比例；保留解析线、圆弧与 NURBS 的原生表示。",
   "curve.gcon": "对曲线光顺并输出折线长度。",
   "solid.dev_loft": "在各截面之间放样可展曲面。",

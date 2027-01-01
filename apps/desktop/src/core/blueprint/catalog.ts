@@ -1762,11 +1762,11 @@ export function buildCatalog(): NodeSpec[] {
       [outp("curve", "Curve", emptyCurvePin())],
     ),
     spec(
-      "curve.fillet_corners", "Fillet Corners", "Curve", true,
-      "Pure node filleting every interior corner of a polyline with quadratic Bezier arcs trimmed at most 45% of the shorter adjoining segment (radius clamped accordingly).",
+      "curve.fillet_corners", "Fillet Curve Corners", "Curve", true,
+      "Round an authored open or closed linear polyline at the requested radius, retaining true native rational circular arcs and straight spans. Overlapping fillets are rejected rather than reducing the radius. Samples is a legacy display compatibility input and does not control native geometry.",
       [
         inp("curve", "Curve", emptyCurvePin()),
-        inp("radius", "Float", fv(1)),
+        inp("radius", "Float", fv(0.5)),
         inp("samples", "Int", iv(48)),
       ],
       [outp("curve", "Curve", emptyCurvePin())],

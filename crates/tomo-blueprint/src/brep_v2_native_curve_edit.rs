@@ -2,10 +2,13 @@
 //! private evaluator session. Never approximate authored curves with samples.
 use super::*;
 use super::native_curve::{resolve_inner, NativeCurves};
-use tomo_nurbs::brep::v2::command::{EntityIdV2, KernelCurveEditV2, KernelEntityV2, KernelLocalPlaneV2};
+use tomo_nurbs::brep::v2::{
+    command::{EntityIdV2, KernelCurveEditV2, KernelEntityV2, KernelLocalPlaneV2},
+    session::ExactReplacementV2,
+};
 
 pub(super) fn kind(kind: &str) -> bool {
-    matches!(kind, "curve.join_native" | "curve.offset_native" | "nurbs.rebuild_curve" | "curve.sub_curve")
+    matches!(kind, "curve.join_native" | "curve.offset_native" | "nurbs.rebuild_curve" | "curve.sub_curve" | "curve.fillet_corners")
 }
 
 fn chart(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<KernelLocalPlaneV2> {
@@ -111,9 +114,36 @@ fn subcurve(r:&mut Resolution<'_>,n:&NodeInstance,path:&mut HashSet<String>)->Re
     Ok(NativeCurves{curves,matched:source.matched})
 }
 
+fn fillet_corners(r: &mut Resolution<'_>, n: &NodeInstance, path: &mut HashSet<String>) -> Result<NativeCurves> {
+    let source = source(r, n, "curve", path)?;
+    let radii = r.number_column(n, "radius")?;
+    let count = longest([source.curves.len(), radii.len()]);
+    let matched = source.matched || radii.is_list();
+    // The original Curve/radius schema has no work-plane input. Native
+    // FilletCorners uses a valid reference chart for the historical quarter
+    // turns and the authored spatial incident edges for all other corners.
+    let chart = trim_chart(Plane::xy());
+    let mut curves = Vec::with_capacity(count);
+    for i in 0..count {
+        let radius = radii.item(i).ok_or_else(|| bad(&n.id, "missing fillet radius"))?;
+        // Each output is the real single-curve replacement used by CAD.
+        // This private evaluator session never modifies an upstream graph
+        // curve or the user's document. In particular, the saved legacy
+        // samples pin is intentionally not read or used to approximate it.
+        let (mut temp, sources) = imported(vec![source.curves[i.min(source.curves.len()-1)].clone()])?;
+        let prefix = "blueprint:fillet";
+        temp.execute(KernelCommandV2::ReplaceExact { edit: ExactReplacementV2::FilletCorners {
+            sources, output_prefix: prefix.into(), chart: chart.clone(), radius,
+        } })?;
+        curves.push(output(&temp, &EntityIdV2(format!("{prefix}:1")))?);
+    }
+    Ok(NativeCurves { curves, matched })
+}
+
 pub(super) fn resolve(r: &mut Resolution<'_>, n: &NodeInstance, path: &mut HashSet<String>) -> Result<NativeCurves> {
     if n.kind=="nurbs.rebuild_curve"{return rebuild(r,n,path);}
     if n.kind=="curve.sub_curve"{return subcurve(r,n,path);}
+    if n.kind=="curve.fillet_corners"{return fillet_corners(r,n,path);}
     let chart = chart(r, n)?;
     if n.kind == "curve.join_native" {
         let source = source(r, n, "curves", path)?;
