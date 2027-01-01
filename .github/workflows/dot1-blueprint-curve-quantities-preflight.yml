@@ -1,0 +1,77 @@
+name: DOT1 Blueprint curve quantities isolated preflight
+on:
+  push:
+    branches: [test/dot1-blueprint-curve-quantities-preflight-20270101]
+    paths: ['.github/workflows/dot1-blueprint-curve-quantities-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '16d0cef66e7f389fd7bd2c6974c4a14de79b07f8'
+          persist-credentials: false
+      - name: Verify precise source
+        run: |
+          test "$(git rev-parse HEAD)" = 16d0cef66e7f389fd7bd2c6974c4a14de79b07f8
+          test "$(git rev-parse HEAD^{tree})" = 4596ce2ddabe531a60f15309adb3439a6523fcdc
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TypeScript and frontend tests
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p ../../acceptance-logs
+          tsc_status=0; vitest_status=0
+          npx tsc --noEmit 2>&1 | tee ../../acceptance-logs/tsc.log || tsc_status=$?
+          npx vitest run src/core/blueprint/curveQuantityReport.test.ts src/core/blueprint/ghNativeCurveQuantities.test.ts src/core/blueprint/ghStockAreaArchive.test.ts src/core/blueprint/previewPublicationDelta.test.ts src/core/blueprint/massPropertiesReport.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/nativeTypedPortParity.test.ts src/__tests__/ghImportAndBlueprintReadability.test.ts src/__tests__/architectureBudget.test.ts src/__tests__/acousticsOdeonAndGhExport250.test.ts src/__tests__/adaptiveFacadeRobotics258.test.ts src/__tests__/buildingCodePlugin240.test.ts src/__tests__/crowdPedsim262.test.ts src/__tests__/structuralKarambaWiring246.test.ts src/__tests__/urban15MinCity254.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log || vitest_status=$?
+          echo "tsc=$tsc_status vitest=$vitest_status"
+          test "$tsc_status" = 0 && test "$vitest_status" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: curve-quantities-ts-16d0cef6
+          path: acceptance-logs
+          retention-days: 3
+          if-no-files-found: warn
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '16d0cef66e7f389fd7bd2c6974c4a14de79b07f8'
+          persist-credentials: false
+      - name: Verify precise source
+        run: |
+          test "$(git rev-parse HEAD)" = 16d0cef66e7f389fd7bd2c6974c4a14de79b07f8
+          test "$(git rev-parse HEAD^{tree})" = 4596ce2ddabe531a60f15309adb3439a6523fcdc
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native quantities, catalog, host integration
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          set -uo pipefail
+          mkdir -p acceptance-logs
+          native_status=0; catalog_status=0; host_status=0
+          cargo test --locked -p tomo-blueprint --test native_curve_quantities_graph 2>&1 | tee acceptance-logs/native-curve-quantities.log || native_status=$?
+          cargo test --locked -p tomo-blueprint --lib catalog::tests 2>&1 | tee acceptance-logs/catalog.log || catalog_status=$?
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_curve_quantities_v2 2>&1 | tee acceptance-logs/host.log || host_status=$?
+          echo "native=$native_status catalog=$catalog_status host=$host_status"
+          test "$native_status" = 0 && test "$catalog_status" = 0 && test "$host_status" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: curve-quantities-native-16d0cef6
+          path: acceptance-logs
+          retention-days: 3
+          if-no-files-found: warn
