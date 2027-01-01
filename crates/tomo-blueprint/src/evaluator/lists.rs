@@ -22,10 +22,17 @@ use super::{clamp_usize, empty_curve, finite_or, merge_two, positive_or, Evaluat
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
 
-/// Upper bound for generated sequence lengths (`list.range` / `list.series`
-/// / `list.curve_divide`). Large enough for real facades, small enough that
-/// a stray slider value cannot allocate unbounded memory.
+/// Existing capacity of materialized non-numeric collections.
 pub(super) const MAX_LIST_COUNT: i64 = 100_000;
+
+pub(super) fn range_steps_count(value: PinValue) -> Option<i64> {
+    let steps = match value {
+        PinValue::Int(n) => n,
+        PinValue::Float(n) if n.fract() == 0.0 && n < i64::MAX as f64 => n as i64,
+        _ => return None,
+    };
+    (steps > 0).then_some(steps)?.checked_add(1)
+}
 
 /// Maximum nesting depth accepted by the `list.eval_expr` parser. Bounds
 /// recursion on hostile input such as thousands of opening parentheses.
@@ -55,6 +62,17 @@ pub(super) fn stock_weave_points(a: &[Vec3], b: &[Vec3], text: &str) -> Option<V
 }
 
 impl<'a> Evaluator<'a> {
+    pub(super) fn reserve_numeric_values(&mut self, node: &NodeInstance, count: i64) -> Option<Vec<f64>> {
+        let mut values = Vec::new();
+        if usize::try_from(count).ok().is_some_and(|count| values.try_reserve_exact(count).is_ok()) {
+            return Some(values);
+        }
+        self.diagnose(Some(&node.id), "error",
+            format!("Cannot allocate storage for {count} numeric samples."));
+        None
+    }
+
+
     fn in_float_list(&mut self, node: &NodeInstance, pin_id: &str) -> Vec<f64> {
         match self.resolve_input(node, pin_id) {
             PinValue::FloatList(values) => values,
@@ -90,43 +108,37 @@ impl<'a> Evaluator<'a> {
                 let start = finite_or(self.in_f64(node, "start"), 0.0);
                 let end = finite_or(self.in_f64(node, "end"), 10.0);
                 let count = if self.in_bool(node, "count_is_steps") {
-                    let steps = self.in_f64(node, "count");
-                    if steps.fract() == 0.0 && steps > 0.0 && steps < MAX_LIST_COUNT as f64 {
-                        steps as usize + 1
-                    } else {
+                    let steps = self.resolve_input(node, "count");
+                    let Some(count) = range_steps_count(steps) else {
                         self.diagnose(Some(&node.id), "error",
-                            "list.range: steps must be a positive integer below 100000.".into());
-                        0
-                    }
+                            "list.range: steps must be a positive integer.".into());
+                        return Some(Vec::new());
+                    };
+                    count
                 } else {
-                    clamp_usize(self.in_i64(node, "count"), 0, MAX_LIST_COUNT as usize)
+                    self.in_i64(node, "count").max(0)
                 };
-                let mut values: Vec<f64> = if count == 0 {
-                    Vec::new()
-                } else if count == 1 {
-                    vec![start]
-                } else {
+                let Some(mut values) = self.reserve_numeric_values(node, count) else {
+                    return Some(Vec::new());
+                };
+                if count == 1 {
+                    values.push(start);
+                } else if count > 1 {
                     let span = end - start;
-                    let mut generated: Vec<f64> = (0..count)
-                        .map(|i| start + span * i as f64 / (count - 1) as f64)
-                        .collect();
-                    // Land exactly on `end` instead of a rounding neighbour.
-                    if let Some(last) = generated.last_mut() {
-                        *last = end;
-                    }
-                    generated
-                };
-                vec![(
-                    "values".to_string(),
-                    PinValue::FloatList(std::mem::take(&mut values)),
-                )]
+                    values.extend((0..count-1).map(|i| start + span * i as f64 / (count - 1) as f64));
+                    values.push(end);
+                }
+                vec![("values".into(), PinValue::FloatList(values))]
             }
             "list.series" => {
                 let start = finite_or(self.in_f64(node, "start"), 0.0);
                 let step = finite_or(self.in_f64(node, "step"), 1.0);
-                let count = clamp_usize(self.in_i64(node, "count"), 0, MAX_LIST_COUNT as usize);
-                let values: Vec<f64> = (0..count).map(|i| start + step * i as f64).collect();
-                vec![("values".to_string(), PinValue::FloatList(values))]
+                let count = self.in_i64(node, "count").max(0);
+                let Some(mut values) = self.reserve_numeric_values(node, count) else {
+                    return Some(Vec::new());
+                };
+                values.extend((0..count).map(|i| start + step * i as f64));
+                vec![("values".into(), PinValue::FloatList(values))]
             }
             "list.reverse_float" => {
                 let mut values = self.in_float_list(node, "values");
@@ -1005,7 +1017,12 @@ mod tests {
         assert_list_approx(&float_list_output(&plan(4.0, true), "range", "values"), &[0.0, 1.25, 2.5, 3.75, 5.0]);
         assert_eq!(float_list_output(&plan(4.0, false), "range", "values").len(), 4);
         assert_list_approx(&float_list_output(&plan(2.0, true), "range", "values"), &[0.0, 2.5, 5.0]);
-        for step in [0.0, -2.0, 2.25, 100000.0] {
+        let expanded = float_list_output(&plan(100000.0, true), "range", "values");
+        assert_eq!(expanded.len(), 100001);
+        for (index, sample) in [(0, 0.0), (1, 0.00005), (50000, 2.5), (99999, 4.99995), (100000, 5.0)] {
+            assert_eq!(expanded[index], sample);
+        }
+        for step in [0.0, -2.0, 2.25] {
             let g = plan(step, true);
             let mut e = Evaluator::new(&g);
             assert!(matches!(e.evaluate_output("range", "values"), PinValue::FloatList(values) if values.is_empty()));

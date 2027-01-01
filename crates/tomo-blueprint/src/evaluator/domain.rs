@@ -1,7 +1,7 @@
 //! Oriented scalar domains for Blueprint. Unlike geometric trim ranges,
 //! these retain endpoint order and allow a zero-length domain.
 
-use super::{lists::MAX_LIST_COUNT, Evaluator};
+use super::{lists::range_steps_count, Evaluator};
 use crate::{Interval, NodeInstance, PinValue};
 
 pub(super) fn domain_node(kind: &str) -> bool {
@@ -51,13 +51,15 @@ impl Evaluator<'_> {
                 let Some(domain) = self.domain_input(node) else {
                     return Some(Vec::new());
                 };
-                let steps = self.in_f64(node, "steps");
-                if !(steps.fract() == 0.0 && steps > 0.0 && steps < MAX_LIST_COUNT as f64) {
-                    self.diagnose(Some(&node.id), "error",
-                        format!("Range steps must be a positive integer below {MAX_LIST_COUNT}."));
+                let steps = self.resolve_input(node, "steps");
+                let Some(count) = range_steps_count(steps) else {
+                    self.diagnose(Some(&node.id), "error", "Range steps must be a positive integer.".into());
                     return Some(Vec::new());
-                }
-                vec![("values".into(), PinValue::FloatList(subdivide(domain, steps as usize)))]
+                };
+                let Some(values) = self.reserve_numeric_values(node, count) else {
+                    return Some(Vec::new());
+                };
+                vec![("values".into(), PinValue::FloatList(subdivide_into(values, domain, count as usize - 1)))]
             }
             _ => return None,
         };
@@ -65,8 +67,7 @@ impl Evaluator<'_> {
     }
 }
 
-fn subdivide(Interval { start, end }: Interval, steps: usize) -> Vec<f64> {
-    let mut values = Vec::with_capacity(steps + 1);
+fn subdivide_into(mut values: Vec<f64>, Interval { start, end }: Interval, steps: usize) -> Vec<f64> {
     values.push(start);
     for i in 1..steps {
         let t = i as f64 / steps as f64;
@@ -85,6 +86,10 @@ fn subdivide(Interval { start, end }: Interval, steps: usize) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn subdivide(domain: Interval, steps: usize) -> Vec<f64> {
+        subdivide_into(Vec::with_capacity(steps + 1), domain, steps)
+    }
 
     #[test]
     fn domain_interval_preserves_orientation_and_exact_ends() {
