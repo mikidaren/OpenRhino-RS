@@ -1,0 +1,61 @@
+name: DOT1 wave 11 temporary acceptance artifact
+on:
+  push:
+    branches: [test/dot1-wave11-artifact-20270101]
+    paths: ['.github/workflows/dot1-wave11-artifact.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '21996c2a8ca0c3c462d007a4b103c4304da37dde'
+          persist-credentials: false
+      - name: Verify precise source
+        run: |
+          test "$(git rev-parse HEAD)" = 21996c2a8ca0c3c462d007a4b103c4304da37dde
+          test "$(git rev-parse HEAD^{tree})" = 23c65b7a16a8942b899a30db87c3423d809c28b0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache locked wasm-bindgen CLI
+        id: bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - name: Install locked wasm-bindgen CLI
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+      - run: npm --prefix apps/desktop ci
+      - name: Standard web build
+        run: npm --prefix apps/desktop run build
+      - name: Verify bundle
+        working-directory: apps/desktop
+        run: node scripts/build-kernel.mjs --verify-dist
+      - name: Record candidate provenance
+        run: |
+          git rev-parse HEAD > candidate-head.txt
+          git rev-parse HEAD^{tree} > candidate-tree.txt
+          (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wave11-exact-21996c2
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            candidate-head.txt
+            candidate-tree.txt
+            candidate-sha256.txt
