@@ -1,0 +1,115 @@
+{
+  "version": "1",
+  "name": "Diagrid ordered native quantities",
+  "description": "Closed steel frames and open glass panes remain distinct native lists.",
+  "nodes": [
+    {
+      "id": "profile",
+      "kind": "curve.polyline",
+      "position": [
+        0,
+        20
+      ],
+      "params": {
+        "points_json": {
+          "kind": "String",
+          "value": "[[4,0,0],[3.8,0,2],[3,0,4]]"
+        },
+        "closed": {
+          "kind": "Bool",
+          "value": false
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "revolve",
+      "kind": "nurbs.revolve",
+      "position": [
+        280,
+        20
+      ],
+      "params": {},
+      "preview": false
+    },
+    {
+      "id": "panel",
+      "kind": "panel.diagrid_brep",
+      "position": [
+        560,
+        20
+      ],
+      "params": {
+        "u_divs": {
+          "kind": "Int",
+          "value": 2
+        },
+        "v_divs": {
+          "kind": "Int",
+          "value": 8
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "steel",
+      "kind": "math.brep_mass_props",
+      "position": [
+        880,
+        20
+      ],
+      "params": {
+        "density": {
+          "kind": "Float",
+          "value": 2400
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "glazing",
+      "kind": "math.brep_mass_props",
+      "position": [
+        880,
+        410
+      ],
+      "params": {
+        "density": {
+          "kind": "Float",
+          "value": 2500
+        }
+      },
+      "preview": true
+    }
+  ],
+  "wires": [
+    {
+      "id": "profile:curve::revolve:curve",
+      "from_node": "profile",
+      "from_pin": "curve",
+      "to_node": "revolve",
+      "to_pin": "curve"
+    },
+    {
+      "id": "revolve:brep::panel:brep",
+      "from_node": "revolve",
+      "from_pin": "brep",
+      "to_node": "panel",
+      "to_pin": "brep"
+    },
+    {
+      "id": "panel:frames_brep::steel:geometry",
+      "from_node": "panel",
+      "from_pin": "frames_brep",
+      "to_node": "steel",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "panel:glass_brep::glazing:geometry",
+      "from_node": "panel",
+      "from_pin": "glass_brep",
+      "to_node": "glazing",
+      "to_pin": "geometry"
+    }
+  ]
+}

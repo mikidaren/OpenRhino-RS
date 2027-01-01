@@ -2132,19 +2132,19 @@ export function buildCatalog(): NodeSpec[] {
     /* ---- Q-14B (187 nodes): B-Rep mass props / plane split / surface curvature ---- */
     spec(
       "math.brep_mass_props", "BRep Mass Properties", "Math", true,
-      "Pure node computing B-Rep mass properties of a solid geometry in pure TS: signed-tetrahedron volume, surface area, volume centroid (centre of mass) and mass = volume * density. An empty geometry reports zeroes.",
+      "Read-only native B-Rep quantities: area (m²), volume (m³), world centroid (m) and mass (kg) using density (kg/m³). Scalar outputs require a supported numerical result. Certified intervals and unavailable quantities remain explicit; changing density changes only mass.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("density", "Float", fv(1)),
       ],
       [
-        outp("volume", "Float", fv(0)),
-        outp("surface_area", "Float", fv(0)),
-        outp("area", "Float", fv(0)),
-        outp("centroid", "Vec3", vecPin(0, 0, 0)),
-        outp("center_of_mass", "Vec3", vecPin(0, 0, 0)),
-        outp("center", "Vec3", vecPin(0, 0, 0)),
-        outp("mass", "Float", fv(0)),
+        outp("volume", "Float"),
+        outp("surface_area", "Float"),
+        outp("area", "Float"),
+        outp("centroid", "Vec3"),
+        outp("center_of_mass", "Vec3"),
+        outp("center", "Vec3"),
+        outp("mass", "Float"),
       ],
     ),
     spec(
