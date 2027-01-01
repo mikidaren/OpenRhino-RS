@@ -52,6 +52,31 @@ describe("Rhino ordered exact commands",()=>{
       operation:"explode_curves",sources:["tilted-loop","polyline"],output_prefix:"fresh1"}}]]);
     expect(f.execute.mock.calls[0][1]).toBe(preview.peek.mock.lastCall?.[1]);
   });
+  it.each([65,257])("keeps all %i preselected B-Reps in one native Explode command",async(count)=>{
+    const inputs=Array.from({length:count},(_,i)=>hit(`box-${i}`,"body"));
+    const f=fixture(inputs);f.tool.start("Explode","","m",frame);
+    expect(f.execute).not.toHaveBeenCalled();await f.tool.finish();
+    expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},{type:"replace_exact",edit:{
+      operation:"explode_objects",sources:inputs.map(h=>h.id),output_prefix:"fresh1"}}]]);
+  });
+  it("supports large mixed postselection, removal, toggle and one final Explode",async()=>{
+    const inputs=Array.from({length:257},(_,i)=>hit(`root-${i}`,i%2?"curve":"body"));
+    const f=fixture();f.tool.start("Explode","","m",frame);
+    f.tool.pickGroup(inputs.slice(0,140),"replace");
+    f.tool.pickGroup(inputs.slice(140),"add");
+    f.tool.pickGroup([inputs[0],inputs[129]],"remove");
+    f.tool.pickGroup([inputs[129],inputs[200]],"toggle");
+    f.tool.pickGroup([hit("expired","body",()=>false)],"add");
+    await f.tool.finish();
+    const expected=inputs.filter((_,i)=>![0,129,200].includes(i)).map(h=>h.id).concat(inputs[129].id);
+    expect(f.execute.mock.calls).toEqual([[{documentId:"d",revision:4},{type:"replace_exact",edit:{
+      operation:"explode_objects",sources:expected,output_prefix:"fresh1"}}]]);
+  });
+  it.each(["Join","Split","Trim"] as const)("preserves the independent %s 64-input solver limit",async(name)=>{
+    const f=fixture(Array.from({length:65},(_,i)=>hit(`operand-${i}`)));f.tool.start(name,"","m",frame);
+    expect(f.report).toHaveBeenLastCalledWith("error",expect.stringContaining("64-object limit"));
+    await f.tool.finish();expect(f.execute).not.toHaveBeenCalled();
+  });
   it("collects postselected curves and polysurfaces, then Enter submits one Explode transaction",async()=>{
     const f=fixture();
     expect(f.tool.start("Explode","","mm",frame)).toBe(true);

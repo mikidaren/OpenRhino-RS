@@ -137,7 +137,12 @@ const same=(a:ExactAuthoringLeaseV2|undefined,b:ExactAuthoringLeaseV2)=>a?.docum
 const fits=(d:Draft,h:EditHit)=>d.step==="first"?(d.name==="Split"?h.kind!=="point":d.name==="Join"||d.name==="Explode"?h.kind!=="point":h.kind==="curve"):
   d.name==="Split"||h.kind==="curve";
 const finite=(p:XYZ)=>[p.x,p.y,p.z].every(Number.isFinite);
-const stageCap=(s:Draft)=>s.name==="Offset"?1:s.name==="Split"&&s.step==="second"?64-s.points.length:64;
+// Explode has no pairwise geometric solver: the native transaction charges
+// every retired source and resulting segment/face against its 32,768-record
+// history capacity. Input roots alone cannot exceed that budget.
+const EXPLODE_SOURCE_LIMIT=32768;
+const stageCap=(s:Draft)=>s.name==="Explode"?EXPLODE_SOURCE_LIMIT:
+  s.name==="Offset"?1:s.name==="Split"&&s.step==="second"?64-s.points.length:64;
 
 export function createOrderedExactEditV2(p:Ports){
   let d:Draft|undefined;
@@ -605,6 +610,17 @@ export function createOrderedExactEditV2(p:Ports){
     if(s.name==="Explode")group=group.filter(h=>h.kind!=="point");
     if(group.some(h=>!fits(s,h)||!h.owns())||(s.name==="Offset"&&group.length!==1)){
       p.report("info",s.name+": this selection includes an incompatible or unavailable object. No inputs added.");return true;
+    }
+    if(s.name==="Explode"){
+      // Preserve entered order and all-or-nothing membership; avoid repeated
+      // linear finds/splices for a large window selection.
+      const next=new Map((mode==="replace"?[]:s.first).map(h=>[h.id,h]));
+      for(const h of new Map(group.map(h=>[h.id,h])).values()){
+        if(mode==="remove"||mode==="toggle"&&next.has(h.id))next.delete(h.id);
+        else if(!next.has(h.id))next.set(h.id,h);
+      }
+      if(next.size>stageCap(s)){p.report("error","Explode: source selection exceeds native history capacity. No inputs changed.");return true;}
+      s.first=[...next.values()];previewSelection(s);return true;
     }
     const current=s.step==="first"?s.first:s.second;
     const ids=new Set(mode==="replace"?[]:current.map(h=>h.id));

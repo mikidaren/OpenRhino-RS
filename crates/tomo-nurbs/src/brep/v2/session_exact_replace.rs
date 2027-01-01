@@ -40,12 +40,12 @@ pub enum ExactReplacementV2 {
         output_prefix: String,
     },
     ExplodeObjects {
-        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        #[serde(deserialize_with = "read_explode_sources")]
         sources: Vec<EntityIdV2>,
         output_prefix: String,
     },
     ExplodeCurves {
-        #[serde(deserialize_with = "session_curve_edit::replacement::bounded")]
+        #[serde(deserialize_with = "read_explode_sources")]
         sources: Vec<EntityIdV2>,
         output_prefix: String,
     },
@@ -115,6 +115,37 @@ fn invalid(reason: &str) -> KernelSessionErrorV2 {
         reason: reason.into(),
     }
     .into()
+}
+// Unlike pairwise replacement solvers, Explode is a list of independent
+// source replacements. The source vector is bounded by native journal
+// capacity; preparation separately counts all actual retirements + outputs.
+fn read_explode_sources<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<EntityIdV2>, D::Error> {
+    struct Sources;
+    impl<'de> serde::de::Visitor<'de> for Sources {
+        type Value = Vec<EntityIdV2>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "1 to {MAX_IMPORT_BATCH_BODIES} distinct explode sources")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut a: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut rows = Vec::new();
+            while rows.len() < MAX_IMPORT_BATCH_BODIES {
+                match a.next_element()? {
+                    Some(row) => rows.push(row),
+                    None => return Ok(rows),
+                }
+            }
+            if a.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::custom("Explode source history capacity"));
+            }
+            Ok(rows)
+        }
+    }
+    d.deserialize_seq(Sources)
 }
 fn distinct(ids: &[EntityIdV2]) -> bool {
     ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
@@ -366,6 +397,9 @@ impl KernelSessionV2 {
     }
 
     fn prepare_explode_objects(&self, sources: Vec<EntityIdV2>, prefix: String, rational: bool, include_bodies: bool) -> Result<Option<EntityEdit>> {
+        if sources.len() > MAX_IMPORT_BATCH_BODIES {
+            return Err(invalid("Explode source history capacity"));
+        }
         if sources.is_empty() || !distinct(&sources) {
             return Err(invalid("Explode requires distinct sources"));
         }
