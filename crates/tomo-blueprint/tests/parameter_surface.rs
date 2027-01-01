@@ -533,3 +533,172 @@ fn value_backed_sliders_and_unicode_string_inputs_are_catalog_controls() {
     );
     assert!(graph.nodes[7].params.is_empty());
 }
+
+#[test]
+fn legacy_pyramid_aliases_resolve_existing_current_and_reject_wired_canonical_control() {
+    let mut graph = fixture();
+    graph.nodes.push(node(
+        "legacy",
+        "solid.truncated_pyramid",
+        &[
+            ("sides", PinValue::Int(5)),
+            ("bottom_radius", PinValue::Float(2.4)),
+            ("top_radius", PinValue::Float(0.5)),
+            ("height", PinValue::Float(4.2)),
+        ],
+    ));
+    let controls = vec![
+        public(
+            "r", "radius", "legacy", "radius", "Input", "Float", "number",
+        ),
+        public(
+            "d",
+            "topRadius",
+            "legacy",
+            "distance",
+            "Input",
+            "Float",
+            "number",
+        ),
+        public("n", "sides", "legacy", "count", "Input", "Int", "number"),
+    ];
+    let raw = authored(&graph, controls.clone());
+    let desc = describe_parameter_surface(&graph, &raw).unwrap();
+    assert_eq!(desc.parameters[0].current, PinValue::Float(2.4));
+    assert_eq!(desc.parameters[1].current, PinValue::Float(0.5));
+    assert_eq!(desc.parameters[2].current, PinValue::Int(5));
+
+    let exact_volume = |graph: &BlueprintGraph| {
+        let body = evaluate_exact_node(graph, "legacy", BodyId("legacy-proof".into())).unwrap();
+        validate::validate(&body, 1e-9).unwrap();
+        volume_centroid(&body, 1e-9).unwrap().volume
+    };
+    let expected = |r: f64| {
+        (5.0 * (std::f64::consts::TAU / 5.0).sin() / 2.0) * 4.2 / 3.0 * (r * r + r * 0.5 + 0.25)
+    };
+    let original = graph.clone();
+    assert!((exact_volume(&graph) - expected(2.4)).abs() < 1e-8);
+    let edited = apply_parameter_overrides(
+        &graph,
+        &raw,
+        &[override_with("radius", PinValue::Float(3.2))],
+    )
+    .unwrap();
+    assert!((exact_volume(&edited.graph) - expected(3.2)).abs() < 1e-8);
+    assert_eq!(
+        edited.graph.nodes.last().unwrap().params["bottom_radius"],
+        PinValue::Float(2.4)
+    );
+    assert_eq!(
+        edited.graph.nodes.last().unwrap().params["radius"],
+        PinValue::Float(3.2)
+    );
+    assert_eq!(graph, original);
+
+    graph.wires.push(Wire {
+        id: "legacy-radius-wire".into(),
+        from_node: "width".into(),
+        from_pin: "value".into(),
+        to_node: "legacy".into(),
+        to_pin: "bottom_radius".into(),
+    });
+    assert_eq!(
+        describe_parameter_surface(&graph, &authored(&graph, controls))
+            .unwrap_err()
+            .code,
+        "invalid_parameter"
+    );
+}
+
+#[test]
+fn legacy_paraboloid_current_uses_exact_normalized_defaults_without_rewriting_graph() {
+    let mut graph = fixture();
+    graph.nodes.extend([
+        node("center", "input.vec3", &[("x", PinValue::Float(2.0))]),
+        node("old_paraboloid", "solid.paraboloid", &[]),
+    ]);
+    graph.wires.push(Wire {
+        id: "old-center".into(),
+        from_node: "center".into(),
+        from_pin: "vec".into(),
+        to_node: "old_paraboloid".into(),
+        to_pin: "center".into(),
+    });
+    let raw = authored(
+        &graph,
+        vec![
+            public(
+                "r",
+                "radius",
+                "old_paraboloid",
+                "radius",
+                "Input",
+                "Float",
+                "number",
+            ),
+            public(
+                "h",
+                "height",
+                "old_paraboloid",
+                "height",
+                "Input",
+                "Float",
+                "number",
+            ),
+        ],
+    );
+    let desc = describe_parameter_surface(&graph, &raw).unwrap();
+    assert_eq!(desc.parameters[0].current, PinValue::Float(5.0));
+    assert_eq!(desc.parameters[1].current, PinValue::Float(3.0));
+    let original =
+        evaluate_exact_node(&graph, "old_paraboloid", BodyId("legacy-paraboloid".into())).unwrap();
+    let edited = apply_parameter_overrides(
+        &graph,
+        &raw,
+        &[override_with("height", PinValue::Float(4.0))],
+    )
+    .unwrap();
+    let changed = evaluate_exact_node(
+        &edited.graph,
+        "old_paraboloid",
+        BodyId("legacy-paraboloid".into()),
+    )
+    .unwrap();
+    assert_eq!(original.placement, changed.placement);
+    assert_ne!(original, changed);
+    assert!(graph.nodes.last().unwrap().params.is_empty());
+    assert_eq!(graph.wires, edited.graph.wires);
+}
+
+#[test]
+fn legacy_inbound_wire_canonical_pin_is_never_publicly_overridden() {
+    let mut graph = fixture();
+    graph.nodes.push(node(
+        "legacy",
+        "solid.truncated_pyramid",
+        &[("bottom_radius", PinValue::Float(2.4))],
+    ));
+    graph.wires.push(Wire {
+        id: "legacy-radius-wire".into(),
+        from_node: "width".into(),
+        from_pin: "value".into(),
+        to_node: "legacy".into(),
+        to_pin: "bottom_radius".into(),
+    });
+    let raw = authored(
+        &graph,
+        vec![public(
+            "r", "radius", "legacy", "radius", "Input", "Float", "number",
+        )],
+    );
+    assert_eq!(
+        describe_parameter_surface(&graph, &raw).unwrap_err().code,
+        "invalid_parameter"
+    );
+    assert!(apply_parameter_overrides(
+        &graph,
+        &raw,
+        &[override_with("radius", PinValue::Float(8.0))]
+    )
+    .is_err());
+}

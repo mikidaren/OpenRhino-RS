@@ -11,7 +11,9 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{node_catalog, BlueprintGraph, PinDirection, PinType, PinValue};
+use crate::{
+    evaluator::shape_compat, node_catalog, BlueprintGraph, PinDirection, PinType, PinValue,
+};
 
 pub const PARAMETER_SURFACE_SCHEMA: &str = "tomo.blueprint.parameter-surface/1";
 const MAX_SAFE_JS_INT: i64 = 9_007_199_254_740_991;
@@ -367,8 +369,22 @@ pub fn describe_parameter_surface(
     let inbound: HashSet<_> = graph
         .wires
         .iter()
-        .map(|wire| (wire.to_node.as_str(), wire.to_pin.as_str()))
+        .map(|wire| {
+            let canonical = nodes
+                .get(wire.to_node.as_str())
+                .map_or(wire.to_pin.as_str(), |node| {
+                    shape_compat::canonical_pin(
+                        shape_compat::canonical_node_kind(&node.kind),
+                        &wire.to_pin,
+                    )
+                });
+            (wire.to_node.as_str(), canonical)
+        })
         .collect();
+    let old_center_nodes = shape_compat::old_center_wire_nodes(graph);
+    // Normalize only actual exposed targets once; an authored graph can have
+    // thousands of internal nodes and is not duplicated merely to describe it.
+    let mut normalized = HashMap::new();
     let memberships: Vec<ClusterMembership> = if surface
         .parameters
         .iter()
@@ -455,6 +471,13 @@ pub fn describe_parameter_surface(
                 format!("target node {node_id} is missing or ambiguous"),
             ));
         };
+        let node = normalized.entry(node_id).or_insert_with(|| {
+            shape_compat::normalized_node(node, old_center_nodes.contains(node_id))
+        });
+        let canonical_key = shape_compat::canonical_pin(&node.kind, param_key);
+        if canonical_key != param_key {
+            return Err(invalid(p,format!("use the canonical catalog pin {canonical_key} instead of legacy alias {param_key}")));
+        }
         if p.scope == ParameterScope::Cluster {
             let owner = p
                 .cluster_id
