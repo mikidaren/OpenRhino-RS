@@ -1,3 +1,4 @@
+import { stressClass, stressLabels, utciAt, vapourKpa } from "./utci";
 import { position } from "../render/solar";
 import { surfacePhysics, type MaterialCalibration } from "./experiment";
 import type { ParameterSchema, ParameterValues, PluginCommand, PluginScene } from "./sdk";
@@ -6,7 +7,10 @@ import { factorFields, publishGrid, solveGrid } from "./viewFactors";
 
 export const radiantFields: ParameterSchema = {
   ...factorFields,
-  Metric: { type: "string", choices: ["MRT", "Shortwave", "Longwave", "Reflected"], default: "MRT" },
+  Metric: { type: "string", choices: ["MRT", "UTCI", "Shortwave", "Longwave", "Reflected"], default: "MRT" },
+  AirC: { type: "number", label: "气温 (°C)", default: 30, min: -50, max: 50 },
+  RH: { type: "number", label: "相对湿度 (%)", default: 60, min: 0, max: 100 },
+  Wind10: { type: "number", label: "10 m 高度风速 (m/s)", default: 2, min: 0.5, max: 17 },
   Samples: { type: "number", default: 1024, min: 8, max: 65536 },
   Date: solarFields.Date, Latitude: solarFields.Latitude, Longitude: solarFields.Longitude,
   UTC: solarFields.UTC, North: solarFields.North,
@@ -74,17 +78,28 @@ export const radiantComfort: PluginCommand = {
   fields: radiantFields, schema: radiantFields,
   async handler({ host, parameters: p, report }) {
     try {
+      const airC = Number(p.AirC), wind10 = Number(p.Wind10), rh = Number(p.RH);
+      const pressure = vapourKpa(airC, rh);
+      // A high vapour pressure invalidates UTCI only. Preserve other radiation metrics.
+      const fit = pressure > 5 && p.Metric !== "UTCI" ? null : utciAt(airC, wind10, rh);
       const scene = host.readScene();
       const { radiation, calibration, forcing } = radiantInput(scene, p);
       const grid = await solveGrid(host, p, { radiation }, scene);
       const { probes, factors, radiation: flux, cols, rows } = grid;
       if (flux?.length !== 25*cols*rows || !flux.every(Number.isFinite)) throw new Error("Invalid radiation result");
-      const data = Array.from({ length: cols*rows }, (_, i) => ({
-        x: probes[6*i], y: probes[6*i+1], z: probes[6*i+2], SVF: factors[8*i], GVI: factors[8*i+5],
-        ...fluxRow(flux, i), ...forcing,
-      }));
-      const metric = p.Metric as "MRT" | "Shortwave" | "Longwave" | "Reflected";
-      await publishGrid(host, grid, metric, metric === "MRT" ? "°C" : "W/m²", data.map(row => row[metric]));
+      const data = Array.from({ length: cols*rows }, (_, i) => {
+        const energy = fluxRow(flux, i);
+        const UTCI = fit?.(energy.MRT) ?? null;
+        const stress = UTCI === null ? (fit ? "MRT 与气温之差超出范围" : "水汽压超过 5 kPa") : stressLabels[stressClass(UTCI)];
+        return {
+          x: probes[6*i], y: probes[6*i+1], z: probes[6*i+2], SVF: factors[8*i], GVI: factors[8*i+5],
+          UTCI, stress, airC, wind10, rh, vapourKpa: pressure, ...energy, ...forcing,
+        };
+      });
+      const metric = p.Metric as "MRT" | "UTCI" | "Shortwave" | "Longwave" | "Reflected";
+      const values = data.map(row => row[metric]);
+      if (values.every(v => v === null)) throw new Error("没有有效 UTCI 探针，MRT 减气温应在 −30 至 70 °C 之间");
+      await publishGrid(host, grid, metric, metric === "MRT" || metric === "UTCI" ? "°C" : "W/m²", values);
       report?.({ rows: data }, calibration);
       host.log("result", "RadiantComfort · " + metric + " · " + data.length + " probes");
     } catch (error) { host.log("error", String(error)); }

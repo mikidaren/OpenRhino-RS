@@ -38,7 +38,7 @@ export async function solveGrid(host: PluginHostApi, p: ParameterValues, query: 
 
 type Grid = Awaited<ReturnType<typeof solveGrid>>;
 
-export async function publishGrid(host: PluginHostApi, grid: Grid, metric: string, unit: string, values: number[]) {
+export async function publishGrid(host: PluginHostApi, grid: Grid, metric: string, unit: string, values: (number | null)[]) {
   const { width, depth, cols, rows, x, y, z } = grid;
   const layer = "Microclimate::" + metric;
   const { buildGridHeatmap } = await import("./urbanMicroclimatePlugin");
