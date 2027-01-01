@@ -19,6 +19,9 @@ mod native_topology;
 mod native_curve;
 #[path = "brep_v2_native_curve_edit.rs"]
 mod native_curve_edit;
+#[path = "brep_v2_mass_properties.rs"]
+mod mass_properties;
+pub use mass_properties::MassPropertiesRow;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
@@ -138,6 +141,8 @@ struct Resolution<'g> {
     curve_arena: native_curve::CurveArena,
     visiting: HashSet<String>,
     numeric_ready: HashSet<String>,
+    mass_rows: HashMap<String, mass_properties::Rows>,
+    mass_reports: HashMap<String, Vec<mass_properties::MassPropertiesRow>>,
     numeric_running: bool,
     numeric_pending: Option<(String, String)>,
     ambiguous: HashSet<(String, String)>,
@@ -169,7 +174,7 @@ impl<'g> Resolution<'g> {
                     self.numeric_pending = Some((w.from_node.clone(), w.from_pin.clone()));
                     return Err(bad(&n.id, "native numeric dependency pending"));
                 }
-                self.numeric_source(&w.from_node)?;
+                self.numeric_source_port(&w.from_node, Some(&w.from_pin))?;
             }
             if !self
                 .engine
@@ -331,18 +336,27 @@ impl<'g> Resolution<'g> {
     }
 
     fn numeric_source(&mut self, id: &str) -> Result<()> {
+        self.numeric_source_port(id, None)
+    }
+
+    fn numeric_source_port(&mut self, id: &str, port: Option<&str>) -> Result<()> {
         if self.numeric_ready.contains(id) { return Ok(()); }
+        if port.is_some_and(|p| self.engine.cache.contains_key(&(id.into(),p.into()))) { return Ok(()); }
         // Actual demand stack; no recursive growth or arbitrary graph depth.
         self.numeric_running = true;
         self.visiting.insert(id.into());
-        let mut stack = vec![id.to_owned()];
+        let mut stack = vec![(id.to_owned(), port.map(str::to_owned))];
         let result = (|| -> Result<()> {
-            while let Some(current) = stack.last().cloned() {
+            while let Some((current, demanded_port)) = stack.last().cloned() {
                 self.numeric_pending = None;
                 let diagnostics_before = self.engine.diagnostics.len();
-                match self.numeric_source_one(&current) {
+                match self.numeric_source_one(&current, demanded_port.as_deref()) {
                     Ok(()) => {
-                        self.numeric_ready.insert(current.clone());
+                        // Mass Properties is demand-sensitive: area/centroid must
+                        // not mark a density-dependent mass as already computed.
+                        if self.engine.nodes.get(&current).is_none_or(|n| n.kind != "math.brep_mass_props") {
+                            self.numeric_ready.insert(current.clone());
+                        }
                         self.visiting.remove(&current);
                         stack.pop();
                     }
@@ -355,7 +369,7 @@ impl<'g> Resolution<'g> {
                         if !self.visiting.insert(source.clone()) {
                             return Err(bad(&source, "cyclic numeric graph"));
                         }
-                        stack.push(source);
+                        stack.push((source,Some(port)));
                     }
                 }
             }
@@ -367,7 +381,7 @@ impl<'g> Resolution<'g> {
         result
     }
 
-    fn numeric_source_one(&mut self, id: &str) -> Result<()> {
+    fn numeric_source_one(&mut self, id: &str, port: Option<&str>) -> Result<()> {
         let n = self
             .engine
             .node_clone(id)
@@ -403,6 +417,7 @@ impl<'g> Resolution<'g> {
                     }
                 }
             }
+            "math.brep_mass_props" => return mass_properties::resolve(self,&n,port),
             "list.curve_divide" => {
                 self.divide_curve_points(&n)?;
                 return Ok(());
@@ -1359,6 +1374,8 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         engine,
         visiting: HashSet::new(),
         numeric_ready: HashSet::new(),
+        mass_rows: HashMap::new(),
+        mass_reports: HashMap::new(),
         numeric_running: false,
         numeric_pending: None,
     })
@@ -1755,6 +1772,7 @@ pub fn evaluate_exact_preview_batch(
         r.clear_matched();
         r.engine.cache.clear();
         r.numeric_ready.clear();
+        r.mass_reports.clear();
         let remaining = MAX_EXACT_BLUEPRINT_BODIES - bodies.len();
         let diagnostics_since = r.engine.diagnostics.len();
         let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
@@ -1803,6 +1821,7 @@ pub fn evaluate_exact_preview_batch(
         r.clear_matched();
         r.engine.cache.clear();
         r.numeric_ready.clear();
+        r.mass_reports.clear();
     }
     Ok(ExactPreviewBatch {
         bodies, visuals, diagnostics, groups,
@@ -2335,17 +2354,18 @@ impl Resolution<'_> {
         // contract; in particular curves or arbitrary mesh values do not
         // become editable native topology.
         let native_topology_input = pin == "geometry"
-            && matches!(n.kind.as_str(), "brep.deconstruct_topology" | "solid.fillet_edges_exact"
+            && matches!(n.kind.as_str(), "math.brep_mass_props" | "brep.deconstruct_topology" | "solid.fillet_edges_exact"
                 | "solid.chamfer_edges_exact" | "solid.shell_openings_exact")
             && source_type == Some(PinType::Brep) && input_type == Some(PinType::Geometry);
         let native_brep_list_sink = pin == "brep" && n.kind == "output.nurbs_brep"
-            && source_type == Some(PinType::BrepList) && input_type == Some(PinType::Brep);
+            && source_type == Some(PinType::BrepList) && input_type == Some(PinType::Brep)
+            || pin == "geometry" && n.kind == "math.brep_mass_props" && source_type == Some(PinType::BrepList);
         let native_array_list=source_node.kind=="list.array_2d"&&w.from_pin=="list"&&source_type==Some(PinType::GeometryList)
             &&pin=="geometry"&&input_type==Some(PinType::Geometry)
             &&matches!(n.kind.as_str(),"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
                |"transform.rectangular_array"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"
                |"transform.scale"|"transform.scale_xyz"|"solid.offset"|"solid.shell"|"solid.cap_holes"
-               |"brep.deconstruct_topology"|"solid.fillet_edges_exact"|"solid.chamfer_edges_exact"|"solid.shell_openings_exact"|"brep.extract_faces");
+               |"math.brep_mass_props"|"brep.deconstruct_topology"|"solid.fillet_edges_exact"|"solid.chamfer_edges_exact"|"solid.shell_openings_exact"|"brep.extract_faces");
         if !(matches!(source_type, Some(PinType::Geometry | PinType::Brep))
             && (source_type == input_type || native_topology_input) || native_brep_list_sink || native_array_list)
         {
