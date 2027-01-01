@@ -185,15 +185,18 @@ export function buildSnapCandidates(
   const quads: SnapCandidate[] = [];
   const nodes: SnapCandidate[] = [];
   const vertices: SnapCandidate[] = [];
-  const seen: Partial<Record<SnapCandidate["kind"], Set<string>>> = {
-    End: new Set(),
-    Point: new Set(),
-    Mid: new Set(),
-    Cen: new Set(),
-    Quad: new Set(),
-    Node: new Set(),
-    Vertex: new Set(),
+  const kindMask: Partial<Record<SnapCandidate["kind"], number>> = {
+    End: 1,
+    Point: 2,
+    Mid: 4,
+    Cen: 8,
+    Quad: 16,
+    Node: 32,
+    Vertex: 64,
   };
+  // Finite Number keys use the same equality as the previous decimal-string
+  // tuples, including +0/-0. Keep a separate first-winner bit for each kind.
+  const seen = new Map<number, Map<number, Map<number, number>>>();
   const lists: Partial<Record<SnapCandidate["kind"], SnapCandidate[]>> = {
     End: ends,
     Point: points,
@@ -203,17 +206,21 @@ export function buildSnapCandidates(
     Node: nodes,
     Vertex: vertices,
   };
-  // Keep distinct sub-millimetre details when zoomed in; dedupe only identical positions.
-  const keyOf = (p: [number, number, number]) => `${p[0]},${p[1]},${p[2]}`;
+  // Keep distinct sub-millimetre details; no coordinate rounding or quantization.
   const add = (kind: SnapCandidate["kind"], p: [number, number, number]) => {
     const list = lists[kind];
-    const seenSet = seen[kind];
-    if (!list || !seenSet) return;
-    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) return;
-    const key = keyOf(p);
-    if (seenSet.has(key)) return;
-    seenSet.add(key);
-    list.push({ point: [p[0], p[1], p[2]], kind });
+    const bit = kindMask[kind];
+    const x = p[0], y = p[1], z = p[2];
+    if (!list || !bit || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    let byY = seen.get(x);
+    if (!byY) seen.set(x, byY = new Map());
+    let byZ = byY.get(y);
+    if (!byZ) byY.set(y, byZ = new Map());
+    const mask = byZ.get(z) ?? 0;
+    if (mask & bit) return;
+    byZ.set(z, mask | bit);
+    // Retain the original first tuple, including its sign of zero.
+    list.push({ point: [x, y, z], kind });
   };
   const midOf = (
     a: [number, number, number],
