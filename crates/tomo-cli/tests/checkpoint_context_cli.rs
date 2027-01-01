@@ -340,6 +340,13 @@ fn checkpoint_context_fast_header_preserves_previous_error_precedence() {
     let valid = warm.export_checkpoint_json_compact().unwrap();
     let duplicate = valid.replacen(r#""schema":"tomo.session-history/7""#,
         r#""schema":"tomo.session-history/7","schema":"tomo.session-history/7""#, 1);
+    let tail_same = format!(r#"{},"schema":"tomo.session-history/7"}}"#, valid.trim_end().strip_suffix('}').unwrap());
+    let tail_conflict = format!(r#"{},"schema":"tomo.session-history/1"}}"#, valid.trim_end().strip_suffix('}').unwrap());
+    // The native importer must reject both late duplicate fields itself;
+    // the successful-prefix path is not allowed to depend on a second scan.
+    for invalid in [&tail_same, &tail_conflict] {
+        assert!(KernelSessionV2::import_checkpoint_json("cli-checkpoint-context", invalid).is_err());
+    }
     let corrupt_cursor = valid.replacen(r#""current":[0]"#, r#""current":[999]"#, 1);
     assert_ne!(duplicate, valid);
     assert_ne!(corrupt_cursor, valid);
@@ -348,6 +355,8 @@ fn checkpoint_context_fast_header_preserves_previous_error_precedence() {
     invalid_utf8.extend_from_slice(b",\"invalid_text\":\"\xff\"}");
     let invalid = [
         duplicate.into_bytes(),
+        tail_same.into_bytes(),
+        tail_conflict.into_bytes(),
         corrupt_cursor.into_bytes(),
         format!("{valid}!").into_bytes(),
         valid.replacen("tomo.session-history/7", "tomo.session-history/9", 1).into_bytes(),
