@@ -1,0 +1,101 @@
+name: DOT1 P0 native closed loft isolated preflight
+on:
+  push:
+    branches: [test/dot1-p0-native-closed-loft-preflight-20270101]
+    paths: ['.github/workflows/dot1-p0-native-closed-loft-preflight.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'df8731dd92d01f2d3bf476c22c21cd6e7b89b217'
+          persist-credentials: false
+      - name: Verify precise source
+        run: |
+          test "$(git rev-parse HEAD)" = df8731dd92d01f2d3bf476c22c21cd6e7b89b217
+          test "$(git rev-parse HEAD^{tree})" = e1461c088074636b2f26f4d85b9a438ce827e6bb
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache locked wasm-bindgen CLI
+        id: bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - name: Install locked wasm-bindgen CLI
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+      - run: npm --prefix apps/desktop ci
+      - name: Exact frontend checks
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          mkdir -p ../../acceptance-logs
+          npx tsc --noEmit 2>&1 | tee ../../acceptance-logs/tsc.log
+          npx vitest run src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/__tests__/architectureBudget.test.ts src/__tests__/ghImportAndBlueprintReadability.test.ts src/__tests__/alignRectangleCorners.test.ts src/__tests__/loftPinBoundary.test.ts src/__tests__/nodeMenuSearch.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
+        shell: bash
+      - name: Standard web build
+        run: npm --prefix apps/desktop run build
+      - name: Verify bundle
+        working-directory: apps/desktop
+        run: node scripts/build-kernel.mjs --verify-dist
+      - name: Record candidate provenance
+        run: |
+          git rev-parse HEAD > candidate-head.txt
+          git rev-parse HEAD^{tree} > candidate-tree.txt
+          (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-closed-loft-exact-df8731dd
+          retention-days: 3
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            candidate-head.txt
+            candidate-tree.txt
+            candidate-sha256.txt
+            acceptance-logs
+
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'df8731dd92d01f2d3bf476c22c21cd6e7b89b217'
+          persist-credentials: false
+      - name: Verify precise source
+        run: |
+          test "$(git rev-parse HEAD)" = df8731dd92d01f2d3bf476c22c21cd6e7b89b217
+          test "$(git rev-parse HEAD^{tree})" = e1461c088074636b2f26f4d85b9a438ce827e6bb
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Targeted native closed loft, legacy and protocol tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p acceptance-logs
+          cargo test --locked -p tomo-nurbs --test native_closed_polygon_loft 2>&1 | tee acceptance-logs/native-closed-polygon-loft.log
+          cargo test --locked -p tomo-nurbs --lib ruled_tower 2>&1 | tee acceptance-logs/ruled-tower-regression.log
+          cargo test --locked -p tomo-blueprint --test native_closed_loft_graph --test exact_shape_graph --test native_curve_surfaces --test loft_web_guard 2>&1 | tee acceptance-logs/native-blueprint-loft.log
+          CARGO_TARGET_DIR="$PWD/target" cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_closed_loft_v2 --test wave_c_curve_commands 2>&1 | tee acceptance-logs/wasm-host-loft.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-closed-loft-tests-df8731dd
+          path: acceptance-logs
+          retention-days: 3
+          if-no-files-found: warn
