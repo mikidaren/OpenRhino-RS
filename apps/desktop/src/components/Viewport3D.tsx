@@ -1341,7 +1341,7 @@ export default function Viewport3D({
           return box?.getCenter(new THREE.Vector3()).toArray();
         }
         const light=(sceneLightsRef.current??[]).find(l=>l.id===selectedLightIdRef.current);
-        if(light)return light.position;
+        if(light&&!light.hidden&&!light.locked)return light.position;
         const annotation=(annotationsRef.current??[]).find(a=>a.id===selectedAnnotationIdRef.current);
         return annotation?annotationAnchorPosition(annotation):undefined;
       },

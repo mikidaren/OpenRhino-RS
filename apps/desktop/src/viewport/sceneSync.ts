@@ -224,6 +224,9 @@ export function syncSceneLights(ctx: ViewportSceneSyncContext): (() => void) | v
   scene.add(group);
   return () => {
     scene.remove(group);
+    group.traverse(obj=>{
+      if(obj instanceof THREE.PointLight||obj instanceof THREE.SpotLight||obj instanceof THREE.DirectionalLight)obj.shadow.dispose();
+    });
     disposeObject(group);
     if (lightsGroupRef.current === group) lightsGroupRef.current = null;
   };

@@ -256,7 +256,8 @@ export function pickLightOrAnnotationAt(
     let obj: THREE.Object3D | null = hit.object;
     while (obj) {
       const lightId = obj.userData.lightId as string | undefined;
-      if (lightId) return { lightId, annotationId: null };
+      if (lightId && obj.userData.lightPickable !== false) return { lightId, annotationId: null };
+      if (lightId) break;
       const annotationId = obj.userData.annotationId as string | undefined;
       if (annotationId) return { lightId: null, annotationId };
       obj = obj.parent;

@@ -315,7 +315,7 @@ describe("Interactive viewport point-picking for Dot/Text/Leader/Dim/DimAligned/
     expectPt(firstPointOf(action), [5, 6, 12]);
   });
 
-  it("Spotlight commits target [0,0,0] and light position [10,10,20]", () => {
+  it("Spotlight commits light source [0,0,0] then target [10,10,20]", () => {
     const s0 = startInteractiveSession("Spotlight", {}, []);
     const s1 = expectContinue(pick(s0, [0, 0, 0]));
     const out = pick(s1, [10, 10, 20]);
@@ -325,6 +325,8 @@ describe("Interactive viewport point-picking for Dot/Text/Leader/Dim/DimAligned/
     expect(action?.points?.length).toBe(2);
     expectPt(action?.points?.[0], [0, 0, 0]);
     expectPt(action?.points?.[1], [10, 10, 20]);
+    expectPt(out.createAction?.light?.position, [0, 0, 0]);
+    expectPt(out.createAction?.light?.target, [10, 10, 20]);
   });
 });
 

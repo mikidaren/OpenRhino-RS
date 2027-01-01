@@ -1,135 +1,12 @@
 import * as THREE from "three";
-import type { Photometry } from "../render/photometry";
+import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
+import type { SceneLight } from "../core/sceneLightModel";
+export { createSceneLight, SCENE_LIGHT_KINDS } from "../core/sceneLightModel";
+export type { SceneLightKind, SceneLight } from "../core/sceneLightModel";
 
-/**
- * Rhino 6.0 scene lights (Wave R6-6B1).
- *
- * `SceneLight` is the document model; `buildSceneLightsGroup` turns each
- * entry into a real Three.js light plus a subtle wireframe gizmo icon
- * (sphere / spot cone / directional arrow / linear bar / rectangular panel).
- * LinearLight and RectangularLight have no exact Three.js counterpart, so
- * they are realised as RectAreaLights (width/height derived from
- * `distance`), which emit from a planar area toward `target`.
- */
-export type SceneLightKind =
-  | "PointLight"
-  | "Spotlight"
-  | "DirectionalLight"
-  | "LinearLight"
-  | "RectangularLight";
-
-export const SCENE_LIGHT_KINDS: SceneLightKind[] = [
-  "PointLight",
-  "Spotlight",
-  "DirectionalLight",
-  "LinearLight",
-  "RectangularLight",
-];
-
-export interface SceneLight {
-  id: string;
-  name: string;
-  kind: SceneLightKind;
-  position: [number, number, number];
-  target: [number, number, number];
-  color: string;
-  intensity: number;
-  distance: number;
-  angleDeg: number;
-  enabled: boolean;
-  castShadow: boolean;
-  photometry?: Photometry;
-}
-
-const KIND_DEFAULTS: Record<SceneLightKind, Omit<SceneLight, "id" | "name">> = {
-  PointLight: {
-    kind: "PointLight",
-    position: [0, 0, 30],
-    target: [0, 0, 0],
-    color: "#ffffff",
-    intensity: 1.2,
-    distance: 0,
-    angleDeg: 45,
-    enabled: true,
-    castShadow: false,
-  },
-  Spotlight: {
-    kind: "Spotlight",
-    position: [0, -20, 40],
-    target: [0, 0, 0],
-    color: "#fff2df",
-    intensity: 2,
-    distance: 0,
-    angleDeg: 35,
-    enabled: true,
-    castShadow: true,
-  },
-  DirectionalLight: {
-    kind: "DirectionalLight",
-    position: [40, -30, 60],
-    target: [0, 0, 0],
-    color: "#ffffff",
-    intensity: 2.2,
-    distance: 0,
-    angleDeg: 45,
-    enabled: true,
-    castShadow: true,
-  },
-  LinearLight: {
-    kind: "LinearLight",
-    position: [0, -15, 35],
-    target: [0, 0, 0],
-    color: "#ffffff",
-    intensity: 2,
-    distance: 24,
-    angleDeg: 45,
-    enabled: true,
-    castShadow: false,
-  },
-  RectangularLight: {
-    kind: "RectangularLight",
-    position: [0, -15, 35],
-    target: [0, 0, 0],
-    color: "#ffffff",
-    intensity: 2,
-    distance: 24,
-    angleDeg: 45,
-    enabled: true,
-    castShadow: false,
-  },
-};
-
-let lightSeq = 0;
-
-export function createSceneLight(
-  kind: SceneLightKind,
-  overrides: Partial<SceneLight> = {},
-): SceneLight {
-  lightSeq += 1;
-  const base = KIND_DEFAULTS[kind];
-  const finiteOr = (v: number | undefined, fallback: number): number =>
-    typeof v === "number" && Number.isFinite(v) ? v : fallback;
-  const vec3 = (
-    v: [number, number, number] | undefined,
-    fallback: [number, number, number],
-  ): [number, number, number] =>
-    v && v.every((n) => Number.isFinite(n)) ? [v[0], v[1], v[2]] : [...fallback];
-  return {
-    ...base,
-    ...overrides,
-    id: overrides.id && overrides.id.length > 0 ? overrides.id : `light_${Date.now()}_${lightSeq}`,
-    name: overrides.name && overrides.name.trim().length > 0 ? overrides.name : `${kind} ${lightSeq}`,
-    kind,
-    position: vec3(overrides.position, base.position),
-    target: vec3(overrides.target, base.target),
-    color: overrides.color && overrides.color.trim().length > 0 ? overrides.color : base.color,
-    intensity: Math.max(0, finiteOr(overrides.intensity, base.intensity)),
-    distance: Math.max(0, finiteOr(overrides.distance, base.distance)),
-    angleDeg: THREE.MathUtils.clamp(finiteOr(overrides.angleDeg, base.angleDeg), 1, 179),
-    enabled: overrides.enabled ?? base.enabled,
-    castShadow: overrides.castShadow ?? base.castShadow,
-  };
-}
+// Preserve the same document model for rendering and editing. An LTC area
+// emitter uses its real authored width, height and orientation.
+let areaLightsInitialized = false;
 
 function parseLightColor(value: string): THREE.Color {
   try {
@@ -171,6 +48,7 @@ export function buildSceneLightsGroup(
   const selectedId = options?.selectedLightId ?? null;
 
   for (const light of lights) {
+    if (light.hidden) continue;
     const color = parseLightColor(light.color);
     const pos = new THREE.Vector3(...light.position);
     const tgt = new THREE.Vector3(...light.target);
@@ -179,7 +57,12 @@ export function buildSceneLightsGroup(
     holder.name = light.name || light.id;
     holder.userData.lightId = light.id;
     holder.userData.lightKind = light.kind;
+    holder.userData.lightPickable = !light.locked;
 
+    const areaWidth=light.width ?? (light.photometry ? light.distance : Math.max(1,light.distance||24));
+    const areaHeight=light.height ?? (light.photometry
+      ? (areaWidth*light.photometry.size[1])/light.photometry.size[0]
+      : light.kind==="LinearLight" ? 1.5 : Math.max(1,areaWidth*0.6));
     let threeLight: THREE.Light;
     switch (light.kind) {
       case "Spotlight": {
@@ -220,12 +103,13 @@ export function buildSceneLightsGroup(
       }
       case "LinearLight":
       case "RectangularLight": {
-        const width = light.photometry ? light.distance : Math.max(1, light.distance || 24);
-        const height = light.photometry
-          ? (width * light.photometry.size[1]) / light.photometry.size[0]
-          : light.kind === "LinearLight" ? 1.5 : Math.max(1, width * 0.6);
-        const rect = new THREE.RectAreaLight(color, Math.max(0, light.intensity), width, height);
+        if (!areaLightsInitialized) {
+          RectAreaLightUniformsLib.init();
+          areaLightsInitialized = true;
+        }
+        const rect = new THREE.RectAreaLight(color, Math.max(0, light.intensity), areaWidth, areaHeight);
         rect.position.copy(pos);
+        if(light.up)rect.up.set(...light.up);
         rect.lookAt(tgt);
         threeLight = rect;
         break;
@@ -263,13 +147,11 @@ export function buildSceneLightsGroup(
       case "Spotlight": {
         gizmo.position.copy(pos);
         gizmo.lookAt(tgt);
-        const coneLen = Math.max(4, Math.min(light.distance > 0 ? light.distance : dirLen || 20, 80));
-        const coneR = Math.max(0.6, coneLen * Math.tan(THREE.MathUtils.degToRad(
-          THREE.MathUtils.clamp(light.angleDeg || 35, 1, 89),
-        )));
+        const coneLen = light.distance > 0 ? light.distance : dirLen || 20;
+        const coneR = coneLen * Math.tan(THREE.MathUtils.degToRad(THREE.MathUtils.clamp(light.angleDeg || 35, 1, 89)));
         const coneGeo = new THREE.ConeGeometry(coneR, coneLen, 20, 3, true);
-        coneGeo.rotateX(Math.PI / 2); // apex (+Y) -> +Z
-        coneGeo.translate(0, 0, -coneLen / 2); // apex at origin, opening toward +Z
+        coneGeo.rotateX(-Math.PI / 2); // apex (+Y) -> -Z
+        coneGeo.translate(0, 0, coneLen / 2); // source apex at origin, target along +Z
         const cone = new THREE.Mesh(coneGeo, mat);
         cone.name = "spotlight_cone";
         gizmo.add(cone);
@@ -281,7 +163,7 @@ export function buildSceneLightsGroup(
         sphere.position.copy(pos);
         sphere.name = "directional_sphere";
         gizmo.add(sphere);
-        const arrowLen = Math.max(6, Math.min(dirLen || 18, 40));
+        const arrowLen = dirLen || 18;
         const arrowGeo = new THREE.BufferGeometry().setFromPoints([
           pos.clone(),
           pos.clone().addScaledVector(dirNorm, arrowLen),
@@ -296,22 +178,14 @@ export function buildSceneLightsGroup(
         gizmo.add(head);
         break;
       }
-      case "LinearLight": {
+      case "LinearLight": case "RectangularLight": {
         gizmo.position.copy(pos);
-        gizmo.lookAt(tgt);
-        const len = Math.max(2, light.distance || 24);
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.9, 0.9, 6, 1, 1), mat);
-        bar.name = "linear_bar";
-        gizmo.add(bar);
-        break;
-      }
-      case "RectangularLight": {
-        gizmo.position.copy(pos);
-        gizmo.lookAt(tgt);
-        const w = light.photometry ? light.distance : Math.max(2, light.distance || 24);
-        const hh = light.photometry ? (w * light.photometry.size[1]) / light.photometry.size[0] : Math.max(1.5, w * 0.6);
-        const panel = new THREE.Mesh(new THREE.BoxGeometry(w, hh, 0.3, 4, 3, 1), mat);
-        panel.name = "rectangular_panel";
+        // Copy the exact emitter's orientation; the local XY plane represents
+        // the light area, not an independently guessed renderer orientation.
+        gizmo.quaternion.copy(threeLight.quaternion);
+        const panel = new THREE.Mesh(new THREE.PlaneGeometry(areaWidth,areaHeight),mat);
+        panel.name=light.kind==="LinearLight"?"linear_bar":"rectangular_panel";
+        mat.side=THREE.DoubleSide;
         gizmo.add(panel);
         break;
       }
@@ -347,6 +221,7 @@ export function buildSceneLightsGroup(
     /* Every child mesh/line of the gizmo carries the light id for picking. */
     holder.traverse((obj) => {
       obj.userData.lightId = light.id;
+      obj.userData.lightPickable = !light.locked;
     });
     group.add(holder);
   }
