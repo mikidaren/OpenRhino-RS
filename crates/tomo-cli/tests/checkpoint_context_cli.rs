@@ -232,3 +232,140 @@ fn checkpoint_context_attests_actual_forward_history_without_exporting_it() {
     assert_eq!(pin(&fs::read(&successor).unwrap()), successor_pin);
     fs::remove_dir_all(dir).unwrap();
 }
+
+
+#[test]
+fn checkpoint_context_canonical_schema_and_unusual_order_agree() {
+    let dir = std::env::temp_dir().join(format!("tomo-checkpoint-header-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let placement = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let mut archives: Vec<(u8, String, u64)> = Vec::new();
+    for (version, command) in [
+        (1, KernelCommandV2::Line {
+            id: EntityIdV2("schema-line".into()), start: Vec3::zero(), end: Vec3::unit_x(),
+        }),
+        (2, KernelCommandV2::Polyline {
+            id: EntityIdV2("schema-polyline".into()),
+            points: vec![Vec3::zero(), Vec3::unit_x(), Vec3::new(1., 1., 0.)],
+            closed: false,
+        }),
+        (3, KernelCommandV2::Circle {
+            id: EntityIdV2("schema-circle".into()), placement, radius: 1.,
+        }),
+        (5, KernelCommandV2::Point {
+            id: EntityIdV2("schema-point".into()), point: Vec3::new(1., 2., 3.),
+        }),
+    ] {
+        let mut session = KernelSessionV2::new("header-schema").unwrap();
+        session.execute(command).unwrap();
+        archives.push((version, session.export_checkpoint_json_legacy().unwrap(), 1));
+        if version == 5 {
+            archives.push((7, session.export_checkpoint_json_compact().unwrap(), 1));
+        }
+    }
+    let id = BodyId("schema-document-column".into());
+    let graph: DocumentGraphV2 = serde_json::from_value(json!({
+        "schema":"tomo.document-graph/1", "unit_system":4, "metres_per_unit":1.,
+        "source_omissions":[], "materials":[], "definitions":[], "instances":[], "groups":[],
+        "layers":[{"id":"10000000-0000-4000-8000-000000000001","name":"Structure",
+            "parent":null,"material":null,"color":[100,120,140,0],"plot_color":[100,120,140,0],
+            "plot_weight_mm":0.,"visible":true,"locked":false,"expanded":true}],
+        "objects":[{"id":"10000000-0000-4000-8000-000000000003","name":"Column",
+            "owner":{"kind":"model"},"mode":"normal","layer":"10000000-0000-4000-8000-000000000001",
+            "material":null,"material_source":"layer",
+            "geometry":{"kind":"session_entity","id":id.0}}]
+    })).unwrap();
+    let mut session = KernelSessionV2::new("header-bound-document").unwrap();
+    session.import_document_atomic_at(0, graph, vec![KernelEntityV2::Body {
+        body: create_box(id, placement, 2., 3., 4.).unwrap()
+    }]).unwrap();
+    archives.push((4, session.export_checkpoint_json_legacy().unwrap(), 1));
+    archives.push((6, include_str!("../../tomo-nurbs/src/brep/v2/fixtures/legacy-bound-round-cap-offset.json").to_owned(), 5));
+
+    for (version, archive, revision) in archives {
+        let schema = format!("tomo.session-history/{version}");
+        assert!(archive.starts_with(&format!(r#"{{"schema":"{schema}""#)));
+        let canonical = dir.join(format!("canonical-{version}.json"));
+        let reordered = dir.join(format!("reordered-{version}.json"));
+        let escaped = dir.join(format!("escaped-{version}.json"));
+        let content = archive.trim_end().strip_prefix(&format!(r#"{{"schema":"{schema}","#))
+            .unwrap().strip_suffix('}').unwrap();
+        let unusual = format!(r#"{{{content},"schema":"{schema}"}}"#);
+        let escaped_schema = archive.replacen(&schema, &format!("tomo.session-history/\\u003{version}"), 1);
+        let mut projections = Vec::new();
+        for (path, raw) in [(&canonical, &archive), (&reordered, &unusual), (&escaped, &escaped_schema)] {
+            fs::write(path, raw).unwrap();
+            let sha = pin(raw.as_bytes());
+            let reply = context(path, revision, &sha, None);
+            assert!(reply.status.success(), "schema {version}: {}", String::from_utf8_lossy(&reply.stderr));
+            let mut projection: Value = serde_json::from_slice(&reply.stdout).unwrap();
+            assert_eq!(projection["checkpoint_schema"], schema);
+            assert_eq!(projection["checkpoint_sha256"], sha);
+            assert_eq!(projection["revision"], revision);
+            assert_eq!(pin(&fs::read(path).unwrap()), sha);
+            projection.as_object_mut().unwrap().remove("checkpoint_sha256");
+            projections.push(projection);
+        }
+        assert_eq!(projections[0], projections[1]);
+        assert_eq!(projections[0], projections[2]);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn checkpoint_context_fast_header_preserves_previous_error_precedence() {
+    #[derive(serde::Deserialize)]
+    struct Header {
+        #[serde(rename = "schema")]
+        _schema: String,
+    }
+    fn original_error(raw: &[u8]) -> String {
+        if let Err(error) = serde_json::from_slice::<Header>(raw) {
+            return format!("invalid checkpoint header: {error}");
+        }
+        let src = match std::str::from_utf8(raw) {
+            Ok(src) => src,
+            Err(error) => return error.to_string(),
+        };
+        let error = KernelSessionV2::import_checkpoint_json("cli-checkpoint-context", src)
+            .err().expect("invalid fixture must be rejected by original native reader");
+        format!("invalid kernel checkpoint: {error}")
+    }
+    let dir = std::env::temp_dir().join(format!("tomo-checkpoint-header-errors-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let mut warm = KernelSessionV2::new("header-errors").unwrap();
+    warm.execute(KernelCommandV2::Point {
+        id: EntityIdV2("test-point".into()), point: Vec3::new(1., 2., 3.),
+    }).unwrap();
+    let valid = warm.export_checkpoint_json_compact().unwrap();
+    let duplicate = valid.replacen(r#""schema":"tomo.session-history/7""#,
+        r#""schema":"tomo.session-history/7","schema":"tomo.session-history/7""#, 1);
+    let corrupt_cursor = valid.replacen(r#""current":[0]"#, r#""current":[999]"#, 1);
+    assert_ne!(duplicate, valid);
+    assert_ne!(corrupt_cursor, valid);
+    let mut invalid_utf8 = valid.as_bytes().to_vec();
+    assert_eq!(invalid_utf8.pop(), Some(b'}'));
+    invalid_utf8.extend_from_slice(b",\"invalid_text\":\"\xff\"}");
+    let invalid = [
+        duplicate.into_bytes(),
+        corrupt_cursor.into_bytes(),
+        format!("{valid}!").into_bytes(),
+        valid.replacen("tomo.session-history/7", "tomo.session-history/9", 1).into_bytes(),
+        invalid_utf8,
+    ];
+    for (i, raw) in invalid.iter().enumerate() {
+        let input = dir.join(format!("invalid-{i}.json"));
+        let output = dir.join(format!("rejected-{i}.json"));
+        fs::write(&input, raw).unwrap();
+        let expected = original_error(raw);
+        let reply = context(&input, 1, &pin(raw), Some(&output));
+        assert!(!reply.status.success());
+        assert!(!output.exists());
+        let stderr = String::from_utf8_lossy(&reply.stderr);
+        assert!(stderr.contains(&expected), "expected prior error {expected:?}; got {stderr:?}");
+        let wrong_sha = context(&input, 1, &"0".repeat(64), Some(&output));
+        assert!(!wrong_sha.status.success());
+        assert!(String::from_utf8_lossy(&wrong_sha.stderr).contains("checkpoint context SHA256 mismatch"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
