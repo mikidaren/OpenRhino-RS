@@ -1,0 +1,67 @@
+
+name: DOT1 P0 native surface preflight
+on:
+  push:
+    branches: [test/dot1-p0-native-surface-preflight-20270101]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 335c64afb722a3bf4b6c01270d729af72fb856a9
+      - name: Exact source provenance
+        run: |
+          test "$(git rev-parse HEAD)" = "335c64afb722a3bf4b6c01270d729af72fb856a9"
+          test "$(git rev-parse HEAD^{tree})" = "78553b2df9fc1eaae59a6b8facbb2b09a7be8bf4"
+          git show -s --format='%H%n%T%n%an <%ae>%n%cn <%ce>'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native geometry, aliases and catalogue
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p02-raw
+          cargo test --locked -p tomo-blueprint --test native_surface_edit_graph --test native_planar_trimmed_graph --test native_typed_operand_alias_graph 2>&1 | tee /tmp/p02-raw/graph.log
+          cargo test --locked -p tomo-blueprint --lib catalog::tests 2>&1 | tee /tmp/p02-raw/catalog.log
+      - name: Public host projection and Bake cold replay
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_native_surface_edit_v2 2>&1 | tee /tmp/p02-raw/host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-surface-preflight-335c64afb722a3bf4b6c01270d729af72fb856a9
+          path: /tmp/p02-raw
+  typescript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 335c64afb722a3bf4b6c01270d729af72fb856a9
+      - name: Exact source provenance
+        run: |
+          test "$(git rev-parse HEAD)" = "335c64afb722a3bf4b6c01270d729af72fb856a9"
+          test "$(git rev-parse HEAD^{tree})" = "78553b2df9fc1eaae59a6b8facbb2b09a7be8bf4"
+          git show -s --format='%H%n%T%n%an <%ae>%n%cn <%ce>'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Typescript and real product gates
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p02-ts-raw
+          npm ci
+          npm run typecheck 2>&1 | tee /tmp/p02-ts-raw/tsc.log
+          npm test -- src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/nativeP0OutputOwnership.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/__tests__/architectureBudget.test.ts src/__tests__/acousticsOdeonAndGhExport250.test.ts src/__tests__/adaptiveFacadeRobotics258.test.ts src/__tests__/buildingCodePlugin240.test.ts src/__tests__/crowdPedsim262.test.ts src/__tests__/structuralKarambaWiring246.test.ts src/__tests__/urban15MinCity254.test.ts 2>&1 | tee /tmp/p02-ts-raw/vitest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: surface-preflight-ts-335c64afb722a3bf4b6c01270d729af72fb856a9
+          path: /tmp/p02-ts-raw
