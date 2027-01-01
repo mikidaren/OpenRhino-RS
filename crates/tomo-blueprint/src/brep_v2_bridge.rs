@@ -13,6 +13,8 @@ mod annulus;
 mod native_primitives;
 #[path = "brep_v2_native_arrays.rs"]
 mod native_arrays;
+#[path = "brep_v2_native_boolean.rs"]
+mod native_boolean;
 #[path = "brep_v2_native_topology.rs"]
 mod native_topology;
 #[path = "brep_v2_native_curve.rs"]
@@ -1225,6 +1227,12 @@ fn matched_geometry_one(r: &mut Resolution<'_>, node: &str, port: &str) -> Resul
     let Some(n) = r.engine.node_clone(node) else { return Ok(None) };
     if n.kind == "panel.diagrid_brep" && matches!(port,"frames_brep"|"glass_brep"|"frames"|"glass") {
         return Ok(Some(MatchedGeometry::Diagrid(diagrid::Diagrid::resolve(r,&n,port)?)));
+    }
+    if n.kind == "list.collect_geometry" && port == "list" {
+        return Ok(Some(MatchedGeometry::Produced(native_boolean::collect(r, &n)?)));
+    }
+    if matches!(n.kind.as_str(), "solid.boolean_many" | "solid.boolean_sets") && port == "geometry" {
+        return Ok(Some(MatchedGeometry::Produced(native_boolean::produce(r, &n)?)));
     }
     if n.kind == "list.array_2d" && matches!(port, "geometry" | "list") {
         return Ok(Some(MatchedGeometry::Produced(native_arrays::array2d_output(r, &n, port)?)));
@@ -2442,6 +2450,27 @@ impl Resolution<'_> {
         let native_brep_list_sink = pin == "brep" && n.kind == "output.nurbs_brep"
             && source_type == Some(PinType::BrepList) && input_type == Some(PinType::Brep)
             || pin == "geometry" && n.kind == "math.brep_mass_props" && source_type == Some(PinType::BrepList);
+        let boolean_input = n.kind == "solid.boolean_many" && pin == "geometry"
+            || n.kind == "solid.boolean_sets" && matches!(pin, "a" | "b");
+        let collector_input = n.kind == "list.collect_geometry"
+            && matches!(pin, "list_a" | "g0" | "g1" | "g2" | "g3" | "g4" | "g5" | "g6" | "g7");
+        let native_set_input = boolean_input || collector_input;
+        let native_set_scalar = native_set_input && source_type == Some(PinType::Brep)
+            && w.from_pin == "brep" && certified_scalar_brep_alias(&source_node.kind);
+        let native_set_list = native_set_input && source_type == Some(PinType::GeometryList)
+            && matches!(source_node.kind.as_str(), "list.array_2d" | "list.collect_geometry")
+            && w.from_pin == "list";
+        let native_set_brep_list = native_set_input && source_type == Some(PinType::BrepList)
+            && source_node.kind == "panel.diagrid_brep" && matches!(w.from_pin.as_str(), "frames_brep" | "glass_brep");
+        let native_set_geometry = native_set_input && source_type == Some(PinType::Geometry)
+            && input_type == Some(PinType::GeometryList);
+        let native_collected_operand = source_node.kind == "list.collect_geometry" && w.from_pin == "list"
+            && source_type == Some(PinType::GeometryList)
+            && (matched_body_input || n.kind == "output.viewport" && pin == "geometry"
+                || n.kind == "output.nurbs_brep" && pin == "brep");
+        let native_set_sink = n.kind == "output.nurbs_brep" && pin == "brep"
+            && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
+            && w.from_pin == "geometry" && matches!(source_node.kind.as_str(), "solid.boolean_many" | "solid.boolean_sets");
         let native_array_list=source_node.kind=="list.array_2d"&&w.from_pin=="list"&&source_type==Some(PinType::GeometryList)
             &&pin=="geometry"&&input_type==Some(PinType::Geometry)
             &&matches!(n.kind.as_str(),"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
@@ -2451,7 +2480,9 @@ impl Resolution<'_> {
         if !(matches!(source_type, Some(PinType::Geometry | PinType::Brep))
             && (source_type == input_type || native_topology_input)
             || native_brep_move || native_brep_operand || native_diagrid_operand
-            || native_move_brep_sink || native_brep_list_sink || native_array_list)
+            || native_move_brep_sink || native_brep_list_sink || native_array_list
+            || native_set_scalar || native_set_list || native_set_brep_list || native_set_geometry
+            || native_collected_operand || native_set_sink)
         {
             return Err(bad(
                 &n.id,
@@ -2465,7 +2496,7 @@ impl Resolution<'_> {
         // address used by this consumer. Keep previously accepted typed Move,
         // topology, report and document-sink addresses untouched. This avoids
         // changing legacy graph references or minting new operand topology IDs.
-        let port = if native_brep_operand && !native_brep_move && !native_topology_input {
+        let port = if native_set_scalar || native_brep_operand && !native_brep_move && !native_topology_input {
             "geometry"
         } else if native_diagrid_operand && !native_brep_list_sink {
             if w.from_pin == "frames_brep" { "frames" } else { "glass" }
