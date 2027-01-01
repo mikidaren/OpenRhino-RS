@@ -11,6 +11,33 @@ const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoi
 
 fn uuid() -> DocumentIdV2 { DocumentIdV2(Uuid::new_v4().to_string()) }
 
+// A standalone .orbp stores authored groups alongside nodes/wires. The
+// desktop project reads them from projectMetadata, not the typed graph.
+// Match its known comment-group fields and defaults, not arbitrary JSON.
+fn project_comment_groups(raw: &Value) -> Option<Vec<Value>> {
+    let groups = raw.get("commentGroups")?.as_array()?;
+    Some(groups.iter().enumerate().filter_map(|(i, entry)| {
+        let group = entry.as_object()?;
+        let nonempty = |key: &str| group.get(key).and_then(Value::as_str)
+            .filter(|value| !value.trim_matches(|c: char| {
+                (c.is_whitespace() && c != '\u{0085}') || c == '\u{feff}'
+            }).is_empty());
+        let number = |key: &str| group.get(key)
+            .filter(|value| value.as_f64().is_some_and(f64::is_finite))
+            .cloned().unwrap_or_else(|| json!(0));
+        let nodes = group.get("nodeIds").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(Value::as_str).collect::<Vec<_>>();
+        Some(json!({
+            "id": nonempty("id").map(str::to_owned).unwrap_or_else(|| format!("group_{}", i + 1)),
+            "label": group.get("label").and_then(Value::as_str).unwrap_or(""),
+            "nodeIds": nodes,
+            "x": number("x"), "y": number("y"), "width": number("width"), "height": number("height"),
+            "color": nonempty("color").unwrap_or("#888888"),
+        }))
+    }).collect())
+}
+
+
 // Field order matches the existing sorted JSON object. The native carrier
 // stays borrowed; no second checkpoint string or whole archive is staged
 // in memory. The caller still certifies the carrier before publication.
@@ -145,8 +172,12 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
         if editable["name"].as_str().is_none_or(|v|v.trim().is_empty()) { editable["name"]=json!(name); }
         if editable["version"].as_str().is_none_or(|v|v.trim().is_empty()) { editable["version"]=json!("1.0"); }
         // Match the desktop captureMetadata canonical snapshot timestamp.
-        Some(json!({"schemaVersion":2,"app":"TOMO3D","savedAt":"2000-01-01T00:00:00.000Z",
-            "name":name,"meshes":[],"curves":[],"layers":layers,"activeLayer":first,"blueprint":editable}))
+        let mut metadata = json!({"schemaVersion":2,"app":"TOMO3D","savedAt":"2000-01-01T00:00:00.000Z",
+            "name":name,"meshes":[],"curves":[],"layers":layers,"activeLayer":first,"blueprint":editable});
+        if let Some(groups) = project_comment_groups(&raw_graph) {
+            metadata["commentGroups"] = Value::Array(groups);
+        }
+        Some(metadata)
     } else {None};
     let revision = session.revision();
     drop(reopened);
