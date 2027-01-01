@@ -383,7 +383,7 @@ describe("BlueprintCanvas wheel/culling wiring", () => {
   });
 
   it("renders wires from the anchor cache with O(1) pin lookups and culls offscreen wires", () => {
-    const wireBody = segment(source, "{displayedGraph.wires.map", "{wireDrag &&");
+    const wireBody = segment(source, "{wireCandidates.map", "{wireDrag &&");
     expect(wireBody).toContain("getOutputAnchor(fromNode");
     expect(wireBody).toContain("getInputAnchor(toNode");
     expect(wireBody).toContain("isWireInViewport(a, b, viewportRect)");
@@ -397,7 +397,11 @@ describe("BlueprintCanvas wheel/culling wiring", () => {
 
   it("culls offscreen nodes/comment groups but force-keeps selection and drag participants", () => {
     expect(source).toContain("visibleWorldRect(pan, zoom, containerSize, VIEWPORT_OVERSCAN_PX)");
-    expect(source).toContain("visibleNodeIds.has(node.id)");
+    expect(source).toContain("visibleNodes.map((node)");
+    expect(source).toContain("nodeCandidates.filter(node=>forcedVisibleNodeIds.has(node.id)");
+    expect(source).toContain("viewportIndexes?.nodes.candidates(viewportRect,forcedVisibleNodeIds)");
+    expect(source).toContain("viewportIndexes?.wires.candidates(viewportRect,hoverWire?");
+    expect(source).toContain("!drawGraph||editingLive||");
     expect(source).toContain("forcedVisibleNodeIds");
     expect(source).toContain("isNodeInViewport(");
     expect(source).toContain("rectsIntersect(");
