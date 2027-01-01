@@ -1,0 +1,7 @@
+.wrangler/
+.wrangler-dry-run/
+.local-feedback-*/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
