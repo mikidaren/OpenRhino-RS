@@ -24,6 +24,8 @@ export interface RhinoStatusBarProps {
   totalObjects: number;
   lastCommand: string | null;
   isTauri: boolean;
+  autosaveStatus?:import("../app/localAutosave").RecoveryStatus;
+  onRestoreAutosave?:()=>void;
   onToggleAid: (
     key:
       | "gridSnap"
@@ -111,6 +113,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
     selectedCount,
     totalObjects,
     lastCommand,
+    autosaveStatus,onRestoreAutosave,
     isTauri,
     onToggleAid,
     onGumballModeChange,
@@ -445,6 +448,16 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
           {lang === "zh-CN" ? "选取上锁的物件" : "Select locked objects"}
         </button>
 
+        {autosaveStatus&&onRestoreAutosave&&<button type="button" className="rhino-last-command" data-testid="autosave-status"
+          title={(autosaveStatus.message??(language==="zh-CN"?"选择本地恢复快照":"Choose local recovery snapshots"))+
+            (autosaveStatus.savedAt?" · "+(language==="zh-CN"?"上次成功 ":"Last successful ")+new Date(autosaveStatus.savedAt).toLocaleString():"")}
+          onClick={onRestoreAutosave} style={{whiteSpace:"nowrap",color:autosaveStatus.kind==="failed"?"#e08b43":undefined}}>
+          {language==="zh-CN"?"自动保存":"Autosave"}: {autosaveStatus.kind==="failed"?(language==="zh-CN"?"失败":"Failed"):
+            autosaveStatus.kind==="pending"?(language==="zh-CN"?"等待":"Pending"):
+            autosaveStatus.savedAt?new Date(autosaveStatus.savedAt).toLocaleTimeString(language==="zh-CN"?"zh-CN":"en-US",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):(language==="zh-CN"?"就绪":"Ready")}
+          {autosaveStatus.kind==="saved"&&autosaveStatus.source==="app-cache"?(language==="zh-CN"?" · 应用缓存":" · App cache"):
+            autosaveStatus.kind==="saved"&&autosaveStatus.source==="native"?(language==="zh-CN"?" · 本地数据":" · App data"):""}
+        </button>}
         <span style={{ flex: 1, minWidth: 8 }} />
 
         <span

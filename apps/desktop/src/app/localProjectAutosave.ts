@@ -1,100 +1,110 @@
-import {unpack} from "../tomoAsset/archive";
-import { useCallback,useEffect } from "react";
-import { useLocalAutosave } from "./localAutosave";
-import { readOpenFile, type OpenTicket } from "./projectOpen";
-import type { ApplyProject } from "./projectIngress";
-import type { FileNotice } from "./projectPersistence";
-import type { DocumentStore } from "./documentStore";
-import type { createExactAppSessionV2 } from "./exactAppSessionV2";
-import type { Tomo3DProjectState } from "../core/projectIO";
+import {unpack,validatePackagedResources} from "../tomoAsset/archive";
+import {useCallback,useEffect,useRef,useState} from "react";
+import {useLocalAutosave,type RecoveryStatus} from "./localAutosave";
+import {selectRecoverySnapshot} from "./recoveryPicker";
+import {recoveryError} from "./localRecoveryStorage";
+import {readOpenFile,type OpenTicket} from "./projectOpen";
+import type {ApplyProject} from "./projectIngress";
+import type {FileNotice} from "./projectPersistence";
+import type {DocumentStore} from "./documentStore";
+import type {createExactAppSessionV2} from "./exactAppSessionV2";
+import type {Tomo3DProjectState} from "../core/projectIO";
 
 type Store=Pick<DocumentStore<unknown>,"session"|"revision"|"getSnapshot"|"getKernelReadProjection"|"getKernelReadProjectionV2">;
-
 export function useLocalProjectAutosave({
-  assets,enabled,chinese,pencilStarted,store,exactV2,readProject,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,draftStamp,
+  assets,enabled,desktop,chinese,pencilStarted,store,exactV2,readProject,readName,busy,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,draftStamp,
 }:{
   assets?:import("../tomoAsset/workspace").Workspace;
-  enabled:boolean;chinese:boolean;pencilStarted:boolean;store:Store;
-  exactV2:Pick<ReturnType<typeof createExactAppSessionV2>,"locked"|"autosaveCheckpoint">;
+  enabled:boolean;desktop:boolean;chinese:boolean;pencilStarted:boolean;store:Store;
+  exactV2:Pick<ReturnType<typeof createExactAppSessionV2>,"active"|"locked"|"autosaveCheckpoint">;
   readProject:(snapshot:ReturnType<Store["getSnapshot"]>)=>Tomo3DProjectState;
+  readName:()=>string;busy:()=>boolean;
   rustProjectLocked:()=>boolean;hasProjectWork:()=>boolean;
   beginOpen:()=>OpenTicket;applyTomo3DProject:ApplyProject;log:FileNotice;
   draftStamp?:()=>unknown;
-}) {
-  const localDraft = useLocalAutosave(enabled,{
+}){
+  const [status,setStatus]=useState<RecoveryStatus>({kind:"idle"}),reportedFailure=useRef<string>();
+  const localDraft=useLocalAutosave(enabled,{
     resources:()=>assets?.resources(""),
-    readStamp:()=>{
-      const kernel=store.getKernelReadProjectionV2()??store.getKernelReadProjection();
-      return {assetEdit:assets?.editNumber,session:store.session,revision:store.revision,kernel:kernel?.revision ? kernel : undefined,draft:draftStamp?.()};
+    onStatus:next=>{
+      setStatus(previous=>next.kind==="idle"||next.kind==="saved"?next:{...previous,...next,message:next.message});
+      if(next.kind==="failed"&&next.message&&reportedFailure.current!==next.message){reportedFailure.current=next.message;log("error","Autosave: "+next.message);}
+      else if(next.kind==="saved"||next.kind==="idle")reportedFailure.current=undefined;
     },
-    async capture(signal,current) {
+    readStamp:()=>{
+      const kernel=store.getKernelReadProjectionV2()??store.getKernelReadProjection(),draft=draftStamp?.();
+      return {assetEdit:assets?.editNumber,session:store.session,revision:store.revision,kernel,projectId:kernel?.documentId,name:readName(),draft:[busy(),...(Array.isArray(draft)?draft:[draft])]};
+    },
+    async capture(signal,current){
       if(!hasProjectWork())return;
+      if(busy())return false;
       const read=()=>readProject(store.getSnapshot());
-      if(exactV2.locked())return exactV2.autosaveCheckpoint(read,current,signal);
-      // Old live v1 Rust files retain manual Save; never erase their native
-      // history by sending them through the ordinary geometry codec.
-      if(rustProjectLocked())return;
+      // Revision zero can already own persistent host metadata (lights,
+      // annotations). Never serialize such a document through a legacy codec.
+      if(exactV2.active()){
+        const text=await exactV2.autosaveCheckpoint(read,current,signal);
+        if(text===undefined&&current())throw Error("Native recovery checkpoint is unavailable. Manual Save remains available.");
+        return text;
+      }
+      if(rustProjectLocked())throw Error("This legacy native document requires manual Save.");
       const snapshot=store.getSnapshot();
       const codec=snapshot.sketchRectangleOwners.length
-        ? await import("../core/sketchRectangleProject") : await import("../core/projectIO");
+        ?await import("../core/sketchRectangleProject"):await import("../core/projectIO");
       if(!current()||rustProjectLocked())return;
       return "serializeSketchRectangleProject" in codec
-        ? codec.serializeSketchRectangleProject(read(),snapshot.sketchRectangleOwners)
-        : codec.serializeTomo3DProjectStrict(read());
+        ?codec.serializeSketchRectangleProject(read(),snapshot.sketchRectangleOwners)
+        :codec.serializeTomo3DProjectStrict(read());
     },
-  },()=>{
-    if(!hasProjectWork())log("info",chinese
-      ?"有本机恢复副本。输入 RestoreAutosave 恢复最近的自动保存。"
-      :"Type RestoreAutosave to recover the last local snapshot.");
-  });
-  // Anchors and pen-down events do not change the document revision.
-  // Keep a queued snapshot behind the current gesture, including the
-  // interval between pointer down and release on a busy viewport.
+  },inventory=>{
+    if(!hasProjectWork()&&inventory.items.length)log("info",chinese?"发现本地恢复快照，点击自动保存状态或输入 RestoreAutosave 选择工程。":
+      "Local recovery snapshots are available. Click Autosave or type RestoreAutosave to choose a project.");
+    if(inventory.issues.length)log("info",inventory.issues.join("; "));
+  },desktop);
+  // Do not compete with a user actively drawing; defer a queued capture, not
+  // the currently visible exact state. Leaving a command is part of the stamp.
   useEffect(()=>{
-    if(!pencilStarted)return;
+    if(!enabled)return;
     const defer=()=>localDraft.current?.defer();
-    defer();
-    window.addEventListener("pointerdown",defer,true);
-    window.addEventListener("keydown",defer,true);
-    return ()=>{
-      window.removeEventListener("pointerdown",defer,true);
-      window.removeEventListener("keydown",defer,true);
-    };
-  },[localDraft,pencilStarted]);
+    if(pencilStarted)defer();
+    window.addEventListener("pointerdown",defer,true);window.addEventListener("keydown",defer,true);
+    return()=>{window.removeEventListener("pointerdown",defer,true);window.removeEventListener("keydown",defer,true);};
+  },[enabled,localDraft,pencilStarted]);
   useEffect(()=>assets?.subscribe(()=>localDraft.current?.observe()),[assets,localDraft]);
-  return useCallback(async ()=>{
+  const restore=useCallback(async()=>{
     const msg=(zh:string,en:string)=>chinese?zh:en;
-    const kept=()=>log("info",msg("RestoreAutosave：请使用新的空白窗口，当前工程未修改。",
-      "RestoreAutosave: use a new blank window. The current project was not changed."));
-    if(!enabled){log("info",msg("RestoreAutosave 仅用于浏览器。","RestoreAutosave is available in the browser."));return;}
-    if(hasProjectWork())return kept();
-    const opening=beginOpen();
-    const ticket={current:opening.current,unchanged:()=>opening.unchanged()&&!hasProjectWork()};
-    const row=await localDraft.current?.read();
-    if(!ticket.unchanged())return kept();
-    if(!row){log("info",msg("RestoreAutosave：未找到本机恢复副本。","RestoreAutosave: no local recovery snapshot was found."));return;}
-    const name="Local autosave.tomo3d.json";
-    try {
+    if(!enabled){log("info",msg("本地工程恢复不可用。","Local recovery is unavailable."));return;}
+    const ticket=beginOpen(),inventory=await localDraft.current?.inventory();
+    if(!ticket.unchanged())return;
+    if(!inventory?.items.length){
+      log(inventory?.issues.length?"error":"info",inventory?.issues.join("; ")||msg("未找到本地恢复快照。","No local recovery snapshot was found."));return;
+    }
+    const selected=await selectRecoverySnapshot(inventory,chinese,ticket.current);
+    if(!selected||!ticket.unchanged())return;
+    const row=await localDraft.current?.read(selected);
+    if(!ticket.unchanged())return;
+    if(!row){log("error",msg("无法读取选定快照，可选择之前的快照。","The selected snapshot could not be read. Try an earlier snapshot."));return;}
+    const name="Local recovery.tomo3d.json";
+    try{
       const {decodeKernelSessionProjectV2}=await import("./kernelSessionProjectHostV2");
-      if(!ticket.unchanged())return kept();
       const resources=row.assets?await unpack(row.assets):undefined;
-      if(!ticket.unchanged())return kept();
+      if(resources)await validatePackagedResources(resources.assets,ticket.unchanged);
+      if(!ticket.unchanged())return;
+      const installAssets=resources?()=>assets?.restore(resources.assets):undefined;
       const decoded=decodeKernelSessionProjectV2(row.text);
       let applied=false;
-      if(decoded.kind==="session") {
-        applied=await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},name,false,decoded);
-      } else if(decoded.kind==="legacy") {
+      if(decoded.kind==="session"){
+        applied=await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},name,false,decoded,undefined,installAssets);
+      }else if(decoded.kind==="legacy"){
         const result=await readOpenFile(ticket,{name,text:async()=>row.text});
-        if(!ticket.unchanged())return kept();
-        if(result.kind==="project")applied=await applyTomo3DProject(ticket,result.payload,name);
+        if(!ticket.unchanged())return;
+        if(result.kind==="project")applied=await applyTomo3DProject(ticket,result.payload,name,false,undefined,undefined,installAssets);
       }
-      if(!opening.current())return;
-      if(applied)assets?.restore(resources?.assets);
-      if(applied)log("result",msg("RestoreAutosave：已恢复本机自动保存。","RestoreAutosave: local recovery restored."));
-      else log("error",msg("RestoreAutosave：未能恢复，当前工程保持不变。",
-        "RestoreAutosave: recovery was not applied. The current project was kept."));
-    } catch {
-      if(opening.current())log("error",msg("RestoreAutosave：无法读取恢复副本。","RestoreAutosave: could not read the recovery snapshot."));
+      if(!ticket.current())return;
+      if(applied)log("result",msg("已恢复本地工程。","Local recovery restored."));
+      else log("info",msg("未恢复选定快照；当前工程保留。","The snapshot was not applied. The current project was kept."));
+    }catch(error){
+      if(ticket.current())log("error",msg("无法验证恢复快照：","Could not validate the recovery snapshot: ")+recoveryError(error));
     }
-  },[applyTomo3DProject,assets,beginOpen,hasProjectWork,enabled,chinese,localDraft,log]);
+  },[applyTomo3DProject,assets,beginOpen,enabled,chinese,localDraft,log]);
+  return {restore,status};
 }
