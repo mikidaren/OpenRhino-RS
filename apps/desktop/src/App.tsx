@@ -86,8 +86,7 @@ import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,q
 import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave } from "./app/projectPersistence";
 import { useLocalProjectAutosave } from "./app/localProjectAutosave";
-import { Native3dmGraphPanelV2 } from "./components/Native3dmGraphPanelV2";
-import { NativeWallParametersPanelV2 } from "./components/NativeWallParametersPanelV2";
+import { NativeDocumentInspectorV2 } from "./components/NativeDocumentInspectorV2";
 import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
 import {prepareHostExactBoxReviewV2} from "./ai/hostExactBoxReviewV2";
 import { exactSaveBlockedByOwnerV2,isExactToolbarArgumentCommandV2 } from "./app/exactAppSessionV2";
@@ -6035,13 +6034,8 @@ export default function App() {
                 </Suspense>
               )}
 
-              {dockTab === "layers" && (
-                <Suspense fallback={null}>
-                <Native3dmGraphPanelV2 graph={readV2?.documentGraph} zh={lang==="zh-CN"}/>
-                <NativeWallParametersPanelV2 nativeGraph={readV2?.documentGraph} blueprint={graph} changeBlueprint={changeGraph} scope={exactV2} revision={readV2?.revision} zh={lang==="zh-CN"}/>
-                {layerPanel}
-                </Suspense>
-              )}
+              <NativeDocumentInspectorV2 dockTab={visibleDockTab} nativeGraph={readV2?.documentGraph} blueprint={graph} changeBlueprint={changeGraph} scope={exactV2} revision={readV2?.revision} zh={lang==="zh-CN"}/>
+              {visibleDockTab === "layers" && <Suspense fallback={null}>{layerPanel}</Suspense>}
 
               {visibleDockTab === "layerStates" && <Suspense fallback={null}>{layerStatePanel}</Suspense>}
               {visibleDockTab === "shortcuts" && (
