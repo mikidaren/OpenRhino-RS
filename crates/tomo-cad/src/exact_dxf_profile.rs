@@ -285,13 +285,15 @@ fn invalid(reason: &'static str) -> ExactCurveError {
 pub(crate) fn insert_grid(f:&[Field])->R<Option<crate::model::CadInsertArray>> {
     let columns=u32::try_from(integer(f,70,Some(1))?).map_err(|_|invalid("INSERT column count overflow"))?;
     let rows=u32::try_from(integer(f,71,Some(1))?).map_err(|_|invalid("INSERT row count overflow"))?;
+    if columns==0||rows==0{return Err(invalid("invalid INSERT array count"));}
+    if columns==1&&rows==1{return Ok(None);}
     let grid=crate::model::CadInsertArray {
         columns, rows,
-        column_spacing:optional(f,44,0.)?,
-        row_spacing:optional(f,45,0.)?,
+        column_spacing:if columns>1{optional(f,44,0.)?}else{0.},
+        row_spacing:if rows>1{optional(f,45,0.)?}else{0.},
     };
     grid.cell_count().ok_or(invalid("invalid INSERT array"))?;
-    Ok((columns!=1||rows!=1).then_some(grid))
+    Ok(Some(grid))
 }
 fn optional(f: &[Field], code: i32, default: f64) -> R<f64> {
     scalar(f, code)?
@@ -802,6 +804,7 @@ impl Reader<'_, '_> {
                     .ok_or(ExactDxfProfileError::Allocation("INSERT array record count overflow"))?;
                 self.expansion_mode.check_count("expanded INSERT array source records",records)?;
                 }
+                if grid.as_ref().is_some_and(|g|!g.unique_positions(components(position),angle)){self.omit(i,"INSERT array cells collapse or allocation failed");self.active.remove(&name);return Ok(());}
                 self.report.source_records[i].disposition="expanded".into();
                 if let Some(basis)=sequence_basis {
                     self.report.source_records[i].source_only_attributed_occurrence_expanded=Some(true);

@@ -424,7 +424,7 @@ impl LocatorReader<'_, '_> {
             if sequence.as_ref().is_some_and(|(_,_,container)|*container) {
                 record.source_attribute_sequence_owner_basis=Some("same_verified_block_record_owner");
             }
-            let placed = (|| -> R<(String,Option<crate::model::CadInsertArray>,Vec3,Vec3,Vec3,f64,Pose)> {
+            let mut placed = (|| -> R<(String,Option<crate::model::CadInsertArray>,Vec3,Vec3,Vec3,f64,Pose)> {
                 let grid=insert_grid(&f)?;
                 if grid.is_some() && !matches!(flag,Ok(0)) {
                     return Err(invalid("attributed INSERT array requires verified cell bindings"));
@@ -447,6 +447,15 @@ impl LocatorReader<'_, '_> {
                 }
                 Ok((name,grid,normal,position,scale,angle,base_pose))
             })();
+            if let Ok((name,Some(grid),_,position,_,angle,_))=&placed {
+                let block=&self.blocks[name];
+                let records=grid.cell_count().and_then(|count|count.checked_mul(block.rows.len()))
+                    .and_then(|x|x.checked_add(self.visited)).ok_or(ExactDxfProfileError::Allocation("INSERT array label record count overflow"))?;
+                self.expansion_mode.check_count("expanded INSERT array label records",records)?;
+                if !grid.unique_positions(components(*position),*angle){
+                    placed=Err(invalid("INSERT array cells collapse or allocation failed"));
+                }
+            }
             record.expansion_state=Some(match &placed{
                 Ok((_,Some(_),..))=>"insert_array_occurrences_expanded",
                 Ok(_)=>"ordinary_insert_occurrence_expanded",
@@ -476,11 +485,6 @@ impl LocatorReader<'_, '_> {
             if let Ok((name,grid,normal,position,scale,angle,base_pose))=placed {
                 let block=&self.blocks[&name];
                 let count=grid.as_ref().and_then(|a|a.cell_count()).unwrap_or(1);
-                if grid.is_some() {
-                    let records=count.checked_mul(block.rows.len()).and_then(|x|x.checked_add(self.visited))
-                        .ok_or(ExactDxfProfileError::Allocation("INSERT array label record count overflow"))?;
-                    self.expansion_mode.check_count("expanded INSERT array label records",records)?;
-                }
                 self.active.insert(name.clone());
                 if !block.rows.is_empty() {
                     for index in 0..count {

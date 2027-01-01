@@ -158,6 +158,33 @@ impl CadInsertArray {
         // authored coordinates. Do not report duplicate fabricated cells.
         (shifted.iter().all(|v|v.is_finite())&&(offset==[0.;3]||shifted!=position)).then_some(shifted)
     }
+    /// Distinct source spacings must remain distinct at the authored numerical
+    /// precision. Ordinary well-separated cells need no inventory allocation;
+    /// only a precision-risk grid checks exact resulting positions.
+    pub(crate) fn unique_positions(&self,position:[f64;3],angle:f64)->bool {
+        let Some(count)=self.cell_count() else{return false;};
+        if count<=1{return true;}
+        let Some((rows,columns))=self.counts()else{return false;};
+        let Some(corners)=self.corners()else{return false;};
+        let mut max=0f64;
+        for cell in corners {
+            let Some(p)=self.shifted_position(position,cell,angle)else{return false;};
+            max=max.max(p[0].abs()).max(p[1].abs()).max(position[0].abs()).max(position[1].abs());
+        }
+        let min=if rows>1&&columns>1 {self.row_spacing.abs().min(self.column_spacing.abs())}
+            else if rows>1 {self.row_spacing.abs()} else {self.column_spacing.abs()};
+        // If the smallest lattice spacing is far above the floating rounding
+        // scale, two cells cannot land in the same representable XY bin.
+        if min>8.*f64::EPSILON*max {return true;}
+        let mut seen=std::collections::HashSet::new();
+        for i in 0..count{
+            let Some(cell)=self.cell(i)else{return false;};
+            let Some(p)=self.shifted_position(position,cell,angle)else{return false;};
+            let key=p.map(|n|if n==0.{0}else{n.to_bits()});
+            if seen.try_reserve(1).is_err()||!seen.insert(key){return false;}
+        }
+        true
+    }
     /// Array spacing is in the INSERT OCS before rotation and independent of
     /// the referenced block's scale, including negative/reflected scales.
     pub(crate) fn rotated_offset(&self,cell:CadInsertCell,degrees:f64)->Option<[f64;3]>{

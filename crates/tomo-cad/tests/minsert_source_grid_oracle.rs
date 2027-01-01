@@ -171,3 +171,54 @@ fn nested_regular_insert_preserves_path_and_only_array_step_has_cell_identity() 
         );
     }
 }
+
+#[test]
+fn inactive_spacing_tags_preserve_ordinary_geometry_and_real_float_collapse_refuses_grid_atomically()
+ {
+    let ordinary = drawing(LINE, "");
+    let noisy = drawing(LINE, "70\n1\n71\n1\n44\n7\n44\n99\n45\n4\n45\n8\n");
+    let a = read_exact_dxf_geometry(ordinary.as_bytes(), POLICY).unwrap();
+    let b = read_exact_dxf_geometry(noisy.as_bytes(), POLICY).unwrap();
+    // Physical source lines of the same geometry remain valid; ordinary
+    // identity has no cell metadata even with redundant inactive tags.
+    assert_eq!(a.curves, b.curves);
+    assert!(b.source_records.iter().all(|s| s.array_cells.is_empty()));
+    assert!(inspect_dxf(&noisy).is_ok());
+    let collapse = drawing(&(LINE.to_owned() + LABEL), "70\n4\n71\n1\n44\n0.75\n").replace(
+        "10\n10\n20\n20\n30\n0\n50\n90\n",
+        "10\n4503599627370496\n20\n20\n30\n0\n50\n0\n",
+    );
+    let report = inspect_exact_dxf_geometry(collapse.as_bytes(), POLICY).unwrap();
+    assert!(report.curves.is_empty());
+    assert!(
+        report.source_records[0]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("collapse")
+    );
+    let labels = inspect_dxf_label_locators(collapse.as_bytes(), POLICY, 0, 64).unwrap();
+    assert_eq!(labels.rows.len(), 1);
+    assert_eq!(
+        labels.rows[0].expansion_state,
+        Some("definition_expansion_unavailable")
+    );
+    assert!(inspect_dxf(&collapse).is_err());
+}
+#[test]
+fn attributed_array_remains_explicitly_unadmitted_without_fabricated_attributes() {
+    let source=drawing(LINE,"70\n2\n71\n1\n44\n7\n66\n1\n")
+        .replace("66\n1\n0\nENDSEC","66\n1\n0\nATTRIB\n5\n21\n330\n20\n8\n0\n2\nTAG\n1\nActual\n10\n10\n20\n20\n30\n0\n0\nSEQEND\n5\n22\n330\n20\n0\nENDSEC");
+    assert!(inspect_dxf(&source).is_err());
+    let report = inspect_exact_dxf_geometry(source.as_bytes(), POLICY).unwrap();
+    assert!(report.curves.is_empty());
+    assert!(read_exact_dxf_geometry(source.as_bytes(), POLICY).is_err());
+    let labels = inspect_dxf_label_locators(source.as_bytes(), POLICY, 0, 64).unwrap();
+    assert!(labels.rows.iter().filter(|r| r.kind == "ATTRIB").count() <= 1);
+    assert!(
+        labels
+            .rows
+            .iter()
+            .all(|r| r.occurrence_path.iter().all(|s| s.array_cell.is_none()))
+    );
+}

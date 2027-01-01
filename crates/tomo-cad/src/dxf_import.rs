@@ -1468,6 +1468,7 @@ fn walk_drawing<'a>(
             if let Some(grid)=insert_array {
                 let count=grid.cell_count().ok_or_else(||CadError::InvalidDxf("invalid INSERT array".into()))?;
                 if count>MAX_INSERT_VISITS.saturating_sub(visits) {return Err(CadError::InvalidDxf("expanded INSERT record limit exceeded".into()));}
+                if !grid.unique_positions(*insertion,*rotation_deg){return Err(CadError::InvalidDxf("INSERT array cells collapse or allocation failed".into()));}
                 stack.push(Frame::Array{entities:&block.entities,grid,base:block.base_point,insertion:*insertion,scale:*scale,angle:*rotation_deg,parent:node.pose,layer,color,next:0,count});
             }else{
                 let pose=node.pose.insert(block.base_point,*scale,*rotation_deg,*insertion)?;
