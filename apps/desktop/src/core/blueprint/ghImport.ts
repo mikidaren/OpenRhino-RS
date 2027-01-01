@@ -1,3 +1,4 @@
+import { GH_ROTATE3D_GUID, inspectStockRotate3D, rotate3dPin, rotate3dDegrees, rotate3dWireState, ROTATE3D_RADIANS_TO_DEGREES, ROTATE3D_INPUTS } from "./ghStockRotate3DArchive";
 import { GH_DECONSTRUCT_POINT_GUID, inspectStockDeconstructPoint, deconstructPointPin, deconstructPointSourceState } from "./ghStockDeconstructPoint";
 import { GH_STOCK_POINT_GUID, inspectStockPoint, stockPointNeedsArchive, stockPointParams, stockPointSourceState } from "./ghStockPointArchive";
 import { GH_NEGATIVE_GUID, MISSING_NEGATIVE_INPUT, isNegativeScalar, negativeSourceState, stockNegativePin } from "./ghStockNegative";
@@ -3381,6 +3382,7 @@ function buildGraphFromRoot(
   const authoredScalarSliders = new Set<string>();
   const exactStockPointSources = new Set<string>();
   const stockPointMakers = new Map<string, number>();
+  const stockRotates = new Map<string,{archive:NonNullable<ReturnType<typeof inspectStockRotate3D>>; counts:Map<string,number>; modified:boolean}>();
   const stockDeconstructs = new Map<string, { complete: boolean; missing: boolean; expected: number; literal?: PinValue }>();
   const stockPointRelays = new Map<string, { expected: number; missing: boolean }>();
   const stockNegative = new Map<string, { complete: boolean; missing: boolean; count: number; literal?: PinValue }>();
@@ -3678,10 +3680,12 @@ function buildGraphFromRoot(
     const pointValue = stockPoint && !pointCount && !stockPoint.missing && !hasGhTreeModifiers(obj.items)
       && specByKind.has("input.vec3") ? stockPoint.stored?.point : undefined;
     if (pointValue) selected = {kind:"input.vec3",mapped:true};
+    const rotate3d = component === GH_ROTATE3D_GUID ? inspectStockRotate3D(obj.element) : undefined;
     const deconstructPoint = component === GH_DECONSTRUCT_POINT_GUID ? inspectStockDeconstructPoint(obj.element) : undefined;
     const negative = component === GH_NEGATIVE_GUID;
     const refusal = stockPoint && !pointValue
       ? "The original Point parameter has live, empty or non-scalar data; no point was substituted"
+      : rotate3d ? "Rotate 3D is preserved until its live scalar inputs and output semantics are resolved"
       : deconstructPoint ? "Deconstruct Point is preserved until its scalar Point source is resolved"
       : negative ? "Negative is preserved until its scalar source is resolved"
       : unknownPlaneCurveInput ? `The stock ${stockArc?"Arc":"Circle"} has an unresolved or branched input; no default curve was substituted`
@@ -3738,6 +3742,28 @@ function buildGraphFromRoot(
       if (expected >= authored && inputs.length === 3 && inputs.every(p => !hasGhTreeModifiers(p.items) &&
         (!ghPersistentData(p.element) || isNegativeScalar(stockRemapLiteral(p,false)))))
         stockPointMakers.set(nodeId,expected);
+    }
+    if (rotate3d) {
+      const lists=pinListsFor(obj);
+      const rows=incoming.get(obj)??[];
+      const counts=new Map<string,number>();
+      for (const [i,p] of lists.inputs.entries()) {
+        const pin=rotate3dPin(ghIndexedParam(p)??i,"in");
+        const stored=parseFirstNumber(itemLookup(p.items).get("sourcecount"))??0;
+        const actual=new Set(rows.filter(w=>{
+          const target=w.targetParam??paramOwner(w.targetGuid)?.param;
+          return target? (ghIndexedParam(target)??lists.inputs.indexOf(target))===(ghIndexedParam(p)??i)
+            : (w.targetIndex??0)===(ghIndexedParam(p)??i);
+        }).map(sourceIdentity)).size;
+        counts.set(pin,Math.max(stored,actual));
+      }
+      const modified=[...lists.inputs,...lists.outputs].some(p=>{
+        const items=collectItems(p.element,{skipParams:true,skipNestedObjects:true,skipPersistentData:true});
+        const lookup=itemLookup(items);
+        return hasGhTreeModifiers(items)||["reverse","simplify"].some(k=>parseBoolText(lookup.get(k))===true);
+      });
+      stockRotates.set(nodeId,{archive:rotate3d,counts,modified});
+      params.gh_stock_rotate3d_original=sv(JSON.stringify(obj.element));
     }
     if (deconstructPoint) {
       const rows = incoming.get(obj) ?? [];
@@ -4078,7 +4104,7 @@ function buildGraphFromRoot(
       if (literal) literal.warning = warnings.length;
       const boolPanel = booleanPanels.get(nodeId);
       if (boolPanel) boolPanel.warning = warnings.length;
-      if (!negative && !deconstructPoint) warnings.push(
+      if (!negative && !deconstructPoint && !rotate3d) warnings.push(
         `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`,
       );
     } else {
@@ -4110,7 +4136,8 @@ function buildGraphFromRoot(
       const stockOutputs: Record<string, string> = {};
       const stockStream = isStockStreamGuid(component);
       lists.inputs.forEach((p, i) => {
-        const pinId = deconstructPoint ? deconstructPointPin(ghIndexedParam(p) ?? i,"in")
+        const pinId = rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"in")
+          : deconstructPoint ? deconstructPointPin(ghIndexedParam(p) ?? i,"in")
           : negative ? stockNegativePin(ghIndexedParam(p) ?? i, false)
           : component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "in") : uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
         inputs.set(pinId, pinId);
@@ -4125,7 +4152,8 @@ function buildGraphFromRoot(
       }
       if (liveCurve && !lists.outputs.length) outputs.set("curve", "curve");
       lists.outputs.forEach((p, i) => {
-        const pinId = deconstructPoint ? deconstructPointPin(ghIndexedParam(p) ?? i,"out")
+        const pinId = rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"out")
+          : deconstructPoint ? deconstructPointPin(ghIndexedParam(p) ?? i,"out")
           : negative ? stockNegativePin(ghIndexedParam(p) ?? i, true)
           : component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "out") : uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
         outputs.set(pinId, pinId);
@@ -4163,6 +4191,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(sourceNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(sourceNodeId);
+    if (sourceObj.componentGuid.toLowerCase() === GH_ROTATE3D_GUID)
+      return rotate3dPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (sourceObj.componentGuid.toLowerCase() === GH_DECONSTRUCT_POINT_GUID)
       return deconstructPointPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (sourceObj.componentGuid.toLowerCase() === GH_STOCK_POINT_GUID)
@@ -4243,6 +4273,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
+    if (targetComponent === GH_ROTATE3D_GUID)
+      return rotate3dPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
     if (targetComponent === GH_DECONSTRUCT_POINT_GUID)
       return deconstructPointPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
     if (targetComponent === GH_STOCK_POINT_GUID)
@@ -4405,9 +4437,12 @@ function buildGraphFromRoot(
       ? resolveTargetPin(targetNodeId, exprTarget ?? targetParam, candidate.targetIndex, targetComponent) : undefined;
     const authoredParam = targetParam ?? (targetNodeId && candidate.targetIndex !== undefined
       ? pinListsByNodeId.get(targetNodeId)?.inputs[candidate.targetIndex] : undefined);
+    const rotateTarget = targetNodeId ? stockRotates.get(targetNodeId) : undefined;
     const negativeTarget = targetNodeId ? stockNegative.get(targetNodeId) : undefined;
     const consumerType = toPin && (literal || hasPanelLiterals)
-      ? negativeTarget?.complete && !negativeTarget.missing && negativeTarget.count === 1 && toPin === "a"
+      ? (negativeTarget?.complete && !negativeTarget.missing && negativeTarget.count === 1 && toPin === "a" ||
+         rotateTarget?.archive.canonical && !rotateTarget.modified && !rotateTarget.archive.missing.has("angle") &&
+           rotateTarget.counts.get("angle")===1 && toPin==="angle")
         ? "Float" : ghNumberConsumerType(toSpec, targetComponent, authoredParam, toPin) : undefined;
     if (hasPanelLiterals && targetNodeId && toPin && (consumerType === "Float" || consumerType === "SeriesCount" || consumerType === "ReverseNumbers")) {
       // A missing or incompatible source still occupies this authored socket.
@@ -4795,6 +4830,58 @@ function buildGraphFromRoot(
     node.params = {gh_stock_deconstruct_point_original:node.params.gh_stock_deconstruct_point_original,
       ...(plan.literal ? {vec:plan.literal} : {})};
     node.kind = "math.break_vec3"; kindByNodeId.set(id,node.kind); mappedCount++; unmappedCount--;
+  }
+
+  const rotateInputs=new Map<string,Wire[]>(),rotateOutputs=new Map<string,Wire[]>();
+  for (const w of wires) {
+    if(stockRotates.has(w.to_node)){
+      const rows=rotateInputs.get(w.to_node)??[];rows.push(w);rotateInputs.set(w.to_node,rows);
+    }
+    if(stockRotates.has(w.from_node)){
+      const rows=rotateOutputs.get(w.from_node)??[];rows.push(w);rotateOutputs.set(w.from_node,rows);
+    }
+  }
+  for (const [id,plan] of stockRotates) {
+    const node=nodeById.get(id)!;
+    const inputs=rotateInputs.get(id)??[], outputs=rotateOutputs.get(id)??[];
+    const {archive}=plan;
+    const perPin = new Map(ROTATE3D_INPUTS.map(p=>[p,inputs.filter(w=>w.to_pin===p)]));
+    const missing=[...new Set([...archive.missing,...[...plan.counts].filter(([p,n])=>
+      inputs.filter(w=>w.to_pin===p).length<n).map(([p])=>p)])];
+    if(missing.length)node.params.gh_stock_rotate3d_missing=sv(JSON.stringify(Object.fromEntries(missing.map(pin=>
+      [pin,rotate3dWireState(inputs.filter(w=>w.to_pin===pin))]))));
+    const [g]=perPin.get("geometry")!,[a]=perPin.get("angle")!,[c]=perPin.get("center")!,[x]=perPin.get("axis")!;
+    const angle=archive.angle&&rotate3dDegrees(archive.angle.value,archive.angle.unit);
+    const scalarAngle=a&&(a.from_pin==="value"&&scalarSources.has(a.from_node)||
+      a.from_pin==="result"&&lowered.has(a.from_node)||
+      ["x","y","z"].includes(a.from_pin)&&kindByNodeId.get(a.from_node)==="math.break_vec3");
+    const scalarPoint=(w:Wire)=>w.from_pin==="vec"&&exactStockPointSources.has(w.from_node);
+    const geometry = g&&specByKind.get(kindByNodeId.get(g.from_node)??"")?.outputs.some(p=>p.id===g.from_pin&&p.pin_type==="Geometry");
+    const ready=specByKind.has("transform.rotate_axis")&&archive.canonical&&!plan.modified&&!missing.length&&
+      [...perPin.values()].every(ws=>ws.length<=1)&&outputs.every(w=>w.from_pin==="geometry")&&
+      geometry&&(a?scalarAngle&&archive.angleUnit&&(archive.angleUnit==="degrees"||specByKind.has("math.mul")):angle!==undefined)&&
+      (c?scalarPoint(c):!!archive.center)&&(x?scalarPoint(x):!!archive.axis&&Object.values(archive.axis).some(v=>v!==0));
+    if(!ready){
+      warnings.push(`Preserved Grasshopper Rotate 3D '${id}': original inputs or Transform output are not one supported exact geometry result.`);
+      continue;
+    }
+    node.params={gh_stock_rotate3d_original:node.params.gh_stock_rotate3d_original,
+      ...(angle!==undefined?{angle_deg:fv(angle)}:{}),
+      ...(archive.center?{origin:{kind:"Vec3",value:archive.center} as PinValue}:{}),
+      ...(archive.axis?{axis:{kind:"Vec3",value:archive.axis} as PinValue}:{})};
+    node.kind="transform.rotate_axis";kindByNodeId.set(id,node.kind);mappedCount++;unmappedCount--;
+    if(c)c.to_pin="origin";
+    if(a&&archive.angleUnit==="radians"){
+      const base=`stock-rotate3d-units:${id}`;
+      let helperId=base,suffix=2;
+      while(usedNodeIds.has(helperId))helperId=`${base}:${suffix++}`;
+      usedNodeIds.add(helperId);
+      nodes.push({id:helperId,kind:"math.mul",label:"Radians → Degrees",position:[node.position[0]-200,node.position[1]],
+        params:{b:fv(ROTATE3D_RADIANS_TO_DEGREES)}});
+      a.to_node=helperId;a.to_pin="a";
+      wires.push({id:`gh_wire_${++wireSeq}`,from_node:helperId,from_pin:"result",to_node:id,to_pin:"angle_deg"});
+      node.params.gh_stock_rotate3d_adapter=sv(helperId);
+    }else if(a)a.to_pin="angle_deg";
   }
 
   // Convert only the consuming Angle wire. The native Remap extrapolates
