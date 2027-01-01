@@ -16,9 +16,7 @@ pub(crate) fn load_authored_graph(input: &str) -> CliResult<(Value, BlueprintGra
         File::open(input).map_err(|e| e.to_string())?,
     ))
     .map_err(|e| format!("invalid Blueprint graph: {e}"))?;
-    let graph =
-        serde_json::from_value(raw.clone()).map_err(|e| format!("invalid Blueprint graph: {e}"))?;
-    Ok((raw, graph))
+    tomo_blueprint::migrate_native_primitive_authoring(raw)
 }
 
 pub(crate) fn run(args: &[String]) -> CliResult<Value> {

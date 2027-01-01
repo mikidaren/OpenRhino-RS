@@ -8,7 +8,7 @@ use tomo_nurbs::brep::v2::session_document::{
     DocumentObjectV2, DocumentOwnerV2,
 };
 
-const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <output-node-id> ...] [--set <public-key-or-ID>=<JSON-scalar> ...] [--project-out <new.tomo3d|new.tomo3d.json>]";
+const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <node-id>[:<pin-id>] ...] [--set <public-key-or-ID>=<JSON-scalar> ...] [--project-out <new.tomo3d|new.tomo3d.json>]";
 
 fn uuid() -> DocumentIdV2 { DocumentIdV2(Uuid::new_v4().to_string()) }
 
@@ -200,9 +200,13 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let mut model = Vec::new();
     let mut bindings = Vec::new();
     let evaluator = ExactDocumentEvaluator::new(&graph).map_err(|e| e.to_string())?;
+    let mut direct_outputs=HashSet::new();
     for id in selected {
         let prefix = format!("blueprint:{}", Uuid::new_v4());
-        let output = evaluator.evaluate(&id, &prefix).map_err(|e| e.to_string())?;
+        let output = evaluator.evaluate_selection(&id, &prefix).map_err(|e| e.to_string())?;
+        if output.node==output.source_node&&!direct_outputs.insert((output.source_node.clone(),output.source_port.clone())){
+            return Err(format!("duplicate selected native output {}:{}",output.source_node,output.source_port));
+        }
         let layer_name = if output.layer.trim().is_empty() { "Default".to_owned() } else { output.layer };
         let rgb = [output.color[0], output.color[1], output.color[2], 0];
         let layer = if let Some(layer) = native.layers.iter().find(|l| l.name.eq_ignore_ascii_case(&layer_name)) {
