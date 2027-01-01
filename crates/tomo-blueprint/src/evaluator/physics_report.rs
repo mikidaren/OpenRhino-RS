@@ -43,7 +43,7 @@ impl Evaluator<'_> {
     /// present demand. For per-output native preview, call this before the
     /// output cache is cleared and pass the diagnostic length captured before
     /// evaluation. Repeated downstream requests may deduplicate by node ID.
-    pub(super) fn physics_solver_reports(&self, diagnostics_since: usize) -> Vec<PhysicsSolverReport> {
+    pub(crate) fn physics_solver_reports(&self, diagnostics_since: usize) -> Vec<PhysicsSolverReport> {
         let mut reports = BTreeMap::new();
         let is_solver = |id: &str| self.nodes.get(id).is_some_and(|n| n.kind == "physics.solve");
         for ((node, pin), value) in &self.cache {
