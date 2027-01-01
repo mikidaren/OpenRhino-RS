@@ -4,7 +4,7 @@ use super::{bad, finite_point, matched_geometry, BodyId, BrepBodyV2, NodeInstanc
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{command::KernelEntityV2, workbench_quantities::{metrics, Matrix, Metrics, Quantity}};
 
-const IDENTITY: Matrix = [[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];
+pub(super) const IDENTITY: Matrix = [[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];
 
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all="camelCase")]
@@ -48,7 +48,7 @@ fn measure(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<Rows> {
     Ok(rows)
 }
 
-fn scalar(q: Quantity) -> Option<f64> {
+pub(super) fn scalar(q: Quantity) -> Option<f64> {
     match q {
         Quantity::AnalyticNumeric{value} | Quantity::NumericIntegral{value} if value.is_finite() => Some(value),
         _=>None,
@@ -80,9 +80,9 @@ fn densities(r: &mut Resolution<'_>, n: &NodeInstance, rows: &Rows) -> Result<Ve
         _=>Ok(vec![None;rows.values.len()]),
     }
 }
-fn cache_quantity(r:&mut Resolution<'_>, n:&NodeInstance, port:&str, rows:&Rows, values:impl Iterator<Item=Quantity>) {
+pub(super) fn cache_quantity(r:&mut Resolution<'_>, n:&NodeInstance, port:&str, matched:bool, values:impl Iterator<Item=Quantity>) {
     let Some(values)=values.map(scalar).collect::<Option<Vec<_>>>() else {return;};
-    let value=if rows.matched {PinValue::FloatList(values)} else {PinValue::Float(values[0])};
+    let value=if matched {PinValue::FloatList(values)} else {PinValue::Float(values[0])};
     r.engine.cache.insert((n.id.clone(),port.into()),value);
 }
 fn cache_centroid(r:&mut Resolution<'_>, n:&NodeInstance, rows:&Rows) {
@@ -97,8 +97,8 @@ fn cache_centroid(r:&mut Resolution<'_>, n:&NodeInstance, rows:&Rows) {
 
 pub(super) fn resolve(r:&mut Resolution<'_>, n:&NodeInstance, port:Option<&str>) -> Result<()> {
     let rows=measure(r,n)?;
-    cache_quantity(r,n,"volume",&rows,rows.values.iter().map(|v|v.volume_m3));
-    for alias in ["surface_area","area"] { cache_quantity(r,n,alias,&rows,rows.values.iter().map(|v|v.area_m2)); }
+    cache_quantity(r,n,"volume",rows.matched,rows.values.iter().map(|v|v.volume_m3));
+    for alias in ["surface_area","area"] { cache_quantity(r,n,alias,rows.matched,rows.values.iter().map(|v|v.area_m2)); }
     cache_centroid(r,n,&rows);
     let port=port.unwrap_or("quantity_report");
     if matches!(port,"mass"|"quantity_report") {
@@ -106,7 +106,7 @@ pub(super) fn resolve(r:&mut Resolution<'_>, n:&NodeInstance, port:Option<&str>)
         let report=rows.values.iter().zip(density).map(|(m,d)|MassPropertiesRow {
             area_m2:m.area_m2,volume_m3:m.volume_m3,centroid_m:m.centroid_m,density_kg_m3:d,mass_kg:mass(m.volume_m3,d),
         }).collect::<Vec<_>>();
-        cache_quantity(r,n,"mass",&rows,report.iter().map(|m|m.mass_kg));
+        cache_quantity(r,n,"mass",rows.matched,report.iter().map(|m|m.mass_kg));
         r.mass_reports.insert(n.id.clone(),report);
         if port=="quantity_report" {return Ok(());}
     }

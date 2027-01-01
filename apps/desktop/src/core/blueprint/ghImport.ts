@@ -212,7 +212,8 @@ export const GH_COMPONENT_MAP: Readonly<Record<string, string>> = {
   ListItem: "list.get_float",
   Item: "list.get_float",
   ListLength: "list.length",
-  Length: "list.length",
+  Length: "list.length", // disambiguated by the authored Curve/C or List/L input below
+  CurveLength: "curve.length",
   CullPattern: "list.cull_pattern",
   ShiftList: "list.shift",
   Weave: "list.weave",
@@ -1260,6 +1261,7 @@ function chooseKind(
   if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
   if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
   if (component === GH_SERIES_GUID) return { kind: "list.series", mapped: true };
+  if (component === "1817fd29-20ae-4503-b542-f0fb651e67d7") return { kind: "list.length", mapped: true };
   if (component === GH_REVERSE_LIST_GUID) return { kind: "list.reverse_float", mapped: true };
   if (component === GH_DIVIDE_CURVE_GUID) return { kind: "list.curve_divide", mapped: true };
   if (component === GH_CULL_PATTERN_GUID) return { kind: "list.cull_bool_points", mapped: true };
@@ -1314,6 +1316,14 @@ function chooseKind(
         };
       }
       // Plane-based variants when a Plane input feeds the component.
+      if (mapped === "list.length" && variants.includes("length")) {
+        const inputs=pinListsFor(obj).inputs;
+        const labels=inputs.flatMap(p=>[normKey(p.name),normKey(p.nickName)]);
+        const curve=labels.some(label=>label==="curve"||label==="c");
+        const list=labels.some(label=>label==="list"||label==="l");
+        if(curve&&!list) return {kind:"curve.length",mapped:true};
+        if(curve&&list) return {kind:GH_UNMAPPED_KIND,mapped:false,reason:"Length has ambiguous Curve and List input ports; retained without guessing."};
+      }
       if (mapped === "curve.circle" && hasPlaneParam(obj)) return { kind: "curve.circle_plane", mapped: true };
       if (mapped === "curve.rectangle" && hasPlaneParam(obj)) return { kind: "curve.rectangle_plane", mapped: true };
       if (mapped === "curve.arc" && hasPlaneParam(obj)) return { kind: "curve.arc_plane", mapped: true };
@@ -3872,6 +3882,11 @@ function buildGraphFromRoot(
       if (kind === "math.construct_domain" || kind === "math.deconstruct_domain") {
         const component = sourceObj.componentGuid.toLowerCase();
         return component === GH_PANEL_GUID ? "domain" : nativeDomainOutput(component, sourceParam, sourceIndex);
+      }
+      if(kind==="math.section_props_2d"&&sourceParam){
+        const labels=[normKey(sourceParam.name),normKey(sourceParam.nickName)];
+        if(labels.some(label=>label==="area"||label==="a"))return "area";
+        if(labels.some(label=>label==="centroid"||label==="c"))return "centroid";
       }
       let pin = sourceParam ? matchPinByParam(outputs, sourceParam) : undefined;
       if (!pin && sourceParam && lists) {

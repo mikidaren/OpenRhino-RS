@@ -7,6 +7,9 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
     use PinType::*;
     vec![
         // ---- Rhino V9 curve nodes (pure) --------------------------------
+        spec("curve.length", "Curve Length", NodeCategory::Curve, true,
+            "Measure the original native line, arc, circle or NURBS curve in metres; numerical integrals retain their method. Use Length to drive spacing or dimensions without sampling a display curve.",
+            vec![input("curve", Curve, empty_curve())], vec![output("length", Float, None)]),
         spec("curve.catenary", "Catenary Curve", NodeCategory::Curve, true,
             "Native spline approximation with sampled 1 mm error target. Sag mode uses from/to/sag; length mode uses origin/end/arc length. Legacy Web sag preserves its historical vertical direction and 1 mm minimum. Not structural analysis.",
             vec![input("mode", String, s("sag")), input("from", Vec3, v(-5.,0.,0.)), input("to", Vec3, v(5.,0.,0.)), input("sag", Float, f(2.)), input("samples", Int, i(33)), input("origin", Vec3, v(0.,0.,0.)), input("end", Vec3, v(10.,0.,0.)), input("length", Float, f(12.)), input("count", Int, i(32))],

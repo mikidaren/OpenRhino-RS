@@ -69,7 +69,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![input("curve", Curve, empty_curve()), input("distance", Float, f(0.5)), input("miter_limit", Float, f(4.0))],
             vec![output("curve", Curve, empty_curve())]),
         spec("math.section_props_2d", "2D Section Properties", NodeCategory::Math, true,
-            "Pure node computing exact Green's-theorem section properties (tomo_geom::cross_section_properties_2d) of a planar curve polygon: area, perimeter, centroid, centroidal moments and section moduli. Empty curves fall back to a 2x4 rectangle.",
+            "Measure native closed planar curves: area in m², perimeter in m, world centroid for supported outlines, world-XY polygon moments in m⁴ and section moduli in m³. Open curves have no enclosed area; unavailable quantities remain unavailable. No fallback outline.",
             vec![input("curve", Curve, empty_curve())],
             vec![output("area", Float, f(0.0)), output("perimeter", Float, f(0.0)), output("centroid", Vec3, v(0.0, 0.0, 0.0)), output("ixx", Float, f(0.0)), output("iyy", Float, f(0.0)), output("section_modulus_x", Float, f(0.0)), output("section_modulus_y", Float, f(0.0))]),
         spec("curve.shadow_footprint", "Shadow Footprint", NodeCategory::Curve, true,

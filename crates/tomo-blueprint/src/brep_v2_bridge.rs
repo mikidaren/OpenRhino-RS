@@ -22,6 +22,9 @@ mod native_curve_edit;
 #[path = "brep_v2_mass_properties.rs"]
 mod mass_properties;
 pub use mass_properties::MassPropertiesRow;
+#[path = "brep_v2_curve_quantities.rs"]
+mod curve_quantities;
+pub use curve_quantities::CurveQuantityRow;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
@@ -143,6 +146,7 @@ struct Resolution<'g> {
     numeric_ready: HashSet<String>,
     mass_rows: HashMap<String, mass_properties::Rows>,
     mass_reports: HashMap<String, Vec<mass_properties::MassPropertiesRow>>,
+    curve_quantity_rows: HashMap<String,curve_quantities::Rows>,
     numeric_running: bool,
     numeric_pending: Option<(String, String)>,
     ambiguous: HashSet<(String, String)>,
@@ -354,7 +358,7 @@ impl<'g> Resolution<'g> {
                     Ok(()) => {
                         // Mass Properties is demand-sensitive: area/centroid must
                         // not mark a density-dependent mass as already computed.
-                        if self.engine.nodes.get(&current).is_none_or(|n| n.kind != "math.brep_mass_props") {
+                        if self.engine.nodes.get(&current).is_none_or(|n| !matches!(n.kind.as_str(),"math.brep_mass_props"|"curve.length"|"math.section_props_2d")) {
                             self.numeric_ready.insert(current.clone());
                         }
                         self.visiting.remove(&current);
@@ -418,6 +422,7 @@ impl<'g> Resolution<'g> {
                 }
             }
             "math.brep_mass_props" => return mass_properties::resolve(self,&n,port),
+            "curve.length" | "math.section_props_2d" => return curve_quantities::resolve(self,&n,port),
             "list.curve_divide" => {
                 self.divide_curve_points(&n)?;
                 return Ok(());
@@ -1376,6 +1381,7 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         numeric_ready: HashSet::new(),
         mass_rows: HashMap::new(),
         mass_reports: HashMap::new(),
+        curve_quantity_rows:HashMap::new(),
         numeric_running: false,
         numeric_pending: None,
     })
