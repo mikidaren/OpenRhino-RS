@@ -1,4 +1,5 @@
 import { GH_REMAP_GUID, STOCK_REMAP_EXPORT, foldStockScalarRemaps } from "./ghStockScalarRemap";
+import { readStockStreamArchive, stockStreamXml } from "./ghStockStreamArchive";
 import { GH_LIST_ITEM_GUID, GH_LIST_ITEM_ORIGINAL, listItemPin, listItemPortXml, readListItemParameterData } from "./ghListItemArchive";
 import type { BlueprintGraph, NodeInstance, PinValue, Wire } from "../../types/blueprint";
 
@@ -964,9 +965,13 @@ export function exportBlueprintToGhx(
   const points = new Map(graph.nodes.filter(node => node.kind === "math.make_vec3" || node.kind === "input.vec3")
     .map(node => [node.id, planPoint(node, pointInputs.get(node.id) ?? new Set<string>())]));
   const nodeById = new Map(graph.nodes.map(node => [node.id, node]));
+  const streamArchives = new Map(graph.nodes.map(node => [node.id, readStockStreamArchive(node.params.gh_stock_stream_archive)]));
+  const streamPortGuid = (id: string, original: string) => deterministicGuid(`stock-stream:${id}:${original}`);
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
+    const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
+    if (port) return streamPortGuid(wire.from_node, port);
     if (source && readListItemParameterData(source.params.gh_list_item_parameter_data))
       return listItemPortGuid(wire.from_node, wire.from_pin);
     const point = points.get(wire.from_node);
@@ -978,9 +983,14 @@ export function exportBlueprintToGhx(
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
     return paramGuid(wire.id, "out");
   };
-  const nodeChunks = graph.nodes.map((node, index) =>
-    buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id),
-      literalStepsKinds.get(node.id), ranges.expressions.get(node.id), trig.plans.get(node.id)));
+  const nodeChunks = graph.nodes.map((node, index) => {
+    const stream = streamArchives.get(node.id);
+    return stream ? stockStreamXml(stream, index, deterministicGuid(`node:${node.id}`), node.position,
+      original => streamPortGuid(node.id, original),
+      pin => graph.wires.filter(wire => wire.to_node === node.id && wire.to_pin === pin).map(sourceGuid))
+      : buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id),
+        literalStepsKinds.get(node.id), ranges.expressions.get(node.id), trig.plans.get(node.id));
+  });
   const mappedCount = graph.nodes.filter(node =>
     lofts.modes.has(node.id) || (TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined && !points.get(node.id)?.unresolved)).length;
 

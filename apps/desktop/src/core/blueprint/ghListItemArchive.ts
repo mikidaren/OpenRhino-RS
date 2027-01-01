@@ -3,7 +3,7 @@ import type { PinValue } from "../../types/blueprint";
 export const GH_LIST_ITEM_GUID = "59daf374-bc21-4a5e-8282-5504fb7ae9ae";
 export const GH_LIST_ITEM_ORIGINAL = "TomoOriginalListItemParameterData";
 
-interface ArchiveNode {
+export interface ArchiveNode {
   tag: string;
   attrs: Record<string, string>;
   children: ArchiveNode[];
@@ -44,7 +44,7 @@ function xmlField(node: ArchiveNode): string {
   return `<item${attr("name", a.name)}${attr("index", a.index === "-1" ? undefined : a.index)} type_name="${esc(name)}" type_code="${esc(code)}">${text}</item>`;
 }
 
-function xmlChunk(node: ArchiveNode): string {
+export function xmlChunk(node: ArchiveNode): string {
   const entries = archiveEntries(node);
   const items = entries.filter(field).map(xmlField).filter(Boolean);
   const chunks = entries.filter(child => !field(child)).map(xmlChunk);

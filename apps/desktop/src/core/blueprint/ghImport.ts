@@ -1,4 +1,5 @@
 import { GH_REMAP_GUID, lowerStockScalarRemaps, REMAP_DOMAINS } from "./ghStockScalarRemap";
+import { isStockStreamGuid } from "./ghStockStreamArchive";
 import { GH_LIST_ITEM_GUID, GH_LIST_ITEM_ORIGINAL, listItemPin, readListItemParameterData } from "./ghListItemArchive";
 /*
  * Browser Grasshopper `.gh` / `.ghx` importer (Wave Q-23B) — pure TS.
@@ -3918,9 +3919,13 @@ function buildGraphFromRoot(
       const usedOut = new Set<string>();
       const inputs = new Map<string, string>();
       const outputs = new Map<string, string>();
+      const stockInputs: Record<string, string> = {};
+      const stockOutputs: Record<string, string> = {};
+      const stockStream = isStockStreamGuid(component);
       lists.inputs.forEach((p, i) => {
         const pinId = component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "in") : uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
         inputs.set(pinId, pinId);
+        if (stockStream) stockInputs[p.guid] = pinId;
       });
       // Standalone parameters can get their source from an archive-level
       // Wire instead of a serialized Source item on the parameter itself.
@@ -3933,7 +3938,11 @@ function buildGraphFromRoot(
       lists.outputs.forEach((p, i) => {
         const pinId = component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "out") : uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
         outputs.set(pinId, pinId);
+        if (stockStream) stockOutputs[pinId] = p.guid;
       });
+      if (stockStream) params.gh_stock_stream_archive = sv(JSON.stringify({
+        root: obj.element, inputs: stockInputs, outputs: stockOutputs,
+      }));
       unmappedPinsByNodeId.set(nodeId, { inputs, outputs });
     }
   }
