@@ -1,0 +1,18 @@
+{
+  "version": "1.0",
+  "name": "Native Fillet Corners · open sheet",
+  "description": "Editable L-profile curve fillet, radius control, nine stations and a 2m uncapped native extrusion. Preview geometry is not a CAD object until explicit Bake.",
+  "nodes": [
+    {"id":"source","kind":"curve.polyline","position":[20,20],"params":{"points_json":{"kind":"String","value":"[[0,0,0],[4,0,0],[4,3,0]]"},"closed":{"kind":"Bool","value":false}},"preview":false},
+    {"id":"radius","kind":"input.float_slider","position":[20,430],"label":"Radius (m)","params":{"value":{"kind":"Float","value":0.5},"min":{"kind":"Float","value":0.1},"max":{"kind":"Float","value":1}},"preview":false},
+    {"id":"fillet","kind":"curve.fillet_corners","position":[390,25],"params":{"radius":{"kind":"Float","value":0.5}},"preview":true},
+    {"id":"divide","kind":"list.curve_divide","position":[760,25],"params":{"count":{"kind":"Int","value":9}},"preview":true},
+    {"id":"sheet","kind":"solid.extrude","position":[760,450],"params":{"direction":{"kind":"Vec3","value":{"x":0,"y":0,"z":2}},"cap":{"kind":"Bool","value":false}},"preview":true}
+  ],
+  "wires": [
+    {"id":"source.curve/fillet.curve","from_node":"source","from_pin":"curve","to_node":"fillet","to_pin":"curve"},
+    {"id":"radius.value/fillet.radius","from_node":"radius","from_pin":"value","to_node":"fillet","to_pin":"radius"},
+    {"id":"fillet.curve/divide.curve","from_node":"fillet","from_pin":"curve","to_node":"divide","to_pin":"curve"},
+    {"id":"fillet.curve/sheet.curve","from_node":"fillet","from_pin":"curve","to_node":"sheet","to_pin":"curve"}
+  ]
+}
