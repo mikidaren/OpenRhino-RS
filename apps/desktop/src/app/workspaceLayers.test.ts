@@ -22,14 +22,16 @@ const actions = ({scene,run}:ReturnType<typeof model>)=>{
   return createLayerPanelActions(scene, info, inspectWorkspaceLayers(info), "en", run);
 };
 
-it("projects stored layers first, then discovered display objects without inventing a revision",()=>{
+it("projects stored layers first, then committed discovered objects without inventing a revision",()=>{
   const {scene}=model();
-  const extras={...scene.sceneMeshes[0]!,id:"readonly-overlay",layer:"Referenced"};
+  const extras={...scene.sceneMeshes[0]!,id:"loose-mesh",layer:"Referenced"};
   const info=collectWorkspaceLayers(scene.layers,[...scene.sceneMeshes,extras],scene.sceneCurves);
   expect(info.map(l=>[l.name,l.meshIds,l.curveIds])).toEqual([
-    ["Default",[],[]],["Frame",["mesh"],["path"]],["Referenced",["readonly-overlay"],[]],
+    ["Default",[],[]],["Frame",["mesh"],["path"]],["Referenced",["loose-mesh"],[]],
   ]);
   expect(scene.layers.map(l=>l.name)).toEqual(["Default","Frame"]);
+  const withoutDeleted=collectWorkspaceLayers(scene.layers,scene.sceneMeshes,scene.sceneCurves,undefined,new Set(["mesh"]));
+  expect(workspaceLayerObjectCounts(withoutDeleted)).toEqual({Default:0,Frame:1});
 });
 
 it("does not take ownership of already-hidden members, or select a protected object",()=>{
@@ -44,6 +46,41 @@ it("does not take ownership of already-hidden members, or select a protected obj
   m.scene.hiddenCurveIds.length=0;
   a.selectLayerObjects("Frame");
   expect(m.run.commit).toHaveBeenCalledWith({selectedMeshIds:[],selectedCurveIds:["path"]});
+});
+
+it("never selects thousands of rendered Blueprint previews as CAD layer members",()=>{
+  const m=model(),layers=m.scene.layers;
+  m.scene.sceneMeshes=[];
+  m.scene.sceneCurves=[];
+  const previews=Array.from({length:6305},(_,i)=>"gh-preview::room::geometry::item:"+i);
+  const info=collectWorkspaceLayers(layers,[],[]);
+  info.find(row=>row.name==="Default")!.meshIds.push(...previews); // stale display index is not authority
+  createLayerPanelActions(m.scene,info,inspectWorkspaceLayers(info),"en",m.run).selectLayerObjects("Default");
+  expect(m.run.commit).not.toHaveBeenCalled();
+  expect(m.run.log).toHaveBeenCalledWith("info",expect.stringContaining("Selection unchanged"));
+});
+
+it("selects the authored body and curve, never the display preview, and never claims a refused write",()=>{
+  const m=model(),info=collectWorkspaceLayers(m.scene.layers,m.scene.sceneMeshes,m.scene.sceneCurves);
+  info.find(row=>row.name==="Frame")!.meshIds.push("gh-preview::room::geometry::item:0");
+  const a=createLayerPanelActions(m.scene,info,inspectWorkspaceLayers(info),"en",m.run);
+  a.selectLayerObjects("Frame");
+  expect(m.run.commit).toHaveBeenCalledWith({selectedMeshIds:["mesh"],selectedCurveIds:["path"]});
+  expect(m.run.log).toHaveBeenCalledWith("result",expect.stringContaining("Selected 2 "));
+  m.run.log.mockClear();m.run.commit.mockReturnValueOnce(false);
+  a.selectLayerObjects("Frame");
+  expect(m.run.log).not.toHaveBeenCalledWith("result",expect.anything());
+});
+
+it("uses current native selection for CAD IDs, while keeping any actual committed legacy mesh and curve",()=>{
+  const m=model(),info=collectWorkspaceLayers(m.scene.layers,m.scene.sceneMeshes,m.scene.sceneCurves);
+  info.find(row=>row.name==="Frame")!.meshIds.push("native-body");
+  const selectExact=vi.fn(()=>({kind:"selected" as const,count:1}));
+  const a=createLayerPanelActions(m.scene,info,inspectWorkspaceLayers(info),"en",{...m.run,selectExact});
+  a.selectLayerObjects("Frame");
+  expect(selectExact).toHaveBeenCalledWith(["mesh","native-body","path"]);
+  expect(m.run.commit).toHaveBeenCalledWith({selectedMeshIds:["mesh"],selectedCurveIds:["path"]});
+  expect(m.run.log).toHaveBeenCalledWith("result",expect.stringContaining("Selected 3 "));
 });
 
 it("recovers the Default layer in a single editable-layer deletion and reuses original geometry",()=>{
@@ -115,6 +152,9 @@ it("counts exact v2 bodies, curves, and points on Default when no native documen
   const layers=collectWorkspaceLayers([{name:"Default",color:[12,34,56]}],[],[]);
   const noGraph={caches:[{bodyId:"b1"}],curveCaches:[{entityId:"c1"}],pointCaches:[{entityId:"p1"}]} as unknown as Parameters<typeof workspaceLayerObjectCounts>[1];
   expect(workspaceLayerObjectCounts(layers,noGraph)).toEqual({Default:3});
+  const loose=collectWorkspaceLayers([{name:"Default",color:[12,34,56]}],[],[],noGraph);
+  expect(loose).toEqual([{name:"Default",color:[12,34,56],meshIds:["b1"],curveIds:["c1","p1"]}]);
+  expect(workspaceLayerObjectCounts(loose,noGraph)).toEqual({Default:3});
 
   const readyGraph={documentGraph:{status:"ready",layers:[{id:"l1",name:"Default",color:[12,34,56],visible:true,locked:false}],objects:[{id:"o1",entityId:"b1",layer:"l1",owner:{kind:"model"}}],instances:[]},caches:[{bodyId:"b1"}],curveCaches:[],pointCaches:[]} as unknown as Parameters<typeof workspaceLayerObjectCounts>[1];
   const withGraph=collectWorkspaceLayers([{name:"Default",color:[12,34,56]}],[],[],readyGraph);

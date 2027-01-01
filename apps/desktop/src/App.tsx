@@ -953,7 +953,7 @@ export default function App() {
     inspectExactMass, featurePicker, exactCurveEdit, viewV2, onExactMarquee, onBeginExactGumballV2,onBeginExactSubGripV2,onExtractExactSubobjectV2,onTransformExactSubobjectV2,onBeginExactSketchPullV2,
     solidTool, solidCancelRef,selectedExactGroup,exactGroupEdit,exactDrawingOccurrencesV2,exitExactGroup,arrayPreview,unionPreview} = useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRef,
     hiddenMeshIdsRef, lockedMeshIdsRef, deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef, clearLegacySelection, blueprintFocusRef,cplaneRef,exactBlockFromView,readPointSession:()=>interactiveSessionRef.current,setPointSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);}});
-  const {readExactRootSelectionRef,exactSelectionCommand}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,lastPublishedIds:readLastPublishedIds,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
+  const {readExactRootSelectionRef,exactSelectionCommand,selectExactLayer}=useExactRootCommandV2({currentView:documentStore.getKernelReadProjectionV2,currentLease:exactV2.current,picks:exactPicks,lastPublishedIds:readLastPublishedIds,log,onApplied:()=>{clearLegacySelection();blueprintFocusRef.current=false;}});
   const defaultKernelCommand = useRef<DefaultKernelCommand|null>(null);
   const pendingColdKernel=useRef<ColdKernelOpen>();
   useEffect(()=>{
@@ -5172,8 +5172,8 @@ export default function App() {
   const handleEnterGroupEditFromInspector = () =>
     selectedExactGroup&&viewV2?.groupEdit?.doubleClick(viewV2.view) || enterInspector(selectedGroupForInspector?.name, selectedBlockForInspector?.instanceId);
 
-  const layerInfos = useMemo(() => collectWorkspaceLayers(layers, allMeshesRender, sceneCurves, viewV2?.view),
-    [layers, allMeshesRender, sceneCurves, viewV2?.view]);
+  const layerInfos = useMemo(() => collectWorkspaceLayers(layers, sceneMeshes, sceneCurves, viewV2?.view, new Set(deletedMeshIds)),
+    [layers, sceneMeshes, deletedMeshIds, sceneCurves, viewV2?.view]);
 
   const scenes=useScenes({views:namedViews,persist:persistNamedViews,zh:lang==="zh-CN",session:documentStore.session,
     camera:renderCamera,host:viewportPaneRef,preset:setCameraPreset,open:()=>showSketchUpTraySection("scenes"),
@@ -5206,7 +5206,7 @@ export default function App() {
     showAllLayers, unlockAllLayers, selectLayerObjects, moveLayer } = createLayerPanelActions(
     { layers, activeLayer, sceneMeshes, sceneCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds },
     layerInfos, layersForInspector, lang,
-    { commit, applyMasks: applyLayerStateEntries, log, tryExactLayer:action=>blankNativeLayer.tryAdd({session:()=>documentStore.session,workspaceRevision:()=>documentStore.revision,
+    { commit, applyMasks: applyLayerStateEntries, log, selectExact:ids=>selectExactLayer(viewV2?.view,ids), tryExactLayer:action=>blankNativeLayer.tryAdd({session:()=>documentStore.session,workspaceRevision:()=>documentStore.revision,
         eligibleBlank:()=>viewportInteractionProfile()==="rhino"&&exactEligible()&&!hasProjectWork(),active:exactV2.active,epoch:exactV2.blankEpoch,
         ensure:exactV2.ensure,view:documentStore.getKernelReadProjectionV2,log,select:name=>selectActiveLayer(name)},action)||
         applyExactLayerPanelActionV2({view:()=>documentStore.getKernelReadProjectionV2(),owner:()=>exactV2.active()?.controller,session:()=>documentStore.session},action,log,name=>selectActiveLayer(name)),
@@ -5216,10 +5216,8 @@ export default function App() {
     newLayerName,
   );
 
-  const layerObjectCounts = useMemo<Record<string, number>>(
-    () => workspaceLayerObjectCounts(layerInfos, viewV2?.view),
-    [layerInfos, viewV2?.view],
-  );
+  const layerObjectCounts = useMemo(() => workspaceLayerObjectCounts(layerInfos, viewV2?.view),
+    [layerInfos, viewV2?.view]);
 
   const selectActiveLayer = (name: string) => {
     const previous = activeLayerRef.current;
