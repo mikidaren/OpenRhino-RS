@@ -12,12 +12,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'd9928db3b122610c4a5333a99b6c4474cf96c202'
+          ref: 'd56dfac9b213d2a639e0e6804c239ff6630bc25d'
           persist-credentials: false
       - name: Verify exact source
         run: |
-          test "$(git rev-parse HEAD)" = d9928db3b122610c4a5333a99b6c4474cf96c202
-          test "$(git rev-parse HEAD^{tree})" = 04f75d6ff4d568a615f53d4087728046a65be2e0
+          test "$(git rev-parse HEAD)" = d56dfac9b213d2a639e0e6804c239ff6630bc25d
+          test "$(git rev-parse HEAD^{tree})" = ef1eda7bbf2615b577785e2cb647077838ef3820
           mkdir -p acceptance-logs
           git rev-parse HEAD > acceptance-logs/candidate-head.txt
           git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
@@ -28,22 +28,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: typed-alias-native-logs-d9928db3
+          name: typed-alias-native-logs-d56dfac9
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
   frontend:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'd9928db3b122610c4a5333a99b6c4474cf96c202'
+          ref: 'd56dfac9b213d2a639e0e6804c239ff6630bc25d'
           persist-credentials: false
       - name: Verify exact source
         run: |
-          test "$(git rev-parse HEAD)" = d9928db3b122610c4a5333a99b6c4474cf96c202
-          test "$(git rev-parse HEAD^{tree})" = 04f75d6ff4d568a615f53d4087728046a65be2e0
+          test "$(git rev-parse HEAD)" = d56dfac9b213d2a639e0e6804c239ff6630bc25d
+          test "$(git rev-parse HEAD^{tree})" = ef1eda7bbf2615b577785e2cb647077838ef3820
           mkdir -p acceptance-logs
           git rev-parse HEAD > acceptance-logs/candidate-head.txt
           git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
@@ -62,11 +62,48 @@ jobs:
         if: ${{ always() && steps.deps.outcome == 'success' }}
         working-directory: apps/desktop
         shell: bash
-        run: npx vitest run src/core/blueprint/nativeTypedPortParity.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
+        run: npx vitest run src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/nativeArray2DAlias.test.ts src/core/blueprint/nativeDiagridAlias.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: typed-alias-frontend-logs-d9928db3
+          name: typed-alias-frontend-logs-d56dfac9
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache locked wasm-bindgen CLI
+        id: bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - name: Install locked wasm-bindgen CLI
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+      - name: Standard web build
+        shell: bash
+        run: npm --prefix apps/desktop run build 2>&1 | tee acceptance-logs/web-build.log
+      - name: Verify bundle
+        working-directory: apps/desktop
+        shell: bash
+        run: node scripts/build-kernel.mjs --verify-dist 2>&1 | tee ../../acceptance-logs/verify-dist.log
+      - name: Record exact provenance and every artifact digest
+        run: |
+          git rev-parse HEAD > candidate-head.txt
+          git rev-parse HEAD^{tree} > candidate-tree.txt
+          (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: typed-alias-exact-d56dfac9
+          retention-days: 3
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            candidate-head.txt
+            candidate-tree.txt
+            candidate-sha256.txt
+            acceptance-logs
