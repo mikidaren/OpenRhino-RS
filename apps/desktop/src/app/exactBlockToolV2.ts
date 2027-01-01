@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef} from "react";
 import {parseModelLength,type MeasurementUnit} from "../core/measurement";
 import {numeric} from "./exactTypedEditV2";
 import type {CameraPreset,InteractiveSessionState,InteractiveViewportPointSource} from "../types/blueprint";
-import type {CPlanePt,CPlaneState} from "../viewport/cplane";
+import {effectiveCPlaneForPane,type CPlanePt,type CPlaneState} from "../viewport/cplane";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import {blockModelToDefinitionV2,exactBlockLinesV2,exactBlockNameV2,findExactBlockDefinitionV2,
   planExactBlockDefinitionV2,planExactBlockInsertV2,type ExactBlockGraphV2,type ExactBlockLineV2,type ExactBlockPlanV2} from "./exactBlockDocumentV2";
@@ -26,7 +26,7 @@ export type ExactBlockToolPortsV2={
   mint?():string;
 };
 type State={name:Name;phase:Phase;frame:Frame;session?:InteractiveSessionState;selection?:readonly string[];
-  definition?:Definition;placement?:CPlanePt;scale?:number;occurrence?:Occurrence;lines?:ExactBlockLineV2[];
+  definition?:Definition;placement?:CPlanePt;rotationPlane?:CPlaneState;scale?:number;occurrence?:Occurrence;lines?:ExactBlockLineV2[];
   line?:ExactBlockLineV2;first?:CPlanePt;firstWorld?:CPlanePt;blockName?:string;pending?:boolean};
 type InputOptions=Readonly<Partial<Record<"Name",string>>>;
 export type ExactBlockOccurrencePickV2=Readonly<{instanceId:string;objectId?:string}>;
@@ -55,7 +55,7 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
     const host=ports(),before=state.frame,now=host.read();
     return active===state&&now?.owner===before.owner&&now.view===before.view&&now.plane===before.plane&&
       now.viewportGeneration===before.viewportGeneration&&now.units===before.units&&now.layerName===before.layerName&&
-      now.preset===before.preset&&host.readSession()===state.session&&
+      host.readSession()===state.session&&
       (!state.selection||same(state.selection,host.selection()));
   }
   function stage(state:State,phase:Phase,prompt:string){
@@ -65,7 +65,7 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
     state.session={commandName:name,stepIndex:step[phase],prompt,options:phase==="selection"?{__selecting:"Yes"}:phase==="base"?{Name:state.blockName??""}:{},
       pickedPoints:state.firstWorld?[state.firstWorld]:state.placement?[state.placement]:[],canFinishWithEnter:phase==="selection"||phase==="scale"||phase==="angle",
       pickConstraint:{kind:"cplane"},selectedTargetIds:[],sourceCurve:null,
-      viewportPointFrame:picking?Object.freeze({plane:frame.plane,preset:frame.preset??"perspective"}):undefined,
+      viewportPointFrame:picking?Object.freeze({plane:frame.plane,preset:frame.preset??"perspective",anyPane:true,basePlane:frame.plane}):undefined,
       exactTransformPostSelect:phase==="selection"?()=>current(state):undefined,
       exactDocumentText:tool.text,exactDocumentFinish:()=>{tool.text("");},
       exactDocumentPoint:tool.point,exactDocumentCancel:tool.cancel};
@@ -143,14 +143,15 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
       planExactBlockDefinitionV2(graph,objectIds,definitionId,instanceId,name,state.frame.layerName,base),
       `Block: created “${name}” and placed its original occurrence (one Undo step).`);
   }
-  function applyPoint(state:State,p:CPlanePt){
+  function applyPoint(state:State,p:CPlanePt,pane?:CameraPreset){
     if(!p.every(Number.isFinite))return;
     switch(state.phase){
       case "base":
         if(!state.blockName){report("info","Block: enter a valid Name= before picking the base point.");return;}
         state.placement=[...p];define(state,state.blockName);return;
       case "point":
-        state.placement=[...p];stage(state,"scale","Insert: enter scale (Enter = 1).");return;
+        state.placement=[...p];state.rotationPlane=effectiveCPlaneForPane(state.frame.plane,pane??state.frame.preset);
+        stage(state,"scale","Insert: enter scale (Enter = 1).");return;
       case "start": case "end":{
         const local=blockModelToDefinitionV2(p,state.occurrence);
         if(!local){report("info","BlockEdit: the point cannot be represented exactly in the definition coordinates.");return;}
@@ -204,7 +205,7 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
     point(p:CPlanePt,source?:InteractiveViewportPointSource){
       const state=active;
       if(state&&!state.pending&&current(state)&&source?.generation===state.frame.viewportGeneration&&
-        source.session===state.session&&source.frame===state.session?.viewportPointFrame)return applyPoint(state,p);
+        source.session===state.session&&source.frame===state.session?.viewportPointFrame)return applyPoint(state,p,source.pane);
     },
     text(raw:string){
       const state=active;
@@ -244,7 +245,7 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
         }
         case "scale":{
           const scale=text?numeric(text):1;
-          if(scale!==null&&scale>0){state.scale=scale;stage(state,"angle","Insert: enter rotation in degrees (Enter = 0).");}
+          if(scale!==null&&scale>0){state.scale=scale;stage(state,"angle",`Insert: enter rotation in degrees (Enter = 0; CPlane=${state.rotationPlane?.name??state.frame.plane.name}).`);}
           else report("info","Insert: scale must be positive.");
           break;
         }
@@ -252,7 +253,7 @@ export function createExactBlockToolV2(ports:()=>ExactBlockToolPortsV2){
           const angle=text?numeric(text):0, definition=state.definition!;
           if(angle===null)report("info","Insert: enter a finite rotation in degrees.");
           else void run(state,[],({graph})=>planExactBlockInsertV2(graph,definition,state.frame.layerName,mint(),
-            state.placement!,state.scale!,angle,state.frame.plane),`Inserted linked block “${definition.name}”.`);
+            state.placement!,state.scale!,angle,state.rotationPlane??state.frame.plane),`Inserted linked block “${definition.name}”.`);
           break;
         }
       }

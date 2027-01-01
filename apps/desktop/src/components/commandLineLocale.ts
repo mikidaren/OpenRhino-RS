@@ -246,6 +246,10 @@ function translateBody(text:string):string|undefined {
 
 export function localizeCommandText(lang:AppLanguage,text:string):string {
   if(lang!=="zh-CN"||!text)return text;
+  const blockRotation=/^Insert: enter rotation in degrees \(Enter = 0; CPlane=(.*)\)\.$/s.exec(text);
+  if(blockRotation)return `Insert：输入旋转角度（度，Enter = 0；工作平面=${blockRotation[1]}）。`;
+  const blockViewport=/^(Block|Insert|BlockEdit): exact point placement and definition editing require an unclipped model viewport\. No state changed\.$/.exec(text);
+  if(blockViewport)return `${blockViewport[1]}：插入定位及定义编辑需要未裁剪的建模视口。未修改模型。`;
   const blockBase=/^Block: pick the insertion base point \(Name=(.*)\)\.$/s.exec(text);
   if(blockBase)return `Block：指定块插入基准点（Name=${blockBase[1]}）。`;
   const catalog=commandCatalogPromptZh.get(text);if(catalog)return catalog;

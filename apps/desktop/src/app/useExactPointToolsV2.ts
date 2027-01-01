@@ -337,11 +337,12 @@ export function useExactPointToolsV2(ports: Ports) {
     hasSubSelection:()=>{const s=ports.exactPicks.get();return s.body?.intent==="subObject"||!!s.subObjects?.length;},
     sessionState:ports.readSession,present:ports.setSession,clear:ports.exactPicks.clear,
     report:ports.log,readLayer:ports.readLayer,layerExists:ports.layerExists,readPlane:ports.readPlane,
-    readUnits:ports.readUnits,
+    readUnits:ports.readUnits,readActivePreset:ports.readActivePreset,
     modelAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
     selectionAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&
       (ports.isClippingActive?!ports.isClippingActive():ports.isPerspective())&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
-    pickAllowed:()=>ports.isPerspective()&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
+    pickAllowed:()=>(ports.isModelView?.()??ports.isPerspective())&&
+      (ports.isClippingActive?!ports.isClippingActive():ports.isPerspective())&&!ports.isGrouped()&&!ports.exactEditSubmitting(),
   });
   return {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, captureLayerCreation, exactOrganization};
 }
