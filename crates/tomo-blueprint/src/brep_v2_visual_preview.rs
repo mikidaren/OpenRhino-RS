@@ -87,7 +87,8 @@ fn point_output(kind: &str, port: &str) -> bool {
                     | "tree.make_vec3"
                     | "tree.cull_points"
                     | "physics.solve"
-                    | "physics.mesh_topology",
+                    | "physics.mesh_topology"
+                    | "physics.grid_mesh",
                 "points"
             )
     )

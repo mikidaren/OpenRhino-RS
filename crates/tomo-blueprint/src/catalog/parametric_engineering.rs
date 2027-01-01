@@ -115,7 +115,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![input("kind", String, s("gyroid")), input("size", Float, f(8.0)), input("periods", Float, f(1.5)), input("resolution", Int, i(10)), input("iso_level", Float, f(0.0))],
             vec![output("geometry", Geometry, empty_geometry())]),
         spec("solid.tensile_membrane", "Tensile Membrane", Solid, true,
-            "Pure node relaxing a Kangaroo-style tensile membrane (tomo_geom::tensile_membrane_relax) on an nx x ny grid (4..=32) with pinned corners [high_z, high_z, low_z, low_z], load_z sag and iterations (1..=200).",
+            "Legacy compatibility node retaining membrane parameters; no exact Blueprint preview. Use Grid Mesh Particles, Mesh Topology, native goals and Form-Finding Solver with Mesh Display for an editable particle-membrane workflow.",
             vec![input("width", Float, f(12.0)), input("depth", Float, f(10.0)), input("nx", Int, i(12)), input("ny", Int, i(10)), input("high_z", Float, f(5.0)), input("low_z", Float, f(1.0)), input("load_z", Float, f(-0.08)), input("iterations", Int, i(40))],
             vec![output("geometry", Geometry, empty_geometry())]),
         spec("solid.space_frame", "Space Frame Truss", Solid, true,
