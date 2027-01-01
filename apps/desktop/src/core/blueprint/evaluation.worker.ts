@@ -1,6 +1,5 @@
 import init,{evaluate_exact_blueprint_v2,exact_blueprint_body_ports_v2} from "tomo-body-wasm";
-import type { BlueprintGraph } from "../../types/blueprint";
-import type { EvaluationReply } from "./workerBackend";
+import type { EvaluationReply,EvaluationRequest } from "./workerBackend";
 import {PreviewPublicationSender} from "./previewPublicationDelta";
 import {createExactBlueprintEvaluatorV2} from "./exactBlueprintBackendV2";
 
@@ -17,13 +16,14 @@ const evaluate=createExactBlueprintEvaluatorV2({
 const publication=new PreviewPublicationSender();
 
 // Read-only Rust evaluation in an isolated Worker: no renderer or project state.
-self.onmessage = async ({ data }: MessageEvent<BlueprintGraph|null>) => {
+self.onmessage = async ({ data }: MessageEvent<EvaluationRequest|null>) => {
   if(data===null){evaluate.resetPreviewReuse();publication.reset();return;}
+  const focused="graph" in data;
   let reply: EvaluationReply;
   try {
-    reply = publication.encode(await evaluate(data));
+    reply = focused ? {result:await evaluate(data.graph,data.output)} : publication.encode(await evaluate(data));
   } catch (error) {
-    publication.reset();
+    if(!focused)publication.reset();
     reply = { error: error instanceof Error ? error.message : String(error) };
   }
   self.postMessage(reply);

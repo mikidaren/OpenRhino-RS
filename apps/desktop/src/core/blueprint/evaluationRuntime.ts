@@ -2,8 +2,9 @@ import {associateMassPropertiesGraph} from "./massPropertiesReport";
 import {associatePhysicsReportGraph} from "./physicsSolveReports";
 import type { BlueprintGraph, EvaluationResult } from "../../types/blueprint";
 
+export type BlueprintEvaluationOutput=Readonly<{node:string;port:string}>;
 export interface EvaluationBackend {
-  evaluate(graph: BlueprintGraph): Promise<EvaluationResult>;
+  evaluate(graph: BlueprintGraph,output?:BlueprintEvaluationOutput): Promise<EvaluationResult>;
   dispose(): void;
   resetPreview?(): void;
 }
