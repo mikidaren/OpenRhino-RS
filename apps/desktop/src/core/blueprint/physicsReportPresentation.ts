@@ -18,7 +18,7 @@ export function physicsReportPresentation(report:PhysicsSolveReport,language:"en
   const zh=language==="zh-CN";
   const scope=zh?"形态求解；非结构验算。":"Form finding; not structural certification.";
   if(report.status==="invalid")return {text:zh?"求解无效":"Invalid solve",title:(zh?"求解未返回有效指标。":"The solve did not return valid metrics.")+" "+scope};
-  if(report.status==="unavailable")return {text:zh?"报告不可用":"Report unavailable",title:(zh?"报告缺失、无效或相互冲突。":"The solver report is missing, invalid or inconsistent.")+" "+scope};
+  if(report.status==="unavailable"||!report.metrics)return {text:zh?"报告不可用":"Report unavailable",title:(zh?"报告缺失、无效或相互冲突。":"The solver report is missing, invalid or inconsistent.")+" "+scope};
   const m=report.metrics;
   const status=report.status==="equilibrium"
     ? (zh?"力平衡":"Force equilibrium")
