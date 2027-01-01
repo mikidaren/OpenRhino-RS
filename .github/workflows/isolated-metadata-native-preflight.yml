@@ -1,0 +1,22 @@
+name: Isolated native metadata preflight (no merge)
+on:
+  push:
+    branches: [test/dot2-metadata-native-preflight-20270102]
+permissions:
+  contents: read
+jobs:
+  native-metadata-exact-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 89c79b948a80265eec247cf2bde700eae7da5457
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify exact candidate source
+        run: |
+          test "$(git rev-parse HEAD)" = '89c79b948a80265eec247cf2bde700eae7da5457'
+          git status --porcelain
+          sha256sum crates/tomo-nurbs/tests/native_large_metadata.rs
+      - name: Native large metadata integration (257/1024)
+        run: cargo test --locked -p tomo-nurbs --test native_large_metadata -- --nocapture
