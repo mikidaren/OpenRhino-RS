@@ -143,71 +143,75 @@ export function buildSceneMesh(args: {
   uvMapping?: UvMappingMode;
   /** Show the wireframe mapping-widget gizmo for this mesh. */
   mappingWidgetVisible?: boolean;
+  /** Detached Blueprint preview may transfer immutable GPU buffers to a fresh draw wrapper. */
+  reuseGeometry?: {surface: THREE.BufferGeometry; edge?: THREE.BufferGeometry};
 }): MeshRecord {
   const { model, mesh, meshIndex, displayMode, isLocked, archProps, dimmed } = args;
   const overrides = args.displayOverrides;
-  const geo = new THREE.BufferGeometry();
+  const geo = args.reuseGeometry?.surface ?? new THREE.BufferGeometry();
   // A render-only translation, never applied to authored geometry or snapshots.
   const anchor = args.exactOrigin ?? (args.standalone && (displayMode === "shaded" || displayMode === "wireframe") &&
     !mesh.bakeSource && !args.uvMapping && !resolveVertexColors(mesh) && !resolveHeatmapMeta(mesh) &&
     (!archProps?.materialId || archProps.materialId === "default")
     ? surveyAnchor(mesh) : undefined);
-  const pos = packPositions(mesh.positions, anchor);
-  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  if (mesh.normals && mesh.normals.length === mesh.positions.length && mesh.normals.length > 0) {
-    const nor = new Float32Array(mesh.normals.length * 3);
-    mesh.normals.forEach((n, i) => {
-      nor[i * 3] = n[0];
-      nor[i * 3 + 1] = n[1];
-      nor[i * 3 + 2] = n[2];
-    });
-    geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
-  } else {
-    geo.computeVertexNormals();
-  }
-  if (mesh.indices && mesh.indices.length > 0) {
-    geo.setIndex(mesh.indices.slice());
-  }
-  geo.computeBoundingBox();
-  // Three recomputes the entire box inside computeBoundingSphere. This
-  // geometry has packed Float32 positions and no morph targets, so reuse
-  // the box and keep the same exact radius (including unindexed vertices).
-  const center = geo.boundingBox!.getCenter(new THREE.Vector3());
-  const point = new THREE.Vector3();
-  let maxRadiusSq = 0;
-  for (let i = 0; i < pos.length; i += 3) {
-    maxRadiusSq = Math.max(maxRadiusSq, center.distanceToSquared(point.fromArray(pos, i)));
-  }
-  geo.boundingSphere = new THREE.Sphere(center, Math.sqrt(maxRadiusSq));
-  if (args.uvMapping) {
-    applyUvMapping(geo, args.uvMapping);
-  }
-
-  /* Scientific per-vertex heatmap colors (Wave Q-25B): attach a Three.js
-     `color` attribute whenever the mesh carries valid vertex colors. The
-     material only *uses* them in color modes (below); clay/ink modes keep
-     `vertexColors: false` so maquettes stay crisp and uniform. */
   const vcols = resolveVertexColors(mesh);
-  if (vcols) {
-    const colArr = new Float32Array(vcols.length * 3);
-    /* Vertex colors arrive as sRGB bytes; Three.js expects linear working
-       space. Convert explicitly via THREE.Color so heatmaps are not
-       double-gamma washed out. */
-    const tmp = new THREE.Color();
-    vcols.forEach((c, i) => {
-      const rgb: [number, number, number] = [0, 0, 0];
-      for (let ch = 0; ch < 3; ch++) {
-        const raw = c?.[ch];
-        rgb[ch] = Number.isFinite(raw)
-          ? Math.max(0, Math.min(255, raw as number)) / 255
-          : 0;
-      }
-      tmp.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
-      colArr[i * 3] = tmp.r;
-      colArr[i * 3 + 1] = tmp.g;
-      colArr[i * 3 + 2] = tmp.b;
-    });
-    geo.setAttribute("color", new THREE.BufferAttribute(colArr, 3));
+  if (!args.reuseGeometry) {
+    const pos = packPositions(mesh.positions, anchor);
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    if (mesh.normals && mesh.normals.length === mesh.positions.length && mesh.normals.length > 0) {
+      const nor = new Float32Array(mesh.normals.length * 3);
+      mesh.normals.forEach((n, i) => {
+        nor[i * 3] = n[0];
+        nor[i * 3 + 1] = n[1];
+        nor[i * 3 + 2] = n[2];
+      });
+      geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+    } else {
+      geo.computeVertexNormals();
+    }
+    if (mesh.indices && mesh.indices.length > 0) {
+      geo.setIndex(mesh.indices.slice());
+    }
+    geo.computeBoundingBox();
+    // Three recomputes the entire box inside computeBoundingSphere. This
+    // geometry has packed Float32 positions and no morph targets, so reuse
+    // the box and keep the same exact radius (including unindexed vertices).
+    const center = geo.boundingBox!.getCenter(new THREE.Vector3());
+    const point = new THREE.Vector3();
+    let maxRadiusSq = 0;
+    for (let i = 0; i < pos.length; i += 3) {
+      maxRadiusSq = Math.max(maxRadiusSq, center.distanceToSquared(point.fromArray(pos, i)));
+    }
+    geo.boundingSphere = new THREE.Sphere(center, Math.sqrt(maxRadiusSq));
+    if (args.uvMapping) {
+      applyUvMapping(geo, args.uvMapping);
+    }
+
+    /* Scientific per-vertex heatmap colors (Wave Q-25B): attach a Three.js
+       `color` attribute whenever the mesh carries valid vertex colors. The
+       material only *uses* them in color modes (below); clay/ink modes keep
+       `vertexColors: false` so maquettes stay crisp and uniform. */
+    if (vcols) {
+      const colArr = new Float32Array(vcols.length * 3);
+      /* Vertex colors arrive as sRGB bytes; Three.js expects linear working
+         space. Convert explicitly via THREE.Color so heatmaps are not
+         double-gamma washed out. */
+      const tmp = new THREE.Color();
+      vcols.forEach((c, i) => {
+        const rgb: [number, number, number] = [0, 0, 0];
+        for (let ch = 0; ch < 3; ch++) {
+          const raw = c?.[ch];
+          rgb[ch] = Number.isFinite(raw)
+            ? Math.max(0, Math.min(255, raw as number)) / 255
+            : 0;
+        }
+        tmp.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+        colArr[i * 3] = tmp.r;
+        colArr[i * 3 + 1] = tmp.g;
+        colArr[i * 3 + 2] = tmp.b;
+      });
+      geo.setAttribute("color", new THREE.BufferAttribute(colArr, 3));
+    }
   }
   const useVertexColors = vcols !== null && VERTEX_COLOR_MODES.has(displayMode);
 
@@ -473,7 +477,9 @@ export function buildSceneMesh(args: {
       depthTest: true,
       depthWrite: !dimmed,
     });
-    if (mesh.edges && mesh.edges.length >= 2) {
+    if (args.reuseGeometry?.edge) {
+      edge = new THREE.LineSegments(args.reuseGeometry.edge,eMat);
+    } else if (mesh.edges && mesh.edges.length >= 2) {
       const ePos = packPositions(mesh.edges, anchor);
       const eGeo = new THREE.BufferGeometry();
       eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
@@ -487,6 +493,7 @@ export function buildSceneMesh(args: {
     // entries. Hide the overlay too; keep its geometry for subsequent selections.
     edge.visible = !selectionOnly;
     if (selectionOnly) edge.geometry.setDrawRange(0, 0);
+    else if (args.reuseGeometry?.edge) edge.geometry.setDrawRange(0, Infinity);
     if (anchor) {
       // The child follows the same world transform, including Gumball previews.
       edge.userData.edgeForMeshId = mesh.id;
