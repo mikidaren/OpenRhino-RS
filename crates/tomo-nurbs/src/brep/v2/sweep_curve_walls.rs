@@ -548,6 +548,14 @@ mod tests {
             assert_eq!(body.faces.len(), 8);
             assert_eq!(body.shells[0].kind, ShellKind::Open);
             crate::brep::v2::validate::validate(&body, 1e-9).unwrap();
+            let display = crate::brep::v2::tessellate::tessellate(&body, 0.001).unwrap();
+            assert!(display.mesh.triangle_count() > 0);
+            assert_eq!(display.triangle_face_ids.len(), display.mesh.triangle_count());
+            assert!(body.faces.iter().all(|f| display.triangle_face_ids.contains(&f.id)));
+            assert_eq!(display.mesh.positions.len(), display.mesh.normals.len());
+            assert!(display.mesh.normals.iter().all(|n| {
+                (Vec3::from_f32(*n).length() - 1.).abs() < 1e-6
+            }));
             let expected = KernelEntityV2::Curve { id: source.clone(), curve: Curve3D::NurbsCurve { curve: exact_curve } };
             assert_eq!(session.entity(&source), Some(&expected));
             let mut cold = KernelSessionV2::import_checkpoint_json("cold-rounded-wall", &session.export_checkpoint_json().unwrap()).unwrap();
