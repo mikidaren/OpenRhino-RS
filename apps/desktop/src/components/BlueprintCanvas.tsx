@@ -12,6 +12,7 @@ import type { ExactBlueprintBakeSelectionV2 } from "../core/blueprint/exactBluep
 import { blueprintLiteralEditor, formatBlueprintLiteralNumber, parseBlueprintLiteralNumber } from "../core/blueprint/literalDraft";
 import { canInsertGuardrailExample,createGuardrailExample } from "../core/blueprint/guardrailExample";
 import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
+import {currentPhysicsReports,physicsReportPresentation} from "../core/blueprint/physicsReportPresentation";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
@@ -1291,6 +1292,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     language = "en",
   } = props;
 
+  const solverReports=useMemo(()=>currentPhysicsReports(result,graph),[result,graph]);
   const previewedNodes = useMemo(() => new Set([
     ...(result?.exactBlueprint?.visuals?.map(({ node }) => node) ?? []),
     ...(result?.blueprintVisuals?.map(({ node }) => node) ?? []),
@@ -3475,7 +3477,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const subtitle = props.onFillCurveSlot && vacantCurve(node)
               ? (language === "zh-CN" ? "先选 CAD 曲线，再点此节点选「复制选中曲线」" : "Select CAD curve → click this node → Copy")
               : semanticSubtitle(node, spec, language);
-            const capsule = parameterSummary(node, spec, language);
+            const report=solverReports.get(node.id);
+            const physics=report&&physicsReportPresentation(report,language);
+            const capsule = physics?.text??parameterSummary(node, spec, language);
             const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
               ? "upstream"
               : dataFlowHighlight.downstreamNodeIds.has(node.id)
@@ -3562,7 +3566,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </div>
                 <div
                   className="bp-node__capsule"
-                  title={capsule}
+                  title={physics?.title??capsule}
                   style={{
                     height: CAPSULE_STRIP_H,
                     margin: "2px 8px 4px",

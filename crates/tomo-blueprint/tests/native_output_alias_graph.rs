@@ -48,3 +48,117 @@ fn diagrid_aliases_do_not_duplicate_members_or_merge_distinct_physical_groups(){
  let frames=evaluate_exact_document_output(&gr,"frames","frame").unwrap();let glass=evaluate_exact_document_output(&gr,"glass","glazing").unwrap();
  assert_eq!(frames.source_port,"frames_brep");assert_eq!(glass.source_port,"glass_brep");assert_eq!(frames.layer,"Frame");assert_eq!(glass.layer,"Glazing");assert_eq!(glass.opacity,0.4);
 }
+
+fn diagrid_pin(port: &str, body: &str) -> ExactOutputPin {
+    ExactOutputPin { node: "panel".into(), port: port.into(), body: BodyId(body.into()) }
+}
+
+#[test]
+fn raw_diagrid_four_sockets_preview_two_physical_owners_in_request_order() {
+    let gr = diagrid();
+    // Both spelling orders and opposite physical-group order must work.
+    for ports in [
+        ["frames", "glass", "frames_brep", "glass_brep"],
+        ["glass_brep", "frames_brep", "glass", "frames"],
+        ["frames_brep", "glass", "frames", "glass_brep"],
+        ["glass", "frames", "glass_brep", "frames_brep"],
+    ] {
+        let pins = ports.iter().enumerate().map(|(i, port)|
+            diagrid_pin(port, &format!("preview:{i}"))).collect::<Vec<_>>();
+        let batch = evaluate_exact_preview_batch(&gr, &pins).unwrap();
+        assert!(batch.diagnostics.is_empty() && batch.visuals.is_empty(), "{:?}", batch.diagnostics);
+        assert_eq!(batch.bodies.len(), 50, "four aliases must not evaluate 100 bodies");
+        assert_eq!(batch.groups.len(), 4, "account for all request IDs");
+        let mut expected = Vec::new();
+        for (i, (pin, group)) in pins.iter().zip(&batch.groups).enumerate() {
+            let frames = pin.port.starts_with("frames");
+            let pair = if frames { ["frames", "frames_brep"] } else { ["glass", "glass_brep"] };
+            let count = if frames { 36 } else { 14 };
+            assert_eq!(group.body, pin.body);
+            assert!(group.branches.is_none(), "Diagrid is an ordered flat list");
+            let owner = pins.iter().position(|p| pair.contains(&p.port.as_str())).unwrap();
+            if i == owner {
+                assert!(group.alias_of.is_none());
+                assert_eq!(group.aliases.len(), 2);
+                assert!(pair.iter().all(|a| group.aliases.iter().any(|b| b == a)));
+                assert_eq!(group.members, (0..count).map(|index| BodyId(format!("{}:item:{index}", pin.body.0))).collect::<Vec<_>>());
+                // This owner must be byte-for-byte the same editable native
+                // geometry as requesting either spelling on its own.
+                let single = evaluate_exact_preview_batch(&gr, &[pin.clone()]).unwrap();
+                assert!(single.diagnostics.is_empty());
+                assert_eq!(single.bodies.len(), count);
+                assert!(single.bodies.iter().all(|body|
+                    body.shells[0].kind == if frames { ShellKind::Outer } else { ShellKind::Open }));
+                expected.extend(single.bodies);
+            } else {
+                assert_eq!(group.alias_of.as_ref(), Some(&pins[owner].body));
+                assert!(group.members.is_empty() && group.aliases.is_empty());
+            }
+        }
+        assert_eq!(batch.bodies, expected, "triangles and labels do not decide geometry ownership");
+    }
+}
+
+#[test]
+fn diagrid_bake_from_two_alias_owners_retains_geometry_and_atomic_history() {
+    use tomo_nurbs::brep::v2::command::EntityIdV2;
+    let gr = diagrid();
+    let preview = evaluate_exact_preview_batch(&gr, &[
+        diagrid_pin("glass_brep", "panes"), diagrid_pin("frames", "steel"),
+        diagrid_pin("glass", "panes-alias"), diagrid_pin("frames_brep", "steel-alias"),
+    ]).unwrap();
+    assert!(preview.diagnostics.is_empty());
+    let ids = (0..64).map(|i| BodyId(format!("document:{i}"))).collect::<Vec<_>>();
+    // Alternate spellings are legal for the two complete physical groups.
+    // A repeated whole glass group under a different spelling is not a copy.
+    let mut pins = ids[..50].iter().enumerate().map(|(i, body)| ExactBakePin {
+        node: "panel", port: if i < 14 { "glass" } else { "frames_brep" },
+        body, item: Some(if i < 14 { i } else { i - 14 }),
+    }).collect::<Vec<_>>();
+    let mut doc = KernelSessionV2::new("diagrid-alias-atomic").unwrap();
+    let empty = doc.export_checkpoint_json().unwrap();
+    pins.extend(ids[50..].iter().enumerate().map(|(i, body)| ExactBakePin {
+        node: "panel", port: "glass_brep", body, item: Some(i),
+    }));
+    // Same evaluate-then-import boundary used by exact Bake: the error never
+    // sends a partial set to KernelSessionV2.
+    let rejected = evaluate_exact_bake_pins(&gr, &pins);
+    assert!(rejected.is_err(), "duplicate group must be rejected");
+    assert_eq!(doc.export_checkpoint_json().unwrap(), empty);
+    assert_eq!(doc.revision(), 0);
+    pins.truncate(50);
+    let bodies = evaluate_exact_bake_pins(&gr, &pins).unwrap();
+    assert_eq!(bodies.len(), 50);
+    // Use the exact same identities only for read-only geometry comparisons.
+    // Publishing uses the independent document IDs above, never preview IDs.
+    let receipt_pins = preview.bodies.iter().enumerate().map(|(i, body)| ExactBakePin {
+        node: "panel", port: if i < 14 { "glass" } else { "frames_brep" },
+        body: &body.id, item: Some(if i < 14 { i } else { i - 14 }),
+    }).collect::<Vec<_>>();
+    assert_eq!(evaluate_exact_bake_pins(&gr, &receipt_pins).unwrap(), preview.bodies);
+    let canonical = pins.iter().map(|pin| ExactBakePin {
+        node: pin.node, port: if pin.port == "glass" { "glass_brep" } else { "frames" },
+        body: pin.body, item: pin.item,
+    }).collect::<Vec<_>>();
+    assert_eq!(evaluate_exact_bake_pins(&gr, &canonical).unwrap(), bodies);
+    doc.import_bodies_atomic_at(0, bodies.clone()).unwrap();
+    assert_eq!(doc.revision(), 1);
+    assert_eq!(doc.entities().count(), 50);
+    let mut cold = KernelSessionV2::import_checkpoint_json("diagrid-cold", &doc.export_checkpoint_json().unwrap()).unwrap();
+    for body in &bodies {
+        assert_eq!(cold.body(&EntityIdV2::from(&body.id)).unwrap(), body);
+    }
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 0);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.entities().count(), 50);
+    for body in &bodies {
+        assert_eq!(cold.body(&EntityIdV2::from(&body.id)).unwrap(), body);
+    }
+    // Independent output-node metadata must still be authored by its sink.
+    let steel = evaluate_exact_document_output(&gr, "frames", "steel-output").unwrap();
+    let panes = evaluate_exact_document_output(&gr, "glass", "glass-output").unwrap();
+    assert_eq!((steel.layer.as_str(), steel.source_port.as_str(), steel.bodies.len()), ("Frame", "frames_brep", 36));
+    assert_eq!((panes.layer.as_str(), panes.source_port.as_str(), panes.bodies.len()), ("Glazing", "glass_brep", 14));
+    assert_eq!(panes.opacity, 0.4);
+}

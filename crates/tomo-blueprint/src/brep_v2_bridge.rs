@@ -1670,6 +1670,7 @@ pub struct ExactPreviewBatch {
     pub visuals: Vec<ExactPreviewVisual>,
     pub diagnostics: Vec<ExactPinDiagnostic>,
     pub groups: Vec<ExactPreviewGroup>,
+    pub physics_reports: Vec<super::physics_report::PhysicsSolverReport>,
 }
 
 /// The ordered members of one original output pin, and optional tree ranges.
@@ -1703,13 +1704,11 @@ fn preview_group(r: &mut Resolution<'_>, pin: &ExactOutputPin, remaining: usize)
     let members = (0..matched.len()).map(|i| BodyId(format!("{}:item:{i}", pin.body.0))).collect::<Vec<_>>();
     let bodies = members.iter().enumerate().map(|(i, id)| matched.body(r, i, id.clone())).collect::<Result<_>>()?;
     let branches = matched.tree_branches();
-    // Alias authority is based on the actual evaluated Bool, not a parsed
-    // saved literal (the merge pin may be fed by an upstream toggle).
-    let aliases=if let Some(n)=r.engine.node_clone(&pin.node){
-        if n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)? {vec!["geometry".into(),"list".into()]}
-        else if n.kind=="nurbs.extrude" {vec!["geometry".into(),"brep".into()]}
-        else {Vec::new()}
-    }else{Vec::new()};
+    // The same certified identity as Bake governs matched preview aliases.
+    // Keep the first requested correlation ID and emit actual members once.
+    let aliases = exact_output_alias(r, &pin.node, &pin.port)?
+        .map(|(_, names)| names.into_iter().map(str::to_owned).collect())
+        .unwrap_or_default();
     Ok(Some((ExactPreviewGroup { body: pin.body.clone(), members, branches, aliases, alias_of:None }, bodies)))
 }
 
@@ -1735,6 +1734,12 @@ pub fn evaluate_exact_preview_batch(
     let mut groups = Vec::new();
     let mut used_members = HashSet::new();
     let mut alias_owners: HashMap<(String,String),BodyId> = HashMap::new();
+    // Preserve only identical reports for a reached solver across separate
+    // output demands. A conflicting receipt is suppressed, not substituted
+    // with a guess and not allowed to invalidate the geometry itself.
+    let mut physics_reports = std::collections::BTreeMap::<
+        String, Option<super::physics_report::PhysicsSolverReport>,
+    >::new();
     for pin in outputs {
         if let Some(owner)=alias_owners.get(&(pin.node.clone(),pin.port.clone())){
             groups.push(ExactPreviewGroup{body:pin.body.clone(),members:vec![],branches:None,aliases:vec![],alias_of:Some(owner.clone())});
@@ -1751,6 +1756,7 @@ pub fn evaluate_exact_preview_batch(
         r.engine.cache.clear();
         r.numeric_ready.clear();
         let remaining = MAX_EXACT_BLUEPRINT_BODIES - bodies.len();
+        let diagnostics_since = r.engine.diagnostics.len();
         let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
             if let Some(visual) = visual {
                 visuals.push(visual);
@@ -1782,6 +1788,13 @@ pub fn evaluate_exact_preview_batch(
                 message: e.to_string(),
             }),
         }
+        for report in r.engine.physics_solver_reports(diagnostics_since) {
+            physics_reports.entry(report.node.clone()).and_modify(|previous| {
+                if previous.as_ref() != Some(&report) {
+                    *previous = None;
+                }
+            }).or_insert(Some(report));
+        }
         r.geometry_path.clear();
         r.visiting.clear();
         r.operands.clear();
@@ -1791,7 +1804,10 @@ pub fn evaluate_exact_preview_batch(
         r.engine.cache.clear();
         r.numeric_ready.clear();
     }
-    Ok(ExactPreviewBatch { bodies, visuals, diagnostics, groups })
+    Ok(ExactPreviewBatch {
+        bodies, visuals, diagnostics, groups,
+        physics_reports: physics_reports.into_values().flatten().collect(),
+    })
 }
 
 /// One document-assigned leaf of a selected output pin. Scalar ports omit item.
@@ -1852,28 +1868,37 @@ pub fn evaluate_exact_document_output(graph: &BlueprintGraph, output_node: &str,
     Ok(ExactDocumentOutput { node: n.id.clone(), source_node, source_port, name, layer, color, opacity, roughness, metalness, bodies })
 }
 
-fn canonical_bake_port<'a>(r:&mut Resolution<'_>,node:&str,port:&'a str)->Result<&'a str>{
-    if let Some(n)=r.engine.node_clone(node){
-        if matches!(port,"geometry"|"list")&&n.kind=="list.array_2d"&&native_arrays::array2d_merge(r,&n)? {return Ok("list");}
-        // These exact node routes return the very same native body on both
-        // declared output sockets. A raw Bake selector has no independent
-        // material intent; a second alias must not mint another body.
-        if matches!(port,"geometry"|"brep")&&matches!(n.kind.as_str(),
-            "nurbs.cylinder"|"nurbs.sphere"|"nurbs.torus"|"nurbs.revolve"|"nurbs.loft"|
-            "nurbs.sweep1"|"nurbs.sweep2"|"nurbs.extrude"|"nurbs.planar_trimmed") {
-            return Ok("geometry");
-        }
-        // Frames and panes are genuinely different physical groups. Retain a
-        // separate owner for each group, including its typed BRepList name.
-        if n.kind=="panel.diagrid_brep"{
-            return Ok(match port {
-                "frames"|"frames_brep"=>"frames_brep",
-                "glass"|"glass_brep"=>"glass_brep",
-                _=>port,
-            });
-        }
+/// Certified aliases have one native result identity. Array2D is the only
+/// value-dependent pair; the authored flag is evaluated rather than inferred
+/// from saved literals. The canonical port and pair order retain the existing
+/// public Bake and matched preview contracts.
+fn exact_output_alias(r: &mut Resolution<'_>, node: &str, port: &str)
+    -> Result<Option<(&'static str, [&'static str; 2])>>
+{
+    let Some(n) = r.engine.node_clone(node) else { return Ok(None); };
+    if matches!(port, "geometry" | "list") && n.kind == "list.array_2d" &&
+        native_arrays::array2d_merge(r, &n)? {
+        return Ok(Some(("list", ["geometry", "list"])));
     }
-    Ok(port)
+    if matches!(port, "geometry" | "brep") && matches!(n.kind.as_str(),
+        "nurbs.cylinder" | "nurbs.sphere" | "nurbs.torus" | "nurbs.revolve" |
+        "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.extrude" | "nurbs.planar_trimmed") {
+        return Ok(Some(("geometry", ["geometry", "brep"])));
+    }
+    if n.kind == "panel.diagrid_brep" {
+        // Frames and panes are different physical groups. A typed spelling
+        // never mints another body, nor may the two independent groups merge.
+        return Ok(match port {
+            "frames" | "frames_brep" => Some(("frames_brep", ["frames", "frames_brep"])),
+            "glass" | "glass_brep" => Some(("glass_brep", ["glass", "glass_brep"])),
+            _ => None,
+        });
+    }
+    Ok(None)
+}
+
+fn canonical_bake_port<'a>(r: &mut Resolution<'_>, node: &str, port: &'a str) -> Result<&'a str> {
+    Ok(exact_output_alias(r, node, port)?.map(|(canonical, _)| canonical).unwrap_or(port))
 }
 
 /// Resolve every leaf before the session receives any edit. An ordered
