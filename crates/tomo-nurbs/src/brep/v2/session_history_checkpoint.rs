@@ -682,10 +682,12 @@ use super::*;
             let mut used = vec![false; pool.len()];
             let mut live: BTreeMap<EntityIdV2, usize> = BTreeMap::new();
             let mut seen = BTreeSet::new();
-            // The per-snapshot topology sets live throughout replay. Keep
-            // reservation keys borrowed here: their value ordering and
-            // duplicate detection are identical, without duplicating IDs.
-            let mut seen_topo = BTreeSet::new();
+            // Every entry has already passed allocation validation. Keep
+            // the authoritative reservation set unchanged, index its keys by
+            // reference and track whether replay introduced each key. One
+            // ordered lookup handles both reservation and retirement checks.
+            let mut seen_topo: BTreeMap<&(BodyId, TopologyId), bool> =
+                session.allocated_topology.iter().map(|key| (key, false)).collect();
             let mut timeline = Vec::new();
             let mut at_cursor = BTreeMap::new();
             let mut document_at_cursor = None;
@@ -857,12 +859,11 @@ use super::*;
                             )?;
                         }
                         for key in &topo[after] {
-                            check(
-                                session.allocated_topology.contains(key),
-                                "unreserved topology",
-                            )?;
+                            let touched = seen_topo.get_mut(key)
+                                .ok_or_else(|| invalid("unreserved topology"))?;
                             if !row.before.is_some_and(|before| topo[before].contains(key)) {
-                                check(seen_topo.insert(key), "reused retired topology")?;
+                                check(!*touched, "reused retired topology")?;
+                                *touched = true;
                             }
                         }
                     }
@@ -1000,7 +1001,7 @@ use super::*;
             // a discarded branch with additional reserved handles.
             if archive.revision == min_revision {
                 check(
-                    seen == session.allocated && seen_topo.into_iter().eq(&session.allocated_topology),
+                    seen == session.allocated && seen_topo.values().all(|seen| *seen),
                     "orphan allocation without a discarded branch",
                 )?;
             }
@@ -1012,6 +1013,8 @@ use super::*;
                     .eq(at_cursor.values().copied()),
                 "current scene disagrees with history cursor",
             )?;
+            // Release the borrowed reservation keys before returning the session.
+            drop(seen_topo);
             session.stroke_index = Default::default();
             session.entities = at_cursor
                 .into_iter()
