@@ -5,6 +5,7 @@ import {DocumentStore} from "./documentStore";
 import {createProjectReplace} from "./projectPersistence";
 import {captureMetadata} from "./kernelSessionProjectHostV2";
 import {runManagedProjectCommand} from "./managedProjectCommand";
+import {createSceneLight,type SceneLight} from "../core/sceneLightModel";
 
 const slot="93824578-2a6a-4caa-8bf5-9077d8fa23aa";
 const state=()=>({name:"First floor",meshes:[],curves:[]});
@@ -12,6 +13,7 @@ function fixture(){
   const store=new DocumentStore<unknown>(),events:string[]=[];
   let meta=JSON.stringify(captureMetadata(state())),approve=true,current=true,readOk=true,expireAtConfirm=false;
   const docs=new Map<string,number>();
+  let publishedLights:SceneLight[]=[];
   const make=()=>createKernelSessionV2Client({native:true,invokeLibrary:async(op,args)=>{
     if(op==="project_library_stage_v1"){events.push("stage:"+args.documentId);docs.set(args.documentId,7);
       return {projectId:slot,documentId:args.documentId,revision:7,metadataJson:meta};}
@@ -33,7 +35,7 @@ function fixture(){
     adoptV2:app.adopt,setPendingCold:vi.fn(),resetBeforeLegacyPublish:()=>events.push("reset"),afterPublish:async()=>{
       events.push("finish");return {ready:true,visibilityOnOpen:null};},publish:(patch,cold)=>{
       if(!cold||!("projection" in cold.opened))throw Error("not exact");
-      return store.replaceWithColdKernelV2(patch,()=>({}),()=>events.push("publish"),cold.opened.projection,
+      return store.replaceWithColdKernelV2(patch,()=>({}),()=>{events.push("publish");publishedLights=patch.sceneLights??[];},cold.opened.projection,
         cold.opened,cold.opened.token,cold.current,cold.managedPrior);
     }});
   const open=()=>{
@@ -41,7 +43,7 @@ function fixture(){
       ()=>store.getKernelReadProjectionV2()===view&&(!view||app.active()?.controller.canSave()===true),
       (valid,install)=>app.adopt({managedProject:slot},valid,install));
   };
-  return {store,app,docs,events,open,expire:()=>{expireAtConfirm=true;},deny:()=>{approve=false},allow:()=>{approve=true},badMetadata:()=>{meta='{"name":1,"name":2}'},
+  return {store,app,docs,events,open,lights:()=>publishedLights,setLights:(lights?:SceneLight[])=>{meta=JSON.stringify(captureMetadata({...state(),lights}));},expire:()=>{expireAtConfirm=true;},deny:()=>{approve=false},allow:()=>{approve=true},badMetadata:()=>{meta='{"name":1,"name":2}'},
     badRead:()=>{readOk=false}};
 }
 describe("managed library: native receipt, staged read, then user discard and store CAS",()=>{
@@ -56,6 +58,13 @@ describe("managed library: native receipt, staged read, then user discard and st
     expect(f.store.getKernelReadProjectionV2()?.documentId).not.toBe(prior.documentId);
     expect(f.events.slice(start).map(s=>s.split(":")[0])).toEqual(["stage","read","confirm","publish","close","reset","finish"]);
     expect(f.docs.size).toBe(1);expect(f.app.active()?.controller.canSave()).toBe(true);
+  });
+  it("publishes validated managed lights and clears stale ones only after accepted replacement",async()=>{
+    const f=fixture(),light=createSceneLight("Spotlight",{id:"fixture",position:[2,3,4],target:[0,0,0],intensity:7});
+    f.setLights([light]);expect(await f.open()).toBe(true);expect(f.lights()).toEqual([light]);
+    const prior=f.store.getKernelReadProjectionV2();f.setLights();f.deny();expect(await f.open()).toBe(false);
+    expect(f.store.getKernelReadProjectionV2()).toBe(prior);expect(f.lights()).toEqual([light]);
+    f.allow();expect(await f.open()).toBe(true);expect(f.lights()).toEqual([]);
   });
   it("does not adopt after the source ticket expires during discard confirmation",async()=>{
     const f=fixture();expect(await f.open()).toBe(true);const prior=f.store.getKernelReadProjectionV2()!;
