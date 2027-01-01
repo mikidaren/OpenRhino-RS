@@ -172,7 +172,7 @@ export interface BuildSnapCandidatesOptions {
 
 /** Object snap candidates. Parameters after hiddenCurveIds are optional so older callers keep working. */
 export function buildSnapCandidates(
-  meshes: TriMeshData[],
+  meshes: Pick<TriMeshData,"id"|"positions"|"edges"|"indices">[],
   curves: CurveData[],
   hiddenIds: ReadonlySet<string>,
   hiddenCurveIds: ReadonlySet<string> = new Set<string>(),

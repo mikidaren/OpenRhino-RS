@@ -37,9 +37,35 @@ import { clippingSectionFrameCorners } from "./clippingSectionFrame";
 import { createDenseOrbitPass } from "./denseOrbit";
 import { createPreviewOrbitPass } from "./previewOrbitPass";
 import { syncBlueprintVisualOverlay } from "./blueprintVisualOverlay";
+import {stageBlueprintPreview,type StagedPreview} from "./blueprintPreviewPublication";
 export type ViewportSceneSyncContext = Record<string, any>;
 
-export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
+/** This path owns geometry, pick and snap publication together. */
+export function publishLargeBlueprintPreview(ctx:ViewportSceneSyncContext):()=>void {
+  const model=ctx.modelRef.current;
+  if(!model)return ()=>{};
+  const removed=model.detachRootsFrom(0); syncBlueprintVisualOverlay(model.parent,undefined);
+  ctx.staticOrbitKey.current={}; ctx.recordsRef.current=[];ctx.curveRecordsRef.current=[];ctx.pickCurvesRef.current=[];
+  registerCurvePickIndex([],ctx.pickCurvesRef);
+  ctx.idleMeshIds.current=undefined;ctx.denseOrbit.current=null;ctx.previewOrbit.current=null;ctx.sunOrbitModel.current=false;
+  ctx.updateMeshSelection.current=()=>{};ctx.updateCurveSelection.current=()=>{};
+  ctx.snapCandidatesRef.current=[];ctx.snapSegmentsRef.current=[];
+  const hidden=new Set<string>(ctx.hiddenMeshIds),locked=new Set<string>(ctx.lockedMeshIds),dimmed=new Set<string>(ctx.dimmedMeshIds);
+  return stageBlueprintPreview({meshes:ctx.result.meshes,hidden,prepareSnaps:ctx.blueprintOsnap,removed,failed:ctx.previewFailed,
+    build:(root,mesh,meshIndex)=>buildSceneMesh({model:root,mesh,meshIndex,
+      exactOrigin:ctx.exactOrigins?.get(mesh.id),standalone:false,displayMode:ctx.displayMode,
+      isLocked:locked.has(mesh.id),isSelected:false,dimmed:dimmed.has(mesh.id),
+      archProps:ctx.archPropsMapRef.current?.[mesh.id],displayOverrides:ctx.optionsRef.current?.displayOverrides,
+      uvMapping:ctx.uvMappings?.[mesh.id],mappingWidgetVisible:ctx.mappingWidgetVisible}),
+    publish:stage=>{
+      if(ctx.modelRef.current!==model){for(const child of stage.root.detachRootsFrom(0))disposeObject(child);return;}
+      syncModelGeometry(ctx,stage);ctx.snapCandidatesRef.current=stage.points;ctx.snapSegmentsRef.current=[];
+      ctx.previewPublished();
+    },
+  });
+}
+
+export function syncModelGeometry(ctx: ViewportSceneSyncContext, staged?:StagedPreview): void {
   const { CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, dimmedCurveIds = [], hasActiveEditContext = false, displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection } = ctx;
   const model = modelRef.current;
   if (!model) return;
@@ -83,10 +109,11 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
   let idleIds: Set<string> | undefined = new Set();
   const pass = createPreviewOrbitPass();
 
+  if(staged)for(const child of staged.root.detachRootsFrom(0))model.add(child);
   meshes.forEach((mesh, meshIndex) => {
     if (hidden.has(mesh.id)) return;
     records.push(
-      (exactPass?.build ?? buildSceneMesh)({
+      staged?.records.get(meshIndex) ?? (exactPass?.build ?? buildSceneMesh)({
         // Exact owner at this index; appended temporary meshes never qualify.
         exactOrigin: exactOrigins?.get(mesh.id),
         standalone: standaloneScene?.[meshIndex - (result?.meshes.length ?? 0)] === mesh,

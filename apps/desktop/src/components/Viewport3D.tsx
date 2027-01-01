@@ -72,7 +72,8 @@ import {
   
   selectionUpdater,
 } from "../viewport/materials";
-import { syncModelGeometry, syncAnalysisOverlays, syncSceneLights, syncOsnapCandidates, syncClippingOverlays, syncControlPointsOverlay, syncInteractivePreview, syncSubObjectHighlights } from "../viewport/sceneSync";
+import {shouldStageBlueprintPreview,useStablePreviewIdLists} from "../viewport/blueprintPreviewPublication";
+import { publishLargeBlueprintPreview, syncModelGeometry, syncAnalysisOverlays, syncSceneLights, syncOsnapCandidates, syncClippingOverlays, syncControlPointsOverlay, syncInteractivePreview, syncSubObjectHighlights } from "../viewport/sceneSync";
 import { CurveDisplayPrefix } from "../viewport/curveDisplayPrefix";
 import {  idleCurveSelectionStamp } from "../viewport/idleCurveSelection";
 import type { SceneLight } from "../viewport/lights";
@@ -1197,29 +1198,27 @@ export default function Viewport3D({
     pane:paneAtClient,ndc:ndcForClient,camera:p=>panesRef.current.get(p)?.camera,invalidate:quadFrames.invalidate,allowsSelection:()=>passesSelectionFilter("mesh",selectionFilterRef.current)}));
   useExactPreviewPresentationV2(sceneRef,kernelDisplayRef,kernelViewportV2?.view,exactSolidPreviewV2,exactOutputPreviewV2,quadFrames,exactUnionPreviewV2);
 
+  const [preparedBlueprint,setPreparedBlueprint]=useState<object|null>(null),[previewFailure,setPreviewFailure]=useState<{key:object|null;message:string}|null>(null),[previewRetry,setPreviewRetry]=useState(0); const stageEligible=shouldStageBlueprintPreview(result,extraMeshes,extraCurves,kernelViewportV2?.view)&&!exactOrigins&&!faceMask.current&&!gumballDraggingRef.current&&!gumballSnapshotRef.current;
+  const stagedVisibility=useStablePreviewIdLists(stageEligible,[hiddenMeshIds,lockedMeshIds,dimmedMeshIds,dimmedCurveIds]); const previewKey=useMemo(()=>stageEligible?{}:null,[previewRetry,stageEligible,result,aids.osnap,displayMode,stagedVisibility,archPropsMap,options?.displayOverrides.showEdges,options?.displayOverrides.edgeOpacity,uvMappings,mappingWidgetVisible,editingGroupLabel]); const previewPending=!!previewKey&&preparedBlueprint!==previewKey, previewError=previewFailure?.key===previewKey?previewFailure?.message:undefined;
   useEffect(() => {
-    syncModelGeometry({ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, dimmedCurveIds, hasActiveEditContext: Boolean(editingGroupLabel), displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection });
+    const context={ CAD_DISPLAY_PILOT, cadPilotByRenderer, applyClippingToModel, exactMeshPass, denseOrbit, previewOrbit, curveDisplay, rectangleHitReceipts, selectionUpdater, standaloneScene, sunOrbitModel, cancelFaceDrag, faceMask, modelRef, rendererRef, recordsRef, curveRecordsRef, pickCurvesRef, selectedRef, selectedCurveRef, staticOrbitKey, subObjectDragRef, gumballDraggingRef, gumballSnapshotRef, archPropsMapRef, optionsRef, idleCurveSelectionStamp, idleMeshIds, appliedIdleCurveSelection, result, extraMeshes, extraCurves, hiddenMeshIds, lockedMeshIds, hiddenCurveIds, lockedCurveIds, dimmedMeshIds, dimmedCurveIds, hasActiveEditContext: Boolean(editingGroupLabel), displayMode, uvMappings, mappingWidgetVisible, exactOrigins, updateCurveSelection, updateMeshSelection, snapCandidatesRef, snapSegmentsRef, blueprintOsnap:aids.osnap, previewPublished:()=>setPreparedBlueprint(previewKey),previewFailed:(message:string)=>setPreviewFailure({key:previewKey,message})};
+    if(previewKey)return publishLargeBlueprintPreview(context); syncModelGeometry(context);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    result,
-    standaloneScene,
-    exactOrigins,
-    extraMeshes,
-    extraCurves,
-    displayMode,
-    hiddenMeshIds,
-    lockedMeshIds,
-    hiddenCurveIds,
-    lockedCurveIds,
-    archPropsMap,
-    options?.displayOverrides.showEdges,
-    options?.displayOverrides.edgeOpacity,
+  }, [previewKey, previewKey?null:result, previewKey?null:standaloneScene, previewKey?null:exactOrigins, previewKey?null:extraMeshes, previewKey?null:extraCurves,
+    previewKey?null:displayMode,
+    previewKey?null:hiddenMeshIds,
+    previewKey?null:lockedMeshIds,
+    previewKey?null:hiddenCurveIds,
+    previewKey?null:lockedCurveIds,
+    previewKey?null:archPropsMap,
+    previewKey?null:options?.displayOverrides.showEdges,
+    previewKey?null:options?.displayOverrides.edgeOpacity,
     // Paper and technical backgrounds update scene.background only; keep model buffers.
-    uvMappings,
-    mappingWidgetVisible,
-    dimmedMeshIds,
-    dimmedCurveIds,
-    editingGroupLabel,
+    previewKey?null:uvMappings,
+    previewKey?null:mappingWidgetVisible,
+    previewKey?null:dimmedMeshIds,
+    previewKey?null:dimmedCurveIds,
+    previewKey?null:editingGroupLabel,
   ]);
 
   // Selection feedback is a material-only delta. Never dispose or regenerate the model here.
@@ -1248,11 +1247,12 @@ export default function Viewport3D({
 
   /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {
+    if(previewKey)return;
     const view=kernelViewportV2?.view,instance=interactiveSession?.pencilInstance;
     const exactViewV2=view&&instance?kernelDisplayRef.current?.pencilSnaps(view,instance):view;
     return syncOsnapCandidates({exactViewV2,exactVisibleV2:(id:string)=>!!instance||!!exactViewV2&&
       kernelDisplayRef.current?.isExactVisibleV2(exactViewV2,id)===true, snapCandidatesRef, snapSegmentsRef, packedMixedHeld, packedMixedSource, packedProofHeld, packedProofLegacy, packedProofRead, packedProofScope, packedProofSupports, setPackedProofStatus, result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds, subdControlPoints });
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,subdControlPoints,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view,interactiveSession?.pencilInstance]);
+  }, [previewKey,result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,subdControlPoints,packedProofDocument,packedProofSupports,packedProofKinds,packedMixedReceipt,kernelViewportV2?.view,interactiveSession?.pencilInstance]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).
@@ -1396,7 +1396,7 @@ export default function Viewport3D({
 
   const nativeDwgReady=useNativeDwgReferenceOverlay(cadRenderOwnerRef,nativeDwgReference,fitAllPanes,onCameraPresetChange,quadFrames.invalidate);
   useViewportCameraSignals(sceneResources, cameraRig, { cameraPreset, viewportLayout, interactionProfile, focusReference,
-    importBounds, captureCameraRef, restoreCameraSignal, fitSignal, fitSelectedSignal, cadAssets, cadClipped, cameraPresetRef,
+    importBounds, captureCameraRef, restoreCameraSignal, fitSignal:previewPending?0:fitSignal, fitSelectedSignal:previewPending?0:fitSelectedSignal, cadAssets, cadClipped, cameraPresetRef,
     cancelViewGesture() {
       if (pointerOwner.mode === "dragging") cancelHandleDrag();
       if (gumballNumericRef.current?.handle.surfaceExtrude) cancelGumballNumericInput();
@@ -1469,7 +1469,7 @@ export default function Viewport3D({
         onDrop={handleCadDrop}
       />
 
-      <ViewportWholeObjectPaintCue
+      {previewPending&&<div role="status" data-blueprint-preview-preparing className="vp-chip" style={{position:"absolute",inset:0,zIndex:20,display:"grid",placeItems:"center",pointerEvents:"auto"}}>{previewError?<span>{isZh?"原生蓝图显示准备失败，重试或关闭对象捕捉。":"Native preview preparation failed; retry or turn off object snaps."} {previewError} <button onClick={()=>setPreviewRetry(v=>v+1)}>{isZh?"重试":"Retry"}</button></span>:isZh?`正在准备 ${result?.meshes.length??0} 个原生蓝图对象`:`Preparing ${result?.meshes.length??0} native Blueprint objects`}</div>}<ViewportWholeObjectPaintCue
         paintingWholeObject={paintingWholeObject} paintingFace={paintingFace}
         isZh={isZh}
       />
