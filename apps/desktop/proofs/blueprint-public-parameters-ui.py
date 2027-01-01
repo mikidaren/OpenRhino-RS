@@ -48,7 +48,7 @@ with sync_playwright() as pw:
  edit(0,'12');preview(0,12);expect(panel().get_by_text('Outside recommended range')).to_be_visible()
  undo=p.locator('.bp-root').get_by_role('button',name='Undo',exact=True);redo=p.locator('.bp-root').get_by_role('button',name='Redo',exact=True)
  undo.click();preview(0,4);redo.click();preview(0,12)
- select_module(1);expect(panel().locator('[data-parameter-id]')).to_have_count(4)
+ select_module(1);expect(panel().locator('[data-parameter-id]')).to_have_count(4);expect(panel().locator('[data-module-parameters=m1]')).to_be_visible();expect(p.locator('[data-bp-id=m1]')).to_contain_text('1 public')
  slider=panel().get_by_role('slider',name='Module 2 width (m) slider');slider.focus();slider.press('ArrowRight');preview(1,6)
  undo.click();preview(1,5);redo.click();preview(1,6)
  edit(2,'9');preview(2,9)
@@ -57,8 +57,30 @@ with sync_playwright() as pw:
  assert {r['id']:r['params']['value']['value'] for r in edited['nodes'] if r['id'] in ['m0_width','m1_width','m2_width','flag','mode']}=={'m0_width':12,'m1_width':6,'m2_width':9,'flag':True,'mode':2}
  assert edited['wires']==graph['wires'] and edited['parameterSurface']==graph['parameterSurface']
  print('PASS 212 nodes, 3 collapsed modules, public slider/number/toggle/enum, genuine native extents 12/6/9, soft out-of-range, Undo/Redo',flush=True)
+ # Scope is an authored metadata edit, not a graph restructuring operation.
+ select_module(1)
+ def scope_change(scope):
+  cell=panel().locator('[data-parameter-id="width1"]');cell.get_by_text('Edit definition',exact=True).click();cell.get_by_role('combobox',name='Parameter scope').select_option(scope);cell.get_by_role('button',name='Apply definition',exact=True).click()
+ scope_change('global');select_module(2);expect(panel().locator('[data-parameter-id="width1"]')).to_be_visible()
+ promoted=save('promoted.orbp');prom=next(r for r in promoted['parameterSurface']['parameters'] if r['id']=='width1');assert prom['scope']=='global' and 'clusterId' not in prom;assert promoted['nodes']==edited['nodes'] and promoted['wires']==edited['wires'] and promoted['clusters']==edited['clusters']
+ scope_change('cluster');expect(panel().locator('[data-parameter-id="width1"]')).to_have_count(0);select_module(1)
+ demoted=save('demoted.orbp');dem=next(r for r in demoted['parameterSurface']['parameters'] if r['id']=='width1');assert dem['scope']=='cluster' and dem['clusterId']=='m1' and dem['key']==prom['key'] and dem['target']==prom['target'];assert demoted==edited
+ undo.click();assert next(r for r in save('undo-scope.orbp')['parameterSurface']['parameters'] if r['id']=='width1')['scope']=='global';redo.click();assert save('redo-scope.orbp')==edited
+ # Expose explicitly from a real member, then remove only the authoring metadata.
+ p.get_by_role('button',name='Find Node',exact=True).click();search=p.locator('.bp-menu input').first;search.fill('m1_box');search.press('Enter');p.get_by_test_id('bp-cluster-back').wait_for()
+ expose=panel().get_by_role('button',name=re.compile(r'^Expose . Depth$',re.I));expose.click();authored=save('newly-exposed.orbp');added=authored['parameterSurface']['parameters'][-1];assert added['target']=={'nodeId':'m1_box','paramKey':'depth','pinDirection':'Input'} and added['scope']=='cluster' and added['clusterId']=='m1';assert authored['nodes']==edited['nodes']
+ panel().locator('[data-parameter-id="'+added['id']+'"]').get_by_role('button',name='Unexpose',exact=True).click();assert save('unexposed.orbp')==edited
+ undo.click();assert save('undo-unexpose.orbp')==authored;redo.click();assert save('redo-unexpose.orbp')==edited
+ p.get_by_test_id('bp-cluster-back').click()
+ print('PASS explicit scope promotion/demotion preserves stable ID/key/target and module, Expose/Unexpose of real member with one history step each',flush=True)
+
  select_module(1);p.keyboard.press('Control+d');expect(p.locator('[data-bp-cluster="1"]')).to_have_count(4)
  cloned=save('cloned.orbp');copy=cloned['clusters'][-1];row=cloned['parameterSurface']['parameters'][-1];assert row['clusterId']==copy['id'] and row['target']['nodeId'] in copy['nodeIds'];assert row['id']!='width1' and row['key']!='module_1_width';assert len(cloned['nodes'])==282
+ # A copied parameter edits its own remapped canonical source, not the original.
+ clone_control=panel().get_by_role('textbox',name='Module 2 width (m)',exact=True);clone_control.fill('8');clone_control.press('Enter');copy_edit=save('clone-edited.orbp');vals={n['id']:n['params']['value']['value'] for n in copy_edit['nodes'] if n['id'] in ['m1_width',row['target']['nodeId']]};assert vals=={'m1_width':6,row['target']['nodeId']:8},vals
+ undo.click();assert save('undo-copy-edit.orbp')==cloned
+ p.locator('[data-bp-id="'+copy['id']+'"] .bp-node__subtitle').click()
+
  p.get_by_test_id('bp-cluster-unpack').click();expect(p.locator('[data-bp-cluster="1"]')).to_have_count(3)
  unpacked=save('unpacked.orbp');newrow=unpacked['parameterSurface']['parameters'][-1];assert newrow['scope']=='global' and 'clusterId' not in newrow and newrow['id']==row['id']
  undo.click();expect(p.locator('[data-bp-cluster="1"]')).to_have_count(4);undo.click();expect(p.locator('[data-bp-cluster="1"]')).to_have_count(3);assert save('undo-clone.orbp')==edited
@@ -71,4 +93,10 @@ with sync_playwright() as pw:
  with p.expect_download(timeout=90000) as dl:issue(p.locator('.command-bar__input'),'Save')
  dl.value.save_as(out/'baked.tomo3d.json');saved=json.loads((out/'baked.tomo3d.json').read_text(encoding='utf-8'));assert saved['kernelRevision']==1 and len(json.loads(saved['kernelCheckpoint'])['current'])==3;assert saved['projectMetadata']['blueprint']['parameterSurface']==edited['parameterSurface']
  print('PASS standalone cold-open, three exact B-Rep Bake bodies, saved native project retains public metadata',flush=True)
+ p.close();p=open_graph(out/'baked.tomo3d.json')
+ expect(panel().get_by_role('textbox',name='Module 1 width (m)')).to_have_value('12')
+ with p.expect_download(timeout=90000) as dl:issue(p.locator('.command-bar__input'),'Save')
+ cold=json.loads(Path(dl.value.path()).read_text(encoding='utf-8'));assert cold['kernelCheckpoint']==saved['kernelCheckpoint'];assert cold['projectMetadata']['blueprint']['parameterSurface']==edited['parameterSurface']
+ print('PASS native project cold reopen preserved exact checkpoint and public parameters',flush=True)
+
  p.close();b.close();assert not errors,errors

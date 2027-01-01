@@ -629,3 +629,5 @@ body.bp-scrubbing * { cursor: ew-resize !important; user-select: none !important
 .bp-public-panel .bp-btn { font-size:11px; padding:3px 6px; }
 .bp-public-metadata { font-size:11px; }
 .bp-public-panel [role=status] { color:#fbbf24; }
+
+.bp-public-group--module > strong { color:var(--accent); }

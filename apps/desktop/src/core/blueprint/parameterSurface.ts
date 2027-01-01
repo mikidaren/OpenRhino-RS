@@ -56,6 +56,14 @@ export function describeParameterSurface(graph:BlueprintGraph,catalog:readonly N
   const parsed=readParameterSurface(graph.parameterSurface);if(!parsed.ok)return parsed;
   try{graph=migrateNativePrimitivePorts(graph);}catch(error){return {ok:false,error:String(error)};}
   const nodes=new Map<string,NodeInstance>(),ambiguous=new Set<string>();for(const n of graph.nodes){if(nodes.has(n.id))ambiguous.add(n.id);nodes.set(n.id,n);}
+  if(parsed.surface.parameters.some(p=>p.scope==="cluster")){
+    const ids=new Set<string>(),owners=new Set<string>();
+    for(const cluster of graph.clusters??[]){
+      if(!text(cluster.id)||ids.has(cluster.id)||nodes.has(cluster.id)||!cluster.nodeIds.length)return {ok:false,error:"Invalid or ambiguous parameter cluster."};
+      ids.add(cluster.id);
+      for(const id of cluster.nodeIds){if(!nodes.has(id)||ambiguous.has(id)||owners.has(id))return {ok:false,error:"Missing or multiply-owned cluster member."};owners.add(id);}
+    }
+  }
   const specs=new Map(catalog.map(n=>[n.kind,n]));
   const inbound=new Set(graph.wires.map(w=>targetKey({nodeId:w.to_node,paramKey:w.to_pin,pinDirection:"Input"})));
   const result:ParameterDescriptor[]=[];
@@ -108,8 +116,17 @@ export function cloneClusterPublicParameters(graph:BlueprintGraph,copies:Readonl
   });
   return newRows.length?withPublicParameters(graph,[...read.surface.parameters,...newRows]):graph;
 }
-export function displayNumber(value:number,p:BlueprintPublicParameter):number {const s=p.storageUnit??"unitless",d=p.displayUnit??s;return value*units[s][1]/units[d][1];}
-export function storageNumber(value:number,p:BlueprintPublicParameter):BlueprintParameterScalar|undefined {const s=p.storageUnit??"unitless",d=p.displayUnit??s;const converted=value*units[d][1]/units[s][1];const row={kind:p.pinType,value:converted};return isScalar(row,p.pinType)?row:undefined;}
+export function displayNumber(value:number,p:BlueprintPublicParameter):number {const s=p.storageUnit??"unitless",d=p.displayUnit??s;return s===d?value:value*units[s][1]/units[d][1];}
+export function storageNumber(value:number,p:BlueprintPublicParameter):BlueprintParameterScalar|undefined {
+  const s=p.storageUnit??"unitless",d=p.displayUnit??s;let converted=s===d?value:value*units[d][1]/units[s][1];
+  // Only absorb round-off introduced by the declared unit conversion. A true
+  // fractional storage integer (including an ordinary unitless input) is invalid.
+  if(p.pinType==="Int"&&s!==d&&Number.isFinite(converted)&&Math.abs(converted)<=Number.MAX_SAFE_INTEGER&&!Number.isSafeInteger(converted)){
+    const integer=Math.round(converted),roundoff=Math.min(1e-9,2*Number.EPSILON*Math.max(1,Math.abs(converted)));
+    if(Number.isSafeInteger(integer)&&Math.abs(converted-integer)<=roundoff)converted=integer;
+  }
+  const row={kind:p.pinType,value:converted};return isScalar(row,p.pinType)?row:undefined;
+}
 export function sliderDomain(p:BlueprintPublicParameter,node:NodeInstance):[number,number]|undefined {
   const min=p.min??(sources.has(node.kind)&&node.params.min&&"value" in node.params.min&&typeof node.params.min.value==="number"?node.params.min.value:undefined),max=p.max??(sources.has(node.kind)&&node.params.max&&"value" in node.params.max&&typeof node.params.max.value==="number"?node.params.max.value:undefined);
   return numeric(min)&&numeric(max)&&min<max?[displayNumber(min,p),displayNumber(max,p)]:undefined;

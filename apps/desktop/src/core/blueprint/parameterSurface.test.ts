@@ -40,6 +40,15 @@ describe("public Blueprint parameter surface",()=>{
     expect(describeParameterSurface(withPublicParameters(g,[{...row,defaultValue:{kind:"Int",value:7}}]),catalog).ok).toBe(false);
     expect(storageNumber(1.5,row)).toBeUndefined();expect(storageNumber(9007199254740992,row)).toBeUndefined();
   });
+  it("absorbs only genuine Int unit-conversion roundoff and rejects ambiguous cluster ownership",()=>{
+    const angle=p("angle","n","value","Int",{storageUnit:"deg",displayUnit:"rad"});
+    for(const degrees of [15,29]){expect(storageNumber(displayNumber(degrees,angle),angle)).toEqual(iv(degrees));expect(storageNumber(degrees,{...angle,displayUnit:"deg"})).toEqual(iv(degrees));}
+    expect(storageNumber(displayNumber(15.5,angle),angle)).toBeUndefined();expect(storageNumber(1.0000000000000002,{...angle,storageUnit:"unitless",displayUnit:"unitless"})).toBeUndefined();
+    expect(storageNumber(Infinity,angle)).toBeUndefined();expect(storageNumber(displayNumber(9007199254740992,angle),angle)).toBeUndefined();
+    const base=graph([node("n","input.int_literal",{value:iv(15)})]);let g=packBlueprintCluster(base,["n"],catalog,"owner","Module");g=withPublicParameters(g,[{...angle,scope:"cluster",clusterId:"owner"}]);
+    expect(read(g)[0].id).toBe(angle.id);expect(describeParameterSurface({...g,clusters:[...g.clusters!,{...g.clusters![0],id:"other"}]},catalog).ok).toBe(false);
+    const promoted=withPublicParameters(g,[angle]);expect(read(promoted)[0]).toMatchObject({id:angle.id,scope:"global",current:iv(15)});expect(promoted.nodes).toBe(g.nodes);
+  });
   it("duplicates module parameter identities and target node remapping without touching original values; unpack promotes scope",()=>{
     const base=graph(Array.from({length:240},(_,i)=>node("n"+i,"input.float_literal",{value:fv(i)})));
     let g=packBlueprintCluster(base,base.nodes.slice(0,120).map(n=>n.id),catalog,"mod1","Module 1");g=packBlueprintCluster(g,base.nodes.slice(120).map(n=>n.id),catalog,"mod2","Module 2");

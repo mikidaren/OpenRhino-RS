@@ -1104,7 +1104,7 @@ function DragBar({
   const resolve = (v: number, l: number, h: number) => {
     const limit = Math.max(Math.abs(l), Math.abs(h)) * 1e4;
     const clamped = bounded ? Math.min(h, Math.max(l, v)) : Math.min(limit, Math.max(-limit, v));
-    return preferredStep?clamped:isInt ? Math.round(clamped) : Math.round(clamped * 1000) / 1000;
+    return isInt?Math.round(clamped):preferredStep?clamped:Math.round(clamped * 1000) / 1000;
   };
   const stepFor = (span: number) => preferredStep??(isInt ? Math.max(1, Math.round(span / 120)) : span / 160);
   const scrub = useNumericScrubPointer(value, () => {
@@ -2006,6 +2006,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   const parameterDescription=useMemo(()=>describeParameterSurface(graph,catalog),[graph,catalog]);
   const publicCount=parameterDescription.ok?parameterDescription.parameters.length:0;
+  const publicByCluster=useMemo(()=>{const counts=new Map<string,number>();if(parameterDescription.ok)for(const p of parameterDescription.parameters)if(p.clusterId)counts.set(p.clusterId,(counts.get(p.clusterId)??0)+1);return counts;},[parameterDescription]);
   const renderPublicValue=(parameter:ParameterDescriptor)=>{
     const p=parameter,v=p.current;
     const label=p.label+(p.displayUnit&&p.displayUnit!=="unitless"?` (${p.displayUnit})`:p.storageUnit&&p.storageUnit!=="unitless"?` (${p.storageUnit})`:"");
@@ -3633,8 +3634,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const mass=massReports.get(node.id);
             const quantities=mass&&massPropertiesPresentation(mass,language);
             const cluster=graph.clusters?.find(c=>c.id===node.id);
-            const capsule=cluster?(language==="zh-CN"?`${cluster.nodeIds.length} 节点 · ${cluster.ports.length} 端口`:
-              `${cluster.nodeIds.length} nodes · ${cluster.ports.length} ports`):
+            const capsule=cluster?(language==="zh-CN"?`${cluster.nodeIds.length} \u8282\u70b9 \u00b7 ${cluster.ports.length} \u7aef\u53e3 \u00b7 ${publicByCluster.get(cluster.id)??0} \u516c\u5f00\u53c2\u6570`:
+              `${cluster.nodeIds.length} nodes \u00b7 ${cluster.ports.length} ports \u00b7 ${publicByCluster.get(cluster.id)??0} public`):
               isBoundary?(language==="zh-CN"?"切线将断开外部连接":"Cutting disconnects outer graph"):physics?.text??quantities?.text??parameterSummary(node,spec,language);
             const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
               ? "upstream"
