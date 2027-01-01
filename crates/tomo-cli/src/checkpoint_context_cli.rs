@@ -130,7 +130,12 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     if let Some(output) = args.values.get("--out") {
         let path = Path::new(output);
         publish_new_file_with(path, |fd| {
-            serde_json::to_writer(fd, &projection).map_err(io::Error::other)
+            // JSON emits many small writes. Buffer them without building a
+            // second JSON tree; propagate flush errors before the existing
+            // sync-and-link transaction can publish the destination.
+            let mut buffered = io::BufWriter::with_capacity(64 * 1024, fd);
+            serde_json::to_writer(&mut buffered, &projection).map_err(io::Error::other)?;
+            io::Write::flush(&mut buffered)
         })
         .map_err(publication_message)?;
         let mut receipt = json!({
