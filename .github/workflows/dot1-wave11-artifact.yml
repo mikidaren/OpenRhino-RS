@@ -14,12 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '090a3195f27e652158352abc831b6312c8f681b1'
+          ref: 'c3516b4dc3762f6d3caeda36ffce33d8baa9fdb7'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = 090a3195f27e652158352abc831b6312c8f681b1
-          test "$(git rev-parse HEAD^{tree})" = 1d440b05ff3242c2bf1d97eaf061bcfaa275f0ab
+          test "$(git rev-parse HEAD)" = c3516b4dc3762f6d3caeda36ffce33d8baa9fdb7
+          test "$(git rev-parse HEAD^{tree})" = 3ecf1ff768cbab6142a0074d6c045db7d1dbc414
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -50,7 +50,7 @@ jobs:
           (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: wave11-exact-090a3195
+          name: wave11-exact-c3516b4d
           retention-days: 3
           include-hidden-files: true
           if-no-files-found: error
