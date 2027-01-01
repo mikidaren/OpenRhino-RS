@@ -582,8 +582,17 @@ pub fn match_curve(
     let mut ns = curve3d_to_nurbs(source)?;
     let mut nt = curve3d_to_nurbs(target)?;
     let cont = continuity.min(2);
-    if cont == 2 && match_g2::clamped_open(&ns) && match_g2::clamped_open(&nt) {
-        return match_g2::matched(ns, nt, average);
+    if cont == 2 && !ns.closed && !nt.closed && ns.degree > 0 && nt.degree > 0 {
+        // An unclamped curve's boundary is not its outer control pole.
+        // Refine the same active spline domain before editing the end jet.
+        for c in [&mut ns, &mut nt] {
+            if !match_clamped_end(c, false) || !match_clamped_end(c, true) {
+                *c = super::nurbs_endpoint_clamp::clamp_curve_ends(c)?;
+            }
+        }
+        if match_g2::clamped_open(&ns) && match_g2::clamped_open(&nt) {
+            return match_g2::matched(ns, nt, average);
+        }
     }
     let clamped_open = |c: &NurbsCurve| !c.closed && match_clamped_end(c, false) && match_clamped_end(c, true);
     let average_g1 = average && cont == 1 && clamped_open(&ns) && clamped_open(&nt);

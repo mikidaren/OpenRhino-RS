@@ -330,6 +330,68 @@ mod tests {
     }
 
     #[test]
+    fn g2_opens_the_actual_unclamped_boundary_not_its_outer_pole() {
+        let a = curve(3, (-3..=4).map(f64::from).collect(),
+            &[(-3.,0.,1.),(-2.,0.,1.),(-1.,0.,1.),(0.,0.,1.)]);
+        let b = curve(3, vec![0.,0.,0.,0.,1.,1.,1.,1.],
+            &[(0.,0.,1.),(1.,0.,1.),(2.,0.,1.),(3.,0.,1.)]);
+        assert!(a.end_point().distance(v(-1.,0.)) < 1e-14);
+        assert_eq!(a.control_points.last().unwrap().pos, b.start_point());
+        let (fitted, target) = match_curve(&Curve3D::NurbsCurve{curve:a.clone()},
+            &Curve3D::NurbsCurve{curve:b.clone()}, 2, false).unwrap();
+        let fitted = unpack(fitted);
+        assert!(target.is_none());
+        assert!(fitted.end_point().distance(b.start_point()) < 1e-14);
+        assert!(fitted.start_point().distance(a.start_point()) < 1e-14);
+        assert_eq!(fitted.domain(), a.domain());
+        let (t,k) = g2(&fitted, true);
+        assert_eq!(t, v(-1.,0.));
+        assert_eq!(k, Vec3::zero());
+    }
+
+    #[test]
+    fn g2_unclamped_weighted_end_jets_keep_domain_and_untouched_spans() {
+        let knots = (-3..=8).map(f64::from).collect::<Vec<_>>();
+        let a = curve(3, knots.clone(), &[(-8.,1.,1.),(-7.,1.,2.),(-6.,2.,1.),
+            (-5.,0.,2.),(-4.,0.,1.),(-3.,1.,2.),(-2.,1.,1.),(-1.,0.,2.)]);
+        let b = curve(3, knots, &[(-1.,1.,1.),(0.,0.,2.),(1.,0.4,1.),
+            (2.,0.8,2.),(3.,1.,1.),(4.,1.,2.),(5.,1.5,1.),(6.,2.,2.)]);
+
+        for original in [&a, &b] {
+            let clamped = crate::brep::v2::nurbs_endpoint_clamp::clamp_curve_ends(original).unwrap();
+            assert_eq!(clamped.domain(), original.domain());
+            assert_eq!(clamped.degree, original.degree);
+            assert!(clamped_open(&clamped));
+            for i in 0..=80 {
+                let u = f64::from(i) / 16.;
+                assert!(clamped.evaluate(u).distance(original.evaluate(u)) < 1e-13);
+            }
+        }
+
+        let (_, expected_k) = g2(&b, false);
+        assert!(expected_k.length() > 0.1);
+        for average in [false, true] {
+            let p = if average { (a.end_point() + b.start_point()) * 0.5 } else { b.start_point() };
+            let (fitted_a, fitted_b) = match_curve(&Curve3D::NurbsCurve{curve:a.clone()},
+                &Curve3D::NurbsCurve{curve:b.clone()}, 2, average).unwrap();
+            assert_eq!(fitted_b.is_some(), average);
+            let (aa,bb) = (unpack(fitted_a), fitted_b.map(unpack).unwrap_or_else(|| b.clone()));
+            assert!(aa.end_point().distance(p) < 1e-13 && bb.start_point().distance(p) < 1e-13);
+            assert_eq!(aa.domain(), a.domain());
+            assert_eq!(bb.domain(), b.domain());
+            let (ta,ka) = g2(&aa, true);
+            let (tb,kb) = g2(&bb, false);
+            assert!(ta.dot(tb) < 0. && ta.cross(tb).length() < 1e-13);
+            assert!(ka.distance(expected_k) < 1e-12 && kb.distance(expected_k) < 1e-12);
+            for i in 0..=24 {
+                let u = f64::from(i) / 16.;
+                assert!(aa.evaluate(u).distance(a.evaluate(u)) < 1e-13);
+                assert!(bb.evaluate(5.-u).distance(b.evaluate(5.-u)) < 1e-13);
+            }
+        }
+    }
+
+    #[test]
     fn g2_chooses_a_representable_joint_handle_at_large_world_coordinates() {
         let x=1e16;
         let knots=vec![0.,0.,0.,0.,1.,1.,1.,1.];
