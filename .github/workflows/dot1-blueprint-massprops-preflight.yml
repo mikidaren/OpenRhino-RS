@@ -14,12 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '8180b8287e84b0155968ff9a922a550b180299cc'
+          ref: '3e610fcda9c10095be5e0e64717ef2606da80dd0'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = 8180b8287e84b0155968ff9a922a550b180299cc
-          test "$(git rev-parse HEAD^{tree})" = 3169c351d7dfd9aab168f8f0ffc52d2efa262437
+          test "$(git rev-parse HEAD)" = 3e610fcda9c10095be5e0e64717ef2606da80dd0
+          test "$(git rev-parse HEAD^{tree})" = c51c74b3c990b61c2c20420e7287a95cd53d8e6b
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -57,7 +57,7 @@ jobs:
           (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: massprops-exact-8180b828
+          name: massprops-exact-3e610fcd
           retention-days: 3
           include-hidden-files: true
           if-no-files-found: error
@@ -75,12 +75,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '8180b8287e84b0155968ff9a922a550b180299cc'
+          ref: '3e610fcda9c10095be5e0e64717ef2606da80dd0'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = 8180b8287e84b0155968ff9a922a550b180299cc
-          test "$(git rev-parse HEAD^{tree})" = 3169c351d7dfd9aab168f8f0ffc52d2efa262437
+          test "$(git rev-parse HEAD)" = 3e610fcda9c10095be5e0e64717ef2606da80dd0
+          test "$(git rev-parse HEAD^{tree})" = c51c74b3c990b61c2c20420e7287a95cd53d8e6b
       - uses: dtolnay/rust-toolchain@stable
       - name: Targeted native MassProps tests
         shell: bash
@@ -94,7 +94,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: massprops-native-test-8180b828
+          name: massprops-native-test-3e610fcd
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
