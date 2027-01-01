@@ -117,15 +117,26 @@ fn diagrid_group_quantity_rows_preserve_closed_frames_and_open_glazing() {
         assert!(volume>0. && q(row.area_m2)>0.);
         near(q(row.mass_kg),2400.*volume);
     }
+    // These are genuine polygon-trimmed curved NURBS panes. The native
+    // metric engine has no area certificate for this trim class; the geometry
+    // is still usable, and an open sheet never reports a fabricated volume.
     for row in panes {
-        let lower=match row.area_m2 {
-            Quantity::CertifiedInterval{lower,..}=>lower,
-            value=>q(value),
-        };
-        assert!(lower>0.);
+        assert!(matches!(row.area_m2,Quantity::Unavailable));
         assert!(matches!(row.volume_m3,Quantity::NotApplicable));
         assert!(matches!(row.mass_kg,Quantity::NotApplicable));
+        assert!(row.centroid_m.is_none());
     }
+    use tomo_nurbs::brep::v2::{ShellKind,Surface3D};
+    let geometry=evaluate_exact_preview_batch(&graph,&[
+        pin("panel","frames_brep"),pin("panel","glass_brep"),
+    ]).unwrap();
+    assert!(geometry.diagnostics.is_empty(),"{:?}",geometry.diagnostics);
+    assert_eq!(geometry.bodies.len(),50);
+    assert_eq!(geometry.bodies.iter().filter(|b|b.shells.iter().any(|s|s.kind==ShellKind::Outer)).count(),36);
+    let panes=geometry.bodies.iter().filter(|b|b.shells.iter().any(|s|s.kind==ShellKind::Open)).collect::<Vec<_>>();
+    assert_eq!(panes.len(),14);
+    assert!(panes.iter().all(|b|b.faces.len()==1 && b.faces[0].outer_loop.is_some()
+        && matches!(&b.faces[0].surface,Surface3D::NurbsSurface{..})));
 }
 
 #[test]

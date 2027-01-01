@@ -36,13 +36,16 @@ def read(work):
         assert f"#{len(rows[kind])}" in capsule.get_attribute("title")
         for row in rows[kind]:
             assert row["densityKgM3"] == density, row
-            check_quantity(row["areaM2"])
             if kind == "steel":
+                check_quantity(row["areaM2"])
                 v0, v1 = check_quantity(row["volumeM3"])
                 m0, m1 = check_quantity(row["massKg"])
                 assert math.isclose(m0, density * v0, rel_tol=1e-12), row
                 assert math.isclose(m1, density * v1, rel_tol=1e-12), row
             else:
+                # Native polygon-trimmed curved panes have no area certificate.
+                assert row["areaM2"]["method"] == "unavailable", row
+                assert row["centroidM"] is None, row
                 assert row["volumeM3"]["method"] == "not_applicable", row
                 assert row["massKg"]["method"] == "not_applicable", row
     work.no_mutation()
