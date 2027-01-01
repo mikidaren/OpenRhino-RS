@@ -1,7 +1,7 @@
 import {describe,expect,it,vi} from "vitest";
 import {BoxGeometry,Mesh,MeshBasicMaterial,PerspectiveCamera} from "three";
 import type {TriMeshData,EvaluationResult} from "../types/blueprint";
-import {stageBlueprintPreview,shouldStageBlueprintPreview} from "./blueprintPreviewPublication";
+import {stageBlueprintPreview,shouldStageBlueprintPreview,publishBlueprintSnapCandidates} from "./blueprintPreviewPublication";
 import {packPreviewSnapMeshes,unpackPreviewSnapMeshes,packPreviewSnapReply,unpackPreviewSnapReply} from "./blueprintPreviewSnapWire";
 import {buildSnapCandidates} from "./osnap";
 import {movePreparedSnapPointIndex,adoptPreparedSnapPointIndex,visitSnapPointAperture} from "./snapPointIndex";
@@ -84,4 +84,39 @@ describe("large native Blueprint publication",()=>{
     expect(shouldStageBlueprintPreview(r,[{}],[],undefined)).toBe(false);
     expect(shouldStageBlueprintPreview({...r,exactBlueprint:undefined},[],[],undefined)).toBe(false);
   });
+});
+
+// Same resident stage is deliberately reused through three real candidate lifecycles.
+it("enables/disables complete snap candidates without disposing or rebuilding 6305 published bodies",()=>{
+  const f=runFixture();stageBlueprintPreview({...f.args,prepareSnaps:false});f.flush();
+  const stage=f.publish.mock.calls[0][0],residents=[...stage.root.children],records=[...stage.records.values()];
+  const disposals=records.map(r=>vi.spyOn(r.object.geometry,"dispose"));
+  const snapCandidatesRef={current:stage.points},snapSegmentsRef={current:[]},ready=vi.fn();
+  const route=(enabled:boolean)=>publishBlueprintSnapCandidates({enabled,meshes:f.input,hidden:new Set(),snapCandidatesRef,snapSegmentsRef,ready,spawn:f.spawn});
+  route(false);expect(f.spawn).not.toHaveBeenCalled();expect(snapCandidatesRef.current).toEqual([]);
+  const cancel=route(true);expect(f.spawn).toHaveBeenCalledTimes(1);expect(snapCandidatesRef.current).toEqual([]);
+  f.respond();
+  expect(snapCandidatesRef.current).toEqual(buildSnapCandidates(f.input,[],new Set()));
+  cancel();route(false);expect(f.spawn).toHaveBeenCalledTimes(1);expect(snapCandidatesRef.current).toEqual([]);
+  const restart=route(true);const stale=f.worker.onmessage;const data=f.worker.postMessage.mock.calls[f.worker.postMessage.mock.calls.length-1][0];
+  restart();route(false);const points=buildSnapCandidates(unpackPreviewSnapMeshes(data),[],new Set());
+  stale({data:packPreviewSnapReply(points,movePreparedSnapPointIndex(points))});
+  expect(snapCandidatesRef.current).toEqual([]);expect(f.spawn).toHaveBeenCalledTimes(2);
+  expect(f.build).toHaveBeenCalledTimes(6305);expect(f.publish).toHaveBeenCalledTimes(1);
+  for(let i=0;i<residents.length;i++){expect(stage.root.children[i]).toBe(residents[i]);expect(stage.records.get(i)).toBe(records[i]);expect(disposals[i]).not.toHaveBeenCalled();}
+});
+
+it("a changed native graph cancels old snap authority and publishes only its exact visible candidate order",()=>{
+  const old=runFixture(512),next=runFixture(512);next.input[0].positions[0]=[12345.123456789,-22,8];
+  const snapCandidatesRef={current:[] as ReturnType<typeof buildSnapCandidates>},snapSegmentsRef={current:[]},ready=vi.fn();
+  const args={enabled:true,snapCandidatesRef,snapSegmentsRef,ready};
+  const cancel=publishBlueprintSnapCandidates({...args,meshes:old.input,hidden:new Set(),spawn:old.spawn});
+  const oldReply=old.worker.onmessage,oldMessage=old.worker.postMessage.mock.calls[0][0];
+  cancel();
+  const hidden=new Set([next.input[3].id]);publishBlueprintSnapCandidates({...args,meshes:next.input,hidden,spawn:next.spawn});
+  const stale=buildSnapCandidates(unpackPreviewSnapMeshes(oldMessage),[],new Set());
+  oldReply({data:packPreviewSnapReply(stale,movePreparedSnapPointIndex(stale))});
+  expect(snapCandidatesRef.current).toEqual([]);expect(ready).not.toHaveBeenCalled();
+  next.respond();expect(snapCandidatesRef.current).toEqual(buildSnapCandidates(next.input,[],hidden));
+  expect(ready).toHaveBeenCalledTimes(1);expect(old.worker.terminate).toHaveBeenCalledTimes(1);
 });
