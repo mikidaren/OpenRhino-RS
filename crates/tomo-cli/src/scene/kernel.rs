@@ -236,7 +236,16 @@ fn new_output(path: &Path) -> CliResult<PathBuf> {
 }
 
 fn publish(target: &Path, text: &str) -> CliResult<()> {
-    publish_new_file(target, text.as_bytes()).map_err(|error| match error {
+    publish_new_file(target, text.as_bytes()).map_err(|error| checkpoint_publication_error(target, error))
+}
+
+fn publish_with(target: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> CliResult<()> {
+    crate::arch_paths::publish_new_file_with(target, write)
+        .map_err(|error| checkpoint_publication_error(target, error))
+}
+
+fn checkpoint_publication_error(target: &Path, error: PublicationError) -> String {
+    match error {
         PublicationError::MissingName => "checkpoint output needs a new file name".into(),
         PublicationError::Stage(e) => {
             format!("cannot stage new checkpoint {}: {e}", target.display())
@@ -254,7 +263,7 @@ fn publish(target: &Path, text: &str) -> CliResult<()> {
             "cannot stage new checkpoint {}: could not reserve exclusive temporary storage",
             target.display()
         ),
-    })
+    }
 }
 
 fn context(args: &[String]) -> CliResult<Value> {
