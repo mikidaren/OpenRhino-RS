@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig, normalizePath, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 // Capture the checked-out revision, including GitHub's synthetic PR merge commit.
@@ -36,6 +36,28 @@ function kernelAliases(command: "build" | "serve") {
   };
 }
 
+// Vite combines ordinary HTML module scripts into one deferred application
+// entry. Emit the small kernel bootstrap independently, so its async script
+// can run while React/Three.js are downloading. It claims no CAD document.
+function earlyKernelBootstrapV2():Plugin {
+  const entry=normalizePath(resolve(__dirname,"src/api/earlyKernelBootstrapV2.ts"));
+  let base="/";
+  return {
+    name:"tomo-early-kernel-bootstrap-v2",
+    apply:"build",
+    configResolved(config){base=config.base;},
+    buildStart(){this.emitFile({type:"chunk",id:entry,name:"early-kernel-bootstrap-v2"});},
+    transformIndexHtml:{
+      order:"post",
+      handler(_html,ctx){
+        const chunk=Object.values(ctx.bundle??{}).find(item=>item.type==="chunk"&&item.facadeModuleId===entry);
+        if(!chunk)throw Error("Missing exact browser kernel bootstrap chunk");
+        return [{tag:"script",attrs:{type:"module",async:true,src:base+chunk.fileName},injectTo:"head-prepend"}];
+      },
+    },
+  };
+}
+
 export default defineConfig(({command}) => ({
   // A test/developer loopback capability only, even in an opted-in build environment.
   define: {
@@ -52,7 +74,7 @@ export default defineConfig(({command}) => ({
   base: process.env.VITE_BASE_URL || "/",
   // Worker call sites use type:"module"; preserve lazy worker chunks as ESM.
   worker: { format: "es" },
-  plugins: [react()],
+  plugins: [react(),earlyKernelBootstrapV2()],
   build: {
     chunkSizeWarningLimit: 700,
     rollupOptions: {

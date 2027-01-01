@@ -34,6 +34,7 @@ import { formatMeasurement,type MeasurementUnit } from "../core/measurement";
 import {reportExactBodyMetricV2} from "./exactBodyMetricReportV2";
 import type { CPlaneState } from "../viewport/cplane";
 import { createKernelSessionV2Client } from "../api/kernelSessionV2";
+import {takeEarlyKernelWarmupV2} from "../api/earlyKernelWarmupV2";
 import { createExactAuthoringV2, type ExactAuthoringLeaseV2, type ExactPreviewLeaseV2,type CommittedExactEditV2 } from "./exactAuthoringV2";
 import {
   kernelReadProjectionSupportsDeltaV2, projectKernelReadDeltaV2, projectKernelReadReplyV2, type KernelReadProjectionV2,
@@ -71,7 +72,7 @@ type Owner = {
 
 export function createExactAppSessionV2(
   store: Store, native: boolean,
-  makeClient:()=>Client = () => createKernelSessionV2Client({native}),
+  makeClient:()=>Client = () => (native?undefined:takeEarlyKernelWarmupV2())??createKernelSessionV2Client({native}),
   makeId:()=>string = () => crypto.randomUUID(),
   openingPreview?:import("./nativeDisplayOpenV2").NativeOpeningPreviewV2,
 ) {
