@@ -1,4 +1,5 @@
 import { readStockPanelArchive, stockPanelXml } from "./ghStockPanelArchive";
+import { GH_ARC_GUID, STOCK_ARC_EXPORT, foldStockArcs } from "./ghStockArc";
 import { GH_REMAP_GUID, STOCK_REMAP_EXPORT, foldStockScalarRemaps } from "./ghStockScalarRemap";
 import { readStockStreamArchive, stockStreamXml } from "./ghStockStreamArchive";
 import { readStockTreeArchive, stockTreeXml } from "./ghStockTreeArchive";
@@ -129,6 +130,11 @@ const CURVE_PORTS = new Map<string, StockPorts>([
   }],
 ]);
 
+CURVE_PORTS.set(STOCK_ARC_EXPORT,{
+  inputs:[["plane","Plane","P"],["radius","Radius","R"],["gh_arc_angle","Angle","A"]],
+  outputs:[["curve","Arc","A"],["gh_arc_length","Length","L"]],
+});
+
 const GH_PIPE = { name: "Pipe", nickname: "Pipe", guid: "c277f778-6fdf-4890-8f78-347efb23c406" };
 const PIPE_PORTS: StockPorts = {
   inputs: [["curve", "Curve", "C"], ["radius", "Radius", "R"], ["caps", "Caps", "E"]],
@@ -226,6 +232,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "curve.rectangle": ghComponent("Rectangle", "Rect"),
     "curve.polygon": ghComponent("Polygon", "Poly"),
     "curve.arc": ghComponent("Arc", "Arc"),
+    [STOCK_ARC_EXPORT]: {name:"Arc",nickname:"Arc",guid:GH_ARC_GUID},
     "curve.polyline": ghComponent("PolyLine", "PLine"),
     "solid.box": ghComponent("Box", "Box"),
     "solid.sphere": ghComponent("Sphere", "Sphere"),
@@ -439,6 +446,13 @@ function stockPersistent(value: PinValue | undefined, pointItem: "vector" | "Coo
   if (value?.kind === "Interval" && [value.value.start, value.value.end].every(Number.isFinite)) {
     const {start, end} = value.value;
     item = `<item name="Interval" type_name="gh_interval1d" type_code="60"><A>${numberText(start)}</A><B>${numberText(end)}</B></item>`;
+  } else if (value?.kind === "Plane") {
+    const frame=value.value;
+    const coords=[frame.origin,frame.x_axis,frame.y_axis].flatMap(v=>[v.x,v.y,v.z]);
+    if(!coords.every(Number.isFinite)) return "";
+    const parts=["Ox","Oy","Oz","Xx","Xy","Xz","Yx","Yy","Yz"]
+      .map((axis,i)=>`<${axis}>${numberText(coords[i])}</${axis}>`).join("");
+    item=`<item name="plane" type_name="gh_plane" type_code="72">${parts}</item>`;
   } else if (value?.kind === "Vec3" && Object.values(value.value).every(Number.isFinite)) {
     const { x, y, z } = value.value;
     item = `<item name="${pointItem}" type_name="gh_point3d" type_code="51"><X>${numberText(x)}</X><Y>${numberText(y)}</Y><Z>${numberText(z)}</Z></item>`;
@@ -952,7 +966,7 @@ export function exportBlueprintToGhx(
   const title = documentName || "tomo3d_blueprint";
   const literalStepsKinds = new Map<string, "Int" | "Float">();
   const trig = projectStockTrig(graph);
-  const ranges = foldRangeStepsAdapters(foldStockScalarRemaps(trig.graph));
+  const ranges = foldRangeStepsAdapters(foldStockArcs(foldStockScalarRemaps(trig.graph)));
   const lofts = lowerStockLofts(lowerLiteralStepRanges(lowerLiteralDomains(ranges.graph), literalStepsKinds));
   graph = lofts.graph;
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
