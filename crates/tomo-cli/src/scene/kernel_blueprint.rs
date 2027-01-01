@@ -8,7 +8,7 @@ use tomo_nurbs::brep::v2::session_document::{
     DocumentObjectV2, DocumentOwnerV2,
 };
 
-const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <output-node-id> ...] [--project-out <new.tomo3d|new.tomo3d.json>]";
+const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <node-id>[:<pin-id>] ...] [--set <public-key-or-ID>=<JSON-scalar> ...] [--project-out <new.tomo3d|new.tomo3d.json>]";
 
 fn uuid() -> DocumentIdV2 { DocumentIdV2(Uuid::new_v4().to_string()) }
 
@@ -161,6 +161,7 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     };
     let mut checkpoint = None;
     let mut selected = Vec::new();
+    let mut assignments = Vec::new();
     let mut project = None;
     let mut opts = args[1..].chunks_exact(2);
     for pair in &mut opts {
@@ -168,6 +169,7 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
             "--checkpoint-out" if checkpoint.is_none() => checkpoint = Some(PathBuf::from(&pair[1])),
             "--project-out" if project.is_none() => project = Some(PathBuf::from(&pair[1])),
             "--output" if !selected.contains(&pair[1]) => selected.push(pair[1].clone()),
+            "--set" => assignments.push(pair[1].clone()),
             _ => return Err(format!("invalid bake option {}; {USAGE}", pair[0])),
         }
     }
@@ -176,11 +178,15 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let target = new_output(&path)?;
     let project_target = project.as_deref().map(new_output).transpose()?;
     if project_target.as_ref() == Some(&target) { return Err("project and checkpoint must have distinct files".into()); }
-    let raw_graph: Value = serde_json::from_reader(io::BufReader::new(File::open(input).map_err(|e| e.to_string())?))
-        .map_err(|e| format!("invalid Blueprint graph: {e}"))?;
-    let graph: BlueprintGraph = serde_json::from_value(raw_graph.clone()).map_err(|e| format!("invalid Blueprint graph: {e}"))?;
+    let (raw_graph,graph)=crate::blueprint_parameters_cli::load_authored_graph(input)?;
     let editor_clusters = raw_graph.get("clusters");
     if let Some(clusters) = editor_clusters { validate_editor_clusters(clusters, &graph)?; }
+    let (graph,applied_parameters)=if assignments.is_empty() {
+        (graph,vec![])
+    } else {
+        let applied=crate::blueprint_parameters_cli::apply_public_assignments(&graph,&raw_graph,&assignments)?;
+        (applied.graph,applied.applied)
+    };
     if selected.is_empty() {
         selected = graph.nodes.iter().filter(|n| matches!(n.kind.as_str(), "output.nurbs_brep" | "output.viewport"))
             .map(|n| n.id.clone()).collect();
@@ -194,9 +200,13 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let mut model = Vec::new();
     let mut bindings = Vec::new();
     let evaluator = ExactDocumentEvaluator::new(&graph).map_err(|e| e.to_string())?;
+    let mut direct_outputs=HashSet::new();
     for id in selected {
         let prefix = format!("blueprint:{}", Uuid::new_v4());
-        let output = evaluator.evaluate(&id, &prefix).map_err(|e| e.to_string())?;
+        let output = evaluator.evaluate_selection(&id, &prefix).map_err(|e| e.to_string())?;
+        if output.node==output.source_node&&!direct_outputs.insert((output.source_node.clone(),output.source_port.clone())){
+            return Err(format!("duplicate selected native output {}:{}",output.source_node,output.source_port));
+        }
         let layer_name = if output.layer.trim().is_empty() { "Default".to_owned() } else { output.layer };
         let rgb = [output.color[0], output.color[1], output.color[2], 0];
         let layer = if let Some(layer) = native.layers.iter().find(|l| l.name.eq_ignore_ascii_case(&layer_name)) {
@@ -255,6 +265,9 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
             }
         }
         if let Some(clusters) = editor_clusters { editable["clusters"] = clusters.clone(); }
+        // Preserve authoring metadata losslessly even on ordinary legacy Bake.
+        // Only an explicitly requested public override validates the surface.
+        if let Some(surface)=raw_graph.get("parameterSurface") { editable["parameterSurface"]=surface.clone(); }
         let document = reopened.document_graph().ok_or("native Blueprint graph absent")?;
         let layers:Vec<Value> = document.layers.iter().map(|l|json!({"name":l.name,
             "color":[l.color[0],l.color[1],l.color[2]]})).collect();
@@ -277,6 +290,8 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     if let (Some(path), Some(metadata)) = (project_target, project_metadata) {
         publish_blueprint_project(&path, &text, revision, metadata)?;
     }
-    Ok(json!({"ok":true,"command":"kernel bake-blueprint","source_graph":input,"checkpoint_out":path,
-        "revision":revision,"body_count":body_count,"units":"m","project_out":project,"bindings":bindings}))
+    let mut receipt=json!({"ok":true,"command":"kernel bake-blueprint","source_graph":input,"checkpoint_out":path,
+        "revision":revision,"body_count":body_count,"units":"m","project_out":project,"bindings":bindings});
+    if !applied_parameters.is_empty() {receipt["applied_parameters"]=json!(applied_parameters);}
+    Ok(receipt)
 }

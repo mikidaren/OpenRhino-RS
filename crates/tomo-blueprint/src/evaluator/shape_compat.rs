@@ -42,11 +42,12 @@ pub(crate) fn normalized_node(node: &NodeInstance, old_center_wire: bool) -> Nod
     node
 }
 
+pub(crate) fn is_shape_alias_kind(kind: &str) -> bool {
+    matches!(kind, "solid.paraboloid" | "solid.truncated_pyramid")
+}
+
 fn normalize_params(node: &mut NodeInstance, old_center_wire: bool) {
-    if !matches!(
-        node.kind.as_str(),
-        "solid.paraboloid" | "solid.truncated_pyramid"
-    ) {
+    if !is_shape_alias_kind(&node.kind) {
         return;
     }
     let old_paraboloid = node.kind == "solid.paraboloid"

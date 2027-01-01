@@ -4,6 +4,7 @@
 //! the optional human-readable lint-ifc summary), so the same binary is
 //! pleasant to drive from a shell, a Python script, or an MCP client.
 
+mod blueprint_parameters_cli;
 mod animate;
 mod arch_paths;
 mod boq;
@@ -161,6 +162,8 @@ fn help_text() -> &'static str {
      Usage:\n\
        tomo3d help | --help | -h\n\
        tomo3d catalog [--category <cat>] [--search <query>] [--compact] [--json]\n\
+       tomo3d blueprint describe <graph.json> [--json]\n\
+       tomo3d blueprint validate-parameters <graph.json> [--json]\n\
        tomo3d eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
        tomo3d cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
        tomo3d inspect <path> [--sections z1,z2,...] [--extrude-height h] [--json]\n\
@@ -183,7 +186,7 @@ fn help_text() -> &'static str {
        tomo3d kernel component-session apply <archive> <request.json> <new-archive>\n\
        tomo3d kernel component-session status <archive> | extract <archive> <new-checkpoint>\n\
        tomo3d kernel apply --commands <file> [--checkpoint-in <file>] --checkpoint-out <new-file> [--checkpoint-schema legacy|compact]\n\
-       tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <output-node-id> ...] [--project-out <new.tomo3d|new.tomo3d.json>]\n\
+       tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <node-id>[:<pin-id>] ...] [--set <public-key-or-ID>=<JSON-scalar> ...] [--project-out <new.tomo3d|new.tomo3d.json>]\n\
        tomo3d kernel wall-thickness <plan.json> --checkpoint-in <old.json> --checkpoint-out <new.json>\n\
        tomo3d kernel append-document <target> --source <draft> --expect-revision N --expect-target-sha256 HEX --expect-source-sha256 HEX --checkpoint-out NEW.json [--reuse-definitions UUID[,UUID]] [--checkpoint-schema legacy|compact]\n\
        tomo3d kernel place-asset <manifest.json> --checkpoint-in TARGET.json --expect-revision N --checkpoint-out NEW.json\n\
@@ -270,6 +273,9 @@ fn help_text() -> &'static str {
      `render --param key=value` (repeatable, blueprint .json only) and\n\
      `--view quad|persp` (aliases `4`/`3d` for `--views 4view|perspective`)\n\
      render one parametric blueprint state in a single command; `-o` aliases `--out`.\n\
+     `blueprint describe` lists only authored public parameters with typed storage-unit current values.\n\
+     `blueprint validate-parameters` checks the optional authoring surface, not native geometry.\n\
+     Bake --set overrides are atomic typed JSON scalars in storage units; the source graph is never changed.\n\
      `catalog --compact` returns concise pin listings without defaults;\n\
      `catalog --category Curve` / `--search diagrid` filter case-insensitively\n\
      (category exact, search substring over kind/title/description).\n\
@@ -292,6 +298,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             "text": help_text(),
         })),
         "catalog" => run_catalog(rest),
+        "blueprint" => blueprint_parameters_cli::run(rest),
         "eval" => run_eval(rest),
         "ifc" if matches!(rest.first().map(String::as_str),Some("export-model"))=>exact_cli::run_ifc_export_model(&rest[1..]),
         "ifc" => ifc_import_cli::run(rest),

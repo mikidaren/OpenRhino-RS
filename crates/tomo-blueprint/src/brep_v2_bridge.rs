@@ -1945,6 +1945,17 @@ impl<'g> ExactDocumentEvaluator<'g> {
             prefix,
         )
     }
+    /// Explicit CLI selection can also name a native geometry-producing node
+    /// or one of its declared geometry output pins. Preserve the existing
+    /// sink-only evaluate API and reuse the exact prepared graph resolver.
+    pub fn evaluate_selection(&self, selection: &str, prefix: &str) -> Result<ExactDocumentOutput> {
+        resolve_document_selection(
+            indexed_resolution(self.indexed.fresh_indexed(), self.ambiguous.clone()),
+            selection,
+            prefix,
+        )
+    }
+
 }
 
 fn resolve_document_output(
@@ -1976,14 +1987,62 @@ fn resolve_document_output(
     let opacity = scalar("opacity")?.unwrap_or(1.0);
     let roughness = scalar("roughness")?;
     let metalness = scalar("metalness")?;
-    let body_id = |i| BodyId(format!("{prefix}:{i}"));
-    let bodies = if let Some(matched) = matched_geometry(&mut r, &source_node, &source_port)? {
-        (0..matched.len()).map(|i| matched.body(&mut r, i, body_id(i))).collect::<Result<Vec<_>>>()?
-    } else {
-        vec![resolve_geometry(&mut r, &source_node, &source_port, body_id(0))?]
-    };
-    if bodies.is_empty() { return Err(bad(output_node, "selected exact output is empty")); }
+    let bodies = resolve_document_bodies(&mut r,&source_node,&source_port,prefix,output_node)?;
     Ok(ExactDocumentOutput { node: n.id.clone(), source_node, source_port, name, layer, color, opacity, roughness, metalness, bodies })
+}
+
+fn resolve_document_bodies(r:&mut Resolution<'_>,node:&str,port:&str,prefix:&str,diagnostic:&str)->Result<Vec<BrepBodyV2>> {
+    let body_id = |i| BodyId(format!("{prefix}:{i}"));
+    let bodies = if let Some(matched) = matched_geometry(r,node,port)? {
+        (0..matched.len()).map(|i| matched.body(r,i,body_id(i))).collect::<Result<Vec<_>>>()?
+    } else {
+        vec![resolve_geometry(r,node,port,body_id(0))?]
+    };
+    if bodies.is_empty() { return Err(bad(diagnostic,"selected exact output is empty")); }
+    Ok(bodies)
+}
+
+fn resolve_document_selection(mut r:Resolution<'_>,selection:&str,prefix:&str)->Result<ExactDocumentOutput> {
+    // An exact authored node ID retains precedence, even if it contains a
+    // colon. A suffix is a pin selector only when the full ID is not a node.
+    let (node_id,requested)=if r.engine.nodes.contains_key(selection){
+        (selection,None)
+    }else if let Some((node,port))=selection.rsplit_once(':').filter(|(node,port)|!node.is_empty()&&!port.is_empty()){
+        (node,Some(port))
+    }else{
+        return Err(bad(selection,"missing output node"));
+    };
+    let n=r.engine.node_clone(node_id).ok_or_else(||bad(node_id,"missing output node"))?;
+    if requested.is_none()&&matches!(n.kind.as_str(),"output.nurbs_brep"|"output.viewport"){
+        return resolve_document_output(r,node_id,prefix);
+    }
+    let ports:Vec<String>=r.engine.catalog.get(&n.kind).ok_or_else(||bad(node_id,"missing node catalog entry"))?
+        .outputs.iter().filter(|pin|matches!(pin.pin_type,PinType::Geometry|PinType::Brep|PinType::GeometryList|PinType::BrepList))
+        .map(|pin|pin.id.clone()).collect();
+    let port=if let Some(port)=requested{
+        if !ports.iter().any(|declared|declared==port){
+            return Err(bad(node_id,format!("no declared geometry output pin {port}")));
+        }
+        canonical_bake_port(&mut r,node_id,port)?.to_owned()
+    }else{
+        let mut unique=Vec::new();
+        for port in &ports{
+            let canonical=canonical_bake_port(&mut r,node_id,port)?.to_owned();
+            if !unique.contains(&canonical){unique.push(canonical);}
+        }
+        match unique.as_slice(){
+            [port]=>port.clone(),
+            []=>return Err(bad(node_id,"no declared geometry output pin")),
+            _=>return Err(bad(node_id,format!("multiple geometry output pins ({}); specify node-id:pin-id",unique.join(", ")))),
+        }
+    };
+    let bodies=resolve_document_bodies(&mut r,node_id,&port,prefix,selection)?;
+    // A direct output has no output-node styling. Use the application's
+    // normal Default layer color and the node label/identity, not invented
+    // source materials or an inserted output/sink node.
+    let name=n.label.filter(|label|!label.trim().is_empty()).unwrap_or_else(||node_id.to_owned());
+    Ok(ExactDocumentOutput{node:node_id.to_owned(),source_node:node_id.to_owned(),source_port:port,
+        name,layer:"Default".into(),color:[150,160,175],opacity:1.0,roughness:None,metalness:None,bodies})
 }
 
 fn certified_scalar_brep_alias(kind: &str) -> bool {
