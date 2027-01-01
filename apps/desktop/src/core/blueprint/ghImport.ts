@@ -1,3 +1,4 @@
+import { STOCK_ARC_ARCHIVE_MARKER, STOCK_ARC_MISSING_MARKER, stockArcMissingInputs } from "./ghStockArcArchive";
 import { GH_PANEL_GUID } from "./ghStockPanelArchive";
 import { GH_CIRCLE_PLANE_GUID } from "./ghStockCircle";
 import { GH_ARC_GUID, RAD_TO_ARC_DEG, lowerStockArcs } from "./ghStockArc";
@@ -3372,6 +3373,7 @@ function buildGraphFromRoot(
   let unmappedCount = 0;
   const booleanPanels = new Map<string, { values: boolean[]; consumers: boolean[]; label: string; warning?: number }>();
   const stockPlaneCurveInputs = new Map<string, string[]>();
+  const stockArcImports = new Map<string, { archived: boolean; required: Map<string,number>; missing: string[] }>();
   const stockRemapWires = new Map<string, readonly string[]>();
   const stockPanelSources = new Map<string, {declared:number; missing:string[]}>();
   const numberLiterals = new Map<string, {
@@ -3658,6 +3660,7 @@ function buildGraphFromRoot(
       const value=slot==="plane"?storedPlane:slot==="radius"?storedRadius:arcAngle;
       return !value&&!!ghPersistentData(p.element);
     });
+    const archivedArc = stockArc && obj.lookup.get(STOCK_ARC_ARCHIVE_MARKER.toLowerCase()) === "1";
     const refusal = unknownPlaneCurveInput ? `The stock ${stockArc?"Arc":"Circle"} has an unresolved or branched input; no default curve was substituted`
       : hasRangeDomain && domainWires.length && !liveRange
       ? "The connected Grasshopper Range inputs were kept instead of using the inactive default; the Domain or Steps source is not one supported value"
@@ -3706,6 +3709,15 @@ function buildGraphFromRoot(
     if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
     if (!mapped && (component === GH_GRAFT_TREE || component === GH_PATH_MAPPER))
       params.gh_stock_tree_archive = sv(JSON.stringify(obj.element));
+    if (stockArc) stockArcImports.set(nodeId,{ archived: archivedArc,
+      missing: stockArcMissingInputs(obj.lookup.get(STOCK_ARC_MISSING_MARKER.toLowerCase())),
+      required: new Map(slots.flatMap(slot => {
+        const param=planeCurvePort(slot);
+        const declared=param ? parseFirstNumber(itemLookup(param.items).get("sourcecount"))??0 : 0;
+        const count=Math.max(declared,new Set(planeCurveRows(slot).map(sourceIdentity)).size);
+        return count>0 ? [[slot,count] as const] : [];
+      })),
+    });
     if (planeCurve) {
       params[stockArc?"gh_stock_arc_original":"gh_stock_circle_original"]=sv(JSON.stringify(obj.element));
       if(mapped){
@@ -4063,12 +4075,12 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(sourceNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(sourceNodeId);
+    if ((kind==="curve.arc_plane" || kind===GH_UNMAPPED_KIND) && sourceObj.componentGuid.toLowerCase()===GH_ARC_GUID)
+      return stockArcPort(sourceParam,sourceIndex,"Output");
     if (kind==="math.remap" && sourceObj.componentGuid.toLowerCase()===GH_REMAP_GUID)
       return stockRemapPort(sourceParam,sourceIndex,"Output");
     if (spec) {
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
-      if(kind==="curve.arc_plane"&&sourceObj.componentGuid.toLowerCase()===GH_ARC_GUID)
-        return stockArcPort(sourceParam,sourceIndex,"Output");
       if(kind==="curve.circle_plane"&&sourceObj.componentGuid.toLowerCase()===GH_CIRCLE_PLANE_GUID)
         return (sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) : sourceIndex??0)===0
           ? "curve" : undefined;
@@ -4137,7 +4149,7 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
-    if((kind==="curve.arc_plane"&&targetComponent===GH_ARC_GUID)||
+    if(((kind==="curve.arc_plane"||kind===GH_UNMAPPED_KIND)&&targetComponent===GH_ARC_GUID)||
        (kind==="curve.circle_plane"&&targetComponent===GH_CIRCLE_PLANE_GUID))
       return stockArcPort(targetParam,targetIndex,"Input");
     if (kind==="math.remap" && targetComponent===GH_REMAP_GUID)
@@ -4657,8 +4669,34 @@ function buildGraphFromRoot(
   }
   lowerStockScalarRemaps(nodes,wires,usedNodeIds);
   const livePlaneCurveWires=new Map<string,Wire[]>();
-  for(const w of wires) if(stockPlaneCurveInputs.has(w.to_node)) {
+  for(const w of wires) if(stockPlaneCurveInputs.has(w.to_node)||stockArcImports.has(w.to_node)) {
     const list=livePlaneCurveWires.get(w.to_node)??[]; list.push(w); livePlaneCurveWires.set(w.to_node,list);
+  }
+  for(const [id,arc] of stockArcImports){
+    const node=nodeById.get(id)!;
+    const wires=livePlaneCurveWires.get(id)??[];
+    const counts=new Map<string,number>();
+    for(const w of wires) counts.set(w.to_pin,(counts.get(w.to_pin)??0)+1);
+    const missing = new Set([
+      ...arc.missing.filter(pin => !counts.has(pin)),
+      ...[...arc.required].filter(([pin,count]) => (counts.get(pin)??0)<count).map(([pin])=>pin),
+    ]);
+    if(missing.size) node.params.gh_stock_arc_missing_inputs=sv([...missing].join(","));
+    if(!arc.archived||node.kind!=="curve.arc_plane") continue;
+    // An archived wire is meaningful even when its upstream cannot evaluate.
+    // Do not substitute dormant values, but allow a user to restore a valid graph.
+    const unresolved = missing.size>0 || wires.some(w=>{
+      const sourceKind=kindByNodeId.get(w.from_node)??"";
+      const type=specByKind.get(sourceKind)?.outputs.find(p=>p.id===w.from_pin)?.pin_type;
+      if(w.to_pin==="plane") return type!=="Plane" || sourceKind==="input.plane";
+      if(w.to_pin==="radius") return type!=="Float" && type!=="Int";
+      return type!=="Float" && type!=="Int" && type!=="Interval";
+    });
+    if(unresolved){
+      node.kind=GH_UNMAPPED_KIND; kindByNodeId.set(id,node.kind); mappedCount--; unmappedCount++;
+      warnings.push(`The stock Arc '${id}' keeps its unresolved archive inputs; no default curve was substituted.`);
+      stockPlaneCurveInputs.delete(id);
+    }
   }
   for(const [id,required] of stockPlaneCurveInputs){
     const n=nodeById.get(id)!; const inputs=livePlaneCurveWires.get(id)??[];

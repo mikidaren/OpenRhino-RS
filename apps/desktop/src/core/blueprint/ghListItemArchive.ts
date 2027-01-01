@@ -22,10 +22,11 @@ const field = (node: ArchiveNode) => node.tag.toLowerCase() === "item" && node.a
 const types: Record<string, string> = {
   "1": "gh_bool", "2": "gh_byte", "3": "gh_int32", "4": "gh_int64",
   "5": "gh_single", "6": "gh_double", "7": "gh_decimal", "9": "gh_guid", "10": "gh_string",
-  "31": "gh_drawing_pointf", "35": "gh_drawing_rectanglef", "36": "gh_drawing_color", "51": "gh_point3d", "60": "gh_interval1d",
+  "31": "gh_drawing_pointf", "35": "gh_drawing_rectanglef", "36": "gh_drawing_color", "51": "gh_point3d", "60": "gh_interval1d", "72": "gh_plane",
 };
 const structured: Record<string, readonly string[]> = {
   "31": ["X", "Y"], "35": ["X", "Y", "W", "H"], "51": ["X", "Y", "Z"], "60": ["A", "B"],
+  "72": ["Ox", "Oy", "Oz", "Xx", "Xy", "Xz", "Yx", "Yy", "Yz"],
 };
 const numberedItem = (name: string, type: string, text: string, index?: number): ArchiveNode =>
   ({ tag: "item", attrs: { name, type, ...(index === undefined ? {} : { index: String(index) }) }, text, children: [] });

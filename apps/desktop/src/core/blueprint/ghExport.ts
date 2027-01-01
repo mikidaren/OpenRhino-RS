@@ -1,3 +1,4 @@
+import { readStockArcArchive, stockArcArchiveXml, stockArcMissingInputs } from "./ghStockArcArchive";
 import { readStockPanelArchive, stockPanelXml } from "./ghStockPanelArchive";
 import { GH_CIRCLE_PLANE_GUID, STOCK_CIRCLE_EXPORT, projectStockCircles } from "./ghStockCircle";
 import { GH_ARC_GUID, STOCK_ARC_EXPORT, foldStockArcs } from "./ghStockArc";
@@ -993,6 +994,9 @@ export function exportBlueprintToGhx(
   const treePortGuid = (node: string, port: string) => deterministicGuid(`stock-tree:${node}:${port}`);
   const panelArchives = new Map(graph.nodes.filter(node=>node.kind==="gh.unmapped")
     .map(node=>[node.id,readStockPanelArchive(node.params.gh_stock_panel_archive)]));
+  const arcArchives = new Map(graph.nodes.filter(node=>node.kind==="gh.unmapped")
+    .map(node=>[node.id,readStockArcArchive(node.params.gh_stock_arc_original)]));
+  const arcPortGuid = (node: string, pin: string, dir: "in" | "out") => deterministicGuid(`stock-arc:${node}:${dir}:${pin}`);
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
@@ -1001,6 +1005,8 @@ export function exportBlueprintToGhx(
     const tree = treeArchives.get(wire.from_node);
     if (tree?.standalone) return deterministicGuid(`node:${wire.from_node}`);
     if (tree?.outputGuid) return treePortGuid(wire.from_node, tree.outputGuid);
+    if (arcArchives.get(wire.from_node) && ["curve", "gh_arc_length"].includes(wire.from_pin))
+      return arcPortGuid(wire.from_node, wire.from_pin, "out");
     if(panelArchives.get(wire.from_node)) return deterministicGuid(`node:${wire.from_node}`);
     if (source && readListItemParameterData(source.params.gh_list_item_parameter_data))
       return listItemPortGuid(wire.from_node, wire.from_pin);
@@ -1022,6 +1028,14 @@ export function exportBlueprintToGhx(
     if (stream) return stockStreamXml(stream, index, deterministicGuid(`node:${node.id}`), node.position,
       original => streamPortGuid(node.id, original),
       pin => graph.wires.filter(wire => wire.to_node === node.id && wire.to_pin === pin).map(sourceGuid));
+    const arc = arcArchives.get(node.id);
+    if (arc) {
+      const missing = node.params.gh_stock_arc_missing_inputs;
+      return stockArcArchiveXml(arc, index, deterministicGuid(`node:${node.id}`), node.position,
+        (pin, dir) => arcPortGuid(node.id, pin, dir),
+        pin => graph.wires.filter(wire => wire.to_node === node.id && wire.to_pin === pin).map(sourceGuid),
+        stockArcMissingInputs(missing?.kind === "String" ? missing.value : undefined));
+    }
     const panel = panelArchives.get(node.id);
     return panel ? stockPanelXml(panel, index, deterministicGuid(`node:${node.id}`), node.params.user_text,
       graph.wires.filter(wire => wire.to_node === node.id).map(sourceGuid),
