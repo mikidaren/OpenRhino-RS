@@ -1,3 +1,4 @@
+import { GH_NEGATIVE_GUID, MISSING_NEGATIVE_INPUT, isNegativeScalar, negativeSourceState, stockNegativePin } from "./ghStockNegative";
 import { GH_GRAPH_MAPPER_GUID } from "./ghStockGraphMapperArchive";
 import { STOCK_ARC_ARCHIVE_MARKER, STOCK_ARC_MISSING_MARKER, stockArcMissingInputs } from "./ghStockArcArchive";
 import { GH_PANEL_GUID } from "./ghStockPanelArchive";
@@ -3375,6 +3376,8 @@ function buildGraphFromRoot(
   let unmappedCount = 0;
   const booleanPanels = new Map<string, { values: boolean[]; consumers: boolean[]; label: string; warning?: number }>();
   const stockPlaneCurveInputs = new Map<string, string[]>();
+  const authoredScalarSliders = new Set<string>();
+  const stockNegative = new Map<string, { complete: boolean; missing: boolean; count: number; literal?: PinValue }>();
   const stockArcImports = new Map<string, { archived: boolean; required: Map<string,number>; missing: string[] }>();
   const stockRemapWires = new Map<string, readonly string[]>();
   const stockPanelSources = new Map<string, {declared:number; missing:string[]}>();
@@ -3663,7 +3666,9 @@ function buildGraphFromRoot(
       return !value&&!!ghPersistentData(p.element);
     });
     const archivedArc = stockArc && obj.lookup.get(STOCK_ARC_ARCHIVE_MARKER.toLowerCase()) === "1";
-    const refusal = unknownPlaneCurveInput ? `The stock ${stockArc?"Arc":"Circle"} has an unresolved or branched input; no default curve was substituted`
+    const negative = component === GH_NEGATIVE_GUID;
+    const refusal = negative ? "Negative is preserved until its scalar source is resolved"
+      : unknownPlaneCurveInput ? `The stock ${stockArc?"Arc":"Circle"} has an unresolved or branched input; no default curve was substituted`
       : hasRangeDomain && domainWires.length && !liveRange
       ? "The connected Grasshopper Range inputs were kept instead of using the inactive default; the Domain or Steps source is not one supported value"
       : component === GH_CONSTRUCT_DOMAIN_GUID && !domainConstructs.has(obj)
@@ -3708,6 +3713,31 @@ function buildGraphFromRoot(
     const params: Record<string, PinValue> = mapped
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
+    if (negative) {
+      const { inputs, outputs } = pinListsFor(obj);
+      const input = inputs[0], output = outputs[0];
+      const rows = incoming.get(obj) ?? [];
+      const count = new Set(rows.map(sourceIdentity)).size;
+      const lookup = input && itemLookup(input.items);
+      const declared = lookup ? parseFirstNumber(lookup.get("sourcecount")) ?? 0 : 0;
+      const gap = declared > count || (rows.length > 0 && !rows.every(w => knownSources.has(cleanGuid(w.sourceGuid).toLowerCase())));
+      const savedMissing = obj.lookup.get(MISSING_NEGATIVE_INPUT.toLowerCase());
+      const currentSources = (input ? expressionEmbeddedSources(input) : []).map(w => w.sourceGuid.toLowerCase()).sort();
+      const missing = gap || savedMissing === JSON.stringify(currentSources);
+      const persistent = input && ghPersistentData(input.element);
+      const leaves = persistent && ghFlatLeaves(persistent);
+      const datum = leaves?.length === 1 ? leaves[0] : undefined;
+      const code = datum && getAttrCI(datum, ["type_code", "type"]);
+      const value = datum && !datum.children.length && ghArchiveLabel(datum) === "number"
+        ? ghSingleNumber(textContent(datum)) : undefined;
+      const literal = value === undefined ? undefined : code === "6" || code === "5" ? fv(value) :
+        (code === "3" || code === "4") && Number.isSafeInteger(value) ? iv(value) : undefined;
+      const complete = !!input && !!output && inputs.length === 1 && outputs.length === 1 &&
+        [input, output].every(p => !hasGhTreeModifiers(p.items)) &&
+        (!persistent || isNegativeScalar(literal));
+      stockNegative.set(nodeId, { complete, missing, count, literal });
+      params.gh_stock_negative_original = sv(JSON.stringify(obj.element));
+    }
     if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
     if (component === GH_GRAPH_MAPPER_GUID)
       params.gh_stock_graph_mapper_archive = sv(JSON.stringify(obj.element));
@@ -3979,6 +4009,10 @@ function buildGraphFromRoot(
     }
     let label: string | null;
     if (kind === "input.float_slider" || kind === "input.int_slider") {
+      const output = pinListsFor(obj).outputs[0];
+      const stored = ghSingleNumber(getItemOrParam(obj, ["Value", "Current", "Amount"]) ?? "");
+      if (isNegativeScalar(params.value) && stored === params.value.value && (!output || !hasGhTreeModifiers(output.items)))
+        authoredScalarSliders.add(nodeId);
       label = sliderLabel(obj);
     } else if (panelDomain) {
       label = obj.nickName.trim() || readableGhLabel(obj);
@@ -3998,7 +4032,7 @@ function buildGraphFromRoot(
       if (literal) literal.warning = warnings.length;
       const boolPanel = booleanPanels.get(nodeId);
       if (boolPanel) boolPanel.warning = warnings.length;
-      warnings.push(
+      if (!negative) warnings.push(
         `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`,
       );
     } else {
@@ -4030,7 +4064,8 @@ function buildGraphFromRoot(
       const stockOutputs: Record<string, string> = {};
       const stockStream = isStockStreamGuid(component);
       lists.inputs.forEach((p, i) => {
-        const pinId = component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "in") : uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
+        const pinId = negative ? stockNegativePin(ghIndexedParam(p) ?? i, false)
+          : component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "in") : uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
         inputs.set(pinId, pinId);
         if (stockStream) stockInputs[p.guid] = pinId;
       });
@@ -4043,7 +4078,8 @@ function buildGraphFromRoot(
       }
       if (liveCurve && !lists.outputs.length) outputs.set("curve", "curve");
       lists.outputs.forEach((p, i) => {
-        const pinId = component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "out") : uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
+        const pinId = negative ? stockNegativePin(ghIndexedParam(p) ?? i, true)
+          : component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "out") : uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
         outputs.set(pinId, pinId);
         if (stockStream) stockOutputs[pinId] = p.guid;
       });
@@ -4079,6 +4115,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(sourceNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(sourceNodeId);
+    if (sourceObj.componentGuid.toLowerCase() === GH_NEGATIVE_GUID)
+      return stockNegativePin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0, true);
     if ((kind==="curve.arc_plane" || kind===GH_UNMAPPED_KIND) && sourceObj.componentGuid.toLowerCase()===GH_ARC_GUID)
       return stockArcPort(sourceParam,sourceIndex,"Output");
     if (kind==="math.remap" && sourceObj.componentGuid.toLowerCase()===GH_REMAP_GUID)
@@ -4153,6 +4191,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
+    if (targetComponent === GH_NEGATIVE_GUID)
+      return stockNegativePin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0, false);
     if(((kind==="curve.arc_plane"||kind===GH_UNMAPPED_KIND)&&targetComponent===GH_ARC_GUID)||
        (kind==="curve.circle_plane"&&targetComponent===GH_CIRCLE_PLANE_GUID))
       return stockArcPort(targetParam,targetIndex,"Input");
@@ -4309,8 +4349,10 @@ function buildGraphFromRoot(
       ? resolveTargetPin(targetNodeId, exprTarget ?? targetParam, candidate.targetIndex, targetComponent) : undefined;
     const authoredParam = targetParam ?? (targetNodeId && candidate.targetIndex !== undefined
       ? pinListsByNodeId.get(targetNodeId)?.inputs[candidate.targetIndex] : undefined);
+    const negativeTarget = targetNodeId ? stockNegative.get(targetNodeId) : undefined;
     const consumerType = toPin && (literal || hasPanelLiterals)
-      ? ghNumberConsumerType(toSpec, targetComponent, authoredParam, toPin) : undefined;
+      ? negativeTarget?.complete && !negativeTarget.missing && negativeTarget.count === 1 && toPin === "a"
+        ? "Float" : ghNumberConsumerType(toSpec, targetComponent, authoredParam, toPin) : undefined;
     if (hasPanelLiterals && targetNodeId && toPin && (consumerType === "Float" || consumerType === "SeriesCount" || consumerType === "ReverseNumbers")) {
       // A missing or incompatible source still occupies this authored socket.
       // Normalize duplicate archive/embedded descriptions of the same edge.
@@ -4614,6 +4656,48 @@ function buildGraphFromRoot(
       warnings.push(`Preserved Grasshopper Number List wire ${wire.from_node}.values -> ${wire.to_node}.${wire.to_pin}: this ${pin.pin_type} input cannot consume the authored list.`);
     }
   }
+
+  // A Float declaration alone does not prove that an arbitrary GH producer
+  // is scalar (several native nodes also accept vectorized input). Start at
+  // actual scalar literal/slider outputs, then follow stock Negative chains.
+  const negativeWires = new Map<string, Wire[]>();
+  for (const w of wires) if (stockNegative.has(w.to_node)) {
+    const rows = negativeWires.get(w.to_node) ?? [];
+    rows.push(w); negativeWires.set(w.to_node, rows);
+  }
+  const scalarSources = new Set([...authoredScalarSliders, ...nodes.filter(n =>
+    /^input\.(float|int)_literal$/.test(n.kind) && isNegativeScalar(n.params.value)).map(n => n.id)]);
+  const followers = new Map<string, string[]>();
+  const ready: string[] = [];
+  const lowered = new Set<string>();
+  if (specByKind.has("math.mul")) for (const [id, plan] of stockNegative) {
+    const node = nodeById.get(id)!;
+    const inputs = negativeWires.get(id) ?? [];
+    const wire = inputs[0];
+    if (plan.missing || inputs.length < plan.count) node.params.gh_stock_negative_missing = sv(negativeSourceState(inputs));
+    if (!plan.complete || node.params.gh_stock_negative_missing || inputs.length > 1) continue;
+    if (!wire ? isNegativeScalar(plan.literal) : wire.to_pin === "a" && wire.from_pin === "value" && scalarSources.has(wire.from_node)) {
+      ready.push(id);
+    } else if (wire?.to_pin === "a" && wire.from_pin === "result" && stockNegative.has(wire.from_node)) {
+      const list = followers.get(wire.from_node) ?? [];
+      list.push(id); followers.set(wire.from_node, list);
+    }
+  }
+  for (const id of ready) {
+    const node = nodeById.get(id)!;
+    const { literal } = stockNegative.get(id)!;
+    node.params = { gh_stock_negative_original: node.params.gh_stock_negative_original, b: fv(-1) };
+    if (literal) {
+      node.params.a = literal;
+      node.params.gh_stock_negative_literal = literal;
+    }
+    node.kind = "math.mul"; kindByNodeId.set(id, node.kind);
+    mappedCount++; unmappedCount--;
+    lowered.add(id);
+    for (const follower of followers.get(id) ?? []) ready.push(follower);
+  }
+  for (const id of stockNegative.keys()) if (!lowered.has(id))
+    warnings.push(`Preserved Grasshopper Negative '${id}': its original socket does not resolve to one supported scalar.`);
 
   // Convert only the consuming Angle wire. The native Remap extrapolates
   // linearly, retaining order, repeated values and empty lists.
