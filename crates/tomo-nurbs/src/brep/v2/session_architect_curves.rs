@@ -406,6 +406,10 @@ impl KernelSessionV2 {
             let curve = source(self, &id)?;
             let out = match fillet {
                 Some((chart, radius)) => round(curve, chart, radius)?,
+                // A closed source is already the requested result. Leave its
+                // geometry and document row untouched; preserve input ordinals.
+                None if matches!(curve, Curve3D::Circle { .. } | Curve3D::Ellipse { .. })
+                    || matches!(curve, Curve3D::NurbsCurve { curve } if curve.closed) => continue,
                 None => close(curve)?,
             };
             parts.push((
@@ -416,6 +420,9 @@ impl KernelSessionV2 {
                 }],
                 vec![],
             ));
+        }
+        if parts.is_empty() {
+            return Ok(None);
         }
         self.finish_replacement_parts(parts)
     }
