@@ -1,3 +1,4 @@
+import { readStockDeconstructPoint, stockDeconstructPointXml, deconstructPointSourceState } from "./ghStockDeconstructPoint";
 import { readStockPointArchive, stockPointArchiveXml, stockPointCoordinate, stockPointSourceState } from "./ghStockPointArchive";
 import { stockNegativeExport, stockNegativeXml } from "./ghStockNegative";
 import { readStockGraphMapperArchive, stockGraphMapperXml } from "./ghStockGraphMapperArchive";
@@ -1013,6 +1014,28 @@ export function exportBlueprintToGhx(
     const edited = node.kind === "input.vec3" && !inputs.length ? stockPointCoordinate(node.params) : undefined;
     return edited || node.kind === "gh.unmapped" ? [[node.id, {archive, inputs, edited}] as const] : [];
   }));
+  const deconstructInputs = new Map<string, Wire[]>(), deconstructOutputs = new Map<string, Wire[]>();
+  for (const w of graph.wires) {
+    if (nodeById.get(w.from_node)?.params.gh_stock_deconstruct_point_original) {
+      const list = deconstructOutputs.get(w.from_node) ?? []; list.push(w); deconstructOutputs.set(w.from_node,list);
+    }
+    if (nodeById.get(w.to_node)?.params.gh_stock_deconstruct_point_original) {
+      const list = deconstructInputs.get(w.to_node) ?? []; list.push(w); deconstructInputs.set(w.to_node,list);
+    }
+  }
+  const deconstructs = new Map(graph.nodes.flatMap(n => {
+    const archive = readStockDeconstructPoint(n.params.gh_stock_deconstruct_point_original);
+    if (!archive) return [];
+    const inputs = deconstructInputs.get(n.id) ?? [], outputs = deconstructOutputs.get(n.id) ?? [];
+    if (n.kind === "gh.unmapped") return [[n.id,{archive,inputs,edited:undefined}] as const];
+    const value = n.params.vec;
+    const edited = value?.kind === "Vec3" && [value.value.x,value.value.y,value.value.z].every(Number.isFinite) ? value.value : undefined;
+    if (n.kind !== "math.break_vec3" || inputs.some(w=>w.to_pin!=="vec") || outputs.some(w=>!["x","y","z"].includes(w.from_pin)) ||
+        (value !== undefined && !edited)) return [];
+    return [[n.id,{archive,inputs,edited}] as const];
+  }));
+  const deconstructGuid = (id:string, pin:string, direction:"in"|"out") =>
+    deterministicGuid(`stock-deconstruct-point:${id}:${direction}:${pin}`);
   const negativeInputs = new Map<string, Wire[]>(), negativeOutputs = new Map<string, Wire[]>();
   for (const wire of graph.wires) {
     const source = nodeById.get(wire.from_node), target = nodeById.get(wire.to_node);
@@ -1030,6 +1053,7 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
+    if (deconstructs.has(wire.from_node)) return deconstructGuid(wire.from_node,wire.from_pin,"out");
     if (stockPoints.has(wire.from_node) && wire.from_pin === "vec") return deterministicGuid(`node:${wire.from_node}`);
     if (negatives.get(wire.from_node)) return negativeGuid(wire.from_node, wire.from_pin, true);
     if (port) return streamPortGuid(wire.from_node, port);
@@ -1053,6 +1077,14 @@ export function exportBlueprintToGhx(
     return paramGuid(wire.id, "out");
   };
   const nodeChunks = graph.nodes.map((node, index) => {
+    const deconstruct = deconstructs.get(node.id);
+    if (deconstruct) {
+      const missing = node.params.gh_stock_deconstruct_point_missing;
+      return stockDeconstructPointXml(deconstruct.archive,index,deterministicGuid(`node:${node.id}`),node.position,
+        (pin,direction)=>deconstructGuid(node.id,pin,direction),
+        pin=>deconstruct.inputs.filter(w=>w.to_pin===pin).map(sourceGuid),
+        missing?.kind==="String" && missing.value===deconstructPointSourceState(deconstruct.inputs),deconstruct.edited);
+    }
     const stockPoint = stockPoints.get(node.id);
     if (stockPoint) {
       const inputs = stockPoint.inputs.filter(w => w.to_pin === "vec");
