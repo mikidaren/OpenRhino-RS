@@ -3,6 +3,7 @@ import type { LegacyCommandSnapshot } from "./commandOwnership";
 import { saveNamedCPlanes } from "../../appHelpers";
 import { planarMeshNormal } from "../../../viewport/gumball";
 import { WORLD_FRONT_CPLANE,WORLD_RIGHT_CPLANE,WORLD_TOP_CPLANE,cplaneFromNormal,cplaneFromPoints,type CPlaneState } from "../../../viewport/cplane";
+import { parseModelLength, type MeasurementUnit } from "../../../core/measurement";
 import { computeMeshStats } from "../../../api/bridge";
 import { runExactWorldFront } from "../../rhino/exactWorldFront";
 import { findOptString,fmtVec } from "../../sceneHelpers";
@@ -42,13 +43,35 @@ export interface ConstructionPlanesInput {
   setCPlaneLive: (next: CPlaneState, label: string) => void;
 }
 
+function pointOption(
+  parsed: ParsedCommand, options: Record<string, string>, aliases: string[], fallback: Pt,
+  units: MeasurementUnit,
+): Pt | undefined {
+  if (!parsed.hasExplicitArgs) return fallback;
+  // Look only at supplied keys so a catalog default cannot mask an alias.
+  const explicit = parsed.explicitOptions;
+  const supplied = explicit
+    ? Object.fromEntries(Object.entries(options).filter(([key]) => explicit.has(key)))
+    : options;
+  const raw = findOptString(supplied, aliases);
+  if (raw === undefined) return fallback;
+  const coordinates = raw.split(",");
+  const x = parseModelLength(coordinates[0], units);
+  if (x === null) return;
+  if (coordinates.length === 1) return [x, fallback[1], fallback[2]];
+  if (coordinates.length > 3) return;
+  const y = parseModelLength(coordinates[1], units);
+  const z = coordinates.length === 2 ? fallback[2] : parseModelLength(coordinates[2], units);
+  if (y !== null && z !== null) return [x, y, z];
+}
+
 export function routeConstructionPlanes(ports: ConstructionPlanesPorts, input: ConstructionPlanesInput): CommandRouteResult {
   const {
     setCplane, setNamedCplanes, documentStore, rhinoOptionsRef, exactRegistry, aidsRef,
     pendingExplicitEdits, cplaneRef, cplaneStackRef, namedCplanesRef, historyLinksRef, log,
     pushHistory, allMeshesNow, resolveSelected, exactEditSubmitting, exactPreviewCancel, toggleAid,
   } = ports;
-  const { parsed, name, options, vec, setCPlaneLive } = input;
+  const { parsed, name, options, setCPlaneLive } = input;
   if (name === "CPlaneWorldTop") {
     setCPlaneLive({ ...WORLD_TOP_CPLANE }, "World Top");
     return;
@@ -72,9 +95,14 @@ export function routeConstructionPlanes(ports: ConstructionPlanesPorts, input: C
     return;
   }
   if (name === "CPlane3Pt") {
-    const origin = vec(["Origin", "Point", "Center", "Base"], [0, 0, 0]);
-    const xPoint = vec(["XPoint", "PointX", "XAxis", "Point1"], [1, 0, 0]);
-    const yPoint = vec(["YPoint", "PointY", "YAxis", "Point2"], [0, 1, 0]);
+    const units = rhinoOptionsRef.current.units;
+    const origin = pointOption(parsed, options, ["Origin", "Point", "Center", "Base"], [0, 0, 0], units);
+    const xPoint = pointOption(parsed, options, ["XPoint", "PointX", "XAxis", "Point1"], [1, 0, 0], units);
+    const yPoint = pointOption(parsed, options, ["YPoint", "PointY", "YAxis", "Point2"], [0, 1, 0], units);
+    if (!origin || !xPoint || !yPoint) {
+      log("error", "CPlane3Pt: enter three points with valid coordinates.");
+      return;
+    }
     const next = cplaneFromPoints(origin, xPoint, yPoint);
     if (!next) {
       log("error", "CPlane3Pt: points are collinear — pick three non-collinear points.");
@@ -84,7 +112,11 @@ export function routeConstructionPlanes(ports: ConstructionPlanesPorts, input: C
     return;
   }
   if (name === "CPlaneOrigin") {
-    const point = vec(["Point", "Origin", "Center"], [0, 0, 0]);
+    const point = pointOption(parsed, options, ["Point", "Origin", "Center"], [0, 0, 0], rhinoOptionsRef.current.units);
+    if (!point) {
+      log("error", "CPlaneOrigin: enter a point with valid coordinates.");
+      return;
+    }
     setCPlaneLive({ ...cplaneRef.current, origin: point }, `origin ${fmtVec(point)}`);
     return;
   }
