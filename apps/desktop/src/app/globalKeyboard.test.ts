@@ -422,3 +422,27 @@ describe("Rhino-only keyboard ownership",()=>{
     f.stop();
   });
 });
+
+describe("Blueprint-local graph clipboard ownership",()=>{
+  it.each(["rhino","sketchup"] as const)("routes copy/paste from the actual %s graph pane without CAD clipboard calls", profile=>{
+    const f=fixture(); f.ports.viewportProfile.mockReturnValue(profile);
+    const graphNode=new NodeTarget();graphNode.parent=f.pane;f.doc.activeElement=graphNode;
+    const copy=vi.fn(),paste=vi.fn();
+    f.pane.addEventListener("tomo3d:blueprint-copy",copy);f.pane.addEventListener("tomo3d:blueprint-paste",paste);
+    expect(f.key("c",graphNode,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(f.key("v",graphNode,{ctrlKey:true}).defaultPrevented).toBe(true);
+    expect(copy).toHaveBeenCalledOnce();expect(paste).toHaveBeenCalledOnce();
+    f.key("v",graphNode,{ctrlKey:true,repeat:true});
+    expect(paste).toHaveBeenCalledOnce();
+    expect(f.a.copySelection).not.toHaveBeenCalled();expect(f.a.pasteClipboard).not.toHaveBeenCalled();f.stop();
+  });
+  it("retains Blueprint pointer ownership without hijacking typed text or a later model pointer",()=>{
+    const f=fixture(),graphNode=new NodeTarget();graphNode.parent=f.pane;
+    const copy=vi.fn();f.pane.addEventListener("tomo3d:blueprint-copy",copy);
+    f.emit(f.doc,"pointerdown",graphNode);
+    expect(f.key("c",f.input,{ctrlKey:true}).defaultPrevented).toBe(true);expect(copy).toHaveBeenCalledOnce();
+    f.input.value="text";expect(f.key("c",f.input,{ctrlKey:true}).defaultPrevented).toBe(false);expect(copy).toHaveBeenCalledOnce();
+    f.emit(f.doc,"pointerdown",f.canvas);f.doc.activeElement=f.canvas;
+    f.key("c",f.canvas,{ctrlKey:true});expect(f.a.copySelection).toHaveBeenCalledOnce();expect(copy).toHaveBeenCalledOnce();f.stop();
+  });
+});

@@ -1,6 +1,7 @@
 import {rhinoCameraKey} from "./rhinoCameraKeyBindings";
 import type {ViewportCameraActionPort} from "../viewport/viewportCameraActions";
 import type { InteractiveSessionState } from "../types/blueprint";
+import { BLUEPRINT_COPY_EVENT, BLUEPRINT_PASTE_EVENT, type BlueprintClipboardEvent } from "../core/blueprint/clipboardEvents";
 import { commandPhysicalText,isCommandImeKey,isEmptyCommandDraft } from "../rhino/commandPhysicalKeys";
 import { isSketchViewportTool,sketchKey } from "../viewport/sketchKeys";
 import type { InteractionProfile } from "../viewport/interactionProfile";
@@ -239,9 +240,11 @@ export function bindGlobalKeyboard(
         if (pane && layoutModeRef.current !== "viewport" &&
             (pane.contains(keyTarget) || (neutral && pane.contains(active)) || ownsRetainedFocus)) {
           e.preventDefault();
-          if (!e.repeat) log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-            ? "蓝图暂不支持复制粘贴节点。可用「复制此节点」复制单个节点，不带连线。"
-            : "Blueprint copy and paste aren’t available yet. “Duplicate this node” copies one node without wires.");
+          if (!e.repeat && !e.shiftKey && !e.altKey) {
+            const command = new Event(letter === "C" ? BLUEPRINT_COPY_EVENT : BLUEPRINT_PASTE_EVENT) as BlueprintClipboardEvent;
+            pane.dispatchEvent(command);
+            if (command.message) log("info", command.message);
+          }
           return;
         }
       }

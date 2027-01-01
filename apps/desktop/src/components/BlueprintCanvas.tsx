@@ -20,6 +20,8 @@ import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
 import { duplicateBlueprintSelection } from "../core/blueprint/duplicateBlueprintSelection";
+import { copyBlueprintFragment, duplicateBlueprintFragment, pasteBlueprintFragment, type BlueprintGraphFragment } from "../core/blueprint/blueprintGraphFragment";
+import { BLUEPRINT_COPY_EVENT, BLUEPRINT_PASTE_EVENT, type BlueprintClipboardEvent } from "../core/blueprint/clipboardEvents";
 import { serializeStandaloneBlueprint } from "../core/blueprint/standaloneBlueprintFile";
 const graphSessionIds = new WeakMap<object, number>();
 let nextGraphSessionId = 1;
@@ -1224,6 +1226,10 @@ interface MenuState {
 /* Component                                                           */
 /* ------------------------------------------------------------------ */
 
+// One application-page clipboard, independent from CAD and the operating system.
+// The session token distinguishes the original document's live external references.
+let blueprintClipboard: {fragment: BlueprintGraphFragment; session: object | null; pasteCount: number} | null = null;
+
 export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const {
     graph,
@@ -1568,15 +1574,69 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     (nodeId?: string) => {
       const g = graphRef.current;
       const selection = nodeId ? [nodeId] : effectiveSelectedIds();
-      const { graph: next, copies } = duplicateBlueprintSelection(g, selection, uid);
+      const { graph: next, copies, groups, omittedReferences } = duplicateBlueprintFragment(g, commentGroupsRef.current, selection, uid);
       const copiedIds = [...copies.values()];
       const primary = copies.get(nodeId ?? selectedNodeIdRef.current ?? "") ?? copiedIds[copiedIds.length - 1];
       if (!primary) return;
-      commitGraphEdit(g, next);
+      commitGraphEdit(g, next, groups);
       setSelected(primary, copiedIds);
+      if (omittedReferences) setGhImportNote(language === "zh-CN"
+        ? `已忽略 ${omittedReferences} 个失效的外部拓扑引用。`
+        : `Omitted ${omittedReferences} unavailable external topology reference(s).`);
     },
-    [commitGraphEdit, effectiveSelectedIds, setSelected],
+    [commitGraphEdit, effectiveSelectedIds, setSelected, language],
   );
+
+  const runBlueprintClipboard = useCallback((action: "copy" | "paste"): string => {
+    const zh = language === "zh-CN";
+    if (!ownsHistory()) return zh ? "蓝图正在切换工程。" : "The Blueprint document is changing.";
+    const current = graphRef.current;
+    const session = documentDomain ?? rootRef.current;
+    if (action === "copy") {
+      const fragment = copyBlueprintFragment(current, commentGroupsRef.current, effectiveSelectedIds());
+      if (!fragment.nodes.length) return zh ? "请选择要复制的蓝图节点。" : "Select Blueprint nodes to copy.";
+      blueprintClipboard = {fragment, session, pasteCount: 0};
+      return zh ? `已复制 ${fragment.nodes.length} 个蓝图节点。` : `Copied ${fragment.nodes.length} Blueprint node(s).`;
+    }
+    const clipboard = blueprintClipboard;
+    if (!clipboard) return zh ? "蓝图剪贴板为空。" : "The Blueprint clipboard is empty.";
+    const fragment = clipboard.fragment;
+    const rect = containerRef.current?.getBoundingClientRect();
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const node of fragment.nodes) {
+      minX = Math.min(minX, node.position[0]); maxX = Math.max(maxX, node.position[0]);
+      minY = Math.min(minY, node.position[1]); maxY = Math.max(maxY, node.position[1]);
+    }
+    const nudge = 28 * (clipboard.pasteCount + 1);
+    const offset: [number, number] = rect?.width && rect.height
+      ? [(rect.width / 2 - panRef.current.x) / zoomRef.current - (minX + maxX) / 2 + nudge,
+         (rect.height / 2 - panRef.current.y) / zoomRef.current - (minY + maxY) / 2 + nudge]
+      : [nudge, nudge];
+    const pasted = pasteBlueprintFragment(current, commentGroupsRef.current, fragment, uid, offset,
+      session !== null && clipboard.session === session);
+    const ids = [...pasted.copies.values()];
+    if (!ids.length) return zh ? "蓝图剪贴板为空。" : "The Blueprint clipboard is empty.";
+    clipboard.pasteCount++;
+    commitGraphEdit(current, pasted.graph, pasted.groups);
+    setSelected(ids[ids.length - 1], ids);
+    const suffix = pasted.omittedReferences
+      ? zh ? ` 已忽略 ${pasted.omittedReferences} 个外部拓扑引用。` : ` Omitted ${pasted.omittedReferences} external topology reference(s).`
+      : "";
+    return (zh ? `已粘贴 ${ids.length} 个蓝图节点。` : `Pasted ${ids.length} Blueprint node(s).`) + suffix;
+  }, [ownsHistory, language, documentDomain, effectiveSelectedIds, commitGraphEdit, setSelected]);
+
+  useEffect(() => {
+    const host = rootRef.current?.closest(".pane--blueprint");
+    if (!host) return;
+    const onCopy = (event: Event) => { (event as BlueprintClipboardEvent).message = runBlueprintClipboard("copy"); };
+    const onPaste = (event: Event) => { (event as BlueprintClipboardEvent).message = runBlueprintClipboard("paste"); };
+    host.addEventListener(BLUEPRINT_COPY_EVENT, onCopy);
+    host.addEventListener(BLUEPRINT_PASTE_EVENT, onPaste);
+    return () => {
+      host.removeEventListener(BLUEPRINT_COPY_EVENT, onCopy);
+      host.removeEventListener(BLUEPRINT_PASTE_EVENT, onPaste);
+    };
+  }, [runBlueprintClipboard]);
 
   /** Q-14B: wrap the effective selection in a UE comment-box frame. */
   const wrapSelectedInCommentGroup = useCallback((): BlueprintCommentGroup | null => {
@@ -2181,7 +2241,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       /* Undo / redo / duplicate / comment group — never hijack typing. */
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !isEditableTarget(e) && (!rhino || !e.repeat)) {
         const key = e.key.toLowerCase();
-        if (key === "z") {
+        if ((key === "c" || key === "v") && !e.shiftKey && !rootRef.current?.closest(".pane--blueprint")) {
+          e.preventDefault();
+          if (!e.repeat) setGhImportNote(runBlueprintClipboard(key === "c" ? "copy" : "paste"));
+        } else if (key === "z") {
           e.preventDefault();
           if (e.shiftKey) redoBlueprint();
           else undoBlueprint();
@@ -2199,7 +2262,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNodes, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected, closeMenu]);
+  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNodes, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected, closeMenu, runBlueprintClipboard]);
 
   /* ---------------- pointer starters ---------------- */
   const startNodeDrag = (e: React.PointerEvent, node: NodeInstance) => {
