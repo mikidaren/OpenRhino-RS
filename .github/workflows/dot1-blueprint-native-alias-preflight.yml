@@ -1,0 +1,72 @@
+name: DOT1 Blueprint Native Typed Aliases isolated preflight
+on:
+  push:
+    branches: [test/dot1-blueprint-native-alias-preflight-20270101]
+    paths: ['.github/workflows/dot1-blueprint-native-alias-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'd9928db3b122610c4a5333a99b6c4474cf96c202'
+          persist-credentials: false
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = d9928db3b122610c4a5333a99b6c4474cf96c202
+          test "$(git rev-parse HEAD^{tree})" = 04f75d6ff4d568a615f53d4087728046a65be2e0
+          mkdir -p acceptance-logs
+          git rev-parse HEAD > acceptance-logs/candidate-head.txt
+          git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Targeted native operand and previous output alias tests
+        shell: bash
+        run: cargo test --locked -p tomo-blueprint --test native_typed_operand_alias_graph --test native_output_alias_graph 2>&1 | tee acceptance-logs/native-typed-alias.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: typed-alias-native-logs-d9928db3
+          path: acceptance-logs
+          retention-days: 3
+          if-no-files-found: warn
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 'd9928db3b122610c4a5333a99b6c4474cf96c202'
+          persist-credentials: false
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = d9928db3b122610c4a5333a99b6c4474cf96c202
+          test "$(git rev-parse HEAD^{tree})" = 04f75d6ff4d568a615f53d4087728046a65be2e0
+          mkdir -p acceptance-logs
+          git rev-parse HEAD > acceptance-logs/candidate-head.txt
+          git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - id: deps
+        run: npm --prefix apps/desktop ci
+      - name: TypeScript
+        working-directory: apps/desktop
+        shell: bash
+        run: npx tsc --noEmit 2>&1 | tee ../../acceptance-logs/tsc.log
+      - name: Targeted real pin compatibility and architecture tests
+        if: ${{ always() && steps.deps.outcome == 'success' }}
+        working-directory: apps/desktop
+        shell: bash
+        run: npx vitest run src/core/blueprint/nativeTypedPortParity.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: typed-alias-frontend-logs-d9928db3
+          path: acceptance-logs
+          retention-days: 3
+          if-no-files-found: warn
