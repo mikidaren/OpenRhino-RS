@@ -1,3 +1,4 @@
+import { GH_REMAP_GUID, STOCK_REMAP_EXPORT, foldStockScalarRemaps } from "./ghStockScalarRemap";
 import { GH_LIST_ITEM_GUID, GH_LIST_ITEM_ORIGINAL, listItemPin, listItemPortXml, readListItemParameterData } from "./ghListItemArchive";
 import type { BlueprintGraph, NodeInstance, PinValue, Wire } from "../../types/blueprint";
 
@@ -67,6 +68,10 @@ const isSliderParameter = (kind: string) => kind === "input.float_slider" || kin
 type StockPort = readonly [pin: string, name: string, nickname: string, access?: number];
 type StockPorts = { inputs: readonly StockPort[]; outputs: readonly StockPort[] };
 const DOMAIN_PORTS = new Map<string, StockPorts>([
+  [STOCK_REMAP_EXPORT, {
+    inputs: [["value","Value","V"],["source_domain","Source","S"],["target_domain","Target","T"]],
+    outputs: [["result","Mapped","R"],["clipped","Clipped","C"]],
+  }],
   ["math.construct_domain", {
     inputs: [["start", "Domain start", "A"], ["end", "Domain end", "B"]],
     outputs: [["domain", "Domain", "I"]],
@@ -209,6 +214,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     ...Object.fromEntries(BINARY_ARITHMETIC),
     "math.sin_cos": ghComponent("Sine", "Sin"),
     "math.remap": ghComponent("Remap Numbers", "Remap"),
+    [STOCK_REMAP_EXPORT]: {name:"Remap Numbers",nickname:"ReMap",guid:GH_REMAP_GUID},
     "math.clamp": ghComponent("Clamp", "Clamp"),
     "math.make_vec3": CONSTRUCT_POINT,
     "math.break_vec3": ghComponent("Deconstruct", "Decon"),
@@ -943,7 +949,7 @@ export function exportBlueprintToGhx(
   const title = documentName || "tomo3d_blueprint";
   const literalStepsKinds = new Map<string, "Int" | "Float">();
   const trig = projectStockTrig(graph);
-  const ranges = foldRangeStepsAdapters(trig.graph);
+  const ranges = foldRangeStepsAdapters(foldStockScalarRemaps(trig.graph));
   const lofts = lowerStockLofts(lowerLiteralStepRanges(lowerLiteralDomains(ranges.graph), literalStepsKinds));
   graph = lofts.graph;
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
