@@ -415,6 +415,32 @@ pub fn validate_cage(body: &BrepBodyV2) -> R<()> {
     to_cage(body).map(|_| ())
 }
 
+/// Change only the native crease records addressed by body-local edge IDs.
+pub(super) fn set_control_edge_creases(
+    mut body: BrepBodyV2,
+    targets: &[&EdgeId],
+    hard: bool,
+) -> R<BrepBodyV2> {
+    let mut cage = to_cage(&body)?;
+    let vertices: BTreeMap<_, _> = body.vertices.iter().enumerate()
+        .map(|(index, vertex)| (&vertex.id, index)).collect();
+    let edges: BTreeMap<_, _> = body.edges.iter().map(|edge| (&edge.id, edge)).collect();
+    for &id in targets {
+        let edge = edges.get(id).ok_or_else(|| invalid("Select an existing native SubD edge."))?;
+        let (&a, &b) = vertices.get(&edge.start).zip(vertices.get(&edge.end))
+            .ok_or_else(|| invalid("Missing native SubD control edge endpoint."))?;
+        cage.try_set_crease(a, b, if hard { 1. } else { 0. })
+            .map_err(|e| invalid(e.to_string()))?;
+    }
+    let BrepSchemaV2::SubD(meta) = &mut body.schema else {
+        return Err(invalid("Select a native SubD object."));
+    };
+    meta.creases = cage.creases_list().into_iter()
+        .map(|item| SubdCreaseV2 { a: item.a, b: item.b, sharpness: item.sharpness })
+        .collect();
+    Ok(body)
+}
+
 /// Rebuild geometry for an unchanged native topology, including already
 /// copied/re-IDed bodies. Existing topology handles are never re-minted.
 pub fn rebuild_same_topology(

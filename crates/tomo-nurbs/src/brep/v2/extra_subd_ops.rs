@@ -1,8 +1,9 @@
 //! Native SubD authoring. The returned bodies own an actual quad control cage;
 //! displayed limit samples are derived later by the native tessellator.
-use super::{command::{EntityIdV2,FaceTargetV2},native_subd,BodyId,BrepBodyV2,BrepV2Error,
+use super::{command::{EdgeTargetV2,EntityIdV2,FaceTargetV2},native_subd,BodyId,BrepBodyV2,BrepV2Error,
     Curve3D,RigidPlacement,SubdDisplayModeV2,BrepSchemaV2};
 use serde::{Deserialize,Serialize};
+use std::collections::BTreeMap;
 use tomo_geom::{Plane,Vec3};
 use tomo_subd::{SubDMesh,native_primitives, native_network, native_offset};
 
@@ -30,6 +31,7 @@ pub enum ExtraSubdOpV2 {
     Extract {targets:Vec<FaceTargetV2>,tolerance:f64},
     ToNurbs {sources:Vec<BodyId>,#[serde(default)]delete_input:bool,tolerance:f64},
     Display {sources:Vec<BodyId>,flat:bool},
+    SetCrease {targets:Vec<EdgeTargetV2>,hard:bool},
 }
 impl ExtraSubdOpV2{
     pub(super) fn source_ids(&self)->Vec<EntityIdV2>{
@@ -39,6 +41,7 @@ impl ExtraSubdOpV2{
             Self::MultiPipe{sources,..}=>sources.clone(),
             Self::Offset{sources,..}|Self::ToNurbs{sources,..}|Self::Display{sources,..}=>sources.iter().map(EntityIdV2::from).collect(),
             Self::Extract{targets,..}=>targets.iter().map(|t|EntityIdV2::from(&t.body)).collect(),
+            Self::SetCrease{targets,..}=>targets.iter().map(|t|EntityIdV2::from(&t.body)).collect(),
             _=>vec![],
         }
     }
@@ -123,6 +126,15 @@ pub(super) fn evaluate_extra_subd_op(
                 let count=bodies.len();
                 append_patches(&mut out,prefix,bodies)?;
                 if *delete_input{out.removed.push(id.clone());out.replacements.push((id.clone(),count));}
+            }
+        }
+        SetCrease{targets,hard}=>{
+            let mut groups = BTreeMap::<&BodyId, Vec<_>>::new();
+            for target in targets {
+                groups.entry(&target.body).or_default().push(&target.edge);
+            }
+            for (id, edges) in groups {
+                out.updated.push(native_subd::set_control_edge_creases(get_body(id)?, &edges, *hard)?);
             }
         }
         Display{sources,flat}=>{
