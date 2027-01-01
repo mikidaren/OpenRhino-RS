@@ -68,3 +68,91 @@ fn real_overlapping_or_noncoplanar_holes_are_refused_instead_of_silently_project
  let mut noncoplanar=two_holes();noncoplanar.nodes[2].params.insert("center".into(),v(2.15,0.23,0.751));
  assert!(evaluate_exact_node(&noncoplanar,"plate",BodyId("skew".into())).is_err());
 }
+
+fn rect(id:&str, c:Vec3, width:f64, depth:f64)->NodeInstance{
+    n(id,"curve.rectangle",&[("center",PinValue::Vec3(c)),("width",f(width)),("depth",f(depth))])
+}
+fn mixed_slab(thickness:f64, angle:f64)->BlueprintGraph {
+    let c=p(1.25,-2.35,1.37);
+    let rotate=|id|n(id,"transform.rotate_axis",&[("origin",PinValue::Vec3(c)),("axis",v(1.,0.,0.))]);
+    g(vec![rect("outer",c,8.,6.),circle("round",c+p(-2.,0.,0.),0.8),rect("square",c+p(2.,0.,0.),1.4,1.4),
+        n("angle","input.float_slider",&[("value",f(angle)),("min",f(-90.)),("max",f(90.))]),
+        n("thickness","input.float_slider",&[("value",f(thickness)),("min",f(-0.5)),("max",f(0.5))]),
+        rotate("outer-turn"),rotate("round-turn"),rotate("square-turn"),n("holes","list.collect_curves",&[]),plate(0.)],
+        &[("outer","curve","outer-turn","geometry"),("round","curve","round-turn","geometry"),("square","curve","square-turn","geometry"),
+          ("angle","value","outer-turn","angle_deg"),("angle","value","round-turn","angle_deg"),("angle","value","square-turn","angle_deg"),
+          ("outer-turn","geometry","plate","outer_curve"),("round-turn","geometry","holes","c0"),("square-turn","geometry","holes","c1"),
+          ("holes","curves","plate","holes"),("thickness","value","plate","thickness")])
+}
+#[test]
+fn rectangular_slab_mixed_holes_signed_slider_thickness_and_oblique_plane_reopen(){
+    let expected=48.-1.4_f64.powi(2)-std::f64::consts::PI*0.8_f64.powi(2);
+    let center=p(1.25,-2.35,1.37);
+    for (thickness,angle) in [(0.,30_f64),(0.25,30.),(-0.25,30.),(0.25,0.)]{
+        let gr=mixed_slab(thickness,angle);
+        let b=body(&gr);
+        let normal=Vec3::unit_z().rotate_axis(Vec3::unit_x(),angle.to_radians());
+        assert!(b.placement.frame().normal.distance(normal)<1e-9);
+        let world=b.vertices.iter().map(|v|b.placement.world_point(v.position).unwrap()).collect::<Vec<_>>();
+        for corner in [p(-4.,-3.,0.),p(4.,-3.,0.),p(4.,3.,0.),p(-4.,3.,0.),
+                       p(1.3,-0.7,0.),p(2.7,-0.7,0.),p(2.7,0.7,0.),p(1.3,0.7,0.)] {
+            let target=center+corner.rotate_axis(Vec3::unit_x(),angle.to_radians());
+            assert!(world.iter().any(|&v|v.distance(target)<1e-9),"missing real boundary vertex {target:?}");
+        }
+        let heights=world.iter().map(|v|(*v-center).dot(normal));
+        let (lo,hi)=heights.fold((f64::INFINITY,f64::NEG_INFINITY),|(lo,hi),h|(lo.min(h),hi.max(h)));
+        assert!((lo-(-thickness).min(0.)).abs()<1e-8 && (hi-(-thickness).max(0.)).abs()<1e-8);
+        let caps=b.faces.iter().filter(|face|face.inner_loops.len()==2).count();
+        assert_eq!(caps,if thickness==0.{1}else{2});
+        if thickness==0.{assert_eq!(b.shells[0].kind,ShellKind::Open);assert!((area(&b)-expected).abs()<1e-8);}
+        else{assert_eq!(b.shells[0].kind,ShellKind::Outer);assert!((measure(&b).unwrap().volume-expected*thickness.abs()).abs()<1e-8);}
+        let id=BodyId("persisted-slab".into());
+        let preview=evaluate_exact_preview_batch(&gr,&[ExactOutputPin{node:"plate".into(),port:"brep".into(),body:id.clone()}]).unwrap();
+        assert!(preview.diagnostics.is_empty(),"{:?}",preview.diagnostics);
+        let out=evaluate_exact_bake_pins(&gr,&[ExactBakePin{node:"plate",port:"geometry",body:&id,item:None}]).unwrap();
+        assert_eq!(preview.bodies,out);
+        let mut doc=KernelSessionV2::new("mixed-slab").unwrap();
+        doc.import_bodies_atomic_at(0,out.clone()).unwrap();
+        let mut cold=KernelSessionV2::import_checkpoint_json("cold",&doc.export_checkpoint_json().unwrap()).unwrap();
+        assert_eq!(cold.body(&EntityIdV2::from(&id)).unwrap(),&out[0]);
+        cold.execute(KernelCommandV2::Undo{}).unwrap();assert_eq!(cold.entities().count(),0);
+        cold.execute(KernelCommandV2::Redo{}).unwrap();assert_eq!(cold.body(&EntityIdV2::from(&id)).unwrap(),&out[0]);
+    }
+}
+#[test]
+fn rectangular_no_hole_and_single_round_or_rectangular_hole_stay_analytic(){
+    let c=p(0.15,0.23,0.75);
+    for (hole,expected) in [(None,48.),(Some(circle("hole",c,0.8)),48.-std::f64::consts::PI*0.64),
+                            (Some(rect("hole",c,1.4,1.4)),48.-1.96)]{
+        let mut nodes=vec![rect("outer",c,8.,6.),plate(0.)];
+        let mut wires=vec![("outer","curve","plate","outer_curve")];
+        let count=usize::from(hole.is_some());
+        if let Some(h)=hole{nodes.push(h);wires.push(("hole","curve","plate","holes"));}
+        let b=body(&g(nodes,&wires));assert_eq!(b.shells[0].kind,ShellKind::Open);
+        assert_eq!(b.faces[0].inner_loops.len(),count);assert!((area(&b)-expected).abs()<1e-8);
+    }
+    let gr=g(vec![circle("outer",c,4.),rect("hole",c,1.4,1.4),plate(0.25)],
+        &[("outer","curve","plate","outer_curve"),("hole","curve","plate","holes")]);
+    assert!((measure(&body(&gr)).unwrap().volume-(16.*std::f64::consts::PI-1.96)*0.25).abs()<1e-8);
+}
+#[test]
+fn real_invalid_rectangular_holes_are_not_projected_or_clipped(){
+    let c=p(0.15,0.23,0.75);
+    for hc in [c+p(0.,0.,0.001),c+p(4.,0.,0.)]{
+        let gr=g(vec![rect("outer",c,8.,6.),rect("hole",hc,1.4,1.4),plate(0.25)],
+            &[("outer","curve","plate","outer_curve"),("hole","curve","plate","holes")]);
+        assert!(evaluate_exact_node(&gr,"plate",BodyId("invalid".into())).is_err());
+    }
+}
+
+#[test]
+fn ordinary_pentagonal_slab_and_triangular_hole_use_exact_line_spans(){
+    let c=p(0.15,0.23,0.75);
+    let polygon=|id,radius,sides|n(id,"curve.polygon",&[("center",PinValue::Vec3(c)),("radius",f(radius)),("sides",PinValue::Int(sides))]);
+    let gr=g(vec![polygon("outer",4.,5),polygon("hole",1.,3),plate(0.)],
+        &[("outer","curve","plate","outer_curve"),("hole","curve","plate","holes")]);
+    let b=body(&gr);
+    let expected=0.5*(5.*16.*(std::f64::consts::TAU/5.).sin()-3.*(std::f64::consts::TAU/3.).sin());
+    assert_eq!(b.faces[0].inner_loops.len(),1);assert_eq!(b.edges.len(),8);
+    assert!((area(&b)-expected).abs()<1e-8);
+}

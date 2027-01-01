@@ -1,36 +1,79 @@
-//! Exact circular authored profiles and rectangular annular revolutions.
+//! Exact circular and polygonal planar profiles and rectangular annular revolutions.
 use super::*;
 use std::f64::consts::TAU;
 
 fn circle(center: [f64;2],radius:f64)->Vec<ProfileSegment>{
     vec![ProfileSegment::Arc{center,radius,start_angle:0.,sweep_angle:TAU}]
 }
+// Use the same certified degree-one native line-chain converter as capped
+// extrusion. Arbitrary splines are not approximated by display samples.
+fn polygon_profile(curve: &Curve3D, node: &str, tol: f64) -> Result<(RigidPlacement, PlanarProfile)> {
+    let Curve3D::NurbsCurve { curve } = curve else {
+        return Err(bad(node, "planar trim needs a closed native circle or planar line chain"));
+    };
+    let points = curve.control_points.iter().map(|p| p.pos).collect::<Vec<_>>();
+    if !curve.closed || curve.degree != 1 || points.len() < 3
+        || curve.knots.first() != curve.knots.get(1)
+        || curve.knots.last() != curve.knots.get(curve.knots.len().saturating_sub(2))
+        || curve.start_point().distance(points[0]) > tol
+        || curve.end_point().distance(points[0]) > tol
+    {
+        return Err(bad(node, "planar trim needs a closed native circle or planar line chain with a real seam"));
+    }
+    Ok(closed_polyline_profile(&points, tol)?)
+}
+
+fn profile_vertex(
+    point: [f64; 2], source: &RigidPlacement, target: &RigidPlacement, node: &str, tol: f64,
+) -> Result<[f64; 2]> {
+    let world = source.world_point(Vec3::new(point[0], point[1], 0.)).map_err(BrepV2Error::from)?;
+    let local = target.local_point(world).map_err(BrepV2Error::from)?;
+    let projected = target.world_point(Vec3::new(local.x, local.y, 0.)).map_err(BrepV2Error::from)?;
+    if local.z.abs() > tol || projected.distance(world) > tol {
+        return Err(bad(node, "hole is not in the outer boundary plane"));
+    }
+    Ok([local.x, local.y])
+}
+
 pub(super) fn planar_trimmed(r:&mut Resolution<'_>,n:&NodeInstance,id:BodyId)->Result<BrepBodyV2>{
     const T:f64=1e-9;
-    let Curve3D::Circle{frame:outer_frame,radius}=native_curve::single(r,n,"outer_curve")? else {
-        return Err(bad(&n.id,"native planar trimmed requires a circular outer boundary"));
+    let outer = native_curve::single(r,n,"outer_curve")?;
+    let (placement, mut profile) = match outer {
+        Curve3D::Circle { frame, radius } => (
+            RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?,
+            PlanarProfile { frame: Plane::xy(), outer: circle([0.,0.],radius), holes: vec![] },
+        ),
+        other => polygon_profile(&other, &n.id, T)?,
     };
-    let placement=RigidPlacement::try_from(outer_frame).map_err(BrepV2Error::from)?;
-    let mut holes=Vec::new();
     if let Some(sources)=native_curve::optional(r,n,"holes","curves")? {
-        // The historical single-circle wire and a real ordered CurveList are
-        // both accepted. Every circle retains its analytic radius; no sampled
-        // outline or forced projection of a noncoplanar curve is constructed.
         for hole in sources.curves {
-            let Curve3D::Circle{frame,radius}=hole else {
-                return Err(bad(&n.id,"native planar trimmed requires circular hole boundaries"));
+            let ring = match hole {
+                Curve3D::Circle { frame, radius } => {
+                    RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+                    let c = placement.local_point(frame.origin).map_err(BrepV2Error::from)?;
+                    if c.z.abs() > T || placement.frame().normal.cross(frame.normal).length()*radius > T {
+                        return Err(bad(&n.id,"hole is not in the outer boundary plane"));
+                    }
+                    circle([c.x,c.y],radius)
+                }
+                other => {
+                    let (source, hole_profile) = polygon_profile(&other, &n.id, T)?;
+                    hole_profile.outer.into_iter().map(|segment| {
+                        let ProfileSegment::Line { start, end } = segment else {
+                            return Err(bad(&n.id, "native line chain contains a non-line span"));
+                        };
+                        Ok(ProfileSegment::Line {
+                            start: profile_vertex(start, &source, &placement, &n.id, T)?,
+                            end: profile_vertex(end, &source, &placement, &n.id, T)?,
+                        })
+                    }).collect::<Result<Vec<_>>>()?
+                }
             };
-            RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
-            let c=placement.local_point(frame.origin).map_err(BrepV2Error::from)?;
-            if c.z.abs()>T || outer_frame.normal.cross(frame.normal).length()*radius>T {
-                return Err(bad(&n.id,"hole is not in the outer boundary plane"));
-            }
-            // The native profile constructor certifies containment, disjoint
-            // boundaries and loop winding, including oppositely wound circles.
-            holes.push(circle([c.x,c.y],radius));
+            // Native profile constructors certify containment, disjoint
+            // boundaries and winding in the shared plane, for all rings.
+            profile.holes.push(ring);
         }
     }
-    let profile=PlanarProfile{frame:Plane::xy(),outer:circle([0.,0.],radius),holes};
     let thickness=r.finite_scalar(n,"thickness")?;
     let mut body=if thickness==0. {
         sweep_extrude::create_planar_srf(id,&profile,T)?
