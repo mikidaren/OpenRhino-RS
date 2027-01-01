@@ -92,8 +92,9 @@ pub(crate) fn mtext_direction(fields: &[Field]) -> (&'static str, Option<Vec3>) 
     let end = fields.iter().position(|p| p.0 == 101).unwrap_or(fields.len());
     let fields = &fields[..end];
     if fields.iter().any(|p| matches!(p.0, 11 | 21 | 31)) {
-        // An authored WCS direction defines the text baseline independently
-        // of a redundant group 50 value, and must be a valid nonzero vector.
+        // Use the authored WCS baseline as in actual interoperable DXF
+        // producers; retain conflicting group 50 tags in source evidence.
+        // The direction must be a valid nonzero vector.
         return ("mtext_authored_wcs_group11", point(fields, 11).ok().and_then(normalized));
     }
     let Some(angle) = optional(fields, 50, 0.).ok() else {

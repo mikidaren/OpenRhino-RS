@@ -180,3 +180,64 @@ fn malformed_mtext_direction_does_not_fabricate_source_evidence() {
             .is_none()
     }));
 }
+
+#[test]
+fn embedded_column_height_group50_does_not_override_primary_mtext_orientation() {
+    // Embedded column metadata may contain duplicate vectors and group 50
+    // values; it is not the entity's primary orientation.
+    let a = mtext(
+        "30",
+        "column with angle",
+        "50\n90\n101\nEmbedded Object\n10\n0\n20\n0\n30\n0\n11\n1\n21\n0\n31\n0\n50\n15\n50\n20\n",
+    );
+    let b = mtext(
+        "31",
+        "column with vector",
+        "11\n1\n21\n1\n31\n0\n50\n20\n101\nEmbedded Object\n50\n8\n",
+    );
+    let dxf = drawing("", &(a + &b));
+    let labels =
+        inspect_dxf_label_locators(dxf.as_bytes(), ExactDxfUnitPolicy::RequireInsunits, 0, 32)
+            .unwrap();
+    same_direction(
+        labels.rows[0]
+            .direction_evidence
+            .as_ref()
+            .unwrap()
+            .world_text_or_baseline_direction
+            .unwrap(),
+        [0., 1., 0.],
+    );
+    same_direction(
+        labels.rows[1]
+            .direction_evidence
+            .as_ref()
+            .unwrap()
+            .world_text_or_baseline_direction
+            .unwrap(),
+        [2f64.sqrt() / 2., 2f64.sqrt() / 2., 0.],
+    );
+    assert_eq!(
+        labels.rows[0]
+            .direction_evidence
+            .as_ref()
+            .unwrap()
+            .raw_group50_values,
+        vec![90., 15., 20.]
+    );
+    assert_eq!(
+        labels.rows[1]
+            .direction_evidence
+            .as_ref()
+            .unwrap()
+            .raw_group50_values,
+        vec![20., 8.]
+    );
+    let doc = inspect_dxf(&dxf).unwrap();
+    for (e, expected) in doc.entities.iter().zip([90., 45.]) {
+        let CadEntity::Text { rotation_deg, .. } = e else {
+            panic!("expected text")
+        };
+        close(*rotation_deg, expected);
+    }
+}
