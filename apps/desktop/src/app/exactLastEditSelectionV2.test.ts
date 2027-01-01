@@ -30,3 +30,31 @@ describe("SelLast published exact transaction",()=>{
     await exact.ensure(()=>true);expect(exact.lastPublishedIds()).toEqual([]);
   });
 });
+it.each([false,true])("maps native instance receipts or adjacent legacy graph creation to root occurrence IDs (legacy=%s)",async(legacy)=>{
+  const store=new DocumentStore<null>("m");
+  const matrix=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+  const style={name:"Object",layer:"layer",material:null,material_source:"layer"};
+  const graph={status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],groups:[],materials:[],
+    layers:[{id:"layer",name:"Layer",parent:null,material:null,color:[0,0,0,255],plot_color:[0,0,0,255],plot_weight_mm:0,visible:true,locked:false,expanded:false}],
+    definitions:[{id:"prototype",name:"Prototype",members:["member"],description:"",url:"",url_tag:"",units:4,metres_per_unit:1,custom_unit_name:""}],
+    objects:[{...style,id:"member",owner:{kind:"definition",id:"prototype"},mode:"definition_member",entityId:"point"}],
+    definitionViews:[{objectId:"member",definitionId:"prototype",view:{entityId:"point",display:{kind:"point",status:"ready",point:{x:0,y:0,z:0}}}}],
+    instances:[{...style,id:"occurrence",owner:{kind:"model"},mode:"normal",definition:"prototype",native_transform:matrix,metre_transform:matrix}]};
+  const exact=createExactAppSessionV2(store,false,()=>{let rev=0;return {dispose(){},async send(input:string){
+    const {op,documentId}=JSON.parse(input),base=rev;
+    const result=op==="read"?{op,views:[],undoDepth:rev,redoDepth:0,documentGraph:legacy&&(rev===0||rev===2)?{...graph,instances:[]}:graph}:op==="execute"?
+      {op,reply:{base_revision:base,revision:++rev,output:{kind:"edited",change:{upserted:[],removed:[],document_changed:true,...(legacy?{}:{document_upserted:["occurrence","member","prototype"]})}}}}:{op};
+    return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId,revision:rev,result})};
+  }};},()=>"doc");
+  const host=(await exact.ensure(()=>true))!;
+  expect(exact.lastPublishedIds()).toEqual([]);
+  const block=legacy?{type:"document_edit",edit:{kind:"block",edit:{operation:"define_at_base_with_initial_instance",instance:{id:"occurrence",owner:{kind:"model"}}}}}:{type:"transform_batch"};
+  expect((await host.controller.execute(exact.current()!,block)).kind).toBe("published");
+  expect(exact.lastPublishedIds()).toEqual(["occurrence"]);
+  if(legacy){
+    for(const type of ["undo","redo"]){
+      expect((await host.controller.execute(exact.current()!,{type})).kind).toBe("published");
+      expect(exact.lastPublishedIds()).toEqual([]);
+    }
+  }
+});

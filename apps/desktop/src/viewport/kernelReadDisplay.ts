@@ -57,11 +57,21 @@ export type ExactCurveHitV2=Readonly<{pick:ExactCurvePickV2;point:Readonly<{x:nu
 export type ExactMarqueeSelectionV2 = Readonly<{
   bodies:readonly KernelDisplayPickV2[];
   curves:readonly ExactCurvePickV2[];points?:readonly ExactPointPickV2[];
-  /** Display-derived root occurrence identifiers for read-only drawings, never edit proofs. */
+  /** Actual root occurrence IDs, never definition members or geometry authority. */
   drawingOccurrences?:readonly string[];
 }>;
-export type ExactRootSelectionFilterV2="all"|"curve"|"point";
-export type ExactRootSelectionResultV2={kind:"ready";hits:ExactMarqueeSelectionV2}|{kind:"refused";reason:string};
+export type ExactRootSelectionFilterV2="all"|"curve"|"point"|"body"|"instance";
+export type ExactRootSelectionPurposeV2=Readonly<{matches?:(id:string,kind:"body"|"curve"|"point"|"instance")=>boolean}>;
+// Only the renderer can attest that these exact occurrence IDs were eligible
+// in this command's current mounted view. Plain string lists or copied hit
+// records never acquire command selection authority.
+const rootOccurrenceProofs=new WeakMap<ExactMarqueeSelectionV2,{binding:KernelViewportV2Binding;current:()=>boolean}>();
+export function ownsExactRootOccurrenceSelectionV2(binding:KernelViewportV2Binding,hits:ExactMarqueeSelectionV2):boolean{
+  if(!hits.drawingOccurrences?.length)return true;
+  const proof=rootOccurrenceProofs.get(hits);
+  return proof?.binding===binding&&proof.current();
+}
+export type ExactRootSelectionResultV2={kind:"ready";hits:ExactMarqueeSelectionV2;skippedGroupSeeds?:number}|{kind:"refused";reason:string};
 type ReadCurveLease = ()=>KernelReadLeaseV2|undefined;
 type CurveResident = {cache:KernelCurveRenderCacheV2;wire:THREE.Line;resting:THREE.Material;locked:boolean};
 type CurvePickProof = {view:KernelReadProjectionV2;resident:CurveResident;clipEpoch:number};
@@ -937,66 +947,88 @@ export class KernelReadDisplay {
   }
 
   /** Command selection is a whole-object operation across the current
-   * renderer, not a simulated click or a native hit/occurrence authority.
-   * Reject organized or incomplete documents instead of selecting part of
-   * a Group/Block, or silently leaving out unavailable display geometry. */
+   * renderer, not a simulated ray. Organization-aware callers explicitly
+   * request root/occurrence receipts and complete group expansion, while
+   * legacy layer-scoped callers retain their separate policy. */
   selectLooseRootsV2(binding:KernelViewportV2Binding,filter:ExactRootSelectionFilterV2,
-      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve,onlyIds?:ReadonlySet<string>):ExactRootSelectionResultV2 {
+      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve,onlyIds?:ReadonlySet<string>,purpose?:ExactRootSelectionPurposeV2):ExactRootSelectionResultV2 {
     const {view}=binding, graph=view.documentGraph, read=binding.curve?.readLease;
-    const epoch=this.#commandSelectionEpoch;
+    const epoch=this.#commandSelectionEpoch,scope=binding.groupEdit?.current(view);
     const refused=(reason:string):ExactRootSelectionResultV2=>({kind:"refused",reason});
-    const current=()=>!!read&&this.#currentCurveView(view,read)&&this.#commandSelectionEpoch===epoch&&
+    const current=()=>!!read&&this.#currentCurveView(view,read)&&this.#commandSelectionEpoch===epoch&&binding.groupEdit?.current(view)===scope&&
       !!this.group.parent&&objectVisible(this.group)&&!this.#wire.clippingPlanes?.length&&!this.#activeMasks.size;
     if(!current()||!read||binding.orderedPicking)return refused("Current unmasked exact renderer is unavailable.");
     if(graph?.status==="unavailable")return refused("Native document organization is unavailable.");
-    if(!onlyIds&&graph?.status==="ready"&&(graph.groups.length||graph.instances.some(row=>row.owner.kind==="model"))||
-      binding.groupEdit?.current(view))return refused("Selection of Groups and Block occurrences is not supported by this command.");
+    if(!purpose&&((!onlyIds&&graph?.status==="ready"&&(graph.groups.length||graph.instances.some(row=>row.owner.kind==="model")))||
+      scope))return refused("Selection of Groups and Block occurrences is not supported by this command.");
     const definitions=new Set(graph?.status==="ready"?graph.objects.filter(r=>r.owner.kind!=="model").map(r=>r.entityId):[]);
-    const eligible=(id:string,allow:(id:string)=>boolean)=>{
+    const rootInstances=new Set(graph?.status==="ready"?graph.instances.filter(i=>i.owner.kind==="model"&&i.mode==="normal").map(i=>i.id):[]);
+    const scopeMembers=purpose&&scope&&graph?.status==="ready"?new Set(exactGroupEntityIdsV2(view,
+      [...graph.objects.filter(o=>o.owner.kind==="model").map(o=>o.entityId),...rootInstances],scope)):undefined;
+    const wanted=(kind:"body"|"curve"|"point"|"instance")=>filter==="all"||filter===kind;
+    const baseEligible=(id:string,allow:(id:string)=>boolean)=>{
       const style=this.#native?.modelStyle(id);
-      return (!onlyIds||onlyIds.has(id))&&!definitions.has(id)&&allow(id)&&!style?.hidden&&!style?.locked;
+      return (!scopeMembers||scopeMembers.has(id))&&!definitions.has(id)&&allow(id)&&!style?.hidden&&!style?.locked;
     };
-    if(view.unavailable.some(r=>(r.kind==="body"?filter==="all":filter!=="point")&&
-        eligible(r.entityId,r.kind==="body"?allowBody:allowCurve)))
+    const eligible=(id:string,allow:(id:string)=>boolean,kind:"body"|"curve"|"point"|"instance",seed=true)=>
+      (!seed||!onlyIds||onlyIds.has(id))&&baseEligible(id,allow)&&wanted(kind)&&(purpose?.matches?.(id,kind)??true);
+    if(view.unavailable.some(r=>wanted(r.kind)&&(!onlyIds||onlyIds.has(r.entityId))&&
+        baseEligible(r.entityId,r.kind==="body"?allowBody:allowCurve)))
       return refused("Exact display geometry is incomplete; no partial selection was applied.");
     const bodies:KernelDisplayPickV2[]=[], curves:ExactCurvePickV2[]=[], points:ExactPointPickV2[]=[];
-    if(filter==="all"){
-      if(view.caches.some(cache=>eligible(cache.bodyId,allowBody)&&this.#bodyById.get(cache.bodyId)?.cache!==cache))
+    if(wanted("body")){
+      if(view.caches.some(cache=>eligible(cache.bodyId,allowBody,"body")&&this.#bodyById.get(cache.bodyId)?.cache!==cache))
         return refused("An eligible body has no current renderer resident.");
       for(const [id,resident] of this.#bodyById){
         const {cache}=resident;
-        if(!eligible(id,allowBody)||!objectVisible(resident.surface))continue;
-        const valid=()=>current()&&eligible(id,allowBody)&&this.#bodyById.get(id)===resident&&resident.cache===cache&&
+        if(!eligible(id,allowBody,"body")||!objectVisible(resident.surface))continue;
+        const valid=()=>current()&&eligible(id,allowBody,"body")&&this.#bodyById.get(id)===resident&&resident.cache===cache&&
           objectVisible(resident.surface);
         const pick=binding.resolveBody(cache,valid);
         if(!pick)return refused("An eligible body could not be authenticated.");
         bodies.push(pick);
       }
     }
-    if(filter!=="point"){
-      if(view.curveCaches?.some(cache=>eligible(cache.entityId,allowCurve)&&this.#curveById.get(cache.entityId)?.cache!==cache))
+    if(wanted("curve")){
+      if(view.curveCaches?.some(cache=>eligible(cache.entityId,allowCurve,"curve")&&this.#curveById.get(cache.entityId)?.cache!==cache))
         return refused("An eligible curve has no current renderer resident.");
       for(const [id,resident] of this.#curveById){
-        if(!eligible(id,allowCurve)||resident.locked||!objectVisible(resident.wire))continue;
+        if(!eligible(id,allowCurve,"curve")||resident.locked||!objectVisible(resident.wire))continue;
         const pick=this.#curveReceipt(view,resident);
-        if(!binding.mintCurveAuthority(pick,()=>current()&&eligible(id,allowCurve)&&!resident.locked&&
+        if(!binding.mintCurveAuthority(pick,()=>current()&&eligible(id,allowCurve,"curve")&&!resident.locked&&
           this.ownsExactCurvePickV2(view,read,pick)))return refused("An eligible curve could not be authenticated.");
         curves.push(pick);
       }
     }
-    if(filter!=="curve"){
+    if(wanted("point")){
       for(const cache of view.pointCaches??[]){
         const id=cache.entityId;
-        if(!eligible(id,allowPoint))continue;
+        if(!eligible(id,allowPoint,"point"))continue;
         if(this.pointDisplay.cache(id)!==cache)return refused("An eligible point has no current renderer resident.");
         if(!this.pointDisplay.editable(id))continue;
         const pick=this.pointDisplay.receipt(id,view,read);
-        if(!pick||!binding.mintPointAuthority(pick,()=>current()&&eligible(id,allowPoint)&&this.pointDisplay.owns(pick,view,read)))
+        if(!pick||!binding.mintPointAuthority(pick,()=>current()&&eligible(id,allowPoint,"point")&&this.pointDisplay.owns(pick,view,read)))
           return refused("An eligible point could not be authenticated.");
         points.push(pick);
       }
     }
-    return {kind:"ready",hits:{bodies,curves,...(points.length?{points}:{})}};
+    const drawingOccurrences=purpose&&wanted("instance")?[...rootInstances].filter(id=>eligible(id,allowBody,"instance")&&this.#native?.instanceVisible(id)):[];
+    let hits:ExactMarqueeSelectionV2={bodies,curves,...(points.length?{points}:{}),...(drawingOccurrences.length?{drawingOccurrences}:{})};
+    let skippedGroupSeeds=0;
+    if(purpose){
+      const memberBody=(id:string)=>rootInstances.has(id)?eligible(id,allowBody,"instance",false):eligible(id,allowBody,"body",false);
+      const idsOf=(h:ExactMarqueeSelectionV2)=>[...h.bodies.map(p=>p.bodyId),...h.curves.map(p=>p.entityId),...(h.points??[]).map(p=>p.entityId),...(h.drawingOccurrences??[])];
+      const rawIds=idsOf(hits);
+      hits=this.expandExactGroupSelectionV2(binding,hits,memberBody,id=>eligible(id,allowCurve,"curve",false),id=>eligible(id,allowPoint,"point",false));
+      const selected=new Set(idsOf(hits));
+      skippedGroupSeeds=rawIds.filter(id=>!selected.has(id)).length;
+      if(hits.drawingOccurrences?.length){
+        const ids=Object.freeze([...hits.drawingOccurrences]);
+        hits=Object.freeze({...hits,drawingOccurrences:ids});
+        rootOccurrenceProofs.set(hits,{binding,current:()=>current()&&ids.every(id=>rootInstances.has(id)&&memberBody(id)&&this.#native?.instanceVisible(id))});
+      }
+    }
+    return {kind:"ready",hits,...(skippedGroupSeeds?{skippedGroupSeeds}:{})};
   }
 
   /** Expand authenticated hits, never a user-entered ID. Every member needs

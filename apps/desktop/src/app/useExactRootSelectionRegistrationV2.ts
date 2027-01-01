@@ -17,12 +17,12 @@ export function useExactRootCommandV2(ports:Omit<Commands,"readCandidates">&{onA
   const live=useRef(ports);live.current=ports;
   const exactSelectionCommand=useCallback((name:string)=>{
     const p=live.current;
-    return dispatchExactSelectionCommandV2(name,{...p,readCandidates:(filter,ids)=>readExactRootSelectionRef.current?.(filter,ids),
+    return dispatchExactSelectionCommandV2(name,{...p,readCandidates:(filter,ids,purpose)=>readExactRootSelectionRef.current?.(filter,ids,purpose),
       log:(level,message)=>{if(level==="result")p.onApplied();p.log(level,message);}});
   },[]);
   const selectExactLayer=useCallback((view:KernelReadProjectionV2|undefined,ids:readonly string[])=>{
     const p=live.current;
-    return selectExactLayerObjectsV2(view,ids,{...p,readCandidates:targets=>readExactRootSelectionRef.current?.("all",targets,"layer")});
+    return selectExactLayerObjectsV2(view,ids,{...p,readCandidates:targets=>readExactRootSelectionRef.current?.("all",targets,undefined,"layer")});
   },[]);
   return {readExactRootSelectionRef,exactSelectionCommand,selectExactLayer};
 }
@@ -95,7 +95,7 @@ export function useExactRootSelectionRegistrationV2(ports:Registration){
   useLayoutEffect(()=>{
     const ref=live.current.readExactRootSelectionRef;
     if(!ref)return;
-    const read:NonNullable<typeof ref.current>=(filter,ids,scope)=>{
+    const read:NonNullable<typeof ref.current>=(filter,ids,purpose,scope)=>{
       const p=live.current,display=p.kernelDisplayRef.current,binding=p.exactBinding.current,mount=p.mountRef.current;
       const current=()=>!!display&&!!binding&&!!mount?.isConnected&&!!mount.clientWidth&&!!mount.clientHeight&&
         live.current.kernelDisplayRef.current===display&&live.current.exactBinding.current?.view===binding.view&&
@@ -108,7 +108,7 @@ export function useExactRootSelectionRegistrationV2(ports:Registration){
       const allowPoint=(id:string)=>current()&&!live.current.exactUi.current.hiddenCurveIds.includes(id)&&
         !live.current.lockedCurveRef.current.includes(id)&&live.current.passesSelectionFilter("point",live.current.selectionFilterRef.current);
       return {binding,result:scope==="layer"&&ids?readExactLayerHitsV2(display,binding,ids,allowBody,allowCurve,allowPoint):
-        display.selectLooseRootsV2(binding,filter,allowBody,allowCurve,allowPoint,ids)};
+        display.selectLooseRootsV2(binding,filter,allowBody,allowCurve,allowPoint,ids,purpose)};
     };
     ref.current=read;
     return ()=>{if(ref.current===read)ref.current=undefined;};

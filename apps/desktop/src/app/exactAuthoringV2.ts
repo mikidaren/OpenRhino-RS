@@ -38,7 +38,7 @@ function previewAuthorityMatches(check?:()=>boolean):boolean {
 type PreviewChangeV2 = {upserted?:unknown;removed?:unknown;document_changed?:unknown;
   document_upserted?:unknown;document_removed?:unknown;topology?:unknown};
 export type KernelEditChangeV2=Readonly<PreviewChangeV2>;
-export type CommittedExactEditV2<T>=Readonly<{lease:ExactAuthoringLeaseV2;projection:T;change:KernelEditChangeV2}>;
+export type CommittedExactEditV2<T>=Readonly<{lease:ExactAuthoringLeaseV2;projection:T;change:KernelEditChangeV2;declaredNewOccurrenceId?:string}>;
 
 function exactOutputIdsV2(outputs:readonly ExactPreviewOutputV2[],ids:unknown):boolean {
   if(!Array.isArray(ids)||ids.length!==outputs.length)return false;
@@ -205,12 +205,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(!full.ok||hasKernelReadDeltaFieldsV2(full.data))return;
     return project(full.data,current);
   }
-  async function readAndPublish(write:Write,signal?:AbortSignal,validate?:(projection:T)=>boolean,change?:KernelEditChangeV2):Promise<Outcome> {
+  async function readAndPublish(write:Write,signal?:AbortSignal,validate?:(projection:T)=>boolean,change?:KernelEditChangeV2,declaredNewOccurrenceId?:string):Promise<Outcome> {
     const {r,base}=await readCommitted(signal);
     if(!r.ok)return quarantine(write);
-    return publishRead(write,r.data,base,validate,change,signal);
+    return publishRead(write,r.data,base,validate,change,signal,declaredNewOccurrenceId);
   }
-  async function publishRead(write:Write,data:unknown,base:typeof committed,validate?: (projection:T)=>boolean,change?:KernelEditChangeV2,signal?:AbortSignal):Promise<Outcome> {
+  async function publishRead(write:Write,data:unknown,base:typeof committed,validate?: (projection:T)=>boolean,change?:KernelEditChangeV2,signal?:AbortSignal,declaredNewOccurrenceId?:string):Promise<Outcome> {
     try {
       const current=lease(), projection=await projectWithGraphFallback(data,current,base,signal);
       if(projection===undefined||validate&&!validate(projection)||!publish(projection,current))return quarantine(write);
@@ -219,7 +219,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     settle("ready");
     // Presentation observers are never write authority, and cannot change the
     // successful native outcome even if a view was retired during publication.
-    if(change&&committed)try{onCommitted?.({lease:lease(),projection:committed.projection,change});}catch{/* UI observer only */}
+    if(change&&committed)try{onCommitted?.({lease:lease(),projection:committed.projection,change,...(declaredNewOccurrenceId?{declaredNewOccurrenceId}:{})});}catch{/* UI observer only */}
     return {kind:"published",revision};
   }
   const canSave = () => phase === "ready" && !activePreview && bindingMatches();
@@ -327,10 +327,18 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const validate=identity?(projection:T)=>matchesLayerCreationProjectionV2(identity,projection):
       extrude?(projection:T)=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined;
     const change=output?.kind==="edited"?output.change:undefined;
+    // Legacy Block creation/Insert receipts can omit graph row IDs. Retain
+    // the declared occurrence only as a hint attached to this successful
+    // write; the observer must authenticate it against adjacent projections.
+    const block=op==="execute"?(value as {type?:unknown;edit?:{kind?:unknown;edit?:{operation?:unknown;instance?:{id?:unknown;owner?:{kind?:unknown}}}}}):undefined;
+    const placement=block?.type==="document_edit"&&block.edit?.kind==="block"?block.edit.edit:undefined;
+    const instance=placement?.instance;
+    const declaredNewOccurrenceId=placement&&["define_with_initial_instance","define_at_base_with_initial_instance","insert"].includes(String(placement.operation))&&
+      instance?.owner?.kind==="model"&&typeof instance.id==="string"?instance.id:undefined;
     const data=r.data as {result:{delta?:unknown}};
     if(base&&data.result.delta!==undefined)
-      return publishRead("committed",{...data,result:data.result.delta},base,validate,change,signal);
-    return readAndPublish("committed",signal,validate,change);
+      return publishRead("committed",{...data,result:data.result.delta},base,validate,change,signal,declaredNewOccurrenceId);
+    return readAndPublish("committed",signal,validate,change,declaredNewOccurrenceId);
   }
 
   async function applyTomoAi(expected:ExactAuthoringLeaseV2,id:string,selectionIds:string[]):Promise<Outcome>{

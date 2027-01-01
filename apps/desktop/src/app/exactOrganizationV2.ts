@@ -115,20 +115,9 @@ export function useExactOrganizationV2(p:Ports){
         return true;
       }
       if(n==="SelBlockInstance"){
-        const layerMap=new Map(graph.layers.map(l=>[l.id,l]));
-        const isEligible=(inst:typeof graph.instances[number])=>{
-          if(inst.owner.kind!=="model"||inst.mode!=="normal")return false;
-          const seen=new Set<string>();let cur=layerMap.get(inst.layer);
-          while(cur&&!seen.has(cur.id)){
-            seen.add(cur.id);
-            if(!cur.visible||cur.locked)return false;
-            cur=cur.parent?layerMap.get(cur.parent):undefined;
-          }
-          return true;
-        };
-        const visible=graph.instances.filter(isEligible);
-        const count=visible.length;
-        p.report("info",`SelBlockInstance: ${count} visible unlocked block instance(s) in exact document${count?": "+visible.map(i=>i.name).join(", "):"."}`);
+        // The actual command is handled by the renderer-backed selection
+        // route. If that route is absent, never claim count-only selection.
+        p.report("info","SelBlockInstance: current exact viewport is unavailable. No selection changed.");
         return true;
       }
       return true;
