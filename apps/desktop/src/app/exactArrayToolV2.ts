@@ -15,7 +15,7 @@ import type { CommandLog } from "./commands/dispatch/commandContracts";
 import {EXACT_PREVIEW_OUTPUT_LIMIT_V2} from "./exactAuthoringV2";
 import type {ExactArrayRequestV2,createExactArrayDraftV2} from "./exactArrayDraftV2";
 import type {ExactPreviewAuthorityV2} from "./exactPreviewAuthorityV2";
-import { mintExactBatchDestinationsV2, resolveExactBatchSelectionV2 } from "./exactBatchTargetsV2";
+import { MAX_ARRAY_BATCH_OUTPUTS_V2, mintExactBatchDestinationsV2, resolveExactBatchSelectionV2 } from "./exactBatchTargetsV2";
 
 type Selection = ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
 type Kind = "Array" | "ArrayLinear" | "ArrayPolar";
@@ -36,7 +36,7 @@ export function parseExactLinearArrayInlineV2(raw:string,units:MeasurementUnit):
       args.has("count")===args.has("number"))return invalid;
   const countRaw=args.get("count")??args.get("number")!;
   const count=Number(countRaw);
-  if(!/^\d+$/.test(countRaw)||!Number.isSafeInteger(count)||count<2||count>1000)return invalid;
+  if(!/^\d+$/.test(countRaw)||!Number.isSafeInteger(count)||count<2||count>MAX_ARRAY_BATCH_OUTPUTS_V2+1)return invalid;
   const stepRaw=args.get("step");
   if(stepRaw===undefined)return {count};
   const parsed=triple(stepRaw,v=>parseModelLength(v,units));
@@ -66,6 +66,10 @@ export type ExactArrayGestureV2 = {
   meshes:readonly TriMeshData[];
   curves:readonly CurveData[];
   maxItems:number;
+  /** Inclusive station count for bounded display-only ghosts. Larger valid
+   * patterns keep the guide and exact planned count, not fabricated geometry. */
+  previewMaxItems?:number;
+  targetCount?:number;
   alive():boolean;
   accept?():SessionStepOutcome;
   submit(pattern:NativeArrayPattern):void;
@@ -107,7 +111,7 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
   const reject=(message:string):SessionStepOutcome=>({status:"cancel",session:null,logMessage:name+": "+message});
   const current=owner.active(),lease=owner.current(),plane=readPlane(),generation=viewportInteractionGeneration();
   const inline=options.inlineLinear,polar=options.inlinePolar,units=options.readUnits?.();
-  if((inline&&(name!=="ArrayLinear"||!options.draft))||(polar&&(name!=="ArrayPolar"||!options.draft)))return reject("Inline options require a certified native array preview.");
+  if((inline&&name!=="ArrayLinear")||(polar&&name!=="ArrayPolar"))return reject("Options do not match this array command.");
   if(!current||!lease||!binding||!current.controller.canSave())
     return reject("An editable exact document is required.");
   const {view}=binding,planeVersion=options.readAuthority?.().planeVersion;
@@ -121,37 +125,61 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
     if(!documentLive())return reject("The exact revision or workplane changed.");
     const snapshot=readSelection(), selection=resolveExactBatchSelectionV2(snapshot,binding);
     if(!selection)return {status:"continue",session:selecting,logMessage:name+": select whole exact points, curves or bodies, then press Enter."};
-    const meshes=selection.bodies.map(previewMesh), curves=selection.curves.map(previewCurve);
-    if(selection.points?.length||selection.instances?.length)
-      meshes.push(exactSelectionTransformGhostV2({bodies:[],curves:[],points:selection.points,instances:selection.instances},view));
-    const vertices=meshes.reduce((n,m)=>n+m.positions.length+m.edges.length,0)+curves.reduce((n,c)=>n+c.points.length,0);
+    const targetCount=selection.targets.length;
+    const maxItems=1+Math.floor(MAX_ARRAY_BATCH_OUTPUTS_V2/targetCount);
+    if(maxItems<2)return reject("Selection exceeds the native array output capacity (4096 new objects per command).");
+    if(inline&&(!Number.isSafeInteger(inline.count)||inline.count<2||inline.count>maxItems))
+      return reject("Inline count exceeds the native array output capacity for this selection.");
+    if(polar?.count!==undefined&&polar.count>maxItems)return reject("Polar count exceeds the native array output capacity for this selection.");
     const linked=new Set(view.documentGraph?.status==="ready"?view.documentGraph.objects.map(row=>row.entityId):[]);
     const native=options.draft&&!selection.instances?.length&&!selection.targets.some(({id})=>linked.has(id))?options.draft:undefined;
-    if((inline||polar)&&!native)return reject("Inline options require a certified native preview; associated objects do not support this preview.");
-    const outputLimit=native?EXACT_PREVIEW_OUTPUT_LIMIT_V2:512;
-    const maxItems=1+Math.min(Math.floor(outputLimit/selection.targets.length),Math.floor(200000/Math.max(1,vertices)));
-    if(maxItems<2)return reject("Selection exceeds the exact array preview limit.");
-    if(inline&&(!Number.isSafeInteger(inline.count)||inline.count<2||inline.count>Math.min(maxItems,1000)))
-      return reject("Inline count exceeds the certified native preview limit for this selection.");
-    if(polar?.count!==undefined&&polar.count>maxItems)return reject("Polar count exceeds the certified native preview limit for this selection.");
-    let submitted=false,prepared:{key:string;request:ExactArrayRequestV2}|undefined;
+    const vertices=selection.bodies.reduce((n,b)=>n+b.positions.length+b.edges.length,0)
+      +selection.curves.reduce((n,c)=>n+c.positions.length,0)+(selection.points?.length??0);
+    // Linked occurrences may expand far beyond their root count. Use the
+    // station guide without copying their potentially huge display hierarchy.
+    const previewMaxItems=selection.instances?.length?1:1+Math.min(
+      Math.floor((native?EXACT_PREVIEW_OUTPUT_LIMIT_V2:512)/targetCount),Math.floor(200000/Math.max(1,vertices)));
+    const meshes=previewMaxItems>=2?selection.bodies.map(previewMesh):[];
+    const curves=previewMaxItems>=2?selection.curves.map(previewCurve):[];
+    if(previewMaxItems>=2&&selection.points?.length)
+      meshes.push(exactSelectionTransformGhostV2({bodies:[],curves:[],points:selection.points},view));
+    let submitted=false,prepared:{key:string;request:ExactArrayRequestV2}|undefined,reportedGuide:string|undefined;
     const selectionVersion=options.readAuthority?.().selectionVersion;
     const authority=()=>documentLive()&&readSelection()===snapshot&&options.readAuthority?.().selectionVersion===selectionVersion;
     const live=()=>!submitted&&authority();
-    if(options.draft&&!native)report("info",name+": linked objects keep the exact array edit, but do not have certified viewport preview.");
+    if(options.draft&&!native)report("info",name+": associated or occurrence objects use a display guide; native confirmation places every valid copy.");
     const previewOwner=native?(options.mintOwner?.()??crypto.randomUUID()):undefined;
     const sourceKind=new Map([
       ...selection.curves.map(c=>[c.entityId,"curve"] as const),
       ...(selection.points??[]).map(p=>[p.entityId,"point"] as const),
     ]);
-    function plan(pattern:NativeArrayPattern){
-      const count=pattern.kind==="rectangular"?pattern.counts.reduce((a,b)=>a*b,1)-1:
+    function stations(pattern:NativeArrayPattern){
+      return pattern.kind==="rectangular"?pattern.counts.reduce((a,b)=>a*b,1)-1:
         pattern.kind==="translations"?pattern.world_displacements.length:pattern.copies;
-      const outputs=count<maxItems?mintExactBatchDestinationsV2(selection!,view,count):[];
+    }
+    function validCount(count:number){return Number.isSafeInteger(count)&&count>=1&&count<maxItems;}
+    function plan(pattern:NativeArrayPattern){
+      const count=stations(pattern);
+      const outputs=validCount(count)?mintExactBatchDestinationsV2(selection!,view,count):[];
       return {type:"array_batch" as const,targets:selection!.targets,pattern,outputs};
     }
+    function canStage(pattern:NativeArrayPattern){const count=stations(pattern);return !!native&&validCount(count)&&count<previewMaxItems;}
+    function guideText(pattern:NativeArrayPattern){
+      return name+": guide only, "+stations(pattern)*targetCount+" planned native copies. Enter or click to apply all, Esc to cancel.";
+    }
+    function clearStaged(){if(prepared){prepared=undefined;native?.cancel();}}
+    function stage(pattern:NativeArrayPattern){
+      if(!live())return;
+      if(!canStage(pattern)){
+        clearStaged();
+        const key=JSON.stringify(pattern);
+        if(validCount(stations(pattern))&&key!==reportedGuide){reportedGuide=key;report("info",guideText(pattern));}
+        return;
+      }
+      const request=draft(pattern);if(request)native!.stage(request);
+    }
     function draft(pattern:NativeArrayPattern){
-      if(!native||!previewOwner||!live())return;
+      if(!native||!previewOwner||!live()||!canStage(pattern))return;
       const key=JSON.stringify(pattern);
       if(prepared?.key===key)return prepared.request;
       const command=plan(pattern);
@@ -164,42 +192,55 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
       prepared={key,request};
       return request;
     }
-    const gesture:ExactArrayGestureV2={meshes,curves,maxItems,alive:live,submit(pattern){
-      if(!live()){if(native)native.cancel();report("info",name+": stale selection or revision. No geometry changed.");return;}
-      if(native){
+    const gesture:ExactArrayGestureV2={meshes,curves,maxItems,previewMaxItems,targetCount,alive:live,submit(pattern){
+      if(!live()){native?.cancel();report("info",name+": stale selection or revision. No geometry changed.");return;}
+      if(canStage(pattern)){
         const request=draft(pattern);
-        if(!request||native.previewStatus(request)!=="ready"){
+        if(!request||native!.previewStatus(request)!=="ready"){
           report("info",name+": all exact copies must draw before confirmation. No geometry changed.");return;
         }
         submitted=true;
-        native.confirm(request);
+        native!.confirm(request);
         return;
       }
       const command=plan(pattern);
       if(!command.outputs.length){report("info",name+": invalid or oversized exact array. No geometry changed.");return;}
       submitted=true;
-      void current.controller.execute(lease,command).then(result=>{
-        if(result.kind==="published")report("result",name+": "+command.outputs.length+" exact copies placed. One Undo removes the copies.");
-        else if(result.kind==="rejected")report("error",name+": "+("message" in result && result.message ? result.message : "exact array refused ("+result.code+")."));
-        else report(result.kind==="quarantined"?"error":"info",name+": exact array result "+result.kind+".");
-      });
-    },...(native?{
-      stage(pattern:NativeArrayPattern){const request=draft(pattern);if(request)native.stage(request);},
+      const execute=()=>{
+        if(!authority()||!current.controller.canSave()){
+          report("info",name+": selection, document or preview changed. No geometry changed.");return;
+        }
+        void current.controller.execute(lease,command).then(result=>{
+          if(result.kind==="published")report("result",name+": "+command.outputs.length+" exact copies placed. One Undo removes the copies.");
+          else if(result.kind==="rejected")report("error",name+": "+("message" in result && result.message ? result.message : "exact array refused ("+result.code+")."));
+          else report(result.kind==="quarantined"?"error":"info",name+": exact array result "+result.kind+".");
+        });
+      };
+      // A smaller staged pattern may have owned a real lease. Never issue a
+      // direct write until its asynchronous cancellation has been verified.
+      if(native)void native.retireForDirect().then(retired=>{
+        if(retired)execute();else report("error",name+": previous native preview could not be retired. No fallback was attempted.");
+      });else execute();
+    },
+      stage,
       confirmOutcome(session:InteractiveSessionState,outcome:SessionStepOutcome){
-        if(!live()){native.cancel(true);return reject("Selection, revision, units or workplane changed. No geometry changed.");}
-        const pattern=acceptedPattern(outcome),request=pattern&&draft(pattern);
-        if(!request)return reject("Invalid or oversized exact preview. No geometry changed.");
-        const status=native.previewStatus(request);
+        if(!live()){native?.cancel(true);return reject("Selection, revision, units or workplane changed. No geometry changed.");}
+        const pattern=acceptedPattern(outcome);
+        if(!pattern||!validCount(stations(pattern)))return reject("Invalid or oversized native array. No geometry changed.");
+        if(!canStage(pattern))return outcome; // explicit confirmation of the guide, never a failed native preview
+        const request=draft(pattern);
+        if(!request)return reject("Invalid exact preview. No geometry changed.");
+        const status=native!.previewStatus(request);
         if(status==="ready")return outcome;
         if(status==="unavailable")return reject("Native preview is unavailable. No geometry changed.");
-        return {status:"continue",session,logMessage:name+": all exact copies must draw before confirmation. Zoom out if needed, then press Enter or click again."};
+        return {status:"continue",session,logMessage:name+": all exact preview copies must draw before confirmation. Zoom out if needed, then press Enter or click again."};
       },
-      clearStagedPreview:()=>{if(prepared){prepared=undefined;native.cancel();}},
+      clearStagedPreview:clearStaged,
       nativePreviewActive:()=>!!prepared,
-      cancelPreview:()=>{native.cancel(true);},
-    }:{})};
+      cancelPreview:()=>{native?.cancel(true);},
+    };
     const ids=selection.targets.map(t=>t.id);
-    const staged:SessionStepOutcome=name==="Array"?beginCell(plane,meshes,curves,maxItems):{
+    const staged:SessionStepOutcome=name==="Array"?beginCell(plane,meshes,curves,maxItems,true):{
       status:"continue",session:startInteractiveSession(name,name==="ArrayPolar"?{
         Count:String(polar?.count??Math.min(maxItems,native?6:4)),Axis:options.Axis??"CPlane",
         ...(polar?.angle!==undefined?{Angle:String(polar.angle)}:{}),
@@ -212,26 +253,33 @@ export function startExactArrayV2(name:Kind, binding:ReturnType<typeof bindKerne
       // The two coordinates encode the explicitly supplied vector for the
       // existing finish routine, not simulated viewport reference clicks.
       // Native preview suppresses display-derived ghosts before returning.
-      const prompt="ArrayLinear: review the certified native step preview, Enter or click to apply, Esc to cancel.";
       const pattern:NativeArrayPattern={kind:"linear",world_step:xyz(v),copies:inline.count-1};
-      const request=draft(pattern);
-      if(!native||!request)return reject("Could not stage a certified native preview.");
-      const session:InteractiveSessionState={...staged.session,exactArray:gesture,
+      const exactPreview=canStage(pattern);
+      const prompt=exactPreview?"ArrayLinear: review the certified native step preview, Enter or click to apply, Esc to cancel.":guideText(pattern);
+      const session:InteractiveSessionState={...staged.session,selectedTargetIds:ids,exactArray:gesture,
         exactDocumentCancel:gesture.cancelPreview,stepIndex:3,prompt,canFinishWithEnter:true,pickedPoints:[[0,0,0],[...v]]};
       gesture.accept=()=>{
-        if(!live()){native.cancel(true);return reject("Selection, revision, units or workplane changed. No geometry changed.");}
-        const status=native.previewStatus(request);
-        if(status==="unavailable")return reject("Native preview is unavailable. No geometry changed.");
-        if(status==="waiting")return {status:"continue",session,
-          logMessage:"ArrayLinear: all exact copies must draw before confirmation. Zoom out if needed, then press Enter or click again."};
+        if(!live()){native?.cancel(true);return reject("Selection, revision, units or workplane changed. No geometry changed.");}
+        if(exactPreview){
+          const request=draft(pattern);
+          const status=request?native!.previewStatus(request):"unavailable";
+          if(status==="unavailable")return reject("Native preview is unavailable. No geometry changed.");
+          if(status==="waiting")return {status:"continue",session,
+            logMessage:"ArrayLinear: all exact preview copies must draw before confirmation. Zoom out if needed, then press Enter or click again."};
+        }
         return {status:"commit",session:null,transformAction:{kind:"array_linear",targetIds:ids,
           arrayCount:inline.count,arrayVector:[...v],pivot:[0,0,0]},logMessage:"ArrayLinear: confirmed native step."};
       };
-      native.stage(request);
+      stage(pattern);
       return {status:"continue",logMessage:prompt,session};
     }
-    return {...staged,session:{...staged.session,exactArray:gesture,
-      ...(native?{exactDocumentCancel:gesture.cancelPreview}:{}),...(name==="ArrayPolar"?{
+    const initialPrompt=name==="ArrayLinear"
+      ?inline?"First reference point (array direction start):":name+": enter total count (2–"+maxItems+"):"
+      :staged.session.prompt;
+    return {...staged,logMessage:initialPrompt,session:{...staged.session,prompt:initialPrompt,
+      ...(name==="ArrayLinear"&&inline?{stepIndex:1}:{}),
+      selectedTargetIds:ids,exactArray:gesture,
+      exactDocumentCancel:gesture.cancelPreview,...(name==="ArrayPolar"?{
       polarNormal:options.Axis==="WorldZ"?[0,0,1]:cplaneZAxis(plane),
     }:{})}};
   };

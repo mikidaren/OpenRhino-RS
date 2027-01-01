@@ -11,12 +11,12 @@ function pending(s:Session, message=s.prompt):Outcome {
   return {status:"continue", session:s, logMessage:message};
 }
 
-export function beginCell(plane:CPlaneState, meshes:TriMeshData[], curves:CurveData[], maxItems=1000):Outcome {
+export function beginCell(plane:CPlaneState, meshes:TriMeshData[], curves:CurveData[], maxItems=1000, exact=false):Outcome {
   const size = meshes.length + curves.length;
   const points = meshes.reduce((n,m)=>n+m.positions.length+m.edges.length,0) +
     curves.reduce((n,c)=>n+c.points.length,0);
-  const limit = Math.min(maxItems,1+Math.floor(1000/size),1+Math.floor(250000/Math.max(1,points)));
-  if (!size || limit<2) return {status:"cancel",session:null,logMessage:"Array: preselect editable objects within preview limits."};
+  const limit = exact?maxItems:Math.min(maxItems,1+Math.floor(1000/size),1+Math.floor(250000/Math.max(1,points)));
+  if ((!exact&&!size) || limit<2) return {status:"cancel",session:null,logMessage:"Array: preselect editable objects within the available array capacity."};
   return pending({commandName:"Array",stepIndex:0,options:{},pickedPoints:[],
     prompt:"Array: X number (including original):",pickConstraint:{kind:"cplane"},
     canFinishWithEnter:false,selectedTargetIds:[...meshes,...curves].map(o=>o.id!),

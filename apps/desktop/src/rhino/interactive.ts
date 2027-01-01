@@ -234,7 +234,7 @@ function arrayPolarAngle(s: InteractiveSessionState): number {
 function exactPolarPreview(s:InteractiveSessionState,angle:number):SessionStepOutcome {
   const count=arrayPolarCount(s),axis=s.polarNormal??[];
   if(!exactPolarQuarterTurn(count,angle,axis)){
-    if(!s.exactArray?.stage)return continueOut(s,{logMessage:"ArrayPolar: non-quarter turns require a certified native preview."});
+    if(!s.exactArray?.stage)return continueOut(s,{logMessage:"ArrayPolar: non-quarter turns require an exact array command."});
     if(!exactPolarAngleStep(count,angle,axis))return continueOut(s,{logMessage:"ArrayPolar: native angle stations must be finite and distinct within one open turn."});
   }
   return continueOut({...s,stepIndex:3,options:{...s.options,Angle:String(angle)}});
@@ -1343,7 +1343,12 @@ export function computeInteractivePreview(
           ? [axis+" "+formatMeasurement(values[i],1,units)] : []).join(" · "),heightHover??diagonal);
       }
     }
-    for (const translate of cellOffsets(cell,p0,diagonal,heightHover)) {
+    const offsets=cellOffsets(cell,p0,diagonal,heightHover);
+    if(session.exactArray&&offsets.length+1>(session.exactArray.previewMaxItems??Infinity)){
+      labelAt((out.dimensionLabel?out.dimensionLabel+" · ":"")+"Array: guide only, "+offsets.length*(session.exactArray.targetCount??0)+" planned copies",heightHover??diagonal);
+      return out;
+    }
+    for (const translate of offsets) {
       for (const mesh of cell.meshes) out.meshes.push(previewGhostMesh(transformMeshLocal(mesh,{translate})));
       for (const curve of cell.curves) out.curves.push(translateCurve(curve,translate));
     }
@@ -1722,6 +1727,10 @@ export function computeInteractivePreview(
       const ids = new Set(session.selectedTargetIds);
       const curves = session.exactArray?.curves ?? allCurves.filter(c => c.id && ids.has(c.id));
       guide(p0, end);
+      if(session.exactArray&&count>(session.exactArray.previewMaxItems??Infinity)){
+        labelAt("ArrayLinear: guide only, "+(count-1)*(session.exactArray.targetCount??0)+" planned copies · step "+fmt(dist(p0,end)),end);
+        break;
+      }
       if (!linearPreviewFits(count, targets, curves)) {
         labelAt("ArrayLinear: reduce the count or selection to preview every copy.", end);
         break;
@@ -1742,6 +1751,11 @@ export function computeInteractivePreview(
       const ids = new Set(session.selectedTargetIds);
       const curves = session.exactArray?.curves ?? allCurves.filter(c=>c.id && ids.has(c.id));
       const vertices = targets.reduce((sum,m)=>sum+m.positions.length,0) + curves.reduce((sum,c)=>sum+c.points.length,0);
+      if(session.exactArray&&count>(session.exactArray.previewMaxItems??Infinity)){
+        guide(p0,cursor,false);
+        labelAt("ArrayPolar: guide only, "+(count-1)*(session.exactArray.targetCount??0)+" planned copies · "+fmt(angle)+"°",cursor);
+        break;
+      }
       const budget = session.exactArray ? count-1 : Math.min(512 / Math.max(1,targets.length+curves.length),200000 / Math.max(1,vertices));
       const angles = polarTransforms(p0,count,angle,budget,session.polarNormal);
       for (const transform of angles) {

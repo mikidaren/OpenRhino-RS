@@ -120,5 +120,14 @@ export function createExactArrayDraftV2(present:(view?:ExactOutputsPreviewV2)=>v
     if(!draft||draft.request!==request||draft.committing||!current(draft))return "unavailable";
     return draft.lease&&draft.painted?"ready":"waiting";
   }
-  return {stage,confirm,cancel,invalidate,previewStatus};
+  /** A guide-only pattern must not race a previous, smaller native draft.
+   * Wait through the queued late-preview cancellation; the authoring owner
+   * still proves the live revision and absence of a lease before execution. */
+  async function retireForDirect(){
+    if(active?.committing)return false;
+    cancel();
+    await queue;
+    return !active;
+  }
+  return {stage,confirm,cancel,invalidate,previewStatus,retireForDirect};
 }
