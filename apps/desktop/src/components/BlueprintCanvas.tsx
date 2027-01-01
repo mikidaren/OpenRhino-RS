@@ -1797,6 +1797,35 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [graph.nodes, minimapHeightForNode],
   );
+  // Pan and zoom only change the viewport outline, not the map's node layer.
+  // Keep the same React children so every wheel frame does not rebuild and
+  // reconcile an SVG element for every node in a large graph.
+  const minimapNodes = useMemo(() => {
+    if (!showMinimap) return null;
+    return graph.nodes.map((n) => {
+      const p = worldToMinimapPoint({ x: n.position[0], y: n.position[1] }, minimapTransform);
+      const h = minimapHeightForNode(n) * minimapTransform.scale;
+      const fill = dataFlowHighlight.active
+        ? dataFlowHighlight.nodeIds.has(n.id)
+          ? "#38bdf8"
+          : "#475569"
+        : n.id === selectedNodeId
+          ? "#f8fafc"
+          : "#94a3b8";
+      return (
+        <rect
+          key={n.id}
+          x={p.x}
+          y={p.y}
+          width={Math.max(2, NODE_WIDTH * minimapTransform.scale)}
+          height={Math.max(2, h)}
+          rx={1.5}
+          fill={fill}
+          opacity={0.9}
+        />
+      );
+    });
+  }, [showMinimap, graph.nodes, minimapTransform, minimapHeightForNode, dataFlowHighlight, selectedNodeId]);
   const minimapViewport = useMemo(() => {
     const size = {
       width: containerSize.width > 0 ? containerSize.width : 800,
@@ -2963,6 +2992,31 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     pinAnchorCache.outputs.get(anchorCacheKey(node.id, pinId)) ??
     outputAnchor(specByKind.get(node.kind), node, pinId);
 
+  // Geometry of the viewport only determines membership. A node whose
+  // content and handlers did not change can keep its last committed React
+  // element (and controls) when pan/zoom leaves it mounted.
+  const nodeVisualOwner = useMemo(() => ({
+    graph, catalog, language, result, selectedNodeId, selectedIds, hoverPin,
+    documentDomain, graphHistoryOwner, autoEval, onCompile,
+    onFillCurveSlot: props.onFillCurveSlot, onScrubEnd: props.onScrubEnd,
+    onSelectedNodeChange: props.onSelectedNodeChange,
+  }), [graph, catalog, language, result, selectedNodeId, selectedIds, hoverPin,
+    documentDomain, graphHistoryOwner, autoEval, onCompile,
+    props.onFillCurveSlot, props.onScrubEnd, props.onSelectedNodeChange]);
+  const committedVisibleNodes = useRef<{
+    owner: typeof nodeVisualOwner;
+    elements: Map<string, React.ReactElement>;
+  } | null>(null);
+  const priorVisibleNodes = committedVisibleNodes.current?.owner === nodeVisualOwner
+    ? committedVisibleNodes.current.elements
+    : undefined;
+  const nextVisibleNodes = new Map<string, React.ReactElement>();
+  useLayoutEffect(() => {
+    // Only a committed render may seed the next one. A culled element
+    // leaves this cache, so its lifetime is no larger than the viewport.
+    committedVisibleNodes.current = { owner: nodeVisualOwner, elements: nextVisibleNodes };
+  }, [nodeVisualOwner, nextVisibleNodes]);
+
   return (
     <div className="bp-root" ref={rootRef}>
       <BlueprintHelpOverlay root={rootRef} catalog={specByKind} language={language} />
@@ -3468,6 +3522,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
           {graph.nodes.map((node) => {
             if (!visibleNodeIds.has(node.id)) return null;
+            const cached = priorVisibleNodes?.get(node.id);
+            if (cached) {
+              nextVisibleNodes.set(node.id, cached);
+              return cached;
+            }
             const spec = specByKind.get(node.kind);
             const isSelected = node.id === selectedNodeId || selectedIds.includes(node.id);
             const badge = badges.get(node.id);
@@ -3495,7 +3554,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const previewTitle = language === "zh-CN"
               ? (previewOff ? "显示视口预览" : "隐藏视口预览")
               : (previewOff ? "Show viewport preview" : "Hide viewport preview");
-            return (
+            const element = (
               <div
                 key={node.id}
                 className={`bp-node${isSelected ? " is-selected" : ""}${badge ? badge.error ? " is-error" : " is-warning" : ""}`}
@@ -3627,6 +3686,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </div>
               </div>
             );
+            nextVisibleNodes.set(node.id, element);
+            return element;
           })}
 
           {graph.nodes.length === 0 && (
@@ -3933,29 +3994,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             onPointerCancel={() => setMinimapDragging(false)}
           >
             <svg width={MINIMAP_W} height={MINIMAP_H} style={{ display: "block", pointerEvents: "none" }}>
-              {graph.nodes.map((n) => {
-                const p = worldToMinimapPoint({ x: n.position[0], y: n.position[1] }, minimapTransform);
-                const h = minimapHeightForNode(n) * minimapTransform.scale;
-                const fill = dataFlowHighlight.active
-                  ? dataFlowHighlight.nodeIds.has(n.id)
-                    ? "#38bdf8"
-                    : "#475569"
-                  : n.id === selectedNodeId
-                    ? "#f8fafc"
-                    : "#94a3b8";
-                return (
-                  <rect
-                    key={n.id}
-                    x={p.x}
-                    y={p.y}
-                    width={Math.max(2, NODE_WIDTH * minimapTransform.scale)}
-                    height={Math.max(2, h)}
-                    rx={1.5}
-                    fill={fill}
-                    opacity={0.9}
-                  />
-                );
-              })}
+              {minimapNodes}
               <rect
                 x={minimapViewport.x}
                 y={minimapViewport.y}
