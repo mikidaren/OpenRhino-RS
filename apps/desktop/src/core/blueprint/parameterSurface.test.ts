@@ -62,6 +62,20 @@ describe("public Blueprint parameter surface",()=>{
     const connected=reconcilePublicParameters(g,{...g,wires:[{id:"w",from_node:"n",from_pin:"value",to_node:"box",to_pin:"width"}]},catalog);expect(read(connected).map(p=>p.id)).toEqual(["source"]);
     const deleted=reconcilePublicParameters(connected,{...connected,nodes:[],wires:[]},catalog);expect(read(deleted)).toEqual([]);expect(read(g)).toHaveLength(2);
   });
+  it("preserves authored formulas and rejects nonnumeric formula metadata without evaluating in JS",()=>{
+    const base=graph([node("n","input.float_literal",{value:fv(3)}),node("flag","input.bool_toggle")]);
+    const row=p("height","n","value","Float",{storageUnit:"m",formula:"2.8m + thickness"});
+    const g=withPublicParameters(base,[row]);
+    expect(read(g)[0].formula).toBe(row.formula);
+    // This UI snapshot is not the formula evaluator; Rust will materialize it.
+    expect(read(g)[0].current).toEqual(fv(3));
+    for(const payload of [serializeStandaloneBlueprint(g,[]),serializeTomo3DProjectStrict({blueprint:g})]){
+      const opened=deserializeTomo3DProject(payload);expect(opened.ok).toBe(true);
+      if(opened.ok)expect(opened.project.blueprint.parameterSurface).toEqual(g.parameterSurface);
+    }
+    expect(readParameterSurface(withPublicParameters(base,[p("bad","flag","value","Bool",{formula:"1"})]).parameterSurface).ok).toBe(false);
+    expect(readParameterSurface(withPublicParameters(base,[{...row,formula:" "}]).parameterSurface).ok).toBe(false);
+  });
   it("round-trips valid and future/invalid metadata without altering old graphs",()=>{
     const base=graph([node("x","input.float_literal",{value:fv(12)})]);
     for(const raw of [undefined,{schema:"future/9",parameters:[{opaque:9}]},{schema:"tomo.blueprint.parameter-surface/1",parameters:[p("a","x")]}]){

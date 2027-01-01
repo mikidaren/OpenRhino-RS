@@ -223,6 +223,8 @@ export type BlueprintPublicParameter = {
   storageUnit?:BlueprintParameterUnit;displayUnit?:BlueprintParameterUnit;
   min?:number;max?:number;step?:number;defaultValue?:BlueprintParameterScalar;
   options?:{label:string;value:BlueprintParameterScalar}[];
+  /** Optional native-evaluated numeric dependency expression. */
+  formula?:string;
 };
 export interface BlueprintParameterSurface {
   schema:"tomo.blueprint.parameter-surface/1";

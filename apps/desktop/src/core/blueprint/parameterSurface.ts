@@ -20,13 +20,19 @@ export function isScalar(value:unknown,kind:BlueprintPublicParameter["pinType"])
 const scalarEqual=(a:BlueprintParameterScalar,b:BlueprintParameterScalar)=>a.kind===b.kind&&a.value===b.value;
 const optional=(r:Record<string,unknown>)=>Object.fromEntries(Object.entries(r).filter(([,v])=>v!==null));
 
+/** Detect the opt-in feature even if its definition is currently malformed.
+ * Native Rust validates/evaluates formulas; JS must not cache stale geometry. */
+export function hasAuthoredParameterFormulas(raw:unknown):boolean {
+  return record(raw)&&Array.isArray(raw.parameters)&&raw.parameters.some(p=>record(p)&&p.formula!==undefined&&p.formula!==null);
+}
+
 /** Only this public UI validates its own optional metadata. Ordinary geometry remains usable. */
 export function readParameterSurface(raw:unknown):{ok:true;surface:BlueprintParameterSurface}|{ok:false;error:string} {
   const fail=(error:string)=>({ok:false as const,error});
   if(!record(raw)||raw.schema!==PARAMETER_SURFACE_SCHEMA||!allowed(raw,["schema","parameters"])||!Array.isArray(raw.parameters))return fail("Invalid or unsupported parameter surface schema.");
   const parameters:BlueprintPublicParameter[]=[],aliases=new Set<string>(),targets=new Set<string>();
   for(const row of raw.parameters){
-    if(!record(row)||!allowed(row,["id","key","label","group","order","scope","clusterId","target","pinType","control","storageUnit","displayUnit","min","max","step","defaultValue","options"]))return fail("Invalid public parameter record.");
+    if(!record(row)||!allowed(row,["id","key","label","group","order","scope","clusterId","target","pinType","control","storageUnit","displayUnit","min","max","step","defaultValue","options","formula"]))return fail("Invalid public parameter record.");
     const p=optional(row) as BlueprintPublicParameter;
     const problem=(message:string)=>fail(`${p.key??"Parameter"}: ${message}`);
     if(!text(p.id)||p.id.trim()!==p.id||!text(p.key)||p.key.trim()!==p.key||!text(p.label)||p.group!==undefined&&typeof p.group!=="string"||p.order!==undefined&&!Number.isSafeInteger(p.order))return problem("invalid identity, label or order.");
@@ -36,6 +42,7 @@ export function readParameterSurface(raw:unknown):{ok:true;surface:BlueprintPara
     if(p.scope!=="global"&&p.scope!=="cluster"||p.scope==="global"&&p.clusterId!==undefined||p.scope==="cluster"&&!text(p.clusterId))return problem("invalid scope.");
     if(!scalarTypes.includes(p.pinType))return problem("unsupported scalar type.");
     const isNumber=p.pinType==="Float"||p.pinType==="Int";
+    if(p.formula!==undefined&&(!text(p.formula)||!isNumber||!["number","slider"].includes(p.control)))return problem("formula requires a nonempty numeric number/slider expression.");
     if(!(p.control==="enum"||isNumber&&["number","slider"].includes(p.control)||p.control==="toggle"&&p.pinType==="Bool"||p.control==="text"&&p.pinType==="String"))return problem("incompatible control.");
     const storage=p.storageUnit??"unitless",display=p.displayUnit??storage;
     if(!unit(storage)||!unit(display)||units[storage][0]!==units[display][0]||!isNumber&&storage!=="unitless")return problem("incompatible units.");

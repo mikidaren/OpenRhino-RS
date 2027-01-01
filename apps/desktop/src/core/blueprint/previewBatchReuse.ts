@@ -1,7 +1,9 @@
+import {hasAuthoredParameterFormulas} from "./parameterSurface";
 type Slider = Readonly<{kind:"Float"|"Int"; value:number}>;
 type Graph = Readonly<{
   nodes:readonly Readonly<{id:string;kind:string;params:Readonly<Record<string,unknown>>}>[];
   wires:readonly Readonly<{from_node:string;to_node:string}>[];
+  parameterSurface?:unknown;
 }>;
 type Selector=Readonly<{node:string;port:string;body:string}>;
 type Snapshot=Readonly<{shape:string; sliders:ReadonlyMap<string,Slider>}>;
@@ -20,6 +22,11 @@ function slider(kind:string,v:unknown):Slider|undefined {
 
 function takeSnapshot(graph:Graph):Snapshot {
   const sliders=new Map<string,Slider>();
+  // Formula references can connect public parameters without a visual wire.
+  // Keep the complete authored slider values in the snapshot for that opt-in
+  // case; a different value invalidates retained native batches rather than
+  // guessing a second dependency graph in TypeScript.
+  if(hasAuthoredParameterFormulas(graph.parameterSurface))return {shape:JSON.stringify(graph),sliders};
   const nodes=graph.nodes.map(node=>{
     const value=slider(node.kind,node.params.value);
     if(!value)return node;
