@@ -49,6 +49,20 @@ impl<'a> Evaluator<'a> {
                 let value = self.in_bool(node, "value");
                 vec![("value".to_string(), PinValue::Bool(value))]
             }
+            "input.gh_boolean_relay" => {
+                let present = self.incoming.contains_key(&(node.id.clone(), "value".into()))
+                    || node.params.contains_key("value");
+                match (present, self.resolve_input(node, "value")) {
+                    (true, PinValue::Bool(value)) => {
+                        let invert = node.params.get("invert").and_then(PinValue::as_bool).unwrap_or(false);
+                        vec![("value".into(), PinValue::Bool(value ^ invert))]
+                    }
+                    _ => {
+                        self.diagnose(Some(&node.id), "error", "Boolean parameter has no Boolean value.".into());
+                        vec![("value".into(), PinValue::Exec)]
+                    }
+                }
+            }
             "input.vec3" => {
                 let x = self.in_f64(node, "x");
                 let y = self.in_f64(node, "y");

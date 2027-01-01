@@ -67,6 +67,7 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "input.float_tree": "输出带分支路径的数值树。",
   "input.bool_tree": "输出带分支路径的布尔树。",
   "input.bool_toggle": "切换真与假。",
+  "input.gh_boolean_relay": "优先传递连线输入的真或假；未连线时使用已储存的布尔值。",
   "input.vec3": "从 XYZ 坐标得到点或向量。",
   "input.plane": "输出定位与定向使用的平面。",
   "math.add": "计算两数之和。",
