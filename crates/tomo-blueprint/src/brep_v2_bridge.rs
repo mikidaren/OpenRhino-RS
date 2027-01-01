@@ -109,6 +109,10 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
     }
 }
 
+fn v9_point_list_source(kind: &str) -> bool {
+    matches!(kind, "list.shift" | "list.dispatch")
+}
+
 fn exact_list_source(kind: &str) -> bool {
     matches!(
         kind,
@@ -194,9 +198,9 @@ impl<'g> Resolution<'g> {
             (PinValue::Float(value), PinType::Int)
                 if exact_list_source(&n.kind) || point_tree_node(&n.kind) || matches!(n.kind.as_str(), "list.domain_range" | "list.shift") => value.is_finite(),
             (PinValue::Vec3(point), PinType::Vec3List)
-                if vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") => finite_point(*point),
+                if vector_node(&n.kind) || v9_point_list_source(&n.kind) || n.kind == "list.cull_bool_points" => finite_point(*point),
             (PinValue::Vec3List(_), PinType::Vec3List)
-                if mesh_node(&n.kind) || physics_node(&n.kind) || point_tree_node(&n.kind) || vector_node(&n.kind) || matches!(n.kind.as_str(), "list.cull_bool_points" | "list.shift") =>
+                if mesh_node(&n.kind) || physics_node(&n.kind) || point_tree_node(&n.kind) || vector_node(&n.kind) || v9_point_list_source(&n.kind) || n.kind == "list.cull_bool_points" =>
                 finite_point_list(&v, MAX_LIST_COUNT as usize),
             (PinValue::Vec3List(_), PinType::FloatList) if n.kind == "list.length" => {
                 finite_point_list(&v, MAX_LIST_COUNT as usize)
@@ -379,7 +383,7 @@ impl<'g> Resolution<'g> {
         let list_source = exact_list_source(&n.kind);
         let vector_source = vector_node(&n.kind);
         let point_tree_source = point_tree_node(&n.kind);
-        let shift_source = n.kind == "list.shift";
+        let v9_point_list = v9_point_list_source(&n.kind);
         let tree_source = matches!(n.kind.as_str(), "tree.make_vec3" | "tree.cull_points");
         let physics_source = physics_node(&n.kind);
         let mesh_source = mesh_node(&n.kind);
@@ -472,7 +476,7 @@ impl<'g> Resolution<'g> {
                 self.engine.cache.insert((n.id.clone(), "vec".into()), value);
                 return Ok(());
             }
-            kind if list_source || tree_source || vector_source || point_tree_source || shift_source || physics_source || mesh_source || domain_node(kind) || matches!(
+            kind if list_source || tree_source || vector_source || point_tree_source || v9_point_list || physics_source || mesh_source || domain_node(kind) || matches!(
                 kind,
                 "input.vec3" | "input.plane" | "math.break_vec3" | "math.add" | "math.sub"
                     | "math.mul" | "math.div" | "math.pow" | "math.lerp"
@@ -498,7 +502,7 @@ impl<'g> Resolution<'g> {
             self.engine.compute_point_tree_node(&n)
         } else if vector_source {
             self.engine.compute_vector_node(&n)
-        } else if shift_source {
+        } else if v9_point_list {
             self.engine.compute_rhino_v9_node(&n)
         } else if mesh_source {
             self.engine.compute_physics_mesh_node(&n)
@@ -528,7 +532,7 @@ impl<'g> Resolution<'g> {
                 .pin_type;
             // A flat point list can be counted without becoming profile
             // geometry. Geometry input pins still enforce their own limit.
-            let flat_points = (vector_source || shift_source || point_tree_source || mesh_source || physics_source || matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points"))
+            let flat_points = (vector_source || v9_point_list || point_tree_source || mesh_source || physics_source || matches!(n.kind.as_str(), "list.make_vec3" | "list.cull_bool_points"))
                 && ty == PinType::Vec3List
                 && finite_point_list(&v, MAX_LIST_COUNT as usize);
             if !flat_points && !valid(&v, ty) {
@@ -3708,6 +3712,97 @@ mod tests {
             ],
         );
         assert_eq!(sphere_radius(&evaluate_exact_node(&g, "ball", id("count")).unwrap()), 6.);
+    }
+
+    #[test]
+    fn exact_point_dispatch_preserves_both_branches_order_and_edits() {
+        let points = [
+            Vec3::new(-9., 0., 0.),
+            Vec3::new(0., 2., 0.),
+            Vec3::new(-9., 0., 0.),
+            Vec3::new(1., 3., 0.),
+            Vec3::new(-4., 7., 0.),
+        ];
+        let mut g = graph(
+            vec![
+                node("dispatch", "list.dispatch", &[("points", PinValue::Vec3List(points.to_vec()))]),
+                node("ball-a", "solid.sphere", &[("radius", PinValue::Float(0.5))]),
+                node("ball-b", "solid.sphere", &[("radius", PinValue::Float(0.5))]),
+                node("branch-b-length", "list.length", &[]),
+                node("bias", "math.add", &[("b", PinValue::Float(1.))]),
+                node("count-ball", "solid.sphere", &[]),
+            ],
+            vec![
+                wire("dispatch", "list_a", "ball-a", "center"),
+                wire("dispatch", "list_b", "ball-b", "center"),
+                wire("dispatch", "list_b", "branch-b-length", "values"),
+                wire("branch-b-length", "count", "bias", "a"),
+                wire("bias", "result", "count-ball", "radius"),
+            ],
+        );
+        let requests = [
+            ExactOutputPin { node: "ball-a".into(), port: "geometry".into(), body: id("facade-a") },
+            ExactOutputPin { node: "ball-b".into(), port: "geometry".into(), body: id("facade-b") },
+        ];
+        let assert_preview = |graph: &BlueprintGraph, a: &[usize], b: &[usize]| {
+            let preview = evaluate_exact_preview_batch(graph, &requests).unwrap();
+            assert!(preview.diagnostics.is_empty(), "{:?}", preview.diagnostics);
+            let centers = |request: &ExactOutputPin| {
+                let group = preview.groups.iter().find(|group| group.body == request.body).unwrap();
+                group.members.iter().map(|member| {
+                    preview.bodies.iter().find(|body| &body.id == member).unwrap().placement.frame().origin
+                }).collect::<Vec<_>>()
+            };
+            assert_eq!(centers(&requests[0]), a.iter().map(|&i| points[i]).collect::<Vec<_>>());
+            assert_eq!(centers(&requests[1]), b.iter().map(|&i| points[i]).collect::<Vec<_>>());
+            let count = evaluate_exact_node(graph, "count-ball", id("count")).unwrap();
+            assert_eq!(sphere_radius(&count), (b.len() + 1) as f64);
+            preview
+        };
+        assert_preview(&g, &[0, 2, 4], &[1, 3]); // default pattern 1,0
+        g.nodes[0].params.insert("pattern".into(), PinValue::String("0,1".into()));
+        let g: BlueprintGraph = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+        let preview = assert_preview(&g, &[1, 3], &[0, 2, 4]);
+        let mut session = KernelSessionV2::new("facade-dispatch").unwrap();
+        let selections = requests.iter().flat_map(|request| {
+            let group = preview.groups.iter().find(|group| group.body == request.body).unwrap();
+            group.members.iter().enumerate().map(move |(item, body)| ExactBakePin {
+                node: request.node.as_str(), port: request.port.as_str(), body, item: Some(item),
+            })
+        }).collect::<Vec<_>>();
+        let bodies = evaluate_exact_bake_pins(&g, &selections).unwrap();
+        let receipt = session.import_bodies_atomic_at(0, bodies).unwrap();
+        assert_eq!((receipt.base_revision, receipt.revision, session.history_depths()), (0, 1, (1, 0)));
+        for body in &preview.bodies {
+            assert_eq!(session.body(&EntityIdV2(body.id.0.clone())).unwrap(), body);
+        }
+        session.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(session.entities().count(), 0);
+        session.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(session.entities().count(), points.len());
+
+        let archive = session.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("facade-dispatch-cold", &archive).unwrap();
+        assert_eq!(cold.export_checkpoint_json().unwrap(), archive);
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.entities().count(), 0);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        for body in &preview.bodies {
+            assert_eq!(cold.body(&EntityIdV2(body.id.0.clone())).unwrap(), body);
+        }
+
+        // A valid empty branch is countable, not a point at the origin.
+        let count_probe = |graph: &BlueprintGraph| {
+            sphere_radius(&evaluate_exact_node(graph, "count-ball", id("count-probe")).unwrap())
+        };
+        let mut empty = g;
+        empty.nodes[0].params.insert("pattern".into(), PinValue::String("1".into()));
+        assert_eq!(count_probe(&empty), 1.);
+        empty.nodes[0].params.insert("points".into(), PinValue::Vec3List(Vec::new()));
+        assert_eq!(count_probe(&empty), 1.);
+        let branch_to_count = empty.wires.iter_mut().find(|wire| wire.to_node == "branch-b-length").unwrap();
+        branch_to_count.from_pin = "list_a".into();
+        assert_eq!(count_probe(&empty), 1.);
     }
 
     #[test]
