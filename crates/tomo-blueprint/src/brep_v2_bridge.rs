@@ -140,7 +140,7 @@ struct Resolution<'g> {
     numeric_ready: HashSet<String>,
     numeric_running: bool,
     numeric_pending: Option<(String, String)>,
-    ambiguous: HashSet<(String, String)>,
+    ambiguous: Arc<HashSet<(String, String)>>,
 }
 impl Drop for Resolution<'_> {
     fn drop(&mut self) { self.clear_matched(); }
@@ -1321,7 +1321,9 @@ pub fn evaluate_exact_port(
     resolve_geometry(&mut resolution(graph)?, node_id, port, body_id)
 }
 
-fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
+type AmbiguousInputs = Arc<HashSet<(String, String)>>;
+
+fn exact_graph_indexes(graph: &BlueprintGraph) -> Result<(Evaluator<'_>, AmbiguousInputs)> {
     let mut ids = HashSet::new();
     if let Some(n) = graph.nodes.iter().find(|n| !ids.insert(&n.id)) {
         return Err(bad(&n.id, "duplicate node id"));
@@ -1337,7 +1339,16 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
             ambiguous.insert(key);
         }
     }
-    Ok(Resolution {
+    Ok((engine, Arc::new(ambiguous)))
+}
+
+fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
+    let (engine, ambiguous) = exact_graph_indexes(graph)?;
+    Ok(indexed_resolution(engine, ambiguous))
+}
+
+fn indexed_resolution(engine: Evaluator<'_>, ambiguous: AmbiguousInputs) -> Resolution<'_> {
+    Resolution {
         ambiguous,
         geometry_path: HashSet::new(),
         operands: HashMap::new(),
@@ -1361,7 +1372,7 @@ fn resolution(graph: &BlueprintGraph) -> Result<Resolution<'_>> {
         numeric_ready: HashSet::new(),
         numeric_running: false,
         numeric_pending: None,
-    })
+    }
 }
 
 /// Resolve current graph-local topology references without publishing geometry.
@@ -1836,8 +1847,41 @@ pub struct ExactDocumentOutput {
 /// Resolve a complete selected output using the same native resolver as editor Bake.
 /// The caller assigns a unique prefix in the destination document.
 pub fn evaluate_exact_document_output(graph: &BlueprintGraph, output_node: &str, prefix: &str) -> Result<ExactDocumentOutput> {
-    let mut r = resolution(graph)?;
-    let n = graph.node(output_node).ok_or_else(|| bad(output_node, "missing output node"))?;
+    resolve_document_output(resolution(graph)?, output_node, prefix)
+}
+
+/// A prepared immutable graph for native document output. Each call still
+/// gets fresh resolution state, so errors, cached dependencies and body
+/// ownership belong only to that output. An edited graph needs a new reader.
+pub struct ExactDocumentEvaluator<'g> {
+    indexed: Evaluator<'g>,
+    ambiguous: AmbiguousInputs,
+}
+
+impl<'g> ExactDocumentEvaluator<'g> {
+    pub fn new(graph: &'g BlueprintGraph) -> Result<Self> {
+        let (indexed, ambiguous) = exact_graph_indexes(graph)?;
+        Ok(Self { indexed, ambiguous })
+    }
+
+    pub fn evaluate(&self, output_node: &str, prefix: &str) -> Result<ExactDocumentOutput> {
+        resolve_document_output(
+            indexed_resolution(self.indexed.fresh_indexed(), self.ambiguous.clone()),
+            output_node,
+            prefix,
+        )
+    }
+}
+
+fn resolve_document_output(
+    mut r: Resolution<'_>,
+    output_node: &str,
+    prefix: &str,
+) -> Result<ExactDocumentOutput> {
+    // This borrow is independent of mutable output resolution state.
+    // The prepared graph has already rejected duplicate node IDs.
+    let nodes = r.engine.nodes.clone();
+    let n = nodes.get(output_node).ok_or_else(|| bad(output_node, "missing output node"))?;
     let input = match n.kind.as_str() {
         "output.nurbs_brep" => "brep",
         "output.viewport" => "geometry",
