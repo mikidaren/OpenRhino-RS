@@ -5,6 +5,7 @@ use super::command::SubobjectTargetV2;
 use super::edit::{self, same_ids, EditedBody};
 use super::error::BrepV2Error;
 use super::session::session_batch_types::BatchTransformV2;
+use super::sweep_extrude::ProfileSegment;
 use super::{
     BrepBodyV2, Coedge, CoedgeId, Curve3D, Edge, EdgeId, Face, FaceId, Loop, LoopId,
     MergedTopology, Orientation, PCurve2D, ParameterRange, PreservedTopology, RigidPlacement,
@@ -431,17 +432,26 @@ fn refit_face_plane(
     }
     // Use the same model incidence tolerance as the rebuilt UV trims.
     // A measurable warp needs the existing split into exact planar faces.
+    let mut keeps_old_chart = dot(normal, old_plane.normal) > 0.;
+    let mut has_arc_trim = false;
     for lid in face.outer_loop.iter().chain(face.inner_loops.iter()) {
         for cid in &body.loops[loops_by_id[lid]].coedges {
             let c = &body.coedges[coedges_by_id[cid]];
+            has_arc_trim |= matches!(c.pcurve, PCurve2D::Arc { .. });
             let e = &body.edges[edges_by_id[&c.edge]];
             for vid in [&e.start, &e.end] {
                 let p = body.vertices[verts_by_id[vid]].position;
                 if dot(p - origin, normal).abs() > tolerance {
                     return Ok(RefitFace::NonPlanar);
                 }
+                keeps_old_chart &= dot(p - old_plane.origin, old_plane.normal).abs() <= tolerance;
             }
         }
+    }
+    // Arc masters are untouched by the straight-edge rebuild. Keep their
+    // original UV chart when the edited boundary still lies on that plane.
+    if has_arc_trim && keeps_old_chart {
+        return Ok(RefitFace::Planar(old_plane));
     }
     let ref_edge = ring
         .windows(2)
@@ -512,6 +522,7 @@ fn update_face_pcurves_and_domain(
     verts_by_id: &BTreeMap<VertexId, usize>,
     op: &'static str,
 ) -> R<()> {
+    let same_chart = plane_of(&body.faces[fi], op)? == frame;
     body.faces[fi].surface = Surface3D::Plane { frame };
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
@@ -534,13 +545,23 @@ fn update_face_pcurves_and_domain(
             };
             let start = project_uv(frame, body.vertices[verts_by_id[a_id]].position);
             let end = project_uv(frame, body.vertices[verts_by_id[b_id]].position);
-            let PCurve2D::Line { domain, .. } = body.coedges[ci].pcurve else {
-                return Err(unsupported(op, "face coedge is not a line pcurve"));
+            let bounds = match body.coedges[ci].pcurve {
+                PCurve2D::Line { domain, .. } => {
+                    body.coedges[ci].pcurve = PCurve2D::Line { start, end, domain };
+                    ProfileSegment::Line { start, end }.bounds()
+                }
+                PCurve2D::Arc { center, radius, angles, .. } if same_chart => ProfileSegment::Arc {
+                    center,
+                    radius,
+                    start_angle: angles.min,
+                    sweep_angle: angles.max - angles.min,
+                }
+                .bounds(),
+                _ => return Err(unsupported(op, "cannot rebuild the face's curved pcurve in a new chart")),
             };
-            body.coedges[ci].pcurve = PCurve2D::Line { start, end, domain };
             for k in 0..2 {
-                lo[k] = lo[k].min(start[k]).min(end[k]);
-                hi[k] = hi[k].max(start[k]).max(end[k]);
+                lo[k] = lo[k].min(bounds.0[k]);
+                hi[k] = hi[k].max(bounds.1[k]);
             }
         }
     }
@@ -741,11 +762,17 @@ fn collapse_coincident_topology(
 
     // Remap edge endpoints through canonical vertices and detect collapsed edges.
     let mut collapsed_edges: BTreeSet<EdgeId> = BTreeSet::new();
+    let mut remapped_edges = BTreeSet::new();
     for e in &mut body.edges {
-        e.start = vertex_canon[&e.start].clone();
-        e.end = vertex_canon[&e.end].clone();
-        if e.start == e.end {
-            collapsed_edges.insert(e.id.clone());
+        let start = &vertex_canon[&e.start];
+        let end = &vertex_canon[&e.end];
+        if *start != e.start || *end != e.end {
+            remapped_edges.insert(e.id.clone());
+            if start == end {
+                collapsed_edges.insert(e.id.clone());
+            }
+            e.start = start.clone();
+            e.end = end.clone();
         }
     }
 
@@ -841,11 +868,12 @@ fn collapse_coincident_topology(
     }
     body.shells.retain(|s| !s.faces.is_empty());
 
-    // Weld coincident surviving edges (same undirected canonical vertex pair).
+    // Equal endpoint pairs prove the same rebuilt straight line, not the
+    // same curve (the two semicircles of one bore share both vertices).
     let used_edge_ids: BTreeSet<EdgeId> = body.coedges.iter().map(|c| c.edge.clone()).collect();
     let mut edge_groups: BTreeMap<(String, String), Vec<EdgeId>> = BTreeMap::new();
     for e in &body.edges {
-        if !used_edge_ids.contains(&e.id) {
+        if !used_edge_ids.contains(&e.id) || !matches!(e.curve, Curve3D::Line { .. }) {
             continue;
         }
         let key = if e.start.0 <= e.end.0 {
@@ -864,9 +892,7 @@ fn collapse_coincident_topology(
     let mut edge_canon: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
     let mut edge_merges: Vec<(Vec<EdgeId>, EdgeId)> = Vec::new();
     for mut group in edge_groups.into_values() {
-        if group.len() <= 1 {
-            let eid = group[0].clone();
-            edge_canon.insert(eid.clone(), eid);
+        if group.len() < 2 || !group.iter().any(|id| remapped_edges.contains(id)) {
             continue;
         }
         group.sort_by(|a, b| {
@@ -885,16 +911,15 @@ fn collapse_coincident_topology(
 
     for c in &mut body.coedges {
         let old_eid = c.edge.clone();
-        let new_eid = edge_canon[&old_eid].clone();
-        if old_eid != new_eid {
+        if let Some(new_eid) = edge_canon.get(&old_eid).filter(|id| **id != old_eid) {
             let (ou, ov) = &edge_map_before[&old_eid];
             let (cu, cv) = if c.orientation == Orientation::Forward {
                 (ou, ov)
             } else {
                 (ov, ou)
             };
-            let (ku, kv) = &edge_map_before[&new_eid];
-            c.edge = new_eid;
+            let (ku, kv) = &edge_map_before[new_eid];
+            c.edge = new_eid.clone();
             c.orientation = if cu == ku && cv == kv {
                 Orientation::Forward
             } else {

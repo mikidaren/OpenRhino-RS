@@ -1519,6 +1519,104 @@ fn gumball_edge_collapse_preserves_remote_holed_prism_caps() {
 }
 
 #[test]
+fn edge_collapse_preserves_remote_analytic_circle_hole() {
+    use super::session_document::AuthoredProfileV2;
+    use crate::brep::v2::command::SubobjectTargetV2;
+    use crate::brep::v2::session::session_batch_types::BatchTransformV2;
+    use crate::brep::v2::sweep_extrude::ProfileSegment;
+    use crate::brep::v2::{PCurve2D, Surface3D};
+    use std::f64::consts::{FRAC_PI_4, PI, TAU};
+
+    let square = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
+    let mut s = KernelSessionV2::new("edge-collapse-analytic-bore").unwrap();
+    let install = |s: &mut KernelSessionV2, name: &str, center| {
+        s.execute(KernelCommandV2::ExtrudeProfile {
+            id: BodyId(name.into()),
+            profile: AuthoredProfileV2 {
+                frame: RigidPlacement::try_from(Plane::xy()).unwrap(),
+                outer: square.iter().zip(square.iter().cycle().skip(1))
+                    .map(|(&start, &end)| ProfileSegment::Line { start, end }).collect(),
+                holes: vec![vec![ProfileSegment::Arc {
+                    center, radius: 0.5, start_angle: FRAC_PI_4, sweep_angle: -TAU,
+                }]],
+            },
+            displacement: Vec3::new(0., 0., 2.),
+        }).unwrap();
+        let body = s.body(&id(name)).unwrap();
+        validate::validate(body, GEOMETRY_TOLERANCE).unwrap();
+        let edge = body.edges.iter().find_map(|e| match e.curve {
+            Curve3D::Line { start, end }
+                if start.x == 10. && end.x == 10. && start.y == 0. && end.y == 0.
+                    && (end.z - start.z).abs() == 2. => Some(e.id.clone()),
+            _ => None,
+        }).unwrap();
+        KernelCommandV2::TransformSubobject {
+            target: SubobjectTargetV2::Edge { body: id(name), edge },
+            transform: BatchTransformV2::Move { world_displacement: Vec3::new(0., 10., 0.) },
+        }
+    };
+    let motion = install(&mut s, "valid-bore", [2., 7.]);
+    // Both arc endpoints are inside y >= x after collapse, but the
+    // circular span meets and crosses y = x. Endpoint-only trim is wrong.
+    let crossing = install(&mut s, "crossing-bore", [4., 4.5]);
+    let original = s.body(&id("valid-bore")).unwrap().clone();
+    assert_eq!((original.vertices.len(), original.edges.len(), original.faces.len()), (12, 18, 8));
+    assert!((measure::measure(&original).unwrap().volume - (200. - PI / 2.)).abs() < 1e-8);
+    let checkpoint = s.export_checkpoint_json().unwrap();
+
+    let lease = preview(&mut s, "collapse outer edge, retain analytic bore", motion).unwrap();
+    assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+    let change = changed(s.execute(KernelCommandV2::CommitPreview { lease }).unwrap());
+    let body = s.body(&id("valid-bore")).unwrap().clone();
+    validate::validate(&body, GEOMETRY_TOLERANCE).unwrap();
+    assert_eq!((body.vertices.len(), body.edges.len(), body.faces.len()), (10, 15, 7));
+    let mass = measure::measure(&body).unwrap();
+    assert!((mass.volume - (100. - PI / 2.)).abs() < 1e-8);
+    assert!((mass.area - (140. + 20. * 2_f64.sqrt() + 1.5 * PI)).abs() < 1e-8);
+    let arcs: Vec<_> = original.edges.iter().filter(|e| matches!(e.curve, Curve3D::Arc { .. })).collect();
+    assert_eq!(arcs.len(), 4);
+    for e in &arcs {
+        assert!(body.edges.iter().any(|kept| kept == *e));
+    }
+    for pair in arcs.chunks_exact(2) {
+        // Same undirected endpoint pair, different exact arc supports.
+        assert_ne!(pair[0].curve, pair[1].curve);
+        assert!(pair[0].start == pair[1].end && pair[0].end == pair[1].start);
+    }
+    assert_eq!(change.topology.merged.iter().filter(|m| matches!(&m.into.entity, TopologyId::Edge(_))).count(), 1);
+    let curved_uv: Vec<_> = original.coedges.iter()
+        .filter(|c| matches!(c.pcurve, PCurve2D::Arc { .. })).collect();
+    assert_eq!(curved_uv.len(), 4);
+    for c in curved_uv {
+        assert!(body.coedges.contains(c), "original curved pcurve changed: {:?}", c.id);
+    }
+    for f in &original.faces {
+        match f.surface {
+            Surface3D::ExtrudedSurface { .. } => assert!(body.faces.contains(f)),
+            Surface3D::Plane { .. } if !f.inner_loops.is_empty() => {
+                let kept = body.faces.iter().find(|g| g.id == f.id).unwrap();
+                assert_eq!(kept.surface, f.surface);
+                assert_eq!(kept.inner_loops, f.inner_loops);
+                assert_eq!(kept.orientation, f.orientation);
+            }
+            _ => {}
+        }
+    }
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let refused = preview(&mut s, "analytic bore crosses surviving diagonal", crossing).unwrap_err();
+    assert!(matches!(&refused, KernelSessionErrorV2::Geometry(
+        BrepV2Error::InvalidParameter { field: "profile", reason })
+        if reason == "loops touch, overlap, or intersect"), "{refused:?}");
+    assert_eq!(s.export_checkpoint_json().unwrap(), checkpoint);
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-analytic-bore", &checkpoint).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.body(&id("valid-bore")).unwrap(), &original);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.body(&id("valid-bore")).unwrap(), &body);
+}
+
+#[test]
 fn edge_collapse_does_not_discard_unselected_hole_of_open_face() {
     use crate::brep::v2::command::SubobjectTargetV2;
     use crate::brep::v2::session::session_batch_types::BatchTransformV2;
