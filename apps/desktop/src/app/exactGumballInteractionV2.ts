@@ -3,6 +3,11 @@ import type {GumballWorldDelta} from "../viewport/gumball";
 import {mintExactCopyDestinationsV2,type ExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import type {ExactSubobjectSelectionV2,ExactTransformCommandV2} from "./exactTransformGestureV2";
+import {exactSubobjectTransformCommandV2} from "./exactTransformGestureV2";
+import {createSplitResultPreviewV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
+
 
 export type ExactGumballSnapshotV2=ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
 export type ExactGumballSelectionV2=Readonly<{snapshot:ExactGumballSnapshotV2;selection:ExactBatchSelectionV2}>;
@@ -120,4 +125,45 @@ export function beginExactGumballV2(selection:ExactBatchSelectionV2,view:KernelR
     }else commit({type:"transform_batch",targets:selection.targets,transform});
     return true;
   };
+}
+
+export type ExactSubobjectTransformDraftV2={sample(delta:GumballWorldDelta):void;finish(delta:GumballWorldDelta):void;cancel():void;current():boolean};
+
+/** One current component set owns a detached native preview. Pause during
+ * dragging to evaluate the exact deformation, coalesce late samples, and
+ * confirm the identical typed packet once. There is no speculative write. */
+export function beginExactSubobjectTransformV2(selection:ExactSubobjectSelectionV2,lease:ExactAuthoringLeaseV2,
+    current:()=>boolean,ports:SplitPreviewPortV2,commit:(command:ExactTransformCommandV2)=>Promise<void>,
+    retire:()=>void):ExactSubobjectTransformDraftV2|undefined{
+  if(!current())return;
+  const preview=createSplitResultPreviewV2({...ports,observeFrame:true});
+  let active=true,finishing=false,timer:ReturnType<typeof setTimeout>|undefined;
+  const live=()=>active&&current();
+  const command=(delta:GumballWorldDelta)=>{
+    if(delta.copy)return;const transform=batchTransform(delta);
+    return transform&&exactSubobjectTransformCommandV2(selection,transform,false);
+  };
+  function cancel(){if(!active)return;active=false;clearTimeout(timer);preview.clear();retire();}
+  return {cancel,current:live,sample(delta){
+    if(finishing||!live())return;
+    clearTimeout(timer);const cmd=command(delta);
+    if(!cmd){preview.clear();return;}
+    // This is a real native draft and may be expensive. Do not start one
+    // transaction per pointer event; the exact settled result is authoritative.
+    timer=setTimeout(()=>{if(live()&&!finishing)preview.show(lease,cmd,[],live,true);},80);
+  },finish(delta){
+    if(finishing)return;
+    if(!live()){cancel();return;}
+    clearTimeout(timer);const cmd=command(delta);
+    if(!cmd){cancel();return;}
+    finishing=true;preview.confirm(lease,cmd,[],live);
+    void(async()=>{
+      try{
+        await preview.settled();
+        const frame=preview.frame();
+        if(live()&&frame?.status==="pending")await frame.done;
+        if(live()&&frame?.status!=="retired")await commit(cmd);
+      }finally{cancel();}
+    })();
+  }};
 }

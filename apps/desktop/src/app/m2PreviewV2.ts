@@ -47,8 +47,9 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
     return {kind:"body",owner,outputs:(up,rm)=>!rm.length&&matches(up,[owner])};
   }
   if(c.type==="transform_subobjects"&&record(c.transform)&&Array.isArray(c.targets)&&
-    c.targets.length>0&&c.targets.length<=256&&c.targets.every(t=>record(t)&&t.kind==="vertex"&&id(t.body)&&id(t.vertex))){
-    const keys=c.targets.map(t=>JSON.stringify([t.body,t.vertex]));
+    c.targets.length>0&&c.targets.length<=256&&c.targets.every(t=>record(t)&&id(t.body)&&
+      ((t.kind==="vertex"&&id(t.vertex))||(t.kind==="edge"&&id(t.edge))||(t.kind==="face"&&id(t.face))))){
+    const keys=c.targets.map(t=>JSON.stringify([t.body,t.kind,t[t.kind as "face"|"edge"|"vertex"]]));
     if(new Set(keys).size!==keys.length)return;
     const bodies=[...new Set(c.targets.map(t=>t.body as string))];
     return {kind:"body",owner:bodies[0],outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(body=>bodies.includes(body))};

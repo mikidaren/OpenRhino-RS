@@ -73,6 +73,8 @@ export function ExactViewport3D({selectionSource,kernelViewportV2,...props}: Omi
   const snapshot=useSyncExternalStore(selectionSource.subscribe,selectionSource.get);
   const current=snapshot.view===kernelViewportV2?.view?snapshot:undefined;
   const selectedCurve=current?.curve;
+  // Ghost presentation and host rerenders must not create a new component selection.
+  const selectedComponents=useMemo(()=>current?.subObjects??(current?.body?.intent==="subObject"&&current.body.previous?[current.body.previous]:undefined),[current]);
   const gumball=useMemo(()=>{
     // Command operands still highlight, but idle transform handles must not capture the next pick.
     if(kernelViewportV2?.orderedPicking)return;
@@ -86,7 +88,7 @@ export function ExactViewport3D({selectionSource,kernelViewportV2,...props}: Omi
     ? {...kernelViewportV2,curve:{...kernelViewportV2.curve,selected:selectedCurve}} : kernelViewportV2,
     [kernelViewportV2,selectedCurve]);
   return <Viewport3D {...props} kernelViewportV2={displayBinding} exactSelectionV2={current?.body?.pick}
-    exactSelectionIntentV2={current?.subObjects?.length?"subObject":current?.body?.intent} exactSubObjectsV2={current?.subObjects??(current?.body?.intent==="subObject"&&current.body.previous?[current.body.previous]:undefined)}
+    exactSelectionIntentV2={current?.subObjects?.length?"subObject":current?.body?.intent} exactSubObjectsV2={selectedComponents}
     exactSubPickV2={current?.body?.intent==="subObject"?current.body.pick:undefined} exactGumballSelectionV2={gumball} exactMarqueeSelectionV2={current?.group}/>;
 }
 

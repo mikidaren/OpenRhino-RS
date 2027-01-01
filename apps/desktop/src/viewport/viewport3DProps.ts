@@ -40,6 +40,7 @@ export interface Viewport3DProps {
   onBeginExactExtrudeV2?:(selection:ExactGumballSelectionV2,axis:[number,number,number])=>ExactGumballExtrudeGestureV2|undefined;
   onBeginExactSubGripV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,axis:[number,number,number])=>import("../viewport/sketchPullInput").SketchPullV2Lease|undefined;
   onExtractExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>,worldDisplacement:[number,number,number])=>void;
+  onBeginExactSubTransformV2?:(picks:readonly import("../app/kernelReadProjectionV2").KernelDisplayPickV2[])=>import("../app/exactGumballInteractionV2").ExactSubobjectTransformDraftV2|undefined;
   onTransformExactSubobjectV2?:(pick:NonNullable<Viewport3DProps["exactSubPickV2"]>|readonly NonNullable<Viewport3DProps["exactSubPickV2"]>[],delta:GumballTransformDelta)=>void;
   exactMarqueeSelectionV2?:ExactMarqueeSelectionV2;
   onBeginExactGumballV2?:ExactGumballCommitV2;

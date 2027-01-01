@@ -12,7 +12,7 @@ const baseSub:ExactSubobjectSelectionV2={
 
 describe("exactSubobjectTransformV2",()=>{
   it("builds extract_subobject for in-place and displaced Copy",()=>{
-    const zero=exactSubobjectTransformCommandV2(baseSub,{kind:"move",world_displacement:{x:0,y:0,z:0}},true);
+    const zero=exactSubobjectTransformCommandV2(baseSub,{kind:"move",world_displacement:{x:0,y:0,z:0}},true)!;
     expect(zero.type).toBe("extract_subobject");
     if(zero.type==="extract_subobject"){
       expect(zero.source).toEqual({kind:"face",body:"box1",face:"face_top"});
@@ -20,7 +20,7 @@ describe("exactSubobjectTransformV2",()=>{
       expect(zero.layer).toBe("layer-1");
       expect(zero.object_id).toBe("obj-1");
     }
-    const moved=exactSubobjectTransformCommandV2(baseSub,{kind:"move",world_displacement:{x:3,y:0,z:1}},true);
+    const moved=exactSubobjectTransformCommandV2(baseSub,{kind:"move",world_displacement:{x:3,y:0,z:1}},true)!;
     expect(moved.type).toBe("extract_subobject");
     if(moved.type==="extract_subobject"){
       expect(moved.world_displacement).toEqual({x:3,y:0,z:1});
@@ -28,16 +28,16 @@ describe("exactSubobjectTransformV2",()=>{
   });
 
   it("builds transform_subobject for Move, Rotate, Scale, and Scale1D",()=>{
-    const mv=exactSubobjectTransformCommandV2(baseSub,{kind:"move",world_displacement:{x:1,y:2,z:3}},false);
+    const mv=exactSubobjectTransformCommandV2(baseSub,{kind:"move",world_displacement:{x:1,y:2,z:3}},false)!;
     expect(mv).toEqual({type:"transform_subobject",target:baseSub.target,transform:{kind:"move",world_displacement:{x:1,y:2,z:3}}});
 
-    const rot=exactSubobjectTransformCommandV2(baseSub,{kind:"rotate_angle",world_pivot:{x:0,y:0,z:2},world_axis:{x:0,y:0,z:1},radians:Math.PI/4},false);
+    const rot=exactSubobjectTransformCommandV2(baseSub,{kind:"rotate_angle",world_pivot:{x:0,y:0,z:2},world_axis:{x:0,y:0,z:1},radians:Math.PI/4},false)!;
     expect(rot.type).toBe("transform_subobject");
 
-    const sc=exactSubobjectTransformCommandV2(baseSub,{kind:"scale",world_pivot:{x:0,y:0,z:2},factors:{x:2,y:2,z:2}},false);
+    const sc=exactSubobjectTransformCommandV2(baseSub,{kind:"scale",world_pivot:{x:0,y:0,z:2},factors:{x:2,y:2,z:2}},false)!;
     expect(sc.type).toBe("transform_subobject");
 
-    const sc1=exactSubobjectTransformCommandV2(baseSub,{kind:"scale_axis",world_pivot:{x:0,y:0,z:2},world_axis:{x:1,y:0,z:0},factor:1.5},false);
+    const sc1=exactSubobjectTransformCommandV2(baseSub,{kind:"scale_axis",world_pivot:{x:0,y:0,z:2},world_axis:{x:1,y:0,z:0},factor:1.5},false)!;
     expect(sc1.type).toBe("transform_subobject");
   });
 
@@ -64,7 +64,7 @@ describe("exactSubobjectTransformV2",()=>{
     };
     const binding={
       view,
-      ownsBody:()=>false,
+      ownsBody:()=>false,owns:(p:unknown)=>p===pick,
       faceEditSelection:()=>undefined,
     } as unknown as Parameters<typeof resolveExactSubobjectSelectionV2>[1];
     const resolved=resolveExactSubobjectSelectionV2({view,body:{intent:"subObject",pick}} as unknown as Parameters<typeof resolveExactSubobjectSelectionV2>[0],binding);

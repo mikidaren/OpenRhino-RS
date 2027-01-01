@@ -1,3 +1,4 @@
+import {exactSelectedComponentsV2} from "./exactSubobjectSetV2";
 import type {CommittedExactEditV2} from "./exactAuthoringV2";
 import type {KernelDisplayPickV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {createExactInteractionSelectionV2,ExactPickGroupV2} from "./exactInteractionSelectionV2";
@@ -34,7 +35,7 @@ export function createExactSelectionRetentionV2(picks:Picks,currentView:()=>Kern
       curves:[...(before.curve?[before.curve.entityId]:[]),...(before.group?.curves??[]).map(x=>x.entityId)],
       points:(before.group?.points??[]).map(x=>x.entityId),
       ...(before.drawingOccurrences?.length?{instances:[...before.drawingOccurrences]}:{})};
-    const old=[...(before.body?.intent==="subObject"?[before.body.pick]:[]),...(before.subObjects??[])];
+    const old=exactSelectedComponentsV2(before);
     const topology=row(edit.change.topology),preserved=Array.isArray(topology?.preserved)?topology.preserved:[];
     const changed=new Set(Array.isArray(edit.change.upserted)?edit.change.upserted:[]);
     const removed=new Set(Array.isArray(edit.change.removed)?edit.change.removed:[]);
