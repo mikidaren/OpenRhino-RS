@@ -1,0 +1,347 @@
+{
+  "version": "1.0",
+  "name": "Architectural profile screens / 原生幕墙轮廓",
+  "description": "Native architectural profile and frame study",
+  "nodes": [
+    {
+      "id": "polyPoints",
+      "kind": "list.make_vec3",
+      "position": [
+        0,
+        30
+      ],
+      "params": {
+        "xs": {
+          "kind": "FloatList",
+          "value": [
+            0,
+            4,
+            4,
+            7
+          ]
+        },
+        "ys": {
+          "kind": "FloatList",
+          "value": [
+            0,
+            0,
+            3,
+            3
+          ]
+        },
+        "zs": {
+          "kind": "FloatList",
+          "value": [
+            0
+          ]
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "poly",
+      "kind": "list.polyline_from_points",
+      "position": [
+        300,
+        30
+      ],
+      "params": {
+        "closed": {
+          "kind": "Bool",
+          "value": false
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "polyView",
+      "kind": "output.curve_preview",
+      "position": [
+        600,
+        30
+      ],
+      "params": {},
+      "preview": true
+    },
+    {
+      "id": "polySheet",
+      "kind": "nurbs.extrude",
+      "position": [
+        600,
+        190
+      ],
+      "params": {
+        "direction": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 2
+          }
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "polePoints",
+      "kind": "list.make_vec3",
+      "position": [
+        0,
+        420
+      ],
+      "params": {
+        "xs": {
+          "kind": "FloatList",
+          "value": [
+            0,
+            2,
+            4,
+            7
+          ]
+        },
+        "ys": {
+          "kind": "FloatList",
+          "value": [
+            9,
+            9,
+            11,
+            12
+          ]
+        },
+        "zs": {
+          "kind": "FloatList",
+          "value": [
+            0
+          ]
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "control",
+      "kind": "list.nurbs_from_points",
+      "position": [
+        300,
+        420
+      ],
+      "params": {
+        "closed": {
+          "kind": "Bool",
+          "value": false
+        },
+        "samples": {
+          "kind": "Int",
+          "value": 32
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "controlView",
+      "kind": "output.curve_preview",
+      "position": [
+        600,
+        420
+      ],
+      "params": {},
+      "preview": true
+    },
+    {
+      "id": "controlSheet",
+      "kind": "nurbs.extrude",
+      "position": [
+        600,
+        580
+      ],
+      "params": {
+        "direction": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 2
+          }
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "lineA",
+      "kind": "curve.line",
+      "position": [
+        0,
+        820
+      ],
+      "params": {
+        "start": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 18,
+            "z": 0
+          }
+        },
+        "end": {
+          "kind": "Vec3",
+          "value": {
+            "x": 2,
+            "y": 18,
+            "z": 0
+          }
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "lineB",
+      "kind": "curve.line",
+      "position": [
+        0,
+        1060
+      ],
+      "params": {
+        "start": {
+          "kind": "Vec3",
+          "value": {
+            "x": 5,
+            "y": 20,
+            "z": 0
+          }
+        },
+        "end": {
+          "kind": "Vec3",
+          "value": {
+            "x": 5,
+            "y": 22,
+            "z": 0
+          }
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "blend",
+      "kind": "nurbs.blend_curves",
+      "position": [
+        300,
+        820
+      ],
+      "params": {
+        "g2": {
+          "kind": "Bool",
+          "value": false
+        },
+        "bulge0": {
+          "kind": "Float",
+          "value": 1
+        },
+        "bulge1": {
+          "kind": "Float",
+          "value": 1
+        }
+      },
+      "preview": true
+    },
+    {
+      "id": "blendView",
+      "kind": "output.curve_preview",
+      "position": [
+        600,
+        820
+      ],
+      "params": {},
+      "preview": true
+    },
+    {
+      "id": "blendSheet",
+      "kind": "nurbs.extrude",
+      "position": [
+        600,
+        980
+      ],
+      "params": {
+        "direction": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 2
+          }
+        }
+      },
+      "preview": true
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from_node": "polyPoints",
+      "from_pin": "points",
+      "to_node": "poly",
+      "to_pin": "points"
+    },
+    {
+      "id": "w2",
+      "from_node": "poly",
+      "from_pin": "curve",
+      "to_node": "polyView",
+      "to_pin": "curve"
+    },
+    {
+      "id": "w3",
+      "from_node": "poly",
+      "from_pin": "curve",
+      "to_node": "polySheet",
+      "to_pin": "curve"
+    },
+    {
+      "id": "w4",
+      "from_node": "polePoints",
+      "from_pin": "points",
+      "to_node": "control",
+      "to_pin": "points"
+    },
+    {
+      "id": "w5",
+      "from_node": "control",
+      "from_pin": "curve",
+      "to_node": "controlView",
+      "to_pin": "curve"
+    },
+    {
+      "id": "w6",
+      "from_node": "control",
+      "from_pin": "curve",
+      "to_node": "controlSheet",
+      "to_pin": "curve"
+    },
+    {
+      "id": "w7",
+      "from_node": "lineA",
+      "from_pin": "curve",
+      "to_node": "blend",
+      "to_pin": "c0"
+    },
+    {
+      "id": "w8",
+      "from_node": "lineB",
+      "from_pin": "curve",
+      "to_node": "blend",
+      "to_pin": "c1"
+    },
+    {
+      "id": "w9",
+      "from_node": "blend",
+      "from_pin": "curve",
+      "to_node": "blendView",
+      "to_pin": "curve"
+    },
+    {
+      "id": "w10",
+      "from_node": "blend",
+      "from_pin": "curve",
+      "to_node": "blendSheet",
+      "to_pin": "curve"
+    }
+  ]
+}
