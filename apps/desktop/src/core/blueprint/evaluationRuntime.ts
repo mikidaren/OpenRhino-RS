@@ -5,6 +5,7 @@ import type { BlueprintGraph, EvaluationResult } from "../../types/blueprint";
 export interface EvaluationBackend {
   evaluate(graph: BlueprintGraph): Promise<EvaluationResult>;
   dispose(): void;
+  resetPreview?(): void;
 }
 
 export type BuildOutcome =
@@ -134,7 +135,7 @@ export class EvaluationRuntime {
   resetProject() {
     // A pending read belongs to the previous project. Keep an idle worker warm.
     if (this.active) this.dispose();
-    else this.invalidate();
+    else {this.invalidate();this.backend.resetPreview?.();}
   }
 
   /** Manual preview mode does not make opening a standalone graph wait for a solve. */
