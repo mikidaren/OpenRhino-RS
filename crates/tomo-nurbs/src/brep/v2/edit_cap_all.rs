@@ -271,6 +271,21 @@ pub(in crate::brep::v2) fn close_analytic_open(body:&BrepBodyV2,prefix:&str,t:f6
     Ok(EditedBody{body:after,evolution})
 }
 
+/// Center a native capped Bezier prism on the unchanged source profile.
+pub fn create_centered_curve_prism(
+    id:BodyId,profile:crate::NurbsCurve,direction:Vec3,distance:f64,t:f64,
+)->R<BrepBodyV2>{
+    let axis=unit(direction).ok_or_else(||err("undefined extrusion direction"))?;
+    if !distance.is_finite()||distance==0. {return Err(err("expected finite nonzero extrusion distance"));}
+    let half=axis*distance.abs();
+    let mut wall=crate::brep::v2::sweep_extrude::create_open_curve_extrude(id,profile,half*2.,t)?;
+    let base=wall.placement.frame();
+    wall.placement=RigidPlacement::try_from(Plane{origin:base.origin-half,..base})?;
+    // The authored weighted route cannot reparameterize an almost-circular
+    // ellipse as a circle using a geometric tolerance.
+    Ok(bezier_prism::cap_bezier_prism(&wall,"centered-cap",t)?.body)
+}
+
 pub fn cap_all_planar_openings(body:&BrepBodyV2,prefix:&str,t:f64)->R<EditedBody>{
     validate::validate(body,t)?;
     if crate::brep::v2::sweep_extrude::wall_candidate(body) {

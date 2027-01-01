@@ -1,4 +1,4 @@
-//! Display-only evaluation of a certified closed polynomial translated prism.
+//! Display-only evaluation of a certified closed Bezier translated prism.
 //! Cap, side and wire samples share the same actual master station lattice.
 //! This module does not author, fit, replace, or otherwise mutate a B-Rep.
 use super::*;
@@ -17,21 +17,21 @@ struct Station {
     b: Vec3,
 }
 
-fn polynomial(edge: &Edge) -> R<&NurbsCurve> {
+fn rail(edge: &Edge) -> R<&NurbsCurve> {
     let Curve3D::NurbsCurve { curve } = &edge.curve else {
-        return Err(deg("polynomial cap rail is not an owned NURBS master"));
+        return Err(deg("Bezier cap rail is not an owned NURBS master"));
     };
     let (a, b) = curve.domain();
     if edge.domain != (ParameterRange { min: a, max: b })
         || curve.degree == 0
         || curve.degree > 32
         || curve.control_points.len() != curve.degree + 1
-        || curve.control_points.iter().any(|c| c.weight != 1.)
+        || curve.control_points.iter().any(|c| !c.weight.is_finite() || c.weight <= 0.)
         || curve.knots.len() != 2 * (curve.degree + 1)
         || !curve.knots[..=curve.degree].iter().all(|u| *u == a)
         || !curve.knots[curve.degree + 1..].iter().all(|u| *u == b)
     {
-        return Err(deg("polynomial cap rail lacks its full single-span master"));
+        return Err(deg("Bezier cap rail lacks its full single-span master"));
     }
     Ok(curve)
 }
@@ -93,6 +93,48 @@ fn strip_ok(a: &[Vec3], b: &[Vec3], delta: Vec3, tol: f64) -> bool {
         })
 }
 
+// A positive homogeneous midpoint, kept in dehomogenized position/weight
+// form to avoid multiplying large absolute positions by native weights.
+fn split_weighted(p: &[Vec3], weights: &[f64]) -> (Vec<Vec3>, Vec<Vec3>, Vec<f64>, Vec<f64>) {
+    let mut row = p.to_vec();
+    let mut w = weights.to_vec();
+    let (mut left, mut right) = (vec![row[0]], vec![row[row.len()-1]]);
+    let (mut lw, mut rw) = (vec![w[0]], vec![w[w.len()-1]]);
+    while row.len() > 1 {
+        for i in 0..row.len()-1 {
+            let a = w[i] * 0.5;
+            let b = w[i+1] * 0.5;
+            w[i] = a+b;
+            row[i] = row[i] + (row[i+1]-row[i]) * (b/w[i]);
+        }
+        row.pop(); w.pop();
+        left.push(row[0]); right.push(row[row.len()-1]);
+        lw.push(w[0]); rw.push(w[w.len()-1]);
+    }
+    right.reverse(); rw.reverse();
+    (left,right,lw,rw)
+}
+
+fn rational_strip_ok(a: &[Vec3], b: &[Vec3], delta: Vec3, tol: f64) -> bool {
+    let chord = a[a.len()-1]-a[0];
+    let axis = chord.cross(delta);
+    let aligned = |p: &[Vec3]| {
+        let c = p[p.len()-1]-p[0];
+        let n = c.length();
+        if !(n.is_finite() && n>0.) { return false; }
+        let unit = c*(1./n);
+        p.iter().all(|q|{
+            let v = *q-p[0];
+            let nearest = unit*v.dot(unit).clamp(0.,n);
+            (v-nearest).length()<=tol*0.25
+        }) && p.windows(2).all(|w|(w[1]-w[0]).cross(delta).dot(axis)>0.)
+    };
+    // The rational curve stays inside the convex hull of its positive poles.
+    // Monotone chord projection visits the whole chord, and the certified
+    // identical weights on translated rails preserve the common station.
+    ((b[b.len()-1]-b[0])-chord).length()<=tol*0.5 && aligned(a) && aligned(b)
+}
+
 fn endpoint(body: &BrepBodyV2, e: &Edge, end: bool, master: Vec3, tol: f64) -> R<Vec3> {
     let id = if end { &e.end } else { &e.start };
     let v = body
@@ -116,9 +158,10 @@ fn paired(
     delta: Vec3,
     tol: f64,
 ) -> R<Vec<Station>> {
-    let a = polynomial(lower)?;
-    let b = polynomial(upper)?;
-    if a != &span.lower || a.degree != b.degree || a.knots != b.knots {
+    let a = rail(lower)?;
+    let b = rail(upper)?;
+    if a != &span.lower || a.degree != b.degree || a.knots != b.knots ||
+        a.control_points.iter().zip(&b.control_points).any(|(x,y)|x.weight!=y.weight) {
         return Err(deg("certified paired rail parameterizations changed"));
     }
     let lo = a.domain().0;
@@ -138,9 +181,14 @@ fn paired(
         a: endpoint(body, lower, false, aa[0], tol)?,
         b: endpoint(body, upper, false, bb[0], tol)?,
     }];
-    let mut stack = vec![(lo, hi, aa, bb, 0)];
-    while let Some((u, v, p, q, depth)) = stack.pop() {
-        if strip_ok(&p, &q, delta, tol) {
+    let weighted = a.control_points.iter().any(|p|p.weight!=1.);
+    let w = if weighted {
+        let max = a.control_points.iter().map(|p|p.weight).fold(0.,f64::max);
+        a.control_points.iter().map(|p|p.weight/max).collect()
+    }else{Vec::new()};
+    let mut stack = vec![(lo, hi, aa, bb, w, 0)];
+    while let Some((u, v, p, q, w, depth)) = stack.pop() {
+        if if weighted {rational_strip_ok(&p,&q,delta,tol)}else{strip_ok(&p,&q,delta,tol)} {
             let mut pa = p[p.len() - 1];
             let mut pb = q[q.len() - 1];
             // Independent evaluation bounds arithmetic of the subdivision
@@ -166,10 +214,17 @@ fn paired(
             if depth >= 54 || m <= u || m >= v {
                 return Err(deg("paired polynomial chord subdivision did not converge"));
             }
-            let (pl, pr) = split(&p);
-            let (ql, qr) = split(&q);
-            stack.push((m, v, pr, qr, depth + 1));
-            stack.push((u, m, pl, ql, depth + 1));
+            let (pl,pr,ql,qr,lw,rw) = if weighted {
+                let (pl,pr,lw,rw) = split_weighted(&p,&w);
+                let (ql,qr,_,_) = split_weighted(&q,&w);
+                (pl,pr,ql,qr,lw,rw)
+            } else {
+                let (pl,pr) = split(&p);
+                let (ql,qr) = split(&q);
+                (pl,pr,ql,qr,Vec::new(),Vec::new())
+            };
+            stack.push((m, v, pr, qr, rw, depth + 1));
+            stack.push((u, m, pl, ql, lw, depth + 1));
         }
     }
     Ok(out)
@@ -262,7 +317,7 @@ pub(super) fn display(body: &BrepBodyV2, tol: f64, proof: BezierPrismProof) -> R
             .iter()
             .map(|s| normal(span.lower.derivative(s.u), s.b - s.a, span.forward))
             .collect::<R<Vec<_>>>()?;
-        let upper_master = polynomial(upper)?;
+        let upper_master = rail(upper)?;
         let normals_b = sample
             .iter()
             .map(|s| normal(upper_master.derivative(s.u), s.b - s.a, span.forward))

@@ -5,6 +5,9 @@
 use super::*;
 use crate::brep::v2::edit::BezierPrismProof;
 
+#[path = "rational_bezier_prism_mass.rs"]
+mod rational;
+
 type V = [Iv; 3];
 type R<T> = Result<T, BrepV2Error>;
 const OP: &str = "bezier_prism_mass";
@@ -261,6 +264,7 @@ fn enclosed_area(i: &Integrals, error: f64) -> R<AreaBounds> {
     })
 }
 pub(super) fn area_bounds(proof: &BezierPrismProof, error: f64) -> R<AreaBounds> {
+    if rational::weighted(proof) { return rational::area_bounds(proof,error); }
     enclosed_area(&integrals(proof)?, error)
 }
 
@@ -353,8 +357,13 @@ pub(super) fn bounds(
             .iter()
             .map(|p| world_iv(placement, p.pos))
             .collect::<Vec<_>>();
-        merge(&mut total, curve_bounds(lower, error, &mut work)?);
-        merge(&mut total, curve_bounds(upper, error, &mut work)?);
+        if span.lower.control_points.iter().any(|p|p.weight!=1.) {
+            merge(&mut total,rational::curve_bounds(rational::world_row(&span.lower,placement),error,&mut work)?);
+            merge(&mut total,rational::curve_bounds(rational::world_row(curve,placement),error,&mut work)?);
+        }else{
+            merge(&mut total, curve_bounds(lower, error, &mut work)?);
+            merge(&mut total, curve_bounds(upper, error, &mut work)?);
+        }
     }
     if !(0..3).all(|k| {
         total.min_lo[k].is_finite()
@@ -369,6 +378,7 @@ pub(super) fn bounds(
     Ok(total)
 }
 pub(super) fn properties(body: &BrepBodyV2, proof: &BezierPrismProof, t: f64) -> R<MassProperties> {
+    if rational::weighted(proof) { return rational::properties(body,proof,t); }
     let i = integrals(proof)?;
     let volume = midpoint(i.volume)?;
     if width(i.volume) > t * i.cap_area.hi.max(1.) {

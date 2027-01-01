@@ -715,7 +715,7 @@ pub fn move_edge(
 
 #[path="edit_cap_all.rs"]
 mod cap_all;
-pub use cap_all::cap_all_planar_openings;
+pub use cap_all::{cap_all_planar_openings,create_centered_curve_prism};
 pub(super) use cap_all::{close_analytic_open,bezier_prism_candidate,certified_bezier_prism,BezierPrismProof,BezierPrismSpan};
 
 const CAP: &str = "cap";
