@@ -19,13 +19,14 @@ function fixture(preselected=false,delay?:Promise<PreparedSurfaceV2>,review?:Ret
   const prepare=vi.fn(async (_lease:unknown,req:ExactCurveConstructionRequestV2)=>delay??({
     kind:"prepared",command:{type:req.type==="extrude_curve"?"sweep1":"line",id:req.bodyId},
   } as const));
+  const report=vi.fn();
   const tool=createExactCurveConstructionV2({
     current:()=>({documentId:"doc",revision}),selected:()=>preselected?pick:undefined,
     resolve:p=>p===pick?{entityId:"source",representation:"line",placement:frame,positions:[[3,5,0],[7,5,0]]}:undefined,
     session:()=>mode,setSession:next=>{mode=next;},prepare,execute,extrudePreview,
-    mintId:()=>"output",report:()=>{},
+    mintId:()=>"output",report,
   });
-  return {tool,mode:()=>mode,prepare,execute,extrudePreview,change:()=>{revision+=1;}};
+  return {tool,mode:()=>mode,prepare,execute,extrudePreview,report,change:()=>{revision+=1;}};
 }
 describe("live exact curve construction",()=>{
   it.each(["Solid=Yes","Solid=No"])("presents two signed one-sided native heights for %s before one confirmed write",async(option)=>{
@@ -171,6 +172,7 @@ describe("live exact curve construction",()=>{
       session:get,setSession:v=>{mode=v;},prepare,execute,mintId:()=>"new",report:()=>{},extrudePreview:immediateReview(),circleHeight:{hover,confirm,cancel,invalidate:()=>{}}});
     t.start("ExtrudeCrv","BothSides=Yes","m",frame);const old=get()!;
     old.exactCurveConstruction!.hover!([2,0,3]);expect(hover).toHaveBeenCalledOnce();
+    old.exactCurveConstruction!.hoverInvalid?.();expect(cancel).not.toHaveBeenCalled();
     old.exactDocumentCancel!();expect(cancel).toHaveBeenCalledOnce();expect(get()).toBeNull();
     old.exactDocumentCancel!();expect(cancel).toHaveBeenCalledOnce();expect(execute).not.toHaveBeenCalled();
   });
@@ -178,30 +180,34 @@ describe("live exact curve construction",()=>{
     type:"import_brep",archive:JSON.stringify({schema:"tomo.brep/2",id,placement:frame,
       edges:[{curve:{kind,start:vec(1,2,bottom),end:vec(1,2,d)}}]})
   }} as const);
-  it("sends BothSides only after the selected profile is confirmed and draws only returned edges",async()=>{
-    const f=fixture(), result=edgeArchive("output",3);
+  it("shows two native centered solid candidates and retires the active one before a single confirmation",async()=>{
+    const f=fixture(),result=edgeArchive("output",3);
     f.prepare.mockResolvedValue(result);
     f.tool.start("ExtrudeCrv","","m",frame);
     f.tool.pick(pick);expect(f.mode()).toBeNull();f.tool.finish();
     f.mode()!.exactCurveConstruction!.text("BothSides=Yes");
     expect(f.mode()!.options.BothSides).toBe("Yes");
     expect(f.prepare).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
-    let cap=f.mode()!.exactCurveConstruction!;
-    expect(cap.preview([3,5,3])).toBeNull();
-    cap.hover!([3,5,3]);await vi.waitFor(()=>expect(f.mode()!.exactCurveConstruction!.preview([3,5,3])?.guideLines)
-      .toEqual([{from:[1,2,-3],to:[1,2,3]}]));
-    expect(f.mode()!.exactCurveConstruction!.preview([3,5,4])).toBeNull();
-    expect(f.prepare).toHaveBeenCalledWith({documentId:"doc",revision:1},
-      {type:"extrude_curve",sourcePlane:true,frame,profile:"source",bodyId:"output",distance:3,solid:undefined,bothSides:true});
+    for(const [index,height] of [3,-4].entries()){
+      f.mode()!.exactCurveConstruction!.hover!([3,5,height]);
+      await vi.waitFor(()=>expect(f.extrudePreview.show).toHaveBeenCalledTimes(index+1));
+      expect(f.prepare).toHaveBeenLastCalledWith({documentId:"doc",revision:1},
+        {type:"extrude_curve",sourcePlane:true,frame,profile:"source",bodyId:"output",distance:height,solid:undefined,bothSides:true});
+      expect(f.extrudePreview.show).toHaveBeenLastCalledWith(expect.objectContaining({id:"output",command:result.command}));
+      expect(f.mode()!.exactCurveConstruction!.preview([3,5,height])?.guideLines).toEqual([]);
+    }
     expect(f.execute).not.toHaveBeenCalled();
-    cap=f.mode()!.exactCurveConstruction!;cap.text("3m");await flush();
-    expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith({documentId:"doc",revision:1},result.command);
+    f.mode()!.exactCurveConstruction!.text("3m");
+    await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledOnce());
+    expect(f.extrudePreview.retire).toHaveBeenCalledTimes(3);
+    expect(f.execute).toHaveBeenCalledWith({documentId:"doc",revision:1},result.command);
   });
   it("does not paint or commit an obsolete two-sided request after cancellation",async()=>{
     let release!:(r:PreparedSurfaceV2)=>void;
     const f=fixture(true,new Promise(r=>{release=r;}));
     f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
-    const cap=f.mode()!.exactCurveConstruction!;cap.hover!([3,5,4]);cap.point([3,5,4]);
+    const cap=f.mode()!.exactCurveConstruction!;cap.hover!([3,5,4]);
+    await vi.waitFor(()=>expect(f.prepare).toHaveBeenCalledOnce());cap.point([3,5,4]);
     f.tool.cancel();f.change();release(edgeArchive("output",4));await flush();await flush();
     expect(f.mode()).toBeNull();expect(f.execute).not.toHaveBeenCalled();expect(f.prepare).toHaveBeenCalledOnce();
   });
@@ -211,32 +217,79 @@ describe("live exact curve construction",()=>{
     f.prepare.mockImplementation(()=>new Promise(resolve=>q.push(resolve)));
     f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
     const cap=f.mode()!.exactCurveConstruction!;
-    for(const d of [1,2,3,4])cap.hover!([3,5,d]);
-    expect(f.prepare).toHaveBeenCalledOnce();q.shift()!(edgeArchive("output",1));
+    cap.hover!([3,5,1]);
+    await vi.waitFor(()=>expect(f.prepare).toHaveBeenCalledOnce());
+    for(const d of [2,3,4])cap.hover!([3,5,d]);
+    q.shift()!(edgeArchive("output",1));
     await vi.waitFor(()=>expect(f.prepare).toHaveBeenCalledTimes(2));
     expect(f.prepare.mock.lastCall?.[1]).toMatchObject({distance:4,bothSides:true});
     expect(cap.preview([3,5,1])).toBeNull();expect(cap.preview([3,5,4])).toBeNull();
     q.shift()!(edgeArchive("output",4));
-    await vi.waitFor(()=>expect(cap.preview([3,5,4])?.guideLines[0]).toEqual({from:[1,2,-4],to:[1,2,4]}));
+    await vi.waitFor(()=>expect(f.extrudePreview.show).toHaveBeenCalledTimes(1));
+    expect(f.extrudePreview.show).toHaveBeenLastCalledWith(expect.objectContaining({command:edgeArchive("output",4).command}));
     expect(f.execute).not.toHaveBeenCalled();
   });
   it("discards a preparation if the document revision advances before the commit",async()=>{
     let release!:(r:PreparedSurfaceV2)=>void;
     const f=fixture(true,new Promise(r=>{release=r;}));
     f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
-    f.mode()!.exactCurveConstruction!.text("4m");f.change();
+    f.mode()!.exactCurveConstruction!.text("4m");
+    await vi.waitFor(()=>expect(f.prepare).toHaveBeenCalledOnce());f.change();
     release(edgeArchive("output",4));await flush();await flush();expect(f.execute).not.toHaveBeenCalled();
   });
-  it("never substitutes a one-sided sweep or an incompatible returned archive for BothSides",async()=>{
-    for(const reply of [{kind:"prepared",command:{type:"sweep1",id:"output"}} as const,
-      edgeArchive("other",2),edgeArchive("output",2,"arc"),edgeArchive("output",2,"line",0),edgeArchive("output",1),{kind:"rejected",code:"unsupported"} as const]){
-      const f=fixture(true);f.prepare.mockResolvedValue(reply);
-      f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
-      f.mode()!.exactCurveConstruction!.text("2");await flush();expect(f.execute).not.toHaveBeenCalled();
-      expect(f.mode()?.options.BothSides).toBe("Yes");
-      f.mode()!.exactCurveConstruction!.text("BothSides=No");
-      expect(f.mode()?.options.BothSides).toBe("No");
-    }
+  it("does not invent geometry on rejection or impose a line-only check on a genuine native result",async()=>{
+    const f=fixture(true);
+    f.prepare.mockResolvedValueOnce({kind:"rejected",code:"unsupported"});
+    f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame);
+    f.mode()!.exactCurveConstruction!.text("2");
+    await vi.waitFor(()=>expect(f.prepare).toHaveBeenCalledOnce());
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.extrudePreview.confirm).not.toHaveBeenCalled();
+    const arc=edgeArchive("output",2,"arc");
+    f.prepare.mockResolvedValue(arc);
+    f.mode()!.exactCurveConstruction!.text("2");
+    await vi.waitFor(()=>expect(f.extrudePreview.confirm).toHaveBeenCalledOnce());
+    expect(f.extrudePreview.confirm).toHaveBeenCalledWith(expect.objectContaining({command:arc.command}));
+  });
+  const paired={type:"extrude_profile_options",id:"output",both_sides:true,distance:-2};
+  it.each([
+    {name:"loose one-sided Sweep1",authored:false,command:{type:"sweep1",id:"output"}},
+    {name:"loose archive for another body",authored:false,command:edgeArchive("other",2).command},
+    {name:"authored ordinary sweep",authored:true,command:{type:"sweep1",id:"output"}},
+    {name:"authored one-sided extrusion",authored:true,command:{type:"extrude_profile",id:"output"}},
+    {name:"authored options not paired",authored:true,command:{...paired,both_sides:false}},
+    {name:"authored options with stale signed height",authored:true,command:{...paired,distance:2}},
+    {name:"authored options for another body",authored:true,command:{...paired,id:"other"}},
+  ])("never paints or commits $name for a capped paired request",async({authored,command})=>{
+    const f=fixture(true);
+    const creation={kind:"ready" as const,authored:true,current:()=>true,wrap:vi.fn()};
+    f.prepare.mockResolvedValue({kind:"prepared",command});
+    f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame,undefined,authored?creation:undefined);
+    const capture=f.mode()!.exactCurveConstruction!;
+    const cancelled=f.extrudePreview.cancel.mock.calls.length;
+    capture.hover!([3,5,-2]);
+    await vi.waitFor(()=>expect(f.extrudePreview.cancel).toHaveBeenCalledTimes(cancelled+1));
+    capture.text("-2m");
+    await vi.waitFor(()=>expect(f.report).toHaveBeenCalledWith("error",expect.stringContaining("invalidSurfacePreparation")));
+    expect(f.prepare).toHaveBeenCalledTimes(2);
+    expect(f.extrudePreview.show).not.toHaveBeenCalled();expect(f.extrudePreview.confirm).not.toHaveBeenCalled();
+    expect(creation.wrap).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+  });
+  it.each([true,false])("accepts the proper authored paired descriptor (solid=%s)",async(solid)=>{
+    const f=fixture(true);
+    const command=solid?paired:{type:"sweep1",id:"output"};
+    const wrapped={type:"document_edit",edit:{kind:"create_on_layer",edit:{geometry:command}}};
+    const creation={kind:"ready" as const,authored:true,current:()=>true,
+      wrap:vi.fn(()=>({kind:"ready" as const,command:wrapped}))};
+    f.prepare.mockResolvedValue({kind:"prepared",command});
+    f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame,undefined,creation);
+    if(!solid)f.mode()!.exactCurveConstruction!.text("Solid=No");
+    const capture=f.mode()!.exactCurveConstruction!;
+    capture.hover!([3,5,-2]);
+    await vi.waitFor(()=>expect(f.extrudePreview.show).toHaveBeenCalledWith(expect.objectContaining({command:wrapped})));
+    capture.text("-2m");
+    await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledOnce());
+    expect(f.execute).toHaveBeenCalledWith({documentId:"doc",revision:1},wrapped);
   });
   it("waits for distance and side, shows distinct ghosts, forwards the actual through-point to Rust",async()=>{
     const f=fixture(true);
