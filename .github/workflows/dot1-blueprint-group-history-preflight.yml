@@ -14,12 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'cc4a213a0809f5843fbb018cd59bafbad317fa8d'
+          ref: 'a41e5da31c3800213d47b6f3425d44795505ad4a'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = cc4a213a0809f5843fbb018cd59bafbad317fa8d
-          test "$(git rev-parse HEAD^{tree})" = 56d68b7447957dec7a7ae07f20b20c9747aa5737
+          test "$(git rev-parse HEAD)" = a41e5da31c3800213d47b6f3425d44795505ad4a
+          test "$(git rev-parse HEAD^{tree})" = 85c015d6ef3f0088a3e76b95ed846673a9f6558e
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -58,7 +58,7 @@ jobs:
           (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: group-history-exact-cc4a213a
+          name: group-history-exact-a41e5da3
           retention-days: 3
           include-hidden-files: true
           if-no-files-found: error
