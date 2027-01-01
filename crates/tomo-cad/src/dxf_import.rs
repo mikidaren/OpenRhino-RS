@@ -460,8 +460,14 @@ fn build_simple_entity(kind: &str, fields: &[Pair]) -> Option<CadEntity> {
                 ],
                 text: strip_mtext_formatting(&joined),
                 height: fval(fields, 40, 1.0),
-                // MTEXT rotation (group 50) is stored in radians.
-                rotation_deg: fval(fields, 50, 0.0).to_degrees(),
+                // The shared source interpretation returns the true WCS
+                // baseline; this planar display payload stores its XY angle.
+                // Unknown or vertical directions retain the preview fallback,
+                // not a fabricated source-evidence direction.
+                rotation_deg: crate::exact_dxf_profile::label_locator::mtext_direction(fields)
+                    .1
+                    .filter(|v| v.x != 0. || v.y != 0.)
+                    .map_or(0., |v| v.y.atan2(v.x).to_degrees()),
             }
         }
         "3DFACE" => {
