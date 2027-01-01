@@ -9,6 +9,8 @@ mod native_beams;
 mod diagrid;
 #[path = "brep_v2_annulus.rs"]
 mod annulus;
+#[path = "brep_v2_native_surface_edit.rs"]
+mod native_surface_edit;
 #[path = "brep_v2_native_primitives.rs"]
 mod native_primitives;
 #[path = "brep_v2_native_arrays.rs"]
@@ -140,6 +142,7 @@ struct Resolution<'g> {
     geometry_running: bool,
     geometry_pending: Option<(String,String,String)>,
     geometry_ready: HashMap<(String,String,String), BrepBodyV2>,
+    surface_splits: HashMap<String, [[BrepBodyV2;2];2]>,
     curve_running: bool,
     curve_pending: Option<(String,String)>,
     curve_path: HashSet<String>,
@@ -1384,6 +1387,7 @@ fn indexed_resolution(engine: Evaluator<'_>, ambiguous: AmbiguousInputs) -> Reso
         geometry_running: false,
         geometry_pending: None,
         geometry_ready: HashMap::new(),
+        surface_splits: HashMap::new(),
         curve_running: false,
         curve_pending: None,
         curve_path: HashSet::new(),
@@ -1515,7 +1519,8 @@ fn resolve_geometry_inner(
         .node_clone(node_id)
         .ok_or_else(|| bad(node_id, "missing solid node"))?;
     let n = &node;
-    if n.kind == "solid.slice_plane" {
+    if n.kind == "nurbs.split_surfaces" {return native_surface_edit::split_port(r,n,port,body_id);}
+    if matches!(n.kind.as_str(), "solid.slice_plane"|"solid.brep_split_plane") {
         return r.slice_port(n, port, body_id);
     }
     if n.kind == "solid.boolean_split" {
@@ -1561,6 +1566,8 @@ fn resolve_geometry_inner(
         "tree.sphere" => return Err(bad(node_id, "Tree Spheres are an ordered output; select its complete item list")),
         "list.beams_between" => return Err(bad(node_id, "Beams Between is an ordered output; select its complete item list")),
         "nurbs.planar_trimmed" => annulus::planar_trimmed(r,n,body_id)?,
+        "nurbs.trim_srf" => native_surface_edit::trim(r,n,body_id)?,
+        "nurbs.offset_shell" => native_surface_edit::offset(r,n,body_id)?,
         "nurbs.revolve" => annulus::revolve(r,n,body_id)?,
         "solid.revolve" => {
             let source = r
@@ -1941,7 +1948,7 @@ fn resolve_document_output(
 fn certified_scalar_brep_alias(kind: &str) -> bool {
     matches!(kind,
         "nurbs.cylinder" | "nurbs.sphere" | "nurbs.torus" | "nurbs.revolve" |
-        "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.extrude" | "nurbs.planar_trimmed")
+        "nurbs.loft" | "nurbs.sweep1" | "nurbs.sweep2" | "nurbs.extrude" | "nurbs.planar_trimmed" | "nurbs.trim_srf" | "nurbs.offset_shell")
 }
 
 /// Certified aliases have one native result identity. Array2D is the only
@@ -2414,6 +2421,14 @@ impl Resolution<'_> {
         // The stock Move consumes a certified scalar B-Rep spelling and
         // publishes Geometry. Resolve its actual native operand/result below;
         // this does not coerce a curve or a display mesh into a B-Rep.
+        let native_surface_source = ((n.kind == "nurbs.trim_srf" && pin == "surface") || (n.kind == "nurbs.offset_shell" && pin == "brep"))
+            && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
+            && (w.from_pin == "geometry" && (certified_scalar_brep_alias(&source_node.kind)
+                || matches!(source_node.kind.as_str(),"solid.plane"|"solid.extrude"|"solid.loft_sections"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"|"transform.scale"|"transform.scale_xyz"|"transform.mirror"))
+                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high"));
+        let native_surface_split_source = n.kind == "nurbs.split_surfaces" && matches!(pin,"patch"|"plane")
+            && input_type == Some(PinType::Geometry) && source_type == Some(PinType::Brep)
+            && w.from_pin == "brep" && certified_scalar_brep_alias(&source_node.kind);
         let native_brep_move = n.kind == "transform.move" && pin == "geometry"
             && source_type == Some(PinType::Brep) && w.from_pin == "brep"
             && input_type == Some(PinType::Geometry)
@@ -2437,8 +2452,8 @@ impl Resolution<'_> {
             && matches!(w.from_pin.as_str(), "frames_brep" | "glass_brep");
         let native_move_brep_sink = n.kind == "output.nurbs_brep" && pin == "brep"
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
-            && w.from_pin == "geometry"
-            && (source_node.kind == "transform.move" || certified_scalar_brep_alias(&source_node.kind));
+            && (w.from_pin == "geometry" && (source_node.kind == "transform.move" || certified_scalar_brep_alias(&source_node.kind))
+                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high"));
         let native_brep_list_sink = pin == "brep" && n.kind == "output.nurbs_brep"
             && source_type == Some(PinType::BrepList) && input_type == Some(PinType::Brep)
             || pin == "geometry" && n.kind == "math.brep_mass_props" && source_type == Some(PinType::BrepList);
@@ -2451,7 +2466,7 @@ impl Resolution<'_> {
         if !(matches!(source_type, Some(PinType::Geometry | PinType::Brep))
             && (source_type == input_type || native_topology_input)
             || native_brep_move || native_brep_operand || native_diagrid_operand
-            || native_move_brep_sink || native_brep_list_sink || native_array_list)
+            || native_move_brep_sink || native_brep_list_sink || native_array_list || native_surface_source || native_surface_split_source)
         {
             return Err(bad(
                 &n.id,

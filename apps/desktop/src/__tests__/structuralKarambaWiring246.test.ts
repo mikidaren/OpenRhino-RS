@@ -143,7 +143,7 @@ describe("structural-karamba plugin manifest and registry", () => {
   });
 });
 
-describe("335-node catalogue parity", () => {
+describe("336-node catalogue parity", () => {
   const catalogKinds = (): string[] =>
     buildCatalog().map((entry) => {
       if (typeof entry === "string") return entry;
@@ -151,12 +151,12 @@ describe("335-node catalogue parity", () => {
       return String(record.kind ?? record.id ?? record.type ?? "");
     });
 
-  it("builds a 335-node catalog", () => {
-    expect(buildCatalog()).toHaveLength(335);
+  it("builds a 336-node catalog", () => {
+    expect(buildCatalog()).toHaveLength(336);
   });
 
   it("has 335 unique node kinds", () => {
-    expect(new Set(catalogKinds()).size).toBe(335);
+    expect(new Set(catalogKinds()).size).toBe(336);
   });
 
   it("does not include the removed freecad.sync node", () => {
