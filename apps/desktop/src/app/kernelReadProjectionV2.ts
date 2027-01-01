@@ -165,6 +165,29 @@ export function projectKernelBodyDisplayV2(bodyId:string, display:unknown):Kerne
   return identity(bodyId)&&record(display)&&display.kind==="body"&&display.status==="ready"?readyBody(bodyId,display):undefined;
 }
 
+export const BLUEPRINT_COMPACT_BODY_PROFILE_V2="blueprint_preview_mesh_v1";
+type BlueprintPreviewBodyCacheV2=Pick<KernelRenderCacheV2,"bodyId"|"placement"|"positions"|"normals"|"indices"|"edges">;
+function requiredPreviewIds(value:unknown,count:number){
+  if(!Array.isArray(value)||value.length!==count)return false;
+  for(const id of value)if(!identity(id))return false;
+  return true;
+}
+/** The distinct native preview profile retains no CAD pick tables. Validate
+ * every mandatory correlation ID/count without allocating discarded copies. */
+export function projectBlueprintCompactBodyDisplayV2(bodyId:string,display:unknown):BlueprintPreviewBodyCacheV2|undefined {
+  if(!identity(bodyId)||!record(display)||display.status!=="ready")return;
+  // The native profile deliberately preserves the full SubD cage receipt.
+  if(display.kind==="body"&&display.bodyClass==="subd")return projectKernelBodyDisplayV2(bodyId,display);
+  if(display.kind!==BLUEPRINT_COMPACT_BODY_PROFILE_V2||display.bodyClass==="subd")return;
+  const placement=clonePlacement(display.placement),positions=cloneTuples(display.positions),
+    normals=cloneTuples(display.normals),edges=cloneTuples(display.edges);
+  if(!placement||!positions?.length||!normals||normals.length!==positions.length||!edges)return;
+  const indices=cloneVector(display.indices,(i):i is number=>counter(i)&&i<positions.length);
+  if(!indices?.length||!requiredPreviewIds(display.triangleFaceIds,indices.length/3)||
+    !requiredPreviewIds(display.edgeSegmentIds,edges.length/2))return;
+  return Object.freeze({bodyId,placement,positions,normals,indices,edges});
+}
+
 function exactFields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return record(value) && Object.keys(value).length === keys.length &&
     keys.every(key => Object.prototype.hasOwnProperty.call(value,key));

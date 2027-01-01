@@ -1,7 +1,7 @@
 import {MASS_REPORT_PORT,readMassPropertiesRows,type MassPropertiesReport,type MassPropertiesRow} from "./massPropertiesReport";
 import {mergePhysicsSolveReports,type PhysicsSolveReport} from "./physicsSolveReports";
 import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
-import {projectKernelBodyDisplayV2,projectKernelCurveDisplayV2,projectKernelPointDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
+import {BLUEPRINT_COMPACT_BODY_PROFILE_V2,projectBlueprintCompactBodyDisplayV2,projectKernelBodyDisplayV2,projectKernelCurveDisplayV2,projectKernelPointDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
 import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2,type ExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
 import {blueprintTopologyPortKind,nativeBlueprintCurveLineage,supportedBlueprintVisualPorts} from "./blueprintVisualPorts";
 import {PreviewBatchReuse} from "./previewBatchReuse";
@@ -59,7 +59,7 @@ const blank=(start:number,diagnostics:EvaluationResult["diagnostics"]=[],complet
 });
 
 /** The same stateless Rust catalogue and evaluator are supplied by both hosts. */
-export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=false}={}){
+export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=false,compactBodyPreview=false}={}){
   // A worker retains at most one projected receipt, not its original Rust JSON.
   // Count numeric buffers, plus an allowance for each member's metadata.
   const reuse=reuseWorkerBatches?new PreviewBatchReuse<ExactBlueprintPreviewResultV2<Projected>>(2_500_000):undefined;
@@ -118,7 +118,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
         const batch={...request,outputs};
         const prior=pending?.reusable[index];
         const result=prior?{ok:true as const,value:prior}:readExactBlueprintPreviewResultV2<BlueprintGraph,Projected>(
-          await ports.evaluate(`{"graph":${graphSnapshot??=JSON.stringify(request.graph)},"outputs":${JSON.stringify(outputs)},"chordTolerance":${batch.chordTolerance}}`),
+          await ports.evaluate(`{"graph":${graphSnapshot??=JSON.stringify(request.graph)},"outputs":${JSON.stringify(outputs)},"chordTolerance":${batch.chordTolerance}${compactBodyPreview?`,"displayProfile":"${BLUEPRINT_COMPACT_BODY_PROFILE_V2}"`:""}}`),
           batch,(id,raw)=>{
           if(massReportIds.has(id))return {kind:"mass-report",rows:readMassPropertiesRows(raw)};
           if(visualIds.has(id)){
@@ -130,7 +130,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
             return visual&&{kind:"visual",visual};
           }
           if([...visualIds].some(visual=>id.startsWith(`${visual}:item:`)))return;
-          const cache=projectKernelBodyDisplayV2(id,raw);
+          const cache=(compactBodyPreview?projectBlueprintCompactBodyDisplayV2:projectKernelBodyDisplayV2)(id,raw);
           if(cache){
             const {bodyId,placement,positions,normals,indices,edges}=cache;
             // Do not keep the discarded native topology/pick tables in a

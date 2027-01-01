@@ -23,10 +23,10 @@ beforeEach(() => {
   init.mockResolvedValue(undefined);
   catalogue.mockReturnValue('{"solid.box":["geometry"]}');
   evaluate.mockImplementation((input: string) => {
-    const { outputs } = JSON.parse(input);
+    const { outputs, displayProfile } = JSON.parse(input);
     return JSON.stringify({ ok: true, views: [{
       entityId: outputs[0].body, display: {
-        kind: "body", status: "ready", positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        kind: displayProfile === "blueprint_preview_mesh_v1" ? displayProfile : "body", status: "ready", positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
         normals: [[0, 0, 1], [0, 0, 1], [0, 0, 1]], indices: [0, 1, 2], edges: [],
         triangleFaceIds: ["f"], edgeSegmentIds: [], placement: {
           origin: { x: 0, y: 0, z: 0 }, x_axis: { x: 1, y: 0, z: 0 },
@@ -73,6 +73,8 @@ describe.each(["worker", "main-thread fallback"] as const)("Blueprint Web %s", h
     expect(await build(graph)).toMatchObject(ready);
     expect(init).toHaveBeenCalledOnce();
     expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(evaluate.mock.calls.map(([input]) => JSON.parse(input).displayProfile)).toEqual(
+      Array(2).fill(host === "worker" ? "blueprint_preview_mesh_v1" : undefined));
   });
 
   it("lets the next Build recover after a transient WASM fetch failure", async () => {

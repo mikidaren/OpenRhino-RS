@@ -1035,6 +1035,11 @@ fn display_conic_curve(
 /// command. Never discard or emulate committed geometry to repair display.
 pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
     #[derive(Deserialize)]
+    enum DisplayProfile {
+        #[serde(rename = "blueprint_preview_mesh_v1")]
+        BlueprintPreviewMeshV1,
+    }
+    #[derive(Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     struct Preview<'a> {
         #[serde(borrow)]
@@ -1042,6 +1047,8 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
         #[serde(borrow)]
         outputs: &'a RawValue,
         chord_tolerance: f64,
+        #[serde(default)]
+        display_profile: Option<DisplayProfile>,
     }
     let result = (|| -> Result<Value, String> {
         let p: Preview = serde_json::from_str(input).map_err(|e| e.to_string())?;
@@ -1061,7 +1068,11 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
         let mut positions = 0usize;
         for body in batch.bodies {
             let entity = KernelEntityV2::Body { body };
-            let row = display(&entity.id(), &entity, p.chord_tolerance);
+            let row = if p.display_profile.is_some() {
+                display_blueprint_preview_body(&entity.id(), &entity, p.chord_tolerance)
+            } else {
+                display(&entity.id(), &entity, p.chord_tolerance)
+            };
             positions += row["display"]["positions"].as_array().map_or(0, Vec::len);
             if positions > 350_000 {
                 return Err("Exact Blueprint preview exceeds its display budget.".into());
@@ -1212,6 +1223,29 @@ fn edge_snap_point(edge: &tomo_nurbs::brep::v2::Edge) -> Value {
     json!({"id":edge.id,"start":edge.start,"end":edge.end,"midpoint":[p.x,p.y,p.z]})
 }
 
+/// Detached Blueprint preview has no CAD topology-pick authority. Derive
+/// exactly the same numeric buffers and mandatory face/edge correlation
+/// vectors, but never construct the discarded CAD-only topology tables.
+fn display_blueprint_preview_body(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
+    let KernelEntityV2::Body { body } = entity else {
+        return display(id, entity, tolerance);
+    };
+    // SubD's full cage receipt is part of its existing validation contract.
+    if matches!(&body.schema, tomo_nurbs::brep::v2::BrepSchemaV2::SubD(_)) {
+        return display(id, entity, tolerance);
+    }
+    let data = match tessellate::tessellate(body, adaptive_body_display_tolerance(body, tolerance)) {
+        Ok(d) => json!({
+            "kind":"blueprint_preview_mesh_v1","status":"ready","placement":d.placement,
+            "positions":d.mesh.positions,"normals":d.mesh.normals,
+            "indices":d.mesh.indices,"edges":d.mesh.edges,
+            "triangleFaceIds":d.triangle_face_ids,"edgeSegmentIds":d.edge_segment_ids,
+        }),
+        Err(e) => json!({"kind":"blueprint_preview_mesh_v1","status":"unavailable","code":"tessellationRejected","message":e.to_string()}),
+    };
+    json!({"entityId":id,"display":data})
+}
+
 fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
     let data = match entity {
         KernelEntityV2::Point { point, .. } => json!({"kind":"point","status":"ready","point":point}),
@@ -1299,3 +1333,7 @@ mod loft_tests;
 #[cfg(test)]
 #[path = "session_v2_line_display_test.rs"]
 mod line_display_tests;
+
+#[cfg(test)]
+#[path = "session_v2_compact_preview_test.rs"]
+mod compact_preview_tests;

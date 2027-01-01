@@ -12,7 +12,7 @@ const start=()=>ready??=init().catch(error=>{
 const evaluate=createExactBlueprintEvaluatorV2({
   async catalog(){await start();return exact_blueprint_body_ports_v2();},
   async evaluate(input){await start();return evaluate_exact_blueprint_v2(input);},
-},{reuseWorkerBatches:true});
+},{reuseWorkerBatches:true,compactBodyPreview:true});
 
 const publication=new PreviewPublicationSender();
 
