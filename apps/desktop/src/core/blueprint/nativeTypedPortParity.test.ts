@@ -30,7 +30,7 @@ describe("native typed ports available in Web and Tauri",()=>{
     expect(pinsCompatibleForWire(ep("nurbs.loft","geometry","Geometry"),sink)).toBe(true);
     expect(pinsCompatibleForWire(ep("unknown.mesh","geometry","Geometry"),sink)).toBe(false);
     expect(pinsCompatibleForWire(ep("unknown.group","items","BrepList"),sink)).toBe(false);
-    expect(pinsCompatibleForWire(ep("panel.diagrid_brep","frames_brep","BrepList"),ep("transform.move","geometry","Geometry"))).toBe(false);
+    expect(pinsCompatibleForWire(ep("panel.diagrid_brep","frames_brep","BrepList"),ep("transform.move","geometry","Geometry"))).toBe(true);
   });
   it("connects authored Diagrid frame and glazing lists to read-only Mass Properties without coercing other BrepLists",()=>{
     const quantities=ep("math.brep_mass_props","geometry","Geometry");
@@ -39,6 +39,30 @@ describe("native typed ports available in Web and Tauri",()=>{
     }
     expect(pinsCompatibleForWire(ep("panel.diagrid_brep","other","BrepList"),quantities)).toBe(false);
     expect(pinsCompatibleForWire(ep("unknown.group","items","BrepList"),quantities)).toBe(false);
+  });
+  it("admits known typed native BRep operands for the same exact transform, array and unary edit paths as Geometry",()=>{
+    const source=ep("nurbs.extrude","brep","Brep");
+    for (const kind of ["transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror",
+      "transform.linear_array","transform.polar_array","transform.rectangular_array","list.array_2d","list.copy_to_points",
+      "solid.offset","solid.shell","solid.cap_holes"]) {
+      const target=ep(kind,"geometry","Geometry");
+      expect(pinsCompatibleForWire(source,target),kind).toBe(true);
+      expect(pinsCompatibleForWire(ep("unknown.native","brep","Brep"),target),kind).toBe(false);
+    }
+  });
+  it("preserves both native Diagrid member groups through matched normal consumers without blanket list coercion",()=>{
+    for (const port of ["frames_brep","glass_brep"]){
+      const typed=ep("panel.diagrid_brep",port,"BrepList");
+      for (const kind of ["transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz",
+        "transform.linear_array","transform.polar_array","transform.rectangular_array","list.array_2d","list.copy_to_points",
+        "solid.offset","solid.shell","solid.cap_holes","brep.deconstruct_topology","solid.fillet_edges_exact",
+        "solid.chamfer_edges_exact","solid.shell_openings_exact"]) {
+        const target=ep(kind,"geometry","Geometry");
+        expect(pinsCompatibleForWire(typed,target),kind).toBe(true);
+        expect(pinsCompatibleForWire(ep("unknown.group","items","BrepList"),target),kind).toBe(false);
+      }
+      expect(pinsCompatibleForWire(typed,ep("transform.mirror","geometry","Geometry"))).toBe(false);
+    }
   });
   it("renders type-specific, bilingual opaque native pin labels instead of inherited geometry labels",()=>{
     for(const t of ["BrepList","NurbsCurve","NurbsSurface"] as PinType[]){
