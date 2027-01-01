@@ -1,3 +1,5 @@
+import {digest} from "./digest";
+import {validateAssetGlbEnvelope} from "./glbEnvelope";
 import type { EmissionStrength } from "../materials/emission";
 import type { FinishResponse } from "../materials/detailSettings";
 import { indexFinishes, type FinishRecord } from "../materials/finishRecords";
@@ -204,6 +206,24 @@ export async function unpack(blob: Blob) {
     project: blob.slice(indexEnd, indexEnd + projectLength),
     assets: { items, instances, textures, finishes, responses, emission },
   };
+}
+/** Prior to project adoption, reject damaged or externally-referencing
+ * resources. Read one source at a time; no scene/GPU allocation or mutation.
+ * Rendering still decodes the embedded GLB/image with the ordinary loader. */
+export async function validatePackagedResources(assets:ProjectAssets,current:()=>boolean){
+  for(const item of assets.items){
+    if(!current())return;
+    const bytes=await item.file.arrayBuffer();
+    if(!current())return;
+    if(await digest(bytes)!==item.id)throw Error("Asset checksum mismatch.");
+    validateAssetGlbEnvelope(bytes);
+  }
+  for(const texture of assets.textures??[]){
+    if(!current())return;
+    const bytes=await texture.file.arrayBuffer();
+    if(!current())return;
+    if(await digest(bytes)!==texture.hash)throw Error("Texture checksum mismatch.");
+  }
 }
 export function replace(
   items: Instance[],

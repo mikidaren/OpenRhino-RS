@@ -1,5 +1,5 @@
 import type {KernelSessionProjectSourceV2} from "./kernelSessionProjectHostV2";
-import { unpack } from "../tomoAsset/archive";
+import { unpack,validatePackagedResources } from "../tomoAsset/archive";
 import { isTomo3DProjectFileName, probesProjectFile } from "../core/projectFileNames";
 import {
   MAX_KERNEL_PROJECT_BYTES, MAX_LEGACY_PROJECT_BYTES, oversizedSessionJson, projectByteLimitLabel,
@@ -14,7 +14,7 @@ export type ConfirmedExactNewV2 = Readonly<{
   view: import("./kernelReadProjectionV2").KernelReadProjectionV2;
   current:()=>boolean;
 }>;
-export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:KernelSessionProjectSourceV2,confirmedNew?:ConfirmedExactNewV2)=>Promise<boolean>;
+export type ApplyProject = (ticket:OpenTicket,payload:OpenProjectPayload,sourceName?:string,creating?:boolean,v2Archive?:KernelSessionProjectSourceV2,confirmedNew?:ConfirmedExactNewV2,installAssets?:()=>void)=>Promise<boolean>;
 type CadGeometry = {meshes:TriMeshData[];curves:CurveData[]};
 type ProjectIngress = {
   restoreAssets?:(assets?:import("../tomoAsset/archive").ProjectAssets)=>void;
@@ -113,11 +113,13 @@ export function createProjectIngress({
           const {project,assets}=await unpack(file);
           if(!ticket.current())return true;
           if(project.size>MAX_KERNEL_PROJECT_BYTES||!restoreAssets)throw Error();
+          await validatePackagedResources(assets,ticket.unchanged);
+          if(!ticket.unchanged())return true;
           packageAssets=assets;
           file=new File([project],file.name+".json");
         }
-      } catch {
-        if(ticket.current())log("error","Open: invalid TOMO Asset package.");
+      } catch(error) {
+        if(ticket.current())log("error","Open: invalid TOMO Asset package."+(error instanceof Error?" "+error.message:""));
         return true;
       }
     }
@@ -171,7 +173,9 @@ export function createProjectIngress({
         // The admitted archive owns the opaque checkpoint; no later legacy
         // route needs the full text while the native stage is running.
         body="";
-        if(await applyTomo3DProject(ticket,{kind:"legacy",project:decoded.archive.projectMetadata},file.name,false,decoded)&&ticket.current())restoreAssets?.(packageAssets);
+        const payload={kind:"legacy" as const,project:decoded.archive.projectMetadata};
+        if(packageAssets)await applyTomo3DProject(ticket,payload,file.name,false,decoded,undefined,()=>restoreAssets?.(packageAssets));
+        else await applyTomo3DProject(ticket,payload,file.name,false,decoded);
         return true;
       }
     }
@@ -183,7 +187,8 @@ export function createProjectIngress({
       return true;
     }
     if (read.kind === "cad") return false;
-    if(await applyTomo3DProject(ticket, read.payload, file.name)&&ticket.current())restoreAssets?.(packageAssets);
+    if(packageAssets)await applyTomo3DProject(ticket,read.payload,file.name,false,undefined,undefined,()=>restoreAssets?.(packageAssets));
+    else await applyTomo3DProject(ticket,read.payload,file.name);
     return true;
   }
 

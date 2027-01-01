@@ -1,6 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect,vi } from "vitest";
 import * as T from "three";
-import { pack, unpack, replace, type Instance } from "./archive";
+import { pack, unpack, replace, validatePackagedResources, type Instance } from "./archive";
 import { batch, CellBatches } from "./batches";
 import { digest } from "./digest";
 import { indexZones, applyFinishes } from "./finishes";
@@ -174,5 +174,24 @@ describe("tomoAsset core - finishes", () => {
     applyFinishes(group, inst, 1);
     const m = (group.children[0] as T.Mesh).material as T.MeshStandardMaterial;
     expect(m.color.getHexString()).toBe("ff0000");
+  });
+});
+
+describe("portable asset pre-admission",()=>{
+  function glb(json:object){
+    const text=new TextEncoder().encode(JSON.stringify(json));const size=Math.ceil(text.length/4)*4,bytes=new Uint8Array(20+size);
+    const h=new DataView(bytes.buffer);h.setUint32(0,0x46546c67,true);h.setUint32(4,2,true);h.setUint32(8,bytes.length,true);h.setUint32(12,size,true);h.setUint32(16,0x4e4f534a,true);
+    bytes.fill(32,20);bytes.set(text,20);return bytes;
+  }
+  it("rejects bad content hash and external resources even with valid matching hash",async()=>{
+    const bytes=glb({asset:{version:"2.0"},buffers:[{uri:"https://example.invalid/external.bin",byteLength:1}]});
+    const hash=await digest(bytes),item={name:"asset",folder:"test",favorite:false,file:new Blob([bytes]),id:hash};
+    await expect(validatePackagedResources({items:[{...item,id:"a".repeat(64)}],instances:[]},()=>true)).rejects.toThrow(/checksum/i);
+    await expect(validatePackagedResources({items:[item],instances:[]},()=>true)).rejects.toThrow(/embed/i);
+  });
+  it("does not read resource bytes after supersession",async()=>{
+    const file=new Blob([glb({asset:{version:"2.0"}})]),arrayBuffer=vi.spyOn(file,"arrayBuffer");
+    await validatePackagedResources({items:[{id:"a".repeat(64),name:"late",folder:"test",favorite:false,file}],instances:[]},()=>false);
+    expect(arrayBuffer).not.toHaveBeenCalled();
   });
 });

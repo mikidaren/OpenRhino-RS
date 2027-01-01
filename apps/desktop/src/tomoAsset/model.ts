@@ -1,4 +1,5 @@
 import { indexZones, applyFinishes, type Zone } from "./finishes";
+import {validateAssetGlbEnvelope} from "./glbEnvelope";
 import { authoredTreeRoot } from "./builtinTrees";
 import * as T from "three";
 import type { Instance, Mount, Point } from "./archive";
@@ -31,18 +32,7 @@ function preview(root: T.Group, box: T.Box3) {
   return renderer.domElement.toDataURL("image/png");
 }
 export async function decode(bytes: ArrayBuffer): Promise<Model> {
-  if (!(bytes instanceof ArrayBuffer)) throw Error("Expected ArrayBuffer");
-  if (bytes.byteLength < 12) throw Error("GLB 2.0 required");
-  const view = new DataView(bytes);
-  if (
-    view.getUint32(0, true) !== 0x46546c67 ||
-    view.getUint32(4, true) !== 2 ||
-    view.getUint32(8, true) !== bytes.byteLength
-  )
-    throw Error("GLB 2.0 required");
-  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 20, view.getUint32(12, true))));
-  for (const r of [...(json.buffers ?? []), ...(json.images ?? [])])
-    if (r.uri && !/^data:/i.test(r.uri)) throw Error("请将贴图和几何嵌入 GLB");
+  validateAssetGlbEnvelope(bytes);
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
   const loader = new GLTFLoader(
     new T.LoadingManager().setURLModifier((url) => {

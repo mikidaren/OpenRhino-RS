@@ -85,6 +85,7 @@ import { applyLayerHierarchyV2,nativeLayerHierarchyV2 } from "./app/exactLayerHi
 import { collectWorkspaceLayers,createLayerPanelActions,inspectWorkspaceLayers,quickWorkspaceLayers,useNativeCurrentLayerV2,workspaceLayerObjectCounts } from "./app/workspaceLayers";
 import { createProjectIngress } from "./app/projectIngress";
 import { createProjectReplace,createProjectSave } from "./app/projectPersistence";
+import { approvePortableProjectReplacement } from "./app/portableProjectReplacement";
 import { useLocalProjectAutosave } from "./app/localProjectAutosave";
 import { NativeDocumentInspectorV2 } from "./components/NativeDocumentInspectorV2";
 import type {AiExactBoxMetresV2} from "./ai/exactAiActionV2";
@@ -2970,7 +2971,7 @@ export default function App() {
   const readDocumentStamp = useCallback(() => {
     const rust=documentStore.getKernelReadProjection();
     return {session:documentStore.session,revision:documentStore.revision,graph:graphRef.current,
-      rustRevision:rust?.revision ? rust : undefined,rustLocked:rustProjectLocked()};
+      rustRevision:documentStore.getKernelReadProjectionV2()??(rust?.revision ? rust : undefined),rustLocked:rustProjectLocked()};
   }, [documentStore,rustProjectLocked]);
   // Native Open/New and Grasshopper import compete for the same document.
   const [beginDocumentIntent] = useState(() => createOpenGate(readDocumentStamp));
@@ -3126,14 +3127,15 @@ export default function App() {
     activeV2:()=>!!exactV2.active(),checkpointV2:exactV2.checkpoint,legacyKernel:()=>defaultKernelCommand.current,
     interactive:()=>!!interactiveSessionRef.current,chinese:()=>rhinoOptionsRef.current.appearance.language==="zh-CN",
     ...assetFiles(assets,assetProjectName),
-    didDownload(projectName,filename,inventory) {
+    didDownload(projectName,filename,inventory,delivery) {
         projectNameRef.current = projectName;
+        const action=delivery==="savedVerified"?"Saved":delivery==="downloadConfirmed"?"Download confirmed":"Download started for";
         log(
           "result",
-          `Download started for “${projectName}” (${filename}) — ` + (inventory ??
+          `${action} “${projectName}” (${filename}) — ` + (inventory ??
             `${sceneMeshesRef.current.length} scene meshes, ${sceneCurvesRef.current.length} curves, ${graphRef.current.nodes.length} blueprint nodes.`),
         );
-        setStatus(`Download started for “${projectName}” (${filename}).`);
+        setStatus(`${action} “${projectName}” (${filename}).`);
     },
   }),[documentStore, exactV2, log, refuseSaveDuringExplicitEdit, rustProjectLocked]);
 
@@ -3153,10 +3155,24 @@ export default function App() {
     savedLayerStatesRef.current.length || clippingSectionsRef.current.length
   ), [blankLayoutSheet, documentStore, exactRegistry, rustProjectLocked, sceneCurvesRef, sceneMeshesRef]);
 
+  const captureExactReplacement=()=>{
+    const view=documentStore.getKernelReadProjectionV2(),owner=exactV2.active(),projectName=projectNameRef.current;
+    const snapshot=()=>JSON.stringify(readCurrentSaveProject(documentStore.getSnapshot(),projectName));
+    const prior=view?snapshot():undefined,assetRevision=assets.editNumber;
+    const ready=()=>documentStore.getKernelReadProjectionV2()===view && assets.editNumber===assetRevision &&
+      !exactEditSubmitting() && ![...pendingExplicitEdits.current].some(e=>!e.cancelled&&e.session===documentStore.session) &&
+      (!view||!!owner&&owner===exactV2.active()&&owner.controller.canSave()&&snapshot()===prior);
+    return {view,ready};
+  };
   const applyTomo3DProject=useMemo(()=>createProjectReplace({
     store:documentStore,legacyKernel:()=>defaultKernelCommand.current,interactive:()=>!!interactiveSessionRef.current,
     currentProjectName:()=>projectNameRef.current,readCurrentSaveProject,rustProjectLocked,refuseRustReplacement,hasProjectWork,
     blankLayoutSheet,confirm:message=>window.confirm(message),lang,log,setStatus,
+    captureExactPrior:captureExactReplacement,
+    approveFileReplacement:(current,ticket)=>approvePortableProjectReplacement({
+      lang,current,intent:ticket.current,save:deliver=>saveTomo3DProject(undefined,deliver),
+      blob:text=>assets.resources(text)??new Blob([text],{type:"application/json"}),log,
+    }),
     publish:(patch,cold,confirmedNew)=>commit(patch,"replace","full",cold,confirmedNew),adoptV2:exactV2.adopt,
     setPendingCold:opened=>{pendingColdKernel.current=opened;},
     resetBeforeLegacyPublish(p) {
@@ -3286,7 +3302,7 @@ export default function App() {
       }
       return {ready,visibilityOnOpen};
     },
-  }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, exactV2, focusReferenceInView, graphRef, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, setRhinoOptions]);
+  }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, exactV2, focusReferenceInView, graphRef, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, saveTomo3DProject, setRhinoOptions]);
 
   const restoreAutosave = useLocalProjectAutosave({assets,
     pencilStarted:!!interactiveSession?.exactPencilReset && interactiveSession.pickedPoints.length===1,
@@ -3783,9 +3799,7 @@ export default function App() {
   const wallToolBusy = useRef(false);
   wallToolBusy.current = !!(revolveUI.active || loft.active || knifeUI.active || matchUI.active || softCreasePreview || activePrompt);
   const openEngineeringStage = async (source:import("./engineering/stageBridge").EngineeringStageSource) => {
-    const ticket=beginDocumentIntent(),view=documentStore.getKernelReadProjectionV2(),owner=exactV2.active();
-    const snapshot=()=>JSON.stringify(readCurrentSaveProject(documentStore.getSnapshot(),projectNameRef.current)),prior=view?snapshot():undefined;
-    const ready=()=>documentStore.getKernelReadProjectionV2()===view&&!exactEditSubmitting()&&![...pendingExplicitEdits.current].some(e=>!e.cancelled&&e.session===documentStore.session)&&(!view||!!owner&&owner===exactV2.active()&&owner.controller.canSave()&&snapshot()===prior);
+    const ticket=beginDocumentIntent(),{view,ready}=captureExactReplacement();
     return applyTomo3DProject.fromLibrary(ticket,source.managedProject,view,ready,(current,install)=>exactV2.adopt(source,current,install));
   };
   const saveEngineeringStage = async (expected?:{documentId:string;revision:number}) => {
@@ -3806,12 +3820,7 @@ export default function App() {
               return exactV2.saveManaged(()=>readCurrentSaveProject(documentStore.getSnapshot(),graphRef.current.name?.trim()||projectNameRef.current||"Untitled"));
             },
             open:async id=>{
-              const ticket=beginDocumentIntent(),view=documentStore.getKernelReadProjectionV2(),owner=exactV2.active();
-              const snapshot=()=>JSON.stringify(readCurrentSaveProject(documentStore.getSnapshot(),projectNameRef.current));
-              const prior=view?snapshot():undefined;
-              const ready=()=>documentStore.getKernelReadProjectionV2()===view && !exactEditSubmitting() &&
-                ![...pendingExplicitEdits.current].some(e=>!e.cancelled && e.session===documentStore.session) &&
-                (!view||!!owner&&owner===exactV2.active()&&owner.controller.canSave()&&snapshot()===prior);
+              const ticket=beginDocumentIntent(),{view,ready}=captureExactReplacement();
               return applyTomo3DProject.fromLibrary(ticket,id,view,ready,(current,install)=>exactV2.adopt({managedProject:id},current,install));
             }
           }));
