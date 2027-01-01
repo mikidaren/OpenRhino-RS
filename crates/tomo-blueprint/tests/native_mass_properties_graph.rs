@@ -127,3 +127,66 @@ fn diagrid_group_quantity_rows_preserve_closed_frames_and_open_glazing() {
         assert!(matches!(row.mass_kg,Quantity::NotApplicable));
     }
 }
+
+#[test]
+fn quantity_driven_slider_graph_bakes_geometry_only_and_reopens_with_atomic_history() {
+    use tomo_blueprint::evaluator::brep_v2_bridge::{evaluate_exact_bake_pins,ExactBakePin};
+    use tomo_nurbs::brep::v2::{command::{EntityIdV2,KernelCommandV2},session::KernelSessionV2};
+
+    let mut graph=g(vec![
+        n("height","input.float_slider",&[("value",f(4.)),("min",f(1.)),("max",f(8.))]),
+        n("density","input.float_slider",&[("value",f(2400.)),("min",f(1000.)),("max",f(3000.))]),
+        b("source",2.,3.,1.,Vec3::new(2.15,-5.25,7.)),
+        props("q",1.),n("divide","math.div",&[("b",f(6.))]),
+        b("downstream",1.,2.,3.,Vec3::new(20.,0.,0.)),
+    ],vec![
+        w("height","value","source","height"),w("density","value","q","density"),
+        w("source","geometry","q","geometry"),w("q","volume","divide","a"),
+        w("divide","result","downstream","width"),
+    ]);
+    let source_id=BodyId("source".into());
+    let downstream_id=BodyId("downstream".into());
+    let outputs=[ExactOutputPin{node:"source".into(),port:"geometry".into(),body:source_id.clone()},
+        ExactOutputPin{node:"downstream".into(),port:"geometry".into(),body:downstream_id.clone()},
+        pin("q","quantity_report")];
+    let bake=[ExactBakePin{node:"source",port:"geometry",body:&source_id,item:None},
+        ExactBakePin{node:"downstream",port:"geometry",body:&downstream_id,item:None}];
+    let mut previous=None;
+    for (height,density,volume,area) in [(4.,2400.,24.,52.),(5.,2400.,30.,62.),(5.,1000.,30.,62.)] {
+        graph.nodes[0].params.insert("value".into(),f(height));
+        graph.nodes[1].params.insert("value".into(),f(density));
+        let preview=evaluate_exact_preview_batch(&graph,&outputs).unwrap();
+        assert!(preview.diagnostics.is_empty(),"{:?}",preview.diagnostics);
+        assert_eq!(preview.bodies.len(),2);
+        let report=preview.visuals.iter().find_map(|v|match &v.value {
+            ExactPreviewVisualValue::MassProperties(rows)=>Some(rows),_=>None
+        }).expect("native read-only quantity report");
+        assert_eq!(report.len(),1);
+        near(q(report[0].volume_m3),volume);near(q(report[0].area_m2),area);
+        near(q(report[0].mass_kg),density*volume);
+        let world=report[0].centroid_m.unwrap();
+        near(world[0],2.15);near(world[1],-5.25);near(world[2],7.);
+        let baked=evaluate_exact_bake_pins(&graph,&bake).unwrap();
+        assert_eq!(preview.bodies,baked);
+        let target=measure(baked.iter().find(|b|b.id==downstream_id).unwrap()).unwrap();
+        near(target.bounds.max.x-target.bounds.min.x,height);
+        if height==5. && density==1000. {assert_eq!(previous.as_ref().unwrap(),&baked);}
+        previous=Some(baked.clone());
+        let mut doc=KernelSessionV2::new("quantities").unwrap();
+        doc.import_bodies_atomic_at(0,baked.clone()).unwrap();
+        let mut cold=KernelSessionV2::import_checkpoint_json("cold",&doc.export_checkpoint_json().unwrap()).unwrap();
+        for body in &baked {assert_eq!(cold.body(&EntityIdV2::from(&body.id)).unwrap(),body);}
+        cold.execute(KernelCommandV2::Undo{}).unwrap();assert_eq!(cold.entities().count(),0);
+        cold.execute(KernelCommandV2::Redo{}).unwrap();
+        for body in &baked {assert_eq!(cold.body(&EntityIdV2::from(&body.id)).unwrap(),body);}
+    }
+}
+
+#[test]
+fn native_catalog_does_not_advertise_false_default_quantities() {
+    let spec=tomo_blueprint::node_catalog().into_iter().find(|n|n.kind=="math.brep_mass_props").unwrap();
+    let ids=spec.outputs.iter().map(|p|p.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids,["volume","surface_area","area","centroid","center_of_mass","center","mass"]);
+    assert!(spec.outputs.iter().all(|p|p.default_value.is_none()));
+    assert_eq!(spec.inputs[1].default_value,Some(f(1.)));
+}
