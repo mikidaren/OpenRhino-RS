@@ -270,6 +270,7 @@ enum Request {
         entity_ids: Option<PreviewEntityIds>,
         pencil: Option<KernelCommandV2>,
         box_draft: Option<KernelCommandV2>,
+        creation_draft: Option<KernelCommandV2>,
         preview_lease: Option<PreviewLeaseV2>,
         base_revision: Option<u64>,
         base_chord_tolerance: Option<f64>,
@@ -780,17 +781,22 @@ impl KernelDocumentRegistryV2 {
                 }
             },
             Request::Read {
-                chord_tolerance, entity_id, entity_ids, pencil, box_draft, preview_lease, base_revision, base_chord_tolerance, base_graph_patch_version, ..
+                chord_tolerance, entity_id, entity_ids, pencil, box_draft, creation_draft, preview_lease, base_revision, base_chord_tolerance, base_graph_patch_version, ..
             } => {
                 if !chord_tolerance.is_finite() || chord_tolerance <= 0. {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
                 }
-                if let Some(command) = box_draft {
-                    if entity_id.is_some() || entity_ids.is_some() || pencil.is_some() || preview_lease.is_some() || base_revision.is_some() || base_chord_tolerance.is_some() || base_graph_patch_version.is_some() {
-                        return failure(Some(&id), Some(revision), "previewScopeRejected", "A Box draft read has its own scope");
+                if box_draft.is_some() || creation_draft.is_some() {
+                    if (box_draft.is_some() && creation_draft.is_some()) || entity_id.is_some() || entity_ids.is_some() || pencil.is_some() || preview_lease.is_some() || base_revision.is_some() || base_chord_tolerance.is_some() || base_graph_patch_version.is_some() {
+                        return failure(Some(&id), Some(revision), "previewScopeRejected", "A detached creation draft read has its own scope");
                     }
                     let session = session.session();
-                    let (entity, value) = match session.box_draft_candidate(command) {
+                    let candidate = match (box_draft, creation_draft) {
+                        (Some(command), None) => session.box_draft_candidate(command),
+                        (None, Some(command)) => session.creation_draft_candidate(command),
+                        _ => unreachable!("mixed or empty draft scope rejected above"),
+                    };
+                    let (entity, value) = match candidate {
                         Ok(candidate) => candidate,
                         Err(e) => return kernel_failure(&id, revision, &e),
                     };

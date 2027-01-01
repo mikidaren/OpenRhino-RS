@@ -116,14 +116,15 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
     const usable=()=>p.session()===mode&&sourceStillCurrent()&&!submitting;
     const makeNative=()=>draft.previewCommand&&p.paintNativePreview?createOrientedBoxDraftV2({
       current:usable,
+      readOnly:true,
       paint(ghost){if(p.session()===mode)p.paintNativePreview?.(ghost);},
-      async peek(base){
+      async peek(base,signal){
         const owner=p.operation.active()??await p.operation.ensure(()=>usable()&&p.eligible()),lease=p.operation.current();
         if(!owner||owner!==p.operation.active()||!lease||!usable())return;
         const raw=authoredSurfaceGeometryV2(base);
         const wrapped=p.creation?.authored?p.creation.wrap(raw,lease):undefined;
         if(wrapped?.kind==="rejected")return;
-        const result=await (wrapped?.kind==="ready"?owner.controller.peekLayerBody(lease,wrapped.command):owner.controller.peekM2(lease,raw));
+        const result=await owner.controller.peekCreationDraft(lease,wrapped?.kind==="ready"?wrapped.command:raw,signal);
         if(!usable()||owner!==p.operation.active()||result.kind!=="projection")return;
         const v=result.projection;
         return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};

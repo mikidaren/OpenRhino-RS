@@ -846,6 +846,28 @@ impl KernelSessionV2 {
                 matches!(&create.geometry, AuthoredPrimitiveV2::Box { .. } | AuthoredPrimitiveV2::BoxMm { .. }),
             _ => false,
         };
+        self.detached_creation_candidate(command, allowed)
+    }
+
+    /// Detached point-picker creation: never stage, allocate or update history.
+    /// Keep the allowed commands explicit; edit/replacement and batch commands
+    /// must continue to use their own preview/commit protocols.
+    pub fn creation_draft_candidate(&self, command: KernelCommandV2) -> Result<(EntityIdV2, Arc<KernelEntityV2>)> {
+        use session_document::{AuthoredPrimitiveV2, DocumentEditV2};
+        let primitive_allowed = |geometry: &AuthoredPrimitiveV2| matches!(geometry,
+            AuthoredPrimitiveV2::Cylinder { .. } | AuthoredPrimitiveV2::Cone { .. } |
+            AuthoredPrimitiveV2::PlanarSrf { .. } | AuthoredPrimitiveV2::LoftSections { .. });
+        let allowed = match &command {
+            KernelCommandV2::Cylinder { .. } | KernelCommandV2::Cone { .. } |
+            KernelCommandV2::PlanarSrf { .. } | KernelCommandV2::LoftSections { .. } => true,
+            KernelCommandV2::DocumentEdit { edit: DocumentEditV2::CreateOnLayer(create) } => primitive_allowed(&create.geometry),
+            KernelCommandV2::DocumentEdit { edit: DocumentEditV2::CreateOnNewLayer(create) } => primitive_allowed(&create.geometry),
+            _ => false,
+        };
+        self.detached_creation_candidate(command, allowed)
+    }
+
+    fn detached_creation_candidate(&self, command: KernelCommandV2, allowed: bool) -> Result<(EntityIdV2, Arc<KernelEntityV2>)> {
         if !allowed || self.preview.is_some() {
             return Err(KernelSessionErrorV2::NotPreviewable);
         }

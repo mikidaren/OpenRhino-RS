@@ -122,7 +122,7 @@ seen.committedRead = (revision, documentId, from=0) => {
     return x.length-y.length;
   };
   for(const [i,{request:q, reply:r}] of seen.calls.entries()){
-    if(q.op!=='read'||q.entityId||q.entityIds||q.previewLease||q.pencil||q.boxDraft||!r.ok||!Array.isArray(r.result?.views)||
+    if(q.op!=='read'||q.entityId||q.entityIds||q.previewLease||q.pencil||q.boxDraft||q.creationDraft||!r.ok||!Array.isArray(r.result?.views)||
       q.documentId!==r.documentId||(documentId&&r.documentId!==documentId))continue;
     if(!history.has(r.documentId))history.set(r.documentId,new Map());
     const doc=history.get(r.documentId);

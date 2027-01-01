@@ -335,3 +335,14 @@ it("a passive Box draft can be aborted without quarantine or blocking one real w
   expect(await write).toMatchObject({kind:"reply"});
   const next=client.send(raw("one","read",1));respond(4,reply("one","read",1));expect(await next).toMatchObject({kind:"reply"});
 });
+
+it("a passive creation draft can be aborted without quarantine or blocking one real write",async()=>{
+  const {client,respond}=web();const opened=client.send(raw("one","open"));respond(1,reply("one","open",0));await opened;
+  const signal=new AbortController();
+  const hover=client.send(JSON.stringify({...JSON.parse(raw("one","read",0)),creationDraft:{type:"cylinder",id:"b"}}),signal.signal);
+  const write=client.send(raw("one","execute",0));signal.abort();
+  respond(2,reply("one","read",0));expect(await hover).toMatchObject({code:"cancelled",uncertain:false});
+  respond(3,JSON.stringify({protocolVersion:2,ok:true,documentId:"one",revision:1,result:{op:"execute",reply:{base_revision:0,revision:1}}}));
+  expect(await write).toMatchObject({kind:"reply"});
+  const next=client.send(raw("one","read",1));respond(4,reply("one","read",1));expect(await next).toMatchObject({kind:"reply"});
+});
