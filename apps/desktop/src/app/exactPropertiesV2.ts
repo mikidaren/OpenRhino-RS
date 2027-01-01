@@ -61,7 +61,7 @@ export function prepareExactPropertiesV2(name:ExactPropertyCommandV2,raw:string,
   const rows=new Map(editable.map(row=>[row.id,row]));
   const layers=new Map(graph.layers.map(layer=>[layer.id,layer]));
   const selected=(ids:readonly string[]|undefined)=>{
-    if(!ids?.length||ids.length>256||new Set(ids).size!==ids.length)return;
+    if(!ids?.length||new Set(ids).size!==ids.length)return;
     const all=ids.map(id=>rows.get(id));
     return all.every((row):row is Row=>!!row)?all:undefined;
   };
@@ -91,7 +91,6 @@ export function prepareExactPropertiesV2(name:ExactPropertyCommandV2,raw:string,
     }
   }
   if(!edits.length)return fail("No object properties need to change; layer overrides remain unchanged.");
-  if(edits.length>256)return fail("This operation exceeds the native single-edit limit of 256 objects; no partial edit was made.");
   return {edit:{kind:"properties",edit:edits}};
 }
 
@@ -166,8 +165,7 @@ export function startExactProtectedPropertyPickV2(name:ProtectedObjectCommand,vi
     }
     const instIndices = expanded.reduce((n, row) => n + ("bodyId" in row.cache ? row.cache.indices.length : 0), 0);
     const instCurvePts = expanded.reduce((n, row) => n + ("bodyId" in row.cache || "point" in row.cache ? 0 : row.cache.positions.length), 0);
-    if(candidates.length+instanceCandidates.length>2000||
-      candidates.reduce((n,row)=>n+(bodies.get(row.entityId)?.indices.length??0),0)+instIndices>600_000||
+    if(candidates.reduce((n,row)=>n+(bodies.get(row.entityId)?.indices.length??0),0)+instIndices>600_000||
       candidates.reduce((n,row)=>n+(lines.get(row.entityId)?.positions.length??0),0)+instCurvePts>100_000){
       ports.report("info",name+": the protected viewport preview exceeds its drawing limit.");return;
     }
@@ -223,7 +221,7 @@ export function startExactProtectedPropertyPickV2(name:ProtectedObjectCommand,vi
     }
   }
   startProtectedSelection(name,{marker,meshes,curves},ports,(chosen,close)=>{
-    if(chosen.length>256){ports.report("info",name+": choose at most 256 objects for one native edit.");return;}
-    close();ports.apply(chosen.map(receipt=>receipt.id));
+    // Several displayed definition members can authenticate one native instance root.
+    close();ports.apply([...new Set(chosen.map(receipt=>receipt.id))]);
   });
 }

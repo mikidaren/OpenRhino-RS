@@ -2,8 +2,6 @@
 //! metadata. No geometry, ownership, native affine or topology is rewritten.
 use super::*;
 
-pub(super) const MAX_PROPERTY_EDITS: usize = 256;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DocumentMaterialBindingV2 {
@@ -65,26 +63,25 @@ struct PropsMut<'a> {
     source: &'a mut DocumentMaterialSourceV2,
 }
 
-fn props_mut<'a>(g: &'a mut DocumentGraphV2, id: &DocumentIdV2) -> Result<PropsMut<'a>> {
-    if let Some(v) = g.objects.iter_mut().find(|v| &v.id == id) {
-        return Ok(PropsMut {
-            owner: &v.owner,
-            mode: &mut v.mode,
-            layer: &mut v.layer,
-            material: &mut v.material,
-            source: &mut v.material_source,
-        });
+#[derive(Clone, Copy)]
+enum PropertyRowIndex {
+    Object(usize),
+    Instance(usize),
+}
+
+fn props_mut(g: &mut DocumentGraphV2, index: PropertyRowIndex) -> PropsMut<'_> {
+    match index {
+        PropertyRowIndex::Object(i) => {
+            let v = &mut g.objects[i];
+            PropsMut { owner: &v.owner, mode: &mut v.mode, layer: &mut v.layer,
+                material: &mut v.material, source: &mut v.material_source }
+        }
+        PropertyRowIndex::Instance(i) => {
+            let v = &mut g.instances[i];
+            PropsMut { owner: &v.owner, mode: &mut v.mode, layer: &mut v.layer,
+                material: &mut v.material, source: &mut v.material_source }
+        }
     }
-    if let Some(v) = g.instances.iter_mut().find(|v| &v.id == id) {
-        return Ok(PropsMut {
-            owner: &v.owner,
-            mode: &mut v.mode,
-            layer: &mut v.layer,
-            material: &mut v.material,
-            source: &mut v.material_source,
-        });
-    }
-    Err(invalid("property target is not a represented object or instance").into())
 }
 
 fn set_visibility(mode: DocumentObjectModeV2, visible: bool) -> Result<DocumentObjectModeV2> {
@@ -190,9 +187,23 @@ pub fn apply_property_edits(
     graph: &mut DocumentGraphV2,
     edits: &[DocumentPropertyEditV2],
 ) -> Result<()> {
-    if edits.is_empty() || edits.len() > MAX_PROPERTY_EDITS {
-        return Err(invalid("document property edit count outside 1..=256").into());
+    // The real document row budget owns capacity, not a UI selection-chunk
+    // limit. Each authored row can receive at most one edit per property.
+    // Inspect the actual row indices once so a full-document action does not
+    // repeatedly scan the vector of all model and definition rows.
+    let row_count = graph.objects.len().checked_add(graph.instances.len())
+        .filter(|n| *n <= MAX_ROWS)
+        .ok_or_else(|| invalid("document property row budget exceeded"))?;
+    if edits.is_empty() || edits.len() > row_count.saturating_mul(4) {
+        return Err(invalid("document property edits exceed the authored rows and property fields").into());
     }
+    let rows: BTreeMap<_, _> = graph.objects.iter().enumerate()
+        .map(|(i, row)| (&row.id, PropertyRowIndex::Object(i)))
+        .chain(graph.instances.iter().enumerate()
+            .map(|(i, row)| (&row.id, PropertyRowIndex::Instance(i))))
+        .collect();
+    let layer_ids: BTreeSet<_> = graph.layers.iter().map(|row| &row.id).collect();
+    let material_ids: BTreeSet<_> = graph.materials.iter().map(|row| &row.id).collect();
     let mut staged = graph.clone();
     let mut seen = BTreeSet::new();
     for edit in edits {
@@ -206,7 +217,7 @@ pub fn apply_property_edits(
             return Err(invalid("duplicate document property edit").into());
         }
         if let DocumentPropertyEditV2::ChangeLayer { layer, .. } = edit {
-            if !staged.layers.iter().any(|v| &v.id == layer) {
+            if !layer_ids.contains(layer) {
                 return Err(invalid("property target layer does not exist").into());
             }
         }
@@ -215,11 +226,13 @@ pub fn apply_property_edits(
             ..
         } = edit
         {
-            if !staged.materials.iter().any(|v| &v.id == material) {
+            if !material_ids.contains(material) {
                 return Err(invalid("property target material does not exist").into());
             }
         }
-        let p = props_mut(&mut staged, target)?;
+        let index = rows.get(target).copied()
+            .ok_or_else(|| invalid("property target is not a represented object or instance"))?;
+        let p = props_mut(&mut staged, index);
         match edit {
             DocumentPropertyEditV2::ChangeLayer { layer, .. } => *p.layer = layer.clone(),
             DocumentPropertyEditV2::SetMaterial { binding, .. } => {

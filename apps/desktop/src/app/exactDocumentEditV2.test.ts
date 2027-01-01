@@ -252,16 +252,32 @@ it("retains a named root and existing native child group, and sends no fallback 
   }});
 });
 
-it("leaves ordinary selection budget and established graph Group/Ungroup wire unchanged",async ()=>{
-  const allocate=mint(),ids=Array.from({length:257},(_,i)=>"curve-"+i);
+it.each([257,1024])("binds %i loose roots in one mode or group CAS without an artificial selection limit",async count=>{
+  const ids=Array.from({length:count},(_,i)=>"curve-"+i);
   const loose={...view,caches:[],curveCaches:ids.map(entityId=>({entityId}))} as unknown as KernelReadProjectionV2;
-  expect(planExactDocumentEditV2(loose,ids,[],allocate)).toBeUndefined();
-  const send=vi.fn(async ()=>({kind:"published" as const,revision:9})),owner={execute:send};
-  expect(await runExactDocumentEditV2({view:()=>loose,owner:()=>owner,mint:allocate},loose,ids,[],ctx=>({
-    edit:{kind:"properties",edit:ctx.objectIds.map(target=>({type:"set_visibility",target,visible:false}))},
-  }))).toMatchObject({kind:"rejected"});
-  expect(send).not.toHaveBeenCalled();
+  for(const operation of ["hide","lock","group"] as const){
+    const allocate=mint(),send=vi.fn(async ()=>({kind:"published" as const,revision:9})),owner={execute:send};
+    const plan=planExactDocumentEditV2(loose,ids,[],mint())!;
+    expect(plan.objectIds).toHaveLength(count);
+    const result=await runExactDocumentEditV2({view:()=>loose,owner:()=>owner,mint:allocate},loose,ids,[],ctx=>{
+      if(operation==="group"){
+        const p=prepareExactGroupEditV2("Group",ctx.graph,ctx.objectIds,{Name:"Large group"},allocate);
+        return p.kind==="ready"?{edit:p.edit}:{error:p.reason};
+      }
+      return {edit:{kind:"properties",edit:ctx.objectIds.map(target=>operation==="hide"?{type:"set_visibility",target,visible:false}:{type:"set_locked",target,locked:true})}};
+    });
+    expect(result).toEqual({kind:"published",revision:9});expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+      kind:operation==="group"?"bind_and_group":"bind_and_set_mode",edit:expect.objectContaining({attachments:expect.any(Array)}),
+    }});
+    const sent=(send.mock.calls as unknown as [unknown,{edit:{edit:{attachments:unknown[]}}}][])[0][1].edit.edit;
+    expect(sent.attachments).toHaveLength(count);
+  }
+  expect(planExactDocumentEditV2(loose,[...ids,ids[0]],[],mint())).toBeUndefined();
+});
 
+it("keeps established authored Group/Ungroup wire unchanged",async ()=>{
+  const allocate=mint(),send=vi.fn(async ()=>({kind:"published" as const,revision:9})),owner={execute:send};
   const graph=planExactDocumentEditV2(view,["body","curve"],[],allocate)!.graph;
   const start={...view,documentGraph:graph} as KernelReadProjectionV2;
   const members=graph.objects.map(o=>o.id),id=allocate();

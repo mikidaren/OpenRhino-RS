@@ -32,7 +32,7 @@ const newLayer=(id:string,name:string):ExactDocumentLayerV2=>({
 export function planExactDocumentEditV2(view:KernelReadProjectionV2,selected:readonly string[],
     requestedNames:readonly string[]=[],mint:()=>string=()=>crypto.randomUUID()): (Context&{setup:readonly ExactDocumentEditV2[]})|undefined {
   const old=view.documentGraph;
-  if(old?.status==="unavailable"||selected.length>256||requestedNames.length>32||new Set(selected).size!==selected.length)return;
+  if(old?.status==="unavailable"||requestedNames.length>32||new Set(selected).size!==selected.length)return;
   const setup:ExactDocumentEditV2[]=[];
   const taken=new Set(old?.status==="ready"
     ?[...old.layers,...old.materials,...old.groups,...old.definitions,...old.instances,...old.objects].map(r=>r.id):[]);
@@ -146,9 +146,11 @@ export async function runExactDocumentEditV2(
   if(!live()||host.view()!==view)return refuse("The exact document changed before the edit.");
   if(plan.setup.length){
     const actual=view.documentGraph;
+    const actualLayers=new Map(actual?.status==="ready"?actual.layers.map(r=>[r.id,r]):[]);
+    const actualRows=new Map(actual?.status==="ready"?actual.objects.map(r=>[r.id,r]):[]);
     if(actual?.status!=="ready"||actual.layers.length!==plan.graph.layers.length||
-        plan.graph.layers.some(expected=>!actual.layers.some(r=>r.id===expected.id&&r.name===expected.name))||
-        plan.graph.objects.some(expected=>!actual.objects.some(r=>r.id===expected.id&&r.entityId===expected.entityId&&r.layer===expected.layer)))
+        plan.graph.layers.some(expected=>actualLayers.get(expected.id)?.name!==expected.name)||
+        plan.graph.objects.some(expected=>{const row=actualRows.get(expected.id);return !row||row.entityId!==expected.entityId||row.layer!==expected.layer;}))
       return refuse("Rust did not publish the planned document attachments. No requested edit was sent.");
   }
   return owner.execute({documentId:view.documentId,revision:view.revision},{type:"document_edit",edit:prepared.edit});
