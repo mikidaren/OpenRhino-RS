@@ -1426,9 +1426,26 @@ mod translated_wall_grid_tests {
             }
         }
         let id = BodyId("stationary-wall-end".into());
-        // The exact same net without the curve-wall context cannot use the proof.
-        assert!(spline_grid_mesh(&regular_strip, &id, Orientation::Forward, 0.001)
-            .unwrap_err().to_string().contains("singular NURBS normal"));
+        // At 1 mm the generic rational enclosure requests more triangles
+        // than the display budget, before the normal check. Use 2 mm here:
+        // the generic plan fits, but the exact endpoint derivative is
+        // still zero. Compare the same chart with and without wall proof.
+        let tolerance = 0.002;
+        let (local, origin, us, vs) = spline_grid_plan(&regular_strip, tolerance).unwrap();
+        let err = draw_spline_grid(&local, origin, &id, Orientation::Forward, tolerance, &us, &vs, None)
+            .unwrap_err();
+        assert!(err.to_string().contains("singular NURBS normal"), "{err}");
+
+        let (local, origin, us, vs) =
+            spline_grid_plan_impl(&regular_strip, tolerance, None, true).unwrap();
+        let wall_ends = [wall_end_limit(&regular_strip, false), wall_end_limit(&regular_strip, true)];
+        let mesh = draw_spline_grid_with_wall_ends(
+            &local, origin, &id, Orientation::Forward, tolerance, &us, &vs, None, wall_ends,
+        ).unwrap();
+        assert!(mesh.triangle_count() > 0);
+        assert!(mesh.normals.iter().all(|&n| {
+            Vec3::from_f32(n).distance(Vec3::unit_z()) < 1e-6
+        }));
         let parallel = rail(positions, x);
         let wall_ends = [wall_end_limit(&parallel, false), wall_end_limit(&parallel, true)];
         assert!(wall_ends.iter().all(Option::is_some));
