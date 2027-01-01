@@ -172,14 +172,19 @@ pub fn effective_layer_state(graph: &DocumentGraphV2, id: &DocumentIdV2) -> R<La
     Ok(LayerStateV2 { visible, locked })
 }
 
-/// Apply up to 256 edits atomically. The caller may pass a freshly authored
+/// Apply layer edits atomically. Mode-only batches can cover every authored
+/// layer; structurally changing batches retain the existing operation budget.
+/// The caller may pass a freshly authored
 /// empty graph when creating its first layer. Full cross-table validation
 /// and historical ID reservation belong to the enclosing session commit.
 /// Existing object and definition geometry, omission inventory, and every
 /// non-layer row are untouched.
 pub fn apply_layer_edits(graph: &mut DocumentGraphV2, edits: &[LayerEditV2]) -> R<()> {
-    if !(1..=MAX_LAYER_EDITS).contains(&edits.len()) {
-        return Err(invalid("expected 1 to 256 layer edits"));
+    let mode_only = edits.iter().all(|edit| matches!(edit,
+        LayerEditV2::SetVisibility { .. } | LayerEditV2::SetLocked { .. }));
+    let limit = if mode_only { MAX_LAYER_ROWS * 2 } else { MAX_LAYER_EDITS };
+    if edits.is_empty() || edits.len() > limit {
+        return Err(invalid("layer edit batch exceeds its authored state or structural operation budget"));
     }
     let text_bytes = edits
         .iter()
@@ -194,6 +199,16 @@ pub fn apply_layer_edits(graph: &mut DocumentGraphV2, edits: &[LayerEditV2]) -> 
     }
     check_hierarchy(&graph.layers)?;
     let mut layers = graph.layers.clone();
+    // A mode-only transaction cannot add, remove or reorder rows, so index
+    // once for full-layer visibility/lock operations without O(N²) scans.
+    let mode_index = mode_only.then(|| layers.iter().enumerate()
+        .map(|(i, layer)| (layer.id.clone(), i)).collect::<BTreeMap<_, _>>());
+    let mode_row = |layers: &[DocumentLayerV2], id: &DocumentIdV2| -> R<usize> {
+        match &mode_index {
+            Some(index) => index.get(id).copied().ok_or_else(|| invalid("unknown layer ID")),
+            None => layer_index(layers, id),
+        }
+    };
     let mut known: BTreeSet<_> = graph
         .layers
         .iter()
@@ -262,11 +277,11 @@ pub fn apply_layer_edits(graph: &mut DocumentGraphV2, edits: &[LayerEditV2]) -> 
                 layers[i].material = material.clone();
             }
             LayerEditV2::SetVisibility { id, visible } => {
-                let i = layer_index(&layers, id)?;
+                let i = mode_row(&layers, id)?;
                 layers[i].visible = *visible;
             }
             LayerEditV2::SetLocked { id, locked } => {
-                let i = layer_index(&layers, id)?;
+                let i = mode_row(&layers, id)?;
                 layers[i].locked = *locked;
             }
             LayerEditV2::SetAppearance {

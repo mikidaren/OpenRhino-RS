@@ -102,3 +102,39 @@ it("lets ordinary native picks fill a postselection lease and only sends the pro
   live=false;ports.session()?.exactDocumentFinish?.();
   expect(apply).toHaveBeenCalledOnce();
 });
+
+
+it.each([257,1024])("prepares every property edit for %i authored whole objects, atomically rejecting a late invalid ID",count=>{
+  const objects=Array.from({length:count},(_,i)=>row("doc-"+i,"box-"+i));
+  const all={...graph,objects};const selectedIds=objects.map(o=>o.id);
+  for(const name of ["Hide","Lock","ChangeLayer","ChangeToCurrentLayer"] as const){
+    const result=prepareExactPropertiesV2(name,name==="ChangeLayer"?'Layer="East Wing"':"",{graph:all,selectedIds,activeLayer:"target"});
+    expect(result).toMatchObject({edit:{kind:"properties",edit:expect.any(Array)}});
+    if(!("edit" in result))throw Error(result.error);
+    expect(result.edit.edit.map(e=>e.target)).toEqual(selectedIds);
+  }
+  for(const [mode,cmd,pick] of [["hidden","Show","ShowSelected"],["locked","UnlockAll","UnlockSelected"]] as const){
+    const protectedGraph={...all,objects:objects.map(o=>({...o,mode}))};
+    for(const command of [cmd,pick]){
+      const result=prepareExactPropertiesV2(command,"",{graph:protectedGraph,protectedIds:selectedIds});
+      expect(result).toMatchObject({edit:{kind:"properties",edit:expect.any(Array)}});
+      if(!("edit" in result))throw Error(result.error);
+      expect(result.edit.edit.map(e=>e.target)).toEqual(selectedIds);
+    }
+  }
+  expect(prepareExactPropertiesV2("Hide","",{graph:all,selectedIds:[...selectedIds.slice(0,-1),"missing"]})).toHaveProperty("error");
+  expect(prepareExactPropertiesV2("Hide","",{graph:{...all,objects:[...objects.slice(0,-1),{...objects[count-1],mode:"locked"}]},selectedIds})).toHaveProperty("error");
+});
+
+it("confirms a 1024-member protected native receipt selection without truncation",()=>{
+  const count=1024,objects=Array.from({length:count},(_,i)=>row("protected-"+i,"body-"+i,"hidden"));
+  const nativeFrame={...view,documentGraph:{...graph,objects},caches:objects.map(o=>({...body,bodyId:o.entityId})),curveCaches:[]};
+  let session:InteractiveSessionState|null=null;const apply=vi.fn();
+  const ports={current:()=>true,session:()=>session,present:(s:InteractiveSessionState|null)=>{session=s;},apply,report:vi.fn()};
+  startExactProtectedPropertyPickV2("ShowSelected",nativeFrame,ports);
+  const current=()=>ports.session()!.protectedObjectPick!;
+  const receipts=current().preview()!.protectedObjects!.meshes;
+  expect(receipts).toHaveLength(count);
+  for(const receipt of receipts)current().accept(receipt,"add");
+  current().finish();expect(apply).toHaveBeenCalledTimes(1);expect(apply).toHaveBeenCalledWith(objects.map(o=>o.id));
+});
