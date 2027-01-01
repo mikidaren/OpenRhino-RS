@@ -1,5 +1,5 @@
 //! Stable indexed mesh topology for particle form-finding, not CAD entities.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeshTopology {
@@ -10,6 +10,76 @@ pub struct MeshTopology {
     pub boundary_indices: Vec<u32>,
     pub triangles: Vec<[u32;3]>,
 }
+impl MeshTopology {
+    /// Return oriented triangle hinges [A,B,C,D] and the number of interior
+    /// edges with ambiguous/invalid incidence. Calculate only for the
+    /// topology output, not for the read-only solved mesh display path.
+    pub fn oriented_hinges(&self)->(Vec<[u32;4]>,usize) {
+        oriented_hinges(&self.triangles)
+    }
+}
+
+/// Bilinear quad grid with row-major U-fast indexing, including all corners.
+/// This is an authored particle mesh, not an exact CAD surface or solver.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuadGrid {
+    pub points: Vec<[f64;3]>,
+    pub faces: Vec<[u32;4]>,
+    pub corner_indices: [u32;4],
+}
+
+pub fn quad_grid(corners:[ [f64;3];4],nu:usize,nv:usize,max_points:usize)->Result<QuadGrid,String>{
+    if nu<2||nv<2{return Err("Grid needs at least two particles in each direction.".into());}
+    let count=nu.checked_mul(nv).filter(|&n|n<=max_points&&n<=u32::MAX as usize)
+        .ok_or("Grid exceeds the existing particle list budget.")?;
+    if corners.iter().flatten().any(|x|!x.is_finite()){return Err("Grid corners must be finite.".into());}
+    let lerp=|a:[f64;3],b:[f64;3],t:f64|{
+        if t==0.{a}else if t==1.{b}else{std::array::from_fn(|k|a[k]*(1.-t)+b[k]*t)}
+    };
+    let [c00,c10,c11,c01]=corners;
+    let mut points=Vec::with_capacity(count);
+    for iy in 0..nv{
+        let t=iy as f64/(nv-1) as f64;
+        let (a,b)=(lerp(c00,c01,t),lerp(c10,c11,t));
+        for ix in 0..nu {points.push(lerp(a,b,ix as f64/(nu-1) as f64));}
+    }
+    if points.iter().flatten().any(|x|!x.is_finite()){return Err("Grid coordinates exceed the numeric range.".into());}
+    let mut faces=Vec::with_capacity((nu-1)*(nv-1));
+    for iy in 0..nv-1{
+        for ix in 0..nu-1{
+            let a=iy*nu+ix;
+            faces.push([a,a+1,a+nu+1,a+nu].map(|n|n as u32));
+        }
+    }
+    Ok(QuadGrid{points,faces,corner_indices:[0,(nu-1) as u32,(count-1) as u32,((nv-1)*nu) as u32]})
+}
+
+#[derive(Default)]
+struct HingeUse{forward:Option<u32>,backward:Option<u32>,count:usize}
+
+fn oriented_hinges(triangles:&[[u32;3]])->(Vec<[u32;4]>,usize){
+    // Sorted undirected edge keys give stable output order. A=min and B=max;
+    // C comes from the actual ABC triangle and D from BAD, preserving sign.
+    let mut incidence=BTreeMap::<[u32;2],HingeUse>::new();
+    for t in triangles{
+        for j in 0..3{
+            let (a,b,c)=(t[j],t[(j+1)%3],t[(j+2)%3]);
+            let use_=incidence.entry([a.min(b),a.max(b)]).or_default();
+            use_.count+=1;
+            if a<b{use_.forward.get_or_insert(c);}else{use_.backward.get_or_insert(c);}
+        }
+    }
+    let mut hinges=Vec::new();let mut skipped=0;
+    for ([a,b],use_) in incidence{
+        if use_.count==1{continue;}
+        match (use_.count,use_.forward,use_.backward){
+            (2,Some(c),Some(d)) if c!=d=>hinges.push([a,b,c,d]),
+            _=>skipped+=1,
+        }
+    }
+    (hinges,skipped)
+}
+
 type Cell=[i64;3];
 fn cell(p:[f64;3],tol:f64)->Option<Cell>{
     let q=p.map(|x|(x/tol).floor());

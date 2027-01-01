@@ -1,0 +1,389 @@
+{
+  "version": "1.0",
+  "name": "张拉网壳 / Hinged tension net",
+  "description": "改变 U/V 粒子数和折角刚度：边界自动锚定，面树、弹簧与有向铰链同步生成。找形预览，不是结构验算或可 Bake 原生 B-Rep。 / Edit resolution and bend stiffness; anchored boundary, springs and oriented hinges regenerate together. Form-finding mesh only, not structural certification or a Bake entity.",
+  "nodes": [
+    {
+      "id": "nu",
+      "kind": "input.int_slider",
+      "position": [
+        0,
+        20
+      ],
+      "params": {
+        "value": {
+          "kind": "Int",
+          "value": 9
+        },
+        "min": {
+          "kind": "Int",
+          "value": 3
+        },
+        "max": {
+          "kind": "Int",
+          "value": 16
+        },
+        "step": {
+          "kind": "Int",
+          "value": 1
+        }
+      },
+      "preview": false,
+      "label": "U 粒子数 / U count"
+    },
+    {
+      "id": "nv",
+      "kind": "input.int_slider",
+      "position": [
+        0,
+        200
+      ],
+      "params": {
+        "value": {
+          "kind": "Int",
+          "value": 9
+        },
+        "min": {
+          "kind": "Int",
+          "value": 3
+        },
+        "max": {
+          "kind": "Int",
+          "value": 16
+        },
+        "step": {
+          "kind": "Int",
+          "value": 1
+        }
+      },
+      "preview": false,
+      "label": "V 粒子数 / V count"
+    },
+    {
+      "id": "grid",
+      "kind": "physics.grid_mesh",
+      "position": [
+        270,
+        80
+      ],
+      "params": {
+        "corner_00": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 4
+          }
+        },
+        "corner_10": {
+          "kind": "Vec3",
+          "value": {
+            "x": 4,
+            "y": 0,
+            "z": 4
+          }
+        },
+        "corner_11": {
+          "kind": "Vec3",
+          "value": {
+            "x": 4,
+            "y": 4,
+            "z": 4
+          }
+        },
+        "corner_01": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 4,
+            "z": 4
+          }
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "top",
+      "kind": "physics.mesh_topology",
+      "position": [
+        550,
+        80
+      ],
+      "params": {},
+      "preview": false
+    },
+    {
+      "id": "anchor",
+      "kind": "physics.anchor",
+      "position": [
+        850,
+        20
+      ],
+      "params": {},
+      "preview": false
+    },
+    {
+      "id": "spring",
+      "kind": "physics.spring",
+      "position": [
+        850,
+        170
+      ],
+      "params": {
+        "stiffness": {
+          "kind": "Float",
+          "value": 8
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "load",
+      "kind": "physics.load",
+      "position": [
+        850,
+        350
+      ],
+      "params": {
+        "force": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": -0.1
+          }
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "stiffness",
+      "kind": "input.float_slider",
+      "position": [
+        550,
+        520
+      ],
+      "params": {
+        "value": {
+          "kind": "Float",
+          "value": 1
+        },
+        "min": {
+          "kind": "Float",
+          "value": 0
+        },
+        "max": {
+          "kind": "Float",
+          "value": 8
+        },
+        "step": {
+          "kind": "Float",
+          "value": 0.25
+        }
+      },
+      "preview": false,
+      "label": "折角刚度 / Bend stiffness"
+    },
+    {
+      "id": "hinge",
+      "kind": "physics.hinge",
+      "position": [
+        850,
+        530
+      ],
+      "params": {
+        "rest_angles": {
+          "kind": "FloatList",
+          "value": [
+            0
+          ]
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "goals",
+      "kind": "physics.merge_goals",
+      "position": [
+        1130,
+        200
+      ],
+      "params": {},
+      "preview": false
+    },
+    {
+      "id": "solve",
+      "kind": "physics.solve",
+      "position": [
+        1400,
+        140
+      ],
+      "params": {
+        "max_iterations": {
+          "kind": "Int",
+          "value": 1200
+        }
+      },
+      "preview": false
+    },
+    {
+      "id": "view",
+      "kind": "physics.mesh_display",
+      "position": [
+        1700,
+        100
+      ],
+      "params": {},
+      "preview": true
+    }
+  ],
+  "wires": [
+    {
+      "id": "nu.value/grid.count_u",
+      "from_node": "nu",
+      "from_pin": "value",
+      "to_node": "grid",
+      "to_pin": "count_u"
+    },
+    {
+      "id": "nv.value/grid.count_v",
+      "from_node": "nv",
+      "from_pin": "value",
+      "to_node": "grid",
+      "to_pin": "count_v"
+    },
+    {
+      "id": "grid.points/top.points",
+      "from_node": "grid",
+      "from_pin": "points",
+      "to_node": "top",
+      "to_pin": "points"
+    },
+    {
+      "id": "grid.faces/top.faces",
+      "from_node": "grid",
+      "from_pin": "faces",
+      "to_node": "top",
+      "to_pin": "faces"
+    },
+    {
+      "id": "top.boundary_indices/anchor.indices",
+      "from_node": "top",
+      "from_pin": "boundary_indices",
+      "to_node": "anchor",
+      "to_pin": "indices"
+    },
+    {
+      "id": "top.edges_a/spring.a",
+      "from_node": "top",
+      "from_pin": "edges_a",
+      "to_node": "spring",
+      "to_pin": "a"
+    },
+    {
+      "id": "top.edges_b/spring.b",
+      "from_node": "top",
+      "from_pin": "edges_b",
+      "to_node": "spring",
+      "to_pin": "b"
+    },
+    {
+      "id": "top.particle_indices/load.indices",
+      "from_node": "top",
+      "from_pin": "particle_indices",
+      "to_node": "load",
+      "to_pin": "indices"
+    },
+    {
+      "id": "top.hinge_a/hinge.a",
+      "from_node": "top",
+      "from_pin": "hinge_a",
+      "to_node": "hinge",
+      "to_pin": "a"
+    },
+    {
+      "id": "top.hinge_b/hinge.b",
+      "from_node": "top",
+      "from_pin": "hinge_b",
+      "to_node": "hinge",
+      "to_pin": "b"
+    },
+    {
+      "id": "top.hinge_c/hinge.c",
+      "from_node": "top",
+      "from_pin": "hinge_c",
+      "to_node": "hinge",
+      "to_pin": "c"
+    },
+    {
+      "id": "top.hinge_d/hinge.d",
+      "from_node": "top",
+      "from_pin": "hinge_d",
+      "to_node": "hinge",
+      "to_pin": "d"
+    },
+    {
+      "id": "stiffness.value/hinge.stiffness",
+      "from_node": "stiffness",
+      "from_pin": "value",
+      "to_node": "hinge",
+      "to_pin": "stiffness"
+    },
+    {
+      "id": "anchor.goals/goals.a",
+      "from_node": "anchor",
+      "from_pin": "goals",
+      "to_node": "goals",
+      "to_pin": "a"
+    },
+    {
+      "id": "spring.goals/goals.b",
+      "from_node": "spring",
+      "from_pin": "goals",
+      "to_node": "goals",
+      "to_pin": "b"
+    },
+    {
+      "id": "load.goals/goals.c",
+      "from_node": "load",
+      "from_pin": "goals",
+      "to_node": "goals",
+      "to_pin": "c"
+    },
+    {
+      "id": "hinge.goals/goals.d",
+      "from_node": "hinge",
+      "from_pin": "goals",
+      "to_node": "goals",
+      "to_pin": "d"
+    },
+    {
+      "id": "goals.goals/solve.goals",
+      "from_node": "goals",
+      "from_pin": "goals",
+      "to_node": "solve",
+      "to_pin": "goals"
+    },
+    {
+      "id": "top.points/solve.points",
+      "from_node": "top",
+      "from_pin": "points",
+      "to_node": "solve",
+      "to_pin": "points"
+    },
+    {
+      "id": "solve.points/view.points",
+      "from_node": "solve",
+      "from_pin": "points",
+      "to_node": "view",
+      "to_pin": "points"
+    },
+    {
+      "id": "top.faces/view.faces",
+      "from_node": "top",
+      "from_pin": "faces",
+      "to_node": "view",
+      "to_pin": "faces"
+    }
+  ]
+}

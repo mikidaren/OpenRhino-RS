@@ -168,7 +168,7 @@ export const EXTRA_DEFINITION_ZH: Readonly<Record<string, string>> = {
   "list.sub_list": "取起止索引区间内的子列表。",
   "math.sun_position": "按时间与纬度求太阳高度和方向。",
   "solid.minimal_surface": "在立方范围内提取 TPMS 等值面。",
-  "solid.tensile_membrane": "在固定四角与载荷下松弛膜网格。",
+  "solid.tensile_membrane": "旧版张拉膜参数（保留历史蓝图）；精确模式不可预览。改用网格粒子生成、网格拓扑和物理形态求解。",
   "solid.space_frame": "连接错位的上下两层空间桁架。",
   "solid.louvre_facade": "按太阳方向设置立面百叶角度。",
   "curve.streamlines_2d": "从种子点沿二维向量场积分流线。",
