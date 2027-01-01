@@ -1,3 +1,4 @@
+import { readStockGraphMapperArchive, stockGraphMapperXml } from "./ghStockGraphMapperArchive";
 import { readStockArcArchive, stockArcArchiveXml, stockArcMissingInputs } from "./ghStockArcArchive";
 import { readStockPanelArchive, stockPanelXml } from "./ghStockPanelArchive";
 import { GH_CIRCLE_PLANE_GUID, STOCK_CIRCLE_EXPORT, projectStockCircles } from "./ghStockCircle";
@@ -997,6 +998,8 @@ export function exportBlueprintToGhx(
   const arcArchives = new Map(graph.nodes.filter(node=>node.kind==="gh.unmapped")
     .map(node=>[node.id,readStockArcArchive(node.params.gh_stock_arc_original)]));
   const arcPortGuid = (node: string, pin: string, dir: "in" | "out") => deterministicGuid(`stock-arc:${node}:${dir}:${pin}`);
+  const mapperArchives = new Map(graph.nodes.filter(node => node.kind === "gh.unmapped")
+    .map(node => [node.id, readStockGraphMapperArchive(node.params.gh_stock_graph_mapper_archive)]));
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
@@ -1007,6 +1010,8 @@ export function exportBlueprintToGhx(
     if (tree?.outputGuid) return treePortGuid(wire.from_node, tree.outputGuid);
     if (arcArchives.get(wire.from_node) && ["curve", "gh_arc_length"].includes(wire.from_pin))
       return arcPortGuid(wire.from_node, wire.from_pin, "out");
+    if (mapperArchives.get(wire.from_node) && wire.from_pin === "graph_mapper")
+      return deterministicGuid(`node:${wire.from_node}`);
     if(panelArchives.get(wire.from_node)) return deterministicGuid(`node:${wire.from_node}`);
     if (source && readListItemParameterData(source.params.gh_list_item_parameter_data))
       return listItemPortGuid(wire.from_node, wire.from_pin);
@@ -1036,6 +1041,9 @@ export function exportBlueprintToGhx(
         pin => graph.wires.filter(wire => wire.to_node === node.id && wire.to_pin === pin).map(sourceGuid),
         stockArcMissingInputs(missing?.kind === "String" ? missing.value : undefined));
     }
+    const mapper=mapperArchives.get(node.id);
+    if (mapper) return stockGraphMapperXml(mapper, index, deterministicGuid(`node:${node.id}`), node.position,
+      graph.wires.filter(wire=>wire.to_node===node.id && wire.to_pin==="graph_mapper").map(sourceGuid));
     const panel = panelArchives.get(node.id);
     return panel ? stockPanelXml(panel, index, deterministicGuid(`node:${node.id}`), node.params.user_text,
       graph.wires.filter(wire => wire.to_node === node.id).map(sourceGuid),
