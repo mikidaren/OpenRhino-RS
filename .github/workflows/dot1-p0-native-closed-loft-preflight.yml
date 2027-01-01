@@ -14,12 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'df8731dd92d01f2d3bf476c22c21cd6e7b89b217'
+          ref: '573d8ef172ba8a7df74af236970d070f4d1d54a2'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = df8731dd92d01f2d3bf476c22c21cd6e7b89b217
-          test "$(git rev-parse HEAD^{tree})" = e1461c088074636b2f26f4d85b9a438ce827e6bb
+          test "$(git rev-parse HEAD)" = 573d8ef172ba8a7df74af236970d070f4d1d54a2
+          test "$(git rev-parse HEAD^{tree})" = 8a7ef8bea16cfc16e025e5b96440666d5405a921
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -58,7 +58,7 @@ jobs:
           (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: native-closed-loft-exact-df8731dd
+          name: native-closed-loft-exact-573d8ef1
           retention-days: 3
           include-hidden-files: true
           if-no-files-found: error
@@ -76,12 +76,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 'df8731dd92d01f2d3bf476c22c21cd6e7b89b217'
+          ref: '573d8ef172ba8a7df74af236970d070f4d1d54a2'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = df8731dd92d01f2d3bf476c22c21cd6e7b89b217
-          test "$(git rev-parse HEAD^{tree})" = e1461c088074636b2f26f4d85b9a438ce827e6bb
+          test "$(git rev-parse HEAD)" = 573d8ef172ba8a7df74af236970d070f4d1d54a2
+          test "$(git rev-parse HEAD^{tree})" = 8a7ef8bea16cfc16e025e5b96440666d5405a921
       - uses: dtolnay/rust-toolchain@stable
       - name: Targeted native closed loft, legacy and protocol tests
         shell: bash
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-closed-loft-tests-df8731dd
+          name: native-closed-loft-tests-573d8ef1
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
