@@ -328,3 +328,198 @@ fn remove_selected_faces_is_one_native_edit_with_undo_redo() {
     assert_eq!(s.body(&id("a")).unwrap(),&changed_a);
     assert_eq!(s.body(&id("untouched")).unwrap(),&untouched);
 }
+#[test]
+fn remove_mixed_full_sheet_and_solid_face_in_one_replayable_edit() {
+    let mut s = KernelSessionV2::new("mixed-face-delete").unwrap();
+    let solid = stock("solid");
+    let sheet = top_sheet("sheet", 12.);
+    let other = stock("other");
+    put(&mut s, vec![solid.clone(), sheet.clone(), other.clone()]);
+    let layer = DocumentLayerV2 {
+        id: uid(1), name: "Assembly".into(), parent: None, material: None,
+        color: [0; 4], plot_color: [0; 4], plot_weight_mm: 0.,
+        visible: true, locked: false, expanded: true,
+    };
+    s.execute(Cmd::DocumentEdit { edit: DocumentEditV2::Initialize(layer.clone()) }).unwrap();
+    let objects = [("solid", 2), ("sheet", 3), ("other", 4)].map(|(name, index)| {
+        DocumentObjectV2 {
+            id: uid(index), name: name.into(), owner: DocumentOwnerV2::Model,
+            mode: DocumentObjectModeV2::Normal, layer: layer.id.clone(), material: None,
+            material_source: DocumentMaterialSourceV2::Layer,
+            geometry: DocumentGeometryV2::SessionEntity { id: id(name) },
+        }
+    });
+    s.execute(Cmd::DocumentEdit { edit: DocumentEditV2::Attach(objects.to_vec()) }).unwrap();
+    s.execute(Cmd::DocumentEdit { edit: DocumentEditV2::Group(GroupEditV2::Group {
+        id: uid(5), name: "Keep assembly".into(), members: vec![uid(2), uid(3), uid(4)],
+    }) }).unwrap();
+    let paint = mixed_face_test_material();
+    s.execute(Cmd::DocumentEdit { edit: DocumentEditV2::Paint(PaintV2 {
+        initialize: None, attach: Vec::new(), material: Some(paint),
+        targets: vec![
+            PaintTargetV2::Face { id: uid(2), face: "f0".into() },
+            PaintTargetV2::Face { id: uid(2), face: "f1".into() },
+            PaintTargetV2::Face { id: uid(3), face: sheet.faces[0].id.0.clone() },
+            PaintTargetV2::Face { id: uid(4), face: "f1".into() },
+        ],
+    }) }).unwrap();
+    let graph = s.document_graph().unwrap().clone();
+    let before = s.export_checkpoint_json().unwrap();
+    let targets = vec![
+        FaceTargetV2 { body: solid.id.clone(), face: fid("f1") },
+        FaceTargetV2 { body: sheet.id.clone(), face: fid("missing") },
+    ];
+    assert!(s.execute(Cmd::RemoveFaces { targets }).is_err());
+    assert_eq!(s.export_checkpoint_json().unwrap(), before);
+    let targets = vec![
+        FaceTargetV2 { body: sheet.id.clone(), face: sheet.faces[0].id.clone() },
+        FaceTargetV2 { body: solid.id.clone(), face: fid("f1") },
+    ];
+    let (revision, history) = (s.revision(), s.history_depths());
+    let result = s.execute(Cmd::RemoveFaces { targets }).unwrap();
+    let KernelOutputV2::Edited { change } = result.output else { panic!("mixed edit not published"); };
+    assert_eq!(s.revision(), revision + 1);
+    assert_eq!(s.history_depths(), (history.0 + 1, 0));
+    assert_eq!(change.upserted, vec![id("solid")]);
+    assert_eq!(change.removed, vec![id("sheet")]);
+    assert!(change.document_changed);
+    assert_eq!(change.document_removed, vec![uid(3)]);
+    assert!(change.topology.deleted.iter().any(|item| item.body == sheet.id));
+    assert!(change.topology.deleted.iter().any(|item| item.body == solid.id));
+    let retained = s.body(&id("solid")).unwrap().clone();
+    assert_eq!(retained.shells[0].kind, ShellKind::Open);
+    assert_eq!(retained.faces.len(), solid.faces.len() - 1);
+    assert!(retained.faces.iter().all(|f| solid.faces.contains(f)));
+    assert_eq!(s.body(&id("other")).unwrap(), &other);
+    let updated = s.document_graph().unwrap().clone();
+    assert_eq!(updated.layers, graph.layers);
+    assert_eq!(updated.objects, vec![objects[0].clone(), objects[2].clone()]);
+    assert_eq!(updated.groups[0].id, uid(5));
+    assert_eq!(updated.groups[0].members, vec![uid(2), uid(4)]);
+    let mut surviving_paint = graph.materials[0].clone();
+    surviving_paint.face_bindings = vec![(uid(2), "f0".into()), (uid(4), "f1".into())];
+    assert_eq!(updated.materials, vec![surviving_paint]);
+
+    let checkpoint = s.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-mixed-removal", &checkpoint).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+    let undo = cold.execute(Cmd::Undo {}).unwrap();
+    let KernelOutputV2::Edited { change } = undo.output else { panic!("undo did not publish"); };
+    assert_eq!(change.document_upserted, vec![uid(3)]);
+    assert_eq!(cold.document_graph(), Some(&graph));
+    assert_eq!(cold.body(&id("solid")).unwrap(), &solid);
+    assert_eq!(cold.body(&id("sheet")).unwrap(), &sheet);
+    let undone = cold.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("cold-undone-removal", &undone).unwrap();
+    cold.execute(Cmd::Redo {}).unwrap();
+    assert_eq!(cold.document_graph(), Some(&updated));
+    assert_eq!(cold.body(&id("solid")).unwrap(), &retained);
+    assert!(cold.entity(&id("sheet")).is_none());
+    assert_eq!(cold.body(&id("other")).unwrap(), &other);
+    let archive: serde_json::Value = serde_json::from_str(&checkpoint).unwrap();
+    for variant in 0..4 {
+        let mut edited = archive.clone();
+        if variant == 0 {
+            // Drop both the witness and its index: ordinary graph history
+            // must still not authorize this mixed geometry/graph transition.
+            edited.as_object_mut().unwrap().remove("witnessed");
+        }
+        let tail = edited["edits"].as_array_mut().unwrap().last_mut().unwrap();
+        match variant {
+            0 => { tail.as_object_mut().unwrap().remove("mixed_witness"); },
+            1 => tail["mixed_witness"]["operation"]["targets"][1]["face"] = serde_json::json!("f0"),
+            2 => tail["document"]["groups"][0]["name"] = serde_json::json!("Wrong group"),
+            _ => { tail["evolution"]["deleted"].as_array_mut().unwrap().pop(); },
+        }
+        assert!(KernelSessionV2::import_checkpoint_json("reject", &edited.to_string()).is_err(), "variant {variant}");
+    }
+}
+
+fn mixed_face_test_material() -> DocumentMaterialV2 {
+    DocumentMaterialV2 {
+        face_bindings: Vec::new(), id: uid(6), name: "Face finish".into(), plugin_id: None,
+        ambient: [0; 4], diffuse: [22, 80, 28, 0], emission: [0; 4], specular: [0; 4],
+        reflection: [0; 4], transparent: [0; 4], ior: 1.5, reflectivity: 0.,
+        shine: 0., transparency: 0., shareable: true, disable_lighting: false,
+        fresnel: false, reflection_glossiness: 0., refraction_glossiness: 0.,
+        fresnel_ior: 1.5, render_material_id: None, use_texture_alpha: false,
+    }
+}
+
+
+#[test]
+fn mixed_face_removal_keeps_optional_graph_and_ignores_target_order() {
+    let targets = ["left", "sheet", "right"].map(|name| FaceTargetV2 {
+        body: bid(name), face: fid("f1"),
+    });
+    for linked in [None, Some(("left", false)), Some(("left", true)), Some(("sheet", false))] {
+        let mut base = KernelSessionV2::new("mixed-bindings").unwrap();
+        let sheet = top_sheet("sheet", 12.);
+        put(&mut base, vec![stock("left"), sheet, stock("right")]);
+        if let Some((name, painted)) = linked {
+            base.execute(Cmd::DocumentEdit { edit: DocumentEditV2::Initialize(DocumentLayerV2 {
+                id: uid(1), name: "Mixed roots".into(), parent: None, material: None,
+                color: [0; 4], plot_color: [0; 4], plot_weight_mm: 0.,
+                visible: true, locked: false, expanded: true,
+            }) }).unwrap();
+            base.execute(Cmd::DocumentEdit { edit: DocumentEditV2::Attach(vec![
+                DocumentObjectV2 {
+                    id: uid(2), name: name.into(), owner: DocumentOwnerV2::Model,
+                    mode: DocumentObjectModeV2::Normal, layer: uid(1), material: None,
+                    material_source: DocumentMaterialSourceV2::Layer,
+                    geometry: DocumentGeometryV2::SessionEntity { id: id(name) },
+                },
+            ]) }).unwrap();
+            if painted {
+                base.execute(Cmd::DocumentEdit { edit: DocumentEditV2::Paint(PaintV2 {
+                    initialize: None, attach: vec![], material: Some(mixed_face_test_material()),
+                    targets: vec![PaintTargetV2::Face { id: uid(2), face: "f1".into() }],
+                }) }).unwrap();
+            }
+        }
+        let before = base.export_checkpoint_json().unwrap();
+        let mut expected = None;
+        for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+            let mut live = KernelSessionV2::import_checkpoint_json("branch", &before).unwrap();
+            let result = live.execute(Cmd::RemoveFaces {
+                targets: order.map(|i| targets[i].clone()).to_vec(),
+            }).unwrap();
+            let KernelOutputV2::Edited { change } = result.output else { panic!("mixed edit did not publish"); };
+            assert_eq!(result.revision, result.base_revision + 1);
+            assert_eq!(change.upserted, vec![id("left"), id("right")]);
+            assert_eq!(change.removed, vec![id("sheet")]);
+            assert_eq!(change.document_changed, matches!(linked, Some(("sheet", _) | ("left", true))));
+            let left = live.body(&id("left")).unwrap();
+            let right = live.body(&id("right")).unwrap();
+            assert_eq!(left.shells[0].kind, ShellKind::Open);
+            assert_eq!(right.shells[0].kind, ShellKind::Open);
+            assert!(live.entity(&id("sheet")).is_none());
+            match linked {
+                None => assert!(live.document_graph().is_none()),
+                Some(("sheet", _)) => assert!(live.document_graph().unwrap().objects.is_empty()),
+                Some((_, true)) => {
+                    let graph = live.document_graph().unwrap();
+                    assert_eq!(graph.objects, base.document_graph().unwrap().objects);
+                    assert!(graph.materials[0].face_bindings.is_empty());
+                }
+                Some((_, false)) => assert_eq!(live.document_graph(), base.document_graph()),
+            }
+            let checkpoint = live.export_checkpoint_json().unwrap();
+            let mut cold = KernelSessionV2::import_checkpoint_json("cold-branch", &checkpoint).unwrap();
+            assert_eq!(cold.export_checkpoint_json().unwrap(), checkpoint);
+            cold.execute(Cmd::Undo {}).unwrap();
+            assert_eq!(cold.document_graph(), base.document_graph());
+            assert_eq!(cold.body(&id("sheet")).unwrap(), base.body(&id("sheet")).unwrap());
+            cold.execute(Cmd::Redo {}).unwrap();
+            assert_eq!(cold.document_graph(), live.document_graph());
+            assert_eq!(cold.body(&id("left")).unwrap(), left);
+            assert_eq!(cold.body(&id("right")).unwrap(), right);
+            let actual = (change, live.document_graph().cloned(), left.clone(), right.clone());
+            if let Some(previous) = &expected {
+                assert_eq!(previous, &actual);
+            } else {
+                expected = Some(actual);
+            }
+        }
+    }
+}
