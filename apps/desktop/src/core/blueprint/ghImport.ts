@@ -1,3 +1,4 @@
+import { GH_EXPRESSION_GUID, GH_EVALUATE_GUID, inspectStockExpression, stockExpressionPin, stockStaticFormula } from "./ghStockExpressionArchive";
 import { GH_ROTATE3D_GUID, inspectStockRotate3D, rotate3dPin, rotate3dDegrees, rotate3dWireState, ROTATE3D_RADIANS_TO_DEGREES, ROTATE3D_INPUTS } from "./ghStockRotate3DArchive";
 import { GH_DECONSTRUCT_POINT_GUID, inspectStockDeconstructPoint, deconstructPointPin, deconstructPointSourceState } from "./ghStockDeconstructPoint";
 import { GH_STOCK_POINT_GUID, inspectStockPoint, stockPointNeedsArchive, stockPointParams, stockPointSourceState } from "./ghStockPointArchive";
@@ -73,8 +74,6 @@ const GH_CULL_PATTERN_GUID = "008e9a6f-478a-4813-8c8a-546273bc3a6b";
 const GH_MAX_SERIES_COUNT = 2147483647;
 const GH_CONSTRUCT_DOMAIN_GUID = "d1a28e95-cf96-4936-bf34-8bf142d731bf";
 const GH_DECONSTRUCT_DOMAIN_GUID = "825ea536-aebb-41e9-af32-8baeb2ecb590";
-const GH_EXPRESSION_GUID = "9df5e896-552d-4c8c-b9ca-4fc147ffa022";
-const GH_EVALUATE_GUID = "cc2b626f-6eff-4d08-9829-2877560693f4";
 const SCALAR_EXPRESSION = "math.expression_scalar";
 const GH_UNIT_VECTOR_AXES = new Map<string, "x" | "y" | "z">([
   ["79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd", "x"],
@@ -2370,8 +2369,8 @@ function ghNumberConsumerType(
   if (!spec || !param || param.direction === "Output") return;
   const pin = spec.inputs.find(input => input.id === pinId);
   if (!pin) return;
-  if (component === GH_EXPRESSION_GUID && spec.kind === SCALAR_EXPRESSION &&
-      pinId === `v${ghIndexedParam(param)}`) return "Float";
+  if ((component === GH_EXPRESSION_GUID || component === GH_EVALUATE_GUID) && spec.kind === SCALAR_EXPRESSION &&
+      pinId === stockExpressionPin(component===GH_EVALUATE_GUID?"evaluate":"expression",ghIndexedParam(param)??-1,"in")) return "Float";
   const keys = [normKey(param.name), normKey(param.nickName)];
   const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
   if (component === GH_REVERSE_LIST_GUID && spec.kind === "list.reverse_float" && pinId === "values" &&
@@ -2711,21 +2710,23 @@ function ghIndexedParam(param: GhParamInfo): number | undefined {
   return index !== undefined && /^(0|[1-9]\d*)$/.test(index) ? Number(index) : undefined;
 }
 
-function ghScalarExpression(obj: GhObjectInfo, literal: string | undefined, hasWire: (p: GhParamInfo) => boolean) {
+function ghScalarExpression(obj: GhObjectInfo, literal: string | undefined, hasWire: (p: GhParamInfo) => boolean, offset = 0) {
   if (literal === undefined) return;
-  const { inputs, outputs } = pinListsFor(obj);
+  const lists = pinListsFor(obj), { outputs } = lists;
+  const inputs = lists.inputs.filter(p => !offset || ghIndexedParam(p)! >= offset);
   if (inputs.length > 2 || outputs.length !== 1 || ghIndexedParam(outputs[0]) !== 0 ||
       !outputs[0].guid || inputs.some(p => !p.guid || ghIndexedParam(p) === undefined)) return;
   const changesTree = (param: GhParamInfo) => {
-    const lookup = itemLookup(param.items);
-    return hasGhTreeModifiers(param.items) || !!lookup.get("expression") ||
+    const items = collectItems(param.element,{skipParams:true,skipNestedObjects:true,skipPersistentData:true});
+    const lookup = itemLookup(items);
+    return hasGhTreeModifiers(items) || !!lookup.get("expression") ||
       ["reverse", "simplify", "flatten"].some(key => parseBoolText(lookup.get(key)) === true);
   };
   const outputLookup = itemLookup(outputs[0].items);
   const outputMapping = normKey(getNamedValue(outputLookup, ["DataMapping", "Mapping"]) ?? "");
   if (changesTree(outputs[0]) || (outputMapping && !["0", "none"].includes(outputMapping))) return;
   const ordered = [...inputs].sort((a, b) => ghIndexedParam(a)! - ghIndexedParam(b)!);
-  if (ordered.some((p, i) => ghIndexedParam(p) !== i) ||
+  if (ordered.some((p, i) => ghIndexedParam(p) !== i + offset) ||
       new Set([...ordered, ...outputs].map(p => p.guid.toLowerCase())).size !== ordered.length + 1) return;
 
   const slots = ordered.map(p => (p.nickName || p.name.replace(/^Variable\s+/i, "")).trim());
@@ -3246,6 +3247,7 @@ function buildGraphFromRoot(
     rows.push(w);
     explicitNumericWires.set(obj, rows);
   }
+  const expressionArchives = new Map<string,{source:NonNullable<ReturnType<typeof inspectStockExpression>>;expected:Map<string,number>}>();
   const expressionChecks = new Map<string, { param: GhParamInfo; wires: WireCandidate[] }[]>();
   const resolvedExpressionWires = new Map<WireCandidate, string>();
   const domainAuthoredWires = new Map<GhObjectInfo, Array<Pick<WireCandidate, "sourceGuid" | "sourceIndex" | "targetGuid" | "targetIndex">>>();
@@ -3527,15 +3529,21 @@ function buildGraphFromRoot(
           : "Grasshopper point Move/Weave has a source, pattern or stream outside the flat typed lane; all authored addresses were kept"};
     }
     const expressionObject = component === GH_EXPRESSION_GUID || component === GH_EVALUATE_GUID;
-    const literalElement = expressionObject
+    const archiveExpression = expressionObject ? inspectStockExpression(obj.element) : undefined;
+    const literalElement = component === GH_EXPRESSION_GUID
       ? findItemElement(obj.element, ["Expression"], {skipParams: true, skipNestedObjects: true})
       : undefined;
-    const expressionLiteral = literalElement && textContent(literalElement);
+    const expressionLiteral = archiveExpression?.formula ?? (literalElement && textContent(literalElement));
     const expressionWires = expressionObject ? incoming.get(obj) ?? [] : [];
     const wiresFor = (p: GhParamInfo) => expressionWires.filter(w => expressionTarget(obj, w) === p);
-    const scalarExpression = component === GH_EXPRESSION_GUID && specByKind.has(SCALAR_EXPRESSION)
-      ? ghScalarExpression(obj, expressionLiteral, p => wiresFor(p).length > 0)
-      : undefined;
+    const formula = component === GH_EVALUATE_GUID ? pinListsFor(obj).inputs.find(p=>ghIndexedParam(p)===0) : undefined;
+    const formulaOccupied = !!formula && expressionWires.some(w=>!expressionTarget(obj,w)||expressionTarget(obj,w)===formula);
+    const staticText = component === GH_EVALUATE_GUID
+      ? archiveExpression && formula ? stockStaticFormula(archiveExpression,formulaOccupied) : undefined : expressionLiteral;
+    const offset = component === GH_EVALUATE_GUID ? 1 : 0;
+    const plan = expressionObject && specByKind.has(SCALAR_EXPRESSION)
+      ? ghScalarExpression(obj, staticText, p => wiresFor(p).length > 0,offset) : undefined;
+    const scalarExpression = plan && !plan.used.some(p=>archiveExpression?.missing.has(`v${ghIndexedParam(p)!-offset}`)) ? plan : undefined;
     if (scalarExpression) selected = {kind: SCALAR_EXPRESSION, mapped: true};
     else if (expressionObject) selected = {kind: GH_UNMAPPED_KIND, mapped: false,
       reason: "Only stock scalar arithmetic with up to two variable ports is evaluated; the original expression and sockets were kept"};
@@ -3888,6 +3896,12 @@ function buildGraphFromRoot(
       // sockets, stored branches and inactive values. Evaluate is not the
       // same node: its expression may itself arrive over a live wire.
       params.gh_expression_original = sv(JSON.stringify(obj.element));
+      if (archiveExpression) expressionArchives.set(nodeId,{source:archiveExpression,expected:new Map(
+        pinListsFor(obj).inputs.map((p,i)=>{
+          const slot=stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"in");
+          const declared=parseFirstNumber(itemLookup(p.items).get("sourcecount"))??0;
+          return [slot,Math.max(declared,new Set(wiresFor(p).map(sourceIdentity)).size)];
+        }))});
       if (expressionLiteral !== undefined) params.expression = sv(expressionLiteral);
       if (scalarExpression && kind === SCALAR_EXPRESSION) {
         expressionChecks.set(nodeId, scalarExpression.used.map(param => ({param, wires: wiresFor(param)})));
@@ -4136,7 +4150,9 @@ function buildGraphFromRoot(
       const stockOutputs: Record<string, string> = {};
       const stockStream = isStockStreamGuid(component);
       lists.inputs.forEach((p, i) => {
-        const pinId = rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"in")
+        const stockSlot = archiveExpression && stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"in");
+        const pinId = stockSlot ? stockSlot==="formula"?"expression":stockSlot
+          : rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"in")
           : deconstructPoint ? deconstructPointPin(ghIndexedParam(p) ?? i,"in")
           : negative ? stockNegativePin(ghIndexedParam(p) ?? i, false)
           : component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "in") : uniquePinId(p.name || p.nickName, usedIn, `in_${i}`);
@@ -4152,7 +4168,8 @@ function buildGraphFromRoot(
       }
       if (liveCurve && !lists.outputs.length) outputs.set("curve", "curve");
       lists.outputs.forEach((p, i) => {
-        const pinId = rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"out")
+        const pinId = archiveExpression ? stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"out")
+          : rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"out")
           : deconstructPoint ? deconstructPointPin(ghIndexedParam(p) ?? i,"out")
           : negative ? stockNegativePin(ghIndexedParam(p) ?? i, true)
           : component === GH_LIST_ITEM_GUID ? listItemPin(p.element, i, "out") : uniquePinId(p.name || p.nickName, usedOut, `out_${i}`);
@@ -4191,6 +4208,9 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(sourceNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(sourceNodeId);
+    const sourceExpression = expressionArchives.get(sourceNodeId)?.source;
+    if(sourceExpression && kind!==SCALAR_EXPRESSION)
+      return stockExpressionPin(sourceExpression.flavor,sourceParam?ghIndexedParam(sourceParam)??lists?.outputs.indexOf(sourceParam)??0:sourceIndex??0,"out");
     if (sourceObj.componentGuid.toLowerCase() === GH_ROTATE3D_GUID)
       return rotate3dPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (sourceObj.componentGuid.toLowerCase() === GH_DECONSTRUCT_POINT_GUID)
@@ -4273,6 +4293,11 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
+    const targetExpression = expressionArchives.get(targetNodeId)?.source;
+    if(targetExpression && kind!==SCALAR_EXPRESSION){
+      const slot=stockExpressionPin(targetExpression.flavor,targetParam?ghIndexedParam(targetParam)??lists?.inputs.indexOf(targetParam)??0:targetIndex??0,"in");
+      return slot==="formula"?"expression":slot;
+    }
     if (targetComponent === GH_ROTATE3D_GUID)
       return rotate3dPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
     if (targetComponent === GH_DECONSTRUCT_POINT_GUID)
@@ -4296,7 +4321,8 @@ function buildGraphFromRoot(
       }
       if (kind === SCALAR_EXPRESSION) {
         const index = targetParam ? ghIndexedParam(targetParam) : targetIndex;
-        return index === 0 || index === 1 ? `v${index}` : undefined;
+        const pin = stockExpressionPin(targetComponent===GH_EVALUATE_GUID?"evaluate":"expression",index??-1,"in");
+        return pin==="v0"||pin==="v1"?pin:undefined;
       }
       if (kind === "list.reverse_float" && targetComponent === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(targetParam, targetIndex, "Input") ? "values" : undefined;
@@ -4602,6 +4628,21 @@ function buildGraphFromRoot(
     warnings.push(`Preserved Grasshopper Expression '${id}' without evaluating unresolved input '${unresolved.param.nickName || unresolved.param.name}'.`);
   }
 
+  const expressionInputs=new Map<string,Wire[]>();
+  for(const wire of wires)if(expressionArchives.has(wire.to_node)){
+    const rows=expressionInputs.get(wire.to_node)??[];rows.push(wire);expressionInputs.set(wire.to_node,rows);
+  }
+  for(const [id,{source,expected}] of expressionArchives){
+    const node=nodeById.get(id)!;
+    const missing:Record<string,string>={};
+    for(const [pin,count] of expected){
+      const links=(expressionInputs.get(id)??[]).filter(w=>w.to_pin===(pin==="formula"?"expression":pin));
+      if(source.missing.has(pin)||links.length<count)
+        missing[pin]=JSON.stringify(links.map(w=>[w.from_node,w.from_pin]));
+    }
+    if(Object.keys(missing).length)node.params.gh_stock_expression_missing=sv(JSON.stringify(missing));
+  }
+
   // Lower one ordered GH section list onto the existing Rust collector.
   // list_a and list_b are read before c0..c11, so chaining preserves order
   // even when a flat list is interleaved with individual section wires.
@@ -4682,6 +4723,11 @@ function buildGraphFromRoot(
     unmappedCount--;
     mappedCount++;
   }
+  const panelUsedOutsideExpressions = new Set(wires.filter(w=>w.from_pin==="panel"&&
+    kindByNodeId.get(w.to_node)!==SCALAR_EXPRESSION).map(w=>w.from_node));
+  const evaluatePanels = new Set(wires.filter(w=>w.from_pin==="panel" && !panelUsedOutsideExpressions.has(w.from_node) &&
+    kindByNodeId.get(w.to_node)===SCALAR_EXPRESSION && expressionArchives.get(w.to_node)?.source.flavor==="evaluate")
+    .map(w=>w.from_node));
   const expressionSources = new Set(wires.filter(w => kindByNodeId.get(w.to_node) === SCALAR_EXPRESSION)
     .map(w => socketKey(w.from_node, w.from_pin)));
   for (const [id, {values, consumers, panelLabel, warning}] of numberLiterals) {
@@ -4691,7 +4737,7 @@ function buildGraphFromRoot(
     const value = values[0];
     const integer = singleton && consumers.every(type => type === "SeriesCount") &&
       Number.isInteger(value) && value >= 0 && value <= GH_MAX_SERIES_COUNT;
-    const scalar = singleton && consumers.every(type => type === "Float");
+    const scalar = singleton && !(panel && evaluatePanels.has(id)) && consumers.every(type => type === "Float");
     const reverseNumbers = consumers.length > 0 && consumers.every(type => type === "ReverseNumbers") &&
       (!panel || !feedsMergedNumeric.has(id));
     const list = reverseNumbers || (!panel && (values.length !== 1 ||
