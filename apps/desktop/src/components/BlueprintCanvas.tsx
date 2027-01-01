@@ -63,6 +63,7 @@ import { t } from "../i18n";
 /* Q-23B: human-readability helpers (bilingual titles, capsule, data-flow,
    wire tooltips, DAG layout, minimap geometry). Pure TS, no DOM cost. */
 import { buildNodeMenuSearch } from "../core/blueprint/nodeMenuSearch";
+import { locateBlueprintNodes } from "../core/blueprint/locateBlueprintNodes";
 import {
   CAPSULE_STRIP_H,
   READABILITY_STRIP_H,
@@ -1273,6 +1274,7 @@ type DragState =
 
 interface MenuState {
   node?: NodeInstance;
+  locate?: boolean;
   x: number;
   y: number;
   wx: number;
@@ -1555,7 +1557,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     historyRef.current = empty;
     setHistory(empty);
     setSelected(null);
-  }, [documentDomain, graph, graphHistoryOwner, setSelected]);
+    if (menu?.locate) closeMenu();
+  }, [documentDomain, graph, graphHistoryOwner, setSelected, menu?.locate, closeMenu]);
 
   const recordGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph) => {
     lastGraphRef.current = after;
@@ -2377,7 +2380,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     setMenuCategory("All");
   };
 
-  const openAddNodeMenu = () => {
+  const openNodeMenu = (locate = false) => {
     menuOrigin.current = null;
     const rect = containerRef.current?.getBoundingClientRect();
     const cx = rect ? rect.width / 2 : 320;
@@ -2390,10 +2393,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       rect ? rect.width : cx * 2,
       rect ? rect.height : cy * 2,
     );
-    setMenu({ x: pos.x, y: pos.y, wx, wy });
+    setMenu({ x: pos.x, y: pos.y, wx, wy, locate });
     setMenuSearch("");
     setMenuCategory("All");
   };
+  const openAddNodeMenu = () => openNodeMenu();
 
   const spawnNode = (spec: NodeSpec, wx: number, wy: number) => {
     const params: Record<string, PinValue> = {};
@@ -2926,8 +2930,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   /* ---------------- menu ---------------- */
   const menuIndex = useMemo(() => buildNodeMenuSearch(catalog), [catalog]);
+  const catalogSearch = menu?.locate ? "" : menuSearch;
   const { menuGroups, menuCategoryCounts, menuMatchTotal } = useMemo(() => {
-    const { matches: searchMatches, exact } = menuIndex.query(menuSearch);
+    const { matches: searchMatches, exact } = menuIndex.query(catalogSearch);
     const counts = new Map<NodeCategory, number>(CATEGORY_ORDER.map((cat) => [cat, 0]));
     searchMatches.forEach((s) => counts.set(s.category, (counts.get(s.category) ?? 0) + 1));
     const preferred = exact.filter(s => menuCategory === "All" || menuCategory === s.category);
@@ -2942,7 +2947,22 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       .filter((g) => g.specs.length > 0);
     if (preferred.length) groups.unshift({ cat: null, specs: preferred });
     return { menuGroups: groups, menuCategoryCounts: counts, menuMatchTotal: searchMatches.length };
-  }, [menuIndex, menuSearch, menuCategory]);
+  }, [menuIndex, catalogSearch, menuCategory]);
+  const locatedNodes = useMemo(() => menu?.locate ? locateBlueprintNodes(graph.nodes, specByKind, menuSearch) : [],
+    [menu?.locate, graph.nodes, specByKind, menuSearch]);
+  const focusExistingNode = (id: string) => {
+    const node = nodeById.get(id);
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!node || !rect?.width || !rect.height) return;
+    const height = nodeHeightById.get(id) ?? nodeHeight(specByKind.get(node.kind), node, connectedInputsByNodeId);
+    const fit = computeFitTransform([node], rect.width, rect.height, {
+      padding: 24, minZoom: 0.10, maxZoom: 1, heights: new Map([[id, height]]),
+    });
+    setSelected(id);
+    commitViewport({ x: fit.x, y: fit.y }, fit.zoom);
+    closeMenu();
+  };
+
 
   const bgStyle: React.CSSProperties = gridBackground(pan, zoom);
 
@@ -3081,16 +3101,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             className="bp-btn"
             style={{ padding: "3px 7px", fontSize: 11 }}
             title={`${nextUnmapped.label || nextUnmapped.kind} · ${nextUnmapped.id}`}
-            onClick={() => {
-              const rect = containerRef.current?.getBoundingClientRect();
-              if (!rect?.width || !rect.height) return;
-              const height = nodeHeight(specByKind.get(nextUnmapped.kind), nextUnmapped, connectedInputsByNodeId);
-              const fit = computeFitTransform([nextUnmapped], rect.width, rect.height, {
-                padding: 24, minZoom: 0.10, maxZoom: 1, heights: new Map([[nextUnmapped.id, height]]),
-              });
-              setSelected(nextUnmapped.id);
-              commitViewport({ x: fit.x, y: fit.y }, fit.zoom);
-            }}
+            onClick={() => focusExistingNode(nextUnmapped.id)}
           >
             {language === "zh-CN" ? "定位未映射组件" : "Find unmapped"} ({unmapped.length})
           </button>
@@ -3274,6 +3285,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
         <span className="bp-toolbar__spacer" />
 
+        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={() => openNodeMenu(true)}
+          title={language === "zh-CN" ? "搜索并定位当前蓝图中已放置的节点（名称、类型或 ID）" : "Find and zoom to an existing node by name, type or ID"}>
+          <Search size={14} /> {language === "zh-CN" ? "定位节点" : "Find Node"}
+        </button>
         <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={openAddNodeMenu} title={t(language, "bp.addHint")}>
           <Plus size={14} /> {t(language, "blueprint.addNode", "Add Node")}
         </button>
@@ -3747,8 +3762,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 return;
               }
               if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
               const search = e.currentTarget.querySelector<HTMLInputElement>(".bp-menu__search input");
+              if (menu.locate && e.key === "Enter" && e.target === search && locatedNodes[0]) {
+                e.preventDefault();
+                focusExistingNode(locatedNodes[0].id);
+                return;
+              }
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
               const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(".bp-menu__item"));
               const index = items.findIndex(item => item === e.target);
               if (!items.length || (index < 0 && e.target !== search)) return;
@@ -3784,7 +3804,22 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   {language === "zh-CN" ? "缩放至全部节点" : "Fit all nodes"}
                 </button>
               </div>
-            ) : <>
+            ) : menu.locate ? <>
+              <div className="bp-menu__search">
+                <Search size={14} />
+                <input autoFocus value={menuSearch} onChange={e => setMenuSearch(e.target.value)} placeholder={language === "zh-CN" ? "名称、类型或 ID…" : "Name, type or ID…"} aria-label={language === "zh-CN" ? "搜索已放置节点" : "Search existing nodes"} />
+                <button type="button" className="bp-menu__close" onClick={closeMenu} aria-label={language === "zh-CN" ? "关闭菜单" : "Close menu"}><X size={14} /></button>
+              </div>
+              <div className="bp-menu__list" style={{ maxHeight: "min(360px, 55vh)", overflowY: "auto" }}>
+                {!menuSearch.trim() ? <div className="bp-menu__empty">{language === "zh-CN" ? "输入节点名称、类型或 ID" : "Enter a node name, type or ID"}</div>
+                  : locatedNodes.length === 0 ? <div className="bp-menu__empty">{language === "zh-CN" ? "当前蓝图中未找到节点" : "No matching nodes in this blueprint"}</div>
+                  : <><div className="bp-menu__group-title">{language === "zh-CN" ? `${locatedNodes.length} 个匹配` : `${locatedNodes.length} matches`}{locatedNodes.length > 100 && (language === "zh-CN" ? " · 显示前 100 项，请细化搜索" : " · Showing first 100; refine search")}</div>
+                    {locatedNodes.slice(0, 100).map(node => <button key={node.id} type="button" className="bp-menu__item" onClick={() => focusExistingNode(node.id)}>
+                      <span className="bp-menu__item-title">{getReadableNodeTitle(node, specByKind.get(node.kind), language)}</span>
+                      <span className="bp-menu__item-kind" title={`${node.kind} · ${node.id}`}>{node.kind} · {node.id}</span>
+                    </button>)}</>}
+              </div>
+            </> : <>
             <div className="bp-menu__search">
               <Search size={14} />
               <input
