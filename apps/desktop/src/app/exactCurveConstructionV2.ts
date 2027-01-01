@@ -1,3 +1,4 @@
+import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import type {ExactCurveExtrudePreviewV2} from "./exactCurveExtrudePreviewV2";
 import type {CircleHeightPort} from "./exactCircleHeightPortV2";
@@ -17,6 +18,15 @@ type Input=Readonly<{bodyId:string;profile:string;frame:KernelDisplayPlacementV2
 export type ExactCurveConstructionRequestV2 =
   | Readonly<Input & {type:"extrude_curve";distance:number;authored?:true;solid?:boolean;bothSides?:true;sourcePlane?:true}>
   | Readonly<Input & {type:"offset_curve";distance?:number;sidePoint:XYZ}>;
+
+// A capped paired request cannot use an ordinary Sweep1 or a one-sided
+// authored descriptor. The native archive owns the loose body's geometry.
+function matchesPairedSolidPreparation(request:ExactCurveConstructionRequestV2,command:Record<string,unknown>){
+  if(request.type!=="extrude_curve"||!request.bothSides||request.solid===false)return true;
+  return matchesSurfacePreparationV2(request,command)&&(request.authored
+    ?command.type==="extrude_profile_options"&&command.both_sides===true&&command.distance===request.distance
+    :command.type==="import_brep");
+}
 
 export type ExactCurveConstructionCaptureV2={
   /** Use the selected native curve's world-space pick, never the CPlane intersection. */
@@ -52,7 +62,7 @@ type Draft={
   name:ExactCurveConstructionNameV2; lease:ExactAuthoringLeaseV2;creation?:ExactLayerCreationV2;
   frame:KernelDisplayPlacementV2; units:MeasurementUnit; pick?:ExactCurvePickV2;
   stage:"select"|"height"|"distance"|"side"; distance?:number; through?:boolean; solid?:boolean; fixedSolid?:true; bothSides?:boolean;
-  previewJob?:Promise<void>; profilePoint?:Pt;
+  previewJob?:Promise<void>;
   mode?:InteractiveSessionState; submitting?:boolean;
 };
 const EPS=1e-9;
@@ -100,37 +110,6 @@ function offsetDisplay(d:Draft,points:Pt[],pointer:Pt):InteractivePreview|null{
   return measure(d,distance,pointer,[...lines(ghost),{from:closest.point,to:pointer,dashed:true}]);
 }
 
-/** Read-only straight edges from the exact Rust preparation, never from source display chords.
- * An unsupported curve edge is not replaced with a fabricated straight segment. */
-function preparedLineGuides(reply:PreparedSurfaceV2,id:string,origin:Pt|undefined,axis:Pt,distance:number):InteractivePreview["guideLines"]|undefined {
-  const cmd=reply.kind==="prepared"&&reply.command;
-  if(!origin||!cmd||cmd.type!=="import_brep"||typeof cmd.archive!=="string")return;
-  const isXYZ=(v:unknown):v is XYZ=>!!v&&typeof v==="object"&&["x","y","z"].every(k=>Number.isFinite((v as Record<string,unknown>)[k]));
-  try {
-    const b=JSON.parse(cmd.archive);
-    if(b?.schema!=="tomo.brep/2"||b.id!==id||!Array.isArray(b.edges)||!b.edges.length||b.edges.length>4096)return;
-    const f=b.placement;
-    if(!f||![f.origin,f.x_axis,f.y_axis,f.normal].every(isXYZ))return;
-    const world=(v:XYZ):Pt=>add(tuple(f.origin),add(mul(tuple(f.x_axis),v.x),add(mul(tuple(f.y_axis),v.y),mul(tuple(f.normal),v.z))));
-    const guides:{from:Pt;to:Pt}[]=[];
-    let low=Infinity,high=-Infinity;
-    for(const e of b.edges){
-      if(e?.curve?.kind!=="line"||!isXYZ(e.curve.start)||!isXYZ(e.curve.end))return;
-      const from=world(e.curve.start),to=world(e.curve.end);
-      if(!from.every(Number.isFinite)||!to.every(Number.isFinite))return;
-      for(const p of [from,to]){
-        const projection=dot(sub(p,origin),axis);
-        low=Math.min(low,projection);high=Math.max(high,projection);
-      }
-      guides.push({from,to});
-    }
-    // A same-ID, well-formed single-sided body is still the wrong reply.
-    const h=Math.abs(distance),tolerance=Math.max(h*1e-6,Math.max(EPS,32*Number.EPSILON*Math.max(h,...origin.map(Math.abs))));
-    if(!Number.isFinite(low)||!Number.isFinite(high)||Math.abs(low+h)>tolerance||Math.abs(high-h)>tolerance)return;
-    return guides;
-  }catch{return;}
-}
-
 export function createExactCurveConstructionV2(ports:Ports){
   let draft:Draft|undefined;
   const qualified=(d:Draft)=>same(ports.current(),d.lease)&&d.creation?.current()!==false;
@@ -149,14 +128,12 @@ export function createExactCurveConstructionV2(ports:Ports){
       cancel(false);ports.report("info",d.name+": the selected exact curve is no longer available.");return;
     }
     const points=worldCurve(cache), basePoint=points[0],axis=tuple(d.frame.normal);
-    d.profilePoint=basePoint;
     const usable=()=>draft===d&&ports.session()===d.mode&&qualified(d)&&!!d.pick&&!!ports.resolve(d.pick);
-    let nextDistance:number|undefined,shown:{distance:number;guides:InteractivePreview["guideLines"]|undefined}|undefined,epoch=0;
-    const nativeHover=()=>!d.bothSides||d.solid===false;
+    let nextDistance:number|undefined,shownDistance:number|undefined,epoch=0;
     const circle=()=>!!ports.circleHeight&&d.bothSides&&d.solid!==false&&cache.representation==="conic_polyline";
     const circleRequest=(distance:number)=>({lease:d.lease,pick:d.pick!,frame:d.frame,distance,creation:d.creation,current:()=>usable()&&!!circle()});
     const invalidatePreview=()=>{ports.circleHeight?.cancel();if(d.name==="ExtrudeCrv")ports.extrudePreview.cancel();
-      ++epoch;nextDistance=undefined;shown=undefined;};
+      ++epoch;nextDistance=undefined;shownDistance=undefined;};
     const setMode=()=>{
       const options:Record<string,string>=d.name==="Offset"
         ?{Distance:d.distance===undefined?"":String(d.distance),ThroughPoint:d.through?"Yes":"No"}
@@ -165,7 +142,7 @@ export function createExactCurveConstructionV2(ports:Ports){
         pickConstraint:d.stage==="height"?{kind:"surface-distance",basePoint,axis}:{kind:"cplane"},
         canFinishWithEnter:false,exactDocumentCancel:()=>{if(draft===d)cancel(false);},
         exactCurveConstruction:{point,text,preview,hover,hoverInvalid(){
-          if(d.stage==="height"&&nativeHover()&&!d.submitting)invalidatePreview();
+          if(d.stage==="height"&&!circle()&&!d.submitting)invalidatePreview();
         }}};
       ports.setSession(d.mode);
       ports.report("info",d.mode.prompt);
@@ -177,30 +154,25 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(d.previewJob||!usable()||d.stage!=="height"||d.submitting||nextDistance===undefined)return;
       const distance=nextDistance,version=epoch,bodyId=ports.mintId();
       nextDistance=undefined;
-      const native=nativeHover();
       const request={type:"extrude_curve",profile:cache!.entityId,bodyId,frame:d.frame,sourcePlane:true,
-        distance,solid:d.solid,...(d.bothSides?{bothSides:true as const}:{}),...(native&&d.creation?.authored?{authored:true as const}:{})} as const;
+        distance,solid:d.solid,...(d.bothSides?{bothSides:true as const}:{}),...(d.creation?.authored?{authored:true as const}:{})} as const;
       d.previewJob=(async()=>{
         try{
-          if(native){
-            await ports.extrudePreview.retire();
-            if(version!==epoch||!usable()||d.submitting||(nextDistance!==undefined&&nextDistance!==distance))return;
-          }
+          await ports.extrudePreview.retire();
+          if(version!==epoch||!usable()||d.submitting||(nextDistance!==undefined&&nextDistance!==distance))return;
           const reply=await ports.prepare(d.lease,request);
           if(version!==epoch||!usable()||d.submitting||
              (nextDistance!==undefined&&nextDistance!==distance))return;
-          if(native){
-            if(reply.kind!=="prepared"){ports.extrudePreview.cancel();return;}
-            const wrapped=d.creation?.wrap(reply.command,d.lease);
-            if(wrapped?.kind==="rejected"){ports.extrudePreview.cancel();return;}
-            ports.extrudePreview.show({lease:d.lease,id:bodyId,command:wrapped?.command??reply.command,
-              current:()=>version===epoch&&usable()&&!d.submitting&&(nextDistance===undefined||nextDistance===distance)});
-            shown={distance,guides:[]};
-          }else shown={distance,guides:preparedLineGuides(reply,bodyId,basePoint,axis,distance)};
+          if(reply.kind!=="prepared"||!matchesPairedSolidPreparation(request,reply.command)){ports.extrudePreview.cancel();return;}
+          const wrapped=d.creation?.wrap(reply.command,d.lease);
+          if(wrapped?.kind==="rejected"){ports.extrudePreview.cancel();return;}
+          ports.extrudePreview.show({lease:d.lease,id:bodyId,command:wrapped?.command??reply.command,
+            current:()=>version===epoch&&usable()&&!d.submitting&&(nextDistance===undefined||nextDistance===distance)});
+          shownDistance=distance;
           // Invalidate React's memo even if the mouse is no longer moving.
           d.mode={...d.mode!};ports.setSession(d.mode);
         }catch{/* A refused/unavailable read must not leave a made-up ghost. */}
-      })().finally(()=>{d.previewJob=undefined;if(nextDistance!==undefined&&nextDistance!==shown?.distance)drain();});
+      })().finally(()=>{d.previewJob=undefined;if(nextDistance!==undefined&&nextDistance!==shownDistance)drain();});
     };
     function hover(p:Pt){
       if(!qualified(d)){cancel(false);return;}
@@ -208,7 +180,7 @@ export function createExactCurveConstructionV2(ports:Ports){
       const distance=dot(sub(p,basePoint),axis);
       if(!Number.isFinite(distance)||Math.abs(distance)<=EPS){invalidatePreview();return;}
       if(circle()){ports.circleHeight!.hover(circleRequest(distance));return;}
-      if(shown?.distance===distance&&!d.previewJob)return;
+      if(shownDistance===distance&&!d.previewJob)return;
       nextDistance=distance;drain();
     }
     function submitHeight(distance:number){
@@ -253,8 +225,8 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(d.stage!=="height")return null;
       const distance=dot(sub(p,basePoint),axis);
       if(Math.abs(distance)<=EPS)return null;
-      if(d.bothSides||shown?.distance===distance)return shown?.distance===distance&&shown.guides
-        ?measure(d,distance,p,shown.guides):null;
+      if(shownDistance===distance)return measure(d,distance,p,[]);
+      if(d.bothSides)return null;
       const delta=mul(axis,distance),top=points.map(q=>add(q,delta));
       const stride=Math.max(1,Math.floor(points.length/12));
       const risers=points.flatMap((from,i)=>i%stride===0?[{from,to:top[i]}]:[]);
@@ -273,16 +245,13 @@ export function createExactCurveConstructionV2(ports:Ports){
     d.submitting=true;
     try{
       if(d.previewJob)await d.previewJob;
-      if(request.type==="extrude_curve"&&(!d.bothSides||d.solid===false))await ports.extrudePreview.retire();
+      if(request.type==="extrude_curve")await ports.extrudePreview.retire();
       if(draft!==d||ports.session()!==d.mode||!qualified(d)||!ports.resolve(d.pick))return;
       const response=await ports.prepare(d.lease,request);
       if(draft!==d||ports.session()!==d.mode||!qualified(d)||!ports.resolve(d.pick))return;
-      if(response.kind!=="prepared"){
-        ports.report("error",d.name+": "+response.code+". No geometry changed.");
+      if(response.kind!=="prepared"||!matchesPairedSolidPreparation(request,response.command)){
+        ports.report("error",d.name+": "+(response.kind==="prepared"?"invalidSurfacePreparation":response.code)+". No geometry changed.");
         return;
-      }
-      if(d.bothSides&&d.solid!==false&&!d.creation?.authored&&!("sidePoint" in parameters)&&!preparedLineGuides(response,input.bodyId,d.profilePoint,tuple(d.frame.normal),parameters.distance)){
-        ports.report("error","ExtrudeCrv: no certified two-sided line-profile result. No geometry changed.");return;
       }
       const wrapped=d.creation?.wrap(response.command,d.lease);
       if(wrapped?.kind==="rejected"){ports.report("info",wrapped.reason);return;}
