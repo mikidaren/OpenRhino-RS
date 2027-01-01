@@ -9,6 +9,7 @@ import { RhinoCommandTooltip } from "./RhinoCommandTooltip";
 import { toolIconHelp } from "../rhino/toolIconHelp";
 import { RhinoPanelIcon } from "./RhinoPanelIcons";
 import "./RhinoRightPanelRail.css";
+import { ProductFeedback } from "./ProductFeedback";
 
 const entries = [...RHINO_RIGHT_PANELS, ...TOMO_RIGHT_EXTENSIONS];
 const validIds = new Set<string>(entries.map(([id]) => id));
@@ -137,6 +138,7 @@ export function RhinoRightPanelRail({ language, enabledPanels, activePanel, extr
         onClick={(e) => { setSettings(prev => ({ ...prev, compact: !prev.compact })); if (e.detail !== 0) e.currentTarget.blur(); }}>
         <Settings aria-hidden="true" />
       </button></RhinoCommandTooltip>
+      <ProductFeedback language={language} compact={settings.compact}/>
     </div>
     {customize && <div className="rhino9-panel-rail__popover" id={popoverId}
       aria-label={zh ? "自定义面板" : "Customize panels"}>

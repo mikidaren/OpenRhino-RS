@@ -38,6 +38,8 @@ jobs:
         run: npm --prefix apps/desktop ci
 
       - name: Build web app
+        env:
+          VITE_TOMO_FEEDBACK_URL: ${{ vars.TOMO_FEEDBACK_URL }}
         run: VITE_BASE_URL=/OpenRhino-RS/ npm --prefix apps/desktop run build
 
       - name: Prepare upload directory

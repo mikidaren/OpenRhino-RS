@@ -4,6 +4,8 @@ declare module "*.md?raw" {
 }
 
 interface ImportMetaEnv {
+  readonly DEV:boolean;
+  readonly VITE_TOMO_FEEDBACK_URL?:string;
   readonly VITE_EXPERIMENTAL_PACKED_TOP_DXF_SNAPS?:string;
   readonly VITE_EXPERIMENTAL_PACKED_MIXED_DXF_SNAPS?:string;
   readonly VITE_SKETCH_RECTANGLE_REGIONS?: string;
