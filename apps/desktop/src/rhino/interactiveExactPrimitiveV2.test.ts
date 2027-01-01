@@ -1,30 +1,36 @@
 import {describe, expect, it} from "vitest";
-import {applyInteractivePoint,applyInteractiveTextInput,computeInteractivePreview,commitDefaultPrimitive,startInteractiveSession} from "./interactive";
+import {applyInteractivePoint,applyInteractiveTextInput,computeInteractivePreview,exactBoxHeightPreviewV2,commitDefaultPrimitive,startInteractiveSession} from "./interactive";
 import {exactPrimitiveV2Command} from "../app/exactPrimitiveV2";
+import {m2PreviewIds,m2PreviewPlan} from "../app/m2PreviewV2";
 
 type Pt=[number,number,number];
 const begin=(name:string, opts:Record<string,string>={}, owner=()=>true)=>
   startInteractiveSession(name,opts,[],null,undefined,undefined,false,owner);
 const pick=(s:ReturnType<typeof begin>,p:Pt)=>applyInteractivePoint(s,p,"Default",[]);
 const type=(s:ReturnType<typeof begin>,text:string)=>applyInteractiveTextInput(s,text,[99,99,99],"Default",[]);
-const wire=(out:ReturnType<typeof pick>)=>out.exactPrimitiveV2 &&
-  exactPrimitiveV2Command(out.exactPrimitiveV2.intent,"body",out.exactPrimitiveV2.frame);
+const commandFor=(p:ReturnType<typeof exactBoxHeightPreviewV2>)=>p&&exactPrimitiveV2Command(p.intent,"body",p.frame);
+const wire=(out:ReturnType<typeof pick>)=>commandFor(out.exactPrimitiveV2);
+const hover=(s:ReturnType<typeof begin>,p:Pt)=>commandFor(exactBoxHeightPreviewV2(s,p));
 describe("v2 exact primitive picker",()=>{
-  it("uses integer millimetres in the existing three-step Box, with matching ghost bounds",()=>{
+  it("uses the same integer millimetres for native Box hover, pick and typed submission",()=>{
     const corner=pick(begin("Box"),[0.15,-0.6,1.001]).session!;
     expect(corner.prompt).toBe("Other corner of base or length:");
     const entered=type(corner,"150mm 600 mm");
     expect(entered).toMatchObject({status:"continue",session:{prompt:"Height:",pickedPoints:[[0.15,-0.6,1.001],[0.3,0,1.001]]}});
     const cursor:Pt=[0.3,0,4.002];
-    const ghost=computeInteractivePreview(entered.session!,cursor,[]).meshes[0]!;
     const command=wire(type(entered.session!,"3001mm"));
     expect(command).toEqual({type:"box_mm",id:"body",origin_mm:[150,-600,1001],size_mm:[150,600,3001]});
+    expect(hover(entered.session!,cursor)).toEqual(command);
     expect(wire(pick(entered.session!,cursor))).toEqual(command);
-    for(const [axis,expected] of [[0,[0.15,0.3]],[1,[-0.6,0]],[2,[1.001,4.002]]] as const){
-      const limits=ghost.positions.map(p=>p[axis]);
-      expect(Math.min(...limits)).toBeCloseTo(expected[0],6);
-      expect(Math.max(...limits)).toBeCloseTo(expected[1],6);
-    }
+    expect(hover(entered.session!,[0.3,0,-1])).toEqual({
+      type:"box_mm",id:"body",origin_mm:[150,-600,-1000],size_mm:[150,600,2001],
+    });
+    const plan=m2PreviewPlan(command!)!;
+    expect(plan.kind).toBe("body");
+    expect(m2PreviewIds(plan,{upserted:["body"],removed:[]})).toEqual(["body"]);
+    expect(m2PreviewIds(plan,{upserted:["other"],removed:[]})).toBeUndefined();
+    const guides=computeInteractivePreview(entered.session!,cursor,[]);
+    expect(guides).toMatchObject({meshes:[],dimensionLabel:expect.stringContaining("H ")});
   });
   it("supports a picked Center footprint and signed explicit whole-mm height",()=>{
     const base=pick(begin("Box",{Center:"Yes"}),[0.15,-0.6,1.001]).session!;
@@ -81,6 +87,8 @@ describe("v2 exact primitive picker",()=>{
     const clicked=pick(corners(),[1004,-2017,8+height]);
     const typed=applyInteractiveTextInput(corners(),String(height),[999,222,123],"Default",[]);
     expect(typed).toEqual(clicked);
+    expect(hover(corners(),[1004,-2017,8+height])).toEqual(wire(clicked));
+    expect(hover(corners(),[1004,-2017,8])).toBeUndefined();
     expect(clicked).toMatchObject({status:"commit",session:null,exactPrimitiveV2:{
       intent:{kind:"Box",anchor:"bottomCenter",width:4,depth:3,height:2.25},
       frame:{origin:{x:1002,y:-2018.5,z:Math.min(8,8+height)}},
@@ -102,6 +110,7 @@ describe("v2 exact primitive picker",()=>{
     const forcedNonCoplanar={...flat,pickedPoints:[[0,0,1],[4,3,2]] as [Pt,Pt]};
     expect(pick(forcedNonCoplanar,[4,3,3]).status).toBe("cancel");
     current=false;
+    expect(hover(flat,[4,3,3])).toBeUndefined();
     const stale=pick(flat,[4,3,3]);
     expect(stale.status).toBe("cancel");
     expect(stale.exactPrimitiveV2).toBeUndefined();
@@ -110,6 +119,8 @@ describe("v2 exact primitive picker",()=>{
   it("retains an ordinary Box when the picker has no exact owner",()=>{
     const first=pick(startInteractiveSession("Box",{Center:"No"},[]),[1000,-2020,8]).session!;
     const corners=pick(first,[1004,-2017,8]).session!;
+    expect(hover(corners,[1004,-2017,10.25])).toBeUndefined();
+    expect(computeInteractivePreview(corners,[1004,-2017,10.25],[]).meshes).toHaveLength(1);
     const r=applyInteractiveTextInput(corners,"2.25",[0,0,0],"Default",[]);
     expect(r.status).toBe("commit");
     expect(r.newMeshes).toHaveLength(1);
