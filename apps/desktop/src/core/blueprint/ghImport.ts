@@ -1,4 +1,5 @@
 import { GH_PANEL_GUID } from "./ghStockPanelArchive";
+import { GH_CIRCLE_PLANE_GUID } from "./ghStockCircle";
 import { GH_ARC_GUID, RAD_TO_ARC_DEG, lowerStockArcs } from "./ghStockArc";
 import { GH_REMAP_GUID, lowerStockScalarRemaps, REMAP_DOMAINS } from "./ghStockScalarRemap";
 import { isStockStreamGuid } from "./ghStockStreamArchive";
@@ -1279,6 +1280,7 @@ function chooseKind(
   if (component === GH_DIVIDE_CURVE_GUID) return { kind: "list.curve_divide", mapped: true };
   if (component === GH_CULL_PATTERN_GUID) return { kind: "list.cull_bool_points", mapped: true };
   if (component === GH_ARC_GUID) return { kind: "curve.arc_plane", mapped: true };
+  if (component === GH_CIRCLE_PLANE_GUID) return { kind: "curve.circle_plane", mapped: true };
   if (component === GH_CONSTRUCT_DOMAIN_GUID) return { kind: "math.construct_domain", mapped: true };
   if (component === GH_DECONSTRUCT_DOMAIN_GUID) return { kind: "math.deconstruct_domain", mapped: true };
   if (component === GH_PANEL_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false };
@@ -2281,7 +2283,7 @@ function stockArcPort(param: GhParamInfo | undefined, index: number | undefined,
     ports[ghIndexedParam(param)??-1]?.[0];
 }
 
-function stockArcPlane(param: GhParamInfo | undefined): PinValue | undefined {
+function stockTypedPlane(param: GhParamInfo | undefined): PinValue | undefined {
   const tree=param&&ghPersistentData(param.element), leaves=tree&&ghFlatLeaves(tree);
   const datum=leaves?.length===1?leaves[0]:undefined;
   if (!datum || ghArchiveLabel(datum)!=="plane" || getAttrCI(datum,["type_code","type"])!=="72") return;
@@ -3369,7 +3371,7 @@ function buildGraphFromRoot(
   let mappedCount = 0;
   let unmappedCount = 0;
   const booleanPanels = new Map<string, { values: boolean[]; consumers: boolean[]; label: string; warning?: number }>();
-  const stockArcInputs = new Map<string, string[]>();
+  const stockPlaneCurveInputs = new Map<string, string[]>();
   const stockRemapWires = new Map<string, readonly string[]>();
   const stockPanelSources = new Map<string, {declared:number; missing:string[]}>();
   const numberLiterals = new Map<string, {
@@ -3633,26 +3635,30 @@ function buildGraphFromRoot(
     const literalDeconstruct = deconstructParam && !domainWires.length && (!deconstructTree || !ghDataHasMultipleValues(deconstructTree))
       ? ghLiteralInterval(paramScalarText(deconstructParam), /[ \t]*,[ \t]*/) : undefined;
     const stockArc = component===GH_ARC_GUID;
-    const arcSlots = ["plane","radius","gh_arc_angle"] as const;
-    const arcPort = (slot:string) => stockArc ? pinListsFor(obj).inputs.find(p=>stockArcPort(p,undefined,"Input")===slot) : undefined;
-    const angleParam=arcPort("gh_arc_angle"), planeParam=arcPort("plane"), radiusParam=arcPort("radius");
-    const arcPlane=stockArcPlane(planeParam), arcAngle=stockRemapLiteral(angleParam,true), arcRadius=stockRemapLiteral(radiusParam,false);
-    const arcRows=(slot:string)=>stockArc ? (incoming.get(obj)??[]).filter(w=>
+    const stockCircle = component===GH_CIRCLE_PLANE_GUID;
+    const planeCurve=stockArc||stockCircle;
+    const slots = stockArc ? ["plane","radius","gh_arc_angle"] : ["plane","radius"];
+    const planeCurvePort = (slot:string) => planeCurve ? pinListsFor(obj).inputs.find(p=>stockArcPort(p,undefined,"Input")===slot) : undefined;
+    const angleParam=stockArc ? planeCurvePort("gh_arc_angle") : undefined;
+    const planeParam=planeCurvePort("plane"), radiusParam=planeCurvePort("radius");
+    const storedPlane=stockTypedPlane(planeParam), arcAngle=stockRemapLiteral(angleParam,true);
+    const storedRadius=stockRemapLiteral(radiusParam,false);
+    const planeCurveRows=(slot:string)=>planeCurve ? (incoming.get(obj)??[]).filter(w=>
       stockArcPort(w.targetParam??paramOwner(w.targetGuid)?.param,w.targetIndex,"Input")===slot) : [];
-    const arcAuthored: string[]=[];
-    const arcBad = stockArc && arcSlots.some(slot=>{
-      const p=arcPort(slot), rows=arcRows(slot);
+    const authoredPlaneCurveInputs: string[]=[];
+    const unknownPlaneCurveInput = planeCurve && slots.some(slot=>{
+      const p=planeCurvePort(slot), rows=planeCurveRows(slot);
       if(!p) return true;
       if(hasGhTreeModifiers(p.items)) return true;
       const expected=parseFirstNumber(itemLookup(p.items).get("sourcecount"))??0;
       if(rows.length||expected) {
-        arcAuthored.push(slot);
+        authoredPlaneCurveInputs.push(slot);
         return !hasOneSource(rows) || expected>new Set(rows.map(sourceIdentity)).size;
       }
-      const value=slot==="plane"?arcPlane:slot==="radius"?arcRadius:arcAngle;
+      const value=slot==="plane"?storedPlane:slot==="radius"?storedRadius:arcAngle;
       return !value&&!!ghPersistentData(p.element);
     });
-    const refusal = arcBad ? "The stock Arc has an unresolved or branched input; no default arc was substituted"
+    const refusal = unknownPlaneCurveInput ? `The stock ${stockArc?"Arc":"Circle"} has an unresolved or branched input; no default curve was substituted`
       : hasRangeDomain && domainWires.length && !liveRange
       ? "The connected Grasshopper Range inputs were kept instead of using the inactive default; the Domain or Steps source is not one supported value"
       : component === GH_CONSTRUCT_DOMAIN_GUID && !domainConstructs.has(obj)
@@ -3700,20 +3706,22 @@ function buildGraphFromRoot(
     if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
     if (!mapped && (component === GH_GRAFT_TREE || component === GH_PATH_MAPPER))
       params.gh_stock_tree_archive = sv(JSON.stringify(obj.element));
-    if (stockArc) {
-      params.gh_stock_arc_original=sv(JSON.stringify(obj.element));
+    if (planeCurve) {
+      params[stockArc?"gh_stock_arc_original":"gh_stock_circle_original"]=sv(JSON.stringify(obj.element));
       if(mapped){
-        const radians=arcAngle?.kind==="Interval"?arcAngle:{kind:"Interval",value:{start:0,end:Math.PI}} as const;
         delete params.plane;
-        if(arcPlane) params.plane=arcPlane;
-        else if(!arcAuthored.includes("plane")) params.plane={kind:"Plane",value:{
+        if(storedPlane) params.plane=storedPlane;
+        else if(!authoredPlaneCurveInputs.includes("plane")) params.plane={kind:"Plane",value:{
           origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}}};
-        params.radius=arcRadius??fv(1);
-        params.gh_arc_radians=radians;
-        params.start_deg=fv(radians.value.start*RAD_TO_ARC_DEG);
-        params.end_deg=fv(radians.value.end*RAD_TO_ARC_DEG);
-        params.gh_stock_arc_mode=sv("literal");
-        stockArcInputs.set(nodeId,arcAuthored);
+        params.radius=storedRadius??fv(1);
+        if(stockArc){
+          const radians=arcAngle?.kind==="Interval"?arcAngle:{kind:"Interval",value:{start:0,end:Math.PI}} as const;
+          params.gh_arc_radians=radians;
+          params.start_deg=fv(radians.value.start*RAD_TO_ARC_DEG);
+          params.end_deg=fv(radians.value.end*RAD_TO_ARC_DEG);
+          params.gh_stock_arc_mode=sv("literal");
+        } else params.gh_stock_circle=bv(true);
+        stockPlaneCurveInputs.set(nodeId,authoredPlaneCurveInputs);
       }
     }
 
@@ -4061,6 +4069,9 @@ function buildGraphFromRoot(
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
       if(kind==="curve.arc_plane"&&sourceObj.componentGuid.toLowerCase()===GH_ARC_GUID)
         return stockArcPort(sourceParam,sourceIndex,"Output");
+      if(kind==="curve.circle_plane"&&sourceObj.componentGuid.toLowerCase()===GH_CIRCLE_PLANE_GUID)
+        return (sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) : sourceIndex??0)===0
+          ? "curve" : undefined;
       const trig = kind === "math.sin_cos" ? GH_TRIG_OUTPUT.get(sourceObj.componentGuid.toLowerCase()) : undefined;
       if (trig) return (sourceParam ? lists?.outputs.indexOf(sourceParam) : sourceIndex ?? 0) === 0 ? trig : undefined;
       if (kind === "list.get_float" && sourceObj.componentGuid.toLowerCase() === GH_LIST_ITEM_GUID) {
@@ -4126,7 +4137,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
-    if(kind==="curve.arc_plane"&&targetComponent===GH_ARC_GUID)
+    if((kind==="curve.arc_plane"&&targetComponent===GH_ARC_GUID)||
+       (kind==="curve.circle_plane"&&targetComponent===GH_CIRCLE_PLANE_GUID))
       return stockArcPort(targetParam,targetIndex,"Input");
     if (kind==="math.remap" && targetComponent===GH_REMAP_GUID)
       return stockRemapPort(targetParam,targetIndex,"Input");
@@ -4644,18 +4656,26 @@ function buildGraphFromRoot(
     warnings.push(`Preserved Remap Numbers '${id}': a live input was unresolved, so its dormant literal was not used.`);
   }
   lowerStockScalarRemaps(nodes,wires,usedNodeIds);
-  const liveArcWires=new Map<string,Wire[]>();
-  for(const w of wires) if(stockArcInputs.has(w.to_node)) {
-    const list=liveArcWires.get(w.to_node)??[]; list.push(w); liveArcWires.set(w.to_node,list);
+  const livePlaneCurveWires=new Map<string,Wire[]>();
+  for(const w of wires) if(stockPlaneCurveInputs.has(w.to_node)) {
+    const list=livePlaneCurveWires.get(w.to_node)??[]; list.push(w); livePlaneCurveWires.set(w.to_node,list);
   }
-  for(const [id,required] of stockArcInputs){
-    const n=nodeById.get(id)!; const inputs=liveArcWires.get(id)??[];
+  for(const [id,required] of stockPlaneCurveInputs){
+    const n=nodeById.get(id)!; const inputs=livePlaneCurveWires.get(id)??[];
     const angle=inputs.find(w=>w.to_pin==="gh_arc_angle");
     const angleType=angle&&specByKind.get(kindByNodeId.get(angle.from_node)??"")?.outputs.find(p=>p.id===angle.from_pin)?.pin_type;
+    const circle=n.kind==="curve.circle_plane";
+    const planeWire=circle&&inputs.find(w=>w.to_pin==="plane");
+    const planeSource=planeWire?kindByNodeId.get(planeWire.from_node):undefined;
+    const exactPlane=planeWire&&specByKind.get(planeSource??"")?.outputs
+      .some(p=>p.id===planeWire.from_pin&&p.pin_type==="Plane");
+    // A generic stock Plane record historically rebuilds its roll from a
+    // normal. It is not an exact source of a Circle's authored X/Y frame.
     if(required.some(port=>inputs.filter(w=>w.to_pin===port).length!==1)||
+       (circle&&planeWire&&(!exactPlane||planeSource==="input.plane"))||
        (angle&&angleType!=="Interval"&&angleType!=="Float"&&angleType!=="Int")){
       n.kind=GH_UNMAPPED_KIND; kindByNodeId.set(id,n.kind); mappedCount--; unmappedCount++;
-      warnings.push(`The stock Arc '${id}' keeps its unresolved live inputs; its inactive default was not used.`);
+      warnings.push(`The stock ${circle?"Circle":"Arc"} '${id}' keeps its unresolved live inputs; its inactive default was not used.`);
     } else if(angle) n.params.gh_stock_arc_mode=sv(angleType==="Interval"?"domain":"scalar");
   }
   lowerStockArcs(nodes,wires,usedNodeIds);

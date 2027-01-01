@@ -1,4 +1,5 @@
 import { readStockPanelArchive, stockPanelXml } from "./ghStockPanelArchive";
+import { GH_CIRCLE_PLANE_GUID, STOCK_CIRCLE_EXPORT, projectStockCircles } from "./ghStockCircle";
 import { GH_ARC_GUID, STOCK_ARC_EXPORT, foldStockArcs } from "./ghStockArc";
 import { GH_REMAP_GUID, STOCK_REMAP_EXPORT, foldStockScalarRemaps } from "./ghStockScalarRemap";
 import { readStockStreamArchive, stockStreamXml } from "./ghStockStreamArchive";
@@ -135,6 +136,10 @@ CURVE_PORTS.set(STOCK_ARC_EXPORT,{
   outputs:[["curve","Arc","A"],["gh_arc_length","Length","L"]],
 });
 
+CURVE_PORTS.set(STOCK_CIRCLE_EXPORT,{
+  inputs:[["plane","Plane","P"],["radius","Radius","R"]], outputs:[["curve","Circle","C"]],
+});
+
 const GH_PIPE = { name: "Pipe", nickname: "Pipe", guid: "c277f778-6fdf-4890-8f78-347efb23c406" };
 const PIPE_PORTS: StockPorts = {
   inputs: [["curve", "Curve", "C"], ["radius", "Radius", "R"], ["caps", "Caps", "E"]],
@@ -233,6 +238,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "curve.polygon": ghComponent("Polygon", "Poly"),
     "curve.arc": ghComponent("Arc", "Arc"),
     [STOCK_ARC_EXPORT]: {name:"Arc",nickname:"Arc",guid:GH_ARC_GUID},
+    [STOCK_CIRCLE_EXPORT]: {name:"Circle",nickname:"Circle",guid:GH_CIRCLE_PLANE_GUID},
     "curve.polyline": ghComponent("PolyLine", "PLine"),
     "solid.box": ghComponent("Box", "Box"),
     "solid.sphere": ghComponent("Sphere", "Sphere"),
@@ -966,7 +972,7 @@ export function exportBlueprintToGhx(
   const title = documentName || "tomo3d_blueprint";
   const literalStepsKinds = new Map<string, "Int" | "Float">();
   const trig = projectStockTrig(graph);
-  const ranges = foldRangeStepsAdapters(foldStockArcs(foldStockScalarRemaps(trig.graph)));
+  const ranges = foldRangeStepsAdapters(projectStockCircles(foldStockArcs(foldStockScalarRemaps(trig.graph))));
   const lofts = lowerStockLofts(lowerLiteralStepRanges(lowerLiteralDomains(ranges.graph), literalStepsKinds));
   graph = lofts.graph;
   const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
