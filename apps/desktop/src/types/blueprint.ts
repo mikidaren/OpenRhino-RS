@@ -222,6 +222,7 @@ export interface EvaluationResult {
     complete:boolean;
     trees?:readonly BlueprintTreeReceipt[];
     physicsReports?:readonly import("./blueprintPhysicsReport").PhysicsSolveReport[];
+    massPropertiesReports?:readonly import("../core/blueprint/massPropertiesReport").MassPropertiesReport[];
     visuals?:readonly Readonly<{entityId:string;node:string;port:string}>[];
   }>;
   meshes: TriMeshData[];

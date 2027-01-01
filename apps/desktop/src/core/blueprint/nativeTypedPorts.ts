@@ -50,7 +50,10 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
   // Native grouped BRep output can feed the native BRep output component;
   // it is not a loose list coercion into arbitrary Geometry or a second panel.
   if(input.nodeKind==="output.nurbs_brep"&&nativeBrepSink(input)&&source.pinType==="BrepList"&&diagrid(source))return true;
-  if(input.pinType==="Geometry"&&input.pinId==="geometry"&&bodyTransformKinds.has(input.nodeKind??"")&&
+  // Match the native quantity bridge only for its known Diagrid BRep members.
+  if(input.nodeKind==="math.brep_mass_props"&&input.pinId==="geometry"&&input.pinType==="Geometry"&&
+      source.pinType==="BrepList"&&diagrid(source))return true;
+  if(input.pinType==="Geometry"&&input.pinId==="geometry"&&(bodyTransformKinds.has(input.nodeKind??"")||input.nodeKind==="math.brep_mass_props")&&
       source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
   // Legacy geometry aliases still work for exact sink and Diagrid source
   // routes. The kernel separately validates each wired lineage.

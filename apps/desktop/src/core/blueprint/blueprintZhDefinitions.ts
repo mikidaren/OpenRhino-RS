@@ -140,7 +140,7 @@ export const EXTRA_DEFINITION_ZH: Readonly<Record<string, string>> = {
   "curve.srf_srf_intersect": "求两个曲面的相交曲线。",
   "solid.unroll_srf": "将曲面展开为平面几何。",
   "curve.nurbs_contour": "在曲面上提取等距截线。",
-  "math.brep_mass_props": "计算面积、体积、质心与质量。",
+  "math.brep_mass_props": "只读原生 B-Rep 算量：表面积（m²）、体积（m³）、世界坐标质心（m）及质量（kg）。密度只影响质量；明确保留认证区间和不可用状态。",
   "solid.brep_split_plane": "用平面截取前后两部分。",
   "math.srf_curvature": "采样曲面法向与主曲率。",
   "curve.voronoi_2d": "在矩形界内构造二维 Voronoi 分区。",
