@@ -6,9 +6,12 @@ fn pin(kind:&str, value:Value)->Value {json!({"kind":kind,"value":value})}
 fn node(id:&str,kind:&str,params:Value)->Value{json!({"id":id,"kind":kind,"position":[0.,0.],"params":params})}
 fn wire(from:&str,port:&str,to:&str,input:&str)->Value{json!({"id":format!("{from}:{port}:{to}:{input}"),"from_node":from,"from_pin":port,"to_node":to,"to_pin":input})}
 fn run(nodes:Vec<Value>,wires:Vec<Value>)->(std::path::PathBuf,std::process::Output) {
+    run_graph(json!({"version":"1.0","name":"Native proof","description":"","nodes":nodes,"wires":wires}))
+}
+
+fn run_graph(graph:Value)->(std::path::PathBuf,std::process::Output) {
     let dir=std::env::temp_dir().join(format!("tomo-blueprint-bake-{}",uuid::Uuid::new_v4()));
     fs::create_dir(&dir).unwrap();
-    let graph=json!({"version":"1.0","name":"Native proof","description":"","nodes":nodes,"wires":wires});
     fs::write(dir.join("source.json"),serde_json::to_vec(&graph).unwrap()).unwrap();
     let output=Command::new(env!("CARGO_BIN_EXE_tomo3d")).current_dir(&dir)
         .args(["kernel","bake-blueprint","source.json","--checkpoint-out","native.json","--project-out","native.tomo3d.json"]).output().unwrap();
@@ -71,5 +74,39 @@ fn native_diagrid_publishes_true_closed_frames_and_curved_trimmed_panes() {
     let g=session.document_graph().unwrap();
     assert_eq!(g.layers.len(),2);
     assert!((g.materials[1].transparency-0.6).abs()<1e-12);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn orbp_room_comments_remain_editable_project_metadata() {
+    let mut box_node = node("box", "solid.box", json!({}));
+    box_node["preview"] = json!(false);
+    let output = node("out", "output.viewport", json!({}));
+    let edge = wire("box", "geometry", "out", "geometry");
+    let first = json!({"id":"room-band","label":"看台后房间｜卫生间、餐饮与环廊",
+        "nodeIds":["box","out"],"x":-12.5,"y":20,"width":580,"height":260,"color":"#27685c"});
+    let mut authored_first = first.clone();
+    authored_first["unknownAuthorHint"] = json!("not an editable group field");
+    let (dir, result) = run_graph(json!({"version":"1.0","name":"Concept rooms","description":"",
+        "nodes":[box_node,output],"wires":[edge],
+        "commentGroups":[authored_first,null,{"id":"  ","label":8,"nodeIds":["out",false],"width":0}]}));
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let raw = fs::read_to_string(dir.join("native.json")).unwrap();
+    let project:Value = serde_json::from_slice(&fs::read(dir.join("native.tomo3d.json")).unwrap()).unwrap();
+    assert_eq!(project["kernelCheckpoint"], raw);
+    let metadata = &project["projectMetadata"];
+    assert_eq!(metadata["commentGroups"], json!([first,{"id":"group_3","label":"",
+        "nodeIds":["out"],"x":0,"y":0,"width":0,"height":0,"color":"#888888"}]));
+    assert!(metadata["blueprint"].get("commentGroups").is_none());
+    assert_eq!(metadata["blueprint"]["nodes"][0]["preview"], false);
+    assert_eq!(metadata["blueprint"]["wires"][0], edge);
+    let mut session = KernelSessionV2::import_checkpoint_json("cold-orbp-room", project["kernelCheckpoint"].as_str().unwrap()).unwrap();
+    assert_eq!(session.entities().count(), 1);
+    assert_eq!(session.revision(), 1);
+    assert_eq!(session.history_depths(), (1,0));
+    session.execute(KernelCommandV2::Undo{}).unwrap();
+    assert_eq!(session.entities().count(),0);
+    session.execute(KernelCommandV2::Redo{}).unwrap();
+    assert_eq!(session.entities().count(),1);
     fs::remove_dir_all(dir).unwrap();
 }
