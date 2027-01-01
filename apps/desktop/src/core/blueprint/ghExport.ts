@@ -1,3 +1,4 @@
+import { foldStockRotate3D, readStockRotate3DArchive, stockRotate3DXml, rotate3dEdits, rotate3dWireState, STOCK_ROTATE3D_EXPORT } from "./ghStockRotate3DArchive";
 import { readStockDeconstructPoint, stockDeconstructPointXml, deconstructPointSourceState } from "./ghStockDeconstructPoint";
 import { readStockPointArchive, stockPointArchiveXml, stockPointCoordinate, stockPointSourceState } from "./ghStockPointArchive";
 import { stockNegativeExport, stockNegativeXml } from "./ghStockNegative";
@@ -940,11 +941,17 @@ function buildNodeChunk(
     }
     stock.outputs.forEach((port, i) => chunks.push(buildStockPort(node, "output", port, i, [])));
   }
-  else outgoing.forEach((wire, wireIndex) => {
-    chunks.push(
-      `<chunk name="param_output" index="${wireIndex}"><items count="2">${guidItem("InstanceGuid", paramGuid(wire.id, "out"))}${stringItem("Name", wire.from_pin)}</items></chunk>`,
-    );
-  });
+  else {
+    const emitted=new Set<string>();
+    for (const wire of outgoing) {
+      const address=sourceGuid(wire);
+      if(emitted.has(address))continue;
+      chunks.push(
+        `<chunk name="param_output" index="${emitted.size}"><items count="2">${guidItem("InstanceGuid", address)}${stringItem("Name", wire.from_pin)}</items></chunk>`,
+      );
+      emitted.add(address);
+    }
+  }
   if (!stock && !slider && !listItem) incoming.forEach((wire, wireIndex) => {
     chunks.push(
       `<chunk name="param_input" index="${wireIndex}"><items count="3">${guidItem("InstanceGuid", paramGuid(wire.id, "in"))}${stringItem("Name", wire.to_pin)}${guidItem("Source", sourceGuid(wire))}</items></chunk>`,
@@ -976,7 +983,7 @@ export function exportBlueprintToGhx(
   const documentName = options.title || graph.name;
   const title = documentName || "tomo3d_blueprint";
   const literalStepsKinds = new Map<string, "Int" | "Float">();
-  const trig = projectStockTrig(graph);
+  const trig = projectStockTrig(foldStockRotate3D(graph));
   const ranges = foldRangeStepsAdapters(projectStockCircles(foldStockArcs(foldStockScalarRemaps(trig.graph))));
   const lofts = lowerStockLofts(lowerLiteralStepRanges(lowerLiteralDomains(ranges.graph), literalStepsKinds));
   graph = lofts.graph;
@@ -1036,6 +1043,18 @@ export function exportBlueprintToGhx(
   }));
   const deconstructGuid = (id:string, pin:string, direction:"in"|"out") =>
     deterministicGuid(`stock-deconstruct-point:${id}:${direction}:${pin}`);
+  const rotateInputs=new Map<string,Wire[]>();
+  for(const w of graph.wires) if(nodeById.get(w.to_node)?.params.gh_stock_rotate3d_original){
+    const list=rotateInputs.get(w.to_node)??[];list.push(w);rotateInputs.set(w.to_node,list);
+  }
+  const rotations=new Map(graph.nodes.filter(n=>n.kind==="gh.unmapped"||n.kind===STOCK_ROTATE3D_EXPORT)
+    .map(n=>[n.id,readStockRotate3DArchive(n.params.gh_stock_rotate3d_original)]));
+  // Two Rotate 3D consumers can share one output of a still-opaque
+  // producer (Tower's Remap and Box Properties). The generic writer
+  // must not turn their one socket into independently named outputs.
+  const rotateOpaqueSockets=new Set(graph.wires.filter(w=>rotations.get(w.to_node)&&kinds.get(w.from_node)==="gh.unmapped")
+    .map(w=>`${w.from_node}\0${w.from_pin}`));
+  const rotateGuid=(id:string,pin:string,dir:"in"|"out")=>deterministicGuid(`stock-rotate3d:${id}:${dir}:${pin}`);
   const negativeInputs = new Map<string, Wire[]>(), negativeOutputs = new Map<string, Wire[]>();
   for (const wire of graph.wires) {
     const source = nodeById.get(wire.from_node), target = nodeById.get(wire.to_node);
@@ -1053,6 +1072,7 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
+    if (rotations.get(wire.from_node)) return rotateGuid(wire.from_node,wire.from_pin,"out");
     if (deconstructs.has(wire.from_node)) return deconstructGuid(wire.from_node,wire.from_pin,"out");
     if (stockPoints.has(wire.from_node) && wire.from_pin === "vec") return deterministicGuid(`node:${wire.from_node}`);
     if (negatives.get(wire.from_node)) return negativeGuid(wire.from_node, wire.from_pin, true);
@@ -1074,9 +1094,25 @@ export function exportBlueprintToGhx(
       : point ? point.unresolved ? undefined : POINT_PORTS : stockPortsFor(kind);
     if (ports?.outputs.some(port => port[0] === wire.from_pin))
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
-    return paramGuid(wire.id, "out");
+    const opaqueSocket=`${wire.from_node}\0${wire.from_pin}`;
+    return rotateOpaqueSockets.has(opaqueSocket)
+      ? deterministicGuid(`rotate3d-shared-existing-source:${opaqueSocket}`) : paramGuid(wire.id,"out");
   };
   const nodeChunks = graph.nodes.map((node, index) => {
+    const rotation=rotations.get(node.id);
+    if(rotation){
+      const inputs=rotateInputs.get(node.id)??[];
+      const missing=new Set<string>(), raw=node.params.gh_stock_rotate3d_missing;
+      if(raw?.kind==="String")try{
+        const saved:unknown=JSON.parse(raw.value);
+        if(saved&&typeof saved==="object")for(const [pin,state] of Object.entries(saved)){
+          if(state===rotate3dWireState(inputs.filter(w=>w.to_pin===pin)))missing.add(pin);
+        }
+      }catch{/* An invalid archive receipt does not author an edge. */}
+      return stockRotate3DXml(rotation,index,deterministicGuid(`node:${node.id}`),node.position,
+        (pin,dir)=>rotateGuid(node.id,pin,dir),pin=>inputs.filter(w=>w.to_pin===pin).map(sourceGuid),missing,
+        node.kind===STOCK_ROTATE3D_EXPORT?rotate3dEdits(node):undefined);
+    }
     const deconstruct = deconstructs.get(node.id);
     if (deconstruct) {
       const missing = node.params.gh_stock_deconstruct_point_missing;
