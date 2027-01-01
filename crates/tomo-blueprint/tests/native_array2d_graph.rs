@@ -1,4 +1,4 @@
-use tomo_blueprint::{evaluator::brep_v2_bridge::{evaluate_exact_bake_pins,evaluate_exact_preview_batch,ExactBakePin,ExactOutputPin}, BlueprintGraph,NodeInstance,PinValue,Wire};
+use tomo_blueprint::{evaluator::brep_v2_bridge::{evaluate_exact_bake_pins,evaluate_exact_preview_batch,ExactDocumentEvaluator,ExactBakePin,ExactOutputPin}, BlueprintGraph,NodeInstance,PinValue,Wire};
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{command::{EntityIdV2,KernelCommandV2},measure::measure,session::KernelSessionV2,BodyId};
 
@@ -67,4 +67,38 @@ fn native_array2d_list_can_feed_a_matched_move_without_flattening(){
  let p=evaluate_exact_preview_batch(&g,&[pin("move","geometry","moved")]).unwrap();
  assert!(p.diagnostics.is_empty(),"{:?}",p.diagnostics);assert_eq!(p.bodies.len(),2);
  for (i,b) in p.bodies.iter().enumerate(){assert!(measure(b).unwrap().centroid.distance(Vec3::new(0.15+4.*i as f64,3.23,0.75))<1e-8);}
+}
+
+#[test]
+fn viewport_list_sink_preserves_all_native_members_and_authored_metadata_after_parameter_edits(){
+ let mut g=graph(6,4,Vec3::new(4.,3.,0.),false);
+ g.nodes.push(n("view","output.viewport",&[("name",PinValue::String("Array members".into())),("layer",PinValue::String("Structure".into()))]));
+ g.nodes.push(n("move","transform.move",&[("offset",PinValue::Vec3(Vec3::new(0.,0.,8.)))]));
+ g.nodes.push(n("upper","output.viewport",&[("layer",PinValue::String("Upper".into()))]));
+ g.wires.extend([w("array","list","view","geometry"),w("array","list","move","geometry"),w("move","geometry","upper","geometry")]);
+ for (nx,ny,merge) in [(6,4,false),(8,6,false),(6,4,true)]{
+  g.nodes[1].params.insert("count_x".into(),PinValue::Int(nx));
+  g.nodes[1].params.insert("count_y".into(),PinValue::Int(ny));
+  g.nodes[1].params.insert("merge".into(),PinValue::Bool(merge));
+  let reader=ExactDocumentEvaluator::new(&g).unwrap();
+  let base=reader.evaluate("view","native").unwrap();
+  let upper=reader.evaluate("upper","upper").unwrap();
+  assert_eq!((base.source_node.as_str(),base.source_port.as_str(),base.name.as_str(),base.layer.as_str()),("array","list","Array members","Structure"));
+  assert_eq!(upper.layer,"Upper");
+  let count=(nx*ny) as usize;
+  assert_eq!(base.bodies.len(),count);assert_eq!(upper.bodies.len(),count);
+  let preview=evaluate_exact_preview_batch(&g,&[pin("array","list","preview")]).unwrap();
+  assert!(preview.diagnostics.is_empty(),"{:?}",preview.diagnostics);
+  assert_eq!(preview.groups[0].members.len(),count);
+  let ids:Vec<_>=(0..count).map(|i|BodyId(format!("native:{i}"))).collect();
+  let pins:Vec<_>=ids.iter().enumerate().map(|(i,id)|ExactBakePin{node:"array",port:"list",body:id,item:Some(i)}).collect();
+  assert_eq!(evaluate_exact_bake_pins(&g,&pins).unwrap(),base.bodies);
+  for (i,(member,mut view)) in base.bodies.iter().zip(preview.bodies).enumerate(){
+   view.id=member.id.clone();assert_eq!(&view,member);
+   assert!(measure(&upper.bodies[i]).unwrap().centroid.distance(measure(member).unwrap().centroid+Vec3::new(0.,0.,8.))<1e-8);
+  }
+ }
+ // An empty authored array is not replaced by a scalar or fabricated copy.
+ g.nodes[1].params.insert("count_x".into(),PinValue::Int(0));
+ assert!(ExactDocumentEvaluator::new(&g).unwrap().evaluate("view","empty").is_err());
 }
