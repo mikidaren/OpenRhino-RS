@@ -3,6 +3,7 @@ import {mountExactControlGripsV2,type ExactControlGripPortV2} from "./exactContr
 import {ExactSurfaceAnalysisV2} from "./exactSurfaceAnalysisV2";
 import {indexedCurveCandidates,registerCurvePickIndex} from "./curvePickSpatialIndex";
 import {ExactCadBodyPickIndex} from "./exactCadBodyPickIndex";
+import {mountNativeTrianglePickV2} from "./nativeTrianglePickV2";
 import {ExactCadBodyBatch} from "./exactCadBodyBatch";
 import {renderNativeLodV2,type NativeLodViewV2,type NativeLodPairV2} from "./nativeDisplayLodV2";
 import {ExactCadCurveBatch} from "./exactCadCurveBatch";
@@ -344,7 +345,7 @@ export class KernelReadDisplay {
         }else{
           const item=buildKernelViewportResidentV2(cache,surface,wire);
           if(!item)continue;
-          row={version:2,...item};this.group.add(item.root);
+          row={version:2,...item};mountNativeTrianglePickV2(item.surface);this.group.add(item.root);
         }
         row.surface.geometry.clearGroups();
         const tint=this.#decoration?.surface(id);
