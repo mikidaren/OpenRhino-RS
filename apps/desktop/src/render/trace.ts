@@ -6,6 +6,7 @@ import { inkedPng, type EdgeInput } from "./edgeOverlay";
 export type TraceInput = EdgeInput & {
   url: string;
   grading: Float32Array;
+  shadowsEnabled?:boolean;
   fixtures: Float32Array;
   vertices: Float32Array;
   tiles: Float32Array;
@@ -179,6 +180,7 @@ export async function tracePng(
                   params: frame.params,
                   fixtures: input.fixtures,
                   grading: input.grading,
+                  shadowsEnabled:input.shadowsEnabled,
                   sky: cache?.skyByWorker.get(worker) === input.sky ? new Uint8Array() : input.sky,
                   stride: input.stride,
                 }

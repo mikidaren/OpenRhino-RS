@@ -24,6 +24,8 @@ pub struct Renderer {
     light_matrix: Option<[f32; 16]>,
     shadow: TextureView,
     shadow_size: u32,
+    shadows_enabled: bool,
+    sky_texture: Option<Texture>,
     environment_views: Option<(TextureView, TextureView)>,
     z: TextureView,
     sky: RenderPipeline,
@@ -301,6 +303,8 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         images: vec![],
         shadow,
         shadow_size,
+        shadows_enabled: true,
+        sky_texture: None,
         environment_views: None,
         z,
         sky,
@@ -351,27 +355,8 @@ impl Renderer {
 
     pub fn environment(&mut self, width: u32, height: u32, pixels: &[u8], atlas: &[u8], asset_base: u32) {
         self.queue.write_buffer(&self.frame, 276, bytemuck::bytes_of(&(asset_base as f32)));
-        let sky = super::skylight(width as usize, height as usize, pixels);
-        self.queue
-            .write_buffer(&self.frame, 240, bytemuck::cast_slice(&sky));
+        self.upload_sky(width, height, pixels);
         let d = &self.device;
-        let env = texture(
-            d,
-            width,
-            height,
-            TextureFormat::Rgba8Unorm,
-            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        );
-        self.queue.write_texture(
-            env.as_image_copy(),
-            pixels,
-            TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: None,
-            },
-            env.size(),
-        );
         let (side, layers, bytes) = if atlas.is_empty() {
             (1, 1, &[255u8; 4][..])
         } else {
@@ -405,11 +390,58 @@ impl Renderer {
             dimension: Some(TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let image = env.create_view(&Default::default());
+        let image = self.sky_texture.as_ref().unwrap().create_view(&Default::default());
         self.environment_views = Some((image, swatches));
         self.light_matrix = None;
         self.bind_environment();
     }
+    /// Update only the equirectangular sky and its integrated irradiance.
+    /// Same-size animation frames reuse the GPU texture and bind groups;
+    /// resizing replaces only the sky view, never finishes or shadow depth.
+    pub fn sky_environment(&mut self, width: u32, height: u32, pixels: &[u8]) -> Result<(), JsValue> {
+        let limit = self.device.limits().max_texture_dimension_2d;
+        if width == 0 || height == 0 || width > limit || height > limit
+            || (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)) != Some(pixels.len())
+        {
+            return Err(JsValue::from_str("Invalid sky texture dimensions"));
+        }
+        if self.upload_sky(width, height, pixels) {
+            let (image, _) = self.environment_views.as_mut().expect("initial environment");
+            *image = self.sky_texture.as_ref().unwrap().create_view(&Default::default());
+            self.bind_environment();
+        }
+        Ok(())
+    }
+
+    fn upload_sky(&mut self, width: u32, height: u32, pixels: &[u8]) -> bool {
+        let sky = super::skylight(width as usize, height as usize, pixels);
+        self.queue.write_buffer(&self.frame, 240, bytemuck::cast_slice(&sky));
+        let resized = self.sky_texture.as_ref().is_none_or(|t| t.width() != width || t.height() != height);
+        if resized {
+            self.sky_texture = Some(texture(
+                &self.device, width, height, TextureFormat::Rgba8Unorm,
+                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            ));
+        }
+        let sky = self.sky_texture.as_ref().unwrap();
+        self.queue.write_texture(
+            sky.as_image_copy(), pixels,
+            TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
+            sky.size(),
+        );
+        resized
+    }
+
+    /// Solar shadow visibility only; direct sunlight is still evaluated.
+    pub fn set_shadows_enabled(&mut self, enabled: bool) {
+        if self.shadows_enabled != enabled {
+            self.shadows_enabled = enabled;
+            // Zero is the legacy/default enabled state. This fourth presentation
+            // component is outside the camera parameter prefix written by draw.
+            self.queue.write_buffer(&self.frame, 284, bytemuck::bytes_of(&(u32::from(!enabled) as f32)));
+        }
+    }
+
     // Only a depth map changes across shadow quality tiers. Keep real
     // environment and finishes texture views resident; no atlas re-upload.
     pub fn set_shadow_resolution(&mut self, requested: u32) -> u32 {
@@ -625,7 +657,7 @@ impl Renderer {
         // Camera changes do not invalidate light-space depth.
         let light: [f32; 16] = params[32..48].try_into().unwrap();
         let proxy = moving && self.draws.as_ref().is_some_and(|d| d.has_proxy);
-        if self.light_matrix != Some(light) || self.proxy != proxy {
+        if self.shadows_enabled && (self.light_matrix != Some(light) || self.proxy != proxy) {
             self.proxy = proxy;
             self.light_matrix = Some(light);
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {

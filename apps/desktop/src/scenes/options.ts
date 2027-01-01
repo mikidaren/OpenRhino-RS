@@ -13,7 +13,7 @@ export type DesignOption = {
   atmosphere: Atmosphere;
   sky: NonNullable<SceneData["sky"]>;
   lights: NonNullable<SceneData["lights"]>;
-  exposure: { ev: number; altitude: number; azimuth: number };
+  exposure: { ev: number; altitude: number; azimuth: number; shadowsEnabled?:boolean };
   bindings: Record<string, Binding>;
   layers: Record<string, Pick<Graph["layers"][number], "material" | "color">>;
   materials: Graph["materials"];

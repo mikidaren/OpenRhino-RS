@@ -285,11 +285,14 @@ fn illuminate(v:Vertex,front:bool)->vec4f {
     let h=normalize(l+view);
     let nv=clamp(dot(n,view),0.001,1.0);
     let nl=max(dot(n,l),0.0);
-    let uv=scene.light*vec4f(v.pos,1.0);
-    let st=uv.xy*vec2f(0.5,-0.5)+0.5;
-    let biasDepth=uv.z-0.00015;
-    let d=0.65/f32(textureDimensions(shadow).x);
-    let visibility=0.25*(textureSampleCompareLevel(shadow,pcf,st+vec2f(d,d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st+vec2f(-d,d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st+vec2f(d,-d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st-vec2f(d,d),biasDepth));
+    var visibility=1.0;
+    if scene.presentation.w<0.5 {
+        let uv=scene.light*vec4f(v.pos,1.0);
+        let st=uv.xy*vec2f(0.5,-0.5)+0.5;
+        let biasDepth=uv.z-0.00015;
+        let d=0.65/f32(textureDimensions(shadow).x);
+        visibility=0.25*(textureSampleCompareLevel(shadow,pcf,st+vec2f(d,d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st+vec2f(-d,d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st+vec2f(d,-d),biasDepth)+textureSampleCompareLevel(shadow,pcf,st-vec2f(d,d),biasDepth));
+    }
     let daylight=smoothstep(0.06,0.67,l.z);
     let sunlight=air.balanceSun.w*mix(vec3f(1.48,0.73,0.34),vec3f(1.32,1.25,1.16),daylight);
     let direct=sunlight*nl*visibility;

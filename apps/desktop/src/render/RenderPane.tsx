@@ -15,13 +15,13 @@ import {fullMeshes,type Context} from "../tomoAsset/workspace";
 import { sceneAtmosphere } from "./sequence";
 import { SolarPanel } from "./SolarPanel";
 import {EmbeddedWeatherControls} from "./WeatherPanel";
-import { solarAngles } from "./solar";
+import { resolveRenderEnvironment, savedViewUsesCapturedSun, type RenderSun, type ViewportSun } from "./environmentSync";
 import { Batch } from "./Batch";
 import { liveDetailMaps } from "../materials/liveDetail";
 import { finishAtlas } from "../materials/mapping";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { RenderSky } from "./RenderSky";
-import { useHdri, setHdri } from "../viewport/hdri";
+import { useHdri, setHdri, currentEnvironment } from "../viewport/hdri";
 import { readFinish, type useNativeMaterials } from "../app/nativeMaterials";
 import {SafeFrame,Output} from "./Output";
 import {aspectOf} from "./frame";
@@ -41,12 +41,13 @@ type Props = Source & {
   scenes: Scenes;
   zh: boolean;
   split: boolean;
+  viewportSun: ViewportSun;
   camera: MutableRefObject<CameraSource | null>;
   api: ReturnType<typeof useNativeMaterials>;
   layout: (mode: "split" | "viewport", render: boolean) => void;
   menuCommand?: { id: number; kind: RenderMenuCommandKind };
 };
-const defaults = { mm: 35, ev: -0.5, altitude: 37, azimuth: -128, vertical: false, aperture: 0, focus: 10 };
+const defaults = { mm: 35, ev: -0.5, altitude: 37, azimuth: -128, vertical: false, aperture: 0, focus: 10, shadowsEnabled: true };
 // Warm the module without opening a surface or starting any render loop.
 export const warmRenderModule = () => prepareRenderer();
 export default function RenderPane({
@@ -54,6 +55,7 @@ export default function RenderPane({
   sceneVisibility,
   zh,
   split,
+  viewportSun,
   camera,
   layout,
   view,
@@ -104,13 +106,22 @@ export default function RenderPane({
   const metres = view ? 1 : (assetContext?.unit ?? 1);
   const { solar, setSolar } = scenes;
   const [params, set] = useState(defaults);
+  // Recalled shots are explicit frozen angles, not edits to the user's independent manual or physical site preferences.
+  const [capturedSun,setCapturedSun]=useState<RenderSun>();
   const [width, size] = useState(1920);
   const down = useRef([0, 0]);
-  const { sky, map, visible } = useHdri(true);
+
   const { views, render, lights } = scenes;
   const options = scenes.options.state;
   const left = options.items.find(o => o.name === options.left);
   const right = options.items.find(o => o.name === options.right);
+  const linked=split&&sync;
+  // A saved design can override materials/exposure, but linked environmental
+  // direction, shadow switch and live sky always follow the modeling viewport.
+  const savedSky=linked?undefined:left;
+  const { sky, map, visible,weatherStatus } = useHdri(!savedSky);
+  const effectiveSun=resolveRenderEnvironment(linked,viewportSun,capturedSun??params,capturedSun?undefined:solar,left?.exposure);
+  const effectiveSky=savedSky?.sky??{sky,visible};
   const fixtures = useLightEditor({ zh, lights: lights ?? [], setLights: scenes.setLights,
     documentId: view?.documentId, active: panel === "light" });
   useEffect(() => { if (fixtures.picking) walking(false); }, [fixtures.picking]);
@@ -183,14 +194,14 @@ export default function RenderPane({
     show((old) => (old === "material" ? null : old));
   }, [view]);
   useEffect(() => {
-    if (studio && left) return optionSky(studio,left,fail);
-    studio?.sky(map);
-  }, [studio,map,left]);
+    if(studio&&savedSky)return optionSky(studio,savedSky,fail);
+  }, [studio,savedSky]);
+  useEffect(()=>{if(!savedSky&&(map||(!sky&&!weatherStatus)))studio?.sky(map);},[studio,map,savedSky,sky,!!weatherStatus]);
   useEffect(() => {
     if (!studio) return;
-    Object.assign(studio, params, solar && solarAngles(solar), left?.exposure, { sync: split && sync, visible:left?.sky.visible ?? visible, dirty: true });
+    Object.assign(studio, {...params,...left?.exposure,...effectiveSun,sync:linked,visible:effectiveSky.visible,dirty:true});
     studio.setAtmosphere(left?.atmosphere ?? atmosphere, metres);
-  }, [studio, params, visible, split, sync, solar, atmosphere, metres, left]);
+  }, [studio, params, effectiveSky.visible, linked, effectiveSun.altitude,effectiveSun.azimuth,effectiveSun.shadowsEnabled, atmosphere, metres, left]);
   const [format,frame]=useState("");
   useEffect(() => {
     if (studio) studio.frameRatio = aspectOf(format);
@@ -212,7 +223,8 @@ export default function RenderPane({
         return {
           position,
           target,
-          render: { ...settings, altitude: params.altitude, azimuth: params.azimuth, sky, visible },
+          render: { ...settings, sky:effectiveSky.sky, visible:effectiveSky.visible, sunSource:linked?"viewport":savedSky?"option":solar&&!capturedSun?"physical":"manual" },
+          environment: savedSky?.sky??currentEnvironment(),
           quality: trace,
           atmosphere,
           canvas: canvas.current!,
@@ -232,7 +244,11 @@ export default function RenderPane({
         grade(sceneAtmosphere(v, atmosphere));
         if (enabled(v, "quality") && v.scene?.quality !== undefined) setTrace(v.scene.quality);
         if (r && enabled(v, "render")) Object.assign(next, { ev: r.ev, focus: r.focus, aperture: r.aperture });
-        if (r && enabled(v, "sun")) Object.assign(next, { altitude: r.altitude, azimuth: r.azimuth });
+        if (r && enabled(v, "sun")&&!linked) {
+          const saved={altitude:r.altitude,azimuth:r.azimuth,shadowsEnabled:r.shadowsEnabled??true};
+          if(savedViewUsesCapturedSun(r))setCapturedSun(saved);
+          else {setCapturedSun(undefined);Object.assign(next,saved);}
+        }
         if (enabled(v, "camera")) {
           walking(false);
           if (r) Object.assign(next, { mm: r.mm, vertical: r.vertical });
@@ -245,7 +261,7 @@ export default function RenderPane({
     return () => {
       render.current = null;
     };
-  }, [studio, firstFrame, materialsReady, render, atmosphere, params, sync, split, sky, visible, trace]);
+  }, [studio, firstFrame, materialsReady, render, atmosphere, params, sync, split, effectiveSky.sky,effectiveSky.visible,savedSky,capturedSun,solar, trace]);
   const [percent, progress] = useState<number | null>(null);
   const [history, record] = useState<StillRecord[]>([]);
   const [compare, comparing] = useState(false);
@@ -516,16 +532,17 @@ export default function RenderPane({
                   value={atmosphere.highlights ?? 0} change={highlights => grade(old => ({...old, highlights}))}/>
                 <RenderNumber label={t("饰面微倒角 mm","Edge bevel mm")} zh={zh} min={0} max={10} initial={0} step={0.5}
                   value={atmosphere.edgeBevelMm ?? 0} change={edgeBevelMm => grade(old => ({...old, edgeBevelMm}))}/>
-                <SolarPanel zh={zh} value={solar} change={setSolar} />
-                <EmbeddedWeatherControls zh={zh}/>
-                {!solar && <>
+                {linked ? <p role="status">{t("正在同步建模视口太阳与阴影；关闭同步后可单独设置。","Sun and shadows follow the modeling viewport. Disable Sync for independent settings.")} ({effectiveSun.altitude.toFixed(1)}°, {effectiveSun.azimuth.toFixed(1)}°)</p> : capturedSun?<><p>{t("已恢复保存视图的太阳位置。","Saved view sun restored.")} ({effectiveSun.altitude.toFixed(1)}°, {effectiveSun.azimuth.toFixed(1)}°)</p><button onClick={()=>setCapturedSun(undefined)}>{t("返回独立太阳设置","Return to independent sun settings")}</button></>:<SolarPanel zh={zh} value={solar} change={setSolar} />}
+                {!savedSky&&<EmbeddedWeatherControls zh={zh}/>}
+                {!linked&&!capturedSun&&!solar && <>
                   {slider(t("高度角 °", "Altitude °"), "altitude", 3, 87)}
                   {slider(t("方位角 °", "Azimuth °"), "azimuth", -180, 180)}
                 </>}
-                <RenderSky zh={zh} sky={sky} visible={visible} />
+                {!linked&&!capturedSun&&<label><input type="checkbox" checked={params.shadowsEnabled} onChange={e=>set(old=>({...old,shadowsEnabled:e.target.checked}))}/>{t("太阳阴影","Solar shadows")}</label>}
+                {savedSky?<p>{t("当前设计方案使用已保存的天空；开启同步可使用实时天空。","This design uses its saved sky. Enable Sync for the live sky.")}</p>:<RenderSky zh={zh} sky={sky} visible={visible} />}
                 <AtmospherePanel zh={zh} value={atmosphere} edit={grade}
                   apply={({sky, atmosphere, ...sun}) => {
-                    set(old => ({...old, ...sun}));
+                    set(old => linked||capturedSun?({...old,ev:sun.ev}):({...old,...sun}));
                     grade(atmosphere);
                     setHdri({sky, visible});
                   }}
@@ -600,8 +617,8 @@ export default function RenderPane({
               </>
             )}
             {studio && firstFrame && materialsReady && panel==="camera" && <OptionControls zh={zh} studio={studio} source={{view,meshes,hidden}}
-              assets={assetContext} options={scenes.options} lights={lights} atmosphere={atmosphere}/>}
-            {studio && firstFrame && materialsReady && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch designs={options.items} active={left} body={hit?.bodyId} solar={solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
+              assets={assetContext} options={scenes.options} lights={lights} atmosphere={atmosphere} savedSky={savedSky?.sky}/>}
+            {studio && firstFrame && materialsReady && <div style={{ display: panel === "camera" ? "contents" : "none" }}><Batch designs={options.items} active={left} body={hit?.bodyId} solar={linked||capturedSun?undefined:solar} transparent={transparent} atmosphere={atmosphere} lights={lights} spp={spp} denoise={denoise} views={views} zh={zh} studio={studio} trace={trace} width={width} assets={assetContext} source={{view,meshes,hidden,sceneVisibility}} report={api.report} /></div>}
             {panel === "camera" && (
               <>
                 {views.map((v, i) => (

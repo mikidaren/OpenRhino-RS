@@ -22,6 +22,7 @@ export function OptionControls({
   source,
   atmosphere,
   lights,
+  savedSky,
 }: {
   zh: boolean;
   options: Scenes["options"];
@@ -30,6 +31,7 @@ export function OptionControls({
   source: Source;
   atmosphere: Atmosphere;
   lights: Scenes["lights"];
+  savedSky?:DesignOption["sky"];
 }) {
   const { state, change, undo, visibility } = options;
   const { left, right, items } = state;
@@ -37,7 +39,7 @@ export function OptionControls({
   const [name, setName] = useState("");
   const defaultName = t("方案 ", "Option ") + String.fromCharCode(65 + items.length);
   function save() {
-    const { ev, altitude, azimuth } = studio.shot();
+    const { ev, altitude, azimuth, shadowsEnabled } = studio.shot();
     change(
       saveOption(
         state,
@@ -45,9 +47,9 @@ export function OptionControls({
           name: name.trim() || defaultName,
           atmosphere,
           lights: lights ?? [],
-          sky: currentEnvironment(),
+          sky: savedSky??currentEnvironment(),
           visibility: visibility(),
-          exposure: { ev, altitude, azimuth },
+          exposure: { ev, altitude, azimuth,shadowsEnabled },
         }),
       ),
     );
@@ -111,7 +113,7 @@ export function optionAssets(assets: Context, option: DesignOption) {
 
 export function optionSky(studio: Studio, option: DesignOption, fail: (msg: string) => void) {
   let active = true;
-  studio.sky();
+  // Retain the prior valid sky while the saved environment is loading.
   void loadEnvironmentMap(option.sky).then(map=>{
     if(active)studio.sky(map);map?.dispose();
   }).catch(error=>{if(active)fail(String(error));});

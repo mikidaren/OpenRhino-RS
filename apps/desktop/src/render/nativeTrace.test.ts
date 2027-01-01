@@ -80,3 +80,10 @@ it("aborting a pending frame closes the session without restarting on the web", 
   await expect(session.run(input, pass, cancel.signal, vi.fn())).rejects.toMatchObject({ name: "AbortError" });
   expect(host.invoke.mock.calls.slice(-1)[0]?.[0]).toBe("render_trace_close");
 });
+
+it("carries solar shadow disable in the backward-compatible TR01 flag for full and reused beauty frames, never science guides",()=>{
+  const flags=(upload:boolean)=>new DataView(renderPacket(17,{...input,shadowsEnabled:false},pass,upload).buffer).getUint32(8,true);
+  expect(flags(true)).toBe(15);expect(flags(false)).toBe(14);
+  const science={labels:new Uint32Array(),segments:new Float32Array(),far:1};
+  expect(new DataView(renderPacket(17,{...input,shadowsEnabled:false},science,false).buffer).getUint32(8,true)).toBe(0);
+});
