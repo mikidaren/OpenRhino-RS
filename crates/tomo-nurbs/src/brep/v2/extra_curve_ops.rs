@@ -15,6 +15,8 @@ use tomo_geom::{Plane, Vec3};
 
 #[path = "wave5_crv_seam.rs"]
 mod seam;
+#[path = "extra_curve_match_g2.rs"]
+mod match_g2;
 #[cfg(test)]
 #[path = "extra_curve_match_g1_average_tests.rs"]
 mod match_g1_average_tests;
@@ -580,6 +582,9 @@ pub fn match_curve(
     let mut ns = curve3d_to_nurbs(source)?;
     let mut nt = curve3d_to_nurbs(target)?;
     let cont = continuity.min(2);
+    if cont == 2 && match_g2::clamped_open(&ns) && match_g2::clamped_open(&nt) {
+        return match_g2::matched(ns, nt, average);
+    }
     let clamped_open = |c: &NurbsCurve| !c.closed && match_clamped_end(c, false) && match_clamped_end(c, true);
     let average_g1 = average && cont == 1 && clamped_open(&ns) && clamped_open(&nt);
     let min_deg = (cont as usize + 1).max(1);
