@@ -10,7 +10,9 @@ import type {DocumentStore} from "./documentStore";
 import type {LayerState} from "./types";
 import {CREATING_EXACT_GEOMETRY} from "./slowExactCreationNotice";
 import {runExactAppPrimitiveV2} from "./exactAppSessionV2";
-import type {ExactPrimitiveNameV2} from "./exactPrimitiveV2";
+import {exactPrimitiveV2Command,type ExactPrimitiveNameV2} from "./exactPrimitiveV2";
+import {exactBoxHeightPreviewV2,isExactBoxPickerV2} from "../rhino/interactive";
+import {createOrientedBoxDraftV2} from "./orientedBoxDraftV2";
 import {useExactContourV2} from "./exactContourAppV2";
 import {useExactLineAppToolV2, type ExactLineToolPortsV2} from "./exactLineAppToolV2";
 import {useExactMoveAppToolV2} from "./exactMoveAppToolV2";
@@ -139,6 +141,20 @@ export function useExactPointToolsV2(ports: Ports) {
     canStart:()=>!ports.exactEditSubmitting(),hoverPoint:ports.hoverPoint,paint:ports.paintBoxPreview,
     id:()=>uid("body"),report:ports.log,committed:ports.markCommit,
   });
+  const boxDraft=useRef<{id:string;owns():boolean;draft:ReturnType<typeof createOrientedBoxDraftV2>}>();
+  const retireBoxDraft=useCallback(()=>{
+    const pending=boxDraft.current?.draft.retire();
+    boxDraft.current=undefined;
+    return pending;
+  },[]);
+  useEffect(()=>{
+    const box=boxDraft.current,session=live.current.readSession(),point=live.current.hoverPoint;
+    if(!box)return;
+    if(!isExactBoxPickerV2(session,box.owns)){void retireBoxDraft();return;}
+    const pick=point&&live.current.exactV2.current()&&exactBoxHeightPreviewV2(session,point);
+    box.draft.hover(pick?exactPrimitiveV2Command(pick.intent,box.id,pick.frame)??undefined:undefined);
+  });
+  useEffect(()=>()=>{void retireBoxDraft();},[retireBoxDraft]);
   const runExactPrimitiveV2 = useCallback((name:ExactPrimitiveNameV2, raw:string, argsOnly:boolean, authorized?:()=>boolean, pinned?:import("./exactAppSessionV2").PinnedPrimitiveOwnerV2, creation?:ExactLayerCreationV2) => {
     const p = live.current;
     const capture=creation??captureLayerCreation();
@@ -148,18 +164,49 @@ export function useExactPointToolsV2(ports: Ports) {
     if(name==="Box"&&!raw.trim()&&!argsOnly&&(capture.authored||!boxPlaneEquals(plane,WORLD_TOP_CPLANE)||p.isSingleLayout?.()===false)){
       orientedBox.start({plane,rawPlane,units,valid,creation:capture});return Promise.resolve();
     }
+    const boxId=name==="Box"&&!raw.trim()&&!argsOnly?uid("body"):undefined;
     return runExactAppPrimitiveV2({
       name, raw, units, plane, argsOnly, pickAllowed:true,creation:capture,
-      operation:p.exactV2, pinned, eligible:p.exactEligible, id:() => uid("body"),
+      operation:p.exactV2, pinned, eligible:p.exactEligible, id:() => boxId??uid("body"),
       canStart:() => !p.readSession() && !p.exactEditSubmitting(), valid,
-      arm:(submit, valid) => p.armPrimitive(name, submit, valid),
+      arm(submit,pickValid) {
+        if(!boxId){p.armPrimitive(name,submit,pickValid);return;}
+        void retireBoxDraft();
+        const operation=p.exactV2;
+        let ownsPeek:(()=>boolean)|undefined;
+        // A genuine click must not be rejected just because this gesture's
+        // disposable hover lease is still being read or cancelled.
+        const owns=()=>pickValid()||(valid()&&ownsPeek?.()===true);
+        const current=()=>boxDraft.current?.owns===owns&&owns()&&isExactBoxPickerV2(live.current.readSession(),owns);
+        const draft=createOrientedBoxDraftV2({
+          current,
+          paint(ghost){if(boxDraft.current?.owns===owns)live.current.paintBoxPreview(ghost);},
+          async peek(command){
+            const owner=operation.active(),lease=operation.current();
+            if(!current()||!owner||!lease||!owner.controller.canSave())return;
+            ownsPeek=()=>operation.active()===owner&&operation.current()?.documentId===lease.documentId&&
+              operation.current()?.revision===lease.revision;
+            try{
+              const result=await owner.controller.peekM2(lease,command);
+              if(!current()||!ownsPeek()||result.kind!=="projection")return;
+              const v=result.projection;
+              return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
+            }finally{ownsPeek=undefined;}
+          },
+        });
+        boxDraft.current={id:boxId,owns,draft};
+        p.armPrimitive(name,async pick=>{
+          await (boxDraft.current?.owns===owns?retireBoxDraft():draft.retire());
+          await submit(pick);
+        },owns);
+      },
       progress:()=>p.log("info",name+": "+CREATING_EXACT_GEOMETRY),
       report(result) {
         if (result === "published") {p.markCommit(); p.log("result", "Created exact "+name+".");}
         else p.log("error",name+": "+result+".");
       },
     });
-  }, [orientedBox,captureLayerCreation]);
+  }, [orientedBox,captureLayerCreation,retireBoxDraft]);
   const transformCPlane = (rawPlane:CPlaneState, preset?:CameraPreset, single=true) => {
     if (single && sameCPlane(rawPlane, WORLD_TOP_CPLANE)) {
       if (preset === "front" || preset === "back") return WORLD_FRONT_CPLANE;

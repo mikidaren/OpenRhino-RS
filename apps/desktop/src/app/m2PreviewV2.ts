@@ -17,7 +17,7 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
   if(isProjectedCurveV2(c)){
     const target=c.id;return {kind:"curve",owner:target,outputs:(up,rm)=>!rm.length&&matches(up,[target])};
   }
-  if((c.type==="edge_srf"||c.type==="sphere"||c.type==="cylinder"||c.type==="cone"||c.type==="planar_srf"||c.type==="extrude_profile"||c.type==="loft_sections"||c.type==="box")&&id(c.id)){
+  if((c.type==="edge_srf"||c.type==="sphere"||c.type==="cylinder"||c.type==="cone"||c.type==="planar_srf"||c.type==="extrude_profile"||c.type==="loft_sections"||c.type==="box"||c.type==="box_mm")&&id(c.id)){
     const entity=c.id;return {kind:"body",owner:entity,outputs:(up,rm)=>!rm.length&&matches(up,[entity])};
   }
   if(c.type==="control_edit"&&Array.isArray(c.edits)&&c.edits.length){
