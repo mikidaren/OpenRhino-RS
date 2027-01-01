@@ -186,3 +186,61 @@ fn explicit_legacy_checkpoint_preserves_large_graph_history_for_pinned_consumers
     assert_eq!(cold.execute(KernelCommandV2::Redo {}).unwrap(),warm.execute(KernelCommandV2::Redo {}).unwrap());
     assert_eq!(cold.document_graph(),warm.document_graph());
 }
+
+
+#[test]
+fn replay_topology_reservations_compare_values_across_snapshots() {
+    let mut warm = KernelSessionV2::new("topology-reservation-replay").unwrap();
+    let id = BodyId("reservation-column".into());
+    let pose = RigidPlacement::try_from(tomo_geom::Plane::xy()).unwrap();
+    warm.import_bodies_atomic_at(0, vec![primitives::create_box(
+        id.clone(), pose, 1., 2., 3.,
+    ).unwrap()]).unwrap();
+    let compact = warm.export_checkpoint_json_compact().unwrap();
+    let mut wire: Value = serde_json::from_str(&compact).unwrap();
+
+    // Rename one vertex consistently with its incident edges. This creates
+    // a second valid snapshot of the same body with one new reservation.
+    let mut renamed = wire["snapshots"][0].clone();
+    let body = renamed["body"].as_object_mut().unwrap();
+    let old = body["vertices"][0]["id"].as_str().unwrap().to_owned();
+    let new = "new-column-corner";
+    body.get_mut("vertices").unwrap()[0]["id"] = json!(new);
+    for edge in body.get_mut("edges").unwrap().as_array_mut().unwrap() {
+        for field in ["start", "end"] {
+            if edge[field].as_str() == Some(old.as_str()) {
+                edge[field] = json!(new);
+            }
+        }
+    }
+    wire["snapshots"].as_array_mut().unwrap().push(renamed);
+    wire["allocated_topology"].as_array_mut().unwrap().push(json!({
+        "body": id.0, "entity": {"kind": "vertex", "id": new}
+    }));
+    wire["edits"].as_array_mut().unwrap().push(json!({
+        "records": [{"id": id.0, "before": 0, "after": 1}], "evolution": null
+    }));
+    wire["current"] = json!([1]);
+    wire["revision"] = json!(2);
+    wire["cursor"] = json!(2);
+
+    let mut cold = KernelSessionV2::import_checkpoint_json("reservation-cold", &wire.to_string()).unwrap();
+    assert_eq!(cold.history_depths(), (2, 0));
+    let canonical = cold.export_checkpoint_json_compact().unwrap();
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    let reopened = KernelSessionV2::import_checkpoint_json("reservation-reopened", &canonical).unwrap();
+    assert_eq!(cold.entities().collect::<Vec<_>>(), reopened.entities().collect::<Vec<_>>());
+
+    // Reintroduce the retired original corner from the first snapshot.
+    // Its equal key value must be rejected, not treated as a new pointer.
+    wire["edits"].as_array_mut().unwrap().push(json!({
+        "records": [{"id": id.0, "before": 1, "after": 0}], "evolution": null
+    }));
+    wire["current"] = json!([0]);
+    wire["revision"] = json!(3);
+    wire["cursor"] = json!(3);
+    let error = KernelSessionV2::import_checkpoint_json("retired-corner", &wire.to_string())
+        .err().expect("reused topology must be rejected");
+    assert!(error.to_string().contains("reused retired topology"), "{error}");
+}
