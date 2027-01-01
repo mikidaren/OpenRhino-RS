@@ -92,7 +92,7 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
         PinType::Bool => matches!(value, PinValue::Bool(_)),
         PinType::Int => matches!(value, PinValue::Int(_)),
         PinType::FloatList => {
-            matches!(value,PinValue::FloatList(x) if x.len() <= MAX_LIST_COUNT as usize && x.iter().all(|v|v.is_finite()))
+            matches!(value,PinValue::FloatList(x) if x.iter().all(|v|v.is_finite()))
                 || number(value).is_some()
         }
         PinType::BoolList => matches!(value, PinValue::BoolList(bits) if bits.len() <= MAX_LIST_COUNT as usize)
@@ -3382,6 +3382,56 @@ mod tests {
             let receipt = bake_exact_node(&g, "ball", id("sphere"), &mut session, 0).unwrap();
             assert_eq!(receipt.revision, 1);
             assert_eq!(session.body(&EntityIdV2("sphere".into())).unwrap(), &edited);
+        }
+    }
+
+    #[test]
+    fn exact_numeric_lists_keep_every_sample_past_100000() {
+        for (producer, expected_item) in [
+            (node("numbers", "list.series", &[
+                ("start", PinValue::Float(1.0)), ("step", PinValue::Float(0.00001)), ("count", PinValue::Int(100001)),
+            ]), 1.99999),
+            (node("numbers", "list.range", &[
+                ("start", PinValue::Float(1.0)), ("end", PinValue::Float(2.0)), ("count", PinValue::Int(100001)),
+            ]), 1.99999),
+            (node("numbers", "list.range", &[
+                ("start", PinValue::Float(1.0)), ("end", PinValue::Float(2.0)), ("count", PinValue::Int(100000)),
+                ("count_is_steps", PinValue::Bool(true)),
+            ]), 1.99999),
+            (node("numbers", "list.domain_range", &[
+                ("domain", PinValue::Interval(crate::Interval { start: 1.0, end: 2.0 })),
+                ("steps", PinValue::Int(100000)),
+            ]), 1.99999),
+        ] {
+            let mut g = sphere_from_list(producer, PinValue::Int(1));
+            g.nodes.push(node("reverse", "list.reverse_float", &[]));
+            g.wires[0] = wire("reverse", "values", "item", "values");
+            g.wires.push(wire("numbers", "values", "reverse", "values"));
+            let PinValue::FloatList(buffer) = Evaluator::new(&g).evaluate_output("reverse", "values") else {
+                panic!("the full reversed numeric list was not evaluated");
+            };
+            assert_eq!(buffer.len(), 100001, "{}", g.nodes[0].kind);
+            for (index, sample) in buffer.into_iter().enumerate() {
+                let source_index = (100000 - index) as f64;
+                let expected = if g.nodes[0].kind == "list.series" {
+                    1.0 + 0.00001 * source_index
+                } else {
+                    1.0 + source_index / 100000.0
+                };
+                assert_eq!(sample.to_bits(), expected.to_bits(), "{}[{index}]", g.nodes[0].kind);
+            }
+            let body = evaluate_exact_node(&g, "ball", id("after-reverse")).unwrap();
+            assert_eq!(sphere_radius(&body), expected_item, "{}", g.nodes[0].kind);
+            g.nodes[1] = node("item", "list.length", &[]);
+            g.nodes.push(node("scale", "math.mul", &[("b", PinValue::Float(0.00001))]));
+            g.wires[1] = wire("item", "count", "scale", "a");
+            g.wires.push(wire("scale", "result", "ball", "radius"));
+            let body = evaluate_exact_node(&g, "ball", id("after-reverse")).unwrap();
+            assert_eq!(sphere_radius(&body), 100001.0 * 0.00001);
+            let mut session = KernelSessionV2::new("full-numeric-list").unwrap();
+            let baked = bake_exact_node(&g, "ball", id("after-reverse"), &mut session, 0).unwrap();
+            assert_eq!(baked.revision, 1);
+            assert_eq!(session.body(&EntityIdV2("after-reverse".into())).unwrap(), &body);
         }
     }
 
