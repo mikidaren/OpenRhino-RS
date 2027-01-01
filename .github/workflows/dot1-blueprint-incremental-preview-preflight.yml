@@ -1,0 +1,106 @@
+name: DOT1 Blueprint incremental preview preflight
+
+on:
+  push:
+    branches: [test/dot1-blueprint-incremental-preview-preflight-20270101]
+
+permissions:
+  contents: read
+
+jobs:
+  exact-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact combined candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 3582a79bc8bdf68c0bf10200b5deea7b8fce487d
+      - name: Verify pinned source
+        run: |
+          test "$(git rev-parse HEAD)" = 3582a79bc8bdf68c0bf10200b5deea7b8fce487d
+          test "$(git rev-parse HEAD^{tree})" = dfc4ce2aed5486b4c6b9231fb82df0bf29eed7c6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Prepare standard generated bindings
+        run: |
+          node apps/desktop/scripts/build-kernel.mjs
+          node apps/desktop/scripts/build-render.mjs
+
+      - name: Exact typecheck and scoped regression
+        working-directory: apps/desktop
+        run: |
+          npx tsc --noEmit
+          npx vitest run --pool=threads src/__tests__/architectureBudget.test.ts src/__tests__/evaluationRuntime.test.ts src/api/blueprintWasmRecovery.test.ts src/core/blueprint/exactBlueprintBackendV2.test.ts src/core/blueprint/previewPublicationDelta.test.ts src/core/blueprint/nativeArray2DAlias.test.ts src/core/blueprint/nativeDiagridAlias.test.ts src/core/blueprint/physicsSolveReports.test.ts src/core/blueprint/massPropertiesReport.test.ts src/viewport/blueprintPreviewResident.test.ts src/viewport/blueprintOpaquePreviewBatch.test.ts src/viewport/blueprintOpaquePreviewRoute.test.ts src/viewport/blueprintVisualOverlay.test.ts src/viewport/materialSelection.test.ts src/viewport/previewOrbitPass.test.ts
+
+      - name: Build exact web app and verify standard generated WASM
+        run: VITE_BASE_URL=/OpenRhino-RS/ npm --prefix apps/desktop run build
+
+      - name: Record provenance and every artifact digest
+        run: |
+          mkdir -p acceptance
+          cp -a apps/desktop/dist acceptance/dist
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+          (cd acceptance/dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > acceptance/dist-sha256.txt
+
+      - name: Upload isolated exact artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: incremental-preview-exact-3582a79b
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
