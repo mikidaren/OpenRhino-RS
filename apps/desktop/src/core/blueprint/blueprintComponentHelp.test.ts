@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildCatalog } from "./catalog";
 import { blueprintNodeHelp, blueprintPinHelp, blueprintPinLabel } from "./blueprintComponentHelp";
 import { readableTitleForKind, getReadableNodeTitle } from "./blueprintReadability";
+import { supportedBlueprintVisualPorts } from "./blueprintVisualPorts";
 import { pinsCompatibleForWire } from "../../components/BlueprintCanvas";
 
 describe("localized Blueprint component usage", () => {
@@ -65,6 +66,29 @@ describe("localized Blueprint component usage", () => {
     }
     expect(blueprintNodeHelp(spec("solid.extrude"),"zh-CN").steps.join(" ")).toContain("开放曲线");
     expect(blueprintNodeHelp(spec("list.array_2d"),"en").steps.join(" ")).toContain("same ordered native bodies");
+  });
+
+  it("exposes editable native particle grids and aligned hinge indices with honest previews", () => {
+    const grid=spec("physics.grid_mesh"), topology=spec("physics.mesh_topology"), hinge=spec("physics.hinge");
+    const connect=(a:typeof grid,b:typeof grid,from:string,to:string)=>{
+      const out=a.outputs.find(p=>p.id===from)!, input=b.inputs.find(p=>p.id===to)!;
+      expect(pinsCompatibleForWire({pinId:out.id,pinType:out.pin_type,nodeKind:a.kind},
+        {pinId:input.id,pinType:input.pin_type,nodeKind:b.kind})).toBe(true);
+    };
+    connect(grid,topology,"points","points");
+    connect(grid,topology,"faces","faces");
+    connect(topology,spec("physics.load"),"particle_indices","indices");
+    for(const pin of ["a","b","c","d"]) connect(topology,hinge,"hinge_"+pin,pin);
+    expect(supportedBlueprintVisualPorts(grid.kind)).toEqual(["points"]);
+    expect(supportedBlueprintVisualPorts("physics.mesh_display")).toEqual(["display"]);
+    expect(grid.inputs.slice(-2).map(p=>[p.pin_type,p.default_value])).toEqual([
+      ["Int",{kind:"Int",value:9}],["Int",{kind:"Int",value:9}],
+    ]);
+    expect(blueprintPinLabel(grid.inputs[4],"zh-CN",grid.kind)).toBe("U 向粒子数");
+    expect(topology.outputs.find(p=>p.id==="skipped_hinges")?.pin_type).toBe("Int");
+    expect(blueprintNodeHelp(topology,"zh-CN").steps.join(" ")).toContain("歧义内边");
+    expect(blueprintNodeHelp(spec("solid.tensile_membrane"),"zh-CN").steps.join(" ")).toContain("精确蓝图不可预览");
+    expect(blueprintNodeHelp(spec("solid.tensile_membrane"),"en").steps.join(" ")).toContain("Grid Mesh Particles");
   });
 
   it("tells the user how to connect a line and preserves imported or user labels", () => {

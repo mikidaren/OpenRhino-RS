@@ -2489,7 +2489,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.tensile_membrane", "Tensile Membrane", "Solid", true,
-      "Pure node form-finding a tensile membrane: an nx x ny spring grid pinned at its four corners (alternating `high_z`/`low_z`) and relaxed by Laplacian force-density iterations under `load_z` into an anticlastic canopy surface.",
+      "Legacy compatibility node retaining membrane parameters; no exact Blueprint preview. Use Grid Mesh Particles, Mesh Topology, native goals and Form-Finding Solver with Mesh Display for an editable particle-membrane workflow.",
       [
         inp("width", "Float", fv(12.0)),
         inp("depth", "Float", fv(10.0)),

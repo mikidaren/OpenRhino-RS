@@ -202,6 +202,7 @@ export const EXTRA_NODE_ZH: Readonly<Record<string, string>> = {
   "list.vectors_between_points": "两组点生成向量",
   "list.vector_lengths": "批量求向量长度",
   "tree.vector_lengths": "按树分支求向量长度",
+  "physics.grid_mesh": "网格粒子生成",
   "physics.mesh_topology": "网格拓扑",
   "physics.mesh_display": "网格显示",
   "physics.area_tension": "膜面张力",
