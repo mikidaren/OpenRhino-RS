@@ -62,6 +62,11 @@ export function workerBackend(
         }
       });
     },
+    resetPreview() {
+      // Idle project changes keep the initialized WASM worker, not its receipt.
+      if(!worker||cancel)return;
+      try {worker.postMessage(null);} catch {close();}
+    },
     dispose() {
       cancel?.();
       close();

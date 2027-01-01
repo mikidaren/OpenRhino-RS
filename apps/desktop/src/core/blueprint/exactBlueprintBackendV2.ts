@@ -1,11 +1,13 @@
 import {mergePhysicsSolveReports,type PhysicsSolveReport} from "./physicsSolveReports";
 import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
 import {projectKernelBodyDisplayV2,projectKernelCurveDisplayV2,projectKernelPointDisplayV2,type KernelRenderCacheV2} from "../../app/kernelReadProjectionV2";
-import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
+import {exactBlueprintPreviewRequestV2,readExactBlueprintPreviewResultV2,type ExactBlueprintPreviewResultV2} from "./exactBlueprintPreviewV2";
 import {blueprintTopologyPortKind,nativeBlueprintCurveLineage,supportedBlueprintVisualPorts} from "./blueprintVisualPorts";
+import {PreviewBatchReuse} from "./previewBatchReuse";
 import {blueprintVisualPositionCount,readBlueprintVisualPayload} from "./blueprintVisualReceipt";
 import type {BlueprintPreviewPayload,BlueprintPreviewVisual} from "../../types/blueprintPreviewVisual";
-type Projected = {kind:"body";cache:KernelRenderCacheV2}|{kind:"visual";visual:BlueprintPreviewPayload};
+type BodyPreview=Pick<KernelRenderCacheV2,"bodyId"|"placement"|"positions"|"normals"|"indices"|"edges">;
+type Projected = {kind:"body";cache:BodyPreview}|{kind:"visual";visual:BlueprintPreviewPayload};
 function nativeVisual(id:string,raw:unknown):BlueprintPreviewPayload|undefined {
   const p=projectKernelPointDisplayV2(id,raw);if(p)return {kind:"points",points:[p.point]};
   const c=projectKernelCurveDisplayV2(id,raw);if(c)return {kind:"curve",origin:c.placement.origin,positions:c.positions};
@@ -32,7 +34,7 @@ function readVisualPorts(){
   });
 }
 
-function previewMesh(cache:KernelRenderCacheV2):TriMeshData {
+function previewMesh(cache:BodyPreview):TriMeshData {
   const {origin:o,x_axis:x,y_axis:y,normal:z}=cache.placement;
   const dir=([a,b,c]:Tuple):[number,number,number]=>[
     a*x.x+b*y.x+c*z.x,a*x.y+b*y.y+c*z.y,a*x.z+b*y.z+c*z.z,
@@ -52,7 +54,10 @@ const blank=(start:number,diagnostics:EvaluationResult["diagnostics"]=[],complet
 });
 
 /** The same stateless Rust catalogue and evaluator are supplied by both hosts. */
-export function createExactBlueprintEvaluatorV2(ports:Ports){
+export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=false}={}){
+  // A worker retains at most one projected receipt, not its original Rust JSON.
+  // Count numeric buffers, plus an allowance for each member's metadata.
+  const reuse=reuseWorkerBatches?new PreviewBatchReuse<ExactBlueprintPreviewResultV2<Projected>>(2_500_000):undefined;
   let catalogue:Promise<ReadonlyMap<string,string[]>>|undefined;
   const readCatalogue=async()=>{
     const data:unknown=JSON.parse(await ports.catalog());
@@ -62,16 +67,17 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       throw Error("Invalid Rust Blueprint catalogue pins.");
     return new Map<string,string[]>(rows);
   };
-  return async (graph:BlueprintGraph):Promise<EvaluationResult>=>{
+  const evaluate=async (graph:BlueprintGraph):Promise<EvaluationResult>=>{
     const start=performance.now();
-    if(graph.nodes.length===0)return blank(start,[],true);
+    if(graph.nodes.length===0){reuse?.reset();return blank(start,[],true);}
     try{
       const map=await(catalogue??=readCatalogue().catch(e=>{catalogue=undefined;throw e;}));
       const bodyPorts=(kind:string)=>map.get(kind)??[];
       const planned=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,undefined,supportedBlueprintVisualPorts);
-      if(!planned.ok)return blank(start,[{severity:"error",message:planned.error.message}]);
+      if(!planned.ok){reuse?.reset();return blank(start,[{severity:"error",message:planned.error.message}]);}
       const request=planned.value;
       if(!request.outputs.length){
+        reuse?.reset();
         const visuals=await readVisualPorts();
         const checked=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,kind=>visuals.get(kind)??[],supportedBlueprintVisualPorts);
         return checked.ok ? blank(start,[],true) : blank(start,[{severity:"error",message:checked.error.message}]);
@@ -92,11 +98,18 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
       const trees:BlueprintTreeReceipt[]=[];
       const physicsReports=new Map<string,PhysicsSolveReport>();
       const failedPins:Array<Readonly<{node:string;port:string;status:"failed"}>>=[];
-      let positions=0;
-      for(let offset=0;offset<request.outputs.length;offset+=nativePreviewBatchSize){
-        const batch={...request,outputs:request.outputs.slice(offset,offset+nativePreviewBatchSize)};
-        const input=`{"graph":${graphSnapshot},"outputs":${JSON.stringify(batch.outputs)},"chordTolerance":${batch.chordTolerance}}`;
-        const result=readExactBlueprintPreviewResultV2<BlueprintGraph,Projected>(await ports.evaluate(input),batch,(id,raw)=>{
+      const chunks=Array.from({length:Math.ceil(request.outputs.length/nativePreviewBatchSize)},(_,index)=>
+        request.outputs.slice(index*nativePreviewBatchSize,(index+1)*nativePreviewBatchSize));
+      const pending=chunks.length>1?reuse?.begin(graph,chunks,request.chordTolerance):undefined;
+      if(!pending)reuse?.reset();
+      const receipts:ExactBlueprintPreviewResultV2<Projected>[]=[];
+      let positions=0,receiptWeight=0;
+      for(const [index,outputs] of chunks.entries()){
+        const batch={...request,outputs};
+        const prior=pending?.reusable[index];
+        const result=prior?{ok:true as const,value:prior}:readExactBlueprintPreviewResultV2<BlueprintGraph,Projected>(
+          await ports.evaluate(`{"graph":${graphSnapshot},"outputs":${JSON.stringify(outputs)},"chordTolerance":${batch.chordTolerance}}`),
+          batch,(id,raw)=>{
           if(visualIds.has(id)){
             const visual=readBlueprintVisualPayload(raw,(v,childId)=>nativeVisual(childId??id,v),id);
             const topology=topologyIds.get(id);
@@ -106,11 +119,37 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
             return visual&&{kind:"visual",visual};
           }
           if([...visualIds].some(visual=>id.startsWith(`${visual}:item:`)))return;
-          const cache=projectKernelBodyDisplayV2(id,raw);return cache&&{kind:"body",cache};
+          const cache=projectKernelBodyDisplayV2(id,raw);
+          if(cache){
+            const {bodyId,placement,positions,normals,indices,edges}=cache;
+            // Do not keep the discarded native topology/pick tables in a
+            // preview receipt whose world mesh never reads them.
+            return {kind:"body",cache:{bodyId,placement,positions,normals,indices,edges}};
+          }
         });
         if(!result.ok)return blank(start,[{severity:"error",message:result.error.message}]);
+        if(pending){
+          receipts.push(result.value);
+          const {items:_,...metadata}=result.value;
+          receiptWeight+=JSON.stringify(metadata).length;
+        }
         for(const row of result.value.items){
-          positions+=row.display.kind==="body"?row.display.cache.positions.length:blueprintVisualPositionCount(row.display.visual);
+          const count=row.display.kind==="body"?row.display.cache.positions.length:blueprintVisualPositionCount(row.display.visual);
+          positions+=count;
+          if(pending) {
+            if(row.display.kind==="body"){
+              const m=row.display.cache;
+              receiptWeight+=3*(count+m.normals.length+m.edges.length)+m.indices.length+64;
+            }else{
+              const v=row.display.visual;
+              receiptWeight+=3*count+64;
+              if(v.kind==="curves")receiptWeight+=v.curves.length*8;
+              if(v.kind==="topology")for(const member of v.members){
+                receiptWeight+=member.sourceNode.length+member.sourcePort.length+16;
+                for(const item of member.items)receiptWeight+=item.indices.length+item.topologyId.length+8;
+              }
+            }
+          }
           if(positions>previewPositionBudget)
             return blank(start,[{severity:"error",message:"Exact Blueprint preview exceeds its display budget."}]);
           if(row.display.kind==="body")views.push({...row,display:row.display.cache});
@@ -129,6 +168,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
         : `gh-preview::${row.node}::${row.port}::item:${row.item}` }));
       if(meshes.some(m=>m.positions.some(p=>!p.every(Number.isFinite))||m.edges.some(p=>!p.every(Number.isFinite))))
         return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
+      pending?.commit(diagnostics.length?undefined:receipts,receiptWeight);
       return {...blank(start,diagnostics,true),meshes,...(blueprintVisuals.length&&{blueprintVisuals:Object.freeze(blueprintVisuals)}),exactBlueprint:{complete:true,
         pins:[...readyPins,...failedPins],
         ...(trees.length&&{trees}),
@@ -136,7 +176,9 @@ export function createExactBlueprintEvaluatorV2(ports:Ports){
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){
+      reuse?.reset();
       return blank(start,[{severity:"error",message:error instanceof Error?error.message:"Exact Rust Blueprint evaluation unavailable."}]);
     }
   };
+  return Object.assign(evaluate,{resetPreviewReuse:()=>reuse?.reset()});
 }
