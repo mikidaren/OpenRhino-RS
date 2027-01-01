@@ -461,3 +461,44 @@ fn authored_polyline_serde_keeps_named_fields_and_caps_point_sequence() {
     let too_many=json!({"type":"polyline","id":"curve","points":vec![json!({"x":0.,"y":0.,"z":0.});65_537],"closed":false});
     assert!(serde_json::from_str::<AuthoredPrimitiveV2>(&too_many.to_string()).is_err());
 }
+
+#[test]
+fn passive_box_drafts_are_exact_and_leave_no_lease_or_history() {
+    let mut r = KernelDocumentRegistryV2::default();
+    for (doc, authored) in [("passive-box", false), ("passive-layer-box", true)] {
+        assert_eq!(call(&mut r, doc, "open", json!({}))["revision"], 0);
+        let rev = if authored {
+            assert_eq!(edit(&mut r, doc, 0, doc_edit("initialize", layer(10, None)))["revision"], 1); 1
+        } else { 0 };
+        let before = checkpoint(&mut r, doc, rev);
+        let mut final_command = json!(null);
+        let mut last_display = json!(null);
+        for h in 1..=40 {
+            let geometry = if authored { json!({"type":"box","id":"hover-box","placement":RigidPlacement::try_from(Plane::xy()).unwrap(),"width":2.,"depth":3.,"height":h as f64/20.}) }
+                else { json!({"type":"box_mm","id":"hover-box","origin_mm":[0,0,-1000],"size_mm":[2000,3000,h*50]}) };
+            let command = if authored { create(20,10,geometry) } else { geometry };
+            let draft = call(&mut r, doc, "read", json!({"expectedRevision":rev,"chordTolerance":0.001,"boxDraft":command}));
+            assert_eq!(draft["ok"], true, "{draft}"); assert_eq!(draft["revision"], rev);
+            assert_eq!(draft["result"]["undoDepth"], rev);
+            assert_eq!(draft["result"]["views"].as_array().unwrap().len(), 1);
+            assert_eq!(draft["result"]["views"][0]["entityId"], "hover-box");
+            assert_eq!(draft["result"]["views"][0]["display"]["status"], "ready");
+            last_display = draft["result"]["views"][0]["display"].clone();
+            final_command = command;
+        }
+        assert_eq!(checkpoint(&mut r, doc, rev), before);
+        let wrong = call(&mut r, doc, "read", json!({"expectedRevision":rev,"chordTolerance":0.001,"boxDraft":{"type":"undo"}}));
+        assert_eq!(wrong["ok"], false);
+        let mixed = call(&mut r, doc, "read", json!({"expectedRevision":rev,"chordTolerance":0.001,"entityId":"hover-box","boxDraft":final_command}));
+        assert_eq!(mixed["ok"], false);
+        assert_eq!(checkpoint(&mut r, doc, rev), before);
+        assert_eq!(edit(&mut r, doc, rev, final_command)["revision"], rev+1);
+        let committed = read(&mut r, doc, rev+1);
+        assert_eq!(committed["undoDepth"], rev+1);
+        assert_eq!(committed["views"][0]["display"], last_display);
+        assert_eq!(edit(&mut r, doc, rev+1, json!({"type":"undo"}))["revision"], rev+2);
+        assert_eq!(read(&mut r, doc, rev+2)["views"].as_array().unwrap().len(),0);
+        assert_eq!(edit(&mut r, doc, rev+2, json!({"type":"redo"}))["revision"], rev+3);
+        assert_eq!(read(&mut r, doc, rev+3)["views"][0]["display"], last_display);
+    }
+}

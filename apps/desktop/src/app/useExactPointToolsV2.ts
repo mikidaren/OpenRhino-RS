@@ -173,25 +173,20 @@ export function useExactPointToolsV2(ports: Ports) {
         if(!boxId){p.armPrimitive(name,submit,pickValid);return;}
         void retireBoxDraft();
         const operation=p.exactV2;
-        let ownsPeek:(()=>boolean)|undefined;
-        // A genuine click must not be rejected just because this gesture's
-        // disposable hover lease is still being read or cancelled.
-        const owns=()=>pickValid()||(valid()&&ownsPeek?.()===true);
+        // A passive Box draft cannot suspend the authoring slot or the picker.
+        const owns=()=>pickValid();
         const current=()=>boxDraft.current?.owns===owns&&owns()&&isExactBoxPickerV2(live.current.readSession(),owns);
         const draft=createOrientedBoxDraftV2({
-          current,
+          current,readOnly:true,
           paint(ghost){if(boxDraft.current?.owns===owns)live.current.paintBoxPreview(ghost);},
-          async peek(command){
+          async peek(command,signal){
             const owner=operation.active(),lease=operation.current();
             if(!current()||!owner||!lease||!owner.controller.canSave())return;
-            ownsPeek=()=>operation.active()===owner&&operation.current()?.documentId===lease.documentId&&
-              operation.current()?.revision===lease.revision;
-            try{
-              const result=await owner.controller.peekM2(lease,command);
-              if(!current()||!ownsPeek()||result.kind!=="projection")return;
-              const v=result.projection;
-              return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
-            }finally{ownsPeek=undefined;}
+            const result=await owner.controller.peekBoxDraft(lease,command,signal);
+            if(!current()||operation.active()!==owner||operation.current()?.documentId!==lease.documentId||
+               operation.current()?.revision!==lease.revision||result.kind!=="projection")return;
+            const v=result.projection;
+            return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};
           },
         });
         boxDraft.current={id:boxId,owns,draft};
