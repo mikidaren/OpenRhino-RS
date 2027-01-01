@@ -487,6 +487,90 @@ fn circle_section(radius: f64, x: f64, y: f64, distance: f64) -> [Option<[f64; 2
     [Some(at(half)), (half != 0.).then(|| at(-half))]
 }
 
+/// Cut a finite line and finite circular arc by native length from the
+/// same certified contact. Picks choose contact and retained side only.
+pub(in crate::brep::v2::session) fn chamfer_line_arc(
+    start: Vec3, end: Vec3, arc: &Curve3D, [line_pick, arc_pick]: [Vec3; 2],
+    [line_setback, arc_setback]: [f64; 2],
+) -> Result<(Curve3D, Curve3D, Vec3, Vec3)> {
+    let support = CircularSupport::new(arc)?;
+    let [lo, hi] = support.bounds;
+    let radius = support.radius;
+    let frame = support.placement.frame();
+    let (a, b) = (support.local(start)?, support.local(end)?);
+    if a.z.abs().max(b.z.abs()) > GEOMETRY_TOLERANCE {
+        return Err(invalid("the line must lie in the authored arc plane"));
+    }
+    let span = distance(start, end)?;
+    let hit = support.local(arc_pick)?;
+    let picked_phase = support.endpoint(hit).or_else(|| support.phase(hit))
+        .filter(|_| hit.x != 0. || hit.y != 0.)
+        .ok_or_else(|| invalid("pick a retained side on the finite arc"))?;
+    let line_station = (line_pick - start).dot((end - start) * (1. / span));
+    let disc = Curve2D::Circle { center: [0., 0.], radius, sense: CurveSense2D::Forward };
+    let rail = Curve2D::Line { start: [a.x, a.y], end: [b.x, b.y] };
+    let PairEvents::Points(events) = intersect_curves(disc, rail)? else {
+        return Err(invalid("the two curves do not have an isolated chamfer contact"));
+    };
+    let mut best: Option<(f64, f64, f64)> = None;
+    let mut tied = false;
+    for event in events {
+        let [x, y] = event.point;
+        let local = Vec3::new(x, y, 0.);
+        let Some(phase) = support.endpoint(local).or_else(|| support.phase(local)) else { continue };
+        let t = event.parameters[1];
+        let world = line_at(start, end, t);
+        if support.at(phase).distance(world) > GEOMETRY_TOLERANCE {
+            return Err(invalid("line and arc contact is not representable in world coordinates"));
+        }
+        let score = (t * span - line_station).abs() + radius * (phase - picked_phase).abs();
+        match best {
+            None => best = Some((score, t, phase)),
+            Some((current, _, _)) if score + GEOMETRY_TOLERANCE < current => {
+                best = Some((score, t, phase)); tied = false;
+            }
+            Some((current, _, _)) if (score - current).abs() <= GEOMETRY_TOLERANCE => tied = true,
+            _ => {}
+        }
+    }
+    let (_, t, contact_phase) = best.ok_or_else(|| invalid("no contact on both finite curves"))?;
+    if tied {
+        return Err(invalid("choose the chamfer end closer to one intersection"));
+    }
+    let line_side = line_station - t * span;
+    let arc_side = picked_phase - contact_phase;
+    if line_side.abs() <= GEOMETRY_TOLERANCE || (arc_side * radius).abs() <= GEOMETRY_TOLERANCE {
+        return Err(invalid("pick a retained side away from the intersection"));
+    }
+    let line_cut = t + (line_setback / span).copysign(line_side);
+    let arc_cut = contact_phase + (arc_setback / radius).copysign(arc_side);
+    if !(0. < line_cut && line_cut < 1. && lo < arc_cut && arc_cut < hi) {
+        return Err(invalid("chamfer distance consumes the retained curve"));
+    }
+    let p = line_at(start, end, line_cut);
+    let q = support.at(arc_cut);
+    if (distance(line_at(start, end, t), p)? - line_setback).abs() > GEOMETRY_TOLERANCE ||
+        ((arc_cut - contact_phase).abs() * radius - arc_setback).abs() > GEOMETRY_TOLERANCE ||
+        line_cut == t || arc_cut == contact_phase || distance(p, q)? <= GEOMETRY_TOLERANCE {
+        return Err(invalid("chamfer setback or connector is not representable at model precision"));
+    }
+    let line = if line_side < 0. { Curve3D::Line { start, end:p } }
+        else { Curve3D::Line { start:p, end } };
+    let range = if arc_side < 0. { ParameterRange { min:lo, max:arc_cut } }
+        else { ParameterRange { min:arc_cut, max:hi } };
+    // Keep the exact stored frame, not the normalized calculation placement.
+    let Curve3D::Arc { frame: authored_frame, .. } = arc else {
+        return Err(invalid("expected a finite arc"));
+    };
+    let arc = Curve3D::Arc { frame: *authored_frame, radius, angles: range };
+    let (sin, cos) = angles::sin_cos(arc_cut);
+    let raw_endpoint = authored_frame.point_at(radius * cos, radius * sin);
+    if raw_endpoint.distance(q) > GEOMETRY_TOLERANCE {
+        return Err(invalid("chamfer endpoint is not representable in the authored arc frame"));
+    }
+    Ok((line, arc, p, raw_endpoint))
+}
+
 fn line_at(start: Vec3, end: Vec3, t: f64) -> Vec3 {
     if t <= 0.5 {
         start + (end - start) * t
