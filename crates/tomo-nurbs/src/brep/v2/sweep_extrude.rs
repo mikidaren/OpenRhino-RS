@@ -1444,11 +1444,11 @@ impl<'a> From<&'a Curve3D> for SweepRail<'a> {
     }
 }
 
-/// Exact rotation-minimizing sweep of an open profile along a straight span
-/// or circular arc. The profile is positioned in body space at the start of
-/// the rail. A circular rotation's angular velocity is perpendicular to its
-/// planar rail tangent everywhere: this is parallel transport, not a sampled
-/// interpolation between moving frames.
+/// Exact sweep along a straight span or circular arc. A straight span also
+/// accepts closed profiles, producing an uncapped side wall. The profile is
+/// positioned in body space at the start of the rail. A circular rotation's
+/// angular velocity is perpendicular to the planar rail tangent everywhere:
+/// it uses parallel transport, not interpolation between sampled frames.
 pub fn create_sweep1<'a>(
     id: BodyId,
     rail: impl Into<SweepRail<'a>>,
@@ -1499,8 +1499,13 @@ pub fn create_sweep1<'a>(
             ))
         }
     };
-    certified_spline(profile, tol, OP)?;
     let delta = b - a;
+    if profile.closed {
+        // Straight sweep of a closed profile is an uncapped wall with
+        // shared rulings, including the seam, not a face with folded trims.
+        return sweep_curve_wall(id, profile, delta, tol);
+    }
+    certified_spline(profile, tol, OP)?;
     let d = delta.normalize();
     let (p, q) = (profile.start_point(), profile.end_point());
     let chord_perp = (q - p) - d * (q - p).dot(d);

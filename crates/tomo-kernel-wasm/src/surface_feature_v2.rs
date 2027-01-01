@@ -369,6 +369,26 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
         }
     }
     let displacement=frame.normal*distance;
+    if solid == Some(false) {
+        // Keep the native closed boundary in world space; the workplane
+        // only determines the displacement, not where its rim is located.
+        let closed = match source {
+            Curve3D::Circle { frame, radius } =>
+                Some(NurbsCurve::circle_on_plane(*frame, *radius).map_err(|e| e.to_string())?),
+            Curve3D::Ellipse { frame, radius_x, radius_y } =>
+                Some(tomo_nurbs::nurbs_ellipse(*frame, *radius_x, *radius_y).map_err(|e| e.to_string())?),
+            Curve3D::NurbsCurve { curve } if curve.closed => Some(curve.clone()),
+            _ => None,
+        };
+        if let Some(curve) = closed {
+            return Ok(KernelCommandV2::Sweep1 {
+                id,
+                placement: RigidPlacement::try_from(Plane::xy()).map_err(|e| e.to_string())?,
+                rail: Curve3D::Line { start: Vec3::zero(), end: displacement },
+                profile: Curve3D::NurbsCurve { curve },
+            });
+        }
+    }
     let uv=|point:Vec3|{ let v=point-frame.origin; [v.dot(frame.x_axis),v.dot(frame.y_axis)] };
     let cap=match source {
         Curve3D::Circle{frame:basis,radius} if both_sides=>{
@@ -423,7 +443,6 @@ fn extrude(id:BodyId,source:&Curve3D,frame:Plane,distance:f64,solid:Option<bool>
         _=>None,
     };
     if let Some(profile)=cap {
-        if solid==Some(false){return Err("An uncapped closed exact profile is not yet supported.".into());}
         let body = if both_sides {
             tomo_nurbs::brep::v2::extrude_options::extrude_direction(
                 id.clone(), &profile, frame.normal, distance, true, TOL,
