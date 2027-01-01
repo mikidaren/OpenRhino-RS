@@ -132,8 +132,8 @@ type OpenPort = {
   adoptV2:(raw:KernelSessionProjectSourceV2,current:()=>boolean,publish:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>;
   setPendingCold:(opened:ColdKernelOpen|undefined)=>void;
   resetBeforeLegacyPublish:(p:Tomo3DProjectFile)=>void;
-  afterPublish:(p:Tomo3DProjectFile,ctx:{ticket:OpenTicket;creating:boolean;example:boolean;sourceName?:string;focusImage?:ReferenceImage})=>
-    Promise<{ready:boolean;superseded?:boolean;visibilityOnOpen:string|null}>;
+  afterPublish:(p:Tomo3DProjectFile,ctx:{ticket:OpenTicket;creating:boolean;example:boolean;sourceName?:string;focusImage?:ReferenceImage;standaloneBlueprint?:boolean})=>
+    Promise<{ready:boolean;superseded?:boolean;visibilityOnOpen:string|null;previewDeferred?:boolean}>;
 };
 export function createProjectReplace({
   store,legacyKernel,interactive,currentProjectName,readCurrentSaveProject,rustProjectLocked,
@@ -165,7 +165,8 @@ export function createProjectReplace({
   const applyTomo3DProject:ApplyProject=async function(ticket,payload,sourceName,creating=false,v2Archive,confirmedNew) {
       if (confirmedNew && (!creating || sourceName !== undefined || v2Archive || payload.kind !== "legacy")) return false;
       let p=payload.project;
-      const migrated=payload.kind==="legacy" && payload.migratedFromV1;
+      const standaloneBlueprint=payload.kind==="legacy" && !!payload.standaloneBlueprint && !creating && sourceName !== undefined;
+      const migrated=payload.kind==="legacy" && payload.migratedFromV1 && !standaloneBlueprint;
       if(payload.kind==="kernelSession"&&rustProjectLocked()){
         let matchesWarmKernelMetadata:typeof import("./kernelSessionProjectHost").matchesWarmKernelMetadata;
         try {({matchesWarmKernelMetadata}=await import("./kernelSessionProjectHost"));}
@@ -294,7 +295,7 @@ export function createProjectReplace({
         return false;
       }
       if (confirmedNew) resetBeforeLegacyPublish(p);
-      const {ready,superseded,visibilityOnOpen}=await afterPublish(p,{ticket,creating,example,sourceName,focusImage});
+      const {ready,superseded,visibilityOnOpen,previewDeferred}=await afterPublish(p,{ticket,creating,example,sourceName,focusImage,standaloneBlueprint});
       if(superseded || !ticket.current())return true;
       if (creating) {
         log("result", lang === "zh-CN" ? "已新建空白工程。" : "New: started a blank project.");
@@ -302,14 +303,16 @@ export function createProjectReplace({
         return true;
       }
       const migratedNote = migrated ? " (migrated from v1 .blueprint.json)" : "";
+      const previewNote = previewDeferred
+        ? (lang === "zh-CN" ? "预览未运行；可手动编译。" : "Preview not evaluated; use Compile.") : "";
       log(
         "result",
         `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
           (v2Archive?exactProjectInventoryV2(openedProjection,lang==="zh-CN"):
             `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.`) +
-          (visibilityOnOpen ? ` ${visibilityOnOpen}` : ""),
+          (visibilityOnOpen ? ` ${visibilityOnOpen}` : "") + (previewNote ? ` ${previewNote}` : ""),
       );
-      if (ready) setStatus(visibilityOnOpen ?? `Opened project “${p.name}”.`);
+      if (ready) setStatus([visibilityOnOpen ?? `Opened project “${p.name}”.`,previewNote].filter(Boolean).join(" "));
       return true;
   };
   return Object.assign(applyTomo3DProject,{fromLibrary});

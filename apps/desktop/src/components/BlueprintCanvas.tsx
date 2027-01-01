@@ -1308,7 +1308,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const [zoom, setZoom] = useState(0.92);
   // Fit can lower the interactive zoom floor to frame the actual graph.
   const zoomFloorRef = useRef(0.10);
-  /* Container size for viewport culling; 0x0 (unknown) renders everything. */
+  /* Container size is measured before publishing the initial graph layers. */
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
   /* Q-14B: Shift+click multi-selection + UE comment groups (local UI state). */
@@ -1504,8 +1504,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     });
   }, [cancelPendingViewportCommit]);
 
-  /* Track the container size so viewport culling stays correct across
-     resizes (unknown size renders the whole graph). */
+  /* Keep culling in sync with resize and initially hidden workspaces. */
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -1803,6 +1802,35 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [graph.nodes, minimapHeightForNode],
   );
+  // Pan and zoom only change the viewport outline, not the map's node layer.
+  // Keep the same React children so every wheel frame does not rebuild and
+  // reconcile an SVG element for every node in a large graph.
+  const minimapNodes = useMemo(() => {
+    if (!showMinimap) return null;
+    return graph.nodes.map((n) => {
+      const p = worldToMinimapPoint({ x: n.position[0], y: n.position[1] }, minimapTransform);
+      const h = minimapHeightForNode(n) * minimapTransform.scale;
+      const fill = dataFlowHighlight.active
+        ? dataFlowHighlight.nodeIds.has(n.id)
+          ? "#38bdf8"
+          : "#475569"
+        : n.id === selectedNodeId
+          ? "#f8fafc"
+          : "#94a3b8";
+      return (
+        <rect
+          key={n.id}
+          x={p.x}
+          y={p.y}
+          width={Math.max(2, NODE_WIDTH * minimapTransform.scale)}
+          height={Math.max(2, h)}
+          rx={1.5}
+          fill={fill}
+          opacity={0.9}
+        />
+      );
+    });
+  }, [showMinimap, graph.nodes, minimapTransform, minimapHeightForNode, dataFlowHighlight, selectedNodeId]);
   const minimapViewport = useMemo(() => {
     const size = {
       width: containerSize.width > 0 ? containerSize.width : 800,
@@ -1869,21 +1897,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   // name + first node id so ordinary edits / drags / auto-layout do not
   // yank the viewport, while loading any showcase frames the whole graph.
   const graphFitKey = `${graph.name ?? ""}:${graphHistoryOwner?.session ? sessionToken(graphHistoryOwner.session) : ""}`;
-  useEffect(() => {
-    let raf = 0;
-    let retries = 0;
-    const run = () => {
-      const rect = containerRef.current?.getBoundingClientRect();
-      if ((!rect || rect.width < 10 || rect.height < 10) && retries < 2) {
-        retries += 1;
-        raf = requestAnimationFrame(run);
-        return;
-      }
-      fitView();
-    };
-    raf = requestAnimationFrame(run);
-    return () => cancelAnimationFrame(raf);
-  }, [graphFitKey, fitView]);
+  const [fittedGraphKey, setFittedGraphKey] = useState<string | null>(null);
+  const hasCanvasSize = containerSize.width >= 10 && containerSize.height >= 10;
+  const drawGraph = hasCanvasSize && fittedGraphKey === graphFitKey;
+  useLayoutEffect(() => {
+    // Publish the graph only after Fit has picked between detailed and
+    // overview nodes. While its width is unknown, the toolbar and grid
+    // stay mounted but thousands of temporary controls are not created.
+    if (!hasCanvasSize || fittedGraphKey === graphFitKey) return;
+    fitView();
+    setFittedGraphKey(graphFitKey);
+  }, [graphFitKey, fittedGraphKey, fitView, hasCanvasSize]);
 
   /* Coalesce live drafts; discrete commands and completed pointer
      gestures record their own snapshots. */
@@ -2927,8 +2951,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
      the DOM; everything else is skipped with an O(1) rect test against
      cached heights/anchors. Forced-visible: the selection, the hovered
      pin/wire endpoints, an in-progress wire source and any node being
-     dragged — these must never vanish mid-gesture. A null viewport
-     (container size not measured yet) renders the whole graph. */
+     dragged — these must never vanish mid-gesture. An unmeasured or
+     unframed canvas has no graph layers yet. */
   const viewportRect = visibleWorldRect(pan, zoom, containerSize, VIEWPORT_OVERSCAN_PX);
   // At widths below ~20 screen pixels, compact real-position nodes are
   // more useful than thousands of unreadable DOM form controls. All nodes
@@ -2951,7 +2975,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     for (const id of activeDrag.positions.keys()) forcedVisibleNodeIds.add(id);
   }
   const visibleNodeIds = new Set<string>();
-  for (const node of graph.nodes) {
+  for (const node of drawGraph ? graph.nodes : []) {
     if (
       forcedVisibleNodeIds.has(node.id) ||
       isNodeInViewport(
@@ -2974,6 +2998,31 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const getOutputAnchor = (node: NodeInstance, pinId: string) =>
     pinAnchorCache.outputs.get(anchorCacheKey(node.id, pinId)) ??
     outputAnchor(specByKind.get(node.kind), node, pinId);
+
+  // Geometry of the viewport only determines membership. A node whose
+  // content and handlers did not change can keep its last committed React
+  // element (and controls) when pan/zoom leaves it mounted.
+  const nodeVisualOwner = useMemo(() => ({
+    graph, catalog, language, result, selectedNodeId, selectedIds, hoverPin, overviewMode,
+    documentDomain, graphHistoryOwner, autoEval, onCompile,
+    onFillCurveSlot: props.onFillCurveSlot, onScrubEnd: props.onScrubEnd,
+    onSelectedNodeChange: props.onSelectedNodeChange,
+  }), [graph, catalog, language, result, selectedNodeId, selectedIds, hoverPin, overviewMode,
+    documentDomain, graphHistoryOwner, autoEval, onCompile,
+    props.onFillCurveSlot, props.onScrubEnd, props.onSelectedNodeChange]);
+  const committedVisibleNodes = useRef<{
+    owner: typeof nodeVisualOwner;
+    elements: Map<string, React.ReactElement>;
+  } | null>(null);
+  const priorVisibleNodes = committedVisibleNodes.current?.owner === nodeVisualOwner
+    ? committedVisibleNodes.current.elements
+    : undefined;
+  const nextVisibleNodes = new Map<string, React.ReactElement>();
+  useLayoutEffect(() => {
+    // Only a committed render may seed the next one. A culled element
+    // leaves this cache, so its lifetime is no larger than the viewport.
+    committedVisibleNodes.current = { owner: nodeVisualOwner, elements: nextVisibleNodes };
+  }, [nodeVisualOwner, nextVisibleNodes]);
 
   return (
     <div className="bp-root" ref={rootRef}>
@@ -3393,6 +3442,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             </div>
             );
           })}
+          {drawGraph && <>
           <svg className="bp-wires" aria-hidden="true">
             {graph.wires.map((w) => {
               const fromNode = nodeById.get(w.from_node);
@@ -3482,6 +3532,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
           {graph.nodes.map((node) => {
             if (!visibleNodeIds.has(node.id)) return null;
+            const cached = priorVisibleNodes?.get(node.id);
+            if (cached) {
+              nextVisibleNodes.set(node.id, cached);
+              return cached;
+            }
             const spec = specByKind.get(node.kind);
             const isSelected = node.id === selectedNodeId || selectedIds.includes(node.id);
             const badge = badges.get(node.id);
@@ -3521,7 +3576,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const previewTitle = language === "zh-CN"
               ? (previewOff ? "显示视口预览" : "隐藏视口预览")
               : (previewOff ? "Show viewport preview" : "Hide viewport preview");
-            return (
+            const element = (
               <div
                 key={node.id}
                 className={`bp-node${isSelected ? " is-selected" : ""}${badge ? badge.error ? " is-error" : " is-warning" : ""}`}
@@ -3653,7 +3708,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </div>
               </div>
             );
+            nextVisibleNodes.set(node.id, element);
+            return element;
           })}
+
+          </>}
 
           {graph.nodes.length === 0 && (
             <div className="bp-empty">
@@ -3959,29 +4018,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             onPointerCancel={() => setMinimapDragging(false)}
           >
             <svg width={MINIMAP_W} height={MINIMAP_H} style={{ display: "block", pointerEvents: "none" }}>
-              {graph.nodes.map((n) => {
-                const p = worldToMinimapPoint({ x: n.position[0], y: n.position[1] }, minimapTransform);
-                const h = minimapHeightForNode(n) * minimapTransform.scale;
-                const fill = dataFlowHighlight.active
-                  ? dataFlowHighlight.nodeIds.has(n.id)
-                    ? "#38bdf8"
-                    : "#475569"
-                  : n.id === selectedNodeId
-                    ? "#f8fafc"
-                    : "#94a3b8";
-                return (
-                  <rect
-                    key={n.id}
-                    x={p.x}
-                    y={p.y}
-                    width={Math.max(2, NODE_WIDTH * minimapTransform.scale)}
-                    height={Math.max(2, h)}
-                    rx={1.5}
-                    fill={fill}
-                    opacity={0.9}
-                  />
-                );
-              })}
+              {minimapNodes}
               <rect
                 x={minimapViewport.x}
                 y={minimapViewport.y}

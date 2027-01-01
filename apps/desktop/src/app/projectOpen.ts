@@ -38,7 +38,7 @@ export function createOpenGate(read: () => DocumentStamp) {
 
 export type OpenTicket = ReturnType<ReturnType<typeof createOpenGate>>;
 export type OpenProjectPayload =
-  | {kind:"legacy";project:Tomo3DProjectFile;migratedFromV1?:boolean}
+  | {kind:"legacy";project:Tomo3DProjectFile;migratedFromV1?:boolean;standaloneBlueprint?:true}
   | {kind:"rectangle";project:Tomo3DProjectFile;owners:SketchRectangleOwners}
   | {kind:"kernelSession";project:Tomo3DProjectFile;archive:KernelSessionProjectArchive};
 type OpenRead =
@@ -151,7 +151,8 @@ export async function readOpenFile(
     const io = await import("../core/projectIO");
     if (!ticket.current()) return {kind:"superseded"};
     const result = io.deserializeTomo3DProject(raw);
-    if (result.ok) return {kind:"project",payload:{kind:"legacy",project:result.project,migratedFromV1:result.migratedFromV1}};
+    if (result.ok) return {kind:"project",payload:{kind:"legacy",project:result.project,migratedFromV1:result.migratedFromV1,
+      ...(result.standaloneBlueprint && /\.orbp$/i.test(file.name) ? {standaloneBlueprint:true} : {})}};
     if (allowCad && !io.isTomo3DProjectFileName(file.name) &&
         !claimsProject(raw, io.isTomo3DProjectApp)) return {kind:"cad"};
     return {kind:"error", message:result.error};

@@ -136,6 +136,11 @@ export class EvaluationRuntime {
     else this.invalidate();
   }
 
+  /** Manual preview mode does not make opening a standalone graph wait for a solve. */
+  buildAfterOpen(standaloneBlueprint = false): Promise<BuildOutcome | {state:"deferred"}> {
+    return standaloneBlueprint && !this.automatic ? Promise.resolve({state:"deferred"}) : this.build();
+  }
+
   build(): Promise<BuildOutcome> {
     this.clearTimer();
     return this.request(false);

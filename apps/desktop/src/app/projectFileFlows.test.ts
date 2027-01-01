@@ -3,7 +3,7 @@ import type {ChangeEvent} from "react";
 import {serializeTomo3DProjectStrict,type Tomo3DProjectFile} from "../core/projectIO";
 import {DocumentStore} from "./documentStore";
 import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
-import {createOpenGate} from "./projectOpen";
+import {createOpenGate,readOpenFile} from "./projectOpen";
 import {createProjectIngress} from "./projectIngress";
 import {MAX_KERNEL_PROJECT_BYTES,MAX_LEGACY_PROJECT_BYTES} from "./projectSizeProbe";
 import {importExactNative3dmV2} from "./exactNative3dmImportV2";
@@ -178,6 +178,27 @@ it("ordinary replacement keeps cancellation inert and publishes only in original
   expect(order).toEqual(["before","publish","after"]);
   expect(f.log).toHaveBeenCalledWith("result",expect.stringContaining(
     `${payload.project.meshes.length} meshes, ${payload.project.curves.length} curves, ${payload.project.blueprint.nodes.length} blueprint nodes.`));
+});
+
+it("publishes a parsed standalone graph as editable with an explicitly deferred preview",async()=>{
+  const f=fixture(),ticket=f.begin();
+  const opened=await readOpenFile(ticket,file("Assembly.orbp",JSON.stringify(model.blueprint)));
+  expect(opened.kind).toBe("project");
+  if(opened.kind!=="project")return;
+  const order:string[]=[];
+  const afterPublish=vi.fn(async()=>{order.push("preview choice");return {ready:true,visibilityOnOpen:null,previewDeferred:true};});
+  const replace=createProjectReplace({
+    store:f.store,log:f.log,setStatus:f.status,lang:"en",currentProjectName:()=>"A",readCurrentSaveProject:f.storeRead,
+    legacyKernel:()=>null,interactive:()=>false,rustProjectLocked:()=>false,refuseRustReplacement:()=>false,
+    hasProjectWork:()=>false,blankLayoutSheet:undefined,confirm:()=>true,
+    resetBeforeLegacyPublish:()=>{order.push("reset");},
+    publish:()=>{order.push("graph published");return true;},adoptV2:vi.fn(),setPendingCold:vi.fn(),afterPublish,
+  });
+  expect(await replace(ticket,opened.payload,"Assembly.orbp")).toBe(true);
+  expect(order).toEqual(["reset","graph published","preview choice"]);
+  expect(afterPublish).toHaveBeenCalledWith(expect.anything(),expect.objectContaining({standaloneBlueprint:true}));
+  expect(f.log).toHaveBeenCalledWith("result",expect.stringContaining("Preview not evaluated; use Compile."));
+  expect(f.status).toHaveBeenCalledWith(expect.stringContaining("Preview not evaluated; use Compile."));
 });
 
 it("a successful but superseded V2 checkpoint cannot publish a browser download or rename the next document",async()=>{
