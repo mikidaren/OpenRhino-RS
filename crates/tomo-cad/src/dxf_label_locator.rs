@@ -8,6 +8,8 @@ use serde::Serialize;
 pub struct LabelSourceKey {
     pub line: usize,
     pub handle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub array_cell: Option<crate::model::CadInsertCell>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,6 +172,7 @@ fn key(r: &TextPair<'_>, fields: &[Field]) -> LabelSourceKey {
     LabelSourceKey {
         line: r.line,
         handle: scalar(fields, 5).ok().flatten().map(str::to_owned),
+        array_cell: None,
     }
 }
 // Autodesk DXF: non-left/non-baseline TEXT uses the second alignment point
@@ -421,43 +424,33 @@ impl LocatorReader<'_, '_> {
             if sequence.as_ref().is_some_and(|(_,_,container)|*container) {
                 record.source_attribute_sequence_owner_basis=Some("same_verified_block_record_owner");
             }
-            let placed = (|| -> R<(String, Pose)> {
-                if integer(&f, 70, Some(1))? != 1 || integer(&f, 71, Some(1))? != 1 {
-                    return Err(invalid("unexpanded INSERT array"));
+            let placed = (|| -> R<(String,Option<crate::model::CadInsertArray>,Vec3,Vec3,Vec3,f64,Pose)> {
+                let grid=insert_grid(&f)?;
+                if grid.is_some() && !matches!(flag,Ok(0)) {
+                    return Err(invalid("attributed INSERT array requires verified cell bindings"));
                 }
-                if child_path.len() > 16 {
-                    return Err(invalid("unexpanded deep INSERT"));
+                if child_path.len() > 16 {return Err(invalid("unexpanded deep INSERT"));}
+                let name=record.block_name.as_ref().ok_or(invalid("missing block name"))?.to_ascii_uppercase();
+                let block=self.blocks.get(&name).ok_or(invalid("missing block definition"))?;
+                if block.external||self.active.contains(&name){return Err(invalid("external or cyclic INSERT"));}
+                let normal=oriented_normal(&f)?;
+                let position=point(&f,10)?;
+                let scale=Vec3::new(optional(&f,41,1.)?,optional(&f,42,1.)?,optional(&f,43,1.)?);
+                let angle=optional(&f,50,0.)?;
+                // Check the base placement before reporting that it is expanded.
+                let base_pose=parent.compose(Pose::insert(normal,position,block.base,scale,angle)?)?;
+                if let Some(grid)=&grid {
+                    for cell in grid.corners().ok_or(invalid("invalid INSERT grid"))? {
+                        let p=vector(grid.shifted_position(components(position),cell,angle).ok_or(invalid("INSERT array offset overflow or collapse"))?);
+                        parent.compose(Pose::insert(normal,p,block.base,scale,angle)?)?;
+                    }
                 }
-                let name = record
-                    .block_name
-                    .as_ref()
-                    .ok_or(invalid("missing block name"))?
-                    .to_ascii_uppercase();
-                let block = self
-                    .blocks
-                    .get(&name)
-                    .ok_or(invalid("missing block definition"))?;
-                if block.external || self.active.contains(&name) {
-                    return Err(invalid("external or cyclic INSERT"));
-                }
-                let pose = Pose::insert(
-                    oriented_normal(&f)?,
-                    point(&f, 10)?,
-                    block.base,
-                    Vec3::new(
-                        optional(&f, 41, 1.)?,
-                        optional(&f, 42, 1.)?,
-                        optional(&f, 43, 1.)?,
-                    ),
-                    optional(&f, 50, 0.)?,
-                )?;
-                Ok((name, parent.compose(pose)?))
+                Ok((name,grid,normal,position,scale,angle,base_pose))
             })();
-            record.expansion_state = Some(if placed.is_ok() {
-                "ordinary_insert_occurrence_expanded"
-            } else {
-                self.omissions += 1;
-                "definition_expansion_unavailable"
+            record.expansion_state=Some(match &placed{
+                Ok((_,Some(_),..))=>"insert_array_occurrences_expanded",
+                Ok(_)=>"ordinary_insert_occurrence_expanded",
+                Err(_)=>{self.omissions+=1;"definition_expansion_unavailable"}
             });
             self.emit(record)?;
             if let Some((_, next, container)) = sequence {
@@ -480,10 +473,29 @@ impl LocatorReader<'_, '_> {
                 }
                 index = next;
             }
-            if let Ok((name, pose)) = placed {
-                let block = &self.blocks[&name];
+            if let Ok((name,grid,normal,position,scale,angle,base_pose))=placed {
+                let block=&self.blocks[&name];
+                let count=grid.as_ref().and_then(|a|a.cell_count()).unwrap_or(1);
+                if grid.is_some() {
+                    let records=count.checked_mul(block.rows.len()).and_then(|x|x.checked_add(self.visited))
+                        .ok_or(ExactDxfProfileError::Allocation("INSERT array label record count overflow"))?;
+                    self.expansion_mode.check_count("expanded INSERT array label records",records)?;
+                }
                 self.active.insert(name.clone());
-                self.walk(&block.rows, pose, &effective_layer, &child_path)?;
+                if !block.rows.is_empty() {
+                    for index in 0..count {
+                        let cell=grid.as_ref().and_then(|a|a.cell(index));
+                        let pose=if index==0{Ok(base_pose)}else{(||->R<Pose>{
+                            let shifted=if let Some((grid,cell))=grid.as_ref().zip(cell){
+                                vector(grid.shifted_position(components(position),cell,angle).ok_or(invalid("INSERT array offset overflow or collapse"))?)
+                            }else{position};
+                            parent.compose(Pose::insert(normal,shifted,block.base,scale,angle)?)
+                        })()};
+                        let Ok(pose)=pose else{self.omissions+=1;break;};
+                        if let Some(last)=child_path.last_mut(){last.array_cell=cell;}
+                        self.walk(&block.rows,pose,&effective_layer,&child_path)?;
+                    }
+                }
                 self.active.remove(&name);
             }
         }

@@ -92,6 +92,8 @@ pub struct ReviewedDxfOccurrence {
     pub ordinal: usize,
     pub physical_line: usize,
     pub handle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub array_cell: Option<crate::model::CadInsertCell>,
 }
 
 #[derive(Debug, Serialize)]
@@ -375,6 +377,7 @@ fn source_bindings(
                         ordinal: row.ordinal,
                         physical_line: row.line,
                         handle: row.handle.clone(),
+                        array_cell: source.array_cells.iter().find(|cell|cell.insert_ordinal==*ord).map(|cell|cell.cell),
                     })
                 })
                 .collect::<Result<Vec<_>, ReviewedDxfError>>()?;

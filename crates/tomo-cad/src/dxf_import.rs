@@ -128,9 +128,9 @@ fn validate_insert_fields(fields: &[Pair]) -> Result<(), CadError> {
             )));
         }
     }
+    crate::exact_dxf_profile::insert_grid(fields).map_err(|e|CadError::InvalidDxf(e.to_string()))?;
     for (code, allowed) in [
-        (70, 1.),
-        (71, 1.),
+
         (66, 0.),
         (210, 0.),
         (220, 0.),
@@ -138,7 +138,7 @@ fn validate_insert_fields(fields: &[Pair]) -> Result<(), CadError> {
     ] {
         if placement_field(fields, code, allowed)? != allowed {
             return Err(CadError::InvalidDxf(format!(
-                "unsupported INSERT array, attributes, or extrusion for {name} (group {code})"
+                "unsupported INSERT attributes or extrusion for {name} (group {code})"
             )));
         }
     }
@@ -520,7 +520,7 @@ fn build_simple_entity(kind: &str, fields: &[Pair]) -> Option<CadEntity> {
                 fval(fields, 43, 1.0),
             ],
             rotation_deg: fval(fields, 50, 0.0),
-            insert_array: None,
+            insert_array: crate::exact_dxf_profile::insert_grid(fields).ok().flatten(),
         },
         _ => return None,
     };
@@ -1357,6 +1357,12 @@ fn walk_drawing<'a>(
     enum Frame<'a> {
         End,
         Nodes(std::slice::Iter<'a, CadEntity>, Xform, &'a str, [u8; 3]),
+        Array {
+            entities: &'a [CadEntity],
+            grid: &'a crate::model::CadInsertArray,
+            base: [f64;3], insertion:[f64;3], scale:[f64;3], angle:f64,
+            parent:Xform, layer:&'a str, color:[u8;3], next:usize, count:usize,
+        },
     }
     let mut stack = vec![Frame::Nodes(
         doc.entities.iter(),
@@ -1370,6 +1376,19 @@ fn walk_drawing<'a>(
             Frame::End => {
                 active.pop();
                 stack.pop();
+                continue;
+            }
+            Frame::Array{entities,grid,base,insertion,scale,angle,parent,layer,color,next,count}=>{
+                if *next==*count {stack.pop();continue;}
+                let cell=grid.cell(*next).ok_or_else(||CadError::InvalidDxf("invalid INSERT cell".into()))?;
+                *next+=1;
+                // Count internal cell visits even when definition is empty.
+                visits=visits.checked_add(1).ok_or_else(||CadError::InvalidDxf("INSERT cell count overflow".into()))?;
+                if visits>MAX_INSERT_VISITS{return Err(CadError::InvalidDxf("expanded INSERT record limit exceeded".into()));}
+                let shifted=grid.shifted_position(*insertion,cell,*angle).ok_or_else(||CadError::InvalidDxf("INSERT array offset overflow or collapse".into()))?;
+                let pose=parent.insert(*base,*scale,*angle,shifted)?;
+                let frame=Frame::Nodes((*entities).iter(),pose,*layer,*color);
+                stack.push(frame);
                 continue;
             }
             Frame::Nodes(it, pose, layer, color) => match it.next() {
@@ -1410,6 +1429,7 @@ fn walk_drawing<'a>(
             insertion,
             scale,
             rotation_deg,
+            insert_array,
             ..
         } = entity
         {
@@ -1443,12 +1463,16 @@ fn walk_drawing<'a>(
                     "INSERT nesting limit at {block_name}"
                 )));
             }
-            let pose = node
-                .pose
-                .insert(block.base_point, *scale, *rotation_deg, *insertion)?;
             active.push(block.name.as_str());
             stack.push(Frame::End);
-            stack.push(Frame::Nodes(block.entities.iter(), pose, layer, color));
+            if let Some(grid)=insert_array {
+                let count=grid.cell_count().ok_or_else(||CadError::InvalidDxf("invalid INSERT array".into()))?;
+                if count>MAX_INSERT_VISITS.saturating_sub(visits) {return Err(CadError::InvalidDxf("expanded INSERT record limit exceeded".into()));}
+                stack.push(Frame::Array{entities:&block.entities,grid,base:block.base_point,insertion:*insertion,scale:*scale,angle:*rotation_deg,parent:node.pose,layer,color,next:0,count});
+            }else{
+                let pose=node.pose.insert(block.base_point,*scale,*rotation_deg,*insertion)?;
+                stack.push(Frame::Nodes(block.entities.iter(),pose,layer,color));
+            }
         } else {
             visit(entity, node.pose, layer, color)?;
         }
@@ -2014,7 +2038,7 @@ mod k1_insert_tests {
             "42\nnot-a-float\n",
             "50\n1\n50\n2\n",
             "210\n1\n",
-            "71\n2\n",
+            "71\n0\n",
             "66\n1\n",
         ] {
             let bad = LINE.to_string() + &insert("A", fields);

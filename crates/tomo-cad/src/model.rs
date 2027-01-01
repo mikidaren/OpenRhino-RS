@@ -122,6 +122,55 @@ pub struct CadInsertArray {
     pub row_spacing: f64,
 }
 
+/// Source array cell identity. Ordinary single INSERTs have no cell carrier.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CadInsertCell {
+    pub row: u32,
+    pub column: u32,
+}
+
+impl CadInsertArray {
+    /// Coincident cells on a zero-spacing axis represent one placement.
+    pub(crate) fn counts(&self) -> Option<(u32,u32)> {
+        if self.rows == 0 || self.columns == 0 ||
+            !self.row_spacing.is_finite() || !self.column_spacing.is_finite() { return None; }
+        Some((if self.row_spacing == 0. {1} else {self.rows},
+              if self.column_spacing == 0. {1} else {self.columns}))
+    }
+    pub(crate) fn cell_count(&self) -> Option<usize> {
+        let (rows,columns)=self.counts()?;
+        (rows as usize).checked_mul(columns as usize)
+    }
+    pub(crate) fn cell(&self,index:usize)->Option<CadInsertCell>{
+        let (_,columns)=self.counts()?;
+        if index>=self.cell_count()? {return None;}
+        Some(CadInsertCell{row:u32::try_from(index/columns as usize).ok()?,column:u32::try_from(index%columns as usize).ok()?})
+    }
+    pub(crate) fn corners(&self)->Option<[CadInsertCell;4]> {
+        let (rows,columns)=self.counts()?;
+        Some([CadInsertCell{row:0,column:0},CadInsertCell{row:rows-1,column:0},
+            CadInsertCell{row:0,column:columns-1},CadInsertCell{row:rows-1,column:columns-1}])
+    }
+    pub(crate) fn shifted_position(&self,position:[f64;3],cell:CadInsertCell,angle:f64)->Option<[f64;3]>{
+        let offset=self.rotated_offset(cell,angle)?;
+        let shifted=std::array::from_fn(|i|position[i]+offset[i]);
+        // Refuse complete loss of a nonzero cell displacement at extreme
+        // authored coordinates. Do not report duplicate fabricated cells.
+        (shifted.iter().all(|v|v.is_finite())&&(offset==[0.;3]||shifted!=position)).then_some(shifted)
+    }
+    /// Array spacing is in the INSERT OCS before rotation and independent of
+    /// the referenced block's scale, including negative/reflected scales.
+    pub(crate) fn rotated_offset(&self,cell:CadInsertCell,degrees:f64)->Option<[f64;3]>{
+        let x=f64::from(cell.column)*self.column_spacing;
+        let y=f64::from(cell.row)*self.row_spacing;
+        let (s,c)=match degrees.rem_euclid(360.) {
+            0.=>(0.,1.),90.=>(1.,0.),180.=>(0.,-1.),270.=>(-1.,0.),
+            a=>a.to_radians().sin_cos(),
+        };
+        let result=[x*c-y*s,x*s+y*c,0.];
+        result.iter().all(|v|v.is_finite()).then_some(result)
+    }
+}
 /// A named CAD entity group (`ACAD_GROUP` dictionary / `GROUP` objects).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CadGroup {

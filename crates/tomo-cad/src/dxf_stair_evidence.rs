@@ -937,6 +937,7 @@ mod tests {
             handle: Some(format!("{i:X}")),
             source_kind: "LINE".to_owned(),
             occurrence_path: vec![],
+            array_cells: vec![],
             segment: 0,
             endpoints_m: [rotated(a, angle), rotated(b, angle)],
         });
@@ -981,6 +982,7 @@ mod tests {
             source: crate::exact_dxf_profile::label_locator::LabelSourceKey {
                 line: 999,
                 handle: Some("FF".into()),
+                array_cell: None,
             },
             occurrence_path: vec![],
             raw_text: "UP".into(),

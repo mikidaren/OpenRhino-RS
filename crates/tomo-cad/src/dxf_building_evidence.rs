@@ -150,6 +150,7 @@ pub fn building_evidence<'a>(
                     handle: source.handle.clone(),
                     source_kind: source.kind.clone(),
                     occurrence_path: source.occurrence_path.clone(),
+                    array_cells: source.array_cells.clone(),
                     segment: c.segment,
                     endpoints_m: [[start.x, start.y, start.z], [end.x, end.y, end.z]],
                 });
