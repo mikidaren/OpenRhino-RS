@@ -79,6 +79,17 @@ export function composeSnapPointIndex(candidates:SnapCandidate[],runs:readonly S
   compositions.set(candidates,runs);
 }
 
+/** Same-origin preview worker transfers the already-built tree and its order.
+ * Only a matching, immutable candidate snapshot may adopt it. */
+export function movePreparedSnapPointIndex(candidates: readonly SnapCandidate[]): PointIndex | undefined {
+  const index=indexes.get(candidates); indexes.delete(candidates); return index;
+}
+export function adoptPreparedSnapPointIndex(candidates: readonly SnapCandidate[], index: PointIndex | undefined): boolean {
+  if (!index || index.order.length!==candidates.length) return false;
+  indexes.set(candidates,index); return true;
+}
+export type PreparedSnapPointIndex = PointIndex;
+
 /** Rectangular aperture in clip space, clipped to the active pane. The
  * caller still projects leaf points and checks the exact circular aperture. */
 export function aperturePlanes(camera: Camera, pane: PaneRect, x: number, y: number, radius: number): HalfSpace[] {
