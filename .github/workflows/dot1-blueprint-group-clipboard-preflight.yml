@@ -1,4 +1,4 @@
-name: DOT1 Blueprint group clipboard isolated preflight
+name: DOT1 Blueprint group clipboard synthetic browser acceptance
 on:
   push:
     branches: [test/dot1-blueprint-group-clipboard-preflight-20270101]
@@ -6,66 +6,255 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  build:
+  browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 'cf086a5ae5767ae2980ed096c70f0103d622d32e'
           persist-credentials: false
-      - name: Verify precise source
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 53141279661
+          name: group-clipboard-exact-cf086a5a
+          github-token: ${{ github.token }}
+          path: browser-build
+      - name: Verify exact prior build and unchanged source
         run: |
           test "$(git rev-parse HEAD)" = cf086a5ae5767ae2980ed096c70f0103d622d32e
           test "$(git rev-parse HEAD^{tree})" = 7cfdf052976a33f3f565c0d47cca7d8d57031629
-      - uses: actions/setup-node@v4
+          test "$(cat browser-build/candidate-head.txt)" = "$(git rev-parse HEAD)"
+          test "$(cat browser-build/candidate-tree.txt)" = "$(git rev-parse HEAD^{tree})"
+          (cd browser-build/apps/desktop && sha256sum -c ../../candidate-sha256.txt)
+      - uses: actions/setup-python@v5
         with:
-          node-version: '20'
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - name: Cache locked wasm-bindgen CLI
-        id: bindgen
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
-      - name: Install locked wasm-bindgen CLI
-        if: steps.bindgen.outputs.cache-hit != 'true'
-        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
-      - run: npm --prefix apps/desktop ci
-      - name: Exact frontend checks
-        working-directory: apps/desktop
+          python-version: '3.12'
+      - name: Install pinned Playwright and official Chromium
+        run: |
+          python -m pip install 'playwright==1.58.0'
+          python -m playwright install --with-deps chromium
+      - name: Real physical browser replay on public synthetic graphs
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p ../../acceptance-logs
-          npx tsc --noEmit 2>&1 | tee ../../acceptance-logs/tsc.log
-          npx vitest run src/core/blueprint/blueprintGraphFragment.test.ts src/app/globalKeyboard.test.ts src/core/blueprint/documentHistory.test.ts src/core/blueprint/duplicateBlueprintSelection.test.ts src/__tests__/ssiParityAndSelectionFilter.test.ts src/__tests__/architectureBudget.test.ts src/__tests__/blueprintInputOwnership.test.ts src/app/standaloneBlueprintFile.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
-      - name: Standard web build
-        run: npm --prefix apps/desktop run build
-      - name: Verify bundle
-        working-directory: apps/desktop
-        run: node scripts/build-kernel.mjs --verify-dist
-      - name: Record candidate provenance
-        run: |
-          git rev-parse HEAD > candidate-head.txt
-          git rev-parse HEAD^{tree} > candidate-tree.txt
-          (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
+          mkdir -p browser-receipts
+          cat > synthetic-clipboard.py <<'PY'
+          import json, re, copy, pathlib, os
+          from playwright.sync_api import sync_playwright, expect
+          
+          root=pathlib.Path("browser-receipts")
+          root.mkdir(exist_ok=True)
+          def dump(name,data):
+              (root/name).write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+          def n(id,kind,label,xy,params,preview=True):
+              return dict(id=id,kind=kind,label=label,position=xy,params=params,preview=preview)
+          def fl(v): return dict(kind="Float",value=v)
+          def w(id,src,dst):
+              return dict(id=id,from_node=src,from_pin="value",to_node=dst,to_pin="radius")
+          def g(id,label,ids,x,y,width,height,color):
+              return dict(id=id,label=label,nodeIds=ids,x=x,y=y,width=width,height=height,color=color)
+          source=dict(version="1.0",name="Synthetic architectural radii",description="Generic public synthetic clipboard check",nodes=[
+              n("radius-a","input.slider","Main radius",[40,60],{"value":fl(2.5),"min":fl(0),"max":fl(10)},False),
+              n("radius-b","input.slider","Secondary radius",[40,340],{"value":fl(1.25),"min":fl(0),"max":fl(10)}),
+              n("sphere-a","solid.sphere","Main volume",[360,60],{"radius":fl(2.5),"center":{"kind":"Vec3","value":{"x":1.5,"y":0,"z":2}}}),
+              n("sphere-b","solid.sphere","Secondary volume",[360,340],{"radius":fl(1.25),"center":{"kind":"Vec3","value":{"x":5,"y":0,"z":2}}},False),
+              n("outside","solid.sphere","Outside reference",[720,60],{"radius":fl(3.5)})
+          ],wires=[w("wire-first","radius-b","sphere-b"),w("wire-outside","radius-a","outside"),w("wire-last","radius-a","sphere-a")],commentGroups=[
+              g("whole","完整体量 / Volumes",["radius-a","radius-b","sphere-a","sphere-b"],20,5,620,600,"#27685c"),
+              g("partial","外部 / External",["radius-b","outside"],0,-100,980,55,"#c88a13")
+          ])
+          destination=dict(version="1.0",name="Synthetic independent project",description="Same-ID sentinel for document session",nodes=[
+              n("radius-a","input.slider","Same-ID sentinel",[120,160],{"value":fl(5.8),"min":fl(0),"max":fl(10)},False)
+          ],wires=[])
+          dump("source.orbp",source); dump("destination.orbp",destination)
+          def semantic(obj):
+              return dict(version=obj.get("version"),name=obj.get("name"),description=obj.get("description"),nodes=obj["nodes"],wires=obj["wires"],commentGroups=obj.get("commentGroups",[]),nativeWallControls=obj.get("nativeWallControls",[]))
+          def counts(obj): return [len(obj["nodes"]),len(obj["wires"]),len(obj.get("commentGroups",[]))]
+          def verify(base, fragment_source, actual, selected_ids, duplicate=False):
+              base=semantic(base); fragment_source=semantic(fragment_source); actual=semantic(actual)
+              old_n=len(base["nodes"]); old_w=len(base["wires"]); old_g=len(base["commentGroups"])
+              assert actual["nodes"][:old_n]==base["nodes"]
+              assert actual["wires"][:old_w]==base["wires"]
+              assert actual["commentGroups"][:old_g]==base["commentGroups"]
+              for key in ("version","name","description","nativeWallControls"): assert actual[key]==base[key],key
+              selected=set(selected_ids)
+              source_nodes=[x for x in fragment_source["nodes"] if x["id"] in selected]
+              new_nodes=actual["nodes"][old_n:]
+              assert len(new_nodes)==len(source_nodes)
+              mapping={s["id"]:a["id"] for s,a in zip(source_nodes,new_nodes)}
+              assert len(set(mapping.values()))==len(mapping)
+              assert not set(mapping.values()) & {n["id"] for n in base["nodes"]}
+              offset=[new_nodes[0]["position"][i]-source_nodes[0]["position"][i] for i in range(2)]
+              if duplicate: assert offset==[28,28],offset
+              for s,a in zip(source_nodes,new_nodes):
+                  expected=copy.deepcopy(s); expected["id"]=mapping[s["id"]]
+                  expected["position"]=[s["position"][i]+offset[i] for i in range(2)]
+                  assert abs(expected["position"][0]-a["position"][0])<1e-7
+                  assert abs(expected["position"][1]-a["position"][1])<1e-7
+                  expected["position"]=a["position"]; assert a==expected,(a,expected)
+              source_wires=[w for w in fragment_source["wires"] if w["from_node"] in selected and w["to_node"] in selected]
+              new_wires=actual["wires"][old_w:]
+              assert len(new_wires)==len(source_wires)
+              assert not {w["id"] for w in new_wires} & {w["id"] for w in base["wires"]}
+              for s,a in zip(source_wires,new_wires):
+                  expected=copy.deepcopy(s);expected.update(id=a["id"],from_node=mapping[s["from_node"]],to_node=mapping[s["to_node"]])
+                  assert a==expected,(a,expected)
+              source_groups=[g for g in fragment_source["commentGroups"] if set(g["nodeIds"]) and set(g["nodeIds"])<=selected]
+              new_groups=actual["commentGroups"][old_g:]
+              assert len(new_groups)==len(source_groups)
+              for s,a in zip(source_groups,new_groups):
+                  assert a["id"] not in {g["id"] for g in base["commentGroups"]}
+                  expected=copy.deepcopy(s);expected.update(id=a["id"],nodeIds=[mapping[i] for i in s["nodeIds"]])
+                  assert abs(a["x"]-(expected["x"]+offset[0]))<1e-7
+                  assert abs(a["y"]-(expected["y"]+offset[1]))<1e-7
+                  expected.update(x=a["x"],y=a["y"]); assert a==expected,(a,expected)
+          
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True,args=["--use-angle=swiftshader","--enable-unsafe-swiftshader","--no-sandbox"])
+              context=browser.new_context(viewport={"width":1600,"height":1000},accept_downloads=True)
+              context.add_init_script("""localStorage.setItem('tomo.workbench.layout.v1','blueprint');
+              window.__accept={clipboard:[],worker:[]};
+              if(window.Clipboard) for(const k of ['read','readText','write','writeText']) {
+                const orig=Clipboard.prototype[k]; if(typeof orig==='function') Clipboard.prototype[k]=function(...args){window.__accept.clipboard.push(k);return orig.apply(this,args);};
+              }
+              const pm=Worker.prototype.postMessage;
+              Worker.prototype.postMessage=function(...args){const v=args[0];window.__accept.worker.push(typeof v==='object'?Object.keys(v||{}).sort().join(','):typeof v);return pm.apply(this,args);};""")
+              page=context.new_page()
+              page.set_default_timeout(25000)
+              errors=[]; events=[]
+              page.on("pageerror",lambda e:errors.append(str(e)))
+              page.on("dialog",lambda d:(events.append(d.message),d.accept()))
+              def record(name,data=None):
+                  entry={"stage":name,"counts":counts(data) if data else None}
+                  print("[pass]",entry,flush=True); events.append(entry); dump("stages.json",events)
+              def canvas(): return page.locator(".bp-canvas")
+              def blank():
+                  # Choose a genuinely blank canvas element; the resulting click is physical.
+                  xy=canvas().evaluate("""el=>{const r=el.getBoundingClientRect();for(const f of [[.03,.90],[.97,.80],[.02,.70],[.50,.96],[.03,.30]]){let x=r.x+r.width*f[0],y=r.y+r.height*f[1],t=document.elementFromPoint(x,y);if(t&&el.contains(t)&&!t.closest('.bp-node,[data-bp-comment-group],button,input,textarea,.bp-overlay,.bp-minimap,.bp-menu')&&!t.closest('path'))return [x,y];}throw Error('no physically blank target');}""")
+                  page.mouse.click(*xy)
+                  expect(canvas()).to_be_focused()
+              def open_file(name):
+                  # Ctrl+O is the actual shared Open project command. It opens the real file chooser.
+                  blank()
+                  with page.expect_file_chooser() as pending: page.keyboard.press("Control+o")
+                  pending.value.set_files(str(root/name))
+                  expected_nodes=len(json.loads((root/name).read_text())["nodes"])
+                  expect(page.locator(".bp-overlay__stats")).to_have_text(re.compile(r"^"+str(expected_nodes)+r" (?:个节点|nodes)"))
+                  page.wait_for_timeout(250)
+                  expect(page.get_by_role("switch").first).to_have_attribute("aria-checked","false")
+                  page.locator(".bp-zoom-btn--label").click()
+                  page.wait_for_timeout(150)
+              def download(name,graph=True):
+                  with page.expect_download() as pending:
+                      if graph:
+                          page.locator(".bp-toolbar button[aria-haspopup=menu]").first.click()
+                          page.get_by_role("menuitem",name=re.compile(r"保存|Save",re.I)).click()
+                      else:
+                          blank(); page.keyboard.press("Control+s")
+                  pending.value.save_as(str(root/name))
+                  return json.loads((root/name).read_text())
+              def select_group():
+                  page.locator('[data-bp-comment-group="whole"] [title]').first.click()
+                  expect(canvas()).to_be_focused()
+                  expect(page.locator(".bp-node.is-selected")).to_have_count(4)
+              def select_single():
+                  page.locator('[data-bp-id="radius-a"] .bp-node__header').click()
+                  expect(page.locator(".bp-node.is-selected")).to_have_count(1)
+                  expect(canvas()).to_be_focused()
+              def undo(): blank(); page.keyboard.press("Control+z")
+              def redo(): blank(); page.keyboard.press("Control+y")
+              def no_cad(data):
+                  project=data.get("projectMetadata",data)
+                  for key in ("meshes","curves","groups","blocks","exactBodies","canonicalBodies","cadLineReferences"):
+                      if key in project: assert not project[key],(key,project[key])
+                  assert "blueprint" in project
+                  return project
+              try:
+                  page.goto("http://127.0.0.1:17747/",wait_until="domcontentloaded")
+                  expect(canvas()).to_be_visible(timeout=90000)
+                  switch=page.locator(".bp-toolbar [role=switch]")
+                  expect(switch).to_be_visible()
+                  if switch.get_attribute("aria-checked")=="true": switch.click()
+                  expect(switch).to_have_attribute("aria-checked","false")
+                  open_file("source.orbp")
+                  base=download("base.orbp")
+                  assert counts(base)==[5,3,2],counts(base)
+                  # Compare actual user project format; original parsed graph authoritative for subsequent edits.
+                  assert semantic(base)["nodes"]==semantic(source)["nodes"]
+                  assert semantic(base)["wires"]==semantic(source)["wires"]
+                  assert semantic(base)["commentGroups"]==semantic(source)["commentGroups"]
+                  no_cad(download("base-project.json",False))
+                  worker_count=page.evaluate("window.__accept.worker.length")
+                  record("real source open and empty CAD",base)
+                  select_group(); page.keyboard.press("Control+d")
+                  duplicate=download("duplicated.orbp")
+                  verify(base,base,duplicate,source["commentGroups"][0]["nodeIds"],True)
+                  assert counts(duplicate)==[9,5,3]
+                  record("Ctrl+D full group exactly copied",duplicate)
+                  undo(); assert semantic(download("duplicate-undo.orbp"))==semantic(base)
+                  redo(); assert semantic(download("duplicate-redo.orbp"))==semantic(duplicate)
+                  undo(); assert semantic(download("duplicate-undo-again.orbp"))==semantic(base)
+                  page.locator(".bp-zoom-btn--label").click()
+                  select_single(); page.keyboard.press("Control+d")
+                  single=download("partial-duplicate.orbp")
+                  verify(base,base,single,["radius-a"],True)
+                  assert counts(single)==[6,3,2]
+                  undo(); assert semantic(download("partial-undo.orbp"))==semantic(base)
+                  record("partial duplicate and exact history",single)
+                  page.locator(".bp-zoom-btn--label").click()
+                  select_group(); page.keyboard.press("Control+c")
+                  assert semantic(download("copy-read-only.orbp"))==semantic(base)
+                  select_group(); page.keyboard.press("Control+v")
+                  pasted=download("same-project-paste.orbp")
+                  verify(base,base,pasted,source["commentGroups"][0]["nodeIds"])
+                  assert counts(pasted)==[9,5,3]
+                  undo(); assert semantic(download("paste-undo.orbp"))==semantic(base)
+                  redo(); assert semantic(download("paste-redo.orbp"))==semantic(pasted)
+                  record("same-document copy paste and undo redo",pasted)
+                  open_file("destination.orbp"); dest=download("destination-base.orbp")
+                  assert counts(dest)==[1,0,0],counts(dest)
+                  assert semantic(dest)["nodes"]==destination["nodes"]
+                  blank(); page.keyboard.press("Control+v")
+                  cross=download("cross-project-paste.orbp")
+                  verify(dest,base,cross,source["commentGroups"][0]["nodeIds"])
+                  assert counts(cross)==[5,2,1]
+                  assert cross["nodes"][0]==dest["nodes"][0]
+                  undo(); assert semantic(download("cross-undo.orbp"))==semantic(dest)
+                  redo(); assert semantic(download("cross-redo.orbp"))==semantic(cross)
+                  record("cross-document same-ID sentinel isolated and exact history",cross)
+                  no_cad(download("cross-project.json",False))
+                  open_file("cross-project-paste.orbp")
+                  assert semantic(download("cold-reopen.orbp"))==semantic(cross)
+                  record("actual cold project reopen and zero CAD geometry",cross)
+                  state=page.evaluate("window.__accept")
+                  dump("instrumentation.json",state)
+                  assert state["clipboard"]==[],state["clipboard"]
+                  assert len(state["worker"])==worker_count,(worker_count,state["worker"])
+                  assert not errors,errors
+                  record("zero OS clipboard API, zero worker posts after initial source, zero page errors")
+              finally:
+                  dump("errors.json",errors); dump("stages.json",events)
+                  try: page.screenshot(path=str(root/"actual-final.png"))
+                  except Exception as e: print("screenshot:",e)
+                  browser.close()
+          
+          PY
+          python -m py_compile synthetic-clipboard.py
+          cp synthetic-clipboard.py browser-receipts/
+          cp browser-build/candidate-head.txt browser-build/candidate-tree.txt browser-receipts/
+          python -u -m http.server 17747 --bind 127.0.0.1 --directory browser-build/apps/desktop/dist > browser-receipts/http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..40}; do if curl -fsS http://127.0.0.1:17747/ >/dev/null 2>&1; then break; fi; sleep .25; done
+          timeout 600s python -u synthetic-clipboard.py 2>&1 | tee browser-receipts/browser.log
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: group-clipboard-exact-cf086a5a
+          name: synthetic-clipboard-browser-cf086a5a
           retention-days: 3
-          include-hidden-files: true
-          if-no-files-found: error
-          path: |
-            apps/desktop/dist
-            apps/desktop/src/api/generated
-            candidate-head.txt
-            candidate-tree.txt
-            candidate-sha256.txt
-            acceptance-logs
+          if-no-files-found: warn
+          path: browser-receipts
