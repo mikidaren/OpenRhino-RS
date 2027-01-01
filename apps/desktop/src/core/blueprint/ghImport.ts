@@ -1,5 +1,6 @@
 import { GH_REMAP_GUID, lowerStockScalarRemaps, REMAP_DOMAINS } from "./ghStockScalarRemap";
 import { isStockStreamGuid } from "./ghStockStreamArchive";
+import { GH_GRAFT_TREE, GH_PATH_MAPPER } from "./ghStockTreeArchive";
 import { GH_LIST_ITEM_GUID, GH_LIST_ITEM_ORIGINAL, listItemPin, readListItemParameterData } from "./ghListItemArchive";
 /*
  * Browser Grasshopper `.gh` / `.ghx` importer (Wave Q-23B) — pure TS.
@@ -3641,6 +3642,8 @@ function buildGraphFromRoot(
       ? unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
     if (opaquePersistence) params.gh_persistent_original = sv(JSON.stringify(opaquePersistence));
+    if (!mapped && (component === GH_GRAFT_TREE || component === GH_PATH_MAPPER))
+      params.gh_stock_tree_archive = sv(JSON.stringify(obj.element));
     if (!mapped && GH_TRIG_OUTPUT.has(component)) {
       const original = findParamByNames(obj, ["Value", "x"]);
       if (original) params.gh_trig_angle_archive = sv(JSON.stringify(original.element));

@@ -1,5 +1,6 @@
 import { GH_REMAP_GUID, STOCK_REMAP_EXPORT, foldStockScalarRemaps } from "./ghStockScalarRemap";
 import { readStockStreamArchive, stockStreamXml } from "./ghStockStreamArchive";
+import { readStockTreeArchive, stockTreeXml } from "./ghStockTreeArchive";
 import { GH_LIST_ITEM_GUID, GH_LIST_ITEM_ORIGINAL, listItemPin, listItemPortXml, readListItemParameterData } from "./ghListItemArchive";
 import type { BlueprintGraph, NodeInstance, PinValue, Wire } from "../../types/blueprint";
 
@@ -967,11 +968,16 @@ export function exportBlueprintToGhx(
   const nodeById = new Map(graph.nodes.map(node => [node.id, node]));
   const streamArchives = new Map(graph.nodes.map(node => [node.id, readStockStreamArchive(node.params.gh_stock_stream_archive)]));
   const streamPortGuid = (id: string, original: string) => deterministicGuid(`stock-stream:${id}:${original}`);
+  const treeArchives = new Map(graph.nodes.map(node => [node.id, readStockTreeArchive(node.params.gh_stock_tree_archive)]));
+  const treePortGuid = (node: string, port: string) => deterministicGuid(`stock-tree:${node}:${port}`);
   const sourceGuid = (wire: BlueprintGraph["wires"][number]) => {
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
     if (port) return streamPortGuid(wire.from_node, port);
+    const tree = treeArchives.get(wire.from_node);
+    if (tree?.standalone) return deterministicGuid(`node:${wire.from_node}`);
+    if (tree?.outputGuid) return treePortGuid(wire.from_node, tree.outputGuid);
     if (source && readListItemParameterData(source.params.gh_list_item_parameter_data))
       return listItemPortGuid(wire.from_node, wire.from_pin);
     const point = points.get(wire.from_node);
@@ -985,6 +991,10 @@ export function exportBlueprintToGhx(
   };
   const nodeChunks = graph.nodes.map((node, index) => {
     const stream = streamArchives.get(node.id);
+    const tree = treeArchives.get(node.id);
+    if (tree) return stockTreeXml(tree, index, deterministicGuid(`node:${node.id}`),
+      original => treePortGuid(node.id, original),
+      graph.wires.filter(wire => wire.to_node === node.id).map(sourceGuid));
     return stream ? stockStreamXml(stream, index, deterministicGuid(`node:${node.id}`), node.position,
       original => streamPortGuid(node.id, original),
       pin => graph.wires.filter(wire => wire.to_node === node.id && wire.to_pin === pin).map(sourceGuid))
