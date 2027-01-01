@@ -62,7 +62,11 @@ fn all_native_split_products_preview_and_bake_cold_through_wire_protocol() {
     volumes.sort_by(f64::total_cmp);
     for (a,e) in volumes.iter().zip([4.,4.,12.,12.,16.]) {assert!((a-e).abs()<1e-6,"{volumes:?}");}
     assert_eq!(dispatch(&mut host,"cold","execute",json!({"expectedRevision":1,"command":{"type":"undo"}}))["revision"],2);
-    assert_eq!(dispatch(&mut host,"cold","read",json!({"expectedRevision":2}))["result"]["views"].as_array().unwrap().len(),0);
+    let read = dispatch(&mut host,"cold","read",json!({"expectedRevision":2,"chordTolerance":0.01}));
+    assert_eq!(read["ok"],true,"{read}");
+    assert_eq!(read["result"]["views"].as_array().unwrap().len(),0);
     assert_eq!(dispatch(&mut host,"cold","execute",json!({"expectedRevision":2,"command":{"type":"redo"}}))["revision"],3);
-    assert_eq!(dispatch(&mut host,"cold","read",json!({"expectedRevision":3}))["result"]["views"].as_array().unwrap().len(),5);
+    let read = dispatch(&mut host,"cold","read",json!({"expectedRevision":3,"chordTolerance":0.01}));
+    assert_eq!(read["ok"],true,"{read}");
+    assert_eq!(read["result"]["views"].as_array().unwrap().len(),5);
 }
