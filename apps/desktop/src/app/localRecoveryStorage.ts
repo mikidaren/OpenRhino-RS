@@ -91,18 +91,23 @@ export function createBrowserRecoveryStorage(source:RecoverySource="browser"):Re
         if(!current())return false;
         return await new Promise<RecoveryHeader|false>((resolve,reject)=>{
           const tx=db.transaction([STORE,HEADERS],"readwrite"),records=tx.objectStore(STORE),headers=tx.objectStore(HEADERS);
-          const list=headers.index("projectId").getAll(row.projectId);let published=false,requestError:DOMException|null=null;
+          const list=headers.index("projectId").getAll(row.projectId);let published=false,requestError:DOMException|null=null,writeError:unknown;
           const abort=()=>{try{tx.abort();}catch{/* already settled */}};
           const cleanup=()=>signal.removeEventListener("abort",abort);signal.addEventListener("abort",abort,{once:true});
           tx.oncomplete=()=>{cleanup();resolve(published?row:false);};
-          tx.onerror=event=>{requestError=(event.target as IDBRequest|IDBTransaction|null)?.error??requestError;};
-          tx.onabort=()=>{cleanup();reject(requestError??tx.error??Error("Local recovery write cancelled or aborted."));};
+          tx.onerror=event=>{
+            const error=(event.target as IDBRequest|IDBTransaction|null)?.error;
+            if(error&&(!requestError||requestError.name==="AbortError"&&error.name!=="AbortError"))requestError=error;
+          };
+          tx.onabort=()=>{cleanup();reject(writeError??requestError??tx.error??Error("Local recovery write cancelled or aborted."));};
           list.onsuccess=()=>{
             if(!current()){abort();return;}
             const previous=(list.result as unknown[]).filter(validHeader).sort(byNewest);
             if(previous[0]?.savedAt>record.savedAt)return;
-            records.put(record,row.snapshotId);headers.put(row);published=true;
-            for(const old of previous.slice(KEEP-1)){records.delete(old.snapshotId);headers.delete(old.snapshotId);}
+            try{
+              records.put(record,row.snapshotId);headers.put(row);published=true;
+              for(const old of previous.slice(KEEP-1)){records.delete(old.snapshotId);headers.delete(old.snapshotId);}
+            }catch(error){writeError=error;abort();}
           };
         });
       }finally{db.close();}
