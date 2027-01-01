@@ -156,3 +156,61 @@ fn tampered_cap_pole_or_original_rail_cannot_claim_certificate() {
     curve.control_points[1].pos.x += 0.01;
     assert!(validate::validate(&bad, T).is_err());
 }
+
+#[test]
+fn centered_weighted_ellipse_owns_six_exact_faces_draws_and_measures_after_cold_read() {
+    let front = Plane {
+        origin: Vec3::new(1., 3., 2.),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_z(),
+        normal: -Vec3::unit_y(),
+    };
+    let source = crate::nurbs_ellipse(front, 2., 1.).unwrap();
+    let create = |distance| super::super::create_centered_curve_prism(
+        BodyId("weighted-front".into()),source.clone(),front.normal,distance,T
+    ).unwrap();
+    let body = create(0.45);
+    assert_eq!(body,create(-0.45));
+    assert_eq!(body.shells[0].kind,ShellKind::Outer);
+    assert_eq!(body.faces.iter().filter(|f|matches!(f.surface,Surface3D::Plane{..})).count(),2);
+    assert_eq!(body.faces.iter().filter(|f|matches!(f.surface,Surface3D::NurbsSurface{..})).count(),4);
+    assert!(body.coedges.iter().all(|c|c.twin.is_some()));
+    let expected_weight = source.control_points[1].weight;
+    let rails=body.edges.iter().filter_map(|e|match &e.curve{
+        Curve3D::NurbsCurve{curve}=>Some(curve),_=>None
+    }).collect::<Vec<_>>();
+    assert_eq!(rails.len(),8);
+    for edge in rails {
+        assert_eq!(edge.degree,2);
+        assert_eq!(edge.control_points.iter().map(|p|p.weight).collect::<Vec<_>>(),
+            vec![1.,expected_weight,1.]);
+    }
+    let encoded = serde_json::to_string(&body).unwrap();
+    let cold:BrepBodyV2=serde_json::from_str(&encoded).unwrap();
+    assert_eq!(cold,body);
+    validate::validate(&cold,T).unwrap();
+    let mut tampered=cold.clone();
+    let trim=tampered.coedges.iter_mut().find_map(|c|match &mut c.pcurve{
+        PCurve2D::NurbsCurve{control_points,..}=>Some(control_points),_=>None
+    }).unwrap();
+    trim[1].weight*=0.9;
+    assert!(validate::validate(&tampered,T).is_err());
+    let display=crate::brep::v2::tessellate::tessellate(&cold,0.001).unwrap();
+    assert!(body.faces.iter().all(|f|display.triangle_face_ids.contains(&f.id)));
+    assert!(body.edges.iter().all(|e|display.edge_segment_ids.contains(&e.id)));
+    let measure=crate::brep::v2::measure::measure(&cold).unwrap();
+    let expected_volume=std::f64::consts::PI*2.*0.9;
+    assert!((measure.volume-expected_volume).abs()<1e-8);
+    assert!(measure.centroid.distance(front.origin)<1e-8);
+    let area=crate::brep::v2::measure::spline_area_bounds(&cold,T,1e-5).unwrap();
+    // 2πab + 0.9 * 4a E(1-b²/a²), independent ellipse perimeter integral.
+    let expected_area=std::f64::consts::PI*4.+0.9*9.688_448_220_547_677;
+    assert!(area.lower<=expected_area&&area.upper>=expected_area);
+    let bounds=crate::brep::v2::measure::spline_bounds(&cold,T,1e-7).unwrap();
+    for (k,want) in [-1.,2.55,1.].into_iter().enumerate(){
+        assert!(bounds.min_lo[k]<=want && (bounds.min_hi[k]-want).abs()<1e-7);
+    }
+    for (k,want) in [3.,3.45,3.].into_iter().enumerate(){
+        assert!(bounds.max_hi[k]>=want && (bounds.max_lo[k]-want).abs()<1e-7);
+    }
+}

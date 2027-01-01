@@ -1,6 +1,6 @@
-//! A bounded, genuine polynomial translated prism certificate. The body
+//! A bounded native Bezier translated prism certificate. The body
 //! retains the original ruled surface control nets and spatial edge masters.
-//! Caps are native planar surfaces with the same directed polynomial UV
+//! Caps are native planar surfaces with the same directed rational UV
 //! basis. Admission reconstructs the independently certified open wall,
 //! proves the complete star-shaped region, and compares every closed record.
 use super::*;
@@ -58,7 +58,8 @@ fn clamped_bezier(c: &NurbsCurve) -> bool {
         && c.knots[c.degree + 1..].iter().all(|&x| x == z)
         && c.control_points
             .iter()
-            .all(|s| s.weight == 1. && finite(s.pos))
+            .all(|s| s.weight.is_finite() && s.weight > 0. && finite(s.pos))
+        && (c.degree == 2 || c.control_points.iter().all(|p| p.weight == 1.))
 }
 fn uv_cross(a: Uv, b: Uv) -> f64 {
     a[0] * b[1] - a[1] * b[0]
@@ -70,6 +71,8 @@ fn uv_dot(a: Uv, b: Uv) -> f64 {
 /// Each consecutive span lies in an open <π angular sector about the
 /// interior point. For i<j, the sign of det(p_i,p_j) controls the term in
 /// det(C,C') since the Bezier basis ratio B_j/B_i increases on (0,1).
+/// Positive rational weights multiply each term by w_i*w_j/W²,
+/// preserving both the sign and the strict angular derivative.
 /// Nonnegative determinants and strict endpoint derivative signs prove a
 /// strictly monotone ray angle on the complete span, not a sampled outline.
 /// Exactly one traversal certifies a Jordan ring and an interior star center.
@@ -190,7 +193,7 @@ fn source_proof(open: &BrepBodyV2, t: f64) -> R<BezierPrismProof> {
         let (Curve3D::NurbsCurve { curve: lower }, Curve3D::NurbsCurve { curve: upper }) =
             (&lo.curve, &hi.curve)
         else {
-            return Err(proof_error("expected source polynomial masters"));
+            return Err(proof_error("expected source Bezier masters"));
         };
         if !clamped_bezier(lower)
             || !clamped_bezier(upper)
@@ -201,10 +204,10 @@ fn source_proof(open: &BrepBodyV2, t: f64) -> R<BezierPrismProof> {
                 .control_points
                 .iter()
                 .zip(&upper.control_points)
-                .any(|(p, q)| p.pos + d != q.pos)
+                .any(|(p, q)| p.weight != q.weight || p.pos + d != q.pos)
         {
             return Err(proof_error(
-                "use continuous unit-weight polynomial Bezier spans for this native cap family",
+                "use continuous polynomial or positive quadratic rational Bezier spans",
             ));
         }
         points.extend(lower.control_points.iter().map(|p| p.pos));
