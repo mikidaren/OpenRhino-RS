@@ -11,6 +11,35 @@ const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoi
 
 fn uuid() -> DocumentIdV2 { DocumentIdV2(Uuid::new_v4().to_string()) }
 
+// Field order matches the existing sorted JSON object. The native carrier
+// stays borrowed; no second checkpoint string or whole archive is staged
+// in memory. The caller still certifies the carrier before publication.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BlueprintProjectArchive<'a> {
+    app: &'static str,
+    kernel_checkpoint: &'a str,
+    kernel_revision: u64,
+    project_metadata: Value,
+    schema_version: &'static str,
+}
+
+fn publish_blueprint_project(
+    target: &Path, checkpoint: &str, revision: u64, metadata: Value,
+) -> CliResult<()> {
+    let archive = BlueprintProjectArchive {
+        app: "TOMO3D", kernel_checkpoint: checkpoint, kernel_revision: revision,
+        project_metadata: metadata, schema_version: "tomo3d.project.kernel-session/2",
+    };
+    publish_with(target, |file| {
+        use std::io::Write;
+        let mut buffered = io::BufWriter::with_capacity(256 * 1024, file);
+        serde_json::to_writer(&mut buffered, &archive).map_err(io::Error::other)?;
+        buffered.flush()
+    })
+}
+
+
 pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let Some(input) = args.first().filter(|v| !v.starts_with("--")) else {
         return Err(USAGE.into());
@@ -101,7 +130,7 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     // The existing desktop /2 archive pairs the same opaque native checkpoint
     // with scene-free editable Blueprint metadata. Preserve authored graph
     // preview preferences in addition to the typed native graph fields.
-    let project_text = if project_target.is_some() {
+    let project_metadata = if project_target.is_some() {
         let mut editable = serde_json::to_value(&graph).map_err(|e|e.to_string())?;
         if let (Some(original),Some(nodes)) = (raw_graph["nodes"].as_array(),editable["nodes"].as_array_mut()) {
             for (source,node) in original.iter().zip(nodes) {
@@ -116,14 +145,16 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
         if editable["name"].as_str().is_none_or(|v|v.trim().is_empty()) { editable["name"]=json!(name); }
         if editable["version"].as_str().is_none_or(|v|v.trim().is_empty()) { editable["version"]=json!("1.0"); }
         // Match the desktop captureMetadata canonical snapshot timestamp.
-        let archive=json!({"app":"TOMO3D","schemaVersion":"tomo3d.project.kernel-session/2",
-            "kernelRevision":session.revision(),"kernelCheckpoint":text,
-            "projectMetadata":{"schemaVersion":2,"app":"TOMO3D","savedAt":"2000-01-01T00:00:00.000Z",
-            "name":name,"meshes":[],"curves":[],"layers":layers,"activeLayer":first,"blueprint":editable}});
-        Some(serde_json::to_string(&archive).map_err(|e|e.to_string())?)
+        Some(json!({"schemaVersion":2,"app":"TOMO3D","savedAt":"2000-01-01T00:00:00.000Z",
+            "name":name,"meshes":[],"curves":[],"layers":layers,"activeLayer":first,"blueprint":editable}))
     } else {None};
+    let revision = session.revision();
+    drop(reopened);
+    drop(session);
     publish(&target, &text)?;
-    if let (Some(path),Some(project_text))=(project_target,project_text){publish(&path,&project_text)?; }
+    if let (Some(path), Some(metadata)) = (project_target, project_metadata) {
+        publish_blueprint_project(&path, &text, revision, metadata)?;
+    }
     Ok(json!({"ok":true,"command":"kernel bake-blueprint","source_graph":input,"checkpoint_out":path,
-        "revision":session.revision(),"body_count":body_count,"units":"m","project_out":project,"bindings":bindings}))
+        "revision":revision,"body_count":body_count,"units":"m","project_out":project,"bindings":bindings}))
 }
