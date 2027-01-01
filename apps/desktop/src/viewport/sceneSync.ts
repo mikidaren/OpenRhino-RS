@@ -38,6 +38,7 @@ import { createDenseOrbitPass } from "./denseOrbit";
 import { createPreviewOrbitPass } from "./previewOrbitPass";
 import { syncBlueprintVisualOverlay } from "./blueprintVisualOverlay";
 import { blueprintOpaquePreviewBatch } from "./blueprintOpaquePreviewBatch";
+import { blueprintPreviewResident } from "./blueprintPreviewResident";
 export type ViewportSceneSyncContext = Record<string, any>;
 
 export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
@@ -76,21 +77,21 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
   const curvePlan = curveDisplay.begin(model,visibleCurves,
     !exactPass && !!standaloneScene && !meshes.length && !result?.curves.length &&
     !faceMask.current && !gumballDraggingRef.current && !gumballSnapshotRef.current);
-  if (!exactPass) {
-    exactMeshPass.clear();
-    for (const child of model.detachRootsFrom(curvePlan.prefix)) disposeObject(child);
-  }
-  const records: MeshRecord[] = [];
-  const nativePreviewIds=displayMode==="shaded"&&result?.exactBlueprint?.complete&&result.meshes.length>=128
+  const nativePreviewIds=displayMode==="shaded"&&result?.exactBlueprint?.complete
     ? new Set<string>(result.exactBlueprint.visuals?.map((v:{entityId:string})=>v.entityId)) : undefined;
+  const resident=blueprintPreviewResident(model);
+  if(exactPass)resident.clear();else exactMeshPass.clear();
+  const detached=exactPass?[]:model.detachRootsFrom(curvePlan.prefix);
+  const residentPass=!exactPass&&(nativePreviewIds?.size||resident.hasRows)?resident.begin(model,detached):undefined;
+  if(!residentPass)for(const child of detached)disposeObject(child);
+  const records: MeshRecord[] = [];
   const previewFills:(THREE.Mesh|undefined)[]=[];
   let idleIds: Set<string> | undefined = new Set();
   const pass = createPreviewOrbitPass();
 
   meshes.forEach((mesh, meshIndex) => {
     if (hidden.has(mesh.id)) return;
-    records.push(
-      (exactPass?.build ?? buildSceneMesh)({
+    const inputs:Parameters<typeof buildSceneMesh>[0]={
         // Exact owner at this index; appended temporary meshes never qualify.
         exactOrigin: exactOrigins?.get(mesh.id),
         standalone: standaloneScene?.[meshIndex - (result?.meshes.length ?? 0)] === mesh,
@@ -105,8 +106,9 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
         displayOverrides: optionsRef.current?.displayOverrides,
         uvMapping: uvMappings?.[mesh.id],
         mappingWidgetVisible,
-      }),
-    );
+    };
+    const certified=!!nativePreviewIds&&result?.meshes[meshIndex]===mesh&&nativePreviewIds.has(mesh.id);
+    records.push(exactPass?exactPass.build(inputs):residentPass?residentPass.build(inputs,certified):buildSceneMesh(inputs));
     // Detached native Blueprint previews are intentionally locked to CAD
     // selection. Draw batching borrows their already-styled fills, not pick authority.
     if(nativePreviewIds)previewFills.push(result?.meshes[meshIndex]===mesh&&nativePreviewIds.has(mesh.id)&&
@@ -125,6 +127,7 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
     }
   });
   exactPass?.finish();
+  residentPass?.finish();
   blueprintOpaquePreviewBatch(model).replace(previewFills);
   denseOrbit.current = createDenseOrbitPass(records);
   previewOrbit.current = pass;
