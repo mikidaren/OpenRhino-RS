@@ -1,3 +1,4 @@
+import { readStockExpressionArchive, stockExpressionArchiveXml } from "./ghStockExpressionArchive";
 import { foldStockRotate3D, readStockRotate3DArchive, stockRotate3DXml, rotate3dEdits, rotate3dWireState, STOCK_ROTATE3D_EXPORT } from "./ghStockRotate3DArchive";
 import { readStockDeconstructPoint, stockDeconstructPointXml, deconstructPointSourceState } from "./ghStockDeconstructPoint";
 import { readStockPointArchive, stockPointArchiveXml, stockPointCoordinate, stockPointSourceState } from "./ghStockPointArchive";
@@ -1043,6 +1044,13 @@ export function exportBlueprintToGhx(
   }));
   const deconstructGuid = (id:string, pin:string, direction:"in"|"out") =>
     deterministicGuid(`stock-deconstruct-point:${id}:${direction}:${pin}`);
+  const expressionInputs=new Map<string,Wire[]>();
+  for(const w of graph.wires)if(nodeById.get(w.to_node)?.params.gh_expression_original){
+    const rows=expressionInputs.get(w.to_node)??[];rows.push(w);expressionInputs.set(w.to_node,rows);
+  }
+  const expressions=new Map(graph.nodes.filter(n=>n.kind==="gh.unmapped"||n.kind==="math.expression_scalar")
+    .map(n=>[n.id,readStockExpressionArchive(n.params.gh_expression_original)]));
+  const expressionGuid=(id:string,pin:string,dir:"in"|"out")=>deterministicGuid(`stock-expression:${id}:${dir}:${pin}`);
   const rotateInputs=new Map<string,Wire[]>();
   for(const w of graph.wires) if(nodeById.get(w.to_node)?.params.gh_stock_rotate3d_original){
     const list=rotateInputs.get(w.to_node)??[];list.push(w);rotateInputs.set(w.to_node,list);
@@ -1072,6 +1080,7 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
+    if (expressions.get(wire.from_node)) return expressionGuid(wire.from_node,wire.from_pin,"out");
     if (rotations.get(wire.from_node)) return rotateGuid(wire.from_node,wire.from_pin,"out");
     if (deconstructs.has(wire.from_node)) return deconstructGuid(wire.from_node,wire.from_pin,"out");
     if (stockPoints.has(wire.from_node) && wire.from_pin === "vec") return deterministicGuid(`node:${wire.from_node}`);
@@ -1099,6 +1108,43 @@ export function exportBlueprintToGhx(
       ? deterministicGuid(`rotate3d-shared-existing-source:${opaqueSocket}`) : paramGuid(wire.id,"out");
   };
   const nodeChunks = graph.nodes.map((node, index) => {
+    const expression=expressions.get(node.id);
+    if(expression){
+      const inputs=expressionInputs.get(node.id)??[];
+      const wirePin=(wire:Wire)=>{
+        if(wire.to_pin==="expression"&&expression.flavor==="evaluate")return "formula";
+        if(expression.inputs.has(wire.to_pin))return wire.to_pin;
+        // Older imported opaque graphs used the authored Var name in the
+        // graph address. Canonicalize it without changing the stored symbol.
+        return expression.variables.find(v=>{
+          const name=v.node.children.flatMap(field=>/^(items|chunks)$/i.test(field.tag)?field.children:[field])
+            .find(field=>field.attrs.name?.toLowerCase()==="name")?.text;
+          const normalize=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
+          return [v.symbol,name].some(s=>s&&normalize(s)===wire.to_pin);
+        })?.pin??wire.to_pin;
+      };
+      const missing=new Set<string>(), receipt=node.params.gh_stock_expression_missing;
+      if(receipt?.kind==="String")try{
+        const saved:unknown=JSON.parse(receipt.value);
+        if(saved&&typeof saved==="object")for(const [pin,state] of Object.entries(saved)){
+          if(state===JSON.stringify(inputs.filter(w=>wirePin(w)===pin).map(w=>[w.from_node,w.from_pin])))missing.add(pin);
+        }
+      }catch{/* Invalid archive provenance cannot create a wire. */}
+      const literal=node.params.expression, slots=node.params.variable_slots;
+      const variables=new Map<string,string>(), values=new Map<string,number>();
+      if(slots?.kind==="String")try{
+        const names:unknown=JSON.parse(slots.value);
+        if(Array.isArray(names)&&names.length===expression.variables.length&&names.every(n=>typeof n==="string"))
+          expression.variables.forEach(({pin,symbol},i)=>{if(names[i]!==symbol)variables.set(pin,names[i]);});
+      }catch{/* Keep original variable identities. */}
+      for(const {pin} of expression.variables){
+        const value=node.params[pin];
+        if((value?.kind==="Float"||value?.kind==="Int")&&Number.isFinite(value.value))values.set(pin,value.value);
+      }
+      return stockExpressionArchiveXml(expression,index,deterministicGuid(`node:${node.id}`),node.position,
+        (pin,dir)=>expressionGuid(node.id,pin,dir),pin=>inputs.filter(w=>wirePin(w)===pin).map(sourceGuid),missing,
+        literal?.kind==="String"&&literal.value!==expression.formula?literal.value:undefined,variables,values);
+    }
     const rotation=rotations.get(node.id);
     if(rotation){
       const inputs=rotateInputs.get(node.id)??[];
