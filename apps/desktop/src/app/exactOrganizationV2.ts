@@ -3,7 +3,7 @@ import {planExactLayerIsolationV2,planExactLayerReleaseV2} from "./exactNativeLa
 import type {MeasurementUnit} from "../core/measurement";
 import type {ParsedCommand} from "../rhino/commands";
 import {viewportInteractionGeneration,viewportInteractionProfile} from "../rhino/interactionPreference";
-import type {InteractiveSessionState} from "../types/blueprint";
+import type {CameraPreset,InteractiveSessionState} from "../types/blueprint";
 import type {CPlaneState} from "../viewport/cplane";
 import type {ExactLineToolPortsV2} from "./exactLineAppToolV2";
 import {runExactDocumentEditV2,type ExactDocumentEditHostV2,type ExactDocumentEditResultV2} from "./exactDocumentEditV2";
@@ -25,6 +25,7 @@ type Ports=ExactDocumentEditHostV2&{
   readLayer():string;
   layerExists(name:string):boolean;
   readPlane():CPlaneState;
+  readActivePreset?():CameraPreset;
   readUnits():MeasurementUnit;
   modelAllowed():boolean;
   selectionAllowed():boolean;
@@ -37,10 +38,10 @@ export function useExactOrganizationV2(p:Ports){
   const frame=()=>{
     const view=p.view(),owner=p.owner();
     if(!view||!owner||!p.modelAllowed())return;
-    return {view,owner,plane:p.readPlane(),units:p.readUnits(),layerName:p.readLayer(),viewportGeneration:viewportInteractionGeneration()};
+    return {view,owner,plane:p.readPlane(),preset:p.readActivePreset?.(),units:p.readUnits(),layerName:p.readLayer(),viewportGeneration:viewportInteractionGeneration()};
   };
-  // Placement / shared-definition line picking still uses the existing
-  // proven single-perspective frame, not an unimplemented multi-pane point tool.
+  // Placement/shared-line editing uses the same authoritative per-pane
+  // point frame as ordinary exact Line and Angle. Clipping stays excluded.
   const block=useExactBlockToolV2({read:()=>p.pickAllowed()?frame():undefined,selection:p.selection,readSession:p.sessionState,setSession:p.present,report:p.report,
     submit:(view,ids,prepare)=>{
       const layer=p.readLayer();
@@ -124,7 +125,7 @@ export function useExactOrganizationV2(p:Ports){
     }
     if(n==="Block"||n==="Insert"||n==="BlockEdit"){
       if(!p.pickAllowed()){
-        p.report("info",n+": exact point placement and definition editing currently require one unclipped Perspective viewport. No state changed.");return true;
+        p.report("info",n+": exact point placement and definition editing require an unclipped model viewport. No state changed.");return true;
       }
       const name=parsed.options.Name;
       if(parsed.explicitOptions&&[...parsed.explicitOptions].some(key=>key.toLowerCase()!=="name")){

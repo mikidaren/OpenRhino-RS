@@ -1,7 +1,7 @@
 import {describe,expect,it,vi} from "vitest";
 import {blockModelToDefinitionV2} from "./exactBlockDocumentV2";
-import type {InteractiveSessionState} from "../types/blueprint";
-import {WORLD_TOP_CPLANE} from "../viewport/cplane";
+import type {CameraPreset,InteractiveSessionState} from "../types/blueprint";
+import {WORLD_TOP_CPLANE,WORLD_RIGHT_CPLANE} from "../viewport/cplane";
 import {createExactBlockToolV2,type ExactBlockToolPortsV2} from "./exactBlockToolV2";
 
 import {localizeCommandText} from "../components/commandLineLocale";
@@ -48,9 +48,12 @@ function rig(mixed=false){
   };
   const tool=createExactBlockToolV2(()=>({read:()=>frame,selection:()=>ids,readSession:()=>session,setSession:v=>{session=v;},
     report,mint:()=>"test-id-"+(++n),submit}));
-  const source=()=>({session:session!,frame:session!.viewportPointFrame!,generation:1});
+  const source=(pane?:CameraPreset)=>({session:session!,frame:session!.viewportPointFrame!,generation:frame.viewportGeneration,pane});
   return {tool,source,calls,report,deselect(){ids=[];},select(){ids=["line"];},reject(){rejected=true;},
     changeRevision(){frame={...frame,view:{...frame.view,revision:frame.view.revision+1}};},
+    preset(preset:CameraPreset){frame={...frame,preset};},
+    plane(plane:Frame["plane"]){frame={...frame,plane};},
+    generation(){frame={...frame,viewportGeneration:frame.viewportGeneration+1};},
     get graph(){return frame.view.documentGraph as Ready;},get view(){return frame.view;},
     get session(){return session;}};
 }
@@ -170,4 +173,36 @@ it("does not mistake a rounded occurrence round trip for an exact coordinate mat
   const instance={...model,id:"a",definition:"d",native_transform:matrix,metre_transform:matrix};
   expect(blockModelToDefinitionV2([1,0,0],instance)).toBeUndefined();
   expect(blockModelToDefinitionV2([2**-54,0,0],instance)).toEqual([0,0,0]);
+});
+
+it("keeps a captured WorldTop frame across actual pane identity and uses the Insert point pane normal",async()=>{
+  const a=rig();a.preset("top");a.tool.start("Block",{Name:"PaneDoor"});
+  const base=a.session!.viewportPointFrame;
+  expect(base).toMatchObject({anyPane:true,plane:WORLD_TOP_CPLANE,basePlane:WORLD_TOP_CPLANE,preset:"top"});
+  a.preset("front");await a.tool.point([2,0,3],a.source("front"));await vi.waitFor(()=>expect(a.session).toBeNull());
+  expect(a.calls[0]).toMatchObject({operation:"define_at_base_with_initial_instance",instance:{metre_transform:[[1,0,0,2],[0,1,0,0],[0,0,1,3],[0,0,0,1]]}});
+  a.preset("top");a.tool.start("Insert",{Name:"PaneDoor"});const source=a.source("right");
+  a.preset("right");await a.tool.point([0,4,6],source);a.preset("front");a.tool.text("2");
+  expect(a.session!.prompt).toContain("CPlane=World Right");
+  expect(localizeCommandText("zh-CN",a.session!.prompt)).toContain("工作平面=World Right");
+  a.tool.text("90");await vi.waitFor(()=>expect(a.session).toBeNull());
+  expect(a.calls[1]).toMatchObject({operation:"insert",instance:{metre_transform:[[2,0,0,0],[0,0,-2,4],[0,2,0,6],[0,0,0,1]]}});
+  // Typed world input uses the command-start active CPlane normal; never reinterprets XYZ.
+  a.preset("front");a.tool.start("Insert",{Name:"PaneDoor"});a.tool.text("w2m,3m,4m");a.tool.text("1");a.tool.text("90");
+  await vi.waitFor(()=>expect(a.session).toBeNull());
+  expect(a.calls[2]).toMatchObject({operation:"insert",instance:{metre_transform:[[0,0,-1,2],[0,1,0,3],[1,0,0,4],[0,0,0,1]]}});
+  // Explicit CPlane remains authoritative even when another pane supplied the point.
+  a.plane(WORLD_RIGHT_CPLANE);a.preset("top");a.tool.start("Insert",{Name:"PaneDoor"});await a.tool.point([2,5,6],a.source("front"));
+  a.tool.text("1");a.tool.text("90");await vi.waitFor(()=>expect(a.session).toBeNull());
+  expect(a.calls[3]).toMatchObject({operation:"insert",instance:{metre_transform:[[1,0,0,2],[0,0,-1,5],[0,1,0,6],[0,0,0,1]]}});
+});
+
+it("rejects a stale point frame after generation or CPlane changes on any pane",()=>{
+  for(const change of ["generation","plane"] as const){
+    const a=rig();a.preset("top");a.tool.start("Block");
+    const source=a.source("front");
+    if(change==="generation")a.generation();else a.plane(WORLD_RIGHT_CPLANE);
+    a.tool.point([1,0,2],source);a.tool.reconcile();
+    expect(a.calls).toEqual([]);expect(a.session).toBeNull();
+  }
 });
