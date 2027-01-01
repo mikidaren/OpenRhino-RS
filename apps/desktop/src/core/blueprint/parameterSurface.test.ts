@@ -93,7 +93,7 @@ describe("public Blueprint parameter surface",()=>{
     expect(read(final).find(p=>p.id===h)?.formula).toBe(reply[h]);
     expect(read(final).find(p=>p.id===height.id)?.formula).toBe(height.formula);
     expect(g.nodes).toHaveLength(3);
-    const resolved=read(final).map(p=>p.id===h?{...p,current:fv(3.2)}:p);
+    const resolved=read(final).map(p=>p.id===h?{...p,current:{kind:"Float" as const,value:3.2}}:p);
     const snap=snapshotFormulaValues(final,resolved),target=read(final).find(p=>p.id===h)!.target;
     expect(snap.nodes.find(n=>n.id===target.nodeId)?.params[target.paramKey]).toEqual(fv(3.2));
     expect(final.nodes.find(n=>n.id===target.nodeId)?.params[target.paramKey]).toEqual(fv(3));
