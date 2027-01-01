@@ -615,3 +615,17 @@ body.bp-scrubbing * { cursor: ew-resize !important; user-select: none !important
   }
 }
 
+
+/* Public controls are a compact authoring surface, not a second graph. */
+.bp-public-panel { flex:none; max-height:34%; overflow:auto; padding:6px 10px; border-bottom:1px solid var(--line); background:var(--bg-2); color:var(--text-0); display:grid; gap:8px; user-select:text; }
+.bp-public-group { display:grid; gap:5px; min-width:0; }
+.bp-public-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:6px; }
+.bp-public-cell { display:grid; gap:5px; align-content:start; min-width:0; border:1px solid var(--line); border-radius:5px; padding:6px; background:var(--bg-1); }
+.bp-public-label { font-weight:600; font-size:12px; }
+.bp-public-panel input:not([type=checkbox]), .bp-public-panel select, .bp-public-panel textarea { width:100%; min-width:0; color:var(--text-0); background:var(--bg-3); border:1px solid var(--line); border-radius:3px; padding:3px; }
+.bp-public-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:4px; }
+.bp-public-fields label { display:grid; gap:3px; }
+.bp-public-actions { display:flex; flex-wrap:wrap; gap:4px; }
+.bp-public-panel .bp-btn { font-size:11px; padding:3px 6px; }
+.bp-public-metadata { font-size:11px; }
+.bp-public-panel [role=status] { color:#fbbf24; }
