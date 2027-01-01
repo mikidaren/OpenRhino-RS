@@ -1053,7 +1053,9 @@ export function exportBlueprintToGhx(
   const constructPlanes = new Map(graph.nodes.filter(n => n.kind === "gh.unmapped" && n.params.gh_stock_construct_plane_original)
     .map(n => [n.id,readStockConstructPlaneArchive(n.params.gh_stock_construct_plane_original)]));
   const constructPlaneGuid = (id:string,pin:string,dir:"in"|"out") => deterministicGuid(`stock-construct-plane:${id}:${dir}:${pin}`);
-  const areas = new Map(graph.nodes.filter(n => n.kind === "gh.unmapped" && n.params.gh_stock_area_original)
+  const nativeAreaExtra=new Set(graph.wires.filter(w=>w.from_pin!=="area"&&w.from_pin!=="centroid").map(w=>w.from_node));
+  const areas = new Map(graph.nodes.filter(n => (n.kind === "gh.unmapped" ||
+    n.kind === "math.section_props_2d"&&!nativeAreaExtra.has(n.id)) && n.params.gh_stock_area_original)
     .map(n => [n.id, readStockAreaArchive(n.params.gh_stock_area_original)]));
   const areaGuid = (id:string, pin:string, dir:"in"|"out") => deterministicGuid(`stock-area:${id}:${dir}:${pin}`);
   const expressionInputs=new Map<string,Wire[]>();
@@ -1176,7 +1178,7 @@ export function exportBlueprintToGhx(
       const inputs = graph.wires.filter(w => w.to_node === node.id);
       const missing = node.params.gh_stock_area_missing;
       return stockAreaArchiveXml(area,index,deterministicGuid(`node:${node.id}`),node.position,
-        (pin,dir) => areaGuid(node.id,pin,dir), pin => inputs.filter(w => w.to_pin === pin).map(sourceGuid),
+        (pin,dir) => areaGuid(node.id,pin,dir), pin => inputs.filter(w => w.to_pin === (node.kind==="math.section_props_2d"&&pin==="geometry"?"curve":pin)).map(sourceGuid),
         missing?.kind === "String" && missing.value === stockAreaWireState(inputs.filter(w => w.to_pin === "geometry")));
     }
     const expression=expressions.get(node.id);

@@ -1,3 +1,4 @@
+import {CURVE_QUANTITY_PORT,curveQuantityKind,readCurveQuantityRows,type CurveQuantityReport,type CurveQuantityRow} from "./curveQuantityReport";
 import {MASS_REPORT_PORT,readMassPropertiesRows,type MassPropertiesReport,type MassPropertiesRow} from "./massPropertiesReport";
 import {mergePhysicsSolveReports,type PhysicsSolveReport} from "./physicsSolveReports";
 import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
@@ -10,7 +11,7 @@ import type {BlueprintPreviewPayload,BlueprintPreviewVisual} from "../../types/b
 type LocalBodyPreview=Pick<KernelRenderCacheV2,"bodyId"|"placement"|"positions"|"normals"|"indices"|"edges">;
 type WorldBodyPreview={bodyId:string}&Pick<TriMeshData,"positions"|"normals"|"indices"|"edges">;
 type BodyPreview=LocalBodyPreview|WorldBodyPreview;
-type Projected = {kind:"body";cache:BodyPreview}|{kind:"visual";visual:BlueprintPreviewPayload}|{kind:"mass-report";rows:readonly MassPropertiesRow[]|undefined};
+type Projected = {kind:"body";cache:BodyPreview}|{kind:"visual";visual:BlueprintPreviewPayload}|{kind:"mass-report";rows:readonly MassPropertiesRow[]|undefined}|{kind:"curve-report";rows:readonly CurveQuantityRow[]|undefined};
 function nativeVisual(id:string,raw:unknown):BlueprintPreviewPayload|undefined {
   const p=projectKernelPointDisplayV2(id,raw);if(p)return {kind:"points",points:[p.point]};
   const c=projectKernelCurveDisplayV2(id,raw);if(c)return {kind:"curve",origin:c.placement.origin,positions:c.positions};
@@ -97,6 +98,8 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
       const visualIds=new Set(request.outputs.filter(visualPin).map(p=>p.body));
       const massReportIds=new Set(request.outputs.filter(p=>nodeKinds.get(p.node)==="math.brep_mass_props"&&p.port===MASS_REPORT_PORT).map(p=>p.body));
       const massReports:MassPropertiesReport[]=[];
+      const curveReportIds=new Set(request.outputs.filter(p=>curveQuantityKind(nodeKinds.get(p.node))&&p.port===CURVE_QUANTITY_PORT).map(p=>p.body));
+      const curveReports:CurveQuantityReport[]=[];
       const curveIds=new Set(request.outputs.filter(p=>isCurve(p.node,p.port)).map(p=>p.body));
       const topologyIds=new Map(request.outputs.map(p=>[p.body,blueprintTopologyPortKind(nodeKinds.get(p.node)??"",p.port)]));
       const meshIds=new Set(request.outputs.filter(p=>nodeKinds.get(p.node)==="physics.mesh_display"&&p.port==="display").map(p=>p.body));
@@ -120,6 +123,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
         const result=prior?{ok:true as const,value:prior}:readExactBlueprintPreviewResultV2<BlueprintGraph,Projected>(
           await ports.evaluate(`{"graph":${graphSnapshot??=JSON.stringify(request.graph)},"outputs":${JSON.stringify(outputs)},"chordTolerance":${batch.chordTolerance}}`),
           batch,(id,raw)=>{
+          if(curveReportIds.has(id))return {kind:"curve-report",rows:readCurveQuantityRows(raw)};
           if(massReportIds.has(id))return {kind:"mass-report",rows:readMassPropertiesRows(raw)};
           if(visualIds.has(id)){
             const visual=readBlueprintVisualPayload(raw,(v,childId)=>nativeVisual(childId??id,v),id);
@@ -156,6 +160,13 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
               if(pending)receiptWeight+=JSON.stringify(row.display.rows).length+row.node.length+row.port.length+64;
             }
             else diagnostics.push({node_id:row.node,severity:"warning",message:"Invalid native Blueprint quantity report; quantities unavailable."});
+            continue;
+          }
+          if(row.display.kind==="curve-report"){
+            if(row.display.rows){
+              curveReports.push({node:row.node,rows:row.display.rows});
+              if(pending)receiptWeight+=JSON.stringify(row.display.rows).length+row.node.length+row.port.length+64;
+            }else diagnostics.push({node_id:row.node,severity:"warning",message:"Invalid native Blueprint curve quantity report; quantities unavailable."});
             continue;
           }
           const count=row.display.kind==="body"?row.display.cache.positions.length:blueprintVisualPositionCount(row.display.visual);
@@ -203,6 +214,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
         ...(trees.length&&{trees}),
         ...(physicsReports.size&&{physicsReports:Object.freeze([...physicsReports.values()])}),
         ...(massReports.length&&{massPropertiesReports:Object.freeze(massReports)}),
+        ...(curveReports.length&&{curveQuantityReports:Object.freeze(curveReports)}),
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){

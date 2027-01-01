@@ -230,6 +230,7 @@ export const GH_COMPONENT_MAP: Readonly<Record<string, string>> = {
   Item: "list.get_float",
   ListLength: "list.length",
   Length: "list.length",
+  CurveLength: "curve.length",
   CullPattern: "list.cull_pattern",
   ShiftList: "list.shift",
   Weave: "list.weave",
@@ -1283,6 +1284,7 @@ function chooseKind(
     return { kind: "math.sin_cos", mapped: true };
   }
   if (component === GH_RANGE_GUID) return { kind: "list.range", mapped: true };
+  if (component === "1817fd29-20ae-4503-b542-f0fb651e67d7") return {kind:"list.length",mapped:true};
   if (component === GH_SERIES_GUID) return { kind: "list.series", mapped: true };
   if (component === GH_REVERSE_LIST_GUID) return { kind: "list.reverse_float", mapped: true };
   if (component === GH_DIVIDE_CURVE_GUID) return { kind: "list.curve_divide", mapped: true };
@@ -1298,6 +1300,15 @@ function chooseKind(
     mapped: false,
     reason: "The original Number values and wires were kept. Native Number parameter evaluation is not yet supported for this data or its connected inputs",
   };
+  // The verified List Length GUID above outranks display text. For
+  // legacy/name-only GHX, distinguish the authored socket contract.
+  if ([obj.name,obj.typeName,lastTypeSegment(obj.typeName)].some(name=>/^(?:gh)?length$/.test(normKey(name)))) {
+    const inputs=pinListsFor(obj).inputs;
+    const named=(label:string,nick:string)=>inputs.some(p=>normKey(p.name)===label||normKey(p.nickName)===nick);
+    const curve=named("curve","c"),list=named("list","l");
+    if(curve&&!list)return {kind:"curve.length",mapped:true};
+    if(curve&&list)return {kind:GH_UNMAPPED_KIND,mapped:false,reason:"Length has ambiguous authored Curve and List sockets"};
+  }
   const nick = obj.nickName.trim();
   if (nick && GH_NICKNAME_MAP[nick]) return { kind: GH_NICKNAME_MAP[nick], mapped: true };
   const typeLast = lastTypeSegment(obj.typeName);
@@ -3252,7 +3263,7 @@ function buildGraphFromRoot(
   }
   const dispatches = new Map<string,{archive:NonNullable<ReturnType<typeof inspectStockDispatch>>;expected:Map<string,number>}>();
   const constructPlanes = new Map<string,{expected:Map<string,number>; missing:ReadonlySet<string>}>();
-  const areaArchives = new Map<string,{expected:number; missing:boolean}>();
+  const areaArchives = new Map<string,{expected:number; missing:boolean; nativeInput:boolean}>();
   const expressionArchives = new Map<string,{source:NonNullable<ReturnType<typeof inspectStockExpression>>;expected:Map<string,number>}>();
   const expressionChecks = new Map<string, { param: GhParamInfo; wires: WireCandidate[] }[]>();
   const resolvedExpressionWires = new Map<WireCandidate, string>();
@@ -3787,6 +3798,11 @@ function buildGraphFromRoot(
       areaArchives.set(nodeId, {
         expected: Math.max(area.expected, area.sources.length, new Set(rows.map(sourceIdentity)).size),
         missing: area.missing,
+        nativeInput: area.inputs.size===1 && area.outputs.size===2 &&
+          pinListsFor(obj).inputs.length===1 && pinListsFor(obj).outputs.length===2 &&
+          [...pinListsFor(obj).inputs,...pinListsFor(obj).outputs].every(p=>
+            !hasGhTreeModifiers(p.items) && !["reverse","simplify"].some(k=>parseBoolText(itemLookup(p.items).get(k))===true) &&
+            !ghPersistentData(p.element)),
       });
       params.gh_stock_area_original = sv(JSON.stringify(obj.element));
     }
@@ -4167,7 +4183,7 @@ function buildGraphFromRoot(
       if (literal) literal.warning = warnings.length;
       const boolPanel = booleanPanels.get(nodeId);
       if (boolPanel) boolPanel.warning = warnings.length;
-      if (!negative && !deconstructPoint && !rotate3d && !dispatch) warnings.push(
+      if (!negative && !deconstructPoint && !rotate3d && !dispatch && !area) warnings.push(
         `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`,
       );
     } else {
@@ -4313,6 +4329,13 @@ function buildGraphFromRoot(
       if (kind === "math.construct_domain" || kind === "math.deconstruct_domain") {
         const component = sourceObj.componentGuid.toLowerCase();
         return component === GH_PANEL_GUID ? "domain" : nativeDomainOutput(component, sourceParam, sourceIndex);
+      }
+      // Name-only Area aliases still use the authored A/C pair, not the
+      // native section's larger output order (Area, Perimeter, Centroid...).
+      if(kind==="math.section_props_2d"&&sourceParam){
+        const names=[sourceParam.name,sourceParam.nickName].map(normKey);
+        if(names.some(n=>n==="area"||n==="a"))return "area";
+        if(names.some(n=>n==="centroid"||n==="c"))return "centroid";
       }
       let pin = sourceParam ? matchPinByParam(outputs, sourceParam) : undefined;
       if (!pin && sourceParam && lists) {
@@ -5184,6 +5207,27 @@ function buildGraphFromRoot(
     } else if(angle) n.params.gh_stock_arc_mode=sv(angleType==="Interval"?"domain":"scalar");
   }
   lowerStockArcs(nodes,wires,usedNodeIds);
+  // Only lower stock Area with one supported scalar native curve source.
+  // Leave the raw archive intact for generic Geometry, trees, unsupported
+  // curves and missing input; never turn a generic solid into an XY section.
+  const nativeSectionCurves=new Set(["curve.circle","curve.circle_plane","curve.rectangle","curve.rectangle_plane","curve.polygon"]);
+  const areaOutputs=new Map<string,Wire[]>();
+  for(const w of wires)if(areaArchives.has(w.from_node)){
+    const rows=areaOutputs.get(w.from_node)??[];rows.push(w);areaOutputs.set(w.from_node,rows);
+  }
+  for(const [id,plan] of areaArchives){
+    const node=nodeById.get(id)!,links=areaInputs.get(id)??[];
+    const [input]=links,sourceKind=input&&kindByNodeId.get(input.from_node);
+    const outputType=input&&sourceKind&&specByKind.get(sourceKind)?.outputs.find(p=>p.id===input.from_pin)?.pin_type;
+    if(plan.nativeInput&&!plan.missing&&plan.expected===1&&links.length===1&&sourceKind&&
+      nativeSectionCurves.has(sourceKind)&&outputType==="Curve"&&
+      (areaOutputs.get(id)??[]).every(w=>w.from_pin==="area"||w.from_pin==="centroid")){
+      node.kind="math.section_props_2d";kindByNodeId.set(id,node.kind);
+      node.params={gh_stock_area_original:node.params.gh_stock_area_original};
+      input.to_pin="curve";mappedCount++;unmappedCount--;
+    }else warnings.push(`Preserved Grasshopper Area '${id}': stock Geometry and Centroid are preserved without substituting unsupported XY section properties.`);
+  }
+
 
 
   // Positions: keep GH bounds when present; DAG-layout the rest.

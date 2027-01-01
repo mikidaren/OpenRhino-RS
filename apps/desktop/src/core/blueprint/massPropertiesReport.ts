@@ -9,7 +9,7 @@ export const MASS_REPORT_PORT="quantity_report";
 const record=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const finite=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v);
 const nonnegative=(v:unknown):v is number=>finite(v)&&v>=0;
-function quantity(v:unknown):MassQuantity|undefined{
+export function quantity(v:unknown):MassQuantity|undefined{
   if(!record(v))return;
   switch(v.method){
     case "analytic_numeric":case "numeric_integral":return nonnegative(v.value)?{method:v.method,value:v.value}:undefined;
@@ -38,7 +38,7 @@ export function associateMassPropertiesGraph(result:EvaluationResult,graph:Bluep
 }
 export function massPropertiesGraph(result:EvaluationResult){return evaluatedGraphs.get(result);}
 const number=(v:number)=>String(Number(v.toPrecision(8)));
-function formatQuantity(q:MassQuantity,unit:string,zh:boolean){
+export function formatQuantity(q:MassQuantity,unit:string,zh:boolean){
   if("value" in q)return `${number(q.value)} ${unit} · ${q.method==="analytic_numeric"?(zh?"解析数值":"Analytic numeric"):(zh?"数值积分":"Numeric integral")}`;
   if("lower" in q)return `[${q.lower}, ${q.upper}] ${unit} · ${zh?"认证区间":"Certified interval"}`;
   return q.method==="not_applicable"?(zh?"不适用":"Not applicable"):(zh?"不可用":"Unavailable");

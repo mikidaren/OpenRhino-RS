@@ -103,6 +103,7 @@ const TITLES: Record<string, BilingualText> = {
   "math.graph_mapper": { en: "Graph Mapper", zh: "曲线映射" },
   "math.brep_mass_props": { en: "Mass Properties", zh: "质量属性" },
   "math.section_props_2d": { en: "Area Properties", zh: "面积属性" },
+  "curve.length": { en: "Curve Length", zh: "曲线长度" },
   "curve.line": { en: "Line (2-Point)", zh: "两点线" },
   "curve.circle": { en: "Circle", zh: "圆" },
   "curve.circle_plane": { en: "Circle on Plane", zh: "平面上的圆" },

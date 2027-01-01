@@ -1,3 +1,5 @@
+import {curveQuantityPresentation} from "../core/blueprint/curveQuantityReport";
+import {currentCurveQuantityReports} from "../core/blueprint/curveQuantityReportPresentation";
 import {massPropertiesPresentation} from "../core/blueprint/massPropertiesReport";
 import {currentMassPropertiesReports} from "../core/blueprint/massPropertiesReportPresentation";
 import { viewportInteractionProfile } from "../rhino/interactionPreference";
@@ -1239,6 +1241,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   const solverReports=useMemo(()=>currentPhysicsReports(result,graph),[result,graph]);
   const massReports=useMemo(()=>currentMassPropertiesReports(result,graph),[result,graph]);
+  const curveReports=useMemo(()=>currentCurveQuantityReports(result,graph),[result,graph]);
   const previewedNodes = useMemo(() => new Set([
     ...(result?.exactBlueprint?.visuals?.map(({ node }) => node) ?? []),
     ...(result?.blueprintVisuals?.map(({ node }) => node) ?? []),
@@ -3519,7 +3522,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const report=solverReports.get(node.id);
             const physics=report&&physicsReportPresentation(report,language);
             const mass=massReports.get(node.id);
-            const quantities=mass&&massPropertiesPresentation(mass,language);
+            const curve=curveReports.get(node.id);
+            const quantities=mass?massPropertiesPresentation(mass,language):curve?curveQuantityPresentation(curve,node.kind,language):undefined;
             const capsule = physics?.text??quantities?.text??parameterSummary(node, spec, language);
             const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
               ? "upstream"
@@ -3608,7 +3612,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </div>
                 <div
                   className="bp-node__capsule"
-                  data-bp-mass-report={quantities ? "ready" : undefined}
+                  data-bp-mass-report={mass ? "ready" : undefined}
+                  data-bp-curve-quantity-report={curve ? "ready" : undefined}
                   title={physics?.title??quantities?.title??capsule}
                   style={{
                     height: CAPSULE_STRIP_H,

@@ -5,7 +5,9 @@ const mesh=(id:string,height:number):TriMeshData=>({id,name:"Native preview",lay
   positions:[[0,0,height],[1,0,height],[0,1,height]],normals:[[0,0,1],[0,0,1],[0,0,1]],indices:[0,1,2],edges:[[0,0,height],[1,0,height]]});
 const result=(meshes:TriMeshData[],volume=24):EvaluationResult=>({meshes,curves:[],diagnostics:[],timings:[],total_duration_ms:1,
   freecad_sync_requested:false,exactBlueprint:{complete:true,pins:meshes.map(x=>({node:x.id,port:"geometry",status:"ready"})),
-    visuals:meshes.map(x=>({entityId:x.id,node:x.id,port:"geometry"})),massPropertiesReports:[{node:"report",rows:[{areaM2:{method:"analytic_numeric",value:52},volumeM3:{method:"analytic_numeric",value:volume},centroidM:[0,0,0],densityKgM3:1000,massKg:{method:"analytic_numeric",value:volume*1000}}]}]
+    visuals:meshes.map(x=>({entityId:x.id,node:x.id,port:"geometry"})),
+    curveQuantityReports:[{node:"section",rows:[{lengthM:{method:"analytic_numeric",value:volume},areaM2:{method:"analytic_numeric",value:24},perimeterM:{method:"analytic_numeric",value:volume},centroidM:[1,2,0],ixxM4:{method:"unavailable"},iyyM4:{method:"unavailable"},sectionModulusXM3:{method:"unavailable"},sectionModulusYM3:{method:"unavailable"}}]}],
+    massPropertiesReports:[{node:"report",rows:[{areaM2:{method:"analytic_numeric",value:52},volumeM3:{method:"analytic_numeric",value:volume},centroidM:[0,0,0],densityKgM3:1000,massKg:{method:"analytic_numeric",value:volume*1000}}]}]
 }});
 const deliver=(receiver:PreviewPublicationReceiver,sender:PreviewPublicationSender,value:EvaluationResult)=>receiver.accept(structuredClone(sender.encode(value)));
 it("publishes all current metadata but only clones newly validated mesh objects, restoring exact order and retained references",()=>{

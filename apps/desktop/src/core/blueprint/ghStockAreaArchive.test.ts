@@ -126,3 +126,28 @@ describe("stock Area whole GHX round trip",() => {
     expect(result.nodes.find(n=>n.id===instance)!.params.gh_stock_area_original).toBeUndefined();
   });
 });
+it("lowers only a proven scalar Circle source, preserving stock Area identity and unsupported BRep archival",()=>{
+ const raw=JSON.stringify(fixture([item("Source",source,"9"),item("SourceCount","1","3")]));
+ const graph:BlueprintGraph={version:"1",name:"Native area",description:"",nodes:[
+   {id:"circle",kind:"curve.circle",position:[0,0],params:{radius:{kind:"Float",value:2}}},
+   {id:"box",kind:"solid.box",position:[0,200],params:{}},
+   ...["circle-area","body-area"].map(id=>({id,kind:"gh.unmapped",position:[200,0] as [number,number],params:{gh_stock_area_original:{kind:"String" as const,value:raw}}})),
+   {id:"centroid",kind:"solid.sphere",position:[400,0],params:{}},
+   {id:"area",kind:"math.make_vec3",position:[400,200],params:{}},
+ ],wires:[
+   {id:"circle",from_node:"circle",from_pin:"curve",to_node:"circle-area",to_pin:"geometry"},
+   {id:"box",from_node:"box",from_pin:"geometry",to_node:"body-area",to_pin:"geometry"},
+   {id:"c",from_node:"circle-area",from_pin:"centroid",to_node:"centroid",to_pin:"center"},
+   {id:"a",from_node:"circle-area",from_pin:"area",to_node:"area",to_pin:"x"},
+ ]};
+ let current=graph;
+ for(let i=0;i<2;i++){
+   const xml=exportBlueprintToGhx(current).xml;expect(xml).toContain(GH_AREA_GUID);
+   current=parseGhxString(xml).graph;
+   const [native,opaque]=current.nodes.filter(n=>n.params.gh_stock_area_original);
+   expect(native.kind).toBe("math.section_props_2d");expect(opaque.kind).toBe("gh.unmapped");
+   expect(current.wires.filter(w=>w.to_node===native.id).map(w=>w.to_pin)).toEqual(["curve"]);
+   expect(current.wires.filter(w=>w.to_node===opaque.id).map(w=>w.to_pin)).toEqual(["geometry"]);
+   expect(current.wires.filter(w=>w.from_node===native.id).map(w=>[w.from_pin,w.to_pin]).sort()).toEqual([["area","x"],["centroid","center"]]);
+ }
+});

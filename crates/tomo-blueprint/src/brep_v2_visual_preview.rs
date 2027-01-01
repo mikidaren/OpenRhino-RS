@@ -20,6 +20,7 @@ pub struct ExactPreviewVisual {
 #[derive(Debug, Clone)]
 pub enum ExactPreviewVisualValue {
     MassProperties(Vec<super::mass_properties::MassPropertiesRow>),
+    CurveQuantities(Vec<super::curve_quantities::CurveQuantityRow>),
     Native(KernelEntityV2),
     Curves(Vec<KernelEntityV2>),
     Points(Vec<Vec3>),
@@ -76,6 +77,7 @@ fn point_output(kind: &str, port: &str) -> bool {
         (kind, port),
         ("input.vec3" | "math.make_vec3", "vec")
             | ("math.brep_mass_props", "centroid" | "center_of_mass" | "center")
+            | ("math.section_props_2d", "centroid")
             | ("plane.closest_point", "point")
             | ("plane.deconstruct", "origin")
             | (
@@ -223,6 +225,9 @@ pub(super) fn resolve(
     let value = if n.kind=="math.brep_mass_props" && pin.port=="quantity_report" {
         r.numeric_source_port(&pin.node,Some(&pin.port))?;
         ExactPreviewVisualValue::MassProperties(r.mass_reports.get(&pin.node).cloned().ok_or_else(||bad(&pin.node,"native quantity report missing"))?)
+    } else if matches!(n.kind.as_str(),"curve.length"|"math.section_props_2d") && pin.port=="curve_quantity_report" {
+        r.numeric_source_port(&pin.node,Some(&pin.port))?;
+        ExactPreviewVisualValue::CurveQuantities(r.curve_quantity_rows.get(&pin.node).ok_or_else(||bad(&pin.node,"native curve report missing"))?.values.clone())
     } else if let Some(value)=topology(r,pin)? {
         value
     } else if point_output(&n.kind, &pin.port) {

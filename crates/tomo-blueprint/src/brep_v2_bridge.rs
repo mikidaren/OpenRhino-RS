@@ -22,6 +22,9 @@ mod native_curve_edit;
 #[path = "brep_v2_mass_properties.rs"]
 mod mass_properties;
 pub use mass_properties::MassPropertiesRow;
+#[path = "brep_v2_curve_quantities.rs"]
+mod curve_quantities;
+pub use curve_quantities::CurveQuantityRow;
 #[path = "brep_v2_perp_frames.rs"]
 mod perp_frames;
 #[path = "brep_v2_visual_preview.rs"]
@@ -147,6 +150,7 @@ struct Resolution<'g> {
     curve_arena: native_curve::CurveArena,
     visiting: HashSet<String>,
     numeric_ready: HashSet<String>,
+    curve_quantity_rows: HashMap<String, curve_quantities::Rows>,
     mass_rows: HashMap<String, mass_properties::Rows>,
     mass_reports: HashMap<String, Vec<mass_properties::MassPropertiesRow>>,
     numeric_running: bool,
@@ -360,7 +364,7 @@ impl<'g> Resolution<'g> {
                     Ok(()) => {
                         // Mass Properties is demand-sensitive: area/centroid must
                         // not mark a density-dependent mass as already computed.
-                        if self.engine.nodes.get(&current).is_none_or(|n| n.kind != "math.brep_mass_props") {
+                        if self.engine.nodes.get(&current).is_none_or(|n| !matches!(n.kind.as_str(), "math.brep_mass_props" | "curve.length" | "math.section_props_2d")) {
                             self.numeric_ready.insert(current.clone());
                         }
                         self.visiting.remove(&current);
@@ -423,6 +427,7 @@ impl<'g> Resolution<'g> {
                     }
                 }
             }
+            "curve.length" | "math.section_props_2d" => return curve_quantities::resolve(self,&n,port),
             "math.brep_mass_props" => return mass_properties::resolve(self,&n,port),
             "nurbs.perp_frames" => return perp_frames::resolve(self, &n),
             "list.curve_divide" => {
@@ -1392,6 +1397,7 @@ fn indexed_resolution(engine: Evaluator<'_>, ambiguous: AmbiguousInputs) -> Reso
         engine,
         visiting: HashSet::new(),
         numeric_ready: HashSet::new(),
+        curve_quantity_rows: HashMap::new(),
         mass_rows: HashMap::new(),
         mass_reports: HashMap::new(),
         numeric_running: false,

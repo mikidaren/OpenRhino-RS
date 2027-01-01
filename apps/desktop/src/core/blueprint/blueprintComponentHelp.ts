@@ -175,6 +175,8 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
 };
 
 const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
+  "curve.length": {zh:["连接原生曲线，读取弧长（米）。","将有数值的长度连接到下游尺寸或间距；曲线保持不变。","认证区间保留上下界，不可用不当作零。"],en:["Connect a native curve and read its length in metres.","Wire an available numerical length to a dimension or spacing; the curve is unchanged.","Certified intervals keep both bounds; unavailable is not zero."]},
+  "math.section_props_2d": {zh:["连接闭合平面原生曲线，读取面积、周长和世界形心。","单位依次为 m²、m、m。","世界 XY 形心轴二次矩（m⁴）和截面模数（m³）仅在支持的截面上可用；开放曲线面积不适用。认证区间不得以中点代替。"],en:["Connect a closed planar native curve and read the area, perimeter and world centroid.","Units are m², m and m respectively.","Centroidal world-XY second moments (m⁴) and section moduli (m³) require supported sections; open-curve area is not applicable. Certified intervals are not replaced by midpoints."]},
   "math.brep_mass_props": {zh:["接入原生 B-Rep；以米为坐标单位，面积为 m²、体积为 m³。","闭合实体可求体积与均匀密度质心；开放曲面不算体积，部分裁切曲面的面积暂不可用。","密度单位 kg/m³；改变密度只影响质量 kg。可将有数值的输出接下游，认证区间不替换为中值，不可用不当作零。"],en:["Connect native B-Rep geometry; world coordinates are in m, area in m² and volume in m³.","Closed solids may provide volume and uniform-density centroid. Open sheets have no volume; area is unavailable for some trimmed surfaces.","Density in kg/m³ changes only mass in kg. Wire available scalar quantities downstream; certified intervals are not replaced by midpoints and unavailable quantities are not zero."]},
   "physics.clamp_length": {zh:["输入从0起的成对粒子索引。","填写上下界，单值广播；不需要的界限可留空。"],en:["Enter zero-based paired particle indices.","Set bounds; one value broadcasts and an unused bound can be empty."]},
   "physics.equalize_lengths": {zh:["连接成对粒子索引。","使用独立组件为不同组分别求均值。"],en:["Connect paired particle indices.","Use separate components for independent group means."]},
@@ -319,7 +321,9 @@ export function blueprintPinHelp(pin: PinDef, language: BlueprintLanguage, conne
     : null;
   const massUnit = kind === "math.brep_mass_props"
     ? ({density:"kg/m³",volume:"m³",surface_area:"m²",area:"m²",centroid:"m",center_of_mass:"m",center:"m",mass:"kg"} as Record<string,string>)[pin.id] : undefined;
-  const unit = massUnit ??
+  const curveUnit = kind === "curve.length" && pin.id === "length" ? "m" : kind === "math.section_props_2d"
+    ? ({area:"m²",perimeter:"m",centroid:"m",ixx:"m⁴",iyy:"m⁴",section_modulus_x:"m³",section_modulus_y:"m³"} as Record<string,string>)[pin.id] : undefined;
+  const unit = massUnit ?? curveUnit ??
     (kind && (isLengthField(kind, pin.id) || NATIVE_LENGTHS[kind]?.includes(pin.id))
       ? (zh ? "米（m）" : "metres (m)")
       : pin.id.endsWith("_deg") ? (zh ? "度（°）" : "degrees (°)")
