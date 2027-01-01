@@ -2,6 +2,7 @@ import {useLayoutEffect,useRef} from "react";
 import {findNativeLayerV2} from "./exactLayerCreationV2";
 import type {ExactDocumentGraphV2,ExactLayerPanelActionV2} from "./exactDocumentEditV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import {exactLooseLayerMembersV2,type NativeLayerSelectionV2} from "./exactLayerSelectionV2";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import type { LayerStateEntry } from "../rhino/layerStates";
 import type { DocSnapshot, LayerState } from "./types";
@@ -25,13 +26,15 @@ interface LayerPorts {
   refuseLayerDeletion: (name: string) => boolean;
   log: (kind: "info" | "error" | "result", text: string) => void;
   onLayerAdded?: () => void;
+  selectExact?: (ids:readonly string[])=>NativeLayerSelectionV2|undefined;
   tryExactLayer?: (action:ExactLayerPanelActionV2) => boolean;
 }
 
-export function collectWorkspaceLayers(layers: readonly LayerState[], allMeshesRender: readonly TriMeshData[], sceneCurves: readonly CurveData[], exact?:KernelReadProjectionV2) {
+export function collectWorkspaceLayers(layers: readonly LayerState[], committedMeshes: readonly TriMeshData[], sceneCurves: readonly CurveData[], exact?:KernelReadProjectionV2, deletedMeshIds?:ReadonlySet<string>) {
     const map = new Map<string, LayerState & { meshIds: string[]; curveIds: string[] }>();
     for (const l of layers) map.set(l.name, { ...l, meshIds: [], curveIds: [] });
-    for (const m of allMeshesRender) {
+    for (const m of committedMeshes) {
+      if(deletedMeshIds?.has(m.id))continue;
       const name = m.layer || "Default";
       let info = map.get(name);
       if (!info) {
@@ -47,14 +50,22 @@ export function collectWorkspaceLayers(layers: readonly LayerState[], allMeshesR
       map.get(name)!.curveIds.push(c.id);
     }
     if(exact?.documentGraph?.status==="ready")appendNativeLayerRows(map,exact.documentGraph,exact);
+    else if(exact&&!exact.documentGraph){
+      const loose=exactLooseLayerMembersV2(exact);
+      if(loose.meshIds.length||loose.curveIds.length){
+        const entry:LayerInfo=map.get("Default")??{name:"Default",color:[150,160,175],meshIds:[],curveIds:[]};
+        entry.meshIds.push(...loose.meshIds);entry.curveIds.push(...loose.curveIds);map.set("Default",entry);
+      }
+    }
     return Array.from(map.values());
 }
 
 export function workspaceLayerObjectCounts(layerInfos: readonly LayerInfo[], exact?: KernelReadProjectionV2): Record<string, number> {
   const counts = Object.fromEntries(layerInfos.map((info) => [info.name, info.meshIds.length + info.curveIds.length]));
   if (exact && exact.documentGraph?.status !== "ready") {
-    const n = exact.caches.length + (exact.curveCaches?.length ?? 0) + (exact.pointCaches?.length ?? 0);
-    if (n > 0) counts.Default = (counts.Default ?? 0) + n;
+    const defaultLayer=layerInfos.find(layer=>layer.name==="Default"),loose=exactLooseLayerMembersV2(exact);
+    const ids=new Set([...(defaultLayer?.meshIds??[]),...(defaultLayer?.curveIds??[]),...loose.meshIds,...loose.curveIds]);
+    if(ids.size>0)counts.Default=ids.size;
   }
   return counts;
 }
@@ -177,16 +188,24 @@ export function createLayerPanelActions(
   const selectLayerObjects = (name: string) => {
     const info = layerInfos.find((l) => l.name === name);
     if (!info) return;
-    const ids = info.meshIds.filter(id => !hiddenMeshIds.includes(id) && !lockedMeshIds.includes(id));
-    const curves = info.curveIds.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id));
-    if (!ids.length && !curves.length) {
-      log("info", lang === "zh-CN"
-        ? `图层“${name}”没有可见且未锁定的对象，已保留原选择。`
-        : `No visible, unlocked objects on layer “${name}”. Selection unchanged.`);
-      return;
-    }
-    commit({ selectedMeshIds: ids, selectedCurveIds: curves });
-    log("result", `Selected ${ids.length + curves.length} object(s) on layer “${name}”.`);
+    const meshIds = info.meshIds.filter(id => !hiddenMeshIds.includes(id) && !lockedMeshIds.includes(id));
+    const curveIds = info.curveIds.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id));
+    const exact = ports.selectExact?.([...meshIds,...curveIds]);
+    const committedMeshes = new Set(sceneMeshes.map(mesh=>mesh.id));
+    const committedCurves = new Set(sceneCurves.map(curve=>curve.id));
+    const selectedMeshIds = meshIds.filter(id=>committedMeshes.has(id));
+    const selectedCurveIds = curveIds.filter(id=>committedCurves.has(id));
+    const unchanged = () => log("info", lang === "zh-CN"
+      ? `图层“${name}”没有可选对象，已保留原选择。`
+      : `No visible, unlocked objects on layer “${name}”. Selection unchanged.`);
+    // A stale native renderer must not turn its IDs into a legacy selection.
+    if (exact?.kind==="unchanged") { unchanged(); return; }
+    const legacyCount=selectedMeshIds.length+selectedCurveIds.length;
+    const count=(exact?.count??0)+(legacyCount&&commit({selectedMeshIds,selectedCurveIds})!==false?legacyCount:0);
+    if (!count) { if(!legacyCount)unchanged(); return; }
+    log("result", lang === "zh-CN"
+      ? `已选择图层“${name}”中的 ${count} 个对象。`
+      : `Selected ${count} object(s) on layer “${name}”.`);
   };
 
   const moveLayer = (name: string, direction: -1 | 1): boolean => {
