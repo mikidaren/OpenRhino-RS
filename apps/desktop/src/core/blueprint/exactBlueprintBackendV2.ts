@@ -7,7 +7,9 @@ import {blueprintTopologyPortKind,nativeBlueprintCurveLineage,supportedBlueprint
 import {PreviewBatchReuse} from "./previewBatchReuse";
 import {blueprintVisualPositionCount,readBlueprintVisualPayload} from "./blueprintVisualReceipt";
 import type {BlueprintPreviewPayload,BlueprintPreviewVisual} from "../../types/blueprintPreviewVisual";
-type BodyPreview=Pick<KernelRenderCacheV2,"bodyId"|"placement"|"positions"|"normals"|"indices"|"edges">;
+type LocalBodyPreview=Pick<KernelRenderCacheV2,"bodyId"|"placement"|"positions"|"normals"|"indices"|"edges">;
+type WorldBodyPreview={bodyId:string}&Pick<TriMeshData,"positions"|"normals"|"indices"|"edges">;
+type BodyPreview=LocalBodyPreview|WorldBodyPreview;
 type Projected = {kind:"body";cache:BodyPreview}|{kind:"visual";visual:BlueprintPreviewPayload}|{kind:"mass-report";rows:readonly MassPropertiesRow[]|undefined};
 function nativeVisual(id:string,raw:unknown):BlueprintPreviewPayload|undefined {
   const p=projectKernelPointDisplayV2(id,raw);if(p)return {kind:"points",points:[p.point]};
@@ -36,6 +38,8 @@ function readVisualPorts(){
 }
 
 function previewMesh(cache:BodyPreview):TriMeshData {
+  if(!("placement" in cache))return {id:cache.bodyId,name:"Exact Blueprint preview",layer:"Default",color:[214,92,92],
+    positions:cache.positions,normals:cache.normals,indices:cache.indices,edges:cache.edges};
   const {origin:o,x_axis:x,y_axis:y,normal:z}=cache.placement;
   const dir=([a,b,c]:Tuple):[number,number,number]=>[
     a*x.x+b*y.x+c*z.x,a*x.y+b*y.y+c*z.y,a*x.z+b*y.z+c*z.z,
@@ -59,6 +63,9 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
   // A worker retains at most one projected receipt, not its original Rust JSON.
   // Count numeric buffers, plus an allowance for each member's metadata.
   const reuse=reuseWorkerBatches?new PreviewBatchReuse<ExactBlueprintPreviewResultV2<Projected>>(2_500_000):undefined;
+  // Only Worker-owned preview receipts have stable publication object
+  // identities. The main-thread result is a separate structured clone.
+  let worldMeshes=new WeakMap<BodyPreview,TriMeshData>();
   let catalogue:Promise<ReadonlyMap<string,string[]>>|undefined;
   const readCatalogue=async()=>{
     const data:unknown=JSON.parse(await ports.catalog());
@@ -83,7 +90,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
         const checked=exactBlueprintPreviewRequestV2(graph,bodyPorts,0.001,undefined,kind=>visuals.get(kind)??[],supportedBlueprintVisualPorts);
         return checked.ok ? blank(start,[],true) : blank(start,[{severity:"error",message:checked.error.message}]);
       }
-      const graphSnapshot=JSON.stringify(request.graph);
+      let graphSnapshot:string|undefined;
       const nodeKinds=new Map(graph.nodes.map(n=>[n.id,n.kind]));
       const isCurve=nativeBlueprintCurveLineage(graph);
       const visualPin=(p:{node:string;port:string})=>isCurve(p.node,p.port)||supportedBlueprintVisualPorts(nodeKinds.get(p.node)??"").includes(p.port);
@@ -111,7 +118,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
         const batch={...request,outputs};
         const prior=pending?.reusable[index];
         const result=prior?{ok:true as const,value:prior}:readExactBlueprintPreviewResultV2<BlueprintGraph,Projected>(
-          await ports.evaluate(`{"graph":${graphSnapshot},"outputs":${JSON.stringify(outputs)},"chordTolerance":${batch.chordTolerance}}`),
+          await ports.evaluate(`{"graph":${graphSnapshot??=JSON.stringify(request.graph)},"outputs":${JSON.stringify(outputs)},"chordTolerance":${batch.chordTolerance}}`),
           batch,(id,raw)=>{
           if(massReportIds.has(id))return {kind:"mass-report",rows:readMassPropertiesRows(raw)};
           if(visualIds.has(id)){
@@ -128,7 +135,12 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
             const {bodyId,placement,positions,normals,indices,edges}=cache;
             // Do not keep the discarded native topology/pick tables in a
             // preview receipt whose world mesh never reads them.
-            return {kind:"body",cache:{bodyId,placement,positions,normals,indices,edges}};
+            const local:LocalBodyPreview={bodyId,placement,positions,normals,indices,edges};
+            if(pending){
+              const world=previewMesh(local);
+              return {kind:"body",cache:{bodyId,positions:world.positions,normals:world.normals,indices:world.indices,edges:world.edges}};
+            }
+            return {kind:"body",cache:local};
           }
         });
         if(!result.ok)return blank(start,[{severity:"error",message:result.error.message}]);
@@ -175,9 +187,14 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
           if(!visualPin(d))failedPins.push({node:d.node,port:d.port,status:"failed"});
         }
       }
-      const meshes=views.map(row=>({...previewMesh(row.display),id: row.item===undefined
-        ? `gh-preview::${row.node}::${row.display.bodyId}`
-        : `gh-preview::${row.node}::${row.port}::item:${row.item}` }));
+      const meshes=views.map(row=>{
+        const id=row.item===undefined?`gh-preview::${row.node}::${row.display.bodyId}`:`gh-preview::${row.node}::${row.port}::item:${row.item}`;
+        const old=pending?worldMeshes.get(row.display):undefined;
+        if(old?.id===id)return old;
+        const mesh={...previewMesh(row.display),id};
+        if(pending)worldMeshes.set(row.display,mesh);
+        return mesh;
+      });
       if(meshes.some(m=>m.positions.some(p=>!p.every(Number.isFinite))||m.edges.some(p=>!p.every(Number.isFinite))))
         return blank(start,[{severity:"error",message:"Blueprint world preview is not representable."}]);
       pending?.commit(diagnostics.length?undefined:receipts,receiptWeight);
@@ -193,5 +210,5 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
       return blank(start,[{severity:"error",message:error instanceof Error?error.message:"Exact Rust Blueprint evaluation unavailable."}]);
     }
   };
-  return Object.assign(evaluate,{resetPreviewReuse:()=>reuse?.reset()});
+  return Object.assign(evaluate,{resetPreviewReuse:()=>{reuse?.reset();worldMeshes=new WeakMap();}});
 }

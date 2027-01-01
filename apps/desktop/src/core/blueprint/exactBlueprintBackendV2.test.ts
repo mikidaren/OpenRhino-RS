@@ -270,10 +270,14 @@ it("reuses only validated worker chunks unaffected by live smaller-branch edits,
   const warm=createExactBlueprintEvaluatorV2(ports,{reuseWorkerBatches:true});
   const fresh=createExactBlueprintEvaluatorV2(ports);
   const projection=(r:Awaited<ReturnType<typeof warm>>)=>({...r,total_duration_ms:0});
-  await warm(make(3));
+  let previous=await warm(make(3));
   expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
   for(const width of [4,5,3]){
     const actual=await warm(make(width));
+    expect(actual.meshes[0]).toBe(previous.meshes[0]);
+    expect(actual.meshes[63]).toBe(previous.meshes[63]);
+    expect(actual.meshes[64]).not.toBe(previous.meshes[64]);
+    previous=actual;
     expect(requests.splice(0).map(b=>b.outputs.map(pin=>pin.node))).toEqual([["box65"]]);
     const baseline=await fresh(make(width));
     expect(requests.splice(0).map(b=>b.outputs.length)).toEqual([32,32,1]);
