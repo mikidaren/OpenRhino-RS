@@ -25,17 +25,17 @@ function countFixture(text: string, count=panel(3,text), node=series(), tail="")
     wires: imported.graph.wires.map(w=>[w.from_node,w.from_pin,w.to_node,w.to_pin]) };
 }
 
-it.each(["10","0","3.0","1e1"])("keeps the live stock Count %s an exact editable integer", (text) => {
+it.each(["10","0","3.0","1e1","100001","2147483647"])("keeps the live stock Count %s an exact editable integer", (text) => {
   const r = countFixture(text);
   expect(r.count).toMatchObject({kind:"input.int_literal",params:{value:{kind:"Int",value:Number(text)},user_text:{kind:"String",value:text}}});
   expect(r.wires).toEqual(expect.arrayContaining([[id(1),"value",id(4),"start"],[id(2),"value",id(4),"step"],[id(3),"value",id(4),"count"]]));
 });
-it("keeps one typed Number source live and preserves its full original Number archive data", () => {
-  const r = countFixture("10",number("10"));
-  expect(r.count).toMatchObject({kind:"input.int_literal",params:{value:{kind:"Int",value:10},gh_number_persistent:{kind:"String",value:expect.stringContaining("{0}")}}});
+it.each(["10","100001"])("keeps typed Number %s live and preserves its full original Number archive data", text => {
+  const r = countFixture(text,number(text));
+  expect(r.count).toMatchObject({kind:"input.int_literal",params:{value:{kind:"Int",value:Number(text)},gh_number_persistent:{kind:"String",value:expect.stringContaining("{0}")}}});
   expect(r.wires).toContainEqual([id(3),"value",id(4),"count"]);
 });
-it.each(["3.9","100001","one","10\n0"])("preserves %j instead of silently truncating or flattening it", text => {
+it.each(["3.9","-1","2147483648","one","10\n0"])("preserves %j instead of silently truncating or flattening it", text => {
   const r = countFixture(text);
   expect(r.count).toMatchObject({kind:"gh.unmapped",params:{user_text:{kind:"String",value:text}}});
   expect(r.wires).toContainEqual([id(3),"panel",id(4),"count"]);
@@ -47,4 +47,20 @@ it("does not reinterpret a foreign Series label, multiple Count sources, or the 
     expect(r.count.kind).toBe("gh.unmapped");
     expect(r.wires).toContainEqual([id(3),"panel",id(4),"count"]);
   }
+});
+
+it.each([panel.bind(undefined, 3), number])("does not retype large numeric sources shared with a Float pin", makeSource => {
+  const text = "100001";
+  const r = countFixture(text, makeSource(text), series(), component(5, seriesGuid, "Series", port(51, "Start", "S", [3])));
+  const sourcePin = makeSource === number ? "number" : "panel";
+  expect(r.count.kind).toBe("gh.unmapped");
+  expect(r.wires).toEqual(expect.arrayContaining([
+    [id(3), sourcePin, id(4), "count"], [id(3), sourcePin, id(5), "start"],
+  ]));
+});
+
+it.each(["3.9", "-1", "2147483648"])("preserves out-of-contract stock Number %s", text => {
+  const r = countFixture(text, number(text));
+  expect(r.count).toMatchObject({kind:"gh.unmapped",params:{gh_number_persistent:{kind:"String",value:expect.stringContaining(text)}}});
+  expect(r.wires).toContainEqual([id(3), "number", id(4), "count"]);
 });

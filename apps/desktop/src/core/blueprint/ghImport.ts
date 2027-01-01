@@ -58,8 +58,8 @@ const GH_MOVE_GUID = "e9eb1dcf-92f6-4d4d-84ae-96222d60f56b";
 const GH_SURFACE_PARAM_GUID = "deaf8653-5528-4286-807c-3de8b8dad781";
 const GH_CURVE_PARAM_GUID = "d5967b9f-e8ee-436b-a8ad-29fdcecf32d5";
 const GH_CULL_PATTERN_GUID = "008e9a6f-478a-4813-8c8a-546273bc3a6b";
-// The native Series generator currently admits this many complete items.
-const MAX_NATIVE_SERIES_COUNT = 100_000;
+// Stock Grasshopper Count is a nonnegative signed Int32.
+const GH_MAX_SERIES_COUNT = 2147483647;
 const GH_CONSTRUCT_DOMAIN_GUID = "d1a28e95-cf96-4936-bf34-8bf142d731bf";
 const GH_DECONSTRUCT_DOMAIN_GUID = "825ea536-aebb-41e9-af32-8baeb2ecb590";
 const GH_EXPRESSION_GUID = "9df5e896-552d-4c8c-b9ca-4fc147ffa022";
@@ -4408,7 +4408,7 @@ function buildGraphFromRoot(
     const singleton = values.length === 1 && consumers.length > 0 && (!panel || !feedsMergedNumeric.has(id));
     const value = values[0];
     const integer = singleton && consumers.every(type => type === "SeriesCount") &&
-      Number.isInteger(value) && value >= 0 && value <= MAX_NATIVE_SERIES_COUNT;
+      Number.isInteger(value) && value >= 0 && value <= GH_MAX_SERIES_COUNT;
     const scalar = singleton && consumers.every(type => type === "Float");
     const reverseNumbers = consumers.length > 0 && consumers.every(type => type === "ReverseNumbers") &&
       (!panel || !feedsMergedNumeric.has(id));
