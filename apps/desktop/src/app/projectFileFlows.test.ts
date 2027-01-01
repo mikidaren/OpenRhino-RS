@@ -5,6 +5,7 @@ import {DocumentStore} from "./documentStore";
 import {projectKernelReadReplyV2} from "./kernelReadProjectionV2";
 import {createOpenGate,readOpenFile} from "./projectOpen";
 import {createProjectIngress} from "./projectIngress";
+import {pack,type ProjectAssets} from "../tomoAsset/archive";
 import {MAX_KERNEL_PROJECT_BYTES,MAX_LEGACY_PROJECT_BYTES} from "./projectSizeProbe";
 import {importExactNative3dmV2} from "./exactNative3dmImportV2";
 import {createProjectReplace,createProjectSave} from "./projectPersistence";
@@ -252,9 +253,9 @@ it("a stale or missing native read cannot print counts from another document; or
 
 describe("desktop project extension routing",()=>{
   const ports=()=>{
-    const f=fixture(), apply=vi.fn(async()=>true), geometry=vi.fn();
-    return {...f,apply,geometry,ingress:createProjectIngress({
-      beginOpen:f.begin,beginDocumentIntent:f.begin,applyTomo3DProject:apply,log:f.log,setStatus:f.status,tomo3dmLabel:"private",
+    const f=fixture(), apply=vi.fn(async()=>true), geometry=vi.fn(),restore=vi.fn<(assets?:ProjectAssets)=>void>();
+    return {...f,apply,geometry,restore,ingress:createProjectIngress({
+      restoreAssets:restore,beginOpen:f.begin,beginDocumentIntent:f.begin,applyTomo3DProject:apply,log:f.log,setStatus:f.status,tomo3dmLabel:"private",
       captureNativeRhino:()=>()=>true,importNativeRhino:vi.fn(),importStep:vi.fn(),
       importGrasshopperFile:vi.fn(),importReferenceImage:vi.fn(),openCadFile:vi.fn(),openSkpFile:vi.fn(),handleImportedGeometry:geometry,
     })};
@@ -271,6 +272,39 @@ describe("desktop project extension routing",()=>{
       expect(f.geometry).not.toHaveBeenCalled();
     });
   }
+  it.each(["open","import","drop"] as const)("old CLI raw V2 .tomo3d is accepted through exact native ingress only: %s",async route=>{
+    const f=ports(),raw=archive(2),input=file("old-cli.tomo3d",raw);
+    if(route==="drop")await f.ingress.onImportDroppedFiles([input],1);
+    else await f.ingress[route==="open"?"onOpenProjectFile":"onImportFile"](picker(input));
+    expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},input.name,false,{kind:"session",archive:JSON.parse(raw)});
+    expect(f.geometry).not.toHaveBeenCalled();expect(f.log).not.toHaveBeenCalled();
+  });
+  it.each([text, "{}", "{", archive(3), "TSA1invalid"])("reserved .tomo3d never falls through to legacy or geometry on invalid package %s",async raw=>{
+    const f=ports();await f.ingress.onImportFile(picker(file("invalid.tomo3d",raw)));
+    expect(f.apply).not.toHaveBeenCalled();expect(f.geometry).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/^Open:/));
+  });
+  it("old CLI project above the previous legacy JSON limit uses its native decoder",async()=>{
+    const f=ports(),raw=archive(2),input=file("large.tomo3d",raw);
+    Object.defineProperty(input,"size",{value:MAX_LEGACY_PROJECT_BYTES+1});
+    await f.ingress.onOpenProjectFile(picker(input));expect(f.apply).toHaveBeenCalledOnce();expect(f.geometry).not.toHaveBeenCalled();
+  });
+  it("refuses oversized misnamed raw V2 before reading the complete text",async()=>{
+    const f=ports(),input=file("large.tomo3d",archive(2)),read=vi.spyOn(input,"text");
+    Object.defineProperty(input,"size",{value:MAX_KERNEL_PROJECT_BYTES+1});
+    await f.ingress.onOpenProjectFile(picker(input));expect(read).not.toHaveBeenCalled();expect(f.apply).not.toHaveBeenCalled();
+  });
+  it("TSA1 retains texture resource bytes and hash through the native open route",async()=>{
+    const f=ports(),raw=archive(2),texture=new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:"image/png"});
+    const payload=new Uint8Array(await texture.arrayBuffer());
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",payload)),n=>n.toString(16).padStart(2,"0")).join("");
+    const input=Object.assign(pack(raw,[],new Map(),[{hash,name:"texture.png",file:texture}]),{name:"native.tomo3d",lastModified:0}) as File;
+    await f.ingress.onOpenProjectFile(picker(input));
+    expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},"native.tomo3d.json",false,{kind:"session",archive:JSON.parse(raw)});
+    const restored=f.restore.mock.calls[0]?.[0]?.textures?.[0];
+    expect(restored?.hash).toBe(hash);expect(new Uint8Array(await restored!.file.arrayBuffer())).toEqual(payload);
+    expect(f.geometry).not.toHaveBeenCalled();
+  });
   it.each([3,4])("native-only version %i never falls through to ordinary import",async version=>{
     const f=ports(),input=file("review.tomo",archive(version));
     await f.ingress.onImportFile(picker(input));

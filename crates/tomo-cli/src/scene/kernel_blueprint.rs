@@ -8,7 +8,7 @@ use tomo_nurbs::brep::v2::session_document::{
     DocumentObjectV2, DocumentOwnerV2,
 };
 
-const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <output-node-id> ...] [--project-out <new.tomo3d.json>]";
+const USAGE: &str = "usage: tomo3d kernel bake-blueprint <graph.json> --checkpoint-out <new-file> [--output <output-node-id> ...] [--project-out <new.tomo3d|new.tomo3d.json>]";
 
 fn uuid() -> DocumentIdV2 { DocumentIdV2(Uuid::new_v4().to_string()) }
 
@@ -59,11 +59,34 @@ fn publish_blueprint_project(
         app: "TOMO3D", kernel_checkpoint: checkpoint, kernel_revision: revision,
         project_metadata: metadata, schema_version: "tomo3d.project.kernel-session/2",
     };
+    // The desktop reserves .tomo3d for its TSA1 resource container. Blueprint
+    // Bake has no external asset/texture payload: its authored native document
+    // and editor graph are carried, unchanged, by the /2 JSON project inside.
+    // Explicit JSON outputs retain the legacy raw archive contract.
+    let packaged = target.extension().and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("tomo3d"));
     publish_with(target, |file| {
-        use std::io::Write;
+        use std::io::{Seek, SeekFrom, Write};
         let mut buffered = io::BufWriter::with_capacity(256 * 1024, file);
+        const EMPTY_ASSET_INDEX: &[u8] = br#"{"items":[],"instances":[]}"#;
+        if packaged {
+            buffered.write_all(b"TSA1")?;
+            buffered.write_all(&(EMPTY_ASSET_INDEX.len() as u32).to_le_bytes())?;
+            buffered.write_all(&0_u32.to_le_bytes())?;
+            buffered.write_all(EMPTY_ASSET_INDEX)?;
+        }
+        let project_start = buffered.stream_position()?;
         serde_json::to_writer(&mut buffered, &archive).map_err(io::Error::other)?;
-        buffered.flush()
+        buffered.flush()?;
+        if packaged {
+            let project_size = buffered.stream_position()? - project_start;
+            let length = u32::try_from(project_size)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "TSA1 project exceeds its 32-bit byte length"))?;
+            buffered.seek(SeekFrom::Start(8))?;
+            buffered.write_all(&length.to_le_bytes())?;
+            buffered.flush()?;
+        }
+        Ok(())
     })
 }
 

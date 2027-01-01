@@ -10,11 +10,15 @@ fn run(nodes:Vec<Value>,wires:Vec<Value>)->(std::path::PathBuf,std::process::Out
 }
 
 fn run_graph(graph:Value)->(std::path::PathBuf,std::process::Output) {
+    run_graph_project(graph,"native.tomo3d.json")
+}
+
+fn run_graph_project(graph:Value, project:&str)->(std::path::PathBuf,std::process::Output) {
     let dir=std::env::temp_dir().join(format!("tomo-blueprint-bake-{}",uuid::Uuid::new_v4()));
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("source.json"),serde_json::to_vec(&graph).unwrap()).unwrap();
     let output=Command::new(env!("CARGO_BIN_EXE_tomo3d")).current_dir(&dir)
-        .args(["kernel","bake-blueprint","source.json","--checkpoint-out","native.json","--project-out","native.tomo3d.json"]).output().unwrap();
+        .args(["kernel","bake-blueprint","source.json","--checkpoint-out","native.json","--project-out",project]).output().unwrap();
     (dir,output)
 }
 
@@ -165,5 +169,51 @@ fn editor_cluster_round_trips_without_changing_exact_source_graph() {
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("crossing-wire port"));
     assert!(!dir.join("bad.json").exists() && !dir.join("bad.tomo3d.json").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn native_tomo3d_extension_packages_actual_utf8_project_and_preserves_checkpoint() {
+    let mut box_node=node("box","solid.box",json!({"width":pin("Float",json!(2.)),"depth":pin("Float",json!(3.)),"height":pin("Float",json!(4.))}));
+    box_node["preview"]=json!(false);
+    let graph=json!({"version":"1.0","name":"测试工程","description":"","nodes":[box_node,node("out","output.viewport",json!({"layer":pin("String",json!("结构"))}))],
+        "wires":[wire("box","geometry","out","geometry")],
+        "commentGroups":[{"id":"group","label":"结构备注","nodeIds":["box","out"],"x":1.,"y":2.,"width":500.,"height":200.,"color":"#27685c"}],
+        "clusters":[{"id":"cluster","name":"Box cluster","position":[0.,0.],"nodeIds":["box"],"ports":[{"id":"geometry","name":"Geometry","direction":"Output","pinType":"Geometry","nodeId":"box","pinId":"geometry"}]}]});
+    let (dir,result)=run_graph_project(graph.clone(),"native.TOMO3D");
+    assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+    let bytes=fs::read(dir.join("native.TOMO3D")).unwrap();
+    assert_eq!(&bytes[..4],b"TSA1");
+    let index_len=u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    let project_len=u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    assert_eq!(bytes.len(),12+index_len+project_len);
+    let index:Value=serde_json::from_slice(&bytes[12..12+index_len]).unwrap();
+    assert_eq!(index,json!({"items":[],"instances":[]}));
+    let inner=&bytes[12+index_len..];
+    let project:Value=serde_json::from_slice(inner).unwrap();
+    assert_eq!(project["schemaVersion"],"tomo3d.project.kernel-session/2");
+    assert_eq!(project["kernelRevision"],1);
+    let raw=fs::read_to_string(dir.join("native.json")).unwrap();
+    assert_eq!(project["kernelCheckpoint"],raw);
+    assert_eq!(project["projectMetadata"]["name"],graph["name"]);
+    assert_eq!(project["projectMetadata"]["commentGroups"],graph["commentGroups"]);
+    let editor=&project["projectMetadata"]["blueprint"];
+    assert_eq!(editor["clusters"],graph["clusters"]);
+    assert_eq!(editor["wires"],graph["wires"]);
+    assert_eq!(editor["nodes"][0]["preview"],false);
+    let mut session=KernelSessionV2::import_checkpoint_json("package-cold",project["kernelCheckpoint"].as_str().unwrap()).unwrap();
+    let native=session.document_graph().unwrap().clone();
+    assert_eq!(session.history_depths(),(1,0));
+    session.execute(KernelCommandV2::Undo{}).unwrap();
+    assert_eq!(session.entities().count(),0);
+    session.execute(KernelCommandV2::Redo{}).unwrap();
+    assert_eq!(session.entities().count(),1);
+    assert_eq!(session.document_graph(),Some(&native));
+    // No overwrite or fallback to the raw project when a package exists.
+    let denied=Command::new(env!("CARGO_BIN_EXE_tomo3d")).current_dir(&dir)
+        .args(["kernel","bake-blueprint","source.json","--checkpoint-out","new.json","--project-out","native.TOMO3D"]).output().unwrap();
+    assert!(!denied.status.success());
+    assert!(!dir.join("new.json").exists());
+    assert_eq!(fs::read(dir.join("native.TOMO3D")).unwrap(),bytes);
     fs::remove_dir_all(dir).unwrap();
 }
