@@ -383,7 +383,7 @@ describe("BlueprintCanvas wheel/culling wiring", () => {
   });
 
   it("renders wires from the anchor cache with O(1) pin lookups and culls offscreen wires", () => {
-    const wireBody = segment(source, "{graph.wires.map", "{wireDrag &&");
+    const wireBody = segment(source, "{displayedGraph.wires.map", "{wireDrag &&");
     expect(wireBody).toContain("getOutputAnchor(fromNode");
     expect(wireBody).toContain("getInputAnchor(toNode");
     expect(wireBody).toContain("isWireInViewport(a, b, viewportRect)");

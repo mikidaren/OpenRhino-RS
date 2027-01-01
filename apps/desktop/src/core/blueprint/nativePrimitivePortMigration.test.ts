@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { BlueprintGraph, NodeInstance, Wire } from "../../types/blueprint";
 import { buildCatalog, fv, iv, vecPin } from "./catalog";
 import { migrateNativePrimitivePorts } from "./nativePrimitivePortMigration";
+import { deserializeTomo3DProject, serializeTomo3DProjectStrict } from "../projectIO";
+import { projectBlueprintClusters, resolveBlueprintClusterPort } from "./blueprintClusters";
 
 const node = (id: string, kind: string, params: NodeInstance["params"] = {}): NodeInstance =>
   ({ id, kind, position: [0, 0], params, label: "用户标签" });
@@ -44,6 +46,43 @@ describe("legacy Web ports for native primitives", () => {
     expect(connection.to_pin).toBe("top_radius");
   });
 
+  it("cold opens and migrates a cluster's archived crossing and disconnected input aliases together", () => {
+    const old = graph([node("v", "input.vec3"), node("shape", "solid.truncated_pyramid")],
+      [{id:"cross",from_node:"v",from_pin:"value",to_node:"shape",to_pin:"base"}]);
+    old.clusters = [{id:"cluster",name:"Reusable shape",position:[0,0],nodeIds:["shape"],ports:[
+      {id:"base-id",name:"Custom base",direction:"Input",pinType:"Vec3",nodeId:"shape",pinId:"base"},
+      {id:"radius-id",name:"Custom radius",direction:"Input",pinType:"Float",nodeId:"shape",pinId:"bottom_radius"},
+    ]}];
+    const opened = deserializeTomo3DProject(serializeTomo3DProjectStrict({blueprint:old}));
+    if (!opened.ok) throw Error(opened.error);
+    const migrated = migrateNativePrimitivePorts(opened.project.blueprint);
+    expect(projectBlueprintClusters(migrated,null).wires).toEqual([{...old.wires[0],to_node:"cluster",to_pin:"base-id"}]);
+    expect(projectBlueprintClusters(migrated,"cluster").wires[0].to_pin).toBe("origin");
+    expect(migrated.clusters![0].ports).toEqual([
+      {...old.clusters[0].ports[0],pinId:"origin"}, {...old.clusters[0].ports[1],pinId:"radius"},
+    ]);
+    expect(resolveBlueprintClusterPort(migrated,"cluster","radius-id","Input")).toEqual({nodeId:"shape",pinId:"radius"});
+    expect(migrateNativePrimitivePorts(migrated)).toBe(migrated);
+    expect(old.clusters[0].ports[0].pinId).toBe("base");
+    const reopened = deserializeTomo3DProject(serializeTomo3DProjectStrict({blueprint:migrated}));
+    if (!reopened.ok) throw Error(reopened.error);
+    expect(reopened.project.blueprint.clusters).toEqual(migrated.clusters);
+    expect(reopened.project.blueprint.wires).toEqual(migrated.wires);
+  });
+  it("normalizes disconnected paraboloid inputs without changing the published port identity", () => {
+    const g = graph([node("p", "solid.paraboloid")]);
+    g.clusters = [{id:"c",name:"Module",position:[0,0],nodeIds:["p"],ports:[
+      {id:"retained",name:"Center",direction:"Input",pinType:"Vec3",nodeId:"p",pinId:"center"},
+    ]}];
+    const updated = migrateNativePrimitivePorts(g);
+    expect(updated.clusters![0].ports[0]).toEqual({...g.clusters[0].ports[0],pinId:"origin"});
+    expect(updated.nodes[0].params).toEqual({radius:fv(5),height:fv(3)});
+    expect(updated.wires).toBe(g.wires);
+    expect(migrateNativePrimitivePorts(updated)).toBe(updated);
+    const duplicate = {...g,clusters:[{...g.clusters[0],ports:[...g.clusters[0].ports,
+      {...g.clusters[0].ports[0],id:"duplicate",pinId:"origin"}]}]};
+    expect(()=>migrateNativePrimitivePorts(duplicate)).toThrow("duplicate native ports");
+  });
   it("leaves fresh canonical graphs unchanged and offers the exact native editable parameters", () => {
     const spec = buildCatalog();
     expect(spec.find(n => n.kind === "solid.paraboloid")?.inputs.map(p => p.id)).toEqual(["origin", "radius", "height"]);

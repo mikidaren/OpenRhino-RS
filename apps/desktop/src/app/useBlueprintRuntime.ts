@@ -1,3 +1,4 @@
+import {pruneBlueprintClusters} from "../core/blueprint/blueprintClusters";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deferBlankBlueprint } from "./deferBlankBlueprint";
 import { createEvaluationBackend, isTauriRuntime } from "../api/bridge";
@@ -47,7 +48,7 @@ export function useBlueprintRuntime(setStatus: (text: string) => void) {
   }, [runtime]);
 
   const changeGraph = useCallback((next: BlueprintGraph, kinetic: boolean | "scrub" = false) => {
-    const current = kinetic ? next : migrateNativePrimitivePorts(next);
+    const current = pruneBlueprintClusters(kinetic ? next : migrateNativePrimitivePorts(next));
     runtime.change(current, kinetic);
     renderGraph(current);
   }, [runtime]);

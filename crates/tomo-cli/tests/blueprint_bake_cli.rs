@@ -108,5 +108,62 @@ fn orbp_room_comments_remain_editable_project_metadata() {
     assert_eq!(session.entities().count(),0);
     session.execute(KernelCommandV2::Redo{}).unwrap();
     assert_eq!(session.entities().count(),1);
+}
+
+#[test]
+fn editor_cluster_round_trips_without_changing_exact_source_graph() {
+    let g = json!({
+        "version":"1.0","name":"Packed native proof","description":"",
+        "nodes":[node("box","solid.box",json!({"width":pin("Float",json!(2.))})),
+                 node("output","output.viewport",json!({}))],
+        "wires":[wire("box","geometry","output","geometry")],
+        "commentGroups":[{"id":"frame","label":"Structure","nodeIds":["box","output"],"x":0.,"y":0.,"width":500.,"height":200.,"color":"#27685c"}],
+        "clusters":[{"id":"box-cluster","name":"Box cluster","position":[0.,0.],
+            "nodeIds":["box"],"ports":[{"id":"geometry","name":"Geometry",
+            "direction":"Output","pinType":"Geometry","nodeId":"box","pinId":"geometry"}]}]
+    });
+    let dir=std::env::temp_dir().join(format!("tomo-blueprint-cluster-{}",uuid::Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let invoke=|graph:&Value,cp:&str,project:&str| {
+        fs::write(dir.join("source.json"),serde_json::to_vec(graph).unwrap()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_tomo3d")).current_dir(&dir)
+            .args(["kernel","bake-blueprint","source.json","--checkpoint-out",cp,
+                   "--project-out",project]).output().unwrap()
+    };
+    let result=invoke(&g,"native.json","native.tomo3d.json");
+    assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+    let archive:Value=serde_json::from_slice(&fs::read(dir.join("native.tomo3d.json")).unwrap()).unwrap();
+    let metadata=&archive["projectMetadata"]["blueprint"];
+    assert_eq!(metadata["clusters"],g["clusters"]);
+    assert_eq!(metadata["wires"],g["wires"]);
+    assert_eq!(metadata["nodes"][0]["id"],"box");
+    let raw=fs::read_to_string(dir.join("native.json")).unwrap();
+    assert_eq!(archive["kernelCheckpoint"],raw);
+    let exact=KernelSessionV2::import_checkpoint_json("packed",&raw).unwrap();
+    assert_eq!(exact.entities().count(),1);
+    assert_eq!(archive["projectMetadata"]["commentGroups"],g["commentGroups"]);
+    let mut unpacked=g.clone();unpacked.as_object_mut().unwrap().remove("clusters");
+    let plain=invoke(&unpacked,"unpacked.json","unpacked.tomo3d.json");
+    assert!(plain.status.success(),"{}",String::from_utf8_lossy(&plain.stderr));
+    let plain_archive:Value=serde_json::from_slice(&fs::read(dir.join("unpacked.tomo3d.json")).unwrap()).unwrap();
+    let plain_raw=fs::read_to_string(dir.join("unpacked.json")).unwrap();
+    let plain_model=KernelSessionV2::import_checkpoint_json("unpacked",&plain_raw).unwrap();
+    let exact_body=|session:&KernelSessionV2| {
+        let mut bodies=session.entities().map(|(_,entity)|{
+            let KernelEntityV2::Body{body}=entity else {panic!("expected exact body")};
+            let mut value=serde_json::to_value(body).unwrap();
+            value.as_object_mut().unwrap().remove("id");value
+        });
+        let body=bodies.next().unwrap();assert!(bodies.next().is_none());body
+    };
+    assert_eq!(exact_body(&exact),exact_body(&plain_model));
+    assert_eq!(plain_archive["projectMetadata"]["commentGroups"],g["commentGroups"]);
+    assert!(plain_archive["projectMetadata"]["blueprint"].get("clusters").is_none());
+    let mut malformed=g.clone();
+    malformed["clusters"][0]["ports"]=json!([]);
+    let denied=invoke(&malformed,"bad.json","bad.tomo3d.json");
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("crossing-wire port"));
+    assert!(!dir.join("bad.json").exists() && !dir.join("bad.tomo3d.json").exists());
     fs::remove_dir_all(dir).unwrap();
 }

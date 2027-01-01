@@ -193,12 +193,32 @@ export type NativeWallThicknessBindingV1 = Readonly<{
   negative_face:string; positive_face:string; axis:"x"|"y"; center_local_mm:number;
 }>;
 
+/** Editor-side cluster interfaces point to authoritative flat graph endpoints. */
+export interface BlueprintClusterPort {
+  id: string;
+  name: string;
+  direction: PinDirection;
+  pinType: PinType;
+  nodeId: string;
+  pinId: string;
+}
+
+export interface BlueprintCluster {
+  id: string;
+  name: string;
+  position: [number, number];
+  nodeIds: string[];
+  ports: BlueprintClusterPort[];
+}
+
 export interface BlueprintGraph {
   version: string;
   name: string;
   description: string;
   nodes: NodeInstance[];
   wires: Wire[];
+  /** Presentation and interface only: native evaluation always sees the flat graph. */
+  clusters?: BlueprintCluster[];
   /** Immutable native output relations. Current values are read from the native owner. */
   nativeWallControls?: NativeWallThicknessBindingV1[];
 }

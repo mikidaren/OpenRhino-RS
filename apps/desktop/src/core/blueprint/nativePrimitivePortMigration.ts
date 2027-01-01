@@ -39,16 +39,42 @@ export function migrateNativePrimitivePorts(graph: BlueprintGraph): BlueprintGra
     }
   }
   if (!candidates.size) return graph;
+  function canonicalInput(nodeId: string, pinId: string): string | undefined {
+    const aliases = candidates.get(nodeId);
+    return aliases && Object.prototype.hasOwnProperty.call(aliases, pinId) ? aliases[pinId] : undefined;
+  }
   let wires = graph.wires;
   for (const [index, wire] of graph.wires.entries()) {
-    const aliases = candidates.get(wire.to_node);
-    const target = aliases && Object.prototype.hasOwnProperty.call(aliases, wire.to_pin) ? aliases[wire.to_pin] : undefined;
+    const target = canonicalInput(wire.to_node, wire.to_pin);
     if (!target) continue;
     changedNodes.add(wire.to_node);
     if (wires === graph.wires) wires = graph.wires.slice();
     wires[index] = { ...wire, to_pin: target };
   }
+  // A retained cluster interface is another reference to the same native
+  // input, even when currently disconnected. Keep its public identity and
+  // authored name; only the underlying endpoint follows the wire migration.
+  let clusters = graph.clusters;
+  for (const [index, cluster] of (graph.clusters ?? []).entries()) {
+    let ports = cluster.ports;
+    for (const [portIndex, port] of cluster.ports.entries()) {
+      const target = port.direction === "Input" ? canonicalInput(port.nodeId, port.pinId) : undefined;
+      if (!target) continue;
+      changedNodes.add(port.nodeId);
+      if (ports === cluster.ports) ports = cluster.ports.slice();
+      ports[portIndex] = { ...port, pinId: target };
+    }
+    if (ports === cluster.ports) continue;
+    const keys = new Set<string>();
+    for (const port of ports) {
+      const key = JSON.stringify([port.direction, port.nodeId, port.pinId]);
+      if (keys.has(key)) throw Error("Blueprint cluster has duplicate native ports after alias migration.");
+      keys.add(key);
+    }
+    if (clusters === graph.clusters) clusters = graph.clusters!.slice();
+    clusters![index] = { ...cluster, ports };
+  }
   if (!changedNodes.size) return graph;
-  return { ...graph, wires, nodes: graph.nodes.map(node => changedNodes.has(node.id)
+  return { ...graph, wires, ...(clusters===graph.clusters?{}:{clusters}), nodes: graph.nodes.map(node => changedNodes.has(node.id)
     ? { ...node, params: migrateParams(node, candidates.get(node.id)!) } : node) };
 }

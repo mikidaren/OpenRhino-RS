@@ -20,6 +20,9 @@ import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
 import { duplicateBlueprintSelection } from "../core/blueprint/duplicateBlueprintSelection";
+import { addBlueprintClusterMembers,duplicateBlueprintCluster,expandBlueprintClusterSelection,
+  packBlueprintCluster,positionBlueprintClusterProjection,projectBlueprintClusters,pruneBlueprintClusters,
+  resolveBlueprintClusterPort,unpackBlueprintCluster } from "../core/blueprint/blueprintClusters";
 import { serializeStandaloneBlueprint } from "../core/blueprint/standaloneBlueprintFile";
 const graphSessionIds = new WeakMap<object, number>();
 let nextGraphSessionId = 1;
@@ -58,6 +61,7 @@ import type {
   NodeSpec,
   PinDef,
   PinType,
+  PinDirection,
   PinValue,
   Wire,
 } from "../types/blueprint";
@@ -506,7 +510,7 @@ function intervalInput(node: NodeInstance, pin: PinDef) {
 }
 
 function inputRowHeight(node: NodeInstance, pin: PinDef, connected: boolean): number {
-  if (connected) return ROW_LINE_H;
+  if (connected || node.kind.startsWith("editor.cluster:")) return ROW_LINE_H;
   switch (pin.pin_type) {
     case "Float":
     case "Int":
@@ -527,7 +531,7 @@ function inputRowHeight(node: NodeInstance, pin: PinDef, connected: boolean): nu
 }
 
 function hasInlineControl(node: NodeInstance, pin: PinDef, connected: boolean): boolean {
-  if (connected) return false;
+  if (connected || node.kind.startsWith("editor.cluster:")) return false;
   return pin.pin_type === "Interval" ? !!intervalInput(node, pin)
     : ["Float", "Int", "Bool", "String", "Vec3"].includes(pin.pin_type);
 }
@@ -729,6 +733,32 @@ export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): b
       (curve.nodeKind==="nurbs.sweep2"&&curve.pinId==="profiles");
   };
   return curveTransform(a,b)||curveTransform(b,a);
+}
+
+/** Resolve both visible pin claims to the same authoritative endpoints used by
+ * pointer hover and commit. Legacy unknown nodes remain readable, not forged
+ * wire targets; existing canonical graph/wires are left intact. */
+export interface BlueprintWireGestureEndpoint {
+  nodeId:string; pinId:string; pinType:PinType; direction:PinDirection;
+}
+export function resolveCompatibleBlueprintWire(graph:BlueprintGraph, specs:ReadonlyMap<string,NodeSpec>,
+    a:BlueprintWireGestureEndpoint,b:BlueprintWireGestureEndpoint) {
+  if(a.direction===b.direction)return null;
+  const resolve=(p:BlueprintWireGestureEndpoint)=>{
+    const actual=resolveBlueprintClusterPort(graph,p.nodeId,p.pinId,p.direction);
+    if(!actual)return null;
+    const cluster=graph.clusters?.find(c=>c.id===p.nodeId);
+    if(cluster&&!cluster.ports.some(port=>port.id===p.pinId&&port.direction===p.direction&&port.pinType===p.pinType))return null;
+    const node=graph.nodes.find(n=>n.id===actual.nodeId);
+    if(!node)return null;
+    const spec=specs.get(node.kind);
+    const pin=(p.direction==="Input"?spec?.inputs:spec?.outputs)?.find(x=>x.id===actual.pinId);
+    if(!pin||pin.pin_type!==p.pinType)return null;
+    return {...actual,pinType:pin.pin_type,nodeKind:node.kind};
+  };
+  const from=resolve(a.direction==="Output"?a:b),to=resolve(a.direction==="Input"?a:b);
+  if(!from||!to||(from.nodeId===to.nodeId&&from.pinId===to.pinId)||!pinsCompatibleForWire(from,to))return null;
+  return {from,to};
 }
 
 function isEditableTarget(e: { target: EventTarget | null }): boolean {
@@ -1237,6 +1267,22 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     language = "en",
   } = props;
 
+  const [openClusterId,setOpenClusterId]=useState<string|null>(null);
+  const [selectedProxyId,setSelectedProxyId]=useState<string|null>(null);
+  const [clusterNotice,setClusterNotice]=useState<string|null>(null);
+  const activeCluster=graph.clusters?.find(c=>c.id===openClusterId);
+  useEffect(()=>{if(openClusterId&&!activeCluster)setOpenClusterId(null);},[openClusterId,activeCluster]);
+  const projection=useMemo(()=>projectBlueprintClusters(graph,activeCluster?.id??null),[graph,activeCluster?.id]);
+  const displayedGraph=useMemo(()=>({...graph,nodes:projection.nodes as NodeInstance[],wires:projection.wires as Wire[]}),
+    [graph,projection]);
+  const displayedGraphRef=useRef(displayedGraph);
+  displayedGraphRef.current=displayedGraph;
+  const proxyIdsRef=useRef(projection.proxyIds);
+  proxyIdsRef.current=projection.proxyIds;
+  const boundaryIdsRef=useRef(projection.boundaryIds);
+  boundaryIdsRef.current=projection.boundaryIds;
+  const activeClusterIdRef=useRef(activeCluster?.id??null);
+  activeClusterIdRef.current=activeCluster?.id??null;
   const solverReports=useMemo(()=>currentPhysicsReports(result,graph),[result,graph]);
   const massReports=useMemo(()=>currentMassPropertiesReports(result,graph),[result,graph]);
   const previewedNodes = useMemo(() => new Set([
@@ -1305,8 +1351,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const [menuCategory, setMenuCategory] = useState<NodeCategory | "All">("All");
   /* P-3.5B: Grasshopper component ribbon. */
 
-  const selectedNodeId =
-    props.selectedNodeId !== undefined ? props.selectedNodeId : internalSelected;
+  const selectedNodeId = selectedProxyId && projection.proxyIds.has(selectedProxyId)
+    ? selectedProxyId : props.selectedNodeId !== undefined ? props.selectedNodeId : internalSelected;
+  useEffect(()=>{
+    if(props.selectedNodeId && !proxyIdsRef.current.has(props.selectedNodeId))setSelectedProxyId(null);
+  },[props.selectedNodeId]);
   /* P-3.5B: mirror selection changes upward. Internal gestures already
      report synchronously below; this effect covers externally-driven
      selectedNodeId prop changes (and keeps the two paths deduplicated). */
@@ -1314,15 +1363,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   useEffect(() => {
     if (lastReportedSelectionRef.current === selectedNodeId) return;
     lastReportedSelectionRef.current = selectedNodeId;
-    props.onSelectedNodeChange?.(selectedNodeId);
+    props.onSelectedNodeChange?.(selectedNodeId&&proxyIdsRef.current.has(selectedNodeId)?null:selectedNodeId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedNodeId, props.onSelectedNodeChange]);
   const setSelected = useCallback(
     (id: string | null, ids = id ? [id] : []) => {
-      setInternalSelected(id);
+      if(id&&boundaryIdsRef.current.has(id))return;
+      const proxy=!!id&&proxyIdsRef.current.has(id);
+      setSelectedProxyId(proxy?id:null);
+      setInternalSelected(proxy?null:id);
       setSelectedIds(ids);
       lastReportedSelectionRef.current = id;
-      props.onSelectedNodeChange?.(id);
+      props.onSelectedNodeChange?.(proxy?null:id);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.onSelectedNodeChange],
@@ -1343,10 +1395,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     (nodeId: string): string[] => {
       const cur = effectiveSelectedIds();
       const next = cur.includes(nodeId) ? cur.filter((id) => id !== nodeId) : [...cur, nodeId];
-      setSelectedIds(next);
-      setInternalSelected(nodeId);
-      lastReportedSelectionRef.current = nodeId;
-      props.onSelectedNodeChange?.(next[next.length - 1] ?? null);
+      const primary=next[next.length-1]??null;
+      const proxy=!!primary&&proxyIdsRef.current.has(primary);
+      setSelectedIds(next);setSelectedProxyId(proxy?primary:null);
+      setInternalSelected(proxy?null:primary);
+      lastReportedSelectionRef.current=primary;
+      props.onSelectedNodeChange?.(proxy?null:primary);
       return next;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1496,6 +1550,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const empty = createBlueprintEditorHistory();
     historyRef.current = empty;
     setHistory(empty);
+    setOpenClusterId(null);setClusterNotice(null);pendingLocate.current=null;
     setSelected(null);
     if (menu?.locate) closeMenu();
   }, [documentDomain, graph, graphHistoryOwner, setSelected, menu?.locate, closeMenu]);
@@ -1509,9 +1564,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   const commitGraphEdit = useCallback((before: BlueprintGraph, after: BlueprintGraph, groupsAfter?: BlueprintCommentGroup[]) => {
     if (after === before) return;
-    if (ownsHistory()) recordGraphEdit(before, after);
+    const next=pruneBlueprintClusters(after);
+    if (ownsHistory()) recordGraphEdit(before, next);
     if (groupsAfter && groupsAfter !== commentGroupsRef.current) setCommentGroups(groupsAfter);
-    onGraphChangeRef.current(after);
+    onGraphChangeRef.current(next);
   }, [ownsHistory, recordGraphEdit, setCommentGroups]);
 
   const commitGroupEdit = useCallback((groupsAfter: BlueprintCommentGroup[]) => {
@@ -1568,12 +1624,21 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     (nodeId?: string) => {
       const g = graphRef.current;
       const selection = nodeId ? [nodeId] : effectiveSelectedIds();
-      const { graph: next, copies } = duplicateBlueprintSelection(g, selection, uid);
-      const copiedIds = [...copies.values()];
-      const primary = copies.get(nodeId ?? selectedNodeIdRef.current ?? "") ?? copiedIds[copiedIds.length - 1];
-      if (!primary) return;
-      commitGraphEdit(g, next);
-      setSelected(primary, copiedIds);
+      let next=g;
+      const copiedIds:string[]=[];
+      for(const id of selection){
+        const duplicate=duplicateBlueprintCluster(next,id,uid);
+        if(duplicate){next=duplicate.graph;copiedIds.push(duplicate.clusterId);}
+      }
+      const ordinary=duplicateBlueprintSelection(next,selection,uid);
+      next=addBlueprintClusterMembers(ordinary.graph,activeClusterIdRef.current,[...ordinary.copies.values()]);
+      copiedIds.push(...ordinary.copies.values());
+      const primary=copiedIds[copiedIds.length-1];
+      if(!primary)return;
+      commitGraphEdit(g,next);
+      if(next.clusters?.some(c=>c.id===primary)){
+        setSelected(null);setSelectedProxyId(primary);setSelectedIds(copiedIds);
+      }else setSelected(primary,copiedIds);
     },
     [commitGraphEdit, effectiveSelectedIds, setSelected],
   );
@@ -1581,7 +1646,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /** Q-14B: wrap the effective selection in a UE comment-box frame. */
   const wrapSelectedInCommentGroup = useCallback((): BlueprintCommentGroup | null => {
     const g = graphRef.current;
-    const ids = effectiveSelectedIds();
+    const ids = effectiveSelectedIds().filter(id=>!proxyIdsRef.current.has(id)&&!boundaryIdsRef.current.has(id));
     if (ids.length === 0) return null;
     const heights = new Map<string, number>(
       g.nodes.map((n) => [
@@ -1601,20 +1666,21 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /** Q-14B: align/distribute the effective selection in place. */
   const applyAlign = useCallback(
     (mode: BlueprintAlignMode) => {
-      const ids = effectiveSelectedIds();
+      const ids = effectiveSelectedIds().filter(id=>!boundaryIdsRef.current.has(id));
       if (ids.length < 2) return;
       const g = graphRef.current;
-      const nextNodes = alignNodesPositions(g.nodes, ids, mode);
-      commitGraphEdit(g, { ...g, nodes: nextNodes });
+      const display=displayedGraphRef.current;
+      const nextNodes=alignNodesPositions(display.nodes,ids,mode);
+      commitGraphEdit(g,positionBlueprintClusterProjection(g,new Map(nextNodes.filter(n=>ids.includes(n.id)).map(n=>[n.id,n.position]))));
     },
     [commitGraphEdit, effectiveSelectedIds],
   );
 
   /** Delete every node in the effective (multi-)selection. */
   const deleteSelectedNodes = useCallback(() => {
-    const ids = new Set(effectiveSelectedIds());
-    if (ids.size === 0) return;
     const g = graphRef.current;
+    const ids = new Set(expandBlueprintClusterSelection(g,effectiveSelectedIds()));
+    if(ids.size===0)return;
     commitGraphEdit(g, {
       ...g,
       nodes: g.nodes.filter((n) => !ids.has(n.id)),
@@ -1623,21 +1689,43 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     setSelected(null);
   }, [commitGraphEdit, effectiveSelectedIds, setSelected]);
 
+  const packSelectedCluster=useCallback(()=>{
+    if(activeClusterIdRef.current)return;
+    const g=graphRef.current,id=uid("cluster");
+    try{
+      const next=packBlueprintCluster(g,effectiveSelectedIds(),catalog,id,`${language==="zh-CN"?"组件组":"Cluster"} ${(g.clusters?.length??0)+1}`);
+      commitGraphEdit(g,next);setClusterNotice(null);setSelected(null);
+    }catch(error){setClusterNotice(error instanceof Error?error.message:String(error));}
+  },[catalog,commitGraphEdit,effectiveSelectedIds,language,setSelected]);
+  const unpackSelectedCluster=useCallback((id:string)=>{
+    const g=graphRef.current,next=unpackBlueprintCluster(g,id);
+    if(next===g)return;
+    if(activeClusterIdRef.current===id)setOpenClusterId(null);
+    commitGraphEdit(g,next);setSelected(null);setClusterNotice(null);
+  },[commitGraphEdit,setSelected]);
+  const enterCluster=useCallback((id:string)=>{
+    if(!proxyIdsRef.current.has(id))return;
+    setSelected(null);setClusterNotice(null);setOpenClusterId(id);
+  },[setSelected]);
+  const exitCluster=useCallback(()=>{
+    setSelected(null);setOpenClusterId(null);setClusterNotice(null);
+  },[setSelected]);
+
   const specByKind = useMemo(() => {
     const m = new Map<string, NodeSpec>();
-    catalog.forEach((s) => m.set(s.kind, s));
+    [...catalog,...projection.specs].forEach((s) => m.set(s.kind, s));
     return m;
-  }, [catalog]);
+  }, [catalog,projection.specs]);
 
   const nodeById = useMemo(() => {
     const m = new Map<string, NodeInstance>();
-    graph.nodes.forEach((n) => m.set(n.id, n));
+    displayedGraph.nodes.forEach((n) => m.set(n.id, n));
     return m;
-  }, [graph.nodes]);
+  }, [displayedGraph.nodes]);
 
   // Import warnings and evaluation results may describe a previous graph.
   // Resolve targets from the current document only, by ID rather than label.
-  const unmapped = useMemo(() => graph.nodes.filter(n => isGhUnmappedKind(n.kind)), [graph.nodes]);
+  const unmapped = useMemo(() => displayedGraph.nodes.filter(n => isGhUnmappedKind(n.kind)), [displayedGraph.nodes]);
   const nextUnmapped = useMemo(() => {
     if (!unmapped.length) return undefined;
     const index = unmapped.findIndex(n => n.id === selectedNodeId);
@@ -1647,17 +1735,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /* One-pass connectivity index (inputs + outputs) shared by height,
      anchor, pin-connected and inline-control lookups. */
   const connectedPinIndex = useMemo(
-    () => buildConnectedPinIndex(graph.wires),
-    [graph.wires],
+    () => buildConnectedPinIndex(displayedGraph.wires),
+    [displayedGraph.wires],
   );
   const connectedInputsByNodeId = connectedPinIndex.inputsByNodeId;
   const connectedOutputsByNodeId = connectedPinIndex.outputsByNodeId;
 
   const wireById = useMemo(() => {
     const m = new Map<string, Wire>();
-    graph.wires.forEach((w) => m.set(w.id, w));
+    displayedGraph.wires.forEach((w) => m.set(w.id, w));
     return m;
-  }, [graph.wires]);
+  }, [displayedGraph.wires]);
 
   /* Per-kind pin lookup for wire type/title resolution (was a
      spec.inputs/outputs.find per wire per render). */
@@ -1666,30 +1754,30 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       string,
       { inputs: Map<string, PinDef>; outputs: Map<string, PinDef> }
     >();
-    for (const spec of catalog) {
+    for (const spec of [...catalog,...projection.specs]) {
       m.set(spec.kind, {
         inputs: new Map(spec.inputs.map((p) => [p.id, p] as const)),
         outputs: new Map(spec.outputs.map((p) => [p.id, p] as const)),
       });
     }
     return m;
-  }, [catalog]);
+  }, [catalog,projection.specs]);
 
   /* Cached node heights: one O(nodes x pins) pass per graph/spec/
      connectivity change, reused by culling, fit, minimap and layout
      instead of recomputing (with wire scans) on demand. */
   const nodeHeightById = useMemo(() => {
     const m = new Map<string, number>();
-    for (const n of graph.nodes) {
+    for (const n of displayedGraph.nodes) {
       m.set(n.id, nodeHeight(specByKind.get(n.kind), n, connectedInputsByNodeId));
     }
     return m;
-  }, [graph.nodes, specByKind, connectedInputsByNodeId]);
+  }, [displayedGraph.nodes, specByKind, connectedInputsByNodeId]);
 
   /* Cached pin anchors for wire endpoints (see buildPinAnchorCache). */
   const pinAnchorCache = useMemo(
-    () => buildPinAnchorCache(graph.nodes, specByKind, connectedInputsByNodeId),
-    [graph.nodes, specByKind, connectedInputsByNodeId],
+    () => buildPinAnchorCache(displayedGraph.nodes, specByKind, connectedInputsByNodeId),
+    [displayedGraph.nodes, specByKind, connectedInputsByNodeId],
   );
 
   const specByKindRef = useRef(specByKind);
@@ -1706,10 +1794,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const dataFlowHighlight = useMemo(
     () =>
       computeDataFlowHighlight(
-        graph,
+        displayedGraph,
         selectedIds.length > 0 ? selectedIds : selectedNodeId ? [selectedNodeId] : [],
       ),
-    [graph, selectedIds, selectedNodeId],
+    [displayedGraph, selectedIds, selectedNodeId],
   );
 
   /* Q-23B: wire hover tooltip payload (source/target pin names + type). */
@@ -1717,7 +1805,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (!hoverWire) return null;
     const wire = wireById.get(hoverWire);
     if (!wire) return null;
-    const info = describeWire(wire, graph, specByKind, language);
+    const info = describeWire(wire, displayedGraph, specByKind, language);
     const from = nodeById.get(wire.from_node), to = nodeById.get(wire.to_node);
     const source = from && pinLookupByKind.get(from.kind)?.outputs.get(wire.from_pin);
     const target = to && pinLookupByKind.get(to.kind)?.inputs.get(wire.to_pin);
@@ -1726,7 +1814,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const sourceType = blueprintPinTypeLabel(info.pinType, language === "zh-CN");
     const targetType = blueprintPinTypeLabel(target?.pin_type ?? info.pinType, language === "zh-CN");
     return {...info, typeBadge: sourceType, text: `${info.sourceNodeLabel} · ${sourceName} (${sourceType}) → ${info.targetNodeLabel} · ${targetName} (${targetType})`};
-  }, [graph, hoverWire, specByKind, language, wireById, nodeById, pinLookupByKind]);
+  }, [displayedGraph, hoverWire, specByKind, language, wireById, nodeById, pinLookupByKind]);
 
   /* Q-23B: interactive minimap geometry (bottom-right, toggleable). */
   const MINIMAP_W = 152;
@@ -1739,20 +1827,20 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   );
   const minimapTransform = useMemo(
     () =>
-      computeMinimapTransform(graph.nodes, { width: MINIMAP_W, height: MINIMAP_H }, {
+      computeMinimapTransform(displayedGraph.nodes, { width: MINIMAP_W, height: MINIMAP_H }, {
         nodeWidth: NODE_WIDTH,
         heightForNode: minimapHeightForNode,
         padding: 8,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [graph.nodes, minimapHeightForNode],
+    [displayedGraph.nodes, minimapHeightForNode],
   );
   // Pan and zoom only change the viewport outline, not the map's node layer.
   // Keep the same React children so every wheel frame does not rebuild and
   // reconcile an SVG element for every node in a large graph.
   const minimapNodes = useMemo(() => {
     if (!showMinimap) return null;
-    return graph.nodes.map((n) => {
+    return displayedGraph.nodes.map((n) => {
       const p = worldToMinimapPoint({ x: n.position[0], y: n.position[1] }, minimapTransform);
       const h = minimapHeightForNode(n) * minimapTransform.scale;
       const fill = dataFlowHighlight.active
@@ -1775,7 +1863,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         />
       );
     });
-  }, [showMinimap, graph.nodes, minimapTransform, minimapHeightForNode, dataFlowHighlight, selectedNodeId]);
+  }, [showMinimap, displayedGraph.nodes, minimapTransform, minimapHeightForNode, dataFlowHighlight, selectedNodeId]);
   const minimapViewport = useMemo(() => {
     const size = {
       width: containerSize.width > 0 ? containerSize.width : 800,
@@ -1813,7 +1901,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /* ---------------- fit whole graph in view ---------------- */
   const fitView = useCallback(() => {
     const container = containerRef.current;
-    const g = graphRef.current;
+    const g = displayedGraphRef.current;
     if (!container || g.nodes.length === 0) {
       zoomFloorRef.current = 0.10;
       commitViewport({ x: 42, y: 34 }, 0.92);
@@ -1841,7 +1929,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   // Auto-fit when a new graph loads (e.g. File -> Showcase). Keyed by
   // name + first node id so ordinary edits / drags / auto-layout do not
   // yank the viewport, while loading any showcase frames the whole graph.
-  const graphFitKey = `${graph.name ?? ""}:${graphHistoryOwner?.session ? sessionToken(graphHistoryOwner.session) : ""}`;
+  const graphFitKey = `${graph.name ?? ""}:${graphHistoryOwner?.session ? sessionToken(graphHistoryOwner.session) : ""}:${activeCluster?.id??""}`;
   const [fittedGraphKey, setFittedGraphKey] = useState<string | null>(null);
   const hasCanvasSize = containerSize.width >= 10 && containerSize.height >= 10;
   const drawGraph = hasCanvasSize && fittedGraphKey === graphFitKey;
@@ -1914,11 +2002,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const deleteNode = useCallback(
     (nodeId: string) => {
       const g = graphRef.current;
+      const ids=new Set(expandBlueprintClusterSelection(g,[nodeId]));
+      if(!ids.size)return;
       commitGraphEdit(g, {
         ...g,
-        nodes: g.nodes.filter((n) => n.id !== nodeId),
-        wires: g.wires.filter((w) => w.from_node !== nodeId && w.to_node !== nodeId),
-      }, removeDeletedGroupMembers(commentGroupsRef.current, new Set([nodeId])));
+        nodes: g.nodes.filter((n) => !ids.has(n.id)),
+        wires: g.wires.filter((w) => !ids.has(w.from_node) && !ids.has(w.to_node)),
+      }, removeDeletedGroupMembers(commentGroupsRef.current, ids));
       setSelected(null);
     },
     [commitGraphEdit, setSelected],
@@ -1945,30 +2035,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       toPin: string,
       toType: PinType,
     ) => {
-      if (fromNode === toNode && fromPin === toPin) return;
       const g = graphRef.current;
-      if (
-        !pinsCompatibleForWire(
-          {
-            pinType: fromType,
-            pinId: fromPin,
-            nodeKind: g.nodes.find((n) => n.id === fromNode)?.kind,
-          },
-          {
-            pinType: toType,
-            pinId: toPin,
-            nodeKind: g.nodes.find((n) => n.id === toNode)?.kind,
-          },
-        )
-      ) {
-        return;
-      }
+      const resolved=resolveCompatibleBlueprintWire(g,specByKindRef.current,
+        {nodeId:fromNode,pinId:fromPin,pinType:fromType,direction:"Output"},
+        {nodeId:toNode,pinId:toPin,pinType:toType,direction:"Input"});
+      if(!resolved)return;
       const next = connectSingleInput(g, {
         id: uid("wire"),
-        from_node: fromNode,
-        from_pin: fromPin,
-        to_node: toNode,
-        to_pin: toPin,
+        from_node: resolved.from.nodeId,
+        from_pin: resolved.from.pinId,
+        to_node: resolved.to.nodeId,
+        to_pin: resolved.to.pinId,
       });
       commitGraphEdit(g, next);
     },
@@ -2008,13 +2085,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         drag.dx = dx;
         drag.dy = dy;
         const before = drag.before;
-        drag.latest = dx === 0 && dy === 0 ? before : {
-          ...before,
-          nodes: before.nodes.map((node) => {
-            const orig = drag.positions.get(node.id);
-            return orig ? { ...node, position: [orig[0] + dx, orig[1] + dy] } : node;
-          }),
-        };
+        drag.latest = dx===0&&dy===0?before:positionBlueprintClusterProjection(before,
+          new Map([...drag.positions].map(([id,orig])=>[id,[orig[0]+dx,orig[1]+dy] as [number,number]])));
         lastGraphRef.current = drag.latest;
         onGraphChangeRef.current(drag.latest);
       } else if (drag.kind === "wire") {
@@ -2026,21 +2098,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         dragRef.current = next;
         setWireDrag(next);
         const hit = pinFromPoint(e.clientX, e.clientY);
-        const dragNodeKind = hit
-          ? graphRef.current.nodes.find((n) => n.id === drag.fromNode)?.kind
-          : undefined;
-        const hitNodeKind = hit
-          ? graphRef.current.nodes.find((n) => n.id === hit.nodeId)?.kind
-          : undefined;
-        const compat =
-          hit &&
-          hit.direction !== drag.fromDirection &&
-          !(hit.nodeId === drag.fromNode && hit.pinId === drag.fromPin) &&
-          pinsCompatibleForWire(
-            { pinType: drag.fromType, pinId: drag.fromPin, nodeKind: dragNodeKind },
-            { pinType: hit.pinType, pinId: hit.pinId, nodeKind: hitNodeKind },
-          );
-        const hov = compat ? { node: hit.nodeId, pin: hit.pinId } : null;
+        const g=graphRef.current;
+        const compat = hit && resolveCompatibleBlueprintWire(g,specByKindRef.current,
+          {nodeId:drag.fromNode,pinId:drag.fromPin,pinType:drag.fromType,direction:drag.fromDirection},hit);
+        const hov = hit&&compat ? { node: hit.nodeId, pin: hit.pinId } : null;
         setHoverPin((prev) =>
           prev?.node === hov?.node && prev?.pin === hov?.pin ? prev : hov,
         );
@@ -2203,7 +2264,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   /* ---------------- pointer starters ---------------- */
   const startNodeDrag = (e: React.PointerEvent, node: NodeInstance) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || boundaryIdsRef.current.has(node.id)) return;
     e.stopPropagation();
     e.preventDefault();
     const prevIds = effectiveSelectedIds();
@@ -2214,8 +2275,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       memberIds = toggled.includes(node.id) ? toggled : [node.id];
     } else if (prevIds.includes(node.id) && prevIds.length > 1) {
       /* Dragging an existing multi-selection member moves the whole group. */
-      setInternalSelected(node.id);
-      props.onSelectedNodeChange?.(node.id);
+      setSelected(node.id,prevIds);
       memberIds = prevIds;
     } else {
       setSelected(node.id);
@@ -2230,7 +2290,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       startY: e.clientY,
       dx: 0,
       dy: 0,
-      positions: new Map(before.nodes.filter((n) => members.has(n.id)).map((n) => [n.id, n.position])),
+      positions: new Map(displayedGraphRef.current.nodes.filter(n=>members.has(n.id)&&!boundaryIdsRef.current.has(n.id)).map(n=>[n.id,n.position])),
       session: documentDomain,
       before,
       latest: before,
@@ -2239,15 +2299,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   /** Body click selection: Shift toggles, plain click selects (keeps group drags). */
   const handleNodePointerSelect = (e: React.PointerEvent, node: NodeInstance) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || boundaryIdsRef.current.has(node.id)) return;
     if (e.shiftKey) {
       toggleSelection(node.id);
       return;
     }
     const ids = effectiveSelectedIds();
     if (ids.includes(node.id) && ids.length > 1) {
-      setInternalSelected(node.id);
-      props.onSelectedNodeChange?.(node.id);
+      setSelected(node.id,ids);
     } else {
       setSelected(node.id);
     }
@@ -2261,6 +2320,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   ) => {
     e.stopPropagation();
     e.preventDefault();
+    if(boundaryIdsRef.current.has(node.id))return;
     setSelected(node.id);
     const w = toWorld(e.clientX, e.clientY);
     const drag: Extract<DragState, { kind: "wire" }> = {
@@ -2355,7 +2415,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       label: null,
     };
     const g = graphRef.current;
-    commitGraphEdit(g, { ...g, nodes: [...g.nodes, node] });
+    commitGraphEdit(g,addBlueprintClusterMembers({...g,nodes:[...g.nodes,node]},activeClusterIdRef.current,[node.id]));
     setSelected(node.id);
     closeMenu();
   };
@@ -2373,7 +2433,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const inset = 10;
     const initialX = Math.max(inset, (cw - NODE_WIDTH * scale) / 2);
     const initialY = Math.max(inset, (ch - footerHeight - inset - height * scale) / 2);
-    const overlaps = (x: number, y: number) => graphRef.current.nodes.some(n =>
+    const overlaps = (x: number, y: number) => displayedGraphRef.current.nodes.some(n =>
       Math.abs(n.position[0] - x) < NODE_WIDTH + 16 && Math.abs(n.position[1] - y) < 110);
     // Keep the header and first port clear of the footer even when a
     // narrow split/ribbon leaves too little height for all inline inputs.
@@ -2445,7 +2505,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             } as Wire,
           ]
         : g.wires;
-    commitGraphEdit(g, { ...g, nodes: [...g.nodes, sourceNode, targetNode], wires });
+    commitGraphEdit(g,addBlueprintClusterMembers({...g,nodes:[...g.nodes,sourceNode,targetNode],wires},
+      activeClusterIdRef.current,[sourceNode.id,targetNode.id]));
     setSelected(targetNode.id);
   };
 
@@ -2476,7 +2537,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     /* Q-23B: DAG hierarchical layout — topological columns, left to right,
        generous spacing (columnGap 80 / rowGap 52 in the shared helper). */
     const g = graphRef.current;
-    const positions = dagHierarchicalLayout(g.nodes, g.wires, {
+    const display=displayedGraphRef.current;
+    const positions = dagHierarchicalLayout(display.nodes, display.wires, {
       nodeWidth: NODE_WIDTH,
       columnGap: 80,
       rowGap: 52,
@@ -2486,10 +2548,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         nodeHeightById.get(n.id) ??
         nodeHeight(specByKind.get(n.kind), n, connectedInputsByNodeId),
     });
-    commitGraphEdit(g, {
-      ...g,
-      nodes: g.nodes.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })),
-    });
+    commitGraphEdit(g,positionBlueprintClusterProjection(g,positions));
   };
 
   const saveJson = () => {
@@ -2576,6 +2635,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       "data-pin-id": pin.id,
       "data-pin-type": pin.pin_type,
       "data-pin-dir": direction,
+      disabled: projection.boundaryIds.has(node.id),
       onPointerDown: (e: React.PointerEvent) => startPinDrag(e, node, pin, direction),
     } as const;
 
@@ -2895,18 +2955,29 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     [menu?.locate, commentGroups]);
   const locatedNodes = useMemo(() => menu?.locate ? locateBlueprintNodes(graph.nodes, specByKind, menuSearch, locatedNodeGroups) : [],
     [menu?.locate, graph.nodes, specByKind, menuSearch, locatedNodeGroups]);
-  const focusExistingNode = (id: string) => {
-    const node = nodeById.get(id);
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!node || !rect?.width || !rect.height) return;
-    const height = nodeHeightById.get(id) ?? nodeHeight(specByKind.get(node.kind), node, connectedInputsByNodeId);
-    const fit = computeFitTransform([node], rect.width, rect.height, {
-      padding: 24, minZoom: 0.10, maxZoom: 1, heights: new Map([[id, height]]),
-    });
-    setSelected(id);
-    commitViewport({ x: fit.x, y: fit.y }, fit.zoom);
+  // A named real node may be hidden inside a packed cluster, or outside the
+  // current inner view. Switch scope first; focus only after its fit is ready.
+  const pendingLocate=useRef<{id:string;scope:string|null}|null>(null);
+  const focusVisibleNode=useCallback((id:string)=>{
+    const node=nodeById.get(id),rect=containerRef.current?.getBoundingClientRect();
+    if(!node||!rect?.width||!rect.height)return;
+    const height=nodeHeightById.get(id)??nodeHeight(specByKind.get(node.kind),node,connectedInputsByNodeId);
+    const fit=computeFitTransform([node],rect.width,rect.height,{padding:24,minZoom:0.10,maxZoom:1,heights:new Map([[id,height]])});
+    setSelected(id);commitViewport({x:fit.x,y:fit.y},fit.zoom);
+  },[nodeById,nodeHeightById,specByKind,connectedInputsByNodeId,setSelected,commitViewport]);
+  const focusExistingNode=(id:string)=>{
+    const owner=graph.clusters?.find(c=>c.nodeIds.includes(id))?.id??null;
+    if(owner!==(activeCluster?.id??null)){
+      pendingLocate.current={id,scope:owner};setSelected(null);setOpenClusterId(owner);
+    }else focusVisibleNode(id);
     closeMenu();
   };
+  useLayoutEffect(()=>{
+    const target=pendingLocate.current;
+    if(!target||!drawGraph||target.scope!==(activeCluster?.id??null))return;
+    pendingLocate.current=null;focusVisibleNode(target.id);
+  },[drawGraph,activeCluster?.id,focusVisibleNode]);
+
 
 
   const bgStyle: React.CSSProperties = gridBackground(pan, zoom);
@@ -2940,7 +3011,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     for (const id of activeDrag.positions.keys()) forcedVisibleNodeIds.add(id);
   }
   const visibleNodeIds = new Set<string>();
-  for (const node of drawGraph ? graph.nodes : []) {
+  for (const node of drawGraph ? displayedGraph.nodes : []) {
     if (
       forcedVisibleNodeIds.has(node.id) ||
       isNodeInViewport(
@@ -3079,7 +3150,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             opacity: props.onBakeToScene ? 1 : 0.55,
           }}
           disabled={!props.onBakeToScene || (!selectedNodeId && !selectedIds.length) || compiling}
-          onClick={() => props.onBakeToScene?.({kind:"selected",nodeIds:effectiveSelectedIds()})}
+          onClick={() => props.onBakeToScene?.({kind:"selected",nodeIds:expandBlueprintClusterSelection(graphRef.current,effectiveSelectedIds())})}
           title={language === "zh-CN" ? "仅烘焙选中节点的当前输出" : "Bake only the selected nodes' current outputs"}
         >
           <Flame size={14} /> {language === "zh-CN" ? "烘焙选中" : "Bake Selected"}
@@ -3218,6 +3289,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             </div>
           )}
         </div>
+        {activeCluster ? <button type="button" className="bp-btn" data-testid="bp-cluster-back"
+          onClick={exitCluster}>{language==="zh-CN"?"返回蓝图":"Back to Blueprint"} · {activeCluster.name}</button> : <>
+          <button type="button" className="bp-btn" data-testid="bp-cluster-pack"
+            disabled={!effectiveSelectedIds().length||effectiveSelectedIds().some(id=>projection.proxyIds.has(id))}
+            onClick={packSelectedCluster}>{language==="zh-CN"?"打包组件":"Pack Cluster"}</button>
+          {selectedNodeId&&projection.proxyIds.has(selectedNodeId)&&<button type="button" className="bp-btn"
+            data-testid="bp-cluster-unpack" onClick={()=>unpackSelectedCluster(selectedNodeId)}>{language==="zh-CN"?"解包组件":"Unpack Cluster"}</button>}
+        </>}
         <button
           type="button"
           className="bp-btn"
@@ -3274,6 +3353,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         />
       </div>
 
+      {clusterNotice&&<div role="status" style={{padding:"4px 8px",color:"#fbbf24"}}>{clusterNotice}</div>}
       <GrasshopperRibbon catalog={catalog} language={language} categoryColors={CATEGORY_COLORS}
         onInsert={spawnNodeAtViewCenter} data-testid="gh-component-ribbon" />
 
@@ -3324,6 +3404,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
         >
           {commentGroups.map((group) => {
+            if(graph.clusters?.length&&!group.nodeIds.some(id=>nodeById.has(id)))return null;
             if (
               viewportRect &&
               !rectsIntersect(
@@ -3402,7 +3483,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           })}
           {drawGraph && <>
           <svg className="bp-wires" aria-hidden="true">
-            {graph.wires.map((w) => {
+            {displayedGraph.wires.map((w) => {
               const fromNode = nodeById.get(w.from_node);
               const toNode = nodeById.get(w.to_node);
               if (!fromNode || !toNode) return null;
@@ -3431,9 +3512,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               } (${blueprintPinTypeLabel(pType, language === "zh-CN")}) → ${getReadableNodeTitle(toNode, toSpec, language)} · ${
                 toPin ? blueprintPinLabel(toPin, language, toNode.kind) : w.to_pin
               } (${blueprintPinTypeLabel(toPin?.pin_type ?? pType, language === "zh-CN")})`;
+              const crossesBoundary=projection.boundaryIds.has(w.from_node)||projection.boundaryIds.has(w.to_node);
+              const cutHint=crossesBoundary?(language==="zh-CN"?" · 点击切断此线会断开外部连接":" · Cutting this wire disconnects the outer graph"):"";
               return (
                 <g key={w.id}>
-                  <title>{wireTitle}</title>
+                  <title>{wireTitle+cutHint}</title>
                   <path
                     d={d}
                     className="bp-wire-hit"
@@ -3488,7 +3571,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             })()}
           </svg>
 
-          {graph.nodes.map((node) => {
+          {displayedGraph.nodes.map((node) => {
             if (!visibleNodeIds.has(node.id)) return null;
             const cached = priorVisibleNodes?.get(node.id);
             if (cached) {
@@ -3498,6 +3581,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const spec = specByKind.get(node.kind);
             const isSelected = node.id === selectedNodeId || selectedIds.includes(node.id);
             const badge = badges.get(node.id);
+            const isProxy=projection.proxyIds.has(node.id);
+            const isBoundary=projection.boundaryIds.has(node.id);
             if (overviewMode) {
               const color = spec ? CATEGORY_COLORS[spec.category] : "#3a4654";
               return <div key={node.id}
@@ -3513,14 +3598,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             /* Q-23B readability: bilingual title + semantic subtitle +
                one-line parameter capsule on every node. */
             const readableTitle = getReadableNodeTitle(node, spec, language);
-            const subtitle = props.onFillCurveSlot && vacantCurve(node)
+            const subtitle = isProxy ? (language==="zh-CN"?"双击编辑内部图":"Double-click to edit inside") : isBoundary ?
+              (language==="zh-CN"?"类型化边界端口":"Typed boundary ports") : props.onFillCurveSlot && vacantCurve(node)
               ? (language === "zh-CN" ? "先选 CAD 曲线，再点此节点选「复制选中曲线」" : "Select CAD curve → click this node → Copy")
               : semanticSubtitle(node, spec, language);
             const report=solverReports.get(node.id);
             const physics=report&&physicsReportPresentation(report,language);
             const mass=massReports.get(node.id);
             const quantities=mass&&massPropertiesPresentation(mass,language);
-            const capsule = physics?.text??quantities?.text??parameterSummary(node, spec, language);
+            const cluster=graph.clusters?.find(c=>c.id===node.id);
+            const capsule=cluster?(language==="zh-CN"?`${cluster.nodeIds.length} 节点 · ${cluster.ports.length} 端口`:
+              `${cluster.nodeIds.length} nodes · ${cluster.ports.length} ports`):
+              isBoundary?(language==="zh-CN"?"切线将断开外部连接":"Cutting disconnects outer graph"):physics?.text??quantities?.text??parameterSummary(node,spec,language);
             const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
               ? "upstream"
               : dataFlowHighlight.downstreamNodeIds.has(node.id)
@@ -3542,6 +3631,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 className={`bp-node${isSelected ? " is-selected" : ""}${badge ? badge.error ? " is-error" : " is-warning" : ""}`}
                 data-bp-id={node.id}
                 data-bp-kind={node.kind}
+                data-bp-cluster={isProxy?"1":undefined}
+                data-bp-boundary={isBoundary?"1":undefined}
                 data-bp-flow={flowState}
                 style={{
                   left: node.position[0],
@@ -3559,6 +3650,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   outlineOffset: 1,
                 }}
                 onPointerDown={(e) => handleNodePointerSelect(e, node)}
+                onDoubleClick={isProxy?(e)=>{if(!isEditableTarget(e)){e.stopPropagation();enterCluster(node.id);}}:undefined}
               >
                 <div
                   className="bp-node__header"
@@ -3581,8 +3673,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                       {previewOff ? <EyeOff size={13} /> : <Eye size={13} />}
                     </button>
                   )}
-                  {spec?.is_pure && <span className="bp-node__badge">{t(language, "bp.pure")}</span>}
-                  {!spec?.is_pure && spec && <span className="bp-node__badge bp-node__badge--exec">{t(language, "bp.exec")}</span>}
+                  {isProxy||isBoundary?<span className="bp-node__badge">{isProxy?"CLUSTER":"PORT"}</span>:<>
+                    {spec?.is_pure && <span className="bp-node__badge">{t(language, "bp.pure")}</span>}
+                    {!spec?.is_pure && spec && <span className="bp-node__badge bp-node__badge--exec">{t(language, "bp.exec")}</span>}
+                  </>}
                   {badge && (
                     <span className={`bp-node__badge bp-node__badge--${badge.error ? "err" : "warn"}`} title={badge.title}>
                       {t(language, badge.error ? "bp.error" : "bp.warning")}
@@ -3677,7 +3771,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
           </>}
 
-          {graph.nodes.length === 0 && (
+          {displayedGraph.nodes.length === 0 && (
             <div className="bp-empty">
               <strong>{language === "zh-CN" ? "空白蓝图" : "Empty blueprint"}</strong>
               <span>{language === "zh-CN" ? "双击或右击画布添加组件。从彩色输出端口拉线到输入端口。" : "Double-click or right-click the canvas to add a component. Drag from a coloured output port to an input to wire it."}</span>
@@ -3741,7 +3835,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   onClick={() => { setSelected(menu.node!.id); closeMenu(); }}>
                   {language === "zh-CN" ? "仅选此节点" : "Select only this node"}
                 </button>
-                {!menu.node.kind.startsWith("event.") && (
+                {projection.proxyIds.has(menu.node.id)&&<>
+                  <button type="button" className="bp-menu__item" onClick={()=>{enterCluster(menu.node!.id);closeMenu();}}>{language==="zh-CN"?"编辑内部图":"Edit Cluster"}</button>
+                  <button type="button" className="bp-menu__item" onClick={()=>{unpackSelectedCluster(menu.node!.id);closeMenu();}}>{language==="zh-CN"?"解包组件":"Unpack Cluster"}</button>
+                </>}
+                {!menu.node.kind.startsWith("event.") && !projection.boundaryIds.has(menu.node.id) && (
                   <button type="button" className="bp-menu__item"
                     onClick={() => { duplicateNodes(menu.node!.id); closeMenu(); }}>
                     {language === "zh-CN" ? "复制此节点" : "Duplicate this node"}
@@ -3966,7 +4064,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         )}
 
         {/* Q-23B: interactive minimap, bottom-right (click/drag pans) */}
-        {showMinimap && graph.nodes.length > 0 && (
+        {showMinimap && displayedGraph.nodes.length > 0 && (
           <div
             className="bp-minimap"
             data-bp-minimap="1"
@@ -4026,6 +4124,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             className="bp-overlay bp-overlay--bl"
             title={t(language, "bp.shortcuts")}
           >
+            {!!graph.clusters?.length&&<span className="bp-overlay__stats" data-testid="bp-cluster-view-count">
+              {language==="zh-CN"?`${displayedGraph.nodes.length} 个可见节点 · ${graph.clusters.length} 个组件组`:
+                `${displayedGraph.nodes.length} visible nodes · ${graph.clusters.length} clusters`}
+            </span>}
             <span className="bp-overlay__stats">{language === "zh-CN" ? `${graph.nodes.length} 个节点 · ${graph.wires.length} 条连线${commentGroups.length ? ` · ${commentGroups.length} 个注释框` : ""}` : `${graph.nodes.length} nodes · ${graph.wires.length} wires${commentGroups.length ? ` · ${commentGroups.length} comment box(es)` : ""}`}</span>
             {ghImportNote && (
               <span
