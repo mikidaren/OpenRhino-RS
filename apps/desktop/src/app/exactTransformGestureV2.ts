@@ -3,7 +3,7 @@ import {applyInteractivePoint,applyInteractiveTextInput,startInteractiveSession,
 import {explicitScaleRotate} from "../rhino/explicitScaleRotate";
 import type {InteractiveSessionState,InteractiveViewportPointSource,TriMeshData,Vec3} from "../types/blueprint";
 import {cplaneZAxis,type CPlanePt} from "../viewport/cplane";
-import {mintExactBatchDestinationsV2,type ExactBatchSelectionV2,type ExactBatchTargetV2,type ExactBatchDestinationV2} from "./exactBatchTargetsV2";
+import {mintExactBatchDestinationsV2,mintExactCopyDestinationsV2,type ExactBatchSelectionV2,type ExactBatchTargetV2,type ExactBatchDestinationV2} from "./exactBatchTargetsV2";
 import {transformGhostCenter} from "./exactTransformGhostV2";
 import type {ExactMoveToolPortsV2} from "./exactMoveAppToolV2";
 import type {ExactAlignAppPortsV2} from "./exactAlignAppToolV2";
@@ -316,7 +316,7 @@ export function exactBatchTransformCommandV2(selection:ExactBatchSelectionV2,vie
     transform:BatchTransform,copy:boolean):ExactTransformCommandV2|undefined{
   const targets=selection.targets;
   if(!copy)return {type:"transform_batch",targets,transform};
-  const destinations=mintExactBatchDestinationsV2(selection,view);
+  const destinations=mintExactCopyDestinationsV2(selection,view);
   if(destinations.length===targets.length)return {type:"copy_batch",transform,
     copies:targets.map((source,i)=>({source,destination:destinations[i]!}))};
 }

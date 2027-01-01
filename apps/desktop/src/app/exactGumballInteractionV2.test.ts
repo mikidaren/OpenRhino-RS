@@ -98,3 +98,13 @@ describe("exact Gumball native batches",()=>{
     expect(Math.abs(tf2.world_normal.x*n[0]+tf2.world_normal.y*n[1]+tf2.world_normal.z*n[2])).toBeCloseTo(1,12);
   });
 });
+
+
+it("dispatches a complete 10000-root move and Alt-copy in one command each",()=>{
+  const n=10000,large:ExactBatchSelectionV2={...selection,targets:Array.from({length:n},(_,i)=>({kind:"entity",id:"root-"+i}))};
+  const commit=vi.fn(),reject=vi.fn();let i=0;
+  const arm=()=>beginExactGumballV2(large,view,()=>true,commit,reject,()=>destination(++i))!;
+  expect(arm()(delta)).toBe(true);expect(commit.mock.calls[0][0].targets).toHaveLength(n);
+  expect(arm()({...delta,copy:true})).toBe(true);expect(commit.mock.calls[1][0].copies).toHaveLength(n);
+  expect(commit).toHaveBeenCalledTimes(2);expect(reject).not.toHaveBeenCalled();
+});

@@ -27,14 +27,12 @@ type SavedEntry = {
   targets: readonly ExactBatchTargetV2[];
 };
 
-function targetExistsInView(target: ExactBatchTargetV2, view: KernelReadProjectionV2): boolean {
-  if (target.kind === "instance") {
-    return view.documentGraph?.status === "ready" &&
-      view.documentGraph.instances.some(i => i.id === target.id && i.owner.kind === "model" && i.mode === "normal");
-  }
-  return view.caches.some(b => b.bodyId === target.id) ||
-    (view.curveCaches?.some(c => c.entityId === target.id) ?? false) ||
-    (view.pointCaches?.some(p => p.entityId === target.id) ?? false);
+function allTargetsExistInView(targets:readonly ExactBatchTargetV2[],view:KernelReadProjectionV2):boolean {
+  const entities=new Set([...view.caches.map(b=>b.bodyId),...(view.curveCaches??[]).map(c=>c.entityId),
+    ...(view.pointCaches??[]).map(p=>p.entityId)]);
+  const instances=new Set(view.documentGraph?.status==="ready"?
+    view.documentGraph.instances.filter(i=>i.owner.kind==="model"&&i.mode==="normal").map(i=>i.id):[]);
+  return targets.length>0&&targets.every(t=>(t.kind==="instance"?instances:entities).has(t.id));
 }
 
 export function createExactClipboardV2(ports: () => ExactClipboardPortsV2): ExactClipboardV2 {
@@ -95,9 +93,8 @@ export function createExactClipboardV2(ports: () => ExactClipboardPortsV2): Exac
       const view = p.readView();
       if (!saved) { p.log("info", "Paste: exact clipboard is empty."); return false; }
       if (!lease || !view || saved.documentId !== lease.documentId) { p.log("info", "Paste: clipboard belongs to another document."); return false; }
-      const liveTargets = saved.targets.filter(t => targetExistsInView(t, view));
-      if (!liveTargets.length) { p.log("info", "Paste: copied exact objects are no longer available."); return false; }
-      void runCopyBatch("Paste", liveTargets, lease, view, delta);
+      if (!allTargetsExistInView(saved.targets,view)) { p.log("info", "Paste: the complete copied selection is no longer available. Nothing was pasted."); return false; }
+      void runCopyBatch("Paste", saved.targets, lease, view, delta);
       return true;
     },
     duplicate(delta: Pt = [10, 0, 0]) {

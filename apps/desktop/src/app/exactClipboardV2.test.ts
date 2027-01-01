@@ -70,3 +70,18 @@ describe("createExactClipboardV2", () => {
     }));
   });
 });
+
+
+it("rejects an entire copied selection when one source disappeared; never silently pastes a subset",()=>{
+  const original=makeView();let current=original;
+  const binding=bindKernelViewportV2(original,()=>lease),picks=createExactInteractionSelectionV2();
+  const body=binding.resolveBody(original.caches[0]!)!;
+  const curve={...lease,kind:"curve" as const,entityId:"curve-1"};binding.mintCurveAuthority(curve,()=>true);
+  picks.marquee(original,{bodies:[body],curves:[curve]},"replace");
+  const execute=vi.fn(async()=>({kind:"published"})),log=vi.fn();
+  const clip=createExactClipboardV2(()=>({exactPicks:picks.get,viewV2:()=>binding,readView:()=>current,lease:()=>lease,execute,log}));
+  expect(clip.copy()).toBe(true);
+  current={...original,curveCaches:[]};
+  expect(clip.paste()).toBe(false);expect(execute).not.toHaveBeenCalled();
+  expect(log).toHaveBeenLastCalledWith("info",expect.stringContaining("Nothing was pasted"));
+});

@@ -1,6 +1,6 @@
 import {Euler, Quaternion, Vector3} from "three";
 import type {GumballWorldDelta} from "../viewport/gumball";
-import {mintExactBatchDestinationsV2,type ExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import {mintExactCopyDestinationsV2,type ExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 
@@ -99,7 +99,7 @@ function unitFromMaxRow(M:readonly number[]):[number,number,number]|undefined {
 /** Pointer-down owns an exact revision and a whole selection. Only its first
  * live, nontrivial release can send a native history operation. */
 export function beginExactGumballV2(selection:ExactBatchSelectionV2,view:KernelReadProjectionV2,current:()=>boolean,
-    commit:(command:Readonly<Record<string,unknown>>)=>void,reject:(reason:string)=>void,mint?:Parameters<typeof mintExactBatchDestinationsV2>[3]) {
+    commit:(command:Readonly<Record<string,unknown>>)=>void,reject:(reason:string)=>void,mint?:Parameters<typeof mintExactCopyDestinationsV2>[3]) {
   if(!selection.targets.length||!current())return;
   let active=true;
   return (delta:GumballWorldDelta)=>{
@@ -114,8 +114,8 @@ export function beginExactGumballV2(selection:ExactBatchSelectionV2,view:KernelR
       return false;
     }
     if(delta.copy){
-      const destinations=mintExactBatchDestinationsV2(selection,view,1,mint);
-      if(destinations.length!==selection.targets.length)return false;
+      const destinations=mintExactCopyDestinationsV2(selection,view,1,mint);
+      if(destinations.length!==selection.targets.length){reject("native copy destination capacity exceeded.");return false;}
       commit({type:"copy_batch",copies:selection.targets.map((source,i)=>({source,destination:destinations[i]})),transform});
     }else commit({type:"transform_batch",targets:selection.targets,transform});
     return true;

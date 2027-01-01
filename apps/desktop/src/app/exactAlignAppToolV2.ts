@@ -1,6 +1,7 @@
 import {exactAlignPreviewGuideV2,type AlignGuideSessionV2} from "../rhino/exactAlignPreviewGuideV2";
 import {createExactAlignToolV2,type AlignCommandV2} from "./exactAlignToolV2";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
+import {m2PreviewPlan} from "./m2PreviewV2";
 import type {ExactMoveToolPortsV2} from "./exactMoveAppToolV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import {createSplitResultPreviewV2,type SplitPreviewPortV2} from "./splitResultPreviewV2";
@@ -52,7 +53,7 @@ export function createExactAlignAppToolV2(ports:()=>ExactAlignAppPortsV2){
         hover(point){
           if(finalizing===s)return;
           const cmd=candidate(point);
-          if(cmd)preview.show(lease,cmd,[],()=>!!candidate(point),true);
+          if(cmd&&m2PreviewPlan(cmd))preview.show(lease,cmd,[],()=>!!candidate(point),true);
         },
         hoverInvalid(){if(active()&&finalizing!==s)preview.clear();},
         preview(point){
@@ -67,7 +68,10 @@ export function createExactAlignAppToolV2(ports:()=>ExactAlignAppPortsV2){
     const p=ports(),f=p.readFrame?.()??p.read()?.frame,before=session;
     if(!before||!f||finalizing===before||p.readSession()!==before)return;
     const cmd=engine.candidate(point,f),lease=previewLease;
-    if(cmd&&lease){
+    // An intentional large selection can still use the geometric Align guide
+    // and one confirmed native edit when the bounded M2 frame cannot display
+    // every target. Skip only the preview operation, never the command.
+    if(cmd&&lease&&m2PreviewPlan(cmd)){
       finalizing=before;
       const current=()=>session===before&&ports().readSession()===before&&!!engine.candidate(point,f);
       preview.confirm(lease,cmd,[],current);
