@@ -490,23 +490,72 @@ describe("parseGhxString wire resolution", () => {
     expect(blueprint.wires.find(w=>w.from_node===G_SLIDER&&w.to_node===G_CIRCLE)?.to_pin).toBe("count");
     expect(blueprint.nodes.find(n=>n.id===G_CIRCLE)?.params.count_is_steps).toEqual(bv(true));
 
-    // This authored chain ends in a curve, not a declared Rust body output.
-    // Chart math belongs to Rust; the preview/bake gateway must not synthesize it.
-    let requests=0;
+    // Point-list polylines now have a native visual-only output. Use the
+    // observed Rust receipt shapes here to test routing and Bake authority;
+    // no chart math or body geometry is produced by the frontend.
+    const samples = new Map<number, number[][]>([
+      [4, [[0,0,0],[1.25,1.5625,0],[2.5,6.25,0],[3.75,14.0625,0],[5,25,0]]],
+      [2, [[0,0,0],[2.5,6.25,0],[5,25,0]]],
+    ]);
+    const placement = {origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},
+      y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+    let requests=0, currentSteps=4;
     const preview=createExactBlueprintEvaluatorV2({
       catalog:async()=>JSON.stringify({"solid.box":["geometry"]}),
-      evaluate:async()=>{requests++;throw Error("unexpected exact geometry evaluation request");},
+      evaluate:async raw=>{
+        requests++;
+        const request=JSON.parse(raw);
+        expect(request.graph.nodes.find((n:NodeInstance)=>n.id===G_SLIDER)?.params.value).toEqual(fv(currentSteps));
+        expect(request.outputs).toEqual([{node:"curve",port:"curve",body:expect.any(String)}]);
+        const body=request.outputs[0].body, positions=samples.get(currentSteps);
+        if(positions) return JSON.stringify({ok:true,views:[{entityId:body,display:{
+          kind:"curve",status:"ready",representation:"nurbs_polyline",placement,positions,
+        }}]});
+        const message=currentSteps===100000 ? "Blueprint node points: non-finite or invalid result on points"
+          : `Blueprint node ${G_CIRCLE}: list.range: steps must be a positive integer.`;
+        return JSON.stringify({ok:true,partial:true,views:[],diagnostics:[
+          {node:"curve",port:"curve",body,message},
+        ]});
+      },
     });
-    for(const steps of [4,2,0,-2,2.25,100000]) {
-      slider.params.value=fv(steps);
-      const result=await preview(blueprint);
-      expect(result).toMatchObject({meshes:[],curves:[],diagnostics:[{severity:"error",message:expect.stringMatching(/No visible exact Blueprint body outputs/)}],
-        exactBlueprint:{complete:false,pins:[]}});
+    const refuseBake=(result:Awaited<ReturnType<typeof preview>>)=>{
+      expect(result).toMatchObject({meshes:[],curves:[],exactBlueprint:{pins:[],visuals:[]}});
       const published={graph:blueprint,evaluationRevision:2,...result.exactBlueprint!};
       expect(prepareExactBlueprintBakeV2(published,published,{kind:"all"},{documentId:"doc",revision:3},()=>{throw Error("unexpected mint");}))
-        .toEqual({kind:"rejected",reason:"unavailable"});
+        .toEqual({kind:"rejected",reason:"empty"});
+    };
+    for(const steps of [4,2,0,-2,2.25,100000]) {
+      currentSteps=steps;
+      slider.params.value=fv(steps);
+      const result=await preview(blueprint);
+      expect(result.exactBlueprint?.complete).toBe(true);
+      refuseBake(result);
+      const positions=samples.get(steps);
+      if(positions) {
+        expect(result.diagnostics).toEqual([]);
+        expect(result.blueprintVisuals).toEqual([expect.objectContaining({
+          node:"curve",port:"curve",kind:"curve",positions,
+        })]);
+      } else {
+        expect(result.blueprintVisuals??[]).toEqual([]);
+        expect(result.diagnostics).toEqual([{node_id:"curve",severity:"error",
+          message:expect.stringMatching(steps===100000 ? /invalid result on points/ : /steps must be a positive integer/),
+        }]);
+      }
     }
-    expect(requests).toBe(0);
+    expect(requests).toBe(6);
+
+    // Turn off the final curve and its point guide: no visible demand remains.
+    blueprint.nodes.find(n=>n.id==="curve")!.preview=false;
+    blueprint.nodes.find(n=>n.id==="points")!.preview=false;
+    currentSteps=2;slider.params.value=fv(2);
+    const hidden=await preview(blueprint);
+    expect(hidden).toMatchObject({meshes:[],curves:[],diagnostics:[],exactBlueprint:{complete:true,pins:[]}});
+    expect(hidden.blueprintVisuals??[]).toEqual([]);
+    const hiddenPublished={graph:blueprint,evaluationRevision:2,...hidden.exactBlueprint!};
+    expect(prepareExactBlueprintBakeV2(hiddenPublished,hiddenPublished,{kind:"all"},{documentId:"doc",revision:3},()=>{throw Error("unexpected mint");}))
+      .toEqual({kind:"rejected",reason:"empty"});
+    expect(requests).toBe(6);
   });
 
   it("refuses to attach a wired Grasshopper Range Domain to a misleading scalar port", () => {
