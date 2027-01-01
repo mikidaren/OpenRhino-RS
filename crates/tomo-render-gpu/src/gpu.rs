@@ -23,6 +23,8 @@ pub struct Renderer {
     field: Texture,
     light_matrix: Option<[f32; 16]>,
     shadow: TextureView,
+    shadow_size: u32,
+    environment_views: Option<(TextureView, TextureView)>,
     z: TextureView,
     sky: RenderPipeline,
     opaque: RenderPipeline,
@@ -243,7 +245,8 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
     let fixtures = fixtures::Fixtures::new(&device, [&opaque, &glass], 1);
     fixtures.write(&queue, &[]);
     let z = depth(&device, 1, 1);
-    let shadow = depth(&device, 2048, 2048);
+    let shadow_size = 2048.min(device.limits().max_texture_dimension_2d);
+    let shadow = depth(&device, shadow_size, shadow_size);
     let accumulate = pipeline(&device, &shader, "sky", "resolve", config.format, true);
     let present = pipeline(&device, &shader, "sky", "present", config.format, false);
     let history = history(
@@ -297,6 +300,8 @@ pub async fn open(canvas: web_sys::HtmlCanvasElement, webgpu: bool) -> Result<Re
         view,
         images: vec![],
         shadow,
+        shadow_size,
+        environment_views: None,
         z,
         sky,
         opaque,
@@ -401,6 +406,27 @@ impl Renderer {
             ..Default::default()
         });
         let image = env.create_view(&Default::default());
+        self.environment_views = Some((image, swatches));
+        self.light_matrix = None;
+        self.bind_environment();
+    }
+    // Only a depth map changes across shadow quality tiers. Keep real
+    // environment and finishes texture views resident; no atlas re-upload.
+    pub fn set_shadow_resolution(&mut self, requested: u32) -> u32 {
+        // One depth texture capped to 64 MiB (Depth24Plus may occupy 4 bytes).
+        // Also respect the actual active adapter/device dimension capability.
+        let size = requested.clamp(256, 4096).min(self.device.limits().max_texture_dimension_2d);
+        if size != self.shadow_size {
+            self.shadow = depth(&self.device, size, size);
+            self.shadow_size = size;
+            self.light_matrix = None;
+            self.bind_environment();
+        }
+        self.shadow_size
+    }
+    fn bind_environment(&mut self) {
+        let d = &self.device;
+        let Some((image, swatches)) = &self.environment_views else { return; };
         let linear = d.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::Repeat,
             mag_filter: FilterMode::Linear,
@@ -422,12 +448,12 @@ impl Renderer {
         });
         let field_view = self.field.create_view(&Default::default());
         let entries = [
-            BindingResource::TextureView(&image),
+            BindingResource::TextureView(image),
             BindingResource::Sampler(&linear),
             BindingResource::TextureView(&self.shadow),
             BindingResource::Sampler(&pcf),
             BindingResource::TextureView(&field_view),
-            BindingResource::TextureView(&swatches),
+            BindingResource::TextureView(swatches),
         ];
         self.images = [&self.sky, &self.opaque, &self.glass, &self.sun]
             .iter()
