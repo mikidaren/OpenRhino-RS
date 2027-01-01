@@ -1,3 +1,4 @@
+import { GH_AREA_GUID, inspectStockArea, stockAreaPin, stockAreaWireState } from "./ghStockAreaArchive";
 import { GH_EXPRESSION_GUID, GH_EVALUATE_GUID, inspectStockExpression, stockExpressionPin, stockStaticFormula } from "./ghStockExpressionArchive";
 import { GH_ROTATE3D_GUID, inspectStockRotate3D, rotate3dPin, rotate3dDegrees, rotate3dWireState, ROTATE3D_RADIANS_TO_DEGREES, ROTATE3D_INPUTS } from "./ghStockRotate3DArchive";
 import { GH_DECONSTRUCT_POINT_GUID, inspectStockDeconstructPoint, deconstructPointPin, deconstructPointSourceState } from "./ghStockDeconstructPoint";
@@ -3247,6 +3248,7 @@ function buildGraphFromRoot(
     rows.push(w);
     explicitNumericWires.set(obj, rows);
   }
+  const areaArchives = new Map<string,{expected:number; missing:boolean}>();
   const expressionArchives = new Map<string,{source:NonNullable<ReturnType<typeof inspectStockExpression>>;expected:Map<string,number>}>();
   const expressionChecks = new Map<string, { param: GhParamInfo; wires: WireCandidate[] }[]>();
   const resolvedExpressionWires = new Map<WireCandidate, string>();
@@ -3691,7 +3693,9 @@ function buildGraphFromRoot(
     const rotate3d = component === GH_ROTATE3D_GUID ? inspectStockRotate3D(obj.element) : undefined;
     const deconstructPoint = component === GH_DECONSTRUCT_POINT_GUID ? inspectStockDeconstructPoint(obj.element) : undefined;
     const negative = component === GH_NEGATIVE_GUID;
-    const refusal = stockPoint && !pointValue
+    const area = component === GH_AREA_GUID ? inspectStockArea(obj.element) : undefined;
+    const refusal = component === GH_AREA_GUID ? "Stock Area geometry and centroid are preserved without substituting XY section properties"
+      : stockPoint && !pointValue
       ? "The original Point parameter has live, empty or non-scalar data; no point was substituted"
       : rotate3d ? "Rotate 3D is preserved until its live scalar inputs and output semantics are resolved"
       : deconstructPoint ? "Deconstruct Point is preserved until its scalar Point source is resolved"
@@ -3741,6 +3745,14 @@ function buildGraphFromRoot(
     const params: Record<string, PinValue> = mapped
       ? pointValue ? stockPointParams(pointValue) : unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
+    if (area) {
+      const rows = incoming.get(obj) ?? [];
+      areaArchives.set(nodeId, {
+        expected: Math.max(area.expected, area.sources.length, new Set(rows.map(sourceIdentity)).size),
+        missing: area.missing,
+      });
+      params.gh_stock_area_original = sv(JSON.stringify(obj.element));
+    }
     if (pointValue) exactStockPointSources.add(nodeId);
     if (kind === "math.make_vec3" && component === "3581f42a-9592-4549-bd6b-1c0fc39d067b") {
       const inputs = pinListsFor(obj).inputs;
@@ -4152,6 +4164,7 @@ function buildGraphFromRoot(
       lists.inputs.forEach((p, i) => {
         const stockSlot = archiveExpression && stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"in");
         const pinId = stockSlot ? stockSlot==="formula"?"expression":stockSlot
+          : area ? stockAreaPin(ghIndexedParam(p)??i,"in")
           : rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"in")
           : deconstructPoint ? deconstructPointPin(ghIndexedParam(p) ?? i,"in")
           : negative ? stockNegativePin(ghIndexedParam(p) ?? i, false)
@@ -4169,6 +4182,7 @@ function buildGraphFromRoot(
       if (liveCurve && !lists.outputs.length) outputs.set("curve", "curve");
       lists.outputs.forEach((p, i) => {
         const pinId = archiveExpression ? stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"out")
+          : area ? stockAreaPin(ghIndexedParam(p)??i,"out")
           : rotate3d ? rotate3dPin(ghIndexedParam(p)??i,"out")
           : deconstructPoint ? deconstructPointPin(ghIndexedParam(p) ?? i,"out")
           : negative ? stockNegativePin(ghIndexedParam(p) ?? i, true)
@@ -4211,6 +4225,8 @@ function buildGraphFromRoot(
     const sourceExpression = expressionArchives.get(sourceNodeId)?.source;
     if(sourceExpression && kind!==SCALAR_EXPRESSION)
       return stockExpressionPin(sourceExpression.flavor,sourceParam?ghIndexedParam(sourceParam)??lists?.outputs.indexOf(sourceParam)??0:sourceIndex??0,"out");
+    if (areaArchives.has(sourceNodeId))
+      return stockAreaPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (sourceObj.componentGuid.toLowerCase() === GH_ROTATE3D_GUID)
       return rotate3dPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (sourceObj.componentGuid.toLowerCase() === GH_DECONSTRUCT_POINT_GUID)
@@ -4298,6 +4314,8 @@ function buildGraphFromRoot(
       const slot=stockExpressionPin(targetExpression.flavor,targetParam?ghIndexedParam(targetParam)??lists?.inputs.indexOf(targetParam)??0:targetIndex??0,"in");
       return slot==="formula"?"expression":slot;
     }
+    if (areaArchives.has(targetNodeId))
+      return stockAreaPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
     if (targetComponent === GH_ROTATE3D_GUID)
       return rotate3dPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
     if (targetComponent === GH_DECONSTRUCT_POINT_GUID)
@@ -4876,6 +4894,17 @@ function buildGraphFromRoot(
     node.params = {gh_stock_deconstruct_point_original:node.params.gh_stock_deconstruct_point_original,
       ...(plan.literal ? {vec:plan.literal} : {})};
     node.kind = "math.break_vec3"; kindByNodeId.set(id,node.kind); mappedCount++; unmappedCount--;
+  }
+
+  const areaInputs = new Map<string,Wire[]>();
+  for (const w of wires) if (w.to_pin === "geometry" && areaArchives.has(w.to_node)) {
+    const rows = areaInputs.get(w.to_node) ?? [];
+    rows.push(w); areaInputs.set(w.to_node, rows);
+  }
+  for (const [id, plan] of areaArchives) {
+    const links = areaInputs.get(id) ?? [];
+    if (plan.missing || links.length < plan.expected)
+      nodeById.get(id)!.params.gh_stock_area_missing = sv(stockAreaWireState(links));
   }
 
   const rotateInputs=new Map<string,Wire[]>(),rotateOutputs=new Map<string,Wire[]>();
