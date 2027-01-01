@@ -1766,12 +1766,15 @@ export function computeInteractivePreview(
   return out;
 }
 const NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-function parseNums(text: string): number[] | null {
-  const parts = text.split(/[\s,]+/).filter(Boolean);
-  if (parts.length === 0 || parts.length > 3) return null;
-  if (parts.some((p) => !NUM_RE.test(p))) return null;
-  const nums = parts.map((p) => Number.parseFloat(p));
-  return nums.every(Number.isFinite) ? nums : null;
+function parseCoordinateLengths(text: string, units: RhinoUnitSystem): number[] | null {
+  const input = text.trim();
+  if (!input || input.split(",").some(part => !part.trim())) return null;
+  const parts = input.replace(/([\d.])\s+(?=(?:mm|cm|m|ft|in)\b)/gi, "$1").split(/[\s,]+/);
+  if (parts.length < 2 || parts.length > 3) return null;
+  // Existing unsuffixed tuples are world metres; unit-bearing tuples may mix document and explicit units.
+  const tupleUnit = parts.every(part => NUM_RE.test(part)) ? "m" : units;
+  const lengths = parts.map(part => parseModelLength(part, tupleUnit));
+  return lengths.every(part => part !== null) ? lengths : null;
 }
 function parseLengthPair(text: string, units: RhinoUnitSystem): [number, number] | null {
   const parts = text.replace(/([\d.])\s+(?=(?:mm|cm|m|ft|in)\b)/gi, "$1").split(/[\s,]+/).filter(Boolean);
@@ -2075,8 +2078,8 @@ export function applyInteractiveTextInput(
 
   // Relative coordinates @dx,dy[,dz]
   if (text.startsWith("@")) {
-    const nums = parseNums(text.slice(1).replace(/,/g, " "));
-    if (nums && nums.length >= 2) {
+    const nums = parseCoordinateLengths(text.slice(1), units);
+    if (nums) {
       const base = session.pickedPoints[session.pickedPoints.length - 1] ?? [0, 0, 0] as Pt;
       const pt: Pt = [base[0] + (nums[0] as number), base[1] + (nums[1] as number), base[2] + (nums[2] ?? 0)];
       return typedRectangleCorner(pt);
@@ -2142,9 +2145,9 @@ export function applyInteractiveTextInput(
       }
     }
   }
-  const nums = parseNums(text);
-  // Absolute coordinates x,y[,z] (comma or space separated, 2-3 numbers)
-  if (nums && nums.length >= 2) {
+  const nums = parseCoordinateLengths(text, units);
+  // Absolute coordinates x,y[,z] (comma or space separated lengths).
+  if (nums) {
     return typedRectangleCorner(pointFromNums(nums, session, cursor));
   }
 
@@ -2212,7 +2215,7 @@ export function applyInteractiveTextInput(
     return cmd==="Scale2D"?scale2DOutcome(session,pivot,factor,lengths):uniformScaleOutcome(session,pivot,factor,lengths);
   }
 
-  // Only scalar lengths at these stages use document or explicit units.
+  // A lone length at these stages follows the current direction.
   const exactLinear = cmd==="ArrayLinear" && !!session.exactArray && session.pickedPoints.length===1;
   if(exactLinear && dist(cursor,session.pickedPoints[0]!)<=1e-12)
     return continueOut(session,{logMessage:"ArrayLinear: point along the desired direction before entering spacing."});
@@ -2309,12 +2312,9 @@ export function applyInteractiveTextInput(
       return applyInteractivePoint(session, pt, activeLayer, allMeshes, units);
     }
   }
-  const worldMatch = /^w\s*(-?(?:\d+\.?\d*|\.\d+))\s*,\s*(-?(?:\d+\.?\d*|\.\d+))(?:\s*,\s*(-?(?:\d+\.?\d*|\.\d+)))?$/i.exec(text);
-  if (worldMatch) {
-    const wx = Number.parseFloat(worldMatch[1]!), wy = Number.parseFloat(worldMatch[2]!), wz = worldMatch[3] !== undefined ? Number.parseFloat(worldMatch[3]) : 0;
-    if (Number.isFinite(wx) && Number.isFinite(wy) && Number.isFinite(wz)) {
-      return applyInteractivePoint(session, [wx, wy, wz], activeLayer, allMeshes, units);
-    }
+  if (/^w/i.test(text) && text.includes(",")) {
+    const world = parseCoordinateLengths(text.slice(1), units);
+    if (world) return applyInteractivePoint(session, [world[0]!, world[1]!, world[2] ?? 0], activeLayer, allMeshes, units);
   }
 
   if ((cmd === "Text" || cmd === "Leader") && session.pickedPoints.length === 0) {
