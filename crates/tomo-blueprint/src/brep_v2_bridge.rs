@@ -791,6 +791,11 @@ impl<'g> Resolution<'g> {
         let mut native=Vec::new();
         for pin in ["a","b","c","d"] {
             if let Some(value)=native_curve::optional(self,n,pin,"curve")? {
+                // Existing A–D slots each represent one ordered section.
+                // A collector belongs to the dedicated CurveList loft node.
+                if value.matched || value.curves.len()!=1 {
+                    return Err(bad(&n.id, format!("{pin} expects the curve output, not a native CurveList; connect one curve per section A–D or use Loft Curve List.")));
+                }
                 native.extend(value.curves);
             }
         }
@@ -801,6 +806,50 @@ impl<'g> Resolution<'g> {
                 ],1e-9)?);
             }
         }
+        let cap = self.input(n, "cap", PinType::Bool)?.as_bool() == Some(true);
+        if cap && native.len() >= 2 && native.iter().all(native_curve::is_closed) {
+            let rings = native.iter().map(|section| {
+                let Curve3D::NurbsCurve { curve } = section else {
+                    return Err(bad(&n.id,"A capped corresponding-corner loft needs closed native line-chain sections."));
+                };
+                let mut corners=curve.control_points.iter().map(|p|p.pos).collect::<Vec<_>>();
+                if curve.degree!=1 || corners.len()<4 ||
+                    curve.knots.first()!=curve.knots.get(1) ||
+                    curve.knots.last()!=curve.knots.get(curve.knots.len().saturating_sub(2)) ||
+                    curve.start_point().distance(corners[0])>1e-9 ||
+                    curve.end_point().distance(corners[0])>1e-9 ||
+                    corners[corners.len()-1].distance(corners[0])>1e-9
+                {
+                    return Err(bad(&n.id,"A closed loft needs real, matched corners and a closed native line-chain seam."));
+                }
+                corners.pop();
+                Ok(corners)
+            }).collect::<Result<Vec<_>>>()?;
+            // Preserve the established native prism route for its already
+            // certified two translated directly authored outline case (and
+            // therefore its existing exact STEP and topology contracts).
+            let legacy = rings.len()==2 && rings[0].len()==rings[1].len()
+                && rings.iter().all(|r|r.iter().all(|p|p.z==r[0].z)) && {
+                let delta=rings[1][0]-rings[0][0];
+                rings[0].iter().zip(&rings[1]).all(|(a,b)| *b-*a==delta && *a+delta==*b && *b-delta==*a)
+            } && ["a","b","c","d"].iter().filter_map(|pin|
+                self.engine.incoming.get(&(n.id.clone(),(*pin).into()))
+            ).all(|wire| wire.from_pin=="curve" && self.engine.nodes.get(&wire.from_node)
+                .is_some_and(|source|matches!(source.kind.as_str(),"curve.rectangle"|"curve.polyline")));
+            if legacy {
+                // Retain the original analytic prism only when its strict
+                // coordinate reconstruction actually succeeds. A normal
+                // decimal origin may fail that exact-bit authoring chart
+                // even though every true native corner fits a checked local
+                // plane within modelling tolerance.
+                if let Ok(body)=self.translated_loft(n,id.clone(),cap) { return Ok(body); }
+            }
+            return Ok(tomo_nurbs::brep::v2::ruled_tower::create_from_rings(id,&rings,1e-9)?);
+        }
+        self.translated_loft(n,id,cap)
+    }
+
+    fn translated_loft(&mut self,n:&NodeInstance,id:BodyId,cap:bool)->Result<BrepBodyV2>{
         let mut sections = Vec::new();
         for pin in ["a", "b", "c", "d"] {
             if let Some(c) = self.shape_source(n, pin, "curve")? {
@@ -810,7 +859,6 @@ impl<'g> Resolution<'g> {
         let [a, b] = sections.as_slice() else {
             return Err(bad(&n.id,"this ruled loft needs two sections; a multi-band loft must preserve intermediate creases"));
         };
-        let cap = self.input(n, "cap", PinType::Bool)?.as_bool() == Some(true);
         if !cap
             || ![a, b]
                 .iter()

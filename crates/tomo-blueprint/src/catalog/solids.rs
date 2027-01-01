@@ -207,7 +207,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Loft Sections",
             Solid,
             true,
-            "Pure node lofting through up to four section curves (non-empty sections, at least two required).",
+            "Native ruled loft: ordered closed convex line-chain sections with corresponding corners form one capped solid across up to four stations. Parallel station planes can have any common normal; retain real band folds. Two open line sections produce a sheet.",
             vec![
                 input("a", Curve, empty_curve()),
                 input("b", Curve, empty_curve()),

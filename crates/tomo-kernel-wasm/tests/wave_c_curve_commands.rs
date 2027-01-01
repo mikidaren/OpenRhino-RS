@@ -173,9 +173,38 @@ fn real_blueprint_bridge_refuses_incompatible_legacy_curve_graphs_without_output
         ("legacySurveyLoft","post","unproven literal geometry on a"),
     ] {
         let result=evaluate(key,node);
-        assert_eq!(result["ok"],false,"{key}: {result}");
-        assert!(result["error"]["message"].as_str().unwrap().to_lowercase().contains(message),"{key}: {result}");
-        assert!(result.get("views").is_none(),"{key}: {result}");
+        // Native per-output failures are reported in the successful partial
+        // preview envelope, with no drawable output. Every diagnostic must
+        // still identify the exact refused native pin and original reason.
+        assert_eq!(result["ok"],true,"{key}: {result}");
+        assert_eq!(result["partial"],true,"{key}: {result}");
+        assert_eq!(result["views"],json!([]),"{key}: {result}");
+        let diagnostics=result["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(),1,"{key}: {result}");
+        let d=&diagnostics[0];
+        assert_eq!(d["node"],node,"{key}: {d}");
+        assert_eq!(d["port"],"geometry","{key}: {d}");
+        assert_eq!(d["body"],"display-only","{key}: {d}");
+        assert!(d["message"].as_str().unwrap().to_lowercase().contains(message),"{key}: {d}");
+
+        // A partial preview is not authoring authority. The real Bake
+        // route must reject every legacy invalid graph without any history
+        // revision, native object, or checkpoint changes.
+        let mut host=KernelDocumentRegistryV2::default();
+        ok(call(&mut host,"legacy-proof","open",json!({})),0);
+        let before=checkpoint(&mut host,"legacy-proof",0);
+        let bake=call(&mut host,"legacy-proof","bake_blueprint_exact",json!({
+            "expectedRevision":0,"blueprint":{"graph":fixtures[key],
+            "outputs":[{"node":node,"port":"geometry","body":"display-only"}]}
+        }));
+        assert_eq!(bake["ok"],false,"{key}: {bake}");
+        assert_eq!(bake["revision"],0,"{key}: {bake}");
+        assert_eq!(bake["error"]["code"],"blueprintRejected","{key}: {bake}");
+        assert!(bake["error"]["message"].as_str().unwrap().to_lowercase().contains(message),"{key}: {bake}");
+        assert_eq!(checkpoint(&mut host,"legacy-proof",0),before,"{key}: checkpoint changed");
+        let blank=read(&mut host,"legacy-proof",0);
+        assert_eq!(blank["views"],json!([]),"{key}: {blank}");
+        assert_eq!(blank["undoDepth"],0,"{key}: {blank}");
     }
     // Positive control for the certified subset, not a proxy for the refusals.
     for (key,node) in [("wiredSurvey","post"),("wiredRuled","wall")] {
