@@ -1,0 +1,72 @@
+name: DOT1 Blueprint opaque preview isolated preflight
+on:
+  push:
+    branches: [test/dot1-blueprint-opaque-preview-preflight-20270101]
+    paths: ['.github/workflows/dot1-blueprint-opaque-preview-preflight.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '110359361b30dafa5e2e48b5ff01280a0dcdc055'
+          persist-credentials: false
+      - name: Verify precise source
+        run: |
+          test "$(git rev-parse HEAD)" = 110359361b30dafa5e2e48b5ff01280a0dcdc055
+          test "$(git rev-parse HEAD^{tree})" = ae1be947b33ede7f5e9c1f0395e02f6edb3a34b4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache locked wasm-bindgen CLI
+        id: bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - name: Install locked wasm-bindgen CLI
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+      - run: npm --prefix apps/desktop ci
+      - name: Exact frontend checks
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          mkdir -p ../../acceptance-logs
+          npx tsc --noEmit 2>&1 | tee ../../acceptance-logs/tsc.log
+          npx vitest run --maxWorkers 1 --minWorkers 1 src/viewport/blueprintOpaquePreviewRoute.test.ts src/viewport/blueprintOpaquePreviewBatch.test.ts src/viewport/multiViewModel.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
+        shell: bash
+      - name: Standard web build
+        run: npm --prefix apps/desktop run build
+      - name: Verify bundle
+        working-directory: apps/desktop
+        run: node scripts/build-kernel.mjs --verify-dist
+      - name: Record candidate provenance
+        run: |
+          git rev-parse HEAD > candidate-head.txt
+          git rev-parse HEAD^{tree} > candidate-tree.txt
+          (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opaque-preview-exact-11035936
+          retention-days: 3
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            candidate-head.txt
+            candidate-tree.txt
+            candidate-sha256.txt
+            acceptance-logs
+
