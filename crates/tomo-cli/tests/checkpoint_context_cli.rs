@@ -370,11 +370,14 @@ fn checkpoint_context_fast_header_preserves_previous_error_precedence() {
         let reply = context(&input, 1, &pin(raw), Some(&output));
         assert!(!reply.status.success());
         assert!(!output.exists());
-        let stderr = String::from_utf8_lossy(&reply.stderr);
-        assert!(stderr.contains(&expected), "expected prior error {expected:?}; got {stderr:?}");
+        assert!(reply.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&reply.stderr).unwrap();
+        assert_eq!(error["ok"], false);
+        assert_eq!(error["error"].as_str(), Some(expected.as_str()), "fixture {i}");
         let wrong_sha = context(&input, 1, &"0".repeat(64), Some(&output));
         assert!(!wrong_sha.status.success());
-        assert!(String::from_utf8_lossy(&wrong_sha.stderr).contains("checkpoint context SHA256 mismatch"));
+        let error: Value = serde_json::from_slice(&wrong_sha.stderr).unwrap();
+        assert_eq!(error["error"], "checkpoint context SHA256 mismatch");
     }
     fs::remove_dir_all(dir).unwrap();
 }
