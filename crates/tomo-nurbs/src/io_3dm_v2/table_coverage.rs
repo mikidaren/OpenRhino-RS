@@ -78,6 +78,8 @@ fn inspect_coverage(bytes: &[u8], reference: bool) -> R<Native3dmTableCoverage> 
         .map_err(|_| bad("invalid native archive version"))?
         .trim_start_matches(' ')
     {
+        "50" => 50,
+        "60" => 60,
         "70" => 70,
         "80" => 80,
         _ => return Err(unsupported("native table coverage archive version")),
