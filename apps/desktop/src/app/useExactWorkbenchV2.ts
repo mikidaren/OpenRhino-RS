@@ -7,6 +7,7 @@ import {createExactSelectionRetentionV2} from "./exactSelectionRetentionV2";
 import {createCircleHeightPortV2} from "./exactCircleHeightPortV2";
 import {startSelectedBooleanV2} from "./selectedUnionV2";
 import type {BooleanStageRequestV2} from "./orderedBooleanV2";
+import {createExactCurveExtrudePreviewV2} from "./exactCurveExtrudePreviewV2";
 import {useExactUnionDraftV2} from "./useExactUnionDraftV2";
 import type {M2Ghost} from "./m2ToolPortsV2";
 import {isBoundaryMoveV2} from "./wave5SurfaceInputV2";
@@ -287,12 +288,19 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         deletedMeshIdsRef.current.includes(hit.entityId)?undefined:resolve(hit),
     }});
     const revolve=createExactRevolveToolV2({...ports,resolve,selected,session,setSession});
+    const extrudePreview=createExactCurveExtrudePreviewV2(()=>{
+      const owner=exactV2.active(),view=documentStore.getKernelReadProjectionV2(),pin=sweepPresentation.pin();
+      const plane=cplaneRef.version,sel=exactPicks.version,generation=viewportInteractionGeneration();
+      if(!owner||!view)return;
+      return {controller:owner.controller,current:()=>owner===exactV2.active()&&documentStore.getKernelReadProjectionV2()===view&&pin()&&
+        plane===cplaneRef.version&&sel===exactPicks.version&&generation===viewportInteractionGeneration()&&!unionPreview.tool.active()};
+    },()=>uid("extrude-preview"),setSurfacePreview,old=>setSurfacePreview(view=>view===old?undefined:view));
     const curve=createExactCurveConstructionV2({
-      ...ports,circleHeight,
+      ...ports,circleHeight,extrudePreview,
       resolve,selected,session,setSession,
     });
     return {
-      selectLoft:sweep.selectLoft,invalidate(){sweep.invalidate();circleHeight.invalidate();},
+      selectLoft:sweep.selectLoft,invalidate(){sweep.invalidate();circleHeight.invalidate();extrudePreview.invalidate();},
       start(name:string,raw:string,units:MeasurementUnit,frame?:KernelDisplayPlacementV2,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2){
         sweep.cancel(false);curve.cancel(false);revolve.cancel(false);
         if(name==="Revolve"&&!raw.trim()&&frame)return revolve.start(raw,units,frame);

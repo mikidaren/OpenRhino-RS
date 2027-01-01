@@ -1,3 +1,4 @@
+import type {ExactCurveExtrudePreviewV2} from "./exactCurveExtrudePreviewV2";
 import {describe,expect,it,vi} from "vitest";
 import {createExactCurveConstructionV2,type ExactCurveConstructionRequestV2} from "./exactCurveConstructionV2";
 import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
@@ -8,22 +9,111 @@ import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 const vec=(x:number,y:number,z:number)=>({x,y,z});
 const frame={origin:vec(0,0,0),x_axis:vec(1,0,0),y_axis:vec(0,1,0),normal:vec(0,0,1)};
 const pick={kind:"curve",entityId:"source",documentId:"doc",revision:1} as ExactCurvePickV2;
-const flush=async()=>{await Promise.resolve();await Promise.resolve();};
-function fixture(preselected=false,delay?:Promise<PreparedSurfaceV2>){
+const flush=async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve();};
+const immediateReview=()=>({confirm:vi.fn<ExactCurveExtrudePreviewV2["confirm"]>(async()=>({kind:"published"})),show:vi.fn(),retire:vi.fn(async()=>{}),cancel:vi.fn(),invalidate:vi.fn()});
+function fixture(preselected=false,delay?:Promise<PreparedSurfaceV2>,review?:ReturnType<typeof immediateReview>){
   let mode:InteractiveSessionState|null=null,revision=1;
-  const execute=vi.fn(async()=>({kind:"published"}));
+  const execute=vi.fn(async(_lease?:unknown,_command?:unknown)=>({kind:"published"}));
+  const extrudePreview=review??immediateReview();
+  if(!review)extrudePreview.confirm.mockImplementation(r=>execute(r.lease,r.command));
   const prepare=vi.fn(async (_lease:unknown,req:ExactCurveConstructionRequestV2)=>delay??({
     kind:"prepared",command:{type:req.type==="extrude_curve"?"sweep1":"line",id:req.bodyId},
   } as const));
   const tool=createExactCurveConstructionV2({
     current:()=>({documentId:"doc",revision}),selected:()=>preselected?pick:undefined,
     resolve:p=>p===pick?{entityId:"source",representation:"line",placement:frame,positions:[[3,5,0],[7,5,0]]}:undefined,
-    session:()=>mode,setSession:next=>{mode=next;},prepare,execute,
+    session:()=>mode,setSession:next=>{mode=next;},prepare,execute,extrudePreview,
     mintId:()=>"output",report:()=>{},
   });
-  return {tool,mode:()=>mode,prepare,execute,change:()=>{revision+=1;}};
+  return {tool,mode:()=>mode,prepare,execute,extrudePreview,change:()=>{revision+=1;}};
 }
 describe("live exact curve construction",()=>{
+  it.each(["Solid=Yes","Solid=No"])("presents two signed one-sided native heights for %s before one confirmed write",async(option)=>{
+    const review=immediateReview(),f=fixture(true,undefined,review);
+    f.tool.start("ExtrudeCrv",option,"m",frame);
+    for(const [index,height] of [0.26,-0.53].entries()){
+      f.mode()!.exactCurveConstruction!.hover!([3,5,height]);
+      await vi.waitFor(()=>expect(review.show).toHaveBeenCalledTimes(index+1));
+      const request=f.prepare.mock.lastCall?.[1];
+      expect(request).toMatchObject({type:"extrude_curve",distance:height,solid:option==="Solid=Yes"});
+      expect(request).not.toHaveProperty("bothSides");
+    }
+    expect(review.confirm).not.toHaveBeenCalled();
+    let retired!:()=>void;
+    review.retire.mockImplementationOnce(()=>new Promise(resolve=>{retired=resolve;}));
+    f.mode()!.exactCurveConstruction!.text("-450mm");
+    await vi.waitFor(()=>expect(review.retire).toHaveBeenCalledTimes(3));
+    expect(f.prepare).toHaveBeenCalledTimes(2);
+    retired();
+    await vi.waitFor(()=>expect(review.confirm).toHaveBeenCalledOnce());
+    expect(f.prepare.mock.lastCall?.[1]).toMatchObject({distance:-0.45});
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("presents an exact symmetric uncapped candidate while hovering and passes the prepared typed command to frame confirmation",async()=>{
+    const review=immediateReview(),f=fixture(true,undefined,review);
+    f.tool.start("ExtrudeCrv","Solid=No","m",frame);
+    f.mode()?.exactCurveConstruction?.text("BothSides=Yes");
+    review.cancel.mockClear();
+    f.mode()?.exactCurveConstruction?.hover?.([3,5,-0.4]);
+    await vi.waitFor(()=>expect(review.show).toHaveBeenCalledTimes(1));
+    expect(f.prepare).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({solid:false,bothSides:true,distance:-0.4}));
+    expect(review.show).toHaveBeenCalledWith(expect.objectContaining({id:"output",command:{type:"sweep1",id:"output"}}));
+    expect(review.confirm).not.toHaveBeenCalled();
+    let released!:()=>void;
+    review.retire.mockImplementationOnce(()=>new Promise(resolve=>{released=resolve;}));
+    f.mode()?.exactCurveConstruction?.hover?.([3,5,-0.6]);
+    await vi.waitFor(()=>expect(review.retire).toHaveBeenCalledTimes(2));
+    expect(f.prepare).toHaveBeenCalledTimes(1);
+    f.mode()?.exactCurveConstruction?.hover?.([3,5,-0.74]);
+    released();
+    await vi.waitFor(()=>expect(review.show).toHaveBeenCalledTimes(2));
+    expect(f.prepare).toHaveBeenCalledTimes(2);
+    expect(f.prepare).toHaveBeenLastCalledWith(expect.anything(),expect.objectContaining({distance:-0.74}));
+    f.mode()?.exactCurveConstruction?.text("-450mm");
+    await vi.waitFor(()=>expect(review.confirm).toHaveBeenCalledTimes(1));
+    expect(review.confirm).toHaveBeenCalledWith(expect.objectContaining({id:"output",command:{type:"sweep1",id:"output"}}));
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("Escape during symmetric hover retirement prevents any stale follow-up prepare",async()=>{
+    const review=immediateReview(),f=fixture(true,undefined,review);
+    f.tool.start("ExtrudeCrv","Solid=No","m",frame);
+    f.mode()?.exactCurveConstruction?.text("BothSides=Yes");
+    let released!:()=>void;
+    review.retire.mockImplementationOnce(()=>new Promise(resolve=>{released=resolve;}));
+    f.mode()?.exactCurveConstruction?.hover?.([3,5,0.4]);
+    await vi.waitFor(()=>expect(review.retire).toHaveBeenCalledOnce());
+    f.tool.cancel();
+    expect(f.mode()).toBeNull();
+    released();await flush();
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(review.show).not.toHaveBeenCalled();
+    expect(review.confirm).not.toHaveBeenCalled();
+  });
+  it("holds the same prepared exact command until its native preview frame resolves",async()=>{
+    let painted!:(ok:boolean)=>void;
+    const review=immediateReview();
+    review.confirm.mockImplementation(async()=>await new Promise<boolean>(resolve=>{painted=resolve;})?{kind:"published"}:{kind:"rejected"});
+    const f=fixture(true,undefined,review);
+    f.tool.start("ExtrudeCrv","Solid=No","m",frame);
+    f.mode()?.exactCurveConstruction?.text("-450mm");await flush();
+    expect(review.confirm).toHaveBeenCalledWith(expect.objectContaining({id:"output",command:{type:"sweep1",id:"output"}}));
+    expect(f.execute).not.toHaveBeenCalled();
+    painted(true);await flush();
+    expect(review.confirm).toHaveBeenCalledTimes(1);
+    expect(f.execute).not.toHaveBeenCalled(); // the preview owner commits, never a second execute
+    expect(f.mode()).toBeNull();
+  });
+  it("retires the pending exact height on Escape without accepting a later draw",async()=>{
+    let painted!:(ok:boolean)=>void;
+    const review=immediateReview();
+    review.confirm.mockImplementation(async()=>await new Promise<boolean>(resolve=>{painted=resolve;})?{kind:"published"}:{kind:"rejected"});
+    const f=fixture(true,undefined,review);
+    f.tool.start("ExtrudeCrv","","m",frame);
+    f.mode()?.exactCurveConstruction?.text("-450mm");await flush();
+    f.tool.cancel();expect(review.cancel).toHaveBeenCalledOnce();
+    painted(true);await flush();
+    expect(f.execute).not.toHaveBeenCalled();
+  });
   it("waits for post-selection confirmation, shows signed-height ghost, then commits one typed extrusion",async()=>{
     const f=fixture();
     f.tool.start("ExtrudeCrv","","m",frame);
@@ -65,7 +155,7 @@ describe("live exact curve construction",()=>{
     const hover=vi.fn((_r:unknown)=>{}),confirm=vi.fn(async(_r:unknown)=>true),cancel=vi.fn(),execute=vi.fn(),prepare=vi.fn();
     const cache={entityId:pick.entityId,representation:"conic_polyline" as const,placement:frame,positions:[[2,0,0],[0,2,0],[-2,0,0],[2,0,0]] as const};
     const t=createExactCurveConstructionV2({current:()=>pick,resolve:p=>p===pick?cache:undefined,selected:()=>undefined,
-      session:getMode,setSession:v=>{mode=v;},prepare,execute,mintId:()=>"new",report:()=>{},circleHeight:{hover,confirm,cancel,invalidate:()=>{}}});
+      session:getMode,setSession:v=>{mode=v;},prepare,execute,mintId:()=>"new",report:()=>{},extrudePreview:immediateReview(),circleHeight:{hover,confirm,cancel,invalidate:()=>{}}});
     t.start("ExtrudeCrv","","m",frame);t.pick(pick);expect(getMode()).toBeNull();t.finish();
     getMode()!.exactCurveConstruction!.text("BothSides=Yes");const cap=getMode()!.exactCurveConstruction!;
     cap.hover!([2,0,3]);expect(hover.mock.lastCall?.[0]).toMatchObject({pick,frame,distance:3});
@@ -78,7 +168,7 @@ describe("live exact curve construction",()=>{
     const cancel=vi.fn(),hover=vi.fn(),confirm=vi.fn(),execute=vi.fn(),prepare=vi.fn();
     const cache={entityId:pick.entityId,representation:"conic_polyline" as const,placement:frame,positions:[[2,0,0],[0,2,0],[-2,0,0]] as const};
     const t=createExactCurveConstructionV2({current:()=>pick,resolve:p=>p===pick?cache:undefined,selected:()=>pick,
-      session:get,setSession:v=>{mode=v;},prepare,execute,mintId:()=>"new",report:()=>{},circleHeight:{hover,confirm,cancel,invalidate:()=>{}}});
+      session:get,setSession:v=>{mode=v;},prepare,execute,mintId:()=>"new",report:()=>{},extrudePreview:immediateReview(),circleHeight:{hover,confirm,cancel,invalidate:()=>{}}});
     t.start("ExtrudeCrv","BothSides=Yes","m",frame);const old=get()!;
     old.exactCurveConstruction!.hover!([2,0,3]);expect(hover).toHaveBeenCalledOnce();
     old.exactDocumentCancel!();expect(cancel).toHaveBeenCalledOnce();expect(get()).toBeNull();
