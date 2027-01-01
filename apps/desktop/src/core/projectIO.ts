@@ -1,3 +1,4 @@
+import { readBlueprintClusters } from "./blueprint/blueprintClusters";
 import {readScene} from "../scenes/model";
 import { readPhotometry } from "../render/photometry";
 import {
@@ -475,6 +476,7 @@ function sanitizeGraph(value: unknown, fallbackName: string): BlueprintGraph {
     description: sanitizeString(value["description"]),
     nodes,
     wires,
+    ...(value["clusters"]===undefined?{}:{clusters:readBlueprintClusters(value["clusters"],nodes,wires)}),
     ...(value["nativeWallControls"]===undefined?{}:{nativeWallControls:readNativeWallControlsV1(value["nativeWallControls"])}),
   };
 }

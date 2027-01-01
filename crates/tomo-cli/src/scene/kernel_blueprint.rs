@@ -1,6 +1,7 @@
 //! Native Blueprint output selection, exact document publication, and source binding.
 use super::*;
-use tomo_blueprint::{BlueprintGraph, evaluator::brep_v2_bridge::ExactDocumentEvaluator};
+use tomo_blueprint::{BlueprintGraph, PinDirection, PinType, evaluator::brep_v2_bridge::ExactDocumentEvaluator};
+use std::collections::{HashMap, HashSet};
 use tomo_nurbs::brep::v2::session_document::{
     DocumentGeometryV2, DocumentGraphSchemaV2, DocumentGraphV2, DocumentIdV2,
     DocumentLayerV2, DocumentMaterialSourceV2, DocumentMaterialV2, DocumentObjectModeV2,
@@ -67,6 +68,70 @@ fn publish_blueprint_project(
 }
 
 
+// Clusters are authored editor metadata. Their canonical nodes and wires
+// remain the exact evaluator input; only project archive round-trip needs them.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorCluster {
+    id: String,
+    name: String,
+    position: [f64; 2],
+    node_ids: Vec<String>,
+    ports: Vec<EditorClusterPort>,
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditorClusterPort {
+    id: String,
+    name: String,
+    direction: PinDirection,
+    pin_type: PinType,
+    node_id: String,
+    pin_id: String,
+}
+
+fn validate_editor_clusters(value: &Value, graph: &BlueprintGraph) -> CliResult<()> {
+    let clusters: Vec<EditorCluster> = serde_json::from_value(value.clone())
+        .map_err(|e| format!("Invalid Blueprint clusters: {e}"))?;
+    let nodes: HashSet<_> = graph.nodes.iter().map(|n| n.id.as_str()).collect();
+    let mut ids = HashSet::new();
+    let mut owners = HashMap::new();
+    let mut boundary = HashMap::new();
+    for cluster in &clusters {
+        if cluster.id.trim().is_empty() || cluster.name.trim().is_empty()
+            || nodes.contains(cluster.id.as_str()) || !ids.insert(cluster.id.as_str())
+            || !cluster.position.iter().all(|x| x.is_finite()) || cluster.node_ids.is_empty() {
+            return Err("Invalid Blueprint cluster record".into());
+        }
+        let members: HashSet<_> = cluster.node_ids.iter().map(String::as_str).collect();
+        for node in &cluster.node_ids {
+            if node.trim().is_empty() || !nodes.contains(node.as_str())
+                || owners.insert(node.as_str(), cluster.id.as_str()).is_some() {
+                return Err("Blueprint cluster has missing or overlapping members".into());
+            }
+        }
+        let mut port_ids = HashSet::new();
+        for port in &cluster.ports {
+            let key = (port.direction, port.node_id.as_str(), port.pin_id.as_str());
+            if port.id.trim().is_empty() || port.name.trim().is_empty()
+                || port.pin_id.trim().is_empty() || !members.contains(port.node_id.as_str())
+                || !port_ids.insert(port.id.as_str()) || boundary.insert(key, port.pin_type).is_some() {
+                return Err("Invalid or duplicate Blueprint cluster port".into());
+            }
+        }
+    }
+    for w in &graph.wires {
+        let a = owners.get(w.from_node.as_str());
+        let b = owners.get(w.to_node.as_str());
+        if a == b { continue; }
+        if a.is_some() && !boundary.contains_key(&(PinDirection::Output, w.from_node.as_str(), w.from_pin.as_str()))
+            || b.is_some() && !boundary.contains_key(&(PinDirection::Input, w.to_node.as_str(), w.to_pin.as_str())) {
+            return Err("Blueprint cluster is missing a crossing-wire port".into());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let Some(input) = args.first().filter(|v| !v.starts_with("--")) else {
         return Err(USAGE.into());
@@ -91,6 +156,8 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
     let raw_graph: Value = serde_json::from_reader(io::BufReader::new(File::open(input).map_err(|e| e.to_string())?))
         .map_err(|e| format!("invalid Blueprint graph: {e}"))?;
     let graph: BlueprintGraph = serde_json::from_value(raw_graph.clone()).map_err(|e| format!("invalid Blueprint graph: {e}"))?;
+    let editor_clusters = raw_graph.get("clusters");
+    if let Some(clusters) = editor_clusters { validate_editor_clusters(clusters, &graph)?; }
     if selected.is_empty() {
         selected = graph.nodes.iter().filter(|n| matches!(n.kind.as_str(), "output.nurbs_brep" | "output.viewport"))
             .map(|n| n.id.clone()).collect();
@@ -164,6 +231,7 @@ pub(super) fn run(args: &[String]) -> CliResult<Value> {
                 if let Some(preview)=source["preview"].as_bool() { node["preview"]=json!(preview); }
             }
         }
+        if let Some(clusters) = editor_clusters { editable["clusters"] = clusters.clone(); }
         let document = reopened.document_graph().ok_or("native Blueprint graph absent")?;
         let layers:Vec<Value> = document.layers.iter().map(|l|json!({"name":l.name,
             "color":[l.color[0],l.color[1],l.color[2]]})).collect();
