@@ -17,9 +17,9 @@
 | P2d | [#1366](https://github.com/mikidaren/OpenRhino-RS/pull/1366) | 26ad133c | TS01 原生多核批查询 |
 | P2e | [#1368](https://github.com/mikidaren/OpenRhino-RS/pull/1368) | 2dd41e88 | TS02 SolarHours 与 NOAA 逐时积分 |
 | P2f | [#1370](https://github.com/mikidaren/OpenRhino-RS/pull/1370) | 331b212d | TS03 RadiantComfort、一次反射、六向通量和 MRT |
-| P2g | [#1378](https://github.com/mikidaren/OpenRhino-RS/pull/1378) | 未合入，验证头 89812f51 | 沿用 RadiantComfort 的 UTCI 分级、热力图和导出 |
+| P2g | [#1378](https://github.com/mikidaren/OpenRhino-RS/pull/1378) | 057d60e8 | 沿用 RadiantComfort 的 UTCI 分级、热力图和导出 |
 
-> P1a–P2f 已合入。P2g 的 UTCI 数据来自 [89812f51](https://github.com/mikidaren/OpenRhino-RS/commit/89812f51c7192d1fc6bcec8e0a287b6ce8e8c688)。[Windows CI](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52752457713) 成功，按前端变更范围未运行 Rust 工作区任务。本地全量 Rust 在编译测试目标时收到 SIGKILL，重试结果未确认。复现 UTCI 时请使用该验证头，P2f 可独立复现至 MRT。
+> P1a–P2g 已合入。P2g 的 UTCI 数据来自 [89812f51](https://github.com/mikidaren/OpenRhino-RS/commit/89812f51c7192d1fc6bcec8e0a287b6ce8e8c688)。[Windows CI](https://github.com/mikidaren/OpenRhino-RS/actions/runs/52752457713) 成功，按前端变更范围未运行 Rust 工作区任务。本地在同一验证提交上使用 Rust 1.101.0 串行重跑工作区测试（排除 tomo-desktop），4394 项通过，0 项失败，41 项既有忽略。
 
 ## Plugin SDK v2 扩展契约
 
