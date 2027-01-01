@@ -1,3 +1,4 @@
+import { GH_PANEL_GUID } from "./ghStockPanelArchive";
 import { GH_REMAP_GUID, lowerStockScalarRemaps, REMAP_DOMAINS } from "./ghStockScalarRemap";
 import { isStockStreamGuid } from "./ghStockStreamArchive";
 import { GH_GRAFT_TREE, GH_PATH_MAPPER } from "./ghStockTreeArchive";
@@ -67,7 +68,6 @@ const GH_DECONSTRUCT_DOMAIN_GUID = "825ea536-aebb-41e9-af32-8baeb2ecb590";
 const GH_EXPRESSION_GUID = "9df5e896-552d-4c8c-b9ca-4fc147ffa022";
 const GH_EVALUATE_GUID = "cc2b626f-6eff-4d08-9829-2877560693f4";
 const SCALAR_EXPRESSION = "math.expression_scalar";
-const GH_PANEL_GUID = "59e0b89a-e487-49f8-bab8-b5bab16be14c";
 const GH_UNIT_VECTOR_AXES = new Map<string, "x" | "y" | "z">([
   ["79f9fbb3-8f1d-4d9a-88a9-f7961b1012cd", "x"],
   ["d3d195ea-2d59-4ffa-90b1-8b7ff3369f69", "y"],
@@ -3337,6 +3337,7 @@ function buildGraphFromRoot(
   let unmappedCount = 0;
   const booleanPanels = new Map<string, { values: boolean[]; consumers: boolean[]; label: string; warning?: number }>();
   const stockRemapWires = new Map<string, readonly string[]>();
+  const stockPanelSources = new Map<string, {declared:number; missing:string[]}>();
   const numberLiterals = new Map<string, {
     values: number[];
     consumers: (GhNumberConsumer | undefined)[];
@@ -3832,17 +3833,24 @@ function buildGraphFromRoot(
       }
     }
     if (component === GH_PANEL_GUID) {
+      params.gh_stock_panel_archive = sv(JSON.stringify(obj.element));
+      const rows = incoming.get(obj) ?? [];
+      const missing = rows.filter(row=>!objectOwner(row.sourceGuid)).map(row=>row.sourceGuid);
+      const declared = Math.max(parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0, rows.length);
+      if (declared) stockPanelSources.set(nodeId,{declared,missing});
       // A Panel is authored text, even if it looks numeric. Keep exact text
       // (and any stored tree), without truncating it to the generic summary.
       const text = findItemElement(obj.element, ["UserText"], { skipParams: true, skipNestedObjects: true });
       const authored = text && textContent(text);
       if (authored !== undefined) params.user_text = sv(authored);
+      const unresolvedConsumer = parseBoolText(obj.lookup.get("tomounresolvedpanelconsumer")) === true;
+      if (unresolvedConsumer) params.gh_panel_unresolved_consumer = bv(true);
       const panelTree = ghPersistentData(obj.element);
       if (panelTree) params.gh_panel_persistent = sv(JSON.stringify(panelTree));
       // Multiple lines are separate items only with Multiline Data off.
       // Parse every row: an empty (including trailing) or text row is data,
       // not a separator to discard from a numeric sequence.
-      if (authored !== undefined && !panelTree && !incoming.get(obj)?.length &&
+      if (authored !== undefined && !panelTree && !unresolvedConsumer && !incoming.get(obj)?.length &&
           (parseFirstNumber(obj.lookup.get("sourcecount")) ?? 0) === 0) {
         const multiline = /[\r\n]/.test(authored);
         const rows = multiline
@@ -4139,6 +4147,7 @@ function buildGraphFromRoot(
   const radianWires = new Map<string, Wire[]>();
   const radianTrigWires = new Map<string, Wire[]>();
   const stepsAdapters = new Map<string, { wire: Wire; expression: string; sourceGuid: string; portGuid: string }>();
+  const panelOutCounts = new Map<string,number>();
   for (const candidate of candidates) {
     // Resolve source (param GUID wins, then object GUID).
     let sourceNodeId: string | undefined;
@@ -4158,6 +4167,8 @@ function buildGraphFromRoot(
       sourceObj = resolved?.obj;
       sourceNodeId = resolved?.nodeId;
     }
+    if (sourceNodeId && sourceObj?.componentGuid.toLowerCase() === GH_PANEL_GUID)
+      panelOutCounts.set(sourceNodeId,(panelOutCounts.get(sourceNodeId)??0)+1);
     // Record unresolved authored consumers too. Their absence from the
     // final wire list is not evidence that a singleton is scalar.
     const literal = sourceNodeId ? numberLiterals.get(sourceNodeId) : undefined;
@@ -4387,6 +4398,28 @@ function buildGraphFromRoot(
       list = {node: id, port: "curves", list: true};
     }
     if (list) attachSection(list, target, "curves");
+  }
+
+  // Keep unresolved archive inputs distinct from resolved links that the user
+  // subsequently deletes. The former cannot enable an inactive numeric text.
+  const panelWireCounts = new Map<string,number>();
+  const materializedPanelOut = new Map<string,number>();
+  for (const w of wires) {
+    if (stockPanelSources.has(w.to_node))
+      panelWireCounts.set(w.to_node,(panelWireCounts.get(w.to_node)??0)+1);
+    if (panelOutCounts.has(w.from_node))
+      materializedPanelOut.set(w.from_node,(materializedPanelOut.get(w.from_node)??0)+1);
+  }
+  for (const [id,count] of panelOutCounts)
+    if (count > (materializedPanelOut.get(id)??0))
+      nodeById.get(id)!.params.gh_panel_unresolved_consumer = bv(true);
+  for (const [id,{declared,missing}] of stockPanelSources) {
+    const gap = declared - (panelWireCounts.get(id) ?? 0);
+    if (gap > 0) {
+      const params = nodeById.get(id)!.params;
+      params.gh_panel_unresolved_count = iv(gap);
+      if (missing.length) params.gh_panel_unresolved_sources = sv(JSON.stringify(missing));
+    }
   }
 
   const feedsMergedNumeric = new Set(wires
