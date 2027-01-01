@@ -51,7 +51,7 @@ export const EXTRA_DEFINITION_ZH: Readonly<Record<string, string>> = {
   "nurbs.crv_2view": "从平面与立面曲线构造空间曲线。",
   "nurbs.blend_curves": "按 G1 或 G2 连续性混接两曲线。",
   "nurbs.rebuild_curve": "按次数和控制点数拟合原生 NURBS；开放曲线保持端点，闭合曲线沿用周期拟合，重构不保证形状完全不变。",
-  "nurbs.perp_frames": "沿曲线采样转动最小的垂直标架。",
+  "nurbs.perp_frames": "按曲线等参数（非等弧长）采样旋转最小的垂直标架，包含两端。原点可连接复制到点；单位切向、法向、副法向可连接矢量显示。",
   "nurbs.network_srf": "从交叉的 U/V 曲线网生成曲面。",
   "nurbs.blend_srf": "沿对应边混接两个曲面。",
   "nurbs.planar_trimmed": "用外边界和洞口构造平面面片。",
