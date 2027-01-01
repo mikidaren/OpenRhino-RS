@@ -81,6 +81,7 @@ fn point_output(kind: &str, port: &str) -> bool {
                     | "list.move_points"
                     | "list.cull_bool_points"
                     | "list.curve_divide"
+                    | "nurbs.perp_frames"
                     | "tree.make_vec3"
                     | "tree.cull_points"
                     | "physics.solve"
