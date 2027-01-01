@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, Pin, X } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import "./SketchUpTray.css";
+import { ProductFeedback } from "../ProductFeedback";
 
 export type SketchUpTraySection = "layers" | "materials" | "environment" | "shadows" | "scenes";
 export type SketchUpTrayOpenSections = Record<SketchUpTraySection, boolean>;
@@ -155,6 +156,7 @@ export function SketchUpTray({
           );
         })}
       </div>
+      <ProductFeedback language={language}/>
     </aside>
   );
 }

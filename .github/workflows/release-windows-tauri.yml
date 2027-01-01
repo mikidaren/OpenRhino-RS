@@ -71,6 +71,8 @@ jobs:
         run: npm ci
 
       - name: Build Tauri NSIS and MSI installers
+        env:
+          VITE_TOMO_FEEDBACK_URL: ${{ vars.TOMO_FEEDBACK_URL }}
         shell: pwsh
         working-directory: apps/desktop
         run: |

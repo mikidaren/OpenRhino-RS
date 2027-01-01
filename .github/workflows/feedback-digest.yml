@@ -1,0 +1,26 @@
+name: Publish opt-in feedback digest
+on:
+  schedule:
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: tomo3d-feedback-digest
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: vars.TOMO_FEEDBACK_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Publish acknowledged feedback batches
+        env:
+          TOMO_FEEDBACK_URL: ${{ vars.TOMO_FEEDBACK_URL }}
+          TOMO_FEEDBACK_ADMIN_SECRET: ${{ secrets.TOMO_FEEDBACK_ADMIN_SECRET }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node services/feedback/publish.mjs
