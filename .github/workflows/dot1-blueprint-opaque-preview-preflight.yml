@@ -14,12 +14,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '110359361b30dafa5e2e48b5ff01280a0dcdc055'
+          ref: 'ba3364cd94a1a107d0acbe0bd52cd346fcc6c3d2'
           persist-credentials: false
       - name: Verify precise source
         run: |
-          test "$(git rev-parse HEAD)" = 110359361b30dafa5e2e48b5ff01280a0dcdc055
-          test "$(git rev-parse HEAD^{tree})" = ae1be947b33ede7f5e9c1f0395e02f6edb3a34b4
+          test "$(git rev-parse HEAD)" = ba3364cd94a1a107d0acbe0bd52cd346fcc6c3d2
+          test "$(git rev-parse HEAD^{tree})" = fa91593524fa83d31a24744f73a24768bcf1d8d4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -58,7 +58,7 @@ jobs:
           (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: opaque-preview-exact-11035936
+          name: opaque-preview-latest-ba3364cd
           retention-days: 3
           include-hidden-files: true
           if-no-files-found: error
