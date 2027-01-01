@@ -160,6 +160,24 @@ fn load_context(path: &Path, expected_pin: &str) -> CliResult<(KernelSessionV2, 
     if pin != expected_pin {
         return Err("checkpoint context SHA256 mismatch".into());
     }
+    // The native reader is authoritative for the entire archive. On a
+    // canonical successful import its validated schema is exactly the first
+    // named field; a second full JSON scan would only rediscover that field.
+    // On failure, replay the old header check first so malformed or duplicate
+    // fields retain their original diagnostic preference. Unusual key order,
+    // escaped schema names, and unknown versions continue through the old path.
+    if let Some(schema) = canonical_checkpoint_schema(&raw) {
+        if let Ok(src) = std::str::from_utf8(&raw) {
+            return match KernelSessionV2::import_checkpoint_json("cli-checkpoint-context", src) {
+                Ok(session) => Ok((session, pin, schema.into())),
+                Err(error) => {
+                    let _: CheckpointHeader = serde_json::from_slice(&raw)
+                        .map_err(|e| format!("invalid checkpoint header: {e}"))?;
+                    Err(format!("invalid kernel checkpoint: {error}"))
+                }
+            };
+        }
+    }
     let CheckpointHeader { schema } =
         serde_json::from_slice(&raw).map_err(|e| format!("invalid checkpoint header: {e}"))?;
     let session = KernelSessionV2::import_checkpoint_json(
@@ -168,4 +186,19 @@ fn load_context(path: &Path, expected_pin: &str) -> CliResult<(KernelSessionV2, 
     )
     .map_err(|e| format!("invalid kernel checkpoint: {e}"))?;
     Ok((session, pin, schema))
+}
+
+
+// Recognition only; this does not establish the archive's validity.
+fn canonical_checkpoint_schema(raw: &[u8]) -> Option<&'static str> {
+    match raw.strip_prefix(br#"{"schema":"tomo.session-history/"#)? {
+        [b'1', b'"', ..] => Some("tomo.session-history/1"),
+        [b'2', b'"', ..] => Some("tomo.session-history/2"),
+        [b'3', b'"', ..] => Some("tomo.session-history/3"),
+        [b'4', b'"', ..] => Some("tomo.session-history/4"),
+        [b'5', b'"', ..] => Some("tomo.session-history/5"),
+        [b'6', b'"', ..] => Some("tomo.session-history/6"),
+        [b'7', b'"', ..] => Some("tomo.session-history/7"),
+        _ => None,
+    }
 }
