@@ -1,3 +1,4 @@
+import {BlueprintViewportIndex} from "../core/blueprint/blueprintViewportIndex";
 import {BlueprintPublicParameterPanel} from "./BlueprintPublicParameterPanel";
 import {reconcilePublicParameters,describeParameterSurface,displayNumber,storageNumber,sliderDomain,type ParameterDescriptor} from "../core/blueprint/parameterSurface";
 import {massPropertiesPresentation} from "../core/blueprint/massPropertiesReport";
@@ -92,6 +93,8 @@ import {
   isGhUnmappedKind,
   isNodeInViewport,
   isWireInViewport,
+  nodeWorldRect,
+  wireWorldRect,
   offsetMenuTitle,
   parameterSummary,
   panForMinimapPoint,
@@ -3032,40 +3035,49 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   if (activeDrag?.kind === "node") {
     for (const id of activeDrag.positions.keys()) forcedVisibleNodeIds.add(id);
   }
-  const visibleNodeIds = new Set<string>();
-  for (const node of drawGraph ? displayedGraph.nodes : []) {
-    if (
-      forcedVisibleNodeIds.has(node.id) ||
-      isNodeInViewport(
-        node,
-        nodeHeightById.get(node.id) ?? estimatedNodeHeight(node),
-        viewportRect,
-        NODE_WIDTH,
-      )
-    ) {
-      visibleNodeIds.add(node.id);
-    }
-  }
-
   const vacantCurve = (n: NodeInstance | undefined): n is NodeInstance =>
     isEmptyCurveSlot(n) && !connectedInputsByNodeId.has(n.id);
   const selectedSlot = selectedNodeId ? nodeById.get(selectedNodeId) : undefined;
-  const getInputAnchor = (node: NodeInstance, pinId: string) =>
+  const getInputAnchor = useCallback((node: NodeInstance, pinId: string) =>
     pinAnchorCache.inputs.get(anchorCacheKey(node.id, pinId)) ??
-    inputAnchor(specByKind.get(node.kind), node, pinId, connectedInputsByNodeId);
-  const getOutputAnchor = (node: NodeInstance, pinId: string) =>
+    inputAnchor(specByKind.get(node.kind), node, pinId, connectedInputsByNodeId),
+    [pinAnchorCache, specByKind, connectedInputsByNodeId]);
+  const getOutputAnchor = useCallback((node: NodeInstance, pinId: string) =>
     pinAnchorCache.outputs.get(anchorCacheKey(node.id, pinId)) ??
-    outputAnchor(specByKind.get(node.kind), node, pinId);
-
+    outputAnchor(specByKind.get(node.kind), node, pinId),
+    [pinAnchorCache, specByKind]);
+  const heightForNode = useCallback((node:NodeInstance)=>
+    nodeHeightById.get(node.id) ?? estimatedNodeHeight(node),[nodeHeightById]);
+  const editingLive=activeDrag?.kind==="node"||!!numericScrub.current;
+  // Stable pan/zoom/hover frames query an immutable projected scope, not all
+  // canonical nodes/wires. Graph edits and drags keep their original live
+  // geometry path; small graphs do not pay an indexing setup cost.
+  const viewportIndexes=useMemo(()=>{
+    if(!drawGraph||editingLive||displayedGraph.nodes.length+displayedGraph.wires.length<1024)return;
+    return {
+      nodes:new BlueprintViewportIndex(displayedGraph.nodes,node=>{
+        const h=heightForNode(node);
+        return Number.isFinite(h)&&h>0?nodeWorldRect(node,h,NODE_WIDTH):undefined;
+      }),
+      wires:new BlueprintViewportIndex(displayedGraph.wires,wire=>{
+        const from=nodeById.get(wire.from_node),to=nodeById.get(wire.to_node);
+        return from&&to?wireWorldRect(getOutputAnchor(from,wire.from_pin),getInputAnchor(to,wire.to_pin)):undefined;
+      }),
+    };
+  },[drawGraph,editingLive,displayedGraph.nodes,displayedGraph.wires,heightForNode,nodeById,getOutputAnchor,getInputAnchor]);
+  const nodeCandidates=viewportIndexes?.nodes.candidates(viewportRect,forcedVisibleNodeIds)??displayedGraph.nodes;
+  const visibleNodes=drawGraph?nodeCandidates.filter(node=>forcedVisibleNodeIds.has(node.id)||
+    isNodeInViewport(node,heightForNode(node),viewportRect,NODE_WIDTH)):[];
+  const wireCandidates=viewportIndexes?.wires.candidates(viewportRect,hoverWire?new Set([hoverWire]):undefined)??displayedGraph.wires;
   // Geometry of the viewport only determines membership. A node whose
   // content and handlers did not change can keep its last committed React
   // element (and controls) when pan/zoom leaves it mounted.
   const nodeVisualOwner = useMemo(() => ({
-    graph, catalog, language, result, selectedNodeId, selectedIds, hoverPin, overviewMode,
+    graph, displayedGraph, catalog, language, result, selectedNodeId, selectedIds, hoverPin, overviewMode,
     documentDomain, graphHistoryOwner, autoEval, onCompile,
     onFillCurveSlot: props.onFillCurveSlot, onScrubEnd: props.onScrubEnd,
     onSelectedNodeChange: props.onSelectedNodeChange,
-  }), [graph, catalog, language, result, selectedNodeId, selectedIds, hoverPin, overviewMode,
+  }), [graph, displayedGraph, catalog, language, result, selectedNodeId, selectedIds, hoverPin, overviewMode,
     documentDomain, graphHistoryOwner, autoEval, onCompile,
     props.onFillCurveSlot, props.onScrubEnd, props.onSelectedNodeChange]);
   const committedVisibleNodes = useRef<{
@@ -3076,11 +3088,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     ? committedVisibleNodes.current.elements
     : undefined;
   const nextVisibleNodes = new Map<string, React.ReactElement>();
+  const overviewWireZoom=overviewMode?zoom:null;
+  const wireVisualOwner=useMemo(()=>({displayedGraph,catalog,language,hoverWire,dataFlowHighlight,overviewMode,overviewWireZoom,commitGraphEdit}),
+    [displayedGraph,catalog,language,hoverWire,dataFlowHighlight,overviewMode,overviewWireZoom,commitGraphEdit]);
+  const committedVisibleWires=useRef<{owner:typeof wireVisualOwner;elements:Map<string,React.ReactElement>}|null>(null);
+  const priorVisibleWires=committedVisibleWires.current?.owner===wireVisualOwner?committedVisibleWires.current.elements:undefined;
+  const nextVisibleWires=new Map<string,React.ReactElement>();
   useLayoutEffect(() => {
     // Only a committed render may seed the next one. A culled element
     // leaves this cache, so its lifetime is no larger than the viewport.
     committedVisibleNodes.current = { owner: nodeVisualOwner, elements: nextVisibleNodes };
-  }, [nodeVisualOwner, nextVisibleNodes]);
+    committedVisibleWires.current = {owner:wireVisualOwner,elements:nextVisibleWires};
+  }, [nodeVisualOwner, nextVisibleNodes,wireVisualOwner,nextVisibleWires]);
 
   return (
     <div className="bp-root" ref={rootRef}>
@@ -3510,7 +3529,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           })}
           {drawGraph && <>
           <svg className="bp-wires" aria-hidden="true">
-            {displayedGraph.wires.map((w) => {
+            {wireCandidates.map((w) => {
               const fromNode = nodeById.get(w.from_node);
               const toNode = nodeById.get(w.to_node);
               if (!fromNode || !toNode) return null;
@@ -3520,6 +3539,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                  viewport with both endpoints offscreen stays visible,
                  a wholly offscreen wire costs one O(1) test. */
               if (hoverWire !== w.id && !isWireInViewport(a, b, viewportRect)) return null;
+              const cached = priorVisibleWires?.get(w.id);
+              if(cached){nextVisibleWires.set(w.id,cached);return cached;}
               const fromSpec = specByKind.get(fromNode.kind);
               const toSpec = specByKind.get(toNode.kind);
               const d = bezierPath(a.x, a.y, b.x, b.y);
@@ -3527,8 +3548,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               const pType: PinType = fromPin?.pin_type ?? "Geometry";
               const color = PIN_COLORS[pType];
               const isExec = pType === "Exec";
-              if (overviewMode) return <path key={w.id} d={d} className="bp-wire"
-                style={{ stroke: isExec ? "#f5f7fa" : color, strokeWidth: 0.35 / zoom, opacity: 0.65, filter: "none", pointerEvents: "none" }} />;
+              if (overviewMode) {const element=<path key={w.id} d={d} className="bp-wire"
+                style={{ stroke: isExec ? "#f5f7fa" : color, strokeWidth: 0.35 / zoom, opacity: 0.65, filter: "none", pointerEvents: "none" }} />; nextVisibleWires.set(w.id,element);return element;}
               const isHover = hoverWire === w.id;
               /* Q-23B: data-flow dimming + hover tooltip text (native <title>
                  plus the pill rendered below the world layer). */
@@ -3541,7 +3562,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               } (${blueprintPinTypeLabel(toPin?.pin_type ?? pType, language === "zh-CN")})`;
               const crossesBoundary=projection.boundaryIds.has(w.from_node)||projection.boundaryIds.has(w.to_node);
               const cutHint=crossesBoundary?(language==="zh-CN"?" · 点击切断此线会断开外部连接":" · Cutting this wire disconnects the outer graph"):"";
-              return (
+              const element = (
                 <g key={w.id}>
                   <title>{wireTitle+cutHint}</title>
                   <path
@@ -3579,6 +3600,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   />
                 </g>
               );
+              nextVisibleWires.set(w.id,element);return element;
             })}
 
             {wireDrag && (() => {
@@ -3598,8 +3620,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             })()}
           </svg>
 
-          {displayedGraph.nodes.map((node) => {
-            if (!visibleNodeIds.has(node.id)) return null;
+          {visibleNodes.map((node) => {
             const cached = priorVisibleNodes?.get(node.id);
             if (cached) {
               nextVisibleNodes.set(node.id, cached);
@@ -3612,7 +3633,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const isBoundary=projection.boundaryIds.has(node.id);
             if (overviewMode) {
               const color = spec ? CATEGORY_COLORS[spec.category] : "#3a4654";
-              return <div key={node.id}
+              const element=<div key={node.id}
                 className={`bp-node${isSelected ? " is-selected" : ""}`}
                 data-bp-id={node.id} data-bp-kind={node.kind} data-bp-overview="1"
                 title={node.label ?? node.kind}
@@ -3621,6 +3642,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   background: color, opacity: isSelected ? 1 : 0.85,
                   borderRadius: 0, boxShadow: "none", borderWidth: 0 }}
                 onPointerDown={(e) => handleNodePointerSelect(e, node)} />;
+              nextVisibleNodes.set(node.id,element);return element;
             }
             /* Q-23B readability: bilingual title + semantic subtitle +
                one-line parameter capsule on every node. */
