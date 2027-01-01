@@ -15,14 +15,25 @@ export function withinAutosaveLimit(text:string,limit=MAX_KERNEL_PROJECT_BYTES){
   return text.length>0&&text.length<=limit&&new Blob([text]).size<=limit;
 }
 export function recoveryError(error:unknown){
-  if(error instanceof Error)return error.message;
-  if(error&&typeof error==="object"&&"message" in error&&typeof error.message==="string")return error.message;
-  return String(error??"Unknown local recovery storage error.");
+  if(error&&typeof error==="object"){
+    // Chromium can return a DOMException with an empty message on an actual
+    // quota/transaction failure. Preserve its real name/code, not a blank UI.
+    const e=error as {message?:unknown;name?:unknown;code?:unknown};
+    const detail=typeof e.message==="string"?e.message.trim():"";
+    const name=typeof e.name==="string"&&e.name!=="Error"?e.name:typeof e.code==="string"?e.code:"";
+    if(name||detail)return [name,detail].filter(Boolean).join(": ");
+  }
+  return typeof error==="string"&&error.trim()?error:"Unknown local recovery storage error.";
 }
 const validRecord=(value:unknown):value is LocalAutosaveRecord=>{
   const r=value as LocalAutosaveRecord|undefined;
   return !!r&&Number.isSafeInteger(r.savedAt)&&r.savedAt>=0&&typeof r.text==="string"&&withinAutosaveLimit(r.text)&&
     (r.assets===undefined||r.assets instanceof Blob);
+};
+const validHeader=(value:unknown):value is RecoveryHeader=>{
+  const h=value as RecoveryHeader|undefined;
+  return !!h&&typeof h.projectId==="string"&&!!h.projectId&&typeof h.snapshotId==="string"&&!!h.snapshotId&&typeof h.name==="string"&&
+    Number.isSafeInteger(h.savedAt)&&h.savedAt>=0&&Number.isSafeInteger(h.bytes)&&h.bytes>0&&["browser","app-cache","native"].includes(h.source);
 };
 const byNewest=(a:RecoveryHeader,b:RecoveryHeader)=>b.savedAt-a.savedAt||b.snapshotId.localeCompare(a.snapshotId);
 const bytes=(record:LocalAutosaveRecord)=>new Blob([record.text]).size+(record.assets?.size??0);
@@ -51,7 +62,10 @@ export function createBrowserRecoveryStorage(source:RecoverySource="browser"):Re
     const db=await openDatabase();
     try{return await new Promise((resolve,reject)=>{
       const tx=db.transaction(HEADERS),q=tx.objectStore(HEADERS).getAll();
-      tx.oncomplete=()=>resolve({items:(q.result as RecoveryHeader[]).sort(byNewest),issues:[]});
+      tx.oncomplete=()=>{
+        const items=(q.result as unknown[]).filter(validHeader).sort(byNewest),bad=q.result.length-items.length;
+        resolve({items,issues:bad?[`${bad} damaged recovery index entr${bad===1?"y":"ies"}; valid siblings remain available.`]:[]});
+      };
       tx.onabort=()=>reject(tx.error??Error("Could not list local recovery snapshots."));
     });}finally{db.close();}
   };
@@ -62,7 +76,8 @@ export function createBrowserRecoveryStorage(source:RecoverySource="browser"):Re
       try{return await new Promise((resolve,reject)=>{
         const tx=db.transaction(STORE),q=tx.objectStore(STORE).get(row.snapshotId);
         tx.oncomplete=()=>{
-          if(!validRecord(q.result)||bytes(q.result)!==row.bytes){reject(Error("Recovery snapshot is damaged, truncated or no longer present."));return;}
+          if(!validRecord(q.result)||bytes(q.result)!==row.bytes||q.result.savedAt!==row.savedAt||
+             row.snapshotId!==LEGACY&&q.result.projectId!==row.projectId){reject(Error("Recovery snapshot is damaged, truncated or no longer present."));return;}
           resolve(q.result);
         };tx.onabort=()=>reject(tx.error??Error("Could not read local recovery snapshot."));
       });}finally{db.close();}
@@ -76,14 +91,15 @@ export function createBrowserRecoveryStorage(source:RecoverySource="browser"):Re
         if(!current())return false;
         return await new Promise<RecoveryHeader|false>((resolve,reject)=>{
           const tx=db.transaction([STORE,HEADERS],"readwrite"),records=tx.objectStore(STORE),headers=tx.objectStore(HEADERS);
-          const list=headers.index("projectId").getAll(row.projectId);let published=false;
+          const list=headers.index("projectId").getAll(row.projectId);let published=false,requestError:DOMException|null=null;
           const abort=()=>{try{tx.abort();}catch{/* already settled */}};
           const cleanup=()=>signal.removeEventListener("abort",abort);signal.addEventListener("abort",abort,{once:true});
           tx.oncomplete=()=>{cleanup();resolve(published?row:false);};
-          tx.onabort=()=>{cleanup();reject(tx.error??Error("Local recovery write cancelled or aborted."));};
+          tx.onerror=event=>{requestError=(event.target as IDBRequest|IDBTransaction|null)?.error??requestError;};
+          tx.onabort=()=>{cleanup();reject(requestError??tx.error??Error("Local recovery write cancelled or aborted."));};
           list.onsuccess=()=>{
             if(!current()){abort();return;}
-            const previous=(list.result as RecoveryHeader[]).sort(byNewest);
+            const previous=(list.result as unknown[]).filter(validHeader).sort(byNewest);
             if(previous[0]?.savedAt>record.savedAt)return;
             records.put(record,row.snapshotId);headers.put(row);published=true;
             for(const old of previous.slice(KEEP-1)){records.delete(old.snapshotId);headers.delete(old.snapshotId);}

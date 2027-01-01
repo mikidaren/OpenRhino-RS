@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
-import {createDesktopRecoveryStorage,type RecoveryHeader,type LocalAutosaveRecord,type RecoveryStorage} from "./localRecoveryStorage";
+import {createDesktopRecoveryStorage,recoveryError,type RecoveryHeader,type LocalAutosaveRecord,type RecoveryStorage} from "./localRecoveryStorage";
 const name="Native recovered board";
 const key=(time:number)=>((BigInt(time)*1_000_000n).toString(16).padStart(32,"0"));
 function fixture(){
@@ -15,7 +15,7 @@ function fixture(){
     throw Error("Unexpected command");
   });
   const cache:RecoveryStorage={read:vi.fn(async()=>({text:"full project",savedAt:33,assets:new Blob(["asset"])})),
-    write:vi.fn(async row=>({projectId:row.projectId!,snapshotId:"asset-snapshot",bytes:100,savedAt:row.savedAt,name:row.name!,source:"app-cache"})),
+    write:vi.fn(async (row:LocalAutosaveRecord)=>({projectId:row.projectId!,snapshotId:"asset-snapshot",bytes:100,savedAt:row.savedAt,name:row.name!,source:"app-cache" as const})),
     inventory:async()=>({items:[],issues:[]})};
   const storage=createDesktopRecoveryStorage(invoke as unknown as Parameters<typeof createDesktopRecoveryStorage>[0],cache);
   return {storage,invoke,rows,cache};
@@ -52,4 +52,9 @@ describe("desktop recovery bridge routing",()=>{
     const f=fixture();f.invoke.mockRejectedValueOnce({code:"interrupted_snapshot",message:"Previous autosave interrupted"});
     await expect(f.storage.write(rec("doc"),new AbortController().signal,()=>true)).rejects.toMatchObject({message:"Previous autosave interrupted"});
   });
+});
+
+it("preserves a Chromium quota DOMException name even if its message is blank",()=>{
+  expect(recoveryError(new DOMException("","QuotaExceededError"))).toBe("QuotaExceededError");
+  expect(recoveryError({code:"interrupted_snapshot",message:""})).toBe("interrupted_snapshot");
 });
