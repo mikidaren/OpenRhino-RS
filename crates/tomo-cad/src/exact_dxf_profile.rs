@@ -295,6 +295,24 @@ pub(crate) fn insert_grid(f:&[Field])->R<Option<crate::model::CadInsertArray>> {
     grid.cell_count().ok_or(invalid("invalid INSERT array"))?;
     Ok(Some(grid))
 }
+/// The exact-geometry and label carriers use their existing composed placement
+/// to verify only precision-risk array origins before any child publication.
+fn unique_grid_world(grid:&crate::model::CadInsertArray,position:Vec3,normal:Vec3,
+    block_base:Vec3,scale:Vec3,angle:f64,unit:f64,parent:Pose)->R<bool>{
+    use crate::model::CadInsertCell;
+    let ocs=Pose::insert(normal,Vec3::zero(),Vec3::zero(),Vec3::new(1.,1.,1.),0.)?;
+    let step=|cell|->R<[f64;3]>{
+        let offset=vector(grid.rotated_offset(cell,angle).ok_or(invalid("INSERT array offset overflow"))?);
+        Ok(components(parent.direction(ocs.direction(offset*unit))))
+    };
+    let col=step(CadInsertCell{row:0,column:1})?;
+    let row=step(CadInsertCell{row:1,column:0})?;
+    Ok(grid.unique_mapped_positions(col,row,|cell|{
+        let shifted=vector(grid.shifted_position(components(position),cell,angle)?);
+        let pose=parent.compose(Pose::insert(normal,metric_point(shifted,unit).ok()?,block_base,scale,angle).ok()?).ok()?;
+        pose.point(block_base).ok().map(components)
+    }))
+}
 fn optional(f: &[Field], code: i32, default: f64) -> R<f64> {
     scalar(f, code)?
         .map(|s| number(s, code))
@@ -804,7 +822,12 @@ impl Reader<'_, '_> {
                     .ok_or(ExactDxfProfileError::Allocation("INSERT array record count overflow"))?;
                 self.expansion_mode.check_count("expanded INSERT array source records",records)?;
                 }
-                if grid.as_ref().is_some_and(|g|!g.unique_positions(components(position),angle)){self.omit(i,"INSERT array cells collapse or allocation failed");self.active.remove(&name);return Ok(());}
+                if let Some(grid)=&grid {
+                    if !grid.unique_positions(components(position),angle)||
+                        !unique_grid_world(grid,position,normal,block.base,scale,angle,self.scale,parent).unwrap_or(false){
+                        self.omit(i,"INSERT array cells collapse or allocation failed");self.active.remove(&name);return Ok(());
+                    }
+                }
                 self.report.source_records[i].disposition="expanded".into();
                 if let Some(basis)=sequence_basis {
                     self.report.source_records[i].source_only_attributed_occurrence_expanded=Some(true);

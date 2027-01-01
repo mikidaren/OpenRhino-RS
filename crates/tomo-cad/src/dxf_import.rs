@@ -1468,7 +1468,15 @@ fn walk_drawing<'a>(
             if let Some(grid)=insert_array {
                 let count=grid.cell_count().ok_or_else(||CadError::InvalidDxf("invalid INSERT array".into()))?;
                 if count>MAX_INSERT_VISITS.saturating_sub(visits) {return Err(CadError::InvalidDxf("expanded INSERT record limit exceeded".into()));}
-                if !grid.unique_positions(*insertion,*rotation_deg){return Err(CadError::InvalidDxf("INSERT array cells collapse or allocation failed".into()));}
+                let col=grid.rotated_offset(crate::model::CadInsertCell{row:0,column:1},*rotation_deg)
+                    .map(|p|node.pose.vector(p)).ok_or_else(||CadError::InvalidDxf("INSERT array offset overflow".into()))?;
+                let row=grid.rotated_offset(crate::model::CadInsertCell{row:1,column:0},*rotation_deg)
+                    .map(|p|node.pose.vector(p)).ok_or_else(||CadError::InvalidDxf("INSERT array offset overflow".into()))?;
+                if !grid.unique_positions(*insertion,*rotation_deg)||!grid.unique_mapped_positions(col,row,|cell|{
+                    let shifted=grid.shifted_position(*insertion,cell,*rotation_deg)?;
+                    let pose=node.pose.insert(block.base_point,*scale,*rotation_deg,shifted).ok()?;
+                    Some(pose.point(block.base_point))
+                }){return Err(CadError::InvalidDxf("INSERT array cells collapse or allocation failed".into()));}
                 stack.push(Frame::Array{entities:&block.entities,grid,base:block.base_point,insertion:*insertion,scale:*scale,angle:*rotation_deg,parent:node.pose,layer,color,next:0,count});
             }else{
                 let pose=node.pose.insert(block.base_point,*scale,*rotation_deg,*insertion)?;

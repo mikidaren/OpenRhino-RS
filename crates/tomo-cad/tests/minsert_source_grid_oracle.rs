@@ -233,3 +233,52 @@ fn empty_array_definition_never_enumerates_huge_precision_risk_grid() {
         Some("definition_expansion_unavailable")
     );
 }
+
+#[test]
+fn nested_world_rounding_cannot_publish_duplicate_array_cells_or_hide_healthy_sibling() {
+    let inner = "0\nINSERT\n5\n14\n8\n0\n2\nLeaf\n10\n1\n20\n2\n30\n0\n70\n4\n71\n1\n44\n0.75\n";
+    let vertical = LINE.replace("11\n3\n21\n2\n", "11\n1\n21\n6\n");
+    let leaf = format!(
+        "0\nBLOCK\n5\n40\n8\n0\n2\nLeaf\n10\n1\n20\n2\n30\n0\n{vertical}{LABEL}0\nENDBLK\n5\n41\n"
+    );
+    let source = drawing(inner, "")
+        .replace("$INSUNITS\n70\n4\n", "$INSUNITS\n70\n6\n")
+        .replace(
+            "0\nENDBLK\n5\n13\n0\nENDSEC",
+            &format!("0\nENDBLK\n5\n13\n{leaf}0\nENDSEC"),
+        )
+        .replace(
+            "10\n10\n20\n20\n30\n0\n50\n90\n41\n-2\n42\n3\n43\n1\n",
+            "10\n4503599627370496\n20\n0\n30\n0\n50\n0\n41\n1\n42\n1\n43\n1\n",
+        )
+        .replace(
+            "0\nENDSEC\n0\nEOF\n",
+            &format!("{}0\nENDSEC\n0\nEOF\n", LINE.replace("5\n11\n", "5\n99\n")),
+        );
+    let report = inspect_exact_dxf_geometry(source.as_bytes(), POLICY).unwrap();
+    assert_eq!(report.curves.len(), 1);
+    assert_eq!(
+        report.source_records[report.curves[0].source_record - 1]
+            .handle
+            .as_deref(),
+        Some("99")
+    );
+    let inner = report
+        .source_records
+        .iter()
+        .find(|r| r.handle.as_deref() == Some("14"))
+        .unwrap();
+    assert!(inner.reason.as_deref().unwrap().contains("collapse"));
+    let labels = inspect_dxf_label_locators(source.as_bytes(), POLICY, 0, 64).unwrap();
+    assert!(!labels.rows.iter().any(|r| r.kind == "MTEXT"));
+    assert_eq!(
+        labels
+            .rows
+            .iter()
+            .find(|r| r.source.handle.as_deref() == Some("14"))
+            .unwrap()
+            .expansion_state,
+        Some("definition_expansion_unavailable")
+    );
+    assert!(inspect_dxf(&source).is_err());
+}

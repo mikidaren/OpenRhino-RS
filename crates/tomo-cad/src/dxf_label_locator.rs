@@ -447,14 +447,15 @@ impl LocatorReader<'_, '_> {
                 }
                 Ok((name,grid,normal,position,scale,angle,base_pose))
             })();
-            if let Ok((name,Some(grid),_,position,_,angle,_))=&placed {
+            if let Ok((name,Some(grid),normal,position,scale,angle,_))=&placed {
                 let block=&self.blocks[name];
                 let records=grid.cell_count().and_then(|count|count.checked_mul(block.rows.len()))
                     .and_then(|x|x.checked_add(self.visited)).ok_or(ExactDxfProfileError::Allocation("INSERT array label record count overflow"))?;
                 self.expansion_mode.check_count("expanded INSERT array label records",records)?;
                 if block.rows.is_empty(){
                     placed=Err(invalid("empty reachable INSERT array definition"));
-                }else if !grid.unique_positions(components(*position),*angle){
+                }else if !grid.unique_positions(components(*position),*angle)||
+                    !unique_grid_world(grid,*position,*normal,block.base,*scale,*angle,1.,parent).unwrap_or(false){
                     placed=Err(invalid("INSERT array cells collapse or allocation failed"));
                 }
             }
