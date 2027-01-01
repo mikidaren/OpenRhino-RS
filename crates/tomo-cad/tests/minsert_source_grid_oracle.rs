@@ -222,3 +222,14 @@ fn attributed_array_remains_explicitly_unadmitted_without_fabricated_attributes(
             .all(|r| r.occurrence_path.iter().all(|s| s.array_cell.is_none()))
     );
 }
+
+#[test]
+fn empty_array_definition_never_enumerates_huge_precision_risk_grid() {
+    let source = drawing("", "70\n1000000000\n71\n1\n44\n0.00000000001\n");
+    let labels = inspect_dxf_label_locators(source.as_bytes(), POLICY, 0, 64).unwrap();
+    assert_eq!(labels.rows.len(), 1);
+    assert_eq!(
+        labels.rows[0].expansion_state,
+        Some("definition_expansion_unavailable")
+    );
+}
