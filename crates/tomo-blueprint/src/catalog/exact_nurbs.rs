@@ -288,7 +288,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "NURBS Planar Trimmed",
             Solid,
             true,
-            "Pure node building an exact planar trimmed B-Rep face from an outer boundary curve plus hole curves (BrepFace::planar_trimmed); thickness > 0 turns it into an exact offset shell.",
+            "Build an exact planar trimmed B-Rep from a native circle or closed planar line chain, with coplanar circular or polygonal holes. Zero thickness creates an open sheet; positive thickness extrudes opposite the boundary normal, negative along it; both create a closed solid.",
             vec![
                 input("outer_curve", Curve, empty_curve()),
                 input("holes", CurveList, empty_curve_list()),
