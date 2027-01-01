@@ -173,6 +173,57 @@ pub fn create(id: BodyId, params: TowerParameters, tol: f64) -> Result<BrepBodyV
     Ok(body)
 }
 
+/// Closed corresponding-corner polygon loft. Each authored station remains
+/// a distinct ring and each band is the native bilinear tensor surface
+/// between corresponding line edges. An arbitrary common station normal is
+/// represented by the rigid placement, not by a world-Z restriction.
+pub fn create_from_rings(id: BodyId, rings: &[Vec<Vec3>], tol: f64) -> Result<BrepBodyV2> {
+    if rings.len() < 2 {
+        return Err(invalid("A closed loft needs at least two section rings."));
+    }
+    let open_rings = rings.iter().map(|ring| {
+        let end = if ring.len() > 1 && ring.first() == ring.last() { ring.len() - 1 } else { ring.len() };
+        &ring[..end]
+    }).collect::<Vec<_>>();
+    if open_rings.iter().any(|ring| ring.len() < 3) {
+        return Err(invalid("Each closed loft section needs at least three distinct corners."));
+    }
+    // Reuse the existing native planar-outline chart construction, whose
+    // world/local round trip is checked against the requested model tolerance.
+    let (mut placement, _) = super::sweep_extrude::closed_polyline_profile(open_rings[0], tol)?;
+    // A decreasing authored station sequence is equally valid. Change the
+    // common chart handedness consistently and reverse all corner traversals
+    // together, retaining corner zero and every cross-section correspondence.
+    let reverse = placement.local_point(open_rings[open_rings.len()-1][0])?.z < 0.;
+    if reverse {
+        let frame = placement.frame();
+        placement = RigidPlacement::try_from(Plane { y_axis: -frame.y_axis, normal: -frame.normal, ..frame })?;
+    }
+    let mut local = Vec::with_capacity(open_rings.len());
+    for ring in open_rings {
+        let station = placement.local_point(ring[0])?.z;
+        let mut corners = Vec::with_capacity(ring.len());
+        for &p in ring {
+            let q = placement.local_point(p)?;
+            let on_plane = Vec3::new(q.x, q.y, station);
+            // Floating chart construction may move its representative by
+            // roundoff within tolerance, never flatten a genuinely tilted /
+            // nonparallel station onto an unrelated plane.
+            if (q.z - station).abs() > tol || placement.world_point(on_plane)?.distance(p) > tol {
+                return Err(invalid("Loft sections need parallel planar station rings; use matching construction planes."));
+            }
+            corners.push(on_plane);
+        }
+        if reverse { corners[1..].reverse(); }
+        local.push(corners);
+    }
+    let refs = local.iter().map(Vec::as_slice).collect::<Vec<_>>();
+    certify_rings(&refs, tol)?;
+    let body = generate(id, placement, &refs)?;
+    super::validate::validate(&body, tol)?;
+    Ok(body)
+}
+
 pub(super) fn candidate(b: &BrepBodyV2) -> bool {
     matches!(b.shells.as_slice(), [s] if s.id.0 == SHELL)
 }

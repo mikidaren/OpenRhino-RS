@@ -552,7 +552,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.loft_sections", "Loft Sections", "Solid", true,
-      "Ruled by default. Web Smooth uses a Hermite display mesh, not NURBS. Align closed sections with equal counts and matching seams. Creases: comma-separated vertex indices from 0.",
+      "Native ruled solid: ordered closed convex line-chain sections with matching authored corners and seams, typically two to four parallel stations with any common plane normal. Cap adds only end faces; intermediate bands retain folds. Web Smooth (Hermite) and automatic corner alignment are not native loft options.",
       [
         inp("a", "Curve", emptyCurvePin()), inp("b", "Curve", emptyCurvePin()),
         inp("c", "Curve", emptyCurvePin()), inp("d", "Curve", emptyCurvePin()),

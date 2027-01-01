@@ -338,7 +338,10 @@ fn exact_shape_graph_ruled_closed_loft_requires_corner_correspondence() {
     g.nodes[1]
         .params
         .insert("width".into(), PinValue::Float(2.));
-    assert!(evaluate_exact_node(&g, "s", key()).is_err());
+    let tapered = evaluate_exact_node(&g, "s", key()).unwrap();
+    assert_eq!(tapered.shells[0].kind, ShellKind::Outer);
+    assert!((tomo_nurbs::brep::v2::measure::volume_centroid(&tapered,1e-9).unwrap().volume-30.).abs()<1e-8);
+    assert_eq!((tapered.vertices.len(),tapered.faces.len()),(8,6));
     g.nodes[1]
         .params
         .insert("width".into(), PinValue::Float(4.));
