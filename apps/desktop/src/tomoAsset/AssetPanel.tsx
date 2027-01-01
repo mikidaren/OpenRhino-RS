@@ -421,7 +421,7 @@ function Details({ w, item, selection }: Props & { item: Item; selection: Scatte
             ))}
           </div>
           <div className="ta-row">
-            <button onClick={() => mount(defaultMount())}>{t("重置", "Reset")}</button>
+            <button onClick={() => mount(defaultMount(item.id))}>{t("重置", "Reset")}</button>
             <button className="ta-primary" onClick={() => arm(w, item.id)}>
               {w.mounting === "workplane"
                 ? t("放到工作平面", "Place on workplane")

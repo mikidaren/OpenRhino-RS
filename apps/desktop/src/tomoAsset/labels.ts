@@ -11,6 +11,7 @@ const en: Record<string, string> = Object.assign(Object.create(null), {
   "Hedge · 灌木": "Hedge · Shrub",
   "Tour · 轿车": "Tour · Sedan",
   "Loft · 双人沙发": "Loft · Sofa",
+  "Tree Small 02 · 写实阔叶树": "Tree Small 02 · Textured broadleaf tree",
   人物: "People",
   交通: "Vehicles",
   座椅: "Seating",
