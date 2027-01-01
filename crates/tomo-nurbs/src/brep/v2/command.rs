@@ -311,6 +311,15 @@ pub enum KernelCommandV2 {
         #[serde(deserialize_with = "super::session::read_merge_targets")]
         targets: Vec<EntityIdV2>,
     },
+    /// Section selected native bodies by one world-space plane, preserving the inputs.
+    SectionBodies {
+        #[serde(deserialize_with = "super::session::read_architect_targets")]
+        sources: Vec<EntityIdV2>,
+        world_plane: KernelLocalPlaneV2,
+        output_prefix: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<super::session_document::DocumentIdV2>,
+    },
     DivideCurve {
         #[serde(deserialize_with = "super::session::read_architect_targets")]
         sources: Vec<EntityIdV2>,
@@ -1165,7 +1174,7 @@ impl KernelCommandV2 {
     pub fn is_mutating(&self) -> bool {
         use KernelCommandV2::*;
         match self {
-            ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | RemoveFaces { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | ExtraSubdOp { .. } | ControlEdit { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. } | SuperLineSplit { .. } | SuperLineProject { .. } | SuperLineTrace { .. } | SuperLineRing { .. } | SuperLine { .. } | ResizeSuperLine { .. }
+            ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | RemoveFaces { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | SectionBodies { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | ExtraSubdOp { .. } | ControlEdit { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. } | SuperLineSplit { .. } | SuperLineProject { .. } | SuperLineTrace { .. } | SuperLineRing { .. } | SuperLine { .. } | ResizeSuperLine { .. }
             | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. } | ExtrudeProfileToPlane { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }

@@ -1,6 +1,8 @@
 //! Checked transactional command preparation.
 use super::*;
 
+#[path = "session_section_curves.rs"]
+mod section_curves;
 #[path = "session_extra_curve_ops.rs"]
 mod extra_curve_ops;
 #[path = "session_extra_surface_ops.rs"]
@@ -132,6 +134,8 @@ impl KernelSessionV2 {
             RemoveFaces { targets } => self.prepare_remove_faces(targets),
             HealEdge { target } => self.prepare_heal_edge(target),
             MergeAllCoplanarFaces { targets } => self.prepare_merge_all_coplanar_faces(targets),
+            SectionBodies { sources, world_plane, output_prefix, layer } =>
+                self.prepare_section_bodies(sources, world_plane.into(), output_prefix, layer),
             DivideCurve { sources, output_prefix, division, mark_ends } =>
                 self.prepare_architect_divide(sources, output_prefix, division, mark_ends),
             ExtraCurveOp { op, output_prefix, layer, object_ids } =>
