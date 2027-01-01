@@ -1,4 +1,4 @@
-name: DOT1 Blueprint Grid and Hinges isolated preflight
+name: DOT1 Blueprint Grid catalogue parity test-only preflight
 on:
   push:
     branches: [test/dot1-blueprint-grid-hinge-preflight-20270101]
@@ -6,62 +6,69 @@ on:
 permissions:
   contents: read
 jobs:
-  native:
+  native-catalog:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '49494f9872f038706fc05e869cb3538ea127866e'
+          ref: 'ff17186d6ac961d132feb28d5b508fd1c70f95ca'
           fetch-depth: 2
           persist-credentials: false
-      - name: Verify exact source
+      - name: Verify exact test-only follow-up
+        shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 49494f9872f038706fc05e869cb3538ea127866e
-          test "$(git rev-parse HEAD^{tree})" = 79f5be37c56623eef44898f8da526cad3327a5a9
-          test "$(git rev-parse HEAD^)" = c06f35cbffca0a72d7a0a25250c570fb3c0c0167
+          mkdir -p acceptance-logs
+          test "$(git rev-parse HEAD)" = ff17186d6ac961d132feb28d5b508fd1c70f95ca
+          test "$(git rev-parse HEAD^{tree})" = a7c4ea0ab90ecd410225cfe4bb7809921cc67491
+          test "$(git rev-parse HEAD^)" = 49494f9872f038706fc05e869cb3538ea127866e
           test "$(git show -s --format=%ae HEAD)" = "101031404+mikidaren@users.noreply.github.com"
           test "$(git show -s --format=%ce HEAD)" = "101031404+mikidaren@users.noreply.github.com"
           ! git show -s --format=%B HEAD | grep -qi '^Co-authored-by:'
-          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 15
-          mkdir -p acceptance-logs
+          git diff --name-only HEAD^ HEAD | sort > acceptance-logs/actual-delta-paths.txt
+          printf '%s\n' 'apps/desktop/src/__tests__/buildingCodePlugin240.test.ts' 'apps/desktop/src/__tests__/acousticsOdeonAndGhExport250.test.ts' 'apps/desktop/src/__tests__/crowdPedsim262.test.ts' 'apps/desktop/src/__tests__/urban15MinCity254.test.ts' 'apps/desktop/src/__tests__/adaptiveFacadeRobotics258.test.ts' 'apps/desktop/src/__tests__/structuralKarambaWiring246.test.ts' 'crates/tomo-blueprint/src/catalog/tests/core.rs' | sort > acceptance-logs/expected-delta-paths.txt
+          cmp acceptance-logs/expected-delta-paths.txt acceptance-logs/actual-delta-paths.txt
+          git diff --check HEAD^ HEAD
           git rev-parse HEAD > acceptance-logs/candidate-head.txt
           git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
+          git show -s --format='%H%n%T%n%P%n%an <%ae>%n%cn <%ce>%n%B' HEAD > acceptance-logs/identity.txt
       - uses: dtolnay/rust-toolchain@stable
-      - name: Targeted mesh topology unit tests
+      - name: Actual native catalogue complete and unique contracts
         shell: bash
-        run: cargo test --locked -p tomo-blueprint --lib physics::mesh_topology::tests 2>&1 | tee acceptance-logs/native-topology.log
-      - name: Native grid hinge graph and existing form finding regressions
-        shell: bash
-        run: cargo test --locked -p tomo-blueprint --test physics_grid_hinge_graph --test physics_mesh_graph --test physics_constraint_contacts --test physics_surface_goals --test physics_blueprint_graph --test physics_form_finding --test physics_length_goals 2>&1 | tee acceptance-logs/native-physics-graphs.log
+        run: cargo test --locked -p tomo-blueprint --lib catalog::tests 2>&1 | tee acceptance-logs/native-catalog.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: grid-hinge-native-logs-49494f98
+          name: grid-catalog-count-native-ff17186d
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
-  frontend:
+  frontend-catalog:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '49494f9872f038706fc05e869cb3538ea127866e'
+          ref: 'ff17186d6ac961d132feb28d5b508fd1c70f95ca'
           fetch-depth: 2
           persist-credentials: false
-      - name: Verify exact source
+      - name: Verify exact test-only follow-up
+        shell: bash
         run: |
-          test "$(git rev-parse HEAD)" = 49494f9872f038706fc05e869cb3538ea127866e
-          test "$(git rev-parse HEAD^{tree})" = 79f5be37c56623eef44898f8da526cad3327a5a9
-          test "$(git rev-parse HEAD^)" = c06f35cbffca0a72d7a0a25250c570fb3c0c0167
+          mkdir -p acceptance-logs
+          test "$(git rev-parse HEAD)" = ff17186d6ac961d132feb28d5b508fd1c70f95ca
+          test "$(git rev-parse HEAD^{tree})" = a7c4ea0ab90ecd410225cfe4bb7809921cc67491
+          test "$(git rev-parse HEAD^)" = 49494f9872f038706fc05e869cb3538ea127866e
           test "$(git show -s --format=%ae HEAD)" = "101031404+mikidaren@users.noreply.github.com"
           test "$(git show -s --format=%ce HEAD)" = "101031404+mikidaren@users.noreply.github.com"
           ! git show -s --format=%B HEAD | grep -qi '^Co-authored-by:'
-          test "$(git diff --name-only HEAD^ HEAD | wc -l)" -eq 15
-          mkdir -p acceptance-logs
+          git diff --name-only HEAD^ HEAD | sort > acceptance-logs/actual-delta-paths.txt
+          printf '%s\n' 'apps/desktop/src/__tests__/buildingCodePlugin240.test.ts' 'apps/desktop/src/__tests__/acousticsOdeonAndGhExport250.test.ts' 'apps/desktop/src/__tests__/crowdPedsim262.test.ts' 'apps/desktop/src/__tests__/urban15MinCity254.test.ts' 'apps/desktop/src/__tests__/adaptiveFacadeRobotics258.test.ts' 'apps/desktop/src/__tests__/structuralKarambaWiring246.test.ts' 'crates/tomo-blueprint/src/catalog/tests/core.rs' | sort > acceptance-logs/expected-delta-paths.txt
+          cmp acceptance-logs/expected-delta-paths.txt acceptance-logs/actual-delta-paths.txt
+          git diff --check HEAD^ HEAD
           git rev-parse HEAD > acceptance-logs/candidate-head.txt
           git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
+          git show -s --format='%H%n%T%n%P%n%an <%ae>%n%cn <%ce>%n%B' HEAD > acceptance-logs/identity.txt
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -73,52 +80,15 @@ jobs:
         working-directory: apps/desktop
         shell: bash
         run: npx tsc --noEmit 2>&1 | tee ../../acceptance-logs/tsc.log
-      - name: Real catalog help, compatibility, and architecture regressions
+      - name: Reproduce all affected actual catalogue and plugin suites
         if: ${{ always() && steps.deps.outcome == 'success' }}
         working-directory: apps/desktop
         shell: bash
-        run: npx vitest run src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/exactCatalogDescriptions.test.ts src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/physicsSolveReports.test.ts src/core/blueprint/nativeMixedSlab.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
+        run: npx vitest run src/__tests__/buildingCodePlugin240.test.ts src/__tests__/acousticsOdeonAndGhExport250.test.ts src/__tests__/crowdPedsim262.test.ts src/__tests__/urban15MinCity254.test.ts src/__tests__/adaptiveFacadeRobotics258.test.ts src/__tests__/structuralKarambaWiring246.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/exactCatalogDescriptions.test.ts src/core/blueprint/nativeMixedSlab.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance-logs/vitest.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: grid-hinge-frontend-logs-49494f98
+          name: grid-catalog-count-frontend-ff17186d
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - name: Cache locked wasm-bindgen CLI
-        id: bindgen
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
-      - name: Install locked wasm-bindgen CLI
-        if: steps.bindgen.outputs.cache-hit != 'true'
-        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
-      - name: Standard web build
-        shell: bash
-        run: npm --prefix apps/desktop run build 2>&1 | tee acceptance-logs/web-build.log
-      - name: Verify bundle
-        working-directory: apps/desktop
-        shell: bash
-        run: node scripts/build-kernel.mjs --verify-dist 2>&1 | tee ../../acceptance-logs/verify-dist.log
-      - name: Record exact provenance and every artifact digest
-        run: |
-          git rev-parse HEAD > candidate-head.txt
-          git rev-parse HEAD^{tree} > candidate-tree.txt
-          (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: grid-hinge-exact-49494f98
-          retention-days: 3
-          include-hidden-files: true
-          if-no-files-found: error
-          path: |
-            apps/desktop/dist
-            apps/desktop/src/api/generated
-            candidate-head.txt
-            candidate-tree.txt
-            candidate-sha256.txt
-            acceptance-logs
