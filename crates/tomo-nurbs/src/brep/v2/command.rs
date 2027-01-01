@@ -525,6 +525,14 @@ pub enum KernelCommandV2 {
         height: f64,
         tan_half_angle: f64,
     },
+    /// Capped paired extrusion of a live, exact closed conic profile.
+    ExtrudeCenteredCurve {
+        id: BodyId,
+        source: EntityIdV2,
+        #[serde(deserialize_with = "super::migrate::strict_stream_v2::point")]
+        direction: Vec3,
+        distance: f64,
+    },
     ExtrudeProfileOptions {
         id:BodyId,
         profile:super::sweep_extrude::PlanarProfile,
@@ -1175,7 +1183,7 @@ impl KernelCommandV2 {
         use KernelCommandV2::*;
         match self {
             ReplaceExact { .. } | EdgeSrf { .. } | EraseInsert { .. } | RemoveFaces { .. } | HealEdge { .. } | MergeAllCoplanarFaces { .. } | DivideCurve { .. } | SectionBodies { .. } | ExtraCurveOp { .. } | ExtraSurfaceOp { .. } | ExtraSubdOp { .. } | ControlEdit { .. } | Point { .. } | PointBatch { .. } | Box { .. } | BoxMm { .. } | BoxBoundsMm { .. } | ExtrudeOrthogonalPrismMm { .. } | Cylinder { .. } | Sphere { .. } | Cone { .. } | Torus { .. } | Tube { .. } | TruncatedCone { .. } | Pyramid { .. } | Ellipsoid { .. } | Paraboloid { .. } | PipeEntity { .. } | Line { .. } | SuperLineSplit { .. } | SuperLineProject { .. } | SuperLineTrace { .. } | SuperLineRing { .. } | SuperLine { .. } | ResizeSuperLine { .. }
-            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. } | ExtrudeProfileToPlane { .. }
+            | Revolve { .. } | Sweep1 { .. } | Sweep2 { .. } | SectionSweep { .. } | RoundedRectangleLoft { .. } | RoundedCornerBandLoft { .. } | ExtrudeCenteredCurve { .. } | ExtrudeProfileOptions { .. } | ExtrudeProfileToBoundary { .. } | ExtrudeProfileToPlane { .. }
             | Polyline { .. } | Rectangle { .. } | Circle { .. } | Arc { .. } | NurbsCurve { .. }
             | PlanarSrf { .. } | ExtrudeProfile { .. } | LoftSections { .. }
             | ImportBrep { .. } | ImportBrepBatch { .. } | ImportStep { .. } | Import3dmDocument { .. } | ImportExchangeDocument { .. } | CurveEdit { .. } | DocumentEdit { .. }

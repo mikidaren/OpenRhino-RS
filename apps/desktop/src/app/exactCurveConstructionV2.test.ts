@@ -2,7 +2,9 @@ import type {ExactCurveExtrudePreviewV2} from "./exactCurveExtrudePreviewV2";
 import {describe,expect,it,vi} from "vitest";
 import {createExactCurveConstructionV2,type ExactCurveConstructionRequestV2} from "./exactCurveConstructionV2";
 import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
+import {captureExactLayerCreationV2,layerCreationDisplayKindV2,layerCreationIdentityV2} from "./exactLayerCreationV2";
 import type {PreparedSurfaceV2} from "./exactSurfacePickToolV2";
+import type {KernelCurveRenderCacheV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {ExactCurvePickV2} from "../viewport/kernelReadDisplay";
 
@@ -11,7 +13,7 @@ const frame={origin:vec(0,0,0),x_axis:vec(1,0,0),y_axis:vec(0,1,0),normal:vec(0,
 const pick={kind:"curve",entityId:"source",documentId:"doc",revision:1} as ExactCurvePickV2;
 const flush=async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve();};
 const immediateReview=()=>({confirm:vi.fn<ExactCurveExtrudePreviewV2["confirm"]>(async()=>({kind:"published"})),show:vi.fn(),retire:vi.fn(async()=>{}),cancel:vi.fn(),invalidate:vi.fn()});
-function fixture(preselected=false,delay?:Promise<PreparedSurfaceV2>,review?:ReturnType<typeof immediateReview>){
+function fixture(preselected=false,delay?:Promise<PreparedSurfaceV2>,review?:ReturnType<typeof immediateReview>,representation:KernelCurveRenderCacheV2["representation"]="line"){
   let mode:InteractiveSessionState|null=null,revision=1;
   const execute=vi.fn(async(_lease?:unknown,_command?:unknown)=>({kind:"published"}));
   const extrudePreview=review??immediateReview();
@@ -22,7 +24,7 @@ function fixture(preselected=false,delay?:Promise<PreparedSurfaceV2>,review?:Ret
   const report=vi.fn();
   const tool=createExactCurveConstructionV2({
     current:()=>({documentId:"doc",revision}),selected:()=>preselected?pick:undefined,
-    resolve:p=>p===pick?{entityId:"source",representation:"line",placement:frame,positions:[[3,5,0],[7,5,0]]}:undefined,
+    resolve:p=>p===pick?{entityId:"source",representation,placement:frame,positions:[[3,5,0],[7,5,0]]}:undefined,
     session:()=>mode,setSession:next=>{mode=next;},prepare,execute,extrudePreview,
     mintId:()=>"output",report,
   });
@@ -274,6 +276,59 @@ describe("live exact curve construction",()=>{
     expect(f.prepare).toHaveBeenCalledTimes(2);
     expect(f.extrudePreview.show).not.toHaveBeenCalled();expect(f.extrudePreview.confirm).not.toHaveBeenCalled();
     expect(creation.wrap).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+  });
+  const centered={type:"extrude_centered_curve",id:"output",source:"source",direction:frame.normal,distance:-2};
+  it.each([false,true])("keeps paired rational source and signed request for the exact preview (authored=%s)",async(authored)=>{
+    const f=fixture(true,undefined,undefined,"nurbs_polyline");
+    const lease={documentId:"doc",revision:1};
+    const layer="00000000-0000-0000-0000-000000000105",objectId="00000000-0000-0000-0000-000000000106";
+    const view:KernelReadProjectionV2={...lease,caches:[],curveCaches:[],unavailable:[],undoDepth:1,redoDepth:0,
+      documentGraph:{status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],objects:[],instances:[],groups:[],
+        materials:[],definitions:[],definitionViews:[],layers:[{id:layer,name:"Ellipse Study",parent:null,material:null,
+          visible:true,locked:false,expanded:true,color:[135,185,210,0],plot_color:[0,0,0,0],plot_weight_mm:0}]}};
+    const state={session:{},owner:{},lease,view,workspaceRevision:10,layerName:"Ellipse Study",layerVersion:0,selectionVersion:1,defaultWritable:false};
+    const creation=captureExactLayerCreationV2(()=>state,()=>objectId);
+    if(creation.kind!=="ready")throw Error(creation.reason);
+    const command=(distance:number)=>{
+      const geometry={...centered,distance};
+      return authored?{type:"document_edit",edit:{kind:"create_on_layer",edit:{layer,object_id:objectId,geometry}}}:geometry;
+    };
+    f.prepare.mockImplementation(async(_lease,request)=>({kind:"prepared",command:{...centered,distance:"distance" in request?request.distance:-2}}));
+    f.tool.start("ExtrudeCrv","BothSides=Yes","m",frame,undefined,authored?creation:undefined);
+    f.mode()!.exactCurveConstruction!.text("Solid=Yes");
+    const capture=f.mode()!.exactCurveConstruction!;
+    for(const [index,distance] of [1.5,-2].entries()){
+      capture.hover!([3,5,distance]);
+      await vi.waitFor(()=>expect(f.extrudePreview.show).toHaveBeenCalledTimes(index+1));
+      expect(f.extrudePreview.show).toHaveBeenLastCalledWith(expect.objectContaining({lease,id:"output",command:command(distance)}));
+    }
+    if(authored){
+      const identity=layerCreationIdentityV2(command(-2))!;
+      expect(identity).toEqual({layer,objectId,entityId:"output",kind:"extrude_centered_curve"});
+      expect(layerCreationDisplayKindV2(identity.kind)).toBe("body");
+      expect(creation.wrap({type:"import_brep",archive:"{}"},lease).kind).toBe("rejected");
+    }
+    expect(f.execute).not.toHaveBeenCalled();
+    capture.text("-2m");
+    await vi.waitFor(()=>expect(f.execute).toHaveBeenCalledOnce());
+    expect(f.execute).toHaveBeenCalledWith(lease,command(-2));
+  });
+  it.each([
+    {command:{...centered,id:"other"},bothSides:true,solid:true},
+    {command:{...centered,source:"other"},bothSides:true,solid:true},
+    {command:{...centered,direction:vec(0,1,0)},bothSides:true,solid:true},
+    {command:{...centered,distance:2},bothSides:true,solid:true},
+    {command:centered,bothSides:true,solid:false},
+    {command:centered,bothSides:false,solid:true},
+  ])("does not stage an unrelated or mismatched centered command",async({command,bothSides,solid})=>{
+    const f=fixture(true);
+    f.prepare.mockResolvedValue({kind:"prepared",command});
+    f.tool.start("ExtrudeCrv",`BothSides=${bothSides?"Yes":"No"}`,"m",frame);
+    f.mode()!.exactCurveConstruction!.text(`Solid=${solid?"Yes":"No"}`);
+    f.mode()!.exactCurveConstruction!.text("-2m");
+    await vi.waitFor(()=>expect(f.report).toHaveBeenCalledWith("error",expect.stringContaining("invalidSurfacePreparation")));
+    expect(f.extrudePreview.confirm).not.toHaveBeenCalled();
+    expect(f.execute).not.toHaveBeenCalled();
   });
   it.each([true,false])("accepts the proper authored paired descriptor (solid=%s)",async(solid)=>{
     const f=fixture(true);

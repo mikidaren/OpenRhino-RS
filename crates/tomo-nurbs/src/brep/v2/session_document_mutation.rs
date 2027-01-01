@@ -161,6 +161,13 @@ pub enum AuthoredPrimitiveV2 {
         #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
         displacement: Vec3,
     },
+    ExtrudeCenteredCurve {
+        id: BodyId,
+        source: EntityIdV2,
+        #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
+        direction: Vec3,
+        distance: f64,
+    },
     ExtrudeProfileOptions {
         id: BodyId,
         #[serde(deserialize_with = "named_profile")]
@@ -391,6 +398,8 @@ impl AuthoredPrimitiveV2 {
                 profile,
                 displacement,
             } => return session.body_insert(profile.extrude(id, displacement)?),
+            Self::ExtrudeCenteredCurve { id, source, direction, distance } =>
+                return session.prepare_centered_curve_body(id, source, direction, distance),
             Self::ExtrudeProfileOptions {
                 id,
                 profile,

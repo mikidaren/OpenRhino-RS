@@ -120,6 +120,25 @@ impl KernelSessionV2 {
         }
         geometry.prepare(self)
     }
+    pub(super) fn prepare_centered_curve_body(
+        &self, id: BodyId, source: EntityIdV2, direction: Vec3, distance: f64,
+    ) -> Result<Option<EntityEdit>> {
+        let entity = self.entity(&source).ok_or_else(|| KernelSessionErrorV2::MissingEntity(source))?;
+        let profile = match entity {
+            KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }
+                if curve.closed && curve.degree == 2 => curve.clone(),
+            KernelEntityV2::Curve { curve: Curve3D::Ellipse { frame, radius_x, radius_y }, .. } =>
+                crate::nurbs_ellipse(*frame, *radius_x, *radius_y).map_err(BrepV2Error::from)?,
+            _ => return Err(BrepV2Error::InvalidParameter {
+                field: "profile",
+                reason: "paired curved extrusion requires an exact closed quadratic profile".into(),
+            }.into()),
+        };
+        self.body_insert(super::super::edit::create_centered_curve_prism(
+            id, profile, direction, distance, GEOMETRY_TOLERANCE,
+        )?)
+    }
+
     pub(super) fn prepare(&self, command: KernelCommandV2) -> Result<Option<EntityEdit>> {
         use KernelCommandV2::*;
         if let PushPull {target,signed_distance} | PushPullWithMode {target,signed_distance,mode:super::super::command::KernelPushPullModeV2::Extrude} = &command {
@@ -161,6 +180,10 @@ impl KernelSessionV2 {
             }
             PointBatch { points } => self.prepare_entity_batch(points.into_iter().map(|row|
                 KernelEntityV2::Point { id: row.id, point: row.point })).map(Some),
+            ExtrudeCenteredCurve { id, source, direction, distance } =>
+                self.prepare_unbound_profile(session_document::AuthoredPrimitiveV2::ExtrudeCenteredCurve {
+                    id, source, direction, distance,
+                }),
             ExtrudeProfileOptions{id,profile,direction,distance,both_sides}=>{
                 let body=super::super::extrude_options::extrude_direction(id,&profile,direction,distance,both_sides,GEOMETRY_TOLERANCE)?;
                 self.insert(KernelEntityV2::Body{body})
