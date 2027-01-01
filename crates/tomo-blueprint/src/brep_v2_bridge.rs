@@ -1668,6 +1668,7 @@ pub struct ExactPreviewBatch {
     pub visuals: Vec<ExactPreviewVisual>,
     pub diagnostics: Vec<ExactPinDiagnostic>,
     pub groups: Vec<ExactPreviewGroup>,
+    pub physics_reports: Vec<super::physics_report::PhysicsSolverReport>,
 }
 
 /// The ordered members of one original output pin, and optional tree ranges.
@@ -1733,6 +1734,12 @@ pub fn evaluate_exact_preview_batch(
     let mut groups = Vec::new();
     let mut used_members = HashSet::new();
     let mut alias_owners: HashMap<(String,String),BodyId> = HashMap::new();
+    // Preserve only identical reports for a reached solver across separate
+    // output demands. A conflicting receipt is suppressed, not substituted
+    // with a guess and not allowed to invalidate the geometry itself.
+    let mut physics_reports = std::collections::BTreeMap::<
+        String, Option<super::physics_report::PhysicsSolverReport>,
+    >::new();
     for pin in outputs {
         if let Some(owner)=alias_owners.get(&(pin.node.clone(),pin.port.clone())){
             groups.push(ExactPreviewGroup{body:pin.body.clone(),members:vec![],branches:None,aliases:vec![],alias_of:Some(owner.clone())});
@@ -1749,6 +1756,7 @@ pub fn evaluate_exact_preview_batch(
         r.engine.cache.clear();
         r.numeric_ready.clear();
         let remaining = MAX_EXACT_BLUEPRINT_BODIES - bodies.len();
+        let diagnostics_since = r.engine.diagnostics.len();
         let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
             if let Some(visual) = visual {
                 visuals.push(visual);
@@ -1780,6 +1788,13 @@ pub fn evaluate_exact_preview_batch(
                 message: e.to_string(),
             }),
         }
+        for report in r.engine.physics_solver_reports(diagnostics_since) {
+            physics_reports.entry(report.node.clone()).and_modify(|previous| {
+                if previous.as_ref() != Some(&report) {
+                    *previous = None;
+                }
+            }).or_insert(Some(report));
+        }
         r.geometry_path.clear();
         r.visiting.clear();
         r.operands.clear();
@@ -1789,7 +1804,10 @@ pub fn evaluate_exact_preview_batch(
         r.engine.cache.clear();
         r.numeric_ready.clear();
     }
-    Ok(ExactPreviewBatch { bodies, visuals, diagnostics, groups })
+    Ok(ExactPreviewBatch {
+        bodies, visuals, diagnostics, groups,
+        physics_reports: physics_reports.into_values().flatten().collect(),
+    })
 }
 
 /// One document-assigned leaf of a selected output pin. Scalar ports omit item.

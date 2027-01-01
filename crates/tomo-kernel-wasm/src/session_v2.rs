@@ -1109,6 +1109,9 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
             views.push(row);
         }
         let mut reply = json!({"ok":true,"views":views});
+        if !batch.physics_reports.is_empty() {
+            reply["physicsReports"] = json!(batch.physics_reports);
+        }
         if !batch.groups.is_empty() {
             reply["groups"] = json!(batch.groups);
         }
