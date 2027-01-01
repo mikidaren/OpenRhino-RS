@@ -33,3 +33,34 @@ it("interleaves annotations with native undo and redo without replacing the nati
   expect(store.redo(capture,restore)).toBe(true);expect(annotations[0].id).toBe("replacement");
   publish(read(8,2,0));expect(store.canRedoNativeHistoryV2()).toBe(true);
 });
+
+
+it("uses one native-depth host journal for a light, annotation, light move and deletion",()=>{
+  type State={lights:import("../core/sceneLightModel").SceneLight[];annotations:DraftingAnnotation[]};
+  const store=new DocumentStore<State>(),binding=store.bindKernelReadProjectionV2("lights")!;
+  let state:State={lights:[],annotations:[]};
+  const capture=()=>structuredClone(state),restore=(next:State,scope:string)=>{expect(scope).toBe("annotations");state=next;};
+  const read=(revision:number,undoDepth:number,redoDepth:number):KernelReadProjectionV2=>({documentId:"lights",revision,undoDepth,redoDepth,caches:[],unavailable:[]});
+  const publish=(revision:number,depth:number,redo:number,direction?:"undo"|"redo")=>{
+    const previous=store.getKernelReadProjectionV2();const clear=previous&&direction?store.expectNativeHistoryTravelV2(direction,previous):undefined;
+    const view=read(revision,depth,redo);expect(binding.holdAuthoring()).toBe(true);expect(binding.accept(view,view)).toBe(true);binding.releaseAuthoring();clear?.();
+  };
+  const light:State["lights"][number]={id:"lamp",name:"Lamp",kind:"PointLight",position:[0,0,3],target:[0,0,0],color:"#ffffff",intensity:1,distance:0,angleDeg:45,enabled:true,castShadow:false};
+  const patch=(lights:State["lights"])=>store.commit({sceneLights:lights},capture,()=>{state={...state,lights};});
+  expect(binding.accept(read(0,0,0),read(0,0,0))).toBe(true);
+  publish(1,1,0);expect(patch([light])).toBe(true);
+  const dot:DraftingAnnotation={kind:"dot",id:"dot",position:{x:1,y:1,z:0},radius:.2,text:"one"};
+  expect(store.commit({annotations:[dot]},capture,()=>{state={...state,annotations:[dot]};})).toBe(true);
+  publish(2,2,0);const moved={...light,position:[1,0,3] as [number,number,number]};
+  expect(patch([moved])).toBe(true);expect(patch([])).toBe(true);
+  const native=store.getKernelReadProjectionV2();
+  expect(store.undo(capture,restore)).toBe(true);expect(state.lights).toEqual([moved]);
+  expect(store.undo(capture,restore)).toBe(true);expect(state.lights).toEqual([light]);expect(store.getKernelReadProjectionV2()).toBe(native);
+  expect(store.undo(capture,restore)).toBe(false);
+  publish(3,1,1,"undo");expect(store.undo(capture,restore)).toBe(true);expect(state.annotations).toEqual([]);expect(state.lights).toEqual([light]);
+  expect(store.undo(capture,restore)).toBe(true);expect(state.lights).toEqual([]);
+  expect(store.redo(capture,restore)).toBe(true);expect(state.lights).toEqual([light]);
+  expect(store.redo(capture,restore)).toBe(true);expect(state.annotations).toEqual([dot]);
+  publish(4,2,0,"redo");expect(store.redo(capture,restore)).toBe(true);expect(state.lights).toEqual([moved]);expect(store.redo(capture,restore)).toBe(true);expect(state.lights).toEqual([]);
+  expect(binding.holdAuthoring()).toBe(true);expect(patch([light])).toBe(false);binding.releaseAuthoring();
+});

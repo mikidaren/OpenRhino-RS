@@ -1,4 +1,4 @@
-/** Annotation metadata is the existing host document authority, not a second
+/** Annotation and scene-light metadata is the existing host document authority, not a second
  * geometry journal. Its positions in the timeline are the committed native
  * undo cursor. A native read never installs a host geometry snapshot. */
 export type NativeAnnotationAnchor=Readonly<{owner:object;documentId:string;revision:number;undoDepth:number;redoDepth:number}>;

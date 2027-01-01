@@ -93,7 +93,7 @@ export interface WorkflowR69Ctx {
   setClippingEnabled?: (enabled: boolean, patch?: { axis?: "x" | "y" | "z"; position?: number; flip?: boolean }) => void;
   setTurntable?: (on: boolean) => void;
   setPointsOn?: (on: boolean) => void;
-  setSceneLights?: (lights: SceneLight[]) => void;
+  setSceneLights?: (lights: SceneLight[]) => boolean|void;
   setSelectedLightId?: (id: string | null) => void;
   setUvMappings?: (mappings: Record<string, UvMappingMode>) => void;
   setMappingWidgetVisible?: (visible: boolean) => void;
@@ -371,7 +371,7 @@ interface NormCtx {
   setClippingEnabled(enabled: boolean, patch?: { axis?: "x" | "y" | "z"; position?: number; flip?: boolean }): void;
   setTurntable(on: boolean): void;
   setPointsOn(on: boolean): void;
-  setSceneLights(lights: SceneLight[]): void;
+  setSceneLights(lights: SceneLight[]): boolean|void;
   setSelectedLightId(id: string | null): void;
   setUvMappings(mappings: Record<string, UvMappingMode>): void;
   setMappingWidgetVisible(visible: boolean): void;
@@ -588,7 +588,7 @@ function normalizeCtx(ctx: WorkflowR69Ctx, rawArgs: string): NormCtx {
     },
     setSceneLights(lights) {
       const fn = pickFn(["setSceneLights"]);
-      if (fn) fn(lights as never);
+      return fn?.(lights as never) as boolean|void;
     },
     setSelectedLightId(id) {
       const fn = pickFn(["setSelectedLightId"]);
@@ -2679,7 +2679,7 @@ export function executeWorkflowCommandR69(cmdLower: string, rawArgs: string, ctx
             }
           : l,
       );
-      c.setSceneLights(next);
+      if(c.setSceneLights(next)===false)return done(c,"info","Light update refused; nothing changed.");
       c.setSelectedLightId(light.id);
       return done(c, "result", `EditLightByHighlight: “${light.name}” intensity ${fmt(light.intensity)} → ${fmt(Math.max(0, light.intensity + amount))}, aimed at the cursor ${fmtPt(c.cursor)} (highlight point).`);
     }
@@ -2701,7 +2701,7 @@ export function executeWorkflowCommandR69(cmdLower: string, rawArgs: string, ctx
         light.position[2],
       ];
       const next = lights.map((l, i) => (i === idx ? { ...l, position: rotated, target: [...target] as [number, number, number] } : l));
-      c.setSceneLights(next);
+      if(c.setSceneLights(next)===false)return done(c,"info","Light update refused; nothing changed.");
       c.setSelectedLightId(light.id);
       return done(c, "result", `EditLightByLooking: “${light.name}” orbited ${fmt(angleDeg)}° around the cursor ${fmtPt(target)} and re-aimed at it.`);
     }

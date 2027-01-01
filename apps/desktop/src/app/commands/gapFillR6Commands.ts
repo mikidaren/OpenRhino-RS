@@ -460,14 +460,8 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
         setTurntable(on);
       },
       setPointsOn: (on) => setPointsOn(on),
-      setSceneLights: (lights) => {
-        sceneLightsRef.current = lights;
-        setSceneLights(lights);
-      },
-      setSelectedLightId: (id) => {
-        selectedLightIdRef.current = id;
-        setSelectedLightId(id);
-      },
+      setSceneLights: (lights) => setSceneLights(lights),
+      setSelectedLightId: (id) => setSelectedLightId(id),
       setUvMappings: (mappings) => {
         uvMappingsRef.current = mappings;
         setUvMappings(mappings);
@@ -673,14 +667,8 @@ export async function executeGapFillR6Command(ctx: GapFillR6CommandContext, name
         setTurntable(on);
       },
       setPointsOn: (on) => setPointsOn(on),
-      setSceneLights: (lights) => {
-        sceneLightsRef.current = lights;
-        setSceneLights(lights);
-      },
-      setSelectedLightId: (id) => {
-        selectedLightIdRef.current = id;
-        setSelectedLightId(id);
-      },
+      setSceneLights: (lights) => setSceneLights(lights),
+      setSelectedLightId: (id) => setSelectedLightId(id),
       setCplane: (cp) => {
         cplaneRef.current = cp;
         setCplane(cp);
