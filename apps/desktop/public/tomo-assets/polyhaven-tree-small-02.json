@@ -1,0 +1,176 @@
+{
+  "source": "https://polyhaven.com/a/tree_small_02",
+  "author": "Rico Cilliers",
+  "license": "CC0-1.0",
+  "source_lod": "tree_small_02_LOD1",
+  "source_counts": {
+    "vertices": 626249,
+    "polygons": 376155
+  },
+  "display_lod": "street",
+  "collapse_ratio": 0.06,
+  "result_vertices": 212056,
+  "result_tris": 29703,
+  "material_tris": {
+    "0": 1086,
+    "1": 27772,
+    "2": 845
+  },
+  "source_bbox": [
+    [
+      -1.310724139213562,
+      -2.9096455574035645,
+      -0.024194231256842613
+    ],
+    [
+      1.610710859298706,
+      1.3830231428146362,
+      4.5398430824279785
+    ]
+  ],
+  "root_contact_source": [
+    0.00022120666108094156,
+    0.0022033245768398046,
+    -0.024194231256842613
+  ],
+  "mapping": "authored UVs, branch UV_map_01 scale, packed photo leaf diffuse + alpha, roughness and normal. Native CAD unaffected.",
+  "file": "polyhaven-tree-small-02.glb",
+  "bytes": 4634188,
+  "sha256": "d40a3ee4616596c7ab09a9f2f9f1889f48f73491228bff12a45b10fbb79418e9",
+  "gltf_vertices": 77827,
+  "gltf_tris": 29703,
+  "texture_resolution": 512,
+  "alpha_mode": "MASK",
+  "alpha_cutoff": 0.5,
+  "texture_encoding": "embedded PNG leaf RGBA and JPEG 92 normals/color/roughness",
+  "geometry_accessors_unchanged": true,
+  "tomo_z_up_bounds": [
+    [
+      -1.2948614358901978,
+      -2.884777784347534,
+      -0.025457728654146194
+    ],
+    [
+      1.5875914096832275,
+      1.3583993911743164,
+      4.525852203369141
+    ]
+  ],
+  "mount_base_m": [
+    -0.14614378023543395,
+    0.7653925211634487,
+    0.0012634973973035812
+  ],
+  "license_url": "https://polyhaven.com/license",
+  "cc0_legalcode": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "official_source_files": {
+    "tree_small_02_1k.blend": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/blend/1k/tree_small_02/tree_small_02_1k.blend",
+      "md5": "d602d9e4df77457454ac427fd37d0b53",
+      "size": 63805841,
+      "include": {
+        "textures/tree_small_02_branch_diff_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_diff_1k.png",
+          "md5": "2da9ea379228636c4fda2fde9a11d760",
+          "size": 1277270
+        },
+        "textures/tree_small_02_branch_nor_gl_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_nor_gl_1k.png",
+          "md5": "4b6ae81428061986d42f205d03ec1989",
+          "size": 5754879
+        },
+        "textures/tree_small_02_branch_rough_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_rough_1k.png",
+          "md5": "6189ac57979c248f9eb362ca04c5619e",
+          "size": 421614
+        },
+        "textures/tree_small_02_diff_1k.jpg": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/tree_small_02/tree_small_02_diff_1k.jpg",
+          "md5": "a7287a3f4e7f0d4577cb949b245f5b14",
+          "size": 863246
+        },
+        "textures/tree_small_02_leaves_alpha_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_alpha_1k.png",
+          "md5": "63199ba87a9e8928424bd8c3b8017bd0",
+          "size": 264711
+        },
+        "textures/tree_small_02_leaves_diff_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_diff_1k.png",
+          "md5": "2c667193084725e8553062ddbdc73c7d",
+          "size": 2338424
+        },
+        "textures/tree_small_02_leaves_nor_gl_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_nor_gl_1k.png",
+          "md5": "e81c5d7e7fc09af321e8c5ac5b4948f2",
+          "size": 4903387
+        },
+        "textures/tree_small_02_leaves_rough_1k.png": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_rough_1k.png",
+          "md5": "49c08fb74ed781e9632b543b8e19c8cb",
+          "size": 1043665
+        },
+        "textures/tree_small_02_nor_gl_1k.exr": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/tree_small_02/tree_small_02_nor_gl_1k.exr",
+          "md5": "eccf7df1617a8d6d841dff98bf58dc3a",
+          "size": 2462999
+        },
+        "textures/tree_small_02_rough_1k.exr": {
+          "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/tree_small_02/tree_small_02_rough_1k.exr",
+          "md5": "af3b33e4b262b8ac40a94ee5d93ce13e",
+          "size": 978557
+        }
+      }
+    },
+    "textures/tree_small_02_branch_diff_1k.png": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_diff_1k.png",
+      "md5": "2da9ea379228636c4fda2fde9a11d760",
+      "size": 1277270
+    },
+    "textures/tree_small_02_branch_nor_gl_1k.png": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_nor_gl_1k.png",
+      "md5": "4b6ae81428061986d42f205d03ec1989",
+      "size": 5754879
+    },
+    "textures/tree_small_02_branch_rough_1k.png": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_branch_rough_1k.png",
+      "md5": "6189ac57979c248f9eb362ca04c5619e",
+      "size": 421614
+    },
+    "textures/tree_small_02_diff_1k.jpg": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/tree_small_02/tree_small_02_diff_1k.jpg",
+      "md5": "a7287a3f4e7f0d4577cb949b245f5b14",
+      "size": 863246
+    },
+    "textures/tree_small_02_leaves_alpha_1k.png": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_alpha_1k.png",
+      "md5": "63199ba87a9e8928424bd8c3b8017bd0",
+      "size": 264711
+    },
+    "textures/tree_small_02_leaves_diff_1k.png": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_diff_1k.png",
+      "md5": "2c667193084725e8553062ddbdc73c7d",
+      "size": 2338424
+    },
+    "textures/tree_small_02_leaves_nor_gl_1k.png": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_nor_gl_1k.png",
+      "md5": "e81c5d7e7fc09af321e8c5ac5b4948f2",
+      "size": 4903387
+    },
+    "textures/tree_small_02_leaves_rough_1k.png": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/tree_small_02/tree_small_02_leaves_rough_1k.png",
+      "md5": "49c08fb74ed781e9632b543b8e19c8cb",
+      "size": 1043665
+    },
+    "textures/tree_small_02_nor_gl_1k.exr": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/tree_small_02/tree_small_02_nor_gl_1k.exr",
+      "md5": "eccf7df1617a8d6d841dff98bf58dc3a",
+      "size": 2462999
+    },
+    "textures/tree_small_02_rough_1k.exr": {
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/exr/1k/tree_small_02/tree_small_02_rough_1k.exr",
+      "md5": "af3b33e4b262b8ac40a94ee5d93ce13e",
+      "size": 978557
+    }
+  },
+  "conversion": "Blender 4.3.2 authored LOD1 collapse display geometry to 0.06, preserve branch UV mapping and actual source leaf diffuse + alpha into standard glTF RGBA MASK, embedded 512 px PNG/JPEG texture maps, no external resources. Scope: decorative display asset only; not authoritative CAD geometry or verified on-site species."
+}

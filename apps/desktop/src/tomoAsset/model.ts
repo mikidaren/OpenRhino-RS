@@ -1,4 +1,5 @@
 import { indexZones, applyFinishes, type Zone } from "./finishes";
+import { authoredTreeRoot } from "./builtinTrees";
 import * as T from "three";
 import type { Instance, Mount, Point } from "./archive";
 export type Model = {
@@ -104,7 +105,7 @@ export async function decode(bytes: ArrayBuffer): Promise<Model> {
     stepParts: scene.children[0]?.userData.sourceFormat === "STEP" ? meshes.length : undefined,
   };
 }
-export const defaultMount = (): Mount => ({ turn: 0, base: [0, 0, 0], size: 1 });
+export const defaultMount = (id?: string): Mount => ({ turn: 0, base: authoredTreeRoot(id), size: 1 });
 export function display(model: Model, i: Instance, unit: number, full = false) {
   const obj = new T.Group(),
     shape = (full ? model.root : model.proxy).clone();

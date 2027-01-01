@@ -4,3 +4,5 @@ Walker, Linden, Hedge, Tour and Loft are original low-poly TOMO Asset models.
 Created from geometric primitives for this library, in metres, without external
 meshes or textures. Dedicated to the public domain under CC0 1.0 Universal.
 https://creativecommons.org/publicdomain/zero/1.0/
+
+Tree Small 02 (street display LOD) — Rico Cilliers, Poly Haven. Original model and texture maps: https://polyhaven.com/a/tree_small_02 ; CC0 1.0 Universal, https://polyhaven.com/license and https://creativecommons.org/publicdomain/zero/1.0/ . Converted to embedded GLB 2.0 for the TOMO Asset shelf with original UVs and alpha mask. Source file hashes, conversion details and root mounting: polyhaven-tree-small-02.json.
