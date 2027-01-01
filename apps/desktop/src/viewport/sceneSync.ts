@@ -49,9 +49,8 @@ export function publishLargeBlueprintPreview(ctx:ViewportSceneSyncContext):()=>v
   registerCurvePickIndex([],ctx.pickCurvesRef);
   ctx.idleMeshIds.current=undefined;ctx.denseOrbit.current=null;ctx.previewOrbit.current=null;ctx.sunOrbitModel.current=false;
   ctx.updateMeshSelection.current=()=>{};ctx.updateCurveSelection.current=()=>{};
-  ctx.snapCandidatesRef.current=[];ctx.snapSegmentsRef.current=[];
   const hidden=new Set<string>(ctx.hiddenMeshIds),locked=new Set<string>(ctx.lockedMeshIds),dimmed=new Set<string>(ctx.dimmedMeshIds);
-  return stageBlueprintPreview({meshes:ctx.result.meshes,hidden,prepareSnaps:ctx.blueprintOsnap,removed,failed:ctx.previewFailed,
+  return stageBlueprintPreview({meshes:ctx.result.meshes,hidden,prepareSnaps:false,removed,failed:ctx.previewFailed,
     build:(root,mesh,meshIndex)=>buildSceneMesh({model:root,mesh,meshIndex,
       exactOrigin:ctx.exactOrigins?.get(mesh.id),standalone:false,displayMode:ctx.displayMode,
       isLocked:locked.has(mesh.id),isSelected:false,dimmed:dimmed.has(mesh.id),
@@ -59,7 +58,7 @@ export function publishLargeBlueprintPreview(ctx:ViewportSceneSyncContext):()=>v
       uvMapping:ctx.uvMappings?.[mesh.id],mappingWidgetVisible:ctx.mappingWidgetVisible}),
     publish:stage=>{
       if(ctx.modelRef.current!==model){for(const child of stage.root.detachRootsFrom(0))disposeObject(child);return;}
-      syncModelGeometry(ctx,stage);ctx.snapCandidatesRef.current=stage.points;ctx.snapSegmentsRef.current=[];
+      syncModelGeometry(ctx,stage);
       ctx.previewPublished();
     },
   });
