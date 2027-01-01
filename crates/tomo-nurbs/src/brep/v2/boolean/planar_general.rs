@@ -1590,7 +1590,7 @@ pub(in crate::brep::v2) fn try_boolean(
                 return None;
             }
         }
-        crate::brep::v2::tessellate::tessellate(&candidate, display_tol).ok()?;
+        crate::brep::v2::tessellate::tessellate_for_boolean_certificate(&candidate, display_tol).ok()?;
         Some(candidate)
     };
 

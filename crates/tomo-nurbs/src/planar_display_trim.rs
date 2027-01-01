@@ -143,6 +143,53 @@ pub(crate) fn bridge_hole(outer: &[[f64; 2]], hole: &[[f64; 2]]) -> Option<(usiz
     Some((best, hole_index))
 }
 
+/// Keep the existing geometric bridge choice, but identify its occurrence in
+/// the weakly-simple display polygon. A previous zero-width bridge visits its
+/// endpoints twice. Those visits have different incident edges and interior
+/// wedges; a later hole cannot splice into the exterior wedge just because
+/// its coordinates match the right endpoint.
+///
+/// Only redirect an exterior occurrence to a unique, strictly interior visit
+/// of the exact same vertex. Leave single vertices, ambiguous/boundary cases
+/// and all already admissible choices unchanged. The caller still runs the
+/// complete triangulation, directed trim and packed-coordinate certificates.
+/// The shared construction/Boolean bridge path above is deliberately untouched.
+pub(crate) fn bridge_hole_for_display(
+    outer: &[[f64; 2]],
+    hole: &[[f64; 2]],
+) -> Option<(usize, usize)> {
+    let (original, h) = bridge_hole(outer, hole)?;
+    let vertex = outer[original];
+    let target = hole[h];
+    if !outer.iter().enumerate().any(|(i, p)| i != original && *p == vertex) {
+        return Some((original, h));
+    }
+    // The polygon is CCW with clockwise holes spliced in. At a convex visit
+    // both incident left half-planes must contain the ray; at a reflex visit
+    // either is sufficient. Closed tests preserve a historical choice on
+    // the boundary; the replacement must instead be strictly interior.
+    let wedge = |i: usize, strict: bool| {
+        let prev = outer[(i + outer.len() - 1) % outer.len()];
+        let next = outer[(i + 1) % outer.len()];
+        let incoming = uv_cross(prev, vertex, target);
+        let outgoing = uv_cross(vertex, next, target);
+        let turn = uv_cross(prev, vertex, next);
+        let inside = |side: f64| if strict { side > 0.0 } else { side >= 0.0 };
+        if turn < 0.0 { inside(incoming) || inside(outgoing) }
+        else { inside(incoming) && inside(outgoing) }
+    };
+    if wedge(original, false) {
+        return Some((original, h));
+    }
+    let mut alternatives = outer.iter().enumerate().filter_map(|(i, p)| {
+        (i != original && *p == vertex && wedge(i, true)).then_some(i)
+    });
+    let selected = match (alternatives.next(), alternatives.next()) {
+        (Some(i), None) => i,
+        _ => original,
+    };
+    Some((selected, h))
+}
 /// Splices `hole` into `outer` through a zero-width bridge.
 pub(crate) fn merge_hole(
     outer: &mut Vec<[f64; 2]>,

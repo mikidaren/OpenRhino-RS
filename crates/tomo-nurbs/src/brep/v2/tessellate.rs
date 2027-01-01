@@ -210,6 +210,18 @@ pub fn rounded_loft_display_bounds(body:&BrepBodyV2,tol:f64)->Result<Option<[usi
 #[path = "oblique_collar/display.rs"]
 mod oblique_collar_display;
 pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
+    tessellate_impl(body, tol, true)
+}
+
+/// The planar Boolean solver historically admits or rejects generated exact
+/// B-Rep candidates using the original display certificate. Its candidate
+/// ordering depends on those rejections. Preserve that admission behavior;
+/// alternate presentation triangulation must not choose solver topology.
+pub(super) fn tessellate_for_boolean_certificate(body: &BrepBodyV2, tol: f64) -> Result<(), BrepV2Error> {
+    tessellate_impl(body, tol, false).map(|_| ())
+}
+
+fn tessellate_impl(body: &BrepBodyV2, tol: f64, display_recovery: bool) -> Result<BodyDisplay, BrepV2Error> {
     check_tol(tol)?;
     if super::native_subd::candidate(body) { return super::native_subd::display(body,tol); }
 
@@ -258,7 +270,7 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
     if super::spline_trim::candidate(body) || super::surface_trim::candidate(body) {
         return trimmed_patch_display(body, tol);
     }
-    if super::circular_grid::Grid::read(body).is_some(){return planar_display(body,tol)}
+    if super::circular_grid::Grid::read(body).is_some(){return planar_display(body,tol,display_recovery)}
     if super::extra_primitives::candidate(body) {
         super::extra_primitives::certificate(body)?;
         return super::extra_primitives::display(body, tol);
@@ -350,7 +362,7 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
                 .iter()
                 .all(|f| matches!(f.surface, Surface3D::Plane { .. }))
             {
-                return planar_display(body, tol);
+                return planar_display(body, tol, display_recovery);
             }
             let f = body
                 .faces
@@ -367,11 +379,11 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
                 Surface3D::NurbsSurface { .. } if is_polar_sector(body) => {
                     return polar_display_core(body, f, tol).map(|(display, _)| display)
                 }
-                Surface3D::NurbsSurface { .. } => return planar_display(body, tol),
+                Surface3D::NurbsSurface { .. } => return planar_display(body, tol, display_recovery),
                 Surface3D::Cylinder { frame, radius } => {
                     return axial_display(body, f, frame, radius, false, tol)
                 }
-                Surface3D::ExtrudedSurface { .. } => return planar_display(body, tol),
+                Surface3D::ExtrudedSurface { .. } => return planar_display(body, tol, display_recovery),
                 Surface3D::Cone {
                     apex_frame,
                     semi_angle,
@@ -737,8 +749,21 @@ fn axial_display(
     finish(b, mesh, ids, tol)
 }
 
-fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> {
-    use crate::planar_display_trim::{bridge_hole, ear_clip_impl, ear_clip_ranked, merge_hole, uv_cross};
+fn planar_display(b: &BrepBodyV2, tol: f64, display_recovery: bool) -> Result<BodyDisplay, BrepV2Error> {
+    let original = planar_display_impl(b, tol, false);
+    // A repeated bridge occurrence arises when a previous inner ring is
+    // merged. Preserve the complete, already-certified historical display
+    // (including triangle order and picks) wherever it succeeds. The retry
+    // builds an independent mesh and runs the same complete certificate.
+    if display_recovery && original.is_err() && b.faces.iter().any(|f| f.inner_loops.len() > 1) {
+        planar_display_impl(b, tol, true).or(original)
+    } else {
+        original
+    }
+}
+
+fn planar_display_impl(b: &BrepBodyV2, tol: f64, recover_bridge: bool) -> Result<BodyDisplay, BrepV2Error> {
+    use crate::planar_display_trim::{bridge_hole, bridge_hole_for_display, ear_clip_impl, ear_clip_ranked, merge_hole, uv_cross};
     let mut mesh = display_mesh(&b.id);
     let mut ids = vec![];
     for f in &b.faces {
@@ -819,8 +844,8 @@ fn planar_display(b: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Error> 
         let right = |r: &Vec<[f64; 2]>| r.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
         order.sort_by(|a, b| right(b).total_cmp(&right(a)));
         for r in order {
-            let (a, c) =
-                bridge_hole(&polygon, r).ok_or_else(|| deg("no safe planar hole bridge"))?;
+            let bridge = if recover_bridge { bridge_hole_for_display(&polygon, r) } else { bridge_hole(&polygon, r) };
+            let (a, c) = bridge.ok_or_else(|| deg("no safe planar hole bridge"))?;
             merge_hole(&mut polygon, r, a, c);
         }
         let points: Vec<_> = rings.iter().flatten().copied().collect();
