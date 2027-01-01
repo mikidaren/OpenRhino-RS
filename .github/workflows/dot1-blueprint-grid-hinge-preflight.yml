@@ -12,12 +12,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '5fe3b2cbd817db36443aaf307b32e6be6f05b565'
+          ref: '83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8'
           persist-credentials: false
       - name: Verify exact source
         run: |
-          test "$(git rev-parse HEAD)" = 5fe3b2cbd817db36443aaf307b32e6be6f05b565
-          test "$(git rev-parse HEAD^{tree})" = 79fb9b9a471e211479db92a2a7a0367a4681b2c9
+          test "$(git rev-parse HEAD)" = 83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8
+          test "$(git rev-parse HEAD^{tree})" = 9beeb65be597485d11b1a3c96f67be602cd99766
           mkdir -p acceptance-logs
           git rev-parse HEAD > acceptance-logs/candidate-head.txt
           git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
@@ -31,22 +31,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: grid-hinge-native-logs-5fe3b2cb
+          name: grid-hinge-native-logs-83b0d9f2
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
   frontend:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: '5fe3b2cbd817db36443aaf307b32e6be6f05b565'
+          ref: '83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8'
           persist-credentials: false
       - name: Verify exact source
         run: |
-          test "$(git rev-parse HEAD)" = 5fe3b2cbd817db36443aaf307b32e6be6f05b565
-          test "$(git rev-parse HEAD^{tree})" = 79fb9b9a471e211479db92a2a7a0367a4681b2c9
+          test "$(git rev-parse HEAD)" = 83b0d9f21672ffd5e3f4395f7d1a3a181a9e60e8
+          test "$(git rev-parse HEAD^{tree})" = 9beeb65be597485d11b1a3c96f67be602cd99766
           mkdir -p acceptance-logs
           git rev-parse HEAD > acceptance-logs/candidate-head.txt
           git rev-parse HEAD^{tree} > acceptance-logs/candidate-tree.txt
@@ -69,7 +69,44 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: grid-hinge-frontend-logs-5fe3b2cb
+          name: grid-hinge-frontend-logs-83b0d9f2
           path: acceptance-logs
           retention-days: 3
           if-no-files-found: warn
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Cache locked wasm-bindgen CLI
+        id: bindgen
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - name: Install locked wasm-bindgen CLI
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+      - name: Standard web build
+        shell: bash
+        run: npm --prefix apps/desktop run build 2>&1 | tee acceptance-logs/web-build.log
+      - name: Verify bundle
+        working-directory: apps/desktop
+        shell: bash
+        run: node scripts/build-kernel.mjs --verify-dist 2>&1 | tee ../../acceptance-logs/verify-dist.log
+      - name: Record exact provenance and every artifact digest
+        run: |
+          git rev-parse HEAD > candidate-head.txt
+          git rev-parse HEAD^{tree} > candidate-tree.txt
+          (cd apps/desktop && find dist src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum) > candidate-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-hinge-exact-83b0d9f2
+          retention-days: 3
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            candidate-head.txt
+            candidate-tree.txt
+            candidate-sha256.txt
+            acceptance-logs
