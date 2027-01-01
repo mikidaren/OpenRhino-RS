@@ -42,6 +42,24 @@ for(const [framePort,glassPort] of [["frames","glass_brep"],["frames_brep","glas
     const baked=prepareExactBlueprintBakeV2(published,published,selected!,{documentId:"project",revision:3},(n,p,i)=>[n,p,i].join(":"));
     expect(baked.kind).toBe("ready");if(baked.kind!=="ready")throw Error(baked.reason);
     expect(baked.request.outputs).toEqual([framePort,glassPort].flatMap(port=>Array.from({length:port===framePort?36:14},(_,item)=>({node:"grid",port,item,body:"grid:"+port+":"+item}))));
+    const lease={documentId:"project",revision:3}, mint=(n:string,p:string,i?:number)=>[n,p,i].join(":");
+    const layer={id:"facade",mintObject:(()=>{let i=0;return ()=>"object:"+i++;})()};
+    const single=resolveExactBlueprintBakeSelectionV2(graph,pins,["grid"]);
+    expect(single).toEqual(selected);
+    const singleBake=prepareExactBlueprintBakeV2(published,published,single!,lease,mint,layer);
+    expect(singleBake.kind).toBe("ready");
+    if(singleBake.kind!=="ready")throw Error(singleBake.reason);
+    expect(singleBake.request.outputs).toEqual(baked.request.outputs);
+    expect(singleBake.request.layer).toEqual({id:"facade",objects:Array.from({length:50},(_,i)=>"object:"+i)});
+    expect(resolveExactBlueprintBakeSelectionV2(graph,pins,["unknown"])).toBeUndefined();
+    const oneFailed={...published,pins:pins.map((pin,i)=>i===1?{...pin,status:"failed" as const}:pin)};
+    expect(prepareExactBlueprintBakeV2(oneFailed,oneFailed,single!,lease,mint))
+      .toEqual({kind:"rejected",reason:"unavailable"});
+    const frames=resolveExactBlueprintBakeSelectionV2(graph,oneFailed.pins,["sink-"+framePort])!;
+    const healthy=prepareExactBlueprintBakeV2(oneFailed,oneFailed,frames,lease,mint);
+    expect(healthy.kind==="ready"&&healthy.request.outputs).toHaveLength(36);
+    expect(prepareExactBlueprintBakeV2(published,published,resolveExactBlueprintBakeTargetV2(graph,pins,"grid")!,lease,mint))
+      .toEqual({kind:"rejected",reason:"ambiguous"});
   });
 }
 it("accepts alias declarations when the normal preview has requested only one port of each pair",()=>{
