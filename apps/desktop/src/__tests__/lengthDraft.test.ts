@@ -9,7 +9,7 @@ it("limits deferred length commits to certified geometry dimensions, roof coordi
   expect(pins.sort()).toEqual([
     "curve.catenary.end", "curve.catenary.from", "curve.catenary.length",
     "curve.catenary.origin", "curve.catenary.sag", "curve.catenary.to",
-    "curve.circle.radius",
+    "curve.circle.radius", "curve.fillet_corners.radius",
     "curve.hyperbola.a", "curve.hyperbola.b", "curve.hyperbola.center", "curve.hyperbola.height", "curve.hyperbola.radius",
     "curve.parabola.center", "curve.parabola.height", "curve.parabola.length", "curve.parabola.origin", "curve.parabola.span",
     "curve.rectangle.depth", "curve.rectangle.width",

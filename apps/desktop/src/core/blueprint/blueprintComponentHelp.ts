@@ -189,6 +189,7 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
   "curve.join_native": { zh: ["按端点连接顺序汇集原生曲线，接入曲线列表与所属平面。", "允许反转只调整曲线方向，不自动吸合真实缝隙；闭合要求首尾相连。", "将输出接入预览、变换或挤出。"], en: ["Collect native curves in endpoint order and connect the list and its plane.", "Optional reversal changes direction only; genuine gaps are not snapped. Closing requires meeting endpoints.", "Connect the result to preview, transforms or extrusion."] },
   "curve.offset_native": { zh: ["接入原生曲线及其所属平面。", "正值向曲线左侧偏移（同向圆缩小），负值向相反方向；零距离保留原样。", "用输出进行预览或后续挤出。"], en: ["Connect a native curve and its plane.", "Positive distance offsets to the left (shrinks a consistently oriented circle); negative reverses it; zero preserves the source.", "Connect the resulting curves to preview or extrusion."] },
   "nurbs.rebuild_curve": { zh: ["接入原生曲线，设置次数与控制点数。", "开放曲线保持端点，闭合曲线沿用周期拟合；重构不保证形状完全不变。", "将拟合后的原生曲线接入预览、等分或其他建模组件。"], en: ["Connect a native curve and set its degree and control count.", "Open curves preserve endpoints; closed curves retain periodic fitting. Rebuild may change the shape.", "Connect the native fitted curve to preview, Divide or modeling nodes."] },
+  "curve.fillet_corners": { zh: ["接入开放或闭合线性折线，输入实际半径（米），例如 500mm。", "保留原生有理圆弧和相切的直线段；半径过大导致相邻圆角重叠时不自动缩小。", "将曲线接入预览、等分；开放曲线可接开放挤出。旧采样输入只为兼容存档，不影响原生几何。"], en: ["Connect an open or closed linear polyline and enter the actual radius in metres, e.g. 500mm.", "Retain native rational circular arcs and tangent straight spans; overlapping fillets do not silently shrink the radius.", "Connect the curve to preview or Divide; an open curve can feed open Extrude. Legacy samples are kept for compatibility and do not control the native shape."] },
   "curve.sub_curve": { zh: ["接入原生曲线，设置 0 ≤ T0 < T1 ≤ 1。", "T0/T1 是原曲线参数域比例，不是弧长比例；截取结果保留原生曲线，不改变输入。", "将截取曲线接入预览、等分或扫掠等组件。"], en: ["Connect a native curve and set 0 ≤ T0 < T1 ≤ 1.", "T0 and T1 are fractions of the original parameter domain, not arc length. The source is unchanged.", "Connect the trimmed native curve to preview, Divide or sweep nodes."] },
   "list.collect_curves": { zh: ["先接列表 A、B，再按 C0 到 C11 顺序接单条或匹配后的原生曲线组。", "不改变曲线本身，在视口检查曲线预览。", "将曲线列表连接至原生曲线连接或放样。"], en: ["Connect lists A and B first, then native curves or matched groups in C0–C11 order.", "Inspect the curve preview in the viewport; the source geometry is unchanged.", "Connect the collection to native Join or Loft."] },
   "list.collect_curves_dynamic": { zh: ["依次连接列表 A、B 及 C0 到 C7 原生曲线。", "在视口检查曲线预览。", "将曲线列表连接至原生曲线连接或放样。"], en: ["Connect lists A and B and then C0–C7 native curves in order.", "Inspect the curve preview.", "Connect the collection to native Join or Loft."] },
@@ -234,6 +235,7 @@ const roofLabels: Record<string,Record<string,[string,string]>> = {
   };
 
 export function blueprintPinLabel(pin: PinDef, language: BlueprintLanguage, kind?: string) {
+  if(kind==="curve.fillet_corners"&&pin.id==="samples")return language==="zh-CN"?"旧采样（仅兼容）":"Legacy samples (compatibility)";
   const roofLabel=kind&&roofLabels[kind]?.[pin.id]; if(roofLabel)return roofLabel[language==="zh-CN"?0:1];
   if (pin.pin_type === "NurbsCurve") return language === "zh-CN" ? "原生 NURBS 曲线数据" : "Native NURBS curve data";
   if (pin.pin_type === "NurbsSurface") return language === "zh-CN" ? "原生 NURBS 曲面数据" : "Native NURBS surface data";
@@ -324,7 +326,7 @@ export function blueprintPinHelp(pin: PinDef, language: BlueprintLanguage, conne
       { label: zh ? "连接" : "Wire", value: connected ? (zh ? "已连接" : "Connected") : (zh ? "未连接" : "Not connected") },
       ...(input && stored !== null ? [{ label: zh ? "预设值" : "Default", value: stored }] : []),
     ],
-    steps: (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
+    steps: kind==="curve.fillet_corners"&&pin.id==="samples" ? [zh?"仅保留旧图连线，不控制实际圆角半径或原生曲线。":"Retains saved legacy wires; does not control the actual fillet radius or native curve."] : (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
       ? (zh ? "从兼容的输出端口拉线到此处。" : "Drag a wire from a compatible output to this port.")
       : (zh ? "从此端口拉线到兼容的输入。" : "Drag a wire from this port to a compatible input.")],
   };
