@@ -94,6 +94,21 @@ with sync_playwright() as pw:
  t.wait("id=>proof.lightRows().find(l=>l.id===id)?.pickable===true",layer_id)
  t.issue("SelLight Name=LayerLamp");expect(t.p.get_by_role("region",name="Light properties").get_by_role("textbox",name="Name")).to_have_value("LayerLamp")
  print("PASS actual layer hide/show and lock/unlock masks for a real authored scene light",flush=True)
+ # An object's own hide/lock can be reversed without changing layer masks.
+ m=t.mark();t.issue("Hide");rows(1);no_execute(m)
+ t.issue("Lights");expect(t.log).to_contain_text("ShowLights/UnlockLights")
+ t.issue("ShowLights Name=LayerLamp");rows(2);no_execute(m)
+ host_undo(1);host_redo(2)
+ t.issue("SelLight Name=LayerLamp");t.issue("Lock")
+ t.wait("id=>proof.lightRows().find(l=>l.id===id)?.pickable===false",layer_id)
+ t.issue("UnlockLights Name=LayerLamp")
+ t.wait("id=>proof.lightRows().find(l=>l.id===id)?.pickable===true",layer_id)
+ t.canvas.focus();t.p.keyboard.press("Control+z");t.wait("id=>proof.lightRows().find(l=>l.id===id)?.pickable===false",layer_id)
+ t.canvas.focus();t.p.keyboard.press("Control+y");t.wait("id=>proof.lightRows().find(l=>l.id===id)?.pickable===true",layer_id)
+ t.issue("SelLight Name=LayerLamp");t.issue("Move Delta=0,0,1m");t.wait("id=>proof.lightRows().find(l=>l.id===id)?.position.join(',')==='-3,1,5'",layer_id)
+ t.issue("Delete");rows(1);no_execute(m)
+ print("PASS direct light Hide/ShowLights, Lock/UnlockLights, Undo/Redo and restored edit/delete",flush=True)
+
  # A different truly native project with no light metadata must not inherit lights.
  other=Live(b,sys.argv[1]);mark=other.mark();other.issue("Box Width=2m Depth=2m Height=2m");other.committed(mark,"box");other.read(1)
  with other.p.expect_download() as download:other.issue("Save File=no-lights-native.tomo3d.json")

@@ -1474,6 +1474,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "ClearLights", aliases: ["DeleteLights"], category: "Render",
   }),
+  ...["ShowLights","UnlockLights"].map(name=>c({name,aliases:[],category:"Render",options:[opt("Name","string","")]})),
   // ---- Rhino 6 UV texture mapping ----
   c({
     name: "ApplyBoxMapping", aliases: ["BoxMapping"], category: "Render",

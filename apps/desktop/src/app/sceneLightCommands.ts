@@ -50,7 +50,7 @@ export function lightFromPlacement(geometry:LightPlacement,options:Record<string
 type Ports={
   rows:()=>readonly SceneLight[];selected:()=>string|null;unit:()=>RhinoUnitSystem;
   editable:(light:SceneLight)=>boolean;select:(id:string|null)=>boolean;append:(light:SceneLight)=>boolean|Promise<boolean>;
-  commit:(lights:SceneLight[])=>boolean;begin:BeginInteractiveCommand;log:CommandLog;
+  commit:(lights:SceneLight[],recoverMasks?:boolean)=>boolean;begin:BeginInteractiveCommand;log:CommandLog;
 };
 export function routeSceneLightCommand(parsed:ParsedCommand,p:Ports):boolean|Promise<boolean> {
   const name=parsed.spec.name;
@@ -72,7 +72,17 @@ export function routeSceneLightCommand(parsed:ParsedCommand,p:Ports):boolean|Pro
   }
   const rows=p.rows(),selected=p.selected(),light=rows.find(l=>l.id===selected);
   if(name==="Lights"){
-    p.log("result",rows.length?rows.map(l=>l.name+" ["+l.kind+", "+l.intensity+"]").join("; "):"Lights: no scene lights.");return true;
+    p.log("result",rows.length?rows.map(l=>l.name+" ["+l.kind+", "+l.intensity+(l.hidden?", hidden":"")+(l.locked?", locked":"")+((l.hidden||l.locked)?", ID="+l.id:"")+"]").join("; ")+". ShowLights/UnlockLights Name= to restore own hidden/locked lights.":"Lights: no scene lights.");return true;
+  }
+  if(name==="ShowLights"||name==="UnlockLights"){
+    const key=name==="ShowLights"?"hidden":"locked",requested=opt(options,"Name")?.trim().toLowerCase();
+    const matching=rows.filter(l=>l[key]&&(!requested||l.id.toLowerCase()===requested||l.name.toLowerCase()===requested));
+    if(!matching.length){p.log("info",name+": no matching lights.");return true;}
+    // A name may be shared; use the exact ID if the match is ambiguous.
+    if(requested&&matching.length>1){p.log("info",name+": multiple lights share that name; use a light ID.");return true;}
+    const ids=new Set(matching.map(l=>l.id));
+    if(p.commit(rows.map(l=>ids.has(l.id)?{...l,[key]:false}:l),true))p.log("result",name+": restored "+matching.length+" light(s); layer visibility and locks remain unchanged.");
+    return true;
   }
   if(name==="SelLight"){
     const editable=rows.filter(p.editable),requested=opt(options,"Name")?.trim().toLowerCase();

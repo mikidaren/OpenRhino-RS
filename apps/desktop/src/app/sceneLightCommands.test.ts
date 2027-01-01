@@ -2,8 +2,10 @@ import {describe,expect,it,vi} from "vitest";
 import {resolveCommandInput} from "../rhino/commands";
 import {createSceneLight,SCENE_LIGHT_KINDS,type SceneLight} from "../core/sceneLightModel";
 import {routeSceneLightCommand,lightFromPlacement} from "./sceneLightCommands";
-import {editableSceneLight,effectiveSceneLight,replaceSceneLight,stageSceneLightRows} from "./sceneLightHost";
+import {editableSceneLight,effectiveSceneLight,replaceSceneLight,stageSceneLightRows,subscribeSceneLightSelection} from "./sceneLightHost";
 import {deserializeTomo3DProject,serializeTomo3DProject} from "../core/projectIO";
+import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 
 function fixture(){
@@ -13,7 +15,7 @@ function fixture(){
     rows:()=>rows,selected:()=>selected,unit:()=>"m",editable:l=>!l.hidden&&!l.locked,select:id=>{selected=id;return true;},
     append:l=>{rows=[...rows,l];selected=l.id;return true;},commit:l=>{rows=l;return true;},begin,log
   });
-  return {route,begin,log,rows:()=>rows,selected:()=>selected,set:(value:SceneLight[])=>{rows=value;}};
+  return {route,begin,log,rows:()=>rows,selected:()=>selected,setSelected:(id:string|null)=>{selected=id;},set:(value:SceneLight[])=>{rows=value;}};
 }
 describe("single scene light command owner",()=>{
   it.each(SCENE_LIGHT_KINDS)("routes bare %s to actual picking without creating phantom geometry",name=>{
@@ -38,6 +40,30 @@ describe("single scene light command owner",()=>{
   it("does not select or delete locked/hidden fixtures on ClearLights",()=>{
     const f=fixture();const locked=createSceneLight("PointLight",{locked:true}),hidden=createSceneLight("PointLight",{hidden:true}),open=createSceneLight("PointLight");
     f.set([locked,hidden,open]);f.route("SelLight");expect(f.selected()).toBe(open.id);f.route("ClearLights");expect(f.rows()).toEqual([locked,hidden]);
+  });
+  it("clears only the lamp selection on native drawing-occurrence marquee/add/toggle",()=>{
+    const f=fixture(),picks=createExactInteractionSelectionV2(),view={} as KernelReadProjectionV2;
+    f.route("PointLight Position=1,2,3 Name=lamp");const light=f.rows()[0];
+    const off=subscribeSceneLightSelection(picks,f.selected,()=>f.setSelected(null));
+    for(const mode of ["replace","add","toggle"] as const){
+      picks.clear();f.setSelected(light.id);
+      picks.marquee(view,{bodies:[],curves:[],drawingOccurrences:["native-instance"]},mode);
+      expect(picks.get().drawingOccurrences).toEqual(["native-instance"]);expect(f.selected()).toBeNull();
+      expect(f.route("Delete")).toBe(false);expect(f.route("Move Delta=1,0,0")).toBe(false);expect(f.rows()).toEqual([light]);
+    }
+    picks.clear();f.setSelected(light.id);picks.marquee(view,{bodies:[],curves:[]},"replace");expect(f.selected()).toBe(light.id);off();
+  });
+  it("restores own hidden/locked flags by name without letting recovery edit other fields",()=>{
+    const f=fixture();f.route("PointLight Position=1,2,3 Name=lamp");const light=f.rows()[0];
+    f.route("Hide");expect(f.rows()[0].hidden).toBe(true);
+    expect(f.route("ShowLights Name=lamp")).toBe(true);expect(f.rows()[0].hidden).toBe(false);
+    f.route("SelLight Name=lamp");f.route("Lock");expect(f.rows()[0].locked).toBe(true);
+    expect(f.route("UnlockLights Name=lamp")).toBe(true);expect(f.rows()[0].locked).toBe(false);
+    const hidden={...light,hidden:true,locked:true},shown={...hidden,hidden:false};
+    expect(stageSceneLightRows([hidden],[shown],()=>false,{layer:"Default"},true)).toEqual([shown]);
+    expect(stageSceneLightRows([hidden],[{...shown,intensity:5}],()=>false,{layer:"Default"},true)).toBeUndefined();
+    expect(stageSceneLightRows([hidden],[shown],()=>false,{layer:"Default"})).toBeUndefined();
+    expect(stageSceneLightRows([hidden],[],()=>false,{layer:"Default"},true)).toBeUndefined();
   });
   it("honors stable native layer ID even after rename and inherited masks",()=>{
     const light=createSceneLight("Spotlight",{layer:"OldName",layerId:"child"});

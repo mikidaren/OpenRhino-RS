@@ -1,9 +1,16 @@
 import type {SceneLight} from "../core/sceneLightModel";
 import type {LayerState} from "./types";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
+import type {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import {findNativeLayerV2} from "./exactLayerCreationV2";
 
 type Graph=KernelReadProjectionV2["documentGraph"];
+
+/** Auxiliary lights never coexist as edit targets with an actual native pick,
+ * including a native document occurrence without an individual B-Rep pick. */
+export function subscribeSceneLightSelection(picks:ReturnType<typeof createExactInteractionSelectionV2>,selected:()=>string|null,clear:()=>void) {
+  return picks.subscribe(()=>{const p=picks.get();if(selected()&&(p.body||p.curve||p.subObjects?.length||p.drawingOccurrences?.length||p.group&&(p.group.bodies.length||p.group.curves.length||p.group.points?.length)))clear();});
+}
 
 export function lightLayerIdentity(name:string,graph:Graph) {
   const row=graph?.status==="ready"?findNativeLayerV2(graph,name):undefined;
@@ -50,11 +57,16 @@ export function replaceSceneLight(rows:readonly SceneLight[],id:string,patch:Par
 }
 
 
-export function stageSceneLightRows(current:readonly SceneLight[],next:readonly SceneLight[],editable:(light:SceneLight)=>boolean,layer:ReturnType<typeof lightLayerIdentity>){
+export function stageSceneLightRows(current:readonly SceneLight[],next:readonly SceneLight[],editable:(light:SceneLight)=>boolean,layer:ReturnType<typeof lightLayerIdentity>,recoverMasks=false){
   const before=new Map(current.map(l=>[l.id,l])),after=new Map(next.map(l=>[l.id,l]));
   if(after.size!==next.length)return undefined;
   const same=(a:SceneLight|undefined,b:SceneLight|undefined)=>JSON.stringify(a)===JSON.stringify(b);
-  if(current.some(l=>!editable(l)&&!same(l,after.get(l.id)))||next.some(l=>!same(l,before.get(l.id))&&!validSceneLight(l)))return undefined;
+  if(recoverMasks){
+    // An explicit Show/Unlock recovery may clear only the light's own masks.
+    // It does not alter inherited layer state or authorize another property edit.
+    if(current.length!==next.length||current.some(l=>{const n=after.get(l.id);return !n||!same(l,n)&&!same(n,{...l,...(n.hidden===false&&l.hidden?{hidden:false}:{}),...(n.locked===false&&l.locked?{locked:false}:{})});}))return undefined;
+  }else if(current.some(l=>!editable(l)&&!same(l,after.get(l.id))))return undefined;
+  if(next.some(l=>!same(l,before.get(l.id))&&!validSceneLight(l)))return undefined;
   if(current.length===next.length&&current.every((l,i)=>same(l,next[i])))return current;
   return next.map(l=>l.layer||before.has(l.id)?l:{...l,...layer});
 }
