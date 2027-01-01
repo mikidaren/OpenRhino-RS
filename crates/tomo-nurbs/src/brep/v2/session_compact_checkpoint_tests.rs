@@ -232,6 +232,32 @@ fn replay_topology_reservations_compare_values_across_snapshots() {
     let reopened = KernelSessionV2::import_checkpoint_json("reservation-reopened", &canonical).unwrap();
     assert_eq!(cold.entities().collect::<Vec<_>>(), reopened.entities().collect::<Vec<_>>());
 
+    // A duplicate reservation must be rejected before any replay. A
+    // well-formed but unseen reservation is allowed only when the revision
+    // records a discarded history branch; it is not an ordinary success.
+    let mut duplicate = wire.clone();
+    let key = duplicate["allocated_topology"][0].clone();
+    duplicate["allocated_topology"].as_array_mut().unwrap().push(key);
+    let error = KernelSessionV2::import_checkpoint_json("duplicate-reservation", &duplicate.to_string())
+        .err().expect("duplicate allocation must be rejected");
+    assert!(error.to_string().contains("duplicate topology reservation"), "{error}");
+
+    let mut discarded = wire.clone();
+    discarded["allocated_topology"].as_array_mut().unwrap().push(json!({
+        "body": id.0, "entity": {"kind": "vertex", "id": "discarded-branch-corner"}
+    }));
+    let error = KernelSessionV2::import_checkpoint_json("orphan-reservation", &discarded.to_string())
+        .err().expect("unseen reservation without a discarded branch must be rejected");
+    assert!(error.to_string().contains("orphan allocation without a discarded branch"), "{error}");
+    discarded["revision"] = json!(4);
+    let discarded = KernelSessionV2::import_checkpoint_json("discarded-reservation", &discarded.to_string()).unwrap();
+    assert_eq!(discarded.revision(), 4);
+    assert_eq!(discarded.history_depths(), (2, 0));
+    let archived: Value = serde_json::from_str(&discarded.export_checkpoint_json_compact().unwrap()).unwrap();
+    assert!(archived["allocated_topology"].as_array().unwrap().iter().any(|key| {
+        key["entity"]["id"] == "discarded-branch-corner"
+    }));
+
     // Reintroduce the retired original corner from the first snapshot.
     // Its equal key value must be rejected, not treated as a new pointer.
     wire["edits"].as_array_mut().unwrap().push(json!({
