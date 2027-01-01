@@ -794,7 +794,7 @@ impl<'g> Resolution<'g> {
                 // Existing A–D slots each represent one ordered section.
                 // A collector belongs to the dedicated CurveList loft node.
                 if value.matched || value.curves.len()!=1 {
-                    return Err(bad(&n.id, "Connect one native curve per section A–D, or use Loft Curve List."));
+                    return Err(bad(&n.id, format!("{pin} expects the curve output, not a native CurveList; connect one curve per section A–D or use Loft Curve List.")));
                 }
                 native.extend(value.curves);
             }

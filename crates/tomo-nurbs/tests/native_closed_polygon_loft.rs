@@ -83,3 +83,25 @@ fn verify(map:impl Fn(Vec3)->Vec3,descending:bool){
     let mut rs=rings();rs[1][0]=rs[1][1];
     assert!(create_from_rings(BodyId("collapsed".into()),&rs,T).is_err());
 }
+
+#[test]
+fn independent_architecture_qa_rectangle_trapezoid_rotated_rectangle(){
+    // Independently supplied by the architectural QA lane. Areas 24,12,6,
+    // band Simpson volumes 53 and 25.794228634059948 m³.
+    let (sin,cos)=30f64.to_radians().sin_cos();
+    let r=vec![
+        vec![p(0.,0.,0.),p(6.,0.,0.),p(6.,4.,0.),p(0.,4.,0.)],
+        vec![p(0.5,0.5,3.),p(5.5,0.5,3.),p(4.5,3.5,3.),p(1.5,3.5,3.)],
+        [(-1.,-1.5),(1.,-1.5),(1.,1.5),(-1.,1.5)].map(|(x,y)|
+            p(3.+cos*x-sin*y,2.+sin*x+cos*y,6.)).to_vec(),
+    ];
+    let (volume,center)=independent(&r);
+    assert!((volume-78.79422863405995).abs()<1e-8,"{volume}");
+    let body=create_from_rings(BodyId("independent-qa".into()),&r,T).unwrap();
+    let measured=volume_centroid(&body,T).unwrap();
+    assert!((measured.volume-volume).abs()<1e-8);
+    assert!(measured.centroid.distance(center)<1e-8);
+    assert_eq!((body.vertices.len(),body.edges.len(),body.faces.len()),(12,20,10));
+    assert_eq!(body.shells[0].kind,ShellKind::Outer);
+    for &q in r.iter().flatten(){assert!(body.vertices.iter().any(|v|body.placement.world_point(v.position).unwrap().distance(q)<T));}
+}
