@@ -249,20 +249,20 @@ impl KernelSessionV2 {
     // Same accounting as compact/legacy export, including existing Undo
     // history and lifetime IDs. A new commit discards Redo entries but not
     // the IDs reserved by them. No revision or reservation is published here.
-    fn check_explode_checkpoint_budget(&self, witness: &MixedWitness, allocated_count: usize, records: usize) -> Result<()> {
+    fn check_mixed_checkpoint_budget(&self, witness: &MixedWitness, allocated_count: usize, records: usize) -> Result<()> {
         let mut work = 0;
         let mut live_count = 0usize;
         for row in &self.undo {
             if let Some(w) = &row.mixed_witness {
                 w.charge(live_count, allocated_count, row.records.len(), &mut work)
-                    .map_err(|_| invalid("Explode exceeds native save/replay work capacity; reduce the selection or use a new project"))?;
+                    .map_err(|_| invalid("Exact edit exceeds native save/replay work capacity; reduce the selection or use a new project"))?;
             }
             live_count += row.records.iter().filter(|r| r.before.is_none()).count();
             live_count = live_count.checked_sub(row.records.iter().filter(|r| r.after.is_none()).count())
                 .ok_or_else(|| invalid("invalid live count"))?;
         }
         witness.charge(live_count, allocated_count, records, &mut work)
-            .map_err(|_| invalid("Explode exceeds native save/replay work capacity; reduce the selection or use a new project"))
+            .map_err(|_| invalid("Exact edit exceeds native save/replay work capacity; reduce the selection or use a new project"))
     }
 
     // Before the non-linear authored graph rewrite, use the same witness
@@ -282,7 +282,7 @@ impl KernelSessionV2 {
             else { ExactReplacementV2::ExplodeCurves { sources, output_prefix: prefix } };
         let witness = MixedWitness { base_revision: self.revision,
             operation: MixedOperation::Replacement { edit }, rational_explode: false };
-        self.check_explode_checkpoint_budget(&witness, self.allocated_document.len().saturating_add(added), records)
+        self.check_mixed_checkpoint_budget(&witness, self.allocated_document.len().saturating_add(added), records)
     }
 
     pub(super) fn prepare_mixed_candidate(&self, op: MixedOperation) -> Result<Option<EntityEdit>> {
@@ -311,7 +311,7 @@ impl KernelSessionV2 {
                 if let Some(graph) = &edit.document {
                     allocated.extend(session_document::graph_ids(graph.graph()));
                 }
-                self.check_explode_checkpoint_budget(&witness, allocated.len(), edit.records.len())?;
+                self.check_mixed_checkpoint_budget(&witness, allocated.len(), edit.records.len())?;
             }
             edit.mixed_witness = Some(witness);
         }

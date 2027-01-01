@@ -1177,3 +1177,28 @@ fn first_bind_and_block_keeps_exact_brep_topology_and_mixed_native_line() {
     assert!(s.entity(&EntityIdV2("line-b".into())).is_some());
     check_bound_block_cold(&s,None,&geometry,3);
 }
+
+#[test]
+fn bind_and_block_rejects_hidden_or_locked_authored_source_and_layers_atomically() {
+    for protect in [
+        DocumentEditV2::Properties(vec![DocumentPropertyEditV2::SetVisibility{target:uid(1),visible:false}]),
+        DocumentEditV2::Properties(vec![DocumentPropertyEditV2::SetLocked{target:uid(1),locked:true}]),
+        DocumentEditV2::Layer(vec![LayerEditV2::SetVisibility{id:uid(10),visible:false}]),
+        DocumentEditV2::Layer(vec![LayerEditV2::SetLocked{id:uid(10),locked:true}]),
+    ] {
+        let mut s=two_lines_for_binding();
+        run(&mut s,DocumentEditV2::Initialize(layer(10,None)));
+        run(&mut s,DocumentEditV2::Attach(vec![attach(1,"line-a",10)]));
+        run(&mut s,protect);
+        let before=s.export_checkpoint_json().unwrap();
+        let rev=s.revision();
+        assert!(s.execute_at(rev,KernelCommandV2::DocumentEdit{edit:DocumentEditV2::BindAndBlock{
+            initialize:None,attachments:vec![loose_block_row(2,"line-b")],
+            block:first_block(vec![uid(1),uid(2)],0.),
+        }}).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+        assert_eq!(s.history_depths(),(5,0));
+        assert_eq!(s.entities().count(),2);
+        assert_eq!(s.document_graph().unwrap().objects.len(),1);
+    }
+}
