@@ -27,21 +27,21 @@ function clip(box: Box3, frustum: Frustum, corner: Vector3) {
 
 // Snap both the scale and the centre in a fixed light basis. Small camera
 // movements then reuse the same shadow map in the native renderer.
-function span(lo: number, hi: number, minimum: number) {
+function span(lo: number, hi: number, minimum: number, resolution: number) {
   const minSpan = Number.isFinite(minimum) && minimum > 0 ? minimum : 1e-6;
   const range = Math.max((Number.isFinite(hi) && Number.isFinite(lo)) ? hi - lo : minSpan, minSpan);
   if (!Number.isFinite(range) || range <= 0) return [lo, hi];
   const size = 2 ** (Math.ceil(16 * Math.log2(range * 1.04)) / 16);
   if (!Number.isFinite(size) || size <= 0) return [lo, hi];
-  const texel = size / 2048;
+  const texel = size / resolution;
   if (!Number.isFinite(texel) || texel === 0) return [lo, hi];
   const center = Math.round(((lo + hi) * 0.5) / texel) * texel;
   return [center - size / 2, center + size / 2];
 }
 
-export function fitShadow(light: OrthographicCamera, camera: Camera, bounds: readonly Box3[], radius: number) {
+export function fitShadow(light: OrthographicCamera, camera: Camera, bounds: readonly Box3[], radius: number, resolution = 2048) {
   if (!light || !camera || !Array.isArray(bounds)) return;
-  if (!Number.isFinite(radius) || radius <= 0) return;
+  if (!Number.isFinite(radius) || radius <= 0 || !Number.isFinite(resolution) || resolution <= 0) return;
   const mwInv = light.matrixWorldInverse;
   if (!mwInv || !Array.isArray(mwInv.elements) || mwInv.elements.some((v) => !Number.isFinite(v))) return;
   if (Math.abs(mwInv.determinant()) < 1e-12) return;
@@ -67,8 +67,8 @@ export function fitShadow(light: OrthographicCamera, camera: Camera, bounds: rea
   if (receivers.isEmpty()) return;
   const { min, max } = receivers;
   const floor = radius / 65536;
-  [light.left, light.right] = span(min.x, max.x, floor);
-  [light.bottom, light.top] = span(min.y, max.y, floor);
+  [light.left, light.right] = span(min.x, max.x, floor, resolution);
+  [light.bottom, light.top] = span(min.y, max.y, floor, resolution);
   // A building outside the camera can still cast onto a visible courtyard.
   // Keep its near depth if its footprint overlaps the cropped light map.
   let front = max.z;
@@ -90,4 +90,11 @@ export function fitShadow(light: OrthographicCamera, camera: Camera, bounds: rea
   if (!Number.isFinite(light.near)) light.near = 0;
   if (!Number.isFinite(light.far)) light.far = 0;
   light.updateProjectionMatrix();
+}
+/** Actual pixel demand, not document component count. The renderer enforces
+ * its active device limit and a single-depth-texture memory budget. */
+export function shadowResolution(width: number, height: number, moving: boolean) {
+  const pixels = Math.max(width, height);
+  if (!Number.isFinite(pixels) || pixels <= 0 || moving) return 2048;
+  return pixels > 1024 ? 4096 : 2048;
 }

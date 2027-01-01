@@ -6,7 +6,7 @@ import { bevelWidths, watchFinishDetail } from "../materials/detailSettings";
 import { coefficients, neutral, type Atmosphere } from "./atmosphere";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { fitShadow } from "./shadow";
+import { fitShadow, shadowResolution } from "./shadow";
 import type { PaneState } from "../viewport/cameraController";
 import { cropped } from "./frame";
 import { Surfaces, type Source } from "./scene";
@@ -19,6 +19,7 @@ interface GPU {
   upload(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, maps: Uint8Array, finishes: Uint8Array, placements: Float32Array): void;
   patch_upload?(vertices: Float32Array, solid: number, tiles: Float32Array, emission: Float32Array, placements: Float32Array, dirty: Uint32Array): void;
   environment(w: number, h: number, data: Uint8Array, atlas: Uint8Array, assetBase: number): void;
+  set_shadow_resolution?(requested: number): number;
   draw(w: number, h: number, params: Float32Array, moving: boolean, style: number, metres: number): void;
   free(): void;
 }
@@ -533,7 +534,8 @@ export class Studio {
     const count = exportWidth ? samples : moving ? 1 : samples;
     const end = exportWidth ? count : this.sample + 1;
     const projection = cropped(this.current,aspect,ratio);
-    fitShadow(light, projection, this.scene.shadowBounds, r);
+    const shadowSize = this.gpu.set_shadow_resolution?.(shadowResolution(w, h, moving && !exportWidth)) ?? 2048;
+    fitShadow(light, projection, this.scene.shadowBounds, r, shadowSize);
     for (; this.sample < end; this.sample++) {
       const cam = sampleCamera(
         projection as T.PerspectiveCamera | T.OrthographicCamera,

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { Box3, OrthographicCamera, PerspectiveCamera, Vector3 } from "three";
-import { fitShadow } from "./shadow";
+import { fitShadow, shadowResolution } from "./shadow";
 
 function sun() {
   const light = new OrthographicCamera(-2000, 2000, 2000, -2000, 1000, 7000);
@@ -48,4 +48,24 @@ it("handles orthographic plans and an empty viewport", () => {
   expect(light.right).toBeGreaterThan(3);
   expect(light.right).toBeLessThan(3.5);
   expect(light.top).toBeLessThan(2.3);
+});
+
+it("chooses a bounded shadow tier from the actual rendered pixel demand", () => {
+  expect(shadowResolution(1024, 576, false)).toBe(2048);
+  expect(shadowResolution(1600, 900, true)).toBe(2048);
+  expect(shadowResolution(1600, 900, false)).toBe(4096);
+  expect(shadowResolution(3840, 2160, false)).toBe(4096);
+  expect(shadowResolution(NaN, 0, false)).toBe(2048);
+});
+it("uses the actual adapter accepted map resolution for stable light-space texel snapping", () => {
+  const light = sun(), camera=perspective();
+  camera.position.x = .00275;
+  camera.updateMatrixWorld();
+  fitShadow(light,camera,[slab],2000,2048);
+  const width=light.right-light.left, oldCentre=(light.left+light.right)/2;
+  fitShadow(light,camera,[slab],2000,4096);
+  expect(light.right-light.left).toBeCloseTo(width);
+  const centre=(light.left+light.right)/2;
+  expect(centre/(width/4096)).toBeCloseTo(Math.round(centre/(width/4096)));
+  expect(Math.abs(centre-oldCentre)).toBeLessThanOrEqual(width/2048+1e-8);
 });
