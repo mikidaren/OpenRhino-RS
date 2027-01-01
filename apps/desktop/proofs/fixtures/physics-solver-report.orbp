@@ -1,0 +1,30 @@
+{
+  "version": "1",
+  "name": "九粒子膜面 · 原生迭代与力平衡",
+  "description": "基于原生 physics_mesh_graph 屋盖夹具：10个输入点焊接为9个，4个四边形，8边界锚点、12条边弹簧与中心负Z荷载。调节迭代预算0、1、1200，查看真实收敛和非零长度误差。膜面及粒子仅预览，非CAD实体，非结构验算。",
+  "nodes": [
+    {"id": "mesh", "kind": "physics.mesh_topology", "position": [20, 40], "label": "网格拓扑 · 焊接后9粒子", "params": {"points": {"kind": "Vec3List", "value": [{"x": 0.0, "y": 0.0, "z": 4.0}, {"x": 2.0, "y": 0.0, "z": 4.0}, {"x": 4.0, "y": 0.0, "z": 4.0}, {"x": 0.0, "y": 2.0, "z": 4.0}, {"x": 2.0, "y": 2.0, "z": 4.0}, {"x": 4.0, "y": 2.0, "z": 4.0}, {"x": 0.0, "y": 4.0, "z": 4.0}, {"x": 2.0, "y": 4.0, "z": 4.0}, {"x": 4.0, "y": 4.0, "z": 4.0}, {"x": 2.00000001, "y": 2.0, "z": 4.0}]}, "faces": {"kind": "FloatTree", "value": [{"path": [3, 0], "items": [0.0, 1.0, 4.0, 3.0]}, {"path": [3, 1], "items": [1.0, 2.0, 5.0, 9.0]}, {"path": [3, 2], "items": [3.0, 4.0, 7.0, 6.0]}, {"path": [3, 3], "items": [4.0, 5.0, 8.0, 7.0]}]}, "weld_tolerance": {"kind": "Float", "value": 1e-06}}, "preview": false},
+    {"id": "anchor", "kind": "physics.anchor", "position": [320, 20], "label": "固定边界", "params": {}, "preview": false},
+    {"id": "springs", "kind": "physics.spring", "position": [320, 320], "label": "弹簧 · 1.8 m", "params": {"rest_lengths": {"kind": "FloatList", "value": [1.8]}, "stiffness": {"kind": "Float", "value": 8.0}}, "preview": false},
+    {"id": "load", "kind": "physics.load", "position": [320, 650], "label": "中心向下荷载（相对值）", "params": {"indices": {"kind": "FloatList", "value": [4.0]}, "force": {"kind": "Vec3", "value": {"x": 0.0, "y": 0.0, "z": -1.0}}}, "preview": false},
+    {"id": "merge", "kind": "physics.merge_goals", "position": [640, 70], "label": "合并目标", "params": {}, "preview": false},
+    {"id": "budget", "kind": "input.int_slider", "position": [640, 435], "label": "最大迭代预算", "params": {"value": {"kind": "Int", "value": 0}, "min": {"kind": "Int", "value": 0}, "max": {"kind": "Int", "value": 1200}}, "preview": false},
+    {"id": "solve", "kind": "physics.solve", "position": [960, 70], "label": "形态求解 · 查看实际收敛", "params": {"force_tolerance": {"kind": "Float", "value": 1e-06}}, "preview": true},
+    {"id": "mesh-view", "kind": "physics.mesh_display", "position": [1280, 20], "label": "求解膜面预览", "params": {}, "preview": true},
+    {"id": "particles", "kind": "list.move_points", "position": [1280, 365], "label": "独立求解粒子预览（零位移）", "params": {"offset": {"kind": "Vec3", "value": {"x": 0.0, "y": 0.0, "z": 0.0}}}, "preview": true}
+  ],
+  "wires": [
+    {"id": "mesh.boundary_indices/anchor.indices", "from_node": "mesh", "from_pin": "boundary_indices", "to_node": "anchor", "to_pin": "indices"},
+    {"id": "mesh.edges_a/springs.a", "from_node": "mesh", "from_pin": "edges_a", "to_node": "springs", "to_pin": "a"},
+    {"id": "mesh.edges_b/springs.b", "from_node": "mesh", "from_pin": "edges_b", "to_node": "springs", "to_pin": "b"},
+    {"id": "anchor.goals/merge.a", "from_node": "anchor", "from_pin": "goals", "to_node": "merge", "to_pin": "a"},
+    {"id": "springs.goals/merge.b", "from_node": "springs", "from_pin": "goals", "to_node": "merge", "to_pin": "b"},
+    {"id": "load.goals/merge.c", "from_node": "load", "from_pin": "goals", "to_node": "merge", "to_pin": "c"},
+    {"id": "merge.goals/solve.goals", "from_node": "merge", "from_pin": "goals", "to_node": "solve", "to_pin": "goals"},
+    {"id": "mesh.points/solve.points", "from_node": "mesh", "from_pin": "points", "to_node": "solve", "to_pin": "points"},
+    {"id": "budget.value/solve.max_iterations", "from_node": "budget", "from_pin": "value", "to_node": "solve", "to_pin": "max_iterations"},
+    {"id": "solve.points/mesh-view.points", "from_node": "solve", "from_pin": "points", "to_node": "mesh-view", "to_pin": "points"},
+    {"id": "mesh.faces/mesh-view.faces", "from_node": "mesh", "from_pin": "faces", "to_node": "mesh-view", "to_pin": "faces"},
+    {"id": "solve.points/particles.points", "from_node": "solve", "from_pin": "points", "to_node": "particles", "to_pin": "points"}
+  ]
+}
