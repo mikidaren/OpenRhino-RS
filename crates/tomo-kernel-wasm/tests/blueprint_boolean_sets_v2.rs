@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use tomo_kernel_wasm::{evaluate_exact_blueprint_v2, session_v2::{run_session_command_v2, KernelDocumentRegistryV2}};
+use tomo_kernel_wasm::{evaluate_exact_blueprint_v2, exact_blueprint_body_ports_v2, session_v2::{run_session_command_v2, KernelDocumentRegistryV2}};
 
 fn box_node(id:&str, center:[f64;3], size:[f64;3])->Value {
     json!({"id":id,"kind":"solid.box","position":[0,0],"params":{
@@ -30,6 +30,11 @@ fn checkpoint(host:&mut KernelDocumentRegistryV2,doc:&str,rev:u64)->Value {
 }
 #[test]
 fn all_native_split_products_preview_and_bake_cold_through_wire_protocol() {
+    let catalog:Value=serde_json::from_str(&exact_blueprint_body_ports_v2()).unwrap();
+    assert_eq!(catalog["solid.boolean_many"],json!(["geometry"]));
+    assert_eq!(catalog["solid.boolean_sets"],json!(["geometry"]));
+    assert_eq!(catalog["list.collect_geometry"],json!(["list","geometry"]));
+    assert!(!catalog["arch.level_stack"].as_array().unwrap().contains(&json!("list")));
     let graph=partition("split");
     let mut host=KernelDocumentRegistryV2::default();
     assert_eq!(dispatch(&mut host,"doc","open",json!({}))["ok"],true);
