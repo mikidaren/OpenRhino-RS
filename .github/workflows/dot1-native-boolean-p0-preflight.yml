@@ -1,0 +1,89 @@
+name: DOT1 Native Blueprint Boolean sets targeted P0
+
+on:
+  push:
+    branches: [test/dot1-blueprint-native-boolean-p0-20270101]
+
+permissions:
+  contents: read
+
+jobs:
+  native-boolean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c866f7dac8b0000c185d7b65d985a6894218e6b0
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = c866f7dac8b0000c185d7b65d985a6894218e6b0
+          test "$(git rev-parse HEAD^{tree})" = 4844df9b2df818be534ae23ef0f88169fcf6f034
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native graph Boolean Many and Sets
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --lib native_boolean::tests 2>&1 | tee acceptance/native-graph.log
+      - name: Native Boolean kernel atomicity
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-nurbs/Cargo.toml --lib session_boolean::many::tests 2>&1 | tee acceptance/native-kernel.log
+      - name: Native Blueprint catalog complete
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --lib catalog::tests 2>&1 | tee acceptance/native-catalog.log
+      - name: Native WASM host Boolean wire and existing display contracts
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_boolean_sets_v2 --test blueprint_wire_v2 --test blueprint_topology_preview_v2 --test blueprint_mass_properties_v2 2>&1 | tee acceptance/native-wire.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-boolean-p0-native-c866f7da
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-boolean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c866f7dac8b0000c185d7b65d985a6894218e6b0
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = c866f7dac8b0000c185d7b65d985a6894218e6b0
+          test "$(git rev-parse HEAD^{tree})" = 4844df9b2df818be534ae23ef0f88169fcf6f034
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/core/blueprint/nativeBooleanSets.test.ts src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/exactCatalogDescriptions.test.ts src/core/blueprint/exactBlueprintPreviewV2.test.ts src/core/blueprint/exactBlueprintBackendV2.test.ts src/core/blueprint/exactBlueprintBakeV2.test.ts src/core/blueprint/nativeArray2DAlias.test.ts src/core/blueprint/nativeDiagridAlias.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-boolean-p0-frontend-c866f7da
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
