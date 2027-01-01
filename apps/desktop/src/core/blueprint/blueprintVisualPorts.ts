@@ -4,7 +4,7 @@ import type {BlueprintTopologyKind} from "../../types/blueprintPreviewVisual";
  * infer Point from arbitrary Vec3 (e.g. rotation axis/normal/direction). */
 const curves = new Set(["curve.line","curve.circle","curve.circle_plane","curve.arc","curve.arc_plane",
   "curve.rectangle","curve.rectangle_plane","curve.polygon","curve.polyline","nurbs.curve_high_degree",
-  "curve.join_native","curve.offset_native","nurbs.rebuild_curve","curve.sub_curve","curve.catenary","curve.parabola","curve.hyperbola"]);
+  "curve.join_native","curve.offset_native","nurbs.rebuild_curve","curve.sub_curve","curve.catenary","curve.parabola","curve.hyperbola", "list.polyline_from_points","list.nurbs_from_points","nurbs.blend_curves"]);
 const curveCollections = new Set(["list.collect_curves","list.collect_curves_dynamic"]);
 export const isNativeCurveCollectionKind=(kind:string|undefined|null)=>!!kind&&curveCollections.has(kind);
 const points = new Set(["list.make_vec3","list.move_points","list.cull_bool_points","list.curve_divide",
