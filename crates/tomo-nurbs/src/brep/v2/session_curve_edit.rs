@@ -32,6 +32,15 @@ use std::{fmt, marker::PhantomData};
 use tomo_geom::Plane;
 
 const LIMIT: usize = 256;
+// A directed straight chain has exactly one durable pole per source plus
+// its final endpoint. The result must fit the standalone NURBS contract.
+const MAX_JOIN_LINE_PIECES: usize = crate::brep::v2::session_curve_create::MAX_CONTROLS - 1;
+fn join_control_work(edit: &KernelCurveEditV2) -> usize {
+    match edit {
+        KernelCurveEditV2::JoinCurves { pieces, .. } => pieces.len().saturating_add(1),
+        _ => 0,
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,6 +139,10 @@ fn read_bounded<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     read_members::<_, _, LIMIT>(d)
 }
 
+fn read_join_pieces<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<EntityIdV2>, D::Error> {
+    read_members::<_, _, MAX_JOIN_LINE_PIECES>(d)
+}
+
 fn read_control_indices<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<usize>, D::Error> {
     // Match the existing standalone NURBS capacity; not the edit-row limit.
     read_members::<_, _, 65_536>(d)
@@ -184,7 +197,35 @@ fn read_extend_world_pick<'de, D: Deserializer<'de>>(d: D) -> std::result::Resul
 pub(in crate::brep::v2) fn read_curve_edits<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<KernelCurveEditV2>, D::Error> {
-    read_bounded(d)
+    // Keep the old edit-row limit. The new independently larger directed
+    // line chains must also share the actual native batch work allowance.
+    struct Edits;
+    impl<'de> Visitor<'de> for Edits {
+        type Value = Vec<KernelCurveEditV2>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "a sequence of at most {LIMIT} curve edit members")
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, mut s: S) -> std::result::Result<Self::Value, S::Error> {
+            if s.size_hint().is_some_and(|n| n > LIMIT) {
+                return Err(serde::de::Error::custom("too many curve edit members"));
+            }
+            let mut out = Vec::new();
+            let mut join_work = 0usize;
+            while out.len() < LIMIT {
+                let Some(edit) = s.next_element()? else { return Ok(out); };
+                join_work = join_work.saturating_add(join_control_work(&edit));
+                if join_work > session_batch_types::MAX_BATCH_WORK {
+                    return Err(serde::de::Error::custom("JoinCurves batch control budget exceeded"));
+                }
+                out.push(edit);
+            }
+            if s.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                return Err(serde::de::Error::custom("too many curve edit members"));
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_seq(Edits)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,7 +358,7 @@ pub enum KernelCurveEditV2 {
     },
     #[serde(rename = "join_curves")]
     JoinCurves {
-        #[serde(deserialize_with = "read_bounded")]
+        #[serde(deserialize_with = "read_join_pieces")]
         pieces: Vec<EntityIdV2>,
         result: EntityIdV2,
         #[serde(deserialize_with = "strict_chart")]

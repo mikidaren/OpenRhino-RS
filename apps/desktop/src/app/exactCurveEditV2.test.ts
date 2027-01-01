@@ -33,6 +33,20 @@ describe("exact planar curve edit",()=>{
   ["JoinCurves","",["a"]],["JoinCurves","",Array(257).fill("a")],
  ];
  it.each(invalid)("rejects invalid %s", (name,args,ids)=>expect(prep(name,args,...ids).kind).toBe("rejected"));
+ it.each([257,1024,32768])("keeps all %i directed native line candidates in the authored order",count=>{
+   const ids=Array.from({length:count},(_,i)=>`line-${i}`);
+   const live:ExactEditAuthorityV2={...authority,entities:new Map(ids.map(id=>[id,{kind:"curve" as const}]))};
+   expect(prepare("JoinCurves","","m",selection(...ids),live,chart,()=>"fresh")).toEqual({
+     kind:"ready",documentId:"scene",expectedRevision:4,command:{type:"curve_edit",edits:[{
+       operation:"join_curves",pieces:ids,result:"fresh",chart,closed:false,
+     }]},
+   });
+ });
+ it("retains the genuine single displayed curve point budget for interactive JoinCurves",()=>{
+   const ids=Array.from({length:32769},(_,i)=>`line-${i}`);
+   const live:ExactEditAuthorityV2={...authority,entities:new Map(ids.map(id=>[id,{kind:"curve" as const}]))};
+   expect(prepare("JoinCurves","","m",selection(...ids),live,chart,()=>"fresh")).toEqual({kind:"rejected",reason:"invalidCurves"});
+ });
  it("cannot use a stale selection or cross-document selection",()=>{
    for(const sel of [{...selection("a"),revision:3},{...selection("a"),documentId:"old"}])
      expect(prepare("Offset2D","Distance=.1","m",sel,authority,chart,()=>"fresh")).toEqual({kind:"rejected",reason:"staleSelection"});

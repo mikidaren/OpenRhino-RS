@@ -116,6 +116,25 @@ impl Staged<'_> {
             .map(|id| chart.planar(self.source(id)?))
             .collect()
     }
+    // Only directed JoinCurves can use the larger linear path. All other
+    // callers retain the original bounded general-purpose planar chain.
+    fn join_chain(&self, ids: &[EntityIdV2], chart: &Chart) -> Result<Vec<ExactCurve2D>> {
+        if ids.len() <= LIMIT { return self.chain(ids, chart); }
+        if ids.len() > MAX_JOIN_LINE_PIECES {
+            return Err(invalid("JoinCurves exceeds native curve control capacity"));
+        }
+        if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err(invalid("duplicate source in curve list"));
+        }
+        ids.iter().map(|id| {
+            let curve = self.source(id)?;
+            if !matches!(curve, Curve3D::Line { .. }) {
+                return Err(unsupported("large JoinCurves requires genuine straight line sources; join smaller curved groups separately"));
+            }
+            chart.planar(curve)
+        }).collect()
+    }
+
     fn rings(&self, ids: &[EntityIdV2], chart: &Chart) -> Result<Vec<ExactCurve2D>> {
         if let [id] = ids {
             if let Curve3D::NurbsCurve { curve } = self.source(id)? {
@@ -590,7 +609,7 @@ impl Staged<'_> {
                 closed,
             } => {
                 let chart = Chart::new(chart)?;
-                let p = join_exact_curves_2d(&self.chain(&pieces, &chart)?, closed)?;
+                let p = join_exact_curves_2d(&self.join_chain(&pieces, &chart)?, closed)?;
                 let curve = match chart.coalesce_arcs(&p, closed)? {
                     Some(arc) => arc,
                     None => chart.line_chain(p, closed)?,
@@ -974,6 +993,9 @@ impl KernelSessionV2 {
     ) -> Result<Option<EntityEdit>> {
         if !(1..=LIMIT).contains(&edits.len()) {
             return Err(invalid("expected 1 to 256 edits"));
+        }
+        if edits.iter().fold(0usize, |work, edit| work.saturating_add(join_control_work(edit))) > session_batch_types::MAX_BATCH_WORK {
+            return Err(invalid("JoinCurves batch control budget exceeded"));
         }
         // Graph-owned corner edits cannot mix with other edits, whose
         // geometry-only records would bypass ordinary document guards.

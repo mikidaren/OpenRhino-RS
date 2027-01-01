@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 use tomo_geom::Vec3;
 
 const MODEL_TOL: f64 = 1e-9;
-const MAX_CONTROLS: usize = 65_536;
+pub(super) const MAX_CONTROLS: usize = 65_536;
 const MAX_DEGREE: usize = 32;
 type R<T> = Result<T, BrepV2Error>;
 
