@@ -19,7 +19,9 @@ type Resolution=
 
 const names=new Set(["Offset2D","Trim2D","Fillet2D","Chamfer2D","JoinCurves"]);
 export const isExactCurveEditV2=(name:string)=>names.has(name);
-const sizeLimit=256;
+// One complete native display strip supports 32,769 points. Native/CLI
+// JoinCurves can use the larger authored curve capacity independently.
+export const JOIN_CURVES_DISPLAY_SEGMENT_LIMIT=32768;
 const id=(s:string)=>typeof s==="string"&&s.trim().length>0&&!/[\x00-\x1f\x7f-\x9f]/.test(s);
 const reject=(reason:Rejection):Resolution=>({kind:"rejected",reason});
 const num=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
@@ -69,7 +71,7 @@ export function prepareExactCurveEditV2(
     selection.revision!==authority.revision)return reject("staleSelection");
   const {ids}=selection,{documentId,revision,entities}=authority;
   const single=name==="Offset2D"||name==="Trim2D",join=name==="JoinCurves";
-  if((join?ids.length<2||ids.length>sizeLimit:ids.length!==(single?1:2))||
+  if((join?ids.length<2||ids.length>JOIN_CURVES_DISPLAY_SEGMENT_LIMIT:ids.length!==(single?1:2))||
     new Set(ids).size!==ids.length||ids.some(s=>!id(s)||entities.get(s)?.kind!=="curve"))return reject("invalidCurves");
   const chart=copyChart(chartInput);
   if(!chart)return reject("invalidChart");

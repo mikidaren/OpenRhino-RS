@@ -1,4 +1,4 @@
-import {isExactCurveEditV2,prepareExactCurveEditV2} from "./exactCurveEditV2";
+import {isExactCurveEditV2,prepareExactCurveEditV2,JOIN_CURVES_DISPLAY_SEGMENT_LIMIT} from "./exactCurveEditV2";
 import type {ExactEditAuthorityV2} from "./exactEditV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {KernelDisplayPlacementV2} from "./kernelReadProjectionV2";
@@ -27,7 +27,7 @@ export function createExactCurveEditPickToolV2(ports:Ports){
     return same(ghost?.lease,lease)?ghost:undefined;
   }});
   let pending:Draft|undefined;
-  const needed=(s:Draft)=>s.name==="JoinCurves"?256:
+  const needed=(s:Draft)=>s.name==="JoinCurves"?JOIN_CURVES_DISPLAY_SEGMENT_LIMIT:
     s.name==="Offset2D"||s.name==="Trim2D"?1:2;
   const live=(d:Draft)=>pending===d&&same(ports.authority(),d.lease);
   function cancel(announce=true){
@@ -44,6 +44,11 @@ export function createExactCurveEditPickToolV2(ports:Ports){
     const d:Draft=pending={name,raw,units,chart,lease:{documentId:authority.documentId,revision:authority.revision},ids:[]};
     ports.setPicking?.(true);
     const pre=[...new Set((ports.selected?.()??[]).filter(hit=>valid(d,hit)).map(hit=>hit.entityId))];
+    if(name==="JoinCurves"&&pre.length>JOIN_CURVES_DISPLAY_SEGMENT_LIMIT){
+      cancel(false);
+      ports.report("error",`JoinCurves: ${pre.length} selected curves exceed the complete display capacity of ${JOIN_CURVES_DISPLAY_SEGMENT_LIMIT} straight segments. Use smaller ordered groups or native CLI. No geometry changed.`);
+      return true;
+    }
     if(pre.length<=needed(d))d.ids=pre;
     const selected=d.ids.length>=(name==="JoinCurves"?2:needed(d));
     if(selected)refresh(d,d.ids);
@@ -116,7 +121,11 @@ export function createExactCurveEditPickToolV2(ports:Ports){
       cancel(false);ports.report("error","Exact "+d.name+": selection expired. No geometry changed.");return true;
     }
     const ids=d.name==="JoinCurves"?d.ids:fixed(d);
-    if(ids.includes(hit.entityId)||ids.length>=needed(d))return true;
+    if(ids.includes(hit.entityId))return true;
+    if(ids.length>=needed(d)){
+      if(d.name==="JoinCurves")ports.report("error",`JoinCurves: the complete display supports ${JOIN_CURVES_DISPLAY_SEGMENT_LIMIT} straight segments. Confirm this group or cancel and select smaller groups.`);
+      return true;
+    }
     d.ids=[...ids,hit.entityId];d.repick=undefined;
     if(d.name==="JoinCurves"){
       if(d.ids.length>=2)refresh(d,[...d.ids]);return true;
