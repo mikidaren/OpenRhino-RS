@@ -51,7 +51,7 @@ describe("native viewport scene emitters",()=>{
     const width=1000,height=1000;
     const host={panes:new Map([["top",{camera}]]),containerRect:()=>({left:0,top:0,width,height}),layout:()=>"single",lightsGroup:group} as unknown as ViewportPickHost;
     const screen=(p:[number,number,number])=>{const ndc=new THREE.Vector3(...p).project(camera);return {ndc,x:(ndc.x+1)*width/2,y:(1-ndc.y)*height/2};};
-    const interior=screen([3,1,2]),ray=new THREE.Raycaster();ray.setFromCamera(interior.ndc,camera);
+    const interior=screen([3,1,2]),ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(interior.ndc.x,interior.ndc.y),camera);
     expect(ray.intersectObject(box).length).toBeGreaterThan(0);
     expect(pickLightOrAnnotationAt(host,interior.x,interior.y,"top").lightId).toBeNull();
     const edge=screen([6,1,2]);
