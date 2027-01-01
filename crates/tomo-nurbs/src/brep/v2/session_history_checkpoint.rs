@@ -682,6 +682,9 @@ use super::*;
             let mut used = vec![false; pool.len()];
             let mut live: BTreeMap<EntityIdV2, usize> = BTreeMap::new();
             let mut seen = BTreeSet::new();
+            // The per-snapshot topology sets live throughout replay. Keep
+            // reservation keys borrowed here: their value ordering and
+            // duplicate detection are identical, without duplicating IDs.
             let mut seen_topo = BTreeSet::new();
             let mut timeline = Vec::new();
             let mut at_cursor = BTreeMap::new();
@@ -859,7 +862,7 @@ use super::*;
                                 "unreserved topology",
                             )?;
                             if !row.before.is_some_and(|before| topo[before].contains(key)) {
-                                check(seen_topo.insert(key.clone()), "reused retired topology")?;
+                                check(seen_topo.insert(key), "reused retired topology")?;
                             }
                         }
                     }
@@ -997,7 +1000,7 @@ use super::*;
             // a discarded branch with additional reserved handles.
             if archive.revision == min_revision {
                 check(
-                    seen == session.allocated && seen_topo == session.allocated_topology,
+                    seen == session.allocated && seen_topo.into_iter().eq(&session.allocated_topology),
                     "orphan allocation without a discarded branch",
                 )?;
             }
