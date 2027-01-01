@@ -1,3 +1,4 @@
+import { GH_REMAP_GUID, lowerStockScalarRemaps, REMAP_DOMAINS } from "./ghStockScalarRemap";
 import { GH_LIST_ITEM_GUID, GH_LIST_ITEM_ORIGINAL, listItemPin, readListItemParameterData } from "./ghListItemArchive";
 /*
  * Browser Grasshopper `.gh` / `.ghx` importer (Wave Q-23B) — pure TS.
@@ -2255,6 +2256,33 @@ const TRANSFORM_TARGET_PINS: Readonly<Record<string, Readonly<Record<string, str
   },
 };
 
+function stockRemapPort(param: GhParamInfo | undefined, index: number | undefined, direction: ParamDirection) {
+  const ports = direction === "Input"
+    ? [["value", "v"], ["source_domain", "source", "s"], ["target_domain", "target", "t"]]
+    : [["result", "mapped", "r"], ["clipped", "c"]];
+  if (!param) return ports[index ?? 0]?.[0];
+  if (param.direction && param.direction !== direction) return;
+  return ports.find(row=>row.includes(normKey(param.name)))?.[0] ??
+    ports.find(row=>row.includes(normKey(param.nickName)))?.[0] ?? ports[ghIndexedParam(param) ?? -1]?.[0];
+}
+
+function stockRemapLiteral(param: GhParamInfo | undefined, intervalPort: boolean): PinValue | undefined {
+  const tree = param && ghPersistentData(param.element);
+  const value = tree && ghFlatLeaves(tree);
+  if (value?.length !== 1) return;
+  const [datum] = value;
+  if (intervalPort) {
+    if (ghArchiveLabel(datum) !== "interval" || getAttrCI(datum, ["type_code", "type"]) !== "60") return;
+    const text = datum.children.length ? ["a","b"].map(axis=>datum.children.find(c=>c.tag.toLowerCase()===axis))
+      .map(c=>c && textContent(c)).join(",") : textContent(datum);
+    const interval = ghLiteralInterval(text, /[ \t]*,[ \t]*/);
+    if (interval) return {kind:"Interval",value:interval};
+  } else if (ghArchiveLabel(datum) === "number" && !datum.children.length) {
+    const n = ghSingleNumber(textContent(datum));
+    if (n !== undefined) return fv(n);
+  }
+}
+
 type GhNumberConsumer = PinType | "SeriesCount" | "ReverseNumbers";
 
 function nativeReverseListPort(param: GhParamInfo | undefined, index: number | undefined, direction: ParamDirection): boolean {
@@ -3222,7 +3250,9 @@ function buildGraphFromRoot(
       const value = text && ghLiteralInterval(textContent(text), /[ \t]+to[ \t]+/i, true);
       if (value && uses.every(wire => {
         const target = objectOwner(wire.targetGuid);
-        return target && domainTarget(target, wire) === "domain" &&
+        const remapPort = target?.componentGuid.toLowerCase() === GH_REMAP_GUID
+          ? stockRemapPort(wire.targetParam ?? paramOwner(wire.targetGuid)?.param, wire.targetIndex, "Input") : undefined;
+        return target && (domainTarget(target, wire) === "domain" || remapPort === "source_domain" || remapPort === "target_domain") &&
           (wire.sourceIndex === undefined || wire.sourceIndex === 0);
       })) domainPanels.set(panel, value);
     }
@@ -3304,6 +3334,7 @@ function buildGraphFromRoot(
   let mappedCount = 0;
   let unmappedCount = 0;
   const booleanPanels = new Map<string, { values: boolean[]; consumers: boolean[]; label: string; warning?: number }>();
+  const stockRemapWires = new Map<string, readonly string[]>();
   const numberLiterals = new Map<string, {
     values: number[];
     consumers: (GhNumberConsumer | undefined)[];
@@ -3363,6 +3394,41 @@ function buildGraphFromRoot(
       });
       if (!hasLegacyFloatList) selected = { kind: GH_UNMAPPED_KIND, mapped: false,
         reason: "Stock List Item ports and authored data are preserved without substituting a scalar for a generic list" };
+    }
+    const remapParams: Record<string,PinValue> = {};
+    const requiredRemapWires: string[] = [];
+    if (component === GH_REMAP_GUID) {
+      const ports = pinListsFor(obj).inputs;
+      const remapWires = (name: string) => sourceRows.filter(w =>
+        stockRemapPort(w.targetParam ?? paramOwner(w.targetGuid)?.param, w.targetIndex, "Input") === name);
+      const canMap = ["value", ...REMAP_DOMAINS].every(name => {
+        const param = ports.find(p=>stockRemapPort(p, undefined, "Input") === name);
+        if (param && (hasGhTreeModifiers(param.items) ||
+            ghArchiveEntries(param.element).some(field=>ghArchiveLabel(field)==="internalexpression"))) return false;
+        const literal = stockRemapLiteral(param, name !== "value");
+        if (literal) remapParams[name]=literal;
+        const rows = remapWires(name);
+        if (!rows.length) return !!literal;
+        if (!hasOneSource(rows)) return false;
+        requiredRemapWires.push(name);
+        if (name!=="value") return rows.every(isDomainSource);
+        return rows.every(w => {
+          const producer=objectOwner(w.sourceGuid);
+          if (!producer || producer===obj) return false;
+          if (producer.componentGuid.toLowerCase()===GH_NUMBER_PARAM_GUID && !incoming.get(producer)?.length) {
+            const archive=ghPersistentData(producer.element);
+            return !!archive && ghLiteralNumberValues(producer, archive)?.length===1 && !ghNumberTreeMarkers(producer.element).length;
+          }
+          const known=specByKind.get(chooseKind(producer,upstreamLiterals).kind)?.outputs.filter(pin=>pin.pin_type!=="Exec")??[];
+          const source=w.sourceParam??paramOwner(w.sourceGuid)?.param;
+          const trig=GH_TRIG_OUTPUT.get(producer.componentGuid.toLowerCase());
+          if (trig) return (source ? pinListsFor(producer).outputs.indexOf(source) : w.sourceIndex??0) === 0;
+          const pin=(source&&matchPinByParam(known,source))??known[w.sourceIndex??-1]??(known.length===1?known[0]:undefined);
+          return pin?.pin_type==="Float"||pin?.pin_type==="Int";
+        });
+      });
+      selected=canMap ? {kind:"math.remap",mapped:true} :
+        {kind:GH_UNMAPPED_KIND,mapped:false,reason:"Stock Remap Numbers needs one numeric value and two typed domains; the original ports were kept"};
     }
     const terminalSurface = component === GH_SURFACE_PARAM_GUID ? terminalSurfaceInput(obj, sourceRows) : undefined;
     const pointPort = (candidate: WireCandidate) => stockPointPort(component,
@@ -3577,6 +3643,14 @@ function buildGraphFromRoot(
     if (!mapped && GH_TRIG_OUTPUT.has(component)) {
       const original = findParamByNames(obj, ["Value", "x"]);
       if (original) params.gh_trig_angle_archive = sv(JSON.stringify(original.element));
+    }
+    if (component === GH_REMAP_GUID) {
+      params.gh_stock_remap_original=sv(JSON.stringify(obj.element));
+      if (kind === "math.remap") {
+        Object.assign(params, remapParams);
+        params.gh_stock_remap=bv(true);
+        stockRemapWires.set(nodeId,requiredRemapWires);
+      }
     }
     if (terminalSurface) {
       params.gh_opaque_surface_source = bv(true);
@@ -3889,6 +3963,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(sourceNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(sourceNodeId);
+    if (kind==="math.remap" && sourceObj.componentGuid.toLowerCase()===GH_REMAP_GUID)
+      return stockRemapPort(sourceParam,sourceIndex,"Output");
     if (spec) {
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
       const trig = kind === "math.sin_cos" ? GH_TRIG_OUTPUT.get(sourceObj.componentGuid.toLowerCase()) : undefined;
@@ -3956,6 +4032,8 @@ function buildGraphFromRoot(
     const kind = kindByNodeId.get(targetNodeId) ?? "";
     const spec = specByKind.get(kind);
     const lists = pinListsByNodeId.get(targetNodeId);
+    if (kind==="math.remap" && targetComponent===GH_REMAP_GUID)
+      return stockRemapPort(targetParam,targetIndex,"Input");
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
       if (kind === "math.sin_cos" && targetComponent && GH_TRIG_OUTPUT.has(targetComponent))
@@ -4141,8 +4219,10 @@ function buildGraphFromRoot(
     }
     // Type compatibility for mapped endpoints.
     const fromSpec = specByKind.get(kindByNodeId.get(sourceNodeId) ?? "");
-    const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
-    const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
+    const fromType = fromSpec?.kind==="math.remap" && fromPin==="clipped" &&
+      sourceObj?.componentGuid.toLowerCase()===GH_REMAP_GUID ? "Float" : fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
+    const toType = toSpec?.kind==="math.remap" && targetComponent===GH_REMAP_GUID &&
+      (toPin==="source_domain"||toPin==="target_domain") ? "Interval" : toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
     const stockAngle = targetComponent === GH_ROTATE_GUID && toSpec?.kind === "transform.rotate_axis" && toPin === "angle_deg";
     const stockTrig = targetComponent !== undefined && GH_TRIG_OUTPUT.has(targetComponent) && toSpec?.kind === "math.sin_cos" && toPin === "angle_deg";
     const stockFactor = isStockScaleFactor(targetComponent, toSpec?.kind, toPin);
@@ -4426,6 +4506,23 @@ function buildGraphFromRoot(
       to_node: target, to_pin: "angle_deg",
     });
   }
+
+  const liveRemapInputs = new Map<string,number>();
+  for (const wire of wires) if (stockRemapWires.has(wire.to_node)) {
+    const key=socketKey(wire.to_node,wire.to_pin);
+    liveRemapInputs.set(key,(liveRemapInputs.get(key)??0)+1);
+  }
+  for (const [id,required] of stockRemapWires) {
+    if (required.every(pin => liveRemapInputs.get(socketKey(id,pin))===1)) continue;
+    const node=nodeById.get(id)!;
+    delete node.params.gh_stock_remap;
+    node.kind=GH_UNMAPPED_KIND;
+    kindByNodeId.set(id,GH_UNMAPPED_KIND);
+    mappedCount--;
+    unmappedCount++;
+    warnings.push(`Preserved Remap Numbers '${id}': a live input was unresolved, so its dormant literal was not used.`);
+  }
+  lowerStockScalarRemaps(nodes,wires,usedNodeIds);
 
   // Positions: keep GH bounds when present; DAG-layout the rest.
   const heightOf = (node: NodeInstance) =>
