@@ -92,7 +92,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
       const meshIds=new Set(request.outputs.filter(p=>nodeKinds.get(p.node)==="physics.mesh_display"&&p.port==="display").map(p=>p.body));
       const blueprintVisuals:BlueprintPreviewVisual[]=[];
 
-      const views:Array<Readonly<{node:string;port:string;item?:number;display:KernelRenderCacheV2}>>=[];
+      const views:Array<Readonly<{node:string;port:string;item?:number;display:BodyPreview}>>=[];
       const readyPins:Array<Readonly<{node:string;port:string;status:"ready";memberCount?:number;aliases?:readonly string[]}>>=[];
       const diagnostics:EvaluationResult["diagnostics"]=[];
       const trees:BlueprintTreeReceipt[]=[];
