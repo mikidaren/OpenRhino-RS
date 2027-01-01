@@ -116,3 +116,24 @@ describe("local autosave",()=>{
     expect(await f.saver.read()).toBeUndefined();
   });
 });
+
+describe("rolling recovery admission",()=>{
+  it("admits real legal native project envelopes above the old 16MiB cap",()=>{
+    expect(withinAutosaveLimit("x".repeat(17*1024*1024))).toBe(true);
+  });
+  it("associates writes with the actual current document id and reports failures",async()=>{
+    vi.useFakeTimers();
+    const session={},other={};
+    let stamp:LocalAutosaveStamp={session,revision:0,projectId:"first-native"};
+    const write=vi.fn(async(_row:LocalAutosaveRecord)=>{throw Error("Quota exceeded");}),status=vi.fn();
+    const saver=createLocalAutosave({readStamp:()=>stamp,capture:async()=>"{\"app\":\"TOMO3D\"}",
+      storage:{read:async()=>undefined,write},delay:100,onStatus:status});
+    stamp={...stamp,revision:1};saver.observe();await vi.advanceTimersByTimeAsync(101);
+    expect(write.mock.calls[0][0]).toMatchObject({projectId:"first-native"});
+    expect(status).toHaveBeenCalledWith(expect.objectContaining({kind:"failed",message:expect.stringContaining("Quota exceeded")}));
+    stamp={session:other,revision:0,projectId:"second-native"};saver.observe();await vi.advanceTimersByTimeAsync(101);
+    expect(write).toHaveBeenCalledTimes(1);
+    stamp={...stamp,revision:1};saver.observe();await vi.advanceTimersByTimeAsync(101);
+    expect(write.mock.calls[1][0]).toMatchObject({projectId:"second-native"});
+  });
+});

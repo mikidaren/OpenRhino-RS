@@ -278,7 +278,7 @@ export function createExactAppSessionV2(
    * reserving the live controller or turning failed reads into edit faults. */
   async function autosaveCheckpoint(readMetadata:()=>Tomo3DProjectState,sameDraft:()=>boolean,signal:AbortSignal) {
     const saved=active(),lease=current(),read=saved?.client.readCheckpoint;
-    if(!saved||!lease||lease.revision===0||!read)return;
+    if(!saved||!lease||!read)return;
     const stillCurrent=()=>!signal.aborted&&sameDraft()&&active()===saved&&current()?.revision===lease.revision;
     const defer=()=>{
       const {phase}=saved.controller.state();

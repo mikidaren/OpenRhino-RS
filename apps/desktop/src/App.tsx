@@ -3305,11 +3305,13 @@ export default function App() {
     },
   }),[blankLayoutSheet, clearGhReport, closeCadImport, commit, exactV2, focusReferenceInView, graphRef, hasProjectWork, lang, log, refuseRustReplacement, replaceReferenceImages, rustProjectLocked, saveTomo3DProject, setRhinoOptions]);
 
-  const restoreAutosave = useLocalProjectAutosave({assets,
+  const {restore:restoreAutosave,status:autosaveStatus}=useLocalProjectAutosave({assets,
     pencilStarted:!!interactiveSession?.exactPencilReset && interactiveSession.pickedPoints.length===1,
-    enabled:!isTauri,chinese:lang==="zh-CN",store:documentStore,exactV2,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
-    readProject:snapshot=>readCurrentSaveProject(snapshot,assetProjectName()),
-    draftStamp:()=>[graphRef.current,blueprintCommentGroups,savedLayerStatesRef.current,referenceImagesRef.current],
+    enabled:true,desktop:isTauri,chinese:lang==="zh-CN",store:documentStore,exactV2,rustProjectLocked,hasProjectWork,beginOpen,applyTomo3DProject,log,
+    readName:assetProjectName,readProject:snapshot=>readCurrentSaveProject(snapshot,assetProjectName()),
+    busy:()=>!!interactiveSessionRef.current||exactEditSubmitting()||[...pendingExplicitEdits.current].some(e=>!e.cancelled&&e.session===documentStore.session),
+    draftStamp:()=>[graphRef.current,blueprintCommentGroups,savedLayerStatesRef.current,referenceImagesRef.current,namedViewsRef.current,
+      rhinoOptionsRef.current,sunStudyStateRef.current,displayModeRef.current,JSON.stringify(projectEnvironment())],
   });
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -5305,6 +5307,8 @@ export default function App() {
         totalObjects={countStatusObjectsOutsideExactV2(!!result?.exactBlueprint, sceneMeshes, allMeshesRender.length, deletedMeshIds, sceneCurves.length)}
         lastCommand={lastCommand}
         isTauri={isTauri}
+        autosaveStatus={autosaveStatus}
+        onRestoreAutosave={()=>void restoreAutosave()}
         onToggleAid={toggleAid}
         onGumballModeChange={handleGumballModeChange}
         onToggleSelectionFilter={() => runCommand("SelectionFilter")}
