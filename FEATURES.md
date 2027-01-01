@@ -3,7 +3,7 @@
 [在线建模](https://mikidaren.github.io/OpenRhino-RS/) · [产品进度](ROADMAP.md) · [模块索引](ARCHITECTURE.md)
 
 <a id="gh"></a>
-## 核心功能模块（`v0.3.8-Beta`）
+## 核心功能模块（`v0.3.9-Beta`）
 
 - **精确 B-Rep 实体与空间曲线（`crates/tomo-nurbs/src/brep/v2/`）**：覆盖基本体、多体精确布尔与预览（`BooleanUnion` / `BooleanDifference` / `BooleanIntersection` / `BooleanSplit`）、多边倒圆/倒角（`FilletEdge` / `ChamferEdge`）、开口抽壳与偏移（`Shell` / `OffsetSolid`）、平面洞口封口（`Cap`）、空间曲线与有理样条分割/连角编辑。
 - **TOMO Render 实时渲染与路径追踪（`crates/tomo-render-gpu/`、`apps/desktop/src/render/`）**：`wgpu`（WebGPU / WebGL2）实时 PBR + 3D 体素 AO、HDRI、黏土推敲模式、`Material ID / Depth / AO` 后期通道导出、多比例安全框、4-Worker BVH 渐进路径追踪静帧与降噪、参与漫游多机位可取消批量导出、建筑天光预设、白平衡与大气雾效（调色随 `Scenes` 保存）。

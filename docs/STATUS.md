@@ -4,6 +4,8 @@
 
 ## 1. Current Baseline
 
+- **0.3.9-Beta release candidate source** (2027-01-01): incorporates merged native CAD/Blueprint and Grasshopper fidelity, render shadow/rough opaque IBL, bundled tree and UTCI changes since 0.3.8-Beta. See [CHANGELOG.md](../CHANGELOG.md). Exact release-source deployment and installer gates remain separate; historical evidence below remains pinned to its original source.
+
 - **0.3.8-Beta release source** (2027-01-01): release cut includes the merged desktop interaction, large-scene performance, native Blueprint/CLI and environment-rendering changes since #1448; see [CHANGELOG.md](../CHANGELOG.md). Installer smoke and deployed distributions remain subject to their exact release-source workflows. Historical benchmark and installer evidence below remains pinned to its original version.
 
 - **0.3.7-Beta release source** (2026-12-31): six interactive fixes #1437, #1438, #1441, #1442, #1443, #1444 merged. The existing release and Pages workflows verify the version-specific distribution; see [CHANGELOG.md](../CHANGELOG.md). Historical benchmark and installer evidence below remains pinned to its original version.

@@ -2,7 +2,7 @@
   "name": "tomo-desktop",
   "private": true,
   "license": "AGPL-3.0-only",
-  "version": "0.3.8-Beta",
+  "version": "0.3.9-Beta",
   "type": "module",
   "scripts": {
     "dev": "node scripts/build-render.mjs && vite",
