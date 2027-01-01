@@ -37,6 +37,7 @@ import { clippingSectionFrameCorners } from "./clippingSectionFrame";
 import { createDenseOrbitPass } from "./denseOrbit";
 import { createPreviewOrbitPass } from "./previewOrbitPass";
 import { syncBlueprintVisualOverlay } from "./blueprintVisualOverlay";
+import { blueprintOpaquePreviewBatch } from "./blueprintOpaquePreviewBatch";
 export type ViewportSceneSyncContext = Record<string, any>;
 
 export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
@@ -80,6 +81,9 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
     for (const child of model.detachRootsFrom(curvePlan.prefix)) disposeObject(child);
   }
   const records: MeshRecord[] = [];
+  const nativePreviewIds=displayMode==="shaded"&&result?.exactBlueprint?.complete&&result.meshes.length>=128
+    ? new Set<string>(result.exactBlueprint.visuals?.map((v:{entityId:string})=>v.entityId)) : undefined;
+  const previewFills:(THREE.Mesh|undefined)[]=[];
   let idleIds: Set<string> | undefined = new Set();
   const pass = createPreviewOrbitPass();
 
@@ -103,6 +107,10 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
         mappingWidgetVisible,
       }),
     );
+    // Detached native Blueprint previews are intentionally locked to CAD
+    // selection. Draw batching borrows their already-styled fills, not pick authority.
+    if(nativePreviewIds)previewFills.push(result?.meshes[meshIndex]===mesh&&nativePreviewIds.has(mesh.id)&&
+      !dimmed.has(mesh.id)?records[records.length-1].object:undefined);
     // Bind render identity at construction, even before opt-in. The front probe
     // still authorizes a click only while the feature is enabled.
     rectangleHitReceipts.current.bind(records[records.length-1].object,mesh);
@@ -117,6 +125,7 @@ export function syncModelGeometry(ctx: ViewportSceneSyncContext): void {
     }
   });
   exactPass?.finish();
+  blueprintOpaquePreviewBatch(model).replace(previewFills);
   denseOrbit.current = createDenseOrbitPass(records);
   previewOrbit.current = pass;
 

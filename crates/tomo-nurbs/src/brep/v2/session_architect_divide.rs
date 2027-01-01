@@ -222,6 +222,37 @@ struct StationBudget {
 }
 
 impl Curve3D {
+    /// Measure the authored curve in metres without sampling any display chords.
+    /// Linear/circular supports use formulas; other rational supports use the
+    /// same model-tolerance derivative integral and budget as native Divide.
+    pub fn station_arc_length(&self) -> Result<f64> {
+        if let Self::NurbsCurve { curve } = self {
+            curve.validate().map_err(|error| bad(&error.to_string()))?;
+            let n = curve.control_points.len();
+            // A continuous clamped degree-one rational span covers the
+            // straight segment once for any positive endpoint weights. Its
+            // knots and rational parameter speed do not affect that length.
+            if curve.degree == 1
+                && curve.knots[0] == curve.knots[1]
+                && curve.knots[n] == curve.knots[n+1]
+                && curve.knots[1..=n].windows(2).all(|pair| pair[0] < pair[1])
+                && (!curve.closed || curve.control_points[0].pos == curve.control_points[n-1].pos)
+            {
+                let mut sum = CompensatedSum::default();
+                for pair in curve.control_points.windows(2) {
+                    sum.add(extent(pair[1].pos - pair[0].pos));
+                }
+                if sum.value.is_finite() && sum.value > 0. {
+                    return Ok(sum.value);
+                }
+                return Err(bad("curve length is zero or not representable in metres"));
+            }
+        } else if let Self::Arc { frame, .. } | Self::Circle { frame, .. } | Self::Ellipse { frame, .. } = self {
+            RigidPlacement::try_from(*frame).map_err(BrepV2Error::from)?;
+        }
+        support(self, &mut Work(2_000_000)).map(|(_, metres, _)| metres)
+    }
+
     /// Divide the authored support into equal arc-length segments without
     /// using a display curve, assigning entity IDs, or changing a document.
     /// Open curves include both endpoints when requested; a closed curve
@@ -659,6 +690,52 @@ mod tests {
 
     fn p(x: f64) -> Vec3 {
         Vec3::new(x, 0., 0.)
+    }
+
+    #[test]
+    fn measure_native_weighted_nonuniform_line_spans_independent_of_parameters() {
+        let curve = crate::NurbsCurve::new(
+            1, vec![2.,2.,3.,7.,7.],
+            vec![
+                ControlPoint::new(Vec3::zero(),2.),
+                ControlPoint::new(Vec3::new(3.,0.,0.),3.),
+                ControlPoint::new(Vec3::new(3.,4.,0.),5.),
+            ],
+            false,
+        ).unwrap();
+        assert_eq!((Curve3D::NurbsCurve {curve: curve.clone()}).station_arc_length().unwrap(),7.);
+        assert_eq!((Curve3D::NurbsCurve {curve: curve.reverse()}).station_arc_length().unwrap(),7.);
+    }
+
+    #[test]
+    fn measure_native_linear_curve_ignores_a_zero_span_but_not_a_collapsed_entity() {
+        let corner = Vec3::new(3.,0.,0.);
+        let end = Vec3::new(3.,4.,0.);
+        let make = |points: [Vec3; 4]| Curve3D::NurbsCurve {
+            curve: crate::NurbsCurve::new(1, vec![2.,2.,3.,4.,9.,9.],
+                points.into_iter().zip([1.,2.,3.,5.]).map(|(p,w)| ControlPoint::new(p,w)).collect(),
+                false,
+            ).unwrap()
+        };
+        assert_eq!(make([Vec3::zero(),corner,corner,end]).station_arc_length().unwrap(),7.);
+        assert!(make([corner;4]).station_arc_length().unwrap_err().to_string().contains("zero"));
+    }
+
+    #[test]
+    fn measure_authored_rational_quarter_circle_uses_its_geometry_not_its_display() {
+        let curve = crate::NurbsCurve::new(
+            2, vec![2.,2.,2.,7.,7.,7.],
+            vec![
+                ControlPoint::new(Vec3::new(2.,0.,0.),1.),
+                ControlPoint::new(Vec3::new(2.,2.,0.),std::f64::consts::FRAC_1_SQRT_2),
+                ControlPoint::new(Vec3::new(0.,2.,0.),1.),
+            ],
+            false,
+        ).unwrap();
+        for curve in [curve.clone(),curve.reverse()] {
+            let metres = (Curve3D::NurbsCurve {curve}).station_arc_length().unwrap();
+            assert!((metres-std::f64::consts::PI).abs() <= GEOMETRY_TOLERANCE);
+        }
     }
 
     #[test]

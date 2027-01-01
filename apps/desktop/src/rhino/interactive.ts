@@ -643,6 +643,17 @@ function commitExactPrimitive(
   return rejected();
 }
 
+/** The World Top Box picker retains its own point/typed-mm semantics. */
+export function isExactBoxPickerV2(session: InteractiveSessionState | null, owned: () => boolean): session is InteractiveSessionState {
+  return !!session && session.commandName === "Box" && exactPrimitiveOwner(session) === owned;
+}
+
+export function exactBoxHeightPreviewV2(session: InteractiveSessionState, cursor: Pt) {
+  const owned = exactPrimitiveOwner(session);
+  if (canonical(session.commandName) !== "Box" || !owned || session.pickedPoints.length !== 2) return;
+  return commitExactPrimitive(session, [...session.pickedPoints, cursor], owned).exactPrimitiveV2;
+}
+
 function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string, units: RhinoUnitSystem = "m"): SessionStepOutcome {
   const owner = exactPrimitiveOwner(s);
   if (owner) return commitExactPrimitive(s, pts, owner);
@@ -1366,7 +1377,7 @@ export function computeInteractivePreview(
         const r = rectCorners(p0, p1, cen);
         const h = Math.abs(cursor[2] - p0[2]);
         out.curves.push(rectCurve(p0, p1, cen));
-        if (r.w > 1e-12 && r.d > 1e-12 && h > 1e-12) {
+        if (!exactPrimitiveOwner(session) && r.w > 1e-12 && r.d > 1e-12 && h > 1e-12) {
           out.meshes.push(ghostPrimitive(createPrimitiveMesh("box", { width: r.w, depth: r.d, height: h, center: [r.cx, r.cy, (p0[2] + cursor[2]) / 2] }), "Box"));
         }
         guide(p1, [p1[0], p1[1], cursor[2]]);

@@ -1,6 +1,6 @@
 # TOMO3D 功能索引
 
-[在线建模](https://mikidaren.github.io/OpenRhino-RS/) · [产品进度](ROADMAP.md) · [模块索引](ARCHITECTURE.md)
+[在线建模](https://mikidaren.github.io/TOMO3D/) · [产品进度](ROADMAP.md) · [模块索引](ARCHITECTURE.md)
 
 <a id="gh"></a>
 ## 核心功能模块（`v0.3.9-Beta`）
@@ -43,4 +43,4 @@ CLI 的 `cmd` 和 MCP 的 `tomo3d_cmd` 执行 `BooleanSplit` 时，须明确指�
 
 Web 和桌面界面的文件能力见 [CAD 导入指引](docs/CAD-IMPORT.md)。CLI 的 `--out-3dm` 和相应读入使用 TOMO 私有交换格式，虽也用 `.3dm` 扩展名，但不能替代 Rhino 原生 3DM；CLI 也不是 DWG 导入入口。
 
-[旧版功能清单](https://github.com/mikidaren/OpenRhino-RS/blob/c19a0c4/FEATURES.md)
+[旧版功能清单](https://github.com/mikidaren/TOMO3D/blob/c19a0c4/FEATURES.md)

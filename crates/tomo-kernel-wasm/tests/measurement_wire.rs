@@ -41,3 +41,32 @@ fn angle_and_length_do_not_consume_redo_or_change_checkpoint_bytes() {
     assert_eq!(send(&mut host,"execute",json!({"expectedRevision":3,"command":{"type":"redo"}}))["revision"],4);
     assert_eq!(send(&mut host,"measure_curve_length",json!({"expectedRevision":4,"entityId":"redo-target"}))["result"]["metres"],5.);
 }
+
+#[test]
+fn authored_weighted_curves_measure_on_the_read_only_native_wire() {
+    let mut host = KernelDocumentRegistryV2::default();
+    assert_eq!(send(&mut host,"open",json!({}))["ok"],true);
+    for (revision,id,degree,knots,controls) in [
+        (0,"weighted-L",1,vec![2.,2.,3.,7.,7.],vec![[0.,0.,0.,2.],[3.,0.,0.,3.],[3.,4.,0.,5.]]),
+        (1,"rational-quarter",2,vec![2.,2.,2.,7.,7.,7.],vec![[2.,0.,0.,1.],[2.,2.,0.,std::f64::consts::FRAC_1_SQRT_2],[0.,2.,0.,1.]]),
+    ] {
+        let reply=send(&mut host,"execute",json!({"expectedRevision":revision,"command":{
+            "type":"nurbs_curve","id":id,"degree":degree,"knots":knots,"controls":controls,"closed":false
+        }}));
+        assert_eq!(reply["ok"],true,"{reply}");
+        assert_eq!(reply["revision"],revision+1);
+    }
+    let revision=2;
+    let archive=send(&mut host,"checkpoint",json!({"expectedRevision":revision}))["result"]["archive"].clone();
+    assert!(archive.is_string());
+    for (id,expected) in [("weighted-L",7.),("rational-quarter",std::f64::consts::PI)] {
+        let reply=send(&mut host,"measure_curve_length",json!({"expectedRevision":revision,"entityId":id}));
+        assert_eq!(reply["ok"],true,"{reply}");
+        assert_eq!(reply["revision"],revision);
+        assert_eq!(reply["result"]["entityId"],id);
+        let value=reply["result"]["metres"].as_f64().unwrap();
+        if id=="weighted-L" { assert_eq!(value,expected); }
+        else { assert!((value-expected).abs()<=1e-9); }
+    }
+    assert_eq!(send(&mut host,"checkpoint",json!({"expectedRevision":revision}))["result"]["archive"],archive);
+}

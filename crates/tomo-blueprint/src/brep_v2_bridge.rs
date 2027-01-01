@@ -113,7 +113,7 @@ fn valid(value: &PinValue, ty: PinType) -> bool {
 }
 
 fn v9_point_list_source(kind: &str) -> bool {
-    matches!(kind, "list.shift" | "list.dispatch")
+    matches!(kind, "list.shift" | "list.dispatch" | "list.weave")
 }
 
 fn exact_list_source(kind: &str) -> bool {
@@ -3732,6 +3732,75 @@ mod tests {
             ],
         );
         assert_eq!(sphere_radius(&evaluate_exact_node(&g, "ball", id("count")).unwrap()), 6.);
+    }
+
+    #[test]
+    fn ordinary_weave_keeps_each_native_occurrence_and_the_unselected_remainder() {
+        let a = [Vec3::new(-4., 0., 0.), Vec3::zero(), Vec3::new(-4., 0., 0.)];
+        let b = Vec3::new(10., -5., 0.);
+        let points = |p: &[Vec3]| PinValue::Vec3List(p.to_vec());
+        let mut g = graph(vec![
+            node("offset", "input.int_slider", &[("value", PinValue::Int(0))]),
+            node("shift", "list.shift", &[("points", points(&a))]),
+            node("weave", "list.weave", &[("list_b", points(&[b]))]),
+            node("ball", "solid.sphere", &[("radius", PinValue::Float(0.5))]),
+            node("length", "list.length", &[]),
+            node("bias", "math.add", &[("b", PinValue::Float(1.))]),
+            node("count", "solid.sphere", &[]),
+        ], vec![
+            wire("offset", "value", "shift", "offset"),
+            wire("shift", "points", "weave", "list_a"),
+            wire("weave", "points", "ball", "center"),
+            wire("weave", "points", "length", "values"),
+            wire("length", "count", "bias", "a"),
+            wire("bias", "result", "count", "radius"),
+        ]);
+        let output = ExactOutputPin { node: "ball".into(), port: "geometry".into(), body: id("row") };
+        let preview = |g: &BlueprintGraph, expected: &[Vec3]| {
+            let preview = evaluate_exact_preview_batch(g, std::slice::from_ref(&output)).unwrap();
+            assert!(preview.diagnostics.is_empty(), "{:?}", preview.diagnostics);
+            assert_eq!(preview.bodies.iter().map(|body| body.placement.frame().origin).collect::<Vec<_>>(), expected);
+            assert_eq!(sphere_radius(&evaluate_exact_node(g, "count", id("count")).unwrap()), expected.len() as f64 + 1.);
+            preview
+        };
+        let pattern = |g: &mut BlueprintGraph, text: &str| {
+            g.nodes[2].params.insert("pattern".into(), PinValue::String(text.into()));
+        };
+        preview(&g, &[a[0], b, a[1], a[2]]);
+        g.nodes[0].params.insert("value".into(), PinValue::Int(1));
+        preview(&g, &[a[1], b, a[2], a[0]]);
+        g.nodes[0].params.insert("value".into(), PinValue::Int(0));
+
+        pattern(&mut g, "0");
+        let ordinary = preview(&g, &[a[0], a[1], a[2], b]);
+        let members = &ordinary.groups[0].members;
+        assert_eq!(members.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
+        let pins = members.iter().enumerate().map(|(i, body)| ExactBakePin {
+            node: "ball", port: "geometry", body, item: Some(i),
+        }).collect::<Vec<_>>();
+        let baked = evaluate_exact_bake_pins(&g, &pins).unwrap();
+        assert_eq!(baked, ordinary.bodies);
+        let mut session = KernelSessionV2::new("ordinary-weave").unwrap();
+        assert_eq!(session.import_bodies_atomic_at(0, baked).unwrap().revision, 1);
+        assert_eq!(session.history_depths(), (1, 0));
+        let archive = session.export_checkpoint_json().unwrap();
+        let mut cold = KernelSessionV2::import_checkpoint_json("weave-cold", &archive).unwrap();
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.entities().count(), 0);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        for body in &ordinary.bodies {
+            assert_eq!(cold.body(&EntityIdV2::from(&body.id)).unwrap(), body);
+        }
+
+        g.nodes[2].params.insert("gh_stock_weave".into(), PinValue::Bool(true));
+        preview(&g, &a);
+        g.nodes[2].params.remove("gh_stock_weave");
+        pattern(&mut g, "-2");
+        preview(&g, &[b, a[0], a[1], a[2]]);
+        g.nodes[2].params.insert("list_b".into(), points(&[]));
+        preview(&g, &a);
+        g.nodes[1].params.insert("points".into(), points(&[]));
+        assert_eq!(sphere_radius(&evaluate_exact_node(&g, "count", id("empty")).unwrap()), 1.);
     }
 
     #[test]

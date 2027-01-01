@@ -5,22 +5,22 @@
 <p align="center">面向建筑师的纯 Rust 精确 B-Rep 建模、实时 GPU / 路径追踪渲染、共享资产库与 AI 原生参数化设计工作台。</p>
 
 <p align="center">
-  <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="在线 Demo"/></a>
-  <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Web-v0.3.9--Beta-007C79" alt="Web v0.3.9-Beta"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.9-Beta"><img src="https://img.shields.io/badge/Beta-v0.3.9--Beta-7C3AED" alt="Beta v0.3.9-Beta"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows 安装包"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
+  <a href="https://mikidaren.github.io/TOMO3D/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="在线 Demo"/></a>
+  <a href="https://mikidaren.github.io/TOMO3D/"><img src="https://img.shields.io/badge/Web-v0.3.9--Beta-007C79" alt="Web v0.3.9-Beta"/></a>
+  <a href="https://github.com/mikidaren/TOMO3D/releases/tag/v0.3.9-Beta"><img src="https://img.shields.io/badge/Beta-v0.3.9--Beta-7C3AED" alt="Beta v0.3.9-Beta"/></a>
+  <a href="https://github.com/mikidaren/TOMO3D/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
+  <a href="https://github.com/mikidaren/TOMO3D/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows 安装包"/></a>
+  <a href="https://github.com/mikidaren/TOMO3D/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
   <a href="ROADMAP.md"><img src="apps/desktop/public/progress.svg" alt="里程碑进度"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-334155" alt="License"/></a>
 </p>
 
 桌面端（Tauri v2）与 Web 端（WASM Worker）共享同一套 **`tomo.brep/2`** 纯 Rust 精确几何内核（零 C++ / 零 OCCT，**10 个 crates · 1,090 个 `.rs` 源码文件**），Native 与 WASM 逐字节一致，让起模、渲染、配景、算量、出图与 AI 协同共用唯一一份模型真源。
 
-- **在线体验（免安装）**：[打开 Web 建模工作台](https://mikidaren.github.io/OpenRhino-RS/)
-- **Windows 桌面版**：[前往 Releases 下载验证版 `.msi` / `.exe`](https://github.com/mikidaren/OpenRhino-RS/releases/latest)（自动经过安装与冷重开冒烟门禁）
+- **在线体验（免安装）**：[打开 Web 建模工作台](https://mikidaren.github.io/TOMO3D/)
+- **Windows 桌面版**：[前往 Releases 下载验证版 `.msi` / `.exe`](https://github.com/mikidaren/TOMO3D/releases/latest)（自动经过安装与冷重开冒烟门禁）
 - **配套 AI 引擎**：[mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI)（独立维护的建筑证据、Skills 与双代理规划仓库，单向嵌入桌面端）
-- **快速入口**：[系统架构](ARCHITECTURE.md) · [源码定位](ARCHITECTURE.md#where-to-start) · [功能索引](FEATURES.md) · [开发指南](docs/DEVELOPMENT.md) · [工程看板](docs/STATUS.md) · [更新日志](CHANGELOG.md) · [Wiki](https://github.com/mikidaren/OpenRhino-RS/wiki) · [路线图看板](https://github.com/users/mikidaren/projects/3)
+- **快速入口**：[系统架构](ARCHITECTURE.md) · [源码定位](ARCHITECTURE.md#where-to-start) · [功能索引](FEATURES.md) · [开发指南](docs/DEVELOPMENT.md) · [工程看板](docs/STATUS.md) · [更新日志](CHANGELOG.md) · [Wiki](https://github.com/mikidaren/TOMO3D/wiki) · [路线图看板](https://github.com/users/mikidaren/projects/3)
 
 ---
 
@@ -168,7 +168,7 @@ OpenRhino-RS/
 | --- | --- | --- |
 | **顶层与状态** | [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`FEATURES.md`](FEATURES.md) | 架构总览、按任务定位源码与功能索引 |
 | | [`ROADMAP.md`](ROADMAP.md) · [`CHANGELOG.md`](CHANGELOG.md) · [`docs/STATUS.md`](docs/STATUS.md) | 20 项里程碑进度、更新日志与工程状态看板 |
-| | [`AGENTS.md`](AGENTS.md) · [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) · [Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715) | 协作规则、多 DOT 分工与权威任务书 |
+| | [`AGENTS.md`](AGENTS.md) · [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) · [Issue #715](https://github.com/mikidaren/TOMO3D/issues/715) | 协作规则、多 DOT 分工与权威任务书 |
 | **开发与验收** | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) · [`docs/BETA-TEST-CHECKLIST.md`](docs/BETA-TEST-CHECKLIST.md) | 源码运行指南与 15 分钟建筑师内测脚本 |
 | | [`docs/RENDER-ASSET-ROADMAP.md`](docs/RENDER-ASSET-ROADMAP.md) | TOMO Render × Material × Scenes × Asset 专项进度 |
 | **交互与交换** | [`docs/prd/`](docs/prd) · [`docs/RHINO9-INTERACTION-QUEUE.md`](docs/RHINO9-INTERACTION-QUEUE.md) | Rhino 9 UI PRD、菜单/工具栏/快捷键规格与验收队列 |
@@ -182,7 +182,7 @@ OpenRhino-RS/
 
 | 仓库 | 职责边界 |
 | --- | --- |
-| **`mikidaren/OpenRhino-RS`（本仓 · TOMO3D）** | 纯 Rust 精确几何真源、渲染引擎、资产库、工业格式交换、桌面/Web 工作台与事务门禁 |
+| **`mikidaren/TOMO3D`（本仓 · TOMO3D）** | 纯 Rust 精确几何真源、渲染引擎、资产库、工业格式交换、桌面/Web 工作台与事务门禁 |
 | **[`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI)** | AI 原生建筑规划引擎：多源图纸/照片证据、568 张构造知识卡、Skills、双代理监督与基准 |
 
 - **开源协议**：核心（`crates/*`、`apps/desktop`）采用 [AGPL-3.0-only](LICENSE)；提供[商业双授权（含 TOMO3D + TOMOAI Bundle）、MIT 插件 SDK 例外与 CLA](LICENSE-COMMERCIAL.md)。

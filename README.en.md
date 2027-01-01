@@ -5,20 +5,20 @@
 <p align="center">A pure-Rust exact B-Rep CAD, real-time GPU / path-traced rendering, shared asset library, and AI-native architectural design workbench.</p>
 
 <p align="center">
-  <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="Online Demo"/></a>
-  <a href="https://mikidaren.github.io/OpenRhino-RS/"><img src="https://img.shields.io/badge/Web-v0.3.9--Beta-007C79" alt="Web v0.3.9-Beta"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.9-Beta"><img src="https://img.shields.io/badge/Beta-v0.3.9--Beta-7C3AED" alt="Beta v0.3.9-Beta"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows Installers"/></a>
-  <a href="https://github.com/mikidaren/OpenRhino-RS/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
+  <a href="https://mikidaren.github.io/TOMO3D/"><img src="https://img.shields.io/badge/Online_Demo-GitHub_Pages-0ea5e9?logo=github" alt="Online Demo"/></a>
+  <a href="https://mikidaren.github.io/TOMO3D/"><img src="https://img.shields.io/badge/Web-v0.3.9--Beta-007C79" alt="Web v0.3.9-Beta"/></a>
+  <a href="https://github.com/mikidaren/TOMO3D/releases/tag/v0.3.9-Beta"><img src="https://img.shields.io/badge/Beta-v0.3.9--Beta-7C3AED" alt="Beta v0.3.9-Beta"/></a>
+  <a href="https://github.com/mikidaren/TOMO3D/releases/tag/v0.3.5"><img src="https://img.shields.io/badge/Release-v0.3.5-0f172a" alt="Release v0.3.5"/></a>
+  <a href="https://github.com/mikidaren/TOMO3D/releases/latest"><img src="https://img.shields.io/badge/Windows-.msi%20%7C%20.exe-0284c7" alt="Windows Installers"/></a>
+  <a href="https://github.com/mikidaren/TOMO3D/actions/workflows/ci-windows.yml"><img src="https://img.shields.io/badge/Rust-10%20Crates%20%C2%B7%201%2C090%2B%20.rs-D92626" alt="Pure Rust"/></a>
   <a href="ROADMAP.md"><img src="apps/desktop/public/progress.svg" alt="Roadmap Progress"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-334155" alt="License"/></a>
 </p>
 
 Desktop (Tauri v2) and Web (WASM Worker) share the exact same **`tomo.brep/2`** pure-Rust geometric kernel (zero C++ / zero OCCT, **10 crates · 1,090 `.rs` files**) with byte-identical Native ↔ WASM behavior across modeling, rendering, assets, takeoffs, drawings, and AI workflows.
 
-- **Try Online (no install)**: [Open Web Workbench](https://mikidaren.github.io/OpenRhino-RS/)
-- **Windows Desktop**: [Download verified `.msi` / `.exe` from Releases](https://github.com/mikidaren/OpenRhino-RS/releases/latest) (automated install + cold-reopen smoke verified)
+- **Try Online (no install)**: [Open Web Workbench](https://mikidaren.github.io/TOMO3D/)
+- **Windows Desktop**: [Download verified `.msi` / `.exe` from Releases](https://github.com/mikidaren/TOMO3D/releases/latest) (automated install + cold-reopen smoke verified)
 - **Companion AI Engine**: [mikidaren/TOMOAI](https://github.com/mikidaren/TOMOAI) (architectural evidence, skills, and dual-agent planner embedded unidirectionally in desktop)
 - **Quick Links**: [Architecture](ARCHITECTURE.md) · [Where to Start](ARCHITECTURE.md#where-to-start) · [Features](FEATURES.md) · [Development](docs/DEVELOPMENT.md) · [Status Board](docs/STATUS.md) · [Changelog](CHANGELOG.md)
 
@@ -168,7 +168,7 @@ OpenRhino-RS/
 | --- | --- | --- |
 | **Core & Status** | [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`FEATURES.md`](FEATURES.md) | Architecture overview, code map & feature index |
 | | [`ROADMAP.md`](ROADMAP.md) · [`CHANGELOG.md`](CHANGELOG.md) · [`docs/STATUS.md`](docs/STATUS.md) | 20-milestone progress, changelog & engineering board |
-| | [`AGENTS.md`](AGENTS.md) · [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) · [Issue #715](https://github.com/mikidaren/OpenRhino-RS/issues/715) | Rules, multi-DOT partitioning & authoritative task spec |
+| | [`AGENTS.md`](AGENTS.md) · [`docs/DOT-PLAYBOOK.md`](docs/DOT-PLAYBOOK.md) · [Issue #715](https://github.com/mikidaren/TOMO3D/issues/715) | Rules, multi-DOT partitioning & authoritative task spec |
 | **Dev & QA** | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) · [`docs/BETA-TEST-CHECKLIST.md`](docs/BETA-TEST-CHECKLIST.md) | Source build guide & 15-minute architect QA checklist |
 | | [`docs/RENDER-ASSET-ROADMAP.md`](docs/RENDER-ASSET-ROADMAP.md) | TOMO Render × Material × Scenes × Asset tracker |
 | **UX & Exchange** | [`docs/prd/`](docs/prd) · [`docs/RHINO9-INTERACTION-QUEUE.md`](docs/RHINO9-INTERACTION-QUEUE.md) | Rhino 9 UI PRD, menus/toolbars/shortcuts & QA queue |
@@ -182,7 +182,7 @@ OpenRhino-RS/
 
 | Repository | Ownership |
 | --- | --- |
-| **`mikidaren/OpenRhino-RS` (TOMO3D)** | Pure-Rust exact geometry truth, rendering, asset library, CAD exchange, desktop/Web workbench & tx gates |
+| **`mikidaren/TOMO3D` (TOMO3D)** | Pure-Rust exact geometry truth, rendering, asset library, CAD exchange, desktop/Web workbench & tx gates |
 | **[`mikidaren/TOMOAI`](https://github.com/mikidaren/TOMOAI)** | AI-native planning engine: multi-source evidence, 568 construction cards, skills, dual-agent QA & benchmarks |
 
 - **License**: Core (`crates/*`, `apps/desktop`) under [AGPL-3.0-only](LICENSE); [commercial dual license (incl. TOMO3D + TOMOAI Bundle), MIT Plugin SDK exception & CLA](LICENSE-COMMERCIAL.md) available.

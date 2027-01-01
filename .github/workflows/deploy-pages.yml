@@ -80,7 +80,7 @@ jobs:
         run: npm --prefix apps/desktop ci
 
       - name: Build web app
-        run: VITE_BASE_URL=/OpenRhino-RS/ npm --prefix apps/desktop run build
+        run: VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
