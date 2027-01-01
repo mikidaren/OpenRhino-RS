@@ -344,6 +344,27 @@ describe("browser evaluation transport", () => {
     expect(port.terminate).toHaveBeenCalledOnce();
   });
 
+  it("clears idle project preview receipts without replacing the warm worker", async () => {
+    const { backend, fallback, spawn, port } = setup();
+    const old=graph(), next=graph(2);
+    const runtime=new EvaluationRuntime(old,backend,vi.fn(),vi.fn());
+    const first=runtime.build();
+    port.onmessage!(new MessageEvent("message",{data:{result:output}}));
+    await expect(first).resolves.toMatchObject({state:"ready"});
+    runtime.resetProject();
+    runtime.change(next);
+    const second=runtime.build();
+    expect(port.postMessage).toHaveBeenNthCalledWith(1,old);
+    expect(port.postMessage).toHaveBeenNthCalledWith(2,null);
+    expect(port.postMessage).toHaveBeenNthCalledWith(3,next);
+    port.onmessage!(new MessageEvent("message",{data:{result:output}}));
+    await expect(second).resolves.toMatchObject({state:"ready"});
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(port.terminate).not.toHaveBeenCalled();
+    expect(fallback).not.toHaveBeenCalled();
+    runtime.dispose();
+  });
+
   it("falls back when workers are blocked or fail to load", async () => {
     const { backend, fallback, spawn, port } = setup();
     const first = backend.evaluate(graph());

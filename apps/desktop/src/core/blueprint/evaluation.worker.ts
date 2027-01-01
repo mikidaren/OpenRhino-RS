@@ -11,10 +11,11 @@ const start=()=>ready??=init().catch(error=>{
 const evaluate=createExactBlueprintEvaluatorV2({
   async catalog(){await start();return exact_blueprint_body_ports_v2();},
   async evaluate(input){await start();return evaluate_exact_blueprint_v2(input);},
-});
+},{reuseWorkerBatches:true});
 
-// Stateless Rust evaluation in an isolated Worker: no renderer or project state.
-self.onmessage = async ({ data }: MessageEvent<BlueprintGraph>) => {
+// Read-only Rust evaluation in an isolated Worker: no renderer or project state.
+self.onmessage = async ({ data }: MessageEvent<BlueprintGraph|null>) => {
+  if(data===null){evaluate.resetPreviewReuse();return;}
   let reply: EvaluationReply;
   try {
     reply = { result: await evaluate(data) };
