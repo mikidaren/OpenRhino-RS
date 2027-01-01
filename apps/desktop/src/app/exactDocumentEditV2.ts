@@ -5,7 +5,7 @@ import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 export type ExactDocumentGraphV2=Extract<KernelReadProjectionV2["documentGraph"],{status:"ready"}>;
 export type ExactDocumentLayerV2=ExactDocumentGraphV2["layers"][number];
 export type ExactDocumentEditV2=Readonly<{
-  kind:"initialize"|"attach"|"layer"|"properties"|"bind_and_set_mode"|"bind_and_group"|"bind_and_color_layer"|"group"|"block"|"remove"|"create_material"|"paint";
+  kind:"initialize"|"attach"|"layer"|"properties"|"bind_and_set_mode"|"bind_and_group"|"bind_and_block"|"bind_and_color_layer"|"group"|"block"|"remove"|"create_material"|"paint";
   edit:unknown;
 }>;
 export type ExactDocumentEditCommandV2=Readonly<{type:"document_edit";edit:ExactDocumentEditV2}>;
@@ -114,6 +114,19 @@ function bindAndGroupEdit(setup:readonly ExactDocumentEditV2[], requested:ExactD
   }};
 }
 
+/** Block creation on a loose selected root must bind and consume that root
+ * in one native edit, not publish Initialize/Attach history before it. */
+function bindAndBlockEdit(setup:readonly ExactDocumentEditV2[],requested:ExactDocumentEditV2):ExactDocumentEditV2|undefined {
+  if(requested.kind!=="block"||setup.some(step=>step.kind!=="initialize"&&step.kind!=="attach"))return;
+  const attachments=setup.find(step=>step.kind==="attach");
+  const block=requested.edit as {operation?:string}|undefined;
+  if(!attachments||!(block?.operation==="define_with_initial_instance"||block?.operation==="define_at_base_with_initial_instance"))return;
+  return {kind:"bind_and_block",edit:{
+    initialize:setup.find(step=>step.kind==="initialize")?.edit,
+    attachments:attachments.edit,block:requested.edit,
+  }};
+}
+
 export async function runExactDocumentEditV2(
   host:ExactDocumentEditHostV2,start:KernelReadProjectionV2,selected:readonly string[],requestedNames:readonly string[],
   prepare:(context:Context)=>{edit:ExactDocumentEditV2}|{error:string},
@@ -124,11 +137,12 @@ export async function runExactDocumentEditV2(
   if(!owner||host.view()!==start)return refuse("The exact document or selection is no longer current.");
   const plan=planExactDocumentEditV2(start,selected,requestedNames,host.mint);
   if(!plan)return refuse("The exact document graph or selected objects are not writable.");
-  if(setupPolicy==="forbid"&&plan.setup.length)
-    return refuse("An authored native document, layer and selected object rows are required. No state changed.");
   const prepared=prepare(plan);
   if("error" in prepared)return refuse(prepared.error);
-  const atomic=bindAndGroupEdit(plan.setup,prepared.edit)??bindAndSetModeEdit(plan.setup,prepared.edit);
+  const block=bindAndBlockEdit(plan.setup,prepared.edit);
+  if(setupPolicy==="forbid"&&plan.setup.length&&!block)
+    return refuse("An authored native document, layer and selected object rows are required. No state changed.");
+  const atomic=block??bindAndGroupEdit(plan.setup,prepared.edit)??bindAndSetModeEdit(plan.setup,prepared.edit);
   if(atomic){
     if(!live()||host.view()!==start)return refuse("The exact document changed before the edit.");
     return owner.execute({documentId:start.documentId,revision:start.revision},{type:"document_edit",edit:atomic});

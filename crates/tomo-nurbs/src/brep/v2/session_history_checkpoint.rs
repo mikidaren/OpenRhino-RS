@@ -728,7 +728,8 @@ use super::*;
                         && edit.evolution.is_some() == w.authors_topology_graph()
                         && w.base_revision >= idx as u64 && w.base_revision < archive.revision,
                         "invalid mixed exact-edit witness context")?;
-                    let prev=before_document.as_ref().ok_or_else(||invalid("mixed witness has no prior graph"))?;
+                    let prev=before_document.as_ref();
+                    check(prev.is_some() || w.is_bind_and_block(), "mixed witness has no prior graph")?;
                     let graph=doc.as_ref().ok_or_else(||invalid("mixed witness has no candidate graph"))?;
                     // Snapshot slot bounds and current identity are checked before
                     // invoking any geometry operation on a restored scene.
@@ -781,7 +782,9 @@ use super::*;
                             }), "document geometry delta is not linked to graph transition")?;
                             }
 
-                        } else {
+                        } else if !edit.mixed_witness.as_ref().is_some_and(|Named(w)| w.is_bind_and_block()) {
+                            // A first BindAndBlock is the sole nonempty initial
+                            // graph mutation certified by exact command replay above.
                             let g = graph.graph();
                             let ungrouped = g.layers.len() == 1
                                 && g.unit_system == 4 && g.source_omissions.is_empty()
