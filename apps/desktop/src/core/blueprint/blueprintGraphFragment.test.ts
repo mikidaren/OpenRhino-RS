@@ -32,7 +32,7 @@ describe("Blueprint graph fragment copying",()=>{
     ]);
     expect(result.graph.wires.slice(3).map(w=>[w.from_node,w.to_node])).toEqual([["node-2","node-3"],["node-1","node-3"]]);
     expect(result.groups.slice(2)).toEqual([{...groups[0],id:"group-6",nodeIds:["node-1","node-2","node-3"],x:20,y:32}]);
-    expect(result.graph.nodes.at(-1)?.params.edges).toEqual({kind:"EdgeRefs",value:[ref("node-1"),ref("outside")]});
+    expect(result.graph.nodes[result.graph.nodes.length - 1]?.params.edges).toEqual({kind:"EdgeRefs",value:[ref("node-1"),ref("outside")]});
     expect(result.omittedReferences).toBe(0);
     expect(result.graph.nativeWallControls).toBe(source.nativeWallControls);
   });
@@ -51,7 +51,7 @@ describe("Blueprint graph fragment copying",()=>{
     const result=pasteBlueprintFragment(destination,[],fragment,mint(),[100,200],false);
     expect(result.graph.name).toBe("Destination");expect(result.graph.nodes[0]).toBe(sentinel);
     expect(result.graph.nativeWallControls).toBeUndefined();
-    const copied=result.graph.nodes.at(-1)!;
+    const copied=result.graph.nodes[result.graph.nodes.length - 1]!;
     expect(copied.params.edges).toEqual({kind:"EdgeRefs",value:[ref("node-1")]});
     expect(result.omittedReferences).toBe(1);
     expect(copied.params.list).toEqual({kind:"FloatList",value:[-0,2.5]});
@@ -63,10 +63,10 @@ describe("Blueprint graph fragment copying",()=>{
     const clip=copyBlueprintFragment(source,groups,["a","selected"]);
     const current={...source,nodes:source.nodes.filter(n=>n.id!=="outside")};
     const missing=pasteBlueprintFragment(current,groups,clip,mint(),[28,28],true);
-    expect(missing.graph.nodes.at(-1)?.params.edges).toEqual({kind:"EdgeRefs",value:[ref("node-1")]});
+    expect(missing.graph.nodes[missing.graph.nodes.length - 1]?.params.edges).toEqual({kind:"EdgeRefs",value:[ref("node-1")]});
     expect(missing.omittedReferences).toBe(1);
     const present=pasteBlueprintFragment(source,groups,clip,mint(),[28,28],true);
-    expect(present.graph.nodes.at(-1)?.params.edges).toEqual({kind:"EdgeRefs",value:[ref("node-1"),ref("outside")]});
+    expect(present.graph.nodes[present.graph.nodes.length - 1]?.params.edges).toEqual({kind:"EdgeRefs",value:[ref("node-1"),ref("outside")]});
   });
   it("allows repeated independent pastes and preserves existing destination relations",()=>{
     const ids=mint(),clip=copyBlueprintFragment(source,groups,["a","b","selected"]);
@@ -75,7 +75,7 @@ describe("Blueprint graph fragment copying",()=>{
     expect(new Set(two.graph.nodes.map(n=>n.id)).size).toBe(two.graph.nodes.length);
     expect(new Set(two.groups.map(g=>g.id)).size).toBe(two.groups.length);
     expect(two.graph.nativeWallControls).toBe(source.nativeWallControls);
-    expect(two.groups.at(-1)?.nodeIds).toEqual(two.graph.nodes.slice(-3).map(n=>n.id));
+    expect(two.groups[two.groups.length - 1]?.nodeIds).toEqual(two.graph.nodes.slice(-3).map(n=>n.id));
   });
   it("does not retain stale group members in a newly copied otherwise complete group",()=>{
     const old=group("legacy",["a","missing"]);
