@@ -320,7 +320,8 @@ pub fn tessellate(body: &BrepBodyV2, tol: f64) -> Result<BodyDisplay, BrepV2Erro
         for f in &body.faces{
             let Surface3D::NurbsSurface{surface}=&f.surface else {unreachable!()};
             let (local, origin, us, vs) = spline_grid_plan_impl(surface, tol, None, true)?;
-            let part = draw_spline_grid(&local, origin, &body.id, f.orientation, tol, &us, &vs, None)?;
+            let wall_ends = [wall_end_limit(surface, false), wall_end_limit(surface, true)];
+            let part = draw_spline_grid_with_wall_ends(&local, origin, &body.id, f.orientation, tol, &us, &vs, None, wall_ends)?;
             if ids.len()+part.triangle_count()>MAX_TRIANGLES{return Err(deg("wall display budget exceeded"));}
             ids.extend(std::iter::repeat_n(f.id.clone(),part.triangle_count()));
             let base=mesh.positions.len() as u32;
@@ -1404,6 +1405,39 @@ mod translated_wall_grid_tests {
     use crate::{ControlPoint, NurbsSurface};
 
     #[test]
+    fn repeated_wall_end_uses_forward_limit_but_not_a_parallel_ruling() {
+        let x = Vec3::unit_x();
+        let y = Vec3::unit_y();
+        let rail = |positions: [Vec3; 4], delta| {
+            let curve = crate::NurbsCurve::new(
+                3, vec![0., 0., 0., 0., 1., 1., 1., 1.],
+                positions.into_iter().zip([1., 0.5, 2., 1.])
+                    .map(|(p, w)| ControlPoint::new(p, w)).collect(),
+                false,
+            ).unwrap();
+            NurbsSurface::extrude(&curve, delta)
+        };
+        let positions = [Vec3::zero(), Vec3::zero(), x, x];
+        let regular_strip = rail(positions, y);
+        for terminal in [false, true] {
+            let limit = wall_end_limit(&regular_strip, terminal).unwrap();
+            for v in [0., 0.5, 1.] {
+                assert_eq!(limit.normal(v), Vec3::unit_z());
+            }
+        }
+        let id = BodyId("stationary-wall-end".into());
+        // The exact same net without the curve-wall context cannot use the proof.
+        assert!(spline_grid_mesh(&regular_strip, &id, Orientation::Forward, 0.001)
+            .unwrap_err().to_string().contains("singular NURBS normal"));
+        let parallel = rail(positions, x);
+        let wall_ends = [wall_end_limit(&parallel, false), wall_end_limit(&parallel, true)];
+        assert!(wall_ends.iter().all(Option::is_some));
+        let (local, origin, us, vs) = spline_grid_plan_impl(&parallel, 0.001, None, true).unwrap();
+        assert!(draw_spline_grid_with_wall_ends(&local, origin, &id, Orientation::Forward, 0.001, &us, &vs, None, wall_ends)
+            .unwrap_err().to_string().contains("singular NURBS normal"));
+    }
+
+    #[test]
     fn translated_wall_requires_exact_paired_weights_and_displacements() {
         let eps = f64::EPSILON / 4.;
         let surface = |x, w| {
@@ -1710,6 +1744,61 @@ fn trimmed_patch_display(b: &BrepBodyV2, t: f64) -> Result<BodyDisplay, BrepV2Er
     finish(b, mesh, ids, t)
 }
 
+#[derive(Clone, Copy)]
+struct WallEndLimit {
+    forward: [Vec3; 2],
+    ruling: Vec3,
+}
+
+impl WallEndLimit {
+    fn normal(self, v: f64) -> Vec3 {
+        self.forward[0].lerp(self.forward[1], v).cross(self.ruling).normalize()
+    }
+}
+
+// Only called for a validated curve wall. Its single-span positive rational
+// U basis and identical paired weights make each V section a rational Bezier
+// with the same weights and linearly interpolated poles. If the first k poles
+// coincide on BOTH rails, the first nonzero Taylor coefficient points from
+// the endpoint to pole k, times a positive scalar. Reverse that difference
+// at the terminal end to retain the increasing-U orientation. V remains the
+// actual endpoint ruling, even when authored translation rounded differently
+// at other poles. No sampled or invented normal is used at the boundary.
+fn wall_end_limit(s: &crate::NurbsSurface, terminal: bool) -> Option<WallEndLimit> {
+    if s.degree_v != 1 || s.num_v != 2 || s.knots_v.as_slice() != [0., 0., 1., 1.]
+        || s.degree_u < 2 || s.num_u != s.degree_u + 1
+    {
+        return None;
+    }
+    let (lo, hi) = (s.knots_u[0], *s.knots_u.last()?);
+    if lo >= hi || s.knots_u.len() != 2 * s.num_u
+        || !s.knots_u[..s.num_u].iter().all(|&u| u == lo)
+        || !s.knots_u[s.num_u..].iter().all(|&u| u == hi)
+    {
+        return None;
+    }
+    if s.control_points.chunks_exact(2).any(|p| p[0].weight != p[1].weight || p[0].weight <= 0.0) {
+        return None;
+    }
+    let pair = |i: usize| {
+        let i = if terminal { s.num_u - 1 - i } else { i };
+        [s.control_points[2 * i].pos, s.control_points[2 * i + 1].pos]
+    };
+    let end = pair(0);
+    if pair(1) != end {
+        return None;
+    }
+    let next = (2..s.num_u).map(pair).find(|p| *p != end)?;
+    if next[0] == end[0] || next[1] == end[1] {
+        return None;
+    }
+    let direction = if terminal { -1. } else { 1. };
+    Some(WallEndLimit {
+        forward: [(next[0] - end[0]) * direction, (next[1] - end[1]) * direction],
+        ruling: end[1] - end[0],
+    })
+}
+
 fn draw_spline_grid(
     local: &crate::NurbsSurface,
     origin: Vec3,
@@ -1719,6 +1808,20 @@ fn draw_spline_grid(
     us: &[f64],
     vs: &[f64],
     canonical_side: Option<(usize, &[[f32; 3]])>,
+) -> Result<TriMesh, BrepV2Error> {
+    draw_spline_grid_with_wall_ends(local, origin, id, orientation, t, us, vs, canonical_side, [None; 2])
+}
+
+fn draw_spline_grid_with_wall_ends(
+    local: &crate::NurbsSurface,
+    origin: Vec3,
+    id: &BodyId,
+    orientation: Orientation,
+    t: f64,
+    us: &[f64],
+    vs: &[f64],
+    canonical_side: Option<(usize, &[[f32; 3]])>,
+    wall_ends: [Option<WallEndLimit>; 2],
 ) -> Result<TriMesh, BrepV2Error> {
     if us.len() - 1 > MAX_TRIANGLES / 2 / (vs.len() - 1) {
         return Err(deg(
@@ -1730,7 +1833,8 @@ fn draw_spline_grid(
     for (i, &a) in us.iter().enumerate() {
         for (j, &z) in vs.iter().enumerate() {
             let (p, x, y) = local.derivatives(a, z);
-            let n = x.cross(y).normalize();
+            let end = if i == 0 { wall_ends[0] } else if i + 1 == us.len() { wall_ends[1] } else { None };
+            let n = end.map_or_else(|| x.cross(y).normalize(), |limit| limit.normal(z));
             if n == Vec3::zero() {
                 return Err(deg(
                     "singular NURBS normal; refusing an invented fallback normal",
