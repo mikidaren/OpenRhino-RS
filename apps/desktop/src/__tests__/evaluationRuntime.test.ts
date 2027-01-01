@@ -100,6 +100,53 @@ describe("Blueprint runtime", () => {
     expect(evaluate).toHaveBeenCalledOnce();
   });
 
+  it("opens a standalone graph with Auto Eval off without solving, then explicitly builds the edited input", async () => {
+    const { runtime, evaluate, pending, publish } = fixture();
+    runtime.setAutomatic(false);
+    runtime.resetProject();
+    runtime.change(graph(6));
+    expect(await runtime.buildAfterOpen(true)).toEqual({ state: "deferred" });
+    expect(runtime.current).toEqual(graph(6));
+    runtime.change(graph(7.2), "scrub");
+    runtime.endScrub();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(runtime.currentEvaluation).toBeNull();
+    const manual = runtime.build();
+    expect(evaluate.mock.calls).toEqual([[graph(7.2)]]);
+    pending[0].resolve(output);
+    expect(await manual).toEqual({ state: "ready", result: output });
+    expect(publish.mock.calls).toEqual([[{ state: "ready", result: output }, graph(7.2)]]);
+  });
+
+  it.each([[true, true], [false, false]])("builds a project on open (automatic=%s, standalone=%s)", async (automatic, standalone) => {
+    const { runtime, evaluate, pending } = fixture();
+    runtime.setAutomatic(automatic);
+    runtime.resetProject();
+    runtime.change(graph(6));
+    const opened = runtime.buildAfterOpen(standalone);
+    expect(evaluate.mock.calls).toEqual([[graph(6)]]);
+    pending[0].resolve(output);
+    expect(await opened).toEqual({ state: "ready", result: output });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  it("retires a previous pending solve when opening a standalone graph in manual mode", async () => {
+    const { runtime, pending, evaluate, dispose, publish } = fixture();
+    const old = runtime.build();
+    runtime.setAutomatic(false);
+    runtime.resetProject();
+    runtime.change(graph(6));
+    expect(await runtime.buildAfterOpen(true)).toEqual({state:"deferred"});
+    expect(await old).toEqual({state:"superseded"});
+    pending[0].resolve(output);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(evaluate).toHaveBeenCalledOnce();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
   it("allows a manual retry after failure while auto-build is disabled", async () => {
     const { runtime, pending, evaluate } = fixture();
     runtime.change(graph(2));

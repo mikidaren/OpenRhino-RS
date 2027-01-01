@@ -228,7 +228,7 @@ export interface Tomo3DProjectState {
 }
 
 export type Tomo3DDeserializeResult =
-  | { ok: true; project: Tomo3DProjectFile; migratedFromV1: boolean }
+  | { ok: true; project: Tomo3DProjectFile; migratedFromV1: boolean; standaloneBlueprint?: true }
   | { ok: false; error: string };
 
 /* ------------------------------------------------------------------ */
@@ -1358,6 +1358,9 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
         ok: true,
         migratedFromV1: true,
         project: buildProjectFrom(parsed, graphOverride),
+        ...(graphOverride === parsed && Object.keys(parsed).every(key =>
+          ["schemaVersion", "version", "name", "description", "nodes", "wires", "commentGroups", "nativeWallControls"].includes(key))
+          ? { standaloneBlueprint: true as const } : {}),
       };
     }
 

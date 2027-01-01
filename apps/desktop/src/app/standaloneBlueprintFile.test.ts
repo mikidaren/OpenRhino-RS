@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import type { BlueprintGraph } from "../types/blueprint";
 import { parseGhxString } from "../core/blueprint/ghImport";
 import { serializeStandaloneBlueprint } from "../core/blueprint/standaloneBlueprintFile";
+import { serializeTomo3DProjectStrict } from "../core/projectIO";
 import { isTomo3DProjectFileName, probesProjectFile } from "../core/projectFileNames";
 import { createOpenGate, readOpenFile } from "./projectOpen";
 
@@ -77,6 +78,22 @@ it("writes an unannotated .orbp with the same bare graph bytes as earlier versio
   expect(await load("Pearl.orbp", raw, true)).toMatchObject({
     kind: "project", payload: { kind: "legacy", project: { blueprint: graph } },
   });
+});
+
+it("only identifies a real .orbp graph as standalone, independent of filename case", async () => {
+  const raw = serializeStandaloneBlueprint(graph, []);
+  expect(await load("Pearl.ORBP", raw)).toMatchObject({
+    kind: "project", payload: { kind: "legacy", standaloneBlueprint: true },
+  });
+  for (const [name, content] of [
+    ["Pearl.blueprint.json", raw],
+    ["renamed.orbp", serializeTomo3DProjectStrict({name: "Full CAD", meshes: [], curves: [], blueprint: graph})],
+    ["bare-cad.orbp", JSON.stringify({...graph, meshes: []})],
+  ]) {
+    const result = await load(name, content);
+    expect(result.kind).toBe("project");
+    if (result.kind === "project") expect(result.payload).not.toHaveProperty("standaloneBlueprint");
+  }
 });
 
 it("reports a malformed .orbp as a project error instead of falling through to CAD", async () => {
