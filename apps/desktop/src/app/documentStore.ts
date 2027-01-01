@@ -438,13 +438,13 @@ export class DocumentStore<E> {
     });
   }
 
-  /** Atomically install a detached, correlated stage_open projection and retire only an empty session. */
+  /** Atomically install a detached, correlated stage_open projection, replacing an explicitly confirmed ready exact prior or an empty host. */
   replaceWithColdKernelV2(patch:Partial<DocSnapshot>,capture:()=>E,publish:(next:Scene)=>void,
       view:KernelReadProjectionV2,lease:KernelReadLeaseV2,adoption:object,current:()=>boolean,
       confirmedManagedPrior?:KernelReadProjectionV2) {
     return this.#withMutation(false,()=>{
-      // Only the explicit managed-open flow passes the exact prior view after
-      // a native stage/read and discard confirmation. Ordinary file opens stay cold.
+      // Only an explicit managed or portable exact Open passes the exact prior
+      // view after a native stage/read and save/discard confirmation.
       const prior=this.#kernel;
       const matching=confirmedManagedPrior && prior?.protocol===2 && prior.active &&
         prior.session===this.session && !prior.adoption && !prior.holdsAuthoring && prior.view===confirmedManagedPrior;

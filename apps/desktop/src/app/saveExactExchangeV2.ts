@@ -30,8 +30,8 @@ function freshClick<T>(name:string,lang:AppLanguage,pick:()=>Promise<T>):Promise
 
 /** The native Windows WebView picker grants one user-selected handle, never a
  * pathname from document data. No new Tauri filesystem permission or command. */
-export function nativePickerV2(name:string,mime:string,lang:AppLanguage):(()=>Promise<PickedExportFileV2|undefined>)|undefined{
-  if(typeof window==="undefined"||!("__TAURI_INTERNALS__" in window)||!window.isSecureContext)return;
+export function nativePickerV2(name:string,mime:string,lang:AppLanguage,allowBrowser=false):(()=>Promise<PickedExportFileV2|undefined>)|undefined{
+  if(typeof window==="undefined"||(!allowBrowser&&!("__TAURI_INTERNALS__" in window))||!window.isSecureContext)return;
   const pick=(window as Window&{showSaveFilePicker?:NativePicker}).showSaveFilePicker;
   if(typeof pick!=="function")return;
   const suffix=name.slice(name.lastIndexOf(".")).toLowerCase();
@@ -41,6 +41,12 @@ export function nativePickerV2(name:string,mime:string,lang:AppLanguage):(()=>Pr
 
 export async function saveToPickedExportV2(
   choose:()=>Promise<PickedExportFileV2|undefined>,name:string,mime:string,bytes:Uint8Array,current:()=>boolean,
+):Promise<SaveReceiptV2>{
+  return saveToPickedBlobV2(choose,name,new Blob([new Uint8Array(bytes)],{type:mime}),current);
+}
+
+export async function saveToPickedBlobV2(
+  choose:()=>Promise<PickedExportFileV2|undefined>,name:string,blob:Blob,current:()=>boolean,
 ):Promise<SaveReceiptV2>{
   let file:PickedExportFileV2|undefined;
   try{file=await choose();}catch(e){
@@ -54,7 +60,7 @@ export async function saveToPickedExportV2(
   try{
     writer=await file.createWritable();
     if(!current()){await writer.abort();return expired();}
-    await writer.write(new Blob([new Uint8Array(bytes)],{type:mime}));
+    await writer.write(blob);
     if(!current()){await writer.abort();return expired();}
     await writer.close();
   }catch{
@@ -65,12 +71,12 @@ export async function saveToPickedExportV2(
   // receipt. Check sizes before reading, then compare small bounded chunks.
   try{
     const saved=await file.getFile();
-    if(saved.size!==bytes.byteLength)throw Error("size");
+    if(saved.size!==blob.size)throw Error("size");
     const chunk=256*1024;
-    for(let offset=0;offset<bytes.length;offset+=chunk){
-      const end=Math.min(offset+chunk,bytes.length);
-      const actual=new Uint8Array(await saved.slice(offset,end).arrayBuffer());
-      if(actual.length!==end-offset||actual.some((v,i)=>v!==bytes[offset+i]))throw Error("bytes");
+    for(let offset=0;offset<blob.size;offset+=chunk){
+      const end=Math.min(offset+chunk,blob.size);
+      const [actual,expected]=await Promise.all([saved.slice(offset,end).arrayBuffer(),blob.slice(offset,end).arrayBuffer()]).then(rows=>rows.map(row=>new Uint8Array(row)));
+      if(actual.length!==end-offset||actual.some((v,i)=>v!==expected[i]))throw Error("bytes");
     }
   }catch{return failure("saveUnverified","The write finished, but the selected file could not be verified.");}
   return {ok:true,delivery:"savedVerified",filename:file.name};

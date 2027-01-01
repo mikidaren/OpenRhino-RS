@@ -18,10 +18,11 @@ import { retireColdKernel, type ColdKernelOpen } from "./coldKernelOpen";
 export type FileNotice = (kind:"info"|"result"|"error",text:string)=>void;
 type Snapshot = ReturnType<DocumentStore<unknown>["getSnapshot"]>;
 type ReadProject = (snapshot:Snapshot,name:string)=>Tomo3DProjectState;
+export type ReplacementSaveDelivery={kind:"savedVerified"|"downloadConfirmed";filename:string};
 type SavePort = {
   store:Pick<DocumentStore<unknown>,"session"|"revision"|"getSnapshot"|"getKernelReadProjection"|"getKernelReadProjectionV2">;
   refuseSaveDuringExplicitEdit:()=>boolean; readCurrentSaveProject:ReadProject;
-  getName:(requested?:string)=>string; didDownload:(projectName:string,filename:string,inventory?:string)=>void;
+  getName:(requested?:string)=>string; didDownload:(projectName:string,filename:string,inventory?:string,delivery?:ReplacementSaveDelivery["kind"])=>void;
   activeV2:()=>boolean; checkpointV2:(read:()=>Tomo3DProjectState)=>Promise<string>;
   rustProjectLocked:()=>boolean; legacyKernel:()=>DefaultKernelCommand|null;
   interactive:()=>boolean; chinese:()=>boolean; log:FileNotice;
@@ -44,7 +45,7 @@ export function createProjectSave({
   store,refuseSaveDuringExplicitEdit,readCurrentSaveProject,getName,didDownload,activeV2,
   checkpointV2,rustProjectLocked,legacyKernel,interactive,chinese,log,download,packaged,
 }:SavePort) {
-  return async function saveTomo3DProject(asName?:string):Promise<boolean> {
+  return async function saveTomo3DProject(asName?:string,deliver?: (text:string,filename:string)=>Promise<ReplacementSaveDelivery|false>):Promise<boolean> {
       if (refuseSaveDuringExplicitEdit()) return false;
       const session = store.session;
       try {
@@ -91,13 +92,19 @@ export function createProjectSave({
         }
         const base = tomo3DProjectFileName(projectName);
         const filename = packaged?.()?base.replace(/\.tomo(?:3d\.json)?$/i,".tomo3d"):base;
+        let delivered:ReplacementSaveDelivery|undefined;
         try {
-          download(text,filename);
+          if(deliver){
+            const result=await deliver(text,filename);
+            if(!result||store.session!==session)return false;
+            delivered=result;
+          }else download(text,filename);
         } catch {
           log("error", `Save: browser download failed for ${filename}.`);
           return false;
         }
-        if(inventory===undefined)didDownload(projectName,filename);
+        if(delivered)didDownload(projectName,delivered.filename,inventory,delivered.kind);
+        else if(inventory===undefined)didDownload(projectName,filename);
         else didDownload(projectName,filename,inventory);
         return true;
       } catch (e) {
@@ -129,7 +136,10 @@ type OpenPort = {
   blankLayoutSheet:DocSnapshot["layoutSheet"];
   confirm:(message:string)=>boolean; lang:string; log:FileNotice; setStatus:(status:string)=>void;
   publish:(patch:Partial<DocSnapshot>,cold?:{opened:ColdKernelOpen|ColdKernelOpenV2;current:()=>boolean;managedPrior?:KernelReadProjectionV2},confirmedNew?:ConfirmedExactNewV2)=>boolean;
-  adoptV2:(raw:KernelSessionProjectSourceV2,current:()=>boolean,publish:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>;
+  adoptV2:(raw:KernelSessionProjectSourceV2,current:()=>boolean,publish:(candidate:ColdKernelOpenV2)=>boolean,
+    approve?:()=>Promise<boolean>)=>Promise<boolean>;
+  captureExactPrior?:()=>{view:KernelReadProjectionV2|undefined;ready:()=>boolean};
+  approveFileReplacement?:(current:()=>boolean,ticket:OpenTicket)=>Promise<boolean>;
   setPendingCold:(opened:ColdKernelOpen|undefined)=>void;
   resetBeforeLegacyPublish:(p:Tomo3DProjectFile)=>void;
   afterPublish:(p:Tomo3DProjectFile,ctx:{ticket:OpenTicket;creating:boolean;example:boolean;sourceName?:string;focusImage?:ReferenceImage;standaloneBlueprint?:boolean})=>
@@ -138,31 +148,40 @@ type OpenPort = {
 export function createProjectReplace({
   store,legacyKernel,interactive,currentProjectName,readCurrentSaveProject,rustProjectLocked,
   refuseRustReplacement,hasProjectWork,blankLayoutSheet,confirm,lang,log,setStatus,publish,adoptV2,
-  setPendingCold,resetBeforeLegacyPublish,afterPublish,
+  setPendingCold,resetBeforeLegacyPublish,afterPublish,captureExactPrior,approveFileReplacement,
 }:OpenPort) {
   const confirmDiscard=()=>confirm(lang==="zh-CN"
     ?"替换当前工程？任何未保存的修改都会丢失。":"Replace the current project? Any unsaved changes will be lost.");
-  async function fromLibrary(ticket:OpenTicket,id:string,prior:KernelReadProjectionV2|undefined,ready:()=>boolean,
-      stage:(current:()=>boolean,install:(candidate:ColdKernelOpenV2)=>boolean)=>Promise<boolean>) {
+  // A portable archive and a managed slot use the same detached exact install
+  // and prior-view CAS. No path clears the existing document to make room.
+  type Stage=(current:()=>boolean,install:(candidate:ColdKernelOpenV2)=>boolean,approve?:()=>Promise<boolean>)=>Promise<boolean>;
+  async function fromExactStage(ticket:OpenTicket,prior:KernelReadProjectionV2|undefined,ready:()=>boolean,
+      stage:Stage,approve?: (current:()=>boolean)=>Promise<boolean>) {
     const current=()=>ticket.unchanged()&&ready()&&!interactive()&&(!!prior||!hasProjectWork()&&!rustProjectLocked());
-    if(!current())throw Error("Use a blank workspace or a ready exact project to open a library slot.");
-    let restored:Tomo3DProjectFile|undefined;
+    if(!current())return;
+    let restored:ColdKernelOpenV2|undefined;
     const installed=await stage(current,c=>{
-      if(!current()||!c.current()||hasProjectWork()&&!confirmDiscard()||!current()||!c.current())return false;
+      if(!current()||!c.current()||(!approve&&hasProjectWork()&&!confirmDiscard())||!current()||!c.current())return false;
       const p=c.projectMetadata;
       const patch:Partial<DocSnapshot>={exactRegistry:null,sceneMeshes:[],sceneCurves:[],graph:p.blueprint,
         modelUnits:p.options?.units??DEFAULT_RHINO_OPTIONS.units,cplane:p.cplane??WORLD_TOP_CPLANE,
         layoutSheet:p.layoutSheet??blankLayoutSheet,commentGroups:p.commentGroups??[],annotations:p.annotations??[],sceneLights:p.lights??[],
         referenceImages:p.referenceImages??[],layers:p.layers,activeLayer:p.activeLayer,selectedMeshIds:[],selectedCurveIds:[]};
       if(!publish(patch,{opened:c,current,managedPrior:prior}))return false;
-      restored=p;return true;
-    });
-    if(!installed||!restored)return false;
-    resetBeforeLegacyPublish(restored);
-    await afterPublish(restored,{ticket,creating:false,example:false,sourceName:id});
+      restored=c;return true;
+    },approve?async()=>current()&&(!hasProjectWork()||await approve(current))&&current():undefined);
+    return installed?restored:undefined;
+  }
+  async function fromLibrary(ticket:OpenTicket,id:string,prior:KernelReadProjectionV2|undefined,ready:()=>boolean,stage:Stage) {
+    if(!ticket.unchanged()||!ready()||interactive()||!prior&&(hasProjectWork()||rustProjectLocked()))
+      throw Error("Use a blank workspace or a ready exact project to open a library slot.");
+    const restored=await fromExactStage(ticket,prior,ready,stage);
+    if(!restored)return false;
+    resetBeforeLegacyPublish(restored.projectMetadata);
+    await afterPublish(restored.projectMetadata,{ticket,creating:false,example:false,sourceName:id});
     return true;
   }
-  const applyTomo3DProject:ApplyProject=async function(ticket,payload,sourceName,creating=false,v2Archive,confirmedNew) {
+  const applyTomo3DProject:ApplyProject=async function(ticket,payload,sourceName,creating=false,v2Archive,confirmedNew,installAssets) {
       if (confirmedNew && (!creating || sourceName !== undefined || v2Archive || payload.kind !== "legacy")) return false;
       let p=payload.project;
       const standaloneBlueprint=payload.kind==="legacy" && !!payload.standaloneBlueprint && !creating && sourceName !== undefined;
@@ -188,8 +207,27 @@ export function createProjectReplace({
         else if(result.kind==="stale")log("info","Rust Open expired. The current project was kept.");
         return false;
       }
+      if(v2Archive){
+        const prior=captureExactPrior?.()??{view:undefined,ready:()=>true};
+        const restored=await fromExactStage(ticket,prior.view,prior.ready,
+          (current,install,approve)=>adoptV2(v2Archive,current,install,approve),
+          current=>approveFileReplacement?approveFileReplacement(current,ticket):Promise.resolve(confirmDiscard()));
+        if(!restored){
+          if(ticket.current())log("info","Open cancelled or unavailable. The current project was kept.");
+          return false;
+        }
+        p=restored.projectMetadata;
+        resetBeforeLegacyPublish(p);
+        installAssets?.();
+        const {ready,superseded,visibilityOnOpen}=await afterPublish(p,{ticket,creating:false,example:false,sourceName});
+        if(superseded||!ticket.current())return true;
+        log("result",`Opened project 「${p.name}」${sourceName?` (${sourceName})`:""} — `+
+          exactProjectInventoryV2(restored.projection,lang==="zh-CN")+(visibilityOnOpen?` ${visibilityOnOpen}`:""));
+        if(ready)setStatus(visibilityOnOpen??`Opened project 「${p.name}」.`);
+        return true;
+      }
       const coldCurrent=()=>ticket.unchanged()&&!hasProjectWork()&&!rustProjectLocked();
-      if((v2Archive||payload.kind==="kernelSession")&&!coldCurrent()){
+      if(payload.kind==="kernelSession"&&!coldCurrent()){
         log("error","Open: use a new blank window for a Rust checkpoint. The current project was not changed.");
         return false;
       }
@@ -277,25 +315,13 @@ export function createProjectReplace({
         if(!coldCurrent()){retireColdKernel(opened);log("error","Rust Open expired. The current project was not changed.");return false;}
         setPendingCold(opened);
       }
-      let openedProjection:KernelReadProjectionV2|undefined;
-      if(v2Archive){
-        const {graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds}=patch;
-        const exactPatch={graph,modelUnits,cplane,layoutSheet,commentGroups,annotations,layers,activeLayer,selectedMeshIds,selectedCurveIds,
-          exactRegistry:null,sceneMeshes:[],sceneCurves:[],referenceImages:p.referenceImages??[]};
-        if(!await adoptV2(v2Archive,coldCurrent,(candidate)=>{
-          const installed=publish({...exactPatch,layers:candidate.projectMetadata.layers,activeLayer:candidate.projectMetadata.activeLayer,sceneLights:candidate.projectMetadata.lights??[]},{opened:candidate,current:coldCurrent});
-          if(installed)openedProjection=candidate.projection;
-          return installed;
-        })){
-          log("error","Exact Open rejected. The current project was kept.");return false;
-        }
-      }
       if (!confirmedNew) resetBeforeLegacyPublish(p);
-      if (!v2Archive && !publish(patch,opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined,confirmedNew)) {
+      if (!publish(patch,opened?{opened,current:()=>ticket.unchanged()&&!rustProjectLocked()}:undefined,confirmedNew)) {
         if(opened){setPendingCold(undefined);retireColdKernel(opened);}
         return false;
       }
       if (confirmedNew) resetBeforeLegacyPublish(p);
+      installAssets?.();
       const {ready,superseded,visibilityOnOpen,previewDeferred}=await afterPublish(p,{ticket,creating,example,sourceName,focusImage,standaloneBlueprint});
       if(superseded || !ticket.current())return true;
       if (creating) {
@@ -309,8 +335,7 @@ export function createProjectReplace({
       log(
         "result",
         `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
-          (v2Archive?exactProjectInventoryV2(openedProjection,lang==="zh-CN"):
-            `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.`) +
+          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.` +
           (visibilityOnOpen ? ` ${visibilityOnOpen}` : "") + (previewNote ? ` ${previewNote}` : ""),
       );
       if (ready) setStatus([visibilityOnOpen ?? `Opened project “${p.name}”.`,previewNote].filter(Boolean).join(" "));

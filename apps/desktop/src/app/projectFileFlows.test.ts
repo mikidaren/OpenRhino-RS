@@ -284,6 +284,13 @@ describe("desktop project extension routing",()=>{
     expect(f.apply).not.toHaveBeenCalled();expect(f.geometry).not.toHaveBeenCalled();
     expect(f.log).toHaveBeenCalledWith("error",expect.stringMatching(/^Open:/));
   });
+  it("invalid texture checksum keeps both the previous native and asset authorities",async()=>{
+    const f=ports(),raw=archive(2),hash="a".repeat(64);
+    const input=Object.assign(pack(raw,[],new Map(),[{hash,name:"damaged",file:new Blob(["wrong bytes"],{type:"image/png"})}]),{name:"bad.tomo3d",lastModified:0}) as File;
+    await f.ingress.onOpenProjectFile(picker(input));
+    expect(f.apply).not.toHaveBeenCalled();expect(f.restore).not.toHaveBeenCalled();
+    expect(f.log).toHaveBeenCalledWith("error",expect.stringContaining("checksum mismatch"));
+  });
   it("old CLI project above the previous legacy JSON limit uses its native decoder",async()=>{
     const f=ports(),raw=archive(2),input=file("large.tomo3d",raw);
     Object.defineProperty(input,"size",{value:MAX_LEGACY_PROJECT_BYTES+1});
@@ -300,7 +307,9 @@ describe("desktop project extension routing",()=>{
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",payload)),n=>n.toString(16).padStart(2,"0")).join("");
     const input=Object.assign(pack(raw,[],new Map(),[{hash,name:"texture.png",file:texture}]),{name:"native.tomo3d",lastModified:0}) as File;
     await f.ingress.onOpenProjectFile(picker(input));
-    expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},"native.tomo3d.json",false,{kind:"session",archive:JSON.parse(raw)});
+    expect(f.apply).toHaveBeenCalledWith(expect.anything(),{kind:"legacy",project:JSON.parse(text)},"native.tomo3d.json",false,{kind:"session",archive:JSON.parse(raw)},undefined,expect.any(Function));
+    expect(f.restore).not.toHaveBeenCalled(); // only successful native installation owns package assets
+    const installAssets=(f.apply.mock.calls[0] as unknown[])[6] as ()=>void;installAssets();
     const restored=f.restore.mock.calls[0]?.[0]?.textures?.[0];
     expect(restored?.hash).toBe(hash);expect(new Uint8Array(await restored!.file.arrayBuffer())).toEqual(payload);
     expect(f.geometry).not.toHaveBeenCalled();

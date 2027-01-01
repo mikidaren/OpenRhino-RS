@@ -188,6 +188,7 @@ export function createExactAppSessionV2(
   }
   async function adopt(
     source:KernelSessionProjectSourceV2|{managedProject:string}|EngineeringStageSource, stillCurrent:()=>boolean, install:(candidate:ColdKernelOpenV2, lease:ExactAuthoringLeaseV2)=>boolean,
+    approve?:()=>Promise<boolean>,
   ) {
     const engineering=typeof source!=="string"&&"kind" in source&&source.kind==="engineeringStage"?source:undefined;
     if(engineering&&!native)throw Error("Engineering requires native desktop.");
@@ -203,9 +204,19 @@ export function createExactAppSessionV2(
       async ()=>{
         const {stageColdKernelV2,stageManagedKernelV2}=await import("./kernelSessionProjectHostV2");
         const options={documentId:id,chordTolerance:CHORD_TOLERANCE,current:stillCurrent,openingPreview:engineering?undefined:openingPreview};
-        if(typeof source==="string"||"kind" in source&&source.kind==="session")return stageColdKernelV2(source,port,options);
-        if(!native||!client.stageManaged)throw Error("Requires the desktop native kernel.");
-        return stageManagedKernelV2(source.managedProject,port,options,client.stageManaged);
+        let candidate:ColdKernelOpenV2;
+        if(typeof source==="string"||"kind" in source&&source.kind==="session")candidate=await stageColdKernelV2(source,port,options);
+        else{
+          if(!native||!client.stageManaged)throw Error("Requires the desktop native kernel.");
+          candidate=await stageManagedKernelV2(source.managedProject,port,options,client.stageManaged);
+        }
+        // Keep the staged incarnation detached while a real save or discard
+        // decision is pending. If it expires or is declined, retire only it.
+        if(approve){
+          try{if(!candidate.current()||!await approve()||!candidate.current())throw Error("Open cancelled or superseded.");}
+          catch(e){await candidate.retire().catch(()=>{});throw e;}
+        }
+        return candidate;
       },
       (candidate,lease)=>{
         if(!stillCurrent())return false;
