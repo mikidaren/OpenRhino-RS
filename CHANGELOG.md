@@ -9,7 +9,7 @@
 - **TOMO Render / TOMO Asset**（#1519、#1520、#1521）：按实际视图/输出与设备预算选择 2048/4096 太阳阴影深度图；新增 CC0 Poly Haven 写实街道树（材质纹理、底部基点及来源记录）；改善粗糙不透明介电材料掠射角环境反射。不宣称全局照明或硬件光追阴影。
 - **科研插件**（#1378、#1537）：六向 MRT 驱动的 UTCI 热应激分级及验证归档。
 - **交互与蓝图增量**（#1551、#1563、#1567、#1569–#1573）：有理 NURBS 曲线长度、普通 Weave 剩余项、原厂 Dispatch 掩码、单体预览材质复用、World Top Box 高度预览、蓝图增量求值、双语节点查找和不透明预览批绘。
-- **桌面 AI**：内嵌 [TOMOAI 0.1.1](https://github.com/mikidaren/TOMOAI/commit/c4506125be7b79a18f2a6898ce078a82c7e37ac7)，改进施工图局部平面候选排序和连续楼板重建。
+- **桌面 AI**：内嵌 [TOMOAI 0.1.2](https://github.com/mikidaren/TOMOAI/commit/343d9cd13a919a89e5e063d4a88ec347d138fbe0)，改进施工图局部平面候选排序和连续楼板重建。
 - **发布边界**：本节记录自 0.3.8-Beta 至基线 `f2f76462537c0afc7a1b097ae17f96e0f7426c23` 已合入的 58 个提交；尚未合并功能不包含。新版本必须通过对应源码的 Windows CI、GitHub Pages、Studio 与 NSIS/MSI 安装门禁后才可称为已验证分发。
 
 ## 0.3.8-Beta · 2027-01-01
