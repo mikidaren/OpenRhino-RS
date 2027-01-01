@@ -2,8 +2,10 @@ import init, { session_command_v2 } from "tomo-body-wasm";
 
 import { initializeCachedKernelV2 } from "./kernelAssetCacheV2";
 
+declare const __TOMO_KERNEL_WASM_SHA256__: string;
+
 const initialize = () => import.meta.env.PROD
-  ? initializeCachedKernelV2(init, new URL("./generated/prism_bg.wasm", import.meta.url))
+  ? initializeCachedKernelV2(init, new URL("./generated/prism_bg.wasm", import.meta.url), __TOMO_KERNEL_WASM_SHA256__)
   : init();
 
 let ready: Promise<unknown> | undefined;

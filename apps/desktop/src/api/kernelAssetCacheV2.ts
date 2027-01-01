@@ -6,18 +6,31 @@ const assetName = /\/prism_bg-[A-Za-z0-9_-]+\.wasm$/;
 type Initialize = (input?: {module_or_path: Response}) => Promise<unknown>;
 
 function completeWasm(response: Response) {
-  return response.status === 200 && response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/wasm";
+  return response.status === 200 && !response.redirected &&
+    response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/wasm";
 }
 
-async function retain(cache: Cache, url: string, response: Response) {
+async function matchesBuild(response: Response, expected: string) {
+  const bytes = await response.clone().arrayBuffer();
+  const actual = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(actual), b => b.toString(16).padStart(2, "0")).join("") === expected;
+}
+
+async function retain(cache: Cache, url: string, response: Response, expected: string) {
+  // Verify the actual generated build bytes, not merely the resource name.
+  if (!await matchesBuild(response, expected)) {
+    void response.body?.cancel().catch(() => {});
+    return;
+  }
   await cache.put(url, response);
   // Keep the current asset and at most one older version for a concurrent tab.
   const previous = (await cache.keys()).filter(key => key.url !== url && assetName.test(new URL(key.url).pathname));
   for (const key of previous.slice(0, Math.max(0, previous.length - 1))) await cache.delete(key);
 }
 
-export async function initializeCachedKernelV2(init: Initialize, url: URL): Promise<unknown> {
-  if (url.origin !== globalThis.location.origin || !assetName.test(url.pathname)) return init();
+export async function initializeCachedKernelV2(init: Initialize, url: URL, expected: string): Promise<unknown> {
+  if (url.origin !== globalThis.location.origin || !assetName.test(url.pathname) ||
+      !/^[a-f0-9]{64}$/.test(expected) || !globalThis.crypto?.subtle) return init();
   let cache: Cache | undefined;
   let hit: Response | undefined;
   try {
@@ -28,19 +41,27 @@ export async function initializeCachedKernelV2(init: Initialize, url: URL): Prom
     return init();
   }
   if (hit) {
-    if (completeWasm(hit)) {
+    let matches = false;
+    try { matches = completeWasm(hit) && await matchesBuild(hit, expected); }
+    catch { return init(); } // Digest unavailable, not evidence of corrupt content.
+    if (matches) {
       try { return await init({module_or_path:hit}); }
-      catch { /* A truncated or invalid cached module must be fetched again. */ }
+      catch (error) {
+        // wasm-bindgen sets its instance before calling start. A failure may
+        // poison that binding forever; never retry in the same initialized
+        // worker. Retire this cache entry and let the real transport recover.
+        try { await cache.delete(url.href); } catch { /* genuine startup failure below */ }
+        throw error;
+      }
     }
     try { await cache.delete(url.href); } catch { /* network fallback still works */ }
   }
   const response = await fetch(url);
   // The binding remains the authority for streaming compilation and failures.
-  // Do not cache a partial/error response or persist bytes that fail compilation.
   const copy = completeWasm(response) ? response.clone() : undefined;
   try {
     const result = await init({module_or_path:response});
-    if (copy) void retain(cache, url.href, copy).catch(() => {});
+    if (copy) void retain(cache, url.href, copy, expected).catch(() => {});
     return result;
   } catch (error) {
     if (copy) void copy.body?.cancel().catch(() => {});

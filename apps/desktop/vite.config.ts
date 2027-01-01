@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -61,6 +62,10 @@ function earlyKernelBootstrapV2():Plugin {
 export default defineConfig(({command}) => ({
   // A test/developer loopback capability only, even in an opted-in build environment.
   define: {
+    // Digest of the *same actual bytes* bundled into each worker. The cache
+    // validates a hit before wasm-bindgen can instantiate it.
+    __TOMO_KERNEL_WASM_SHA256__: JSON.stringify(command === "build" && existsSync(resolve(generated, "prism_bg.wasm"))
+      ? createHash("sha256").update(readFileSync(resolve(generated, "prism_bg.wasm"))).digest("hex") : ""),
     __TOMO_BUILD_COMMIT__: JSON.stringify(commit && /^[a-f0-9]{40}$/i.test(commit) ? commit : null),
     // A packaged build has Session + validated archive readers, never the
     // older stateless authoring or Handles preview capability.
