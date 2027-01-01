@@ -169,6 +169,7 @@ describe("Rhino 9 command interaction logic audit (RHINO9-COMMAND-INTERACTION-SP
     const extTool=createExactCurveConstructionV2({
       current:()=>lease,selected:()=>curvePick("c1"),resolve:h=>lineCache(h.entityId),
       session:()=>extSession,setSession:n=>{extSession=n;},prepare,execute,mintId:()=>"e",report:()=>{},
+      extrudePreview:{confirm:async()=>({kind:"published"}),show(){},async retire(){},cancel(){},invalidate(){}},
     });
     extTool.start("ExtrudeCrv","","m",xyFrame);
     extSession!.exactCurveConstruction!.point([0,0,5]);

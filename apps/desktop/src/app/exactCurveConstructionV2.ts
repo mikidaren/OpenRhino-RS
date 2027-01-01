@@ -1,4 +1,5 @@
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
+import type {ExactCurveExtrudePreviewV2} from "./exactCurveExtrudePreviewV2";
 import type {CircleHeightPort} from "./exactCircleHeightPortV2";
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import type {InteractivePreview,InteractiveSessionState} from "../types/blueprint";
@@ -35,6 +36,7 @@ export type ExactCurveConstructionCaptureV2={
 };
 type Ports={
   circleHeight?:CircleHeightPort;
+  extrudePreview:ExactCurveExtrudePreviewV2;
   current():ExactAuthoringLeaseV2|undefined;
   resolve(pick:ExactCurvePickV2):KernelCurveRenderCacheV2|undefined;
   selected():ExactCurvePickV2|undefined;
@@ -135,6 +137,7 @@ export function createExactCurveConstructionV2(ports:Ports){
   function cancel(announce=true){
     if(!draft)return false;
     ports.circleHeight?.cancel();
+    if(draft.name==="ExtrudeCrv")ports.extrudePreview.cancel();
     const d=draft;draft=undefined;
     if(d.mode&&ports.session()===d.mode)ports.setSession(null);
     if(announce)ports.report("info",d.name+": cancelled without writing geometry.");
@@ -149,9 +152,11 @@ export function createExactCurveConstructionV2(ports:Ports){
     d.profilePoint=basePoint;
     const usable=()=>draft===d&&ports.session()===d.mode&&qualified(d)&&!!d.pick&&!!ports.resolve(d.pick);
     let nextDistance:number|undefined,shown:{distance:number;guides:InteractivePreview["guideLines"]|undefined}|undefined,epoch=0;
+    const nativeHover=()=>!d.bothSides||d.solid===false;
     const circle=()=>!!ports.circleHeight&&d.bothSides&&d.solid!==false&&cache.representation==="conic_polyline";
     const circleRequest=(distance:number)=>({lease:d.lease,pick:d.pick!,frame:d.frame,distance,creation:d.creation,current:()=>usable()&&!!circle()});
-    const invalidatePreview=()=>{ports.circleHeight?.cancel();++epoch;nextDistance=undefined;shown=undefined;};
+    const invalidatePreview=()=>{ports.circleHeight?.cancel();if(d.name==="ExtrudeCrv")ports.extrudePreview.cancel();
+      ++epoch;nextDistance=undefined;shown=undefined;};
     const setMode=()=>{
       const options:Record<string,string>=d.name==="Offset"
         ?{Distance:d.distance===undefined?"":String(d.distance),ThroughPoint:d.through?"Yes":"No"}
@@ -159,7 +164,9 @@ export function createExactCurveConstructionV2(ports:Ports){
       d.mode={commandName:d.name,stepIndex:1,prompt:prompt(d),options,pickedPoints:[],selectedTargetIds:[cache.entityId],
         pickConstraint:d.stage==="height"?{kind:"surface-distance",basePoint,axis}:{kind:"cplane"},
         canFinishWithEnter:false,exactDocumentCancel:()=>{if(draft===d)cancel(false);},
-        exactCurveConstruction:{point,text,preview,hover}};
+        exactCurveConstruction:{point,text,preview,hover,hoverInvalid(){
+          if(d.stage==="height"&&nativeHover()&&!d.submitting)invalidatePreview();
+        }}};
       ports.setSession(d.mode);
       ports.report("info",d.mode.prompt);
     };
@@ -167,18 +174,29 @@ export function createExactCurveConstructionV2(ports:Ports){
     // Coalesce pointer moves while one read-only Rust request owns the document.
     // The selected curve's display tessellation is never the extrusion profile.
     const drain=()=>{
-      if(d.previewJob||!usable()||!d.bothSides||d.submitting||nextDistance===undefined)return;
+      if(d.previewJob||!usable()||d.stage!=="height"||d.submitting||nextDistance===undefined)return;
       const distance=nextDistance,version=epoch,bodyId=ports.mintId();
       nextDistance=undefined;
+      const native=nativeHover();
       const request={type:"extrude_curve",profile:cache!.entityId,bodyId,frame:d.frame,sourcePlane:true,
-        distance,solid:d.solid,bothSides:true} as const;
+        distance,solid:d.solid,...(d.bothSides?{bothSides:true as const}:{}),...(native&&d.creation?.authored?{authored:true as const}:{})} as const;
       d.previewJob=(async()=>{
         try{
+          if(native){
+            await ports.extrudePreview.retire();
+            if(version!==epoch||!usable()||d.submitting||(nextDistance!==undefined&&nextDistance!==distance))return;
+          }
           const reply=await ports.prepare(d.lease,request);
-          if(version!==epoch||!usable()||!d.bothSides||d.submitting||
+          if(version!==epoch||!usable()||d.submitting||
              (nextDistance!==undefined&&nextDistance!==distance))return;
-          const guides=preparedLineGuides(reply,bodyId,basePoint,axis,distance);
-          shown={distance,guides};
+          if(native){
+            if(reply.kind!=="prepared"){ports.extrudePreview.cancel();return;}
+            const wrapped=d.creation?.wrap(reply.command,d.lease);
+            if(wrapped?.kind==="rejected"){ports.extrudePreview.cancel();return;}
+            ports.extrudePreview.show({lease:d.lease,id:bodyId,command:wrapped?.command??reply.command,
+              current:()=>version===epoch&&usable()&&!d.submitting&&(nextDistance===undefined||nextDistance===distance)});
+            shown={distance,guides:[]};
+          }else shown={distance,guides:preparedLineGuides(reply,bodyId,basePoint,axis,distance)};
           // Invalidate React's memo even if the mouse is no longer moving.
           d.mode={...d.mode!};ports.setSession(d.mode);
         }catch{/* A refused/unavailable read must not leave a made-up ghost. */}
@@ -186,7 +204,7 @@ export function createExactCurveConstructionV2(ports:Ports){
     };
     function hover(p:Pt){
       if(!qualified(d)){cancel(false);return;}
-      if(!usable()||!d.bothSides||d.stage!=="height"||d.submitting)return;
+      if(!usable()||d.stage!=="height"||d.submitting)return;
       const distance=dot(sub(p,basePoint),axis);
       if(!Number.isFinite(distance)||Math.abs(distance)<=EPS){invalidatePreview();return;}
       if(circle()){ports.circleHeight!.hover(circleRequest(distance));return;}
@@ -235,7 +253,7 @@ export function createExactCurveConstructionV2(ports:Ports){
       if(d.stage!=="height")return null;
       const distance=dot(sub(p,basePoint),axis);
       if(Math.abs(distance)<=EPS)return null;
-      if(d.bothSides)return shown?.distance===distance&&shown.guides
+      if(d.bothSides||shown?.distance===distance)return shown?.distance===distance&&shown.guides
         ?measure(d,distance,p,shown.guides):null;
       const delta=mul(axis,distance),top=points.map(q=>add(q,delta));
       const stride=Math.max(1,Math.floor(points.length/12));
@@ -255,6 +273,7 @@ export function createExactCurveConstructionV2(ports:Ports){
     d.submitting=true;
     try{
       if(d.previewJob)await d.previewJob;
+      if(request.type==="extrude_curve"&&(!d.bothSides||d.solid===false))await ports.extrudePreview.retire();
       if(draft!==d||ports.session()!==d.mode||!qualified(d)||!ports.resolve(d.pick))return;
       const response=await ports.prepare(d.lease,request);
       if(draft!==d||ports.session()!==d.mode||!qualified(d)||!ports.resolve(d.pick))return;
@@ -262,13 +281,21 @@ export function createExactCurveConstructionV2(ports:Ports){
         ports.report("error",d.name+": "+response.code+". No geometry changed.");
         return;
       }
-      if(d.bothSides&&!d.creation?.authored&&!("sidePoint" in parameters)&&!preparedLineGuides(response,input.bodyId,d.profilePoint,tuple(d.frame.normal),parameters.distance)){
+      if(d.bothSides&&d.solid!==false&&!d.creation?.authored&&!("sidePoint" in parameters)&&!preparedLineGuides(response,input.bodyId,d.profilePoint,tuple(d.frame.normal),parameters.distance)){
         ports.report("error","ExtrudeCrv: no certified two-sided line-profile result. No geometry changed.");return;
       }
       const wrapped=d.creation?.wrap(response.command,d.lease);
       if(wrapped?.kind==="rejected"){ports.report("info",wrapped.reason);return;}
-      cancel(false);
-      const result=await ports.execute(d.lease,wrapped?.command??response.command);
+      const command=wrapped?.command??response.command;
+      let result;
+      if(request.type==="extrude_curve"){
+        const current=()=>draft===d&&ports.session()===d.mode&&qualified(d)&&!!d.pick&&!!ports.resolve(d.pick);
+        result=await ports.extrudePreview.confirm({lease:d.lease,id:input.bodyId,command,current});
+        if(draft!==d&&result.kind!=="published")return;
+        if(result.kind==="published"&&draft===d)cancel(false);
+      }else{
+        cancel(false);result=await ports.execute(d.lease,command);
+      }
       ports.report(result.kind==="published"?"result":"error",result.kind==="published"?d.name+": exact result published."
         :d.name+": "+(result.code??result.kind)+". No mesh fallback was used.");
     }catch{
