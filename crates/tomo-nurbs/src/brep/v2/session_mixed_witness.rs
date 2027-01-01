@@ -33,6 +33,9 @@ pub(super) enum MixedOperation {
         layer: Option<session_document::DocumentIdV2>,
         object_ids: Option<Vec<session_document::DocumentIdV2>>,
     },
+    RemoveFaces {
+        targets: Vec<super::super::command::FaceTargetV2>,
+    },
     SolidFeatureRows {
         #[serde(deserialize_with="session_solid_features::read_feature_sources")]
         sources: Vec<EntityIdV2>,
@@ -86,7 +89,7 @@ impl MixedOperation {
             }
             Self::SubdReplacement { op, .. } => matches!(op,
                 ExtraSubdOpV2::ToNurbs{delete_input:true,..}|ExtraSubdOpV2::Offset{delete_input:true,..}),
-            Self::SurfaceSplit{..} | Self::Directional{..} | Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } | Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } => true,
+            Self::SurfaceSplit{..} | Self::Directional{..} | Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } | Self::Replacement { .. } | Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } | Self::RemoveFaces { .. } => true,
         }
     }
     fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
@@ -101,6 +104,7 @@ impl MixedOperation {
             Self::Replacement { edit } => s.prepare_exact_replacement(edit),
             Self::SubdReplacement { op,output_prefix,layer,object_ids } =>
                 s.prepare_extra_subd_op(op,output_prefix,layer,object_ids),
+            Self::RemoveFaces { targets } => s.prepare_remove_faces(targets),
             Self::SolidBoolean { .. } | Self::SolidFeatureRows { .. } =>
                 Err(invalid("solid topology witness only derives document rows")),
         }
@@ -110,6 +114,7 @@ impl MixedOperation {
             Self::SurfaceSplit{..} | Self::Directional{..} | Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } => 1,
             Self::SolidBoolean { writable, read_only } => writable.len() + read_only.len(),
             Self::SolidFeatureRows {sources}=>sources.len(),
+            Self::RemoveFaces { targets } => targets.len(),
             Self::SubdReplacement {op,object_ids,..}=>op.source_ids().len().saturating_mul(MAX_IMPORT_BATCH_BODIES)
                 .saturating_add(object_ids.as_ref().map_or(0,Vec::len)),
             Self::CurveEdits { edits } => edits
@@ -160,8 +165,11 @@ impl MixedWitness {
     pub(super) fn solid_features(base_revision:u64,sources:Vec<EntityIdV2>)->Self{
         Self{base_revision,operation:MixedOperation::SolidFeatureRows{sources},rational_explode:false}
     }
+    pub(super) fn remove_faces(base_revision: u64, targets: Vec<super::super::command::FaceTargetV2>) -> Self {
+        Self { base_revision, operation: MixedOperation::RemoveFaces { targets }, rational_explode: false }
+    }
     pub(super) fn authors_topology_graph(&self)->bool{
-        self.is_solid_boolean()||matches!(self.operation,MixedOperation::SolidFeatureRows{..})
+        self.is_solid_boolean()||matches!(self.operation,MixedOperation::SolidFeatureRows{..}|MixedOperation::RemoveFaces{..})
     }
     pub(super) fn can_receipt_graph_changes(&self) -> bool {
         self.is_authored_corner() || self.authors_topology_graph()
@@ -325,6 +333,11 @@ pub(super) fn verify(
             s.prepare_explode_curves(sources, output_prefix, w.rational_explode)?,
         op => op.apply(&s)?,
     }.ok_or_else(|| invalid("witness did not make an edit"))?;
+    if matches!(w.operation, MixedOperation::RemoveFaces { .. })
+        && computed.authored_evolution.as_ref() != evolution
+    {
+        return Err(invalid("face removal does not reproduce its topology lineage"));
+    }
     if !graph_edit(&computed)
         || computed.document.as_deref().map(|g| g.graph()) != Some(new.graph())
         || computed.records.len() != records.len()

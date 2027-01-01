@@ -1,5 +1,6 @@
-//! Atomic exact coplanar-face simplification. This is a topology edit on
-//! existing bodies/sheets; no render geometry, new object IDs or graph writes.
+//! Atomic exact coplanar-face simplification and subobject removal.
+//! Edits preserve native bodies where faces survive and prune authored rows
+//! only for bodies completely selected for removal.
 use super::*;
 #[path = "edit_merge_coplanar.rs"]
 mod topology;
@@ -53,29 +54,74 @@ impl KernelSessionV2 {
     ) -> Result<Option<EntityEdit>> {
         use super::session_batch_types::BatchTargetV2;
         let mut groups=BTreeMap::<EntityIdV2,BTreeSet<_>>::new();
-        for t in targets {
+        for t in &targets {
             let id=EntityIdV2::from(&t.body);
-            if !groups.entry(id).or_default().insert(t.face) {
+            if !groups.entry(id).or_default().insert(t.face.clone()) {
                 return Err(edit::parameter("faces", "Select each face once.").into());
             }
         }
         if groups.is_empty(){return Err(edit::parameter("faces","Select one or more faces.").into());}
         self.check_editable_roots(groups.keys())?;
-        let mut whole=Vec::new();
+        let mut whole=BTreeSet::new();
         for (id,faces) in &groups {
             let body=self.body(id)?;
             if faces.iter().any(|face|!body.faces.iter().any(|f|&f.id==face)){
                 return Err(edit::parameter("faces","Select existing faces.").into());
             }
-            if faces.len()==body.faces.len(){whole.push(BatchTargetV2::Entity{id:id.clone()});}
+            if faces.len()==body.faces.len(){whole.insert(id.clone());}
         }
         // Explicitly selecting every face of a single-surface object is a
         // complete deletion, not promotion of a partial subobject selection.
-        if whole.len()==groups.len(){return self.prepare_remove_batch(whole);}
-        if !whole.is_empty(){
-            return Err(edit::parameter("faces","Delete fully selected surfaces separately from partial face selections.").into());
+        if whole.is_empty() {
+            return self.prepare_preserving_body_features(groups, remove_selected_faces);
         }
-        self.prepare_preserving_body_features(groups,remove_selected_faces)
+        let full_targets = whole.iter().map(|id| BatchTargetV2::Entity { id: id.clone() }).collect();
+        if whole.len() == groups.len() {
+            return self.prepare_remove_batch(full_targets);
+        }
+
+        groups.retain(|id, _| !whole.contains(id));
+        let Some(mut retained) = self.prepare_preserving_body_features(groups, remove_selected_faces)? else {
+            return Ok(None);
+        };
+        let Some(removed) = self.prepare_remove_batch(full_targets)? else {
+            return Ok(None);
+        };
+        if retained.records.len().saturating_add(removed.records.len()) > MAX_IMPORT_BATCH_BODIES {
+            return Err(edit::parameter("faces", "The edit exceeds the native history record limit.").into());
+        }
+        // Compose private candidates, never two commits: whole-sheet removal
+        // supplies the object/group delta, and the retained body edit supplies
+        // the precise topology and any retained face paint.
+        retained.authored_evolution.as_mut()
+            .ok_or_else(|| edit::parameter("faces", "Missing face deletion lineage."))?
+            .deleted.extend(removed.change(false).topology.deleted);
+        retained.records.extend(removed.records);
+        if let Some(old) = &self.document {
+            let next = removed.document.as_ref().or(retained.document.as_ref());
+            if let Some(next) = next {
+                let mut graph = next.graph().clone();
+                if let Some(painted) = &retained.document {
+                    graph.materials.clone_from(&painted.graph().materials);
+                }
+                let erased: BTreeSet<_> = old.graph().objects.iter().filter_map(|row| {
+                    let session_document::DocumentGeometryV2::SessionEntity { id } = &row.geometry else { return None; };
+                    whole.contains(id).then_some(&row.id)
+                }).collect();
+                for material in &mut graph.materials {
+                    material.face_bindings.retain(|(id, _)| !erased.contains(id));
+                }
+                let graph = ValidatedDocumentV2::build(graph)?;
+                self.check_document_id_reservation(graph.graph())?;
+                let live = self.entities.keys().filter(|id| !whole.contains(*id)).cloned().collect();
+                session_document::verify_live_bindings(&graph, &live)?;
+                retained.document = Some(Arc::new(graph));
+                retained.document_before = Some(Arc::clone(old));
+                retained.document_mutation = true;
+                retained.mixed_witness = Some(mixed_witness::MixedWitness::remove_faces(self.revision, targets));
+            }
+        }
+        Ok(Some(retained))
     }
 
     pub(super) fn prepare_heal_edge(
