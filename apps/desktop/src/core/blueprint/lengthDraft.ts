@@ -7,7 +7,7 @@ export function isLengthField(kind: string, pin: string): boolean {
     || (kind === "curve.hyperbola" && ["center","a","b","radius","height"].includes(pin))
     || (kind === "solid.box" && (pin === "width" || pin === "depth" || pin === "height"))
     || (kind === "curve.rectangle" && (pin === "width" || pin === "depth"))
-    || (kind === "curve.circle" && pin === "radius")
+    || ((kind === "curve.circle" || kind === "curve.fillet_corners") && pin === "radius")
     || (kind === "solid.extrude" && pin === "direction");
 }
 
