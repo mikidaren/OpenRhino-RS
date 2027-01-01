@@ -2415,6 +2415,23 @@ impl Resolution<'_> {
             && source_type == Some(PinType::Brep) && w.from_pin == "brep"
             && input_type == Some(PinType::Geometry)
             && certified_scalar_brep_alias(&source_node.kind);
+        // These consumers already resolve the equivalent Geometry spelling
+        // as a native scalar or ordered body input. Admit only those known
+        // native routes, not a generic BrepList-to-Geometry conversion.
+        let matched_body_input = pin == "geometry" && input_type == Some(PinType::Geometry)
+            && matches!(n.kind.as_str(), "transform.move" | "transform.rotate_z"
+                | "transform.rotate_axis" | "transform.scale" | "transform.scale_xyz"
+                | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array"
+                | "list.array_2d" | "list.copy_to_points" | "solid.offset" | "solid.shell" | "solid.cap_holes"
+                | "brep.deconstruct_topology" | "solid.fillet_edges_exact" | "solid.chamfer_edges_exact"
+                | "solid.shell_openings_exact" | "math.brep_mass_props");
+        let native_brep_operand = (matched_body_input
+            || pin == "geometry" && input_type == Some(PinType::Geometry) && n.kind == "transform.mirror")
+            && source_type == Some(PinType::Brep) && w.from_pin == "brep"
+            && certified_scalar_brep_alias(&source_node.kind);
+        let native_diagrid_operand = matched_body_input && source_type == Some(PinType::BrepList)
+            && source_node.kind == "panel.diagrid_brep"
+            && matches!(w.from_pin.as_str(), "frames_brep" | "glass_brep");
         let native_move_brep_sink = n.kind == "output.nurbs_brep" && pin == "brep"
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
             && w.from_pin == "geometry"
@@ -2430,7 +2447,8 @@ impl Resolution<'_> {
                |"math.brep_mass_props"|"brep.deconstruct_topology"|"solid.fillet_edges_exact"|"solid.chamfer_edges_exact"|"solid.shell_openings_exact"|"brep.extract_faces");
         if !(matches!(source_type, Some(PinType::Geometry | PinType::Brep))
             && (source_type == input_type || native_topology_input)
-            || native_brep_move || native_move_brep_sink || native_brep_list_sink || native_array_list)
+            || native_brep_move || native_brep_operand || native_diagrid_operand
+            || native_move_brep_sink || native_brep_list_sink || native_array_list)
         {
             return Err(bad(
                 &n.id,
@@ -2440,7 +2458,18 @@ impl Resolution<'_> {
                 ),
             ));
         }
-        Ok((w.from_node.clone(), w.from_pin.clone()))
+        // Newly admitted operand spellings reuse the original native source
+        // address used by this consumer. Keep previously accepted typed Move,
+        // topology, report and document-sink addresses untouched. This avoids
+        // changing legacy graph references or minting new operand topology IDs.
+        let port = if native_brep_operand && !native_brep_move && !native_topology_input {
+            "geometry"
+        } else if native_diagrid_operand && !native_brep_list_sink {
+            if w.from_pin == "frames_brep" { "frames" } else { "glass" }
+        } else {
+            w.from_pin.as_str()
+        };
+        Ok((w.from_node.clone(), port.to_owned()))
     }
 
     fn operand_body(&mut self, n: &NodeInstance, pin: &str) -> Result<BrepBodyV2> {

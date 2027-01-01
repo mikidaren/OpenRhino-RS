@@ -40,8 +40,12 @@ const bodyGeometryKinds=new Set([
   "transform.linear_array","transform.rectangular_array","transform.polar_array","list.array_2d",
   "list.beams_between","brep.extract_faces"
 ]);
-const bodyTransformKinds=new Set(["transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror",
-  "transform.linear_array","transform.rectangular_array","transform.polar_array"]);
+// Mirror the native geometry_input_source routes: ordered matched bodies
+// preserve all members; scalar Mirror remains a single-body operation.
+const matchedNativeBodyKinds=new Set(["transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz",
+  "transform.linear_array","transform.rectangular_array","transform.polar_array","list.array_2d","list.copy_to_points",
+  "solid.offset","solid.shell","solid.cap_holes","brep.deconstruct_topology","solid.fillet_edges_exact",
+  "solid.chamfer_edges_exact","solid.shell_openings_exact","math.brep_mass_props"]);
 type Endpoint=Readonly<{nodeKind?:string|null;pinId:string;pinType:PinType}>;
 const diagrid=(e:Endpoint)=>e.nodeKind==="panel.diagrid_brep"&&["frames_brep","glass_brep"].includes(e.pinId);
 const nativeBrepSink=(e:Endpoint)=>e.pinType==="Brep"&&e.pinId==="brep"&&(e.nodeKind==="output.nurbs_brep"||e.nodeKind==="panel.diagrid_brep");
@@ -50,10 +54,11 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
   // Native grouped BRep output can feed the native BRep output component;
   // it is not a loose list coercion into arbitrary Geometry or a second panel.
   if(input.nodeKind==="output.nurbs_brep"&&nativeBrepSink(input)&&source.pinType==="BrepList"&&diagrid(source))return true;
-  // Match the native quantity bridge only for its known Diagrid BRep members.
-  if(input.nodeKind==="math.brep_mass_props"&&input.pinId==="geometry"&&input.pinType==="Geometry"&&
-      source.pinType==="BrepList"&&diagrid(source))return true;
-  if(input.pinType==="Geometry"&&input.pinId==="geometry"&&(bodyTransformKinds.has(input.nodeKind??"")||input.nodeKind==="math.brep_mass_props")&&
+  const matchedBodyInput=input.pinType==="Geometry"&&input.pinId==="geometry"&&matchedNativeBodyKinds.has(input.nodeKind??"");
+  // Only the same two authored Diagrid native lists may use these matched
+  // Geometry sockets. A raw curve, mesh or unknown BrepList is not coerced.
+  if(matchedBodyInput&&source.pinType==="BrepList"&&diagrid(source))return true;
+  if((matchedBodyInput||(input.pinType==="Geometry"&&input.pinId==="geometry"&&input.nodeKind==="transform.mirror"))&&
       source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
   // Legacy geometry aliases still work for exact sink and Diagrid source
   // routes. The kernel separately validates each wired lineage.
