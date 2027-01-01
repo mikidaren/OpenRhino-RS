@@ -59,6 +59,7 @@ struct Frame {
     lights: Vec<f32>,
     spp: usize,
     transparent: bool,
+    shadows_enabled: bool,
     denoise: bool,
     labels: Vec<u32>,
     far: f32,
@@ -128,6 +129,7 @@ impl Frame {
                 lights,
                 spp,
                 transparent: flags & 2 != 0,
+                shadows_enabled: flags & 8 == 0,
                 denoise: flags & 4 != 0,
                 labels,
                 far,
@@ -164,6 +166,7 @@ impl Frame {
         still.grade(&self.grading);
         still.set_fixtures(&self.lights);
         still.set_transparent(self.transparent);
+        still.set_shadows_enabled(self.shadows_enabled);
         let pass = if self.spp == 0 {
             Pass::Guides {
                 ids: &self.labels,
@@ -401,6 +404,17 @@ mod tests {
             }
             rows += count;
             frame[first * 11 * stride..(first + count) * 11 * stride].copy_from_slice(block.0);
+        }
+    }
+
+    #[test]
+    fn solar_shadow_flag_is_backward_compatible_for_upload_and_reused_frames() {
+        for upload in [false, true] {
+            let mut packet = request(upload, 4, 0.);
+            assert!(Frame::read(&packet).unwrap().1.shadows_enabled);
+            packet[8] |= 8;
+            assert!(!Frame::read(&packet).unwrap().1.shadows_enabled);
+            assert_eq!(Frame::read(&packet).unwrap().1.snapshot.is_some(), upload);
         }
     }
 

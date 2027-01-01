@@ -94,6 +94,7 @@ pub struct Still {
     forward: Vec3,
     sun: Vec3,
     sun_color: Vec3,
+    shadows_enabled: bool,
     fixtures: Vec<fixtures::Light>,
     exposure: f32,
     visible: bool,
@@ -126,6 +127,13 @@ impl Still {
     }
     fn sun_visibility(&self, p: Vec3, d: Vec3) -> Vec3 {
         self.visibility(p, d, f32::INFINITY)
+    }
+    fn solar_incident(&self, p: Vec3, d: Vec3) -> Vec3 {
+        if self.shadows_enabled {
+            self.sun_color * self.sun_visibility(p, d)
+        } else {
+            self.sun_color
+        }
     }
     fn visibility(&self, mut p: Vec3, d: Vec3, mut distance: f32) -> Vec3 {
         let mut weight = Vec3::ONE;
@@ -261,7 +269,7 @@ impl Still {
                 let diffuse = (1. - metal) * base;
                 if nl > 0. {
                     let incident =
-                        self.sun_color * self.sun_visibility(pos + self.scene.epsilon * hit.normal, sun);
+                        self.solar_incident(pos + self.scene.epsilon * hit.normal, sun);
                     let h = (sun - d).normalize_or_zero();
                     let nh = n.dot(h).clamp(0., 1.);
                     let a2 = roughness.max(0.08).powi(4);
@@ -380,8 +388,10 @@ impl Still {
             let p = origin + hit.distance * d + self.scene.epsilon * hit.normal;
             let sun = if hit.face.alpha < 0.999 || hit.normal.dot(self.sun) <= 0. {
                 0.
-            } else {
+            } else if self.shadows_enabled {
                 self.sun_visibility(p, self.sun).max_element()
+            } else {
+                1.
             };
             Pixel {
                 alpha,
@@ -439,6 +449,7 @@ impl Still {
             inverse,
             sun,
             sun_color: sunlight(sun),
+            shadows_enabled: true,
             fixtures: vec![],
             exposure: params[19],
             transparent: false,
@@ -462,6 +473,7 @@ impl Still {
         };
         let mut frame = Self::new(&[], sky, stride, params);
         std::mem::swap(&mut self.scene, &mut frame.scene);
+        frame.shadows_enabled = self.shadows_enabled;
         frame.asset_base = self.asset_base;
         frame.atlas = std::mem::take(&mut self.atlas);
         frame.tiles = std::mem::take(&mut self.tiles);
@@ -471,6 +483,11 @@ impl Still {
     }
     pub fn set_fixtures(&mut self, rows: &[f32]) {
         self.fixtures = rows.chunks_exact(16).map(fixtures::Light::from_row).collect();
+    }
+    /// Rendering preference only. Physical sun/visibility guides and
+    /// individual authored fixture shadow flags remain independent.
+    pub fn set_shadows_enabled(&mut self, enabled: bool) {
+        self.shadows_enabled = enabled;
     }
     pub fn set_transparent(&mut self, enabled: bool) {
         self.transparent = enabled;
@@ -610,6 +627,56 @@ fn opaque_and_glazed_sun_paths_differ() {
     assert_eq!(render(1.).sun_visibility(Vec3::ZERO, Vec3::Z), Vec3::ZERO);
     let glass = render(0.3).sun_visibility(Vec3::ZERO, Vec3::Z);
     assert!(glass.x > 0. && glass.z > glass.x && glass.z < 1.);
+}
+
+#[test]
+fn solar_render_shadow_toggle_is_not_a_sun_or_science_toggle() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 8., 8., 0., 10., 0., 0., 1.]);
+    let mut v = vec![];
+    for (x,y) in [(-1.,-1.),(1.,-1.),(0.,1.)] {
+        v.extend([x,y,1.,0.,0.,-1.,0.4,0.7,1.,1.,0.,0.4]);
+    }
+    let mut still = Still::new(&v, vec![32,80,64,255], 1, &params);
+    let blocked = Vec3::ZERO;
+    let exposed = Vec3::new(3.,0.,0.);
+    let direct = still.sun_color;
+    assert!(direct.min_element() > 0.);
+    assert_eq!(still.solar_incident(blocked, Vec3::Z), Vec3::ZERO);
+    assert_eq!(still.solar_incident(exposed, Vec3::Z), direct);
+    still.set_shadows_enabled(false);
+    assert_eq!(still.solar_incident(blocked, Vec3::Z), direct);
+    assert_eq!(still.solar_incident(exposed, Vec3::Z), direct);
+    assert_eq!(still.sun_visibility(blocked, Vec3::Z), Vec3::ZERO);
+    still.set_frame(&params, vec![], 1);
+    assert_eq!(still.solar_incident(blocked, Vec3::Z), direct);
+    still.set_shadows_enabled(true);
+    assert_eq!(still.solar_incident(blocked, Vec3::Z), Vec3::ZERO);
+}
+
+#[test]
+fn solar_render_shadow_toggle_changes_real_color_without_switching_off_direct_sun() {
+    let mut params = Mat4::IDENTITY.to_cols_array().to_vec();
+    params.extend([0., 0., 1., 1., 1., 8., 8., 0., 10., 0., 0., -1.]);
+    let mut v = vec![];
+    // Cast a solar shadow onto the floor, while the below-blocker
+    // camera ray reaches the floor for both test positions.
+    for (z, scale) in [(0., 4.), (1., 1.)] {
+        for (x,y) in [(-scale,-scale),(scale,-scale),(0.,scale)] {
+            v.extend([x,y,z,0.,0.,1.,0.4,0.7,1.,1.,0.,0.4]);
+        }
+    }
+    let mut still = Still::new(&v, vec![0,0,0,255], 1, &params);
+    let sample = |s: &Still, x| s.trace(Vec3::new(x,0.,0.5), -Vec3::Z, &mut Sampler(23));
+    let blocked = sample(&still,0.);
+    let exposed = sample(&still,1.5);
+    assert!(exposed.min_element() > blocked.min_element());
+    still.set_shadows_enabled(false);
+    assert!(sample(&still,0.).min_element() > blocked.min_element());
+    // Keep unblocked direct sun and the same Monte Carlo path exactly.
+    assert_eq!(sample(&still,1.5), exposed);
+    still.set_shadows_enabled(true);
+    assert_eq!(sample(&still,0.), blocked);
 }
 
 #[test]
