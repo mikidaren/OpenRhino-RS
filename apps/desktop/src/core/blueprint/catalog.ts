@@ -997,7 +997,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.perp_frames", "NURBS Perp Frames", "Curve", true,
-      "Pure node sampling `count` rotation-minimizing perpendicular frames along a curve (nurbs_perp_frames): origins, unit tangents, normals and binormals.",
+      "Samples count equally spaced curve parameters, including both ends (not equal arc length), using rotation-minimizing frames. Origin points can drive Copy to Points; send unit tangent, normal and binormal lists to Vector Display.",
       [inp("curve", "Curve", emptyCurvePin()), inp("count", "Int", iv(16))],
       [
         outp("points", "Vec3List", { kind: "Vec3List", value: [] }),
