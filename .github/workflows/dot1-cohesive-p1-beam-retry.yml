@@ -1,0 +1,53 @@
+name: DOT1 physical cohesive P1 beam artifact-only retry
+on:
+  push:
+    branches: [test/dot1-p1-cohesive-beam-artifact-retry-20270102]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  physical-beam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD^)" = "6c9291ab70a8b9c54677b8673e114511c967c532"
+          test "$(git rev-parse HEAD^^{tree})" = "2c7bcc49dba593af5942c95adb09af17c139d21d"
+          test "$(git hash-object .github/dot1-p1-beam-retry/physical_sweep_browser.py)" = "f46d2ab9d04e21da92010e95051c6a0933a6230e"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-p1-standard-6c9291ab
+          run-id: 53301164983
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/p1-standard
+      - name: Verify exact standard artifact
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/p1-standard"
+          test "$(cat acceptance/head.txt)" = "6c9291ab70a8b9c54677b8673e114511c967c532"
+          test "$(cat acceptance/tree.txt)" = "2c7bcc49dba593af5942c95adb09af17c139d21d"
+          sha256sum -c acceptance/bundle-manifest.sha256
+          python -m pip -q install playwright==1.51.0 pillow
+          google-chrome --version
+      - name: Actual physical beam and curved rim
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/p1-browser" "$RUNNER_TEMP/p1-serve"
+          ln -s "$RUNNER_TEMP/p1-standard/apps/desktop/dist" "$RUNNER_TEMP/p1-serve/TOMO3D"
+          python -m http.server 18762 --bind 127.0.0.1 --directory "$RUNNER_TEMP/p1-serve" > "$RUNNER_TEMP/p1-browser/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18762/TOMO3D/ -o /dev/null
+          env -u FONTCONFIG_PATH python .github/dot1-p1-beam-retry/physical_sweep_browser.py http://127.0.0.1:18762/TOMO3D/ --chromium "$(command -v google-chrome)" --evidence "$RUNNER_TEMP/p1-browser" --head "6c9291ab70a8b9c54677b8673e114511c967c532" --tree "2c7bcc49dba593af5942c95adb09af17c139d21d" 2>&1 | tee "$RUNNER_TEMP/p1-browser/actual.log"
+          test -f "$RUNNER_TEMP/p1-browser/PASS.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-physical-beam-and-rim-retry
+          path: ${{ runner.temp }}/p1-browser
+          retention-days: 14
