@@ -9,6 +9,10 @@ use tomo_geom::{Plane, Vec3};
 type Result<T> = std::result::Result<T, BrepV2Error>;
 const SHELL: &str = "ruled:tower";
 const AFFINE_SHELL: &str = "ruled:affine-loft";
+const REFINED_SHELL: &str = "ruled:refined-loft";
+#[path="ruled_refined_loft.rs"]
+mod refined_loft;
+pub use refined_loft::LoftEdgeSplit;
 #[path="ruled_affine_loft.rs"]
 mod affine_loft;
 const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
@@ -197,6 +201,23 @@ pub fn create(id: BodyId, params: TowerParameters, tol: f64) -> Result<BrepBodyV
 /// station normals are supported when the native affine-interpolation
 /// injectivity certificate proves the complete original spatial bands.
 pub fn create_from_rings(id: BodyId, rings: &[Vec<Vec3>], tol: f64) -> Result<BrepBodyV2> {
+    create_from_rings_inner(id,rings,None,tol)
+}
+
+/// Match explicitly refined parallel station rings. Each requested
+/// rational point stays on its authored native straight edge; omitting
+/// subdivisions does not opt into any automatic matching.
+pub fn create_from_edge_subdivisions(
+    id:BodyId,rings:&[Vec<Vec3>],splits:&[Vec<LoftEdgeSplit>],tol:f64,
+)->Result<BrepBodyV2>{
+    if rings.len()!=splits.len(){return Err(invalid("Give one subdivision list per authored section."));}
+    let mappings=splits.iter().any(|part|!part.is_empty()).then_some(splits);
+    create_from_rings_inner(id,rings,mappings,tol)
+}
+
+fn create_from_rings_inner(
+    id:BodyId,rings:&[Vec<Vec3>],subdivisions:Option<&[Vec<LoftEdgeSplit>]>,tol:f64,
+)->Result<BrepBodyV2>{
     if rings.len() < 2 {
         return Err(invalid("A closed loft needs at least two section rings."));
     }
@@ -221,7 +242,7 @@ pub fn create_from_rings(id: BodyId, rings: &[Vec<Vec3>], tol: f64) -> Result<Br
     let mut planar = Vec::with_capacity(open_rings.len());
     let mut spatial = Vec::with_capacity(open_rings.len());
     let mut common=true;
-    for ring in open_rings {
+    for (i,ring) in open_rings.into_iter().enumerate() {
         let station=placement.local_point(ring[0])?.z;
         let mut flat=Vec::with_capacity(ring.len());
         let mut actual=Vec::with_capacity(ring.len());
@@ -238,14 +259,23 @@ pub fn create_from_rings(id: BodyId, rings: &[Vec<Vec3>], tol: f64) -> Result<Br
             flat.push(on_plane);
             actual.push(q);
         }
+        if let Some(splits)=subdivisions { flat=refined_loft::subdivide(&flat,&splits[i])?; }
         if reverse { flat[1..].reverse(); actual[1..].reverse(); }
         planar.push(flat);spatial.push(actual);
     }
     let body=if common{
         let refs=planar.iter().map(Vec::as_slice).collect::<Vec<_>>();
-        certify_rings(&refs,tol)?;
-        generate(id,placement,&refs)?
+        if subdivisions.is_some() {
+            refined_loft::certify(&refs,tol)?;
+            let mut body=generate(id,placement,&refs)?;
+            body.shells[0].id=ShellId(REFINED_SHELL.into());
+            body
+        }else{
+            certify_rings(&refs,tol)?;
+            generate(id,placement,&refs)?
+        }
     }else{
+        if subdivisions.is_some(){return Err(invalid("Explicit edge subdivisions currently require parallel section planes."));}
         let refs=spatial.iter().map(Vec::as_slice).collect::<Vec<_>>();
         affine_loft::certify(&refs,tol)?;
         generate_with_caps(id,placement,&refs,Some(tol))?
@@ -255,7 +285,7 @@ pub fn create_from_rings(id: BodyId, rings: &[Vec<Vec3>], tol: f64) -> Result<Br
 }
 
 pub(super) fn candidate(b: &BrepBodyV2) -> bool {
-    matches!(b.shells.as_slice(), [s] if matches!(s.id.0.as_str(), SHELL|AFFINE_SHELL))
+    matches!(b.shells.as_slice(), [s] if matches!(s.id.0.as_str(), SHELL|AFFINE_SHELL|REFINED_SHELL))
 }
 
 fn rings(b: &BrepBodyV2) -> Result<Vec<Vec<Vec3>>> {
@@ -276,6 +306,9 @@ pub(super) fn certify(b: &BrepBodyV2, tol: f64) -> Result<()> {
     let e=if b.shells[0].id.0==AFFINE_SHELL{
         affine_loft::certify(&rs,tol)?;
         generate_with_caps(b.id.clone(),b.placement,&rs,Some(tol))?
+    }else if b.shells[0].id.0==REFINED_SHELL{
+        refined_loft::certify(&rs,tol)?;
+        generate(b.id.clone(),b.placement,&rs)?
     }else{
         certify_rings(&rs,tol)?;
         generate(b.id.clone(),b.placement,&rs)?
@@ -391,7 +424,9 @@ pub(super) fn display(b: &BrepBodyV2, tol: f64, budget: usize)
         }
     }
     let offset=(rs.len()-1)*n;
-    if n.checked_sub(2).and_then(|x|x.checked_mul(2)).and_then(|x|x.checked_add(face_ids.len()))
+    let refined=b.shells[0].id.0==REFINED_SHELL;
+    let cap_steps=if refined{n}else{n-2};
+    if cap_steps.checked_mul(2).and_then(|x|x.checked_add(face_ids.len()))
         .is_none_or(|x|x>budget) {return Err(budget_err());}
     for (cap,ring) in [&rs[0], &rs[rs.len()-1]].into_iter().enumerate() {
         let base=u32::try_from(mesh.positions.len()).map_err(|_|budget_err())?;
@@ -399,6 +434,21 @@ pub(super) fn display(b: &BrepBodyV2, tol: f64, budget: usize)
         for &p in ring {
             mesh.positions.push(packed(p,tol)?);
             mesh.normals.push(frame.normal.to_f32());
+        }
+        if refined{
+            // The cap remains a native planar trim. Interior display fan
+            // keeps every collinear split rim point without a zero triangle.
+            let mid=ring.iter().copied().fold(Vec3::zero(),|sum,p|sum+p)*(1./n as f64);
+            let center=base+u32::try_from(n).map_err(|_|budget_err())?;
+            mesh.positions.push(packed(mid,tol)?);
+            mesh.normals.push(frame.normal.to_f32());
+            for i in 0..n as u32{
+                let j=(i+1)%n as u32;
+                let tri=if cap==0{[center,base+j,base+i]}else{[center,base+i,base+j]};
+                mesh.indices.extend(tri);
+                face_ids.push(b.faces[offset+cap].id.clone());
+            }
+            continue;
         }
         for i in 1..(n-1) as u32 {
             let tri=if cap==0 {[base,base+i+1,base+i]} else {[base,base+i,base+i+1]};

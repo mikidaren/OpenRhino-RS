@@ -25,7 +25,7 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   count_x: "X 向数量", count_y: "Y 向数量", count_z: "Z 向数量",
   step_x: "X 向步进", step_y: "Y 向步进", step_z: "Z 向步进", total_angle_deg: "总角度（°）",
   start_angle_deg: "起始角度（°）", end_angle_deg: "终止角度（°）",
-  allow_reverse: "允许反转方向", segments: "分段数", divisions: "分割数", sections: "截面", tolerance: "容差",
+  allow_reverse: "允许反转方向", segments: "分段数", divisions: "分割数", sections: "截面", edge_splits: "边细分", tolerance: "容差",
   start: "起点／起值", end: "终点／终值", starts: "起点组", ends: "终点组",
   center: "中心", centers: "中心列表", origin: "原点", base: "基准",
   point: "点", points: "点列表", target: "目标", targets: "目标列表",
@@ -100,7 +100,7 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "solid.offset": "按有符号距离偏移闭合实体。",
   "solid.cap_holes": "用平面填补闭合开口。",
   "nurbs.planar_trimmed": "用原生圆或闭合平面折线作外边界，允许同平面的圆形与多边形洞口；零厚度为开曲面，非零为实体。",
-  "solid.loft_sections": "按 A→B→C→D 输入闭合凸多段线；更多截面连到截面列表，按连线列表顺序追加。对应角点顺序一致即可尝试不同尺寸、形状和倾角。原生放样保留真实角点，Cap 只封首尾。开放放样接受两条原生直线截面。",
+  "solid.loft_sections": "按 A→B→C→D 输入闭合凸多段线；更多截面连到截面列表，按连线列表顺序追加。对应角点顺序一致即可尝试不同尺寸、形状和倾角。原生放样保留真实角点，Cap 只封首尾。平行截面的角点数不同时，可连数字列表到「边细分」明确补点；默认不补点。开放放样接受两条原生直线截面。",
   "solid.boolean_difference": "从保留实体中减去刀具实体。",
   "solid.pipe": "沿原生直线或圆形轨道构造精确管，轨道可来自曲线变换。",
   "nurbs.sweep1": "沿单条轨道扫掠截面。",
@@ -341,7 +341,9 @@ export function blueprintPinHelp(pin: PinDef, language: BlueprintLanguage, conne
       { label: zh ? "连接" : "Wire", value: connected ? (zh ? "已连接" : "Connected") : (zh ? "未连接" : "Not connected") },
       ...(input && stored !== null ? [{ label: zh ? "预设值" : "Default", value: stored }] : []),
     ],
-    steps: kind==="curve.fillet_corners"&&pin.id==="samples" ? [zh?"仅保留旧图连线，不控制实际圆角半径或原生曲线。":"Retains saved legacy wires; does not control the actual fillet radius or native curve."] : (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
+    steps: kind==="solid.loft_sections"&&pin.id==="edge_splits" ? [zh
+      ? "平行闭合截面才使用。连数字列表，每四个正整数为「截面序号、边序号、分子、分母」，按已连截面顺序从 1 数。1、2、1、2 表示在第 1 个截面的第 2 条边中点补一个对应点；不改变截面轮廓。"
+      : "For parallel closed sections. Connect Number List in groups of four positive integers: section, edge, numerator, denominator. Count connected sections and edges from 1. 1, 2, 1, 2 adds a correspondence point halfway along the second edge of the first section without changing the outline."] : kind==="curve.fillet_corners"&&pin.id==="samples" ? [zh?"仅保留旧图连线，不控制实际圆角半径或原生曲线。":"Retains saved legacy wires; does not control the actual fillet radius or native curve."] : (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
       ? (zh ? "从兼容的输出端口拉线到此处。" : "Drag a wire from a compatible output to this port.")
       : (zh ? "从此端口拉线到兼容的输入。" : "Drag a wire from this port to a compatible input.")],
   };
