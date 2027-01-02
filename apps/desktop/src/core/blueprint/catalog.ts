@@ -174,6 +174,11 @@ export function buildCatalog(): NodeSpec[] {
       [], [outp("value", "Bool", bv(false))],
     ),
     spec(
+      "input.gh_boolean_relay", "Boolean Parameter", "Input", true,
+      "Pass through a connected Boolean, or use its authored stored value.",
+      [inp("value", "Bool")], [outp("value", "Bool")],
+    ),
+    spec(
       "input.vec3", "Vec3 Input", "Input", true,
       "Pure node combining three float inputs into a Vec3.",
       [inp("x", "Float", fv(0)), inp("y", "Float", fv(0)), inp("z", "Float", fv(0))],

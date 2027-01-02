@@ -1,3 +1,4 @@
+import { GH_STOCK_BOOLEAN_GUID, STOCK_BOOLEAN_RELAY, inspectStockBoolean, readBooleanToggleArchive, stockBooleanWireState } from "./ghStockBooleanArchive";
 import { GH_DISPATCH_GUID, inspectStockDispatch, stockDispatchPin, stockDispatchMask, stockDispatchPlainPort, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
 import { GH_CONSTRUCT_PLANE_GUID, inspectStockConstructPlane, constructPlanePin, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
 import { GH_AREA_GUID, inspectStockArea, stockAreaPin, stockAreaWireState } from "./ghStockAreaArchive";
@@ -1274,6 +1275,7 @@ function chooseKind(
   upstream?: GhUpstreamLiteralResolver,
 ): { kind: string; mapped: boolean; reason?: string } {
   const component = obj.componentGuid.toLowerCase();
+  if (component === GH_STOCK_BOOLEAN_GUID) return {kind:GH_UNMAPPED_KIND,mapped:false};
   if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
   if (GH_TRIG_OUTPUT.has(component)) {
     const value = findParamByNames(obj, ["Value", "x"]);
@@ -3392,6 +3394,10 @@ function buildGraphFromRoot(
   const stockPointMakers = new Map<string, number>();
   const stockRotates = new Map<string,{archive:NonNullable<ReturnType<typeof inspectStockRotate3D>>; counts:Map<string,number>; modified:boolean}>();
   const stockDeconstructs = new Map<string, { complete: boolean; missing: boolean; expected: number; literal?: PinValue }>();
+  const stockBooleans = new Map<string, {
+    archive: NonNullable<ReturnType<typeof inspectStockBoolean>>;
+    expected: number;
+  }>();
   const stockPointRelays = new Map<string, { expected: number; missing: boolean }>();
   const stockNegative = new Map<string, { complete: boolean; missing: boolean; count: number; literal?: PinValue }>();
   const stockArcImports = new Map<string, { archived: boolean; required: Map<string,number>; missing: string[] }>();
@@ -3753,6 +3759,21 @@ function buildGraphFromRoot(
     const params: Record<string, PinValue> = mapped
       ? pointValue ? stockPointParams(pointValue) : unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
       : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
+    if (component === GH_STOCK_BOOLEAN_GUID) {
+      const archive = inspectStockBoolean(obj.element);
+      if (archive) {
+        const expected = Math.max(archive.declared, new Set((incoming.get(obj) ?? []).map(sourceIdentity)).size);
+        stockBooleans.set(nodeId, {archive,expected});
+        params.gh_stock_boolean_original = sv(JSON.stringify(obj.element));
+      }
+    }
+    if (kind === "input.bool_toggle" && !obj.params.some(param=>param.direction==="Input") &&
+        normKey(obj.name) === "booleantoggle") {
+      const raw = sv(JSON.stringify(obj.element));
+      const authored = readBooleanToggleArchive(raw)?.value;
+      if (authored !== undefined) params.value = bv(authored);
+      params.gh_stock_boolean_toggle_original = raw;
+    }
     if (dispatch) {
       const inputs=pinListsFor(obj).inputs, rows=incoming.get(obj)??[];
       const expected=new Map([...dispatch.inputsState].map(([pin,p])=>[pin,p.expected]));
@@ -4219,7 +4240,11 @@ function buildGraphFromRoot(
         if (component === GH_PANEL_GUID) inputs.set("panel", "panel");
       }
       if (liveCurve && !lists.outputs.length) outputs.set("curve", "curve");
-      lists.outputs.forEach((p, i) => {
+      if (component === GH_STOCK_BOOLEAN_GUID) {
+        inputs.clear(); outputs.clear();
+        inputs.set("value","value"); outputs.set("value","value");
+      }
+      if (component !== GH_STOCK_BOOLEAN_GUID) lists.outputs.forEach((p, i) => {
         const pinId = archiveExpression ? stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"out")
           : dispatch ? stockDispatchPin(ghIndexedParam(p)??i,"out")
           : constructPlane ? constructPlanePin(ghIndexedParam(p)??i,"out")
@@ -4276,6 +4301,8 @@ function buildGraphFromRoot(
       return rotate3dPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (sourceObj.componentGuid.toLowerCase() === GH_DECONSTRUCT_POINT_GUID)
       return deconstructPointPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
+    if (sourceObj.componentGuid.toLowerCase() === GH_STOCK_BOOLEAN_GUID)
+      return (sourceIndex ?? 0) === 0 ? "value" : undefined;
     if (sourceObj.componentGuid.toLowerCase() === GH_STOCK_POINT_GUID)
       return (sourceIndex ?? 0) === 0 ? "vec" : undefined;
     if (sourceObj.componentGuid.toLowerCase() === GH_NEGATIVE_GUID)
@@ -4369,6 +4396,8 @@ function buildGraphFromRoot(
       return rotate3dPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
     if (targetComponent === GH_DECONSTRUCT_POINT_GUID)
       return deconstructPointPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
+    if (targetComponent === GH_STOCK_BOOLEAN_GUID)
+      return (targetIndex ?? 0) === 0 ? "value" : undefined;
     if (targetComponent === GH_STOCK_POINT_GUID)
       return kind === GH_UNMAPPED_KIND && (targetIndex ?? 0) === 0 ? "vec" : undefined;
     if (targetComponent === GH_NEGATIVE_GUID)
@@ -4860,6 +4889,47 @@ function buildGraphFromRoot(
       warnings.push(`Preserved Grasshopper Number List wire ${wire.from_node}.values -> ${wire.to_node}.${wire.to_pin}: this ${pin.pin_type} input cannot consume the authored list.`);
     }
   }
+
+  const booleanInputs = new Map<string, Wire[]>();
+  for (const wire of wires) if (stockBooleans.has(wire.to_node)) {
+    const inputs = booleanInputs.get(wire.to_node) ?? [];
+    inputs.push(wire); booleanInputs.set(wire.to_node,inputs);
+  }
+  const readyBooleans: string[] = [];
+  const booleanFollowers = new Map<string,string[]>();
+  if (specByKind.has(STOCK_BOOLEAN_RELAY)) for (const [id,{archive,expected}] of stockBooleans) {
+    const node = nodeById.get(id)!;
+    const inputs = booleanInputs.get(id) ?? [];
+    if (archive.missing || inputs.length < expected)
+      node.params.gh_stock_boolean_missing = sv(stockBooleanWireState(inputs));
+    if (!archive.plain || archive.invert === undefined || node.params.gh_stock_boolean_missing || inputs.length > 1) continue;
+    const [wire] = inputs;
+    if (!wire) {
+      if (archive.literal) readyBooleans.push(id);
+      continue;
+    }
+    const upstream = nodeById.get(wire.from_node);
+    if (!upstream) continue;
+    if (stockBooleans.has(upstream.id) && wire.from_pin === "value") {
+      const followers = booleanFollowers.get(upstream.id) ?? [];
+      followers.push(id); booleanFollowers.set(upstream.id,followers);
+    } else if (upstream.kind !== GH_UNMAPPED_KIND &&
+      (upstream.kind !== "input.bool_toggle" || upstream.params.value?.kind === "Bool") &&
+      specByKind.get(upstream.kind)?.outputs.some(pin=>pin.id===wire.from_pin && pin.pin_type==="Bool")) {
+      readyBooleans.push(id);
+    }
+  }
+  for (const id of readyBooleans) {
+    const node = nodeById.get(id)!, {archive} = stockBooleans.get(id)!;
+    node.kind = STOCK_BOOLEAN_RELAY; kindByNodeId.set(id,node.kind);
+    node.params = {gh_stock_boolean_original:node.params.gh_stock_boolean_original};
+    if (archive.literal) node.params.value = bv(archive.literal.value);
+    if (archive.invert) node.params.invert = bv(true);
+    mappedCount++; unmappedCount--;
+    for (const follower of booleanFollowers.get(id) ?? []) readyBooleans.push(follower);
+  }
+  for (const id of stockBooleans.keys()) if (kindByNodeId.get(id) !== STOCK_BOOLEAN_RELAY)
+    warnings.push(`Preserved Grasshopper Boolean parameter '${id}': its original data or source do not resolve to one Boolean.`);
 
   const pointWires = new Map<string, Wire[]>();
   for (const w of wires) if (w.to_pin === "vec" && stockPointRelays.has(w.to_node)) {

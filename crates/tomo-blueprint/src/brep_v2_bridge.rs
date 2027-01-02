@@ -423,6 +423,14 @@ impl<'g> Resolution<'g> {
                     }
                 }
             }
+            "input.gh_boolean_relay" => {
+                if !self.engine.incoming.contains_key(&(n.id.clone(), "value".into()))
+                    && !n.params.contains_key("value")
+                {
+                    return Err(bad(id, "Boolean parameter has no Boolean value"));
+                }
+                self.input(&n, "value", PinType::Bool)?;
+            }
             "math.brep_mass_props" => return mass_properties::resolve(self,&n,port),
             "nurbs.perp_frames" => return perp_frames::resolve(self, &n),
             "list.curve_divide" => {
@@ -4250,6 +4258,56 @@ mod stock_point_flow_tests {
     fn flow_wire(node: &str, port: &str, target: &str, input: &str) -> crate::Wire {
         crate::Wire { id:format!("{node}:{port}->{target}:{input}"),
             from_node:node.into(), from_pin:port.into(), to_node:target.into(), to_pin:input.into() }
+    }
+
+    #[test]
+    fn boolean_parameter_live_value_masks_exact_cull_and_missing_does_not_bake() {
+        let points = (0..5).map(|i| Vec3::new(i as f64, 2., 0.)).collect();
+        let mut graph = BlueprintGraph { version:"1.0".into(), name:"relay and Cull".into(), description:String::new(),
+            nodes:vec![
+                flow_node("toggle", "input.bool_toggle", [("value",PinValue::Bool(true))]),
+                flow_node("relay", "input.gh_boolean_relay", [("value",PinValue::Bool(false))]),
+                flow_node("cull", "list.cull_bool_points", [("points",PinValue::Vec3List(points)),("invert",PinValue::Bool(true))]),
+                flow_node("count", "list.length", []),
+                flow_node("radius", "math.add", [("b",PinValue::Float(1.))]),
+                flow_node("sphere", "solid.sphere", []),
+            ],
+            wires:vec![
+                flow_wire("toggle","value","relay","value"),flow_wire("relay","value","cull","pattern"),
+                flow_wire("cull","points","count","values"),flow_wire("count","count","radius","a"),
+                flow_wire("radius","result","sphere","radius"),
+            ],
+        };
+        let pin = ExactOutputPin { node:"sphere".into(),port:"geometry".into(),body:BodyId("sphere-witness".into()) };
+        let read = |graph:&BlueprintGraph| evaluate_exact_preview_batch(graph, &[pin.clone()]).unwrap();
+        let radius = |graph:&BlueprintGraph, expected:f64| {
+            let measured = read(graph);
+            assert!(measured.diagnostics.is_empty(), "{:?}", measured.diagnostics);
+            let body = &measured.bodies[0];
+            let volume = tomo_nurbs::brep::v2::measure::measure(body).unwrap().volume;
+            assert!((volume - 4.0 * std::f64::consts::PI * expected.powi(3) / 3.0).abs() < 1e-7);
+        };
+        radius(&graph,1.);
+        let mut doc = KernelSessionV2::new("boolean-relay-witness").unwrap();
+        let body = BodyId("committed-witness".into());
+        bake_exact_node(&graph, "sphere", body.clone(), &mut doc, 0).unwrap();
+        assert_eq!(doc.revision(),1);
+        graph.nodes[1].params.insert("invert".into(),PinValue::Bool(true));
+        radius(&graph,6.);
+        graph.nodes[1].params.remove("invert");
+        graph.wires.remove(0);
+        radius(&graph,6.);
+        graph.nodes.push(flow_node("stored","input.gh_boolean_relay",[("value",PinValue::Bool(true))]));
+        graph.wires.push(flow_wire("stored","value","relay","value"));
+        radius(&graph,1.);
+        graph.wires.pop();
+        graph.nodes[1].params.remove("value");
+        let missing = read(&graph);
+        assert!(missing.bodies.is_empty());
+        assert!(missing.diagnostics.iter().any(|d| d.message.contains("Boolean parameter has no Boolean value")));
+        let before = doc.export_checkpoint_json().unwrap();
+        assert!(bake_exact_node(&graph, "sphere", body, &mut doc, 1).is_err());
+        assert_eq!(doc.export_checkpoint_json().unwrap(),before);
     }
 
     #[test]

@@ -2,7 +2,7 @@ use super::*;
     #[test]
     fn q28a_structural_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 335);
+        assert_eq!(catalog.len(), 336);
         for (kind, title, category) in [
             ("math.truss_fea_3d", "3D Truss Linear FEA", NodeCategory::Math),
             ("math.thrust_network_vault", "ETH Thrust Network Vault", NodeCategory::Math),
@@ -148,7 +148,7 @@ use super::*;
     #[test]
     fn q29a_acoustics_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 335);
+        assert_eq!(catalog.len(), 336);
         for (kind, title, category) in [
             ("math.sabine_eyring_rt60", "Sabine & Eyring RT60", NodeCategory::Math),
             ("math.auditorium_raytrace", "Auditorium Image-Source Raytrace", NodeCategory::Math),
@@ -264,7 +264,7 @@ use super::*;
     #[test]
     fn q30a_urban15_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 335);
+        assert_eq!(catalog.len(), 336);
         for (kind, title, category) in [
             ("math.isochrone_walkshed", "15-Min Walkshed Isochrone", NodeCategory::Math),
             ("math.land_use_entropy", "Shannon Land-Use Diversity & 15-Min Score", NodeCategory::Math),
@@ -382,7 +382,7 @@ use super::*;
     #[test]
     fn q31a_adaptive_facade_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 335);
+        assert_eq!(catalog.len(), 336);
         for (kind, title, category) in [
             ("math.adaptive_shading_solar", "Adaptive Facade Solar Shading", NodeCategory::Math),
             ("math.robotic_timber_toolpath", "6-Axis Robotic Timber CNC Toolpath", NodeCategory::Math),
@@ -498,7 +498,7 @@ use super::*;
     #[test]
     fn q32a_crowd_pedsim_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 335);
+        assert_eq!(catalog.len(), 336);
         for (kind, title, category) in [
             ("math.social_force_crowd", "Helbing Social Force Crowd", NodeCategory::Math),
             ("math.fruin_los_audit", "Fruin LOS & NFPA 130 Audit", NodeCategory::Math),

@@ -1,3 +1,4 @@
+import { readBooleanToggleArchive, readStockBooleanArchive, STOCK_BOOLEAN_RELAY, stockBooleanArchiveXml, stockBooleanWireState } from "./ghStockBooleanArchive";
 import { readStockDispatchArchive, stockDispatchArchiveXml, stockDispatchEditedMask, stockDispatchMask, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
 import { readStockConstructPlaneArchive, stockConstructPlaneXml, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
 import { readStockAreaArchive, stockAreaArchiveXml, stockAreaWireState } from "./ghStockAreaArchive";
@@ -1014,6 +1015,21 @@ export function exportBlueprintToGhx(
   const arcPortGuid = (node: string, pin: string, dir: "in" | "out") => deterministicGuid(`stock-arc:${node}:${dir}:${pin}`);
   const mapperArchives = new Map(graph.nodes.filter(node => node.kind === "gh.unmapped")
     .map(node => [node.id, readStockGraphMapperArchive(node.params.gh_stock_graph_mapper_archive)]));
+  const stockBooleans = new Map(graph.nodes.flatMap(node => {
+    const archive = readStockBooleanArchive(node.params.gh_stock_boolean_original);
+    return archive && (node.kind === STOCK_BOOLEAN_RELAY || node.kind === "gh.unmapped") ? [[node.id,archive] as const] : [];
+  }));
+  const stockBooleanToggles = new Map(graph.nodes.flatMap(node => {
+    const archive = node.kind === "input.bool_toggle" && readBooleanToggleArchive(node.params.gh_stock_boolean_toggle_original);
+    return archive ? [[node.id,archive] as const] : [];
+  }));
+  const booleanInputs = new Map<string, Wire[]>();
+  for (const wire of graph.wires) if (stockBooleans.has(wire.to_node) && wire.to_pin === "value") {
+    const rows = booleanInputs.get(wire.to_node) ?? [];
+    rows.push(wire); booleanInputs.set(wire.to_node,rows);
+  }
+  const booleanGuid = (id:string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+    ? id : deterministicGuid(`node:${id}`);
   const stockPointInputs = new Map<string, Wire[]>();
   for (const wire of graph.wires) if (nodeById.get(wire.to_node)?.params.gh_stock_point_original) {
     const rows = stockPointInputs.get(wire.to_node) ?? []; rows.push(wire); stockPointInputs.set(wire.to_node, rows);
@@ -1105,6 +1121,8 @@ export function exportBlueprintToGhx(
     if (expressions.get(wire.from_node)) return expressionGuid(wire.from_node,wire.from_pin,"out");
     if (rotations.get(wire.from_node)) return rotateGuid(wire.from_node,wire.from_pin,"out");
     if (deconstructs.has(wire.from_node)) return deconstructGuid(wire.from_node,wire.from_pin,"out");
+    if (wire.from_pin === "value" && (stockBooleans.has(wire.from_node) || stockBooleanToggles.has(wire.from_node)))
+      return booleanGuid(wire.from_node);
     if (stockPoints.has(wire.from_node) && wire.from_pin === "vec") return deterministicGuid(`node:${wire.from_node}`);
     if (negatives.get(wire.from_node)) return negativeGuid(wire.from_node, wire.from_pin, true);
     if (port) return streamPortGuid(wire.from_node, port);
@@ -1237,6 +1255,21 @@ export function exportBlueprintToGhx(
         (pin,direction)=>deconstructGuid(node.id,pin,direction),
         pin=>deconstruct.inputs.filter(w=>w.to_pin===pin).map(sourceGuid),
         missing?.kind==="String" && missing.value===deconstructPointSourceState(deconstruct.inputs),deconstruct.edited);
+    }
+    const stockBoolean = stockBooleans.get(node.id);
+    if (stockBoolean) {
+      const inputs = booleanInputs.get(node.id) ?? [];
+      const missing = node.params.gh_stock_boolean_missing;
+      const value = node.kind === STOCK_BOOLEAN_RELAY ? node.params.value : undefined;
+      return stockBooleanArchiveXml(stockBoolean,index,booleanGuid(node.id),node.position,inputs.map(sourceGuid),
+        missing?.kind === "String" && missing.value === stockBooleanWireState(inputs),
+        value?.kind === "Bool" ? value.value : undefined);
+    }
+    const stockBooleanToggle = stockBooleanToggles.get(node.id);
+    if (stockBooleanToggle) {
+      const value = node.params.value;
+      return stockBooleanArchiveXml(stockBooleanToggle,index,booleanGuid(node.id),node.position,[],false,
+        value?.kind === "Bool" ? value.value : undefined,"toggle");
     }
     const stockPoint = stockPoints.get(node.id);
     if (stockPoint) {

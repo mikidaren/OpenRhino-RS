@@ -110,6 +110,11 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             vec![output("value", Bool, b(false))],
         ),
         spec(
+            "input.gh_boolean_relay", "Boolean Parameter", Input, true,
+            "Pass through a connected Boolean, or use its authored stored value.",
+            vec![input("value", Bool, None)], vec![output("value", Bool, None)],
+        ),
+        spec(
             "input.vec3",
             "Vec3 Input",
             Input,

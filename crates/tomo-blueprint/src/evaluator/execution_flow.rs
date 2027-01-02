@@ -167,6 +167,7 @@ impl<'a> Evaluator<'a> {
             "input.float_slider"
             | "input.int_slider"
             | "input.bool_toggle"
+            | "input.gh_boolean_relay"
             | "input.vec3"
             | "input.plane"
             | "math.add"
