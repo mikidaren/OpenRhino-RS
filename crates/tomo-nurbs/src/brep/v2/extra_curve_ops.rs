@@ -558,18 +558,199 @@ fn match_regular_direction(v: Vec3) -> Option<Vec3> {
     Some(scaled * (1.0 / len3(scaled)))
 }
 
-/// Insert an independent tangent handle by an exact homogeneous degree
-/// elevation of a clamped two-pole curve. Reuse its original endpoint poles
-/// verbatim after dehomogenizing, including the author's weight scale.
-fn match_g1_independent_handles(mut curve: NurbsCurve) -> Result<NurbsCurve, BrepV2Error> {
-    if curve.control_points.len() == 2 {
-        let endpoints = [curve.control_points[0], curve.control_points[1]];
-        curve = crate::curve_ops_r6::nurbs_change_degree(&curve, 2)
-            .map_err(|e| invalid("match_curve", e.to_string()))?;
-        curve.control_points[0] = endpoints[0];
-        curve.control_points[2] = endpoints[1];
+fn match_g1_representable_handle(point:Vec3, direction:Vec3, preferred:f64) -> Option<Vec3> {
+    let inward=match_regular_direction(direction)?;
+    let fit=|delta:Vec3| {
+        let pole=point+delta;
+        let represented=match_regular_direction(pole-point)?;
+        (represented.dot(inward)>0. && len3(represented.cross(inward))<=TOL).then_some(pole)
+    };
+    if let Some(pole)=fit(inward*preferred).or_else(||fit(direction)) {return Some(pole);}
+    // On a coarse world grid an otherwise valid direction can vanish at
+    // the old handle length. Find a represented local vector, not just a
+    // theoretical normalized one, before reporting a tangent match.
+    let axes=[inward.x,inward.y,inward.z];
+    let origin=[point.x,point.y,point.z];
+    let step=(0..3).filter(|&i|axes[i].abs()>TOL).map(|i|{
+        let next=if axes[i]>0.{origin[i].next_up()}else{origin[i].next_down()};
+        (next-origin[i]).abs()/axes[i].abs()
+    }).fold(0.,f64::max);
+    for base in [step,preferred.max(len3(direction))] {
+        if !base.is_finite()||base<=0. {continue;}
+        for shift in 0..=f64::MANTISSA_DIGITS{
+            let length=base*2_f64.powi(shift as i32);
+            if !length.is_finite(){break;}
+            if let Some(pole)=fit(inward*length){return Some(pole);}
+        }
     }
+    None
+}
+
+/// Elevate the actual degree-one spans homogeneously. A seam pole must
+/// not be the tangent handle: moving it would change the preceding rail.
+fn match_g1_independent_handles(curve: NurbsCurve) -> Result<NurbsCurve, BrepV2Error> {
+    if curve.degree!=1{return Ok(curve);}
+    let mut controls=Vec::new();
+    let mut knots=Vec::new();
+    let mut previous=None;
+    for (i,poles) in curve.control_points.windows(2).enumerate() {
+        let (lo,hi)=(curve.knots[i+1],curve.knots[i+2]);
+        if lo>=hi {continue;}
+        let (a,b)=(poles[0],poles[1]);
+        // Retain a full break across an empty knot interval rather than
+        // concatenating distinct position/weight records.
+        if previous==i.checked_sub(1) && previous.is_some() {
+            knots.extend([lo;2]);
+        } else {
+            knots.extend([lo;3]);
+            controls.push(a);
+        }
+        let (anchor,other)=if a.weight>=b.weight{(a,b)}else{(b,a)};
+        let ratio=other.weight/anchor.weight;
+        let fraction=ratio/(1.+ratio);
+        let delta=other.pos-anchor.pos;
+        let middle=if finite3(delta){anchor.pos+delta*fraction}
+            else{anchor.pos*(1.-fraction)+other.pos*fraction};
+        let weight=other.weight+(anchor.weight-other.weight)*0.5;
+        controls.extend([ControlPoint::new(middle,weight),b]);
+        previous=Some(i);
+    }
+    knots.extend([curve.domain().1;3]);
+    NurbsCurve::new(2,knots,controls,curve.closed)
+        .map_err(|e|invalid("match_curve",e.to_string()))
+}
+
+fn match_g1_same_direction(actual: Vec3, desired: Vec3) -> bool {
+    match (match_regular_direction(actual), match_regular_direction(desired)) {
+        (Some(a), Some(b)) => a.dot(b) > 0. && len3(a.cross(b)) <= TOL,
+        _ => false,
+    }
+}
+
+fn match_g1_end_pole(c: &NurbsCurve, end: bool, i: usize) -> Vec3 {
+    c.control_points[if end { c.control_points.len() - 1 - i } else { i }].pos
+}
+
+fn match_g1_end_direction(c: &NurbsCurve, end: bool) -> Option<Vec3> {
+    let point = match_g1_end_pole(c, end, 0);
+    (1..=c.degree).map(|i| match_g1_end_pole(c, end, i) - point)
+        .find(|&d| match_regular_direction(d).is_some())
+}
+
+fn exact_raised_match_rail(a: ControlPoint, b: ControlPoint, mid: ControlPoint) -> Option<bool> {
+    use super::projection::Dyadic as D;
+    let d = |x| D::from_f64(x).ok();
+    let (wa, wb, wm) = (d(a.weight)?, d(b.weight)?, d(mid.weight)?);
+    let twice_mid_weight = wm.add(wm).ok()?;
+    if twice_mid_weight.sub(wa.add(wb).ok()?).ok()?.significand != 0 { return Some(false); }
+    for (x,y,m) in [(a.pos.x,b.pos.x,mid.pos.x),(a.pos.y,b.pos.y,mid.pos.y),(a.pos.z,b.pos.z,mid.pos.z)] {
+        let origin=d(x)?;
+        let lifted=d(m)?.sub(origin).ok()?.mul(twice_mid_weight).ok()?;
+        let expected=d(y)?.sub(origin).ok()?.mul(wb).ok()?;
+        if lifted.sub(expected).ok()?.significand != 0 { return Some(false); }
+    }
+    Some(true)
+}
+
+fn match_g1_rail_handles(mut curve: NurbsCurve, end: bool) -> Result<NurbsCurve, BrepV2Error> {
+    let spans = curve.control_points.windows(2).enumerate().filter(|(i,_)| curve.knots[i+1]<curve.knots[i+2])
+        .map(|(i,poles)| (i,poles[0],poles[1])).collect::<Vec<_>>();
+    let Some(&selected) = (if end { spans.last() } else { spans.first() }) else {
+        return Err(invalid("match_curve", "curve has no active end span"));
+    };
+    let limit=super::session_curve_create::MAX_CONTROLS;
+    let raised_count=2*spans.len()+1+spans.windows(2).filter(|w|w[0].0+1!=w[1].0).count();
+    if raised_count<=limit {
+        let raised = match_g1_independent_handles(curve.clone())?;
+        let mut raised_index=0;
+        let mut last=None;
+        let mut untouched_exact=true;
+        for (i,a,b) in spans {
+            if last.is_some_and(|p|p+1!=i){raised_index+=1;}
+            if i!=selected.0 && exact_raised_match_rail(a,b,raised.control_points[raised_index+1])!=Some(true) {
+                untouched_exact=false;
+                break;
+            }
+            raised_index+=2;
+            last=Some(i);
+        }
+        if untouched_exact { return Ok(raised); }
+    }
+    // Only the selected rail is being shaped. Keep all other degree-one
+    // records and intervals verbatim when elevated poles would round or
+    // the whole chain could not fit the native control record.
+    if curve.control_points.len()>=limit {
+        return Err(invalid("match_curve","an additional independent end handle exceeds the native control count"));
+    }
+    let (i,a,b)=selected;
+    let (lo,hi)=(curve.knots[i+1],curve.knots[i+2]);
+    let middle=lo*0.5+hi*0.5;
+    let knot=if lo<middle&&middle<hi {middle}else{lo.next_up()};
+    if !(lo<knot&&knot<hi) {
+        return Err(invalid("match_curve","cannot represent an independent handle inside the selected interval"));
+    }
+    let alpha=(knot-lo)/(hi-lo);
+    let weight=(1.-alpha).mul_add(a.weight,alpha*b.weight);
+    // The requested edit sets the new control position. The homogeneous
+    // knot weight is independent of that edit.
+    curve.knots.insert(i+2,knot);
+    curve.control_points.insert(i+1,ControlPoint::new(a.pos,weight));
     Ok(curve)
+}
+
+fn match_g1_endpoint_scale(curve:&NurbsCurve,end:bool)->(f64,f64,f64,f64) {
+    let n=curve.control_points.len();
+    let (i,j,span)=if end{
+        (n-1,n-2,curve.knots[n]-curve.knots[n-1])
+    }else{
+        (0,1,curve.knots[curve.degree+1]-curve.knots[curve.degree])
+    };
+    (curve.degree as f64,curve.control_points[i].weight,curve.control_points[j].weight,span)
+}
+
+fn match_g1_set_end(
+    mut curve:NurbsCurve, original:&Curve3D,end:bool,meet:Vec3,direction:Vec3,keep_speed:bool,
+)->Result<(Curve3D,Vec3),BrepV2Error>{
+    let point=match_g1_end_pole(&curve,end,0);
+    let old=match_g1_end_direction(&curve,end);
+    if let Some(old)=old.filter(|&d|point==meet&&match_g1_same_direction(d,direction)){
+        return Ok((original.clone(),old));
+    }
+    let existing=match_g1_end_pole(&curve,end,1)-meet;
+    if curve.degree==1 && !keep_speed && match_g1_same_direction(existing,direction){
+        let pole=if end{curve.control_points.len()-1}else{0};
+        curve.control_points[pole].pos=meet;
+        return Ok((validated_nurbs(curve)?,existing));
+    }
+    let previous_handle=match_g1_end_pole(&curve,end,1)-point;
+    let old_scale=match_g1_endpoint_scale(&curve,end);
+    let linear=curve.degree==1;
+    let chord=len3(curve.end_point()-curve.start_point());
+    if linear {curve=match_g1_rail_handles(curve,end)?;}
+    let n=curve.control_points.len();
+    let (i,j)=if end{(n-1,n-2)}else{(0,1)};
+    // D_end = (degree / span) * (w_handle / w_end) * end_handle.
+    // Refinement changes that scale; transport the original derivative,
+    // not the original pole displacement. A stationary target only
+    // supplies a geometric direction, rather than a nonzero speed.
+    let desired=if keep_speed {
+        let (p,w0,w1,lo)=old_scale;
+        let (q,v0,v1,hi)=match_g1_endpoint_scale(&curve,end);
+        let speed_matched=previous_handle*((p/q)*(w1/v1)*(v0/w0)*(hi/lo));
+        if match_g1_same_direction(speed_matched,direction){speed_matched}else{direction}
+    }else{direction};
+    let preferred=if keep_speed{len3(desired)}else if linear{
+        // Scaling the handle by the entire chain's chord would create a
+        // long backward detour on a short terminal rail.
+        len3(previous_handle)*0.5
+    }else{len3(previous_handle).max(chord*0.1).max(TOL)};
+    let translated=meet+desired;
+    let handle=if keep_speed&&match_g1_same_direction(translated-meet,direction){Some(translated)}
+        else{match_g1_representable_handle(meet,desired,preferred)};
+    let pole=handle.ok_or_else(||invalid("match_curve","cannot represent the G1 tangent at the matched position"))?;
+    curve.control_points[i].pos=meet;
+    curve.control_points[j].pos=pole;
+    Ok((validated_nurbs(curve)?,pole-meet))
 }
 
 /// 3. MatchCurve (G0/G1/G2 with optional average).
@@ -582,48 +763,79 @@ pub fn match_curve(
     let mut ns = curve3d_to_nurbs(source)?;
     let mut nt = curve3d_to_nurbs(target)?;
     let cont = continuity.min(2);
-    if cont == 2 && !ns.closed && !nt.closed && ns.degree > 0 && nt.degree > 0 {
+    let open_endpoints=!ns.closed && !nt.closed && ns.degree > 0 && nt.degree > 0;
+    if open_endpoints {
         // An unclamped curve's boundary is not its outer control pole.
         // Refine the same active spline domain before editing the end jet.
         for c in [&mut ns, &mut nt] {
-            if !match_clamped_end(c, false) || !match_clamped_end(c, true) {
+            let (lo,hi)=c.domain();
+            let zero_end_span=cont<2 && c.degree==1
+                && (c.knots[2]==lo || c.knots[c.control_points.len()-1]==hi);
+            if zero_end_span || !match_clamped_end(c, false) || !match_clamped_end(c, true) {
                 *c = super::nurbs_endpoint_clamp::clamp_curve_ends(c)?;
             }
         }
-        if match_g2::clamped_open(&ns) && match_g2::clamped_open(&nt) {
+        if cont == 2 && match_g2::clamped_open(&ns) && match_g2::clamped_open(&nt) {
             return match_g2::matched(ns, nt, average);
         }
     }
+    let open_low=cont<2 && open_endpoints;
     let clamped_open = |c: &NurbsCurve| !c.closed && match_clamped_end(c, false) && match_clamped_end(c, true);
-    let average_g1 = average && cont == 1 && clamped_open(&ns) && clamped_open(&nt);
+    let average_g1 = !open_low && average && cont == 1 && clamped_open(&ns) && clamped_open(&nt);
     let min_deg = (cont as usize + 1).max(1);
     if average_g1 {
         ns = match_g1_independent_handles(ns)?;
         nt = match_g1_independent_handles(nt)?;
-    } else if ns.degree < min_deg && ns.num_control_points() >= min_deg + 1 {
+    } else if !open_low && ns.degree < min_deg && ns.num_control_points() >= min_deg + 1 {
         ns = elevate_nurbs_degree(&ns, min_deg)?;
-    } else if ns.degree < min_deg {
+    } else if !open_low && ns.degree < min_deg {
         let count = (min_deg + 1).max(ns.num_control_points());
         ns = ops::nurbs_rebuild_curve(&ns, min_deg, count)
             .map_err(|e| invalid("match_curve", e.to_string()))?;
     }
-    let s0 = ns.start_point();
-    let s1 = ns.end_point();
-    let t0 = nt.start_point();
-    let t1 = nt.end_point();
+    let ends=|c:&NurbsCurve|if open_low {
+        // Positive rational weights do not change a clamped boundary pole.
+        // Avoid a needless weighted multiply/divide at a survey origin.
+        (match_g1_end_pole(c,false,0),match_g1_end_pole(c,true,0))
+    }else{(c.start_point(),c.end_point())};
+    let ((s0,s1),(t0,t1))=(ends(&ns),ends(&nt));
     let d10 = len3(s1 - t0);
     let d11 = len3(s1 - t1);
     let d00 = len3(s0 - t0);
     let d01 = len3(s0 - t1);
-    let best = d10.min(d11).min(d00).min(d01);
-    let s_at_end = (best - d10).abs() <= 0.0 || (best - d11).abs() <= 0.0;
-    let t_at_start = (best - d10).abs() <= 0.0 || (best - d00).abs() <= 0.0;
+    let (s_at_end,t_at_start)=if open_low {
+        // The two flags belong to one closest pair. Tied diagonal pairs
+        // cannot be combined into a third, farther pair.
+        let mut pair=(d10,true,true);
+        for candidate in [(d11,true,false),(d00,false,true),(d01,false,false)] {
+            if candidate.0<pair.0 {pair=candidate;}
+        }
+        (pair.1,pair.2)
+    }else{
+        let best = d10.min(d11).min(d00).min(d01);
+        ((best - d10).abs() <= 0.0 || (best - d11).abs() <= 0.0,
+         (best - d10).abs() <= 0.0 || (best - d00).abs() <= 0.0)
+    };
 
     let s_u = if s_at_end { ns.domain().1 } else { ns.domain().0 };
     let t_u = if t_at_start { nt.domain().0 } else { nt.domain().1 };
-    let sp = ns.evaluate(s_u);
-    let tp = nt.evaluate(t_u);
-    let meet = if average { (sp + tp) * 0.5 } else { tp };
+    let sp = if open_low {if s_at_end{s1}else{s0}}else{ns.evaluate(s_u)};
+    let tp = if open_low {if t_at_start{t0}else{t1}}else{nt.evaluate(t_u)};
+    if open_low && cont==1 {
+        let meet=if average&&sp!=tp{sp*0.5+tp*0.5}else{tp};
+        let target_end=!t_at_start;
+        let direction=match_g1_end_direction(&nt,target_end)
+            .ok_or_else(||invalid("match_curve","target endpoint has no regular tangent"))?;
+        // Verify the target's stored handle first. The source follows the
+        // retained target direction, not an unrounded trial handle.
+        let (target_output,actual)=if average{
+            let (out,d)=match_g1_set_end(nt,target,target_end,meet,direction,true)?;
+            (Some(out),d)
+        }else{(None,direction)};
+        let (source_output,_)=match_g1_set_end(ns,source,s_at_end,meet,-actual,false)?;
+        return Ok((source_output,target_output));
+    }
+    let meet = if average { if open_low {if sp==tp{sp}else{sp*0.5+tp*0.5}}else{(sp+tp)*0.5} } else { tp };
     // At a clamped rational endpoint, positive weights and knot spans
     // scale the adjacent-pole direction without changing its orientation.
     // Move the target tangent handle with the endpoint for G1 Average.
@@ -1332,11 +1544,15 @@ where
             created.extend(arc_blend(&get_curve(a)?, &get_curve(b)?, *ratio)?);
         }
         ExtraCurveOpV2::MatchCurve { source, target, continuity, average, delete_input } => {
-            let (new_s, new_t) = match_curve(&get_curve(source)?, &get_curve(target)?, *continuity, *average)?;
+            let (old_s,old_t)=(get_curve(source)?,get_curve(target)?);
+            let (new_s, new_t) = match_curve(&old_s,&old_t,*continuity,*average)?;
             if *delete_input {
-                updated.push((source.clone(), new_s));
+                let open=|c:&Curve3D|matches!(c,Curve3D::Line{..}|Curve3D::Arc{..})
+                    ||matches!(c,Curve3D::NurbsCurve{curve} if !curve.closed&&curve.degree>0);
+                let skip_unchanged=*continuity==1 && open(&old_s) && open(&old_t);
+                if !skip_unchanged || new_s!=old_s {updated.push((source.clone(), new_s));}
                 if let Some(t_curve) = new_t {
-                    updated.push((target.clone(), t_curve));
+                    if !skip_unchanged || t_curve!=old_t {updated.push((target.clone(), t_curve));}
                 }
             } else {
                 created.push(new_s);
