@@ -1309,6 +1309,15 @@ export function computeInteractivePreview(
 ): InteractivePreview {
   const cmd = canonical(session.commandName);
   const cursor = copyPt(cursorPoint);
+  // A native Copy has one leased source and independent translations, not one
+  // freshly cloned tessellation per station per pointer move.
+  if(cmd==="Copy"&&session.exactGhostMesh){
+    const base=session.pickedPoints[0];
+    if(!base)return {curves:[],meshes:[],guideLines:[],markers:[]};
+    return {curves:[],meshes:[],markers:[],guideLines:[{from:base,to:cursor,dashed:true}],
+      exactCopyGhost:{source:session.exactGhostMesh,cursor,picked:session.pickedPoints},
+      dimensionLabel:`L ${fmt(dist(base,cursor))} ∠ ${fmt(angleDeg(sub(cursor,base)))}°`,dimensionAnchor:cursor};
+  }
   const picked = session.pickedPoints.map(copyPt);
   const out: InteractivePreview = { curves: [], meshes: [], guideLines: [], markers: picked.map(copyPt) };
   const p0 = picked[0]; const p1 = picked[1];
@@ -1542,11 +1551,6 @@ export function computeInteractivePreview(
         const ids = new Set(session.selectedTargetIds);
         for (const c of allCurves) {
           if (c.id && ids.has(c.id)) out.curves.push(translateCurve(c,translate));
-        }
-      }
-      if(cmd==="Copy"&&session.exactGhostMesh) {
-        for (const target of picked.slice(1)) {
-          out.meshes.push(previewGhostMesh(transformMeshLocal(session.exactGhostMesh, {translate:sub(target,base)})));
         }
       }
       guide(base, cursor);

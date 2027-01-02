@@ -1,10 +1,11 @@
+import {Matrix4,Ray,type Camera} from "three";
 import type {ExactBatchSelectionV2} from "../app/exactBatchTargetsV2";
 import type {KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import {collectExactSnapChunkV2,exactSnapPointKeyV2,exactSnapSegmentKeyV2} from "./exactInteractionV2";
-import type {SnapCandidate,SnapSegment} from "./osnap";
-import {composeSnapPointIndex,prepareSnapPointIndex} from "./snapPointIndex";
-import {composeSegmentIndex,prepareSegmentIndex} from "./snapSegmentIndex";
+import type {PaneRect,SnapCandidate,SnapSegment} from "./osnap";
+import {composeSnapPointIndex,prepareSnapPointIndex,visitSnapPointAperture} from "./snapPointIndex";
+import {composeSegmentIndex,prepareSegmentIndex,visitSegmentAperture} from "./snapSegmentIndex";
 
 export type ExactCopySnapSource={view:KernelReadProjectionV2;selection:ExactBatchSelectionV2};
 type OccurrenceSnaps=(view:KernelReadProjectionV2,id:string)=>KernelReadProjectionV2|undefined;
@@ -26,6 +27,7 @@ function sourceRows(source:ExactCopySnapSource,occurrence?:OccurrenceSnaps):Sour
     for(const p of member.points)rows.points.push(p);
     for(const s of member.segments)rows.segments.push(s);
   }
+  prepareSnapPointIndex(rows.points);prepareSegmentIndex(rows.segments);
   const run={rows,stations:new Map<string,Rows>()};
   sources.set(source,run);
   return run;
@@ -75,4 +77,57 @@ export function stagedCopySnaps(session:InteractiveSessionState|undefined,occurr
   source.stations=next;
   composeSnapPointIndex(points,pointRuns);composeSegmentIndex(segments,segmentRuns);
   const rows={points,segments};staged.set(session,rows);return rows;
+}
+
+export type StagedCopySnapQuery={
+  points?:SnapCandidate[];segments?:SnapSegment[];
+  visitPoints?:(camera:Camera,pane:PaneRect,x:number,y:number,radius:number,accept:(candidate:SnapCandidate)=>void)=>void;
+  visitSegments?:(ray:Ray,pixels:()=>number,perspScale:number,orthoScale:number,accept:(segment:SnapSegment)=>void)=>void;
+};
+const queries=new WeakMap<InteractiveSessionState,StagedCopySnapQuery>();
+// This is an algorithm switch, never an admission limit. A large fan-out
+// visits the unchanged source spatial index with an inverse translation,
+// materializing only the visible aperture hits at their true world points.
+const STREAMING_ROWS=200_000;
+export function stagedCopySnapQuery(session:InteractiveSessionState|undefined,occurrence?:OccurrenceSnaps):StagedCopySnapQuery|undefined{
+  if(session?.commandName!=="Copy"||!session.exactCopySnapSource||session.pickedPoints.length<2){
+    stagedCopySnaps(session,occurrence);return;
+  }
+  const found=queries.get(session);
+  if(found)return found;
+  const source=sourceRows(session.exactCopySnapSource,occurrence);
+  if(!source)return;
+  const {rows}=source;
+  if((rows.points.length+rows.segments.length)*(session.pickedPoints.length-1)<=STREAMING_ROWS){
+    const query=stagedCopySnaps(session,occurrence);if(query)queries.set(session,query);return query;
+  }
+  // Previously materialized rows need not remain in the active source's
+  // station cache after switching to an indexed streaming representation.
+  source.stations.clear();
+  prepareSnapPointIndex(rows.points,true);prepareSegmentIndex(rows.segments,true);
+  const [base,...stations]=session.pickedPoints;
+  const deltas=stations.map(p=>[p[0]-base[0],p[1]-base[1],p[2]-base[2]] as const).filter(d=>d.some(v=>v!==0));
+  const query:StagedCopySnapQuery={
+    visitPoints(camera,pane,x,y,radius,accept){
+      const shifted=camera.clone(false),translation=new Matrix4(),seen=new Set<string>();
+      for(const [dx,dy,dz] of deltas){
+        shifted.matrixWorldInverse.copy(camera.matrixWorldInverse).multiply(translation.makeTranslation(dx,dy,dz));
+        visitSnapPointAperture(rows.points,shifted,pane,x,y,radius,p=>{
+          const row:SnapCandidate={...p,point:[p.point[0]+dx,p.point[1]+dy,p.point[2]+dz]};
+          const key=exactSnapPointKeyV2(row);if(!seen.has(key)){seen.add(key);accept(row);}
+        });
+      }
+    },
+    visitSegments(ray,pixels,perspScale,orthoScale,accept){
+      const shifted=new Ray(),seen=new Set<string>();
+      for(const [dx,dy,dz] of deltas){
+        shifted.copy(ray);shifted.origin.set(ray.origin.x-dx,ray.origin.y-dy,ray.origin.z-dz);
+        visitSegmentAperture(rows.segments,shifted,pixels,perspScale,orthoScale,s=>{
+          const row:SnapSegment={a:[s.a[0]+dx,s.a[1]+dy,s.a[2]+dz],b:[s.b[0]+dx,s.b[1]+dy,s.b[2]+dz],closedCurve:false};
+          const key=exactSnapSegmentKeyV2(row);if(!seen.has(key)){seen.add(key);accept(row);}
+        });
+      }
+    },
+  };
+  queries.set(session,query);return query;
 }

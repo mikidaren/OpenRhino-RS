@@ -1,4 +1,4 @@
-//! Packed /7 exact history. No display geometry or weakened replay path.
+//! Packed /7 and lossless derived-reservation /8 exact history. No display geometry or weakened replay path.
 use super::*;
 use session_document::{
     DocumentDefinitionV2, DocumentGeometryV2, DocumentGraphSchemaV2, DocumentGroupV2,
@@ -62,7 +62,7 @@ pub(super) fn is_compact(src: &str) -> Result<bool> {
     // Fast path for the canonical first field; noncanonical key ordering
     // remains accepted through a nonallocating ignored-value schema probe.
     if let Some(rest) = src.strip_prefix(r#"{"schema":"tomo.session-history/"#) {
-        if rest.starts_with(r#"7""#) {
+        if matches!(rest.as_bytes(), [b'7' | b'8', b'"', ..]) {
             return Ok(true);
         }
         if matches!(rest.as_bytes(), [b'1'..=b'6', b'"', ..]) {
@@ -72,7 +72,7 @@ pub(super) fn is_compact(src: &str) -> Result<bool> {
     #[derive(Deserialize)]
     struct Header { schema: String }
     let Named(header): Named<Header> = serde_json::from_str(src).map_err(BrepV2Error::from)?;
-    Ok(header.schema == COMPACT_SCHEMA)
+    Ok(matches!(header.schema.as_str(), COMPACT_SCHEMA | DERIVED_RESERVATIONS_SCHEMA))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -389,7 +389,39 @@ impl GraphPatch {
     }
 }
 
-pub(super) fn write(session:&KernelSessionV2, out:impl std::io::Write) -> Result<()> {
+fn retained_reservations(session:&KernelSessionV2)->BTreeMap<&BodyId,Vec<&BrepBodyV2>> {
+    let mut roots=BTreeMap::<_,Vec<_>>::new();
+    let mut seen=BTreeSet::new();
+    for body in session.undo.iter().chain(session.redo.iter().rev())
+        .flat_map(|edit|&edit.records).filter_map(|row| row.after.as_deref().and_then(KernelEntityV2::body)) {
+        if seen.insert(std::ptr::from_ref(body)) { roots.entry(&body.id).or_default().push(body); }
+    }
+    roots
+}
+
+fn reservation_name(id:&TopologyId)->(u8,&str) {
+    match id {
+        TopologyId::Body(id)=>(0,&id.0),
+        TopologyId::Shell(id)=>(1,&id.0),
+        TopologyId::Face(id)=>(2,&id.0),
+        TopologyId::Loop(id)=>(3,&id.0),
+        TopologyId::Coedge(id)=>(4,&id.0),
+        TopologyId::Edge(id)=>(5,&id.0),
+        TopologyId::Vertex(id)=>(6,&id.0),
+    }
+}
+
+fn extend_names<'a>(body:&'a BrepBodyV2, names:&mut BTreeSet<(u8,&'a str)>) {
+    names.insert((0,&body.id.0));
+    names.extend(body.shells.iter().map(|r|(1,r.id.0.as_str())));
+    names.extend(body.faces.iter().map(|r|(2,r.id.0.as_str())));
+    names.extend(body.loops.iter().map(|r|(3,r.id.0.as_str())));
+    names.extend(body.coedges.iter().map(|r|(4,r.id.0.as_str())));
+    names.extend(body.edges.iter().map(|r|(5,r.id.0.as_str())));
+    names.extend(body.vertices.iter().map(|r|(6,r.id.0.as_str())));
+}
+
+pub(super) fn write(session:&KernelSessionV2, out:impl std::io::Write, derived:bool) -> Result<()> {
     let mut pool = Pool::default();
     let mut edits = Vec::new();
     let mut witnessed = Vec::new();
@@ -422,11 +454,32 @@ pub(super) fn write(session:&KernelSessionV2, out:impl std::io::Write) -> Result
         }));
     }
     let current=session.entities.values().map(|entity|pool.intern(entity)).collect();
+    // Index immutable root snapshots by owner. Do not allocate another
+    // document-sized set of cloned topology strings just to encode extras.
+    let retained=derived.then(||retained_reservations(session));
+    let mut prior_owner=None;
+    let mut names=BTreeSet::new();
+    let reservations=session.allocated_topology.iter().filter_map(|pair|{
+        let (owner,id)=pair;
+        if let Some(index)=retained.as_ref() {
+            // Reservations are sorted by owner. Index only one owner's
+            // topology names at a time; consider every retained version.
+            if prior_owner!=Some(owner) {
+                prior_owner=Some(owner);
+                names.clear();
+                if let Some(bodies)=index.get(owner) {
+                    for body in bodies { extend_names(body,&mut names); }
+                }
+            }
+            if names.contains(&reservation_name(id)) { return None; }
+        }
+        Some(topology_ref(pair))
+    }).collect();
     serde_json::to_writer(out,&Archive {
-        schema:COMPACT_SCHEMA.into(), revision:session.revision, cursor:session.undo.len(),
+        schema:if derived{DERIVED_RESERVATIONS_SCHEMA}else{COMPACT_SCHEMA}.into(), revision:session.revision, cursor:session.undo.len(),
         snapshots:pool.snapshots()?, edits, current, witnessed,
         allocated:session.allocated.iter().cloned().collect(),
-        allocated_topology:session.allocated_topology.iter().map(topology_ref).collect(),
+        allocated_topology:reservations,
         allocated_document:session.document_mutation_seen.then(||session.allocated_document.iter().cloned().collect()),
     }).map_err(|e|BrepV2Error::from(e).into())
 }
@@ -434,6 +487,6 @@ pub(super) fn write(session:&KernelSessionV2, out:impl std::io::Write) -> Result
 pub(super) fn read(session:KernelSessionV2, src:&str) -> Result<KernelSessionV2> {
     let Named(archive): Named<Archive<GraphPatch,PackedSnapshot<StrictBody>>> =
         serde_json::from_str(src).map_err(BrepV2Error::from)?;
-    check(archive.schema==COMPACT_SCHEMA, "compact checkpoint schema mismatch")?;
+    check(matches!(archive.schema.as_str(), COMPACT_SCHEMA | DERIVED_RESERVATIONS_SCHEMA), "compact checkpoint schema mismatch")?;
     KernelSessionV2::replay_checkpoint(session,archive,PackedSnapshot::decode,GraphPatch::apply)
 }

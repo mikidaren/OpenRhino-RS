@@ -222,7 +222,7 @@ impl JournaledSessionV2 {
         // geometry and history edit; only the redundant ignored-value scan
         // is skipped. Unordered and legacy replay envelopes use the old probe.
         if input.strip_prefix(r#"{"schema":"tomo.session-history/"#)
-            .is_some_and(|rest| matches!(rest.as_bytes(), [b'1'..=b'7', b'"', ..]))
+            .is_some_and(|rest| matches!(rest.as_bytes(), [b'1'..=b'8', b'"', ..]))
         {
             let session=KernelSessionV2::import_checkpoint_json(namespace,input)
                 .map_err(|_|ReplayErrorV2::InvalidArchive)?;
@@ -235,7 +235,7 @@ impl JournaledSessionV2 {
             "tomo.session-history/1" | "tomo.session-history/2"
             | "tomo.session-history/3" | "tomo.session-history/4"
             | "tomo.session-history/5" | "tomo.session-history/6"
-            | "tomo.session-history/7" => {
+            | "tomo.session-history/7" | "tomo.session-history/8" => {
                 let session = KernelSessionV2::import_checkpoint_json(namespace, input)
                     .map_err(|_| ReplayErrorV2::InvalidArchive)?;
                 return Ok(Self::from_session(session));

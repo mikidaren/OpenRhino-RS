@@ -540,3 +540,111 @@ fn wave_a_archive_keeps_true_circle_arc_and_knots_through_cold_redo() {
     assert!(open(&inverted_frame).is_err());
     assert_eq!(checkpoint(&root), archived);
 }
+
+#[test]
+fn derived_checkpoint_saves_retired_topology_but_rebuilds_all_retained_reservations() {
+    let mut live = KernelSessionV2::new("derived-working-history").unwrap();
+    live.import_bodies_atomic_at(0, vec![body("initial")]).unwrap();
+    let retired = live.execute(KernelCommandV2::Copy {
+        body: BodyId("initial".into()),
+        new_body: BodyId("abandoned-copy".into()),
+    }).unwrap();
+    assert_eq!(retired.revision, 2);
+    live.execute(KernelCommandV2::Undo {}).unwrap();
+    live.execute(KernelCommandV2::Copy {
+        body: BodyId("initial".into()),
+        new_body: BodyId("retained-copy".into()),
+    }).unwrap();
+    // Keep a real redo-capable edit too, not only the current scene.
+    live.execute(KernelCommandV2::Undo {}).unwrap();
+    let full = live.export_checkpoint_json_compact().unwrap();
+    let packed = live.export_checkpoint_json_derived_reservations().unwrap();
+    let legacy: Value = serde_json::from_str(&full).unwrap();
+    let thin: Value = serde_json::from_str(&packed).unwrap();
+    assert_eq!(legacy["schema"], "tomo.session-history/7");
+    assert_eq!(thin["schema"], "tomo.session-history/8");
+    assert_eq!(thin["snapshots"], legacy["snapshots"]);
+    assert_eq!(thin["edits"], legacy["edits"]);
+    let extras = thin["allocated_topology"].as_array().unwrap();
+    assert_eq!(extras.len(), 58);
+    assert!(extras.iter().all(|r| r["body"] == "abandoned-copy"));
+    assert!(packed.len() < full.len());
+    let mut cold = KernelSessionV2::import_checkpoint_json("derived-cold", &packed).unwrap();
+    assert_eq!(cold.allocated, live.allocated);
+    assert_eq!(cold.allocated_topology, live.allocated_topology);
+    assert_eq!(cold.export_checkpoint_json_compact().unwrap(), full);
+    assert_eq!(cold.export_checkpoint_json_derived_reservations().unwrap(), packed);
+    assert_eq!(cold.history_depths(), (1, 1));
+    assert_eq!(cold.execute(KernelCommandV2::Redo {}).unwrap(), live.execute(KernelCommandV2::Redo {}).unwrap());
+    assert_eq!(cold.execute(KernelCommandV2::Undo {}).unwrap(), live.execute(KernelCommandV2::Undo {}).unwrap());
+    assert!(matches!(cold.execute(KernelCommandV2::Copy {
+        body: BodyId("initial".into()), new_body: BodyId("abandoned-copy".into()),
+    }), Err(KernelSessionErrorV2::DuplicateEntity(_))));
+    assert_eq!(cold.export_checkpoint_json_compact().unwrap(), live.export_checkpoint_json_compact().unwrap());
+
+    let owner = legacy["allocated_topology"].as_array().unwrap().iter().find(|r|r["body"]=="initial").unwrap();
+    let mut collision=thin.clone();
+    collision["allocated_topology"].as_array_mut().unwrap().push(owner.clone());
+    assert!(open(&collision).is_err(), "explicit extras cannot overwrite a derived reservation");
+    let mut duplicate=thin.clone();
+    duplicate["allocated_topology"].as_array_mut().unwrap().push(extras[0].clone());
+    assert!(open(&duplicate).is_err());
+    let mut wrong_snapshot=thin.clone();
+    wrong_snapshot["edits"][0]["records"][0]["after"]=json!(usize::MAX);
+    assert!(open(&wrong_snapshot).is_err());
+    assert!(KernelSessionV2::import_checkpoint_json("truncated", &packed[..packed.len()-1]).is_err());
+}
+
+#[test]
+fn rejected_copy_candidate_cannot_poison_live_history_or_reserve_destination_ids() {
+    use super::session_batch_types::{BatchCopyV2, BatchDestinationV2, BatchTargetV2};
+    let mut live = KernelSessionV2::new("bounded-copy").unwrap();
+    live.import_bodies_atomic_at(0,vec![body("source")]).unwrap();
+    let before=live.export_checkpoint_json_compact().unwrap();
+    let op=KernelCommandV2::CopyBatch {
+        copies:vec![BatchCopyV2 {
+            source:BatchTargetV2::Entity{id:id("source")},
+            destination:BatchDestinationV2::Entity{entity_id:id("reusable-destination"),object_id:None},
+        }],
+        transform:None,
+    };
+    let staged=live.prepare(op.clone()).unwrap().unwrap();
+    assert!(live.commit_copy_with_checkpoint_budget(staged,2,false,1_024).is_err());
+    assert_eq!(live.revision(),1);
+    assert_eq!(live.export_checkpoint_json_compact().unwrap(),before);
+    assert_eq!(live.execute_at(1,op).unwrap().revision,2);
+    assert!(live.entity(&id("reusable-destination")).is_some());
+}
+
+#[test]
+fn typed_translation_rows_above_generic_array_limit_share_one_durable_undo() {
+    use super::session_batch_types::{BatchArrayPatternV2, BatchDestinationV2, BatchTargetV2};
+    let mut live=KernelSessionV2::new("translated-many-root-points").unwrap();
+    let n=4096u32;
+    let name=|i|id(&format!("p-{i}"));
+    let scene=(0..n).map(|i|KernelEntityV2::Point{id:name(i),point:Vec3::new(f64::from(i),0.,0.)}).collect();
+    live.import_entities_atomic_at(0,scene).unwrap();
+    let stations=[Vec3::new(0.,2.,0.),Vec3::new(0.,4.,0.)];
+    let targets=(0..n).map(|i|BatchTargetV2::Entity{id:name(i)}).collect();
+    let outputs=(0..2).flat_map(|s|(0..n).map(move |i|BatchDestinationV2::Entity{
+        entity_id:id(&format!("copy-{s}-{i}")),object_id:None
+    })).collect();
+    let cmd=KernelCommandV2::ArrayBatch{targets,pattern:BatchArrayPatternV2::Translations{
+        world_displacements:stations.to_vec()
+    },outputs};
+    let wire=serde_json::to_string(&cmd).unwrap();
+    let decoded=serde_json::from_str(&wire).unwrap();
+    let reply=live.execute_copy_batch_summary_at(1,decoded).unwrap();
+    let KernelOutputV2::Edited{change}=reply.output else{panic!("array needs one native edit")};
+    assert_eq!(change.upserted.len(),8192);
+    assert_eq!(live.entities().count(),12288);
+    assert_eq!(live.entity(&id("copy-1-4095")),
+        Some(&KernelEntityV2::Point{id:id("copy-1-4095"),point:Vec3::new(4095.,4.,0.)}));
+    let text=live.export_checkpoint_json().unwrap();
+    let mut cold=KernelSessionV2::import_checkpoint_json("translation-cold",&text).unwrap();
+    assert_eq!(text,cold.export_checkpoint_json().unwrap());
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(),4096);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.entities().count(),12288);
+}

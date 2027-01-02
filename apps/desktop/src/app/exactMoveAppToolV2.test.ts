@@ -267,7 +267,9 @@ it("shows each staged exact Copy, sends one atomic batch on Enter, and none on E
     await f.tool.point([3,2,0],f.source());
     await f.tool.point([1,5,0],f.source());
     const preview=computeInteractivePreview(f.session!,[1,7,0],[]);
-    expect(preview.meshes.map(m=>m.positions[0])).toEqual([[0,5,0],[2,0,0],[0,3,0]]);
+    expect(preview.meshes).toEqual([]);
+    expect(preview.exactCopyGhost).toEqual({source:f.session!.exactGhostMesh,cursor:[1,7,0],picked:[[1,2,0],[3,2,0],[1,5,0]]});
+    expect(preview.exactCopyGhost?.source).toBe(f.session?.exactGhostMesh);
     const rows=stagedCopySnaps(f.session!);
     expect(rows?.points).toContainEqual({kind:"Mid",point:[2.5,0,0]});
     expect(rows?.points).toContainEqual({kind:"End",point:[1,3,0]});
@@ -282,6 +284,25 @@ it("shows each staged exact Copy, sends one atomic batch on Enter, and none on E
   expect(f.copies).toHaveBeenCalledTimes(1);
   expect(f.copies).toHaveBeenCalledWith({documentId:f.sourceId,revision:1},"body",[[2,0,0],[0,3,0]]);
   expect(f.store.getSnapshot().sceneMeshes).toEqual([]);
+});
+
+
+// Real native command state: legal destination count, not display mesh count,
+// determines accepted independent Copy stations.
+it("stages and confirms more than the old 128 station preview ceiling in one native edit",async()=>{
+  const f=await fixture(WORLD_TOP_CPLANE,true);
+  f.tool.start("Copy");await f.tool.point([0,0,0],f.source());
+  for(let i=1;i<=140;i++)await f.tool.point([i*3,0,0],f.source());
+  expect(f.session?.pickedPoints).toHaveLength(141);
+  const preview=computeInteractivePreview(f.session!,[0,8,0],[]);
+  expect(preview.exactCopyGhost?.picked).toHaveLength(141);
+  expect(preview.exactCopyGhost?.source).toBe(f.session?.exactGhostMesh);
+  expect(f.calls).toHaveLength(0);
+  f.tool.text("",[0,8,0]);await vi.waitFor(()=>expect(f.session).toBeNull());
+  expect(f.calls.filter(q=>q.op==="execute")).toHaveLength(1);
+  const command=f.calls[0].command as {type:string;outputs:unknown[];pattern:{world_displacements:unknown[]}};
+  expect(command.type).toBe("array_batch");expect(command.outputs).toHaveLength(280);
+  expect(command.pattern.world_displacements).toHaveLength(140);
 });
 
 describe("mixed exact batch transforms",()=>{
@@ -721,11 +742,11 @@ it("undoes an uncommitted mixed Copy station, updates its ghost, and writes only
   await f.tool.point([3,0,0],f.source());
   await f.tool.point([4,1,0],f.source());
   const stale=f.source();
-  expect(computeInteractivePreview(f.session!,[0,8,0],[]).meshes).toHaveLength(3);
+  expect(computeInteractivePreview(f.session!,[0,8,0],[]).exactCopyGhost?.picked).toHaveLength(3);
   f.tool.text("Undo",[0,8,0]);
   expect(f.session?.pickedPoints).toEqual([[0,0,0],[3,0,0]]);
   expect(f.session?.canFinishWithEnter).toBe(true);
-  expect(computeInteractivePreview(f.session!,[0,8,0],[]).meshes).toHaveLength(2);
+  expect(computeInteractivePreview(f.session!,[0,8,0],[]).exactCopyGhost?.picked).toHaveLength(2);
   await f.tool.point([9,9,0],stale);
   expect(f.session?.pickedPoints).toHaveLength(2);
   await f.tool.point([5,2,0],f.source());
