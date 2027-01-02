@@ -83,6 +83,32 @@ fn ocs_direction(fields: &[Field], angle: f64) -> Option<Vec3> {
 fn world_direction(parent: Pose, direction: Option<Vec3>) -> Option<[f64; 3]> {
     direction.and_then(|v| normalized(parent.direction(v))).map(components)
 }
+/// Resolve the entity's own MTEXT baseline in the containing drawing/block.
+/// The display reader and the source locator share this interpretation;
+/// block placements are applied only by their existing affine pipelines.
+pub(crate) fn mtext_direction(fields: &[Field]) -> (&'static str, Option<Vec3>) {
+    let fields = subclass(fields, "AcDbMText").unwrap_or(fields);
+    // R2018 embedded column records are not primary MTEXT orientation tags.
+    let end = fields.iter().position(|p| p.0 == 101).unwrap_or(fields.len());
+    let fields = &fields[..end];
+    if fields.iter().any(|p| matches!(p.0, 11 | 21 | 31)) {
+        // Use the authored WCS baseline as in actual interoperable DXF
+        // producers; retain conflicting group 50 tags in source evidence.
+        // The direction must be a valid nonzero vector.
+        return ("mtext_authored_wcs_group11", point(fields, 11).ok().and_then(normalized));
+    }
+    let Some(angle) = optional(fields, 50, 0.).ok() else {
+        return ("mtext_direction_unresolved", None);
+    };
+    let authored_angle = fields.iter().any(|p| p.0 == 50);
+    if authored_angle && fields.iter().any(|p| matches!(p.0, 75 | 76 | 78 | 79)) {
+        // A legacy column payload may reuse group 50. Without a direction
+        // vector its role is ambiguous, not an angle we can claim as evidence.
+        return ("mtext_direction_unresolved", None);
+    }
+    let basis = if authored_angle { "mtext_ocs_group50_degrees" } else { "mtext_ocs_default_direction" };
+    (basis, ocs_direction(fields, angle))
+}
 fn label_direction(kind: &str, f: &[Field], anchors: &[Field], parent: Pose)
     -> Option<LabelDirectionEvidence>
 {
@@ -102,18 +128,7 @@ fn label_direction(kind: &str, f: &[Field], anchors: &[Field], parent: Pose)
                 ("text_ocs_group50_or_dxf_default", angle.and_then(|a|ocs_direction(anchors,a)))
             }
         }
-        "MTEXT" => {
-            // Group 50 can also encode column data. A direction vector is
-            // reliable when no later group 50 can override it. Otherwise
-            // retain raw inputs and leave the baseline unknown.
-            let last_vector=f.iter().rposition(|p| p.0==11);
-            let last_angle=f.iter().rposition(|p| p.0==50);
-            if last_vector.is_some() && (last_angle.is_none() || last_vector>last_angle) {
-                ("mtext_authored_wcs_group11",point(f,11).ok())
-            } else {
-                ("mtext_direction_unresolved",None)
-            }
-        }
+        "MTEXT" => mtext_direction(f),
         _ => return None,
     };
     Some(LabelDirectionEvidence {
