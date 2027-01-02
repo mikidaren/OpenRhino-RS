@@ -1,0 +1,192 @@
+name: DOT1 exact all-modal native mutation receipt paired A/B
+
+on:
+  push:
+    branches: [test/dot1-native-shared-mutation-ab-20270102]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bae04e2f54ecdc433f65da9d2093f5a9b877f159
+      - run: test "$(git rev-parse HEAD^{tree})" = 60938875060fb8ef01f81a4d6c9d3430b8dab4dd
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Exact lazy forward/inverse lineage, native legacy and graph patch regressions
+        run: |
+          set -o pipefail
+          mkdir -p acceptance
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test compact_mutation_receipts_wire --test block_initial_instance_wire --test native_graph_patch_wire --test m2_native_interaction_wire 2>&1 | tee acceptance/native-copy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot1-mutation-native-bae04e2f
+          path: acceptance
+          retention-days: 3
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bae04e2f54ecdc433f65da9d2093f5a9b877f159
+      - run: test "$(git rev-parse HEAD^{tree})" = 60938875060fb8ef01f81a4d6c9d3430b8dab4dd
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Typed transport and authoring regressions
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          mkdir -p ../../acceptance
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+          npx vitest run src/api/kernelSessionV2.test.ts src/api/kernelSessionV2.worker.test.ts src/app/exactAuthoringV2.test.ts src/app/exactAppSessionV2.test.ts src/app/exactSelectionRetentionV2.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot1-mutation-frontend-bae04e2f
+          path: acceptance
+          retention-days: 3
+
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bae04e2f54ecdc433f65da9d2093f5a9b877f159
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = bae04e2f54ecdc433f65da9d2093f5a9b877f159
+          test "$(git rev-parse HEAD^{tree})" = 60938875060fb8ef01f81a4d6c9d3430b8dab4dd
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+
+      - name: Pin immutable genuine browser artifact manifest
+        run: |
+          test "$(git rev-parse HEAD)" = bae04e2f54ecdc433f65da9d2093f5a9b877f159
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dot1-mutation-standard-bae04e2f
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: dot1-test-source
+          sparse-checkout: .dot1-preflight
+      - uses: actions/download-artifact@v4
+        with:
+          name: p02-exact-web-dist-4edfe439104acfc972731705f518399f8d538698
+          run-id: 53293184670
+          github-token: ${{ github.token }}
+          path: verified-base
+
+      - name: True 4096 mixed native Move Rotate Scale Array Delete Undo Redo (legacy and compact), exact cold
+        run: |
+          set -euo pipefail
+          mkdir -p acceptance/proofs baseline-module
+          printf '{"type":"module"}\n' > baseline-module/package.json
+          cp verified-base/assets/prism-_v8fFzP6.js baseline-module/prism.js
+          cp verified-base/assets/prism_bg-C9ijSTIy.wasm baseline-module/prism_bg.wasm
+          echo "8478ff864318ef26d3fc2772e49d331499f934fe7dee258029d73c65de1496de  baseline-module/prism_bg.wasm" | sha256sum -c
+          S=dot1-test-source/.dot1-preflight
+          B=baseline-module
+          C=apps/desktop/src/api/generated
+          node --max-old-space-size=2250 "$S/native-subd-mixed-copy.mjs" "$B" /tmp/seed-mixed 4096 seed > acceptance/proofs/mixed-seed.log
+          for mode in legacy compact; do
+            /usr/bin/time -v -o "acceptance/proofs/$mode-peak.txt" node --max-old-space-size=2700 "$S/exact-shared-mutation-mixed-4096.mjs" "$C" /tmp/seed-mixed/mixed-baseline.kernel.json "acceptance/proofs/$mode.json" "$mode" | tee "acceptance/proofs/$mode.log"
+          done
+          node "$S/exact-shared-mutation-mixed-4096.mjs" compare acceptance/proofs/legacy.json acceptance/proofs/compact.json | tee acceptance/proofs/paired-ab.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot1-mutation-scale-bae04e2f
+          path: acceptance
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
