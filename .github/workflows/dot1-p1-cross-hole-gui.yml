@@ -1,0 +1,60 @@
+name: DOT1 physical native circular-hole section
+on:
+  push:
+    branches: [test/dot1-p1-7-cross-hole-gui-20270102]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  physical-chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [center, offset]
+    env:
+      SOURCE_SHA: 23d0b594dbb53d8f02fbed3fc7094a1ebb9e4d21
+      SOURCE_TREE: 32a47fa7f050e3c6faf0eeac27f7adecf11a92b3
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify independent test harness ancestry
+        run: |
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^^{tree})" = "$SOURCE_TREE"
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-crosshole-standard-dist
+          run-id: 53297482918
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/exact-dist
+      - name: Verify exact standard artifact and install test tools
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/exact-dist"
+          test "$(sed -n '1p' exact-source.txt)" = "$SOURCE_SHA"
+          test "$(sed -n '2p' exact-source.txt)" = "$SOURCE_TREE"
+          sha256sum -c exact-dist.sha256
+          python -m pip install playwright pillow
+          google-chrome --version
+      - name: Actual Chromium native graph editing and cold reopen
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/crosshole-browser"
+          python -m http.server 4173 --directory "$RUNNER_TEMP/exact-dist" > "$RUNNER_TEMP/crosshole-browser/http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4173/ -o /dev/null
+          env -u FONTCONFIG_PATH python .github/dot1-crosshole-browser/physical_crosshole_browser.py http://127.0.0.1:4173/ --chromium "$(which google-chrome)" --evidence "$RUNNER_TEMP/crosshole-browser" --head "$SOURCE_SHA" --tree "$SOURCE_TREE" --case "$CASE" 2>&1 | tee "$RUNNER_TEMP/crosshole-browser/browser.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-crosshole-${{ matrix.case }}
+          path: ${{ runner.temp }}/crosshole-browser
+          if-no-files-found: ignore
+          retention-days: 14
