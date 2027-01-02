@@ -96,7 +96,14 @@ export function acceptWorkbenchMarqueeV2(binding: MarqueeBinding | undefined,
   const graph=published.documentGraph;
   const rootIds=new Set(graph?.status==="ready"?graph.instances.filter(i=>i.owner.kind==="model"&&i.mode!=="hidden").map(i=>i.id):[]);
   const drawingOccurrences=hits.drawingOccurrences?.filter(id=>rootIds.has(id));
-  selection.marquee(binding.view, {bodies, curves,...(points?.length?{points}:{}),...(drawingOccurrences?.length?{drawingOccurrences}:{})}, mode);
+  const occurrenceProof=hits.drawingOccurrenceProof;
+  // The renderer's clipped-root receipt must survive the actual workbench
+  // callback unchanged. A stale or filtered authorized set cannot be applied
+  // as a partial group, and naked IDs never gain a receipt here.
+  if(occurrenceProof&&(!occurrenceProof()||drawingOccurrences?.length!==hits.drawingOccurrences?.length||
+      bodies.length!==hits.bodies.length||curves.length!==hits.curves.length||(points?.length??0)!==(hits.points?.length??0)))return false;
+  selection.marquee(binding.view, {bodies, curves,...(points?.length?{points}:{}),
+    ...(drawingOccurrences?.length?{drawingOccurrences,...(occurrenceProof?{drawingOccurrenceProof:occurrenceProof}:{})}:{})}, mode);
   return bodies.length + curves.length + (points?.length??0) + (drawingOccurrences?.length??0) > 0;
 }
 
