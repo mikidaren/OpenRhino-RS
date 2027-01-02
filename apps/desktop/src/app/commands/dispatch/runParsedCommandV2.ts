@@ -236,7 +236,7 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   const curveBooleanCreates=locked&&name==="CurveBoolean";
   const projectsToFaces=locked&&isExactProjectPullV2(name);
   const independent=curveBooleanCreates||projectsToFaces||name===SUPER_LINE||isSubdOutputV2(name,raw)||!!exactPointDefinitionV2(name)||isExactCurveV2(name)||isExactPrimitiveV2(name)||name==="Line"||name==="ExtrudeContour"||["ExtrudeCrv","ExtrudeCrvSolid","PlanarSrf","Loft","Sweep1","Sweep2","Heightfield"].includes(name);
-  const provisionPrimitive=["Line","Point","Points","Polyline","Curve","Rectangle","Circle","Box"].includes(name);
+  const provisionPrimitive=["Line","Point","Points","Polyline","Curve","Rectangle","Circle","Arc","ArcCenter","Box"].includes(name);
   const creation=independent?ports.captureLayerCreation?.(provisionPrimitive&&viewportInteractionProfile()==="rhino"):undefined;
   if(creation?.kind==="rejected"){log("info",name+": "+creation.reason);return;}
   if(independent&&documentStore.getKernelReadProjectionV2?.()?.documentGraph?.status==="ready"&&!creation){
