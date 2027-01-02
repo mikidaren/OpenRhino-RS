@@ -271,6 +271,7 @@ it("draws selected opaque Block leaves in temporary instance buckets without rep
   const hit=d.pickInstance(ray,camera,[],.01);expect(hit).toMatchObject({pick:{instanceId:"root-0",objectId:"member"}});
   const draw=()=>{const instances:THREE.InstancedMesh[]=[],curves:THREE.Line[]=[];d.root.traverse(o=>{if(o instanceof THREE.InstancedMesh&&o.count)instances.push(o);if(o instanceof THREE.Line&&! (o instanceof THREE.LineSegments)&&o.parent?.parent?.name.startsWith("Native block "))curves.push(o);});return {instances,curves};};
   const ordinary=draw();expect(ordinary.instances).toHaveLength(0);
+  holder.matrix.makeTranslation(2,0,0);expect(d.renderSelected(draw).instances).toHaveLength(0);holder.matrix.makeTranslation(0,0,0);
   const batch=d.renderSelected(draw);expect(batch.instances.reduce((n,o)=>n+o.count,0)).toBe(128);expect(batch.instances).toHaveLength(1);expect(batch.curves).toHaveLength(128); // native curve leaves remain
   expect(batch.instances[0].geometry).toBe(bodyMesh.geometry);expect(batch.instances[0].material).toBe(bodyMesh.material);
   expect((batch.instances[0].material as THREE.MeshStandardMaterial).color.getHex()).toBe(0xffd43b);
@@ -278,7 +279,9 @@ it("draws selected opaque Block leaves in temporary instance buckets without rep
   expect(d.pickInstance(ray,camera,[],.01)).toEqual(hit);expect(d.instanceBounds("root-0")?.min.x).toBe(0);
   // The Gumball operates on the same real holder outside the paint. No proxy
   // leaks into its geometry; the following authoritative graph update rebases.
-  holder.matrix.makeTranslation(3,0,0);holder.updateWorldMatrix(true,true);expect(d.instanceBounds("root-0")?.min.x).toBe(3);holder.matrix.makeTranslation(0,0,0);holder.updateWorldMatrix(true,true);
+  holder.matrix.makeTranslation(3,0,0);holder.updateWorldMatrix(true,true);expect(d.instanceBounds("root-0")?.min.x).toBe(3);expect(d.renderSelected(draw).instances).toHaveLength(0);holder.matrix.makeTranslation(0,0,0);holder.updateWorldMatrix(true,true);
+  expect(d.renderSelected(draw).instances).toEqual(batch.instances);
+  holder.visible=false;expect(d.renderSelected(draw).instances).toHaveLength(0);holder.visible=true;
   const moved={...graph,instances:graph.instances.map((r,i)=>i?r:{...r,metre_transform:m(300)})};d.sync(moved);
   const next=d.renderSelected(draw);const placement=new THREE.Matrix4();next.instances[0].getMatrixAt(0,placement);expect(placement.elements[12]).toBe(300);
   expect(d.instanceBounds("root-0")?.min.x).toBe(300);

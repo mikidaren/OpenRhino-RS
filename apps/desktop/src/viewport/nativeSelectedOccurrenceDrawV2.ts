@@ -18,10 +18,18 @@ export class NativeSelectedOccurrenceDrawV2{
   #children:T.Object3D[]|undefined;
   #borrowed:Borrowed[]=[];
   #prepared=false;
+  #sourceChildren?:T.Object3D[];
+  #holderPose=new Map<T.Group,T.Matrix4>();
+  #leafPose=new Map<T.Group,{pose:T.Matrix4;holder:T.Group}>();
   constructor(private readonly nativeRoot:T.Group){}
   reset(rows:readonly SelectedOccurrenceDrawRowV2[]=[],budget=0){
     for(const p of this.#proxies){p.root.parent=null;p.mesh.dispose();p.wire.geometry.dispose();}
     this.#proxies=[];this.#children=undefined;this.#borrowed=[];this.#prepared=false;
+    this.#sourceChildren=undefined;this.#holderPose.clear();this.#leafPose.clear();
+    for(const row of rows){
+      if(!this.#holderPose.has(row.holder))this.#holderPose.set(row.holder,row.holder.matrix.clone());
+      this.#leafPose.set(row.object,{pose:row.object.matrix.clone(),holder:row.holder});
+    }
     this.#rows=rows;this.#budget=budget;
   }
   #prepare(){
@@ -66,11 +74,16 @@ export class NativeSelectedOccurrenceDrawV2{
       const children=holder.children,visible=children.filter(child=>!objects.has(child));
       if(!visible.length)replaced.add(holder);else this.#borrowed.push({holder,children,visible});
     }
+    this.#sourceChildren=this.nativeRoot.children;
     this.#children=[...this.nativeRoot.children.filter(child=>!replaced.has(child)),...this.#proxies.map(p=>p.root)];
   }
   draw<TOutput>(submit:()=>TOutput):TOutput{
     if(!this.#prepared)this.#prepare();
-    if(!this.#children)return submit();
+    if(!this.#children||this.#sourceChildren!==this.nativeRoot.children)return submit();
+    // A transient edit can move/hide a source before authoritative refresh.
+    // Keep the exact editable originals on any such frame, not stale proxies.
+    for(const [holder,pose] of this.#holderPose)if(holder.parent!==this.nativeRoot||!holder.visible||!holder.matrix.equals(pose))return submit();
+    for(const [leaf,{pose,holder}] of this.#leafPose)if(!leaf.visible||leaf.parent!==holder||!leaf.matrix.equals(pose))return submit();
     const children=this.nativeRoot.children;
     this.nativeRoot.children=this.#children;
     for(const p of this.#borrowed)p.holder.children=p.visible;
