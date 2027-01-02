@@ -1,0 +1,203 @@
+name: DOT1 Native SubD face extraction exact acceptance
+
+on:
+  push:
+    branches: [test/dot1-native-subd-face-alt-copy-ready-preflight-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  native-subd-face-copy-control:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d973aa18fb387dc6cd8364a4cd55c421af634695
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = d973aa18fb387dc6cd8364a4cd55c421af634695
+          test "$(git rev-parse HEAD^{tree})" = ae5a78a1984a651d949448a01eb700d8c65c5c01
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native exact subobject regression and preserved ordinary B-Rep
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-nurbs/Cargo.toml --lib edit_subobject::tests 2>&1 | tee acceptance/native-subobject.log
+      - name: Native public SubD control cage and previous workflow
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test native_subd_face_copy_wire 2>&1 | tee acceptance/native-wire.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-subd-face-copy-native-d973aa18
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-subd-cage-control:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d973aa18fb387dc6cd8364a4cd55c421af634695
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = d973aa18fb387dc6cd8364a4cd55c421af634695
+          test "$(git rev-parse HEAD^{tree})" = ae5a78a1984a651d949448a01eb700d8c65c5c01
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/app/exactSubobjectTransformV2.test.ts src/app/exactMultiSubobjectTransformV2.test.ts src/app/exactVertexTransformV2.test.ts src/app/exactSubobjectEditV2.test.ts src/viewport/gumballGestureSession.test.ts src/viewport/viewportPickController.test.ts src/app/exactControlEditToolV2.test.ts src/app/exactSubdToolV2.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-subd-face-copy-frontend-d973aa18
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d973aa18fb387dc6cd8364a4cd55c421af634695
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = d973aa18fb387dc6cd8364a4cd55c421af634695
+          test "$(git rev-parse HEAD^{tree})" = ae5a78a1984a651d949448a01eb700d8c65c5c01
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Actual standard WASM native SubD face extraction
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          node --input-type=module <<'NODE' 2>&1 | tee ../../acceptance/standard-wasm-probe.log
+          import assert from "node:assert/strict";import fs from "node:fs";
+          import {initSync,session_command_v2} from "./src/api/generated/prism.js";initSync({module:fs.readFileSync("./src/api/generated/prism_bg.wasm")});
+          const p=(x,y,z)=>({x,y,z});let d="",revision=0;const records=[];
+          const save=pass=>fs.writeFileSync("../../acceptance/actual-standard-wasm-receipts.json",JSON.stringify({pass,records},null,2));
+          const call=(op,fields={})=>{const request={protocolVersion:2,documentId:d,op,...fields};if(!['open','stage_open'].includes(op))request.expectedRevision=revision;const reply=JSON.parse(session_command_v2(JSON.stringify(request)));records.push({request,reply});save(false);assert.equal(reply.ok,true,JSON.stringify(reply.error));revision=reply.revision;return reply.result;};
+          const exec=command=>call("execute",{command});const cp=()=>call("checkpoint").archive;const read=id=>call("read",{entityId:id,chordTolerance:.02}).views[0].display;
+          const body=(a,id)=>{const q=JSON.parse(a);return q.current.map(i=>q.snapshots[i]).filter(x=>x.kind==="body").map(x=>JSON.parse(x.archive)).find(x=>x.id===id);};
+          for(const op of [{op:"box",width:2.2,depth:1.7,height:3.1,x_count:1,y_count:1,z_count:1},{op:"sphere",radius:1.4,segments:2}]){
+            d="subd-copy-"+op.op;call("open");exec({type:"extra_subd_op",output_prefix:"source",op:{...op,placement:{origin:p(12.15,-4.23,7.75),x_axis:p(Math.sqrt(3)/2,.5,0),y_axis:p(-.5,Math.sqrt(3)/2,0),normal:p(0,0,1)},flat:false}});
+            const source=read("source_1"),before=cp(),src=body(before,"source_1"),face=source.triangleFaceIds[0],rev=revision;
+            const command={type:"extract_subobject",source:{kind:"face",body:"source_1",face},output_id:"face-copy",world_displacement:p(.37,-.15,.23)};
+            const preview=exec({type:"preview",owner:"copy-cage",base_revision:rev,edit:command}).reply.output;
+            const ghost=call("read",{previewLease:preview.lease,entityIds:preview.change.upserted,chordTolerance:.02}).views[0].display;
+            assert.equal(revision,rev);assert.equal(cp(),before);assert.equal(ghost.bodyClass,"subd");assert.equal(ghost.openShell,true);assert.deepEqual(ghost.subdCage,{edgeCount:4,faceCount:1,vertexCount:4});
+            exec({type:"commit_preview",lease:preview.lease});assert.equal(revision,rev+1);assert.deepEqual(read("face-copy"),ghost);assert.deepEqual(read("source_1"),source);
+            const after=cp(),copy=body(after,"face-copy");assert.deepEqual(body(after,"source_1"),src);assert.equal(copy.schema["tomo.subd/1"].mode,src.schema["tomo.subd/1"].mode);assert.equal(copy.schema["tomo.subd/1"].creases.length,op.op==="box"?4:0);
+            for(const [axis,delta] of [["x",.37],["y",-.15],["z",.23]])assert(Math.abs(copy.placement.origin[axis]-src.placement.origin[axis]-delta)<1e-10);
+            exec({type:"undo"});assert.deepEqual(read("source_1"),source);exec({type:"redo"});assert.deepEqual(read("face-copy"),ghost);
+            const archive=cp();const r=revision;d+=":cold";call("stage_open",{archive});assert.equal(revision,r);assert.equal(cp(),archive);assert.deepEqual(read("face-copy"),ghost);assert.deepEqual(read("source_1"),source);
+            console.log(op.op,"genuine open editable SubD face copy",ghost.subdCage,copy.schema["tomo.subd/1"],"source immutable, native proposal cold/undo/redo");
+          }save(true);
+          NODE
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          set -o pipefail
+          test -d apps/desktop/dist
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm
+      - name: Upload exact built bundle and actual standard WASM receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-subd-face-copy-standard-d973aa18
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
