@@ -59,7 +59,15 @@ describe("exact whole-root command selection",()=>{
   it("invalidates minted whole-object proofs permanently on clipping, masking, revision/replacement and disposal",()=>{
     const v=makeView(),s=scene(v);s.command("SelAll");const a=s.picks.get().group!,body=a.bodies[0],curve=a.curves[0],point=a.points![0];
     s.display.clip([new THREE.Plane(new THREE.Vector3(1,0,0),0)]);expect(s.binding.ownsBody(body)).toBe(false);
-    const before=s.picks.get();s.command("SelAll");expect(s.picks.get()).toBe(before);
+    const before=s.picks.get();s.command("SelAll");expect(s.picks.get()).not.toBe(before);expect(s.targets()).toEqual(["body","line","point"]);
+    const clipped=s.picks.get().group!;
+    s.display.clip([new THREE.Plane(new THREE.Vector3(1,0,0),-.5)]);expect(s.binding.ownsBody(clipped.bodies[0])).toBe(false);
+    expect(s.binding.ownsCurve(clipped.curves[0])).toBe(false);expect(s.binding.ownsPoint(clipped.points![0])).toBe(false);
+    s.command("SelAll");expect(s.targets()).toEqual(["body","line","point"]);
+    const moving=s.picks.get().group!;
+    s.display.clip([new THREE.Plane(new THREE.Vector3(1,0,0),-.5),new THREE.Plane(new THREE.Vector3(0,1,0),-.7)]);
+    expect(s.binding.ownsBody(moving.bodies[0])).toBe(false);expect(s.binding.ownsCurve(moving.curves[0])).toBe(false);
+    s.command("SelAll");expect(s.targets()).toEqual(["point"]);
     s.display.clip([]);expect(s.binding.ownsBody(body)).toBe(false);expect(s.binding.ownsCurve(curve)).toBe(false);expect(s.binding.ownsPoint(point)).toBe(false);
     s.command("SelAll");const second=s.picks.get().group!.bodies[0];
     const restore=s.display.maskV2(v,"body")!;restore.hide();expect(s.binding.ownsBody(second)).toBe(false);restore.restore();expect(s.binding.ownsBody(second)).toBe(false);

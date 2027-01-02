@@ -1,3 +1,4 @@
+import {ownsExactOrganizationOccurrencesV2} from "./exactInteractionSelectionV2";
 import {queryQuantity} from "./exactQuantitiesV2";
 import {captureExactLayerCreationV2,type ExactLayerCreationV2} from "./exactLayerCreationV2";
 import {useCallback, useRef, useEffect} from "react";
@@ -333,7 +334,11 @@ export function useExactPointToolsV2(ports: Ports) {
     startPencil:instance=>exactLine.start(undefined,true,[],instance),
     view:()=>ports.documentStore.getKernelReadProjectionV2(),owner:()=>ports.exactV2.active()?.controller,
     session:()=>ports.documentStore.session,
-    selection:()=>resolveExactBatchSelectionV2(ports.exactPicks.get(),ports.viewV2)?.targets.map(t=>t.id),
+    selection:()=>{
+      const snapshot=ports.exactPicks.get();
+      if(!ownsExactOrganizationOccurrencesV2(snapshot,ports.isClippingActive?.()??!ports.isPerspective()))return;
+      return resolveExactBatchSelectionV2(snapshot,ports.viewV2)?.targets.map(t=>t.id);
+    },
     hasSubSelection:()=>{const s=ports.exactPicks.get();return s.body?.intent==="subObject"||!!s.subObjects?.length;},
     sessionState:ports.readSession,present:ports.setSession,clear:ports.exactPicks.clear,
     report:ports.log,readLayer:ports.readLayer,layerExists:ports.layerExists,readPlane:ports.readPlane,
