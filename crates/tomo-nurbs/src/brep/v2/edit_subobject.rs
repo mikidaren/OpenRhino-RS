@@ -997,6 +997,21 @@ fn rebuild_planar_vertices(
     tolerance: f64,
     op: &'static str,
 ) -> R<EditedBody> {
+    // A native SubD body carries the authoritative shared control cage.
+    // Its bilinear charts are not independently editable planar B-Rep faces.
+    // Rebuild the cage once from the selected control positions, retaining all
+    // native incidence IDs, crease weights and smooth/flat mode.
+    if let super::BrepSchemaV2::SubD(meta) = &original.schema {
+        let mut cage = super::native_subd::to_cage(original)?;
+        for (i, vertex) in original.vertices.iter().enumerate() {
+            if let Some(&position) = moved_vertices.get(&vertex.id) {
+                cage.vertices[i] = position;
+            }
+        }
+        let body = super::native_subd::rebuild_same_topology(original, &cage, meta.mode)?;
+        return Ok(EditedBody { evolution: same_ids(original), body });
+    }
+
     let mut body = original.clone();
     let initial_verts: BTreeMap<_, _> = body
         .vertices
@@ -1603,18 +1618,20 @@ pub fn transform_face(
         .iter()
         .find(|f| &f.id == face_id)
         .ok_or_else(|| invalid(OP, "face not found on body"))?;
-    let _plane = plane_of(face, OP)?;
-    if let BatchTransformV2::Move { world_displacement } = transform {
-        let local_n = edit::normal(face, OP)?;
-        let world_normal = body.placement.world_vector(local_n)?;
-        let len = dot(*world_displacement, *world_displacement).sqrt();
-        let proj = dot(*world_displacement, world_normal);
-        // The length difference is quadratic in the angle and can hide
-        // a real lateral move. Only the actual lateral residual may vanish.
-        let tangent = *world_displacement - world_normal * proj;
-        if len > tolerance && tangent.length() <= tolerance {
-            if let Ok(done) = edit::push_pull_face(body, face_id, proj, tolerance) {
-                return Ok(done);
+    if !super::native_subd::candidate(body) {
+        let _plane = plane_of(face, OP)?;
+        if let BatchTransformV2::Move { world_displacement } = transform {
+            let local_n = edit::normal(face, OP)?;
+            let world_normal = body.placement.world_vector(local_n)?;
+            let len = dot(*world_displacement, *world_displacement).sqrt();
+            let proj = dot(*world_displacement, world_normal);
+            // The length difference is quadratic in the angle and can hide
+            // a real lateral move. Only the actual lateral residual may vanish.
+            let tangent = *world_displacement - world_normal * proj;
+            if len > tolerance && tangent.length() <= tolerance {
+                if let Ok(done) = edit::push_pull_face(body, face_id, proj, tolerance) {
+                    return Ok(done);
+                }
             }
         }
     }
@@ -1696,7 +1713,9 @@ pub fn transform_subobjects(
                     .iter()
                     .find(|f| &f.id == face)
                     .ok_or_else(|| invalid(OP, "face not found on body"))?;
-                let _plane = plane_of(f, OP)?;
+                if !super::native_subd::candidate(body) {
+                    let _plane = plane_of(f, OP)?;
+                }
                 vids.extend(face_vertices(body, f)?);
             }
         }
