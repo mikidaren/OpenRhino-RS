@@ -309,7 +309,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "List Collect Geometry",
             List,
             true,
-            "Pure node collecting list_a plus every wired non-empty geometry in g0..g7, in order. When merge is true it also outputs one merged geometry preserving the first non-default color and first non-empty name.",
+            "Collect list_a then wired g0..g7 in order. The List port preserves each exact native B-Rep in the native workbench; the legacy Geometry port optionally merges display geometry when merge is true.",
             vec![
                 input("list_a", GeometryList, empty_geometry_list()),
                 input("g0", Geometry, empty_geometry()),

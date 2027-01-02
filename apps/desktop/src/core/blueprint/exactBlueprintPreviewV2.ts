@@ -69,6 +69,10 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
       // are visible, request it once. Only a native evaluated merge=true
       // group receipt may later authorize the geometry port as an alias.
       if(node.kind==="list.array_2d"&&port==="geometry"&&ports.includes("list")&&isTerminal(key(node.id,"list")))continue;
+      // Collect Geometry's ordered List is the native output. Its legacy
+      // merged display Geometry is not a second authored native body.
+      if(node.kind==="list.collect_geometry"&&port==="geometry"&&ports.includes("list")&&
+        !exposed.has(key(node.id,"geometry")))continue;
       const address=key(node.id,port);
       // An explicit topology selection remains inspectable when its current
       // native reference output also drives a downstream solid feature.

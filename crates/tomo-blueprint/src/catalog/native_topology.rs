@@ -9,6 +9,12 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
     let geometry = || input("geometry", Geometry, empty_geometry());
     let result = || vec![output("geometry", Geometry, empty_geometry())];
     vec![
+        spec("solid.boolean_many", "Boolean Many (Native)", Solid, true,
+            "Atomic native Boolean across an ordered list of 2–16 closed B-Reps. Difference subtracts every later member from the first; intersection uses every member. Disconnected union results remain separate. Preview is read-only; Bake publishes all results.",
+            vec![geometry(), input("operation", String, s("union"))], result()),
+        spec("solid.boolean_sets", "Boolean Sets (Native)", Solid, true,
+            "Atomic native Boolean between target A and tool B sets (one or more closed B-Reps each, up to 16 total). Split returns every partition, not cutters. Difference and intersection keep genuine results only. Preview is read-only; Bake publishes all results.",
+            vec![input("a", Geometry, empty_geometry()), input("b", Geometry, empty_geometry()), input("operation", String, s("difference"))], result()),
         spec("brep.deconstruct_topology", "Deconstruct B-Rep Topology", Solid, true,
             "Read current native edges, faces and vertices for each source member. References carry their graph source, member index and actual topology ID; they are not display indices or bakeable geometry.",
             vec![geometry()],

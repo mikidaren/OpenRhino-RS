@@ -35,7 +35,7 @@ const bodyGeometryKinds=new Set([
   "solid.tcone","solid.pyramid","solid.truncated_pyramid","solid.paraboloid","solid.beam",
   "solid.extrude","solid.pipe","solid.sweep_rect","solid.loft_sections","solid.loft_tower","solid.plane",
   "solid.cap_holes","solid.boolean_union","solid.boolean_difference","solid.boolean_intersection","solid.boolean_split",
-  "solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact",
+  "solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact","solid.boolean_many","solid.boolean_sets",
   "transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror",
   "transform.linear_array","transform.rectangular_array","transform.polar_array","list.array_2d",
   "list.beams_between","brep.extract_faces"
@@ -54,7 +54,19 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
   // Native grouped BRep output can feed the native BRep output component;
   // it is not a loose list coercion into arbitrary Geometry or a second panel.
   if(input.nodeKind==="output.nurbs_brep"&&nativeBrepSink(input)&&source.pinType==="BrepList"&&diagrid(source))return true;
+  const booleanInput=input.nodeKind==="solid.boolean_many"&&input.pinId==="geometry"||
+    input.nodeKind==="solid.boolean_sets"&&["a","b"].includes(input.pinId);
+  const collectorInput=input.nodeKind==="list.collect_geometry"&&["list_a","g0","g1","g2","g3","g4","g5","g6","g7"].includes(input.pinId);
+  if(booleanInput||collectorInput){
+    if(source.pinType==="GeometryList"&&source.pinId==="list"&&["list.array_2d","list.collect_geometry"].includes(source.nodeKind??""))return true;
+    if(source.pinType==="Geometry"&&input.pinType==="GeometryList")return true;
+    if(source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
+    if(source.pinType==="BrepList"&&diagrid(source))return true;
+  }
   const matchedBodyInput=input.pinType==="Geometry"&&input.pinId==="geometry"&&matchedNativeBodyKinds.has(input.nodeKind??"");
+  if(source.nodeKind==="list.collect_geometry"&&source.pinType==="GeometryList"&&source.pinId==="list"&&
+    (matchedBodyInput||input.nodeKind==="output.viewport"&&input.pinId==="geometry"||
+      input.nodeKind==="output.nurbs_brep"&&nativeBrepSink(input)))return true;
   // Only the same two authored Diagrid native lists may use these matched
   // Geometry sockets. A raw curve, mesh or unknown BrepList is not coerced.
   if(matchedBodyInput&&source.pinType==="BrepList"&&diagrid(source))return true;
