@@ -139,7 +139,7 @@ fn thicken_conical(source:&BrepBodyV2,id:BodyId,thickness:f64,orientation:f64,p:
     let z0=(p-origin).dot(axis);let z1=(q-origin).dot(axis);
     let r0=(p-origin-axis*z0).length();
     if r0<=TOL{return Err(invalid("source reaches its axis"));}
-    let x=(p-origin-axis*z0)/r0;let y=axis.cross(x);
+    let x=(p-origin-axis*z0)*(1./r0);let y=axis.cross(x);
     let radial=q-origin-axis*z1;let r1=radial.dot(x);
     if (radial-x*r1).length()>TOL || r1<=TOL{return Err(unsupported("straight meridian must stay in one axial plane and off axis"));}
     let a=Vec3::new(r0,0.,z0);let b=Vec3::new(r1,0.,z1);let d=b-a;
