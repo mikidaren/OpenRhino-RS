@@ -193,6 +193,8 @@ mod session_direct_edit_j3_tests;
 
 const GEOMETRY_TOLERANCE: f64 = 1e-9;
 const MAX_IMPORT_BATCH_BODIES: usize = 32_768;
+/// Shared desktop, Web and native file history capacity.
+pub const MAX_NATIVE_PROJECT_HISTORY_BYTES: usize = 192 * 1024 * 1024;
 // Transport often crosses a JavaScript host. Never emit a ticket/counter
 // numeric value that this host could round to a different capability.
 const MAX_WIRE_COUNTER: u64 = (1 << 53) - 1;
@@ -676,13 +678,18 @@ impl KernelSessionV2 {
         &mut self, expected_revision: u64, command: KernelCommandV2,
     ) -> Result<KernelReplyV2> {
         self.check_revision(expected_revision)?;
-        if !matches!(&command, KernelCommandV2::CopyBatch { .. }) {
+        if !Self::supports_root_copy_summary(&command) {
             return Err(BrepV2Error::InvalidParameter {
                 field: "copy receipt",
-                reason: "summary receipt requires CopyBatch".into(),
+                reason: "summary receipt requires CopyBatch or a staged translation array".into(),
             }.into());
         }
         self.execute_with_lineage(command, false)
+    }
+
+    pub fn supports_root_copy_summary(command:&KernelCommandV2)->bool {
+        matches!(command,KernelCommandV2::CopyBatch { .. } |
+            KernelCommandV2::ArrayBatch { pattern:session_batch_types::BatchArrayPatternV2::Translations { .. }, .. })
     }
 
     /// Last native edit, reconstructed on demand from exactly the same
@@ -731,13 +738,20 @@ impl KernelSessionV2 {
             KernelCommandV2::Distance { start, end } => KernelOutputV2::Distance {
                 metres: distance(start, end)?,
             },
-            edit => match self.prepare(edit)? {
-                Some(edit) => {
-                    self.check_document_geometry_edit(&edit)?;
-                    let revision = advance(self.revision)?;
-                    self.commit_with_lineage(edit, revision, include_lineage)
+            edit => {
+                let checked_copy = Self::supports_root_copy_summary(&edit);
+                match self.prepare(edit)? {
+                    Some(edit) => {
+                        self.check_document_geometry_edit(&edit)?;
+                        let revision = advance(self.revision)?;
+                        if checked_copy {
+                            self.commit_copy_with_checkpoint_budget(edit, revision, include_lineage, MAX_NATIVE_PROJECT_HISTORY_BYTES)?
+                        } else {
+                            self.commit_with_lineage(edit, revision, include_lineage)
+                        }
+                    }
+                    None => KernelOutputV2::Unchanged,
                 }
-                None => KernelOutputV2::Unchanged,
             },
         };
         Ok(KernelReplyV2 {

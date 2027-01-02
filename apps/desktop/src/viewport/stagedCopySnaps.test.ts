@@ -2,7 +2,7 @@ import {expect,it} from "vitest";
 import {OrthographicCamera,Vector3} from "three";
 import {DEFAULT_AIDS} from "../app/constants";
 import {startInteractiveSession,applyInteractivePoint} from "../rhino/interactive";
-import {stagedCopySnaps} from "./stagedCopySnaps";
+import {stagedCopySnaps,stagedCopySnapQuery} from "./stagedCopySnaps";
 import {queryViewportOsnap} from "./viewportOsnapQuery";
 import type {KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 const xyz={x:0,y:0,z:0},pose={origin:xyz,x_axis:{...xyz,x:1},y_axis:{...xyz,y:1},normal:{...xyz,z:1}};
@@ -81,4 +81,30 @@ it("retains mixed batches' actual translated point/segment identities when addin
   expect(undo.points.every((p,i)=>p===first.points[i])).toBe(true);
   expect(undo.segments.every((p,i)=>p===first.segments[i])).toBe(true);
   expect(undo.points.some(p=>p.point[1]>=700)).toBe(false);
+});
+
+it("streams >200k potential native snap rows through one source index and only the actual translated viewport aperture",()=>{
+  const curves=Array.from({length:1000},(_,i)=>({...curve,entityId:"line-"+i,placement:{...pose,origin:{x:i*4,y:0,z:0}}}));
+  const source={view,selection:{targets:curves.map(c=>({kind:"entity" as const,id:c.entityId})),bodies:[],curves}};
+  const targets=Array.from({length:40},(_,i)=>[0,(i+1)*100,0] as [number,number,number]);
+  const session={...startInteractiveSession("Copy",{},curves.map(c=>c.entityId)),exactCopySnapSource:source,
+    pickedPoints:[[0,0,0],...targets] as [number,number,number][]};
+  const camera=new OrthographicCamera(-5,5,5,-5,.01,100);camera.position.set(100,4000,15);camera.updateMatrixWorld();
+  const context={aids:{...DEFAULT_AIDS,osnap:true,osnapFilters:{...DEFAULT_AIDS.osnapFilters,point:false,vertex:false}},
+    layout:"single" as const,options:undefined,panes:new Map([["top" as const,{camera,target:new Vector3()}]]),
+    canvasWrapEl:{getBoundingClientRect:()=>({left:0,top:0,width:1000,height:1000})} as HTMLDivElement,candidates:[],segments:[],
+    commandName:"Copy",pickedPoints:session.pickedPoints,copySession:session};
+  const query=stagedCopySnapQuery(session)!;
+  expect(query.points).toBeUndefined();expect(query.segments).toBeUndefined();
+  expect(query).toBe(stagedCopySnapQuery(session));
+  let visited=0;query.visitPoints!(camera,{left:0,top:0,width:1000,height:1000},504,503,10,()=>visited++);
+  expect(visited).toBeLessThan(100);
+  const end=queryViewportOsnap(504,503,"top",context);
+  expect(end).toMatchObject({kind:"End",point:[100,4000,0]});
+  expect(queryViewportOsnap(604,503,"top",context)).toMatchObject({kind:"Mid",point:[101,4000,0]});
+  expect(queryViewportOsnap(550,503,"top",context)).toMatchObject({kind:"Near",point:[100.5,4000,0]});
+  expect(queryViewportOsnap(504,503,"top",{...context,copySession:{...session,pickedPoints:session.pickedPoints.slice(0,-1)}})).toBeNull();
+  const start=performance.now();
+  for(let i=0;i<100;i++)expect(queryViewportOsnap(504,503,"top",context)?.point).toEqual([100,4000,0]);
+  console.log("streaming 240k potential snap rows / 100 aperture picks ms",performance.now()-start,"point leaf visits",visited);
 });

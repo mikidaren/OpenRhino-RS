@@ -3,7 +3,7 @@ import {applyInteractivePoint,applyInteractiveTextInput,startInteractiveSession,
 import {explicitScaleRotate} from "../rhino/explicitScaleRotate";
 import type {InteractiveSessionState,InteractiveViewportPointSource,TriMeshData,Vec3} from "../types/blueprint";
 import {cplaneZAxis,type CPlanePt} from "../viewport/cplane";
-import {mintExactBatchDestinationsV2,mintExactCopyDestinationsV2,type ExactBatchSelectionV2,type ExactBatchTargetV2,type ExactBatchDestinationV2} from "./exactBatchTargetsV2";
+import {MAX_ROOT_BATCH_TARGETS_V2,mintExactCopyDestinationsV2,type ExactBatchSelectionV2,type ExactBatchTargetV2,type ExactBatchDestinationV2} from "./exactBatchTargetsV2";
 import {transformGhostCenter} from "./exactTransformGhostV2";
 import type {ExactMoveToolPortsV2} from "./exactMoveAppToolV2";
 import type {ExactAlignAppPortsV2} from "./exactAlignAppToolV2";
@@ -423,14 +423,11 @@ export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
     const host=ports(),action=outcome.transformAction;
     if(action?.kind==="copy"){
       const next=outcome.session;
-      const ghost=state.session.exactGhostMesh;
-      const points=(ghost?.positions.length??0)+(ghost?.edges.length??0);
-      const cap=Math.max(1,Math.min(128,Math.floor(200_000/Math.max(1,points))-1));
+      // Accepted placements consume native output IDs, not preview vertices.
+      // A single CopyBatch remains available even when no array fan-out fits.
+      const cap=state.targets?Math.max(1,Math.floor(MAX_ROOT_BATCH_TARGETS_V2/state.targets.targets.length)):1;
       if(!next||!action.translate?.every(Number.isFinite)){
         host.report("info","Copy: choose a finite destination.");return;
-      }
-      if(next.pickedPoints.length>cap+1){
-        host.report("info","Copy: preview capacity reached. Enter to confirm the staged positions.");return;
       }
       const target=next.pickedPoints[next.pickedPoints.length-1]!;
       if(state.session.pickedPoints.slice(1).some(p=>p.every((v,i)=>v===target[i]))){
@@ -438,6 +435,9 @@ export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
       }
       if(next.pickedPoints.length>2&&!state.targets){
         host.report("info","Copy: choose whole objects for multiple stations; Enter confirms this sub-object copy.");return;
+      }
+      if(next.pickedPoints.length>cap+1){
+        host.report("info","Copy: native output capacity reached. Enter to confirm the staged positions.");return;
       }
       state.session=next;
       host.setSession(next);
@@ -518,10 +518,10 @@ export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
         if(deltas.length===1)return commit(state,{kind:"move",world_displacement:xyz(deltas[0]!)},true);
         const run=legacyMultiCopy(state);
         const {revision,documentId}=state.current.frame;
-        if(run&&state.targets)return submit(state,()=>run({revision,documentId},state.targets!.bodies[0]!.bodyId,deltas));
+        if(run&&state.targets&&deltas.length<=512)return submit(state,()=>run({revision,documentId},state.targets!.bodies[0]!.bodyId,deltas));
         const selected=state.targets;
         if(!selected)return;
-        const outputs=mintExactBatchDestinationsV2(selected,state.current.binding.view,deltas.length);
+        const outputs=mintExactCopyDestinationsV2(selected,state.current.binding.view,deltas.length);
         if(outputs.length!==deltas.length*selected.targets.length){host.report("info","Copy: destination capacity exceeded; stage fewer stations.");return;}
         return submit(state,()=>host.execute({revision,documentId},{type:"array_batch",targets:selected.targets,
           pattern:{kind:"translations",world_displacements:deltas.map(xyz)},outputs}));

@@ -2,7 +2,7 @@
 //! Stations exclude the source and do not reserve entity or document IDs.
 use super::*;
 use super::super::projection::Dyadic;
-use super::session_batch_types::{BatchArrayPatternV2, BatchTargetV2, BatchTransformV2, MAX_BATCH_OUTPUTS};
+use super::session_batch_types::{BatchArrayPatternV2, BatchTargetV2, BatchTransformV2, MAX_BATCH_OUTPUTS, MAX_ROOT_COPY_OUTPUTS};
 use super::session_document::DocumentInstanceV2;
 
 fn refuse(reason: &str) -> KernelSessionErrorV2 {
@@ -96,8 +96,8 @@ fn polar_angles(pivot: Vec3, axis: Vec3, step: f64, copies: u32) -> Result<Vec<B
 /// Preserve user ordering and exclude the source and repeated positions.
 /// No geometric tolerance or overlap test is appropriate for a copy.
 fn translations(steps: &[Vec3]) -> Result<Vec<BatchTransformV2>> {
-    if !(1..=MAX_BATCH_OUTPUTS).contains(&steps.len()) {
-        return Err(refuse("translation station count outside budget"));
+    if !(1..=MAX_ROOT_COPY_OUTPUTS).contains(&steps.len()) {
+        return Err(refuse("translation station count outside root output capacity"));
     }
     let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(steps.len());

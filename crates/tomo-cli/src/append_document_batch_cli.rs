@@ -1,6 +1,7 @@
 //! Atomic file-oriented native append series. Each source is staged and committed
 //! to a private in-memory target. Only the final, strict cold-checked compact
 //! archive is published; every successful source remains a separate Undo edit.
+use crate::checkpoint_carrier::CheckpointCarrier;
 use super::{
     ToolArgs,
     append_document_cli::{digest, pinned},
@@ -129,7 +130,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             "append manifest requires schema {MANIFEST_SCHEMA} and at least one source"
         ));
     }
-    let (mut target, target_sha, _, _) =
+    let (mut target, target_sha, _, target_carrier) =
         pinned(a.path, a.required("--expect-target-sha256")?, "target")?;
     if expected != target.revision() {
         return Err(format!(
@@ -151,9 +152,11 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     // Encode exactly once. The strict importer replays and validates the
     // retained history. Compare its complete live graph, IFC bindings, and
     // native entities with the session that actually executed the appends.
-    let archive = target
-        .export_checkpoint_json_compact()
-        .map_err(|error| error.to_string())?;
+    let encoder = match target_carrier {
+        CheckpointCarrier::Derived => CheckpointCarrier::Derived,
+        _ => CheckpointCarrier::Compact,
+    };
+    let archive = encoder.export(&target)?;
     if archive.len() > MAX_NATIVE_CHECKPOINT_BYTES {
         return Err("native append checkpoint byte budget exceeded".into());
     }

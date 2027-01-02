@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use tomo_nurbs::brep::v2::command::{EntityIdV2, KernelCommandV2, KernelOutputV2, KernelReplyV2};
 
 use tomo_nurbs::brep::v2::{
-    session::session_batch_types::BatchTargetV2,
+    session::session_batch_types::{BatchTargetV2, MAX_ROOT_COPY_OUTPUTS},
     session_document::{DocumentEditV2, DocumentIdV2, LayerEditV2},
 };
 
@@ -15,6 +15,11 @@ const MAX_STEPS: usize = 64;
 const MAX_ID_BYTES: usize = 512 * 1024;
 // A fixed estimate (not size_of) keeps eviction identical across native and wasm32.
 const ID_OVERHEAD: usize = 32;
+// Ordinary history remains at 512 KiB. A single newest committed edit can
+// contain the native root-batch envelope of UUIDs (and longer legacy IDs)
+// without forcing a full display read. Bound actual metadata bytes, not the
+// count of roots; earlier steps never displace this immediately useful delta.
+const MAX_LATEST_ID_BYTES: usize = MAX_ROOT_COPY_OUTPUTS * (ID_OVERHEAD + 96);
 
 #[derive(Default)]
 pub(crate) struct ReadDeltaJournal {
@@ -131,11 +136,12 @@ impl ReadDeltaJournal {
             .chain(&change.removed)
             .map(|id| ID_OVERHEAD + id.0.len())
             .fold(graph_bytes, usize::saturating_add);
-        if id_bytes > MAX_ID_BYTES {
+        if id_bytes > MAX_LATEST_ID_BYTES {
             *self = Self::default();
             return;
         }
-        while self.steps.len() >= MAX_STEPS || self.id_bytes + id_bytes > MAX_ID_BYTES {
+        let retained_budget = MAX_ID_BYTES.max(id_bytes);
+        while self.steps.len() >= MAX_STEPS || self.id_bytes + id_bytes > retained_budget {
             self.id_bytes -= self
                 .steps
                 .pop_front()
