@@ -52,7 +52,7 @@ pub(super) fn thicken_finite_cylinder(
         Surface3D::Cylinder{frame,radius}=>(
             tomo_geom::Plane{origin:frame.origin+frame.normal*face.domain.v.min,..*frame},
             *radius,face.domain.u.min,face.domain.u.max,face.domain.v.max-face.domain.v.min,orientation),
-        Surface3D::RevolvedSurface{profile:Curve3D::NurbsCurve{curve},axis_direction,..}=>{
+        Surface3D::RevolvedSurface{profile:Curve3D::NurbsCurve{curve},axis_direction,axis_origin}=>{
             // Two control points and degree one are a native exact straight
             // meridian certificate, regardless of positive weights. No sampled
             // cylinder fitting, no degree2+ or arbitrary offset claim.
@@ -75,7 +75,7 @@ pub(super) fn thicken_finite_cylinder(
             // same stored radius and direction, and matching start/end angles.
             let roundoff=128.*f64::EPSILON*delta.length().max(1.);
             if delta.cross(axis).length()>roundoff {
-                return Err(unsupported("revolution meridian is not parallel to its axis"));
+                return thicken_conical(source,id,thickness,orientation,p.pos,q.pos,*axis_origin,axis,face.domain.v);
             }
             let rims=source.edges.iter().filter_map(|e| match &e.curve {
                 Curve3D::Arc{frame,radius,angles}=>Some((*frame,*radius,angles.min,angles.max)),_=>None
@@ -127,6 +127,31 @@ pub(super) fn thicken_finite_cylinder(
     body.placement=source.placement;
     validate(&body,TOL)?;
     Ok(body)
+}
+
+// Preserve the true normal distance of a straight meridian, not a
+// radial-only shift. The convex meridian section sweeps into exact native
+// surfaces, with shared arc masters and meridional caps.
+fn thicken_conical(source:&BrepBodyV2,id:BodyId,thickness:f64,orientation:f64,p: tomo_geom::Vec3,q:tomo_geom::Vec3,origin:tomo_geom::Vec3,axis:tomo_geom::Vec3,angles:tomo_nurbs::brep::v2::ParameterRange)->Result<BrepBodyV2,BrepV2Error>{
+    use tomo_geom::{Plane,Vec3};
+    use tomo_nurbs::brep::v2::RigidPlacement;
+    if angles.min!=0. {return Err(unsupported("conical sheet must start at its native meridian"));}
+    let z0=(p-origin).dot(axis);let z1=(q-origin).dot(axis);
+    let r0=(p-origin-axis*z0).length();
+    if r0<=TOL{return Err(invalid("source reaches its axis"));}
+    let x=(p-origin-axis*z0)/r0;let y=axis.cross(x);
+    let radial=q-origin-axis*z1;let r1=radial.dot(x);
+    if (radial-x*r1).length()>TOL || r1<=TOL{return Err(unsupported("straight meridian must stay in one axial plane and off axis"));}
+    let a=Vec3::new(r0,0.,z0);let b=Vec3::new(r1,0.,z1);let d=b-a;
+    let n=Vec3::new(-d.z,0.,d.x).normalize();
+    let offset=n*(-thickness*orientation);
+    let c=b+offset;let e=a+offset;
+    let cross=d.x*offset.z-d.z*offset.x;
+    let section=if cross>0.{[a,b,c,e]}else{[b,a,e,c]};
+    let old=source.placement;
+    let placement=RigidPlacement::try_from(Plane{origin:old.world_point(origin)?,x_axis:old.world_vector(x)?,y_axis:old.world_vector(y)?,normal:old.world_vector(axis)?})?;
+    let body=tomo_nurbs::brep::v2::revolved_sector_solid::create(id,placement,section,angles.max,TOL)?;
+    validate(&body,TOL)?;Ok(body)
 }
 
 #[cfg(test)]

@@ -160,3 +160,23 @@ fn axial_revolve_to_signed_offset_shell_preview_bake_and_cold_history() {
         persist(&g, "solid", "geometry");
     }
 }
+
+#[test]
+fn sloped_revolution_signed_true_normal_thickness_preview_bake_cold() {
+    use tomo_nurbs::brep::v2::tessellate::tessellate;
+    for (t,expected) in [(0.2,4.376316940000551),(-0.2,4.56481249921594)] {
+        let g=graph(vec![
+            n("meridian","curve.line",&[("start",PinValue::Vec3(Vec3::new(5.,0.,3.))),("end",PinValue::Vec3(Vec3::new(4.,0.,0.)))]),
+            n("sheet","nurbs.revolve",&[("angle_deg",f(90.))]),
+            n("solid","nurbs.offset_shell",&[("thickness",f(t))])],
+            &[("meridian","curve","sheet","curve"),("sheet","geometry","solid","brep")]);
+        let sheet=eval(&g,"sheet","geometry");let solid=eval(&g,"solid","geometry");
+        assert_eq!(solid.shells[0].kind,ShellKind::Outer);
+        assert_eq!((solid.faces.len(),solid.vertices.len(),solid.edges.len()),(6,8,12));
+        assert_eq!(solid.faces.iter().filter(|f|matches!(f.surface,Surface3D::RevolvedSurface{..})).count(),4);
+        assert!((measure(&solid).unwrap().volume-expected).abs()<1e-8);
+        for b in [&sheet,&solid]{let d=tessellate(b,0.002).unwrap();assert!(!d.mesh.indices.is_empty());assert_eq!(d.mesh.indices.len(),d.triangle_face_ids.len()*3);}
+        assert_eq!(eval(&g,"sheet","geometry"),sheet);
+        persist(&g,"sheet","geometry");persist(&g,"solid","geometry");
+    }
+}

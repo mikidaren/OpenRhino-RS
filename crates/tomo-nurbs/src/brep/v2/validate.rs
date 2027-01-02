@@ -651,6 +651,11 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         topo_invariants(b, &links)?;
         return super::surface_trim::verify(b, t);
     }
+    if super::revolved_sector_solid::candidate(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::revolved_sector_solid::certificate(b, t).map(|_| ());
+    }
     if super::extra_primitives::candidate(b) {
         return super::extra_primitives::certificate(b);
     }

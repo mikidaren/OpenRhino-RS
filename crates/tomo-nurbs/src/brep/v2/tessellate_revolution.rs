@@ -134,12 +134,11 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
         ));
     };
     let closed_grid = quadrants == 4;
-    // A degree-one two-control meridian at a fixed radius is exactly
-    // an axial line (positive weights only reparameterize that line).
-    // Its two endpoint rows therefore cover the full cylindrical patch.
+    // A degree-one two-control meridian is exactly a line
+    // (positive weights only reparameterize that line). Its two endpoint
+    // rows cover the full analytic cylindrical or conical patch.
     let axial = curve.degree == 1
         && p.len() == 2
-        && p[0].pos.x == p[1].pos.x
         && p[0].pos.z != p[1].pos.z;
     let quadratic = curve.degree == 2
         && p.len() == 3
@@ -152,15 +151,16 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
     {
         return Err(unsupported(
             "tessellate",
-            "expected a straight axial or rising off-axis quadratic revolution",
+            "expected a straight off-axis or rising off-axis quadratic revolution",
         ));
     }
     let i = Iv::exact;
     let mut radius: f64 = 0.;
     let rows = if axial {
         let r = i(p[0].pos.x).minus(i(axis_origin.x));
-        radius = r.hi;
-        vec![[r, i(p[0].pos.z)], [r, i(p[1].pos.z)]]
+        let tip = i(p[1].pos.x).minus(i(axis_origin.x));
+        radius = r.hi.max(tip.hi);
+        vec![[r, i(p[0].pos.z)], [tip, i(p[1].pos.z)]]
     } else {
         let max_w = p.iter().map(|q| q.weight).fold(0., f64::max);
         let mut nodes = [[i(0.); 4]; 3];
