@@ -114,7 +114,7 @@ describe("public Blueprint parameter surface",()=>{
     expect(rows.find(r=>r.id==="height")?.formula).toBe("thickness + outside + leave");
     const cloneNode=rows.find(r=>r.id===h)!.target.nodeId;
     expect(result.wires[1].from_node).toBe(cloneNode);
-    expect(result.wires[1].to_node).toBe(draft.copiedIds.at(-1));
+    expect(result.wires[1].to_node).toBe(draft.copiedIds[draft.copiedIds.length-1]);
   });
   it("round-trips valid and future/invalid metadata without altering old graphs",()=>{
     const base=graph([node("x","input.float_literal",{value:fv(12)})]);
