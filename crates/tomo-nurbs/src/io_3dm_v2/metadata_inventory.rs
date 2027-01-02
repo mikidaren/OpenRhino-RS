@@ -415,9 +415,6 @@ pub(super) fn read_profile(
         "80" => 80,
         _ => return Err(unsupported("native archive version")),
     };
-    if strings.is_some() && !matches!(version, 70 | 80) {
-        return Err(unsupported("standard user string archive version"));
-    }
     p.expect(1)?;
     let mut unit: Option<Native3dmUnitSettings> = None;
     let mut layers = Vec::new();

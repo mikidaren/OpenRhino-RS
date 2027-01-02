@@ -1,4 +1,4 @@
-//! Diagnostic-only decoder for the V7/V8 canonical OpenNURBS UserStringList.
+//! Diagnostic-only decoder for the V5–V8 framed standard OpenNURBS UserStringList.
 //! General lists remain diagnostic-only. Strict IO admits solely the specifically
 //! validated TOMO authored identity metadata, never arbitrary user strings.
 use super::*;
@@ -111,7 +111,7 @@ pub(super) fn attributes_chunk(c: Chunk<'_>) -> R<Chunk<'_>> {
 }
 
 fn decode(ud: Chunk<'_>, version: u32) -> R<Vec<(String, String)>> {
-    if ud.tag != USER_DATA || !matches!(version, 70 | 80) {
+    if ud.tag != USER_DATA || !matches!(version, 50 | 60 | 70 | 80) {
         return Err(unsupported("standard user string archive profile"));
     }
     let mut r = Read(ud.data);
@@ -182,6 +182,9 @@ fn decode(ud: Chunk<'_>, version: u32) -> R<Vec<(String, String)>> {
 /// Decode precisely one bounded ObjectAttributes list. No unknown keys, owner
 /// classes or user data are silently dropped by the strict native path.
 pub(super) fn identity_value(c:Chunk<'_>,version:u32)->R<(String,String)>{
+    // Keep the strict modern authored-identity admission boundary independent
+    // from the broader diagnostic standard-text reader.
+    if !matches!(version,70|80){return Err(unsupported("standard user string archive profile"))}
     if c.tag!=ATTR_DATA || c.value > MAX_LIST_BYTES{return Err(unsupported("unexpected identity list envelope"))}
     let ud=attributes_chunk(c)?;
     let entries=decode(ud,version)?;
@@ -253,6 +256,70 @@ pub(super) fn read_standard_strings_and_layers(
 mod tests {
     use super::*;
 
+    // Synthetic files authored and independently reopened with McNeel
+    // rhino3dm 8.17.0 (OpenNURBS), not reconstructed by this reader.
+    // Each version pair comes from the same in-memory source document:
+    // a line with its explicit [0,1] domain, one point and one named layer.
+    #[test]
+    fn v5_v6_diagnostic_text_and_reviewed_reference_match_v7_v8() {
+        let versions: [(u32, &[u8], &[u8]);4]=[
+            (50,include_bytes!("v56_fixtures/reference-v5.3dm"),include_bytes!("v56_fixtures/strings-v5.3dm")),
+            (60,include_bytes!("v56_fixtures/reference-v6.3dm"),include_bytes!("v56_fixtures/strings-v6.3dm")),
+            (70,include_bytes!("v56_fixtures/reference-v7.3dm"),include_bytes!("v56_fixtures/strings-v7.3dm")),
+            (80,include_bytes!("v56_fixtures/reference-v8.3dm"),include_bytes!("v56_fixtures/strings-v8.3dm")),
+        ];
+        let mut expected_entities=None;
+        let mut expected_layer=None;
+        let mut expected_owners=None;
+        for (version,reference,strings) in versions {
+            let metadata=read_native_3dm_metadata(reference).unwrap();
+            let coverage=inspect_native_3dm_table_coverage(reference).unwrap();
+            assert_eq!(metadata.archive_version,version);assert_eq!(coverage.archive_version,version);
+            assert!(coverage.inspection_only);
+            let mut session=KernelSessionV2::new("independent-v56-reference").unwrap();
+            let (native,_,reference_coverage)=import_native_3dm_reference_at(reference,&mut session,0).unwrap();
+            assert_eq!(reference_coverage.archive_version,version);
+            assert_eq!(native.objects.len(),2);
+            assert_eq!(native.layers.len(),1);
+            assert!(!native.omitted_tables.is_empty());
+            assert_eq!(native.layers[0].name,"Independent archive layer");
+            let layer_id=native.layers[0].id;
+            let entities=session.entities().map(|(_,e)|e.clone()).collect::<Vec<_>>();
+            assert_eq!(entities.len(),2);
+            if let Some(expected)=&expected_entities {assert_eq!(&entities,expected);} else {expected_entities=Some(entities);}
+            if let Some(expected)=expected_layer {assert_eq!(layer_id,expected);} else {expected_layer=Some(layer_id);}
+            let report=read_native_3dm_standard_user_strings(strings).unwrap();
+            assert_eq!(report.archive_version,version);assert!(report.inspection_only);assert_eq!(report.lists.len(),3);
+            let mut owners=Vec::new();
+            for row in &report.lists{
+                let expected=match row.owner{
+                    Native3dmUserStringOwner::Layer=>("layer-key","layer-value"),
+                    Native3dmUserStringOwner::Geometry=>("geometry-key","geometry-value"),
+                    Native3dmUserStringOwner::ObjectAttributes=>("attr-key","attribute-value"),
+                };
+                assert_eq!(row.local_entries(),&[(expected.0.to_string(),expected.1.to_string())]);
+                owners.push((format!("{:?}",row.owner),row.owner_id));
+            }
+            owners.sort();
+            if let Some(expected)=&expected_owners{assert_eq!(&owners,expected);}else{expected_owners=Some(owners);}
+            let local=open_native_3dm_local_reference(strings.to_vec()).unwrap();
+            assert_eq!(local.archive_version(),version);
+            assert_eq!(local.standard_text_owner_counts().count(),3);
+            assert_eq!(local.into_original_archive(),strings);
+        }
+    }
+    #[test]
+    fn old_reference_profile_rejects_bad_version_and_truncation() {
+        for source in [include_bytes!("v56_fixtures/strings-v5.3dm").as_slice(),include_bytes!("v56_fixtures/strings-v6.3dm").as_slice()] {
+            let mut bad=source.to_vec();bad[30..32].copy_from_slice(b"40");
+            assert!(inspect_native_3dm_table_coverage(&bad).is_err());
+            assert!(read_native_3dm_standard_user_strings(&bad).is_err());
+            assert!(open_native_3dm_local_reference(bad).is_err());
+            let truncated=&source[..source.len()-1];
+            assert!(inspect_native_3dm_table_coverage(truncated).is_err());
+            assert!(read_native_3dm_standard_user_strings(truncated).is_err());
+        }
+    }
     fn chunk(tag: u32, body: &[u8], crc_fields: &[u8]) -> Vec<u8> {
         let use_crc = tag & 0x8000 != 0;
         let mut out = tag.to_le_bytes().to_vec();
