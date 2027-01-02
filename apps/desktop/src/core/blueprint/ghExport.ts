@@ -12,6 +12,7 @@ import { readStockGraphMapperArchive, stockGraphMapperXml } from "./ghStockGraph
 import { readStockArcArchive, stockArcArchiveXml, stockArcMissingInputs } from "./ghStockArcArchive";
 import { readStockPanelArchive, stockPanelXml } from "./ghStockPanelArchive";
 import { GH_CIRCLE_PLANE_GUID, STOCK_CIRCLE_EXPORT, projectStockCircles } from "./ghStockCircle";
+import { GH_CIRCLE_CNR_GUID, readStockCircleCnr, stockCircleCnrPortGuid, stockCircleCnrXml } from "./ghStockCircleCnrArchive";
 import { GH_ARC_GUID, STOCK_ARC_EXPORT, foldStockArcs } from "./ghStockArc";
 import { GH_REMAP_GUID, STOCK_REMAP_EXPORT, foldStockScalarRemaps } from "./ghStockScalarRemap";
 import { readStockStreamArchive, stockStreamXml } from "./ghStockStreamArchive";
@@ -245,7 +246,7 @@ export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nic
     "math.make_vec3": CONSTRUCT_POINT,
     "math.break_vec3": ghComponent("Deconstruct", "Decon"),
     "curve.line": { name: "Line", nickname: "Ln", guid: "4c4e56eb-2f04-43f9-95a3-cc46a14f495a" },
-    "curve.circle": { name: "Circle CNR", nickname: "Circle", guid: "d114323a-e6ee-4164-946b-e4ca0ce15efa" },
+    "curve.circle": { name: "Circle CNR", nickname: "Circle", guid: GH_CIRCLE_CNR_GUID },
     "curve.rectangle": ghComponent("Rectangle", "Rect"),
     "curve.polygon": ghComponent("Polygon", "Poly"),
     "curve.arc": ghComponent("Arc", "Arc"),
@@ -1079,6 +1080,20 @@ export function exportBlueprintToGhx(
     // Keep a single fallback output when this producer fans out to an authored list port.
     listSourceSockets.add(`${w.from_node}\0${w.from_pin}`);
   }
+  const circleCnrs = new Map(graph.nodes.flatMap(node => {
+    const archive = node.kind === "gh.unmapped" && readStockCircleCnr(node.params.gh_stock_circle_cnr_original);
+    return archive ? [[node.id, archive] as const] : [];
+  }));
+  const cnrInputs = new Map<string, Map<string, Wire[]>>();
+  const cnrSourceSockets = new Set<string>();
+  for (const wire of graph.wires) if (circleCnrs.has(wire.to_node)) {
+    const pins = cnrInputs.get(wire.to_node) ?? new Map<string, Wire[]>();
+    const rows = pins.get(wire.to_pin) ?? [];
+    rows.push(wire);
+    pins.set(wire.to_pin, rows);
+    cnrInputs.set(wire.to_node, pins);
+    cnrSourceSockets.add(`${wire.from_node}\0${wire.from_pin}`);
+  }
   const dispatches=new Map(graph.nodes.filter(n=>(n.kind==="gh.unmapped"||n.kind==="list.dispatch")&&n.params.gh_stock_dispatch_original)
     .map(n=>[n.id,readStockDispatchArchive(n.params.gh_stock_dispatch_original)]));
   const dispatchGuid=(id:string,pin:string,dir:"in"|"out")=>deterministicGuid(`stock-dispatch:${id}:${dir}:${pin}`);
@@ -1133,6 +1148,8 @@ export function exportBlueprintToGhx(
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
     const list = stockLists.get(wire.from_node);
     if (list) return stockListPortGuid(list, wire.from_node, "out", wire.from_pin, deterministicGuid);
+    const cnr = circleCnrs.get(wire.from_node);
+    if (cnr) return stockCircleCnrPortGuid(cnr, wire.from_node, "out", wire.from_pin, deterministicGuid);
     if(dispatches.get(wire.from_node))return dispatchGuid(wire.from_node,wire.from_pin,"out");
     if (constructPlanes.get(wire.from_node)) return constructPlaneGuid(wire.from_node,wire.from_pin,"out");
     if (areas.get(wire.from_node)) return areaGuid(wire.from_node,wire.from_pin,"out");
@@ -1170,6 +1187,7 @@ export function exportBlueprintToGhx(
       return deterministicGuid(`construct-plane-shared-existing-source:${opaqueSocket}`);
     if(dispatchSources.has(opaqueSocket))return deterministicGuid(`dispatch-shared-existing-source:${opaqueSocket}`);
     if (listSourceSockets.has(opaqueSocket)) return deterministicGuid(`stock-list-shared-existing-source:${opaqueSocket}`);
+    if (cnrSourceSockets.has(opaqueSocket)) return deterministicGuid(`stock-circle-cnr-shared-source:${opaqueSocket}`);
     return paramGuid(wire.id,"out");
   };
   const nodeChunks = graph.nodes.map((node, index) => {
@@ -1179,6 +1197,13 @@ export function exportBlueprintToGhx(
       return stockListArchiveXml(list, index, instance, node.position,
         (direction, pin) => stockListPortGuid(list, node.id, direction, pin, deterministicGuid),
         pin => (listInputs.get(node.id)?.get(pin) ?? []).map(sourceGuid));
+    }
+    const cnr = circleCnrs.get(node.id);
+    if (cnr) {
+      const instance = cnr.instance === node.id.toLowerCase() ? cnr.instance : deterministicGuid(`node:${node.id}`);
+      return stockCircleCnrXml(cnr, index, instance, node.position,
+        (dir, pin) => stockCircleCnrPortGuid(cnr, node.id, dir, pin, deterministicGuid),
+        pin => (cnrInputs.get(node.id)?.get(pin) ?? []).map(sourceGuid));
     }
     const dispatch=dispatches.get(node.id);
     if(dispatch){

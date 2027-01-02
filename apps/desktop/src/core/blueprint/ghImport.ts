@@ -12,6 +12,7 @@ import { GH_GRAPH_MAPPER_GUID } from "./ghStockGraphMapperArchive";
 import { STOCK_ARC_ARCHIVE_MARKER, STOCK_ARC_MISSING_MARKER, stockArcMissingInputs } from "./ghStockArcArchive";
 import { GH_PANEL_GUID } from "./ghStockPanelArchive";
 import { GH_CIRCLE_PLANE_GUID } from "./ghStockCircle";
+import { GH_CIRCLE_CNR_GUID, inspectStockCircleCnr, stockCircleCnrHasFixedXy, stockCircleCnrPin, type StockCircleCnrArchive } from "./ghStockCircleCnrArchive";
 import { GH_ARC_GUID, RAD_TO_ARC_DEG, lowerStockArcs } from "./ghStockArc";
 import { GH_REMAP_GUID, lowerStockScalarRemaps, REMAP_DOMAINS } from "./ghStockScalarRemap";
 import { isStockStreamGuid } from "./ghStockStreamArchive";
@@ -3254,6 +3255,7 @@ function buildGraphFromRoot(
     explicitNumericWires.set(obj, rows);
   }
   const stockLists = new Map<string, StockListArchive>();
+  const circleCnrs = new Map<string, StockCircleCnrArchive>();
   const dispatches = new Map<string,{archive:NonNullable<ReturnType<typeof inspectStockDispatch>>;expected:Map<string,number>}>();
   const constructPlanes = new Map<string,{expected:Map<string,number>; missing:ReadonlySet<string>}>();
   const areaArchives = new Map<string,{expected:number; missing:boolean}>();
@@ -3673,6 +3675,14 @@ function buildGraphFromRoot(
       ? ghLiteralInterval(paramScalarText(deconstructParam), /[ \t]*,[ \t]*/) : undefined;
     const stockArc = component===GH_ARC_GUID;
     const stockCircle = component===GH_CIRCLE_PLANE_GUID;
+    const circleCnr = component === GH_CIRCLE_CNR_GUID ? inspectStockCircleCnr(obj.element) : undefined;
+    const linkedCnrNormal = circleCnr && (incoming.get(obj) ?? []).some(w => {
+      const param = w.targetParam ?? paramOwner(w.targetGuid)?.param;
+      return (param ? ghIndexedParam(param) ?? pinListsFor(obj).inputs.indexOf(param) : w.targetIndex ?? 0) === 1;
+    });
+    const opaqueCnr = circleCnr && (linkedCnrNormal || !stockCircleCnrHasFixedXy(circleCnr) ||
+      !specByKind.has("curve.circle")) ? circleCnr : undefined;
+    if (circleCnr && !opaqueCnr) selected = {kind:"curve.circle",mapped:true};
     const planeCurve=stockArc||stockCircle;
     const slots = stockArc ? ["plane","radius","gh_arc_angle"] : ["plane","radius"];
     const planeCurvePort = (slot:string) => planeCurve ? pinListsFor(obj).inputs.find(p=>stockArcPort(p,undefined,"Input")===slot) : undefined;
@@ -3711,6 +3721,7 @@ function buildGraphFromRoot(
     const stockList = component === GH_SHORTEST_LIST_GUID || component === GH_REPEAT_DATA_GUID
       ? inspectStockListArchive(obj.element) : undefined;
     const refusal = stockList ? "The authored list component is preserved without native evaluation"
+      : opaqueCnr ? "Circle CNR preserves its authored Center, Normal and Radius without substituting an XY circle"
       : component === GH_DISPATCH_GUID ? "Dispatch preserves the authored list, Boolean pattern and both outputs"
       : component === GH_CONSTRUCT_PLANE_GUID ? "Construct Plane retains the authored Point and both axes without substituting a normal-only plane"
       : component === GH_AREA_GUID ? "Stock Area geometry and centroid are preserved without substituting XY section properties"
@@ -3783,6 +3794,8 @@ function buildGraphFromRoot(
       stockLists.set(nodeId, stockList);
       params.gh_stock_list_original = sv(JSON.stringify(obj.element));
     }
+    if (circleCnr) circleCnrs.set(nodeId, circleCnr);
+    if (opaqueCnr) params.gh_stock_circle_cnr_original = sv(JSON.stringify(obj.element));
     if (dispatch) {
       const inputs=pinListsFor(obj).inputs, rows=incoming.get(obj)??[];
       const expected=new Map([...dispatch.inputsState].map(([pin,p])=>[pin,p.expected]));
@@ -4232,6 +4245,7 @@ function buildGraphFromRoot(
         const stockSlot = archiveExpression && stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"in");
         const pinId = stockSlot ? stockSlot==="formula"?"expression":stockSlot
           : stockList ? stockListPin(stockList,"in",ghIndexedParam(p)??i) ?? `in_${i}`
+          : opaqueCnr ? stockCircleCnrPin(opaqueCnr,"in",ghIndexedParam(p)??i) ?? `in_${i}`
           : dispatch ? stockDispatchPin(ghIndexedParam(p)??i,"in")
           : constructPlane ? constructPlanePin(ghIndexedParam(p)??i,"in")
           : area ? stockAreaPin(ghIndexedParam(p)??i,"in")
@@ -4257,6 +4271,7 @@ function buildGraphFromRoot(
       if (component !== GH_STOCK_BOOLEAN_GUID) lists.outputs.forEach((p, i) => {
         const pinId = archiveExpression ? stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"out")
           : stockList ? stockListPin(stockList,"out",ghIndexedParam(p)??i) ?? `out_${i}`
+          : opaqueCnr ? stockCircleCnrPin(opaqueCnr,"out",ghIndexedParam(p)??i) ?? `out_${i}`
           : dispatch ? stockDispatchPin(ghIndexedParam(p)??i,"out")
           : constructPlane ? constructPlanePin(ghIndexedParam(p)??i,"out")
           : area ? stockAreaPin(ghIndexedParam(p)??i,"out")
@@ -4306,6 +4321,11 @@ function buildGraphFromRoot(
     if (sourceList) {
       const ordinal = sourceParam ? lists?.outputs.indexOf(sourceParam) ?? -1 : sourceIndex ?? 0;
       return ordinal < 0 ? undefined : stockListPin(sourceList, "out", sourceParam ? ghIndexedParam(sourceParam) ?? ordinal : ordinal);
+    }
+    const sourceCnr = circleCnrs.get(sourceNodeId);
+    if (sourceCnr) {
+      const ordinal = sourceParam ? lists?.outputs.indexOf(sourceParam) ?? -1 : sourceIndex ?? 0;
+      return ordinal < 0 ? undefined : stockCircleCnrPin(sourceCnr, "out", sourceParam ? ghIndexedParam(sourceParam) ?? ordinal : ordinal);
     }
     if (dispatches.has(sourceNodeId))
       return stockDispatchPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
@@ -4406,6 +4426,13 @@ function buildGraphFromRoot(
     if (targetList) {
       const ordinal = targetParam ? lists?.inputs.indexOf(targetParam) ?? -1 : targetIndex ?? 0;
       return ordinal < 0 ? undefined : stockListPin(targetList, "in", targetParam ? ghIndexedParam(targetParam) ?? ordinal : ordinal);
+    }
+    const targetCnr = circleCnrs.get(targetNodeId);
+    if (targetCnr) {
+      const ordinal = targetParam ? lists?.inputs.indexOf(targetParam) ?? -1 : targetIndex ?? 0;
+      const pin = ordinal < 0 ? undefined : stockCircleCnrPin(targetCnr, "in",
+        targetParam ? ghIndexedParam(targetParam) ?? ordinal : ordinal);
+      return kind === GH_UNMAPPED_KIND || pin === "center" || pin === "radius" || pin === "segments" ? pin : undefined;
     }
     if (dispatches.has(targetNodeId))
       return stockDispatchPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
