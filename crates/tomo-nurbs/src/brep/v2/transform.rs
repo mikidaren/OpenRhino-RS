@@ -3,7 +3,7 @@
 use super::measure::{interval_norm, Iv};
 use super::*;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     f64::consts::{FRAC_PI_2, PI, TAU},
 };
 use tomo_geom::{Plane, Vec3};
@@ -173,6 +173,20 @@ pub fn move_body(
         return Err(invalid("displacement", "expected a finite world vector"));
     }
     super::validate::validate(body, tolerance)?;
+    let mut after = body.clone();
+    after.placement = translated_validated_placement(body, world_displacement)?;
+    Ok(outcome(body, after))
+}
+
+/// Only call for an already certified, unchanged body-local geometry.
+pub(super) fn translated_validated_placement(
+    body: &BrepBodyV2,
+    world_displacement: Vec3,
+) -> EditResult<RigidPlacement> {
+    const OP: &str = "move";
+    if !finite(world_displacement) {
+        return Err(invalid("displacement", "expected a finite world vector"));
+    }
     let mut frame = body.placement.frame();
     frame.origin = if super::native_subd::candidate(body) {
         // Catmull-Clark commutes with a rigid placement. Ordinary decimal
@@ -181,9 +195,7 @@ pub fn move_body(
     } else {
         exact_vector_sum(frame.origin, world_displacement).ok_or_else(|| precision(OP))?
     };
-    let mut after = body.clone();
-    after.placement = RigidPlacement::try_from(frame)?;
-    Ok(outcome(body, after))
+    Ok(RigidPlacement::try_from(frame)?)
 }
 
 pub(super) fn move_body_mm(
@@ -1474,18 +1486,6 @@ pub fn mirror_body(
     Ok(outcome(body, after))
 }
 
-fn identity_text(id: &TopologyId) -> &str {
-    match id {
-        TopologyId::Body(x) => &x.0,
-        TopologyId::Shell(x) => &x.0,
-        TopologyId::Face(x) => &x.0,
-        TopologyId::Loop(x) => &x.0,
-        TopologyId::Coedge(x) => &x.0,
-        TopologyId::Edge(x) => &x.0,
-        TopologyId::Vertex(x) => &x.0,
-    }
-}
-
 /// Independent copy with deterministic, fresh child IDs. The caller must
 /// reserve the new body ID in its scene. All new handles have a source
 /// counterpart, hence body-qualified preserved lineage rather than
@@ -1499,10 +1499,29 @@ pub fn copy_body(
         return Err(invalid("body_id", "expected a fresh nonempty copy body ID"));
     }
     super::validate::validate(body, tolerance)?;
-    let ids = topology(body);
-    let original: BTreeSet<&str> = ids.iter().map(|r| identity_text(&r.entity)).collect();
+    let after = copy_validated_body_ids(body, new_body_id)?;
+    check_result(&after, tolerance, "copy")?;
+    Ok(outcome(body, after))
+}
+
+/// The source is an immutable certified resident. A fresh body ID plus an
+/// injective prefix on every child key and reference preserves this proof.
+pub(super) fn copy_validated_body_ids(
+    body: &BrepBodyV2,
+    new_body_id: BodyId,
+) -> EditResult<BrepBodyV2> {
+    if new_body_id.0.trim().is_empty() || new_body_id == body.id {
+        return Err(invalid("body_id", "expected a fresh nonempty copy body ID"));
+    }
     let mut prefix = format!("copy:{}:{}:", new_body_id.0.len(), new_body_id.0);
-    while original.iter().any(|s| s.starts_with(&prefix)) {
+    let same_prefix = |p: &str| body.id.0.starts_with(p)
+        || body.shells.iter().any(|r| r.id.0.starts_with(p))
+        || body.faces.iter().any(|r| r.id.0.starts_with(p))
+        || body.loops.iter().any(|r| r.id.0.starts_with(p))
+        || body.coedges.iter().any(|r| r.id.0.starts_with(p))
+        || body.edges.iter().any(|r| r.id.0.starts_with(p))
+        || body.vertices.iter().any(|r| r.id.0.starts_with(p));
+    while same_prefix(&prefix) {
         prefix.push(':');
     }
     let rename = |s: &mut String| s.insert_str(0, &prefix);
@@ -1544,8 +1563,7 @@ pub fn copy_body(
     for v in &mut after.vertices {
         rename(&mut v.id.0);
     }
-    check_result(&after, tolerance, "copy")?;
-    Ok(outcome(body, after))
+    Ok(after)
 }
 
 #[cfg(test)]

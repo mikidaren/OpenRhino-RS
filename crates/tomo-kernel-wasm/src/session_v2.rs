@@ -4,14 +4,14 @@
 //! kernel snapshots or implicit legacy migration.
 use crate::profile_v2::{prepare_planar_srf_v2, prepare_profile_extrusion_v2};
 use crate::session_v2_checkpoint::{JournaledSessionV2, ReplayErrorV2, MAX_ARCHIVE_BYTES};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 use tomo_nurbs::{ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
-    command::{EntityIdV2, KernelCommandV2, KernelEntityV2, PreviewLeaseV2},
+    command::{EntityIdV2, KernelChangeV2, KernelCommandV2, KernelEntityV2, KernelOutputV2, KernelReplyV2, PreviewLeaseV2},
     session::KernelSessionErrorV2,
     sweep_extrude::create_loft,
     tessellate, BodyId, Curve3D, ShellKind,
@@ -247,6 +247,15 @@ enum Request {
         expected_revision: u64,
         command: KernelCommandV2,
         delta_chord_tolerance: Option<f64>,
+        copy_receipt_id: Option<String>,
+    },
+    ReadCopyReceipt {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        copy_receipt_id: String,
+        #[serde(default)]
+        include_topology: bool,
     },
     ReadDisplayIndex {
         protocol_version: u16,
@@ -293,6 +302,7 @@ impl Request {
             Self::Open { protocol_version, document_id }
             | Self::StageOpen { protocol_version, document_id, .. } => (*protocol_version, document_id, None),
             Self::Execute { protocol_version, document_id, expected_revision, .. }
+            | Self::ReadCopyReceipt { protocol_version, document_id, expected_revision, .. }
             | Self::Checkpoint { protocol_version, document_id, expected_revision }
             | Self::ExtrudeProfile { protocol_version, document_id, expected_revision, .. }
             | Self::PlanarSrf { protocol_version, document_id, expected_revision, .. }
@@ -345,6 +355,40 @@ fn success(id: &str, revision: u64, result: Value) -> Value {
     // Value tree. A full display/graph or checkpoint can be tens of MiB.
     reply["result"] = result;
     reply
+}
+
+#[derive(Serialize)]
+struct CopySummaryChange<'a> {
+    upserted: &'a [EntityIdV2],
+    removed: &'a [EntityIdV2],
+    document_changed: bool,
+    document_upserted: &'a [tomo_nurbs::brep::v2::session_document::DocumentIdV2],
+    document_removed: &'a [tomo_nurbs::brep::v2::session_document::DocumentIdV2],
+}
+
+fn compact_copy_result(op: &str, receipt_id: &str, reply: &KernelReplyV2) -> Value {
+    let change = match &reply.output {
+        KernelOutputV2::Edited { change: KernelChangeV2 {
+            upserted, removed, document_changed, document_upserted, document_removed, ..
+        } } => Some(CopySummaryChange {
+            upserted, removed, document_changed: *document_changed, document_upserted, document_removed,
+        }),
+        _ => None,
+    };
+    let output = match change {
+        Some(change) => json!({"kind":"edited","change":change}),
+        None => json!({"kind":"unchanged"}),
+    };
+    json!({
+        "op":op,
+        "copyReceipt":{"id":receipt_id,"revision":reply.revision,"topology":"on_demand"},
+        "reply":{"base_revision":reply.base_revision,"revision":reply.revision,"output":output},
+    })
+}
+
+fn valid_copy_receipt_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 &&
+        id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn kernel_failure(id: &str, revision: u64, e: &KernelSessionErrorV2) -> Value {
@@ -748,9 +792,33 @@ impl KernelDocumentRegistryV2 {
                     None => kernel_failure(&id, revision, &KernelSessionErrorV2::MissingEntity(entity_id)),
                 }
             }
-            Request::Execute { expected_revision, command, delta_chord_tolerance, .. } => {
+            Request::ReadCopyReceipt { expected_revision, copy_receipt_id, include_topology, .. } => {
+                if !valid_copy_receipt_id(&copy_receipt_id) {
+                    return failure(Some(&id), Some(revision), "invalidCopyReceipt", "Invalid copy receipt ID");
+                }
+                match session.copy_receipt_at(expected_revision, &copy_receipt_id, include_topology) {
+                    Some(reply) if include_topology => success(&id, revision, json!({
+                        "op":"read_copy_receipt",
+                        "copyReceipt":{"id":copy_receipt_id,"revision":revision,"topology":"included"},
+                        "reply":reply
+                    })),
+                    Some(reply) => success(&id, revision, compact_copy_result("read_copy_receipt", &copy_receipt_id, &reply)),
+                    None => failure(Some(&id), Some(revision), "copyReceiptUnavailable", "No matching committed copy at this revision"),
+                }
+            }
+            Request::Execute { expected_revision, command, delta_chord_tolerance, copy_receipt_id, .. } => {
                 if delta_chord_tolerance.is_some_and(|t| !t.is_finite() || t <= 0.) {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
+                }
+                if let Some(receipt_id) = copy_receipt_id {
+                    if !valid_copy_receipt_id(&receipt_id) || delta_chord_tolerance.is_some()
+                        || !matches!(&command, KernelCommandV2::CopyBatch { .. }) {
+                        return failure(Some(&id), Some(revision), "invalidCopyReceipt", "A compact receipt requires CopyBatch and a valid operation ID");
+                    }
+                    return match session.execute_copy_summary_at(expected_revision, command, receipt_id.clone()) {
+                        Ok(reply) => success(&id, reply.revision, compact_copy_result("execute", &receipt_id, &reply)),
+                        Err(e) => kernel_failure(&id, revision, &e),
+                    };
                 }
                 match session.execute_at(expected_revision, command) {
                     Ok(reply) => {

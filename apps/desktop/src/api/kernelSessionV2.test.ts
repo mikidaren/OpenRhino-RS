@@ -7,7 +7,7 @@ const raw = (documentId: string, op: string, expectedRevision?: number) =>
 const reply = (documentId: string, op: string, revision: number) =>
   JSON.stringify({ protocolVersion: 2, ok: true, documentId, result: { op }, revision });
 
-function web() {
+function web(timeoutMs?:number) {
   const worker = {
     onmessage: null as ((event: { data: unknown }) => void) | null,
     onerror: null as ((event: Event) => void) | null,
@@ -15,7 +15,7 @@ function web() {
     postMessage: vi.fn(), terminate: vi.fn(),
   };
   const invokeNative = vi.fn();
-  const client = createKernelSessionV2Client({ native: false, invokeNative, makeWorker: () => worker as unknown as Worker });
+  const client = createKernelSessionV2Client({ native: false, invokeNative, timeoutMs, makeWorker: () => worker as unknown as Worker });
   const respond = (id: number, output: string) => worker.onmessage?.({ data: { id, output } });
   return { worker, client, respond, invokeNative };
 }
@@ -37,6 +37,59 @@ describe("v2 client", () => {
       expect(parse.mock.calls.filter(([text])=>text===output)).toHaveLength(1);
     }finally{parse.mockRestore();}
   });
+  it("recovers a lost bulk Copy acknowledgement from the exact native operation without resending the write",async()=>{
+    vi.useFakeTimers();
+    try{
+      const {worker,client,respond}=web(25);
+      const opened=client.send(raw("one","open"));respond(1,reply("one","open",0));await opened;
+      const packet={protocolVersion:2,documentId:"one",op:"execute",expectedRevision:0,copyReceiptId:"copy-1",
+        command:{type:"copy_batch"}};
+      const committed=client.send(JSON.stringify(packet));
+      vi.advanceTimersByTime(25);
+      expect(worker.postMessage).toHaveBeenCalledTimes(3);
+      const probe=JSON.parse(worker.postMessage.mock.calls[2]![0].input);
+      expect(probe).toMatchObject({op:"read_copy_receipt",expectedRevision:1,copyReceiptId:"copy-1"});
+      const log={protocolVersion:2,documentId:"one",ok:true,revision:1,result:{
+        op:"read_copy_receipt",copyReceipt:{id:"copy-1",revision:1,topology:"on_demand"},
+        reply:{base_revision:0,revision:1,output:{kind:"edited",change:{upserted:["a","b"],removed:[]}}},
+      }};
+      // Same revision is not enough; a different operation must never confirm.
+      respond(3,JSON.stringify({...log,result:{...log.result,copyReceipt:{...log.result.copyReceipt,id:"another-copy"}}}));
+      expect(await client.send(raw("one","read",1))).toMatchObject({code:"busy"});
+      respond(3,JSON.stringify(log));
+      const result=await committed;
+      if(result.kind!=="reply")throw Error("copy did not recover");
+      const r=readKernelSessionReplyV2(result);
+      expect(r).toMatchObject({revision:1,result:{op:"execute",copyReceipt:{id:"copy-1"}}});
+      expect(JSON.parse(result.output)).toEqual(r);
+      expect(readKernelSessionReplyV2(result)).toBe(r);
+      respond(2,JSON.stringify({...log,result:{...log.result,op:"execute"}}));
+      const save=client.send(raw("one","checkpoint",1));
+      respond(4,JSON.stringify({...log,result:{op:"checkpoint",archive:"native committed bytes"}}));
+      expect(await save).toMatchObject({kind:"reply"});
+      expect(worker.postMessage.mock.calls.map(([p])=>JSON.parse(p.input).op)).toEqual(["open","execute","read_copy_receipt","checkpoint"]);
+    }finally{vi.useRealTimers();}
+  });
+
+  it("still accepts the original exact Copy reply arriving after the probe starts",async()=>{
+    vi.useFakeTimers();
+    try{
+      const {client,respond}=web(25);
+      const opened=client.send(raw("one","open"));respond(1,reply("one","open",0));await opened;
+      const committed=client.send(JSON.stringify({protocolVersion:2,documentId:"one",op:"execute",expectedRevision:0,
+        copyReceiptId:"late",command:{type:"copy_batch"}}));
+      vi.advanceTimersByTime(25);
+      respond(3,JSON.stringify({protocolVersion:2,documentId:"one",revision:0,ok:false,error:{code:"staleRevision"}}));
+      respond(2,JSON.stringify({protocolVersion:2,documentId:"one",ok:true,revision:1,result:{op:"execute",
+        copyReceipt:{id:"late",revision:1,topology:"on_demand"},
+        reply:{base_revision:0,revision:1,output:{kind:"edited",change:{upserted:["a"],removed:[]}}}}}));
+      expect(await committed).toMatchObject({kind:"reply"});
+      vi.advanceTimersByTime(25);
+      const next=client.send(raw("one","read",1));respond(4,reply("one","read",1));
+      expect(await next).toMatchObject({kind:"reply"});
+    }finally{vi.useRealTimers();}
+  });
+
   it("uses the registered desktop endpoint and returns the original bytes", async () => {
     const input = raw("one", "open"), output = reply("one", "open", 0) + "  ";
     const invokeNative = vi.fn().mockResolvedValue(output), makeWorker = vi.fn();
