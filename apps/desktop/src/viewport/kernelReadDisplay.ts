@@ -142,7 +142,9 @@ export class KernelReadDisplay {
       return renderNativeLodV2(this.#bodyBatch.lodPairs,presentation,protect,()=>
         pairs?.length?renderNativeLodV2(pairs,presentation,protect,submit,this.group):submit(),this.group,
         surface=>this.#wholeSelectionNavigationEditable&&this.#exactSelectionResting.size>1&&surface.material===this.#selectedSurface&&
-          surface.uuid!==hoverUuid&&(!hoverUuid||!(surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.includes(hoverUuid)));
+          surface.uuid!==hoverUuid&&(!hoverUuid||!(surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.includes(hoverUuid))&&
+          !this.#selectedSubdCageSources.has(surface.uuid)&&(!this.#selectedSubdCageSources.size||
+            !(surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.some(id=>this.#selectedSubdCageSources.has(id))));
     },demandCamera);
   }
   renderCurves<T>(draw:()=>T):T {
@@ -172,6 +174,7 @@ export class KernelReadDisplay {
     this.#nativeGhostSurface?.material.dispose();this.#nativeGhostSurface=undefined;
   }
   #wholeSelectionNavigationEditable=true;
+  #selectedSubdCageSources=new Set<string>();
   #bodyById=new Map<string,BodyResident>();
   #bodyPickIndex?:ExactCadBodyPickIndex<BodyResident>;
   #activeMasks=new Map<THREE.Object3D,()=>void>();
@@ -667,6 +670,7 @@ export class KernelReadDisplay {
     this.#localOverlays=[];
     this.#lodProtectedSources.clear();
     this.#wholeSelectionNavigationEditable=true;
+    this.#selectedSubdCageSources.clear();
     for (const [resident,resting] of this.#exactSelectionResting) {
       resident.surface.material=resting.surface; resident.wire.material=resting.wire;
     }
@@ -697,6 +701,7 @@ export class KernelReadDisplay {
         if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
         this.#lodProtectedSources.add(resident.surface.uuid);
         this.#wholeSelectionNavigationEditable&&=!this.#native?.modelStyle(selection.bodyId)?.locked;
+        if(resident.cache.bodyClass==="subd")this.#selectedSubdCageSources.add(resident.surface.uuid);
         const veiled=this.#isolationRestingBodies.get(resident);
         this.#exactSelectionResting.set(resident,veiled?{surface:veiled.surface,wire:veiled.wire}:{surface:resident.surface.material,wire:resident.wire.material});
         resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;

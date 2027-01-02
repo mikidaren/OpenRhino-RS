@@ -125,3 +125,16 @@ it("temporarily omits only small distant whole-selection edges while navigating,
   display.renderBodies(()=>{expect(display.group.getObjectByName("exact-selected-face")?.visible).toBe(true);expect(source.parent!.children[1].visible).toBe(true);},{camera:ortho(5000),viewportHeightPx:600,quality,navigation:true});
   display.dispose();
 });
+
+
+it("retains native SubD cage strokes in mixed whole-selection tiles during orbit",()=>{
+  const display=new KernelReadDisplay(),view=frame(Array.from({length:200},(_,i)=>{const row=cache(`body-${i}`,Math.floor(i/20)*16+(i%20)/100);
+    return i===0?{...row,bodyClass:"subd" as const,subdFlat:true,subdCage:{vertexCount:4,edgeCount:4,faceCount:1}}:row;}));
+  display.sync(undefined,view);const picks=view.caches.map(({bodyId})=>({bodyId,documentId:view.documentId,revision:view.revision,kind:"face" as const,id:"face"}));
+  display.setExactSelectionV2(view,picks[0],{bodies:picks,curves:[]},"body");
+  const source=display.renderSurface("body-0")!,geom=source.geometry,rows=display.renderBodies(()=>display.group.children.filter(o=>o instanceof T.LineSegments&&o.visible),
+    {camera:ortho(150),viewportHeightPx:600,quality,navigation:true});
+  expect(rows).toHaveLength(1);expect((rows[0] as T.LineSegments).geometry.getAttribute("position").count).toBe(20*6);
+  expect(source.geometry).toBe(geom);expect(source.parent!.children[1].visible).toBe(true);
+  display.dispose();
+});
