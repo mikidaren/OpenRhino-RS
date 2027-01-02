@@ -524,3 +524,84 @@ it("creation draft rejects unrelated commands without sending native request",as
     expect(await c.peekCreationDraft(lease,{type,id:"no"})).toMatchObject({kind:"rejected",code:"invalidPreviewTarget"});
   expect(t.sent.map(r=>r.op)).toEqual(["open","read"]);
 });
+
+describe("SetPt staged preview pages",()=>{
+  function staged(count:number,form:"roots"|"controls"|"poles",fault?:"missing"|"duplicate"|"kind"|"history"|"graph"|"refused"|"unchanged"|"uncorrelated"){
+    const ids=Array.from({length:count},(_,i)=>"member-"+i),point={x:0,y:0,z:3};
+    const coords={axes:[false,false,true],world_point:point};
+    const command=form==="roots"
+      ?{type:"transform_batch",targets:ids.map(id=>({kind:"entity",id})),transform:{kind:"set_pt_in_frame",...coords}}
+      :form==="controls"?{type:"control_edit",edits:ids.map((entity,i)=>({target:i===1?{entity,face:"real-face"}:{entity},
+        action:{operation:"set_coordinates",indices:i<2?[0]:[],...coords}}))}
+      :{type:"curve_edit",edits:ids.map(curve=>({curve,operation:"set_curve_control_coordinates",indices:[0],...coords}))};
+    // A stationary target is absent from the native changed IDs.
+    const upserted=ids.slice(1),wire={session:"native",owner:ids[0],generation:1,base_revision:0};
+    const sent:any[]=[],projected:any[]=[];
+    let lease:ExactAuthoringLeaseV2|undefined,page=0;
+    const c=createExactAuthoringV2({
+      documentId:id,chordTolerance:0.001,
+      client:{async send(input){
+        const q=JSON.parse(input);sent.push(q);
+        const frame={protocolVersion:2,documentId:id,revision:0};
+        const raw=(x:unknown)=>({kind:"reply" as const,output:JSON.stringify(x)});
+        if(q.command?.type==="preview"){
+          if(fault==="unchanged"||fault==="uncorrelated")return raw({
+            ...(fault==="unchanged"?frame:{protocolVersion:2}),ok:false,error:{code:"previewUnchanged"}});
+          return raw({...frame,ok:true,result:{op:q.op,reply:{base_revision:0,revision:0,
+            output:{kind:"preview",lease:wire,change:{upserted,removed:[]}}}}});
+        }
+        if(q.command?.type==="cancel_preview")return raw({...frame,ok:true,result:{op:q.op,reply:{base_revision:0,revision:0,output:{kind:"preview_cancelled"}}}});
+        if(q.previewLease){
+          expect(q.previewLease).toEqual(wire);page++;
+          const targets:string[]=q.entityIds??[q.entityId];
+          const views=targets.map(entityId=>{
+            const index=ids.indexOf(entityId);
+            return {entityId,display:{status:"ready",kind:form==="poles"?"curve":index===1?"body":"point"}};
+          });
+          if(page===2){
+            if(fault==="missing")views.pop();
+            if(fault==="duplicate")views[0]={...views[0],entityId:upserted[0]};
+            if(fault==="kind")views[0].display.kind="mesh";
+            if(fault==="refused")return raw({...frame,ok:false,error:{code:"previewScopeRejected"}});
+          }
+          return raw({...frame,ok:true,result:{op:q.op,views,undoDepth:page===2&&fault==="history"?3:2,redoDepth:1,
+            ...(page===2&&fault==="graph"?{documentGraph:{objects:[]}}:{})}});
+        }
+        return raw({...frame,ok:true,result:{op:q.op,views:[],undoDepth:2,redoDepth:1}});
+      }},
+      project:(reply,current)=>{projected.push(reply);return current;},
+      publish:(_,current)=>{lease=current;return true;},
+    });
+    return {c,get lease(){return lease!;},sent,projected,wire,upserted,command};
+  }
+  it.each([["roots",513,[256,256]],["controls",258,[256,1]],["poles",258,[256,1]]] as const)
+    ("reads all changed %s from one preview before projection",async(form,count,pages)=>{
+      const f=staged(count,form);
+      await f.c.open();
+      expect(await f.c.peekM2(f.lease,f.command)).toMatchObject({kind:"projection",projection:f.lease});
+      const reads=f.sent.filter(q=>q.previewLease);
+      expect(reads.map(q=>q.entityIds.length)).toEqual(pages);
+      expect(reads.flatMap(q=>q.entityIds)).toEqual(f.upserted);
+      expect(reads.every(q=>q.expectedRevision===0)).toBe(true);
+      expect(f.projected).toHaveLength(2);
+      expect(f.projected[1].result.views.map((row:{entityId:string})=>row.entityId)).toEqual(f.upserted);
+      expect(f.sent.filter(q=>q.command).map(q=>q.command.type)).toEqual(["preview","cancel_preview"]);
+      expect(f.c.state()).toEqual({phase:"ready",revision:0});
+    });
+  it.each(["missing","duplicate","kind","history","graph","refused"] as const)("discards the whole preview on a %s last page",async fault=>{
+    const f=staged(258,"controls",fault);await f.c.open();
+    expect(await f.c.peekM2(f.lease,f.command)).toMatchObject({kind:"rejected"});
+    expect(f.projected).toHaveLength(1);
+    expect(f.sent.filter(q=>q.command).map(q=>q.command.type)).toEqual(["preview","cancel_preview"]);
+    expect(f.c.state()).toEqual({phase:"ready",revision:0});
+  });
+  it("distinguishes a correlated native no-op from an uncorrelated reply",async()=>{
+    for(const fault of ["unchanged","uncorrelated"] as const){
+      const f=staged(258,"roots",fault);await f.c.open();
+      expect(await f.c.peekM2(f.lease,f.command)).toMatchObject({kind:fault==="unchanged"?"unchanged":"rejected"});
+      expect(f.sent.filter(q=>q.command).map(q=>q.command.type)).toEqual(["preview"]);
+      expect(f.projected).toHaveLength(1);
+      expect(f.c.state()).toEqual({phase:"ready",revision:0});
+    }
+  });
+});
