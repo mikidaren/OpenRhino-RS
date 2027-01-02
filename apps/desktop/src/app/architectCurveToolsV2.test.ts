@@ -419,3 +419,43 @@ it("Rebuild Escape cancels one pending Enter before an offscreen opportunity",as
   frame.frameUnavailable!();await accepted;
   expect(f.execute).not.toHaveBeenCalled();
 });
+
+it.each(["successive clicks","add and remove"] as const)(
+  "bare postselected Rebuild retains every chosen curve after %s and waits for the second Enter",async gesture=>{
+    const f=create([],true),tool=createM2WorkbenchV2(f.ports,()=>undefined,vi.fn());
+    const a=curve("rail-a"),b=curve("rail-b"),c=curve("rail-c");
+    const sources=gesture==="successive clicks"?[a.id,b.id]:[a.id,c.id];
+    const preview:M2Ghost={...ghost(),curves:sources.map(entityId=>({entityId,
+      representation:"nurbs_polyline",placement:chart,positions:[[0,0,0],[1,1,0],[2,0,0]]}))};
+    f.peek.mockResolvedValue(preview);
+    expect(tool.start("Rebuild","","m",chart)).toBe(true);
+    expect(f.mode()?.exactTransformPostSelect?.()).toBe(true);
+    expect(tool.pickGroup!([a],"add")).toBe(true);
+    if(gesture==="successive clicks")expect(tool.pick(b)).toBe(true);
+    else{
+      expect(tool.pickGroup!([b,c],"add")).toBe(true);
+      expect(tool.pickGroup!([b],"remove")).toBe(true);
+    }
+    await tick();
+    expect(f.peek).not.toHaveBeenCalled();
+    expect(f.execute).not.toHaveBeenCalled();
+    await tool.finish();
+    await tick();
+    expect(f.mode()?.selectedTargetIds).toEqual(sources);
+    expect(f.peek).toHaveBeenLastCalledWith(lease,{type:"curve_edit",edits:[
+      {operation:"rebuild_curves",sources,count:10,degree:3},
+    ]});
+    expect(f.execute).not.toHaveBeenCalled();
+    const submitted={type:"curve_edit",edits:[{operation:"rebuild_curves",sources,count:7,degree:3}]};
+    expect(tool.text("PointCount=7 Degree=3")).toBe(true);
+    const finish=tool.finish();
+    await tick();
+    expect(f.peek).toHaveBeenLastCalledWith(lease,submitted);
+    expect(f.execute).not.toHaveBeenCalled();
+    f.paint.mock.lastCall![0]!.rendered!();
+    await finish;
+    expect(f.execute.mock.calls).toEqual([[lease,submitted]]);
+    expect(f.execute.mock.calls[0]![1]).toBe(f.peek.mock.lastCall![1]);
+    expect(tool.active()).toBe(false);
+  },
+);

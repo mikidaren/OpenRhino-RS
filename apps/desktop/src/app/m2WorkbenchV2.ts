@@ -14,7 +14,8 @@ import type {EditHit} from "./orderedExactEditV2";
 import type {M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 
-export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV2|undefined,setPicking:(on:boolean,component?:"edge"|"face")=>void):M2Tool{
+export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV2|undefined,setPicking:(on:boolean,component?:"edge"|"face")=>void,
+    publishRebuildSelection?:(hits:readonly EditHit[])=>boolean):M2Tool{
   type Start=Parameters<M2Tool["start"]>;
   let active:M2Tool|undefined;
   let pending:{args:Start;session:NonNullable<ReturnType<M2ToolPorts["session"]>>}|undefined;
@@ -36,7 +37,7 @@ export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV
     if(bodies.length!==hits.length)return;
     return prepareMergeAllCoplanarFacesV2({targets:hits.map(h=>({kind:"entity",id:h.id})),bodies,curves:[]});
   });
-  const architect=createArchitectCurveToolsV2(ports),curve=createExactExtraCurveToolV2(ports,read),surface=createExactExtraSurfaceToolV2(ports,read);
+  const architect=createArchitectCurveToolsV2(ports,publishRebuildSelection),curve=createExactExtraCurveToolV2(ports,read),surface=createExactExtraSurfaceToolV2(ports,read);
   const drivers:M2Tool[]=[createExactSubdToolV2(ports,read),createSphereDiameterV2(ports),selection,architect,curve,surface,createExactProjectPullToolV2(ports,read),createExactSetPtToolV2(ports),createOrderedWireCutV2(ports),createOrderedBooleanV2(ports)];
   function startDriver(t:M2Tool,args:Start,hits?:EditHit[]){
     seed=hits;
@@ -60,7 +61,12 @@ export function createM2WorkbenchV2(p:M2ToolPorts,read:()=>KernelReadProjectionV
     const args=pending.args,owned=hits.filter(h=>h.owns()&&h.kind!=="point"),first=owned[0];
     if(first){
       cancelPending();
-      startDriver(first.kind==="body"?surface:curveDriver(args[0]),args,owned.filter(h=>h.kind===first.kind));
+      const driver=first.kind==="body"?surface:curveDriver(args[0]);
+      const selected=owned.filter(h=>h.kind===first.kind);
+      if(driver===architect){
+        // This is a first postselection pick, not a completed preselection.
+        if(startDriver(driver,args,[]))driver.pickGroup?.(selected,"add");
+      }else startDriver(driver,args,selected);
     }
     return true;
   }

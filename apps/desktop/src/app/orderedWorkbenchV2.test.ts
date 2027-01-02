@@ -81,3 +81,80 @@ it("keeps genuine native proof order and renders the second cutter group while r
     expect(execute).not.toHaveBeenCalled();expect(tool.managesSelection()).toBe(false);
   }finally{unsub();display.dispose();}
 });
+
+it.each([false,true])("keeps the exact Rebuild operand proofs and Three highlights identical (preselected=%s)",async preselected=>{
+  const lease={documentId:"rebuild",revision:3};
+  const chart={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+  const ids=["a","b","c"];
+  const view:KernelReadProjectionV2={...lease,caches:[],unavailable:[],undoDepth:3,redoDepth:0,
+    curveCaches:ids.map((entityId,i)=>({entityId,placement:chart,representation:"line",positions:[[i,0,0],[i,1,0]]}))};
+  const exact=bindKernelViewportV2(view,()=>lease),picks=createExactInteractionSelectionV2();
+  const display=new KernelReadDisplay();
+  display.sync(undefined,view);
+  display.group.updateMatrixWorld(true);
+  const camera=new THREE.OrthographicCamera(-1,4,2,-1,.1,20);
+  camera.position.z=8;camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  const native=ids.map((entityId,i)=>{
+    const ndc=new THREE.Vector3(i,.5,0).project(camera),ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
+    const pick=display.pickExactCurveV2(view,()=>lease,ray,camera,[],true,.1)?.pick;
+    expect(pick?.entityId).toBe(entityId);
+    expect(exact.mintCurveAuthority(pick!,()=>display.ownsExactCurvePickV2(view,()=>lease,pick!))).toBe(true);
+    return pick!;
+  });
+  const group=(...indices:number[])=>({bodies:[],curves:indices.map(i=>native[i]!)});
+  const targets=display.exactGumballTargetsV2(view,{targets:ids.map(id=>({kind:"entity",id})),bodies:[],curves:view.curveCaches!});
+  expect(targets).toBeDefined();
+  const residents=targets!.curves;
+  const colors=()=>residents.map(({object})=>(object as THREE.Line).material as THREE.LineBasicMaterial).map(material=>material.color.getHex());
+  const normal=colors();
+  const redraw=()=>{
+    const current=picks.get(),selected=current.view===view?current:undefined;
+    display.setExactCurveHighlightV2(view,()=>lease,selected?.curve,selected?.group?.curves);
+  };
+  const highlighted=()=>colors().flatMap((color,i)=>color===normal[i]?[]:[residents[i]!.id]);
+  const unsubscribe=picks.subscribe(redraw);
+  let session:import("../types/blueprint").InteractiveSessionState|null=null;
+  const mode=()=>session;
+  const execute=vi.fn(async()=>({kind:"published"})),peek=vi.fn(async()=>({lease,bodies:[],curves:[],points:[]}));
+  const common={current:()=>lease,clear:picks.clear,mint:()=>"rebuild",report:vi.fn(),session:mode,
+    setSession:(next:import("../types/blueprint").InteractiveSessionState|null)=>{session=next;},paint:vi.fn(),peek,execute};
+  const tool=orderedWorkbenchV2({...common,peek:async()=>undefined,selection:picks.get,published:()=>view,binding:()=>exact,blocked:()=>false,
+    publishRebuildPicks:(source,curves)=>picks.marquee(source,{bodies:[],curves},"replace"),
+    makeExtra:(selected,_boolean,_components,publishRebuildSelection)=>
+      createM2WorkbenchV2({...common,selected},()=>view,vi.fn(),publishRebuildSelection)});
+  try{
+    if(preselected)picks.marquee(view,group(0,2),"replace");
+    expect(tool.start("Rebuild","","m",chart)).toBe(true);
+    if(!preselected){
+      expect(tool.marquee(group(0),"replace")).toBe(true);
+      expect(highlighted()).toEqual(["a"]);
+      expect(tool.managesSelection()).toBe(true);
+      expect(tool.pickCurve(native[1]!)).toBe(true);
+      expect(highlighted()).toEqual(["a","b"]);
+      expect(tool.marquee(group(1,2),"toggle")).toBe(true);
+      expect(highlighted()).toEqual(["a","c"]);
+      expect(tool.marquee(group(0),"remove")).toBe(true);
+      expect(highlighted()).toEqual(["c"]);
+      expect(tool.marquee(group(1),"replace")).toBe(true);
+      expect(highlighted()).toEqual(["b"]);
+      expect(tool.marquee(group(),"replace")).toBe(true);
+      expect(highlighted()).toEqual([]);
+      expect(tool.marquee(group(0,2),"add")).toBe(true);
+      expect(highlighted()).toEqual(["a","c"]);
+      expect(tool.marquee({bodies:[],curves:[{...native[1]!}]},"add")).toBe(true);
+      expect(highlighted()).toEqual(["a","c"]);
+      await tool.finish();
+      expect(execute).not.toHaveBeenCalled();
+    }
+    expect(mode()?.selectedTargetIds).toEqual(["a","c"]);
+    expect(highlighted()).toEqual(mode()!.selectedTargetIds);
+    expect(picks.get().group?.curves[0]).toBe(native[0]);
+    expect(picks.get().group?.curves[1]).toBe(native[2]);
+    await tool.finish();
+    expect(execute).toHaveBeenCalledWith(lease,{type:"curve_edit",edits:[
+      {operation:"rebuild_curves",sources:["a","c"],count:10,degree:3},
+    ]});
+    expect(execute).toHaveBeenCalledOnce();
+  }finally{unsubscribe();display.dispose();}
+});

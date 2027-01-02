@@ -65,7 +65,7 @@ function setDivideOption(s:Draft,raw:string):boolean {
   }
   s.by=by;return true;
 }
-export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
+export function createArchitectCurveToolsV2(p:M2ToolPorts,publishRebuildSelection?:(hits:readonly EditHit[])=>boolean):M2Tool{
   let d:Draft|undefined, queue:Promise<void>=Promise.resolve();
   function live(s:Draft){
     const l=p.current(),mode=p.session();
@@ -182,7 +182,11 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     }
     const limit=maxSources(s.name);
     if(next.size>limit){p.report("error",s.name+": select at most "+limit+" curves. Selection unchanged.");return true;}
-    s.selected=[...next.values()];if(s.name==="CloseCrv")refresh(s);return true;
+    const selected=[...next.values()];
+    // Rebuild owns the selection; publish precisely the curves it accepted,
+    // never the host's unfiltered input gesture or a second additive update.
+    if(s.name==="Rebuild"&&publishRebuildSelection?.(selected)===false)return true;
+    s.selected=selected;if(s.name==="CloseCrv")refresh(s);return true;
   }
   function finish():boolean|Promise<boolean>{
     const s=d;if(!s)return false;if(!live(s)){stale(s);return true;}
@@ -221,5 +225,6 @@ export function createArchitectCurveToolsV2(p:M2ToolPorts):M2Tool{
     }else p.report("info",name+": select one or more exact curves, then press Enter.");
     return true;
   }
-  return {start,pick:h=>pickGroup([h],"add"),pickGroup,text,finish,cancel,active:()=>!!d};
+  return {start,pick:h=>pickGroup([h],"add"),pickGroup,text,finish,cancel,active:()=>!!d,
+    managesSelection:()=>d?.name==="Rebuild"&&!!publishRebuildSelection};
 }
