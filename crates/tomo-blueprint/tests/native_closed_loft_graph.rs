@@ -97,3 +97,44 @@ fn independently_tilted_stations_keep_native_corner_folds() {
         assert!(b.vertices.iter().any(|v|b.placement.world_point(v.position).unwrap().distance(q)<1e-9));
     }
 }
+
+#[test]
+fn ordered_native_curve_list_lofts_six_distinct_tilted_sections_without_resampling() {
+    let mut nodes=Vec::new();
+    let mut wires=Vec::new();
+    let mut corners=Vec::new();
+    for i in 0usize..6{
+        let n=i as f64;
+        let sign=if i%2==0{1.}else{-1.};
+        let o=Vec3::new(0.15+0.2*n,0.23+0.1*sign,3.*n);
+        let u=Vec3::new(6.-0.2*n,0.1*n,0.15*n);
+        let v=Vec3::new(-0.05*n,4.+0.05*n,0.15*sign);
+        let points=[o,o+u,o+u*(1.+0.18*sign)+v*(1.-0.24*sign),o+v];
+        let point_id=format!("pts{i}");
+        let curve_id=format!("ring{i}");
+        let slot=format!("c{}",i.saturating_sub(1));
+        nodes.push(self::n(&point_id,"list.make_vec3",vec![
+                ("xs",PinValue::FloatList(points.iter().map(|p|p.x).collect())),
+                ("ys",PinValue::FloatList(points.iter().map(|p|p.y).collect())),
+                ("zs",PinValue::FloatList(points.iter().map(|p|p.z).collect())),
+        ]));
+        nodes.push(self::n(&curve_id,"list.polyline_from_points",vec![("closed",PinValue::Bool(true))]));
+        wires.push(w(&point_id,"points",&curve_id,"points"));
+        if i==0 {
+            wires.push(w(&curve_id,"curve","loft","a"));
+        }else{
+            wires.push(w(&curve_id,"curve","list",&slot));
+        }
+        corners.extend(points);
+    }
+    nodes.extend([self::n("list","list.collect_curves",vec![]),loft()]);
+    wires.push(w("list","curves","loft","sections"));
+    let g=graph(nodes,wires);
+    let body=evaluate_exact_node(&g,"loft",BodyId("ordered-tilted-sections".into())).unwrap();
+    assert_eq!((body.vertices.len(),body.edges.len(),body.faces.len()),(24,44,22));
+    for p in corners{
+        assert!(body.vertices.iter().any(|v|body.placement.world_point(v.position).unwrap().distance(p)<1e-9));
+    }
+    let mass=volume_centroid(&body,1e-9).unwrap();
+    assert!((mass.volume-345.2183484).abs()<1e-8);
+}

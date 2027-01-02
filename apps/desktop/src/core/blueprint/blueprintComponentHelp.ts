@@ -100,7 +100,7 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "solid.offset": "按有符号距离偏移闭合实体。",
   "solid.cap_holes": "用平面填补闭合开口。",
   "nurbs.planar_trimmed": "用原生圆或闭合平面折线作外边界，允许同平面的圆形与多边形洞口；零厚度为开曲面，非零为实体。",
-  "solid.loft_sections": "按 A→B→C→D 输入对应角点的原生闭合凸多段线截面，允许不同形状、尺寸、面内旋转及任意共同倾斜轴；独立倾斜截面在对应凸角点的原生仿射带状证书成立时可放样，不投影成平行截面；Cap 仅封首尾，中间折棱保留。开放放样接受两条原生直线截面。",
+  "solid.loft_sections": "按 A→B→C→D 输入闭合凸多段线；更多截面连到截面列表，按连线列表顺序追加。对应角点顺序一致即可尝试不同尺寸、形状和倾角。原生放样保留真实角点，Cap 只封首尾。开放放样接受两条原生直线截面。",
   "solid.boolean_difference": "从保留实体中减去刀具实体。",
   "solid.pipe": "沿原生直线或圆形轨道构造精确管，轨道可来自曲线变换。",
   "nurbs.sweep1": "沿单条轨道扫掠截面。",

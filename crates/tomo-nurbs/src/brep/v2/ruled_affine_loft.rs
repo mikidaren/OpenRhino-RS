@@ -62,6 +62,20 @@ pub(super) fn certify(rings:&[&[Vec3]],tol:f64)->Result<()>{
     let u=base[1]-base[0];
     let k=(2..base.len()).find(|&k|u.cross(base[k]-base[0]).length()>tol*u.length())
         .ok_or_else(||err("Loft reference polygon is collinear."))?;
+    let qs=reference_chart(base,k)?;
+    certify_near_affine(rings,&qs,k).or_else(|reason|{
+        // The two incident edges at corner zero are the physically
+        // meaningful axes for the monotone certificate. The first
+        // noncollinear chord used by the narrow affine recipe can be a
+        // long diagonal and unnecessarily distort this preconditioner.
+        let adjacent=base.len()-1;
+        reference_chart(base,adjacent)
+            .and_then(|qs|certify_monotone(rings,&qs,adjacent))
+            .map_err(|_|reason)
+    })
+}
+
+fn reference_chart(base:&[Vec3],k:usize)->Result<Vec<Q>>{
     let f=Frame::from_ring(base,k);
     let (uu,uv,vv)=(f.u.dot(f.u),f.u.dot(f.v),f.v.dot(f.v));
     let determinant=f.u.cross(f.v).dot(f.u.cross(f.v));
@@ -83,6 +97,62 @@ pub(super) fn certify(rings:&[&[Vec3]],tol:f64)->Result<()>{
             }
         }
     }
+    Ok(qs)
+}
+
+/// On each reference fan triangle crossed with one station interval,
+/// the *actual* band map is affine in q at fixed t and affine in t at
+/// fixed q. Thus its Jacobian is affine over the prism and the symmetric
+/// part of its fixed preconditioned Jacobian is positive definite
+/// everywhere if it is positive definite at the six prism vertices.
+/// The reference domain (convex polygon times one interval) is convex:
+/// integrate along a segment, splitting it at the finitely many fan/band
+/// boundaries, to prove strict monotonicity and global injectivity.
+fn certify_monotone(rings:&[&[Vec3]],qs:&[Q],k:usize)->Result<()>{
+    let bad=||err("Could not certify globally separated tilted loft bands.");
+    let first=rings[0];
+    let u=sub(iv(first[1]),iv(first[0]));
+    let v=sub(iv(first[k]),iv(first[0]));
+    let d=scale(sub(iv(rings[rings.len()-1][0]),iv(first[0])),1./(rings.len()-1) as f64);
+    // Rows of the adjugate, a single fixed positive-orientation
+    // coordinate transform. A singular choice cannot pass PD.
+    let dual=[cross(v,d),cross(d,u),cross(u,v)];
+    let positive=|a:Iv|a.lo>0.&&a.hi.is_finite();
+    for i in 1..qs.len()-1{
+        let j=i+1;
+        let (p,q)=(qs[i],qs[j]);
+        let det=n2([0.,0.],p,q);
+        if !positive(det){return Err(bad());}
+        let divide=|x:I3|->Result<I3>{
+            Ok([x[0].deweight(det)?,x[1].deweight(det)?,x[2].deweight(det)?])
+        };
+        for pair in rings.windows(2){
+            for ring in pair{
+                let a=sub(iv(ring[i]),iv(ring[0]));
+                let b=sub(iv(ring[j]),iv(ring[0]));
+                let du=divide(sub(scale(a,q[1]),scale(b,p[1])))?;
+                let dv=divide(sub(scale(b,p[0]),scale(a,q[0])))?;
+                for corner in [0,i,j]{
+                    let dt=sub(iv(pair[1][corner]),iv(pair[0][corner]));
+                    let cols=[du,dv,dt];
+                    let m=dual.map(|r|cols.map(|c|dot(r,c)));
+                    let sym:[I3;3]=std::array::from_fn(|a|std::array::from_fn(|b|{
+                        if a==b{m[a][b]}else{m[a][b].plus(m[b][a]).scale(0.5)}
+                    }));
+                    // Interval Sylvester criterion, no sampled geometry or
+                    // tolerance-based weakening of the positivity bound.
+                    if !positive(sym[0][0])||
+                        !positive(sym[0][0].times(sym[1][1]).minus(sym[0][1].times(sym[0][1])))||
+                        !positive(dot(sym[0],cross(sym[1],sym[2])))
+                    {return Err(bad());}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn certify_near_affine(rings:&[&[Vec3]],qs:&[Q],k:usize)->Result<()>{
     let frames=rings.iter().map(|r|Frame::from_ring(r,k)).collect::<Vec<_>>();
     let mut residual:f64=0.;
     for (f,r) in frames.iter().zip(rings){
@@ -97,11 +167,11 @@ pub(super) fn certify(rings:&[&[Vec3]],tol:f64)->Result<()>{
     let mut j_min=f64::INFINITY;
     let mut d_max:f64=0.;
     for actual in frames.windows(2){
-        for &q in &qs{d_max=d_max.max(norm_hi(actual[0].delta_i(actual[1],q)));}
+        for &q in qs{d_max=d_max.max(norm_hi(actual[0].delta_i(actual[1],q)));}
         for normal in frames.windows(2){
             let (a,b)=(normal[0],normal[1]);
             let ns=[cross(iv(a.u),iv(a.v)),scale(add(cross(iv(a.u),iv(b.v)),cross(iv(b.u),iv(a.v))),0.5),cross(iv(b.u),iv(b.v))];
-            for &q in &qs{
+            for &q in qs{
                 let d=actual[0].delta_i(actual[1],q);
                 j_min=j_min.min(positive_min(ns.map(|n|dot(n,d)),0)?);
             }
