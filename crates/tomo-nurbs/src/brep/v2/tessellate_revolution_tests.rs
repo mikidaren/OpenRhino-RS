@@ -478,3 +478,110 @@ fn partial_revolution_display_rejects_axis_fold_and_out_of_scope_angle() {
         ));
     }
 }
+
+#[test]
+fn native_axial_quarter_revolution_displays_both_oriented_meridians() {
+    use std::collections::{BTreeMap, BTreeSet};
+    let tol = 0.001;
+    for (z, sign) in [([0., 3.], -1.), ([3., 0.], 1.)] {
+        // Both generators are real degree-one open NURBS. A non-unit
+        // positive weight changes parameterization, not the straight locus.
+        for weights in [[1., 1.], [1., 2.]] {
+            let cp = [
+                ControlPoint::new(Vec3::new(5., 0., z[0]), weights[0]),
+                ControlPoint::new(Vec3::new(5., 0., z[1]), weights[1]),
+            ];
+            let curve = NurbsCurve::new(1, vec![0., 0., 1., 1.], cp.to_vec(), false).unwrap();
+            let b = create_revolve(
+                BodyId("axial quarter sheet".into()),
+                &curve,
+                Vec3::zero(),
+                Vec3::unit_z(),
+                FRAC_PI_2,
+                1e-9,
+            )
+            .unwrap();
+            assert_eq!((b.faces.len(), b.edges.len(), b.vertices.len()), (1, 4, 4));
+            assert!(b.coedges.iter().all(|c| c.twin.is_none()));
+            let d = tessellate(&b, tol).unwrap();
+            assert!(!d.mesh.indices.is_empty());
+            let point = |j: u32| Vec3::from_f32(d.mesh.positions[j as usize]);
+            let edge = |a: u32, b: u32| (a.min(b), a.max(b));
+            let mut incidences = BTreeMap::new();
+            for t in d.mesh.indices.chunks_exact(3) {
+                let ps = [point(t[0]), point(t[1]), point(t[2])];
+                assert!(ps.iter().any(|p| p.z == 0.) && ps.iter().any(|p| p.z == 3.));
+                for p in ps {
+                    assert!(p.x >= 0. && p.y >= 0.);
+                    assert!((p.x.hypot(p.y) - 5.).abs() < tol);
+                }
+                let m = (ps[0] + ps[1] + ps[2]) * (1. / 3.);
+                let n = Vec3::new(m.x * sign, m.y * sign, 0.);
+                assert!((ps[1]-ps[0]).cross(ps[2]-ps[0]).dot(n) > 0.);
+                // Whole triangle stays within the true radial chord budget.
+                let a = ps[0].x.hypot(ps[0].y);
+                let error = ps.iter().map(|q| {
+                    let rho = q.x.hypot(q.y);
+                    let dot = (ps[0].x*q.x + ps[0].y*q.y)/(a*rho);
+                    (rho-5.).abs() + 5. * (1. - ((1.+dot)*0.5).sqrt())
+                }).fold(0., f64::max);
+                assert!(error < tol);
+                for (a,b) in [(t[0],t[1]),(t[1],t[2]),(t[2],t[0])] {
+                    *incidences.entry(edge(a,b)).or_insert(0) += 1;
+                }
+            }
+            let boundary = incidences.into_iter().filter_map(|(k,n)| {
+                assert!(n == 1 || n == 2);
+                (n == 1).then_some(k)
+            }).collect::<BTreeSet<_>>();
+            let index = |p| d.mesh.positions.iter().position(|x| x == p).unwrap() as u32;
+            let mut wires = BTreeSet::new();
+            assert_eq!(d.mesh.edges.len(), 2*d.edge_segment_ids.len());
+            for (p,id) in d.mesh.edges.chunks_exact(2).zip(&d.edge_segment_ids) {
+                let actual = b.edges.iter().find(|e| &e.id == id).unwrap();
+                assert!(wires.insert(edge(index(&p[0]),index(&p[1]))));
+                match &actual.curve {
+                    Curve3D::Arc { frame, radius, .. } => {
+                        assert_eq!(*radius, 5.);
+                        assert!(p.iter().all(|q| q[2] as f64 == frame.origin.z));
+                    }
+                    Curve3D::NurbsCurve { .. } => {
+                        assert_eq!(p[0][2] as f64, z[0]);
+                        assert_eq!(p[1][2] as f64, z[1]);
+                    }
+                    _ => panic!("unexpected native edge"),
+                }
+            }
+            assert_eq!(wires,boundary);
+            assert!(b.edges.iter().all(|e| d.edge_segment_ids.contains(&e.id)));
+            assert_eq!(d.triangle_face_ids, vec![b.faces[0].id.clone(); d.mesh.triangle_count()]);
+            for (p,n) in d.mesh.positions.iter().zip(&d.mesh.normals) {
+                let n = Vec3::from_f32(*n);
+                let radial = Vec3::new(p[0] as f64,p[1] as f64,0.).normalize();
+                assert!(n.dot(radial)*sign > 0.999999);
+            }
+            let hit = partial_ray(&d.mesh, [2.,1.], 1.25);
+            assert_eq!(hit.len(),1);
+            assert!((hit[0]-5.).abs() < tol);
+            assert!(partial_ray(&d.mesh,[2.,-1.],1.25).is_empty());
+
+            let angle = FRAC_PI_2 / 3.;
+            let (s,c) = angle.sin_cos();
+            let mut placed = b.clone();
+            placed.placement = RigidPlacement::try_from(Plane {
+                origin: Vec3::new(12.15,-4.23,7.75),
+                x_axis: Vec3::unit_x(),
+                y_axis: Vec3::new(0.,c,s),
+                normal: Vec3::new(0.,-s,c),
+            }).unwrap();
+            let world = tessellate(&placed, tol).unwrap();
+            assert_eq!(world.placement,placed.placement);
+            assert_eq!(world.mesh.positions,d.mesh.positions);
+            assert_eq!(world.mesh.normals,d.mesh.normals);
+            assert_eq!(world.mesh.indices,d.mesh.indices);
+            assert_eq!(world.mesh.edges,d.mesh.edges);
+            assert_eq!(world.edge_segment_ids,d.edge_segment_ids);
+            assert_eq!(world.triangle_face_ids,d.triangle_face_ids);
+        }
+    }
+}

@@ -55,6 +55,17 @@ pub enum BooleanSetOpV2 {
     Split,
 }
 
+impl BooleanSetOpV2 {
+    /// Outer transport envelope. The native topology and lineage budgets
+    /// bound actual admitted work; Union and Intersection keep their old cap.
+    pub const fn operand_limit(self) -> usize {
+        match self {
+            Self::Difference | Self::Split => 128,
+            Self::Union | Self::Intersection => 16,
+        }
+    }
+}
+
 /// A sealed shell needs a fresh nested shell ID. Open-face shelling instead
 /// joins the exterior and interior at the rims; there is no nested void shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -962,7 +973,7 @@ pub enum KernelCommandV2 {
         left: BodyId,
         right: BodyId,
     },
-    /// Ordered exact Boolean of two through sixteen solids (first stock for Difference).
+    /// Ordered native Boolean. Difference cuts the first stock with later operands.
     BooleanMany {
         operation: super::boolean::ops::BooleanOpV2,
         #[serde(deserialize_with = "read_boolean_operands")]
@@ -1136,11 +1147,11 @@ fn read_bounded_boolean_operands<'de, D: serde::Deserializer<'de>>(d: D, minimum
     impl<'de> serde::de::Visitor<'de> for Operands {
         type Value = Vec<BodyId>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(f, "{} through 16 ordered body IDs", self.0)
+            write!(f, "{} through {} ordered body IDs", self.0, BooleanSetOpV2::Split.operand_limit())
         }
         fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
             let mut ids = Vec::new();
-            while ids.len() < 16 {
+            while ids.len() < BooleanSetOpV2::Split.operand_limit() {
                 match seq.next_element()? {
                     Some(id) => ids.push(id),
                     None => return if ids.len() >= self.0 { Ok(ids) } else {

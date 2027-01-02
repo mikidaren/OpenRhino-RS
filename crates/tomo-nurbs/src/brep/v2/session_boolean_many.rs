@@ -267,8 +267,8 @@ pub(super) fn normalize_split_products(
 
 impl KernelSessionV2 {
     pub(super) fn prepare_boolean_many(&self, operation: BooleanOpV2, operands: Vec<BodyId>) -> Result<Option<EntityEdit>> {
-        if !(2..=16).contains(&operands.len()) {
-            return Err(invalid(OP, "select two through sixteen distinct solids"));
+        if operands.len()<2 {
+            return Err(invalid(OP, "select at least two distinct solids"));
         }
         let mut targets=operands;
         let tools=targets.split_off(1);
@@ -283,9 +283,12 @@ impl KernelSessionV2 {
     }
 
     pub(super) fn prepare_boolean_sets(&self, operation: BooleanSetOpV2, targets: Vec<BodyId>, tools: Vec<BodyId>) -> Result<Option<EntityEdit>> {
-        if targets.is_empty() || tools.is_empty() || targets.len()+tools.len()>16 {
-            return Err(invalid(OP, "select one or more solids in each set, up to sixteen total"));
+        let operand_count=targets.len().saturating_add(tools.len());
+        let limit=operation.operand_limit();
+        if targets.is_empty() || tools.is_empty() || operand_count>limit {
+            return Err(invalid(OP, &format!("select one or more solids in each set, up to {limit} total for this operation")));
         }
+        let large_cut=operand_count>BooleanSetOpV2::Union.operand_limit();
         let mut ids: Vec<_> = targets.iter().chain(&tools).map(EntityIdV2::from).collect();
         if ids.iter().collect::<BTreeSet<_>>().len()!=ids.len() {
             return Err(invalid(OP, "duplicate Boolean operand"));
@@ -305,11 +308,14 @@ impl KernelSessionV2 {
         } else {
             let mut outputs=Vec::new();
             let mut used=BTreeSet::new();
+            let mut finished_topology=0;
             for target in parts {
                 let mut active=vec![target];
                 for cutter in &cutters {
                     let mut next=Vec::new();
+                    let mut next_topology=finished_topology;
                     for part in &active {
+                        let start=next.len();
                         if split {
                             let outside=placed_boolean(&part.body,&cutter.body,BooleanOpV2::Difference)?;
                             let inside=placed_boolean(&part.body,&cutter.body,BooleanOpV2::Intersection)?;
@@ -317,12 +323,12 @@ impl KernelSessionV2 {
                             // this stock; preserve it and continue other cuts.
                             if outside.bodies.is_empty() || inside.bodies.is_empty() {
                                 next.push(part.clone());
-                                continue;
-                            }
-                            let inside_id=allocator.mint();
-                            let result=split_outputs_many(&part.body,outside,inside,inside_id,||Ok(allocator.mint()))?;
-                            for product in carry(&[part],result)? {
-                                next.extend(disconnected_parts(product,&mut allocator)?);
+                            } else {
+                                let inside_id=allocator.mint();
+                                let result=split_outputs_many(&part.body,outside,inside,inside_id,||Ok(allocator.mint()))?;
+                                for product in carry(&[part],result)? {
+                                    next.extend(disconnected_parts(product,&mut allocator)?);
+                                }
                             }
                         } else {
                             let op=if operation==BooleanSetOpV2::Difference {BooleanOpV2::Difference} else {BooleanOpV2::Intersection};
@@ -332,10 +338,17 @@ impl KernelSessionV2 {
                                 next.extend(disconnected_parts(product,&mut allocator)?);
                             }
                         }
+                        if large_cut {
+                            next_topology+=next[start..].iter().map(|p|count(&p.body)).sum::<usize>();
+                            if next_topology>MAX_TOPOLOGY {
+                                return Err(invalid(OP,"Boolean result exceeds bounded topology"));
+                            }
+                        }
                     }
                     active=next;
                     if active.is_empty() { break; }
                 }
+                if large_cut {finished_topology+=active.iter().map(|p|count(&p.body)).sum::<usize>();}
                 for mut part in active {
                     // Multiple target intersections can retain the same
                     // tool identity. Use each native ID at most once and
@@ -504,6 +517,22 @@ mod positive_sets {
         assert_eq!(s.entities().count(),2);
         assert!((volume(&s,"a")-48.).abs()<1e-8);
         assert!((volume(&s,"b")-48.).abs()<1e-8);
+    }
+
+    #[test]
+    fn seventeen_cutters_via_public_wire_preserve_atomic_native_history() {
+        let mut owned=vec![("wall".to_string(),[0.125,-0.25,0.],[40.,1.,4.])];
+        for i in 0..17 {
+            owned.push((format!("tool{i}"),[2.*(i+1) as f64-0.375,-1.25,1.5],[1.,3.,1.]));
+        }
+        owned.push(("sentinel".into(),[50.,0.,0.],[1.,1.,1.]));
+        let rows=owned.iter().map(|(n,p,s)|(n.as_str(),*p,*s)).collect::<Vec<_>>();
+        let tools=owned[1..18].iter().map(|(n,_,_)|n.as_str()).collect::<Vec<_>>();
+        let mut s=scene(&rows);
+        atomic(&mut s,wire("difference",&["wall"],&tools));
+        assert_eq!(s.entities().count(),2);
+        assert!((volume(&s,"wall")-143.).abs()<1e-8);
+        assert_eq!(volume(&s,"sentinel"),1.);
     }
 
     #[test]

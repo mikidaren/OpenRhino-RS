@@ -70,3 +70,21 @@ fn revolution_area_counts_the_complete_turn_once_not_the_knot_span() {
         })
     ));
 }
+
+#[test]
+fn linear_meridian_true_areas_include_independent_cylindrical_and_conical_results() {
+    use crate::{ControlPoint,NurbsCurve};
+    use crate::brep::v2::sweep_extrude::create_revolve;
+    for (radius,expected) in [(5.,23.561944901923447),(4.,22.352823598041226)]{
+        for weights in [[1.,1.],[1.,2.]] {
+            let curve=NurbsCurve::new(1,vec![0.,0.,1.,1.],vec![
+                ControlPoint::new(Vec3::new(5.,0.,3.),weights[0]),
+                ControlPoint::new(Vec3::new(radius,0.,0.),weights[1])
+            ],false).unwrap();
+            let b=create_revolve(BodyId("linear area".into()),&curve,Vec3::zero(),Vec3::unit_z(),std::f64::consts::FRAC_PI_2,1e-9).unwrap();
+            let a=spline_area_bounds(&b,1e-9,1e-8).unwrap();
+            assert!(a.lower<=expected&&expected<=a.upper,"{a:?}");
+            assert!(a.upper-a.lower<1e-8);
+        }
+    }
+}

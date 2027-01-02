@@ -134,29 +134,45 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
         ));
     };
     let closed_grid = quadrants == 4;
+    // A degree-one two-control meridian is exactly a line
+    // (positive weights only reparameterize that line). Its two endpoint
+    // rows cover the full analytic cylindrical or conical patch.
+    let axial = curve.degree == 1
+        && p.len() == 2
+        && p[0].pos.z != p[1].pos.z;
+    let quadratic = curve.degree == 2
+        && p.len() == 3
+        && p.windows(2).all(|c| c[0].pos.z < c[1].pos.z);
     if f.domain.v.min != 0.
         || *axis_direction != Vec3::unit_z()
-        || curve.degree != 2
-        || p.len() != 3
+        || (!axial && !quadratic)
         || p.iter()
             .any(|x| x.pos.x <= axis_origin.x || x.pos.y != axis_origin.y)
-        || p.windows(2).any(|c| c[0].pos.z >= c[1].pos.z)
     {
         return Err(unsupported(
             "tessellate",
-            "only a rising off-axis quadratic revolution is displayable",
+            "expected a straight off-axis or rising off-axis quadratic revolution",
         ));
     }
     let i = Iv::exact;
-    let max_w = p.iter().map(|q| q.weight).fold(0., f64::max);
-    let mut nodes = [[i(0.); 4]; 3];
     let mut radius: f64 = 0.;
-    for j in 0..3 {
-        let w = divide(i(p[j].weight), i(max_w))?;
-        let r = i(p[j].pos.x).minus(i(axis_origin.x));
-        radius = radius.max(r.hi);
-        nodes[j] = [r.times(w), i(p[j].pos.z).times(w), i(0.), w];
-    }
+    let rows = if axial {
+        let r = i(p[0].pos.x).minus(i(axis_origin.x));
+        let tip = i(p[1].pos.x).minus(i(axis_origin.x));
+        radius = r.hi.max(tip.hi);
+        vec![[r, i(p[0].pos.z)], [tip, i(p[1].pos.z)]]
+    } else {
+        let max_w = p.iter().map(|q| q.weight).fold(0., f64::max);
+        let mut nodes = [[i(0.); 4]; 3];
+        for j in 0..3 {
+            let w = divide(i(p[j].weight), i(max_w))?;
+            let r = i(p[j].pos.x).minus(i(axis_origin.x));
+            radius = radius.max(r.hi);
+            nodes[j] = [r.times(w), i(p[j].pos.z).times(w), i(0.), w];
+        }
+        meridian(nodes, tol * 0.25)?
+    };
+    let ascending = !axial || p[0].pos.z < p[1].pos.z;
     if !closed_grid {
         let ideal = Iv {
             lo: TAU.next_down(),
@@ -169,7 +185,6 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
             ));
         }
     }
-    let rows = meridian(nodes, tol * 0.25)?;
     let dr = rows
         .windows(2)
         .map(|r| abs_hi(r[1][0].minus(r[0][0])))
@@ -200,7 +215,7 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
         let hi = rows[(r + 1).min(rows.len() - 1)];
         let dz = mid(hi[1]) - mid(lo[1]);
         let dr = mid(hi[0]) - mid(lo[0]);
-        if !dz.is_finite() || dz <= 0. {
+        if !dz.is_finite() || dz == 0. || (dz > 0.) != ascending {
             return Err(deg("revolution display row collapsed"));
         }
         for (c, &[u, v]) in dirs.iter().enumerate() {
@@ -234,8 +249,11 @@ pub(super) fn display(b: &BrepBodyV2, f: &Face, tol: f64) -> Result<BodyDisplay,
                     return Err(deg("packed partial revolution lips lost disjoint phases"));
                 }
             }
-            if r > 0 && point[2] <= mesh.positions[index(r - 1, c)][2] {
-                return Err(deg("f32 display collapsed revolution layers"));
+            if r > 0 {
+                let previous = mesh.positions[index(r - 1, c)][2];
+                if point[2] == previous || (point[2] > previous) != ascending {
+                    return Err(deg("f32 display collapsed revolution layers"));
+                }
             }
             mesh.positions.push(point);
             let n = Vec3::new(-dz * mid(u), -dz * mid(v), dr).normalize();

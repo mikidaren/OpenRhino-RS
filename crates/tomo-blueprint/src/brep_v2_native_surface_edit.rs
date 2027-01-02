@@ -6,6 +6,9 @@ use tomo_nurbs::brep::v2::{
     session::{planar_sheet_extrusion_normal, session_batch_types::{ExtrudeSourceOutputV2, ExtrudeSourceV2}},
     spline_trim, surface_trace, Face, LoopId, Orientation, PCurve2D, ParameterRange, Surface3D,
 };
+#[path = "brep_v2_curved_thicken.rs"]
+mod curved_thicken;
+
 const T:f64=1e-9;
 const UNIT:ParameterRange=ParameterRange{min:0.,max:1.};
 
@@ -127,7 +130,9 @@ fn chart_trim(source:&BrepBodyV2,face:&Face,outer:Option<Curve3D>,holes:Vec<Curv
 fn thicken(source:BrepBodyV2,distance:f64,id:BodyId,node:&str)->Result<BrepBodyV2>{
     let face=sheet_face(&source,node)?;
     if distance==0. {let mut source=source;source.id=id;return Ok(source);}
-    let normal=planar_sheet_extrusion_normal(&source).ok_or_else(||bad(node,"thickening this curved surface has no certified native solid construction; use a planar sheet"))?;
+    let Some(normal)=planar_sheet_extrusion_normal(&source) else {
+        return Ok(curved_thicken::thicken_finite_cylinder(&source,id,distance)?);
+    };
     let normal=if face.orientation==Orientation::Reversed{-normal}else{normal};
     let source_id=source.id.clone();let output=EntityIdV2(if source_id.0=="blueprint:thickened"{"blueprint:thickened:next".into()}else{"blueprint:thickened".into()});
     let mut session=KernelSessionV2::new("blueprint:surface-thickness")?;

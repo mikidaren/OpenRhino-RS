@@ -49,6 +49,8 @@ mod extra_surface_ops_tests;
 pub mod section_sweep;
 pub mod rounded_rectangle_loft;
 pub mod ruled_tower;
+pub mod revolved_sector_solid;
+pub mod hemisphere_shell;
 pub mod rounded_corner_band;
 pub mod sweep_extrude;
 mod sweep2_cubic_equivalent;

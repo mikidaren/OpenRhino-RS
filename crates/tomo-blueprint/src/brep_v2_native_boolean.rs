@@ -6,8 +6,6 @@ use tomo_nurbs::brep::v2::{
     command::{BooleanSetOpV2, KernelOutputV2},
 };
 
-const MAX_OPERANDS: usize = 16;
-
 fn input_bodies(r: &mut Resolution<'_>, n: &NodeInstance, pin: &str) -> Result<Vec<BrepBodyV2>> {
     let source = r.geometry_input_source(n, pin)?;
     if let Some(matched) = matched_geometry(r, &source.0, &source.1)? {
@@ -49,18 +47,19 @@ pub(super) fn produce(r: &mut Resolution<'_>, n: &NodeInstance) -> Result<native
         _ => return Err(bad(&n.id, "choose union, difference, intersection, or Sets split")),
     };
     let many = n.kind == "solid.boolean_many";
+    let limit = op.operand_limit();
     let (targets, tools) = if many {
         let mut all = input_bodies(r, n, "geometry")?;
-        if !(2..=MAX_OPERANDS).contains(&all.len()) {
-            return Err(bad(&n.id, "Boolean Many requires two to sixteen native solids"));
+        if !(2..=limit).contains(&all.len()) {
+            return Err(bad(&n.id, format!("Boolean Many requires two to {limit} native solids for this operation")));
         }
         let tools = all.split_off(1);
         (all, tools)
     } else {
         let targets = input_bodies(r, n, "a")?;
         let tools = input_bodies(r, n, "b")?;
-        if targets.is_empty() || tools.is_empty() || targets.len()+tools.len() > MAX_OPERANDS {
-            return Err(bad(&n.id, "Boolean Sets requires both sets, up to sixteen solids total"));
+        if targets.is_empty() || tools.is_empty() || targets.len().saturating_add(tools.len()) > limit {
+            return Err(bad(&n.id, format!("Boolean Sets requires both sets, up to {limit} solids for this operation")));
         }
         (targets, tools)
     };
@@ -158,6 +157,60 @@ mod tests {
         for b in &p.bodies {assert_eq!(cold.body(&EntityIdV2::from(&b.id)).unwrap(),b);}
         if pins.len()>1 {assert!(evaluate_exact_bake_pins(g,&pins[..1]).is_err());}
     }
+    fn seventeen_cutters(operation:&str, many:bool)->BlueprintGraph {
+        let split=operation=="split";
+        let width=if split {36.} else {40.};
+        let mut nodes=vec![cube("wall",[width/2.+0.125,0.25,2.],[width,1.,4.])];
+        let mut wires=Vec::new();
+        let mut members=Vec::new();
+        if many {members.push("wall".to_string());}
+        for i in 0..17 {
+            let id=format!("tool{i}");
+            nodes.push(cube(&id,[0.125+2.*(i+1) as f64,0.25,2.],[1.,3.,if split {6.} else {1.}]));
+            members.push(id);
+        }
+        let mut previous:Option<String>=None;
+        for (i, group) in members.chunks(8).enumerate() {
+            let id=format!("collect{i}");
+            nodes.push(node(&id,"list.collect_geometry",&[]));
+            if let Some(previous)=previous {wires.push(wire(&previous,"list",&id,"list_a"));}
+            for (j, from) in group.iter().enumerate() {
+                wires.push(wire(from,"geometry",&id,&format!("g{j}")));
+            }
+            previous=Some(id);
+        }
+        if many {
+            nodes.push(node("result","solid.boolean_many",&[("operation",PinValue::String(operation.into()))]));
+            wires.push(wire(&previous.unwrap(),"list","result","geometry"));
+        } else {
+            nodes.push(sets(operation));
+            wires.push(wire("wall","geometry","result","a"));
+            wires.push(wire(&previous.unwrap(),"list","result","b"));
+        }
+        graph(nodes,wires)
+    }
+    #[test]
+    fn seventeen_architectural_window_cutters_have_one_atomic_bake() {
+        for many in [false,true] {
+            let g=seventeen_cutters("difference",many);
+            let p=preview(&g,1);
+            assert_volumes(&p,&[143.]); // 40×1×4 minus 17×1×1×1.
+            assert_eq!(preview(&g,1).bodies,p.bodies);
+            bake_and_reopen(&g,&p);
+        }
+    }
+
+    #[test]
+    fn seventeen_through_splitters_keep_all_thirty_five_brep_parts() {
+        let g=seventeen_cutters("split",false);
+        let p=preview(&g,35);
+        let mut expected=vec![4.;33]; // 17 inside + 16 interior outside.
+        expected.extend([6.,6.]); // two end blocks, each width 1.5.
+        assert_volumes(&p,&expected);
+        assert_eq!(preview(&g,35).bodies,p.bodies);
+        bake_and_reopen(&g,&p);
+    }
+
     #[test]
     fn three_different_window_and_door_cutters_on_decimal_wall() {
         let g=graph(vec![

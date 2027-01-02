@@ -546,7 +546,7 @@ fn body_area(b: &BrepBodyV2, m: Matrix, outer: Matrix) -> Quantity {
         .iter()
         .any(|e| matches!(&e.curve, Curve3D::NurbsCurve { .. }));
     if let Some(s2) = similarity(outer) {
-        if !spline {
+        if !spline || super::super::revolved_sector_solid::candidate(b) {
             if let Ok(q) = measure::measure(b) {
                 return Quantity::scalar(q.area * s2, false);
             }

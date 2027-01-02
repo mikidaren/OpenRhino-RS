@@ -74,6 +74,7 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
       source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
   const surfaceInput=input.pinType==="Brep"&&((input.nodeKind==="nurbs.trim_srf"&&input.pinId==="surface")||(input.nodeKind==="nurbs.offset_shell"&&input.pinId==="brep"));
   if(surfaceInput&&source.pinType==="Geometry"){
+    if(input.nodeKind==="nurbs.offset_shell"&&["solid.revolve","brep.extract_faces"].includes(source.nodeKind??"")&&source.pinId==="geometry")return true;
     if(source.nodeKind==="nurbs.split_surfaces"&&["patch_low","patch_high","plane_low","plane_high"].includes(source.pinId))return true;
     if(source.pinId==="geometry"&&(certifiedNativeBrepAliasKind(source.nodeKind)||["solid.plane","solid.extrude","solid.loft_sections","transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror"].includes(source.nodeKind??"")))return true;
   }

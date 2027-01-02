@@ -804,14 +804,17 @@ impl<'g> Resolution<'g> {
         let mut native=Vec::new();
         for pin in ["a","b","c","d"] {
             if let Some(value)=native_curve::optional(self,n,pin,"curve")? {
-                // Existing A–D slots each represent one ordered section.
-                // A collector belongs to the dedicated CurveList loft node.
+                // A–D each represent one ordered section; a native
+                // collector extends this same ordered sequence.
                 if value.matched || value.curves.len()!=1 {
-                    return Err(bad(&n.id, format!("{pin} expects the curve output, not a native CurveList; connect one curve per section A–D or use Loft Curve List.")));
+                    return Err(bad(&n.id, format!("{pin} expects the curve output, not a native CurveList; connect one curve per section A–D or wire the collector to Sections.")));
                 }
                 native.extend(value.curves);
             }
         }
+        let added_sections=native_curve::optional(self,n,"sections","curves")?;
+        let from_list=added_sections.as_ref().is_some_and(|list|!list.curves.is_empty());
+        if let Some(list)=added_sections { native.extend(list.curves); }
         if let [a,b]=native.as_slice() {
             if matches!(a,Curve3D::Line{..})&&matches!(b,Curve3D::Line{..}) {
                 return Ok(sweep_extrude::create_loft(id,&[
@@ -841,7 +844,7 @@ impl<'g> Resolution<'g> {
             // Preserve the established native prism route for its already
             // certified two translated directly authored outline case (and
             // therefore its existing exact STEP and topology contracts).
-            let legacy = rings.len()==2 && rings[0].len()==rings[1].len()
+            let legacy = !from_list && rings.len()==2 && rings[0].len()==rings[1].len()
                 && rings.iter().all(|r|r.iter().all(|p|p.z==r[0].z)) && {
                 let delta=rings[1][0]-rings[0][0];
                 rings[0].iter().zip(&rings[1]).all(|(a,b)| *b-*a==delta && *a+delta==*b && *b-delta==*a)
@@ -858,6 +861,9 @@ impl<'g> Resolution<'g> {
                 if let Ok(body)=self.translated_loft(n,id.clone(),cap) { return Ok(body); }
             }
             return Ok(tomo_nurbs::brep::v2::ruled_tower::create_from_rings(id,&rings,1e-9)?);
+        }
+        if from_list {
+            return Err(bad(&n.id,"For a closed solid, connect at least two closed native line-chain sections with matched corners and turn on Cap. Two open straight sections can form a sheet."));
         }
         self.translated_loft(n,id,cap)
     }
@@ -2547,6 +2553,7 @@ impl Resolution<'_> {
         let native_surface_source = ((n.kind == "nurbs.trim_srf" && pin == "surface") || (n.kind == "nurbs.offset_shell" && pin == "brep"))
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
             && (w.from_pin == "geometry" && (certified_scalar_brep_alias(&source_node.kind)
+                || (n.kind == "nurbs.offset_shell" && matches!(source_node.kind.as_str(),"solid.revolve"|"brep.extract_faces"))
                 || matches!(source_node.kind.as_str(),"solid.plane"|"solid.extrude"|"solid.loft_sections"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"|"transform.scale"|"transform.scale_xyz"|"transform.mirror"))
                 || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high"));
         let native_surface_split_source = n.kind == "nurbs.split_surfaces" && matches!(pin,"patch"|"plane")
