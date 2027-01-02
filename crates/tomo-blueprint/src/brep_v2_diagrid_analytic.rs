@@ -62,6 +62,17 @@ fn line_ring(points:&[Uv])->Vec<Curve2D>{edges(points).map(|[start,end]|Curve2D:
 fn as_polygon(c:&[Curve2D])->Option<Vec<Uv>>{
     c.iter().map(|c|match *c{Curve2D::Line{start,..}=>Some(start),_=>None}).collect()
 }
+// A convex polygon or complete circle has a monotonically nested
+// mitered/inflated inset. The original boundary adds no material constraint.
+fn convex_or_circle(r:&[Curve2D])->bool{
+    if matches!(r,[Curve2D::Circle{..}]){return true;}
+    let Some(p)=as_polygon(r)else{return false;};
+    let sign=area(&p).signum();
+    (0..p.len()).all(|i|{
+        let (a,b,c)=(p[i],p[(i+1)%p.len()],p[(i+2)%p.len()]);
+        sign*((b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]))>=0.
+    })
+}
 fn material_at(p:Uv,rings:&Curves)->Option<bool>{
     let mut inside_outer=false;
     for (i,r) in rings.iter().enumerate(){
@@ -153,6 +164,10 @@ pub(super) fn append(body:&BrepBodyV2,face:&Face,frame:Plane,u:usize,v:usize,ins
     });
     let rim_boxes=rims.iter().flatten().map(|&c|curve_bounds(c)).collect::<Vec<_>>();
     let inset_rims=inset_source(&rims,inset)?;
+    // Convex inner offsets and enlarged convex holes already constrain the
+    // glass to the original material. Avoid redundant nested analytic
+    // boundaries; irregular rims keep the explicit original intersection.
+    let original=if rims.iter().all(|r|convex_or_circle(r)){None}else{Some(&rims)};
     let up=body.placement.world_vector(frame.normal*(if face.orientation==Orientation::Forward{1.}else{-1.})).map_err(BrepV2Error::from)?;
     let param=|i:i32,j:i32|[face_box[0][0]+(face_box[1][0]-face_box[0][0])*i as f64/u as f64,face_box[0][1]+(face_box[1][1]-face_box[0][1])*j as f64/v as f64];
     for i in 0..=u as i32{
@@ -168,7 +183,7 @@ pub(super) fn append(body:&BrepBodyV2,face:&Face,frame:Plane,u:usize,v:usize,ins
             };
             for region in &regions{for &s in region.iter().flatten(){append_rail(body,frame,up,s,layout,seen)?;}}
             let panes=if inset==0.{regions}else if inset_rims.is_empty(){vec![]}else if let Some(inset_cell)=inset_ring(&cell,inset){
-                append_groups(&inset_rims,&inset_cell,Some(&rims))?.iter().map(profiles).collect()
+                append_groups(&inset_rims,&inset_cell,original)?.iter().map(profiles).collect()
             }else{vec![]};
             for rings in panes{
                 if layout.panes.len()>=MAX_EXACT_BLUEPRINT_BODIES{return Err(bad(&body.id.0,"native facade glass count exceeds document capacity"));}

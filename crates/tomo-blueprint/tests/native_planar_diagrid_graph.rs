@@ -95,6 +95,12 @@ fn check_round(angle:f64,div:i64,radius:f64,inset:f64){
     else{assert!(total>0. && total<expected);}
     let arcs=glass.iter().flat_map(|b|&b.edges).filter_map(|e|match e.curve{Curve3D::Arc{radius,..}=>Some(radius),_=>None}).collect::<Vec<_>>();
     assert!(!arcs.is_empty()&&arcs.iter().all(|&r|(r-(radius+inset)).abs()<1e-8),"{arcs:?}");
+    // Center diamond inradius at 4×4 is 0.6 m, so r=.7 must actually
+    // cross its rails and cut multiple distinct glass panes.
+    if div==4&&radius>0.6 {
+        assert!(arcs.len()>2);
+        assert!(glass.iter().filter(|b|b.edges.iter().any(|e|matches!(e.curve,Curve3D::Arc{..}))).count()>1);
+    }
     let curved=rods.iter().filter(|b|b.edges.iter().any(|e|matches!(e.curve,Curve3D::Arc{..}))).collect::<Vec<_>>();
     assert!(!curved.is_empty());
     let volume=curved.iter().map(|b|measure(b).unwrap().volume).sum::<f64>();
@@ -106,6 +112,6 @@ fn check_round(angle:f64,div:i64,radius:f64,inset:f64){
     let mut doc=KernelSessionV2::new("round-facade").unwrap();doc.import_bodies_atomic_at(0,baked.clone()).unwrap();let cp=doc.export_checkpoint_json().unwrap();let mut cold=KernelSessionV2::import_checkpoint_json("cold",&cp).unwrap();assert_eq!(cold.export_checkpoint_json().unwrap(),cp);
     cold.execute(KernelCommandV2::Undo{}).unwrap();assert_eq!(cold.entities().count(),0);cold.execute(KernelCommandV2::Redo{}).unwrap();assert_eq!(cold.entities().count(),baked.len());
 }
-#[test]fn circular_aperture_crossing_real_grid_keeps_native_arc_glass_and_curved_mullions(){check_round(30.,4,0.5,0.);}
+#[test]fn circular_aperture_crossing_real_grid_keeps_native_arc_glass_and_curved_mullions(){check_round(30.,4,0.7,0.);}
 #[test]fn round_aperture_inside_one_diamond_is_a_real_analytic_inner_loop(){check_round(-20.,2,0.35,0.);}
-#[test]fn physical_inset_expands_circle_glass_clearance_but_not_the_native_frame_radius(){check_round(30.,4,0.5,0.04);}
+#[test]fn physical_inset_expands_circle_glass_clearance_but_not_the_native_frame_radius(){check_round(30.,4,0.7,0.04);}
