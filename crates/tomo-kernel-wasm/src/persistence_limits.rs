@@ -5,7 +5,8 @@ const MIB: usize = 1024 * 1024;
 
 /// Unescaped native history JSON, including independently staged AI drafts.
 /// Keep below the enclosing JSON/IPC boundary and well within wasm32 addressing.
-pub const MAX_HISTORY_CHECKPOINT_BYTES: usize = 192 * MIB;
+pub const MAX_HISTORY_CHECKPOINT_BYTES: usize =
+    tomo_nurbs::brep::v2::session::MAX_NATIVE_PROJECT_HISTORY_BYTES;
 
 /// The complete on-disk portable or managed exact project, including the escaped
 /// checkpoint, metadata and (for managed projects) the native receipt ledger.

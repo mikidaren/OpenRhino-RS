@@ -27,7 +27,7 @@ pub(super) fn pinned(
     path: &Path,
     expected: &str,
     label: &str,
-) -> CliResult<(KernelSessionV2, String, usize, bool)> {
+) -> CliResult<(KernelSessionV2, String, usize, CheckpointCarrier)> {
     let bytes = read_limited_bytes(path, MAX_NATIVE_CHECKPOINT_BYTES)?;
     let sha = digest(&bytes);
     if sha != expected {
@@ -40,7 +40,7 @@ pub(super) fn pinned(
         session,
         sha,
         bytes.len(),
-        text.starts_with(r#"{"schema":"tomo.session-history/7""#),
+        CheckpointCarrier::detect(text),
     ))
 }
 pub(crate) fn run(args: &[String]) -> CliResult<Value> {
@@ -68,7 +68,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         .parse()
         .map_err(|_| "invalid expected revision")?;
     let out = Path::new(a.required("--checkpoint-out")?);
-    let (mut target, target_sha, target_size, target_packed) =
+    let (mut target, target_sha, target_size, target_carrier) =
         pinned(a.path, a.required("--expect-target-sha256")?, "target")?;
     let (source, source_sha, source_size, _) = pinned(
         Path::new(a.required("--source")?),
@@ -109,11 +109,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             // history. A particularly large legacy graph may still miss its
             // structural threshold; re-encode the *same cold candidate*, never
             // re-execute the edit or retry any I/O operation.
-            let initial = if archive.starts_with(r#"{"schema":"tomo.session-history/7""#) {
-                CheckpointCarrier::Compact
-            } else {
-                CheckpointCarrier::Legacy
-            };
+            let initial = CheckpointCarrier::detect(archive);
             let packed;
             let (archive, encoding) =
                 if automatic && !initial.is_compact() && archive.len() >= COMPACT_AT_BYTES {
@@ -141,8 +137,12 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             Ok(())
         };
     let selected = carrier.or_else(|| {
-        (target_packed || target_size.saturating_add(source_size) >= COMPACT_AT_BYTES)
-            .then_some(CheckpointCarrier::Compact)
+        match target_carrier {
+            CheckpointCarrier::Derived => None, // Keep the adaptive native /8 save path.
+            CheckpointCarrier::Compact => Some(CheckpointCarrier::Compact),
+            CheckpointCarrier::Legacy => (target_size.saturating_add(source_size) >= COMPACT_AT_BYTES)
+                .then_some(CheckpointCarrier::Compact),
+        }
     });
     let reply = match selected {
         Some(c) => target.commit_preview_with_carrier_checkpoint_at(

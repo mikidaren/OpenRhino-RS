@@ -12,6 +12,7 @@ use super::*;
     const WITNESS_SCHEMA: &str = "tomo.session-history/6";
     const DOCUMENT_SCHEMA: &str = "tomo.session-history/4";
     const COMPACT_SCHEMA: &str = "tomo.session-history/7";
+    const DERIVED_RESERVATIONS_SCHEMA: &str = "tomo.session-history/8";
 
     #[path = "session_compact_checkpoint.rs"]
     mod compact;
@@ -91,6 +92,8 @@ use super::*;
         #[serde(default,skip_serializing_if="Vec::is_empty")]
         witnessed: Vec<usize>,
         allocated: Vec<EntityIdV2>,
+        /// /1–/7 enumerate all reservations. /8 enumerates only reservations
+        /// absent from retained native root geometry in the timeline.
         #[serde(deserialize_with = "read_refs")]
         allocated_topology: Vec<TopologyRef>,
         #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with="present_document_reservations")]
@@ -485,7 +488,10 @@ use super::*;
         /// host may enforce its transport limit before allocating a full String.
         pub fn write_checkpoint_json(&self, out: impl std::io::Write) -> Result<()> {
             if compact::prefers_compact(self) {
-                compact::write(self, out)
+                // Keep existing small project framing stable, but do not
+                // repeat the large live/history topology ID catalogue.
+                let derived = self.allocated_topology.len() >= 131_072;
+                compact::write(self, out, derived)
             } else {
                 self.write_legacy_checkpoint_json(out)
             }
@@ -495,7 +501,15 @@ use super::*;
         /// reserved IDs, or any exact geometry from the committed timeline.
         pub fn export_checkpoint_json_compact(&self) -> Result<String> {
             let mut bytes = Vec::new();
-            compact::write(self, &mut bytes)?;
+            compact::write(self, &mut bytes, false)?;
+            String::from_utf8(bytes).map_err(|_| invalid("checkpoint encoder returned invalid UTF-8"))
+        }
+
+        /// Force /8 lossless reservation derivation. Existing /7 callers
+        /// can continue to use `export_checkpoint_json_compact`.
+        pub fn export_checkpoint_json_derived_reservations(&self) -> Result<String> {
+            let mut bytes = Vec::new();
+            compact::write(self, &mut bytes, true)?;
             String::from_utf8(bytes).map_err(|_| invalid("checkpoint encoder returned invalid UTF-8"))
         }
 
@@ -605,7 +619,8 @@ use super::*;
             decode_snapshot: impl FnMut(S) -> Result<StoredEntity>,
             mut decode_document: impl FnMut(G, Option<&DocumentGraphV2>, &[StoredEntity], &mut [bool]) -> Result<DocumentGraphV2>,
         ) -> Result<Self> {
-            let compact = archive.schema == COMPACT_SCHEMA;
+            let derived = archive.schema == DERIVED_RESERVATIONS_SCHEMA;
+            let compact = archive.schema == COMPACT_SCHEMA || derived;
             let marked:Vec<_>=archive.edits.iter().enumerate().filter_map(|(i,Named(e))|e.mixed_witness.as_ref().map(|_|i)).collect();
             check(marked==archive.witnessed && (compact || (archive.schema==WITNESS_SCHEMA)==!marked.is_empty()),
                 "exact replay witness index/schema mismatch")?;
@@ -660,6 +675,31 @@ use super::*;
                     "duplicate topology reservation",
                 )?;
             }
+            let pool: Vec<_> = archive
+                .snapshots
+                .into_iter()
+                .map(|Named(snapshot)| snapshot)
+                .map(decode_snapshot)
+                .collect::<Result<_>>()?;
+            if derived {
+                // Explicit extras must be disjoint from all actually retained
+                // root snapshots. Do not infer from definition-only pool rows.
+                let retired = std::mem::take(&mut session.allocated_topology);
+                let mut root_slots = vec![false;pool.len()];
+                for slot in archive.edits.iter().flat_map(|Named(edit)| &edit.records)
+                    .filter_map(|Named(row)| row.after)
+                {
+                    let seen = root_slots.get_mut(slot).ok_or_else(|| invalid("invalid root snapshot slot"))?;
+                    if std::mem::replace(seen,true) { continue; }
+                    if let Some(body) = pool[slot].body() {
+                        check(session.allocated.contains(&EntityIdV2::from(&body.id)), "unreserved derived topology owner")?;
+                        session.allocated_topology.extend(body_topology_ids(body).map(|id|(body.id.clone(),id)));
+                    }
+                }
+                for key in retired {
+                    check(session.allocated_topology.insert(key), "explicit topology reservation duplicates retained topology")?;
+                }
+            }
             for (owner, _) in &session.allocated_topology {
                 check(
                     session
@@ -668,12 +708,6 @@ use super::*;
                     "missing owner body reservation",
                 )?;
             }
-            let pool: Vec<_> = archive
-                .snapshots
-                .into_iter()
-                .map(|Named(snapshot)| snapshot)
-                .map(decode_snapshot)
-                .collect::<Result<_>>()?;
             let certified = compact.then(|| pool.iter().map(Arc::as_ptr).collect());
             let topo: Vec<_> = pool
                 .iter()

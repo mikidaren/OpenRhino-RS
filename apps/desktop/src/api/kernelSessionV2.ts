@@ -34,8 +34,10 @@ function parseHeader(input: string): Header | undefined {
         (opensDocument(op) ? expectedRevision !== undefined : !isRevision(expectedRevision)) ||
         (op === "stage_open" && (typeof archive !== "string" || archive.length === 0))) return;
     if(copyReceiptId!==undefined||op==="read_copy_receipt"){
+      const copy=command?.type==="copy_batch"||
+        (command?.type==="array_batch"&&command?.pattern?.kind==="translations");
       if(typeof copyReceiptId!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(copyReceiptId)||
-          (op!=="read_copy_receipt"&&(op!=="execute"||command?.type!=="copy_batch")))return;
+          (op!=="read_copy_receipt"&&(op!=="execute"||!copy)))return;
       return {documentId,op,expectedRevision,copyReceipt:{id:copyReceiptId,topology:includeTopology===true?"included":"on_demand"}};
     }
     if(op==="prepare_surface_feature"){

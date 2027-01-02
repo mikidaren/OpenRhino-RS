@@ -520,6 +520,7 @@ export type PickConstraint =
   | { kind: "surface-distance"; basePoint: [number, number, number]; axis: [number, number, number] };
 
 export interface InteractivePreview {
+  exactCopyGhost?: import("../viewport/exactCopyGhostPreview").ExactCopyGhostPreview;
   protectedObjects?: import("../app/protectedObjectPick").ProtectedObjectPreview;
   curves: CurveData[];
   meshes: TriMeshData[];
