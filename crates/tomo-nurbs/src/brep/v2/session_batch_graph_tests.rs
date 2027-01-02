@@ -578,3 +578,39 @@ fn copy_batch_preserves_single_multi_nested_groups_and_non_dyadic_rotate() {
         "outer nested group cloned pointing to new inner group"
     );
 }
+
+#[test]
+fn staged_translations_keep_linked_roots_loose_geometry_and_occurrences_distinct() {
+    let mut s=scene();
+    let base=s.revision();
+    let targets=vec![
+        BatchTargetV2::Entity{id:id("linked")},
+        BatchTargetV2::Entity{id:id("loose")},
+        BatchTargetV2::Instance{id:uid(31)},
+    ];
+    let mut outputs=Vec::new();
+    for i in 0..2 {
+        outputs.push(BatchDestinationV2::Entity{entity_id:id(&format!("linked-{i}")),object_id:Some(uid(80+3*i))});
+        outputs.push(BatchDestinationV2::Entity{entity_id:id(&format!("loose-{i}")),object_id:None});
+        outputs.push(BatchDestinationV2::Instance{instance_id:uid(82+3*i)});
+    }
+    let r=s.execute_copy_batch_summary_at(base,KernelCommandV2::ArrayBatch {
+        targets,pattern:BatchArrayPatternV2::Translations {
+            world_displacements:vec![Vec3::new(0.,5.,0.),Vec3::new(0.,9.,0.)],
+        },outputs,
+    }).unwrap();
+    assert_eq!(r.revision,base+1);
+    let graph=s.document_graph().unwrap();
+    assert_eq!(graph.instances.len(),3);
+    assert!(graph.objects.iter().any(|row|row.id==uid(80)));
+    assert!(!graph.objects.iter().any(|row|matches!(&row.geometry,
+        DocumentGeometryV2::SessionEntity{id} if id.0.starts_with("loose-"))));
+    assert!(s.entity(&id("loose-1")).is_some());
+    let saved=s.export_checkpoint_json().unwrap();
+    let mut cold=KernelSessionV2::import_checkpoint_json("mixed-translation-cold",&saved).unwrap();
+    assert_eq!(cold.document_graph(),s.document_graph());
+    cold.execute(KernelCommandV2::Undo{}).unwrap();
+    assert!(cold.entity(&id("loose-1")).is_none());
+    cold.execute(KernelCommandV2::Redo{}).unwrap();
+    assert!(cold.entity(&id("loose-1")).is_some());
+}

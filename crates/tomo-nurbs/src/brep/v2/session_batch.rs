@@ -218,6 +218,30 @@ fn copied(
         None => Ok(e),
     }
 }
+/// Resident geometry is certified in this exact session/revision. The
+/// translated copy changes only rigid placement and injectively remaps IDs.
+fn copy_translated_resident(
+    source: &BrepBodyV2, id: EntityIdV2, displacement: Option<Vec3>,
+) -> Result<BrepBodyV2> {
+    let placement = match displacement {
+        None => source.placement,
+        Some(delta) => match transform::translated_validated_placement(source, delta) {
+            Ok(placement) => placement,
+            Err(err @ BrepV2Error::UnsupportedDegeneracy { operation: "move", .. }) => {
+                let frame = source.placement.frame();
+                let origin = session_batch_body::checked_move_vec3(frame.origin, delta).ok_or(err)?;
+                super::RigidPlacement::try_from(tomo_geom::Plane { origin, ..frame })
+                    .map_err(BrepV2Error::from)?
+            }
+            Err(err) => return Err(err.into()),
+        },
+    };
+    checked_placement(placement)?;
+    let mut body = transform::copy_validated_body_ids(source, BodyId(id.0))?;
+    body.placement = placement;
+    Ok(body)
+}
+
 fn check_graph_scope(graph: &DocumentGraphV2) -> Result<()> {
     // Retain the writer's explicitly known empty History wrapper, never
     // mutate around opaque source structures with unverified references.
@@ -396,7 +420,7 @@ impl KernelSessionV2 {
         }
         let op = op.map(normalized).transpose()?;
         let station = copies.into_iter().map(|c| (c, op.clone())).collect();
-        self.prepare_copy_plan(vec![station], None, false)
+        self.prepare_copy_plan(vec![station], None, false, false)
     }
     pub(super) fn prepare_array_batch(
         &self,
@@ -405,20 +429,14 @@ impl KernelSessionV2 {
         outputs: Vec<BatchDestinationV2>,
     ) -> Result<Option<EntityEdit>> {
         check_targets(&targets)?;
-        // Nonuniform stations must not create loose geometry inside an authored
-        // document. prepare_copy_plan then checks the source binding, target
-        // kind, layer visibility and freshness of each explicit authored ID.
-        if self.document_graph().is_some()
-            && matches!(&pattern, BatchArrayPatternV2::Translations { .. })
-            && outputs.iter().any(|out| matches!(out,
-                BatchDestinationV2::Entity { object_id: None, .. }
-            ))
-        {
-            return Err(invalid("translation stations require authored outputs in a document graph"));
-        }
+        // Each destination must match its exact source binding. A mixed
+        // graph may contain genuinely loose roots; keep them loose instead
+        // of rejecting the whole translation or inventing authored rows.
+        let translations=matches!(&pattern, BatchArrayPatternV2::Translations { .. });
+        let limit=if translations { MAX_ROOT_COPY_OUTPUTS } else { MAX_BATCH_OUTPUTS };
         let (stations, direct) = session_batch_array::plan_array_stations(self, &pattern)?;
         if stations.len().checked_mul(targets.len()) != Some(outputs.len())
-            || !(1..=MAX_BATCH_OUTPUTS).contains(&outputs.len())
+            || !(1..=limit).contains(&outputs.len())
         {
             return Err(invalid(
                 "array requires one explicit output per station and source",
@@ -439,13 +457,14 @@ impl KernelSessionV2 {
             }
             plan.push(station);
         }
-        self.prepare_copy_plan(plan, direct, true)
+        self.prepare_copy_plan(plan, direct, true, translations)
     }
     fn prepare_copy_plan(
         &self,
         stations: Vec<Vec<(BatchCopyV2, Option<BatchTransformV2>)>>,
         mut direct: Option<session_batch_array::DirectLinearStations>,
         array_fanout: bool,
+        translations: bool,
     ) -> Result<Option<EntityEdit>> {
         let index = Selection::new(self);
         let mut sources: BTreeMap<&BatchTargetV2, usize> = BTreeMap::new();
@@ -473,18 +492,32 @@ impl KernelSessionV2 {
         // work envelope for it and ArrayBatch. Account before materialization.
         let fanout = array_fanout || sources.values().any(|count| *count > 1);
         if fanout {
-            let mut total = 0;
+            let mut total = 0usize;
             for (source, count) in &sources {
                 let source_work = match index.select(source)? {
                     Selected::Entity { record, .. } => work_count(record),
                     Selected::Instance(_) => 1,
                 };
-                add_work(&mut total, source_work.checked_mul(*count)
-                    .ok_or_else(|| invalid("batch geometry work overflow"))?)?;
+                let work=source_work.checked_mul(*count)
+                    .ok_or_else(|| invalid("batch geometry work overflow"))?;
+                if translations {
+                    // These are exact rigid clones, not general transformed
+                    // arrays. Bound actual staged topology work before cloning;
+                    // the completed candidate is also checked for saveability.
+                    if source_work>MAX_BATCH_WORK {
+                        return Err(invalid("single root translation geometry work budget"));
+                    }
+                    total=total.checked_add(work).ok_or_else(||invalid("translation geometry work overflow"))?;
+                    if total>4*MAX_BATCH_WORK {
+                        return Err(invalid(&format!("translation topology work {total} exceeds {}",4*MAX_BATCH_WORK)));
+                    }
+                } else {
+                    add_work(&mut total, work)?;
+                }
             }
         }
         let mut graph = index.graph.cloned();
-        let mut geometries = Vec::new();
+        let mut records = Vec::new();
         let mut geometry_ids = BTreeSet::new();
         let mut document_ids = BTreeSet::new();
         let mut allocated_ids: BTreeSet<DocumentIdV2> = graph
@@ -513,11 +546,38 @@ impl KernelSessionV2 {
                             return Err(invalid("linked copy requires a fresh authored object UUID; loose copy must omit it"));
                         }
                         if !fanout { add_root_work(&mut work, work_count(record))?; }
-                        let copy_record = copied(record, entity_id.clone(), op.as_ref())?;
-                        geometries.push(match direct.as_mut() {
-                            Some(direct) => direct.entity(station_idx, &copy.source, copy_record)?,
-                            None => copy_record,
-                        });
+                        let translation = if array_fanout && !translations { None } else {
+                            match op {
+                                None => Some(None),
+                                Some(BatchTransformV2::Move { world_displacement }) => Some(Some(world_displacement)),
+                                _ => None,
+                            }
+                        };
+                        let edit = match (record.as_ref(), translation) {
+                            (KernelEntityV2::Body { body }, Some(displacement)) => {
+                                let body = copy_translated_resident(body, entity_id.clone(), displacement)?;
+                                self.insert(KernelEntityV2::Body { body })?
+                            }
+                            _ => {
+                                let copy_record = copied(record, entity_id.clone(), op.as_ref())?;
+                                let copy_record = match direct.as_mut() {
+                                    Some(direct) => direct.entity(station_idx, &copy.source, copy_record)?,
+                                    None => copy_record,
+                                };
+                                match copy_record {
+                                    KernelEntityV2::Body { body } => self.body_insert(body)?,
+                                    KernelEntityV2::Point { point, .. } => {
+                                        checked_point(point)?;
+                                        self.insert(copy_record)?
+                                    }
+                                    KernelEntityV2::Curve { ref curve, .. } => {
+                                        checked_import_curve(curve)?;
+                                        self.insert(copy_record)?
+                                    }
+                                }
+                            }
+                        }.ok_or_else(|| invalid("copy did not create a native root"))?;
+                        records.extend(edit.records);
                         if let (Some(row), Some(id)) = (linked, object_id) {
                             if !document_ids.insert(id.clone()) {
                                 return Err(invalid("duplicate output document UUID"));
@@ -596,11 +656,6 @@ impl KernelSessionV2 {
                 }
             }
         }
-        let records = if geometries.is_empty() {
-            Vec::new()
-        } else {
-            self.prepare_entity_batch(geometries.into_iter())?.records
-        };
         self.finish_batch(records, graph)
     }
 }

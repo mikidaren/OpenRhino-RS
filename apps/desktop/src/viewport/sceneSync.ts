@@ -1,3 +1,4 @@
+import {syncExactCopyGhostPreview} from "./exactCopyGhostPreview";
 import {registerCurvePickIndex} from "./curvePickSpatialIndex";
 import {afterUsableBlueprintFrame,blueprintPreviewDrawReceipt} from "../core/blueprint/blueprintPreviewDraw";
 import {IncrementalExactSnapsV2} from "./incrementalExactSnapsV2";
@@ -508,10 +509,11 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
   const { previewGroupRef, interactivePreview, pencilColorAxis, referenceCue } = ctx;
   const group = previewGroupRef.current;
   if (!group) return;
+  syncExactCopyGhostPreview(group,interactivePreview?.exactCopyGhost);
   const guides=new Map<string,THREE.LineBasicMaterial>();
   let markerMaterial:THREE.PointsMaterial|undefined;
   for (const child of [...group.children]) {
-    if (child.name.startsWith("pick_point_")) continue;
+    if (child.name.startsWith("pick_point_")||child.name==="exact-copy-ghost") continue;
     if(child.name==="preview_styled_text"){
       const note=interactivePreview?.textAnnotation;
       const signature=note&&JSON.stringify({...note,insertion:undefined});

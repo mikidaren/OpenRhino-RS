@@ -374,6 +374,8 @@ export interface FindOsnapHitContext {
   /** Command-owned world points, not part of the document index. */
   transientCandidates?: readonly SnapCandidate[];
   transientSegments?: SnapSegment[];
+  transientPointVisitor?: NonNullable<import("./stagedCopySnaps").StagedCopySnapQuery["visitPoints"]>;
+  transientSegmentVisitor?: NonNullable<import("./stagedCopySnaps").StagedCopySnapQuery["visitSegments"]>;
   /** Private End/Mid packed prototype. Default callers still use snapCandidates. */
   experimentalPackedDiscrete?:(
     camera:OsnapPaneLike["camera"],pane:PaneRect,x:number,y:number,radius:number,
@@ -639,6 +641,7 @@ export function findOsnapHit(
   else visitSnapPointAperture(ctx.snapCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
 
   if(ctx.transientCandidates)visitSnapPointAperture(ctx.transientCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
+  ctx.transientPointVisitor?.(pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
 
   const prev = ctx.prevPoint ?? null;
 
@@ -649,7 +652,7 @@ export function findOsnapHit(
   // even if a subsequent segment-derived Int/Perp/Tan beats that point.
   const solveNear = enabled("Near") && nearestDiscrete2 === Infinity;
   const wantSolve = solveNear || enabled("Int") || (enabled("Perp") && prev !== null);
-  if (wantSolve && (hasSnapSegments(segments)||hasSnapSegments(ctx.transientSegments))) {
+  if (wantSolve && (hasSnapSegments(segments)||hasSnapSegments(ctx.transientSegments)||ctx.transientSegmentVisitor)) {
     /* 3D ray-to-segment cone filter so elevated edges (Z != 0) are never
        dropped by a flat construction-plane intersection at grazing angles. */
     const ndc = new THREE.Vector2(
@@ -674,34 +677,36 @@ export function findOsnapHit(
     // Keep the same stable nearest 64 without sorting every visible CAD segment.
     const window: SegDist[] = [];
     const limit = 64;
-    const visit=(rows:SnapSegment[],radius:number)=>visitSegmentAperture(rows,ray.ray,
-      ()=>window.length===limit?window[limit-1].dist:radius,
-      perspScale,orthoPxWorld,seg=>{
-      const d2 = ray.ray.distanceSqToSegment(
-        segA.set(seg.a[0], seg.a[1], seg.a[2]),
-        segB.set(seg.b[0], seg.b[1], seg.b[2]),
-        ptOnRay,
-        ptOnSeg,
-      );
-      const depth = ptOnRay.sub(ray.ray.origin).dot(ray.ray.direction);
-      if (isPerspective && !(depth > pane.camera.near * 0.5)) return;
-      const pxWorld = isPerspective ? Math.max(1e-6, depth * perspScale) : Math.max(1e-6, orthoPxWorld);
-      const maxWorld = radius * pxWorld;
-      if (!(d2 <= maxWorld * maxWorld)) return;
-      const dist = Math.sqrt(d2) / pxWorld;
-      if (window.length === limit && dist >= window[limit - 1].dist) return;
-      // Upper bound preserves drawing order on ties, including at the cutoff.
-      let lo = 0, hi = window.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (window[mid].dist <= dist) lo = mid + 1;
-        else hi = mid;
-      }
-      if (window.length === limit) window.pop();
-      window.splice(lo, 0, { seg, dist });
-    });
-
-    const search=(radius:number)=>{visit(segments,radius);if(ctx.transientSegments)visit(ctx.transientSegments,radius);};
+    const search=(radius:number)=>{
+      const pixels=()=>window.length===limit?window[limit-1].dist:radius;
+      const accept=(seg:SnapSegment)=>{
+        const d2 = ray.ray.distanceSqToSegment(
+          segA.set(seg.a[0], seg.a[1], seg.a[2]),
+          segB.set(seg.b[0], seg.b[1], seg.b[2]),
+          ptOnRay,
+          ptOnSeg,
+        );
+        const depth = ptOnRay.sub(ray.ray.origin).dot(ray.ray.direction);
+        if (isPerspective && !(depth > pane.camera.near * 0.5)) return;
+        const pxWorld = isPerspective ? Math.max(1e-6, depth * perspScale) : Math.max(1e-6, orthoPxWorld);
+        const maxWorld = radius * pxWorld;
+        if (!(d2 <= maxWorld * maxWorld)) return;
+        const dist = Math.sqrt(d2) / pxWorld;
+        if (window.length === limit && dist >= window[limit - 1].dist) return;
+        // Upper bound preserves drawing order on ties, including at the cutoff.
+        let lo = 0, hi = window.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (window[mid].dist <= dist) lo = mid + 1;
+          else hi = mid;
+        }
+        if (window.length === limit) window.pop();
+        window.splice(lo, 0, { seg, dist });
+      };
+      visitSegmentAperture(segments,ray.ray,pixels,perspScale,orthoPxWorld,accept);
+      if(ctx.transientSegments)visitSegmentAperture(ctx.transientSegments,ray.ray,pixels,perspScale,orthoPxWorld,accept);
+      ctx.transientSegmentVisitor?.(ray.ray,pixels,perspScale,orthoPxWorld,accept);
+    };
 
     // The previous cutoff predicts a starting radius only. A complete
     // window proves all outside segments rank lower. On leaving dense

@@ -9,6 +9,7 @@ pub(crate) enum CheckpointCarrier {
     #[default]
     Legacy,
     Compact,
+    Derived,
 }
 
 impl CheckpointCarrier {
@@ -20,14 +21,21 @@ impl CheckpointCarrier {
         }
     }
 
+    pub(crate) fn detect(archive:&str)->Self {
+        if archive.starts_with(r#"{"schema":"tomo.session-history/8""#) { Self::Derived }
+        else if archive.starts_with(r#"{"schema":"tomo.session-history/7""#) { Self::Compact }
+        else { Self::Legacy }
+    }
+
     pub(crate) fn is_compact(self) -> bool {
-        matches!(self, Self::Compact)
+        matches!(self, Self::Compact | Self::Derived)
     }
 
     pub(crate) fn export(self, session: &KernelSessionV2) -> CliResult<String> {
         let checkpoint = match self {
             Self::Legacy => session.export_checkpoint_json_legacy(),
             Self::Compact => session.export_checkpoint_json_compact(),
+            Self::Derived => session.export_checkpoint_json_derived_reservations(),
         };
         checkpoint.map_err(|error| error.to_string())
     }

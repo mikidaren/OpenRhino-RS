@@ -84,6 +84,7 @@ pub(crate) struct JournaledSessionV2 {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) native_preview: Option<tomo_nurbs::brep::v2::command::PreviewLeaseV2>,
     read_deltas: ReadDeltaJournal,
+    copy_receipt: Option<(String, u64)>,
 }
 
 impl JournaledSessionV2 {
@@ -101,6 +102,7 @@ impl JournaledSessionV2 {
             #[cfg(not(target_arch = "wasm32"))]
             native_preview: None,
             read_deltas: ReadDeltaJournal::default(),
+            copy_receipt: None,
         }
     }
 
@@ -123,6 +125,32 @@ impl JournaledSessionV2 {
         let reply = self.session.execute_at(expected, command)?;
         self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some(), graph_rows);
         Ok(reply)
+    }
+
+    pub(crate) fn execute_copy_summary_at(
+        &mut self, expected: u64, command: KernelCommandV2, receipt_id: String,
+    ) -> Result<KernelReplyV2, KernelSessionErrorV2> {
+        let had_graph = self.session.document_graph().is_some();
+        let graph_rows = GraphRows::classify(&command);
+        let reply = self.session.execute_copy_batch_summary_at(expected, command)?;
+        self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some(), graph_rows);
+        if reply.revision == expected + 1 {
+            self.copy_receipt = Some((receipt_id, reply.revision));
+        }
+        Ok(reply)
+    }
+
+    pub(crate) fn copy_receipt_at(
+        &self, revision: u64, id: &str, include_lineage: bool,
+    ) -> Option<KernelReplyV2> {
+        let (actual_id, actual_revision) = self.copy_receipt.as_ref()?;
+        if actual_id != id || *actual_revision != revision { return None; }
+        let change = self.session.latest_committed_change_at(revision, include_lineage)?;
+        Some(KernelReplyV2 {
+            base_revision: revision.checked_sub(1)?,
+            revision,
+            output: KernelOutputV2::Edited { change },
+        })
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -194,7 +222,7 @@ impl JournaledSessionV2 {
         // geometry and history edit; only the redundant ignored-value scan
         // is skipped. Unordered and legacy replay envelopes use the old probe.
         if input.strip_prefix(r#"{"schema":"tomo.session-history/"#)
-            .is_some_and(|rest| matches!(rest.as_bytes(), [b'1'..=b'7', b'"', ..]))
+            .is_some_and(|rest| matches!(rest.as_bytes(), [b'1'..=b'8', b'"', ..]))
         {
             let session=KernelSessionV2::import_checkpoint_json(namespace,input)
                 .map_err(|_|ReplayErrorV2::InvalidArchive)?;
@@ -207,7 +235,7 @@ impl JournaledSessionV2 {
             "tomo.session-history/1" | "tomo.session-history/2"
             | "tomo.session-history/3" | "tomo.session-history/4"
             | "tomo.session-history/5" | "tomo.session-history/6"
-            | "tomo.session-history/7" => {
+            | "tomo.session-history/7" | "tomo.session-history/8" => {
                 let session = KernelSessionV2::import_checkpoint_json(namespace, input)
                     .map_err(|_| ReplayErrorV2::InvalidArchive)?;
                 return Ok(Self::from_session(session));
