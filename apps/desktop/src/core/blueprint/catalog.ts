@@ -1728,7 +1728,7 @@ export function buildCatalog(): NodeSpec[] {
       [outp("curve","Curve",emptyCurvePin())]),
     spec("curve.parabola", "Parabola", "Curve", true,
       "Exact quadratic parabola. Span mode: baseline center, axis, up, span and signed rise. Focus mode: vertex origin, focus center and half span length.",
-      [inp("mode","String",{kind:"String",value:"span"}),inp("center","Vec3",vecPin(0,0,0)),inp("axis","Vec3",vecPin(1,0,0)),inp("up","Vec3",vecPin(0,0,1)),inp("span","Float",fv(10)),inp("height","Float",fv(3)),inp("samples","Int",iv(33)),inp("origin","Vec3",vecPin(0,0,0)),inp("length","Float",fv(5)),inp("count","Int",iv(32))],
+      [inp("mode","String",{kind:"String",value:"span"}),inp("center","Vec3"),inp("axis","Vec3",vecPin(1,0,0)),inp("up","Vec3",vecPin(0,0,1)),inp("span","Float",fv(10)),inp("height","Float",fv(3)),inp("samples","Int",iv(33)),inp("origin","Vec3",vecPin(0,0,0)),inp("length","Float",fv(5)),inp("count","Int",iv(32))],
       [outp("curve","Curve",emptyCurvePin())]),
     spec("curve.hyperbola", "Hyperbola", "Curve", true,
       "Exact finite rational quadratic hyperbola branch. Axes mode: center, axis, up, semi-axes a/b, dimensionless extent. XY mode preserves Rust radius/height/length.",

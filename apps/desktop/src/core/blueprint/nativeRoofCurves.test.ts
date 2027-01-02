@@ -5,6 +5,8 @@ import {supportedBlueprintVisualPorts,nativeBlueprintCurveLineage} from "./bluep
 import {blueprintNodeHelp,blueprintPinLabel} from "./blueprintComponentHelp";
 import {exactBlueprintPreviewRequestV2} from "./exactBlueprintPreviewV2";
 import {isLengthField} from "./lengthDraft";
+import {serializeStandaloneBlueprint} from "./standaloneBlueprintFile";
+import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../projectIO";
 import type {NodeInstance,PinValue,BlueprintGraph} from "../../types/blueprint";
 const n=(kind:string,params:Record<string,PinValue>={}):NodeInstance=>({id:"roof",kind,params,position:[0,0],label:null});
 const mode=(value:string):PinValue=>({kind:"String",value});
@@ -29,6 +31,35 @@ describe("native roof authoring modes",()=>{
   expect(pins(n("curve.hyperbola",{mode:mode("axes")}))).toEqual(["mode","center","axis","up","a","b","extent"]);
   expect(pins(n("curve.hyperbola",{radius:float(3)}))).toEqual(["mode","center","radius","height","length"]);
   expect(roofCurveModeChoices("curve.hyperbola")).toContain("legacy_axes");
+ });
+ it("uses each parabola mode's own center until explicitly edited, including on cold reopen",()=>{
+  const parabola=spec("curve.parabola");
+  const fresh=n(parabola.kind,Object.fromEntries(parabola.inputs.filter(pin=>pin.default_value).map(pin=>[pin.id,pin.default_value!])));
+  expect(roofCurveMode(fresh)).toBe("span");
+  expect(fresh.params.center).toBeUndefined();
+  const center=(node:NodeInstance)=>roofCurveInputs(parabola.inputs,node).find(pin=>pin.id==="center");
+  const focus={...fresh,params:{...fresh.params,mode:mode("focus")}};
+  const switchedBack={...focus,params:{...focus.params,mode:mode("span")}};
+  const vec=(x:number,y:number,z:number):PinValue=>({kind:"Vec3",value:{x,y,z}});
+  const historical={...focus,id:"historical",params:{...focus.params,center:vec(0,0,0)}};
+  const authored={...focus,id:"authored",params:{...focus.params,center:vec(4,1,3)}};
+  const wired={...focus,id:"wired"};
+  const graph:BlueprintGraph={version:"1",name:"Parabola center modes",description:"",
+    nodes:[focus,historical,authored,wired,{...n("input.vec3"),id:"point"}],
+    wires:[{id:"focus-wire",from_node:"point",from_pin:"vec",to_node:"wired",to_pin:"center"}]};
+  expect(switchedBack).toEqual(fresh);
+  expect(center(switchedBack)).toMatchObject({id:"center",default_value:null});
+  for(const bytes of [serializeStandaloneBlueprint(graph,[]),serializeTomo3DProjectStrict({blueprint:graph})]){
+    const opened=deserializeTomo3DProject(bytes);
+    expect(opened.ok).toBe(true);
+    if(!opened.ok)throw Error(opened.error);
+    const g=opened.project.blueprint;
+    expect(g.wires).toEqual(graph.wires);
+    expect(g.nodes[0]!.params.center).toBeUndefined();
+    expect(center(g.nodes[0]!)?.default_value).toEqual(vec(0,0,2));
+    expect(g.nodes[1]!.params.center).toEqual(vec(0,0,0));
+    expect(g.nodes[2]!.params.center).toEqual(vec(4,1,3));
+  }
  });
  it("retains connected legacy aliases, exposes a mode choice for mixed schemas, and does not guess wired mode",()=>{
    const mixed=n("curve.catenary",{length:float(12),sag:float(2)});expect(roofCurveMode(mixed)).toBe("");expect(pins(mixed)).toContain("sag");expect(pins(mixed)).toContain("length");
