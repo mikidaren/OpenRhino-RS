@@ -48,6 +48,15 @@ pub(super) fn thicken_finite_cylinder(
     // Store the true lower rim's frame, radius and angular domain, as well
     // as the actual signed orientation of the source normal.
     let orientation=match face.orientation {Orientation::Forward=>1.,Orientation::Reversed=>-1.};
+    if let Surface3D::Sphere{frame,radius}=&face.surface {
+        use tomo_nurbs::brep::v2::hemisphere_shell;
+        let upper=face.domain.v.min==0. && face.domain.v.max==std::f64::consts::FRAC_PI_2;
+        let lower=face.domain.v.min==-std::f64::consts::FRAC_PI_2 && face.domain.v.max==0.;
+        if !(upper||lower){return Err(unsupported("requires an extracted complete native hemispherical sheet"));}
+        let shifted=*radius-thickness*orientation;
+        let body=hemisphere_shell::create(id,source.placement,*frame,radius.max(shifted),radius.min(shifted),upper,TOL)?;
+        validate(&body,TOL)?;return Ok(body);
+    }
     let (frame,radius,start,end,height,sign)= match &face.surface {
         Surface3D::Cylinder{frame,radius}=>(
             tomo_geom::Plane{origin:frame.origin+frame.normal*face.domain.v.min,..*frame},

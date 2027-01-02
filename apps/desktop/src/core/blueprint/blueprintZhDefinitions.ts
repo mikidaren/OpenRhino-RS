@@ -61,7 +61,7 @@ export const EXTRA_DEFINITION_ZH: Readonly<Record<string, string>> = {
   "curve.project_to_srf": "沿方向投影曲线采样点到曲面。",
   "curve.pull_to_srf": "将每个采样点拉到曲面最近处。",
   "curve.extract_isocurve": "按固定的 U 或 V 参数提取曲线。",
-  "nurbs.offset_shell": "沿实际法向将原生平面片或有限圆柱面加厚成闭合实体；平面洞口保留。",
+  "nurbs.offset_shell": "沿实际法向将原生平面片或有限圆柱面、半球面加厚成闭合实体；平面洞口保留。",
   "panel.shell": "由放样曲面生成加厚壳。",
   "panel.quad_grid": "按四边形网格划分放样曲面。",
   "panel.diagrid": "按菱形网格划分放样曲面。",

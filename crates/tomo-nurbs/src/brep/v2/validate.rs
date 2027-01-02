@@ -651,6 +651,17 @@ pub fn validate(b: &BrepBodyV2, tolerance: f64) -> Check<()> {
         topo_invariants(b, &links)?;
         return super::surface_trim::verify(b, t);
     }
+    if super::hemisphere_shell::open_support(b).is_some() {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        check_edges(b, &links, t)?;
+        return curved_patch(b, &links, 0, t);
+    }
+    if super::hemisphere_shell::candidate(b) {
+        let links = Links::build(b)?;
+        topo_invariants(b, &links)?;
+        return super::hemisphere_shell::certificate(b, t).map(|_| ());
+    }
     if super::extra_primitives::candidate(b) {
         return super::extra_primitives::certificate(b);
     }

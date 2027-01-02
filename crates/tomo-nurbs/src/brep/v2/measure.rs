@@ -175,6 +175,9 @@ fn relative_properties(b: &BrepBodyV2, t: f64) -> Result<MassProperties, BrepV2E
         return proof.relative_mass(b, t);
     }
     super::validate::validate(b, t)?;
+    if super::hemisphere_shell::candidate(b) {
+        return super::hemisphere_shell::properties(b, t);
+    }
     if let Some(proof) = super::validate::translated_collar_proof(b, t) {
         let a = relative_properties(&proof.stock, t)?;
         let b = relative_properties(&proof.collar, t)?;

@@ -160,3 +160,24 @@ fn axial_revolve_to_signed_offset_shell_preview_bake_and_cold_history() {
         persist(&g, "solid", "geometry");
     }
 }
+
+#[test]
+fn extracted_analytic_hemisphere_signed_offset_shell_preview_bake_cold() {
+    use tomo_nurbs::brep::v2::{tessellate::tessellate,measure::spline_area_bounds};
+    for (index,t,expected) in [(0.,0.2,30.17604463528119),(1.,-0.2,32.689318758153)] {
+        let g=graph(vec![
+            n("sphere","solid.sphere",&[("radius",f(5.))]),n("topology","brep.deconstruct_topology",&[]),
+            n("select","brep.select_faces",&[("indices",PinValue::FloatList(vec![index]))]),
+            n("sheet","brep.extract_faces",&[]),n("solid","nurbs.offset_shell",&[("thickness",f(t))])],
+            &[("sphere","geometry","topology","geometry"),("topology","faces","select","faces"),("select","faces","sheet","faces"),("sheet","geometry","solid","brep")]);
+        let source=eval(&g,"sheet","geometry");let solid=eval(&g,"solid","geometry");
+        let sign=if index==0.{1.}else{-1.};
+        let source_display=tessellate(&source,0.01).unwrap();assert!(source_display.mesh.positions.iter().all(|p|p[2] as f64*sign>=-1e-9));
+        assert_eq!(source.shells[0].kind,ShellKind::Open);assert_eq!(source.edges.len(),1);
+        let area=spline_area_bounds(&source,1e-9,1e-8).unwrap();assert!(area.lower<=50.*std::f64::consts::PI&&area.upper>=50.*std::f64::consts::PI);
+        assert_eq!(solid.shells[0].kind,ShellKind::Outer);assert_eq!(solid.faces.len(),3);assert_eq!(solid.edges.len(),2);assert_eq!(solid.faces[0].inner_loops.len(),1);
+        assert!((measure(&solid).unwrap().volume-expected).abs()<1e-9);
+        let d=tessellate(&solid,0.01).unwrap();assert!(d.mesh.positions.iter().all(|p|p[2] as f64*sign>=-1e-9));
+        assert_eq!(eval(&g,"sheet","geometry"),source);persist(&g,"solid","geometry");
+    }
+}

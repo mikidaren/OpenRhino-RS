@@ -238,6 +238,9 @@ fn tessellate_impl(body: &BrepBodyV2, tol: f64, display_recovery: bool) -> Resul
         return closed_ridge_display::display(body, tol, proof);
     }
     super::validate::validate(body, geometry_tol)?;
+    if super::hemisphere_shell::candidate(body) || super::hemisphere_shell::open_support(body).is_some() {
+        return super::hemisphere_shell::display(body, tol);
+    }
     if super::ruled_tower::candidate(body) {
         let (mesh, ids) = super::ruled_tower::display(body, tol, MAX_TRIANGLES)?;
         return finish(body, mesh, ids, tol);
@@ -648,7 +651,7 @@ fn check_draw_triangles(mesh: &TriMesh) -> Result<(), BrepV2Error> {
     Ok(())
 }
 
-fn finish(
+pub(super) fn finish(
     b: &BrepBodyV2,
     mut mesh: TriMesh,
     triangle_face_ids: Vec<FaceId>,
