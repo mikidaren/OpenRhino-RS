@@ -133,7 +133,7 @@ jobs:
           python -m pip -q install playwright==1.51.0
           mkdir -p stock/TOMO3D candidate/TOMO3D
           tar -xf stock-pages/artifact.tar -C stock/TOMO3D
-          grep -Fql 'd2f80310ec70afbc4b7240dd0053ff810ea0cdc6' stock/TOMO3D/assets/index-*.js
+          echo '8fdfb4d9d3b9857e5931335cc28d96f81b545b9acfa4f40f70d4ad403e0498ba  stock-pages/artifact.tar' | sha256sum -c -
           cp -a apps/desktop/dist/. candidate/TOMO3D
           cmp stock/TOMO3D/assets/prism_bg-*.wasm candidate/TOMO3D/assets/prism_bg-*.wasm
           cmp stock/TOMO3D/tomo-render/tomo_render_bg.wasm candidate/TOMO3D/tomo-render/tomo_render_bg.wasm
@@ -153,7 +153,9 @@ jobs:
           env -u FONTCONFIG_PATH python apps/desktop/proofs/rhino-osnap-layout-startup.py http://127.0.0.1:18770/TOMO3D/ > acceptance/proof-red.log 2>&1
           status=$?
           set -e
-          test "$status" -ne 0 && grep 'Idle OSnap forced synchronous layout:' acceptance/proof-red.log
+          cat acceptance/proof-red.log
+          test "$status" -ne 0
+          grep 'Idle OSnap forced synchronous layout:' acceptance/proof-red.log
           env -u FONTCONFIG_PATH python apps/desktop/proofs/rhino-osnap-layout-startup.py http://127.0.0.1:18771/TOMO3D/ 2>&1 | tee acceptance/proof-green.log
           rounds=cold-new-profile,reload-cached,hard-reload-cache-storage
           probe() {
