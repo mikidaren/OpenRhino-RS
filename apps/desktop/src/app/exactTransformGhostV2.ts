@@ -21,25 +21,50 @@ function mulM4(a:M4,b:M4):number[][] {
 }
 const IDENTITY_M4:M4=[[1,0,0,0],[0,1,0,0],[0,0,1,0]];
 
-function appendInstancesGhost(ghost:TriMeshData,instanceIds:readonly string[],view:KernelReadProjectionV2|undefined){
+function appendInstancesGhost(ghost:TriMeshData,markers:P[],instanceIds:readonly string[],view:KernelReadProjectionV2|undefined){
   const g=view?.documentGraph;
   if(g?.status!=="ready"||!instanceIds.length)return;
   const defs=new Map(g.definitions.map(d=>[d.id,d]));
   const insts=new Map(g.instances.map(i=>[i.id,i]));
   const views=new Map(g.definitionViews.map(v=>[v.objectId,v.cache]));
-  let budget=4096;
-  const visit=(id:string,parent:M4,depth:number)=>{
-    if(depth>32||--budget<0)return;
-    const item=insts.get(id);if(!item)return;
-    const world=mulM4(parent,item.metre_transform);
-    const def=defs.get(item.definition);if(!def)return;
-    for(const memberId of def.members){
-      if(insts.has(memberId)){visit(memberId,world,depth+1);continue;}
-      if(--budget<0)return;
-      const cache=views.get(memberId);if(!cache)continue;
+  const objects=new Map(g.objects.map(o=>[o.id,o]));
+  const layers=new Map(g.layers.map(l=>[l.id,l]));
+  const visible=(row:{mode:string;layer:string})=>{
+    if(row.mode==="hidden")return false;
+    const seen=new Set<string>();
+    for(let id:string|null=row.layer;id!==null;){
+      if(seen.has(id))return false;seen.add(id);
+      const layer=layers.get(id);if(!layer?.visible)return false;
+      id=layer.parent;
+    }
+    return true;
+  };
+  // An editable native occurrence is already fully expanded by the viewport.
+  // Match its visible hierarchy; do not silently truncate its legitimate
+  // definition leaves at an unrelated 4096 traversal/display threshold.
+  const path=new Set<string>();
+  type Frame={id:string;world:M4;members:readonly string[];next:number};
+  for(const root of instanceIds){
+    const frames:Frame[]=[];
+    const enter=(id:string,parent:M4)=>{
+      if(path.has(id))return;
+      const item=insts.get(id);if(!item||!visible(item))return;
+      const def=defs.get(item.definition);if(!def)return;
+      path.add(id);frames.push({id,world:mulM4(parent,item.metre_transform),members:def.members,next:0});
+    };
+    enter(root,IDENTITY_M4);
+    // Explicit DFS stack: the actual finite validated definition hierarchy
+    // bounds the traversal, and an ancestor ID guard avoids cycles without
+    // arbitrary depth/member truncation or unbounded JS recursion.
+    while(frames.length){
+      const frame=frames[frames.length-1];
+      if(frame.next===frame.members.length){path.delete(frame.id);frames.pop();continue;}
+      const memberId=frame.members[frame.next++],world=frame.world;
+      if(insts.has(memberId)){enter(memberId,world);continue;}
+      const member=objects.get(memberId);
+      const cache=views.get(memberId);if(!cache||!member||!visible(member))continue;
       if("point" in cache){
-        const p=applyM4(world,[cache.point.x,cache.point.y,cache.point.z],true);
-        ghost.edges.push(p,p);
+        markers.push(applyM4(world,[cache.point.x,cache.point.y,cache.point.z],true));
       }else if("entityId" in cache){
         let prev:P|undefined;
         for(const s of cache.positions){
@@ -55,8 +80,7 @@ function appendInstancesGhost(ghost:TriMeshData,instanceIds:readonly string[],vi
         for(const e of cache.edges)ghost.edges.push(applyM4(world,worldPoint(cache.placement,e,true),true));
       }
     }
-  };
-  for(const id of instanceIds)visit(id,IDENTITY_M4,0);
+  }
 }
 
 /** A detached viewport-only snapshot; triangles come only from body display
@@ -74,9 +98,10 @@ export function exactSelectionTransformGhostV2(
     for(const p of cache.normals)ghost.normals.push(worldPoint(cache.placement,p,false));
     for(const p of cache.edges)ghost.edges.push(worldPoint(cache.placement,p,true));
   }
-  // Bounds/reference points also include isolated geometry (no fake triangles).
-  if(points?.length)ghost.previewPointCount=points.length;
-  for(const {point:{x,y,z}} of points??[]){ghost.positions.push([x,y,z]);ghost.normals.push([0,0,0]);}
+  // Point markers join the native ghost only after every body/instance
+  // surface. The renderer's trailing-marker contract must never remove
+  // instance vertices or classify a loose point as an indexed triangle.
+  const markers:P[]=(points??[]).map(({point:{x,y,z}})=>[x,y,z]);
   for(const cache of curves){
     let previous: P | undefined;
     for(const sample of cache.positions){
@@ -85,7 +110,9 @@ export function exactSelectionTransformGhostV2(
       previous=point;
     }
   }
-  if(instances?.length)appendInstancesGhost(ghost,instances,view);
+  if(instances?.length)appendInstancesGhost(ghost,markers,instances,view);
+  if(markers.length)ghost.previewPointCount=markers.length;
+  for(const p of markers){ghost.positions.push(p);ghost.normals.push([0,0,0]);}
   return ghost;
 }
 

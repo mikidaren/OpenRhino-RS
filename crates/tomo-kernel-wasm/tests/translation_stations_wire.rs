@@ -75,7 +75,7 @@ fn translation_station_invalid_cardinality_coordinates_and_ids_are_atomic(){
         json!([pt(1.,0.,0.),pt(1.,-0.,0.),pt(7.,0.,0.)]),
         json!([[1.,0.,0.],pt(3.,0.,0.),pt(7.,0.,0.)]),
         json!([{"x":1,"y":0,"z":0,"extra":4},pt(3.,0.,0.),pt(7.,0.,0.)]),
-        json!(vec![pt(1.,0.,0.);4097])]{
+        json!(vec![pt(1.,0.,0.);32_769])]{
         let mut bad=good.clone();bad["pattern"]["world_displacements"]=stations;cases.push(bad);
     }
     let mut wrong=good.clone();wrong["outputs"].as_array_mut().unwrap().pop();cases.push(wrong);
@@ -132,7 +132,18 @@ fn translation_stations_graph_roots_and_occurrences_preserve_shared_definition_a
         assert_eq!(execute(&mut r,mode,rev,json!({"type":"commit_preview","lease":lease}))["revision"],rev+1);
         let mut cold=KernelSessionV2::import_checkpoint_json("graph-cold",&cp(&mut r,mode,rev+1)).unwrap();
         let graph=cold.document_graph().unwrap().clone();
-        let before=seed.document_graph().unwrap();assert_eq!(graph.definitions,before.definitions);assert_eq!(graph.groups,before.groups);
+        let before=seed.document_graph().unwrap();
+        assert_eq!(graph.definitions,before.definitions);
+        assert_eq!(graph.groups.len(),3);
+        let original=&before.groups[0];
+        assert_eq!(graph.groups.iter().find(|g| g.id==original.id),Some(original));
+        let mut group_ids=std::collections::BTreeSet::from([original.id.clone()]);
+        for (index, members) in [[uid(50),uid(51)],[uid(52),uid(53)]].into_iter().enumerate() {
+            let group=graph.groups.iter().find(|g| g.members==members).unwrap();
+            assert!(group_ids.insert(group.id.clone()));
+            let expected=if index==0 {"original group (Copy)"} else {"original group (Copy 2)"};
+            assert_eq!(group.name,expected);
+        }
         assert_eq!(graph.instances.len(),3);
         for(i,u)in [uid(51),uid(53)].iter().enumerate(){let row=graph.instances.iter().find(|x|x.id==*u).unwrap();assert_eq!(row.definition,uid(30));assert_eq!(row.native_transform[0][3],[3.,7.][i]);assert_eq!(row.metre_transform,row.native_transform);}
         cold.execute(KernelCommandV2::Undo{}).unwrap();assert_eq!(cold.document_graph(),Some(before));
@@ -141,7 +152,7 @@ fn translation_stations_graph_roots_and_occurrences_preserve_shared_definition_a
 }
 
 #[test]
-fn translation_stations_in_partial_graph_never_emit_orphan_or_partial_copy() {
+fn translation_stations_preserve_genuine_loose_roots_beside_authored_roots() {
     let mut seed = source_graph();
     seed.execute(KernelCommandV2::Point{id:EntityIdV2("loose".into()), point:pt(0.,3.,2.)}).unwrap();
     let rev=seed.revision();
@@ -151,25 +162,41 @@ fn translation_stations_in_partial_graph_never_emit_orphan_or_partial_copy() {
     assert_eq!(rpc(&mut r,d,"stage_open",json!({"archive":initial}))["revision"],rev);
     let edit=json!({"type":"array_batch","targets":[{"kind":"entity","id":"linked"},{"kind":"entity","id":"loose"}],
         "pattern":{"kind":"translations","world_displacements":[pt(1.,2.,3.)]},
-        "outputs":[{"kind":"entity","entity_id":"linked-copy","object_id":uid(63)},{"kind":"entity","entity_id":"orphan"}]});
-    for cmd in [edit.clone(),json!({"type":"preview","owner":"partial","base_revision":rev,"edit":edit})] {
-        let result=execute(&mut r,d,rev,cmd);
-        assert_eq!(result["ok"],false,"new translation outputs must not be created without authored ownership");
-        assert_eq!(cp(&mut r,d,rev),initial);
+        "outputs":[{"kind":"entity","entity_id":"linked-copy","object_id":uid(63)},{"kind":"entity","entity_id":"loose-copy"}]});
+
+    let mut missing=edit.clone();
+    missing["outputs"][0].as_object_mut().unwrap().remove("object_id");
+    let mut invented=edit.clone();
+    invented["outputs"][1]["object_id"]=json!(uid(64));
+    for invalid in [missing, invented] {
+        for cmd in [invalid.clone(),json!({"type":"preview","owner":"partial","base_revision":rev,"edit":invalid})] {
+            assert_eq!(execute(&mut r,d,rev,cmd)["ok"],false);
+            assert_eq!(cp(&mut r,d,rev),initial);
+        }
     }
-    let mut forged = edit;
-    forged["outputs"][1]["object_id"]=json!(uid(64));
-    assert_eq!(execute(&mut r,d,rev,forged)["ok"],false);
+
+    // Reuse the valid entities and authored UUID after rejected commands.
+    // The originally loose point stays loose; it is neither lost nor invented
+    // as a graph object. Preview and commit use exactly the same native edit.
+    let p=execute(&mut r,d,rev,json!({"type":"preview","owner":"partial","base_revision":rev,"edit":edit}));
+    assert_eq!(p["ok"],true);
+    let lease=p["result"]["reply"]["output"]["lease"].clone();
+    let views=rpc(&mut r,d,"read",json!({"expectedRevision":rev,"previewLease":lease,"entityIds":["linked-copy","loose-copy"],"chordTolerance":0.001}));
+    assert_eq!(views["result"]["views"][1]["display"]["point"],json!(pt(1.,5.,5.)));
     assert_eq!(cp(&mut r,d,rev),initial);
-    // Reuse both entity IDs and UUIDs in a valid linked copy: failed drafts
-    // did not reserve them or partially publish the first station.
-    let valid=json!({"type":"array_batch","targets":[{"kind":"entity","id":"linked"}],
-        "pattern":{"kind":"translations","world_displacements":[pt(1.,2.,3.),pt(-3.,1.,4.)]},
-        "outputs":[{"kind":"entity","entity_id":"linked-copy","object_id":uid(63)},{"kind":"entity","entity_id":"orphan","object_id":uid(64)}]});
-    assert_eq!(execute(&mut r,d,rev,valid)["revision"],rev+1);
-    let cold = KernelSessionV2::import_checkpoint_json("partial-cold",&cp(&mut r,d,rev+1)).unwrap();
-    assert!(cold.document_graph().unwrap().objects.iter().any(|o|o.id==uid(64) && o.layer==uid(10)));
+    assert_eq!(execute(&mut r,d,rev,json!({"type":"commit_preview","lease":lease}))["revision"],rev+1);
+
+    let mut cold = KernelSessionV2::import_checkpoint_json("partial-cold",&cp(&mut r,d,rev+1)).unwrap();
+    let graph=cold.document_graph().unwrap();
+    assert!(graph.objects.iter().any(|o|o.id==uid(63) && o.layer==uid(10)));
+    assert!(!graph.objects.iter().any(|o|o.id==uid(64)));
+    assert_eq!(cold.entities().count(),seed.entities().count()+2);
     assert_eq!(cold.history_depths(),(seed.history_depths().0+1,0));
+    cold.execute(KernelCommandV2::Undo{}).unwrap();
+    assert_eq!(cold.entities().count(),seed.entities().count());
+    assert_eq!(cold.document_graph(),seed.document_graph());
+    cold.execute(KernelCommandV2::Redo{}).unwrap();
+    assert_eq!(cold.entities().count(),seed.entities().count()+2);
 }
 
 #[test]

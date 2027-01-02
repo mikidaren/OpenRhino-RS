@@ -12,7 +12,7 @@ use tomo_geom::Vec3;
 use tomo_nurbs::{ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelChangeV2, KernelCommandV2, KernelEntityV2, KernelOutputV2, KernelReplyV2, PreviewLeaseV2},
-    session::KernelSessionErrorV2,
+    session::{KernelSessionErrorV2, KernelSessionV2},
     sweep_extrude::create_loft,
     tessellate, BodyId, Curve3D, ShellKind,
 };
@@ -812,8 +812,8 @@ impl KernelDocumentRegistryV2 {
                 }
                 if let Some(receipt_id) = copy_receipt_id {
                     if !valid_copy_receipt_id(&receipt_id) || delta_chord_tolerance.is_some()
-                        || !matches!(&command, KernelCommandV2::CopyBatch { .. }) {
-                        return failure(Some(&id), Some(revision), "invalidCopyReceipt", "A compact receipt requires CopyBatch and a valid operation ID");
+                        || !KernelSessionV2::supports_root_copy_summary(&command) {
+                        return failure(Some(&id), Some(revision), "invalidCopyReceipt", "A compact receipt requires an exact copy or staged translation array and a valid operation ID");
                     }
                     return match session.execute_copy_summary_at(expected_revision, command, receipt_id.clone()) {
                         Ok(reply) => success(&id, reply.revision, compact_copy_result("execute", &receipt_id, &reply)),
@@ -823,8 +823,8 @@ impl KernelDocumentRegistryV2 {
                 match session.execute_at(expected_revision, command) {
                     Ok(reply) => {
                         let mut result = json!({"op": "execute", "reply": reply});
-                        // Same retained change set and display contract as an explicit
-                        // read. A step larger than the journal budget needs a full read.
+                        // Same retained change set and display contract as an explicit read.
+                        // A missing span or unbounded dirty set falls back to a full read.
                         if reply.revision != expected_revision {
                             if let Some(delta) = delta_chord_tolerance.and_then(|t| delta_read(session, expected_revision, t, false)) {
                                 result["delta"] = delta;

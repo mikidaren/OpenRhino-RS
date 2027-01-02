@@ -230,7 +230,7 @@ fn read_translation_stations<'de, D: serde::Deserializer<'de>>(
         #[serde(deserialize_with = "crate::brep::v2::migrate::strict_stream_v2::point")]
         Vec3,
     );
-    let rows = read_limited::<D, Station, MAX_BATCH_OUTPUTS>(d)?;
+    let rows = read_limited::<D, Station, MAX_ROOT_COPY_OUTPUTS>(d)?;
     if rows.is_empty() {
         return Err(serde::de::Error::custom("translation station list must be nonempty"));
     }
@@ -250,7 +250,9 @@ pub(in crate::brep::v2) fn read_batch_copies<'de, D: serde::Deserializer<'de>>(
 pub(in crate::brep::v2) fn read_batch_outputs<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<BatchDestinationV2>, D::Error> {
-    read_limited::<D, _, MAX_BATCH_OUTPUTS>(d)
+    // The variant-specific native admission enforces the lower generic
+    // array budget; staged translations use the supported root row envelope.
+    read_limited::<D, _, MAX_ROOT_COPY_OUTPUTS>(d)
 }
 
 /// Actual model-root source identities, with explicit face scope distinct

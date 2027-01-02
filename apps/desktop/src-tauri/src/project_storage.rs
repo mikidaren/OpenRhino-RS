@@ -321,7 +321,8 @@ pub(crate) fn validate_project(bytes: &[u8]) -> Result<()> {
                                     | "tomo.session-history/4"
                                     | "tomo.session-history/5"
                                     | "tomo.session-history/6"
-                                    | "tomo.session-history/7",
+                                    | "tomo.session-history/7"
+                                    | "tomo.session-history/8",
                                 ) => {
                                     c.num("cursor").is_some()
                                         && [

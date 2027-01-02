@@ -168,7 +168,6 @@ pub fn move_body(
     world_displacement: Vec3,
     tolerance: f64,
 ) -> EditResult<TransformResult> {
-    const OP: &str = "move";
     if !finite(world_displacement) {
         return Err(invalid("displacement", "expected a finite world vector"));
     }

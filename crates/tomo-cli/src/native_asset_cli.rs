@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tomo_nurbs::{
     brep::v2::{
-        command::{KernelCommandV2, KernelOutputV2},
+        command::{KernelCommandV2, KernelOutputV2, KernelReplyV2},
         session::KernelSessionV2,
         session_document::*,
         workbench_exchange::export_scope,
@@ -154,11 +154,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
     let source_unit = source.document_graph().map(|g| g.unit_system);
     let target_bytes = read_limited_bytes(target_path, MAX_NATIVE_CHECKPOINT_BYTES)?;
     let target_sha = digest(&target_bytes);
-    let mut target = KernelSessionV2::import_checkpoint_json(
-        "cli-asset-target",
-        std::str::from_utf8(&target_bytes).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    let target_archive=std::str::from_utf8(&target_bytes).map_err(|e| e.to_string())?;
+    let carrier=match CheckpointCarrier::detect(target_archive) {
+        CheckpointCarrier::Derived=>CheckpointCarrier::Derived,
+        _=>CheckpointCarrier::Compact,
+    };
+    let mut target=KernelSessionV2::import_checkpoint_json("cli-asset-target",target_archive)
+        .map_err(|e| e.to_string())?;
     drop(target_bytes);
     if target.revision() != expected {
         return Err("asset target revision mismatch".into());
@@ -248,27 +250,27 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         .ok_or("asset append missing candidate graph")?
         .clone();
     let mut output_sha = String::new();
-    let reply = target
-        .commit_preview_with_carrier_checkpoint_at(
-            expected,
-            &lease,
-            true,
-            |archive, reply| -> CliResult<()> {
-                let cold = KernelSessionV2::import_checkpoint_json("cli-asset-cold", archive)
-                    .map_err(|e| e.to_string())?;
-                if cold.revision() != reply.revision
-                    || cold.history_depths() != (depth.0 + 1, 0)
-                    || cold.document_graph() != Some(&candidate)
-                    || CheckpointCarrier::Compact.export(&cold)? != archive
-                {
-                    return Err("native asset cold checkpoint verification failed".into());
-                }
-                output_sha = digest(archive.as_bytes());
-                publish_new(out, archive.as_bytes())?;
-                Ok(())
-            },
-        )
-        .map_err(|e| e.to_string())??;
+    let persist=|archive:&str, reply:&KernelReplyV2| -> CliResult<()> {
+        if archive.len()>MAX_NATIVE_CHECKPOINT_BYTES {
+            return Err("native asset output exceeds the checkpoint byte budget; no project was written".into());
+        }
+        let cold = KernelSessionV2::import_checkpoint_json("cli-asset-cold", archive)
+            .map_err(|e| e.to_string())?;
+        if cold.revision() != reply.revision
+            || cold.history_depths() != (depth.0 + 1, 0)
+            || cold.document_graph() != Some(&candidate)
+            || carrier.export(&cold)? != archive
+        {
+            return Err("native asset cold checkpoint verification failed".into());
+        }
+        output_sha = digest(archive.as_bytes());
+        publish_new(out, archive.as_bytes())?;
+        Ok(())
+    };
+    let reply=match carrier {
+        CheckpointCarrier::Derived=>target.commit_preview_with_derived_checkpoint_at(expected,&lease,persist),
+        _=>target.commit_preview_with_carrier_checkpoint_at(expected,&lease,true,persist),
+    }.map_err(|e| e.to_string())??;
     Ok(
         json!({"ok":true,"schema":"tomo.cli.native-asset-placement-receipt/1","revision":reply.revision,
         "base_revision":expected,"source_sha256":source_sha,"target_sha256":target_sha,"checkpoint_sha256":output_sha,
@@ -490,5 +492,117 @@ mod tests {
             }
             fs::remove_dir(dir).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod derived_carrier_tests {
+    use super::*;
+    use std::fs;
+    use tomo_geom::{Plane, Vec3};
+    use tomo_nurbs::brep::v2::{
+        BodyId, RigidPlacement,
+        command::{EntityIdV2, KernelEntityV2},
+        primitives::create_box,
+        session::session_batch_types::{BatchArrayPatternV2, BatchDestinationV2, BatchTargetV2},
+    };
+
+    fn id(station:usize,i:usize)->String {
+        format!("00000000-00{station:02}-4000-8000-{i:012x}")
+    }
+
+    fn input_target(count:usize)->(String,u64) {
+        let mut document=KernelSessionV2::new("asset-carrier-target").unwrap();
+        document.import_bodies_atomic_at(0,(0..count).map(|i| {
+            let pose=Plane { origin:Vec3::new((i%64) as f64*3.,(i/64) as f64*4.,0.), ..Plane::xy() };
+            create_box(BodyId(id(0,i)),RigidPlacement::try_from(pose).unwrap(),2.,1.,3.).unwrap()
+        }).collect()).unwrap();
+        if count>1{
+            let targets=(0..count).map(|i| BatchTargetV2::Entity{id:EntityIdV2(id(0,i))}).collect();
+            let outputs=(1..=2).flat_map(|s|(0..count).map(move |i|BatchDestinationV2::Entity {
+                entity_id:EntityIdV2(id(s,i)),object_id:None,
+            })).collect();
+            let command=KernelCommandV2::ArrayBatch{targets,outputs,
+                pattern:BatchArrayPatternV2::Translations {world_displacements:vec![
+                    Vec3::new(200.,2.,0.),Vec3::new(400.,4.,0.),
+                ]}};
+            document.execute_copy_batch_summary_at(1,command).unwrap();
+            assert_eq!(document.entities().count(),count*3);
+        }
+        let derived=document.export_checkpoint_json_derived_reservations().unwrap();
+        assert!(derived.starts_with(r#"{"schema":"tomo.session-history/8""#));
+        assert!(derived.len()<MAX_NATIVE_CHECKPOINT_BYTES,"derived actual bytes {}",derived.len());
+        (derived,document.revision())
+    }
+
+    fn exercise(count:usize){
+        struct Temp(PathBuf);
+        impl Drop for Temp { fn drop(&mut self){let _=fs::remove_dir_all(&self.0);} }
+        let directory=Temp(std::env::temp_dir().join(format!("tomo-asset-derived-{}",uuid::Uuid::new_v4())));
+        fs::create_dir(&directory.0).unwrap();
+        let source=directory.0.join("asset.json");
+        let target=directory.0.join("large.json");
+        let out=directory.0.join("placed.json");
+        let manifest=directory.0.join("placement.json");
+        let origin=RigidPlacement::try_from(Plane::xy()).unwrap();
+        let mut asset=KernelSessionV2::new("single-real-native-asset").unwrap();
+        let layer=DocumentIdV2(id(8,1));
+        let oid=DocumentIdV2(id(8,2));
+        let body=KernelEntityV2::Body{body:create_box(BodyId(id(8,2)),origin,1.,1.,1.).unwrap()};
+        let doc=DocumentGraphV2{
+            schema:DocumentGraphSchemaV2::V1,unit_system:4,metres_per_unit:1.,source_omissions:vec![],
+            layers:vec![DocumentLayerV2{id:layer.clone(),name:"Asset layer".into(),
+                parent:None,material:None,color:[1,2,3,0],plot_color:[0;4],plot_weight_mm:0.25,
+                visible:true,locked:false,expanded:true}],
+            materials:vec![],groups:vec![],definitions:vec![],instances:vec![],
+            objects:vec![DocumentObjectV2{id:oid,name:"Lamp".into(),owner:DocumentOwnerV2::Model,
+                mode:DocumentObjectModeV2::Normal,layer,material:None,
+                material_source:DocumentMaterialSourceV2::Layer,
+                geometry:DocumentGeometryV2::SessionEntity{id:body.id()}}],
+        };
+        asset.import_document_atomic_at(0,doc,vec![body]).unwrap();
+        fs::write(&source,asset.export_checkpoint_json().unwrap()).unwrap();
+        let (original,rev)=input_target(count);
+        let before=digest(original.as_bytes());let before_len=original.len();
+        fs::write(&target,original).unwrap();
+        fs::write(&manifest,serde_json::to_vec(&json!({"schema":"tomo.cli.native-asset-placement/1",
+            "source":"asset.json","name":"Test lamp","placements":[{
+                "name":"A","position_m":[0,0,4],"rotation_z_deg":30,"scale":1
+            }]})).unwrap()).unwrap();
+        let args=vec![manifest.display().to_string(),"--checkpoint-in".into(),
+            target.display().to_string(),"--expect-revision".into(),rev.to_string(),
+            "--checkpoint-out".into(),out.display().to_string()];
+        let result=run(&args).unwrap();
+        assert_eq!(result["revision"],rev+1);
+        assert_eq!(digest(&fs::read(&target).unwrap()),before);
+        let written=fs::read_to_string(&out).unwrap();
+        let input_acceptable=read_limited_bytes(&out,MAX_NATIVE_CHECKPOINT_BYTES).is_ok();
+        println!("NATIVE_ASSET_DERIVED count={count} original={before_len} output={} intake={input_acceptable} schema={}",
+            written.len(),written.split('"').nth(3).unwrap_or("missing"));
+        assert!(input_acceptable,"a published CLI asset output must pass the ordinary 192 MiB CLI intake");
+        assert!(written.starts_with(r#"{"schema":"tomo.session-history/8""#),"a /8 asset target must preserve /8");
+        let mut cold=KernelSessionV2::import_checkpoint_json("placed-cold",&written).unwrap();
+        assert_eq!(cold.revision(),rev+1);
+        assert_eq!(cold.document_graph().unwrap().instances.len(),1);
+        assert_eq!(cold.entities().count(),if count>1{count*3}else{count});
+        assert_eq!(cold.export_checkpoint_json_derived_reservations().unwrap(),written);
+        cold.execute(KernelCommandV2::Undo {}).unwrap();
+        assert_eq!(cold.document_graph().map(|g|g.instances.len()).unwrap_or(0),0);
+        cold.execute(KernelCommandV2::Redo {}).unwrap();
+        assert_eq!(cold.document_graph().unwrap().instances.len(),1);
+        if count==1 {
+            let frozen=fs::read(&out).unwrap();
+            assert!(run(&args).is_err(),"must not overwrite an existing destination");
+            assert_eq!(fs::read(&out).unwrap(),frozen);
+            assert_eq!(digest(&fs::read(&target).unwrap()),before);
+        }
+    }
+
+    #[test]
+    fn small_existing_derived_target_remains_derived_after_real_asset_placement() { exercise(1); }
+    #[test]
+    #[ignore="production-sized 12,288-body native CLI soak (run explicitly)"]
+    fn production_existing_derived_target_places_asset_without_publishing_unreadable_archive() {
+        exercise(4096);
     }
 }
