@@ -149,7 +149,9 @@ export function startViewportFrames(
       const demandCamera=noShadows&&gfxQualityRef.current.lodEnabled?camera:undefined;
       let sampled=false;
       if(display)display.renderBodies(draw,editing?undefined:{camera,viewportHeightPx:height,quality:gfxQualityRef.current,
-        navigation:orbitingRef.current&&pointerOwner.mode==="orbiting"&&preset===activePaneRef.current&&preset==="perspective"},
+        navigation:orbitingRef.current&&pointerOwner.mode==="orbiting"&&preset===activePaneRef.current&&preset==="perspective",
+        selectedOccurrences:preset===activePaneRef.current&&preset==="perspective"&&!subObjectRef.current&&!subObjectDragRef.current.copy&&
+          (pointerOwner.mode==="idle"&&!downInfoRef.current||pointerOwner.mode==="orbiting"&&orbitingRef.current)},
         occlusionReady?(pairs,submit)=>{sampled=true;return nativeOcclusion.render({renderer,scene,camera,enabled:true},pairs,submit);}:undefined,demandCamera);
       else draw();
       if(occlusionReady&&!sampled)nativeOcclusion.invalidate();
@@ -415,9 +417,10 @@ export function startViewportFrames(
             const camera=pane.camera,draw=()=>renderPane(pane.preset,camera);
             const drawCurves=()=>cadBatch.render(camera,draw,ordinary);
             if(native)native.renderCurves(drawCurves);else drawCurves();
-          }else if(cameraOnly && displayModeRef.current==="shaded" && native && orbitingRef.current && pointerOwner.mode==="orbiting"){
+          }else if(cameraOnly && displayModeRef.current==="shaded" && native &&
+              (pointerOwner.mode==="idle"&&!downInfoRef.current||orbitingRef.current&&pointerOwner.mode==="orbiting")){
             // Exact native curves use the same proven draw-only buffer path
-            // during camera navigation; original hit/selection wires remain.
+            // during settled and navigation paint; original hit/selection wires remain.
             native.renderCurves(ordinary);
           }else ordinary();
         };
