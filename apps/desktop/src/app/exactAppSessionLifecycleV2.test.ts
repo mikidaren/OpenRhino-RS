@@ -232,3 +232,131 @@ describe("local AI Box uses the real document binding (transport fixture)",()=>{
     expect(f.operation.current()?.revision).toBe(before);
   });
 });
+
+function historyFixture(boundary:"native"|"unchanged"|"busy"="native"){
+  let store=new DocumentStore<string[]>(),notes:string[]=[],block:Promise<void>|undefined;
+  const sends:{type:string;revision:number}[]=[];
+  const annotations:string[]=[];
+  let documentSerial=0;
+  const operation=createExactAppSessionV2({
+    get session(){return store.session;},getKernelReadProjectionV2:()=>store.getKernelReadProjectionV2(),
+    bindKernelReadProjectionV2:(id,token)=>store.bindKernelReadProjectionV2(id,token),
+    canRedoNativeHistoryV2:()=>store.canRedoNativeHistoryV2(),
+    expectNativeHistoryTravelV2:(direction,lease)=>store.expectNativeHistoryTravelV2(direction,lease),
+  },false,()=>{
+    let revision=0,undoDepth=0,redoDepth=0;
+    return {dispose(){},async send(input){
+      const {op,documentId,command}=JSON.parse(input);
+      const before=revision;
+      if(op==="execute"){
+        const type=command.type;
+        if(type==="undo"||type==="redo"){
+          sends.push({type,revision});
+          const pending=block;block=undefined;await pending;
+          if((type==="undo"?!undoDepth:!redoDepth)&&boundary!=="unchanged"){
+            return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:false,documentId,revision,
+              error:{code:boundary==="busy"?"busy":type==="undo"?"noUndo":"noRedo"}})};
+          }
+          if(type==="undo"&&undoDepth){undoDepth--;redoDepth++;revision++;}
+          if(type==="redo"&&redoDepth){undoDepth++;redoDepth--;revision++;}
+        }else{revision++;undoDepth++;redoDepth=0;}
+      }
+      const result=op==="read"?{op,undoDepth,redoDepth,views:[]}:op==="execute"?
+        {op,reply:{revision,base_revision:before,output:{kind:revision===before?"unchanged":"edited"}}}:{op};
+      return {kind:"reply",output:JSON.stringify({protocolVersion:2,ok:true,documentId,revision,result})};
+    }};
+  },()=>`history-${++documentSerial}`);
+  const capture=()=>notes.slice();
+  const restore=(next:string[],scope:string)=>{notes=next;annotations.push(scope);};
+  async function addNative(){
+    const owner=await operation.ensure(()=>true);
+    expect(await owner?.controller.execute(operation.current()!,{type:"line",id:"seed"})).toMatchObject({kind:"published"});
+  }
+  function press(direction:"undo"|"redo"){
+    if(operation.deferHistory?.(()=>press(direction)))return;
+    if(store.canTravelNativeAnnotations(direction)&&store[direction](capture,restore))return;
+    operation.history(direction);
+  }
+  return {sends,annotations,operation,addNative,press,notes:()=>notes,view:()=>store.getKernelReadProjectionV2(),
+    addNote(){
+      const next=[...notes,"dot"];
+      expect(store.commit({annotations:[{kind:"dot",id:"notes",position:{x:0,y:0,z:0},radius:.2,text:"dot"}]},
+        capture,()=>{notes=next;})).toBe(true);
+    },
+    pauseNative(){
+      let release!:()=>void;block=new Promise<void>(r=>{release=r;});return release;
+    },
+    replace(){store=new DocumentStore<string[]>();operation.dropStale();}};
+}
+
+it.each([["undo","undo"],["undo","redo"],["redo","redo"]] as const)(
+  "retains independent %s then %s while the first native write publishes",async(first,second)=>{
+    const f=historyFixture();await f.addNative();await f.addNative();
+    if(first==="redo"){
+      f.press("undo");await vi.waitFor(()=>expect(f.view()?.undoDepth).toBe(1));
+      f.press("undo");await vi.waitFor(()=>expect(f.view()?.undoDepth).toBe(0));
+    }
+    const base=f.operation.current()!.revision,offset=f.sends.length;
+    const release=f.pauseNative();
+    f.press(first);f.press(second);
+    expect(f.sends.slice(offset)).toEqual([{type:first,revision:base}]);
+    release();
+    await vi.waitFor(()=>expect(f.operation.current()?.revision).toBe(base+2));
+    expect(f.sends.slice(offset)).toEqual([{type:first,revision:base},{type:second,revision:base+1}]);
+  },
+);
+
+it("re-runs host history ownership after native publication to reach an annotation at that depth",async()=>{
+  const f=historyFixture();await f.addNative();f.addNote();await f.addNative();
+  const release=f.pauseNative();
+  f.press("undo");f.press("undo");f.press("undo");
+  expect(f.sends).toEqual([{type:"undo",revision:2}]);
+  release();
+  await vi.waitFor(()=>expect(f.view()?.undoDepth).toBe(0));
+  expect(f.sends).toEqual([{type:"undo",revision:2},{type:"undo",revision:3}]);
+  expect(f.notes()).toEqual([]);expect(f.annotations).toEqual(["annotations"]);
+  const redo=f.pauseNative();
+  f.press("redo");f.press("redo");f.press("redo");redo();
+  await vi.waitFor(()=>expect(f.view()?.undoDepth).toBe(2));
+  expect(f.notes()).toEqual(["dot"]);expect(f.annotations).toEqual(["annotations","annotations"]);
+  expect(f.sends.slice(2)).toEqual([{type:"redo",revision:4},{type:"redo",revision:5}]);
+});
+
+it.each(["Escape","new document"] as const)("sends no deferred history after %s",async change=>{
+  const f=historyFixture();await f.addNative();await f.addNative();
+  const release=f.pauseNative();
+  f.press("undo");f.press("undo");
+  if(change==="Escape")f.operation.cancelDeferredHistory?.();
+  else{f.replace();await f.addNative();}
+  release();
+  if(change==="Escape")await vi.waitFor(()=>expect(f.operation.current()?.revision).toBe(3));
+  else for(let i=0;i<8;i++)await Promise.resolve();
+  expect(f.sends).toEqual([{type:"undo",revision:2}]);
+  expect(f.view()?.undoDepth).toBe(1);
+});
+
+it.each([["undo","redo"],["redo","undo"]] as const)(
+  "keeps a requested %s boundary no-op from swallowing the following %s",async(first,second)=>{
+    for(const boundary of ["native","unchanged"] as const){
+      const f=historyFixture(boundary);await f.addNative();
+      if(first==="undo"){
+        f.press("undo");await vi.waitFor(()=>expect(f.view()?.undoDepth).toBe(0));
+      }
+      const revision=f.operation.current()!.revision,offset=f.sends.length;
+      const release=f.pauseNative();f.press(first);f.press(second);release();
+      await vi.waitFor(()=>expect(f.operation.current()?.revision).toBe(revision+1));
+      expect(f.sends.slice(offset)).toEqual([{type:first,revision},{type:second,revision}]);
+      expect(f.view()?.undoDepth).toBe(first==="undo"?1:0);
+    }
+  },
+);
+
+it("does not mistake a rejected busy history operation for an empty stack",async()=>{
+  const f=historyFixture("busy");await f.addNative();
+  f.press("undo");await vi.waitFor(()=>expect(f.view()?.undoDepth).toBe(0));
+  const revision=f.operation.current()!.revision;
+  const release=f.pauseNative();f.press("undo");f.press("redo");release();
+  await vi.waitFor(()=>expect(f.operation.active()?.controller.canSave()).toBe(true));
+  expect(f.operation.current()?.revision).toBe(revision);
+  expect(f.sends).toEqual([{type:"undo",revision:revision-1},{type:"undo",revision}]);
+});

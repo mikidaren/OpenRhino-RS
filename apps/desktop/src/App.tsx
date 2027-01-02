@@ -1315,8 +1315,9 @@ export default function App() {
   },[documentStore,log]);
 
   const [assets]=useState(()=>new Workspace(()=>documentStore.revision,documentStore.getKernelReadProjectionV2));
-  const doUndo = useCallback(() => {
-    const traveled=blueprintMoveTravel.current?.("undo",blueprintFocusRef.current);if(traveled!==undefined){if(!traveled)log("info","Undo: no Blueprint change.");return;}
+  const doUndo = useCallback(function undo(fromBlueprint=blueprintFocusRef.current) {
+    if(exactV2.deferHistory(()=>undo(fromBlueprint)))return;
+    const traveled=blueprintMoveTravel.current?.("undo",fromBlueprint);if(traveled!==undefined){if(!traveled)log("info","Undo: no Blueprint change.");return;}
     if(assets.undoLatest(false))return;
     if(documentStore.canTravelNativeAnnotations("undo")&&documentStore.undo(takeSnapshot,applySnapshot)){log("result","Auxiliary Undo complete.");return;}
     if((!documentStore.canTravelBlueprint("undo")||!exactV2.active()?.controller.canSave())&&exactV2.history("undo"))return;
@@ -1331,9 +1332,9 @@ export default function App() {
     }
     log("result", "Undo — reverted the last change (Ctrl+Z).");
   }, [applySnapshot, assets, documentStore, exactV2, log, takeSnapshot]);
-
-  const doRedo = useCallback(() => {
-    const traveled=blueprintMoveTravel.current?.("redo",blueprintFocusRef.current);if(traveled!==undefined){if(!traveled)log("info","Redo: no Blueprint change.");return;}
+  const doRedo = useCallback(function redo(fromBlueprint=blueprintFocusRef.current) {
+    if(exactV2.deferHistory(()=>redo(fromBlueprint)))return;
+    const traveled=blueprintMoveTravel.current?.("redo",fromBlueprint);if(traveled!==undefined){if(!traveled)log("info","Redo: no Blueprint change.");return;}
     if(assets.undoLatest(true))return;
     if(documentStore.canTravelNativeAnnotations("redo")&&documentStore.redo(takeSnapshot,applySnapshot)){log("result","Auxiliary Redo complete.");return;}
     if(!documentStore.canRedoNativeHistoryV2()){log("info","Redo: previous native redo branch was replaced by a host object edit.");return;}
@@ -1349,7 +1350,6 @@ export default function App() {
     }
     log("result", "Redo — reapplied the undone change (Ctrl+Y).");
   }, [applySnapshot, assets, documentStore, exactV2, log, takeSnapshot]);
-
   /* ---------------- kinetic timeline ---------------- */
   const handleKineticSliderUpdate = useCallback(
     (nodeId: string, value: number) => {
@@ -3085,7 +3085,7 @@ export default function App() {
 
   const [beginOpen] = useState(() => {
     return () => {
-      unionPreview.tool.cancel();primitiveGate.reset();
+      exactV2.cancelDeferredHistory();unionPreview.tool.cancel();primitiveGate.reset();
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
       // An incoming file draft cannot outlive navigation or a fresh Open/New.
       drawingSheetFiles.invalidate();
@@ -3919,7 +3919,7 @@ export default function App() {
       contourActive: interactiveSessionRef.current?.commandName === "ExtrudeContour" }),
     refuseSave: refuseSaveDuringExplicitEdit,
     newDocument: async segments => {
-      if(unionPreview.tool.active()){
+      exactV2.cancelDeferredHistory();if(unionPreview.tool.active()){
         const session=documentStore.session,projection=documentStore.getKernelReadProjectionV2(),intent=coldIntent.current,stopped=intent.stopped,sv=exactPicks.version,pv=cplaneRef.version,epoch=viewportInteractionGeneration();
         unionPreview.tool.cancel();await unionPreview.tool.settled();
         if(session!==documentStore.session||projection!==documentStore.getKernelReadProjectionV2()||intent!==coldIntent.current||intent.stopped!==stopped||sv!==exactPicks.version||pv!==cplaneRef.version||!isCurrentViewportGesture(epoch))return;
@@ -3971,7 +3971,7 @@ export default function App() {
   }, [activePrompt, executeParsed, log]);
 
   const cancelPrompt = useCallback(() => {
-    primitiveGate.reset();
+    exactV2.cancelDeferredHistory();primitiveGate.reset();
     if(featurePicker.cancel()||exactSurface.cancel()||exactCurveEdit.cancel())return; cancelPendingExplicitEdits();
     coldIntent.current = { stopped: false };
     pendingPushPull.current=null;
@@ -3986,7 +3986,7 @@ export default function App() {
     }
     log("info", `${activePrompt.spec.name}: cancelled.`);
     setActivePrompt(null);
-  }, [activePrompt, cancelPendingExplicitEdits, primitiveGate, exactPicks, featurePicker, exactSurface, exactCurveEdit, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
+  }, [activePrompt, cancelPendingExplicitEdits, primitiveGate, exactPicks, exactV2, featurePicker, exactSurface, exactCurveEdit, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
 
   const updatePromptOption = useCallback(
     (key: string, value: string) => {
@@ -4599,7 +4599,7 @@ export default function App() {
   },[cancelInteractiveSession,escapeInteractiveSession]);
 
   const handleEscape = useCallback(() => {
-    primitiveGate.reset();
+    exactV2.cancelDeferredHistory();primitiveGate.reset();
     const hadExact=!!exactPicks.get().view;
     lineStartGate.reset(); if(solidTool.cancel()||featurePicker.cancel()||exactSurface.cancel()||exactCurveEdit.cancel())return;
     if(sketchUpObjectPaintLease.current){stopSketchUpObjectPaint();return;}
@@ -4658,7 +4658,7 @@ export default function App() {
     setSelectedLightId(null);
     setSelectedAnnotationId(null);
     setSelectedClippingSectionId(null);
-  }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, exitExactGroup,cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, exactPicks, clearExactSelectionV2, featurePicker, exactSurface, exactCurveEdit, lineStartGate, primitiveGate, layoutOpen, dimensionSettingsOpen,mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
+  }, [activePrompt, solidTool.cancel, cancelPendingExplicitEdits, exitExactGroup,cancelInteractiveSession, cancelInteractiveStep, cancelPrompt, closeMmb, exactPicks, clearExactSelectionV2, exactV2, featurePicker, exactSurface, exactCurveEdit, lineStartGate, primitiveGate, layoutOpen, dimensionSettingsOpen,mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject, handleExitGroupEdit, stopSketchUpMaterialPick, stopSketchUpObjectPaint]);
 
   const handleDeleteSmart = useCallback(() => {
     if(interactiveSessionRef.current?.commandName==="ComponentInsert"){

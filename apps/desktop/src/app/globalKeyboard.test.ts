@@ -422,3 +422,20 @@ describe("Rhino-only keyboard ownership",()=>{
     f.stop();
   });
 });
+
+it.each([["undo","undo"],["undo","redo"],["redo","redo"]] as const)(
+  "forwards both physical history chords for %s followed by %s", (first,second)=>{
+    const f=fixture(),order:string[]=[];
+    f.doc.activeElement=f.canvas;
+    f.a.undo.mockImplementation(()=>order.push("undo"));f.a.redo.mockImplementation(()=>order.push("redo"));
+    try{
+      for(const action of [first,second]){
+        const [key,code]=action==="undo"?["z","KeyZ"]:["y","KeyY"];
+        expect(f.key(key,f.canvas,{code,ctrlKey:true,repeat:false}).defaultPrevented).toBe(true);
+        f.emit(f.win,"keyup",f.canvas,{key,code,ctrlKey:true});
+      }
+      expect(order).toEqual([first,second]);
+      expect(f.a.executeRaw).not.toHaveBeenCalled();expect(f.a.repeatLast).not.toHaveBeenCalled();
+    }finally{f.stop();}
+  },
+);
