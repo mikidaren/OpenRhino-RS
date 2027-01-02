@@ -557,11 +557,12 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.loft_sections", "Loft Sections", "Solid", true,
-      "Native ruled solid: ordered closed convex line-chain sections with matching authored corners and seams, parallel or independently tilted stations with certified non-crossing bands. A–D precede the optional ordered Sections list. Cap adds only end faces; intermediate bands retain folds. Web Smooth (Hermite) and automatic corner alignment are not native loft options.",
+      "Native ruled solid: ordered closed convex line-chain sections with matching authored corners and seams, parallel or independently tilted stations with certified non-crossing bands. A–D precede the optional ordered Sections list. Edge Splits adds explicit rational points to straight edges of parallel profiles. Cap adds only end faces; intermediate bands retain folds. Web Smooth (Hermite) and automatic corner alignment are not native loft options.",
       [
         inp("a", "Curve", emptyCurvePin()), inp("b", "Curve", emptyCurvePin()),
         inp("c", "Curve", emptyCurvePin()), inp("d", "Curve", emptyCurvePin()),
         inpNamed("sections", "CurveList", "Sections", { kind: "CurveList", value: [] }),
+        inpNamed("edge_splits", "FloatList", "Edge Splits", { kind: "FloatList", value: [] }),
         inp("cap", "Bool", bv(true)),
         inpNamed("smooth", "Bool", "Web Smooth (Hermite)", bv(false)),
         inpNamed("span_steps", "Int", "Steps per span", iv(8)),

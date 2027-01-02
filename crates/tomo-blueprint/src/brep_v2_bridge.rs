@@ -815,8 +815,10 @@ impl<'g> Resolution<'g> {
         let added_sections=native_curve::optional(self,n,"sections","curves")?;
         let from_list=added_sections.as_ref().is_some_and(|list|!list.curves.is_empty());
         if let Some(list)=added_sections { native.extend(list.curves); }
+        let split_input=self.input(n,"edge_splits",PinType::FloatList)?;
+        let PinValue::FloatList(splits)=split_input else { return Err(bad(&n.id,"Connect a Number List to Edge Splits.")); };
         if let [a,b]=native.as_slice() {
-            if matches!(a,Curve3D::Line{..})&&matches!(b,Curve3D::Line{..}) {
+            if splits.is_empty()&&matches!(a,Curve3D::Line{..})&&matches!(b,Curve3D::Line{..}) {
                 return Ok(sweep_extrude::create_loft(id,&[
                     native_curve::open_section(a.clone(),&n.id)?,native_curve::open_section(b.clone(),&n.id)?,
                 ],1e-9)?);
@@ -841,6 +843,27 @@ impl<'g> Resolution<'g> {
                 corners.pop();
                 Ok(corners)
             }).collect::<Result<Vec<_>>>()?;
+            if !splits.is_empty(){
+                use tomo_nurbs::brep::v2::ruled_tower::{LoftEdgeSplit,create_from_edge_subdivisions};
+                let invalid=||bad(&n.id,"In Edge Splits, enter groups of four positive integers: section, edge, numerator, denominator. Section and edge start at 1; the fraction must be strictly between 0 and 1.");
+                let integer=|v:f64|(v.fract()==0.&&(1.0..=f64::from(u32::MAX)).contains(&v)).then_some(v as u32);
+                let mut by_section=vec![Vec::new();rings.len()];
+                let (rows,rest)=splits.as_chunks::<4>();
+                if !rest.is_empty(){return Err(invalid());}
+                for &[station,edge,num,den] in rows{
+                    let station=integer(station).ok_or_else(invalid)? as usize-1;
+                    let edge=integer(edge).ok_or_else(invalid)? as usize-1;
+                    let numerator=integer(num).ok_or_else(invalid)?;
+                    let denominator=integer(den).ok_or_else(invalid)?;
+                    if numerator>=denominator||edge>=rings.get(station).ok_or_else(invalid)?.len(){return Err(invalid());}
+                    by_section[station].push(LoftEdgeSplit{edge,numerator,denominator});
+                }
+                for station in &mut by_section{
+                    station.sort_by(|a,b|a.edge.cmp(&b.edge).then_with(||
+                        (u64::from(a.numerator)*u64::from(b.denominator)).cmp(&(u64::from(b.numerator)*u64::from(a.denominator)))));
+                }
+                return Ok(create_from_edge_subdivisions(id,&rings,&by_section,1e-9)?);
+            }
             // Preserve the established native prism route for its already
             // certified two translated directly authored outline case (and
             // therefore its existing exact STEP and topology contracts).
@@ -861,6 +884,9 @@ impl<'g> Resolution<'g> {
                 if let Ok(body)=self.translated_loft(n,id.clone(),cap) { return Ok(body); }
             }
             return Ok(tomo_nurbs::brep::v2::ruled_tower::create_from_rings(id,&rings,1e-9)?);
+        }
+        if !splits.is_empty(){
+            return Err(bad(&n.id,"Edge Splits needs capped, closed native line-chain profiles in parallel planes. Turn on Cap and connect the closed sections."));
         }
         if from_list {
             return Err(bad(&n.id,"For a closed solid, connect at least two closed native line-chain sections with matched corners and turn on Cap. Two open straight sections can form a sheet."));

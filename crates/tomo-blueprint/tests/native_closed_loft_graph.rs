@@ -138,3 +138,38 @@ fn ordered_native_curve_list_lofts_six_distinct_tilted_sections_without_resampli
     let mass=volume_centroid(&body,1e-9).unwrap();
     assert!((mass.volume-345.2183484).abs()<1e-8);
 }
+
+#[test]
+fn native_number_list_explicitly_pairs_unlike_loft_profiles_without_resampling() {
+    let ring=|id:&str,vertices:&[[f64;2]],z:f64|{
+        let points=format!("{id}-points");
+        [
+            n(&points,"list.make_vec3",vec![
+                ("xs",PinValue::FloatList(vertices.iter().map(|x|x[0]).collect())),
+                ("ys",PinValue::FloatList(vertices.iter().map(|x|x[1]).collect())),
+                ("zs",PinValue::FloatList(vec![z])),
+            ]),
+            n(id,"list.polyline_from_points",vec![("closed",PinValue::Bool(true))]),
+        ]
+    };
+    for (label,a,b,split,v,ncorners) in [
+        ("triangle",&[[0.,0.],[6.,0.],[0.,4.]][..],&[[0.,0.],[6.,0.],[6.,4.],[0.,4.]][..],vec![1.,2.,1.,2.],108.,4),
+        ("pentagon",&[[0.,0.],[6.,0.],[7.,2.],[5.,4.],[0.,4.]][..],&[[0.,0.],[6.,0.],[6.,4.],[0.,4.]][..],vec![2.,2.,1.,2.],122.5,5),
+    ]{
+        let z=if label=="triangle"{6.}else{5.};
+        let mut nodes=vec![loft(),n("refine","input.float_list",vec![("values",PinValue::FloatList(split))])];
+        nodes.extend(ring("a",a,0.));
+        nodes.extend(ring("b",b,z));
+        let mut g=graph(nodes,vec![w("a-points","points","a","points"),w("b-points","points","b","points"),
+            w("a","curve","loft","a"),w("b","curve","loft","b")]);
+        let id=BodyId(label.into());
+        assert!(evaluate_exact_node(&g,"loft",id.clone()).is_err());
+        g.wires.push(w("refine","values","loft","edge_splits"));
+        let body=evaluate_exact_node(&g,"loft",id.clone()).unwrap();
+        assert_eq!(body.shells[0].id.0,"ruled:refined-loft");
+        assert_eq!((body.vertices.len(),body.edges.len(),body.faces.len()),(2*ncorners,3*ncorners,ncorners+2));
+        assert!((volume_centroid(&body,1e-9).unwrap().volume-v).abs()<1e-9);
+        g.nodes[1].params.insert("values".into(),PinValue::FloatList(vec![1.,2.,1.25,2.]));
+        assert!(evaluate_exact_node(&g,"loft",id).is_err());
+    }
+}
