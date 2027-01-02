@@ -450,6 +450,28 @@ fn navigation_regions(r: &Raster) -> Value {
     json!({"method":"connected_occupied_display_pixels","cell_pixels":CELL,"geometry_or_semantic_claim":false,
         "candidate_component_count":total,"returned":rows.len(),"regions":rows})
 }
+// A source-annotation query needs neither admitted linework nor an invented
+// bounding box. Keep the exception separate from projection/presentation jobs.
+fn annotation_query_without_curve_region(a: &ToolArgs<'_>, selected: Bounds) -> bool {
+    !valid(selected)
+        && a.get("--evidence-kind", "all") == "annotations"
+        && ![
+            "--region",
+            "--presentation",
+            "--frame-candidates",
+            "--png-out",
+            "--full-extents",
+            "--width",
+            "--height",
+            "--offset",
+            "--limit",
+            "--text-offset",
+            "--text-limit",
+        ]
+        .iter()
+        .any(|flag| a.flag(flag))
+}
+
 pub(crate) fn project(args: &[String]) -> CliResult<Value> {
     let a=ToolArgs::new(args,&["--units","--region","--layer","--png-out","--width","--height","--offset","--limit","--text-offset","--text-limit","--evidence-offset","--evidence-limit","--evidence-root","--evidence-kind","--evidence-text-contains"],&["--presentation","--frame-candidates","--full-extents"],
         "kernel dwg-project-references drawing.dwg [--region xmin,ymin,xmax,ymax] [--layer NAME] [--png-out NEW.png] [--full-extents] [--offset N --limit N]")?;
@@ -493,8 +515,10 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
     for (_, b) in &candidates {
         merge(&mut selected_bounds, *b);
     }
+    let annotation_only = annotation_query_without_curve_region(&a, selected_bounds);
     if !a.flag("--presentation")
         && !(evidence_requested && a.flag("--region"))
+        && !annotation_only
         && !valid(selected_bounds)
     {
         return Err("selected DWG layer has no admitted XY curves".into());
@@ -600,9 +624,10 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
             selected_bounds
         }
     };
+    let query_region = (!annotation_only).then_some(region);
     let candidates: Vec<_> = candidates
         .into_iter()
-        .filter(|(_, b)| overlaps(*b, region))
+        .filter(|(_, b)| query_region.is_some_and(|r| overlaps(*b, r)))
         .collect();
     for (row, _) in &candidates {
         layers.get_mut(row.source_layer.as_str()).unwrap().2 += 1;
@@ -610,13 +635,13 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
     let layer_report:Vec<_>=layers.iter().map(|(name,(total,admitted,region_n,b))|json!({"name":name,"total_rows":total,"admitted_rows":admitted,"region_candidate_rows":region_n,"bounds_xy":valid(*b).then_some(b)})).collect();
     let admitted: usize = layers.values().map(|v| v.1).sum();
     let mut out = json!({"schema":"tomo.dwg-reference-projection/1","inspection_only":true,"source_units":report.source_units,
-        "resolved_units":report.resolved_units,"source_version":report.source_version,"source_bounds_xy":valid(all).then_some(all),"region_xy":region,
+        "resolved_units":report.resolved_units,"source_version":report.source_version,"source_bounds_xy":valid(all).then_some(all),"region_xy":query_region,
         "coordinates":"raw_source_units_world_xy","layer_filter":if layer.is_empty(){None}else{Some(layer)},
         "total_rows":report.rows.len(),"admitted_rows":admitted,"region_candidate_rows":candidates.len(),
         "omitted_source_rows":report.rows.len()-admitted,"omitted_by_kind":omitted_by_kind,"block_definition_count":report.block_definition_count,
         "block_content_entity_count":report.block_content_entity_count,"layers":layer_report,
         "visibility_policy":"all model-space admitted curves including hidden layers; optional exact layer filter",
-        "region_relation":"conservative source-curve XY bounding box intersects region; original uncut curve rows",
+        "region_relation":if annotation_only {"no admitted curve region; source annotations queried without spatial restriction"} else {"conservative source-curve XY bounding box intersects region; original uncut curve rows"},
         "display_only":true,"whole_file_imported":false});
     if let Some(regions) = &spatial {
         out["spatial_navigation"] = json!({"method":"disjoint_display_bounds_pixel_resolution_fallback",
@@ -720,7 +745,7 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
         };
         out["source_evidence"] = json!(source_view
             .query_source_evidence_with_text(
-                (!unlocated).then_some(region),
+                if unlocated { None } else { query_region },
                 (!layer.is_empty()).then_some(layer),
                 root,
                 kind,
@@ -834,6 +859,80 @@ pub(crate) fn project(args: &[String]) -> CliResult<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn annotation_only_queries_have_no_invented_curve_region() {
+        let allowed = [
+            "--evidence-kind",
+            "--evidence-limit",
+            "--evidence-root",
+            "--evidence-text-contains",
+            "--layer",
+            "--region",
+            "--png-out",
+            "--width",
+            "--height",
+            "--offset",
+            "--limit",
+            "--text-offset",
+            "--text-limit",
+        ];
+        let boolean = ["--presentation", "--frame-candidates", "--full-extents"];
+        let check = |options: &[&str], selected: Bounds| {
+            let args = std::iter::once("source.dwg")
+                .chain(options.iter().copied())
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            let args = ToolArgs::new(&args, &allowed, &boolean, "usage").unwrap();
+            annotation_query_without_curve_region(&args, selected)
+        };
+        assert!(check(&["--evidence-kind", "annotations"], empty()));
+        assert!(check(
+            &[
+                "--evidence-kind",
+                "annotations",
+                "--evidence-limit",
+                "8",
+                "--evidence-root",
+                "1c0",
+                "--evidence-text-contains",
+                "room",
+                "--layer",
+                "TEXT"
+            ],
+            empty()
+        ));
+        assert!(!check(
+            &["--evidence-kind", "annotations"],
+            [0., 0., 1., 1.]
+        ));
+        for kind in [
+            "all",
+            "curves",
+            "dimension",
+            "elevations",
+            "unlocated_elevations",
+        ] {
+            assert!(!check(&["--evidence-kind", kind], empty()));
+        }
+        for flag in boolean {
+            assert!(!check(&["--evidence-kind", "annotations", flag], empty()));
+        }
+        for flag in [
+            "--region",
+            "--png-out",
+            "--width",
+            "--height",
+            "--offset",
+            "--limit",
+            "--text-offset",
+            "--text-limit",
+        ] {
+            assert!(!check(
+                &["--evidence-kind", "annotations", flag, "1"],
+                empty()
+            ));
+        }
+    }
     #[test]
     fn collapsed_overview_retains_disjoint_local_and_remote_frames() {
         let mut source = vec![];
