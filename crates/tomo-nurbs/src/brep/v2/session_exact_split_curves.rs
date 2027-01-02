@@ -29,6 +29,13 @@ pub(in crate::brep::v2::session) fn split_curves(
     let legacy = split_charted(source, cutters, points, chart);
     match legacy {
         Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
+            if points.is_empty() && !cutters.is_empty() && matches!(source,Curve3D::Line {..})
+                && cutters.iter().all(|c|matches!(c,Curve3D::Line {..})) =>
+        {
+            rigid_plane(chart)?;
+            linear_target::split_spatial_line(source,cutters)
+        }
+        Err(KernelSessionErrorV2::Geometry(BrepV2Error::UnsupportedGeometry { .. }))
             if matches!(source, Curve3D::Arc { .. } | Curve3D::Circle { .. }) =>
         {
             rigid_plane(chart)?;
