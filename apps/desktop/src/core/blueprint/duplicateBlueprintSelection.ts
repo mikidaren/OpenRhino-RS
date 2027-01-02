@@ -1,5 +1,6 @@
 import type { BlueprintGraph, NodeInstance, Wire } from "../../types/blueprint";
 import { addBlueprintClusterMembers, duplicateBlueprintCluster } from "./blueprintClusters";
+import {cloneClusterPublicParameters,hasAuthoredParameterFormulas} from "./parameterSurface";
 
 /** Preserve original wire order, copying each edge whose real endpoints were both selected. */
 function copySelectedBlueprintWires(
@@ -68,6 +69,9 @@ export function duplicateBlueprintEditorSelection(
   const ordinaryIds = [...ordinary.copies.values()];
   copiedIds.push(...ordinaryIds);
   next = addBlueprintClusterMembers(ordinary.graph, activeClusterId, ordinaryIds);
+  // Formula graphs must copy the ordinary selected parameter owners as well
+  // as cluster members, so one native remap sees the whole selection.
+  if(hasAuthoredParameterFormulas(graph.parameterSurface)&&ordinary.copies.size)next=cloneClusterPublicParameters(next,ordinary.copies,null,null,()=>uid("node"),formulaDraftCopies);
   for (const [source, target] of ordinary.copies) copies.set(source, target);
   if (!copies.size) return { graph, copiedIds };
   const wires = copySelectedBlueprintWires(graph.wires, copies, () => uid("wire"));

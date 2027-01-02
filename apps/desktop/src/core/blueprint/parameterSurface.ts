@@ -112,7 +112,7 @@ export function reconcilePublicParameters(before:BlueprintGraph,after:BlueprintG
   });
   return changed?withPublicParameters(after,rows):after;
 }
-export function cloneClusterPublicParameters(graph:BlueprintGraph,copies:ReadonlyMap<string,string>,oldCluster:string,newCluster:string,allocate:()=>string,formulaDraftCopies?:Map<string,string>):BlueprintGraph {
+export function cloneClusterPublicParameters(graph:BlueprintGraph,copies:ReadonlyMap<string,string>,oldCluster:string|null,newCluster:string|null,allocate:()=>string,formulaDraftCopies?:Map<string,string>):BlueprintGraph {
   const read=readParameterSurface(graph.parameterSurface);if(!read.ok)return graph;
   const occupied=new Set(read.surface.parameters.flatMap(p=>[p.id,p.key]));
   const newRows=read.surface.parameters.flatMap(p=>{
@@ -121,7 +121,9 @@ export function cloneClusterPublicParameters(graph:BlueprintGraph,copies:Readonl
     let id=allocate();if(occupied.has(id)||!id)throw Error("Duplicate generated parameter ID.");occupied.add(id);
     formulaDraftCopies?.set(p.id,id);
     let key=p.key+"_copy";for(let i=2;occupied.has(key);i++)key=p.key+"_copy_"+i;occupied.add(key);
-    return [{...structuredClone(p),id,key,target:{...p.target,nodeId},...(p.clusterId===oldCluster?{clusterId:newCluster}:{})}];
+    const row={...structuredClone(p),id,key,target:{...p.target,nodeId}};
+    if(p.scope==="cluster"){const owner=oldCluster!==null&&p.clusterId===oldCluster?newCluster:graph.clusters?.find(c=>c.nodeIds.includes(nodeId))?.id;if(owner)row.clusterId=owner;else{delete row.clusterId;row.scope="global";}}
+    return [row];
   });
   return newRows.length?withPublicParameters(graph,[...read.surface.parameters,...newRows]):graph;
 }

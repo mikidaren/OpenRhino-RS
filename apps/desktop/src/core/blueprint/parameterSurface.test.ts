@@ -3,6 +3,7 @@ import type {BlueprintGraph,BlueprintPublicParameter,NodeInstance,Wire} from "..
 import {buildCatalog,fv,iv,bv,sv} from "./catalog";
 import {describeParameterSurface,displayNumber,storageNumber,sliderDomain,withPublicParameters,reconcilePublicParameters,editableParameterPins,readParameterSurface,applyClonedParameterFormulas,snapshotFormulaValues} from "./parameterSurface";
 import {duplicateBlueprintCluster,packBlueprintCluster,unpackBlueprintCluster} from "./blueprintClusters";
+import {duplicateBlueprintEditorSelection} from "./duplicateBlueprintSelection";
 import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../projectIO";
 import {serializeStandaloneBlueprint} from "./standaloneBlueprintFile";
 const catalog=buildCatalog();
@@ -97,6 +98,23 @@ describe("public Blueprint parameter surface",()=>{
     const snap=snapshotFormulaValues(final,resolved),target=read(final).find(p=>p.id===h)!.target;
     expect(snap.nodes.find(n=>n.id===target.nodeId)?.params[target.paramKey]).toEqual(fv(3.2));
     expect(final.nodes.find(n=>n.id===target.nodeId)?.params[target.paramKey]).toEqual(fv(3));
+  });
+  it("remaps a mixed cluster and ordinary selection as one parameter/wire draft",()=>{
+    const nodes=[node("a","input.float_literal",{value:fv(200)}),node("b","input.float_literal",{value:fv(3)}),node("outside","input.float_literal",{value:fv(0.5)}),node("leave","input.float_literal",{value:fv(1)}),node("consumer","math.add",{b:fv(0)})];
+    const wire:Wire={id:"cross",from_node:"b",from_pin:"value",to_node:"consumer",to_pin:"a"};
+    let g=packBlueprintCluster(graph(nodes,[wire]),["a","b"],catalog,"module","Module");
+    g=withPublicParameters(g,[p("thickness","a","value","Float",{scope:"cluster",clusterId:"module"}),p("height","b","value","Float",{scope:"cluster",clusterId:"module",formula:"thickness + outside + leave"}),p("outside","outside"),p("leave","leave")]);
+    let serial=0;const uid=(kind:string)=>kind+"_mixed_"+ ++serial;
+    const copies=new Map<string,string>(),draft=duplicateBlueprintEditorSelection(g,["module","outside","consumer"],null,uid,copies);
+    expect([...copies.keys()]).toEqual(["thickness","height","outside"]);expect(draft.graph.wires).toHaveLength(2);
+    const h=copies.get("height")!,a=copies.get("thickness")!,b=copies.get("outside")!;
+    const remapped="${"+a+"} + ${"+b+"} + leave";
+    const result=applyClonedParameterFormulas(draft.graph,copies,{[h]:remapped});
+    const rows=read(result);expect(rows.find(r=>r.id===h)?.formula).toBe(remapped);
+    expect(rows.find(r=>r.id==="height")?.formula).toBe("thickness + outside + leave");
+    const cloneNode=rows.find(r=>r.id===h)!.target.nodeId;
+    expect(result.wires[1].from_node).toBe(cloneNode);
+    expect(result.wires[1].to_node).toBe(draft.copiedIds.at(-1));
   });
   it("round-trips valid and future/invalid metadata without altering old graphs",()=>{
     const base=graph([node("x","input.float_literal",{value:fv(12)})]);
