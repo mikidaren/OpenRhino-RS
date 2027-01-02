@@ -12,7 +12,7 @@ type Face={body:string;face:string};
 type Target={hit:EditHit;native:Face};
 type Reservation={bodyId:string;objectIds:string[]};
 type Draft={name:Name;lease:ExactAuthoringLeaseV2;authorized?:()=>boolean;creation?:ExactLayerCreationV2;
-  chart:M2ChartReaderV2;pane?:CameraPreset;direction:ProjectionVectorV2|null;stage:"curves"|"faces";
+  chart:M2ChartReaderV2;targetPanes:Map<string,CameraPreset>;direction:ProjectionVectorV2|null;stage:"curves"|"faces";
   sources:Map<string,EditHit>;targets:Map<string,Target>;awaitFace:Map<string,EditHit>;reservations:Map<string,Reservation>;
   mode?:InteractiveSessionState;ticket:number;command?:M2Command;flight?:Promise<void>;committing?:boolean;error?:string};
 export const isExactProjectPullV2=(name:string):name is Name=>name==="Project"||name==="Pull";
@@ -27,7 +27,8 @@ const directionInput=(raw:string):ProjectionVectorV2|null|undefined=>{
 const faceKey=({body,face}:Face)=>JSON.stringify([body,face]);
 const axis=(d:Draft)=>{
   if(d.direction)return d.direction;
-  const {x,y,z}=d.chart(d.pane).normal;return {x:-x,y:-y,z:-z};
+  const panes=[...d.targetPanes.values()];
+  const {x,y,z}=d.chart(panes[panes.length-1]).normal;return {x:-x,y:-y,z:-z};
 };
 
 const utf8=new TextEncoder();
@@ -94,10 +95,13 @@ export function createExactProjectPullToolV2(p:M2ToolPorts,read:()=>KernelReadPr
         const info=target(hit);
         if(info){
           const key=faceKey(info.native);
-          if(mode==="remove"||mode==="toggle"&&s.targets.has(key))s.targets.delete(key);
-          else{
+          if(mode==="remove"||mode==="toggle"&&s.targets.has(key)){
+            s.targets.delete(key);s.targetPanes.delete(key);
+          }else{
             s.targets.set(key,info);s.awaitFace.delete(hit.id);
-            if(recordTargetPane&&hit.projectionPane)s.pane=hit.projectionPane;
+            if(recordTargetPane&&hit.projectionPane){
+              s.targetPanes.delete(key);s.targetPanes.set(key,hit.projectionPane);
+            }
           }
         }else if(mode==="remove"||mode==="toggle"&&s.awaitFace.has(hit.id))s.awaitFace.delete(hit.id);
         else s.awaitFace.set(hit.id,hit);
@@ -174,14 +178,14 @@ export function createExactProjectPullToolV2(p:M2ToolPorts,read:()=>KernelReadPr
     if(s.name!=="Project")return false;
     const next=directionInput(raw);
     if(next===undefined){p.report("info",textHelp);return true;}
-    s.direction=next;if(next===null)s.pane=undefined;refresh(s);return true;
+    s.direction=next;refresh(s);return true;
   }
   return {start(name,raw,_units,chart,authorized,creation,readChart){
     if(!isExactProjectPullV2(name)||!p.prepareProjectPull)return false;
     const lease=p.current();if(!lease)return false;
     stop();const direction=raw.trim()&&name==="Project"?directionInput(raw):null;
     if(direction===undefined){p.report("info",textHelp);return true;}
-    d={name,lease,authorized,creation,chart:readChart??(()=>chart),direction:direction??null,stage:"curves",ticket:0,
+    d={name,lease,authorized,creation,chart:readChart??(()=>chart),direction:direction??null,stage:"curves",ticket:0,targetPanes:new Map(),
       sources:new Map(),targets:new Map(),awaitFace:new Map(),reservations:new Map()};
     select(d,[...p.selected(),...(p.selectedComponents?.()??[])],"add",false);
     if(d.sources.size)d.stage="faces";
