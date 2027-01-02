@@ -110,14 +110,6 @@ pub fn affine_sheet_bounds(
         }
     }
     super::super::validate::validate(b, geometry_tol)?;
-    if let Some((_,_,radius,_))=super::super::hemisphere_shell::open_support(b) {
-        let pi=Iv { lo: PI.next_down(), hi: PI.next_up() };
-        let a=Iv::exact(radius).times(Iv::exact(radius)).times(pi).scale(2.);
-        if !a.lo.is_finite()||!a.hi.is_finite()||a.hi-a.lo>area_error {
-            return Err(unsupported("spline_area","hemisphere area exceeds requested numerical precision"));
-        }
-        return Ok(AreaBounds{lower:a.lo,upper:a.hi});
-    }
     let [f] = b.faces.as_slice() else {
         return Err(unsupported(OP, "requires one affine trimmed sheet"));
     };
@@ -332,6 +324,14 @@ pub fn spline_area_bounds(
         return closed_ridge_rational_area::closed_ridge_rational_area_bounds(proof?, area_error);
     }
     super::super::validate::validate(b, geometry_tol)?;
+    if let Some((_,_,radius,_))=super::super::hemisphere_shell::open_support(b) {
+        let pi=Iv { lo: PI.next_down(), hi: PI.next_up() };
+        let a=Iv::exact(radius).times(Iv::exact(radius)).times(pi).scale(2.);
+        if !a.lo.is_finite()||!a.hi.is_finite()||a.hi-a.lo>area_error {
+            return Err(unsupported("spline_area","hemisphere area exceeds requested numerical precision"));
+        }
+        return Ok(AreaBounds{lower:a.lo,upper:a.hi});
+    }
     if super::super::section_sweep::factored(b) {
         let proof = super::super::section_sweep::certificate(b, geometry_tol)?;
         return factored_section_bounds(&proof, area_error);
