@@ -14,6 +14,10 @@ export function buildNativeTopologyCatalog(): NodeSpec[] {
   const result=()=>[out("geometry",geometry())];
   const node=(kind:string,title:string,description:string,inputs:PinDef[],outputs:PinDef[]):NodeSpec=>({kind,title,description,category:"Solid",is_pure:true,inputs,outputs});
   return [
+    node("solid.boolean_many","Boolean Many (Native)","Atomic native Boolean across an ordered list of 2–16 closed B-Reps. Difference subtracts every later member from the first; intersection uses every member. Disconnected union results remain separate. Preview is read-only; Bake publishes all results.",
+      [geo(),pin("operation",{kind:"String",value:"union"})],result()),
+    node("solid.boolean_sets","Boolean Sets (Native)","Atomic native Boolean between target A and tool B sets (one or more closed B-Reps each, up to 16 total). Split returns every partition, not cutters. Difference and intersection keep genuine results only. Preview is read-only; Bake publishes all results.",
+      [pin("a",geometry()),pin("b",geometry()),pin("operation",{kind:"String",value:"difference"})],result()),
     node("brep.deconstruct_topology","Deconstruct B-Rep Topology","Read current native edges, faces and vertices for each source member. References carry their graph source, member index and actual topology ID; they are not display indices or bakeable geometry." ,
       [geo()],[out("edges",refs("EdgeRefs")),out("faces",refs("FaceRefs")),out("vertices",refs("VertexRefs"))]),
     node("brep.select_edges","Select Native Edges","Select zero-based indices within each source member's input list; an empty index list keeps all. A nonzero world direction selects parallel straight edges in either orientation; zero direction disables that filter. Preview the chosen original rails." ,
