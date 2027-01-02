@@ -1,0 +1,214 @@
+name: DOT1 Native Blueprint plane-point exact acceptance
+
+on:
+  push:
+    branches: [test/dot1-blueprint-plane-point-preview-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  native-plane-point-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c1fed9615ba513bc89f21b9b0688ecd857a4ba9
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 3c1fed9615ba513bc89f21b9b0688ecd857a4ba9
+          test "$(git rev-parse HEAD^{tree})" = 9c875bfbf9ef5d5bfc94d55f682b55583d6d8d5c
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native vector and point-tree computation regression
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --test vector_foundations --test point_tree_flow 2>&1 | tee acceptance/native-graph.log
+      - name: Native WASM visual preview and no-write regression
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_visual_preview_v2 2>&1 | tee acceptance/native-wire.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-plane-point-p0-native-3c1fed96
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-plane-point-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c1fed9615ba513bc89f21b9b0688ecd857a4ba9
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 3c1fed9615ba513bc89f21b9b0688ecd857a4ba9
+          test "$(git rev-parse HEAD^{tree})" = 9c875bfbf9ef5d5bfc94d55f682b55583d6d8d5c
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/core/blueprint/nativePlanePointTreePreview.test.ts src/core/blueprint/blueprintVisualTransport.test.ts src/core/blueprint/exactBlueprintPreviewV2.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/viewport/blueprintVisualOverlay.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-plane-point-p0-frontend-3c1fed96
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c1fed9615ba513bc89f21b9b0688ecd857a4ba9
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 3c1fed9615ba513bc89f21b9b0688ecd857a4ba9
+          test "$(git rev-parse HEAD^{tree})" = 9c875bfbf9ef5d5bfc94d55f682b55583d6d8d5c
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Actual standard WASM native plane and ordered point streams
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          node --input-type=module <<'NODE' 2>&1 | tee ../../acceptance/standard-wasm-probe.log
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {initSync,evaluate_exact_blueprint_v2,session_command_v2} from "./src/api/generated/prism.js";
+          initSync({module:fs.readFileSync("./src/api/generated/prism_bg.wasm")});
+          const P=(x,y,z)=>({x,y,z}),p=(x,y,z)=>({kind:"Vec3",value:P(x,y,z)}),f=value=>({kind:"Float",value}),i=value=>({kind:"Int",value}),s=value=>({kind:"String",value}),list=value=>({kind:"Vec3List",value});
+          const n=(id,kind,params={})=>({id,kind,params,position:[0,0]}),w=(a,ap,b,bp)=>({id:a+ap+b+bp,from_node:a,from_pin:ap,to_node:b,to_pin:bp}),pin=(node,port,body=node+":"+port)=>({node,port,body});
+          const pts=Array.from({length:7},(_,x)=>P(x,2,3)),aa=[P(10,0,0),P(20,0,0)],bb=[P(0,1,0),P(0,2,0),P(0,3,0)];
+          const graph={version:"1",name:"Plane and point-tree actual standard",description:"Synthetic positive exact read-only visual",nodes:[
+            n("plane","plane.construct",{origin:p(1,2,3),x_axis:p(1,1,0),y_axis:p(0,1,1)}), n("rect","curve.rectangle_plane",{width:f(2),depth:f(3)}),
+            n("partition","tree.partition_points",{points:list(pts),size:i(3)}),n("graft","tree.graft_points"),n("flatten","tree.flatten_points"),n("shift","tree.shift_points"),
+            n("simplify","tree.simplify_points",{points:{kind:"Vec3Tree",value:[{path:[8,4,9],items:aa},{path:[8,1,9],items:[]},{path:[8,7,9],items:bb}]}}),n("prefix","tree.replace_point_path_prefix",{from_prefix:s("4"),to_prefix:s("6")}),
+            n("cross","list.cross_reference_points",{a:list(aa),b:list(bb)})],wires:[w("plane","plane","rect","plane"),w("partition","points","graft","points"),w("graft","points","flatten","points"),w("partition","points","shift","points"),w("simplify","points","prefix","points")]};
+          const outputs=[pin("plane","plane"),pin("rect","curve"),...["partition","graft","flatten","shift","simplify","prefix"].map(x=>pin(x,"points")),pin("cross","a"),pin("cross","b")];
+          const record={wire:[],cases:[]};const save=()=>fs.writeFileSync("../../acceptance/actual-standard-wasm-receipts.json",JSON.stringify(record,null,2));
+          const call=(op,args={})=>{const request={protocolVersion:2,documentId:"visual-only",op,...args};const reply=JSON.parse(session_command_v2(JSON.stringify(request)));record.wire.push({request,reply});save();return reply};
+          assert.equal(call("open").ok,true);const initial=call("checkpoint",{expectedRevision:0}).result.archive;
+          for(const changed of [false,true]){
+            if(changed){graph.nodes[0].params={origin:p(4,5,6),x_axis:p(0,1,0),y_axis:p(0,0,1)};graph.nodes[2].params.size=i(2)}
+            const request={graph,outputs,chordTolerance:.001};const reply=JSON.parse(evaluate_exact_blueprint_v2(JSON.stringify(request)));record.cases.push({changed,request,reply});save();
+            assert.equal(reply.ok,true,JSON.stringify(reply));assert.equal(reply.diagnostics,undefined,JSON.stringify(reply));assert.equal(reply.views.length,10);
+            const by=Object.fromEntries(reply.views.map(v=>[v.entityId,v.display]));
+            const a=by["plane:plane"];assert.equal(a.kind,"blueprint_vectors");assert.equal(a.arrows.length,3);const base=changed?P(4,5,6):P(1,2,3), axes=changed?[[0,1,0],[0,0,1],[1,0,0]]:[[1/Math.sqrt(2),1/Math.sqrt(2),0],[-1/Math.sqrt(6),1/Math.sqrt(6),2/Math.sqrt(6)],[1/Math.sqrt(3),-1/Math.sqrt(3),1/Math.sqrt(3)]];
+            for(let j=0;j<3;j++){assert.deepEqual(a.arrows[j].base,base);const v=a.arrows[j].vector;for(let k=0;k<3;k++)assert(Math.abs(v["xyz"[k]]-axes[j][k])<1e-12);}
+            for(const x of ["partition","graft","flatten"]){assert.equal(by[x+":points"].kind,"blueprint_points");assert.deepEqual(by[x+":points"].points,pts)}
+            const shift=changed?[1,0,3,2,5,4,6]:[1,2,0,4,5,3,6];assert.deepEqual(by["shift:points"].points,shift.map(i=>pts[i]));
+            for(const x of ["simplify","prefix"])assert.deepEqual(by[x+":points"].points,[...aa,...bb]);
+            assert.deepEqual(by["cross:a"].points,[aa[0],aa[0],aa[0],aa[1],aa[1],aa[1]]);
+            assert.deepEqual(by["cross:b"].points,[...bb,...bb]);assert.equal(call("checkpoint",{expectedRevision:0}).result.archive,initial);
+            console.log(changed?"changed":"initial","native axes right handed; 7 points; two 6-point A/B streams; no writes");
+          }
+          assert.equal(call("bake_blueprint_exact",{expectedRevision:0,blueprint:{graph,outputs:outputs.filter(x=>x.node!=="rect")}}).ok,false);
+          assert.equal(call("checkpoint",{expectedRevision:0}).result.archive,initial);record.pass=true;save();
+          NODE
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          set -o pipefail
+          test -d apps/desktop/dist
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm
+      - name: Upload exact built bundle and actual standard WASM receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-plane-point-p0-standard-3c1fed96
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
