@@ -1,0 +1,47 @@
+name: DOT1 exact shared mutation proof without integration
+on:
+  push:
+    branches: [test/dot1-native-shared-mutation-receipt-20270102]
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 760e8aa423a983e6a77715bc3b2fcd46fe6d6c2b
+      - run: |
+          test "$(git rev-parse HEAD)" = 760e8aa423a983e6a77715bc3b2fcd46fe6d6c2b
+          test "$(git rev-parse HEAD^{tree})" = 09992be71cd099c02df43ebe67dfcec61875c980
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Exact forward inverse topology and legacy full transport
+        run: cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test compact_mutation_receipts_wire --test block_initial_instance_wire --test native_graph_patch_wire --test m2_native_interaction_wire
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 760e8aa423a983e6a77715bc3b2fcd46fe6d6c2b
+      - run: |
+          test "$(git rev-parse HEAD)" = 760e8aa423a983e6a77715bc3b2fcd46fe6d6c2b
+          test "$(git rev-parse HEAD^{tree})" = 09992be71cd099c02df43ebe67dfcec61875c980
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Type checks, original Copy, recovery, exact history and selection
+        working-directory: apps/desktop
+        run: |
+          npx tsc --noEmit
+          npx vitest run src/api/kernelSessionV2.test.ts src/api/kernelSessionV2.worker.test.ts src/app/exactAuthoringV2.test.ts src/app/exactAppSessionV2.test.ts src/app/exactSelectionRetentionV2.test.ts src/__tests__/architectureBudget.test.ts
