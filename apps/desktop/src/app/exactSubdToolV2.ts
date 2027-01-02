@@ -9,6 +9,7 @@ import type {EditHit} from "./orderedExactEditV2";
 import type {M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
 
 type Pt=[number,number,number];
+type Hover={point:Pt};
 const primitiveNames=["SubDPlane","SubDBox","SubDSphere","SubDCylinder"] as const;
 const curveNames=["SubDRevolve","SubDLoft","MultiPipe"] as const;
 const bodyNames=["OffsetSubD","ExtractSrf","ToNURBS","ToggleSubDDisplay","SubDDisplayToggle","SubDTab"] as const;
@@ -31,12 +32,13 @@ const same=(a:EditHit,b:EditHit,name:string)=>a.id===b.id&&(name!=="ExtractSrf"|
 type Draft={
   name:string;lease:ExactAuthoringLeaseV2;frame:KernelDisplayPlacementV2;units:MeasurementUnit;creation?:ExactLayerCreationV2;authorized?:()=>boolean;
   prefix:string;objects:string[];selected:EditHit[];points:Pt[];selecting:boolean;sequence:number;committing:boolean;mode?:InteractiveSessionState;
-  preview?:{command:M2Command;ghost?:M2Ghost;refusal?:string;quality?:string};hovering?:boolean;
+  preview?:{command:M2Command;ghost?:M2Ghost;refusal?:string;quality?:string};hover?:Hover;
   width?:number;depth?:number;height?:number;radius?:number;cx:number;cy:number;cz:number;segments:number;
   profileCount:number;radialCount:number;strutDivisions:number;flat:boolean;cap:boolean;solid:boolean;deleteInput:boolean;
   startAngle:number;sweep:number;distance:number;tolerance:number;closedSections:boolean;seams:Record<string,number>;flipped:Set<string>;
   flatSpecified?:boolean;field?:string;
 };
+function appendPoint(s:Draft,point:Pt){s.points.push(point);s.hover=undefined;}
 const bool=(s:string)=>/^(yes|true|1|on)$/i.test(s)?true:/^(no|false|0|off)$/i.test(s)?false:undefined;
 function options(s:Draft):Record<string,string>{
   const value=(n:number|undefined)=>n===undefined?"Pick":formatMeasurement(n,1,s.units),yn=(k:boolean)=>k?"Yes":"No";
@@ -115,14 +117,15 @@ function textOption(s:Draft,raw:string):boolean{
   const t=raw.trim().replace(/^_+/,""),low=t.toLowerCase(),kv=/^([a-z]+)\s*=\s*(.+)$/i.exec(t);
   if(low==="subd")return true;
   if(low==="flat"||low==="smooth"){s.flat=low==="flat"?!s.flat:false;s.flatSpecified=true;return true;}
-  if(low==="normal"&&s.name==="SubDRevolve"&&s.points[0]){s.points=[s.points[0],plus(s.points[0],vec(s.frame.normal))];return true;}
+  if(low==="normal"&&s.name==="SubDRevolve"&&s.points[0]){s.points=[s.points[0],plus(s.points[0],vec(s.frame.normal))];s.hover=undefined;return true;}
   const coordinate=exactLineCoordinateV2(t,s.units,s.points[0]);
-  if(!kv&&"point" in coordinate&&!s.selecting){s.points.push(coordinate.point);return true;}
+  if(!kv&&"point" in coordinate&&!s.selecting){appendPoint(s,coordinate.point);return true;}
   const key=kv?.[1].toLowerCase()??s.field??low,val=kv?.[2]??(s.field?t:"");
   if(key==="center"||key==="origin"||key==="axisstart"||key==="axisend"){
     const q=exactLineCoordinateV2(val,s.units);
     if(!("point" in q))return false;
     if(key==="axisend"&&s.points.length)s.points=[s.points[0],q.point];else s.points=[q.point];
+    s.hover=undefined;
     return true;
   }
   const bools:Record<string,"flat"|"cap"|"solid"|"deleteInput"|"closedSections">={flat:"flat",cap:"cap",solid:"solid",deleteinput:"deleteInput",closedsections:"closedSections"};
@@ -172,14 +175,17 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     }
     return {type:"extra_subd_op",op,output_prefix:s.prefix};
   }
-  function schedule(s:Draft,hover?:Pt){
-    const seq=++s.sequence,mode=s.mode,cmd=command(s,hover);s.preview=undefined;
+  function schedule(s:Draft,hover?:Hover){
+    const seq=++s.sequence,mode=s.mode,cmd=command(s,hover?.point);s.preview=undefined;
+    // A valid ray can still give zero dimensions. Retire the prior geometry
+    // without losing the point: typing a dimension can make it usable again.
+    if(!cmd&&hover)s.hover={point:hover.point};
     if(!cmd||!live(s)){p.paint(undefined);return;}
     queue=queue.then(async()=>{
       if(!live(s)||seq!==s.sequence)return;
       let ghost:M2Ghost|undefined,refusal:string|undefined;
       try{ghost=await p.peek(s.lease,cmd,message=>{refusal=message;});}catch{}
-      if(!live(s)||(seq!==s.sequence&&(!hover||!s.hovering||mode!==s.mode)))return;
+      if(!live(s)||(seq!==s.sequence&&(!hover||s.hover!==hover||mode!==s.mode)))return;
       if(ghost&&(ghost.lease.documentId!==s.lease.documentId||ghost.lease.revision!==s.lease.revision))ghost=undefined;
       if(!hover||ready(s))s.preview={command:cmd,ghost,refusal};p.paint(ghost);
       if(ghost&&!hover&&(s.name==="ToNURBS"||s.name==="ExtractSrf")){
@@ -200,17 +206,20 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     },()=>{});
   }
   function sync(s:Draft){
-    s.hovering=false;
     const current=()=>live(s)&&p.session()===mode;
     const heightStage=!s.selecting&&(s.name==="SubDBox"||s.name==="SubDCylinder")&&s.points.length===2;
     const mode:InteractiveSessionState={commandName:s.name,stepIndex:s.points.length+s.selected.length,prompt:prompt(s),options:{...options(s),...(s.selecting?{__selecting:"Yes"}:{})},pickedPoints:[...s.points],selectedTargetIds:s.selected.map(h=>h.id),canFinishWithEnter:ready(s)||s.selecting,
       pickConstraint:heightStage?{kind:"surface-distance",basePoint:s.points[1],axis:vec(s.frame.normal)}:{kind:"cplane"},
       ...(s.selecting?s.name==="ExtractSrf"?{exactComponentPostSelect:current}:{exactTransformPostSelect:current}:{}),
       exactDocumentCancel:()=>{if(current())stop(false);},
-      exactCurveConstruction:{point(pt){if(!current()||s.selecting||s.committing)return;s.points.push(pt);refresh(s);},
-        hover(pt){if(current()&&!s.selecting&&!s.committing&&!ready(s)&&s.points.length){s.hovering=true;schedule(s,pt);}},
-        hoverInvalid(){if(current()&&s.hovering){s.hovering=false;schedule(s);}},preview:()=>null,
-        text(raw){if(current()){if(textOption(s,raw))refresh(s);else if(!raw.trim())void finish(s);}},finish(){if(current())void finish(s);}}};
+      exactCurveConstruction:{point(pt){if(!current()||s.selecting||s.committing)return;appendPoint(s,pt);refresh(s);},
+        hover(pt){
+          if(!current()||s.selecting||s.committing||ready(s)||!s.points.length)return;
+          // Reuse one uninterrupted hover scope; a miss starts a new one.
+          const hover=s.hover??={point:pt};hover.point=pt;schedule(s,hover);
+        },
+        hoverInvalid(){if(current()&&s.hover){s.hover=undefined;schedule(s);}},preview:()=>null,
+        text(raw){if(current()&&!s.committing){if(textOption(s,raw))refresh(s);else if(!raw.trim())void finish(s);}},finish(){if(current())void finish(s);}}};
     s.mode=mode;p.setSession(mode);
   }
   function refresh(s:Draft){
@@ -218,16 +227,17 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
       s.flat=!s.selected.every(h=>read()?.caches.some(c=>c.bodyId===h.id&&c.subdFlat===true));
     if(s.points.length===1){
       if(s.name==="SubDBox"&&s.width!==undefined&&s.depth!==undefined)
-        s.points.push(plus(s.points[0],plus(mul(vec(s.frame.x_axis),s.width),mul(vec(s.frame.y_axis),s.depth))));
+        appendPoint(s,plus(s.points[0],plus(mul(vec(s.frame.x_axis),s.width),mul(vec(s.frame.y_axis),s.depth))));
       if(s.name==="SubDCylinder"&&s.radius!==undefined)
-        s.points.push(plus(s.points[0],mul(vec(s.frame.x_axis),s.radius)));
+        appendPoint(s,plus(s.points[0],mul(vec(s.frame.x_axis),s.radius)));
     }
-    sync(s);schedule(s);
+    if(ready(s))s.hover=undefined;
+    sync(s);schedule(s,s.hover);
   }
   async function finish(s:Draft){
     if(!live(s)||s.committing)return false;
     if(s.selecting){if(!s.selected.length||(s.name==="SubDLoft"&&s.selected.length<2)){p.report("info",prompt(s));return true;}s.selecting=false;refresh(s);return true;}
-    if(s.name==="SubDRevolve"&&s.points.length===1){s.points.push(plus(s.points[0],vec(s.frame.normal)));refresh(s);return true;}
+    if(s.name==="SubDRevolve"&&s.points.length===1){appendPoint(s,plus(s.points[0],vec(s.frame.normal)));refresh(s);return true;}
     if(!ready(s)){p.report("info",prompt(s));return true;}
     s.committing=true;await queue;if(!live(s)){s.committing=false;return false;}
     if(!s.preview?.ghost){s.committing=false;p.report("info",s.name+": "+(s.preview?.refusal??"adjust the input to get a native preview."));return true;}
