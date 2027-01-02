@@ -1,0 +1,60 @@
+name: DOT1 native section typed wire parity
+on:
+  push:
+    branches: [test/dot1-p1-7-cross-hole-typed-20270102]
+permissions:
+  contents: read
+env:
+  SOURCE_SHA: af771e4b0ec8469a0ac92c6638f47a358c4f1a81
+  SOURCE_TREE: c286e86b3d0e1f8abdf4dd0e1482dc21a2046f92
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          cargo test --locked -p tomo-nurbs --test native_open_planar_split 2>&1 | tee native-sheet.log
+          cargo test --locked -p tomo-blueprint --test native_local_slice_graph 2>&1 | tee native-blueprint.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crossed-hole-typed-native
+          path: |
+            native-sheet.log
+            native-blueprint.log
+          retention-days: 14
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          cd apps/desktop
+          npm ci
+          npm run typecheck 2>&1 | tee ../../crosshole-tsc.log
+          npx vitest run --pool=threads src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/exactBlueprintPreviewV2.test.ts src/core/blueprint/exactBlueprintBakeV2.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../crosshole-vitest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crossed-hole-typed-frontend
+          path: crosshole-*.log
+          retention-days: 14
