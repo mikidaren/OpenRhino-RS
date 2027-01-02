@@ -79,13 +79,13 @@ export function resolveExactSubobjectSelectionV2(
   const objectId=layer?crypto.randomUUID():undefined;
   return {pick,center,target,layer,objectId,...components.length>1?{components}: {}};
 }
-export function exactSubobjectTransformCommandV2(sub:ExactSubobjectSelectionV2,transform:BatchTransform,copy:boolean):ExactTransformCommandV2|undefined{
+export function exactSubobjectTransformCommandV2(sub:ExactSubobjectSelectionV2,transform:BatchTransform,copy:boolean,copyOutputId?:string):ExactTransformCommandV2|undefined{
   if(sub.components?.length){
     if(copy)return;
     return {type:"transform_subobjects",targets:sub.components.map(c=>c.target),transform};
   }
   if(copy){
-    const output={source:sub.target,output_id:`${sub.pick.kind==="face"?"sheet":sub.pick.kind==="vertex"?"pt":"crv"}_${crypto.randomUUID().slice(0,8)}`,
+    const output={source:sub.target,output_id:copyOutputId??`${sub.pick.kind==="face"?"sheet":sub.pick.kind==="vertex"?"pt":"crv"}_${crypto.randomUUID().slice(0,8)}`,
       ...(sub.layer&&sub.objectId?{layer:sub.layer,object_id:sub.objectId}:{})};
     return transform.kind==="move"?{type:"extract_subobject",...output,world_displacement:transform.world_displacement}
       :{type:"copy_transform_subobject",...output,transform};

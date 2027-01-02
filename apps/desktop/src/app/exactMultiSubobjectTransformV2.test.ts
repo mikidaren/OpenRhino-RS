@@ -116,3 +116,39 @@ describe("Gumball uses the complete exact draft",()=>{
    expect(paint.mock.lastCall?.[0]).toBeUndefined();
  });
 });
+
+describe("native SubD face Alt-copy proposal",()=>{
+ const d=(z:number)=>({mode:"translate" as const,translate:[0,0,z] as [number,number,number],
+   rotateDeg:[0,0,0] as [number,number,number],scale:[1,1,1] as [number,number,number],
+   pivot:[0,0,0] as [number,number,number],copy:true});
+ it("mints one output identity, draws actual copied-cage proposal and commits the identical command",async()=>{
+   vi.useFakeTimers();
+   try{
+     const t=fixture();t.picks.components(view,[t.a],"replace");
+     const selection=resolveExactSubobjectSelectionV2(t.picks.get(),t.binding)!;
+     const peek=vi.fn(async(_l:typeof lease,_c:import("./m2ToolPortsV2").M2Command)=>({lease,bodies:view.caches,curves:[],points:[]}));
+     const paint=vi.fn((ghost:(import("./m2ToolPortsV2").M2Ghost&import("./splitResultPreviewV2").PreviewFrameV2)|undefined)=>ghost?.rendered?.());
+     const commit=vi.fn(async(_c:ExactTransformCommandV2)=>{});
+     const draft=beginExactSubobjectTransformV2(selection,lease,()=>true,{peek,paint},commit,vi.fn(),true)!;
+     draft.sample(d(0));await vi.advanceTimersByTimeAsync(80);
+     draft.sample(d(2));await vi.advanceTimersByTimeAsync(80);
+     expect(peek).toHaveBeenCalledTimes(2);
+     const initial=peek.mock.calls[0]![1],last=peek.mock.calls[1]![1];
+     expect(initial).toMatchObject({type:"extract_subobject",source:{kind:"face",body:"a",face:"f1"},world_displacement:{x:0,y:0,z:0}});
+     expect(last).toMatchObject({type:"extract_subobject",source:{kind:"face",body:"a",face:"f1"},output_id:initial.output_id,world_displacement:{x:0,y:0,z:2}});
+     draft.finish(d(2));draft.finish(d(2));await vi.advanceTimersByTimeAsync(0);
+     expect(commit).toHaveBeenCalledOnce();expect(commit).toHaveBeenCalledWith(last);
+   }finally{vi.useRealTimers();}
+ });
+ it("does not publish a retired native Alt face copy or enable generic component-copy drafts",async()=>{
+   const t=fixture();t.picks.components(view,[t.a],"replace");
+   const selection=resolveExactSubobjectSelectionV2(t.picks.get(),t.binding)!;
+   const peek=vi.fn(async()=>({lease,bodies:view.caches,curves:[],points:[]}));
+   const paint=vi.fn(),commit=vi.fn(async()=>{});
+   const generic=beginExactSubobjectTransformV2(selection,lease,()=>true,{peek,paint},commit,vi.fn())!;
+   generic.finish(d(1));expect(peek).not.toHaveBeenCalled();expect(commit).not.toHaveBeenCalled();
+   const copy=beginExactSubobjectTransformV2(selection,lease,()=>true,{peek,paint},commit,vi.fn(),true)!;
+   copy.finish(d(1));copy.cancel();await Promise.resolve();await Promise.resolve();
+   expect(commit).not.toHaveBeenCalled();expect(paint.mock.lastCall?.[0]).toBeUndefined();
+ });
+});

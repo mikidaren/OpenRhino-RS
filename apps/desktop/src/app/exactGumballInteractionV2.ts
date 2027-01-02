@@ -134,14 +134,20 @@ export type ExactSubobjectTransformDraftV2={sample(delta:GumballWorldDelta):void
  * confirm the identical typed packet once. There is no speculative write. */
 export function beginExactSubobjectTransformV2(selection:ExactSubobjectSelectionV2,lease:ExactAuthoringLeaseV2,
     current:()=>boolean,ports:SplitPreviewPortV2,commit:(command:ExactTransformCommandV2)=>Promise<void>,
-    retire:()=>void):ExactSubobjectTransformDraftV2|undefined{
+    retire:()=>void,allowNativeFaceCopy=false):ExactSubobjectTransformDraftV2|undefined{
   if(!current())return;
   const preview=createSplitResultPreviewV2({...ports,observeFrame:true});
   let active=true,finishing=false,timer:ReturnType<typeof setTimeout>|undefined;
   const live=()=>active&&current();
+  // One immutable output identity throughout a native SubD face-copy drag:
+  // native proposal and commit must describe the very same copied cage.
+  const copyOutputId=allowNativeFaceCopy&&selection.pick.kind==="face"&&!selection.components?.length
+    ?`subd_${crypto.randomUUID().slice(0,8)}`:undefined;
   const command=(delta:GumballWorldDelta)=>{
-    if(delta.copy)return;const transform=batchTransform(delta);
-    return transform&&exactSubobjectTransformCommandV2(selection,transform,false);
+    if(delta.copy&&!copyOutputId)return;
+    const transform=batchTransform(delta)??(delta.copy&&delta.mode==="translate"&&delta.translate.every(n=>n===0)
+      ?{kind:"move" as const,world_displacement:{x:0,y:0,z:0}}:undefined);
+    return transform&&exactSubobjectTransformCommandV2(selection,transform,delta.copy===true,copyOutputId);
   };
   function cancel(){if(!active)return;active=false;clearTimeout(timer);preview.clear();retire();}
   return {cancel,current:live,sample(delta){
