@@ -2,6 +2,7 @@ import type { PinValue, Wire } from "../../types/blueprint";
 import { archiveEntries, archiveLabel, xmlChunk, type ArchiveNode } from "./ghListItemArchive";
 
 export const GH_STOCK_BOOLEAN_GUID = "cb95db89-6165-43b6-9c41-5702bc5bf137";
+const GH_STOCK_TOGGLE_GUID = "2e78987b-9dfb-42a2-8b76-3923ac8bd91a";
 export const STOCK_BOOLEAN_RELAY = "input.gh_boolean_relay";
 const MISSING = "TomoMissingStockBooleanSource";
 const ORIGINAL_SOURCES = "TomoOriginalStockBooleanSources";
@@ -63,6 +64,11 @@ export function readStockBooleanArchive(value: PinValue | undefined) {
   catch { /* A malformed receipt cannot author a Boolean. */ }
 }
 
+function nativeToggleField(root: ArchiveNode, container: ArchiveNode) {
+  const guid = get(root, "guid")?.text.trim().toLowerCase().replace(/^\{(.*)\}$/, "$1");
+  return guid === GH_STOCK_TOGGLE_GUID ? get(container, "togglevalue") : undefined;
+}
+
 export function stockToggleValue(container: ArchiveNode) {
   const value = get(get(container,"toggle") ?? container,"value");
   return value && bool(value);
@@ -73,7 +79,12 @@ export function readBooleanToggleArchive(value: PinValue | undefined) {
   try {
     const root: ArchiveNode = JSON.parse(value.value);
     const container=get(root,"container"), guid=get(root,"guid")?.text.toLowerCase();
-    if (container && guid && guid!==GH_STOCK_BOOLEAN_GUID) return {root,container,value:stockToggleValue(container)};
+    if (container && guid && guid !== GH_STOCK_BOOLEAN_GUID) {
+      // The actual stock toggle has a direct Boolean ToggleValue item.
+      // Old exports may also carry an unrelated or stale Value alias.
+      const native = nativeToggleField(root, container);
+      return { root, container, value: native ? bool(native) : stockToggleValue(container) };
+    }
   } catch { /* Invalid receipt. */ }
 }
 
@@ -86,12 +97,21 @@ export function stockBooleanArchiveXml(archive: ExportArchive, index: number, in
     mode: "parameter" | "toggle" = "parameter") {
   const {root,container} = archive;
   const stored = mode==="parameter" ? singleton(container) : undefined;
-  const toggle = mode==="toggle" ? get(container,"toggle") : undefined;
+  const toggle = mode === "toggle" ? get(container, "toggle") : undefined;
+  const nativeToggle = mode === "toggle" ? nativeToggleField(root, container) : undefined;
+  const toggleText = mode === "toggle" && edit !== undefined ? edit ? "True" : "False" : undefined;
   const fields = archiveEntries(container).filter(field =>
     !["source","sourcecount",MISSING.toLowerCase(),ORIGINAL_SOURCES.toLowerCase()].includes(key(field)) &&
-    !(mode==="toggle"&&!toggle&&edit!==undefined&&key(field)==="value")).map(field=>{
-      if (field===toggle && edit!==undefined) return {...field,children:[...archiveEntries(field)
-        .filter(prop=>key(prop)!=="value"),item("Value","1",edit?"True":"False")]};
+    !(toggleText !== undefined && (
+      (nativeToggle || !toggle) && key(field) === "value" ||
+      nativeToggle && key(field) === "togglevalue" && field !== nativeToggle))).map(field=>{
+      if (toggleText !== undefined && field === nativeToggle)
+        return { ...field, attrs: { ...field.attrs, type_code: "1", type_name: "gh_bool" }, text: toggleText, children: [] };
+      if (toggleText !== undefined && field === toggle) {
+        const children = archiveEntries(field).filter(prop => key(prop) !== "value");
+        if (!nativeToggle) children.push(item("Value", "1", toggleText));
+        return { ...field, children };
+      }
       if (key(field)==="instanceguid") return {...field,text:instance};
       if (key(field)==="attributes") return {...field,children:archiveEntries(field).map(prop =>
         key(prop)==="pivot" ? {...prop,children:[],text:position.join(",")} : prop)};
@@ -105,7 +125,7 @@ export function stockBooleanArchiveXml(archive: ExportArchive, index: number, in
     });
   if (edit!==undefined) {
     if (mode==="toggle") {
-      if (!toggle) fields.push(item("Value","1",edit?"True":"False"));
+      if (!toggle && !nativeToggle) fields.push(item("Value","1",edit?"True":"False"));
     } else if (!stored && !get(container,"persistentdata")) fields.push(chunk("PersistentData",[
       item("Count","3","1"),chunk("Branch",[item("Count","3","1"),item("Path","10","{0}"),
         chunk("Item",[item("boolean","1",edit?"True":"False")],0)],0),
