@@ -97,6 +97,10 @@ pub struct SourceDisposition {
     pub handle: Option<String>,
     pub layer: String,
     pub occurrence_path: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub array_cells: Vec<ArraySourceCell>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_insert_array: Option<crate::model::CadInsertArray>,
     pub accepted_segments: usize,
     pub disposition: String,
     pub reason: Option<String>,
@@ -137,6 +141,11 @@ pub struct SourceDisposition {
     pub hatch_line_loop_evidence: Option<Vec<HatchLineLoopSourceEvidence>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hatch_line_loop_evidence_unavailable: Option<String>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ArraySourceCell {
+    pub insert_ordinal: usize,
+    pub cell: crate::model::CadInsertCell,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExactDxfProfileCurve {
@@ -272,6 +281,40 @@ fn decoded_name(raw: &str) -> Option<String> {
 }
 fn invalid(reason: &'static str) -> ExactCurveError {
     ExactCurveError::Unsupported(reason)
+}
+/// Parse the common DXF INSERT grid tags once for display and exact readers.
+/// Missing counts are one; an authored zero or negative count is not a grid.
+pub(crate) fn insert_grid(f:&[Field])->R<Option<crate::model::CadInsertArray>> {
+    let columns=u32::try_from(integer(f,70,Some(1))?).map_err(|_|invalid("INSERT column count overflow"))?;
+    let rows=u32::try_from(integer(f,71,Some(1))?).map_err(|_|invalid("INSERT row count overflow"))?;
+    if columns==0||rows==0{return Err(invalid("invalid INSERT array count"));}
+    if columns==1&&rows==1{return Ok(None);}
+    let grid=crate::model::CadInsertArray {
+        columns, rows,
+        column_spacing:if columns>1{optional(f,44,0.)?}else{optional(f,44,0.).unwrap_or(0.)},
+        row_spacing:if rows>1{optional(f,45,0.)?}else{optional(f,45,0.).unwrap_or(0.)},
+    };
+    grid.cell_count().ok_or(invalid("invalid INSERT array"))?;
+    Ok(Some(grid))
+}
+/// The exact-geometry and label carriers use their existing composed placement
+/// to verify only precision-risk array origins before any child publication.
+fn unique_grid_world(grid:&crate::model::CadInsertArray,position:Vec3,normal:Vec3,
+    block_base:Vec3,scale:Vec3,angle:f64,unit:f64,parent:Pose)->R<bool>{
+    use crate::model::CadInsertCell;
+    let ocs=Pose::insert(normal,Vec3::zero(),Vec3::zero(),Vec3::new(1.,1.,1.),0.)?;
+    let step=|cell|->R<[f64;3]>{
+        let offset=vector(grid.rotated_offset(cell,angle).ok_or(invalid("INSERT array offset overflow"))?);
+        Ok(components(parent.direction(ocs.direction(offset*unit))))
+    };
+    let (rows,columns)=grid.counts().ok_or(invalid("invalid INSERT grid"))?;
+    let col=if columns>1{step(CadInsertCell{row:0,column:1})?}else{[0.;3]};
+    let row=if rows>1{step(CadInsertCell{row:1,column:0})?}else{[0.;3]};
+    Ok(grid.unique_mapped_positions(col,row,|cell|{
+        let shifted=vector(grid.shifted_position(components(position),cell,angle)?);
+        let pose=parent.compose(Pose::insert(normal,metric_point(shifted,unit).ok()?,block_base,scale,angle).ok()?).ok()?;
+        pose.point(block_base).ok().map(components)
+    }))
 }
 fn optional(f: &[Field], code: i32, default: f64) -> R<f64> {
     scalar(f, code)?
@@ -411,6 +454,7 @@ struct Reader<'a, 'b> {
     used: BTreeSet<String>,
     report: ExactDxfProfileReport,
     expansion_mode: ExpansionMode,
+    array_cells: Vec<ArraySourceCell>,
 }
 fn solid_fill_source_evidence(f:&[Field],scale:f64,parent:Pose,source_record:usize)->R<SolidFillSourceEvidence>{
     let raw=[point(f,10)?,point(f,11)?,point(f,12)?,point(f,13)?];
@@ -686,6 +730,8 @@ impl Reader<'_, '_> {
             handle: None,
             layer: "0".into(),
             occurrence_path: path.to_vec(),
+            array_cells: self.array_cells.clone(),
+            source_insert_array: None,
             accepted_segments: 0,
             disposition: "pending".into(),
             reason: None,
@@ -738,65 +784,76 @@ impl Reader<'_, '_> {
         }
         let kind = r.value.to_ascii_uppercase();
         if kind == "INSERT" {
-            let ins = (|| -> R<(String, Pose)> {
-                if integer(&f, 70, Some(1))? != 1
-                    || integer(&f, 71, Some(1))? != 1
-                    || !matches!(integer(&f,66,Some(0))?, 0)
-                        && !(sequence_basis.is_some() && integer(&f,66,Some(0))? == 1)
-                {
+            let parsed_grid=insert_grid(&f);
+            self.report.source_records[i].source_insert_array=parsed_grid.as_ref().ok().cloned().flatten();
+            let ins = (|| -> R<(String, Option<crate::model::CadInsertArray>, Vec3, Vec3, Vec3, f64, Pose)> {
+                let grid=parsed_grid?;
+                let attached=integer(&f,66,Some(0))?;
+                if attached!=0 && !(attached==1 && sequence_basis.is_some() && grid.is_none()) {
                     return Err(invalid("uncertified INSERT array or attributes"));
                 }
                 let name = scalar(&f, 2)?.ok_or(ExactCurveError::MissingGroup(2))?;
-                let name = decoded_name(name)
-                    .ok_or(invalid("invalid INSERT block name"))?
-                    .to_ascii_uppercase();
-                let b = self
-                    .blocks
-                    .get(&name)
-                    .ok_or(invalid("missing INSERT block"))?;
-                if b.external {
-                    return Err(invalid("external or dependent INSERT definition"));
+                let name = decoded_name(name).ok_or(invalid("invalid INSERT block name"))?.to_ascii_uppercase();
+                let b = self.blocks.get(&name).ok_or(invalid("missing INSERT block"))?;
+                if b.external {return Err(invalid("external or dependent INSERT definition"));}
+                if self.active.contains(&name) {return Err(invalid("cyclic INSERT graph"));}
+                let normal=oriented_normal(&f)?;
+                let position=point(&f,10)?;
+                let scale=Vec3::new(optional(&f,41,1.)?,optional(&f,42,1.)?,optional(&f,43,1.)?);
+                let angle=optional(&f,50,0.)?;
+                // Check boundary placements before traversing any cells. For
+                // a normal INSERT this is exactly the old single placement.
+                let base_pose=parent.compose(Pose::insert(normal,metric_point(position,self.scale)?,b.base,scale,angle)?)?;
+                if let Some(grid)=&grid {
+                    for cell in grid.corners().ok_or(invalid("invalid INSERT grid"))? {
+                        let p=vector(grid.shifted_position(components(position),cell,angle).ok_or(invalid("INSERT array offset overflow or collapse"))?);
+                        parent.compose(Pose::insert(normal,metric_point(p,self.scale)?,b.base,scale,angle)?)?;
+                    }
                 }
-                if self.active.contains(&name) {
-                    return Err(invalid("cyclic INSERT graph"));
-                }
-                let insertion = Pose::insert(
-                    oriented_normal(&f)?,
-                    metric_point(point(&f, 10)?, self.scale)?,
-                    b.base,
-                    Vec3::new(
-                        optional(&f, 41, 1.)?,
-                        optional(&f, 42, 1.)?,
-                        optional(&f, 43, 1.)?,
-                    ),
-                    optional(&f, 50, 0.)?,
-                )?;
-                Ok((name, parent.compose(insertion)?))
+                Ok((name,grid,normal,position,scale,angle,base_pose))
             })();
-            let (name, pose) = match ins {
-                Ok(v) => v,
-                Err(e) => {
-                    self.omit(i, e);
-                    return Ok(());
-                }
+            let (name,grid,normal,position,scale,angle,base_pose)=match ins {
+                Ok(v)=>v,Err(e)=>{self.omit(i,e);return Ok(());}
             };
             self.used.insert(name.clone());
             self.active.insert(name.clone());
-            let mut next = path.to_vec();
-            next.push(i + 1);
-            let Some(block) = self.blocks.get(&name) else {
-                self.omit(i, "missing block definition");
-                return Ok(());
-            };
+            let mut next=path.to_vec();next.push(i+1);
+            let Some(block)=self.blocks.get(&name) else { self.omit(i,"missing block definition"); return Ok(()); };
             if block.rows.is_empty() {
-                self.omit(i, "empty reachable block");
+                self.omit(i,"empty reachable block");
             } else {
-                self.report.source_records[i].disposition = "expanded".into();
+                let count=grid.as_ref().and_then(|a|a.cell_count()).unwrap_or(1);
+                if grid.is_some() {
+                let records=count.checked_mul(block.rows.len()).and_then(|n|n.checked_add(self.report.source_records.len()))
+                    .ok_or(ExactDxfProfileError::Allocation("INSERT array record count overflow"))?;
+                self.expansion_mode.check_count("expanded INSERT array source records",records)?;
+                }
+                if let Some(grid)=&grid {
+                    if !grid.unique_positions(components(position),angle)||
+                        !unique_grid_world(grid,position,normal,block.base,scale,angle,self.scale,parent).unwrap_or(false){
+                        self.omit(i,"INSERT array cells collapse or allocation failed");self.active.remove(&name);return Ok(());
+                    }
+                }
+                self.report.source_records[i].disposition="expanded".into();
                 if let Some(basis)=sequence_basis {
                     self.report.source_records[i].source_only_attributed_occurrence_expanded=Some(true);
                     self.report.source_records[i].source_attribute_sequence_owner_basis=Some(basis);
                 }
-                self.visit_rows(&block.rows,pose,&effective,&next,source_lines)?;
+                for index in 0..count {
+                    let cell=grid.as_ref().and_then(|a|a.cell(index));
+                    let pose=if index==0{Ok(base_pose)}else{(||->R<Pose>{
+                        let shifted=if let Some((grid,cell))=grid.as_ref().zip(cell) {
+                            vector(grid.shifted_position(components(position),cell,angle).ok_or(invalid("INSERT array offset overflow or collapse"))?)
+                        } else {position};
+                        parent.compose(Pose::insert(normal,metric_point(shifted,self.scale)?,block.base,scale,angle)?)
+                    })()};
+                    let pose=match pose {
+                        Ok(v)=>v,Err(e)=>{self.omit(i,e);break;}
+                    };
+                    if let Some(cell)=cell {self.array_cells.push(ArraySourceCell{insert_ordinal:i+1,cell});}
+                    self.visit_rows(&block.rows,pose,&effective,&next,source_lines)?;
+                    if cell.is_some(){self.array_cells.pop();}
+                }
             }
             self.active.remove(&name);
             return Ok(());
@@ -1024,6 +1081,7 @@ fn inspect_profile_framed(
     let blocks = block_map_limited(sections.get("BLOCKS").copied().unwrap_or_default(), scale, row_limit)?;
     let mut reader = Reader {
         expansion_mode,
+        array_cells: vec![],
         scale,
         blocks: &blocks,
         layers,

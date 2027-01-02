@@ -528,6 +528,7 @@ mod tests {
             handle: Some(format!("{id:X}")),
             source_kind: String::from("LINE"),
             occurrence_path: vec![3],
+            array_cells: vec![],
             segment: 0,
             endpoints_m: [from, to],
         }
@@ -537,6 +538,7 @@ mod tests {
             source: LabelSourceKey {
                 line: 52,
                 handle: Some(String::from("51")),
+                array_cell: None,
             },
             occurrence_path: vec![],
             raw_text: text.to_owned(),

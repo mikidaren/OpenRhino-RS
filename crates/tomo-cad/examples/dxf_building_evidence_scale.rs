@@ -43,6 +43,7 @@ impl Drawing {
             handle: Some(format!("{:X}", id + 32)),
             source_kind: "LINE".into(),
             occurrence_path: Vec::new(),
+            array_cells: vec![],
             segment: 0,
             endpoints_m: [a, b],
         });
@@ -54,6 +55,7 @@ impl Drawing {
             source: LabelSourceKey {
                 line: 40_000_011 + 18 * id,
                 handle: Some(format!("{:X}", 4_000_000 + id)),
+                array_cell: None,
             },
             occurrence_path: Vec::new(),
             raw_text: label.clone(),

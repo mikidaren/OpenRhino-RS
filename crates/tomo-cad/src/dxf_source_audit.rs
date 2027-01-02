@@ -85,6 +85,8 @@ fn bad(line: usize, reason: &'static str) -> DxfSourceAuditError {
 pub struct RawSourceKey {
     pub handle: String,
     pub line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub array_cell: Option<crate::model::CadInsertCell>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AttributeEvidence {
@@ -151,6 +153,7 @@ fn key(f: &[Field], line: usize) -> A<RawSourceKey> {
             line,
         )?,
         line,
+        array_cell: None,
     })
 }
 pub(super) fn owner(f: &[Field], line: usize) -> A<Option<String>> {
@@ -534,6 +537,7 @@ fn audit_window(
             }
             path.push(RawSourceKey {
                 line: parent.line,
+                array_cell: row.array_cells.iter().find(|cell|cell.insert_ordinal==*ord).map(|cell|cell.cell),
                 handle: canonical_handle(
                     parent
                         .handle

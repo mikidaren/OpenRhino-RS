@@ -1291,6 +1291,7 @@ mod tests {
                 source: LabelSourceKey {
                     line: 10_000 + self.labels.len(),
                     handle: Some(format!("{:X}", 4096 + self.labels.len())),
+                array_cell: None,
                 },
                 occurrence_path: vec![],
                 raw_text: name.into(),
@@ -1307,6 +1308,7 @@ mod tests {
                 handle: Some(format!("{:X}", self.lines.len() + 100)),
                 source_kind: "LINE".into(),
                 occurrence_path: vec![],
+                array_cells: vec![],
                 segment: 0,
                 endpoints_m,
             });
@@ -1381,6 +1383,7 @@ mod tests {
             source: LabelSourceKey {
                 line: 42,
                 handle: Some("2A".into()),
+                array_cell: None,
             },
             occurrence_path: vec![],
             raw_text: "A".into(),

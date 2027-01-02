@@ -38,6 +38,8 @@ pub struct ArchitecturalLine {
     pub handle: Option<String>,
     pub source_kind: String,
     pub occurrence_path: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub array_cells: Vec<crate::exact_dxf_profile::ArraySourceCell>,
     pub segment: usize,
     pub endpoints_m: [Point; 2],
 }
@@ -238,6 +240,7 @@ pub fn architectural_evidence(
                 handle: s.handle.clone(),
                 source_kind: s.kind.clone(),
                 occurrence_path: s.occurrence_path.clone(),
+                array_cells: s.array_cells.clone(),
                 segment: c.segment,
                 endpoints_m: endpoints,
             });
