@@ -1,0 +1,80 @@
+name: DOT1 staged native Copy physical proof
+on:
+  push:
+    branches: [test/dot1-native-staged-copy-physical-20270102]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Pin exact product source
+        shell: bash
+        run: |
+          cp qa/physical_copy.py "$RUNNER_TEMP/copy-proof.py"
+          git checkout --detach 5776e4a673b610abcf195993275f0ca494983381
+          test "$(git rev-parse HEAD)" = 5776e4a673b610abcf195993275f0ca494983381
+          test "$(git rev-parse HEAD^{tree})" = 833ad6782d4fd866ae1930be300ea4ec90501218
+          mkdir -p qa/receipts qa/serve
+          cp "$RUNNER_TEMP/copy-proof.py" qa/physical_copy.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch unchanged official artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: 53297548161
+          github-token: ${{ github.token }}
+          path: qa/official-tar
+      - name: Fetch verified generated native glue
+        uses: actions/download-artifact@v4
+        with:
+          name: native-round-facade-p1-standard-cefd7c75
+          run-id: 53295740745
+          github-token: ${{ github.token }}
+          path: qa/prior-standard
+      - name: Verify exact unchanged official WASM and build product Web
+        shell: bash
+        run: |
+          mkdir -p qa/official apps/desktop/src/api/generated apps/desktop/public/tomo-render
+          tar xf qa/official-tar/artifact.tar -C qa/official
+          echo "8478ff864318ef26d3fc2772e49d331499f934fe7dee258029d73c65de1496de  qa/official/assets/prism_bg-C9ijSTIy.wasm" | sha256sum -c
+          cp qa/official/assets/prism_bg-C9ijSTIy.wasm apps/desktop/src/api/generated/prism_bg.wasm
+          glue=$(find qa/prior-standard -path '*/src/api/generated/prism.js' -print -quit)
+          test -n "$glue"
+          cp "$glue" apps/desktop/src/api/generated/prism.js
+          cp -a qa/official/tomo-render/. apps/desktop/public/tomo-render/
+          cd apps/desktop
+          npm ci --no-audit --no-fund
+          VITE_BASE_URL=/TOMO3D/ npx vite build
+          node scripts/build-kernel.mjs --verify-dist
+          echo "0ea9b63eb5abfa6180efb7c51a841a629f84bc665a94c2061c55a6ac8e645d96  dist/assets/kernelSession.worker-Bp0A8nJf.js" | sha256sum -c
+      - name: Install isolated Chromium
+        run: |
+          python -m pip install playwright pillow
+          python -m playwright install --with-deps chromium
+      - name: Real mixed Rhino and actual SketchUp
+        shell: bash
+        run: |
+          ln -s ../../apps/desktop/dist qa/serve/TOMO3D
+          export CHROMIUM_PATH=$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          export COPY_SERVE="$PWD/qa/serve" COPY_EXPECT=green TOMO_PROOF_TIMEOUT=60000
+          export PYTHONUNBUFFERED=1
+          set +e
+          COPY_MIXED=1 COPY_SHIFT=1 COPY_RECEIPT="$PWD/qa/receipts/mixed.json" python qa/physical_copy.py 2>&1 | tee qa/receipts/mixed.log
+          mixed=${PIPESTATUS[0]}
+          COPY_PROFILE=sketchup COPY_RECEIPT="$PWD/qa/receipts/sketchup.json" python qa/physical_copy.py 2>&1 | tee qa/receipts/sketchup.log
+          sketch=${PIPESTATUS[0]}
+          echo "mixed=$mixed sketchup=$sketch" | tee qa/receipts/exit.txt
+          test "$mixed" = 0 && test "$sketch" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-staged-copy-5776e4a-physical
+          path: qa/receipts/
