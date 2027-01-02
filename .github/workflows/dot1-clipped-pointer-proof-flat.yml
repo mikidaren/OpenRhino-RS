@@ -1,0 +1,128 @@
+name: DOT1 Final clipped native pointer proof with flat long-duration leases
+
+on:
+  push:
+    branches: [test/dot1-clipped-pointer-proof-flat-final-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 75fa6e5c166b55cf1726cfe31f8b24c5f1bf20b1
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 75fa6e5c166b55cf1726cfe31f8b24c5f1bf20b1
+          test "$(git rev-parse HEAD^{tree})" = 7dfb8da0633aa0c6e79f23d015c324c2017ffca5
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+
+      - name: Native source fixture
+        run: |
+          printf '%s' 'aW1wb3J0IGFzc2VydCBmcm9tICdub2RlOmFzc2VydC9zdHJpY3QnOwppbXBvcnQgZnMgZnJvbSAnbm9kZTpmcyc7CmltcG9ydCB7cGF0aFRvRmlsZVVSTH0gZnJvbSAnbm9kZTp1cmwnOwpjb25zdCBbd2FzbURpcixvdXRdPXByb2Nlc3MuYXJndi5zbGljZSgyKTsKY29uc3Qge2luaXRTeW5jLHNlc3Npb25fY29tbWFuZF92Mn09YXdhaXQgaW1wb3J0KHBhdGhUb0ZpbGVVUkwod2FzbURpcisnL3ByaXNtLmpzJykpOwppbml0U3luYyh7bW9kdWxlOmZzLnJlYWRGaWxlU3luYyh3YXNtRGlyKycvcHJpc21fYmcud2FzbScpfSk7CmNvbnN0IGlkPW49PicwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0nK24udG9TdHJpbmcoMTYpLnBhZFN0YXJ0KDEyLCcwJyk7CmNvbnN0IHY9KHgseSx6PTApPT4oe3gseSx6fSk7CmNvbnN0IHBsYWNlbWVudD14PT4oe29yaWdpbjp2KHgsMCwwKSx4X2F4aXM6digxLDAsMCkseV9heGlzOnYoMCwxLDApLG5vcm1hbDp2KDAsMCwxKX0pOwpsZXQgcmV2aXNpb249MDtjb25zdCByZWNlaXB0cz1bXTsKY29uc3QgY2FsbD0ob3AsZmllbGRzPXt9KT0+e2NvbnN0IHJlcXVlc3Q9e3Byb3RvY29sVmVyc2lvbjoyLGRvY3VtZW50SWQ6J2NsaXAtbWl4ZWQtcHJvb2YnLG9wLC4uLihvcD09PSdvcGVuJz97fTp7ZXhwZWN0ZWRSZXZpc2lvbjpyZXZpc2lvbn0pLC4uLmZpZWxkc307Y29uc3Qgcj1KU09OLnBhcnNlKHNlc3Npb25fY29tbWFuZF92MihKU09OLnN0cmluZ2lmeShyZXF1ZXN0KSkpO2Fzc2VydChyLm9rLEpTT04uc3RyaW5naWZ5KHtyZXF1ZXN0LHJ9KSk7cmV2aXNpb249ci5yZXZpc2lvbjtyZWNlaXB0cy5wdXNoKHtyZXF1ZXN0LHJlcGx5OnJ9KTtyZXR1cm4gci5yZXN1bHR9Owpjb25zdCBleGVjPWNvbW1hbmQ9PmNhbGwoJ2V4ZWN1dGUnLHtjb21tYW5kfSk7CmNvbnN0IGVkaXQ9KGtpbmQsZWRpdCk9PmV4ZWMoe3R5cGU6J2RvY3VtZW50X2VkaXQnLGVkaXQ6e2tpbmQsZWRpdH19KTsKY29uc3QgbGF5ZXI9KG4sbmFtZSk9Pih7aWQ6aWQobiksbmFtZSxwYXJlbnQ6bnVsbCxtYXRlcmlhbDpudWxsLGNvbG9yOls5MSwxMDAsMTIwLDI1NV0scGxvdF9jb2xvcjpbMCwwLDAsMjU1XSxwbG90X3dlaWdodF9tbTouMjUsdmlzaWJsZTp0cnVlLGxvY2tlZDpmYWxzZSxleHBhbmRlZDp0cnVlfSk7CmNvbnN0IGNyZWF0ZT0obixnZW9tZXRyeSxsPTEpPT5lZGl0KCdjcmVhdGVfb25fbGF5ZXInLHtsYXllcjppZChsKSxvYmplY3RfaWQ6aWQobiksZ2VvbWV0cnl9KTsKY29uc3QgbGluZT0obmFtZSx4KT0+KHt0eXBlOidsaW5lJyxpZDpuYW1lLHN0YXJ0OnYoeCwwKSxlbmQ6dih4KzEsMSl9KTsKY2FsbCgnb3BlbicpO2VkaXQoJ2luaXRpYWxpemUnLGxheWVyKDEsJ0RlZmF1bHQnKSk7ZWRpdCgnbGF5ZXInLFt7a2luZDonY3JlYXRlJyxsYXllcjpsYXllcigyLCdUYXJnZXQnKX1dKTsKY3JlYXRlKDEwLHt0eXBlOidib3gnLGlkOidzb2xpZCcscGxhY2VtZW50OnBsYWNlbWVudCgyKSx3aWR0aDoyLGRlcHRoOjIsaGVpZ2h0OjJ9KTsKY29uc3QgcG9pbnRzPVtbMCwwXSxbMiwwXSxbMiwyXSxbMCwyXV07Y29uc3Qgb3V0ZXI9cG9pbnRzLm1hcCgocCxpKT0+KHtraW5kOidsaW5lJyxzdGFydDpwLGVuZDpwb2ludHNbKGkrMSklNF19KSk7CmNyZWF0ZSgxMSx7dHlwZToncGxhbmFyX3NyZicsaWQ6J3NoZWV0Jyxwcm9maWxlOntmcmFtZTpwbGFjZW1lbnQoNiksb3V0ZXIsaG9sZXM6W119fSk7CmV4ZWMoe3R5cGU6J2V4dHJhX3N1YmRfb3AnLG9wOntvcDonYm94JyxwbGFjZW1lbnQ6cGxhY2VtZW50KDEwKSx3aWR0aDoyLGRlcHRoOjIsaGVpZ2h0OjIseF9jb3VudDoxLHlfY291bnQ6MSx6X2NvdW50OjEsZmxhdDpmYWxzZX0sb3V0cHV0X3ByZWZpeDonY2xpcC1zdWJkJyxsYXllcjppZCgxKSxvYmplY3RfaWRzOltpZCgxMildfSk7CmNyZWF0ZSgxMyxsaW5lKCduYXRpdmUtY3VydmUnLDE0KSk7Y3JlYXRlKDE0LHt0eXBlOidwb2ludCcsaWQ6J25hdGl2ZS1wb2ludCcscG9pbnQ6digxOCwxKX0pOwpjcmVhdGUoMjAsbGluZSgnYmxvY2stbWVtYmVyJywyMCkpOwpjb25zdCBtPVtbMSwwLDAsMF0sWzAsMSwwLDBdLFswLDAsMSwwXSxbMCwwLDAsMV1dOwplZGl0KCdibG9jaycse29wZXJhdGlvbjonZGVmaW5lX3dpdGhfaW5pdGlhbF9pbnN0YW5jZScsZGVmaW5pdGlvbjp7aWQ6aWQoMyksbmFtZTonQ2xpcCBCbG9jaycsZGVzY3JpcHRpb246JycsdXJsOicnLHVybF90YWc6JycsdW5pdHM6MCxtZXRyZXNfcGVyX3VuaXQ6MSxjdXN0b21fdW5pdF9uYW1lOicnLG1lbWJlcnM6W2lkKDIwKV19LG1vZGVsX29iamVjdHM6W2lkKDIwKV0saW5zdGFuY2U6e2lkOmlkKDE1KSxuYW1lOidDbGlwIG9jY3VycmVuY2UnLG93bmVyOntraW5kOidtb2RlbCd9LG1vZGU6J25vcm1hbCcsZGVmaW5pdGlvbjppZCgzKSxsYXllcjppZCgxKSxtYXRlcmlhbDpudWxsLG1hdGVyaWFsX3NvdXJjZTonbGF5ZXInLG5hdGl2ZV90cmFuc2Zvcm06bSxtZXRyZV90cmFuc2Zvcm06bX19KTsKY3JlYXRlKDIxLGxpbmUoJ2NsaXBwZWQtYXdheScsLTkpLDIpO2NyZWF0ZSgyMixsaW5lKCdoaWRkZW4nLDI0KSk7Y3JlYXRlKDIzLGxpbmUoJ2xvY2tlZCcsMjYpKTsKZWRpdCgncHJvcGVydGllcycsW3t0eXBlOidzZXRfdmlzaWJpbGl0eScsdGFyZ2V0OmlkKDIyKSx2aXNpYmxlOmZhbHNlfSx7dHlwZTonc2V0X2xvY2tlZCcsdGFyZ2V0OmlkKDIzKSxsb2NrZWQ6dHJ1ZX1dKTsKY29uc3QgcmVhZD1jYWxsKCdyZWFkJyx7Y2hvcmRUb2xlcmFuY2U6LjAxfSksYXJjaGl2ZT1jYWxsKCdjaGVja3BvaW50JykuYXJjaGl2ZTsKYXNzZXJ0KHJlYWQudmlld3Muc29tZShyPT5yLmRpc3BsYXkuYm9keUNsYXNzPT09J3N1YmQnKSk7YXNzZXJ0LmVxdWFsKHJlYWQuZG9jdW1lbnRHcmFwaC5pbnN0YW5jZXMubGVuZ3RoLDEpOwpjb25zdCBleHBlY3RlZD1bMTAsMTEsMTIsMTMsMTQsMTVdLm1hcChpZCk7CmFzc2VydChleHBlY3RlZC5maWx0ZXIobj0+cmVhZC5kb2N1bWVudEdyYXBoLm9iamVjdHMuc29tZShvPT5vLmlkPT09bil8fHJlYWQuZG9jdW1lbnRHcmFwaC5pbnN0YW5jZXMuc29tZShvPT5vLmlkPT09bikpLmxlbmd0aD09PTYpOwpmcy53cml0ZUZpbGVTeW5jKG91dCxKU09OLnN0cmluZ2lmeSh7cmV2aXNpb24sYXJjaGl2ZSxncmFwaDpyZWFkLmRvY3VtZW50R3JhcGgsZXhwZWN0ZWQscHJvdGVjdGVkOlsyMSwyMiwyM10ubWFwKGlkKSxyb290Vmlld3M6cmVhZC52aWV3cy5tYXAocj0+KHtpZDpyLmVudGl0eUlkLGRpc3BsYXk6ci5kaXNwbGF5LmtpbmQsYm9keUNsYXNzOnIuZGlzcGxheS5ib2R5Q2xhc3N9KSkscmVjZWlwdHN9KSk7CmNvbnNvbGUubG9nKCdhY3R1YWwgc3RhbmRhcmQgbmF0aXZlIGZpeHR1cmUnLHJldmlzaW9uLGV4cGVjdGVkLHJlYWQudmlld3MubWFwKHI9PltyLmVudGl0eUlkLHIuZGlzcGxheS5raW5kLHIuZGlzcGxheS5ib2R5Q2xhc3NdKSk7Cg==' | base64 -d > acceptance/fixture.mjs
+          node acceptance/fixture.mjs "$PWD/apps/desktop/src/api/generated" "$PWD/acceptance/fixture.json"
+      - name: Real scoped TypeScript and renderer tests
+        run: |
+          set -o pipefail
+          cd apps/desktop
+          npx vitest run --pool=threads src/viewport/clipPointerRootV2.test.ts src/viewport/viewportPickController.test.ts src/viewport/exactPointResidentsV2.test.ts src/app/useExactWorkbenchV2.test.ts src/app/exactOrganizationV2.test.ts src/app/exactSelectionCommandsV2.test.ts src/app/exactOrganizedRootSelectionV2.test.ts src/viewport/nativeClipVisibilityV2.test.ts src/viewport/nativeDocumentDisplayV2.test.ts src/viewport/kernelReadDisplay.test.ts src/viewport/nativeDisplayLodV2.test.ts src/viewport/viewportFrameLoop.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/tests.log
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+      - name: Archive exact standard built browser bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-root-standard-75fa6e5c
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          retention-days: 3
+      - name: Actual Chrome mixed native clipping workflow
+        run: |
+          set -o pipefail
+          mkdir -p acceptance/browser browser-serve
+          printf '%s' 'IiIiUGh5c2ljYWwgbW91c2UgY2xpY2tzIGluIHJlYWwgZm91ci12aWV3IHByb2R1Y3Rpb24gQ0FEOyBuYXRpdmUgcmVjZWlwdHMgb25seS4iIiIKaW1wb3J0IGpzb24sb3Msc3lzLHJ1bnB5LGhhc2hsaWIKZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCmZyb20gcGxheXdyaWdodC5zeW5jX2FwaSBpbXBvcnQgc3luY19wbGF5d3JpZ2h0CnVybCxmaXh0dXJlLG91dCxwcm9vZmRpcj1zeXMuYXJndlsxOl0Kb3V0PVBhdGgob3V0KTtvdXQubWtkaXIocGFyZW50cz1UcnVlLGV4aXN0X29rPVRydWUpCnNlZWQ9anNvbi5sb2FkcyhQYXRoKGZpeHR1cmUpLnJlYWRfdGV4dCgpKTtleHBlY3RlZD1zZXQoc2VlZFsiZXhwZWN0ZWQiXSkKb2JzZXJ2ZXI9cnVucHkucnVuX3BhdGgoc3RyKFBhdGgocHJvb2ZkaXIpLyJyaGluby16b29tLXNjb3BlLnB5IikpCndpdGggc3luY19wbGF5d3JpZ2h0KCkgYXMgcHc6CiBiPXB3LmNocm9taXVtLmxhdW5jaChleGVjdXRhYmxlX3BhdGg9b3MuZW52aXJvbi5nZXQoIkNIUk9NSVVNX1BBVEgiKSxhcmdzPVsiLS1uby1zYW5kYm94IiwiLS1kaXNhYmxlLWRldi1zaG0tdXNhZ2UiLCItLXVzZS1hbmdsZT1zd2lmdHNoYWRlciIsIi0tZW5hYmxlLXVuc2FmZS1zd2lmdHNoYWRlciJdKQogZXJyb3JzPVtdCiBkZWYgbmV3X3BhZ2UoKToKICAgIHBnPWIubmV3X3BhZ2Uodmlld3BvcnQ9eyJ3aWR0aCI6MTYwMCwiaGVpZ2h0IjoxMDAwfSxsb2NhbGU9ImVuLVVTIik7cGcuc2V0X2RlZmF1bHRfdGltZW91dCg2MDAwMCk7cGcub24oInBhZ2VlcnJvciIsbGFtYmRhIGU6ZXJyb3JzLmFwcGVuZChzdHIoZSkpKTtwZy5hZGRfaW5pdF9zY3JpcHQob2JzZXJ2ZXJbIk9CU0VSVkVSIl0rb2JzZXJ2ZXJbIkNBTUVSQVMiXSk7cGcuZ290byh1cmwpO3BnLndhaXRfZm9yX2Z1bmN0aW9uKCIoKT0+cHJvb2YuZnJhbWVzLnNpemU+MCIpO3JldHVybiBwZwogcGFnZT1uZXdfcGFnZSgpO2xvZz1wYWdlLmxvY2F0b3IoIi5jb21tYW5kLWJhcl9fbG9nLXRleHQiKQogZGVmIHdhaXQoZm4sYXJnPU5vbmUpOnJldHVybiBwYWdlLndhaXRfZm9yX2Z1bmN0aW9uKGZuLGFyZz1hcmcpLmpzb25fdmFsdWUoKQogZGVmIHN1Ym1pdCh0ZXh0KToKICAgIGY9cGFnZS5sb2NhdG9yKCIuY29tbWFuZC1iYXJfX2lucHV0Iik7Zi5maWxsKHRleHQpO2YucHJlc3MoIkVudGVyIikKIGRlZiBpc3N1ZSh0ZXh0LG1hdGNoPU5vbmUpOgogICAgc3VibWl0KHRleHQpCiAgICBpZiBtYXRjaDp3YWl0KCJzPT5bLi4uZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgnLmNvbW1hbmQtYmFyX19sb2ctdGV4dCcpXS5hdCgtMSk/LnRleHRDb250ZW50LmluY2x1ZGVzKHMpIixtYXRjaCkKIGRlZiBzYXZlKG5hbWUpOgogICAgd2l0aCBwYWdlLmV4cGVjdF9kb3dubG9hZCgpIGFzIGRsOnN1Ym1pdCgiU2F2ZSBGaWxlPSIrbmFtZSkKICAgIHJldHVybiBqc29uLmxvYWRzKFBhdGgoZGwudmFsdWUucGF0aCgpKS5yZWFkX3RleHQoKSkKIGRlZiBjYWxscygpOnJldHVybiBwYWdlLmV2YWx1YXRlKCIoKT0+cHJvb2YuY2FsbHMuZmlsdGVyKGM9PmMucmVxdWVzdC5vcD09PSdleGVjdXRlJykiKQogZGVmIGNvdW50KG4pOgogICAgd2FpdCgibj0+e2NvbnN0IHM9ZG9jdW1lbnQucXVlcnlTZWxlY3RvcignLnJoaW5vLXN0YXR1cy1iYXJfX3NlbGVjdGlvbi1jb3VudCcpPy50ZXh0Q29udGVudC50cmltKCk7cmV0dXJuIHMmJk51bWJlcihzLnNwbGl0KCcgJylbMF0pPT09bn0iLG4pCiBkZWYgY2xpY2socCxtb2Q9Tm9uZSk6CiAgICBpZiBtb2Q6cGFnZS5rZXlib2FyZC5kb3duKG1vZCkKICAgIHRyeTpwYWdlLm1vdXNlLmNsaWNrKCpwYWdlLmV2YWx1YXRlKCJwPT5wcm9vZi5waXhlbCgndG9wJyxwKSIscCkpCiAgICBmaW5hbGx5OgogICAgICAgIGlmIG1vZDpwYWdlLmtleWJvYXJkLnVwKG1vZCkKIGRlZiBjbGlwKHgpOgogICAgaXNzdWUoIkNsaXBwaW5nUGxhbmUgQXhpcz14IFBvc2l0aW9uPSIrc3RyKHgpKyIgRmxpcD10cnVlIiwiQ2xpcHBpbmdQbGFuZTogT04iKQogICAgcGFnZS5ldmFsdWF0ZSgiKCk9Pm5ldyBQcm9taXNlKHI9PnJlcXVlc3RBbmltYXRpb25GcmFtZSgoKT0+cmVxdWVzdEFuaW1hdGlvbkZyYW1lKHIpKSkiKQogZGVmIG11dGF0ZShjb21tYW5kLGtpbmQ9Tm9uZSk6CiAgICBuPWxlbihjYWxscygpKTtzdWJtaXQoY29tbWFuZCkKICAgIHdhaXQoIm49PnByb29mLmNhbGxzLmZpbHRlcihjPT5jLnJlcXVlc3Qub3A9PT0nZXhlY3V0ZScpLmxlbmd0aD5uIixuKQogICAgYz1jYWxscygpWy0xXTthc3NlcnQgbGVuKGNhbGxzKCkpPT1uKzEgYW5kIGNbInJlcGx5Il1bIm9rIl0sYwogICAgaWYga2luZDphc3NlcnQgY1sicmVxdWVzdCJdWyJjb21tYW5kIl1bImVkaXQiXVsia2luZCJdPT1raW5kLGMKICAgIHJldj1jWyJyZXBseSJdWyJyZXZpc2lvbiJdCiAgICBnPXdhaXQoInI9PnByb29mLmNhbGxzLmZpbmQoYz0+Yy5yZXF1ZXN0Lm9wPT09J3JlYWQnJiZjLnJlcGx5Lm9rJiZjLnJlcGx5LnJldmlzaW9uPT09cik/LnJlcGx5LnJlc3VsdC5kb2N1bWVudEdyYXBoIixyZXYpCiAgICBwcmludChjb21tYW5kLHJldixjWyJyZXF1ZXN0Il1bImNvbW1hbmQiXSxmbHVzaD1UcnVlKQogICAgcmV0dXJuIGMsZwogdHJ5OgogICAgaXNzdWUoIkxpbmUgRnJvbT0wLDAsMCBUbz0xLDAsMCIpCiAgICB3YWl0KCIoKT0+cHJvb2YuY2FsbHMuc29tZShjPT5jLnJlcXVlc3Qub3A9PT0nZXhlY3V0ZScmJmMucmVwbHkub2spIikKICAgIHRlbXBsYXRlPXNhdmUoImZpeHR1cmUtdGVtcGxhdGUudG9tbzNkLmpzb24iKTthc3NlcnQgdGVtcGxhdGVbInNjaGVtYVZlcnNpb24iXT09InRvbW8zZC5wcm9qZWN0Lmtlcm5lbC1zZXNzaW9uLzIiCiAgICBwPW91dC8iY2xpcC1wb2ludGVyLWV4YW1wbGUudG9tbzNkLmpzb24iO3Aud3JpdGVfdGV4dChqc29uLmR1bXBzKHsqKnRlbXBsYXRlLCJrZXJuZWxSZXZpc2lvbiI6c2VlZFsicmV2aXNpb24iXSwia2VybmVsQ2hlY2twb2ludCI6c2VlZFsiYXJjaGl2ZSJdfSkpCiAgICBwYWdlLmNsb3NlKCk7cGFnZT1uZXdfcGFnZSgpO2xvZz1wYWdlLmxvY2F0b3IoIi5jb21tYW5kLWJhcl9fbG9nLXRleHQiKQogICAgcGFnZS5nZXRfYnlfbGFiZWwoIk9wZW4gVE9NTzNEIHByb2plY3QiKS5zZXRfaW5wdXRfZmlsZXMoc3RyKHApKQogICAgd2FpdCgicj0+cHJvb2YuY2FsbHMuc29tZShjPT5jLnJlcXVlc3Qub3A9PT0ncmVhZCcmJmMucmVwbHkub2smJmMucmVwbHkucmV2aXNpb249PT1yKSIsc2VlZFsicmV2aXNpb24iXSkKICAgIHdhaXQoIigpPT5bLi4uZG9jdW1lbnQucXVlcnlTZWxlY3RvckFsbCgnLmNvbW1hbmQtYmFyX19sb2ctdGV4dCcpXS5zb21lKG89Pm8udGV4dENvbnRlbnQuaW5jbHVkZXMoJ09wZW5lZCBwcm9qZWN0JykpIikKICAgIGlzc3VlKCI0VmlldyIpO3dhaXQoIigpPT5PYmplY3Qua2V5cyhwcm9vZi5wb3NlcygpKS5sZW5ndGg9PT00Iik7aXNzdWUoIlpFQSIpCiAgICBwYWdlLmV2YWx1YXRlKCIoKT0+bmV3IFByb21pc2Uocj0+cmVxdWVzdEFuaW1hdGlvbkZyYW1lKCgpPT5yZXF1ZXN0QW5pbWF0aW9uRnJhbWUocikpKSIpCiAgICAjIFRlc3QgYWN0dWFsIHJvb3Qgc2VsZWN0aW9uLCBub3QgaGl0cyBvbiB0aGUgc2VsZWN0ZWQgb2JqZWN0J3MgR3VtYmFsbAogICAgIyBhcnJvd3MgcHJvamVjdGVkIGFjcm9zcyBuZWFyYnkgZ2VvbWV0cnkgaW4gdGhpcyBjb21wYWN0IGZpeHR1cmUuCiAgICBidXR0b249cGFnZS5sb2NhdG9yKCIucmhpbm8tZ3VtYmFsbC1jb250cm9scyA+IGJ1dHRvbiIpLmZpcnN0CiAgICBpZiBidXR0b24uZ2V0X2F0dHJpYnV0ZSgiYXJpYS1wcmVzc2VkIik9PSJ0cnVlIjppc3N1ZSgiR3VtYmFsbCIsIkd1bWJhbGw6IE9GRi4iKQogICAgYXNzZXJ0IGJ1dHRvbi5nZXRfYXR0cmlidXRlKCJhcmlhLXByZXNzZWQiKT09ImZhbHNlIgogICAgcGFnZS5ldmFsdWF0ZSgiKCk9Pm5ldyBQcm9taXNlKHI9PnJlcXVlc3RBbmltYXRpb25GcmFtZSgoKT0+cmVxdWVzdEFuaW1hdGlvbkZyYW1lKHIpKSkiKQogICAgIyBEaXJlY3QgcGh5c2ljYWwgY2xpY2tzIG9uIGhpZGRlbi9sb2NrZWQvY3V0LWF3YXkgcm9vdHMgZG8gbm90IHNlbGVjdC4KICAgIGNsaXAoMi43NSkKICAgIGNsaWNrKFsyLjI1LDEsMl0pO2NvdW50KDApCiAgICBjbGljayhbMy4yNSwxLDJdKTtjb3VudCgxKQogICAgIyBBY3R1YWwgdG9wb2xvZ3kgY2hvcmQgc3RpbGwgY2Fubm90IHByb21vdGUgYSBjbGlwcGVkIGZhY2UgaW50byBhbiBlZGl0LgogICAgcGFnZS5rZXlib2FyZC5wcmVzcygiRXNjYXBlIik7Y291bnQoMCkKICAgIHBhZ2Uua2V5Ym9hcmQuZG93bigiQ29udHJvbCIpO3BhZ2Uua2V5Ym9hcmQuZG93bigiU2hpZnQiKQogICAgdHJ5OmNsaWNrKFszLjI1LDEsMl0pCiAgICBmaW5hbGx5OnBhZ2Uua2V5Ym9hcmQudXAoIlNoaWZ0Iik7cGFnZS5rZXlib2FyZC51cCgiQ29udHJvbCIpCiAgICBjb3VudCgwKTthc3NlcnQgbm90IGNhbGxzKCkKICAgIGNsaXAoLjEpCiAgICBmb3Igc2VudGluZWwgaW4gW1stOC41LC41LDBdLFsyNC41LC41LDBdLFsyNi41LC41LDBdXToKICAgICAgICBjbGljayhzZW50aW5lbCk7Y291bnQoMCkKICAgICMgUmhpbm8gdHJ1ZSBjbGlja3MgYW5kIG1vZGlmaWVyIGV2ZW50czsgbm8gU2VsQWxsIG9yIEpTIHNlbGVjdGlvbiBpbmplY3Rpb24uCiAgICBwb2ludHM9W1szLDEsMl0sWzcsMSwwXSxbMTEsMSwyXSxbMTQuNSwuNSwwXSxbMTgsMSwwXSxbMjAuNSwuNSwwXV0KICAgIGNsaWNrKHBvaW50c1swXSk7Y291bnQoMSkKICAgIGZvciBpLHBpY2sgaW4gZW51bWVyYXRlKHBvaW50c1sxOl0sMik6CiAgICAgICAgY2xpY2socGljaywiU2hpZnQiKTtjb3VudChpKTtwcmludCgic2VsZWN0ZWQiLGksImF0IixwaWNrLGZsdXNoPVRydWUpCiAgICBhc3NlcnQgbm90IGNhbGxzKCkKICAgICMgQ3RybCBzdWJ0cmFjdCBjdXJ2ZSwgU2hpZnQgYWRkIGFnYWluOyBncm91cCBtdXRhdGlvbiBwcm92ZXMgZXhhY3Qgcm9vdCBJRHMuCiAgICBjbGljayhwb2ludHNbM10sIkNvbnRyb2wiKTtjb3VudCg1KQogICAgY2xpY2socG9pbnRzWzNdLCJTaGlmdCIpO2NvdW50KDYpCiAgICBwYWdlLnNjcmVlbnNob3QocGF0aD1zdHIob3V0LyJzaXgtc2VsZWN0ZWQucG5nIikpCiAgICBjLGc9bXV0YXRlKCJHcm91cCBOYW1lPVBpY2tlZE1peGVkIiwiZ3JvdXAiKQogICAgYXNzZXJ0IHNldChjWyJyZXF1ZXN0Il1bImNvbW1hbmQiXVsiZWRpdCJdWyJlZGl0Il1bIm1lbWJlcnMiXSk9PWV4cGVjdGVkCiAgICBhc3NlcnQgc2V0KGdbImdyb3VwcyJdWy0xXVsibWVtYmVycyJdKT09ZXhwZWN0ZWQKICAgIGMsZz1tdXRhdGUoIlVuZG8iKTthc3NlcnQgY1sicmVxdWVzdCJdWyJjb21tYW5kIl1bInR5cGUiXT09InVuZG8iIGFuZCBub3QgZ1siZ3JvdXBzIl0KICAgICMgU2VsZWN0aW9uIG9mIGEgdHJ1ZSBCbG9jayBvY2N1cnJlbmNlIGlzIHJldm9rZWQgaWYgY2xpcHBpbmcgbGF0ZXIgaGlkZXMgaXQuCiAgICBjbGlwKC4xKTtjbGljayhwb2ludHNbLTFdKTtjb3VudCgxKQogICAgY2xpcCgyMik7bj1sZW4oY2FsbHMoKSk7c3VibWl0KCJMb2NrIikKICAgIHdhaXQoIigpPT5kb2N1bWVudC5xdWVyeVNlbGVjdG9yKCcuY29tbWFuZC1iYXJfX3Byb21wdC10ZXh0Jyk/LnRleHRDb250ZW50LmluY2x1ZGVzKCdzZWxlY3QgZXhhY3Qgb2JqZWN0cycpIikKICAgIGFzc2VydCBsZW4oY2FsbHMoKSk9PW47cGFnZS5rZXlib2FyZC5wcmVzcygiRXNjYXBlIikKICAgIGJlZm9yZT1zYXZlKCJjbGlwLXBvaW50ZXItc2F2ZWQudG9tbzNkLmpzb24iKQogICAgc2F2ZWQ9b3V0LyJjbGlwLXBvaW50ZXItc2F2ZWQudG9tbzNkLmpzb24iO3NhdmVkLndyaXRlX3RleHQoanNvbi5kdW1wcyhiZWZvcmUpKTtlZGl0cz1jYWxscygpCiAgICBwYWdlLmNsb3NlKCk7cGFnZT1uZXdfcGFnZSgpO2xvZz1wYWdlLmxvY2F0b3IoIi5jb21tYW5kLWJhcl9fbG9nLXRleHQiKTtwYWdlLmdldF9ieV9sYWJlbCgiT3BlbiBUT01PM0QgcHJvamVjdCIpLnNldF9pbnB1dF9maWxlcyhzdHIoc2F2ZWQpKQogICAgd2FpdCgicj0+cHJvb2YuY2FsbHMuc29tZShjPT5jLnJlcXVlc3Qub3A9PT0ncmVhZCcmJmMucmVwbHkub2smJmMucmVwbHkucmV2aXNpb249PT1yKSIsYmVmb3JlWyJrZXJuZWxSZXZpc2lvbiJdKQogICAgd2FpdCgiKCk9PlsuLi5kb2N1bWVudC5xdWVyeVNlbGVjdG9yQWxsKCcuY29tbWFuZC1iYXJfX2xvZy10ZXh0JyldLnNvbWUobz0+by50ZXh0Q29udGVudC5pbmNsdWRlcygnT3BlbmVkIHByb2plY3QnKSkiKQogICAgYWZ0ZXI9c2F2ZSgiY2xpcC1wb2ludGVyLWNvbGQudG9tbzNkLmpzb24iKTthc3NlcnQgYWZ0ZXJbImtlcm5lbENoZWNrcG9pbnQiXT09YmVmb3JlWyJrZXJuZWxDaGVja3BvaW50Il0gYW5kIG5vdCBlcnJvcnMKICAgIHByaW50KCJQQVNTIHBoeXNpY2FsIGNsaXBwZWQgNiBtaXhlZCB3aG9sZS1yb290IHBpY2tzLCBTaGlmdC9DdHJsLCByZXZva2VkIHRvcG9sb2d5IGFuZCBvY2N1cnJlbmNlLCBHcm91cCBhbmQgb25lIFVuZG8sIGV4YWN0IGNvbGQgY2hlY2twb2ludCIsZmx1c2g9VHJ1ZSkKICAgIChvdXQvInJlY2VpcHQuanNvbiIpLndyaXRlX3RleHQoanNvbi5kdW1wcyh7InBhc3MiOlRydWUsImJyb3dzZXIiOmIudmVyc2lvbiwiY2FsbHMiOmVkaXRzLCJjb2xkQ2hlY2twb2ludFNoYTI1NiI6aGFzaGxpYi5zaGEyNTYoYmVmb3JlWyJrZXJuZWxDaGVja3BvaW50Il0uZW5jb2RlKCkpLmhleGRpZ2VzdCgpLCJlcnJvcnMiOmVycm9ycywic2VsZWN0ZWQiOnNvcnRlZChleHBlY3RlZCl9KSkKIGV4Y2VwdCBFeGNlcHRpb246CiAgICBwcmludCgiRkFJTEVEIixsb2cuYWxsX3RleHRfY29udGVudHMoKSxwYWdlLmxvY2F0b3IoIi5yaGluby1zdGF0dXMtYmFyX19zZWxlY3Rpb24tY291bnQiKS5hbGxfdGV4dF9jb250ZW50cygpLGVycm9ycyxjYWxscygpLGZsdXNoPVRydWUpCiAgICAob3V0LyJmYWlsZWQtd2lyZS5qc29uIikud3JpdGVfdGV4dChqc29uLmR1bXBzKHBhZ2UuZXZhbHVhdGUoInByb29mLmNhbGxzIikpKTtwYWdlLnNjcmVlbnNob3QocGF0aD1zdHIob3V0LyJmYWlsdXJlLnBuZyIpKTtyYWlzZQogZmluYWxseTpiLmNsb3NlKCkK' | base64 -d > acceptance/physical.py
+          python -m pip -q install playwright==1.51.0 pillow
+          ln -s "$PWD/apps/desktop/dist" browser-serve/TOMO3D
+          python -m http.server 18762 --bind 127.0.0.1 --directory browser-serve > acceptance/browser/server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 25); do curl -fsS -o /dev/null http://127.0.0.1:18762/TOMO3D/ && break; sleep .25; done
+          env -u FONTCONFIG_PATH CHROMIUM_PATH="$(command -v google-chrome)" python acceptance/physical.py http://127.0.0.1:18762/TOMO3D/ acceptance/fixture.json acceptance/browser apps/desktop/proofs 2>&1 | tee acceptance/browser/physical.log
+      - name: Archive actual physical evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-root-physical-75fa6e5c
+          path: acceptance/browser
+          retention-days: 3
