@@ -929,6 +929,7 @@ fn plane_slice_front_and_back_follow_world_normal_on_rotated_body_and_commit_as_
 
 #[test]
 fn exact_tapered_beam_and_arc_rect_sweep_bake_true_closed_solids() {
+    let v = |x, y, z| PinValue::Vec3(Vec3::new(x, y, z));
     let mut g = graph(
         vec![
             node("beam", "solid.beam", &[
@@ -981,7 +982,7 @@ fn exact_tapered_beam_and_arc_rect_sweep_bake_true_closed_solids() {
     cold.execute(KernelCommandV2::Redo {}).unwrap();
     for id in &ids {
         let entity = EntityIdV2::from(id);
-        assert_eq!(cold.body(&entity), doc.body(&entity));
+        assert_eq!(cold.body(&entity).unwrap(), doc.body(&entity).unwrap());
     }
 
     // A native construction-plane arc may also be tilted and transformed.
