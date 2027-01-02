@@ -22,8 +22,8 @@ import {currentPhysicsReports,physicsReportPresentation} from "../core/blueprint
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
-import { duplicateBlueprintSelection } from "../core/blueprint/duplicateBlueprintSelection";
-import { addBlueprintClusterMembers,duplicateBlueprintCluster,expandBlueprintClusterSelection,
+import { duplicateBlueprintEditorSelection, duplicateBlueprintSelection } from "../core/blueprint/duplicateBlueprintSelection";
+import { addBlueprintClusterMembers,expandBlueprintClusterSelection,
   packBlueprintCluster,positionBlueprintClusterProjection,projectBlueprintClusters,pruneBlueprintClusters,
   resolveBlueprintClusterPort,unpackBlueprintCluster } from "../core/blueprint/blueprintClusters";
 import { serializeStandaloneBlueprint } from "../core/blueprint/standaloneBlueprintFile";
@@ -1655,15 +1655,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     (nodeId?: string) => {
       const g = graphRef.current;
       const selection = nodeId ? [nodeId] : effectiveSelectedIds();
-      let next=g;
-      const copiedIds:string[]=[];
-      for(const id of selection){
-        const duplicate=duplicateBlueprintCluster(next,id,uid);
-        if(duplicate){next=duplicate.graph;copiedIds.push(duplicate.clusterId);}
-      }
-      const ordinary=duplicateBlueprintSelection(next,selection,uid);
-      next=addBlueprintClusterMembers(ordinary.graph,activeClusterIdRef.current,[...ordinary.copies.values()]);
-      copiedIds.push(...ordinary.copies.values());
+      const { graph: next, copiedIds } = duplicateBlueprintEditorSelection(g, selection, activeClusterIdRef.current, uid);
       const primary=copiedIds[copiedIds.length-1];
       if(!primary)return;
       commitGraphEdit(g,next);

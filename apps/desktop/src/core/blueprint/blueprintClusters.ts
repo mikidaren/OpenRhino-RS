@@ -224,7 +224,8 @@ export function resolveBlueprintClusterPort(graph:BlueprintGraph,nodeId:string,p
   return port?{nodeId:port.nodeId,pinId:port.pinId}:null;
 }
 
-export function duplicateBlueprintCluster(graph:BlueprintGraph,id:string,uid:(kind:"node"|"wire"|"cluster")=>string) {
+export function duplicateBlueprintCluster(graph:BlueprintGraph,id:string,uid:(kind:"node"|"wire"|"cluster")=>string,
+  {copyInternalWires=true}: {copyInternalWires?:boolean} = {}) {
   const cluster=graph.clusters?.find(c=>c.id===id);if(!cluster)return null;
   const copies=new Map<string,string>(), members=new Set(cluster.nodeIds);
   const occupied=new Set([...graph.nodes.map(n=>n.id),...(graph.clusters??[]).map(c=>c.id),...graph.wires.map(w=>w.id)]);
@@ -236,14 +237,14 @@ export function duplicateBlueprintCluster(graph:BlueprintGraph,id:string,uid:(ki
     const id=allocate("node");copies.set(n.id,id);
     return {...structuredClone(n),id,position:[n.position[0]+28,n.position[1]+28] as [number,number]};
   });
-  const wires=graph.wires.flatMap(w=>members.has(w.from_node)&&members.has(w.to_node)?[
-    {...w,id:allocate("wire"),from_node:copies.get(w.from_node)!,to_node:copies.get(w.to_node)!}]:[]);
+  const wires=copyInternalWires?graph.wires.flatMap(w=>members.has(w.from_node)&&members.has(w.to_node)?[
+    {...w,id:allocate("wire"),from_node:copies.get(w.from_node)!,to_node:copies.get(w.to_node)!}]:[]):[];
   const cloned:BlueprintCluster={...cluster,id:allocate("cluster"),position:[cluster.position[0]+28,cluster.position[1]+28],
     nodeIds:cluster.nodeIds.map(n=>copies.get(n)!),ports:cluster.ports.map(p=>{
       const nodeId=copies.get(p.nodeId)!;return {...p,nodeId,id:portKey(p.direction,nodeId,p.pinId)};
     })};
-  return {graph:cloneClusterPublicParameters(withClusters({...graph,nodes:[...graph.nodes,...nodes],wires:[...graph.wires,...wires]},
-    [...graph.clusters??[],cloned]),copies,id,cloned.id,()=>allocate("node")),clusterId:cloned.id};
+  return {graph:cloneClusterPublicParameters(withClusters({...graph,nodes:[...graph.nodes,...nodes],wires:wires.length?[...graph.wires,...wires]:graph.wires},
+    [...graph.clusters??[],cloned]),copies,id,cloned.id,()=>allocate("node")),clusterId:cloned.id,copies};
 }
 
 /** Move displayed nodes/proxies while preserving hidden members' relative layout. */
