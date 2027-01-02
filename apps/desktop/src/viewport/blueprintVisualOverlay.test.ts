@@ -30,3 +30,16 @@ it("keeps native derived curves as scene siblings and drops stale overlay resour
   const dispose=vi.spyOn(line.geometry,"dispose");syncBlueprintVisualOverlay(scene,pack);expect(dispose).not.toHaveBeenCalled();
   syncBlueprintVisualOverlay(scene,undefined);expect(dispose).toHaveBeenCalledOnce();expect(scene.getObjectByName("TomoBlueprintReadOnlyVisuals")).toBeUndefined();expect(computeModelBox(model)).toBeNull();
 });
+it("draws a constructed plane's ordered X Y and normal axes in distinguishable RGB, with exact endpoints and no hit target",()=>{
+  const vectors=[{x:0,y:1,z:0},{x:0,y:0,z:1},{x:1,y:0,z:0}];
+  const group=buildBlueprintVisual({...id,port:"plane",kind:"vectors",arrows:vectors.map(vector=>({base,vector}))});
+  expect(group.position.toArray()).toEqual([3,4,5]);
+  const axes=group.children.filter(o=>o instanceof LineSegments) as LineSegments[];
+  const colors=axes.map(o=>(o.material as import("three").LineBasicMaterial).color.getHex());
+  expect(colors).toEqual([0xd65c5c,0x2ed573,0x4e9be8]);
+  for(const [i,axis] of axes.entries()){
+    expect(Array.from(axis.geometry.getAttribute("position").array).slice(0,6)).toEqual([0,0,0,...Object.values(vectors[i])]);
+  }
+  group.updateMatrixWorld(true);
+  expect(new Raycaster(new Vector3(3,4,100),new Vector3(0,0,-1)).intersectObject(group,true)).toEqual([]);
+});

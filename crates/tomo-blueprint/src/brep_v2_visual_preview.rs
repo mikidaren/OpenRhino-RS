@@ -78,6 +78,7 @@ fn point_output(kind: &str, port: &str) -> bool {
             | ("math.brep_mass_props", "centroid" | "center_of_mass" | "center")
             | ("plane.closest_point", "point")
             | ("plane.deconstruct", "origin")
+            | ("list.cross_reference_points", "a" | "b")
             | (
                 "list.make_vec3"
                     | "list.move_points"
@@ -86,6 +87,12 @@ fn point_output(kind: &str, port: &str) -> bool {
                     | "nurbs.perp_frames"
                     | "tree.make_vec3"
                     | "tree.cull_points"
+                    | "tree.partition_points"
+                    | "tree.flatten_points"
+                    | "tree.graft_points"
+                    | "tree.simplify_points"
+                    | "tree.shift_points"
+                    | "tree.replace_point_path_prefix"
                     | "physics.solve"
                     | "physics.mesh_topology"
                     | "physics.grid_mesh",
@@ -226,6 +233,15 @@ pub(super) fn resolve(
         ExactPreviewVisualValue::MassProperties(r.mass_reports.get(&pin.node).cloned().ok_or_else(||bad(&pin.node,"native quantity report missing"))?)
     } else if let Some(value)=topology(r,pin)? {
         value
+    } else if n.kind == "plane.construct" && pin.port == "plane" {
+        // Display the evaluator's actual orthonormal frame, not its input
+        // hints. Unit axes are a read-only world glyph, never CAD geometry.
+        r.numeric_source_port(&pin.node, Some(&pin.port))?;
+        let Some(PinValue::Plane(frame)) = r.engine.cache.get(&(pin.node.clone(), pin.port.clone())) else {
+            return Err(bad(&pin.node, "expected a native construction plane"));
+        };
+        ExactPreviewVisualValue::Vectors([frame.x_axis, frame.y_axis, frame.normal].into_iter()
+            .map(|vector| PreviewVector { base: frame.origin, vector }).collect())
     } else if point_output(&n.kind, &pin.port) {
         r.numeric_source_port(&pin.node,Some(&pin.port))?;
         let value = r

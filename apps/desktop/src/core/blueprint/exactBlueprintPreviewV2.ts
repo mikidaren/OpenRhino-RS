@@ -74,11 +74,13 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
       if(node.kind==="list.collect_geometry"&&port==="geometry"&&ports.includes("list")&&
         !exposed.has(key(node.id,"geometry")))continue;
       const address=key(node.id,port);
-      // An explicit topology selection remains inspectable when its current
-      // native reference output also drives a downstream solid feature.
-      const selectionVisual=(node.kind==="brep.select_edges"&&port==="edges"||node.kind==="brep.select_faces"&&port==="faces")
+      // Selected topology and construction frames stay inspectable when
+      // they also drive a downstream feature. Point trees remain terminal
+      // by default, avoiding repeated large intermediate point clouds.
+      const inspectionVisual=(node.kind==="brep.select_edges"&&port==="edges"||node.kind==="brep.select_faces"&&port==="faces"
+        ||node.kind==="plane.construct"&&port==="plane")
         &&supportedVisualPorts?.(node.kind).includes(port);
-      if(!isTerminal(address)&&!selectionVisual)continue;
+      if(!isTerminal(address)&&!inspectionVisual)continue;
       if(node.preview===false){hasHiddenOutput=true;continue;}
       if(focus&&(node.id!==focus.node||port!==focus.port))continue;
       if(outputs.length===MAX_EXACT_BLUEPRINT_BODIES)return fail("outputLimit","Exact Blueprint preview exceeds native body capacity.");

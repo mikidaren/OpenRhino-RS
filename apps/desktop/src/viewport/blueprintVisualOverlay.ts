@@ -65,7 +65,11 @@ export function buildBlueprintVisual(visual:BlueprintPreviewVisual):Group {
     if(!visual.arrows.length)return group;
     const origin=point3(visual.arrows[0].base);group.position.copy(origin);
     const add=(a:Vector3,b:Vector3)=>segments.push(...a.toArray(),...b.toArray());
-    for(const arrow of visual.arrows){
+    // Plane preview uses the same real vector receipt. The three
+    // evaluator-ordered X/Y/normal axes have the familiar RGB colours.
+    const planeAxes=visual.port==="plane"&&visual.arrows.length===3;
+    const axisColors=[red,green,new Color(0x4e9be8)];
+    for(const [i,arrow] of visual.arrows.entries()){
       const base=point3(arrow.base).sub(origin),d=point3(arrow.vector),length=Math.hypot(d.x,d.y,d.z);
       if(length===0){markers.push(...base.toArray());continue;}
       const tip=base.clone().add(d),axis=new Vector3(d.x/length,d.y/length,d.z/length);
@@ -77,6 +81,10 @@ export function buildBlueprintVisual(visual:BlueprintPreviewVisual):Group {
       const neck=tip.clone().addScaledVector(axis,-0.2*length);
       add(base,tip);
       for(const direction of [side,up])for(const sign of [-1,1])add(tip,neck.clone().addScaledVector(direction,sign*0.1*length));
+      if(planeAxes){
+        group.add(noPick(new LineSegments(geometry(segments),new LineBasicMaterial({color:axisColors[i]}))));
+        segments.length=0;
+      }
     }
   }
   if(markers.length)group.add(noPick(new Points(geometry(markers),new PointsMaterial({color,size:6,sizeAttenuation:false}))));

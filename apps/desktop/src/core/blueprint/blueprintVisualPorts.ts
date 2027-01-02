@@ -8,7 +8,9 @@ const curves = new Set(["curve.line","curve.circle","curve.circle_plane","curve.
 const curveCollections = new Set(["list.collect_curves","list.collect_curves_dynamic"]);
 export const isNativeCurveCollectionKind=(kind:string|undefined|null)=>!!kind&&curveCollections.has(kind);
 const points = new Set(["list.make_vec3","list.move_points","list.cull_bool_points","list.curve_divide","nurbs.perp_frames",
-  "tree.make_vec3","tree.cull_points","physics.solve","physics.mesh_topology","physics.grid_mesh"]);
+  "tree.make_vec3","tree.cull_points","tree.partition_points","tree.flatten_points","tree.graft_points",
+  "tree.simplify_points","tree.shift_points","tree.replace_point_path_prefix",
+  "physics.solve","physics.mesh_topology","physics.grid_mesh"]);
 export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
   if(kind==="brep.deconstruct_topology")return ["edges","faces","vertices"];
   if(kind==="brep.select_edges")return ["edges"];
@@ -18,7 +20,9 @@ export function supportedBlueprintVisualPorts(kind:string):readonly string[]{
   if(points.has(kind))return ["points"];
   switch(kind){
     case "input.vec3": case "math.make_vec3":return ["vec"];
+    case "plane.construct":return ["plane"];
     case "plane.closest_point":return ["point"];
+    case "list.cross_reference_points":return ["a","b"];
     case "math.brep_mass_props":return ["quantity_report"];
     case "plane.deconstruct":return ["origin"];
     case "physics.mesh_display":

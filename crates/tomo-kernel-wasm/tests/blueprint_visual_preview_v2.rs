@@ -265,3 +265,71 @@ fn exact_preview_of_valid_large_graph_is_not_rejected_by_node_count() {
     assert_eq!(response["views"].as_array().unwrap().len(), 1);
     assert!(response.get("diagnostics").is_none());
 }
+
+#[test]
+fn constructed_plane_preview_uses_actual_right_handed_world_axes_and_never_bakes() {
+    let mut g=graph(vec![
+        node("plane","plane.construct",json!({"origin":p(1.,2.,3.),"x_axis":p(1.,1.,0.),"y_axis":p(0.,1.,1.)})),
+        node("rect","curve.rectangle_plane",json!({"width":f(2.),"depth":f(3.)}))
+    ],vec![wire("plane","plane","rect","plane")]);
+    let pins=json!([pin("plane","plane","preview-plane"),pin("rect","curve","preview-rect")]);
+    let mut reg=KernelDocumentRegistryV2::default();
+    assert_eq!(call(&mut reg,"open",json!({}))["ok"],true);
+    let before=call(&mut reg,"checkpoint",json!({"expectedRevision":0}));
+    for (x, y, z, o) in [
+        ([1./2_f64.sqrt(),1./2_f64.sqrt(),0.],[-1./6_f64.sqrt(),1./6_f64.sqrt(),2./6_f64.sqrt()],[1./3_f64.sqrt(),-1./3_f64.sqrt(),1./3_f64.sqrt()], [1.,2.,3.]),
+        ([0.,1.,0.],[0.,0.,1.],[1.,0.,0.],[4.,5.,6.]),
+    ] {
+        let r=preview(&g,pins.clone());
+        assert_eq!(r["ok"],true,"{r}");assert!(r.get("diagnostics").is_none(),"{r}");
+        let d=row(&r,"preview-plane");assert_eq!(d["kind"],"blueprint_vectors");
+        let arrows=d["arrows"].as_array().unwrap();assert_eq!(arrows.len(),3);
+        for (arrow,want) in arrows.iter().zip([x,y,z]) {
+            assert_eq!(arrow["base"],p(o[0],o[1],o[2])["value"]);
+            for (axis,expected) in ["x","y","z"].into_iter().zip(want){assert!((arrow["vector"][axis].as_f64().unwrap()-expected).abs()<1e-12);}
+        }
+        // Rectangle downstream uses the same native frame.
+        let rect=row(&r,"preview-rect");
+        let corners=rect["positions"].as_array().unwrap();
+        let edge=|a:usize,b:usize,i:usize|corners[b][i].as_f64().unwrap()-corners[a][i].as_f64().unwrap();
+        for i in 0..3 {
+            assert!((edge(0,1,i)-2.*x[i]).abs()<1e-12);
+            assert!((edge(1,2,i)-3.*y[i]).abs()<1e-12);
+        }
+        assert_eq!(call(&mut reg,"checkpoint",json!({"expectedRevision":0})),before);
+        g["nodes"][0]["params"]=json!({"origin":p(4.,5.,6.),"x_axis":p(0.,1.,0.),"y_axis":p(0.,0.,1.)});
+    }
+    let rejected=call(&mut reg,"bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":{"graph":g,"outputs":[pin("plane","plane","preview-plane")]}}));
+    assert_eq!(rejected["ok"],false);
+    assert_eq!(call(&mut reg,"checkpoint",json!({"expectedRevision":0})),before);
+}
+
+#[test]
+fn native_tree_and_cross_reference_previews_keep_authored_point_order() {
+    let pts:Vec<_>=(0..7).map(|i|json!({"x":i as f64,"y":2.,"z":3.})).collect();
+    let aa=vec![json!({"x":10.,"y":0.,"z":0.}),json!({"x":20.,"y":0.,"z":0.})];
+    let bb=vec![json!({"x":0.,"y":1.,"z":0.}),json!({"x":0.,"y":2.,"z":0.}),json!({"x":0.,"y":3.,"z":0.})];
+    let branch=json!({"kind":"Vec3Tree","value":[{"path":[8,4,9],"items":[aa[0].clone(),aa[1].clone()]},{"path":[8,1,9],"items":[]},{"path":[8,7,9],"items":bb}]});
+    let g=graph(vec![
+        node("partition","tree.partition_points",json!({"points":{"kind":"Vec3List","value":pts},"size":{"kind":"Int","value":3}})),
+        node("graft","tree.graft_points",json!({})),
+        node("flatten","tree.flatten_points",json!({})),
+        node("shift","tree.shift_points",json!({})),
+        node("simplify","tree.simplify_points",json!({"points":branch})),
+        node("prefix","tree.replace_point_path_prefix",json!({"from_prefix":{"kind":"String","value":"4"},"to_prefix":{"kind":"String","value":"6"}})),
+        node("cross","list.cross_reference_points",json!({"a":{"kind":"Vec3List","value":aa},"b":{"kind":"Vec3List","value":bb}}))
+    ],vec![wire("partition","points","graft","points"),wire("graft","points","flatten","points"),wire("partition","points","shift","points"),wire("simplify","points","prefix","points")]);
+    let pins=json!([pin("partition","points","partition"),pin("graft","points","graft"),pin("flatten","points","flatten"),pin("shift","points","shift"),pin("simplify","points","simplify"),pin("prefix","points","prefix"),pin("cross","a","cross-a"),pin("cross","b","cross-b")]);
+    let r=preview(&g,pins.clone());
+    assert_eq!(r["ok"],true,"{r}");assert!(r.get("diagnostics").is_none(),"{r}");
+    for id in ["partition","graft","flatten"] {assert_eq!(row(&r,id)["kind"],"blueprint_points");assert_eq!(row(&r,id)["points"],json!(pts));}
+    assert_eq!(row(&r,"shift")["points"],json!([pts[1],pts[2],pts[0],pts[4],pts[5],pts[3],pts[6]]));
+    for id in ["simplify","prefix"] {assert_eq!(row(&r,id)["points"],json!([aa[0],aa[1],bb[0],bb[1],bb[2]]));}
+    assert_eq!(row(&r,"cross-a")["points"],json!([aa[0],aa[0],aa[0],aa[1],aa[1],aa[1]]));
+    assert_eq!(row(&r,"cross-b")["points"],json!([bb[0],bb[1],bb[2],bb[0],bb[1],bb[2]]));
+    let mut reg=KernelDocumentRegistryV2::default();assert_eq!(call(&mut reg,"open",json!({}))["ok"],true);
+    let before=call(&mut reg,"checkpoint",json!({"expectedRevision":0}));
+    let rejected=call(&mut reg,"bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":{"graph":g,"outputs":pins}}));
+    assert_eq!(rejected["ok"],false);
+    assert_eq!(call(&mut reg,"checkpoint",json!({"expectedRevision":0})),before);
+}
