@@ -2,11 +2,12 @@ import {readNativeSubdQualityV2,type NativeSubdQualityV2} from "./nativeSubdQual
 import {formatMeasurement,parseModelLength,type MeasurementUnit} from "../core/measurement";
 import {exactLineCoordinateV2} from "./exactLineV2";
 import type {InteractiveSessionState} from "../types/blueprint";
+import type {createExactAppSessionV2} from "./exactAppSessionV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
 import type {ExactLayerCreationV2} from "./exactLayerCreationV2";
 import type {KernelDisplayPlacementV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {EditHit} from "./orderedExactEditV2";
-import type {M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
+import type {M2ChartReaderV2,M2Command,M2Ghost,M2PickMode,M2Tool,M2ToolPorts} from "./m2ToolPortsV2";
 
 type Pt=[number,number,number];
 type Hover={point:Pt};
@@ -21,6 +22,12 @@ export const isSubdCreateV2=(name:string)=>primitives.has(name)||curves.has(name
 export const isSubdOutputV2=(name:string,raw:string)=>isNativeSubdCommandV2(name,raw)&&name!=="ToggleSubDDisplay"&&name!=="SubDDisplayToggle"&&name!=="SubDTab";
 export const isSubdPrimitiveV2=(name:string)=>primitives.has(name);
 export const nativeSubdBodyV2=(view:KernelReadProjectionV2|undefined,id:string)=>view?.caches.some(c=>c.bodyId===id&&c.bodyClass==="subd")===true;
+export async function openBlankSubdLeaseV2(operation:ReturnType<typeof createExactAppSessionV2>,current:()=>boolean){
+  const epoch=operation.blankEpoch();
+  if(!epoch||!current())return;
+  const owner=await operation.ensure(current,{epoch,claim:current}),lease=operation.current();
+  if(owner&&owner===operation.active()&&lease?.documentId===owner.documentId&&lease.revision===0&&current())return lease;
+}
 const xyz=([x,y,z]:Pt)=>({x,y,z});
 const vec=(v:{x:number;y:number;z:number}):Pt=>[v.x,v.y,v.z];
 const sub=(a:Pt,b:Pt):Pt=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
@@ -30,7 +37,7 @@ const mul=(a:Pt,n:number):Pt=>[a[0]*n,a[1]*n,a[2]*n];
 const len=(a:Pt)=>Math.hypot(...a);
 const same=(a:EditHit,b:EditHit,name:string)=>a.id===b.id&&(name!=="ExtractSrf"||a.component?.id===b.component?.id);
 type Draft={
-  name:string;lease:ExactAuthoringLeaseV2;frame:KernelDisplayPlacementV2;units:MeasurementUnit;creation?:ExactLayerCreationV2;authorized?:()=>boolean;
+  name:string;lease?:ExactAuthoringLeaseV2;opening?:Promise<void>;frame:KernelDisplayPlacementV2;units:MeasurementUnit;creation?:ExactLayerCreationV2;authorized?:()=>boolean;readChart?:M2ChartReaderV2;
   prefix:string;objects:string[];selected:EditHit[];points:Pt[];selecting:boolean;sequence:number;committing:boolean;mode?:InteractiveSessionState;
   preview?:{command:M2Command;ghost?:M2Ghost;refusal?:string;quality?:string};hover?:Hover;
   width?:number;depth?:number;height?:number;radius?:number;cx:number;cy:number;cz:number;segments:number;
@@ -163,7 +170,10 @@ export function formatSubdConversionQualityV2(rows:readonly NativeSubdQualityV2[
 }
 export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectionV2|undefined,readQuality=readNativeSubdQualityV2):M2Tool{
   let d:Draft|undefined,queue:Promise<void>=Promise.resolve();
-  const live=(s:Draft)=>d===s&&p.session()===s.mode&&p.current()?.documentId===s.lease.documentId&&p.current()?.revision===s.lease.revision&&s.authorized?.()!==false&&s.creation?.current()!==false&&s.selected.every(h=>h.owns());
+  const currentLease=(lease:ExactAuthoringLeaseV2)=>{
+    const current=p.current();return current?.documentId===lease.documentId&&current.revision===lease.revision;
+  };
+  const live=(s:Draft)=>d===s&&p.session()===s.mode&&(!s.lease||currentLease(s.lease))&&s.authorized?.()!==false&&s.creation?.current()!==false&&s.selected.every(h=>h.owns());
   function stop(announce=true){if(!d)return false;const old=d;d=undefined;old.sequence++;p.paint(undefined);if(p.session()===old.mode)p.setSession(null);if(announce)p.report("info",old.name+": cancelled.");return true;}
   function command(s:Draft,hover?:Pt):M2Command|undefined{
     const op=opFor(s,hover);if(!op)return;
@@ -176,22 +186,24 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     return {type:"extra_subd_op",op,output_prefix:s.prefix};
   }
   function schedule(s:Draft,hover?:Hover){
-    const seq=++s.sequence,mode=s.mode,cmd=command(s,hover?.point);s.preview=undefined;
+    const seq=++s.sequence,mode=s.mode,lease=s.lease;s.preview=undefined;
+    if(!lease||!live(s)){p.paint(undefined);return;}
+    const cmd=command(s,hover?.point);
     // A valid ray can still give zero dimensions. Retire the prior geometry
     // without losing the point: typing a dimension can make it usable again.
     if(!cmd&&hover)s.hover={point:hover.point};
-    if(!cmd||!live(s)){p.paint(undefined);return;}
+    if(!cmd){p.paint(undefined);return;}
     queue=queue.then(async()=>{
       if(!live(s)||seq!==s.sequence)return;
       let ghost:M2Ghost|undefined,refusal:string|undefined;
-      try{ghost=await p.peek(s.lease,cmd,message=>{refusal=message;});}catch{}
+      try{ghost=await p.peek(lease,cmd,message=>{refusal=message;});}catch{}
       if(!live(s)||(seq!==s.sequence&&(!hover||s.hover!==hover||mode!==s.mode)))return;
-      if(ghost&&(ghost.lease.documentId!==s.lease.documentId||ghost.lease.revision!==s.lease.revision))ghost=undefined;
+      if(ghost&&(ghost.lease.documentId!==lease.documentId||ghost.lease.revision!==lease.revision))ghost=undefined;
       if(!hover||ready(s))s.preview={command:cmd,ghost,refusal};p.paint(ghost);
       if(ghost&&!hover&&(s.name==="ToNURBS"||s.name==="ExtractSrf")){
         let quality="Native conversion quality unavailable for this preview.";
         const view=read();
-        if(view&&view.documentId===s.lease.documentId&&view.revision===s.lease.revision){
+        if(view&&view.documentId===lease.documentId&&view.revision===lease.revision){
           try{
             const rows=await readQuality(view,cmd);
             const sources=new Set(s.selected.map(h=>h.id));
@@ -212,7 +224,11 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
       pickConstraint:heightStage?{kind:"surface-distance",basePoint:s.points[1],axis:vec(s.frame.normal)}:{kind:"cplane"},
       ...(s.selecting?s.name==="ExtractSrf"?{exactComponentPostSelect:current}:{exactTransformPostSelect:current}:{}),
       exactDocumentCancel:()=>{if(current())stop(false);},
-      exactCurveConstruction:{point(pt){if(!current()||s.selecting||s.committing)return;appendPoint(s,pt);refresh(s);},
+      exactCurveConstruction:{point(pt,source){
+          if(!current()||s.selecting||s.committing)return;
+          if(!s.points.length&&source?.session===mode&&s.readChart)s.frame=s.readChart(source.pane);
+          appendPoint(s,pt);refresh(s);
+        },
         hover(pt){
           if(!current()||s.selecting||s.committing||ready(s)||!s.points.length)return;
           // Reuse one uninterrupted hover scope; a miss starts a new one.
@@ -239,9 +255,13 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     if(s.selecting){if(!s.selected.length||(s.name==="SubDLoft"&&s.selected.length<2)){p.report("info",prompt(s));return true;}s.selecting=false;refresh(s);return true;}
     if(s.name==="SubDRevolve"&&s.points.length===1){appendPoint(s,plus(s.points[0],vec(s.frame.normal)));refresh(s);return true;}
     if(!ready(s)){p.report("info",prompt(s));return true;}
-    s.committing=true;await queue;if(!live(s)){s.committing=false;return false;}
+    s.committing=true;
+    if(s.opening)await s.opening;
+    await queue;
+    const lease=s.lease;
+    if(!lease||!live(s)){s.committing=false;return false;}
     if(!s.preview?.ghost){s.committing=false;p.report("info",s.name+": "+(s.preview?.refusal??"adjust the input to get a native preview."));return true;}
-    const r=await p.execute(s.lease,s.preview.command).catch(()=>({kind:"rejected",message:"Native result could not be confirmed."}));if(d===s)stop(false);
+    const r=await p.execute(lease,s.preview.command).catch(()=>({kind:"rejected",message:"Native result could not be confirmed."}));if(d===s)stop(false);
     if(r.kind==="published"||r.kind==="committed"){p.clear();p.report("result",s.name+": native result committed."+(s.preview?.quality?" "+s.preview.quality:""));}else p.report("error",s.name+": "+(r.message??r.kind));return true;
   }
   const accepts=(s:Draft,h:EditHit)=>h.owns()&&(curves.has(s.name)?h.kind==="curve":!primitives.has(s.name)&&h.kind==="body"&&nativeSubdBodyV2(read(),h.id)&&(s.name!=="ExtractSrf"||h.component?.kind==="face"));
@@ -249,17 +269,31 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
   function group(hits:EditHit[],mode:M2PickMode){const s=d;if(!s||!s.selecting||s.committing)return false;const valid=hits.filter(h=>accepts(s,h));
     if(mode==="replace"&&valid.length>1)s.selected=[];if(mode==="remove")s.selected=s.selected.filter(h=>!valid.some(v=>same(h,v,s.name)));
     else for(const h of valid){if(mode==="toggle"&&s.selected.some(v=>same(v,h,s.name)))s.selected=s.selected.filter(v=>!same(v,h,s.name));else add(s,h);}refresh(s);return true;}
-  return {start(name,raw,units,frame,authorized,creation){
+  return {start(name,raw,units,frame,authorized,creation,readChart){
     const rawName=name==="SubDTab"||name==="SubDDisplayToggle"?"ToggleSubDDisplay":name;
     if(!isNativeSubdCommandV2(rawName,raw))return false;
-    const lease=p.current();if(!lease){p.report("info",name+": open a native document first.");return true;}stop(false);
-    const s:Draft={name:rawName,lease,frame,units,creation,authorized,prefix:p.mint(),objects:creation?.surfaceOutput?[creation.surfaceOutput.objectId]:[],selected:[],points:[],selecting:!primitives.has(rawName),sequence:0,committing:false,
+    const lease=p.current(),open=!lease&&primitives.has(rawName)?p.openSubdPrimitive:undefined;
+    if(!lease&&!open){p.report("info",name+": open a native document first.");return true;}stop(false);
+    const s:Draft={name:rawName,lease,frame,units,creation,authorized,readChart,prefix:p.mint(),objects:creation?.surfaceOutput?[creation.surfaceOutput.objectId]:[],selected:[],points:[],selecting:!primitives.has(rawName),sequence:0,committing:false,
       cx:2,cy:2,cz:2,segments:4,profileCount:8,radialCount:12,strutDivisions:2,flat:false,cap:true,solid:false,deleteInput:false,startAngle:0,sweep:360,distance:.25,tolerance:1e-6,closedSections:false,seams:{},flipped:new Set()};
     if(rawName==="MultiPipe")s.radius=.25;for(const h of [...(rawName==="ExtractSrf"?p.selectedComponents?.()??[]:[]),...p.selected()])if(accepts(s,h))add(s,h);
     if(s.selected.length&&!(rawName==="SubDLoft"&&s.selected.length<2))s.selecting=false;
     const args=raw.trim().replace(/^_?SubD(?:\s+|$)/i,"");
     if(args)for(const token of args.includes("=")?args.split(/\s+(?=_?[a-z]+\s*=)/i):args.split(/\s+/))textOption(s,token);
-    d=s;refresh(s);return true;
+    d=s;refresh(s);
+    if(open)s.opening=(async()=>{
+      const attached=await open(()=>live(s)).catch(()=>undefined);
+      if(!live(s)){
+        if(d===s){if(p.session()===s.mode)stop(false);else d=undefined;}
+        return;
+      }
+      if(!attached||!currentLease(attached)){stop(false);p.report("info",name+": the current document could not open for native SubD.");return;}
+      s.lease=attached;
+      // Input stages are already live; opening must not replace the session
+      // identity captured by a press that has not released yet.
+      schedule(s,s.hover);
+    })();
+    return true;
   },active:()=>!!d,managesSelection:()=>!!d,componentPicking:()=>d?.selecting&&d.name==="ExtractSrf"?"face":undefined,cancel:stop,pick:h=>group([h],"add"),pickGroup:group,
   text(raw){if(!d||d.committing)return false;if(textOption(d,raw)){refresh(d);return true;}return false;},finish:()=>d?finish(d):false};
 }

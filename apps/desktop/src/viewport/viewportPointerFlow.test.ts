@@ -6,6 +6,7 @@ import { createExactInteractionSelectionV2 } from "../app/exactInteractionSelect
 import { createExactGroupInteractionV2, exactWholeSelectionEntityIdsV2 } from "../app/exactGroupEditV2";
 import { bindKernelViewportV2 } from "../app/kernelViewportV2";
 import {createExactSingleComponentToolV2} from "../app/exactSingleComponentToolV2";
+import {createExactSubdToolV2} from "../app/exactSubdToolV2";
 import { bindExactSubobjectEditV2 } from "../app/exactSubobjectEditV2";
 import { projectKernelReadReplyV2 } from "../app/kernelReadProjectionV2";
 import { setViewportInteractionProfile, viewportInteractionProfile } from "../rhino/interactionPreference";
@@ -1030,3 +1031,48 @@ it("exclusive face targets use plain clicks and never publish a body or edge; mi
   expect(pickedComponents).toHaveBeenCalledTimes(1);expect(picked).not.toHaveBeenCalled();
   f.event("pointerleave");expect(f.display.group.getObjectByName("exact-command-component-hover")).toBeUndefined();
 });
+
+it.each(["before the second release","after the second release"] as const)(
+  "keeps two actual SubDBox clicks when the native worker opens %s",async readiness=>{
+    const f=fixture(),lease={documentId:"SubD pointer host",revision:0};
+    const chart={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
+    let current:typeof lease|undefined,ready!:()=>void;
+    const opening=new Promise<typeof lease>(resolve=>{ready=()=>{current=lease;resolve(lease);};});
+    const view={...lease,caches:[],unavailable:[],undoDepth:0,redoDepth:0};
+    const peek=vi.fn(async()=>undefined),execute=vi.fn(async()=>({kind:"published"}));
+    const driver=createExactSubdToolV2({
+      current:()=>current,openSubdPrimitive:()=>opening,selected:()=>[],clear:vi.fn(),mint:()=>"body",
+      session:()=>f.host.sessionRef.current,setSession:s=>{f.host.sessionRef.current=s;},
+      paint:vi.fn(),report:vi.fn(),peek,execute,
+    },()=>current?view:undefined);
+    const accept=vi.fn((point:[number,number,number],_snap:unknown,_id:unknown,source:import("../types/blueprint").InteractiveViewportPointSource)=>{
+      f.host.sessionRef.current?.exactCurveConstruction?.point(point,source);
+    });
+    Object.assign(f.callbacks,{onViewportPickPoint:accept});
+    driver.start("SubDBox","","m",chart);
+    f.host.computeInteractivePoint.mockReturnValueOnce({point:[1,2,3],snap:null});
+    f.event("pointerdown",{clientX:200});f.event("pointerup",{clientX:200});
+    expect(f.host.sessionRef.current?.pickedPoints).toEqual([[1,2,3]]);
+    const atSecondPress=f.host.sessionRef.current;
+    f.event("pointerdown",{clientX:400});
+    const readyHost=async()=>{
+      ready();
+      await Promise.resolve();
+      f.exactBinding.current={...bindKernelViewportV2(view,()=>current),picked:vi.fn()};
+      f.display.sync(undefined,view);
+    };
+    if(readiness==="before the second release"){
+      await readyHost();
+      expect(f.host.sessionRef.current).toBe(atSecondPress);
+    }
+    f.host.computeInteractivePoint.mockReturnValueOnce({point:[4,5,3],snap:null});
+    f.event("pointerup",{clientX:400});
+    const heightStage=f.host.sessionRef.current;
+    if(readiness==="after the second release"){await readyHost();expect(f.host.sessionRef.current).toBe(heightStage);}
+    expect(accept).toHaveBeenCalledTimes(2);
+    expect(heightStage?.pickedPoints).toEqual([[1,2,3],[4,5,3]]);
+    expect(heightStage?.pickConstraint).toMatchObject({kind:"surface-distance",basePoint:[4,5,3],axis:[0,0,1]});
+    expect(heightStage?.canFinishWithEnter).toBe(false);
+    expect(peek).not.toHaveBeenCalled();expect(execute).not.toHaveBeenCalled();
+  },
+);

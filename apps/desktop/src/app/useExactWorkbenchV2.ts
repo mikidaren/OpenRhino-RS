@@ -1,7 +1,7 @@
 import {resolveExactSubobjectSelectionV2} from "./exactTransformGestureV2";
 import {exactSelectedComponentsV2} from "./exactSubobjectSetV2";
 import {useOpeningNativeDisplayPreviewV2} from "./useOpeningNativeDisplayPreviewV2";
-import {isNativeSubdCommandV2} from "./exactSubdToolV2";
+import {isNativeSubdCommandV2,openBlankSubdLeaseV2} from "./exactSubdToolV2";
 import {createExactControlEditToolV2} from "./exactControlEditToolV2";
 import {readNativeControlLatticeV2} from "./kernelControlLatticeV2";
 import {layerCreationIdentityV2} from "./exactLayerCreationV2";
@@ -616,6 +616,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     }},
     makeExtra:(selected,setBooleanSelection,selectedComponents,publishRebuildSelection)=>createM2WorkbenchV2({
       selected,selectedComponents,stageBoolean,setBooleanSelection,current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,peekSetPt,
+      openSubdPrimitive:current=>openBlankSubdLeaseV2(exactV2,current),
       session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
       paint:setNativePreview,execute:(lease,cmd)=>exactV2.active()?.controller.execute(lease,cmd)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
       prepareProjectPull:(lease,feature)=>exactV2.active()?.controller.prepareSurfaceFeature(lease,feature)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
@@ -671,7 +672,8 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     start(name:string,raw:string,units:MeasurementUnit,frame:KernelDisplayPlacementV2,authorized?:()=>boolean,creation?:import("./exactLayerCreationV2").ExactLayerCreationV2,readChart?:import("./m2ToolPortsV2").M2ChartReaderV2){
       singleComponentTool.cancel(false);pipeTool.cancel(false);faceTool.cancel(false);solidBatchTool.cancel(false);edgeTool.cancel(false);ordered.cancel(false);cornerTool.cancel(false);exactCurveEdit.cancel(false);
       unionPreview.tool.cancel();
-      return ((isBoundaryMoveV2(name,raw)||isNativeSubdCommandV2(name,raw))&&ordered.start(name,raw,units,frame,authorized,creation))||singleComponentTool.start(name,raw,units,authorized)||pipeTool.start(name,raw,units)||faceTool.start(name,raw,units,authorized)||solidBatchTool.start(name,raw,units,authorized)||edgeTool.start(name,raw,units,authorized)||ordered.start(name,raw,units,frame,authorized,creation,readChart)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
+      const nativeSubd=isNativeSubdCommandV2(name,raw);
+      return ((isBoundaryMoveV2(name,raw)||nativeSubd)&&ordered.start(name,raw,units,frame,authorized,creation,nativeSubd?readChart:undefined))||singleComponentTool.start(name,raw,units,authorized)||pipeTool.start(name,raw,units)||faceTool.start(name,raw,units,authorized)||solidBatchTool.start(name,raw,units,authorized)||edgeTool.start(name,raw,units,authorized)||ordered.start(name,raw,units,frame,authorized,creation,readChart)||cornerTool.start(name,raw,units,frame)||exactCurveEdit.start(name,raw,units,frame);
     },
     control:controlTool,
     cancel(announce?:boolean){const single=singleComponentTool.cancel(announce),control=controlTool.cancel(announce),pipe=pipeTool.cancel(announce),face=faceTool.cancel(announce),solid=solidBatchTool.cancel(announce),edge=edgeTool.cancel(announce),a=cornerTool.cancel(announce),b=ordered.cancel(announce),c=unionPreview.tool.cancel(announce);return exactCurveEdit.cancel(announce)||single||pipe||face||solid||edge||a||b||c||control;},

@@ -13,6 +13,7 @@ export type M2ToolPorts={
   setBooleanSelection?(hits:readonly EditHit[]):boolean|void;
   current():ExactAuthoringLeaseV2|undefined;selected():EditHit[];selectedComponents?():EditHit[];clear():void;mint():string;
   session():InteractiveSessionState|null;setSession(s:InteractiveSessionState|null):void;
+  openSubdPrimitive?(current:()=>boolean):Promise<ExactAuthoringLeaseV2|undefined>;
   peek(lease:ExactAuthoringLeaseV2,command:M2Command,refused?:(message:string)=>void):Promise<M2Ghost|undefined>;
   peekSetPt?:M2SetPtPeekV2;
   paint(ghost:M2Ghost|undefined):void;

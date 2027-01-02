@@ -307,6 +307,13 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
     const allowed=()=>ticket()&&(!layerOutput||layerCurrent())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);
     if(!locked){
       if(!m2Create||!exactEligible()){log("info",name+": select geometry in a writable exact document first.");return;}
+      if(isSubdPrimitiveV2(name)&&exactV2.blankEpoch()){
+        const revision=documentStore.revision,planeVersion=cplaneRef.version;
+        const chart=(pane?:CameraPreset)=>exactFrameFromCPlaneV2(effectivePlane(pane));
+        exactCurveEdit.start(name,raw,units,chart(),()=>allowed()&&exactEligible()&&
+          documentStore.revision===revision&&cplaneRef.version===planeVersion,creation,chart);
+        return;
+      }
       if(!await exactV2.ensure(()=>allowed()&&exactEligible())||!allowed())return;
     }
     if(allowed()){
