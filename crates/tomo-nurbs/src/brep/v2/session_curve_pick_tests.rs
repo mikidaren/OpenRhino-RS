@@ -1388,3 +1388,303 @@ fn spatial_straight_trim_all_picks_share_one_edit_and_keep_only_unpicked_interva
         assert_eq!(curve(&s,"rail"), Curve3D::Line { start: a, end: b });
     }
 }
+
+#[test]
+fn through_point_uses_finite_rails_on_non_dyadic_named_layer_offsets() {
+    let knots = [vec![0.,0.,0.5,1.,1.],vec![0.,0.,1.,2.,3.,4.,4.]];
+    let controls = [
+        [0.,3.,4.,1.], [3.7,3.0822,4.1096,2.], [3.133,4.3422,5.7896,0.5],
+        [-0.567,4.26,5.68,1.5], [0.,3.,4.,1.],
+    ];
+    for closed in [false,true] {
+        for rotated in [false,true] {
+            let orient = |v:Vec3|if rotated {p(v.y,v.z,v.x)} else {v};
+            let anchor=orient(p(0.,3.,4.));
+            let x=orient(p(1.,0.,0.));
+            let y=orient(p(0.,0.6,0.8));
+            let n=orient(p(0.,-0.8,0.6));
+            let origin=orient(if rotated {p(-0.125,2.75,3.875)} else {p(0.13,3.001,4.001)});
+            let chart=KernelLocalPlaneV2 {origin,x_axis:x,y_axis:y,normal:n};
+            let local = |w:Vec3| {let v=w-anchor;p(v.dot(x),v.dot(y),v.dot(n))};
+            let source=id("source");
+            let output=id("through:1");
+            let mut s=KernelSessionV2::new("native-offset-through-finite").unwrap();
+            s.execute(KernelCommandV2::NurbsCurve {
+                id:source.clone(), degree:1, knots:knots[usize::from(closed)].clone(), closed,
+                controls:controls[..if closed {5} else {3}].iter().map(|[a,b,c,w]|{
+                    let v=orient(p(*a,*b,*c)); [v.x,v.y,v.z,*w]
+                }).collect(),
+            }).unwrap();
+            let mut s=attach_source(s,false);
+            let original=curve(&s,"source");
+            let original_graph=s.document_graph().unwrap().clone();
+            let before=s.export_checkpoint_json().unwrap();
+            let old=local(origin);
+            // Enter at the real source junction and slightly behind the first
+            // rail. Neither is an unambiguous interior perpendicular foot.
+            for [u,v] in [[3.7,0.137],[-0.5,-0.5]] {
+                let command=serde_json::from_value::<KernelCommandV2>(json!({
+                    "type":"curve_edit","edits":[{"operation":"offset_picked","curve":"source",
+                    "chart":chart,"distance":null,"pick":[u-old.x,v-old.y],"output_prefix":"through"}]
+                })).unwrap();
+                let revision=s.revision();
+                assert!(s.execute_at(revision,KernelCommandV2::Preview {
+                    owner:"ambiguous-through".into(),base_revision:revision,edit:Box::new(command),
+                }).is_err());
+                assert_eq!(s.export_checkpoint_json().unwrap(),before);
+            }
+            for (v,corner) in [(0.625,"sharp"),(-0.625,"round")] {
+                let rev=s.revision();
+                let before=s.export_checkpoint_json().unwrap();
+                let command = |distance:Option<f64>, pick:[f64;2], both:bool| {
+                    serde_json::from_value::<KernelCommandV2>(json!({
+                        "type":"curve_edit","edits":[{"operation":"offset_picked","curve":"source",
+                        "chart":chart,"distance":distance,"pick":pick,"output_prefix":"through",
+                        "corner":corner,"both_sides":both}]
+                    })).unwrap()
+                };
+                let preview=|s:&mut KernelSessionV2,edit| s.execute_at(rev,KernelCommandV2::Preview {
+                    owner:"finite-through".into(),base_revision:rev,edit:Box::new(edit),
+                }).unwrap();
+                let pick=[2.,v];
+                let old=local(origin);
+                let q=p(pick[0]+old.x,pick[1]+old.y,0.);
+                let u=p(3.7,0.137,0.)*(1./3.7_f64.hypot(0.137));
+                let signed=u.x*q.y-u.y*q.x;
+                assert_eq!(signed.signum(),v.signum());
+                let read=|s:&KernelSessionV2,lease:&crate::brep::v2::command::PreviewLeaseV2| {
+                    let Some(KernelEntityV2::Curve {curve:Curve3D::NurbsCurve {curve},..})=
+                        s.preview_entity(lease,&output).unwrap()
+                    else {panic!("missing native through-point rail");};
+                    curve.clone()
+                };
+                let KernelOutputV2::Preview {lease:fixed_lease,..} =
+                    preview(&mut s,command(Some(signed.abs()),pick,false)).output
+                else {panic!("fixed-distance control");};
+                let fixed=read(&s,&fixed_lease);
+                s.execute_at(rev,KernelCommandV2::CancelPreview {lease:fixed_lease}).unwrap();
+
+                let KernelOutputV2::Preview {lease,change} =
+                    preview(&mut s,command(None,pick,false)).output
+                else {panic!("through-point preview");};
+                assert_eq!(change.upserted,[output.clone()]);
+                assert!(change.removed.is_empty());
+                let ghost=read(&s,&lease);
+                assert_eq!(ghost.closed,closed);
+                assert_eq!(ghost.degree,if corner=="sharp" {1} else {2});
+                assert_eq!(ghost.knots,fixed.knots);
+                assert_eq!(ghost.control_points.len(),fixed.control_points.len());
+                assert!(ghost.control_points.iter().zip(&fixed.control_points).all(|(a,b)|
+                    a.pos.distance(b.pos)<GEOMETRY_TOLERANCE && (a.weight-b.weight).abs()<GEOMETRY_TOLERANCE));
+                assert!(ghost.control_points.iter().all(|c|local(c.pos).z.abs()<GEOMETRY_TOLERANCE));
+                assert_eq!(ghost.control_points.iter().any(|c|c.weight!=1.),corner=="round");
+                let a=local(ghost.control_points[0].pos);
+                let b=local(ghost.control_points[ghost.degree].pos);
+                let t=(q-a).dot(b-a)/(b-a).dot(b-a);
+                assert!(t>0. && t<1.);
+                assert!(q.distance(a+(b-a)*t)<GEOMETRY_TOLERANCE);
+                let staged=s.preview_document_graph(&lease).unwrap().unwrap();
+                assert!(staged.objects.contains(&original_graph.objects[0]));
+                let source_row=&original_graph.objects[0];
+                let added=staged.objects.iter().find(|r|r.id!=source_row.id).unwrap();
+                assert_eq!(added.layer,source_row.layer);
+                assert_eq!(added.owner,source_row.owner);
+                assert_eq!(added.material_source,source_row.material_source);
+                assert_eq!(s.export_checkpoint_json().unwrap(),before);
+                s.execute_at(rev,KernelCommandV2::CancelPreview {lease}).unwrap();
+                assert_eq!(s.export_checkpoint_json().unwrap(),before);
+
+                let KernelOutputV2::Preview {lease,..} = preview(&mut s,command(None,pick,false)).output
+                else {panic!("repeat the native preview");};
+                assert_eq!(read(&s,&lease),ghost);
+                assert_eq!(s.execute_at(rev,KernelCommandV2::CommitPreview {lease}).unwrap().revision,rev+1);
+                assert_eq!(curve(&s,"through:1"),Curve3D::NurbsCurve {curve:ghost.clone()});
+                assert_eq!(curve(&s,"source"),original);
+                let mut cold=KernelSessionV2::import_checkpoint_json(
+                    "offset-finite-cold",&s.export_checkpoint_json().unwrap(),
+                ).unwrap();
+                cold.execute_at(rev+1,KernelCommandV2::Undo {}).unwrap();
+                assert!(cold.entity(&output).is_none());
+                assert_eq!(cold.document_graph(),Some(&original_graph));
+                assert_eq!(curve(&cold,"source"),original);
+                cold.execute_at(rev+2,KernelCommandV2::Redo {}).unwrap();
+                assert_eq!(curve(&cold,"through:1"),Curve3D::NurbsCurve {curve:ghost});
+                // The next orientation/side starts with original authoring state.
+                s=KernelSessionV2::import_checkpoint_json("offset-finite-reset",&before).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn through_point_preserves_nonzero_source_side_and_millimetre_endpoint_feet() {
+    let chart = KernelLocalPlaneV2 {
+        origin:p(0.,0.,0.),x_axis:p(1.,0.,0.),y_axis:p(0.,1.,0.),normal:p(0.,0.,1.),
+    };
+    for authored in [false,true] {
+        for length in [6.,1e12] {
+            let mut scene=KernelSessionV2::new("offset-finite-endpoint").unwrap();
+            scene.execute(KernelCommandV2::NurbsCurve {
+                id:id("source"),degree:1,knots:vec![0.,0.,1.,2.,2.],
+                controls:vec![[0.,0.,3.,1.],[length,0.,3.,2.],[length,4.,3.,0.5]],closed:false,
+            }).unwrap();
+            let mut s=if authored {attach_source(scene,false)} else {scene};
+            let base=s.revision();
+            let before=s.export_checkpoint_json().unwrap();
+            let source=curve(&s,"source");
+            let make = |pick:[f64;2],distance:Option<f64>| serde_json::from_value::<KernelCommandV2>(json!({
+                "type":"curve_edit","edits":[{"operation":"offset_picked","curve":"source",
+                "chart":chart,"distance":distance,"pick":pick,"output_prefix":"through"}]
+            })).unwrap();
+            let draft = |edit| KernelCommandV2::Preview {
+                owner:"through-endpoint".into(),base_revision:base,edit:Box::new(edit),
+            };
+            // Source lies on z=3, not the supplied z=0 CPlane. The source-chart
+            // strict helper can produce zero-distance rails, but must not publish.
+            assert!(s.execute_at(base,draft(make([2.,0.],None))).is_err());
+            assert!(s.execute_at(base,make([2.,0.],None)).is_err());
+            assert_eq!(s.export_checkpoint_json().unwrap(),before);
+            let output=id("through:1");
+            assert!(s.entity(&output).is_none());
+            for (pick,sign) in [([0.001,0.125],1.),([length-0.001,-0.125],-1.)] {
+                let KernelOutputV2::Preview {lease:fixed,..} =
+                    s.execute_at(base,draft(make(pick,Some(0.125)))).unwrap().output
+                else {panic!("fixed-distance control");};
+                let fixed_geometry=s.preview_entity(&fixed,&output).unwrap().unwrap().clone();
+                s.execute_at(base,KernelCommandV2::CancelPreview {lease:fixed}).unwrap();
+                let KernelOutputV2::Preview {lease,..} =
+                    s.execute_at(base,draft(make(pick,None))).unwrap().output
+                else {panic!("finite through-point endpoint preview");};
+                let result=s.preview_entity(&lease,&output).unwrap().unwrap();
+                assert_eq!(result,&fixed_geometry);
+                let KernelEntityV2::Curve {curve:Curve3D::NurbsCurve {curve:rail},..}=result
+                else {panic!("native offset rail");};
+                let a=rail.control_points[0].pos;
+                let b=rail.control_points[1].pos;
+                assert!(a.x<pick[0] && pick[0]<b.x);
+                assert_eq!((a.y,b.y,a.z,b.z),(sign*0.125,sign*0.125,3.,3.));
+                s.execute_at(base,KernelCommandV2::CancelPreview {lease}).unwrap();
+                assert_eq!(s.export_checkpoint_json().unwrap(),before);
+                assert_eq!(curve(&s,"source"),source);
+            }
+        }
+    }
+}
+
+#[test]
+fn through_point_certifies_late_emitted_rounded_rail_and_concave_trim_corner() {
+    let chart=KernelLocalPlaneV2 {
+        origin:p(0.13,3.001,4.001),x_axis:p(1.,0.,0.),y_axis:p(0.,0.6,0.8),normal:p(0.,-0.8,0.6),
+    };
+    let open=&[[0.,0.],[3.7,0.137],[3.133,2.237]][..];
+    let concave=&[[0.,0.],[6.,0.],[6.,5.],[3.,2.5],[0.,5.],[0.,0.]][..];
+    for (points,closed,rail,station,signed,span) in [
+        (open,false,1,0.5,-0.3,3),
+        (concave,true,2,0.111,0.2,2),
+        (concave,true,3,0.25,0.2,4),
+    ] {
+        let mut s=KernelSessionV2::new("through-late-rounded-rail").unwrap();
+        let lift=|[u,v]:[f64;2]|p(u,3.+0.6*v,4.+0.8*v);
+        let local=|w:Vec3|{let q=w-p(0.,3.,4.);[q.x,0.6*q.y+0.8*q.z]};
+        let shift=local(chart.origin);
+        let authored_pick=|q:[f64;2]|[q[0]-shift[0],q[1]-shift[1]];
+        s.execute(KernelCommandV2::NurbsCurve {
+            id:id("source"),degree:1,closed,
+            knots:std::iter::once(0.).chain((0..points.len()).map(|i|i as f64))
+                .chain(std::iter::once((points.len()-1) as f64)).collect(),
+            controls:points.iter().enumerate().map(|(i,&q)| {
+                let w=lift(q); [w.x,w.y,w.z,if i==1 {2.} else {1.}]
+            }).collect(),
+        }).unwrap();
+        let a=points[rail];
+        let [u,v]=[points[rail+1][0]-a[0],points[rail+1][1]-a[1]];
+        let length=u.hypot(v);
+        let q=[a[0]+u*station-v/length*signed,a[1]+v*station+u/length*signed];
+        let edit=|q,distance:Option<f64>| serde_json::from_value::<KernelCommandV2>(json!({
+            "type":"curve_edit","edits":[{"operation":"offset_picked","curve":"source",
+            "chart":chart,"distance":distance,"pick":authored_pick(q),"corner":"round",
+            "output_prefix":"through"}]
+        })).unwrap();
+        let preview=|s:&mut KernelSessionV2,e| s.execute_at(1,KernelCommandV2::Preview {
+            owner:"through-late-rounded".into(),base_revision:1,edit:Box::new(e),
+        });
+        let before=s.export_checkpoint_json().unwrap();
+        if closed {
+            // Equal interior offsets of the +Y wall and the descending
+            // diagonal at their inner miter: neither rail owns this pick.
+            let miter=[5.8,5.-(0.2+0.2*2.5/3_f64.hypot(2.5))/(3./3_f64.hypot(2.5))];
+            assert!(preview(&mut s,edit(miter,None)).is_err());
+            assert_eq!(s.export_checkpoint_json().unwrap(),before);
+        }
+        let KernelOutputV2::Preview {lease,..}=preview(&mut s,edit(q,None)).unwrap().output
+        else {panic!("positive retained rail preview");};
+        let Some(KernelEntityV2::Curve {curve:Curve3D::NurbsCurve {curve:rounded},..})=
+            s.preview_entity(&lease,&id("through:1")).unwrap()
+        else {panic!("native rounded rail");};
+        assert_eq!(rounded.degree,2);
+        assert!(rounded.control_points.iter().any(|c|c.weight<1.));
+        let a=rounded.control_points[span*2].pos;
+        let b=rounded.control_points[span*2+2].pos;
+        let w=lift(q);
+        let t=(w-a).dot(b-a)/(b-a).dot(b-a);
+        assert!(t>0. && t<1.);
+        assert!(rounded.evaluate(span as f64+t).distance(w)<GEOMETRY_TOLERANCE);
+        s.execute_at(1,KernelCommandV2::CancelPreview {lease}).unwrap();
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+    }
+}
+
+#[test]
+fn through_point_keeps_small_exact_signed_width_on_a_long_diagonal() {
+    let chart=KernelLocalPlaneV2 {
+        origin:p(0.,0.,0.),x_axis:p(1.,0.,0.),y_axis:p(0.,1.,0.),normal:p(0.,0.,1.),
+    };
+    let mut s=KernelSessionV2::new("through-exact-small-side").unwrap();
+    s.execute(KernelCommandV2::NurbsCurve {
+        id:id("source"),degree:1,knots:vec![0.,0.,1.,2.,2.],closed:false,
+        controls:vec![[0.,0.,3.,1.],[1e10,1e10,3.,2.],[1e10+1e6,1e10-1e6,3.,0.5]],
+    }).unwrap();
+    let mut s=attach_source(s,false);
+    let rev=s.revision();
+    let before=s.export_checkpoint_json().unwrap();
+    let source=curve(&s,"source");
+    let step=1./65536.;
+    let out=id("through:1");
+    for sign in [0.,-1.,1.] {
+        let pick=[0.75e10-sign*step,0.75e10+sign*step];
+        let preview=|s:&mut KernelSessionV2,distance:Option<f64>| {
+            let edit=serde_json::from_value::<KernelCommandV2>(json!({
+                "type":"curve_edit","edits":[{"operation":"offset_picked","curve":"source",
+                "chart":chart,"distance":distance,"pick":pick,"output_prefix":"through"}]
+            })).unwrap();
+            s.execute_at(rev,KernelCommandV2::Preview {
+                owner:"through-long-diagonal".into(),base_revision:rev,edit:Box::new(edit),
+            })
+        };
+        if sign==0. {
+            assert!(preview(&mut s,None).is_err());
+            assert_eq!(s.export_checkpoint_json().unwrap(),before);
+            assert!(s.entity(&out).is_none());
+            continue;
+        }
+        let KernelOutputV2::Preview {lease:fixed,..} =
+            preview(&mut s,Some(2.*step/2_f64.sqrt())).unwrap().output
+        else {panic!("fixed-width long diagonal control");};
+        s.execute_at(rev,KernelCommandV2::CancelPreview {lease:fixed}).unwrap();
+        let KernelOutputV2::Preview {lease,..}=preview(&mut s,None).unwrap().output
+        else {panic!("representable signed ThroughPoint");};
+        let Some(KernelEntityV2::Curve {curve:Curve3D::NurbsCurve {curve:offset},..})=
+            s.preview_entity(&lease,&out).unwrap()
+        else {panic!("native offset line chain");};
+        let a=offset.control_points[0].pos;
+        let b=offset.control_points[1].pos;
+        assert_eq!((a.z,b.z),(3.,3.));
+        assert!(a.x<pick[0] && pick[0]<b.x);
+        assert!((a.y-a.x-sign*2.*step).abs()<GEOMETRY_TOLERANCE);
+        assert_eq!(b.y-b.x,pick[1]-pick[0]);
+        assert_eq!(s.revision(),rev);
+        s.execute_at(rev,KernelCommandV2::CancelPreview {lease}).unwrap();
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+        assert_eq!(curve(&s,"source"),source);
+    }
+}
