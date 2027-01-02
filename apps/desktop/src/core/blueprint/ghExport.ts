@@ -1,3 +1,4 @@
+import { readStockListArchive, stockListArchiveXml, stockListPortGuid } from "./ghStockListArchive";
 import { readBooleanToggleArchive, readStockBooleanArchive, STOCK_BOOLEAN_RELAY, stockBooleanArchiveXml, stockBooleanWireState } from "./ghStockBooleanArchive";
 import { readStockDispatchArchive, stockDispatchArchiveXml, stockDispatchEditedMask, stockDispatchMask, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
 import { readStockConstructPlaneArchive, stockConstructPlaneXml, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
@@ -1063,6 +1064,21 @@ export function exportBlueprintToGhx(
   }));
   const deconstructGuid = (id:string, pin:string, direction:"in"|"out") =>
     deterministicGuid(`stock-deconstruct-point:${id}:${direction}:${pin}`);
+  const stockLists = new Map(graph.nodes.flatMap(node => {
+    const archive = node.kind === "gh.unmapped" && readStockListArchive(node.params.gh_stock_list_original);
+    return archive ? [[node.id, archive] as const] : [];
+  }));
+  const listInputs = new Map<string, Map<string, Wire[]>>();
+  const listSourceSockets = new Set<string>();
+  for (const w of graph.wires) if (stockLists.has(w.to_node)) {
+    const ports = listInputs.get(w.to_node) ?? new Map<string, Wire[]>();
+    const rows = ports.get(w.to_pin) ?? [];
+    rows.push(w);
+    ports.set(w.to_pin, rows);
+    listInputs.set(w.to_node, ports);
+    // Keep a single fallback output when this producer fans out to an authored list port.
+    listSourceSockets.add(`${w.from_node}\0${w.from_pin}`);
+  }
   const dispatches=new Map(graph.nodes.filter(n=>(n.kind==="gh.unmapped"||n.kind==="list.dispatch")&&n.params.gh_stock_dispatch_original)
     .map(n=>[n.id,readStockDispatchArchive(n.params.gh_stock_dispatch_original)]));
   const dispatchGuid=(id:string,pin:string,dir:"in"|"out")=>deterministicGuid(`stock-dispatch:${id}:${dir}:${pin}`);
@@ -1115,6 +1131,8 @@ export function exportBlueprintToGhx(
     const kind = kinds.get(wire.from_node) ?? "";
     const source = nodeById.get(wire.from_node);
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
+    const list = stockLists.get(wire.from_node);
+    if (list) return stockListPortGuid(list, wire.from_node, "out", wire.from_pin, deterministicGuid);
     if(dispatches.get(wire.from_node))return dispatchGuid(wire.from_node,wire.from_pin,"out");
     if (constructPlanes.get(wire.from_node)) return constructPlaneGuid(wire.from_node,wire.from_pin,"out");
     if (areas.get(wire.from_node)) return areaGuid(wire.from_node,wire.from_pin,"out");
@@ -1151,9 +1169,17 @@ export function exportBlueprintToGhx(
     if (planeSourceSockets.has(opaqueSocket))
       return deterministicGuid(`construct-plane-shared-existing-source:${opaqueSocket}`);
     if(dispatchSources.has(opaqueSocket))return deterministicGuid(`dispatch-shared-existing-source:${opaqueSocket}`);
+    if (listSourceSockets.has(opaqueSocket)) return deterministicGuid(`stock-list-shared-existing-source:${opaqueSocket}`);
     return paramGuid(wire.id,"out");
   };
   const nodeChunks = graph.nodes.map((node, index) => {
+    const list = stockLists.get(node.id);
+    if (list) {
+      const instance = list.instance === node.id.toLowerCase() ? list.instance : deterministicGuid(`node:${node.id}`);
+      return stockListArchiveXml(list, index, instance, node.position,
+        (direction, pin) => stockListPortGuid(list, node.id, direction, pin, deterministicGuid),
+        pin => (listInputs.get(node.id)?.get(pin) ?? []).map(sourceGuid));
+    }
     const dispatch=dispatches.get(node.id);
     if(dispatch){
       const inputs=graph.wires.filter(w=>w.to_node===node.id);
