@@ -139,3 +139,17 @@ fn combine_keeps_disconnected_outputs_and_only_unfilled_holes() {
     assert!(filled.regions.iter().all(|r| r.holes.is_empty() && closed(&r.outer)));
     assert_eq!(filled.used_spans.iter().map(|s| s.source).collect::<Vec<_>>(), [0,1,2,3,8,9,10,11]);
 }
+
+#[test]
+fn parity_overlay_preserves_a_nested_opening_and_coincident_boundaries() {
+    let square=|lo:[f64;2],hi:[f64;2]|[
+        [lo,[hi[0],lo[1]]],[[hi[0],lo[1]],hi],[hi,[lo[0],hi[1]]],[[lo[0],hi[1]],lo],
+    ];
+    let mut input=Vec::new();input.extend(square([0.,0.],[4.,3.]));input.extend(square([1.,1.],[2.,2.]));
+    input.extend(square([0.,0.],[4.,3.]));
+    let result=arrange_lines(&input).unwrap().parity_regions(&[1,1,1,1,1,1,1,1,2,2,2,2],3).unwrap();
+    assert_eq!(result.len(),1);
+    assert_eq!(result[0].outer.len(),4);
+    assert_eq!(result[0].holes.len(),1);
+    assert_eq!(signed_area(&result[0].outer)+signed_area(&result[0].holes[0]),22.);
+}

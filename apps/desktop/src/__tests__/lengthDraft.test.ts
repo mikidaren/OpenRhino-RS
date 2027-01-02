@@ -13,6 +13,7 @@ it("limits deferred length commits to certified geometry dimensions, roof coordi
     "curve.hyperbola.a", "curve.hyperbola.b", "curve.hyperbola.center", "curve.hyperbola.height", "curve.hyperbola.radius",
     "curve.parabola.center", "curve.parabola.height", "curve.parabola.length", "curve.parabola.origin", "curve.parabola.span",
     "curve.rectangle.depth", "curve.rectangle.width",
+    "nurbs.sweep2.thickness",
     "solid.box.depth", "solid.box.height", "solid.box.width", "solid.extrude.direction",
   ]);
 });

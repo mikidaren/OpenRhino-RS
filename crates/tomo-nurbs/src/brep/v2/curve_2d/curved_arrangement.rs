@@ -44,6 +44,37 @@ impl CurvedArrangement {
         Ok(None)
     }
 
+    /// Classify actual circular/straight halfedges by source boundary parity.
+    /// Each original boundary is a closed authored ring. This also identifies
+    /// inner holes wholly enclosed inside a second region without sampling.
+    pub fn parity_regions(&self,masks:&[Vec<usize>],required:&[usize],forbidden:&[usize])->R<Vec<CurvedRegion>> {
+        let outside=self.regions.len();
+        let mut neighbors=vec![Vec::<(usize,&[usize])>::new();outside+1];
+        for i in (0..self.edges.len()).step_by(2) {
+            let a=self.left[i].unwrap_or(outside);let b=self.left[i^1].unwrap_or(outside);
+            let mask=masks.get(self.edges[i].span.source).ok_or_else(||deg(OP,"missing source parity mask"))?;
+            if a==b {if !mask.is_empty(){return Err(deg(OP,"open curved parity boundary"));}continue;}
+            neighbors[a].push((b,mask));neighbors[b].push((a,mask));
+        }
+        let mut labels=vec![None;outside+1];labels[outside]=Some(BTreeSet::<usize>::new());
+        let mut queue=std::collections::VecDeque::from([outside]);
+        while let Some(a)=queue.pop_front(){
+            let here=labels[a].clone().unwrap_or_default();
+            for &(b,mask) in &neighbors[a]{
+                let mut target=here.clone();
+                for &i in mask{if !target.remove(&i){target.insert(i);}}
+                match &labels[b]{
+                    None=>{labels[b]=Some(target);queue.push_back(b);}
+                    Some(v) if *v!=target=>return Err(deg(OP,"inconsistent curved boundary parity")),
+                    _=>{}
+                }
+            }
+        }
+        if labels.iter().any(Option::is_none){return Err(deg(OP,"unreachable curved parity region"));}
+        let selected=(0..outside).filter(|&i|labels[i].as_ref().is_some_and(|v|required.iter().all(|x|v.contains(x))&&forbidden.iter().all(|x|!v.contains(x)))).collect();
+        self.selected(&selected,true)
+    }
+
     pub fn selected(&self, ids: &BTreeSet<usize>, combine: bool) -> R<Vec<CurvedRegion>> {
         if !combine {
             return Ok(ids.iter().filter_map(|&i| self.regions.get(i).cloned()).collect());
@@ -303,7 +334,7 @@ pub(in crate::brep::v2) fn arrange_with_endpoints(
                     continue;
                 }
                 PairEvents::SharedSupport => {
-                    if !authored.is_empty() {
+                    {
                         if let (Curve2D::Line {start:p,end:q},Curve2D::Line {start:r,end:s}) = (a,b) {
                             // Collinear disjoint intervals still have independent
                             // source spans; a literal common end needs no overlay.

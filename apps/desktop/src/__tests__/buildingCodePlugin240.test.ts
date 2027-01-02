@@ -564,9 +564,9 @@ describe("Q-27B2 catalog and manifests", () => {
   const catalog = buildCatalog();
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
-  it("keeps the built-in catalog at exactly 339 nodes", () => {
-    expect(catalog.length).toBe(339);
-    expect(new Set(catalog.map((s) => s.kind)).size).toBe(339);
+  it("keeps the built-in catalog at exactly 340 nodes", () => {
+    expect(catalog.length).toBe(340);
+    expect(new Set(catalog.map((s) => s.kind)).size).toBe(340);
     expect(catalog.map((s) => s.kind)).not.toContain("freecad.sync");
   });
 

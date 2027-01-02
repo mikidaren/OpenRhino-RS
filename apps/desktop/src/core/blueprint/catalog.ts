@@ -485,10 +485,11 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.plane", "Plane", "Solid", true,
-      "Pure node creating a clean rectangular planar surface in the XY plane at a center.",
+      "Rectangular native planar sheet. Connect an explicit Plane to orient its axes and origin; otherwise Center defines the original XY plane.",
       [
         inp("width", "Float", fv(20)), inp("depth", "Float", fv(20)),
         inpNamed("center", "Vec3", "Center", vecPin(0, 0, 0)),
+        inpNamed("plane", "Plane", "Plane"),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -537,7 +538,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.beam", "Beam", "Solid", true,
-      "Build a rectangular beam between two spatial points. Exact mode creates a closed, constant-section solid; unequal end dimensions are available only in the legacy preview.",
+      "Build a closed rectangular beam between two spatial points. End width and depth default to their starting dimensions when zero and vary linearly when changed.",
       [
         inp("start", "Vec3", vecPin(0, 0, 0)), inp("end", "Vec3", vecPin(0, 0, 5)),
         inp("width", "Float", fv(0.4)), inp("depth", "Float", fv(0.4)),
@@ -547,7 +548,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.sweep_rect", "Sweep Rect", "Solid", true,
-      "Pure node sweeping a rectangular section along a curve.",
+      "Sweep a closed rectangular section along a native straight line or circular arc. For an arc, Up follows the rail plane normal.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("width", "Float", fv(0.4)), inp("depth", "Float", fv(0.2)),
@@ -779,11 +780,12 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.slice_plane", "Slice by Plane", "Solid", true,
-      "Splits a supported solid into front and back at a plane. Exact Rust preview requires a representable, capped split.",
+      "Splits a supported solid into front and back at a plane. Exact Rust preview requires a supported native split. A closed solid uses Cap; an open planar sheet remains open and retains untouched holes and cuts transverse line/circular holes into real notches. Local Frame uses the source body coordinates and its exact rigid placement.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("origin", "Vec3", vecPin(0, 0, 0)), inp("normal", "Vec3", vecPin(0, 0, 1)),
         inp("cap", "Bool", bv(true)),
+        inpNamed("local_frame", "Bool", "Local Frame", bv(false)),
       ],
       [outp("front", "Geometry", emptyGeometryPin()), outp("back", "Geometry", emptyGeometryPin())],
     ),
@@ -1015,7 +1017,7 @@ export function buildCatalog(): NodeSpec[] {
     /* ---- Solid ---- */
     spec(
       "nurbs.sweep2", "NURBS Sweep2", "Solid", true,
-      "Pure node sweeping profile curves between two rails (NurbsSurface::sweep2), tessellated at u_samples x v_samples. thickness > 0 also builds an exact offset shell B-Rep.",
+      "Sweep a cross-section between two native rails. Zero thickness uses the open surface route; signed thickness closes a planar strip between native line or circular arc rails, preserving the curved boundaries and any variable width.",
       [
         inp("rail1", "Curve", emptyCurvePin()),
         inp("rail2", "Curve", emptyCurvePin()),
@@ -1188,7 +1190,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "panel.diagrid_brep", "Panel Diagrid Brep", "Solid", true,
-      "Pure node panelizing a B-Rep face (or NurbsSurface) into a diamond diagrid of exact NURBS struts and glass panes clipped to the face's UV trim loops (tomo_nurbs::panelize_diagrid_brep); emits the exact frame/glass solids alongside their meshes.",
+      "Native diagrid on bounded planar faces with polygonal or analytic circular/arc openings, or a full revolved surface. The planar grid clips complete glass panes and frame rails to the actual outer and inner trims in the face chart, preserving world placement. Circular rim rails are exact annular-sector solids, never chords. Nonzero inset supports polygon or full-circle rims. Separate closed frame and open glass outputs.",
       [
         inp("brep", "Geometry"),
         inp("u_divs", "Int", iv(10)),
@@ -2163,12 +2165,13 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.brep_split_plane", "BRep Split by Plane", "Solid", true,
-      "Split a supported native closed solid at the authored plane through origin with the given normal. Front is positive, back negative; both are certified closed material when Cap is true. An unsupported uncapped request does not substitute display geometry.",
+      "Split a supported native solid or open planar sheet at the authored plane through origin with the given normal. A sheet remains open and retains untouched holes and opens transverse circular hole cuts into true arc notches. Front is positive, back negative; closed-source halves are certified closed material when Cap is true. Local Frame interprets origin and normal directly in source body coordinates. An unsupported uncapped request does not substitute display geometry.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("origin", "Vec3", vecPin(0, 0, 0)),
         inp("normal", "Vec3", vecPin(0, 0, 1)),
         inp("cap", "Bool", bv(true)),
+        inpNamed("local_frame", "Bool", "Local Frame", bv(false)),
       ],
       [
         outp("front", "Geometry", emptyGeometryPin()),

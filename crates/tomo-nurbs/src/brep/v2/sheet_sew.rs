@@ -1,5 +1,6 @@
 //! Sew certified planar panels without moving vertices or fitting edges.
-//! A full opposite traversal shares one authored straight boundary master.
+//! Shared straight intervals are divided at actual authored endpoints.
+//! A full opposite traversal then shares one authored straight boundary master.
 use super::*;
 use std::borrow::Cow;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, VecDeque};
@@ -7,6 +8,8 @@ use tomo_geom::{Plane, Vec3};
 
 #[path = "session_exact_sheet_frame.rs"]
 pub(super) mod frame;
+#[path = "sheet_sew_partial.rs"]
+mod partial;
 
 type Result<T> = std::result::Result<T, BrepV2Error>;
 const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
@@ -60,6 +63,9 @@ pub(super) fn join(parts: &[&BrepBodyV2], id: BodyId, tol: f64) -> Result<BrepBo
                 .ok_or(first_error)?
         }
     };
+    // Split actual shared straight interval boundaries at authored endpoints
+    // before building the full-edge incidence graph. No face is triangulated.
+    let panels = partial::normalize(panels, tol)?;
     let order = oriented_order(&panels)?;
 
     let mut out = panels[0].as_ref().clone();

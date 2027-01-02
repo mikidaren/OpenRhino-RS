@@ -97,11 +97,12 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Plane",
             Solid,
             true,
-            "Pure node creating a clean rectangular planar surface in the XY plane at a center.",
+            "Rectangular native planar sheet. Connect an explicit Plane to orient its axes and origin; otherwise Center defines the original XY plane.",
             vec![
                 input("width", Float, f(20.0)),
                 input("depth", Float, f(20.0)),
                 input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("plane", Plane, None),
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
@@ -177,7 +178,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Beam",
             Solid,
             true,
-            "Build a rectangular beam between two spatial points. Exact mode creates a closed, constant-section solid; unequal end dimensions are available only in the legacy preview.",
+            "Build a closed rectangular beam between two spatial points. End width and depth default to their starting dimensions when zero and vary linearly when changed.",
             vec![
                 input("start", Vec3, v(0.0, 0.0, 0.0)),
                 input("end", Vec3, v(0.0, 0.0, 5.0)),
@@ -193,7 +194,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Sweep Rect",
             Solid,
             true,
-            "Pure node sweeping a rectangular section along a curve.",
+            "Sweep a closed rectangular section along a native straight line or circular arc. For an arc, Up follows the rail plane normal.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("width", Float, f(0.4)),
@@ -260,12 +261,13 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Slice Plane",
             Solid,
             true,
-            "Pure node splitting a solid by a plane into front and back halves (tomo_geom::split_mesh_by_plane), optionally capped on the cutting plane.",
+            "Exact native split into front/back; an open planar sheet stays open and retains untouched holes and cuts transverse line/circular holes into real notches. Local Frame interprets origin and normal in the source body's stored rigid frame, preserving an arbitrarily placed solid; default is legacy world coordinates.",
             vec![
                 input("geometry", Geometry, empty_geometry()),
                 input("origin", Vec3, v(0.0, 0.0, 0.0)),
                 input("normal", Vec3, v(0.0, 0.0, 1.0)),
                 input("cap", Bool, b(true)),
+                input("local_frame", Bool, b(false)),
             ],
             vec![
                 output("front", Geometry, empty_geometry()),

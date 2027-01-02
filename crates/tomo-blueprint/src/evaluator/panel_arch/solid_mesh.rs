@@ -216,6 +216,10 @@ impl<'a> Evaluator<'a> {
             }
             // ---- Slice by a plane ----------------------------------------
             "solid.slice_plane" => {
+                if self.in_bool(node, "local_frame") {
+                    self.diagnose(Some(&node.id), "warning", "Local Frame needs the native B-Rep source placement; no mesh substitute.".into());
+                    return None;
+                }
                 let mesh = self.in_geometry(node, "geometry");
                 let origin = self.in_vec3(node, "origin");
                 let normal = self.in_vec3(node, "normal");

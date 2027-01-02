@@ -192,3 +192,15 @@ it("routes native curve collections and edits through actual declared pins, with
     expect(blueprintPinHelp(spec.inputs.find(p=>p.id===id)!,"zh-CN",false,spec.kind).rows).toContainEqual({label:"单位",value:"米（m）"});
   }
 });
+
+
+it("explains the direct native planar split to facade and signed Sweep2 thickness in both languages",()=>{
+  const catalog=buildCatalog();
+  const facade=catalog.find(node=>node.kind==="panel.diagrid_brep")!;
+  const sweep=catalog.find(node=>node.kind==="nurbs.sweep2")!;
+  expect(blueprintNodeHelp(facade,"en").steps.join(" ")).toContain("Front or Back");
+  expect(blueprintNodeHelp(facade,"zh-CN").steps.join(" ")).toContain("前侧或后侧");
+  const thickness=sweep.inputs.find(pin=>pin.id==="thickness")!;
+  expect(blueprintPinHelp(thickness,"zh-CN",false,sweep.kind).rows).toContainEqual({label:"单位",value:"米（m）"});
+  for(const language of ["en","zh-CN"] as const) expect(blueprintNodeHelp(sweep,language).steps.join(" ")).toContain("350mm");
+});
