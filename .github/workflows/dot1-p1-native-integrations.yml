@@ -1,0 +1,36 @@
+name: DOT1 P1 complete exact native Blueprint integration targets
+
+on:
+  push:
+    branches: [test/dot1-p1-native-integrations-final-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  native-graphs:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a96b3ec61c39808a47b9decbea5db97917b15938
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = a96b3ec61c39808a47b9decbea5db97917b15938
+          test "$(git rev-parse HEAD^{tree})" = cb1ef2342ac54a6eac3c1b39a38ae77cc99d09a1
+          mkdir -p acceptance
+      - uses: dtolnay/rust-toolchain@stable
+      - name: All actual native integration graph targets
+        run: |
+          set -o pipefail
+          cargo test --locked -p tomo-blueprint --test '*' --no-fail-fast 2>&1 | tee acceptance/integrations.log
+      - name: Archive results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-all-integration-a96b3ec6
+          path: acceptance
+          retention-days: 3
