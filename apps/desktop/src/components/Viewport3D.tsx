@@ -1272,7 +1272,7 @@ export default function Viewport3D({
      The 3D pick-point marker (pick_point_*) survives preview rebuilds so
      the hovered landing point never flickers/disappears between moves. */
   useEffect(() => {
-    syncInteractivePreview({ previewGroupRef, interactivePreview, pencilColorAxis, referenceCue });
+    syncInteractivePreview({ previewGroupRef, interactivePreview, pencilColorAxis, referenceCue, rendererRef, afterDrawOpportunity:quadFrames.afterNextDrawOpportunity });
   }, [interactivePreview, pencilColorAxis, referenceCue?.kind]);
 
   useViewportEnvironment(sceneResources, { resolvedOptions, optionsRef, aidsRef, cplaneRef,

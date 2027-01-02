@@ -201,7 +201,7 @@ const SketchUpWorkbenchTray = lazy(() => import("./components/sketchUpTray/Sketc
 /* Q-23B: type-only — the runtime Grasshopper importer stays lazy
    (dynamic import in importGrasshopperFile) out of the entry chunk. */
 import type { BlueprintCommentGroup } from "./components/BlueprintCanvas";
-import { accentBlueprintPreview, blueprintPreviewNodes } from "./app/blueprintLivePreview";
+import { accentBlueprintPreview } from "./app/blueprintLivePreview";
 import {
 DEFAULT_SUN_STUDY_STATE,
 computeSolarPosition,
@@ -418,6 +418,7 @@ import { blockMemberIndex } from "./core/projectRelations";
 import { draftingVisibleGeometry } from "./app/draftingVisibility";
 import { translateAnnotation, translateSceneLight } from "./app/auxiliaryObjectEdit";
 import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
+import { blueprintMovePreviewNodesV2,useBlueprintPreviewMoveV2,type BlueprintMoveHistoryV2 } from "./app/useBlueprintPreviewMoveV2";
 import { prepareExactBlueprintBakeV2,resolveExactBlueprintBakeSelectionV2,type ExactBlueprintBakeSelectionV2 } from "./core/blueprint/exactBlueprintBakeV2";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
@@ -882,7 +883,8 @@ export default function App() {
      on an empty line) — repeats must never invent geometry sources. */
   const repeatingRef = useRef(false);
   const nameSeqRef = useRef<Record<string, number>>({});
-  const blueprintFocusRef = useRef(false);
+  const blueprintFocusRef = useRef(false), blueprintMoveOwner=useRef<{node:string;session:object}>();
+  const blueprintMoveHistory=useRef<BlueprintMoveHistoryV2|null>(null), blueprintMoveTravel=useRef<(direction:"undo"|"redo",focus:boolean)=>boolean|undefined>();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /* Q-23B: dedicated Grasshopper picker for the ImportGH command. */
   const ghFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1314,6 +1316,7 @@ export default function App() {
 
   const [assets]=useState(()=>new Workspace(()=>documentStore.revision,documentStore.getKernelReadProjectionV2));
   const doUndo = useCallback(() => {
+    const traveled=blueprintMoveTravel.current?.("undo",blueprintFocusRef.current);if(traveled!==undefined){if(!traveled)log("info","Undo: no Blueprint change.");return;}
     if(assets.undoLatest(false))return;
     if(documentStore.canTravelNativeAnnotations("undo")&&documentStore.undo(takeSnapshot,applySnapshot)){log("result","Auxiliary Undo complete.");return;}
     if((!documentStore.canTravelBlueprint("undo")||!exactV2.active()?.controller.canSave())&&exactV2.history("undo"))return;
@@ -1330,6 +1333,7 @@ export default function App() {
   }, [applySnapshot, assets, documentStore, exactV2, log, takeSnapshot]);
 
   const doRedo = useCallback(() => {
+    const traveled=blueprintMoveTravel.current?.("redo",blueprintFocusRef.current);if(traveled!==undefined){if(!traveled)log("info","Redo: no Blueprint change.");return;}
     if(assets.undoLatest(true))return;
     if(documentStore.canTravelNativeAnnotations("redo")&&documentStore.redo(takeSnapshot,applySnapshot)){log("result","Auxiliary Redo complete.");return;}
     if(!documentStore.canRedoNativeHistoryV2()){log("info","Redo: previous native redo branch was replaced by a host object edit.");return;}
@@ -2807,25 +2811,31 @@ export default function App() {
     return !documentStore.hasNonBlueprintHistory&&!documentStore.getKernelReadProjection()&&!defaultKernelCommand.current&&
       !d.sceneMeshes.length&&!d.sceneCurves.length&&!d.cadLineReferences.length&&!d.sketchRectangleOwners.length&&!d.exactRegistry&&!readExactGeometryExtras();
   },[documentStore,readExactGeometryExtras]);
-  const bakePublication=graphRef.currentEvaluation;
-  const handleBakeBlueprintToScene=useCallback(async(target:ExactBlueprintBakeSelectionV2)=>{
+  const bakePublication=graphRef.currentEvaluation, handleBakeBlueprintToScene=useCallback(async(target:ExactBlueprintBakeSelectionV2)=>{
     const published=bakePublication,ready=published?.result.exactBlueprint,session=documentStore.session,layerName=activeLayerRef.current,layerVersion=activeLayerVersion.current;
     if(!published||published.result!==result||graphRef.currentEvaluation!==published||!ready?.complete||!ready.pins.length){log("info","Bake: compile a current supported exact Blueprint output first.");return;}
     const current=()=>documentStore.session===session&&graphRef.currentEvaluation===published&&!interactiveSessionRef.current&&
       activeLayerVersion.current===layerVersion&&!groupEditCtxRef.current;
-    const owner=exactV2.active()??await exactV2.ensure(()=>current()&&exactEligible("blueprint")),lease=exactV2.current();
-    if(!owner||!lease||!current()||owner!==exactV2.active()){log("info","Bake: use a writable exact document or an empty scene.");return;}
-    const layer=resolveExactBlueprintLayerV2(documentStore.getKernelReadProjectionV2(),layerName,layersRef.current.find(row=>row.name===layerName));
-    if(layer.kind==="rejected"){log("info","Bake: "+layer.reason);return;}
+    const owner=exactV2.active()??await exactV2.ensure(()=>current()&&exactEligible("blueprint")),lease=exactV2.current(); if(!owner||!lease||!current()||owner!==exactV2.active()){log("info","Bake: use a writable exact document or an empty scene.");return;}
+    const layer=resolveExactBlueprintLayerV2(documentStore.getKernelReadProjectionV2(),layerName,layersRef.current.find(row=>row.name===layerName)); if(layer.kind==="rejected"){log("info","Bake: "+layer.reason);return;}
     const receipt=Object.freeze({graph:published.graph,evaluationRevision:published.revision,complete:ready.complete,pins:ready.pins});
-    const destination=target.kind==="all"?target:resolveExactBlueprintBakeSelectionV2(published.graph,receipt.pins,target.nodeIds);
-    if(!destination){log("info","Bake: no unambiguous current exact outputs for this selection.");return;}
-    const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"),layer.layer);
-    if(planned.kind!=="ready"){log("error","Bake: "+planned.reason+". No geometry changed.");return;}
+    const destination=target.kind==="all"?target:resolveExactBlueprintBakeSelectionV2(published.graph,receipt.pins,target.nodeIds); if(!destination){log("info","Bake: no unambiguous current exact outputs for this selection.");return;}
+    const planned=prepareExactBlueprintBakeV2(receipt,receipt,destination,lease,()=>uid("body"),layer.layer); if(planned.kind!=="ready"){log("error","Bake: "+planned.reason+". No geometry changed.");return;}
     const baked=await owner.controller.bakeBlueprint(planned.lease,planned.request);
-    if(baked.kind==="published")log("result","Bake: "+planned.request.outputs.length+" exact B-Rep bodies in one Rust edit.");
-    else log("error","Bake: Rust returned "+baked.kind+". No mesh fallback was used.");
+    if(baked.kind==="published")log("result","Bake: "+planned.request.outputs.length+" exact B-Rep bodies in one Rust edit."); else log("error","Bake: Rust returned "+baked.kind+". No mesh fallback was used.");
   },[bakePublication,documentStore,exactEligible,exactV2,graphRef,log,result]);
+  const blueprintMove=useBlueprintPreviewMoveV2({graph:graphRef,result:()=>resultRef.current,workspace:documentStore,exact:exactV2,
+    blankEligible:()=>exactEligible("blueprint"),grouped:()=>!!groupEditCtxRef.current,activeLayer:()=>({name:activeLayerRef.current,version:activeLayerVersion.current,shell:layersRef.current.find(row=>row.name===activeLayerRef.current)}),
+    eligibleViewport:()=>!inRender&&layoutModeRef.current==="split"&&viewportInteractionProfile()!=="sketchup",ownsPreviewSelection:node=>blueprintFocusRef.current&&blueprintMoveOwner.current?.node===node&&blueprintMoveOwner.current.session===documentStore.session,
+    session:()=>interactiveSessionRef.current,setSession(next){interactiveSessionRef.current=next;setInteractiveSession(next);if(next)setLastCommand(next.commandName);},
+    generation:viewportInteractionGeneration,frame:()=>({plane:cplaneRef.current,anyPane:true,preset:viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current}),
+    frameCurrent:frame=>frame.plane===cplaneRef.current,units:()=>rhinoOptionsRef.current.units,cursor:()=>hoverPointRef.current,
+    catalog,history:()=>blueprintMoveHistory.current,compile:()=>{void compileGraph();},
+    selectNode(node,ownsMove){if(ownsMove){clearLegacySelection();clearExactSelectionV2();selectSceneLight(null);}blueprintMoveOwner.current=ownsMove?{node,session:documentStore.session}:undefined;setSelectedNodeId(node);blueprintFocusRef.current=true;},
+    nativeSelected(body,lease){blueprintMoveOwner.current=undefined;blueprintFocusRef.current=false;setSelectedNodeId(null); const view=documentStore.getKernelReadProjectionV2(),version=exactPicks.version;
+      if(view?.documentId===lease.documentId&&view.revision===lease.revision&&view.caches.some(cache=>cache.bodyId===body))
+        if(selectExactLayer(view,[body])?.kind!=="selected")requestAnimationFrame(()=>{if(!blueprintFocusRef.current&&exactPicks.version===version)selectExactLayer(view,[body]);});
+    },id:uid,log}); blueprintMoveTravel.current=blueprintMove.control.travel;
 
   const {exactContour, runExactPrimitiveV2, exactMove, exactLine, exactAngle, lineLayerReady, captureLayerCreation, exactOrganization} =
     useExactPointToolsV2({exactV2, viewV2, exactPicks, armExactSelectionRetention,
@@ -3723,7 +3733,7 @@ export default function App() {
   const quantities=useExactQuantityWorkbenchV2({exactV2,exactPicks,documentStore,units:rhinoOptions.units,selectedMeshIdsRef,selectedCurveIdsRef,lang,log,exactAngle});
   const textEditor=useTextAnnotationDialog({document:documentStore,annotations:annotationsRef,busy:()=>!!(interactiveSessionRef.current||activePrompt),unit:rhinoOptions.units,lang,plane:()=>textEffectivePlane(cplaneRef.current,viewportLayoutRef.current==="single"?cameraPresetRef.current:activeModelPaneRef.current),place:options=>beginInteractiveSession("Text",options,[]),commit,log});
   const executeParsed = useCallback(async (parsed: ParsedCommand, ownsAiSession?: () => boolean): Promise<void> => {
-    if(ownsAiSession?.()===false)return;const lightRoute=routeSceneLightCommand(parsed,{rows:()=>sceneLightsRef.current,selected:()=>selectedLightIdRef.current,unit:()=>rhinoOptionsRef.current.units,editable:sceneLightEditable,select:selectSceneLight,append:appendSceneLight,commit:commitLightRows,begin:beginInteractiveSession,log});if(lightRoute){await lightRoute;return;}
+    if(ownsAiSession?.()===false||blueprintMove.control.route(parsed,ownsAiSession))return;const lightRoute=routeSceneLightCommand(parsed,{rows:()=>sceneLightsRef.current,selected:()=>selectedLightIdRef.current,unit:()=>rhinoOptionsRef.current.units,editable:sceneLightEditable,select:selectSceneLight,append:appendSceneLight,commit:commitLightRows,begin:beginInteractiveSession,log});if(lightRoute){await lightRoute;return;}
     const drawing=make2dDrawing.route(parsed,ownsAiSession);if(drawing)return drawing; const quantity=quantities.route(parsed,ownsAiSession);if(quantity)return quantity;
     const industrial=routeIndustrialExportB3(parsed,{exactV2,exactPicks,view:documentStore.getKernelReadProjectionV2(),unit:rhinoOptionsRef.current.units,projectName:projectNameRef.current,lang,log},ownsAiSession);if(industrial)return industrial;
     if (routeRhinoZoom(parsed,viewportInteractionProfile(),cameraActionRef.current,log,ownsAiSession)) return;
@@ -3752,7 +3762,7 @@ export default function App() {
       });
     },
   }, parsed, ownsAiSession);
-  }, [sceneLightEditable,selectSceneLight,appendSceneLight,commitLightRows,beginInteractiveSession,textEditor.openCreate,arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, captureLayerCreation, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
+  }, [blueprintMove.control,sceneLightEditable,selectSceneLight,appendSceneLight,commitLightRows,beginInteractiveSession,textEditor.openCreate,arrayPreview.tool, commit, documentStore, featurePicker, exactContour.start, exactAngle, exactLine, exactMove, exactOrganization, exactSelectionCommand, exactEligible, exactV2, exactSurface, exactCurveEdit, solidTool.start, solidTool.cancel, exactPicks, clearExactSelectionV2, lang, executeParsedBody, handleClearSubObject, lineLayerReady, captureLayerCreation, lineStartGate, primitiveGate, log, runExactPrimitiveV2, viewV2]);
   /* Function declaration keeps aid toggles available to earlier command closures. */
   function toggleAid(key: AidKey): void {
     setAids((prev) => {
@@ -3887,10 +3897,10 @@ export default function App() {
         handleLayerStateCommand, handlePluginCommand, triggerImportGh,
       }, token, token.toLowerCase(), text),
       catalog: (text, macro, owns) => resolveRawCatalogCommand({
-        rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible, currentExactProjection:documentStore.getKernelReadProjectionV2,hasSelectedAnnotation:()=>!!selectedAnnotationIdRef.current||annotationsRef.current.some(a=>a.selected),
+        rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible, currentExactProjection:documentStore.getKernelReadProjectionV2,canRouteBlueprintMove:blueprintMove.control.canRoute,hasSelectedAnnotation:()=>!!selectedAnnotationIdRef.current||annotationsRef.current.some(a=>a.selected),
       }, text, macro, executeParsed, owns),
     }, raw, inMacro, ownsAiSession),
-    [commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
+    [blueprintMove.control, commit, dispatchExact, readWall, cancelEdgeFilter, applySunStudyCommand, exactEligible, exactV2,
       executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast, saveTomo3DProject,
       applyTomo3DProject,beginDocumentIntent,exactEditSubmitting,isTauri,refuseSaveDuringExplicitEdit,
       triggerOpenProject, triggerImportGh, documentStore, restoreAutosave, rhinoOptionsRef, quantities.open],
@@ -4828,7 +4838,7 @@ export default function App() {
 
   /* ---------------- derived render data ---------------- */
   const publishedBlueprintPreview = graphRef.currentEvaluation?.result ?? null;
-  const blueprintPreviewSources = useMemo(() => blueprintPreviewNodes(result,publishedBlueprintPreview), [result,publishedBlueprintPreview]);
+  const blueprintPreviewSources = useMemo(() => blueprintMovePreviewNodesV2(result,publishedBlueprintPreview), [result,publishedBlueprintPreview]);
   const viewportBlueprintResult = useMemo(() => accentBlueprintPreview(result,blueprintPreviewSources,selectedNodeId),
     [result,blueprintPreviewSources,selectedNodeId]);
   const allMeshesRender = useMemo(() => {
@@ -4892,14 +4902,8 @@ export default function App() {
   const uiScale = useWorkspaceUiScale(interactionProfile);
   const rhinoChrome = interactionProfile !== "sketchup", dockWidths = useRhinoDockWidths(uiScale, rhinoChrome);
   const blueprintPreviewIds = useMemo(() => new Set(blueprintPreviewSources.keys()), [blueprintPreviewSources]);
-  const blueprintPreviewPick = rhinoChrome && layoutMode === "split" && blueprintPreviewIds.size ? {
-    ids:blueprintPreviewIds, pick(id:string) {
-      const node = blueprintPreviewSources.get(id);
-      if (node && graphRef.currentEvaluation?.result === result && graphRef.current.nodes.some(n=>n.id===node)) {
-        setSelectedNodeId(node); blueprintFocusRef.current = true;
-      }
-    },
-  } : undefined;
+  const blueprintPreviewPick = !inRender && rhinoChrome && layoutMode === "split" && blueprintPreviewIds.size
+    ? {ids:blueprintPreviewIds,pick:blueprintMove.control.pick} : undefined;
   useLayoutEffect(()=>{
     const current=localComponentPlacement.current;
     if(!current)return;
@@ -5053,7 +5057,7 @@ export default function App() {
       dimensionLabel:formatMeasurement(distance,1,rhinoOptions.units),dimensionAnchor:hoverPoint};
   },[viewportSession,surfaceDrawing,hoverPoint,allMeshesRender,sceneCurves,rhinoOptions.units,readLocalComponentWorkspace,exactContour.preview]);
 
-  const interactivePreview=layerDraftCurrent?cachedInteractivePreview:null;
+  const interactivePreview=blueprintMove.preview??(layerDraftCurrent?cachedInteractivePreview:null);
 
   /* ---------------- draggable split pane (Rhino viewport | UE-GH) ---------------- */
   const viewportPaneRef = useRef<HTMLElement | null>(null);
@@ -5532,7 +5536,7 @@ export default function App() {
               flexDirection: "column",
             }}
             onMouseDownCapture={() => {
-              blueprintFocusRef.current = false;
+              if(!blueprintMove.control.ownsViewportGesture()){blueprintFocusRef.current=false;blueprintMoveOwner.current=undefined;}
             }}
           >
             <AssetPanels zh={lang==="zh-CN"} ctx={assetContext} strip={interactionProfile==="sketchup"} selection={()=>[selectedRender,exactPicks.get(),documentStore.getKernelReadProjectionV2()]}/>
@@ -5633,7 +5637,7 @@ export default function App() {
                 guideLines: revolveUI.session.pickedPoints.map(from => ({ from, to: hoverPoint, dashed: true })),
               } : interactivePreview}
               onViewportPickPoint={revolveUI.session ? revolveUI.pick : surfaceDrawing?.pick ?? handleInteractivePoint}
-              onViewportHoverPoint={handleInteractiveHover}
+              onViewportHoverPoint={point=>{handleInteractiveHover(point);blueprintMove.control.hover(point);}}
               onInteractiveFinish={revolveUI.active ? revolveUI.advance : finishInteractive}
               onInteractiveCancel={revolveUI.active ? revolveUI.cancel : surfaceDrawing ? cancelPrompt : () => cancelInteractiveSession()}
               archPropsMap={archPropsMapComplete}
@@ -5759,8 +5763,9 @@ export default function App() {
               flexDirection: "column",
               borderLeft: "none",
             }}
-            onMouseDownCapture={() => {
-              blueprintFocusRef.current = true;
+            onMouseDownCapture={e=>{
+              blueprintFocusRef.current=true;
+              if(!(e.target instanceof Element&&e.target.closest("[data-blueprint-preview-mode]")))blueprintMoveOwner.current=undefined;
             }}
           >
             {rhinoChrome && <div className="bp-toolbar" onKeyDown={stopViewportToolKeys}>
@@ -5773,15 +5778,10 @@ export default function App() {
               <Suspense fallback={null}>
               <BlueprintCanvas
                 graph={graph}
-                graphHistoryOwner={graphHistoryOwner}
-                catalog={catalog}
-                result={result}
-                selectedNodeId={selectedNodeId}
-                onSelectedNodeChange={(id) => {
-                  setSelectedNodeId(id);
-                  if (id) blueprintFocusRef.current = true;
-                }}
-                onBakeToScene={handleBakeBlueprintToScene}
+                graphHistoryOwner={graphHistoryOwner} previewMoveHistory={blueprintMoveHistory}
+                catalog={catalog} result={result} selectedNodeId={selectedNodeId}
+                onSelectedNodeChange={(id,origin)=>{if(origin!=="mirror"){blueprintMoveOwner.current=undefined;blueprintMove.control.clearPick();}setSelectedNodeId(id);if(id&&origin!=="mirror")blueprintFocusRef.current=true;}}
+                previewMoveMode={blueprintMove.selected?{value:blueprintMove.mode,change:blueprintMove.control.setMode}:undefined} onBakeToScene={handleBakeBlueprintToScene}
                 onFillCurveSlot={(slot) => {
                   const ids = selectedCurveIdsRef.current;
                   const ambiguous = ids.length === 1 && sceneCurvesRef.current.filter(c => c.id === ids[0]).length > 1;

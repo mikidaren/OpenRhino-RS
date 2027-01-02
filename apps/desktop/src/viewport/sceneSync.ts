@@ -1,4 +1,5 @@
 import {registerCurvePickIndex} from "./curvePickSpatialIndex";
+import {afterUsableBlueprintFrame,blueprintPreviewDrawReceipt} from "../core/blueprint/blueprintPreviewDraw";
 import {IncrementalExactSnapsV2} from "./incrementalExactSnapsV2";
 import type {SnapCandidate,SnapSegment} from "./osnap";
 /* Pre-seeded verbatim UTF-8 scene-sync helpers from Viewport3D.tsx. */
@@ -620,8 +621,16 @@ export function syncInteractivePreview(ctx: ViewportSceneSyncContext): void {
     if(receipt?.source===mesh&&receipt.marker===protectedObjects?.marker)previewMesh.userData.protectedObject=receipt;
     if(protectedSelected)mat.color.setHex(0xfacc15);
     previewMesh.renderOrder = 9;
-    if(mesh.positions.length)group.add(previewMesh);
-    else {geo.dispose();mat.dispose();}
+    if(mesh.positions.length){
+      group.add(previewMesh);
+      const draft=blueprintPreviewDrawReceipt(interactivePreview);
+      if(draft){
+        previewMesh.onAfterRender=renderer=>{
+          if(!renderer.getRenderTarget()&&!renderer.getContext().isContextLost())draft.rendered();
+        };
+        if(ctx.afterDrawOpportunity)draft.mount(finish=>afterUsableBlueprintFrame(ctx.afterDrawOpportunity,()=>ctx.rendererRef?.current,finish,()=>draft.retire()));
+      }
+    } else {geo.dispose();mat.dispose();}
 
     const eMat = new THREE.LineBasicMaterial({
       color: protectedSelected ? 0xfacc15 : 0x7dd3fc,

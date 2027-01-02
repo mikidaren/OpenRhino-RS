@@ -34,7 +34,8 @@ const sessionToken = (obj: object): number => {
   if (id === undefined) { id = nextGraphSessionId++; graphSessionIds.set(obj, id); }
   return id;
 };
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,type MutableRefObject } from "react";
+import type {BlueprintMoveHistoryV2,BlueprintMoveModeV2} from "../app/useBlueprintPreviewMoveV2";
 import { flushSync } from "react-dom";
 import {
   Copy,
@@ -1195,7 +1196,7 @@ export interface BlueprintCanvasProps {
   presets?: BlueprintGraph[];
   result?: EvaluationResult | null;
   selectedNodeId?: string | null;
-  onSelectedNodeChange?: (id: string | null) => void;
+  onSelectedNodeChange?: (id: string | null, origin?: "mirror") => void;
   /* P-3.5B: bake the current Blueprint preview into editable 3D geometry. */
   onFillCurveSlot?: (slot: NodeInstance) => void;
   onBakeToScene?: (target: ExactBlueprintBakeSelectionV2) => void;
@@ -1215,6 +1216,8 @@ export interface BlueprintCanvasProps {
   onCommentGroupsChange?: (groups: BlueprintCommentGroup[]) => void;
   /** Session and graph both read synchronously across native project replacement. */
   graphHistoryOwner?: { readonly session: object; readonly graph: BlueprintGraph };
+  previewMoveHistory?: MutableRefObject<BlueprintMoveHistoryV2|null>;
+  previewMoveMode?: {value:BlueprintMoveModeV2;change(value:BlueprintMoveModeV2):void};
   /* Q-23B: a .gh/.ghx file was imported via the toolbar button or by
      dropping it on the canvas. When provided, the parent owns applying
      the result (graph + comment groups + immediate compile); otherwise
@@ -1371,7 +1374,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   useEffect(() => {
     if (lastReportedSelectionRef.current === selectedNodeId) return;
     lastReportedSelectionRef.current = selectedNodeId;
-    props.onSelectedNodeChange?.(selectedNodeId&&proxyIdsRef.current.has(selectedNodeId)?null:selectedNodeId);
+    props.onSelectedNodeChange?.(selectedNodeId&&proxyIdsRef.current.has(selectedNodeId)?null:selectedNodeId,"mirror");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedNodeId, props.onSelectedNodeChange]);
   const setSelected = useCallback(
@@ -1627,6 +1630,27 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   }, [ownsHistory, setCommentGroups, setSelected]);
   const undoBlueprint = useCallback(() => travelEditorHistory("undo"), [travelEditorHistory]);
   const redoBlueprint = useCallback(() => travelEditorHistory("redo"), [travelEditorHistory]);
+
+  const previewMoveHistory=props.previewMoveHistory;
+  useLayoutEffect(()=>{
+    if(!previewMoveHistory)return;
+    const bridge:BlueprintMoveHistoryV2={
+      commit(before,after){
+        if(before===after||graphRef.current!==before||!ownsHistory())return false;
+        flushSync(()=>commitGraphEdit(before,after));
+        // Public-parameter reconciliation and graph migration may canonicalize the graph.
+        lastGraphRef.current=graphHistoryOwner?.graph??after;
+        return true;
+      },
+      travel(direction){
+        if(!ownsHistory()||!(direction==="undo"?historyRef.current.past.length:historyRef.current.future.length))return false;
+        flushSync(()=>travelEditorHistory(direction));
+        return true;
+      },
+    };
+    previewMoveHistory.current=bridge;
+    return ()=>{if(previewMoveHistory.current===bridge)previewMoveHistory.current=null;};
+  },[previewMoveHistory,ownsHistory,commitGraphEdit,travelEditorHistory,graphHistoryOwner]);
 
   const duplicateNodes = useCallback(
     (nodeId?: string) => {
@@ -3176,6 +3200,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             {language === "zh-CN" ? "复制选中曲线" : "Copy Selected Curve"}
           </button>
         )}
+        {props.previewMoveMode&&<label className="bp-btn" data-blueprint-preview-mode>
+          {language==="zh-CN"?"预览移动":"Preview Move"}
+          <select data-testid="bp-preview-move-mode" value={props.previewMoveMode.value}
+            onChange={e=>props.previewMoveMode?.change(e.currentTarget.value==="independent"?"independent":"linked")}>
+            <option value="linked">{language==="zh-CN"?"同步蓝图":"Edit Blueprint"}</option>
+            <option value="independent">{language==="zh-CN"?"独立精确副本":"Independent exact copy"}</option>
+          </select>
+        </label>}
         <button
           type="button"
           className="bp-btn"
