@@ -35,6 +35,14 @@ const dot=(a:Pt,b:Pt)=>a.reduce((n,v,i)=>n+v*b[i],0);
 const plus=(a:Pt,b:Pt):Pt=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
 const mul=(a:Pt,n:number):Pt=>[a[0]*n,a[1]*n,a[2]*n];
 const len=(a:Pt)=>Math.hypot(...a);
+const cross=(a:Pt,b:Pt):Pt=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const unit=(a:Pt):Pt=>{const n=len(a);return [a[0]/n,a[1]/n,a[2]/n];};
+function cylinderDirection(text:string):Pt|undefined{
+  const values=text.split(",").map(t=>t.trim());
+  if(values.length!==3||!values.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(t)))return;
+  const a=values.map(Number) as Pt,scale=Math.max(...a.map(Math.abs));
+  if(scale>0&&Number.isFinite(scale))return unit(a.map(x=>x/scale) as Pt);
+}
 const same=(a:EditHit,b:EditHit,name:string)=>a.id===b.id&&(name!=="ExtractSrf"||a.component?.id===b.component?.id);
 type Draft={
   name:string;lease?:ExactAuthoringLeaseV2;opening?:Promise<void>;frame:KernelDisplayPlacementV2;units:MeasurementUnit;creation?:ExactLayerCreationV2;authorized?:()=>boolean;readChart?:M2ChartReaderV2;
@@ -44,6 +52,7 @@ type Draft={
   profileCount:number;radialCount:number;strutDivisions:number;flat:boolean;cap:boolean;solid:boolean;deleteInput:boolean;
   startAngle:number;sweep:number;distance:number;tolerance:number;closedSections:boolean;seams:Record<string,number>;flipped:Set<string>;
   flatSpecified?:boolean;field?:string;
+  cylinderAxis?:{direction:Pt;input:string}|null;
 };
 function appendPoint(s:Draft,point:Pt){s.points.push(point);s.hover=undefined;}
 const bool=(s:string)=>/^(yes|true|1|on)$/i.test(s)?true:/^(no|false|0|off)$/i.test(s)?false:undefined;
@@ -54,7 +63,7 @@ function options(s:Draft):Record<string,string>{
     case "SubDPlane":return {Width:value(s.width),Depth:value(s.depth),UCount:String(s.cx),VCount:String(s.cy),...display};
     case "SubDBox":return {Width:value(s.width),Depth:value(s.depth),Height:value(s.height),XCount:String(s.cx),YCount:String(s.cy),ZCount:String(s.cz),...display};
     case "SubDSphere":return {Radius:value(s.radius),Segments:String(s.segments),...display};
-    case "SubDCylinder":return {Radius:value(s.radius),Height:value(s.height),RadialCount:String(s.radialCount),HeightCount:String(s.cz),Cap:yn(s.cap),...display};
+    case "SubDCylinder":return {Radius:value(s.radius),Height:value(s.height),RadialCount:String(s.radialCount),HeightCount:String(s.cz),Cap:yn(s.cap),Axis:s.cylinderAxis===null?"Enter XYZ":s.cylinderAxis?.input??"CPlane",...display};
     case "SubDRevolve":return {StartAngle:String(s.startAngle),Sweep:String(s.sweep),ProfileCount:String(s.profileCount),RadialCount:String(s.radialCount),...display};
     case "SubDLoft":return {ProfileCount:String(s.profileCount),ClosedSections:yn(s.closedSections),Seam:String(s.seams[s.selected[s.selected.length-1]?.id]??0),Flip:yn(s.flipped.has(s.selected[s.selected.length-1]?.id)),...display};
     case "MultiPipe":return {Radius:value(s.radius),StrutDivisions:String(s.strutDivisions),RadialCount:String(s.radialCount),Cap:yn(s.cap),...display};
@@ -72,9 +81,28 @@ function footprint(s:Draft,hover?:Pt){
   const origin=plus(a,plus(mul(x,dx<0?-width:0),mul(y,dy<0?-depth:0)));
   return {placement:{...s.frame,origin:xyz(origin)},width,depth};
 }
+function cylinderFrame(s:Draft):KernelDisplayPlacementV2{
+  const normal=s.cylinderAxis?.direction;
+  if(!normal)return s.frame;
+  // Keep the CPlane's X direction projected onto the new base plane.
+  let right=cross(normal,vec(s.frame.x_axis));
+  if(len(right)<1e-8)right=cross(normal,vec(s.frame.y_axis));
+  const y=unit(right),x=cross(y,normal);
+  return {...s.frame,x_axis:xyz(x),y_axis:xyz(y),normal:xyz(normal)};
+}
+function cylinderRim(s:Draft){
+  const [center,rim]=s.points,normal=s.cylinderAxis?.direction;
+  if(!normal||!rim)return rim;
+  const radial=cross(cross(normal,sub(rim,center)),normal);
+  if(s.radius===undefined)return plus(center,radial);
+  const dir=len(radial)>0?unit(radial):vec(cylinderFrame(s).x_axis);
+  return plus(center,mul(dir,s.radius));
+}
 function radius(s:Draft,hover?:Pt){
   const [a,b]=s.points,point=b??hover;
-  return s.radius??(a&&point?len(sub(point,a)):undefined);
+  if(s.radius!==undefined||!a||!point)return s.radius;
+  const d=sub(point,a);
+  return s.cylinderAxis?len(cross(s.cylinderAxis.direction,d)):len(d);
 }
 function opFor(s:Draft,hover?:Pt):Record<string,unknown>|undefined{
   const [a,b,c]=s.points,sources=s.selected.map(h=>h.id),flat=s.flat;
@@ -87,12 +115,14 @@ function opFor(s:Draft,hover?:Pt):Record<string,unknown>|undefined{
       if(height===undefined||height===0)return;
       return {op:"box",...base,placement:height<0?{...base.placement,origin:xyz(plus(vec(base.placement.origin),mul(vec(s.frame.normal),height)))}:base.placement,height:Math.abs(height),x_count:s.cx,y_count:s.cy,z_count:s.cz,flat};
     }
+    if(s.cylinderAxis===null||s.field==="axis")return;
     const r=radius(s,hover);if(!r||!(r>0))return;
-    const placement={...s.frame,origin:xyz(a)};
+    const placement={...cylinderFrame(s),origin:xyz(a)};
     if(s.name==="SubDSphere")return {op:"sphere",placement,radius:r,segments:s.segments,flat};
-    const height=s.height??(b&&(c??hover)?dot(sub((c??hover)!,b),vec(s.frame.normal)):undefined);
+    const rim=cylinderRim(s),top=c??hover,normal=vec(placement.normal);
+    const height=s.height??(rim&&top?dot(sub(top,rim),normal):undefined);
     if(height===undefined||height===0)return;
-    return {op:"cylinder",placement:height<0?{...placement,origin:xyz(plus(a,mul(vec(s.frame.normal),height)))}:placement,radius:r,height:Math.abs(height),radial_count:s.radialCount,height_count:s.cz,cap:s.cap,flat};
+    return {op:"cylinder",placement:height<0?{...placement,origin:xyz(plus(a,mul(normal,height)))}:placement,radius:r,height:Math.abs(height),radial_count:s.radialCount,height_count:s.cz,cap:s.cap,flat};
   }
   if(s.selecting&&hover)return;
   switch(s.name){
@@ -110,6 +140,7 @@ function opFor(s:Draft,hover?:Pt):Record<string,unknown>|undefined{
 }
 function ready(s:Draft){return !s.selecting&&!!opFor(s);}
 function prompt(s:Draft){
+  if(s.cylinderAxis===null||s.field==="axis")return s.name+": enter a nonzero XYZ axis direction or CPlane.";
   if(s.field)return s.name+": enter "+s.field+".";
   if(s.selecting)return s.name+": select "+(s.name==="ExtractSrf"?"SubD faces":curves.has(s.name)?"source curves in order":"SubD objects")+", then press Enter.";
   if(primitives.has(s.name)){
@@ -125,6 +156,15 @@ function textOption(s:Draft,raw:string):boolean{
   if(low==="subd")return true;
   if(low==="flat"||low==="smooth"){s.flat=low==="flat"?!s.flat:false;s.flatSpecified=true;return true;}
   if(low==="normal"&&s.name==="SubDRevolve"&&s.points[0]){s.points=[s.points[0],plus(s.points[0],vec(s.frame.normal))];s.hover=undefined;return true;}
+  const axis=s.name==="SubDCylinder"?/^axis(?:\s*=\s*(.*))?$/i.exec(t):null;
+  if(axis||s.field==="axis"&&!kv&&t){
+    if(axis&&axis[1]===undefined){s.field="axis";return true;}
+    const input=(axis?.[1]??t).trim();
+    const direction=cylinderDirection(input);
+    s.cylinderAxis=direction?{direction,input}:/^cplane$/i.test(input)?undefined:null;
+    s.field=s.cylinderAxis===null?"axis":undefined;
+    return true;
+  }
   const coordinate=exactLineCoordinateV2(t,s.units,s.points[0]);
   if(!kv&&"point" in coordinate&&!s.selecting){appendPoint(s,coordinate.point);return true;}
   const key=kv?.[1].toLowerCase()??s.field??low,val=kv?.[2]??(s.field?t:"");
@@ -246,7 +286,7 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     const current=()=>live(s)&&p.session()===mode;
     const heightStage=!s.selecting&&(s.name==="SubDBox"||s.name==="SubDCylinder")&&s.points.length===2;
     const mode:InteractiveSessionState={commandName:s.name,stepIndex:s.points.length+s.selected.length,prompt:prompt(s),options:{...options(s),...(s.selecting?{__selecting:"Yes"}:{})},pickedPoints:[...s.points],selectedTargetIds:s.selected.map(h=>h.id),canFinishWithEnter:ready(s)||s.selecting,
-      pickConstraint:heightStage?{kind:"surface-distance",basePoint:s.points[1],axis:vec(s.frame.normal)}:{kind:"cplane"},
+      pickConstraint:heightStage?{kind:"surface-distance",basePoint:cylinderRim(s),axis:s.cylinderAxis?.direction??vec(s.frame.normal)}:{kind:"cplane"},
       ...(s.selecting?s.name==="ExtractSrf"?{exactComponentPostSelect:current}:{exactTransformPostSelect:current}:{}),
       exactDocumentCancel:()=>{if(current())stop(false);},
       exactCurveConstruction:{point(pt,source){
@@ -271,7 +311,7 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
       if(s.name==="SubDBox"&&s.width!==undefined&&s.depth!==undefined)
         appendPoint(s,plus(s.points[0],plus(mul(vec(s.frame.x_axis),s.width),mul(vec(s.frame.y_axis),s.depth))));
       if(s.name==="SubDCylinder"&&s.radius!==undefined)
-        appendPoint(s,plus(s.points[0],mul(vec(s.frame.x_axis),s.radius)));
+        appendPoint(s,plus(s.points[0],mul(vec(cylinderFrame(s).x_axis),s.radius)));
     }
     if(ready(s))s.hover=undefined;
     sync(s);schedule(s,s.hover);
