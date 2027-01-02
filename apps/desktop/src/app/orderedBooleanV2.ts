@@ -51,10 +51,14 @@ export function createOrderedBooleanV2(p:M2ToolPorts):M2Tool {
   function pickGroup(hits:EditHit[],mode:M2PickMode){
     const s=d;if(!s)return false;
     if(!live(s)){cancel(false);p.report("info",s.name+": selection changed; choose the solids again.");return true;}
-    if(!hits.every(valid)){p.report("info",s.name+": select whole editable exact solids.");return true;}
+    // A command marquee can cross reference curves and points, but they are not operands.
+    const bodies=hits.filter(hit=>hit.kind==="body");
+    if((hits.length>0&&!bodies.length)||!bodies.every(valid)){
+      p.report("info",s.name+": select whole editable exact solids.");return true;
+    }
     const old=s[s.step],next=new Map((mode==="replace"?[]:old).map(h=>[h.id,h]));
     const frozen=new Set(s.step==="second"?s.first.map(h=>h.id):[]);
-    for(const h of hits){
+    for(const h of bodies){
       if(frozen.has(h.id))continue;
       if(mode==="remove"||(mode==="toggle"&&next.has(h.id)))next.delete(h.id);
       else if(!next.has(h.id))next.set(h.id,h);
