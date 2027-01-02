@@ -107,7 +107,21 @@ with serve(dist) as url,sync_playwright() as pw:
             assert len(moved["views"])==len(new["views"])
             t.issue("Line")
             landed=snap(t,[-2,-5,0],(4,3));print("post-Move End",landed,flush=True)
-            assert landed and close(landed["point"],[-2,-5,0]) and landed["color"]==0xffd84d
+            assert landed and landed["color"]==0xffd84d,landed
+            if mixed:
+                moved_targets={r["id"] for r in ma["request"]["command"]["targets"]}
+                native=[]
+                for row in moved["views"]:
+                    if row["entityId"] not in moved_targets:continue
+                    d=row["display"];pose=d["placement"]
+                    def world(p):return [pose["origin"][k]+sum(p[i]*pose[a][k] for i,a in enumerate(["x_axis","y_axis","normal"])) for k in "xyz"]
+                    if d["kind"]=="body":
+                        native.extend(world(v["position"]) for v in d.get("topologyVertices",[]))
+                        native.extend(world(e["midpoint"]) for e in d.get("topologyEdgeSnaps",[]))
+                    elif d["kind"]=="curve":
+                        native.extend(world(p) for p in (d["positions"][0],d["positions"][-1]))
+                assert any(close(landed["point"],v) for v in native),(landed,native)
+            else:assert close(landed["point"],[-2,-5,0]),landed
             t.p.keyboard.press("Escape");no_write(t,move+2,rev+4)
             records.append({"move":ma,"moved":moved,"snappedCommittedMove":landed})
         assert not t.errors,t.errors
