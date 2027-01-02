@@ -1,3 +1,4 @@
+import { GH_REPEAT_DATA_GUID, GH_SHORTEST_LIST_GUID, inspectStockListArchive, stockListPin, type StockListArchive } from "./ghStockListArchive";
 import { GH_STOCK_BOOLEAN_GUID, STOCK_BOOLEAN_RELAY, inspectStockBoolean, readBooleanToggleArchive, stockBooleanWireState } from "./ghStockBooleanArchive";
 import { GH_DISPATCH_GUID, inspectStockDispatch, stockDispatchPin, stockDispatchMask, stockDispatchPlainPort, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
 import { GH_CONSTRUCT_PLANE_GUID, inspectStockConstructPlane, constructPlanePin, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
@@ -3252,6 +3253,7 @@ function buildGraphFromRoot(
     rows.push(w);
     explicitNumericWires.set(obj, rows);
   }
+  const stockLists = new Map<string, StockListArchive>();
   const dispatches = new Map<string,{archive:NonNullable<ReturnType<typeof inspectStockDispatch>>;expected:Map<string,number>}>();
   const constructPlanes = new Map<string,{expected:Map<string,number>; missing:ReadonlySet<string>}>();
   const areaArchives = new Map<string,{expected:number; missing:boolean}>();
@@ -3706,7 +3708,10 @@ function buildGraphFromRoot(
     const dispatch = component === GH_DISPATCH_GUID ? inspectStockDispatch(obj.element) : undefined;
     const constructPlane = component === GH_CONSTRUCT_PLANE_GUID ? inspectStockConstructPlane(obj.element) : undefined;
     const area = component === GH_AREA_GUID ? inspectStockArea(obj.element) : undefined;
-    const refusal = component === GH_DISPATCH_GUID ? "Dispatch preserves the authored list, Boolean pattern and both outputs"
+    const stockList = component === GH_SHORTEST_LIST_GUID || component === GH_REPEAT_DATA_GUID
+      ? inspectStockListArchive(obj.element) : undefined;
+    const refusal = stockList ? "The authored list component is preserved without native evaluation"
+      : component === GH_DISPATCH_GUID ? "Dispatch preserves the authored list, Boolean pattern and both outputs"
       : component === GH_CONSTRUCT_PLANE_GUID ? "Construct Plane retains the authored Point and both axes without substituting a normal-only plane"
       : component === GH_AREA_GUID ? "Stock Area geometry and centroid are preserved without substituting XY section properties"
       : stockPoint && !pointValue
@@ -3773,6 +3778,10 @@ function buildGraphFromRoot(
       const authored = readBooleanToggleArchive(raw)?.value;
       if (authored !== undefined) params.value = bv(authored);
       params.gh_stock_boolean_toggle_original = raw;
+    }
+    if (stockList) {
+      stockLists.set(nodeId, stockList);
+      params.gh_stock_list_original = sv(JSON.stringify(obj.element));
     }
     if (dispatch) {
       const inputs=pinListsFor(obj).inputs, rows=incoming.get(obj)??[];
@@ -4222,6 +4231,7 @@ function buildGraphFromRoot(
       lists.inputs.forEach((p, i) => {
         const stockSlot = archiveExpression && stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"in");
         const pinId = stockSlot ? stockSlot==="formula"?"expression":stockSlot
+          : stockList ? stockListPin(stockList,"in",ghIndexedParam(p)??i) ?? `in_${i}`
           : dispatch ? stockDispatchPin(ghIndexedParam(p)??i,"in")
           : constructPlane ? constructPlanePin(ghIndexedParam(p)??i,"in")
           : area ? stockAreaPin(ghIndexedParam(p)??i,"in")
@@ -4246,6 +4256,7 @@ function buildGraphFromRoot(
       }
       if (component !== GH_STOCK_BOOLEAN_GUID) lists.outputs.forEach((p, i) => {
         const pinId = archiveExpression ? stockExpressionPin(archiveExpression.flavor,ghIndexedParam(p)??i,"out")
+          : stockList ? stockListPin(stockList,"out",ghIndexedParam(p)??i) ?? `out_${i}`
           : dispatch ? stockDispatchPin(ghIndexedParam(p)??i,"out")
           : constructPlane ? constructPlanePin(ghIndexedParam(p)??i,"out")
           : area ? stockAreaPin(ghIndexedParam(p)??i,"out")
@@ -4291,6 +4302,11 @@ function buildGraphFromRoot(
     const sourceExpression = expressionArchives.get(sourceNodeId)?.source;
     if(sourceExpression && kind!==SCALAR_EXPRESSION)
       return stockExpressionPin(sourceExpression.flavor,sourceParam?ghIndexedParam(sourceParam)??lists?.outputs.indexOf(sourceParam)??0:sourceIndex??0,"out");
+    const sourceList = stockLists.get(sourceNodeId);
+    if (sourceList) {
+      const ordinal = sourceParam ? lists?.outputs.indexOf(sourceParam) ?? -1 : sourceIndex ?? 0;
+      return ordinal < 0 ? undefined : stockListPin(sourceList, "out", sourceParam ? ghIndexedParam(sourceParam) ?? ordinal : ordinal);
+    }
     if (dispatches.has(sourceNodeId))
       return stockDispatchPin(sourceParam ? ghIndexedParam(sourceParam) ?? lists?.outputs.indexOf(sourceParam) ?? 0 : sourceIndex ?? 0,"out");
     if (constructPlanes.has(sourceNodeId))
@@ -4385,6 +4401,11 @@ function buildGraphFromRoot(
     if(targetExpression && kind!==SCALAR_EXPRESSION){
       const slot=stockExpressionPin(targetExpression.flavor,targetParam?ghIndexedParam(targetParam)??lists?.inputs.indexOf(targetParam)??0:targetIndex??0,"in");
       return slot==="formula"?"expression":slot;
+    }
+    const targetList = stockLists.get(targetNodeId);
+    if (targetList) {
+      const ordinal = targetParam ? lists?.inputs.indexOf(targetParam) ?? -1 : targetIndex ?? 0;
+      return ordinal < 0 ? undefined : stockListPin(targetList, "in", targetParam ? ghIndexedParam(targetParam) ?? ordinal : ordinal);
     }
     if (dispatches.has(targetNodeId))
       return stockDispatchPin(targetParam ? ghIndexedParam(targetParam) ?? lists?.inputs.indexOf(targetParam) ?? 0 : targetIndex ?? 0,"in");
