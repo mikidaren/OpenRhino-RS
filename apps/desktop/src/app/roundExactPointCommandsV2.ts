@@ -166,9 +166,11 @@ export function startRoundSolidV2(name:RoundSolidNameV2,raw:string,ctx:ExactPoin
     }
 
     const [a,b]=points;
-    const rad=(p:Pt)=>isSphere||diam
-      ?Math.hypot(...sub(p,a!))/(diam?2:1)
-      :Math.hypot(dotPt(sub(p,a!),activePlane.xAxis),dotPt(sub(p,a!),activePlane.yAxis));
+    const rad=(p:Pt)=>{
+      const d=sub(p,a!);
+      const span=isSphere?normLen(d):Math.hypot(dotPt(d,activePlane.xAxis),dotPt(d,activePlane.yAxis));
+      return span/(diam?2:1);
+    };
     const heightNormal=(p:Pt)=>dotPt(sub(p,a!),n);
 
     const prompt=!a

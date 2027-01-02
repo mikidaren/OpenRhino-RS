@@ -28,6 +28,17 @@ describe("exact round solids use the captured construction plane",()=>{
         height:expect.closeTo(3),radius:expect.closeTo(2),placement:{origin:xyz(p),normal:xyz(n.map(v=>v===0?0:-v) as CPlanePt)}}});
     });
   }
+  for(const name of ["Cylinder","Cone"]){
+    it.each(["picked","world coordinate"])(name+" projects an elevated %s diameter onto the base",input=>{
+      const center:CPlanePt=[0,0,0], elevated:CPlanePt=[4,0,3], top:CPlanePt=[0,0,3];
+      let d=draft(start(name,WORLD_TOP_CPLANE).step({kind:"point",point:center}));
+      d=draft(d.step({kind:"text",text:"Diameter=Yes"}));
+      expect(d.preview?.(elevated)?.guideLines[0]?.from).toEqual([2,0,0]);
+      d=draft(d.step(input==="picked"?{kind:"point",point:elevated}:{kind:"text",text:"w4,0,3"}));
+      expect(d.previewCommand?.(top)).toMatchObject({radius:2,height:3});
+      expect(d.step({kind:"point",point:top})).toMatchObject({command:{radius:2,height:3}});
+    });
+  }
   it("uses model units for radius and a signed typed height without a prior mouse move",()=>{
     let d=start("Cylinder",tilted);
     d=draft(d.step({kind:"point",point:tilted.origin}));
