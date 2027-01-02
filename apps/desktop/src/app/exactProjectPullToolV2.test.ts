@@ -78,6 +78,39 @@ describe("native Project and Pull",()=>{
     expect(f.execute).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledWith(lease,command);
   });
 
+  it("returns to the remaining face's CPlane when a target in another pane is deselected",async()=>{
+    const f=setup([source("a")]);
+    f.tool.start("Project","","m",top,undefined,creation,pane=>pane==="front"?front:top);
+    const wall={...surface("box","wall"),projectionPane:"front" as const};
+    const roof={...surface("box","roof"),projectionPane:"top" as const};
+    f.tool.pick(wall);await settle();
+    const wallDirection=v(-0,1,-0);
+    expect(f.prepare.mock.lastCall?.[1]).toMatchObject({target:{face:"wall"},direction:wallDirection});
+    f.tool.pickGroup?.([roof],"add");await settle();
+    expect(f.prepare.mock.calls.slice(-2).map(row=>row[1])).toEqual([
+      expect.objectContaining({target:{body:"box",face:"wall"},direction:v(-0,-0,-1)}),
+      expect.objectContaining({target:{body:"box",face:"roof"},direction:v(-0,-0,-1)})]);
+    const superseded=f.frame();
+    f.tool.pickGroup?.([roof],"remove");
+    const done=f.tool.finish();await settle();superseded?.rendered?.();
+    expect(f.prepare.mock.lastCall?.[1]).toMatchObject({target:{face:"wall"},direction:wallDirection});
+    expect(f.execute).not.toHaveBeenCalled();
+    f.frame()?.rendered?.();await done;
+    expect(f.execute).toHaveBeenCalledOnce();
+  });
+
+  it("returns from an explicit direction to the picked face's CPlane without another pick",async()=>{
+    const f=setup([source("a")]);
+    f.tool.start("Project","Direction=1,2,-3","m",top,undefined,creation,pane=>pane==="front"?front:top);
+    f.tool.pick({...surface("box","wall"),projectionPane:"front"});await settle();
+    expect(f.prepare.mock.lastCall?.[1]).toMatchObject({target:{face:"wall"},direction:v(1,2,-3)});
+    expect(f.tool.text("Direction=CPlane")).toBe(true);await settle();
+    expect(f.prepare.mock.lastCall?.[1]).toMatchObject({target:{face:"wall"},direction:v(-0,1,-0)});
+    expect(f.frame()?.curves.length).toBe(2);
+    const done=f.tool.finish();await settle();f.frame()?.rendered?.();await done;
+    expect(f.execute).toHaveBeenCalledOnce();
+  });
+
   it("keeps a synthetic whole multi-face selection as a pending target, then pulls on the actual picked face without a direction",async()=>{
     const f=setup([source("curve"),surface("multi")]);
     f.tool.start("Pull","","m",top,undefined,creation);
