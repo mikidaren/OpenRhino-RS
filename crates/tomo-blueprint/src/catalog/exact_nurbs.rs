@@ -226,7 +226,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "NURBS Sweep2",
             Solid,
             true,
-            "Pure node sweeping profile curves between two rails (NurbsSurface::sweep2), tessellated at u_samples x v_samples. thickness > 0 also builds an exact offset shell B-Rep.",
+            "Sweep a cross-section between two native rails. Zero thickness uses the open surface route; signed thickness closes a planar strip between native line or circular arc rails, preserving the curved boundaries and any variable width.",
             vec![
                 input("rail1", Curve, empty_curve()),
                 input("rail2", Curve, empty_curve()),

@@ -5,6 +5,8 @@
 mod curved_wall;
 #[path = "brep_v2_native_beams.rs"]
 mod native_beams;
+#[path = "brep_v2_sweep2_strip.rs"]
+mod sweep2_strip;
 #[path = "brep_v2_diagrid.rs"]
 mod diagrid;
 #[path = "brep_v2_annulus.rs"]
@@ -978,11 +980,11 @@ impl<'g> Resolution<'g> {
                 }
             }
             "nurbs.sweep2" => {
-                if number(&self.input(n, "thickness", PinType::Float)?) != Some(0.) {
-                    return Err(bad(
-                        &n.id,
-                        "a thickened sweep cannot be replaced with an open face",
-                    ));
+                let thickness = self.finite_scalar(n, "thickness")?;
+                if thickness != 0. {
+                    let body = sweep2_strip::thickened(self, n, id, thickness)?;
+                    validate::validate(&body, T)?;
+                    return Ok(body);
                 }
                 let (a, b) = (
                     self.required_curve(n, "rail1")?,
