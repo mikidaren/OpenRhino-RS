@@ -2,6 +2,7 @@ import {afterEach,expect,it,vi} from "vitest";
 import * as THREE from "three";
 import {DEFAULT_AIDS} from "../app/constants";
 import {DEFAULT_RHINO_OPTIONS} from "../rhino/arch";
+import {startInteractiveSession} from "../rhino/interactive";
 import {QUALITY_PRESETS} from "./graphicsQuality";
 import {createViewportSceneResources} from "./viewportSceneResources";
 import {createQuadFrameGate} from "./quadFrameGate";
@@ -24,14 +25,14 @@ const ref=<T>(current:T)=>({current});
 afterEach(()=>vi.unstubAllGlobals());
 function fixture(layout:"single"|"4view"){
   const windowTarget=new EventTarget(),documentTarget=Object.assign(new EventTarget(),{visibilityState:"visible"});
-  const scheduled=vi.fn(()=>17),cancelled=vi.fn();
+  const scheduled=vi.fn((_callback:FrameRequestCallback)=>17),cancelled=vi.fn();
   vi.stubGlobal("window",windowTarget);vi.stubGlobal("document",documentTarget);
   vi.stubGlobal("requestAnimationFrame",scheduled);vi.stubGlobal("cancelAnimationFrame",cancelled);
   const resources=createViewportSceneResources(),scene=new THREE.Scene();resources.sceneRef.current=scene;
   const grid=buildCPlaneGrid(undefined,false,WORLD_TOP_CPLANE);scene.add(grid);
   const perspective=new THREE.PerspectiveCamera(48,1,0.1,100);perspective.position.set(6,-9,7);perspective.lookAt(0,0,0);
   const cameras=new Map(FOUR_PRESETS.map(preset=>[preset,preset==="perspective"?perspective:new THREE.OrthographicCamera(-4,4,4,-4)]));
-  const controls=vi.fn(),panes=new Map([...cameras].map(([preset,camera])=>[preset,{preset,camera,controls:{update:controls},target:new THREE.Vector3(),viewHeight:8}]));
+  const controls=vi.fn(),panes=new Map([...cameras].map(([preset,camera])=>[preset,{preset,camera,controls:{update:controls,target:new THREE.Vector3()},target:new THREE.Vector3(),viewHeight:8}]));
   const renderer={clippingPlanes:[],shadowMap:{enabled:false},setScissorTest:vi.fn(),setViewport:vi.fn(),setScissor:vi.fn(),render:vi.fn(),getPixelRatio:()=>1,domElement:Object.assign(new EventTarget(),{width:800,height:600})};
   const model={renderViews:(views:readonly unknown[],draw:(view:unknown)=>void)=>views.forEach(draw)};
   const pointerOwner=new PointerOwner(),finishGripDrag=vi.fn(),setMarquee=vi.fn(),updateControlsEnabled=vi.fn();
@@ -199,4 +200,74 @@ it("batches real native curve draw buffers during shaded camera orbit, without c
   f.pointerOwner.begin("orbiting",8);f.resources.orbitingRef.current=true;paint();expect(counts[0]).toBeLessThan(100);expect(display.group.children).toBe(roots);
   f.pointerOwner.cancel("canvas");f.resources.orbitingRef.current=false;paint();expect(counts[1]).toBe(512);
   display.dispose();
+});
+
+it.each([["single",false],["4view",false],["single",true],["4view",true]] as const)(
+  "keeps a settled native point session at rest but paints real input and native previews (%s, primitive=%s)",async (layout,primitive)=>{
+  const f=fixture(layout),paneCount=layout==="4view"?4:1;
+  f.sessionRef.current=primitive
+    ? startInteractiveSession("Box",{},[],undefined,undefined,undefined,false,()=>true)
+    : {
+    commandName:"Box",stepIndex:0,prompt:"First corner of base:",options:{},pickedPoints:[],
+    pickConstraint:{kind:"cplane"},canFinishWithEnter:false,selectedTargetIds:[],sourceCurve:null,
+    exactDocumentPoint:()=>{},
+  };
+  const unlisten=f.ports.quadFrames.listen(f.renderer.domElement);
+  const running=startViewportFrames(f.frame,f.ports);
+  const tick=()=>f.scheduled.mock.lastCall![0](performance.now());
+  try{
+    tick();tick();tick();
+    const resting=f.renderer.render.mock.calls.length;
+    tick();tick();tick();tick();
+    expect(f.renderer.render).toHaveBeenCalledTimes(resting);
+    f.renderer.domElement.dispatchEvent(new Event("pointermove"));
+    tick();
+    expect(f.renderer.render).toHaveBeenCalledTimes(resting+paneCount);
+    const acknowledged=vi.fn();
+    f.ports.quadFrames.afterNextDrawOpportunity(acknowledged);
+    tick();
+    expect(f.renderer.render).toHaveBeenCalledTimes(resting+2*paneCount);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(acknowledged).toHaveBeenCalledOnce();
+    Object.assign(f.ports.turntableRef,{current:true});
+    tick();tick();
+    expect(f.renderer.render).toHaveBeenCalledTimes(resting+4*paneCount);
+  }finally{
+    running.stop();running.removeFocusListeners();unlisten();
+  }
+});
+
+
+it("keeps the animated sky visible but allows pointer input to wake the full frame between idle sky draws",()=>{
+  const f=fixture("single"),sky=new THREE.Mesh();
+  sky.name="TomoVolumetricCloudDome";f.scene.add(sky);
+  const update=vi.fn();Object.assign(f.resources.cloudDomeRef,{current:{mesh:sky,update}});
+  let now=0;const timer=vi.spyOn(performance,"now").mockImplementation(()=>now);
+  const unlisten=f.ports.quadFrames.listen(f.renderer.domElement);
+  const running=startViewportFrames(f.frame,f.ports);
+  const tick=(at:number)=>{now=at;f.scheduled.mock.lastCall![0](at);};
+  try{
+    tick(8);tick(16);tick(24);
+    const resting=f.renderer.render.mock.calls.length;
+    tick(32);tick(48);tick(60);
+    expect(f.renderer.render).toHaveBeenCalledTimes(resting);
+    expect(sky.visible).toBe(true);
+    tick(100);
+    expect(f.renderer.render).toHaveBeenCalledTimes(resting+1);
+    expect(update.mock.lastCall?.[0].elapsedSec).toBeCloseTo(.1 * QUALITY_PRESETS.high.cloudSpeed);
+    f.renderer.domElement.dispatchEvent(new Event("pointermove"));
+    tick(106);
+    expect(f.renderer.render).toHaveBeenCalledTimes(resting+2);
+    tick(140); // Leave room for the existing one-off settled LOD restitution.
+    const settled=f.renderer.render.mock.calls.length;
+    expect(settled).toBeLessThanOrEqual(resting+3);
+    tick(150);tick(165);
+    expect(f.renderer.render).toHaveBeenCalledTimes(settled);
+    tick(220);
+    expect(f.renderer.render).toHaveBeenCalledTimes(settled+1);
+    expect(update.mock.lastCall?.[0].elapsedSec).toBeCloseTo(.22 * QUALITY_PRESETS.high.cloudSpeed);
+  }finally{
+    running.stop();running.removeFocusListeners();unlisten();timer.mockRestore();
+  }
 });
