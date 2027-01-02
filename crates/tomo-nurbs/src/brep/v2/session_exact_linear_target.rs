@@ -88,7 +88,8 @@ struct Station(u128, u128, i32);
 
 enum Contact {
     None,
-    Point(f64, Option<Station>),
+    // Source station, exact station identity, strict interior of the cutter.
+    Point(f64, Option<Station>, bool),
     Overlap([f64; 2]),
 }
 
@@ -203,7 +204,7 @@ fn contact([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> Result<Contact> {
         let y = (xyz(d)[i]-xyz(a)[i])/delta[i];
         let (lo, hi) = (x.min(y).max(0.), x.max(y).min(1.));
         return Ok(if lo < hi { Contact::Overlap([lo, hi]) }
-            else if lo == hi { Contact::Point(lo,None) } else { Contact::None });
+            else if lo == hi { Contact::Point(lo,None,false) } else { Contact::None });
     }
     // The dominant component gives an affine intersection parameter near
     // parallelism without taking a difference of rounded unit directions.
@@ -260,7 +261,52 @@ fn contact([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> Result<Contact> {
     // Endpoints already have a literal path address. An interior exact
     // station is additional identity, not a tolerance weld or a new gate.
     let exact = if 0. < t && t < 1. { exact_station(a,b,c,d).ok().flatten() } else { None };
-    Ok(Contact::Point(t,exact))
+    Ok(Contact::Point(t,exact,0.<s && s<1.))
+}
+
+fn spatial_line_bounds(start:Vec3,end:Vec3,cutters:&[&Curve3D],split:bool) -> Result<Vec<f64>> {
+    let mut cuts = Vec::new();
+    for cutter in cutters {
+        let Curve3D::Line { start: a, end: b } = **cutter else {
+            return Err(unsupported(if split {"spatial straight-line Split needs straight line cutters"}
+                else {"spatial straight-line Trim needs straight line cutters"}));
+        };
+        match contact([start,end],[a,b])? {
+            Contact::Point(t,station,cutter_interior) if 0.<t && t<1. => {
+                if split && !cutter_interior {return Err(invalid("cutter endpoint contact"));}
+                cuts.push((t,station));
+            }
+            Contact::Point(..) if split=>return Err(invalid("target endpoint contact")),
+            Contact::Overlap(..) if split=>return Err(invalid("collinear cutter support")),
+            _=>(),
+        }
+    }
+    cuts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.is_none().cmp(&b.1.is_none())));
+    let mut exact = BTreeSet::new();
+    cuts.retain(|(_, s)| s.is_none_or(|s| exact.insert(s)));
+    cuts.dedup_by(|a, b| a.0 == b.0 && !a.1.zip(b.1).is_some_and(|(x, y)| x != y));
+    if cuts.is_empty() {
+        return Err(invalid(if split {"no interior intersection with a finite Split cutter"}
+            else {"no interior intersection with a finite Trim cutter"}));
+    }
+    Ok(std::iter::once(0.).chain(cuts.into_iter().map(|(t, _)| t))
+        .chain(std::iter::once(1.)).collect())
+}
+
+pub(super) fn split_spatial_line(source:&Curve3D,cutters:&[&Curve3D]) -> Result<Vec<Curve3D>> {
+    let Curve3D::Line {start,end}=*source else {
+        return Err(unsupported("expected a native straight Split target"));
+    };
+    let bounds=spatial_line_bounds(start,end,cutters,true)?;
+    let nodes=bounds.into_iter().map(|t| {
+        if t==0. {start} else if t==1. {end} else {at(start,end,t)}
+    }).collect::<Vec<_>>();
+    nodes.windows(2).map(|p| {
+        if p[0]==p[1] {return Err(unsupported("distinct Split stations cannot be represented at model precision"));}
+        let out=Curve3D::Line {start:p[0],end:p[1]};
+        checked_import_curve(&out)?;
+        Ok(out)
+    }).collect()
 }
 
 /// Intersect finite native lines in world space. The viewport chart only
@@ -273,26 +319,7 @@ pub(in crate::brep::v2::session) fn trim_spatial_line(
         return Err(unsupported("expected a native straight Trim target"));
     };
     let chart = rigid_plane(frame)?;
-    let mut cuts = Vec::new();
-    for cutter in cutters {
-        let Curve3D::Line { start: a, end: b } = **cutter else {
-            return Err(unsupported("spatial straight-line Trim needs straight line cutters"));
-        };
-        if let Contact::Point(t, station) = contact([start, end], [a, b])? {
-            if 0. < t && t < 1. {
-                cuts.push((t, station));
-            }
-        }
-    }
-    cuts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.is_none().cmp(&b.1.is_none())));
-    let mut exact = BTreeSet::new();
-    cuts.retain(|(_, s)| s.is_none_or(|s| exact.insert(s)));
-    cuts.dedup_by(|a, b| a.0 == b.0 && !a.1.zip(b.1).is_some_and(|(x, y)| x != y));
-    if cuts.is_empty() {
-        return Err(invalid("no interior intersection with a finite Trim cutter"));
-    }
-    let bounds: Vec<_> = std::iter::once(0.).chain(cuts.into_iter().map(|(t, _)| t))
-        .chain(std::iter::once(1.)).collect();
+    let bounds=spatial_line_bounds(start,end,cutters,false)?;
     let project = |q| -> Result<Vec3> {
         let q = chart.local_point(q).map_err(BrepV2Error::from)?;
         Ok(Vec3::new(q.x, q.y, 0.))
@@ -365,7 +392,7 @@ fn split_closed_linear_runs(
             for &knife in boundary {
                 match contact(span, knife)? {
                     Contact::None => {}
-                    Contact::Point(t,exact) => local.push(address(vertices, edge, t, exact)),
+                    Contact::Point(t,exact,_) => local.push(address(vertices, edge, t, exact)),
                     Contact::Overlap(limits) => overlaps.push((edge, limits)),
                 }
             }

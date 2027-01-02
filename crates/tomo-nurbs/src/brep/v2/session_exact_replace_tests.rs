@@ -866,3 +866,97 @@ fn exact_replace_join_unordered_six_real_box_panels_certifies_closed_solid_and_r
     cold.execute(Cmd::Undo {}).unwrap();
     assert_eq!(cold.entities().count(), 7);
 }
+
+#[test]
+fn split_native_spatial_line_uses_finite_contacts_in_top_front_and_right() {
+    use crate::brep::v2::command::KernelOutputV2;
+    let views=[
+        KernelLocalPlaneV2 {origin:v(0.,0.,2.),..chart()},
+        KernelLocalPlaneV2 {origin:Vec3::zero(),x_axis:Vec3::unit_x(),y_axis:Vec3::unit_z(),normal:-Vec3::unit_y()},
+        KernelLocalPlaneV2 {origin:Vec3::zero(),x_axis:Vec3::unit_y(),y_axis:Vec3::unit_z(),normal:Vec3::unit_x()},
+    ];
+    for (view,frame) in views.into_iter().enumerate() {
+        for reverse in [false,true] {
+            let at=|x|v(x,5.,2.);
+            let expected=if reverse {[8.,6.,2.,0.]} else {[0.,2.,6.,8.]};
+            let mut s=KernelSessionV2::new("native-spatial-line-split").unwrap();
+            line(&mut s,"source",at(expected[0]),at(expected[3]));
+            line(&mut s,"low",v(2.,4.,2.),v(2.,7.,2.));
+            line(&mut s,"same-station",v(1.,4.,2.),v(3.,6.,2.));
+            line(&mut s,"high",v(6.,4.,2.),v(6.,7.,2.));
+            line(&mut s,"skew",v(4.,4.,3.),v(4.,7.,3.));
+            line(&mut s,"past-cutter",v(4.,6.,2.),v(4.,7.,2.));
+            line(&mut s,"cutter-end",at(4.),v(4.,7.,2.));
+            line(&mut s,"target-end",v(0.,4.,2.),v(0.,7.,2.));
+            line(&mut s,"overlap",at(3.),at(5.));
+            doc(&mut s,DocumentEditV2::Initialize(DocumentLayerV2 {
+                id:uid(1),name:"Spatial rails".into(),parent:None,material:None,color:[0;4],
+                plot_color:[0;4],plot_weight_mm:0.,visible:true,locked:false,expanded:true,
+            }));
+            let names=["source","low","same-station","high","skew","past-cutter",
+                "cutter-end","target-end","overlap"];
+            doc(&mut s,DocumentEditV2::Attach(names.iter().enumerate().map(|(i,name)|DocumentObjectV2 {
+                id:uid(i as u32+2),name:(*name).into(),layer:uid(1),owner:DocumentOwnerV2::Model,
+                mode:DocumentObjectModeV2::Normal,material:None,material_source:DocumentMaterialSourceV2::Layer,
+                geometry:DocumentGeometryV2::SessionEntity {id:id(name)},
+            }).collect()));
+            let graph=s.document_graph().unwrap().clone();
+            let before=s.export_checkpoint_json().unwrap();
+            let rev=s.revision();
+            let originals=names.map(|name|s.entity(&id(name)).unwrap().clone());
+            let command=|cutters:&[&str]|Cmd::ReplaceExact {
+                edit:ExactReplacementV2::SplitBatch {
+                    targets:vec![id("source")],cutters:cutters.iter().map(|name|id(name)).collect(),
+                    points:vec![],chart:frame,output_prefix:"section".into(),
+                },
+            };
+            let draft=|cutters:&[&str]|Cmd::Preview {
+                owner:"spatial-line-split".into(),base_revision:rev,edit:Box::new(command(cutters)),
+            };
+            for bad in [&["past-cutter","skew"][..],&["low","cutter-end"],&["low","target-end"],&["low","overlap"]] {
+                assert!(s.execute_at(rev,draft(bad)).is_err());
+                assert_eq!(s.export_checkpoint_json().unwrap(),before);
+            }
+            let mut knives=vec!["high","same-station","low","past-cutter"];
+            if view!=0 {knives.push("skew");}
+            let preview=|s:&mut KernelSessionV2| {
+                let KernelOutputV2::Preview {lease,change}=s.execute_at(rev,draft(&knives)).unwrap().output
+                else {panic!("native spatial line split preview");};
+                let ids=[id("section:0:0"),id("section:0:1"),id("section:0:2")];
+                assert_eq!(change.upserted,ids);
+                assert_eq!(change.removed,[id("source")]);
+                let staged=s.preview_document_graph(&lease).unwrap().unwrap();
+                for (i,section) in ids.iter().enumerate() {
+                    let Some(KernelEntityV2::Curve {curve:Curve3D::Line {start,end},..})=
+                        s.preview_entity(&lease,section).unwrap()
+                    else {panic!("retained native Line interval");};
+                    assert_eq!((*start,*end),(at(expected[i]),at(expected[i+1])));
+                    let row=staged.objects.iter().find(|row|matches!(&row.geometry,
+                        DocumentGeometryV2::SessionEntity {id} if id==section)).unwrap();
+                    assert_eq!(row.layer,uid(1));
+                    assert_eq!(row.owner,DocumentOwnerV2::Model);
+                }
+                for row in &graph.objects[1..] {assert!(staged.objects.contains(row));}
+                assert_eq!(s.export_checkpoint_json().unwrap(),before);
+                (lease,ids)
+            };
+            let (first,_)=preview(&mut s);
+            s.execute_at(rev,Cmd::CancelPreview {lease:first}).unwrap();
+            assert_eq!(s.export_checkpoint_json().unwrap(),before);
+            let (lease,ids)=preview(&mut s);
+            let products=ids.each_ref().map(|id|s.preview_entity(&lease,id).unwrap().unwrap().clone());
+            assert_eq!(s.execute_at(rev,Cmd::CommitPreview {lease}).unwrap().revision,rev+1);
+            let saved=s.export_checkpoint_json().unwrap();
+            let mut cold=KernelSessionV2::import_checkpoint_json("spatial-line-split-cold",&saved).unwrap();
+            assert!(ids.iter().zip(products.iter()).all(|(id,expected)|cold.entity(id)==Some(expected)));
+            assert!(cold.entity(&id("source")).is_none());
+            cold.execute_at(rev+1,Cmd::Undo {}).unwrap();
+            assert_eq!(cold.document_graph(),Some(&graph));
+            assert!(names.iter().zip(originals.iter()).all(|(name,expected)|cold.entity(&id(name))==Some(expected)));
+            assert!(ids.iter().all(|id|cold.entity(id).is_none()));
+            cold.execute_at(rev+2,Cmd::Redo {}).unwrap();
+            assert!(ids.iter().zip(products.iter()).all(|(id,expected)|cold.entity(id)==Some(expected)));
+            assert!(names[1..].iter().zip(originals[1..].iter()).all(|(name,expected)|cold.entity(&id(name))==Some(expected)));
+        }
+    }
+}
