@@ -77,7 +77,7 @@ impl Diagrid {
             Items::PlanarPanes(panes)=>panes.get(item).ok_or_else(||bad(&self.node,"missing planar facade pane"))?.body(id),
             Items::PlanarFrames(rails)=>{
                 let rail=rails.get(item).ok_or_else(||bad(&self.node,"missing planar facade rail"))?;
-                native_beams::straight_member(&self.node,id,rail.start,rail.end,native_beams::StraightSection::Rectangle{width:self.width,depth:self.depth,up:rail.up})
+                rail.body(&self.node,id,self.width,self.depth)
             }
         }
     }

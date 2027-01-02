@@ -68,7 +68,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Panel Diagrid Brep",
             Solid,
             true,
-            "Native diagrid on bounded planar faces with polygonal openings, or a full revolved surface. The planar grid clips complete glass panes and frame rails to the actual outer and inner trims in the face chart, preserving world placement. Separate closed frame and open glass outputs.",
+            "Native diagrid on bounded planar faces with polygonal or analytic circular/arc openings, or a full revolved surface. The planar grid clips complete glass panes and frame rails to the actual outer and inner trims in the face chart, preserving world placement. Circular rim rails are exact annular-sector solids, never chords. Nonzero inset supports polygon or full-circle rims. Separate closed frame and open glass outputs.",
             vec![
                 input("brep", Brep, None),
                 input("u_divs", Int, i(10)),

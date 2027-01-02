@@ -54,6 +54,15 @@ impl LineArrangement {
         })
     }
 
+    /// Original source spans on all undirected split edges, including open
+    /// lines. Used when a mixed circular arrangement needs coincident linear
+    /// intervals consolidated before adding analytic arcs.
+    pub fn split_edges(&self) -> Vec<BoundaryEdge> {
+        self.edges.iter().step_by(2).map(|e|BoundaryEdge {
+            start:self.vertices[e.from],end:self.vertices[e.to],sources:e.sources.clone(),
+        }).collect()
+    }
+
     /// Select regions by parity of authored closed-boundary groups. Every
     /// crossing toggles the groups carried by its original spans, including
     /// coincident edges. No arbitrary interior sample or triangulation is

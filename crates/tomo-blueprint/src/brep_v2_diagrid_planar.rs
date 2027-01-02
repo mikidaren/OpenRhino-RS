@@ -6,6 +6,8 @@ use tomo_nurbs::brep::v2::{
     curve_2d::line_arrangement::{arrange_lines, LineRegion},
 };
 use std::collections::BTreeSet;
+#[path="brep_v2_diagrid_analytic.rs"]
+mod analytic;
 
 type Uv=[f64;2];
 type Rings=Vec<Vec<Uv>>;
@@ -14,10 +16,16 @@ const T:f64=1e-9;
 pub(super) struct Pane {
     frame:Plane,
     placement:RigidPlacement,
-    rings:Rings,
+    rings:Vec<Vec<ProfileSegment>>,
     reversed:bool,
 }
-pub(super) struct Rail { pub(super) start:Vec3,pub(super) end:Vec3,pub(super) up:Vec3 }
+pub(super) struct Rail { start:Vec3,end:Vec3,up:Vec3,arc:Option<ArcRail> }
+struct ArcRail {frame:Plane,placement:RigidPlacement,center:Uv,radius:f64,start:f64,sweep:f64}
+type RailKey=([u64;3],[u64;3],Option<[u64;3]>);
+fn key(p:Vec3)->[u64;3]{[p.x,p.y,p.z].map(|x|{let q=(x/T).round();if q==0.{0}else{q.to_bits()}})}
+fn rail_key(a:Vec3,b:Vec3,mid:Option<Vec3>)->RailKey{
+    let (a,b)=(key(a),key(b));(a.min(b),a.max(b),mid.map(key))
+}
 pub(super) struct Layout { pub(super) panes:Vec<Pane>,pub(super) rails:Vec<Rail> }
 
 fn loops(body:&BrepBodyV2,face:&Face)->Result<Rings>{
@@ -99,28 +107,57 @@ fn inset_regions(rings:&Rings,d:f64)->Result<Vec<Rings>>{
 fn world(body:&BrepBodyV2,frame:Plane,p:Uv)->Result<Vec3>{
     Ok(body.placement.world_point(frame.point_at(p[0],p[1])).map_err(BrepV2Error::from)?)
 }
+fn reverse_segment(s:ProfileSegment)->ProfileSegment{
+    match s{ProfileSegment::Line{start,end}=>ProfileSegment::Line{start:end,end:start},ProfileSegment::Arc{center,radius,start_angle,sweep_angle}=>ProfileSegment::Arc{center,radius,start_angle:start_angle+sweep_angle,sweep_angle:-sweep_angle}}
+}
 impl Pane {
     pub(super) fn body(&self,id:BodyId)->Result<BrepBodyV2>{
-        let mut frame=self.frame;
-        let mut rings=self.rings.clone();
+        let mut frame=self.frame;let mut rings=self.rings.clone();
         if self.reversed {
             frame.y_axis=-frame.y_axis;frame.normal=-frame.normal;
-            for ring in &mut rings{for p in &mut *ring{p[1]=-p[1];}ring.reverse();}
+            for ring in &mut rings{
+                for s in &mut *ring{
+                    *s=match *s{
+                        ProfileSegment::Line{mut start,mut end}=>{start[1]=-start[1];end[1]=-end[1];ProfileSegment::Line{start,end}},
+                        ProfileSegment::Arc{mut center,radius,start_angle,sweep_angle}=>{center[1]=-center[1];ProfileSegment::Arc{center,radius,start_angle:-start_angle,sweep_angle:-sweep_angle}}
+                    };
+                }
+                ring.reverse();for s in &mut *ring{*s=reverse_segment(*s);}
+            }
         }
-        let segments=|ring:&[Uv]|edges(ring).map(|[start,end]|ProfileSegment::Line{start,end}).collect();
-        let profile=PlanarProfile{frame,outer:segments(&rings[0]),holes:rings[1..].iter().map(|r|segments(r)).collect()};
+        let profile=PlanarProfile{frame,outer:rings.remove(0),holes:rings};
         let mut body=sweep_extrude::create_planar_srf(id,&profile,T)?;
         body.placement=self.placement;validate::validate(&body,T)?;Ok(body)
+    }
+}
+impl Rail {
+    pub(super) fn body(&self,node:&str,id:BodyId,width:f64,depth:f64)->Result<BrepBodyV2>{
+        let Some(a)=&self.arc else{return native_beams::straight_member(node,id,self.start,self.end,native_beams::StraightSection::Rectangle{width,depth,up:self.up});};
+        let inner=a.radius-width/2.;let outer=a.radius+width/2.;
+        if inner<=T{return Err(bad(node,"curved facade rail width consumes its inner radius"));}
+        let (lo,hi)=if a.sweep>0.{(a.start,a.start+a.sweep)}else{(a.start+a.sweep,a.start)};
+        let point=|r:f64,t:f64|[a.center[0]+r*t.cos(),a.center[1]+r*t.sin()];
+        let mut frame=a.frame;frame.origin=frame.origin-frame.normal*(depth/2.);
+        let profile=PlanarProfile{frame,outer:vec![
+            ProfileSegment::Arc{center:a.center,radius:outer,start_angle:lo,sweep_angle:hi-lo},
+            ProfileSegment::Line{start:point(outer,hi),end:point(inner,hi)},
+            ProfileSegment::Arc{center:a.center,radius:inner,start_angle:hi,sweep_angle:lo-hi},
+            ProfileSegment::Line{start:point(inner,lo),end:point(outer,lo)},
+        ],holes:vec![]};
+        let mut body=sweep_extrude::create_extrude_profile(id,&profile,frame.normal*depth,T)?;
+        body.placement=a.placement;validate::validate(&body,T)?;Ok(body)
     }
 }
 pub(super) fn layout(bodies:&[BrepBodyV2],u:usize,v:usize,inset:f64)->Result<Layout>{
     let mut out=Layout{panes:vec![],rails:vec![]};
     let mut seen=BTreeSet::new();
-    let key=|p:Vec3|[p.x,p.y,p.z].map(|x|{let q=(x/T).round();if q==0.{0}else{q.to_bits()}});
     for body in bodies {
         validate::validate(body,T)?;
         for face in &body.faces{
             let Surface3D::Plane{frame}=face.surface else{return Err(bad(&body.id.0,"native planar diagrid requires actual planar faces; use the separate analytic revolution path for revolved surfaces"));};
+            let analytic=face.outer_loop.iter().chain(&face.inner_loops).filter_map(|id|body.loops.iter().find(|l|&l.id==id)).flat_map(|l|&l.coedges)
+                .filter_map(|id|body.coedges.iter().find(|c|&c.id==id)).any(|c|matches!(c.pcurve,PCurve2D::Arc{..}));
+            if analytic {analytic::append(body,face,frame,u,v,inset,&mut out,&mut seen)?;continue;}
             let mut rims=loops(body,face)?;
             if rims.is_empty(){return Err(bad(&body.id.0,"facade face requires an outer trim"));}
             // Normalize region traversal so each ring has material left.
@@ -136,15 +173,14 @@ pub(super) fn layout(bodies:&[BrepBodyV2],u:usize,v:usize,inset:f64)->Result<Lay
                     for region in clip_cell(cell,&rims,&rim_edges)?{
                         for [a,b] in region.iter().flat_map(|ring|edges(ring)){
                             let a=world(body,frame,a)?;let b=world(body,frame,b)?;
-                            let (ka,kb)=(key(a),key(b));
-                            if a.distance(b)>T && seen.insert((ka.min(kb),ka.max(kb))){
+                            if a.distance(b)>T && seen.insert(rail_key(a,b,None)){
                                 if out.rails.len()>=MAX_EXACT_BLUEPRINT_BODIES{return Err(bad(&body.id.0,"native facade frame count exceeds document capacity"));}
-                                out.rails.push(Rail{start:a,end:b,up});
+                                out.rails.push(Rail{start:a,end:b,up,arc:None});
                             }
                         }
                         for pane in inset_regions(&region,inset)?{
                             if out.panes.len()>=MAX_EXACT_BLUEPRINT_BODIES{return Err(bad(&body.id.0,"native facade glass count exceeds document capacity"));}
-                            out.panes.push(Pane{frame,placement:body.placement,rings:pane,reversed:face.orientation==Orientation::Reversed});
+                            out.panes.push(Pane{frame,placement:body.placement,rings:pane.iter().map(|ring|edges(ring).map(|[start,end]|ProfileSegment::Line{start,end}).collect()).collect(),reversed:face.orientation==Orientation::Reversed});
                         }
                     }
                 }

@@ -144,7 +144,7 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "solid.fillet_edges_exact": "对同一几何的选定原生边按半径倒圆，空选择保留输入。",
   "solid.chamfer_edges_exact": "对同一几何的选定原生边按两侧等距倒角，空选择保留输入。",
   "solid.shell_openings_exact": "按正向内缩厚度移除指定面并抽壳；无指定面时保留封闭空腔。",
-  "panel.diagrid_brep": "按真实平面面片的UV边界及孔洞裁剪斜交幕墙，输出独立闭体龙骨和开放玻璃面。完整旋转面沿用原生路径。",
+  "panel.diagrid_brep": "按真实平面面片的UV多边形及解析圆弧孔洞裁剪斜交幕墙，输出独立闭体龙骨和开放玻璃面。完整旋转面沿用原生路径。",
   "brep.extract_faces": "原位复制带真实修剪边界的开放面片，保留源实体。",
   "physics.clamp_length": "仅当长度越过上下界时施加弹性修正，可仅设上界或下界。",
   "physics.equalize_lengths": "使同组配对构件长度趋近当前均值，均值随其他目标变化。",
@@ -190,7 +190,7 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
   "solid.fillet_edges_exact": {zh:["连接原几何及同源边引用。","填入倒圆半径（米）。","检查输出，烘焙时才写入CAD。"],en:["Wire geometry and its own edge references.","Set radius in metres.","Inspect the output; bake separately."]},
   "solid.chamfer_edges_exact": {zh:["连接原几何及同源边引用。","填入两侧倒角距离（米）。","检查输出，烘焙时才写入CAD。"],en:["Wire geometry and its own edge references.","Set equal setbacks in metres.","Inspect the output; bake separately."]},
   "solid.shell_openings_exact": {zh:["连接原几何及同源面引用。","填入向内厚度（米）。","无选面时保留封闭空腔。"],en:["Wire geometry and its own face references.","Enter inward thickness in metres.","No selected face leaves a sealed cavity."]},
-  "panel.diagrid_brep": {zh:["连接带多边形边界或孔洞的原生平面面片，也可接完整旋转曲面。","设置U/V分格、龙骨宽深和玻璃内缩距离（米）；内缩为0时玻璃覆盖全部实际面域。","将 Frames Brep 和 Glass Brep 分别接预览或烘焙；不填补真实洞口。"],en:["Connect a native planar face with polygonal rims, or a full revolution.","Set U/V counts, frame width/depth and glass inset in metres; zero inset covers the actual face region.","Preview or Bake the native Frames Brep and Glass Brep separately; openings are preserved."]},
+  "panel.diagrid_brep": {zh:["连接带多边形或解析圆弧边界的原生平面面片，也可接完整旋转曲面。","设置U/V分格、龙骨宽深和玻璃内缩距离（米）；内缩为0时玻璃覆盖全部实际面域。","将 Frames Brep 和 Glass Brep 分别接预览或烘焙；不填补真实洞口。"],en:["Connect a native planar face with polygonal or analytic circular rims, or a full revolution.","Set U/V counts, frame width/depth and glass inset in metres; zero inset covers the actual face region; nonzero inset supports polygon and full-circle rims.","Preview or Bake the native Frames Brep and Glass Brep separately; openings are preserved."]},
   "brep.extract_faces": {zh:["连接待提取面引用。","预览开放面片，原实体不变。","烘焙几何输出发布独立面片。"],en:["Connect selected native faces.","Preview the open sheets; originals are unchanged.","Bake the geometry output for independent sheets."]},
 
   "curve.line": { zh: ["连接起点与终点。", "将曲线输出接到下游。"], en: ["Connect a start point and an end point.", "Use the curve output downstream."] },
