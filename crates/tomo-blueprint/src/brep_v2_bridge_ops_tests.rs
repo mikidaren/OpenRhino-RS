@@ -2,7 +2,7 @@ use super::*;
 use crate::Wire;
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelOutputV2, KernelStepSchemaV2},
-    measure::measure,
+    measure::{measure, volume_centroid},
     step_io::read_step,
 };
 fn node(id: &str, kind: &str, p: &[(&str, PinValue)]) -> NodeInstance {
@@ -548,7 +548,7 @@ fn beam_orientation_level_stack_creates_distinct_documents_in_one_revision() {
         .params
         .insert("end_width".into(), PinValue::Float(3.5));
     let tapered = evaluate_exact_node(&g, "beam", id("tapered")).unwrap();
-    assert!((measure(&tapered).unwrap().volume - 11.).abs() < 1e-9);
+    assert!((volume_centroid(&tapered, 1e-9).unwrap().volume - 11.).abs() < 1e-9);
 }
 
 #[test]
@@ -971,7 +971,7 @@ fn exact_tapered_beam_and_arc_rect_sweep_bake_true_closed_solids() {
         assert_eq!(body.shells[0].kind, ShellKind::Outer);
         assert!(body.coedges.iter().all(|u| body.coedges.iter().any(|v|
             u.twin.as_ref() == Some(&v.id) && v.twin.as_ref() == Some(&u.id))));
-        assert!((measure(body).unwrap().volume - expected[i]).abs() < 1e-9);
+        assert!((volume_centroid(body, 1e-9).unwrap().volume - expected[i]).abs() < 1e-9);
         assert_eq!(body.edges.iter().filter(|e| matches!(e.curve, Curve3D::Arc { .. })).count(), 4 * i);
     }
     let saved = doc.export_checkpoint_json().unwrap();
@@ -992,5 +992,5 @@ fn exact_tapered_beam_and_arc_rect_sweep_bake_true_closed_solids() {
     g.wires = vec![wire("arc", "curve", "tilt", "geometry"), wire("tilt", "geometry", "rim", "curve")];
     g.nodes[3].params.insert("up".into(), v(0., -0.5, 3.0_f64.sqrt() * 0.5));
     let tilted = evaluate_exact_node(&g, "rim", id("tilted-rim")).unwrap();
-    assert!((measure(&tilted).unwrap().volume - expected[1]).abs() < 1e-9);
+    assert!((volume_centroid(&tilted, 1e-9).unwrap().volume - expected[1]).abs() < 1e-9);
 }
