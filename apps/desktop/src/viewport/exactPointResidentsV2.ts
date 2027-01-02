@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import {sameNativeClipPlanesV2} from "./nativeClipVisibilityV2";
+import {ExactPointDrawBatchV2} from "./exactPointDrawBatchV2";
 import {EDIT_VEIL_EDGE_COLOR,EDIT_VEIL_EDGE_OPACITY} from "./editIsolationStyle";
 import type {KernelPointCacheV2,KernelReadLeaseV2,KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import type {PaneRect} from "./osnap";
@@ -24,9 +25,11 @@ export class ExactPointResidentsV2{
   private highlighted=new Set<Row>();
   private isolated?:ReadonlySet<string>;
   private pointResting=new Map<Row,{color:THREE.Color;opacity:number;transparent:boolean}>();
-  constructor(private readonly parent:THREE.Group,private readonly resting:THREE.Color,private readonly highlightColor:THREE.Color){}
+  private readonly drawBatch:ExactPointDrawBatchV2;
+  constructor(private readonly parent:THREE.Group,private readonly resting:THREE.Color,private readonly highlightColor:THREE.Color){this.drawBatch=new ExactPointDrawBatchV2(parent);}
+  render<T>(draw:()=>T):T{return this.clipped||this.isolated?draw():this.drawBatch.render(()=>this.rows.values(),draw);}
   sync(view:KernelReadProjectionV2|undefined,style:(id:string)=>Style|undefined){
-    this.frame=view;this.receipts=new WeakMap();this.highlight([]);this.setIsolation(undefined);
+    this.drawBatch.invalidate();this.frame=view;this.receipts=new WeakMap();this.highlight([]);this.setIsolation(undefined);
     const next=new Map<string,Row>();
     for(const cache of view?.pointCaches??[]){
       const id=cache.entityId,s=style(id),{x,y,z}=cache.point;
@@ -46,6 +49,7 @@ export class ExactPointResidentsV2{
     this.rows=next;
   }
   setIsolation(activeIds?:ReadonlySet<string>){
+    this.drawBatch.invalidate();
     for(const [row,saved] of this.pointResting){
       row.material.color.copy(saved.color);
       row.material.opacity=saved.opacity;
@@ -116,6 +120,7 @@ export class ExactPointResidentsV2{
     for(const row of next)if(!this.highlighted.has(row)){
       row.object.userData.resting=row.material.color.clone();row.material.color.copy(this.highlightColor);
     }
+    if(next.size!==this.highlighted.size||[...next].some(r=>!this.highlighted.has(r)))this.drawBatch.invalidate();
     this.highlighted=next;
     if(this.isolated)this.setIsolation(this.isolated);
   }
@@ -158,5 +163,5 @@ export class ExactPointResidentsV2{
     if(hits[1]&&Math.abs(hits[1].d-h.d)<1e-8)return {claimed:true as const};
     return {claimed:true as const,pick:this.receipt(h.id,view,lease)};
   }
-  dispose(){this.sync(undefined,()=>undefined);this.geometry.dispose();}
+  dispose(){this.sync(undefined,()=>undefined);this.drawBatch.dispose();this.geometry.dispose();}
 }

@@ -138,7 +138,8 @@ export class KernelReadDisplay {
       const protect=(surface:THREE.Mesh)=>surface.material===this.#selectedSurface||protectedId(surface.uuid)||
         ((!!hoverUuid||this.#lodProtectedSources.size>0)&&
           (surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.some(protectedId)===true);
-      const render=()=>((presentation?.navigation||presentation?.selectedOccurrences)&&this.#native)?this.#native.renderSelected(draw):draw();
+      const points=()=>presentation?this.pointDisplay.render(draw):draw();
+      const render=()=>((presentation?.navigation||presentation?.selectedOccurrences)&&this.#native)?this.#native.renderSelected(points):points();
       const submit=()=>occlusion?occlusion(this.#bodyBatch.tilePairs.filter(pair=>!protect(pair.surface)),render):render();
       return renderNativeLodV2(this.#bodyBatch.lodPairs,presentation,protect,()=>
         pairs?.length?renderNativeLodV2(pairs,presentation,protect,submit,this.group):submit(),this.group,
