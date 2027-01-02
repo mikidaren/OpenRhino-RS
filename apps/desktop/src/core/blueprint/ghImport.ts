@@ -68,6 +68,8 @@ const GH_TRIG_OUTPUT = new Map<string, "sin" | "cos">([
   ["7663efbb-d9b8-4c6a-a0da-c3750a7bbe77", "sin"],
   ["d2d2a900-780c-4d58-9a35-1f9d8d35df6f", "cos"],
 ]);
+const GH_POWER_GUID = "78fed580-851b-46fe-af2f-6519a9d378e0";
+const GH_POWER_INPUT_PINS = ["base", "exp"] as const;
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const GH_REVERSE_LIST_GUID = "6ec97ea8-c559-47a2-8d0f-ce80c794d1f4";
@@ -2384,6 +2386,9 @@ function ghNumberConsumerType(
       pinId === stockExpressionPin(component===GH_EVALUATE_GUID?"evaluate":"expression",ghIndexedParam(param)??-1,"in")) return "Float";
   const keys = [normKey(param.name), normKey(param.nickName)];
   const unitAxis = component && GH_UNIT_VECTOR_AXES.get(component);
+  // The stock binary archive calls its Float operands A and B, not Base and Exponent.
+  if (component === GH_POWER_GUID && spec.kind === "math.pow" && pin.pin_type === "Float" &&
+      GH_POWER_INPUT_PINS[ghIndexedParam(param) ?? -1] === pinId) return "Float";
   if (component === GH_REVERSE_LIST_GUID && spec.kind === "list.reverse_float" && pinId === "values" &&
       nativeReverseListPort(param, undefined, "Input")) return "ReverseNumbers";
   if (component === GH_LIST_ITEM_GUID && spec.kind === "list.get_float" && pinId === "values" &&
@@ -4494,6 +4499,10 @@ function buildGraphFromRoot(
         const index = targetParam ? ghIndexedParam(targetParam) : targetIndex;
         const pin = stockExpressionPin(targetComponent===GH_EVALUATE_GUID?"evaluate":"expression",index??-1,"in");
         return pin==="v0"||pin==="v1"?pin:undefined;
+      }
+      if (kind === "math.pow" && targetComponent === GH_POWER_GUID) {
+        const slot = targetParam ? ghIndexedParam(targetParam) : targetIndex;
+        if (slot !== undefined) return GH_POWER_INPUT_PINS[slot];
       }
       if (kind === "list.reverse_float" && targetComponent === GH_REVERSE_LIST_GUID) {
         return nativeReverseListPort(targetParam, targetIndex, "Input") ? "values" : undefined;
