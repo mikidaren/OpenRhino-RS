@@ -72,7 +72,7 @@ describe("ordered exact boolean replacement",()=>{
   });
   it("wrong-type picks never silently change the preceding selected target",async()=>{
     const f=setup();f.start("BooleanDifference");f.t.pick(hit("a"));
-    f.t.pickGroup!([hit("b"),hit("curve","curve")],"replace");
+    f.t.pickGroup!([hit("curve","curve"),hit("datum","point")],"replace");
     expect(f.ids()).toEqual(["a"]);await f.t.finish();f.t.pick(hit("c"));await f.t.finish();
     expect(f.stageBoolean.mock.calls[0][0]).toMatchObject({command:{type:"boolean_sets",operation:"difference",targets:["a"],tools:["c"]}});
   });
@@ -85,4 +85,31 @@ describe("ordered exact boolean replacement",()=>{
     const f=setup();expect(f.start("BooleanDifference","left=a")).toBe(true);expect(f.t.active()).toBe(false);
     expect(f.start("Split","")).toBe(false);expect(isOrderedBooleanNameV2("BooleanSplit")).toBe(true);
   });
+});
+
+it("mixed command marquees retain only whole operands and leave the confirmed target group frozen",async()=>{
+  const f=setup(),guide=hit("construction-line","curve"),datum=hit("survey","point");
+  f.start("BooleanDifference");
+  f.t.pickGroup!([hit("wall-a"),guide,hit("wall-b"),datum],"replace");
+  expect(f.ids()).toEqual(["wall-a","wall-b"]);
+  await f.t.finish();
+  expect(f.stageBoolean).not.toHaveBeenCalled();
+  f.t.pickGroup!([hit("wall-a"),guide,hit("knife-a"),hit("knife-b"),datum],"replace");
+  f.t.pickGroup!([guide,hit("wall-b"),hit("knife-a")],"remove");
+  f.t.pickGroup!([datum,hit("knife-c")],"add");
+  expect(f.ids()).toEqual(["wall-a","wall-b","knife-b","knife-c"]);
+  await f.t.finish();
+  expect(f.stageBoolean).toHaveBeenCalledOnce();
+  expect(f.stageBoolean).toHaveBeenCalledWith(expect.objectContaining({
+    command:{type:"boolean_sets",operation:"difference",targets:["wall-a","wall-b"],tools:["knife-b","knife-c"]},
+  }));
+  expect(f.p.execute).not.toHaveBeenCalled();
+});
+it("a stale body in a mixed command window does not silently validate a partial operand group",()=>{
+  const f=setup();
+  f.start("BooleanUnion");
+  f.t.pick(hit("a"));
+  f.t.pickGroup!([hit("usable"),hit("datum","point"),hit("expired","body",()=>false)],"replace");
+  expect(f.ids()).toEqual(["a"]);
+  expect(f.stageBoolean).not.toHaveBeenCalled();
 });
