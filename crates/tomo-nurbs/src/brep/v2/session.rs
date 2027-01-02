@@ -2,7 +2,7 @@
 use super::{
     command::{
         EntityIdV2, KernelChangeV2, KernelCommandV2, KernelEntityV2, KernelOutputV2, KernelReplyV2,
-        PreviewLeaseV2,
+        KernelMutationReceiptKindV2, PreviewLeaseV2,
     },
     edit, measure, migrate, primitives, step_io, transform, validate, BodyId, BrepBodyV2,
     BrepV2Error, Curve3D, MergedTopology, PreservedTopology, RigidPlacement, SplitTopology,
@@ -702,6 +702,39 @@ impl KernelSessionV2 {
             .map(|edit| edit.change_with_lineage(false, include_lineage))
     }
 
+    /// Same native preparation and commit as ordinary execute. Only the
+    /// eager transport materialization of topology lineage is omitted.
+    pub fn execute_mutation_summary_at(
+        &mut self,
+        expected_revision: u64,
+        command: KernelCommandV2,
+    ) -> Result<KernelReplyV2> {
+        self.check_revision(expected_revision)?;
+        if KernelMutationReceiptKindV2::for_command(&command).is_none() {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "mutation receipt",
+                reason: "summary requires a direct root batch or Undo/Redo".into(),
+            }.into());
+        }
+        self.execute_with_lineage(command, false)
+    }
+
+    /// Undo's receipt is inverse and its edit now lives in the redo slot.
+    /// Forward commits and redoes remain in undo. The registry separately
+    /// checks the exact request identity, kind and active incarnation.
+    pub fn latest_mutation_change_at(
+        &self,
+        revision: u64,
+        kind: KernelMutationReceiptKindV2,
+        include_lineage: bool,
+    ) -> Option<KernelChangeV2> {
+        if kind != KernelMutationReceiptKindV2::Undo {
+            return self.latest_committed_change_at(revision, include_lineage);
+        }
+        (revision > 0 && self.revision == revision).then(|| self.redo.last()).flatten()
+            .map(|edit| edit.change_with_lineage(true, include_lineage))
+    }
+
     pub fn execute(&mut self, command: KernelCommandV2) -> Result<KernelReplyV2> {
         self.execute_with_lineage(command, true)
     }
@@ -711,8 +744,8 @@ impl KernelSessionV2 {
     ) -> Result<KernelReplyV2> {
         let base_revision = self.revision;
         let output = match command {
-            KernelCommandV2::Undo {} => self.undo()?,
-            KernelCommandV2::Redo {} => self.redo()?,
+            KernelCommandV2::Undo {} => self.undo_with_lineage(include_lineage)?,
+            KernelCommandV2::Redo {} => self.redo_with_lineage(include_lineage)?,
             KernelCommandV2::Preview {
                 owner,
                 base_revision,
@@ -1155,20 +1188,20 @@ impl KernelSessionV2 {
         KernelOutputV2::Edited { change }
     }
 
-    fn undo(&mut self) -> Result<KernelOutputV2> {
+    fn undo_with_lineage(&mut self, include_lineage: bool) -> Result<KernelOutputV2> {
         let revision = advance(self.revision)?;
         let edit = self.undo.pop().ok_or(KernelSessionErrorV2::NoUndo)?;
-        let change = edit.change(true);
+        let change = edit.change_with_lineage(true, include_lineage);
         self.replace(&edit, true);
         self.redo.push(edit);
         self.finish_change(revision);
         Ok(KernelOutputV2::Edited { change })
     }
 
-    fn redo(&mut self) -> Result<KernelOutputV2> {
+    fn redo_with_lineage(&mut self, include_lineage: bool) -> Result<KernelOutputV2> {
         let revision = advance(self.revision)?;
         let edit = self.redo.pop().ok_or(KernelSessionErrorV2::NoRedo)?;
-        let change = edit.change(false);
+        let change = edit.change_with_lineage(false, include_lineage);
         self.replace(&edit, false);
         self.undo.push(edit);
         self.finish_change(revision);

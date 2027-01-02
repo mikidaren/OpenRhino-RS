@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tomo_geom::Vec3;
 use tomo_nurbs::{ControlPoint, NurbsCurve};
 use tomo_nurbs::brep::v2::{
-    command::{EntityIdV2, KernelChangeV2, KernelCommandV2, KernelEntityV2, KernelOutputV2, KernelReplyV2, PreviewLeaseV2},
+    command::{EntityIdV2, KernelChangeV2, KernelCommandV2, KernelEntityV2, KernelMutationReceiptKindV2, KernelOutputV2, KernelReplyV2, PreviewLeaseV2},
     session::{KernelSessionErrorV2, KernelSessionV2},
     sweep_extrude::create_loft,
     tessellate, BodyId, Curve3D, ShellKind,
@@ -248,6 +248,16 @@ enum Request {
         command: KernelCommandV2,
         delta_chord_tolerance: Option<f64>,
         copy_receipt_id: Option<String>,
+        mutation_receipt_id: Option<String>,
+    },
+    ReadMutationReceipt {
+        protocol_version: u16,
+        document_id: String,
+        expected_revision: u64,
+        mutation_receipt_id: String,
+        mutation_kind: KernelMutationReceiptKindV2,
+        #[serde(default)]
+        include_topology: bool,
     },
     ReadCopyReceipt {
         protocol_version: u16,
@@ -303,6 +313,7 @@ impl Request {
             | Self::StageOpen { protocol_version, document_id, .. } => (*protocol_version, document_id, None),
             Self::Execute { protocol_version, document_id, expected_revision, .. }
             | Self::ReadCopyReceipt { protocol_version, document_id, expected_revision, .. }
+            | Self::ReadMutationReceipt { protocol_version, document_id, expected_revision, .. }
             | Self::Checkpoint { protocol_version, document_id, expected_revision }
             | Self::ExtrudeProfile { protocol_version, document_id, expected_revision, .. }
             | Self::PlanarSrf { protocol_version, document_id, expected_revision, .. }
@@ -386,7 +397,26 @@ fn compact_copy_result(op: &str, receipt_id: &str, reply: &KernelReplyV2) -> Val
     })
 }
 
-fn valid_copy_receipt_id(id: &str) -> bool {
+fn mutation_receipt_result(
+    op: &str, id: &str, kind: KernelMutationReceiptKindV2,
+    reply: &KernelReplyV2, include_topology: bool,
+) -> Value {
+    let mut wire = json!(reply);
+    let edited = matches!(&reply.output, KernelOutputV2::Edited { .. });
+    if edited && !include_topology {
+        if let Some(change) = wire["output"]["change"].as_object_mut() {
+            change.remove("topology");
+        }
+    }
+    let mut result = json!({"op":op,"reply":wire});
+    if edited {
+        result["mutationReceipt"] = json!({"id":id,"kind":kind,"revision":reply.revision,
+            "topology":if include_topology {"included"} else {"on_demand"}});
+    }
+    result
+}
+
+fn valid_receipt_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 &&
         id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
@@ -792,8 +822,20 @@ impl KernelDocumentRegistryV2 {
                     None => kernel_failure(&id, revision, &KernelSessionErrorV2::MissingEntity(entity_id)),
                 }
             }
+            Request::ReadMutationReceipt {
+                expected_revision, mutation_receipt_id, mutation_kind, include_topology, ..
+            } => {
+                if !valid_receipt_id(&mutation_receipt_id) {
+                    return failure(Some(&id), Some(revision), "invalidMutationReceipt", "Invalid mutation receipt ID");
+                }
+                match session.mutation_receipt_at(expected_revision, &mutation_receipt_id, mutation_kind, include_topology) {
+                    Some(reply) => success(&id, revision, mutation_receipt_result(
+                        "read_mutation_receipt", &mutation_receipt_id, mutation_kind, &reply, include_topology)),
+                    None => failure(Some(&id), Some(revision), "mutationReceiptUnavailable", "No matching committed mutation at this revision"),
+                }
+            }
             Request::ReadCopyReceipt { expected_revision, copy_receipt_id, include_topology, .. } => {
-                if !valid_copy_receipt_id(&copy_receipt_id) {
+                if !valid_receipt_id(&copy_receipt_id) {
                     return failure(Some(&id), Some(revision), "invalidCopyReceipt", "Invalid copy receipt ID");
                 }
                 match session.copy_receipt_at(expected_revision, &copy_receipt_id, include_topology) {
@@ -806,12 +848,26 @@ impl KernelDocumentRegistryV2 {
                     None => failure(Some(&id), Some(revision), "copyReceiptUnavailable", "No matching committed copy at this revision"),
                 }
             }
-            Request::Execute { expected_revision, command, delta_chord_tolerance, copy_receipt_id, .. } => {
+            Request::Execute {
+                expected_revision, command, delta_chord_tolerance, copy_receipt_id, mutation_receipt_id, ..
+            } => {
                 if delta_chord_tolerance.is_some_and(|t| !t.is_finite() || t <= 0.) {
                     return failure(Some(&id), Some(revision), "invalidTolerance", "Chord tolerance must be finite and positive");
                 }
+                if let Some(receipt_id) = mutation_receipt_id {
+                    let Some(kind) = KernelMutationReceiptKindV2::for_command(&command).filter(|_| {
+                        valid_receipt_id(&receipt_id) && copy_receipt_id.is_none() && delta_chord_tolerance.is_none()
+                    }) else {
+                        return failure(Some(&id), Some(revision), "invalidMutationReceipt",
+                            "A compact mutation receipt requires a direct root batch or Undo/Redo and a valid operation ID");
+                    };
+                    return match session.execute_mutation_summary_at(expected_revision, command, receipt_id.clone(), kind) {
+                        Ok(reply) => success(&id, reply.revision, mutation_receipt_result("execute", &receipt_id, kind, &reply, false)),
+                        Err(e) => kernel_failure(&id, revision, &e),
+                    };
+                }
                 if let Some(receipt_id) = copy_receipt_id {
-                    if !valid_copy_receipt_id(&receipt_id) || delta_chord_tolerance.is_some()
+                    if !valid_receipt_id(&receipt_id) || delta_chord_tolerance.is_some()
                         || !KernelSessionV2::supports_root_copy_summary(&command) {
                         return failure(Some(&id), Some(revision), "invalidCopyReceipt", "A compact receipt requires an exact copy or staged translation array and a valid operation ID");
                     }

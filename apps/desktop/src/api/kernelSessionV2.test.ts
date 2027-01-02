@@ -399,3 +399,54 @@ it("a passive creation draft can be aborted without quarantine or blocking one r
   expect(await write).toMatchObject({kind:"reply"});
   const next=client.send(raw("one","read",1));respond(4,reply("one","read",1));expect(await next).toMatchObject({kind:"reply"});
 });
+
+describe("compact mutation acknowledgements",()=>{
+  it("recovers the exact Undo receipt without redoing history and permits a lazy full inverse",async()=>{
+    vi.useFakeTimers();
+    try{
+      const {worker,client,respond}=web(25);
+      const opened=client.send(raw("one","open"));respond(1,reply("one","open",0));await opened;
+      const base={protocolVersion:2,documentId:"one",mutationReceiptId:"history-uuid"};
+      const moving=client.send(JSON.stringify({...base,op:"execute",expectedRevision:0,command:{type:"undo"}}));
+      vi.advanceTimersByTime(25);
+      expect(worker.postMessage).toHaveBeenCalledTimes(3);
+      const probe=JSON.parse(worker.postMessage.mock.calls[2]![0].input);
+      expect(probe).toEqual({...base,op:"read_mutation_receipt",expectedRevision:1,mutationKind:"undo"});
+      const receipt={protocolVersion:2,documentId:"one",ok:true,revision:1,result:{
+        op:"read_mutation_receipt",mutationReceipt:{id:"history-uuid",kind:"undo",revision:1,topology:"on_demand"},
+        reply:{base_revision:0,revision:1,output:{kind:"edited",change:{upserted:[],removed:["old"]}}},
+      }};
+      respond(3,JSON.stringify({...receipt,result:{...receipt.result,mutationReceipt:{...receipt.result.mutationReceipt,kind:"redo"}}}));
+      expect(await client.send(raw("one","read",1))).toMatchObject({code:"busy"});
+      respond(3,JSON.stringify(receipt));
+      const arrived=await moving;
+      if(arrived.kind!=="reply") throw Error("native mutation acknowledgement did not recover");
+      expect(readKernelSessionReplyV2(arrived)).toMatchObject({revision:1,result:{op:"execute",
+        mutationReceipt:{kind:"undo"},reply:{output:{change:{removed:["old"]}}}}});
+
+      const full=client.send(JSON.stringify({...probe,includeTopology:true}));
+      const change={...receipt.result.reply.output.change,topology:{deleted:[{body:"old",entity:{kind:"face",id:"actual-native-id"}}]}};
+      respond(4,JSON.stringify({...receipt,result:{...receipt.result,
+        mutationReceipt:{...receipt.result.mutationReceipt,topology:"included"},
+        reply:{...receipt.result.reply,output:{kind:"edited",change}}}}));
+      const detail=await full;
+      if(detail.kind!=="reply")throw Error("lazy native topology did not arrive");
+      expect(readKernelSessionReplyV2(detail)).toMatchObject({result:{reply:{output:{change}}}});
+      expect(worker.postMessage.mock.calls.map(([x])=>JSON.parse(x.input).op))
+        .toEqual(["open","execute","read_mutation_receipt","read_mutation_receipt"]);
+    }finally{vi.useRealTimers();}
+  });
+
+  it("accepts a genuine native no-op, but keeps direct topology-changing edits on their full receipt",async()=>{
+    const {worker,client,respond}=web();
+    const opened=client.send(raw("one","open"));respond(1,reply("one","open",0));await opened;
+    const base={protocolVersion:2,documentId:"one",op:"execute",expectedRevision:0,mutationReceiptId:"identity-edit"};
+    const writing=client.send(JSON.stringify({...base,command:{type:"transform_batch"}}));
+    respond(2,JSON.stringify({protocolVersion:2,documentId:"one",ok:true,revision:0,result:{op:"execute",
+      reply:{base_revision:0,revision:0,output:{kind:"unchanged"}}}}));
+    expect(await writing).toMatchObject({kind:"reply"});
+    const rejected=client.send(JSON.stringify({...base,command:{type:"transform_subobject"}}));
+    expect(worker.postMessage).toHaveBeenCalledTimes(2);
+    expect(await rejected).toMatchObject({kind:"transportError",code:"invalidRequest"});
+  });
+});

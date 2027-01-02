@@ -41,7 +41,7 @@ export function createExactSelectionRetentionV2(picks:Picks,currentView:()=>Kern
     const removed=new Set(Array.isArray(edit.change.removed)?edit.change.removed:[]);
     const subObjects:Sub[]=[];
     for(const pick of old){
-      if(!changed.has(pick.bodyId)&&!removed.has(pick.bodyId)){
+      if(!removed.has(pick.bodyId)&&(!changed.has(pick.bodyId)||edit.change.rootTopologyIdsPreserved===true)){
         subObjects.push({bodyId:pick.bodyId,kind:pick.kind,id:pick.id});continue;
       }
       const candidates=preserved.map(row).filter(r=>{const f=row(r?.from),entity=row(f?.entity);return f?.body===pick.bodyId&&entity?.kind===pick.kind&&entity.id===pick.id;});
