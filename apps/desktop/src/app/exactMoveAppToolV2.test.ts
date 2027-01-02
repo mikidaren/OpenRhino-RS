@@ -147,6 +147,25 @@ describe("leased Rhino transforms",()=>{
     expect(f.store.getSnapshot().sceneMeshes).toEqual([]);
   });
 
+  it.each([
+    ["Mirror","mirror_plane","world_normal",{x:expect.closeTo(-4e-8,12),y:expect.closeTo(1,12),z:0}],
+    ["Scale1D","scale_axis","world_axis",{x:expect.closeTo(1,12),y:expect.closeTo(4e-8,12),z:0}],
+    ["Rotate3D","rotate_angle","world_axis",{x:expect.closeTo(1,12),y:expect.closeTo(4e-8,12),z:0}],
+  ] as const)("%s preserves the picked direction just off a base axis",async(name,kind,key,direction)=>{
+    const f=await fixture(WORLD_TOP_CPLANE,true);
+    f.tool.start(name);
+    await f.tool.point([0,0,0],f.source());
+    await f.tool.point([1,4e-8,0],f.source());
+    if(name==="Scale1D")await f.tool.point([2,8e-8,0],f.source());
+    if(name==="Rotate3D"){
+      await f.tool.point([0,1,0],f.source());
+      await f.tool.point([0,0,1],f.source());
+    }
+    await vi.waitFor(()=>expect(f.session).toBeNull());
+    expect(f.calls.map(q=>q.op)).toEqual(["execute","read"]);
+    expect(f.calls[0]).toMatchObject({command:{type:"transform_batch",transform:{kind,[key]:direction}}});
+  });
+
   it("supports Rotate on curve-only and mixed selections across any pane without single Perspective lock",async()=>{
     const f=await fixture(WORLD_FRONT_CPLANE,true);
     f.tool.start("Rotate");
