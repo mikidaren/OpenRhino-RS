@@ -72,11 +72,13 @@ export function prepareExactBlueprintBakeV2<Graph>(
 }
 
 
-function wiredSources(graph:RoutedGraph,kinds:ReadonlyMap<string,string>,pins:readonly Pin[],node:string):Pin[]{
+function wiredSources(graph:RoutedGraph,kinds:ReadonlyMap<string,string>,pins:readonly Pin[],node:string):Pin[]|undefined{
   const input=exactBlueprintOutputInputPin(kinds.get(node));
   if(!input)return [];
-  const placed=graph.wires.filter(w=>w.to_node===node&&w.to_pin===input)
-    .flatMap(w=>pins.filter(p=>p.node===w.from_node&&(sameExactBlueprintOutput(kinds.get(p.node),p.port,w.from_pin)||p.aliases?.includes(w.from_pin))));
+  // A missing preview receipt does not remove an authored connection.
+  const incoming=graph.wires.filter(w=>w.to_node===node&&w.to_pin===input);
+  if(incoming.length>1)return;
+  const placed=incoming.flatMap(w=>pins.filter(p=>p.node===w.from_node&&(sameExactBlueprintOutput(kinds.get(p.node),p.port,w.from_pin)||p.aliases?.includes(w.from_pin))));
   return [...new Map(placed.map(p=>[key(p),p])).values()];
 }
 
@@ -84,7 +86,7 @@ function wiredSources(graph:RoutedGraph,kinds:ReadonlyMap<string,string>,pins:re
 export function resolveExactBlueprintBakeTargetV2(graph:RoutedGraph,pins:readonly Pin[],node:string):Target|undefined{
   if(pins.some(p=>p.node===node))return {kind:"node",node};
   const sources=wiredSources(graph,new Map(graph.nodes.map(n=>[n.id,n.kind])),pins,node);
-  if(sources.length===1)return {kind:"pin",node:sources[0].node,port:sources[0].port};
+  if(sources?.length===1)return {kind:"pin",node:sources[0].node,port:sources[0].port};
 }
 
 /** Union the selected native owners, not the whole preview or its mesh IDs. */
@@ -100,7 +102,7 @@ export function resolveExactBlueprintBakeSelectionV2(graph:RoutedGraph,pins:read
   for(const node of wanted){
     if(direct.has(node))continue;
     const sources=wiredSources(graph,kinds,pins,node);
-    if(sources.length>1)return;
+    if(!sources||sources.length>1)return;
     selected.push(...sources);
   }
   if(selected.length)return {kind:"pins",pins:[...new Map(selected.map(({node,port})=>[key({node,port}),{node,port}])).values()]};
