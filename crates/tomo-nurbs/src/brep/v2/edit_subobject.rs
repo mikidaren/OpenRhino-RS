@@ -199,6 +199,14 @@ pub fn extract_face(
     if !finite(world_displacement) {
         return Err(invalid(OP, "displacement must be finite"));
     }
+    if super::native_subd::candidate(body) {
+        let f = body.placement.frame();
+        let placement = RigidPlacement::try_from(Plane {
+            origin: f.origin + world_displacement,
+            x_axis: f.x_axis, y_axis: f.y_axis, normal: f.normal,
+        })?;
+        return super::native_subd::extract_cage_face(body, face_id, output_id, placement);
+    }
     let face = body
         .faces
         .iter()

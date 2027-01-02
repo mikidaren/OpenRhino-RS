@@ -820,10 +820,14 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     const current=captureExactPreviewAuthorityV2(readPreviewAuthority);
     const live=()=>current()&&snapshot.view===documentStore.getKernelReadProjectionV2()&&
       !lockedMeshIdsRef.current.includes(pick.bodyId)&&!hiddenMeshIdsRef.current.includes(pick.bodyId)&&!deletedMeshIdsRef.current.includes(pick.bodyId);
-    if(pick.kind==="edge"||pick.kind==="vertex"){
+    const cache=viewV2.view.caches.find(c=>c.bodyId===pick.bodyId);
+    // SubD faces are editable shared control cages, even when their current
+    // displayed limit face happens to be planar. All move arrows deform the
+    // cage; B-Rep support-plane PushPull/OffsetFace would reject the chart.
+    if(pick.kind==="edge"||pick.kind==="vertex"||cache?.bodyClass==="subd"){
       return armExactSketchPullV2(exactV2,viewV2,pick,live,uid("grip"),log,{mode:"sub_move",axis},undefined,()=>selectionRetention.arm(snapshot));
     }
-    const cache=viewV2.view.caches.find(c=>c.bodyId===pick.bodyId),frame=cache&&exactSubGripFrameV2(cache,pick);
+    const frame=cache&&exactSubGripFrameV2(cache,pick);
     const dot=(v:readonly number[])=>v.reduce((sum,c,i)=>sum+c*axis[i],0);
     const faceMode=frame&&dot(frame.normal)>=1-1e-8
       ?(rhinoOptionsRef.current.modelingAids?.pushPullMode==="extrude"?"pull":"offset")
@@ -855,6 +859,8 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
         !hiddenMeshIdsRef.current.includes(p.bodyId)&&!deletedMeshIdsRef.current.includes(p.bodyId));
     if(!live())return;
     subTransformDraft.current?.cancel();
+    const nativeFaceCopy=picks.length===1&&picks[0]!.kind==="face"&&
+      viewV2.view.caches.some(c=>c.bodyId===picks[0]!.bodyId&&c.bodyClass==="subd");
     const draft=beginExactSubobjectTransformV2(selected,lease,live,{
       async peek(expected,command){
         const result=await owner.controller.peekM2(expected,command);
@@ -866,10 +872,10 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       const retire=selectionRetention.arm(snapshot);
       try{
         const res=await owner.controller.execute(lease,command);
-        if(res.kind==="published")log("result",`Transformed ${picks.length} sub-object(s).`);
+        if(res.kind==="published")log("result",command.type==="extract_subobject"?"Extracted editable SubD face copy.":`Transformed ${picks.length} sub-object(s).`);
         else{retire();if(res.kind==="rejected")log("error",`Transform sub-objects: ${res.message??res.code}`);}
       }catch{retire();log("error","Transform sub-objects: could not confirm the edit.");}
-    },()=>{if(subTransformDraft.current===draft)subTransformDraft.current=undefined;});
+    },()=>{if(subTransformDraft.current===draft)subTransformDraft.current=undefined;},nativeFaceCopy);
     if(draft)subTransformDraft.current=draft;
     return draft;
   },[exactPicks,exactV2,viewV2,documentStore,readPointSession,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,log,selectionRetention]);

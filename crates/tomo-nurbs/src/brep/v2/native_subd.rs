@@ -411,6 +411,32 @@ pub fn to_cage(body: &BrepBodyV2) -> R<SubDMesh> {
     Ok(cage)
 }
 
+/// Duplicate one authored quad as an independent editable SubD cage. New
+/// naked boundaries use the ordinary SubD limit rule; this is not a NURBS
+/// approximation of the parent limit surface (see explicit ExtractSrf).
+pub(super) fn extract_cage_face(body: &BrepBodyV2, face: &FaceId, id: BodyId,
+    placement: RigidPlacement) -> R<BrepBodyV2> {
+    let source = to_cage(body)?;
+    let index = body.faces.iter().position(|f| &f.id == face)
+        .ok_or_else(|| invalid("Select a current native SubD face."))?;
+    let ring = &source.faces[index];
+    let mut creases = HashMap::new();
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        if let Some(&weight) = source.creases.get(&edge_key(ring[i], ring[j])) {
+            creases.insert(edge_key(i, j), weight);
+        }
+    }
+    let cage = SubDMesh {
+        name: source.name,
+        vertices: ring.iter().map(|&v| source.vertices[v]).collect(),
+        faces: vec![vec![0, 1, 2, 3]],
+        creases,
+        reflect_plane: None,
+    };
+    from_cage(id, placement, &cage, mode(body))
+}
+
 pub fn validate_cage(body: &BrepBodyV2) -> R<()> {
     to_cage(body).map(|_| ())
 }

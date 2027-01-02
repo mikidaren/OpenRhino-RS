@@ -78,7 +78,23 @@ export function createGumballGestureSession(host: GumballGestureHost) {
     resetGumballPivot();
   }
   let grip:{owner:ReturnType<typeof exactSubGripDragV2>;start:THREE.Vector3;axis:THREE.Vector3;pick:NonNullable<typeof exactUi.current.exactSubPickV2>;detach:()=>void}|undefined;
-  let subExtract:{pick:NonNullable<typeof exactUi.current.exactSubPickV2>;start:THREE.Vector3}|undefined;
+  type SubExtract={pick:NonNullable<typeof exactUi.current.exactSubPickV2>;start:THREE.Vector3;
+    draft?:import("../app/exactGumballInteractionV2").ExactSubobjectTransformDraftV2};
+  let subExtract:SubExtract|undefined;
+  function beginSubExtract(pick:SubExtract["pick"],start:THREE.Vector3):SubExtract|undefined{
+    const nativeFace=pick.kind==="face"&&exactBinding.current?.view.caches.some(c=>c.bodyId===pick.bodyId&&c.bodyClass==="subd");
+    if(!nativeFace)return {pick,start};
+    const draft=exactUi.current.onBeginExactSubTransformV2?.([pick]);
+    if(draft)return {pick,start,draft};
+  }
+  function subExtractDelta(state:SubExtract,offset:THREE.Vector3){
+    return {mode:"translate" as const,pivot:state.start.toArray(),translate:offset.toArray(),
+      rotateDeg:[0,0,0] as Pt,scale:[1,1,1] as Pt,copy:true};
+  }
+  function sampleSubExtract(state:SubExtract,offset:THREE.Vector3){
+    if(state.draft)state.draft.sample(subExtractDelta(state,offset));
+    else preview.paintExactSubExtractGhost(state.pick,offset);
+  }
   let subTransform:{picks:readonly NonNullable<typeof exactUi.current.exactSubPickV2>[];snap:GumballSnapshot;translate:boolean;draft?:import("../app/exactGumballInteractionV2").ExactSubobjectTransformDraftV2;live:()=>boolean}|undefined;
   function cancelSubGrip(){
     if(subTransform||subExtract){
@@ -94,7 +110,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   function sampleGrip(finish=false){if(grip&&pivotRef.current)grip.owner.sample(
     pivotRef.current.position.clone().sub(grip.start).dot(grip.axis),finish);}
   function applyGumballPreview() {
-    if(subExtract){if(pivotRef.current)preview.paintExactSubExtractGhost(subExtract.pick,pivotRef.current.position.clone().sub(subExtract.start));return;}
+    if(subExtract){if(pivotRef.current)sampleSubExtract(subExtract,pivotRef.current.position.clone().sub(subExtract.start));return;}
     if(grip){sampleGrip();return;}
     if(subTransform){
       if(!subTransform.live()){cancelHandleDrag();return;}
@@ -134,9 +150,10 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       grip = undefined;
       detach();
       owner.cancel();
-      subExtract = { pick, start };
+      subExtract=beginSubExtract(pick,start);
+      if(!subExtract){cancelHandleDrag();return false;}
       setGumballCopy(true);
-      preview.paintExactSubExtractGhost(pick, pivot ? pivot.position.clone().sub(start) : new THREE.Vector3());
+      sampleSubExtract(subExtract,pivot ? pivot.position.clone().sub(start) : new THREE.Vector3());
       return true;
     }
     if (subTransform && subTransform.translate) {
@@ -148,9 +165,10 @@ export function createGumballGestureSession(host: GumballGestureHost) {
       draft?.cancel();
       const pick = picks[0]!;
       subTransform = undefined;
-      subExtract = { pick, start: snap.startPos.clone() };
+      subExtract=beginSubExtract(pick,snap.startPos.clone());
+      if(!subExtract){cancelHandleDrag();return false;}
       setGumballCopy(true);
-      preview.paintExactSubExtractGhost(pick, pivot ? pivot.position.clone().sub(snap.startPos) : new THREE.Vector3());
+      sampleSubExtract(subExtract,pivot ? pivot.position.clone().sub(snap.startPos) : new THREE.Vector3());
       return true;
     }
     const drag = subObjectDragRef.current;
@@ -198,9 +216,10 @@ export function createGumballGestureSession(host: GumballGestureHost) {
           gumballRef.current?.cancelDrag();return;
         }
         const single=subAll[0]!;
-        subExtract={pick:single,start:pivot.position.clone()};
+        subExtract=beginSubExtract(single,pivot.position.clone());
+        if(!subExtract){gumballRef.current?.cancelDrag();return;}
         gumballDraggingRef.current=true;setGumballCopy(true);setGumballDraggingUi(true);updateControlsEnabled();
-        preview.paintExactSubExtractGhost(single,new THREE.Vector3());return;
+        sampleSubExtract(subExtract,new THREE.Vector3());return;
       }
       if(subAll.length===1&&sub&&exactUi.current.exactSubFramePlanarV2!==false){
         // Any move arrow on a planar/straight exact sub-object first tries the live Rust grip
@@ -344,7 +363,7 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   }
   function cancelHandleDrag(){
     if(extrusion)cancelExtrusion();
-    if(subExtract){const s=subExtract;subExtract=undefined;preview.clearExactSubExtractGhost();if(pivotRef.current){pivotRef.current.position.copy(s.start);pivotRef.current.updateMatrixWorld(true);}gumballRef.current?.cancelDrag();gumballDraggingRef.current=false;setGumballCopy(false);setGumballDraggingUi(false);updateControlsEnabled();return true;}
+    if(subExtract){const s=subExtract;subExtract=undefined;s.draft?.cancel();preview.clearExactSubExtractGhost();if(pivotRef.current){pivotRef.current.position.copy(s.start);pivotRef.current.updateMatrixWorld(true);}gumballRef.current?.cancelDrag();gumballDraggingRef.current=false;setGumballCopy(false);setGumballDraggingUi(false);updateControlsEnabled();return true;}
     if(subTransform){const s=subTransform;subTransform=undefined;s.draft?.cancel();if(pivotRef.current){pivotRef.current.position.copy(s.snap.startPos);pivotRef.current.quaternion.copy(s.snap.startQuat);pivotRef.current.scale.copy(s.snap.startScale);pivotRef.current.updateMatrixWorld(true);}gumballRef.current?.cancelDrag();gumballDraggingRef.current=false;setGumballCopy(false);setGumballDraggingUi(false);updateControlsEnabled();return true;}
     if(cancelSubGrip()){gumballRef.current?.cancelDrag();return true;}
     if(cancelFaceDrag()) return true;
@@ -384,13 +403,14 @@ export function createGumballGestureSession(host: GumballGestureHost) {
   function finishGumballDrag() {
     if(grip){sampleGrip(true);return;}
     if(subExtract){
-      const {pick,start}=subExtract,pivot=pivotRef.current;subExtract=undefined;
+      const state=subExtract,{pick,start,draft}=state,pivot=pivotRef.current;subExtract=undefined;
       preview.clearExactSubExtractGhost();
       gumballDraggingRef.current=false;setGumballCopy(false);setGumballDraggingUi(false);updateControlsEnabled();
-      if(!pivot)return;
+      if(!pivot){draft?.cancel();return;}
       const d=pivot.position.clone().sub(start);
       pivot.position.copy(start);pivot.updateMatrixWorld(true);
-      exactUi.current.onExtractExactSubobjectV2?.(pick,[d.x,d.y,d.z]);
+      if(draft)draft.finish(subExtractDelta(state,d));
+      else exactUi.current.onExtractExactSubobjectV2?.(pick,[d.x,d.y,d.z]);
       return;
     }
     if(subTransform){
