@@ -3,14 +3,15 @@ import {createManagedProjectPort,type LibraryInvoke} from "./projectLibraryPort"
 import { invoke } from "@tauri-apps/api/core";
 import {isProjectPullFeatureV2} from "./kernelProjectPullV2";
 import {matchesSurfacePreparationV2,type SurfacePreparationTargetV2} from "./kernelPreparedSurfaceV2";
+import {isKernelMutationReceiptKindV2,kernelMutationReceiptKindV2,type KernelMutationReceiptKindV2} from "./kernelMutationReceiptV2";
 
 type NativeInvoke = (command: string, args: { request: string }) => Promise<unknown>;
-const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "read_display_index", "read_display_page", "read_copy_receipt", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "query_surface_curvature", "query_control_lattice", "query_subd_conversion_quality", "inspect_definition_wall_thickness", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
+const operations = ["review_dxf", "discard_dxf", "accept_dxf", "open", "stage_open", "read", "read_display_index", "read_display_page", "read_copy_receipt", "read_mutation_receipt", "execute", "extrude_profile", "loft_sections", "planar_srf", "prepare_surface_feature", "query_offset_preview_side", "query_surface_curvature", "query_control_lattice", "query_subd_conversion_quality", "inspect_definition_wall_thickness", "measure_angle", "measure_curve_length", "inspect_mass_properties", "export_exact", "bake_blueprint_exact", "copy_bodies_translated", "checkpoint", "close"] as const;
 type Operation = typeof operations[number];
 const opensDocument = (op: Operation) => op === "open" || op === "stage_open";
-const passiveRead = (op: Operation) => op === "read_display_index" || op === "read_display_page" || op === "read_copy_receipt" || op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side" || op === "query_surface_curvature" || op === "query_control_lattice" || op === "query_subd_conversion_quality" || op === "inspect_definition_wall_thickness";
+const passiveRead = (op: Operation) => op === "read_display_index" || op === "read_display_page" || op === "read_copy_receipt" || op === "read_mutation_receipt" || op==="discard_dxf" || op==="review_dxf" || op === "inspect_mass_properties" || op === "export_exact" || op === "query_offset_preview_side" || op === "query_surface_curvature" || op === "query_control_lattice" || op === "query_subd_conversion_quality" || op === "inspect_definition_wall_thickness";
 const executesCommand = (op: Operation) => op==="accept_dxf" || op === "execute" || op === "extrude_profile" || op === "loft_sections" || op === "planar_srf" || op === "bake_blueprint_exact" || op === "copy_bodies_translated";
-type Header = { copyReceipt?:{id:string;topology:"on_demand"|"included"}; largeIfc?:boolean; pencilRead?:boolean; boxDraftRead?:boolean; creationDraftRead?:boolean; documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
+type Header = { mutationReceipt?:{id:string;kind:KernelMutationReceiptKindV2;topology:"on_demand"|"included"}; copyReceipt?:{id:string;topology:"on_demand"|"included"}; largeIfc?:boolean; pencilRead?:boolean; boxDraftRead?:boolean; creationDraftRead?:boolean; documentId: string; op: Operation; expectedRevision?: number; surface?:SurfacePreparationTargetV2 };
 type Fault = "invalidRequest" | "invalidReply" | "staleRevision" | "busy" | "cancelled" |
   "timedOut" | "kernelUnavailable" | "documentQuarantined" | "documentNotOpen" | "documentAlreadyOpen";
 export type KernelSessionV2TransportReceipt =
@@ -28,11 +29,19 @@ const isRevision = (value: unknown): value is number =>
 
 function parseHeader(input: string): Header | undefined {
   try {
-    const { protocolVersion, documentId, op, expectedRevision, archive, feature, pencil, boxDraft, creationDraft, command, copyReceiptId, includeTopology, export:exchange } = JSON.parse(input);
+    const { protocolVersion, documentId, op, expectedRevision, archive, feature, pencil, boxDraft, creationDraft, command, copyReceiptId, mutationReceiptId, mutationKind, includeTopology, export:exchange } = JSON.parse(input);
     if (protocolVersion !== 2 || typeof documentId !== "string" || !documentId.trim() ||
         !operations.includes(op) ||
         (opensDocument(op) ? expectedRevision !== undefined : !isRevision(expectedRevision)) ||
         (op === "stage_open" && (typeof archive !== "string" || archive.length === 0))) return;
+    if(mutationReceiptId!==undefined||mutationKind!==undefined||op==="read_mutation_receipt"){
+      const kind=op==="read_mutation_receipt"?mutationKind:kernelMutationReceiptKindV2(command);
+      if(copyReceiptId!==undefined||typeof mutationReceiptId!=="string"||
+         !/^[a-zA-Z0-9_-]{1,64}$/.test(mutationReceiptId)||!isKernelMutationReceiptKindV2(kind)||
+         (op!=="read_mutation_receipt"&&(op!=="execute"||mutationKind!==undefined||includeTopology!==undefined)))return;
+      return {documentId,op,expectedRevision,mutationReceipt:{id:mutationReceiptId,kind,
+        topology:includeTopology===true?"included":"on_demand"}};
+    }
     if(copyReceiptId!==undefined||op==="read_copy_receipt"){
       const copy=command?.type==="copy_batch"||
         (command?.type==="array_batch"&&command?.pattern?.kind==="translations");
@@ -152,6 +161,19 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
            change.upserted.some((id:unknown)=>typeof id!=="string")||
            (copy.topology==="included"?change.topology===undefined:change.topology!==undefined))return undefined;
       }
+
+      if(h.mutationReceipt){
+        const {mutationReceipt,reply}=r.result;
+        const change=reply?.output?.change;
+        const unchanged=h.op==="execute"&&r.revision===expected&&reply?.output?.kind==="unchanged"&&mutationReceipt===undefined;
+        if(!unchanged&&(
+          mutationReceipt?.id!==h.mutationReceipt.id||mutationReceipt.kind!==h.mutationReceipt.kind||
+          mutationReceipt.revision!==r.revision||mutationReceipt.topology!==h.mutationReceipt.topology||
+          reply?.base_revision!==r.revision-1||reply.revision!==r.revision||reply.output?.kind!=="edited"||
+          !Array.isArray(change?.upserted)||!Array.isArray(change?.removed)||
+          [...change.upserted,...change.removed].some(id=>typeof id!=="string")||
+          (mutationReceipt.topology==="included"?change.topology===undefined:change.topology!==undefined)))return undefined;
+      }
       if(h.surface&&!matchesSurfacePreparationV2(h.surface,r.result.command))return undefined;
       if (h.op === "checkpoint" && (typeof r.result.archive !== "string" || r.result.archive.length === 0))
         return undefined;
@@ -216,14 +238,14 @@ export function createKernelSessionV2Client(options: ClientOptions = {}) {
       const abort = () => settle(fault("cancelled", uncertain));
       const timeout = options.timeoutMs ?? (h.largeIfc ? 180_000 : 30_000);
       const timer = setTimeout(() => {
-        if(!h.copyReceipt||h.op!=="execute"){settle(fault("timedOut",uncertain));return;}
-        // Keep the original socket/worker reply eligible. A lost or slow
-        // packet is not evidence that the mutation did not commit. Ask the
-        // same native incarnation for the exact operation, never resend it.
+        if((!h.copyReceipt&&!h.mutationReceipt)||h.op!=="execute"){settle(fault("timedOut",uncertain));return;}
+        // Keep the original socket/worker reply eligible. Ask the exact
+        // native incarnation for this operation; never resend a write.
         const expectedRevision=h.expectedRevision!+1;
-        const recovery={...h,op:"read_copy_receipt" as const,expectedRevision};
-        const packet=JSON.stringify({protocolVersion:2,documentId:h.documentId,op:recovery.op,
-          expectedRevision,copyReceiptId:h.copyReceipt.id});
+        const recovery:Header={...h,op:h.mutationReceipt?"read_mutation_receipt":"read_copy_receipt",expectedRevision};
+        const packet=JSON.stringify({protocolVersion:2,documentId:h.documentId,op:recovery.op,expectedRevision,
+          ...(h.mutationReceipt?{mutationReceiptId:h.mutationReceipt.id,mutationKind:h.mutationReceipt.kind}:
+            {copyReceiptId:h.copyReceipt!.id})});
         recoveryId=++id;
         recoveryTimer=setTimeout(()=>settle(fault("timedOut",true)),timeout);
         const probe:Delivery={

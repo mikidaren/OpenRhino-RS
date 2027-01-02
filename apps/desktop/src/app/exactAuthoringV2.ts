@@ -7,6 +7,7 @@ import type {M2Command} from "./m2ToolPortsV2";
 import type {ExactCornerCommandV2} from "./exactCurveEditV2";
 import type { KernelSessionV2TransportReceipt, TomoAiApplySource } from "../api/kernelSessionV2";
 import {matchesSurfacePreparationV2} from "../api/kernelPreparedSurfaceV2";
+import {preferredKernelMutationReceiptV2} from "../api/kernelMutationReceiptV2";
 import type {ExactSurfaceFeatureV2,PreparedSurfaceV2} from "./exactSurfacePickToolV2";
 import {decodeExactPlanarProfileV2} from "./exactProfileV2";
 import {decodeExactMeasurementV2,prepareExactMeasurementV2} from "./exactMeasurementV2";
@@ -37,7 +38,7 @@ function previewAuthorityMatches(check?:()=>boolean):boolean {
 }
 type PreviewChangeV2 = {upserted?:unknown;removed?:unknown;document_changed?:unknown;
   document_upserted?:unknown;document_removed?:unknown;topology?:unknown};
-export type KernelEditChangeV2=Readonly<PreviewChangeV2>;
+export type KernelEditChangeV2=Readonly<PreviewChangeV2 & {rootTopologyIdsPreserved?:true}>;
 export type CommittedExactEditV2<T>=Readonly<{lease:ExactAuthoringLeaseV2;projection:T;change:KernelEditChangeV2;declaredNewOccurrenceId?:string}>;
 
 function exactOutputIdsV2(outputs:readonly ExactPreviewOutputV2[],ids:unknown):boolean {
@@ -69,7 +70,7 @@ type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
 const writePayload = {accept_dxf:"review",execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
 type Operation = "query_offset_preview_side" | "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
-type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>> & {deltaChordTolerance?:number;copyReceiptId?:string};
+type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>> & {deltaChordTolerance?:number;copyReceiptId?:string;mutationReceiptId?:string};
 type ReadBaseV2 = {baseRevision:number;baseChordTolerance:number;baseGraphPatchVersion?:1};
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
@@ -303,10 +304,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if (!hold()) return rejected("busy");
     const opOrdinal=begin();
     const copyReceiptId=bulkCopy?`copy-${opOrdinal}-${revision}`:undefined;
+    const mutationKind=op==="execute"&&!copyReceiptId?preferredKernelMutationReceiptV2(value):undefined;
+    const mutationReceiptId=mutationKind?`mutation-${opOrdinal}-${revision}`:undefined;
     const pencil=op==="execute"&&(value as {type?:string}).type==="super_line";
     const base=pencil&&committed?.revision===revision&&deltaRead?.canUseBase(committed.projection)?committed:undefined;
     const r = await request(op,signal,{[writePayload[op]]:value,...(base?{deltaChordTolerance:chordTolerance}:{}),
-      ...(copyReceiptId?{copyReceiptId}:{})});
+      ...(copyReceiptId?{copyReceiptId}:mutationReceiptId?{mutationReceiptId}:{})});
     if (!r.ok) {
       if (lost(r)) return quarantine("unknown");
       settle("ready");
@@ -333,7 +336,14 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(extrude&&(output?.kind!=="edited"||!matchesExactExtrudeBatchChangeV2(extrude,output.change)))return quarantine("committed");
     const validate=identity?(projection:T)=>matchesLayerCreationProjectionV2(identity,projection):
       extrude?(projection:T)=>matchesExactExtrudeBatchProjectionV2(extrude,projection):undefined;
-    const change=output?.kind==="edited"?output.change:undefined;
+    const data=r.data as {result:{delta?:unknown;mutationReceipt?:{id?:unknown;kind?:unknown;revision?:unknown;topology?:unknown}}};
+    const rawChange=output?.kind==="edited"?output.change:undefined;
+    // Native root transforms verify that the original topology ID sets
+    // remain identical even when a compact receipt omits the identity rows.
+    const compact=data.result.mutationReceipt;
+    const change:KernelEditChangeV2|undefined=rawChange&&mutationKind==="transform_batch"&&
+      compact?.id===mutationReceiptId&&compact?.kind===mutationKind&&compact.revision===revision&&compact.topology==="on_demand"?
+      {...rawChange,rootTopologyIdsPreserved:true}:rawChange;
     // Legacy Block creation/Insert receipts can omit graph row IDs. Retain
     // the declared occurrence only as a hint attached to this successful
     // write; the observer must authenticate it against adjacent projections.
@@ -342,7 +352,6 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     const instance=placement?.instance;
     const declaredNewOccurrenceId=placement&&["define_with_initial_instance","define_at_base_with_initial_instance","insert"].includes(String(placement.operation))&&
       instance?.owner?.kind==="model"&&typeof instance.id==="string"?instance.id:undefined;
-    const data=r.data as {result:{delta?:unknown}};
     if(base&&data.result.delta!==undefined)
       return publishRead("committed",{...data,result:data.result.delta},base,validate,change,signal,declaredNewOccurrenceId);
     return readAndPublish("committed",signal,validate,change,declaredNewOccurrenceId);

@@ -4,7 +4,7 @@ pub(crate) use crate::persistence_limits::MAX_HISTORY_CHECKPOINT_BYTES as MAX_AR
 use serde::{Deserialize, Serialize};
 use std::{fmt, io};
 use tomo_nurbs::brep::v2::{
-    command::{KernelCommandV2, KernelOutputV2, KernelReplyV2},
+    command::{KernelCommandV2, KernelMutationReceiptKindV2, KernelOutputV2, KernelReplyV2},
     session::{KernelSessionErrorV2, KernelSessionV2},
 };
 
@@ -85,6 +85,7 @@ pub(crate) struct JournaledSessionV2 {
     pub(crate) native_preview: Option<tomo_nurbs::brep::v2::command::PreviewLeaseV2>,
     read_deltas: ReadDeltaJournal,
     copy_receipt: Option<(String, u64)>,
+    mutation_receipt: Option<(String, u64, KernelMutationReceiptKindV2)>,
 }
 
 impl JournaledSessionV2 {
@@ -103,6 +104,7 @@ impl JournaledSessionV2 {
             native_preview: None,
             read_deltas: ReadDeltaJournal::default(),
             copy_receipt: None,
+            mutation_receipt: None,
         }
     }
 
@@ -146,6 +148,40 @@ impl JournaledSessionV2 {
         let (actual_id, actual_revision) = self.copy_receipt.as_ref()?;
         if actual_id != id || *actual_revision != revision { return None; }
         let change = self.session.latest_committed_change_at(revision, include_lineage)?;
+        Some(KernelReplyV2 {
+            base_revision: revision.checked_sub(1)?,
+            revision,
+            output: KernelOutputV2::Edited { change },
+        })
+    }
+
+    pub(crate) fn execute_mutation_summary_at(
+        &mut self,
+        expected: u64,
+        command: KernelCommandV2,
+        receipt_id: String,
+        kind: KernelMutationReceiptKindV2,
+    ) -> Result<KernelReplyV2, KernelSessionErrorV2> {
+        let had_graph = self.session.document_graph().is_some();
+        let graph_rows = GraphRows::classify(&command);
+        let reply = self.session.execute_mutation_summary_at(expected, command)?;
+        self.read_deltas.record(&reply, had_graph != self.session.document_graph().is_some(), graph_rows);
+        if reply.revision == expected + 1 {
+            self.mutation_receipt = Some((receipt_id, reply.revision, kind));
+        }
+        Ok(reply)
+    }
+
+    pub(crate) fn mutation_receipt_at(
+        &self,
+        revision: u64,
+        id: &str,
+        kind: KernelMutationReceiptKindV2,
+        include_lineage: bool,
+    ) -> Option<KernelReplyV2> {
+        let (actual_id, actual_revision, actual_kind) = self.mutation_receipt.as_ref()?;
+        if actual_id != id || *actual_revision != revision || *actual_kind != kind { return None; }
+        let change = self.session.latest_mutation_change_at(revision, kind, include_lineage)?;
         Some(KernelReplyV2 {
             base_revision: revision.checked_sub(1)?,
             revision,

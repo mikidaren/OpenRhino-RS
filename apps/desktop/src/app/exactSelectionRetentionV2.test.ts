@@ -48,7 +48,7 @@ async function fixture(kind:"curve"|"mixed"|"face"="curve"){
   const controller=createExactAuthoringV2({
     documentId:"retention-public-doc",chordTolerance:.001,
     client:{async send(input):Promise<KernelSessionV2TransportReceipt>{
-      const {op}=JSON.parse(input);
+      const {op,command,mutationReceiptId}=JSON.parse(input);
       const frame=(result:unknown)=>({kind:"reply" as const,output:JSON.stringify({protocolVersion:2,documentId:"retention-public-doc",ok:true,revision,result})});
       if(op==="open")return frame({op});
       if(op==="read"){
@@ -60,7 +60,13 @@ async function fixture(kind:"curve"|"mixed"|"face"="curve"){
         if(fault==="rejected")return {kind:"reply",output:JSON.stringify({protocolVersion:2,documentId:"retention-public-doc",revision,ok:false,error:{code:"invalidParameter",message:"native refused"}})};
         const base_revision=revision;
         if(fault==="unchanged")return frame({op,reply:{base_revision,revision,output:{kind:"unchanged"}}});
-        revision++;return frame({op,reply:{base_revision,revision,output:{kind:"edited",change}}});
+        revision++;
+        if(mutationReceiptId&&command.type==="transform_batch"){
+          const mutationReceipt={id:mutationReceiptId,kind:command.type,revision,topology:"on_demand"};
+          return frame({op,mutationReceipt,reply:{base_revision,revision,
+            output:{kind:"edited",change:{upserted:["box","curve"],removed:[]}}}});
+        }
+        return frame({op,reply:{base_revision,revision,output:{kind:"edited",change}}});
       }
       throw Error("unexpected RPC "+op);
     }},
@@ -112,6 +118,18 @@ describe("ordinary exact edit selection retention",()=>{
   it("retains the actual preserved face ID despite changed tessellation ordinal",async()=>{
     const f=await fixture("face");f.retention.arm();
     expect(await f.controller.execute(f.lease(),{type:"push_pull",target:{body:"box",face:"face-a"},signed_distance:1})).toMatchObject({kind:"published",revision:1});
+    expect(f.picks.get().body?.intent).toBe("subObject");
+    expect(f.picks.get().body?.pick).toMatchObject({id:"face-a",revision:1});
+    expect(f.binding().faceEditSelection([f.initial.body!.pick])).toBeUndefined();
+  });
+  it("remints selected native face identities after a certified compact root transform",async()=>{
+    const f=await fixture("face");f.retention.arm();
+    const targets=[{kind:"entity",id:"box"},...Array.from({length:255},(_,i)=>({kind:"entity",id:`other-${i}`}))];
+    expect(await f.controller.execute(f.lease(),{type:"transform_batch",targets,
+      transform:{kind:"move",world_displacement:{x:1,y:0,z:0}}})).toMatchObject({kind:"published",revision:1});
+    const committed=f.observed.mock.calls[0]?.[0];
+    expect(committed.change.rootTopologyIdsPreserved).toBe(true);
+    expect(committed.change.topology).toBeUndefined();
     expect(f.picks.get().body?.intent).toBe("subObject");
     expect(f.picks.get().body?.pick).toMatchObject({id:"face-a",revision:1});
     expect(f.binding().faceEditSelection([f.initial.body!.pick])).toBeUndefined();

@@ -1353,6 +1353,31 @@ pub enum KernelOutputV2 {
     },
 }
 
+/// Direction and command family required to reconstruct an exact native edit
+/// receipt from the current history slot. This is not persisted request state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KernelMutationReceiptKindV2 {
+    TransformBatch,
+    ArrayBatch,
+    RemoveBatch,
+    Undo,
+    Redo,
+}
+
+impl KernelMutationReceiptKindV2 {
+    pub fn for_command(command: &KernelCommandV2) -> Option<Self> {
+        match command {
+            KernelCommandV2::TransformBatch { .. } => Some(Self::TransformBatch),
+            KernelCommandV2::ArrayBatch { .. } => Some(Self::ArrayBatch),
+            KernelCommandV2::RemoveBatch { .. } => Some(Self::RemoveBatch),
+            KernelCommandV2::Undo {} => Some(Self::Undo),
+            KernelCommandV2::Redo {} => Some(Self::Redo),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KernelReplyV2 {

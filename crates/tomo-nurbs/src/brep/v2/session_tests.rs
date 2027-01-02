@@ -1849,7 +1849,7 @@ fn transform_subobjects_multi_body_is_atomic_single_undo() {
             .fold(f64::NEG_INFINITY, f64::max);
         assert!((max_z - 3.5).abs() < 1e-6, "body {name} max_z={max_z}");
     }
-    s.undo().unwrap();
+    s.execute(KernelCommandV2::Undo {}).unwrap();
     assert_eq!(s.history_depths(), (before_depths.0, 1));
     assert_eq!(snapshot(&s).3, before_entities);
 }
