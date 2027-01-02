@@ -1,0 +1,66 @@
+name: DOT1 actual native asset derived-carrier and large cold reopen
+on:
+  push:
+    branches: [test/dot1-native-asset-derived-carrier-fit-20270102]
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  fixed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cda70163103cc2e9fa12d1b0dad8f5458170d6a8
+      - run: |
+          test "$(git rev-parse HEAD)" = cda70163103cc2e9fa12d1b0dad8f5458170d6a8
+          test "$(git rev-parse HEAD^{tree})" = f16e9f712ac4561074437c5d1c380d9135bc05a3
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-cli-carrier-preflight
+      - name: Preserve real /8, cold exact native graph, and reject overwrites
+        run: |
+          set -euo pipefail
+          mkdir -p acceptance
+          cargo test --locked -p tomo-cli --bin tomo3d native_asset_cli:: -- --nocapture 2>&1 | tee acceptance/small-and-existing.log
+          grep 'count=1 .*intake=true schema=tomo.session-history/8' acceptance/small-and-existing.log
+          /usr/bin/time -v -o acceptance/large-peak.txt cargo test --locked -p tomo-cli --bin tomo3d production_existing_derived_target_places_asset_without_publishing_unreadable_archive -- --ignored --nocapture 2>&1 | tee acceptance/large.log
+          grep 'count=4096 .*intake=true schema=tomo.session-history/8' acceptance/large.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: derived-native-asset-fixed-cda70163
+          path: acceptance
+          retention-days: 3
+  baseline-exposes-unreadable-v7:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: aebf01f4123bd4d626ece1a845be1f2e167f5bf1
+      - run: test "$(git rev-parse HEAD)" = aebf01f4123bd4d626ece1a845be1f2e167f5bf1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-cli-carrier-preflight
+      - name: Prove original place-asset publishes archive beyond its real intake
+        run: |
+          set -uo pipefail
+          mkdir -p acceptance
+          set +e
+          /usr/bin/time -v -o acceptance/large-old-peak.txt cargo test --locked -p tomo-cli --bin tomo3d production_existing_derived_target_places_asset_without_publishing_unreadable_archive -- --ignored --nocapture 2>&1 | tee acceptance/large-old.log
+          old_status="$?"
+          set -e
+          test "$old_status" -ne 0
+          grep 'count=4096 .*intake=false schema=tomo.session-history/7' acceptance/large-old.log
+          grep 'a published CLI asset output must pass the ordinary 192 MiB CLI intake' acceptance/large-old.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: derived-native-asset-baseline-large-aebf01f4
+          path: acceptance
+          retention-days: 3
