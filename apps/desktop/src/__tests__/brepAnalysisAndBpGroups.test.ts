@@ -48,12 +48,15 @@ describe("Q-14B catalog parity (187 nodes)", () => {
     );
   });
 
-  it("registers solid.brep_split_plane (Solid, pure) with origin/normal/cap pins", () => {
+  it("registers solid.brep_split_plane (Solid, pure) with origin/normal/cap and optional local frame pins", () => {
     const spec = byKind.get("solid.brep_split_plane");
     expect(spec).toBeDefined();
     expect(spec?.category).toBe("Solid");
     expect(spec?.is_pure).toBe(true);
-    expect(spec?.inputs.map((p) => p.id)).toEqual(["geometry", "origin", "normal", "cap"]);
+    expect(spec?.inputs.map((p) => p.id)).toEqual(["geometry", "origin", "normal", "cap", "local_frame"]);
+    expect(spec?.inputs.find((p) => p.id === "local_frame")).toMatchObject({
+      pin_type: "Bool", default_value: { kind: "Bool", value: false },
+    });
     expect(spec?.outputs.map((p) => p.id)).toEqual(["front", "back"]);
   });
 

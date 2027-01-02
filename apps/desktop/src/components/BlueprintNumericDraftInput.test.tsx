@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vitest";
 import { NumericDraftInput } from "./BlueprintCanvas";
+import { isLengthField } from "../core/blueprint/lengthDraft";
 
 const hooks=vi.hoisted(()=>({cursor:0,slots:[] as unknown[]}));
 vi.mock("react",async(importOriginal)=>{
@@ -137,4 +138,27 @@ it("still commits complete length suffixes exactly once and never parses an unto
   expect(value).toBe(.6);
   expect(commit.mock.calls).toEqual([[.6]]);
   expect(notice.mock.calls).toEqual([[false],[true]]);
+});
+
+
+it("commits Sweep2 signed thickness in metres or millimetres only on confirmation",()=>{
+  let value=.2;
+  const commit=vi.fn((next:number)=>{value=next;});
+  const notice=vi.fn();
+  const input=field(()=>({value,onCommit:commit,lengthNotice:isLengthField("nurbs.sweep2","thickness")?notice:undefined}));
+  for(const [draft,expected] of [["350mm",.35],["-350mm",-.35],[".35",.35],["0",0]] as const){
+    const before=commit.mock.calls.length;
+    input.focus();
+    input.change(draft);
+    expect(commit.mock.calls.length).toBe(before);
+    input.key("Enter");
+    expect(value).toBe(expected);
+    expect(commit.mock.calls.length).toBe(before+1);
+  }
+  expect(notice).not.toHaveBeenCalled();
+  input.focus();
+  input.change("-350mm");
+  input.key("Escape");
+  expect(value).toBe(0);
+  expect(commit.mock.calls).toEqual([[.35],[-.35],[.35],[0]]);
 });

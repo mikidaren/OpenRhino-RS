@@ -35,7 +35,7 @@ const bodyGeometryKinds=new Set([
   "solid.tcone","solid.pyramid","solid.truncated_pyramid","solid.paraboloid","solid.beam",
   "solid.extrude","solid.pipe","solid.sweep_rect","solid.loft_sections","solid.loft_tower","solid.plane",
   "solid.cap_holes","solid.boolean_union","solid.boolean_difference","solid.boolean_intersection","solid.boolean_split",
-  "solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact","solid.boolean_many","solid.boolean_sets",
+  "solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact","solid.boolean_many","solid.boolean_sets","solid.join_sheets",
   "transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror",
   "transform.linear_array","transform.rectangular_array","transform.polar_array","list.array_2d",
   "list.beams_between","brep.extract_faces"
@@ -45,9 +45,10 @@ const bodyGeometryKinds=new Set([
 const matchedNativeBodyKinds=new Set(["transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz",
   "transform.linear_array","transform.rectangular_array","transform.polar_array","list.array_2d","list.copy_to_points",
   "solid.offset","solid.shell","solid.cap_holes","brep.deconstruct_topology","solid.fillet_edges_exact",
-  "solid.chamfer_edges_exact","solid.shell_openings_exact","math.brep_mass_props"]);
+  "solid.chamfer_edges_exact","solid.shell_openings_exact","math.brep_mass_props","solid.join_sheets"]);
 type Endpoint=Readonly<{nodeKind?:string|null;pinId:string;pinType:PinType}>;
 const diagrid=(e:Endpoint)=>e.nodeKind==="panel.diagrid_brep"&&["frames_brep","glass_brep"].includes(e.pinId);
+const nativePlaneSectionOutput=(e:Endpoint)=>e.pinType==="Geometry"&&["solid.slice_plane","solid.brep_split_plane"].includes(e.nodeKind??"")&&["front","back"].includes(e.pinId);
 const nativeBrepSink=(e:Endpoint)=>e.pinType==="Brep"&&e.pinId==="brep"&&(e.nodeKind==="output.nurbs_brep"||e.nodeKind==="panel.diagrid_brep");
 
 export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boolean {
@@ -57,7 +58,8 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
   const booleanInput=input.nodeKind==="solid.boolean_many"&&input.pinId==="geometry"||
     input.nodeKind==="solid.boolean_sets"&&["a","b"].includes(input.pinId);
   const collectorInput=input.nodeKind==="list.collect_geometry"&&["list_a","g0","g1","g2","g3","g4","g5","g6","g7"].includes(input.pinId);
-  if(booleanInput||collectorInput){
+  const joinInput=input.nodeKind==="solid.join_sheets"&&input.pinId==="geometry";
+  if(booleanInput||collectorInput||joinInput){
     if(source.pinType==="GeometryList"&&source.pinId==="list"&&["list.array_2d","list.collect_geometry"].includes(source.nodeKind??""))return true;
     if(source.pinType==="Geometry"&&input.pinType==="GeometryList")return true;
     if(source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
@@ -76,12 +78,15 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
   if(surfaceInput&&source.pinType==="Geometry"){
     if(input.nodeKind==="nurbs.offset_shell"&&["solid.revolve","brep.extract_faces"].includes(source.nodeKind??"")&&source.pinId==="geometry")return true;
     if(source.nodeKind==="nurbs.split_surfaces"&&["patch_low","patch_high","plane_low","plane_high"].includes(source.pinId))return true;
+    if(nativePlaneSectionOutput(source))return true;
     if(source.pinId==="geometry"&&(certifiedNativeBrepAliasKind(source.nodeKind)||["solid.plane","solid.extrude","solid.loft_sections","transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror"].includes(source.nodeKind??"")))return true;
   }
   if(input.nodeKind==="nurbs.split_surfaces"&&input.pinType==="Geometry"&&["patch","plane"].includes(input.pinId)&&source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
+  if(input.nodeKind==="panel.diagrid_brep"&&nativeBrepSink(input)&&source.pinType==="GeometryList"&&source.pinId==="list"&&["list.array_2d","list.collect_geometry"].includes(source.nodeKind??""))return true;
   // Legacy geometry aliases still work for exact sink and Diagrid source
   // routes. The kernel separately validates each wired lineage.
   if(nativeBrepSink(input)&&source.pinType==="Geometry"){
+    if(nativePlaneSectionOutput(source))return true;
     if(input.nodeKind==="output.nurbs_brep"&&source.nodeKind==="nurbs.split_surfaces"&&["patch_low","patch_high","plane_low","plane_high"].includes(source.pinId))return true;
     if(source.nodeKind==="panel.diagrid_brep"&&input.nodeKind==="output.nurbs_brep"&&["frames","glass"].includes(source.pinId))return true;
     if(source.pinId==="geometry"&&(certifiedNativeBrepAliasKind(source.nodeKind)||bodyGeometryKinds.has(source.nodeKind??"")))return true;

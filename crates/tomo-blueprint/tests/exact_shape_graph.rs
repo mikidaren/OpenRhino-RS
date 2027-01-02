@@ -129,7 +129,7 @@ fn exact_shape_graph_rational_sweep_preserves_weights() {
     assert!(evaluate_exact_node(&g, "s", key()).is_err());
 }
 #[test]
-fn exact_shape_graph_two_rails_and_thickening_refusal() {
+fn exact_shape_graph_two_rails_open_and_native_thickening() {
     let mut g = graph(
         vec![
             line("a", pt(0., 0., 0.), pt(0., 3., 0.)),
@@ -150,6 +150,15 @@ fn exact_shape_graph_two_rails_and_thickening_refusal() {
     g.nodes[4]
         .params
         .insert("thickness".into(), PinValue::Float(0.2));
+    let thick = evaluate_exact_node(&g, "s", key()).unwrap();
+    validate::validate(&thick, 1e-9).unwrap();
+    assert_eq!(thick.shells.len(), 1);
+    assert_eq!(thick.shells[0].kind, ShellKind::Outer);
+    assert_eq!(thick.faces.len(), 6);
+    let mass = tomo_nurbs::brep::v2::measure::volume_centroid(&thick, 1e-9).unwrap();
+    assert!((mass.volume - 2.4).abs() < 1e-9, "{mass:?}");
+    // A section ending away from the other rail cannot define the strip cap.
+    g.nodes[2].params.insert("end".into(), pt(3., 0., 0.));
     assert!(evaluate_exact_node(&g, "s", key()).is_err());
 }
 #[test]

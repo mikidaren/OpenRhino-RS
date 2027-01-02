@@ -2,7 +2,7 @@ use super::*;
 use crate::Wire;
 use tomo_nurbs::brep::v2::{
     command::{EntityIdV2, KernelOutputV2, KernelStepSchemaV2},
-    measure::measure,
+    measure::{measure, volume_centroid},
     step_io::read_step,
 };
 fn node(id: &str, kind: &str, p: &[(&str, PinValue)]) -> NodeInstance {
@@ -547,12 +547,8 @@ fn beam_orientation_level_stack_creates_distinct_documents_in_one_revision() {
     g.nodes[0]
         .params
         .insert("end_width".into(), PinValue::Float(3.5));
-    assert!(matches!(
-        evaluate_exact_node(&g, "beam", id("tapered")),
-        Err(ExactNodeError::Geometry(
-            BrepV2Error::UnsupportedGeometry { .. }
-        ))
-    ));
+    let tapered = evaluate_exact_node(&g, "beam", id("tapered")).unwrap();
+    assert!((volume_centroid(&tapered, 1e-9).unwrap().volume - 11.).abs() < 1e-9);
 }
 
 #[test]
@@ -929,4 +925,134 @@ fn plane_slice_front_and_back_follow_world_normal_on_rotated_body_and_commit_as_
         ))
     ));
     assert!(evaluate_exact_port(&g, "cut", "geometry", id("no-single-port")).is_err());
+}
+
+#[test]
+fn exact_tapered_beam_and_arc_rect_sweep_bake_true_closed_solids() {
+    let v = |x, y, z| PinValue::Vec3(Vec3::new(x, y, z));
+    let mut g = graph(
+        vec![
+            node("beam", "solid.beam", &[
+                ("start", v(0.15, -0.23, 1.1)),
+                ("end", v(3.15, -0.23, 5.1)),
+                ("width", PinValue::Float(0.4)), ("depth", PinValue::Float(0.6)),
+                ("end_width", PinValue::Float(0.8)), ("end_depth", PinValue::Float(0.3)),
+            ]),
+            node("arc", "curve.arc", &[
+                ("center", v(4.15, -2.23, 1.1)), ("radius", PinValue::Float(5.)),
+                ("start_deg", PinValue::Float(30.)), ("end_deg", PinValue::Float(120.)),
+            ]),
+            node("rim", "solid.sweep_rect", &[
+                ("width", PinValue::Float(0.4)), ("depth", PinValue::Float(0.6)),
+            ]),
+        ],
+        vec![wire("arc", "curve", "rim", "curve")],
+    );
+    let ids = [id("beam-1"), id("rim-1")];
+    let outputs = [
+        ExactOutputPin { node: "beam".into(), port: "geometry".into(), body: ids[0].clone() },
+        ExactOutputPin { node: "rim".into(), port: "geometry".into(), body: ids[1].clone() },
+    ];
+    let expected = [1.3, 0.6 * std::f64::consts::PI];
+    let preview = evaluate_exact_preview_batch(&g, &outputs).unwrap();
+    assert!(preview.diagnostics.is_empty(), "{:?}", preview.diagnostics);
+    assert_eq!(preview.bodies.len(), 2);
+    for body in &preview.bodies {
+        let display = tomo_nurbs::brep::v2::tessellate::tessellate(body, 0.001).unwrap();
+        assert!(!display.triangle_face_ids.is_empty());
+        assert!(!display.edge_segment_ids.is_empty());
+    }
+    let mut doc = KernelSessionV2::new("section-sweeps").unwrap();
+    bake_exact_ports(&g, outputs.iter().map(|p| (p.node.as_str(), p.port.as_str(), &p.body)), &mut doc, 0).unwrap();
+    assert_eq!(doc.history_depths(), (1, 0));
+    for (i, id) in ids.iter().enumerate() {
+        let body = doc.body(&EntityIdV2::from(id)).unwrap();
+        assert_eq!((body.vertices.len(), body.edges.len(), body.faces.len()), (8, 12, 6));
+        assert_eq!(body.shells[0].kind, ShellKind::Outer);
+        assert!(body.coedges.iter().all(|u| body.coedges.iter().any(|v|
+            u.twin.as_ref() == Some(&v.id) && v.twin.as_ref() == Some(&u.id))));
+        assert!((volume_centroid(body, 1e-9).unwrap().volume - expected[i]).abs() < 1e-9);
+        assert_eq!(body.edges.iter().filter(|e| matches!(e.curve, Curve3D::Arc { .. })).count(), 4 * i);
+    }
+    let saved = doc.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("section-sweeps", &saved).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), saved);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 0);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    for id in &ids {
+        let entity = EntityIdV2::from(id);
+        assert_eq!(cold.body(&entity).unwrap(), doc.body(&entity).unwrap());
+    }
+
+    // A native construction-plane arc may also be tilted and transformed.
+    g.nodes.insert(2, node("tilt", "transform.rotate_axis", &[
+        ("axis", v(1., 0., 0.)), ("angle_deg", PinValue::Float(30.)),
+    ]));
+    g.wires = vec![wire("arc", "curve", "tilt", "geometry"), wire("tilt", "geometry", "rim", "curve")];
+    g.nodes[3].params.insert("up".into(), v(0., -0.5, 3.0_f64.sqrt() * 0.5));
+    let tilted = evaluate_exact_node(&g, "rim", id("tilted-rim")).unwrap();
+    assert!((volume_centroid(&tilted, 1e-9).unwrap().volume - expected[1]).abs() < 1e-9);
+}
+
+#[test]
+fn native_sweep2_thickens_unequal_circular_rails_without_sampling() {
+    let v = |x, y, z| PinValue::Vec3(Vec3::new(x, y, z));
+    let mut g = graph(
+        vec![
+            node("rail1", "curve.arc", &[
+                ("center", v(0.15, -0.23, 1.1)),
+                ("radius", PinValue::Float(4.)),
+                ("end_deg", PinValue::Float(90.)),
+            ]),
+            node("rail2", "curve.arc", &[
+                ("center", v(0.65, -0.23, 1.1)),
+                ("radius", PinValue::Float(5.)),
+                ("end_deg", PinValue::Float(90.)),
+            ]),
+            node("strip", "nurbs.sweep2", &[("thickness", PinValue::Float(0.2))]),
+        ],
+        vec![wire("rail1", "curve", "strip", "rail1"), wire("rail2", "curve", "strip", "rail2")],
+    );
+    let proof = id("nonconcentric");
+    let candidate = evaluate_exact_port(&g, "strip", "brep", proof.clone()).unwrap();
+    let volume = 0.2 * (2.25 * std::f64::consts::PI + 2.25);
+    assert!((volume_centroid(&candidate, 1e-9).unwrap().volume - volume).abs() < 1e-9);
+    assert_eq!((candidate.vertices.len(), candidate.edges.len(), candidate.faces.len()), (8, 12, 6));
+    let arcs = candidate.edges.iter().filter_map(|e| match &e.curve {
+        Curve3D::Arc { radius, .. } => Some(*radius),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(arcs.iter().filter(|&&r| r == 4.).count(), 2);
+    assert_eq!(arcs.iter().filter(|&&r| r == 5.).count(), 2);
+    let world = |i: usize| candidate.placement.world_point(candidate.vertices[i].position).unwrap();
+    let unique = |p: Vec3| (0..candidate.vertices.len()).any(|i| world(i).distance(p) < 1e-9);
+    assert!(unique(Vec3::new(4.15, -0.23, 1.1)) && unique(Vec3::new(5.65, -0.23, 1.1)));
+    assert!(unique(Vec3::new(0.15, 3.77, 1.1)) && unique(Vec3::new(0.65, 4.77, 1.1)));
+    assert_eq!(candidate.coedges.len(), 24);
+    assert!(candidate.coedges.iter().all(|u| candidate.coedges.iter().any(|v|
+        u.twin.as_ref() == Some(&v.id) && v.twin.as_ref() == Some(&u.id))));
+    let display = tomo_nurbs::brep::v2::tessellate::tessellate(&candidate, 0.001).unwrap();
+    assert!(!display.triangle_face_ids.is_empty());
+    let mut doc = KernelSessionV2::new("two-rail-strip").unwrap();
+    bake_exact_ports(&g, [("strip", "brep", &proof)], &mut doc, 0).unwrap();
+    let saved = doc.export_checkpoint_json().unwrap();
+    let mut cold = KernelSessionV2::import_checkpoint_json("two-rail-strip", &saved).unwrap();
+    assert_eq!(cold.export_checkpoint_json().unwrap(), saved);
+    cold.execute(KernelCommandV2::Undo {}).unwrap();
+    assert_eq!(cold.entities().count(), 0);
+    cold.execute(KernelCommandV2::Redo {}).unwrap();
+    assert_eq!(cold.body(&EntityIdV2::from(&proof)).unwrap(), &candidate);
+
+    // Switching the same authored graph to the other side reruns native
+    // construction and does not redefine the original rails.
+    g.nodes[2].params.insert("thickness".into(), PinValue::Float(-0.2));
+    let reversed = evaluate_exact_port(&g, "strip", "geometry", id("back-side")).unwrap();
+    assert!((volume_centroid(&reversed, 1e-9).unwrap().volume - volume).abs() < 1e-9);
+    for body in [&candidate, &reversed] {
+        let extent = body.vertices.iter().map(|v| body.placement.world_point(v.position).unwrap().z);
+        let (lo, hi) = extent.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
+        assert!((hi - lo - 0.2).abs() < 1e-9);
+        assert!((if body.id == proof { lo } else { hi } - 1.1).abs() < 1e-9);
+    }
 }

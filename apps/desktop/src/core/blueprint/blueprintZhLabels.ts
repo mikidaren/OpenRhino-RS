@@ -183,6 +183,7 @@ export const EXTRA_NODE_ZH: Readonly<Record<string, string>> = {
   "brep.select_faces": "选择原生面",
   "solid.fillet_edges_exact": "原生边倒圆",
   "solid.chamfer_edges_exact": "原生边倒角",
+  "solid.join_sheets": "原生曲面缝合 / 闭体",
   "solid.boolean_many": "多实体布尔",
   "solid.boolean_sets": "集合布尔与切分",
   "solid.shell_openings_exact": "带开口抽壳",
