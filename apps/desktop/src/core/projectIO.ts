@@ -1369,7 +1369,7 @@ export function deserializeTomo3DProject(raw: string): Tomo3DDeserializeResult {
         migratedFromV1: true,
         project: buildProjectFrom(parsed, graphOverride),
         ...(graphOverride === parsed && Object.keys(parsed).every(key =>
-          ["schemaVersion", "version", "name", "description", "nodes", "wires", "commentGroups", "nativeWallControls"].includes(key))
+          ["schemaVersion", "version", "name", "description", "nodes", "wires", "clusters", "commentGroups", "nativeWallControls"].includes(key))
           ? { standaloneBlueprint: true as const } : {}),
       };
     }
