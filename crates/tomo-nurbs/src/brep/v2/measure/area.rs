@@ -178,6 +178,24 @@ fn bounded_revolution_area(
 ) -> Result<Iv, BrepV2Error> {
     const OP: &str = "spline_area";
     let p = &curve.control_points;
+    // A complete positive-weight degree-one meridian lies exactly on
+    // the line between its two control points. In the certified radial
+    // plane the lateral area is swept angle × mean radius × line length;
+    // weights reparameterize the line, not the geometry.
+    if curve.degree == 1 && p.len()==2 && axis==Vec3::unit_z()
+        && p.iter().all(|q|q.pos.x>origin.x && q.pos.y==origin.y)
+    {
+        let e=Iv::exact;
+        let r0=e(p[0].pos.x).minus(e(origin.x));
+        let r1=e(p[1].pos.x).minus(e(origin.x));
+        let line=interval_norm([e(p[1].pos.x).minus(e(p[0].pos.x)),e(0.),e(p[1].pos.z).minus(e(p[0].pos.z))]);
+        let turn=Iv{lo:angle.next_down(),hi:angle.next_up()};
+        let area=r0.plus(r1).scale(0.5).times(line).times(turn);
+        if area.lo.is_finite() && area.hi.is_finite() && area.lo>0. && area.hi-area.lo<=budget {
+            return Ok(area);
+        }
+        return Err(unsupported(OP,"linear meridian area exceeds requested numerical precision"));
+    }
     if curve.degree != 2
         || p.len() != 3
         || axis != Vec3::unit_z()
@@ -324,6 +342,21 @@ pub fn spline_area_bounds(
         return closed_ridge_rational_area::closed_ridge_rational_area_bounds(proof?, area_error);
     }
     super::super::validate::validate(b, geometry_tol)?;
+    if super::super::revolved_sector_solid::candidate(b) {
+        let (p,angle)=super::super::revolved_sector_solid::certificate(b,geometry_tol)?;
+        let e=Iv::exact;let mut cap=e(0.);let mut swept=e(0.);
+        let d=|a:Vec3,b:Vec3| [e(a.x).minus(e(b.x)),e(a.z).minus(e(b.z))];
+        for i in 1..3 {let a=d(p[i],p[0]);let z=d(p[i+1],p[0]);cap=cap.plus(a[0].times(z[1]).minus(a[1].times(z[0])));}
+        for i in 0..4 {let q=p[(i+1)%4];let a=d(q,p[i]);
+            let line=interval_norm([a[0],e(0.),a[1]]);
+            swept=swept.plus(e(p[i].x).plus(e(q.x)).scale(0.5).times(line));
+        }
+        let area=cap.plus(swept.times(Iv{lo:angle.next_down(),hi:angle.next_up()}));
+        if !area.lo.is_finite()||!area.hi.is_finite()||area.lo<=0.||area.hi-area.lo>area_error {
+            return Err(unsupported("spline_area","sector area exceeds requested numerical precision"));
+        }
+        return Ok(AreaBounds{lower:area.lo,upper:area.hi});
+    }
     if super::super::section_sweep::factored(b) {
         let proof = super::super::section_sweep::certificate(b, geometry_tol)?;
         return factored_section_bounds(&proof, area_error);

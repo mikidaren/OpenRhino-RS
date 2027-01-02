@@ -94,3 +94,28 @@ fn axial_revolve_and_radial_thickness_preview_bake_cold_redo() {
         ]), &[true, false]);
     }
 }
+
+#[test]
+fn analytic_revolution_source_and_thick_shell_inspector_area_agree() {
+    for (radius,t,source_area,solid_area) in [
+        (5.,0.2,23.561944901923447,50.460172808287965),
+        (5.,-0.2,23.561944901923447,52.47079210658543),
+        (4.,0.2,22.352823598041226,47.7959063227089),
+        (4.,-0.2,22.352823598041226,49.80007697405233),
+    ] {
+        let point=|r,z|json!({"kind":"Vec3","value":{"x":r,"y":0,"z":z}});
+        let graph=json!({"version":"1","name":"analytic area authority","description":"","nodes":[
+            node("meridian","curve.line",json!({"start":point(5.,3.),"end":point(radius,0.)})),
+            node("sheet","nurbs.revolve",json!({"angle_deg":{"kind":"Float","value":90}})),
+            node("solid","nurbs.offset_shell",json!({"thickness":{"kind":"Float","value":t}}))],
+            "wires":[wire("meridian","curve","sheet","curve"),wire("sheet","geometry","solid","brep")]});
+        let mut h=KernelDocumentRegistryV2::default();dispatch(&mut h,"area","open",json!({}));
+        let outputs=json!([{"node":"sheet","port":"geometry","body":"source-sheet"},{"node":"solid","port":"geometry","body":"solid"}]);
+        dispatch(&mut h,"area","bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":{"graph":graph,"outputs":outputs}}));
+        let report=dispatch(&mut h,"area","inspect_mass_properties",json!({"expectedRevision":1}))["result"]["report"].clone();
+        assert_eq!(report["rootCount"],2);assert_eq!(report["coverage"]["areaM2"]["available"],2,"{report}");
+        let q=&report["totals"]["areaM2"];let expected=source_area+solid_area;
+        if let Some(value)=q["value"].as_f64(){assert!((value-expected).abs()<1e-8,"{q}");}
+        else{assert!(q["lower"].as_f64().unwrap()<=expected+1e-10&&q["upper"].as_f64().unwrap()>=expected-1e-10,"{q}");assert!(q["upper"].as_f64().unwrap()-q["lower"].as_f64().unwrap()<1e-8);}
+    }
+}
