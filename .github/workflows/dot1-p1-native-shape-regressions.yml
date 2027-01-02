@@ -1,0 +1,42 @@
+name: DOT1 P1 native exact shape and full blueprint regressions
+
+on:
+  push:
+    branches: [test/dot1-p1-native-shapes-final-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  exact-native:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a96b3ec61c39808a47b9decbea5db97917b15938
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = a96b3ec61c39808a47b9decbea5db97917b15938
+          test "$(git rev-parse HEAD^{tree})" = cb1ef2342ac54a6eac3c1b39a38ae77cc99d09a1
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Exact original Shape graph regression
+        run: |
+          set -o pipefail
+          cargo test --locked -p tomo-blueprint --test exact_shape_graph 2>&1 | tee acceptance/shape.log
+      - name: All actual native Blueprint tests
+        run: |
+          set -o pipefail
+          cargo test --locked -p tomo-blueprint 2>&1 | tee acceptance/all-blueprint.log
+      - name: Archive exact native receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-native-shapes-a96b3ec6
+          path: acceptance
+          retention-days: 3
