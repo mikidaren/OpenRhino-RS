@@ -147,3 +147,15 @@ it("keeps all output ports of actual selected owners, but does not guess a multi
   expect(bake(current,current,explicit!,lease,(node,port)=>`${node}/${port}`))
     .toMatchObject({kind:"ready",request:{outputs:[{node:"B",port:"geometry"},{node:"B",port:"secondPort"}]}});
 });
+
+it.each(["C", "B"])("does not infer a unique sink from one published owner when a second wire comes from %s",second=>{
+  const graph={...selectionGraph,wires:[...selectionGraph.wires,
+    {from_node:second,from_pin:"geometry",to_node:"output-b",to_pin:"geometry"}]};
+  // C may be hidden; B may be repeated in the saved graph. Neither
+  // publication filtering nor alias deduplication makes the sink unique.
+  const pins=selectedPublication.pins.filter(p=>p.node!=="C");
+  expect(resolveExactBlueprintBakeSelectionV2(graph,pins,["output-b"])).toBeUndefined();
+  expect(resolveExactBlueprintBakeSelectionV2(graph,pins,["A","output-b"])).toBeUndefined();
+  expect(resolveExactBlueprintBakeSelectionV2(graph,pins,["output-a"])).toEqual({kind:"pin",node:"A",port:"brep"});
+  expect(resolveExactBlueprintBakeSelectionV2(graph,pins,["B"])).toEqual({kind:"node",node:"B"});
+});
