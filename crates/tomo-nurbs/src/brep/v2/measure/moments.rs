@@ -132,6 +132,10 @@ fn rational_roof_integrals(
 /// reports a roof surface area. Ordinary primitives retain their analytic
 /// mass-property path.
 pub fn volume_centroid(b: &BrepBodyV2, tolerance: f64) -> Result<SolidMoments, BrepV2Error> {
+    if super::super::revolved_sector_solid::candidate(b) || super::super::hemisphere_shell::candidate(b) {
+        let m = measure_with_tolerance(b, tolerance)?;
+        return Ok(SolidMoments { volume: m.volume, centroid: m.centroid });
+    }
     if super::has_open_analytic_skin(b) {
         return Err(unsupported("volume_centroid", "solid moments require a closed analytic support"));
     }

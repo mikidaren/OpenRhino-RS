@@ -342,7 +342,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "NURBS Offset Shell",
             Solid,
             true,
-            "Thicken a certified planar native sheet (including inner holes) into a closed solid along its oriented normal. Positive thickness grows opposite the normal, negative along it; zero leaves the open sheet. Unsupported curved thickness is reported rather than replaced by a mesh.",
+            "Thicken a certified native planar sheet (including inner holes), a finite cylindrical or conical patch, or a complete hemispherical patch into a closed solid along its oriented normal. Connect a straight meridian Revolution for cylindrical and conical patches, or Extract Faces from a native sphere for a hemisphere. Positive thickness grows opposite the normal, negative along it; zero leaves the open sheet. Unsupported curved thickness is reported rather than replaced by a mesh.",
             vec![
                 input("brep", Brep, None),
                 input("thickness", Float, f(0.5)),

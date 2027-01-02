@@ -557,10 +557,11 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.loft_sections", "Loft Sections", "Solid", true,
-      "Native ruled solid: ordered closed convex line-chain sections with matching authored corners and seams, typically two to four parallel stations with any common plane normal. Cap adds only end faces; intermediate bands retain folds. Web Smooth (Hermite) and automatic corner alignment are not native loft options.",
+      "Native ruled solid: ordered closed convex line-chain sections with matching authored corners and seams, parallel or independently tilted stations with certified non-crossing bands. A–D precede the optional ordered Sections list. Cap adds only end faces; intermediate bands retain folds. Web Smooth (Hermite) and automatic corner alignment are not native loft options.",
       [
         inp("a", "Curve", emptyCurvePin()), inp("b", "Curve", emptyCurvePin()),
         inp("c", "Curve", emptyCurvePin()), inp("d", "Curve", emptyCurvePin()),
+        inpNamed("sections", "CurveList", "Sections", { kind: "CurveList", value: [] }),
         inp("cap", "Bool", bv(true)),
         inpNamed("smooth", "Bool", "Web Smooth (Hermite)", bv(false)),
         inpNamed("span_steps", "Int", "Steps per span", iv(8)),
@@ -1125,7 +1126,7 @@ export function buildCatalog(): NodeSpec[] {
     /* ---- Solid ---- */
     spec(
       "nurbs.offset_shell", "NURBS Offset Shell", "Solid", true,
-      "Thicken a certified planar native sheet (including inner holes) into a closed solid along its oriented normal. Positive thickness grows opposite the normal, negative along it; zero leaves the open sheet. Unsupported curved thickness is reported rather than replaced by a mesh.",
+      "Thicken a certified native planar sheet (including inner holes), a finite cylindrical or conical patch, or a complete hemispherical patch into a closed solid along its oriented normal. Connect a straight meridian Revolution for cylindrical and conical patches, or Extract Faces from a native sphere for a hemisphere. Positive thickness grows opposite the normal, negative along it; zero leaves the open sheet. Unsupported curved thickness is reported rather than replaced by a mesh.",
       [
         inp("brep", "Brep"),
         inp("thickness", "Float", fv(0.5)),
