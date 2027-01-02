@@ -180,7 +180,7 @@ it("passes each real pane camera for view-demand tiles only when no shadow caste
 it("enables temporary selected edge presentation only during the active camera orbit and restores on release",()=>{
   const f=fixture("single"),display=new KernelReadDisplay();f.scene.add(display.group);f.resources.kernelDisplayRef.current=display;
   const spy=vi.spyOn(display,"renderBodies");
-  const paint=()=>{f.ports.quadFrames.invalidate();const running=startViewportFrames(f.frame,f.ports);running.stop();running.removeFocusListeners();return spy.mock.calls.at(-1)?.[1];};
+  const paint=()=>{f.ports.quadFrames.invalidate();const running=startViewportFrames(f.frame,f.ports);running.stop();running.removeFocusListeners();return spy.mock.calls[spy.mock.calls.length-1]?.[1];};
   expect(paint()?.navigation).toBe(false);
   f.pointerOwner.begin("orbiting",8);f.resources.orbitingRef.current=true;expect(paint()?.navigation).toBe(true);
   f.pointerOwner.cancel("canvas");f.resources.orbitingRef.current=false;expect(paint()?.navigation).toBe(false);
