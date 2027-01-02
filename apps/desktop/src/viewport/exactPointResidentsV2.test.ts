@@ -148,6 +148,16 @@ it("batches thousands of fully detailed native survey points only during paintin
   const readDraw=()=>display.renderBodies(()=>points().map(p=>({p,count:p.geometry.getAttribute("position").count})),presentation);
   const first=readDraw();expect(first.length).toBeLessThan(16);expect(first.reduce((n,r)=>n+r.count,0)).toBe(4096);
   expect(display.group.children).toBe(original);expect(display.pointDisplay.object("survey-0")).toBe(holder);expect(holder.geometry).toBe(geometry);
+  // Three.add/remove mutates the same parent children array. Existing point
+  // paint caches must never hide a newly mounted copy ghost/Gumball overlay.
+  const ghost=new THREE.Group(),gumball=new THREE.Group();ghost.name="native-copy-ghost";gumball.name="gumball-overlay";
+  const drawChildren=()=>display.renderBodies(()=>[...display.group.children],presentation);
+  display.group.add(ghost,gumball);expect(display.group.children).toBe(original);
+  expect(drawChildren()).toContain(ghost);expect(drawChildren()).toContain(gumball);
+  display.group.remove(ghost);expect(display.group.children).toBe(original);expect(drawChildren()).not.toContain(ghost);
+  display.group.add(ghost);expect(drawChildren().indexOf(ghost)).toBeGreaterThan(drawChildren().indexOf(gumball));
+  display.group.add(gumball);expect(drawChildren().indexOf(gumball)).toBeGreaterThan(drawChildren().indexOf(ghost));
+  display.group.remove(ghost,gumball);expect(drawChildren()).not.toContain(gumball);expect(drawChildren()).not.toContain(ghost);
   const batch=first.find(r=>r.p.userData.exactPointSources?.includes("survey-0"))!.p;const index=batch.userData.exactPointSources.indexOf("survey-0"),position=new THREE.Vector3().fromBufferAttribute(batch.geometry.getAttribute("position"),index).add(batch.position);
   expect(position.distanceTo(start)).toBeLessThan(.001);expect(holder.position).toEqual(start);
   const p=display.pointDisplay.receipt("survey-0",view,readLease)!,q=display.pointDisplay.receipt("survey-1",view,readLease)!;expect(display.pointDisplay.owns(p,view,readLease)).toBe(true);
@@ -157,6 +167,14 @@ it("batches thousands of fully detailed native survey points only during paintin
   holder.position.x+=2;expect(readDraw().length).toBe(4096);holder.position.copy(start);
   holder.visible=false;expect(readDraw().length).toBe(4095);holder.visible=true;
   const style=holder.material as THREE.PointsMaterial;style.transparent=true;style.opacity=.5;expect(readDraw().length).toBe(4096);style.transparent=false;style.opacity=1;
+  style.size=8;expect(readDraw().length).toBe(4096);style.size=6;
+  style.sizeAttenuation=true;expect(readDraw().length).toBe(4096);style.sizeAttenuation=false;
+  style.depthFunc=THREE.AlwaysDepth;expect(readDraw().length).toBe(4096);style.depthFunc=THREE.LessEqualDepth;
+  style.toneMapped=false;expect(readDraw().length).toBe(4096);style.toneMapped=true;
+  style.fog=false;expect(readDraw().length).toBe(4096);style.fog=true;
+  holder.layers.set(4);expect(readDraw().length).toBe(4096);holder.layers.set(0);
+  holder.renderOrder=10;expect(readDraw().length).toBe(4096);holder.renderOrder=0;
+  holder.frustumCulled=false;expect(readDraw().length).toBe(4096);holder.frustumCulled=true;
   expect(readDraw().reduce((n,r)=>n+r.count,0)).toBe(4096);
   expect(()=>display.renderBodies(()=>{throw Error("paint failed")},presentation)).toThrow("paint failed");expect(display.group.children).toBe(original);
   display.clip([new THREE.Plane(new THREE.Vector3(1,0,0),-1e8)]);expect(readDraw().length).toBe(4096);display.clip([]);
