@@ -1,0 +1,45 @@
+name: DOT1 record unmodified native asset carrier behavior
+on:
+  push:
+    branches: [test/dot1-native-asset-derived-carrier-red-20270102]
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  palette:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: aebf01f4123bd4d626ece1a845be1f2e167f5bf1
+      - run: |
+          test "$(git rev-parse HEAD)" = aebf01f4123bd4d626ece1a845be1f2e167f5bf1
+          test "$(git rev-parse HEAD^{tree})" = 3b45aad3f694d807379517c708e6d7a04ee30425
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-cli-carrier-preflight
+      - name: Observe actual old small and 12288-body place-asset outputs
+        run: |
+          set -uo pipefail
+          mkdir -p acceptance
+          cargo test --locked -p tomo-cli --bin tomo3d small_existing_derived_target_remains_derived_after_real_asset_placement -- --nocapture 2>&1 | tee acceptance/small-red.log
+          SMALL="$?"
+          cargo test --locked -p tomo-cli --bin tomo3d production_existing_derived_target_places_asset_without_publishing_unreadable_archive -- --ignored --nocapture 2>&1 | tee acceptance/large-red.log
+          LARGE="$?"
+          echo "Baseline exit small=$SMALL, large=$LARGE"
+          grep 'NATIVE_ASSET_DERIVED' acceptance/small-red.log
+          grep 'NATIVE_ASSET_DERIVED' acceptance/large-red.log
+          test "$SMALL" -ne 0
+          test "$LARGE" -ne 0
+          grep 'count=1 .*intake=true schema=tomo.session-history/7' acceptance/small-red.log
+          grep 'count=4096 .*intake=false schema=tomo.session-history/7' acceptance/large-red.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: derived-native-asset-red-aebf01f4
+          path: acceptance
+          retention-days: 3
