@@ -1,0 +1,60 @@
+name: DOT1 exact native selected RMB orbit baseline
+on:
+  push:
+    branches: [test/dot1-native-selected-orbit-baseline-20270102]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [boxes, mixed]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8838269207371a4d19688b6280f39f97bcce1883
+      - name: Verify source tree
+        run: |
+          test "$(git rev-parse HEAD)" = 8838269207371a4d19688b6280f39f97bcce1883
+          test "$(git rev-parse HEAD^{tree})" = 42fffc57fabc01c1759e6f02e4403493d4019572
+      - name: Retrieve exact source-pinned standard artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: p02-exact-web-dist-4edfe439104acfc972731705f518399f8d538698
+          github-token: ${{ github.token }}
+          run-id: 53293184670
+          path: baseline
+      - name: Author actual native fixture with shipped WASM
+        run: |
+          set -euo pipefail
+          mkdir -p acceptance/harness
+          printf '%s' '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' | base64 -d > acceptance/harness/fixtures.zip
+          unzip -q acceptance/harness/fixtures.zip -d acceptance/harness
+          test "$(sha256sum baseline/assets/prism_bg-*.wasm | cut -d' ' -f1)" = 8478ff864318ef26d3fc2772e49d331499f934fe7dee258029d73c65de1496de
+          node --version
+          if [ '${{ matrix.fixture }}' = boxes ]; then script=make_seed.mjs; else script=make_mixed_seed.mjs; fi
+          node --experimental-global-webcrypto acceptance/harness/$script baseline/assets acceptance/fixtures | tee acceptance/native-seed.log
+      - name: Real Chromium selected versus unselected RMB camera rotation
+        run: |
+          set -euo pipefail
+          python -m pip -q install playwright==1.51.0 pillow
+          google-chrome --version
+          if [ '${{ matrix.fixture }}' = mixed ]; then extra=(--loose-count 2560); else extra=(); fi
+          TOMO_ORBIT_SOURCE_ROOT="$PWD" env -u FONTCONFIG_PATH python acceptance/harness/orbit_probe.py --dist "$PWD/baseline" --seed "$PWD/acceptance/fixtures/${{ matrix.fixture }}-4096.json" --out "$PWD/acceptance/browser" --chrome "$(command -v google-chrome)" "${extra[@]}" | tee acceptance/browser.log
+      - name: Retain baseline receipts and actual profiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-orbit-baseline-${{ matrix.fixture }}-88382692
+          path: |
+            acceptance/native-seed.log
+            acceptance/fixtures/*manifest.json
+            acceptance/browser.log
+            acceptance/browser/report.json
+            acceptance/browser/*cpu-profile.json
+            acceptance/browser/*.png
+          if-no-files-found: warn
+          retention-days: 3
