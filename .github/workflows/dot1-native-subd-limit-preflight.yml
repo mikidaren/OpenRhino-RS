@@ -1,0 +1,214 @@
+name: DOT1 Native SubD limit vertex exact acceptance
+
+on:
+  push:
+    branches: [test/dot1-native-subd-limit-vertex-preflight-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  native-subd-limit-control:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 04deb782f810933f9e81976a4fcab6324db8925b
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 04deb782f810933f9e81976a4fcab6324db8925b
+          test "$(git rev-parse HEAD^{tree})" = ca047658afc743c560b9794872737f0e459ed91a
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native exact subobject regression and preserved ordinary B-Rep
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-nurbs/Cargo.toml --lib edit_subobject::tests 2>&1 | tee acceptance/native-subobject.log
+      - name: Native public SubD control cage and previous workflow
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test native_subd_wire --test native_subd_limit_vertex_wire 2>&1 | tee acceptance/native-wire.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-subd-limit-native-04deb782
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-subd-cage-control:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 04deb782f810933f9e81976a4fcab6324db8925b
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 04deb782f810933f9e81976a4fcab6324db8925b
+          test "$(git rev-parse HEAD^{tree})" = ca047658afc743c560b9794872737f0e459ed91a
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/app/kernelReadProjectionV2.test.ts src/viewport/kernelSubdLimitPickV2.test.ts src/viewport/kernelReadDisplay.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-subd-limit-frontend-04deb782
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 04deb782f810933f9e81976a4fcab6324db8925b
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 04deb782f810933f9e81976a4fcab6324db8925b
+          test "$(git rev-parse HEAD^{tree})" = ca047658afc743c560b9794872737f0e459ed91a
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Actual standard WASM native control cage and history
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          node --input-type=module <<'NODE' 2>&1 | tee ../../acceptance/standard-wasm-probe.log
+          import assert from "node:assert/strict";import fs from "node:fs";
+          import {initSync,session_command_v2} from "./src/api/generated/prism.js";
+          initSync({module:fs.readFileSync("./src/api/generated/prism_bg.wasm")});
+          const p=(x,y,z)=>({x,y,z});let d="cage-proof",revision=0;const records=[];
+          const save=()=>fs.writeFileSync("../../acceptance/actual-standard-wasm-receipts.json",JSON.stringify({records},null,2));
+          const call=(op,fields={})=>{const request={protocolVersion:2,documentId:d,op,...fields};if(!['open','stage_open'].includes(op))request.expectedRevision=revision;const reply=JSON.parse(session_command_v2(JSON.stringify(request)));records.push({request,reply});save();assert.equal(reply.ok,true,JSON.stringify(reply.error));revision=reply.revision;return reply.result;};
+          const exec=command=>call("execute",{command});const checkpoint=()=>call("checkpoint").archive;const read=()=>call("read",{entityId:"cage_1",chordTolerance:.02}).views[0].display;
+          call("open");exec({type:"extra_subd_op",output_prefix:"cage",op:{op:"box",placement:{origin:p(12.15,-4.23,7.75),x_axis:p(Math.sqrt(3)/2,.5,0),y_axis:p(-.5,Math.sqrt(3)/2,0),normal:p(0,0,1)},width:2.2,depth:1.7,height:3.1,x_count:1,y_count:1,z_count:1,flat:false}});
+          const before=read(),ids=before.topologyVertices.map(x=>x.id);const edge=before.topologyEdgeSnaps[0],face=before.triangleFaceIds[0];assert.deepEqual(before.subdCage,{edgeCount:12,faceCount:6,vertexCount:8});assert.equal(before.bodyClass,"subd");
+          const delta=p(.23,.15,.4);const world=o=>[12.15+Math.sqrt(3)/2*o[0]-.5*o[1],-4.23+.5*o[0]+Math.sqrt(3)/2*o[1],7.75+o[2]];
+          for(const target of [{kind:"vertex",vertex:ids[0]},{kind:"edge",edge:edge.id},{kind:"face",face}]){
+            const prior=read(),cp=checkpoint(),rev=revision;const command={type:"transform_subobject",target:{body:"cage_1",...target},transform:{kind:"move",world_displacement:delta}};
+            const stage=exec({type:"preview",owner:"cage-preview",base_revision:rev,edit:command}).reply.output;assert.equal(revision,rev);assert.equal(checkpoint(),cp);
+            const ghost=call("read",{previewLease:stage.lease,entityIds:stage.change.upserted,chordTolerance:.02}).views[0].display;
+            assert.equal(ghost.bodyClass,"subd");assert.deepEqual(ghost.topologyVertices.map(x=>x.id),ids);assert.deepEqual(ghost.subdCage,before.subdCage);assert.deepEqual(ghost.placement,before.placement);
+            const changed=prior.topologyVertices.map((v,i)=>world(ghost.topologyVertices[i].position).map((x,j)=>x-world(v.position)[j])).filter(v=>v.some(x=>Math.abs(x)>1e-9));assert.equal(changed.length,target.kind==="vertex"?1:target.kind==="edge"?2:4);changed.forEach(v=>v.forEach((x,j)=>assert(Math.abs(x-[delta.x,delta.y,delta.z][j])<1e-10)));
+            exec({type:"commit_preview",lease:stage.lease});assert.equal(revision,rev+1);assert.deepEqual(read(),ghost);
+            exec({type:"undo"});assert.deepEqual(read(),prior);exec({type:"redo"});assert.deepEqual(read(),ghost);
+            console.log(target.kind,"native cage",changed.length,"world-delta vertices",ghost.subdCage);
+          }
+          const after=read(),archive=checkpoint(),rev=revision;d="cage-cold";call("stage_open",{archive});assert.equal(revision,rev);assert.deepEqual(read(),after);assert.equal(checkpoint(),archive);
+          d="smooth-limit-v";revision=0;call("open");
+          exec({type:"extra_subd_op",output_prefix:"sphere",op:{op:"sphere",placement:{origin:p(12.15,-4.23,7.75),x_axis:p(Math.sqrt(3)/2,.5,0),y_axis:p(-.5,Math.sqrt(3)/2,0),normal:p(0,0,1)},radius:2,segments:2,flat:false}});
+          const readSphere=()=>call("read",{entityId:"sphere_1",chordTolerance:.02}).views[0].display;
+          const smooth=readSphere();assert.equal(smooth.subdFlat,false);assert.deepEqual(smooth.subdCage,{edgeCount:48,faceCount:24,vertexCount:26});
+          const dist=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));const check=(v,flat)=>{assert.deepEqual(v.topologyVertices.map(x=>x.id),v.subdLimitVertices.map(x=>x.id));v.subdLimitVertices.forEach((r,i)=>{const g=dist(r.position,v.topologyVertices[i].position);if(flat){assert(g<1e-6);assert(v.positions.some(p=>dist(p,r.position)===0));}else{assert.deepEqual(r.position,v.positions[i]);assert(g>.25&&g<.4);}});};
+          check(smooth,false);const beforeDisplay=checkpoint();assert.deepEqual(readSphere(),smooth);assert.equal(checkpoint(),beforeDisplay);
+          exec({type:"extra_subd_op",output_prefix:"flat",op:{op:"display",sources:["sphere_1"],flat:true}});
+          const flat=readSphere();assert.equal(flat.subdFlat,true);check(flat,true);assert.deepEqual(flat.topologyVertices,smooth.topologyVertices);
+          exec({type:"undo"});assert.deepEqual(readSphere(),smooth);exec({type:"redo"});assert.deepEqual(readSphere(),flat);
+          const cp=checkpoint(),vr=revision;d="smooth-limit-cold";call("stage_open",{archive:cp});assert.equal(revision,vr);assert.deepEqual(readSphere(),flat);assert.equal(checkpoint(),cp);
+          fs.writeFileSync("../../acceptance/actual-standard-wasm-receipts.json",JSON.stringify({pass:true,records},null,2));
+          NODE
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          set -o pipefail
+          test -d apps/desktop/dist
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm
+      - name: Upload exact built bundle and actual standard WASM receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-subd-limit-standard-04deb782
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
