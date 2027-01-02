@@ -100,8 +100,19 @@ pub(crate) fn prepare_surface_feature(session:&KernelSessionV2, raw:&str) -> Res
         Feature::ExtrudeCurve { body_id,profile,frame,distance,solid,both_sides,authored,source_plane } => {
             let source=curve(session,&profile)?;
             validate_request(frame,distance)?;
-            let frame=if source_plane {extrude_source_plane(source,frame)} else {frame};
-            extrude(body_id,source,frame,distance,solid,both_sides,authored)?
+            if both_sides && solid != Some(false) &&
+                (matches!(source, Curve3D::Ellipse { .. }) ||
+                 matches!(source, Curve3D::NurbsCurve { curve } if curve.closed && curve.degree == 2))
+            {
+                // The captured workplane provides only the axis. The native
+                // command reads the unchanged world profile within its lease.
+                KernelCommandV2::ExtrudeCenteredCurve {
+                    id: body_id, source: profile, direction: frame.normal, distance,
+                }
+            } else {
+                let frame=if source_plane {extrude_source_plane(source,frame)} else {frame};
+                extrude(body_id,source,frame,distance,solid,both_sides,authored)?
+            }
         },
         Feature::OffsetCurve { body_id,profile,frame,side_point,distance } =>
             offset(EntityIdV2(body_id.0),curve(session,&profile)?,frame,side_point,distance)?,

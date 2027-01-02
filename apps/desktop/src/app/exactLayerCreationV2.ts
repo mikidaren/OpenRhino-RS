@@ -11,7 +11,7 @@ type State=Readonly<{session:object;workspaceRevision:number;layerName:string;la
 const geometryKinds={point:"point",line:"curve",polyline:"curve",rectangle:"curve",circle:"curve",arc:"curve",nurbs_curve:"curve",
   box:"body",box_mm:"body",cylinder:"body",sphere:"body",cone:"body",
   torus:"body",tube:"body",truncated_cone:"body",pyramid:"body",ellipsoid:"body",paraboloid:"body",pipe_entity:"body",
-  planar_srf:"body",extrude_profile:"body",loft_sections:"body",extrude_profile_options:"body",sweep1:"body",sweep2:"body"} as const;
+  planar_srf:"body",extrude_profile:"body",loft_sections:"body",extrude_profile_options:"body",extrude_centered_curve:"body",sweep1:"body",sweep2:"body"} as const;
 type GeometryKind=keyof typeof geometryKinds;
 type Identity=Readonly<{layer:string;objectId:string;entityId:string;kind:GeometryKind|"blueprint_body";provision?:Layer}>;
 const supported=(kind:unknown):kind is GeometryKind=>typeof kind==="string"&&Object.prototype.hasOwnProperty.call(geometryKinds,kind);

@@ -22,6 +22,13 @@ export type ExactCurveConstructionRequestV2 =
 // A capped paired request cannot use an ordinary Sweep1 or a one-sided
 // authored descriptor. The native archive owns the loose body's geometry.
 function matchesPairedSolidPreparation(request:ExactCurveConstructionRequestV2,command:Record<string,unknown>){
+  if(command.type==="extrude_centered_curve"){
+    if(request.type!=="extrude_curve"||!request.bothSides||request.solid===false)return false;
+    const axis=command.direction as XYZ|undefined;
+    return matchesSurfacePreparationV2(request,command)&&command.source===request.profile&&
+      command.distance===request.distance&&axis?.x===request.frame.normal.x&&
+      axis.y===request.frame.normal.y&&axis.z===request.frame.normal.z;
+  }
   if(request.type!=="extrude_curve"||!request.bothSides||request.solid===false)return true;
   return matchesSurfacePreparationV2(request,command)&&(request.authored
     ?command.type==="extrude_profile_options"&&command.both_sides===true&&command.distance===request.distance

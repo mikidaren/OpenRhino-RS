@@ -628,3 +628,122 @@ fn interactive_elevated_circle_uses_native_support_plane_not_active_origin() {
     assert!((m.volume-12.*PI).abs()<1e-9);
     assert!(m.centroid.distance(native.origin)<1e-9);
 }
+
+#[test]
+fn centered_ellipse_uses_live_exact_source_for_loose_and_authored_preview_history() {
+    use tomo_nurbs::brep::v2::{command::KernelOutputV2, session_document::DocumentGeometryV2};
+    let source = EntityIdV2("ellipse-source".into());
+    let output = EntityIdV2("ellipse-solid".into());
+    let layer = DocumentIdV2("00000000-0000-0000-0000-000000000105".into());
+    let object = DocumentIdV2("00000000-0000-0000-0000-000000000106".into());
+    let source_object = DocumentIdV2("00000000-0000-0000-0000-000000000107".into());
+    let tilted = Plane {
+        origin: Vec3::zero(),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::new(0., 0.6, 0.8),
+        normal: Vec3::new(0., -0.8, 0.6),
+    };
+    for (profile_plane, work) in [
+        (Plane::xy(), Plane::xy()),
+        (Plane::xz(), Plane::xz()),
+        (tilted, tilted),
+        (Plane::xy(), tilted),
+    ] {
+        let support = Plane { origin: Vec3::new(2., 0., 1.) + profile_plane.normal * 3., ..profile_plane };
+        let depth_ratio = support.normal.dot(work.normal).abs();
+        let ellipse_request = json!({"type":"ellipse","bodyId":source,"frame":support,"radiusX":2.,"radiusY":1.});
+        let mut loose_expected = None;
+        for (distance, authored) in [(0.5, false), (-0.5, false), (0.5, true), (-0.5, true)] {
+            let mut session = KernelSessionV2::new("curved-paired-extrusion").unwrap();
+            let ellipse = prepare_surface_feature(&session, &ellipse_request.to_string()).unwrap();
+            let ellipse = if authored {
+                serde_json::from_value(json!({"type":"document_edit","edit":{"kind":"create_on_new_layer","edit":{
+                    "layer":{"id":layer,"name":"Ellipse study","parent":null,"material":null,
+                        "color":[135,185,210,0],"plot_color":[0,0,0,0],"plot_weight_mm":0.,
+                        "visible":true,"locked":false,"expanded":true},"object_id":source_object,
+                    "geometry":ellipse
+                }}})).unwrap()
+            } else { ellipse };
+            session.execute(ellipse).unwrap();
+            let before = session.export_checkpoint_json().unwrap();
+            let before_graph = session.document_graph().cloned();
+            let original = curve(&session, &source).unwrap().clone();
+            assert!(matches!(&original, Curve3D::NurbsCurve { curve } if curve.closed
+                && curve.degree == 2 && curve.control_points.len() == 9
+                && curve.control_points.iter().any(|p| p.weight != 1.)));
+            let raw = json!({"type":"extrude_curve","bodyId":output,"profile":source,
+                "frame":work,"distance":distance,"authored":authored,"bothSides":true,
+                "solid":true,"sourcePlane":true});
+            let prepared = prepare_surface_feature(&session, &raw.to_string()).unwrap();
+            assert_eq!(serde_json::to_value(&prepared).unwrap(),json!({
+                "type":"extrude_centered_curve","id":output,"source":source,
+                "direction":work.normal,"distance":distance,
+            }));
+            assert_eq!(session.export_checkpoint_json().unwrap(), before);
+            let edit = if authored {
+                let wire = json!({"type":"document_edit","edit":{"kind":"create_on_layer","edit":{
+                    "layer":layer,"object_id":object,
+                    "geometry":prepared
+                }}});
+                serde_json::from_value(wire).unwrap()
+            } else { prepared };
+            let preview = |session: &mut KernelSessionV2| {
+                let result = session.execute_at(1, KernelCommandV2::Preview {
+                    owner: "ellipse-ghost".into(), base_revision: 1, edit: Box::new(edit.clone()),
+                }).unwrap();
+                assert_eq!(result.revision, 1);
+                let KernelOutputV2::Preview { lease, .. } = result.output else { panic!("expected native preview lease"); };
+                lease
+            };
+            let cancelled = preview(&mut session);
+            assert!(matches!(session.preview_entity(&cancelled, &output).unwrap(),
+                Some(KernelEntityV2::Body { .. })));
+            session.execute_at(1, KernelCommandV2::CancelPreview { lease: cancelled }).unwrap();
+            assert_eq!(session.export_checkpoint_json().unwrap(), before);
+            let lease = preview(&mut session);
+            let Some(KernelEntityV2::Body { body }) = session.preview_entity(&lease, &output).unwrap()
+                else { panic!("expected staged exact body"); };
+            let ghost = body.clone();
+            assert_eq!(ghost.shells[0].kind, ShellKind::Outer);
+            assert_eq!(ghost.faces.len(),6);
+            for offset in [-0.5 * depth_ratio, 0.5 * depth_ratio] {
+                assert_eq!(ghost.vertices.iter().filter(|v| {
+                    let world=ghost.placement.frame().point_at(v.position.x,v.position.y)
+                        + ghost.placement.frame().normal*v.position.z;
+                    ((world-support.origin).dot(support.normal)-offset).abs()<TOL
+                }).count(),4);
+            }
+            if authored {
+                let graph = session.preview_document_graph(&lease).unwrap().unwrap();
+                assert!(graph.objects.iter().any(|o| o.id == object && o.layer == layer &&
+                    matches!(&o.geometry, DocumentGeometryV2::SessionEntity { id } if id == &output)));
+                assert!(graph.objects.iter().any(|o| o.id == source_object && o.layer == layer &&
+                    matches!(&o.geometry, DocumentGeometryV2::SessionEntity { id } if id == &source)));
+                session.execute_at(1, KernelCommandV2::CancelPreview { lease }).unwrap();
+                session.execute_at(1, edit).unwrap();
+            } else {
+                session.execute_at(1, KernelCommandV2::CommitPreview { lease }).unwrap();
+            }
+            assert_eq!(session.revision(),2);
+            assert_eq!(session.history_depths(), (2, 0));
+            let body = imported_body(&session,"ellipse-solid");
+            assert_eq!(body,ghost);
+            let mass = tomo_nurbs::brep::v2::measure::measure(&body).unwrap();
+            assert!((mass.volume - 2. * PI * depth_ratio).abs() < TOL);
+            assert!(mass.centroid.distance(support.origin) < TOL);
+            if let Some(expected) = &loose_expected { assert_eq!(&body,expected); }
+            else { loose_expected = Some(body.clone()); }
+            assert_eq!(curve(&session,&source).unwrap(),&original);
+            let mut cold=KernelSessionV2::import_checkpoint_json("cold-ellipse",&session.export_checkpoint_json().unwrap()).unwrap();
+            assert_eq!(imported_body(&cold,"ellipse-solid"),body);
+            assert_eq!(cold.document_graph(),session.document_graph());
+            cold.execute_at(2,KernelCommandV2::Undo{}).unwrap();
+            assert!(cold.entity(&output).is_none());
+            assert_eq!(cold.document_graph(), before_graph.as_ref());
+            assert_eq!(curve(&cold,&source).unwrap(),&original);
+            cold.execute_at(3,KernelCommandV2::Redo{}).unwrap();
+            assert_eq!(imported_body(&cold,"ellipse-solid"),body);
+            assert_eq!(cold.document_graph(),session.document_graph());
+        }
+    }
+}
