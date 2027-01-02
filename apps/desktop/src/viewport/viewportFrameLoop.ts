@@ -276,9 +276,17 @@ export function startViewportFrames(
 
       // Leave RAF + controls running. Reuse the preserved image only for a
       // settled, unattended single view or the existing static quad composite.
-      const live = driftingClouds || !!turntableRef.current ||
-        orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
-        !!gripDragRef.current || !!ctrlDollyRef.current || (!!down && !domOnlyMarquee) || !!sessionRef.current;
+      const moving = !!turntableRef.current || orbitingRef.current || lodPendingAfterOrbit ||
+        gumballDraggingRef.current || !!gripDragRef.current || !!ctrlDollyRef.current || (!!down && !domOnlyMarquee);
+      const session = sessionRef.current;
+      const nativePrimitive = !!session && "exactPrimitiveOwner" in session &&
+        typeof session.exactPrimitiveOwner === "function";
+      const settlePointTool = (displayModeRef.current === "shaded" || displayModeRef.current === "wireframe") &&
+        !!(nativePrimitive || session?.exactDocumentPoint || session?.exactCurveConstruction) &&
+        !session?.exactPencilReset && !session?.exactPencilDrag && !session?.componentTransform;
+      const animating = moving || driftingClouds;
+      const live = animating || !!session; // Keep existing draw-pass behavior when an input requests a frame.
+      const needsFrame = animating || (!!session && !settlePointTool);
       // One selected mesh among ordinary opaque Shaded meshes. orbitEdge excludes anchored,
       // preview, locked and preset-material meshes. Selection changes invalidate
       // via the React effect; canvas capture wakes hover even over a handle.
@@ -291,7 +299,7 @@ export function startViewportFrames(
       const idleCurves = settledHandles && !selectedRef.current.length &&
         appliedIdleCurveSelection.current === selectedCurveRef.current &&
         !previewGroupRef.current?.children.length && previewFrame.current === null;
-      const frame = quadFrames.take(now, live || (layoutRef.current !== "4view" && (
+      const frame = quadFrames.take(now, needsFrame || (layoutRef.current !== "4view" && (
         (displayModeRef.current !== "shaded" && displayModeRef.current !== "wireframe") ||
         !active || active.preset !== cameraPresetRef.current || (!!selectedRef.current.length && !idleSelection) ||
         (!!selectedCurveRef.current.length && !idleCurves) || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
