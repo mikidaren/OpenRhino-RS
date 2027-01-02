@@ -1,0 +1,228 @@
+
+name: DOT1 final exact P0 native surface preflight
+on:
+  push:
+    branches: [test/dot1-p0-native-surface-final-20270102]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4edfe439104acfc972731705f518399f8d538698
+      - name: Exact source provenance
+        run: |
+          test "$(git rev-parse HEAD)" = "4edfe439104acfc972731705f518399f8d538698"
+          test "$(git rev-parse HEAD^{tree})" = "42fffc57fabc01c1759e6f02e4403493d4019572"
+          git show -s --format='%H%n%T%n%an <%ae>%n%cn <%ce>'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Native geometry, aliases and catalogue
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p02-raw
+          cargo test --locked -p tomo-blueprint --test native_surface_edit_graph --test native_planar_trimmed_graph --test native_typed_operand_alias_graph 2>&1 | tee /tmp/p02-raw/graph.log
+          cargo test --locked -p tomo-blueprint --lib catalog::tests 2>&1 | tee /tmp/p02-raw/catalog.log
+      - name: Public host projection and Bake cold replay
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_native_surface_edit_v2 2>&1 | tee /tmp/p02-raw/host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-surface-preflight-4edfe439104acfc972731705f518399f8d538698
+          path: /tmp/p02-raw
+  typescript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4edfe439104acfc972731705f518399f8d538698
+      - name: Exact source provenance
+        run: |
+          test "$(git rev-parse HEAD)" = "4edfe439104acfc972731705f518399f8d538698"
+          test "$(git rev-parse HEAD^{tree})" = "42fffc57fabc01c1759e6f02e4403493d4019572"
+          git show -s --format='%H%n%T%n%an <%ae>%n%cn <%ce>'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Typescript and real product gates
+        working-directory: apps/desktop
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p02-ts-raw
+          npm ci
+          npm run typecheck 2>&1 | tee /tmp/p02-ts-raw/tsc.log
+          npm test -- src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/nativeP0OutputOwnership.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/__tests__/architectureBudget.test.ts src/__tests__/acousticsOdeonAndGhExport250.test.ts src/__tests__/adaptiveFacadeRobotics258.test.ts src/__tests__/buildingCodePlugin240.test.ts src/__tests__/crowdPedsim262.test.ts src/__tests__/structuralKarambaWiring246.test.ts src/__tests__/urban15MinCity254.test.ts 2>&1 | tee /tmp/p02-ts-raw/vitest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: surface-preflight-ts-4edfe439104acfc972731705f518399f8d538698
+          path: /tmp/p02-ts-raw
+  exact-web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4edfe439104acfc972731705f518399f8d538698
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = "4edfe439104acfc972731705f518399f8d538698"
+          test "$(git rev-parse HEAD^{tree})" = "42fffc57fabc01c1759e6f02e4403493d4019572"
+          git show -s --format='%H%n%T%n%an <%ae>%n%cn <%ce>'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+      - name: Honor locked compiler
+        run: |
+          if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen 0.2.130" ]; then
+            cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+          fi
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+      - name: Standard exact Web build and actual verification
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/p02-web
+          git show -s --format='%H%n%T%n%an <%ae>%n%cn <%ce>%n%B' > /tmp/p02-web/source.txt
+          wasm-bindgen --version >> /tmp/p02-web/source.txt
+          npm --prefix apps/desktop ci
+          VITE_BASE_URL=/ npm --prefix apps/desktop run build 2>&1 | tee /tmp/p02-web/build.log
+          (cd apps/desktop/dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > /tmp/p02-web/dist.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm > /tmp/p02-web/generated.sha256
+          cp apps/desktop/.wasm-cache/kernel.stamp.json /tmp/p02-web/kernel.stamp.json
+          cp apps/desktop/.wasm-cache/render.stamp.json /tmp/p02-web/render.stamp.json
+      - name: Exact public WASM wire, five actual native cases
+        run: |
+          set -euo pipefail
+          cat > p02-public-wire.mjs <<'EOF'
+          
+          import { readFileSync,writeFileSync,mkdirSync } from "node:fs";
+          import { createHash } from "node:crypto";
+          import assert from "node:assert/strict";
+          import init,{evaluate_exact_blueprint_v2,session_command_v2,exact_blueprint_body_ports_v2} from "./apps/desktop/src/api/generated/prism.js";
+          const wasm=readFileSync("apps/desktop/src/api/generated/prism_bg.wasm");
+          await init({module_or_path:wasm});
+          const hash=s=>createHash("sha256").update(s).digest("hex");
+          mkdirSync("/tmp/p02-web/receipts",{recursive:true});
+          const save=(name,data)=>writeFileSync("/tmp/p02-web/receipts/"+name+".json",JSON.stringify(data));
+          const p=(kind,value)=>({kind,value});
+          const n=(id,kind,params={})=>({id,kind,params,position:[0,0]});
+          const w=(a,x,b,y)=>({id:a+"-"+x+"-"+b+"-"+y,from_node:a,from_pin:x,to_node:b,to_pin:y});
+          const graph=(name,nodes,wires)=>({version:"1",name,description:"Generic native exact verification",nodes,wires});
+          const out=(node,port,body)=>({node,port,body});
+          const nativePorts=JSON.parse(exact_blueprint_body_ports_v2());
+          assert.deepEqual(nativePorts["nurbs.split_surfaces"],["patch_low","patch_high","plane_low","plane_high"]);
+          assert(nativePorts["nurbs.trim_srf"].includes("brep")&&nativePorts["nurbs.trim_srf"].includes("geometry"));
+          assert(nativePorts["nurbs.offset_shell"].includes("brep")&&nativePorts["nurbs.offset_shell"].includes("geometry"));
+          save("catalog-ports",nativePorts);
+          const results=[];
+          function exercise(name,g,outputs,open,bodies){
+           const raw=[];
+           const rpc=(doc,op,f={})=>{
+             const request={protocolVersion:2,documentId:doc,op,...f};
+             const response=JSON.parse(session_command_v2(JSON.stringify(request)));
+             raw.push({request,response});assert.equal(response.ok,true,JSON.stringify(response));return response;
+           };
+           const arch=(doc,rev)=>rpc(doc,"checkpoint",{expectedRevision:rev}).result.archive;
+           const source=name+"-source",cold=name+"-cold";
+           rpc(source,"open");const blank=arch(source,0);
+           const request={graph:g,outputs,chordTolerance:0.01};
+           const preview=JSON.parse(evaluate_exact_blueprint_v2(JSON.stringify(request)));
+           raw.push({previewRequest:request,previewResponse:preview});
+           assert.equal(preview.ok,true,JSON.stringify(preview));assert.equal(preview.diagnostics,undefined,JSON.stringify(preview));
+           assert.equal(preview.views.length,outputs.length);
+           for(const q of outputs){const d=preview.views.find(v=>v.entityId===q.body)?.display;assert(d,JSON.stringify(preview));
+             assert.equal(d.kind,"body");assert.equal(d.status,"ready",JSON.stringify(d));assert.equal(d.openShell,open[q.body]);assert(d.positions.length>0);}
+           assert.equal(arch(source,0),blank);
+           assert.equal(rpc(source,"bake_blueprint_exact",{expectedRevision:0,blueprint:{graph:g,outputs}}).revision,1);
+           const published=rpc(source,"read",{expectedRevision:1,chordTolerance:0.01}).result.views;
+           for(const v of preview.views)assert.deepEqual(published.find(x=>x.entityId===v.entityId).display,v.display);
+           const saved=arch(source,1),cp=JSON.parse(saved);
+           const current=cp.current.map(i=>JSON.parse(cp.snapshots[i].archive));
+           assert.equal(current.length,outputs.length);
+           const native=Object.fromEntries(current.map(x=>[x.id,x]));bodies(native,rpc,source);
+           assert.equal(rpc(source,"execute",{expectedRevision:1,command:{type:"undo"}}).revision,2);
+           assert.deepEqual(rpc(source,"read",{expectedRevision:2,chordTolerance:0.01}).result.views,[]);
+           const undone=arch(source,2);
+           assert.equal(rpc(cold,"stage_open",{archive:undone}).revision,2);
+           assert.equal(rpc(cold,"execute",{expectedRevision:2,command:{type:"redo"}}).revision,3);
+           assert.deepEqual(rpc(cold,"read",{expectedRevision:3,chordTolerance:0.01}).result.views,published);
+           const result={name,outputs:outputs.map(q=>({body:q.body,port:q.port,open:open[q.body],faces:native[q.body].faces.length,edges:native[q.body].edges.length,loops:native[q.body].loops.length,previewPositions:preview.views.find(v=>v.entityId===q.body).display.positions.length})),blankSha256:hash(blank),savedSha256:hash(saved),undoSha256:hash(undone),revision:3,zeroPreviewWrites:true,coldRedoEqual:true};
+           save(name,{result,raw});results.push(result);console.log(JSON.stringify(result));
+          }
+          for(const shape of ["line","circle"]){
+           const g=JSON.parse(readFileSync("crates/tomo-blueprint/tests/fixtures/weighted-roof-uv-"+shape+".orbp","utf8"));
+           exercise("weighted-uv-"+shape,g,[out("roof","geometry","roof"),out("trim","geometry","trim")],{roof:true,trim:true},native=>{
+            assert.deepEqual(native.trim.faces[0].surface,native.roof.faces[0].surface);
+            assert.deepEqual(native.trim.placement,native.roof.placement);
+            assert.equal(native.trim.faces[0].inner_loops.length,1);
+            assert.equal(native.trim.edges.length,8);
+            assert.equal(native.trim.coedges.filter(c=>c.pcurve.kind==="nurbs_curve"&&c.pcurve.degree===2).length,shape==="circle"?4:0);
+            assert(native.trim.edges.every(e=>e.curve.kind==="nurbs_curve"));});
+          }
+          const tilted=(id,lo,hi)=>{
+           const c=Math.cos(Math.PI/6),s=Math.sin(Math.PI/6);
+           const points=[[lo[0],lo[1]],[hi[0],lo[1]],[hi[0],hi[1]],[lo[0],hi[1]]].map(([x,y])=>[.15+x,.23+c*y,.75+s*y]);
+           return n(id,"curve.polyline",{points_json:p("String",JSON.stringify(points)),closed:p("Bool",true)});
+          };
+          for(const t of [.5,-.5]){
+           const g=graph("Tilted native plate",[tilted("stock-outer",[-1,-1],[5,4]),tilted("outer",[0,0],[4,3]),tilted("hole",[1,1],[2,2]),n("stock","nurbs.planar_trimmed"),n("trim","nurbs.trim_srf"),n("thick","nurbs.offset_shell",{thickness:p("Float",t)})],
+           [w("stock-outer","curve","stock","outer_curve"),w("stock","brep","trim","surface"),w("outer","curve","trim","outer_curve"),w("hole","curve","trim","holes"),w("trim","brep","thick","brep")]);
+           exercise("tilted-thickness-"+(t>0?"positive":"negative"),g,[out("stock","geometry","stock"),out("trim","geometry","trim"),out("thick","geometry","thick")],{stock:true,trim:true,thick:false},(native,rpc,doc)=>{
+            assert.deepEqual(native.trim.faces[0].surface,native.stock.faces[0].surface);
+            assert.deepEqual(native.trim.placement,native.stock.placement);
+            assert.equal(native.trim.faces[0].inner_loops.length,1);
+            assert.equal(native.thick.faces.length,10);
+            assert(native.thick.coedges.every(c=>c.twin!==null));
+            const q=rpc(doc,"execute",{expectedRevision:1,command:{type:"mass_properties",entity:"thick"}});
+            assert(Math.abs(q.result.reply.output.value.volume-5.5)<1e-8);
+           });
+          }
+          const pos=(i,j)=>[4*i,4*j,[2,7,10][i]+(1+i)*[0,3,1][j]];
+          const sections=Array.from({length:3},(_,j)=>n("section"+j,"nurbs.curve_high_degree",{
+           points_json:p("String",JSON.stringify(Array.from({length:3},(_,i)=>{
+            const x=j!==1?pos(i,j):pos(i,0).map((v,k)=>(v+2*pos(i,1)[k]+pos(i,2)[k])*.25);
+            return [x[0]-4,x[2]-8,2-x[1]];
+           }))),weights_json:p("String","[1,0.5,1]"),degree:p("Int",2)}));
+          const sg=graph("Four exact sheets",[...sections,n("sections","list.collect_curves"),n("roof","nurbs.loft"),n("plane","solid.plane",{width:p("Float",8),depth:p("Float",16)}),n("split","nurbs.split_surfaces")],
+           [...sections.map((x,j)=>w(x.id,"curve","sections","c"+j)),w("sections","curves","roof","curves"),w("roof","brep","split","patch"),w("plane","geometry","split","plane")]);
+          const names=["patch_low","patch_high","plane_low","plane_high"];
+          exercise("mixed-split-four-open",sg,names.map(x=>out("split",x,x)),Object.fromEntries(names.map(x=>[x,true])),native=>{
+           const seams=names.map(name=>{const b=native[name];assert.equal(b.faces.length,1);assert.equal(b.edges.length,4);
+            return b.edges.find(e=>e.curve.kind==="nurbs_curve"&&e.curve.curve.control_points.length===3&&e.curve.curve.control_points.every(p=>Math.abs(p.pos.z)<1e-9))?.curve;});
+           assert(seams.every(Boolean));for(const seam of seams)assert.deepEqual(seam,seams[0]);});
+          save("summary",{source:"4edfe439104acfc972731705f518399f8d538698",tree:"42fffc57fabc01c1759e6f02e4403493d4019572",wasmSha256:hash(wasm),cases:results});
+          console.log("Exact standard WASM native surface cases:",results.length,"/ 5",hash(wasm));
+          
+          EOF
+          cp p02-public-wire.mjs /tmp/p02-web/
+          node p02-public-wire.mjs | tee /tmp/p02-web/wire.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p02-exact-web-receipts-4edfe439104acfc972731705f518399f8d538698
+          path: /tmp/p02-web
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: p02-exact-web-dist-4edfe439104acfc972731705f518399f8d538698
+          path: apps/desktop/dist
