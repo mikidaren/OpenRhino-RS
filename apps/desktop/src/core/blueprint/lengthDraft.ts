@@ -8,6 +8,7 @@ export function isLengthField(kind: string, pin: string): boolean {
     || (kind === "solid.box" && (pin === "width" || pin === "depth" || pin === "height"))
     || (kind === "curve.rectangle" && (pin === "width" || pin === "depth"))
     || ((kind === "curve.circle" || kind === "curve.fillet_corners") && pin === "radius")
+    || (kind === "nurbs.sweep2" && pin === "thickness")
     || (kind === "solid.extrude" && pin === "direction");
 }
 

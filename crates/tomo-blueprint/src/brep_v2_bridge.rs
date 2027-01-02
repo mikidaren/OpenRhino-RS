@@ -5,6 +5,8 @@
 mod curved_wall;
 #[path = "brep_v2_native_beams.rs"]
 mod native_beams;
+#[path = "brep_v2_sweep2_strip.rs"]
+mod sweep2_strip;
 #[path = "brep_v2_diagrid.rs"]
 mod diagrid;
 #[path = "brep_v2_annulus.rs"]
@@ -17,6 +19,8 @@ mod native_primitives;
 mod native_arrays;
 #[path = "brep_v2_native_boolean.rs"]
 mod native_boolean;
+#[path = "brep_v2_native_join.rs"]
+mod native_join;
 #[path = "brep_v2_native_topology.rs"]
 mod native_topology;
 #[path = "brep_v2_native_curve.rs"]
@@ -940,6 +944,12 @@ impl<'g> Resolution<'g> {
         if n.kind=="solid.pipe" {
             if let Some(body)=native_primitives::circular_pipe(self,n,&rail,&id)?{return Ok(body);}
         }
+        if n.kind == "solid.sweep_rect" {
+            if let Curve3D::Arc {frame, radius, angles} = &rail {
+                return native_beams::arc_rectangular_member(&n.id, id, *frame, *radius, *angles,
+                    self.dim(n, "width")?, self.dim(n, "depth")?, self.point(n, "up")?);
+            }
+        }
         let Curve3D::Line{start:a,end:b}=rail else {
             return Err(BrepV2Error::UnsupportedGeometry {
                 operation: "blueprint_solid_sweep",
@@ -983,11 +993,11 @@ impl<'g> Resolution<'g> {
                 }
             }
             "nurbs.sweep2" => {
-                if number(&self.input(n, "thickness", PinType::Float)?) != Some(0.) {
-                    return Err(bad(
-                        &n.id,
-                        "a thickened sweep cannot be replaced with an open face",
-                    ));
+                let thickness = self.finite_scalar(n, "thickness")?;
+                if thickness != 0. {
+                    let body = sweep2_strip::thickened(self, n, id, thickness)?;
+                    validate::validate(&body, T)?;
+                    return Ok(body);
                 }
                 let (a, b) = (
                     self.required_curve(n, "rail1")?,
@@ -1298,6 +1308,9 @@ fn matched_geometry_one(r: &mut Resolution<'_>, node: &str, port: &str) -> Resul
     }
     if matches!(n.kind.as_str(), "solid.boolean_many" | "solid.boolean_sets") && port == "geometry" {
         return Ok(Some(MatchedGeometry::Produced(native_boolean::produce(r, &n)?)));
+    }
+    if n.kind == "solid.join_sheets" && port == "geometry" {
+        return Ok(Some(MatchedGeometry::Produced(native_join::produce(r, &n)?)));
     }
     if n.kind == "list.array_2d" && matches!(port, "geometry" | "list") {
         return Ok(Some(MatchedGeometry::Produced(native_arrays::array2d_output(r, &n, port)?)));
@@ -1673,9 +1686,20 @@ fn resolve_geometry_inner(
             r.shape_surface(n, body_id)?
         }
         "solid.plane" => {
-            let (center, profile) = r.profile(n)?;
+            let explicit_frame = n.params.contains_key("plane") || r.engine.incoming.contains_key(&(n.id.clone(),"plane".into()));
+            let (placement, profile) = if explicit_frame {
+                let PinValue::Plane(frame) = r.input(n, "plane", PinType::Plane)? else {
+                    return Err(bad(&n.id,"expected a construction plane"));
+                };
+                let placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+                let outer = rectangle_ring(r.dim(n,"width")?,r.dim(n,"depth")?);
+                (placement,PlanarProfile{frame:Plane::xy(),outer,holes:vec![]})
+            } else {
+                let (center, profile) = r.profile(n)?;
+                (translation(center)?, profile)
+            };
             let mut body = sweep_extrude::create_planar_srf(body_id, &profile, 1e-9)?;
-            body.placement = translation(center)?;
+            body.placement = placement;
             validate::validate(&body, 1e-9)?;
             body
         }
@@ -2428,24 +2452,45 @@ impl Resolution<'_> {
         if !matches!(port, "front" | "back") {
             return Err(bad(&n.id, "select the front or back slice pin"));
         }
+        let source = self.operand_body(n, "geometry")?;
+        let authored_origin = self.point(n, "origin")?;
+        let authored_normal = self.point(n, "normal")?;
+        let local = self.input(n, "local_frame", PinType::Bool)?.as_bool() == Some(true);
+        if matches!(source.shells.as_slice(),[shell] if shell.kind==ShellKind::Open) {
+            // The finite planar sheet has no volume to cap: keep both halves
+            // open. The native cut retains true hole and support topology.
+            let (origin,normal)=if local{
+                (source.placement.world_point(authored_origin).map_err(BrepV2Error::from)?,
+                 source.placement.world_vector(authored_normal).map_err(BrepV2Error::from)?)
+            }else{(authored_origin,authored_normal)};
+            let result=tomo_nurbs::brep::v2::edit::split_open_planar_sheet(
+                &source,origin,normal,BodyId("blueprint:sheet-back".into()),BodyId("blueprint:sheet-front".into()),1e-9)?;
+            let mut body=if port=="front"{result.positive}else{result.negative};
+            body.id=id;return Ok(body);
+        }
         if self.input(n, "cap", PinType::Bool)?.as_bool() != Some(true) {
             return Err(unsupported_op(
                 "blueprint_slice",
                 "uncapped halves are not supported by the exact closed split command",
             ));
         }
-        let source = self.operand_body(n, "geometry")?;
-        let world_origin = components(self.point(n, "origin")?);
-        let world_normal = self.point(n, "normal")?;
-        let frame_origin = components(source.placement.frame().origin);
-        let [(i, si), (j, sj), (k, sk)] = local_axes(&source)?;
-        let o = Vec3::new(
-            si * exact_sub(world_origin[i], frame_origin[i])?,
-            sj * exact_sub(world_origin[j], frame_origin[j])?,
-            sk * exact_sub(world_origin[k], frame_origin[k])?,
-        );
-        let world = components(world_normal);
-        let raw = Vec3::new(si * world[i], sj * world[j], sk * world[k]);
+        // A body-local cutter uses the exact coordinates already stored in
+        // the source's rigid placement. No rounded world-to-local projection
+        // is needed, so a tilted source retains its native chart.
+        let (o, raw) = if local {
+            (authored_origin, authored_normal)
+        } else {
+            let world_origin = components(authored_origin);
+            let frame_origin = components(source.placement.frame().origin);
+            let [(i, si), (j, sj), (k, sk)] = local_axes(&source)?;
+            let origin = Vec3::new(
+                si * exact_sub(world_origin[i], frame_origin[i])?,
+                sj * exact_sub(world_origin[j], frame_origin[j])?,
+                sk * exact_sub(world_origin[k], frame_origin[k])?,
+            );
+            let world = components(authored_normal);
+            (origin, Vec3::new(si * world[i], sj * world[j], sk * world[k]))
+        };
         let unit = if let Some((axis, sgn)) = cardinal(raw) {
             [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()][axis] * sgn
         } else {
@@ -2550,12 +2595,14 @@ impl Resolution<'_> {
         // The stock Move consumes a certified scalar B-Rep spelling and
         // publishes Geometry. Resolve its actual native operand/result below;
         // this does not coerce a curve or a display mesh into a B-Rep.
+        let native_plane_section_source = source_type == Some(PinType::Geometry) && matches!(source_node.kind.as_str(),"solid.slice_plane"|"solid.brep_split_plane") && matches!(w.from_pin.as_str(),"front"|"back");
         let native_surface_source = ((n.kind == "nurbs.trim_srf" && pin == "surface") || (n.kind == "nurbs.offset_shell" && pin == "brep"))
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
             && (w.from_pin == "geometry" && (certified_scalar_brep_alias(&source_node.kind)
                 || (n.kind == "nurbs.offset_shell" && matches!(source_node.kind.as_str(),"solid.revolve"|"brep.extract_faces"))
                 || matches!(source_node.kind.as_str(),"solid.plane"|"solid.extrude"|"solid.loft_sections"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"|"transform.scale"|"transform.scale_xyz"|"transform.mirror"))
-                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high"));
+                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high")
+                || native_plane_section_source);
         let native_surface_split_source = n.kind == "nurbs.split_surfaces" && matches!(pin,"patch"|"plane")
             && input_type == Some(PinType::Geometry) && source_type == Some(PinType::Brep)
             && w.from_pin == "brep" && certified_scalar_brep_alias(&source_node.kind);
@@ -2572,7 +2619,7 @@ impl Resolution<'_> {
                 | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array"
                 | "list.array_2d" | "list.copy_to_points" | "solid.offset" | "solid.shell" | "solid.cap_holes"
                 | "brep.deconstruct_topology" | "solid.fillet_edges_exact" | "solid.chamfer_edges_exact"
-                | "solid.shell_openings_exact" | "math.brep_mass_props");
+                | "solid.shell_openings_exact" | "math.brep_mass_props" | "solid.join_sheets");
         let native_brep_operand = (matched_body_input
             || pin == "geometry" && input_type == Some(PinType::Geometry) && n.kind == "transform.mirror")
             && source_type == Some(PinType::Brep) && w.from_pin == "brep"
@@ -2583,7 +2630,8 @@ impl Resolution<'_> {
         let native_move_brep_sink = n.kind == "output.nurbs_brep" && pin == "brep"
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
             && (w.from_pin == "geometry" && (source_node.kind == "transform.move" || certified_scalar_brep_alias(&source_node.kind))
-                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high"));
+                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high")
+                || native_plane_section_source);
         let native_brep_list_sink = pin == "brep" && n.kind == "output.nurbs_brep"
             && source_type == Some(PinType::BrepList) && input_type == Some(PinType::Brep)
             || pin == "geometry" && n.kind == "math.brep_mass_props" && source_type == Some(PinType::BrepList);
@@ -2607,20 +2655,22 @@ impl Resolution<'_> {
                 || n.kind == "output.nurbs_brep" && pin == "brep");
         let native_set_sink = n.kind == "output.nurbs_brep" && pin == "brep"
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
-            && w.from_pin == "geometry" && matches!(source_node.kind.as_str(), "solid.boolean_many" | "solid.boolean_sets");
+            && w.from_pin == "geometry" && matches!(source_node.kind.as_str(), "solid.boolean_many" | "solid.boolean_sets" | "solid.join_sheets");
         let native_array_list=source_node.kind=="list.array_2d"&&w.from_pin=="list"&&source_type==Some(PinType::GeometryList)
             &&pin=="geometry"&&input_type==Some(PinType::Geometry)
-            &&matches!(n.kind.as_str(),"output.viewport"|"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
+            &&matches!(n.kind.as_str(),"output.viewport"|"solid.join_sheets"|"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
                |"transform.rectangular_array"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"
                |"transform.scale"|"transform.scale_xyz"|"solid.offset"|"solid.shell"|"solid.cap_holes"
                |"math.brep_mass_props"|"brep.deconstruct_topology"|"solid.fillet_edges_exact"|"solid.chamfer_edges_exact"|"solid.shell_openings_exact"|"brep.extract_faces");
+        let native_facade_split = n.kind == "panel.diagrid_brep" && pin == "brep"
+            && input_type == Some(PinType::Brep) && native_plane_section_source;
         if !(matches!(source_type, Some(PinType::Geometry | PinType::Brep))
             && (source_type == input_type || native_topology_input)
             || native_brep_move || native_brep_operand || native_diagrid_operand
             || native_move_brep_sink || native_brep_list_sink || native_array_list
             || native_set_scalar || native_set_list || native_set_brep_list || native_set_geometry
             || native_collected_operand || native_set_sink
-            || native_surface_source || native_surface_split_source)
+            || native_surface_source || native_surface_split_source || native_facade_split)
         {
             return Err(bad(
                 &n.id,
@@ -2729,15 +2779,12 @@ impl Resolution<'_> {
             }
             "solid.beam"=>{
                 let start=self.point(n,"start")?; let end=self.point(n,"end")?;
-                let (w,d)=(self.dim(n,"width")?,self.dim(n,"depth")?);
-                for(pin,base) in [("end_width",w),("end_depth",d)] {
-                    let e=self.finite_scalar(n,pin)?;
-                    if e>0. && e!=base{return Err(unsupported_op("blueprint_beam","unequal end sections require a certified closed loft"))}
-                }
-                native_beams::straight_member(&n.id, id.clone(), start, end,
-                    native_beams::StraightSection::Rectangle {
-                        width: w, depth: d, up: native_beams::beam_up(start, end),
-                    }
+                let from = [self.dim(n, "width")?, self.dim(n, "depth")?];
+                let w = self.finite_scalar(n, "end_width")?;
+                let d = self.finite_scalar(n, "end_depth")?;
+                let to = [if w > 0. { w } else { from[0] }, if d > 0. { d } else { from[1] }];
+                native_beams::rectangular_member(
+                    &n.id, id.clone(), start, end, native_beams::beam_up(start, end), from, to,
                 )?
             }
             "arch.level_stack"=>return Err(unsupported_op("blueprint_level_stack","select the list output and assign an ID to each body; concatenated meshes are not a solid")),
