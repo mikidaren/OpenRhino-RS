@@ -157,6 +157,7 @@ export function startViewportFrames(
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
     let lastFrameTime = performance.now();
+    let lastDrawEnd = -Infinity;
     const cameraGuide=createRhinoCameraGuide(scene);
     const cadBatch=perspectiveCadBatch(model);
     let lastOrbiting = orbitingRef.current;
@@ -274,9 +275,20 @@ export function startViewportFrames(
 
       // Leave RAF + controls running. Reuse the preserved image only for a
       // settled, unattended single view or the existing static quad composite.
-      const live = driftingClouds || !!turntableRef.current ||
-        orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
-        !!gripDragRef.current || !!ctrlDollyRef.current || (!!down && !domOnlyMarquee) || !!sessionRef.current;
+      const moving = !!turntableRef.current || orbitingRef.current || lodPendingAfterOrbit ||
+        gumballDraggingRef.current || !!gripDragRef.current || !!ctrlDollyRef.current || (!!down && !domOnlyMarquee);
+      const session = sessionRef.current;
+      const inputDriven = !!(session?.exactDocumentPoint || session?.exactCurveConstruction) &&
+        !session?.exactPencilReset && !session?.exactPencilDrag && !session?.componentTransform;
+      const continuousTool = !!session && !inputDriven;
+      const live = moving || driftingClouds || !!session; // Keep previous draw-pass eligibility.
+      const cadenceMode = displayModeRef.current === "shaded" || displayModeRef.current === "wireframe";
+      // Only the decorative backdrop uses the idle cadence. Pointer input,
+      // a new ghost, commit, camera movement or any explicit invalidation
+      // still wakes the full frame. Count from the last completed draw so a
+      // slow driver leaves an opportunity to process input between sky frames.
+      if (cadenceMode && driftingClouds && !moving && !continuousTool && now - lastDrawEnd >= 1000 / 15)
+        quadFrames.invalidate();
       // One selected mesh among ordinary opaque Shaded meshes. orbitEdge excludes anchored,
       // preview, locked and preset-material meshes. Selection changes invalidate
       // via the React effect; canvas capture wakes hover even over a handle.
@@ -289,7 +301,8 @@ export function startViewportFrames(
       const idleCurves = settledHandles && !selectedRef.current.length &&
         appliedIdleCurveSelection.current === selectedCurveRef.current &&
         !previewGroupRef.current?.children.length && previewFrame.current === null;
-      const frame = quadFrames.take(now, live || (layoutRef.current !== "4view" && (
+      const frame = quadFrames.take(now, moving || continuousTool || (driftingClouds && !cadenceMode) ||
+        (layoutRef.current !== "4view" && (
         (displayModeRef.current !== "shaded" && displayModeRef.current !== "wireframe") ||
         !active || active.preset !== cameraPresetRef.current || (!!selectedRef.current.length && !idleSelection) ||
         (!!selectedCurveRef.current.length && !idleCurves) || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
@@ -468,6 +481,7 @@ export function startViewportFrames(
       }
       return true;
       });
+      lastDrawEnd = performance.now();
       if(repaintGizmo)quadFrames.invalidate();
       if(active&&mount.clientWidth>0&&mount.clientHeight>0)firstCadShaders.afterDraw(active.camera,()=>!document.hidden&&!sessionRef.current&&pointerOwner.mode==="idle");
       if(active&&aidsRef.current.gumball&&mount.clientWidth>0&&mount.clientHeight>0)gumballShaders.afterDraw(active.camera);
