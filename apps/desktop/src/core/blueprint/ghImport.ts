@@ -1,3 +1,4 @@
+import { GH_DIVIDE_DOMAIN2_GUID, inspectStockDivideDomain2, stockDivideDomain2Pin, stockDivideDomain2WireKey, type StockDivideDomain2 } from "./ghStockDivideDomain2Archive";
 import { GH_DIVIDE_CURVE_GUID, GH_REPEAT_DATA_GUID, GH_SHORTEST_LIST_GUID, GH_STOCK_VECTOR_GUID, inspectStockListArchive, stockListPin, stockVectorSourceReceipt, type StockListArchive } from "./ghStockListArchive";
 import { GH_STOCK_BOOLEAN_GUID, STOCK_BOOLEAN_RELAY, inspectStockBoolean, readBooleanToggleArchive, stockBooleanWireState } from "./ghStockBooleanArchive";
 import { GH_DISPATCH_GUID, inspectStockDispatch, stockDispatchPin, stockDispatchMask, stockDispatchPlainPort, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
@@ -1279,6 +1280,8 @@ function chooseKind(
   if (component === GH_STOCK_BOOLEAN_GUID) return {kind:GH_UNMAPPED_KIND,mapped:false};
   if (component === GH_STOCK_VECTOR_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false,
     reason: "The original Vector tree and wires are preserved; Grasshopper's Vector conversions are not evaluated natively" };
+  if (component === GH_DIVIDE_DOMAIN2_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false,
+    reason: "The original Domain, U Count and V Count are preserved without evaluating Grasshopper surface subdivision as numeric division" };
   if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
   if (GH_TRIG_OUTPUT.has(component)) {
     const value = findParamByNames(obj, ["Value", "x"]);
@@ -3257,6 +3260,8 @@ function buildGraphFromRoot(
   }
   const stockLists = new Map<string, StockListArchive>();
   const circleCnrs = new Map<string, StockCircleCnrArchive>();
+  const divideDomains2 = new Map<string, StockDivideDomain2>();
+  const divideDomain2Sources = new Map<string, Record<string, string>>();
   const dispatches = new Map<string,{archive:NonNullable<ReturnType<typeof inspectStockDispatch>>;expected:Map<string,number>}>();
   const constructPlanes = new Map<string,{expected:Map<string,number>; missing:ReadonlySet<string>}>();
   const areaArchives = new Map<string,{expected:number; missing:boolean}>();
@@ -3777,7 +3782,7 @@ function buildGraphFromRoot(
       component !== GH_NUMBER_PARAM_GUID && component !== GH_PANEL_GUID ? ghOpaqueParameterData(obj.element) : undefined;
     const params: Record<string, PinValue> = mapped
       ? pointValue ? stockPointParams(pointValue) : unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
-      : stockVector ? {} : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
+      : stockVector || component === GH_DIVIDE_DOMAIN2_GUID ? {} : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
     if (component === GH_STOCK_BOOLEAN_GUID) {
       const archive = inspectStockBoolean(obj.element);
       if (archive) {
@@ -3796,6 +3801,13 @@ function buildGraphFromRoot(
     if (stockList) {
       if (!mapped) stockLists.set(nodeId, stockList);
       params.gh_stock_list_original = sv(JSON.stringify(obj.element));
+    }
+    if (component === GH_DIVIDE_DOMAIN2_GUID) {
+      const archive = inspectStockDivideDomain2(obj.element);
+      if (archive) {
+        divideDomains2.set(nodeId, archive);
+        params.gh_stock_divide_domain2_original = sv(JSON.stringify(obj.element));
+      }
     }
     if (circleCnr) circleCnrs.set(nodeId, circleCnr);
     if (opaqueCnr) params.gh_stock_circle_cnr_original = sv(JSON.stringify(obj.element));
@@ -4326,6 +4338,11 @@ function buildGraphFromRoot(
       const ordinal = sourceParam ? lists?.outputs.indexOf(sourceParam) ?? -1 : sourceIndex ?? 0;
       return ordinal < 0 ? undefined : stockListPin(sourceList, "out", sourceParam ? ghIndexedParam(sourceParam) ?? ordinal : ordinal);
     }
+    const sourceDomain2 = divideDomains2.get(sourceNodeId);
+    if (sourceDomain2) {
+      const ordinal = sourceParam ? lists?.outputs.indexOf(sourceParam) ?? -1 : sourceIndex ?? 0;
+      return stockDivideDomain2Pin(sourceDomain2, "out", sourceParam ? ghIndexedParam(sourceParam) ?? ordinal : ordinal);
+    }
     const sourceCnr = circleCnrs.get(sourceNodeId);
     if (sourceCnr) {
       const ordinal = sourceParam ? lists?.outputs.indexOf(sourceParam) ?? -1 : sourceIndex ?? 0;
@@ -4431,6 +4448,11 @@ function buildGraphFromRoot(
     if (targetList) {
       const ordinal = targetParam ? lists?.inputs.indexOf(targetParam) ?? -1 : targetIndex ?? 0;
       return ordinal < 0 ? undefined : stockListPin(targetList, "in", targetParam ? ghIndexedParam(targetParam) ?? ordinal : ordinal);
+    }
+    const targetDomain2 = divideDomains2.get(targetNodeId);
+    if (targetDomain2) {
+      const ordinal = targetParam ? lists?.inputs.indexOf(targetParam) ?? -1 : targetIndex ?? 0;
+      return stockDivideDomain2Pin(targetDomain2, "in", targetParam ? ghIndexedParam(targetParam) ?? ordinal : ordinal);
     }
     const targetCnr = circleCnrs.get(targetNodeId);
     if (targetCnr) {
@@ -4741,6 +4763,11 @@ function buildGraphFromRoot(
       state.wires.push(wire);
       vectorInputs.set(targetNodeId, state);
     }
+    if (divideDomains2.has(targetNodeId) && !candidate.relayGuid) {
+      const addresses = divideDomain2Sources.get(targetNodeId) ?? {};
+      addresses[stockDivideDomain2WireKey(wire)] = sourceKey;
+      divideDomain2Sources.set(targetNodeId, addresses);
+    }
     if (targetComponent === GH_RANGE_GUID && targetObj && targetParam && !candidate.relayGuid &&
         ((toSpec?.kind === "list.domain_range" && toPin === "steps") ||
          (toSpec?.kind === "list.range" && toPin === "count")) &&
@@ -4996,6 +5023,8 @@ function buildGraphFromRoot(
     const receipt = stockVectorSourceReceipt(archive, state?.resolved ?? new Set(), state?.wires ?? []);
     if (receipt) nodeById.get(id)!.params.gh_stock_vector_unresolved = sv(receipt);
   }
+  for (const [id, addresses] of divideDomain2Sources)
+    nodeById.get(id)!.params.gh_stock_divide_domain2_sources = sv(JSON.stringify(addresses));
 
   const pointWires = new Map<string, Wire[]>();
   for (const w of wires) if (w.to_pin === "vec" && stockPointRelays.has(w.to_node)) {

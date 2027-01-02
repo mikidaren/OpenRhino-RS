@@ -1,3 +1,4 @@
+import { readStockDivideDomain2, stockDivideDomain2Instance, stockDivideDomain2PortGuid, stockDivideDomain2Source, stockDivideDomain2Xml } from "./ghStockDivideDomain2Archive";
 import { readStockListArchive, stockListArchiveXml, stockListInstanceGuid, stockListPortGuid, stockVectorSources } from "./ghStockListArchive";
 import { readBooleanToggleArchive, readStockBooleanArchive, STOCK_BOOLEAN_RELAY, stockBooleanArchiveXml, stockBooleanWireState } from "./ghStockBooleanArchive";
 import { readStockDispatchArchive, stockDispatchArchiveXml, stockDispatchEditedMask, stockDispatchMask, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
@@ -875,7 +876,7 @@ const listItemPortGuid = (node: string, pin: string) => deterministicGuid(`list-
 function buildNodeChunk(
   node: NodeInstance, index: number, wires: BlueprintGraph["wires"], sourceGuid: (wire: BlueprintGraph["wires"][number]) => string,
   point: PointExport | undefined, loftMode: LoftMode | undefined, literalStepsKind?: "Int" | "Float",
-  stepsExpression?: string, trig?: TrigExport,
+  stepsExpression?: string, trig?: TrigExport, authoredInstance?: string,
 ): string {
   const literals = buildGeometryLiteralItems(node);
   if (literalStepsKind) literals.push(stringItem("TOMO3D_RangeLiteralSteps", literalStepsKind));
@@ -887,7 +888,7 @@ function buildNodeChunk(
       if (value?.kind === "Int") literals.push(doubleItem(key, value.value));
     }
   }
-  const instanceGuid = deterministicGuid(`node:${node.id}`);
+  const instanceGuid = authoredInstance ?? deterministicGuid(`node:${node.id}`);
   const [x, y] = node.position;
   const outgoing = wires.filter((wire) => wire.from_node === node.id);
   const incoming = wires.filter((wire) => wire.to_node === node.id);
@@ -1081,6 +1082,26 @@ export function exportBlueprintToGhx(
     // Keep a single fallback output when this producer fans out to an authored list port.
     listSourceSockets.add(`${w.from_node}\0${w.from_pin}`);
   }
+  const divideDomains2 = new Map(graph.nodes.flatMap(node => {
+    const archive = node.kind === "gh.unmapped" && readStockDivideDomain2(node.params.gh_stock_divide_domain2_original);
+    return archive ? [[node.id, archive] as const] : [];
+  }));
+  const divideDomain2Inputs = new Map<string, Wire[]>();
+  const divideDomain2SourceGuids = new Map<string, string>();
+  const divideDomain2SliderIds = new Map<string, string>();
+  for (const wire of graph.wires) if (divideDomains2.has(wire.to_node)) {
+    const rows = divideDomain2Inputs.get(wire.to_node) ?? [];
+    rows.push(wire);
+    divideDomain2Inputs.set(wire.to_node, rows);
+    // This receipt belongs to the live producer/slot, not the old target
+    // index alone. Use it only while that endpoint is still connected.
+    const address = stockDivideDomain2Source(nodeById.get(wire.to_node)?.params.gh_stock_divide_domain2_sources, wire);
+    if (!address) continue;
+    const kind = kinds.get(wire.from_node);
+    if (kind && isSliderParameter(kind) && address === wire.from_node.toLowerCase())
+      divideDomain2SliderIds.set(wire.from_node, address);
+    else if (kind === "gh.unmapped") divideDomain2SourceGuids.set(`${wire.from_node}\0${wire.from_pin}`, address);
+  }
   const circleCnrs = new Map(graph.nodes.flatMap(node => {
     const archive = node.kind === "gh.unmapped" && readStockCircleCnr(node.params.gh_stock_circle_cnr_original);
     return archive ? [[node.id, archive] as const] : [];
@@ -1149,6 +1170,8 @@ export function exportBlueprintToGhx(
     const port = streamArchives.get(wire.from_node)?.outputs[wire.from_pin];
     const list = stockLists.get(wire.from_node);
     if (list) return stockListPortGuid(list, wire.from_node, "out", wire.from_pin, deterministicGuid);
+    const domain2 = divideDomains2.get(wire.from_node);
+    if (domain2) return stockDivideDomain2PortGuid(domain2, wire.from_node, "out", wire.from_pin, deterministicGuid);
     const cnr = circleCnrs.get(wire.from_node);
     if (cnr) return stockCircleCnrPortGuid(cnr, wire.from_node, "out", wire.from_pin, deterministicGuid);
     if(dispatches.get(wire.from_node))return dispatchGuid(wire.from_node,wire.from_pin,"out");
@@ -1173,13 +1196,16 @@ export function exportBlueprintToGhx(
     if (source && readListItemParameterData(source.params.gh_list_item_parameter_data))
       return listItemPortGuid(wire.from_node, wire.from_pin);
     const point = points.get(wire.from_node);
-    if (isNumberParameter(kind) || isSliderParameter(kind) || point?.standalone) return deterministicGuid(`node:${wire.from_node}`);
+    if (isNumberParameter(kind) || isSliderParameter(kind) || point?.standalone)
+      return divideDomain2SliderIds.get(wire.from_node) ?? deterministicGuid(`node:${wire.from_node}`);
     const trigSource = trig.plans.get(wire.from_node);
     const ports = trigSource ? trigPorts(trigSource) : lofts.modes.has(wire.from_node) ? LOFT_PORTS
       : point ? point.unresolved ? undefined : POINT_PORTS : stockPortsFor(kind);
     if (ports?.outputs.some(port => port[0] === wire.from_pin))
       return stockPortGuid(wire.from_node, kind, wire.from_pin, "output");
     const opaqueSocket=`${wire.from_node}\0${wire.from_pin}`;
+    const domain2Source = divideDomain2SourceGuids.get(opaqueSocket);
+    if (domain2Source) return domain2Source;
     if (rotateOpaqueSockets.has(opaqueSocket))
       return deterministicGuid(`rotate3d-shared-existing-source:${opaqueSocket}`);
     if (areaOpaqueSockets.has(opaqueSocket))
@@ -1203,6 +1229,10 @@ export function exportBlueprintToGhx(
           return list.flavor === "vector" ? stockVectorSources(sources, inputs, node.params.gh_stock_vector_unresolved) : sources;
         }, list.flavor === "divide" && node.kind === "list.curve_divide" ? node.params : undefined);
     }
+    const domain2 = divideDomains2.get(node.id);
+    if (domain2) return stockDivideDomain2Xml(domain2, index, stockDivideDomain2Instance(domain2, node.id, deterministicGuid), node.position,
+      (dir, pin) => stockDivideDomain2PortGuid(domain2, node.id, dir, pin, deterministicGuid),
+      pin => (divideDomain2Inputs.get(node.id) ?? []).filter(w => w.to_pin === pin).map(sourceGuid));
     const cnr = circleCnrs.get(node.id);
     if (cnr) {
       const instance = cnr.instance === node.id.toLowerCase() ? cnr.instance : deterministicGuid(`node:${node.id}`);
@@ -1362,7 +1392,7 @@ export function exportBlueprintToGhx(
       graph.wires.filter(wire => wire.to_node === node.id).map(sourceGuid),
       node.params.gh_panel_unresolved_count, node.params.gh_panel_unresolved_sources, node.params.gh_panel_unresolved_consumer)
       : buildNodeChunk(node, index, graph.wires, sourceGuid, points.get(node.id), lofts.modes.get(node.id),
-        literalStepsKinds.get(node.id), ranges.expressions.get(node.id), trig.plans.get(node.id));
+        literalStepsKinds.get(node.id), ranges.expressions.get(node.id), trig.plans.get(node.id), divideDomain2SliderIds.get(node.id));
   });
   const mappedCount = graph.nodes.filter(node =>
     lofts.modes.has(node.id) || (TOMO3D_TO_GH_COMPONENT[node.kind] !== undefined && !points.get(node.id)?.unresolved)).length;
