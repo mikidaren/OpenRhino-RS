@@ -42,6 +42,125 @@ describe("native SubD workbench tool",()=>{
     expect(f.peek.mock.lastCall?.[1]).toMatchObject({op:{op:"sphere",radius:1.2}});
     f.tool.cancel();expect(f.paint).toHaveBeenLastCalledWith(undefined);expect(f.execute).not.toHaveBeenCalled();
   });
+  it.each([
+    ["SubDPlane","UCount=4","u_count",4,false],
+    ["SubDBox","XCount=4","x_count",4,true],
+    ["SubDSphere","Segments=6","segments",6,false],
+    ["SubDCylinder","RadialCount=8","radial_count",8,true],
+  ] as const)("%s refreshes native preview on %s without moving the pointer",async(name,option,key,count,height)=>{
+    const f=fixture(),base:[number,number,number]=[3,2,0];
+    f.tool.start(name,"","m",chart);
+    f.session().exactCurveConstruction!.point([0,0,0]);
+    if(height)f.session().exactCurveConstruction!.point(base);
+    const cursor:[number,number,number]=height?[3,2,-4]:base;
+    f.session().exactCurveConstruction!.hover!(cursor);
+    await tick();
+    const before=f.peek.mock.lastCall?.[1].op;
+    expect(before).toBeDefined();
+    f.session().exactCurveConstruction!.text(option);
+    await tick();
+    expect(f.peek).toHaveBeenCalledTimes(2);
+    expect(f.peek.mock.lastCall?.[1].op).toEqual({...before as object,[key]:count});
+    expect(f.paint.mock.lastCall?.[0]).toBeDefined();
+    expect(f.execute).not.toHaveBeenCalled();
+    f.session().exactCurveConstruction!.point(cursor);
+    await f.tool.finish();
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith(f.lease,f.peek.mock.lastCall?.[1]);
+  });
+  it("does not reuse a lost ray or a footprint sample as a height sample",async()=>{
+    const f=fixture();
+    f.tool.start("SubDBox","","m",chart);
+    f.session().exactCurveConstruction!.point([0,0,0]);
+    f.session().exactCurveConstruction!.hover!([3,2,8]);
+    f.session().exactCurveConstruction!.point([3,2,0]);
+    f.tool.text("XCount=4");
+    await tick();
+    expect(f.peek).not.toHaveBeenCalled();
+    f.session().exactCurveConstruction!.hover!([3,2,4]);
+    await tick();
+    expect(f.peek.mock.lastCall?.[1].op).toMatchObject({height:4,x_count:4});
+    f.session().exactCurveConstruction!.hoverInvalid!();
+    f.tool.text("XCount=5");
+    await tick();
+    expect(f.peek).toHaveBeenCalledTimes(1);
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    f.session().exactCurveConstruction!.hover!([3,2,6]);
+    await tick();
+    expect(f.peek.mock.lastCall?.[1].op).toMatchObject({height:6,x_count:5});
+    f.tool.cancel();
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it.each(["miss and new sample","option change","Esc"] as const)("suppresses a native receipt superseded by %s",async(reason)=>{
+    const f=fixture(),oldGhost={lease:f.lease,bodies:[],curves:[],points:[]};
+    let release!:(ghost:typeof oldGhost)=>void;
+    f.peek.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+    f.tool.start("SubDPlane","","m",chart);
+    f.session().exactCurveConstruction!.point([0,0,0]);
+    f.session().exactCurveConstruction!.hover!([3,2,0]);
+    await tick();
+    expect(f.peek).toHaveBeenCalledTimes(1);
+    if(reason==="miss and new sample"){
+      f.session().exactCurveConstruction!.hoverInvalid!();
+      f.session().exactCurveConstruction!.hover!([5,2,0]);
+    }else if(reason==="option change")f.tool.text("UCount=4");
+    else f.tool.cancel();
+    release(oldGhost);
+    await tick();
+    expect(f.paint.mock.calls.some(([ghost])=>ghost===oldGhost)).toBe(false);
+    if(reason==="Esc"){
+      expect(f.peek).toHaveBeenCalledTimes(1);
+      expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    }else{
+      expect(f.peek).toHaveBeenCalledTimes(2);
+      expect(f.peek.mock.lastCall?.[1].op).toMatchObject(reason==="option change"?{u_count:4,width:3}:{u_count:2,width:5});
+      expect(f.paint.mock.lastCall?.[0]).toBeDefined();
+    }
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["SubDSphere",false,[3,2,0],[0,0,0]],
+    ["SubDPlane",false,[3,2,0],[3,0,0]],
+    ["SubDBox",true,[3,2,4],[3,2,0]],
+    ["SubDCylinder",true,[3,2,4],[3,2,0]],
+  ] as [string,boolean,[number,number,number],[number,number,number]][])(
+    "%s cannot restore an old preview after the valid ray yields zero dimensions",async(name,hasBase,valid,zero)=>{
+      const f=fixture(),stale={lease:f.lease,bodies:[],curves:[],points:[]};
+      let release!:()=>void;
+      f.peek.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(stale);}));
+      f.tool.start(name,"","m",chart);
+      f.session().exactCurveConstruction!.point([0,0,0]);
+      if(hasBase)f.session().exactCurveConstruction!.point([3,2,0]);
+      f.session().exactCurveConstruction!.hover!(valid);
+      await tick();
+      expect(f.peek).toHaveBeenCalledOnce();
+      f.session().exactCurveConstruction!.hover!(zero);
+      expect(f.paint).toHaveBeenLastCalledWith(undefined);
+      release();await tick();
+      expect(f.paint.mock.calls.some(([ghost])=>ghost===stale)).toBe(false);
+      expect(f.peek).toHaveBeenCalledOnce();
+      f.session().exactCurveConstruction!.hover!(valid);
+      await tick();
+      expect(f.peek).toHaveBeenCalledTimes(2);
+      expect(f.paint.mock.lastCall?.[0]).toBeDefined();
+      expect(f.execute).not.toHaveBeenCalled();
+    });
+  it("keeps the zero-width ray so an explicit width can restore preview without pointer motion",async()=>{
+    const f=fixture();
+    f.tool.start("SubDPlane","","m",chart);
+    f.session().exactCurveConstruction!.point([0,0,0]);
+    f.session().exactCurveConstruction!.hover!([0,2,0]);
+    await tick();
+    expect(f.peek).not.toHaveBeenCalled();
+    f.session().exactCurveConstruction!.text("Width=1m");
+    await tick();
+    expect(f.peek).toHaveBeenCalledOnce();
+    expect(f.peek.mock.lastCall?.[1].op).toMatchObject({op:"plane",width:1,depth:2});
+    expect(f.paint.mock.lastCall?.[0]).toBeDefined();
+    expect(f.session().pickedPoints).toEqual([[0,0,0]]);
+    expect(f.execute).not.toHaveBeenCalled();
+  });
   it("Revolve postselects native profile, confirms, and captures axis and sweep",async()=>{
     const f=fixture();f.tool.start("SubDRevolve","","m",chart);
     expect(f.session().exactTransformPostSelect?.()).toBe(true);f.tool.pickGroup!([hit("profile")],"replace");await f.tool.finish();
