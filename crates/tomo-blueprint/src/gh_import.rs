@@ -2992,7 +2992,7 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
         if data_panels.contains(&node.node_id){node.kind="output.data_panel".into();node.mapped=true;}
     }
     for wire in &mut wires{
-        if data_panels.contains(&wire.to_node){wire.to_pin="data".into();}
+        if data_panels.contains(&wire.to_node){wire.to_pin="panel".into();}
     }
     for (id,ordinal) in panel_fallback_warnings.into_iter().rev() {
         if promoted.contains(&id)||data_panels.contains(&id){warnings.remove(ordinal);}

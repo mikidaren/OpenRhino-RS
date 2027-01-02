@@ -8,14 +8,14 @@ import {exportBlueprintToGhx} from "./ghExport";
 const node=(id:string,kind:string)=>({id,kind});
 it("provides a single typed data sink and keeps source point preview while inspecting data",()=>{
   const panel=buildCatalog().find(s=>s.kind==="output.data_panel");
-  expect(panel?.inputs.map(p=>[p.id,p.pin_type])).toEqual([["data","Data"]]);
+  expect(panel?.inputs.map(p=>[p.id,p.pin_type])).toEqual([["panel","Data"]]);
   expect(panel?.outputs).toEqual([]);
-  const input={nodeKind:panel!.kind,pinId:"data",pinType:panel!.inputs[0].pin_type};
+  const input={nodeKind:panel!.kind,pinId:"panel",pinType:panel!.inputs[0].pin_type};
   for(const type of ["Float","Int","Bool","String","Vec3","Plane","Interval","FloatList","BoolList","Vec3List","FloatTree","BoolTree","Vec3Tree"] as const)
     expect(pinsCompatibleForWire(input,{pinId:"v",pinType:type}),type).toBe(true);
   for(const type of ["Exec","Geometry","Brep","Curve","GeometryList","EdgeRefs"] as const)
     expect(pinsCompatibleForWire(input,{pinId:"v",pinType:type}),type).toBe(false);
-  const graph={nodes:[node("p","math.make_vec3"),node("panel","output.data_panel")],wires:[{from_node:"p",from_pin:"vec",to_node:"panel",to_pin:"data"}]};
+  const graph={nodes:[node("p","math.make_vec3"),node("panel","output.data_panel")],wires:[{from_node:"p",from_pin:"vec",to_node:"panel",to_pin:"panel"}]};
   const planned=exactBlueprintPreviewRequestV2(graph,()=>[],.001,undefined,undefined,supportedBlueprintVisualPorts);
   expect(planned.ok&&planned.value.outputs.map(p=>[p.node,p.port])).toEqual([["p","vec"],["panel","report"]]);
 });
@@ -32,7 +32,7 @@ it("turns a genuine wired stock GH display Panel into a native live data sink, k
   expect(n.kind).toBe("output.data_panel");
   expect(n.params.user_text).toEqual({kind:"String",value:"stale displayed text"});
   expect(n.params.gh_stock_panel_archive.kind).toBe("String");
-  expect(g.wires).toContainEqual(expect.objectContaining({from_node:id(4),from_pin:"values",to_node:id(5),to_pin:"data"}));
+  expect(g.wires).toContainEqual(expect.objectContaining({from_node:id(4),from_pin:"values",to_node:id(5),to_pin:"panel"}));
   const cold=parseGhxString(exportBlueprintToGhx(g).xml).graph;
   expect(cold.nodes.some(n=>n.kind==="output.data_panel")).toBe(true);
   expect(cold.nodes.some(n=>n.kind==="input.int_slider"&&n.params.value?.kind==="Int"&&n.params.value.value===4)).toBe(true);
@@ -58,7 +58,7 @@ it("transports actual typed tree report shape without a geometry preview or Bake
   const graph:BlueprintGraph={version:"1",name:"panel",description:"",nodes:[
     {id:"tree",kind:"input.float_tree",position:[0,0],params:{values:{kind:"FloatTree",value:[{path:[8,4,9],items:[.25,4]},{path:[8,1,9],items:[]},{path:[8,7,9],items:[-3]}]}}},
     {id:"panel",kind:"output.data_panel",position:[100,0],params:{}},
-  ],wires:[{id:"wire",from_node:"tree",from_pin:"values",to_node:"panel",to_pin:"data"}]};
+  ],wires:[{id:"wire",from_node:"tree",from_pin:"values",to_node:"panel",to_pin:"panel"}]};
   // Receipt projection protocol fixture only; actual Rust values are
   // produced and independently tested by blueprint_data_panel_v2.rs.
   const result:EvaluationResult=await createExactBlueprintEvaluatorV2({catalog:async()=> "{}",evaluate:async raw=>{

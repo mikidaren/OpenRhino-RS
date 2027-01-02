@@ -699,7 +699,7 @@ export interface WirePinEndpoint {
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
   if(a.pinType==="Data"||b.pinType==="Data"){
     const input=a.pinType==="Data"?a:b,source=input===a?b:a;
-    return input.nodeKind===DATA_PANEL_KIND&&input.pinId==="data"&&supportsDataPanelType(source.pinType);
+    return input.nodeKind===DATA_PANEL_KIND&&input.pinId==="panel"&&supportsDataPanelType(source.pinType);
   }
   if (pinsCompatible(a.pinType, b.pinType)) return true;
   if (nativeTypedPortsCompatible(a,b) || nativeTypedPortsCompatible(b,a)) return true;

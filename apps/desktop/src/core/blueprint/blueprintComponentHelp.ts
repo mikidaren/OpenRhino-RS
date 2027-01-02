@@ -260,6 +260,7 @@ const roofLabels: Record<string,Record<string,[string,string]>> = {
   };
 
 export function blueprintPinLabel(pin: PinDef, language: BlueprintLanguage, kind?: string) {
+  if(kind==="output.data_panel"&&pin.id==="panel")return language==="zh-CN"?"数据":"Data";
   if(kind==="curve.fillet_corners"&&pin.id==="samples")return language==="zh-CN"?"旧采样（仅兼容）":"Legacy samples (compatibility)";
   const roofLabel=kind&&roofLabels[kind]?.[pin.id]; if(roofLabel)return roofLabel[language==="zh-CN"?0:1];
   if (pin.pin_type === "NurbsCurve") return language === "zh-CN" ? "原生 NURBS 曲线数据" : "Native NURBS curve data";

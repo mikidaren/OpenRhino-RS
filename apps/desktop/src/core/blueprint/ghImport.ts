@@ -5380,7 +5380,7 @@ function buildGraphFromRoot(
         ||(panelOutCounts.get(id)??0)>0||node.params.gh_panel_unresolved_count||node.params.gh_panel_unresolved_consumer)continue;
       const wire=links[0],source=specByKind.get(kindByNodeId.get(wire.from_node)??"")?.outputs.find(p=>p.id===wire.from_pin);
       if(!supportsDataPanelType(source?.pin_type))continue;
-      node.kind=DATA_PANEL_KIND;kindByNodeId.set(id,node.kind);wire.to_pin="data";mappedCount++;unmappedCount--;
+      node.kind=DATA_PANEL_KIND;kindByNodeId.set(id,node.kind);wire.to_pin="panel";mappedCount++;unmappedCount--;
       const warning=stockPanelWarnings.get(id),i=warning===undefined?-1:warnings.indexOf(warning);
       if(i>=0)warnings.splice(i,1);
     }

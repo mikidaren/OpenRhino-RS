@@ -21,7 +21,7 @@ fn live_series_panel_and_two_shared_inspectors_are_read_only_and_truncated() {
         n("series","list.series",json!({"start":{"kind":"Float","value":1.5},"step":{"kind":"Float","value":0.25}})),
         n("panel","output.data_panel",json!({"user_text":{"kind":"String","value":"stale"}})),
         n("also","output.data_panel",json!({})),
-    ],vec![w("count","value","series","count"),w("series","values","panel","data"),w("series","values","also","data")]);
+    ],vec![w("count","value","series","count"),w("series","values","panel","panel"),w("series","values","also","panel")]);
     let pins=json!([pin("panel","report"),pin("also","report")]);
     let mut reg=KernelDocumentRegistryV2::default();assert_eq!(call(&mut reg,"open",json!({}))["ok"],true);
     let before=call(&mut reg,"checkpoint",json!({"expectedRevision":0}));
@@ -48,7 +48,7 @@ fn ordered_tree_paths_empty_branch_vectors_and_points_stay_typed() {
       n("point_panel","output.data_panel",json!({})),
       n("axis","vector.unit_z",json!({"factor":{"kind":"Float","value":-2.}})),
       n("axis_panel","output.data_panel",json!({})),
-    ],vec![w("tree","values","tree_panel","data"),w("pt","vec","point_panel","data"),w("axis","vec","axis_panel","data")]);
+    ],vec![w("tree","values","tree_panel","panel"),w("pt","vec","point_panel","panel"),w("axis","vec","axis_panel","panel")]);
     let r=preview(&g,&json!([pin("tree_panel","report"),pin("point_panel","report"),pin("axis_panel","report"),pin("pt","vec")]));
     let t=report(&r,"tree_panel");assert_eq!(t["valueKind"],"FloatTree");assert_eq!(t["totalBranches"],3);assert_eq!(t["totalItems"],3);
     assert_eq!(t["rows"],json!([{"path":[8,4,9],"count":2,"items":[{"kind":"Float","value":0.25},{"kind":"Float","value":4.}]},{"path":[8,1,9],"count":0,"items":[]},{"path":[8,7,9],"count":1,"items":[{"kind":"Float","value":-3.}]}]));

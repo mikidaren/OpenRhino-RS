@@ -8,7 +8,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
     vec![
         spec("output.data_panel", "Data Panel", Output, true,
             "Live read-only inspection of typed scalar, point, vector, plane, list and tree values. Includes counts and original paths, with bounded display only.",
-            vec![input("data", Data, None)], vec![]),
+            vec![input("panel", Data, None)], vec![]),
         // ---- Output (exec) ---------------------------------------------
         spec(
             "output.viewport",

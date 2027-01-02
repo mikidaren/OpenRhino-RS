@@ -102,7 +102,7 @@ impl DataPanelReport {
     }
 }
 pub(super) fn source(r:&Resolution<'_>,node:&str)->Option<Source> {
-    r.engine.incoming.get(&(node.to_owned(),"data".into())).map(|w|(w.from_node.clone(),w.from_pin.clone()))
+    r.engine.incoming.get(&(node.to_owned(),"panel".into())).map(|w|(w.from_node.clone(),w.from_pin.clone()))
 }
 /// Copy only bounded receipts for requested panel sources from a healthy
 /// evaluation before the normal per-output traversal isolation clears cache.
@@ -115,7 +115,7 @@ pub(super) fn capture(r:&Resolution<'_>,wanted:&HashSet<Source>,reports:&mut Rep
     }
 }
 pub(super) fn resolve(r:&mut Resolution<'_>,pin:&ExactOutputPin,reports:&mut Reports)->Result<DataPanelReport> {
-    if r.ambiguous.contains(&(pin.node.clone(),"data".into())) {
+    if r.ambiguous.contains(&(pin.node.clone(),"panel".into())) {
         return Err(bad(&pin.node,"Connect one source to the Data Panel."));
     }
     let Some(key)=source(r,&pin.node) else{return Ok(DataPanelReport::empty());};
@@ -135,7 +135,7 @@ mod tests {
         let graph:crate::BlueprintGraph=serde_json::from_value(serde_json::json!({"version":"1","name":"cache proof","description":"","nodes":[
             {"id":"series","kind":"list.series","position":[0,0],"params":{"count":{"kind":"Int","value":4}}},
             {"id":"panel","kind":"output.data_panel","position":[0,0],"params":{}}
-        ],"wires":[{"id":"wire","from_node":"series","from_pin":"values","to_node":"panel","to_pin":"data"}]})).unwrap();
+        ],"wires":[{"id":"wire","from_node":"series","from_pin":"values","to_node":"panel","to_pin":"panel"}]})).unwrap();
         let mut r=super::super::resolution(&graph).unwrap();
         r.numeric_source_port("series",Some("values")).unwrap();
         let wanted=HashSet::from([("series".to_owned(),"values".to_owned())]);
