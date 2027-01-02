@@ -71,53 +71,59 @@ export function sanitizeCommandLine(raw: string, prefix = ""): string {
   return result;
 }
 
-/** Strip unquoted `#...` and `//...` comments from a single pasted macro line. */
-function stripUnquotedComment(line: string): string {
-  if (typeof line !== "string") return "";
-  let quote = "";
-  let escaped = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i] as string;
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (quote) {
-      if (ch === "\\") escaped = true;
-      else if (ch === quote) quote = "";
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if ((i === 0 || /\s/.test(line[i - 1]!)) && (ch === "#" || (ch === "/" && line[i + 1] === "/"))) {
-      if (ch === "#") {
-        const rest = line.slice(i + 1);
-        const hexMatch = rest.match(/^([0-9a-fA-F]{6})(?![0-9a-fA-F])/);
-        if (hexMatch) continue;
-      }
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
 /**
- * Normalize pasted multi-line text for the command line: CRLF/CR/LF line
- * breaks become the Rhino macro separator `; `, repeated empty lines
- * collapse to a single separator, and command names remain ASCII. A single trailing line break does not leave a
- * dangling separator.
+ * A pasted macro's unquoted CRLF/CR/LF and semicolons are separators.
+ * Keep quoted arguments verbatim, including those already opened in the draft.
  */
 export function normalizePastedCommandText(raw: string, prefix = ""): string {
-  if (typeof raw !== "string") raw = "";
+  if (typeof raw !== "string") return "";
   if (typeof prefix !== "string") prefix = "";
   if (isExactJsonCommandDraft(prefix + raw)) return singleLineJsonDraft(raw, prefix);
-  const lines = raw
-    .split(/\r\n|\r|\n/)
-    .map((line) => stripUnquotedComment(line))
-    .filter((line) => line.trim().length > 0);
-  const joined = sanitizeCommandLine(lines.join("; "), prefix);
-  const collapsed = joined.replace(/(\s*;\s*)+/g, "; ").trim();
-  return collapsed.replace(/^;\s*/, "").replace(/\s*;$/, "");
+  const quotes = commandQuotes();
+  for (const ch of prefix) quotes.read(ch);
+  let segment = "", startsQuoted = quotes.inside();
+  const segments: string[] = [];
+  const append = () => {
+    let part = startsQuoted ? segment : segment.trimStart();
+    if (!quotes.inside()) part = part.trimEnd();
+    if (part) segments.push(part);
+    segment = "";
+    startsQuoted = false;
+  };
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === "\r" || ch === "\n") {
+      // The single-line field cannot retain a literal newline. Do not
+      // turn it into another (possibly existing) name or submit part of a macro.
+      if (quotes.inside()) return "";
+      if (ch === "\r" && raw[i + 1] === "\n") i++;
+      append();
+    } else if (quotes.read(ch)) segment += ch;
+    else if (ch === ";") append();
+    else if ((i === 0 || /\s/.test(raw[i - 1]!)) &&
+      ((ch === "#" && !/^[0-9a-f]{6}(?![0-9a-f])/i.test(raw.slice(i + 1))) || (ch === "/" && raw[i + 1] === "/"))) {
+      while (i + 1 < raw.length && raw[i + 1] !== "\r" && raw[i + 1] !== "\n") i++;
+    } else segment += ch;
+  }
+  append();
+  return sanitizeCommandLine(segments.join("; "), prefix);
+}
+
+function commandQuotes() {
+  let quote = "", escaped = false;
+  return {
+    inside: () => !!quote,
+    read(ch: string) {
+      if (escaped) { escaped = false; return true; }
+      if (quote) {
+        if (ch === "\\") escaped = true;
+        else if (ch === quote) quote = "";
+        return true;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; return true; }
+      return false;
+    },
+  };
 }
 
 /**
@@ -132,25 +138,9 @@ export function isInsideUnclosedQuote(text: string, caretPos?: number): boolean 
   const end = safeCaret === undefined
     ? text.length
     : Math.max(0, Math.min(text.length, safeCaret));
-  let quote: string | null = null;
-  let escaped = false;
-  for (let i = 0; i < end; i += 1) {
-    const ch = text[i] as string;
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (quote !== null && ch === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (quote === null && (ch === '"' || ch === "'")) {
-      quote = ch;
-    } else if (quote !== null && ch === quote) {
-      quote = null;
-    }
-  }
-  return quote !== null;
+  const quotes = commandQuotes();
+  for (let i = 0; i < end; i++) quotes.read(text[i]!);
+  return quotes.inside();
 }
 
 /** True for input that must be passed to the runner verbatim as a macro:
