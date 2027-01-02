@@ -24,7 +24,8 @@ export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean
   const snapshot=ports.picks.get(),view=ports.currentView(),lease=ports.currentLease();
   if(!view||!lease||view.documentId!==lease.documentId||view.revision!==lease.revision)
     return reject("Current exact document is unavailable.");
-  if(name!=="SelLast"&&(snapshot.subObjects?.length||snapshot.body?.intent==="subObject"))return reject("Exit sub-object selection first.");
+  const componentSelection=!!(snapshot.subObjects?.length||snapshot.body?.intent==="subObject");
+  if(name!=="SelLast"&&name!=="SelSubD"&&componentSelection)return reject("Exit sub-object selection first.");
   const ids=name==="SelLast"?new Set(ports.lastPublishedIds?.()??[]):undefined;
   if(ids?.size===0)return reject("No recent exact edit in this document.");
   const cacheById=new Map((view.curveCaches??[]).map(c=>[c.entityId,c]));
@@ -61,6 +62,9 @@ export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean
   if(!bodies.every(binding.ownsBody)||!curves.every(binding.ownsCurve)||!(points??[]).every(binding.ownsPoint)||
     !ownsExactRootOccurrenceSelectionV2(binding,result.hits))
     return reject("Renderer selection authority expired.");
+  // SelSubD explicitly leaves component selection only when a native root
+  // can replace it; a disabled filter or excluded layer cannot consume it.
+  if(name==="SelSubD"&&componentSelection&&!bodies.length)return reject("No selectable native SubD objects.");
   let selected=result.hits;
   if(ids&&!(bodies.length+curves.length+(points?.length??0)+(drawingOccurrences?.length??0)))
     return reject("No accessible recent exact objects. Check hidden or locked layers.");

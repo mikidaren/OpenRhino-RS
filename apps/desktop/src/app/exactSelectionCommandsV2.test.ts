@@ -3,6 +3,7 @@ import {describe,it,expect,vi} from "vitest";
 import {KernelReadDisplay,type ExactRootSelectionFilterV2,type ExactRootSelectionPurposeV2} from "../viewport/kernelReadDisplay";
 import {projectKernelReadReplyV2,type KernelReadProjectionV2,type KernelReadLeaseV2} from "./kernelReadProjectionV2";
 import {bindKernelViewportV2} from "./kernelViewportV2";
+import {bindExactSubobjectEditV2} from "./exactSubobjectEditV2";
 import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {dispatchExactSelectionCommandV2} from "./exactSelectionCommandsV2";
@@ -96,6 +97,46 @@ describe("exact whole-root command selection",()=>{
     dispatchExactSelectionCommandV2("SelLast",{...organized.ports,lastPublishedIds:()=>["line","point"]});
     expect(organized.targets()).toEqual(["line","point"]);
     organized.display.dispose();
+  });
+  it.each(["vertex","edge","face","mixed"] as const)("SelSubD replaces an authoritative %s selection with editable SubD roots only",kind=>{
+    const positions=[[0,0,0],[2,0,0],[2,2,0],[0,2,0]];
+    const ids=["a","b","c","d"];
+    const cage=(entityId:string,x:number)=>({entityId,display:{...body,placement:{...placement,origin:{x,y:0,z:0}},
+      bodyClass:"subd",subdFlat:true,subdCage:{vertexCount:4,faceCount:1,edgeCount:4},
+      positions,normals:positions.map(()=>[0,0,1]),indices:[0,1,2,0,2,3],
+      edges:positions.flatMap((p,i)=>[p,positions[(i+1)%4]]),
+      triangleFaceIds:["native-face","native-face"],edgeSegmentIds:["ab","bc","cd","da"],
+      topologyVertices:positions.map((position,i)=>({id:ids[i],position}))}});
+    const v=makeView([...views,cage("sub-a",4),cage("sub-b",8),cage("sub-locked",12),cage("sub-hidden",16)]);
+    const graph:NonNullable<KernelReadProjectionV2["documentGraph"]>={status:"ready",metresPerUnit:1,unitSystem:4,sourceOmissions:[],
+      layers:[layer("named",null,true,false),layer("locked",null,true,true),layer("child","locked",true,false),layer("hidden",null,false,false)],
+      groups:[],instances:[],definitions:[],definitionViews:[],materials:[],
+      objects:["body","sub-a","sub-b","sub-locked","sub-hidden"].map((entityId,i)=>({id:"obj-"+i,entityId,name:entityId,owner:{kind:"model"},mode:"normal",
+        layer:["named","named","named","child","hidden"][i]!,material:null,material_source:"layer"}))};
+    const s=scene({...v,documentGraph:graph});
+    try{
+      const exact=bindExactSubobjectEditV2(s.binding,()=>lease);
+      const binding={...s.binding,...exact};
+      const camera=new THREE.OrthographicCamera(-1,20,3,-1,.01,30);
+      camera.position.z=10;camera.updateProjectionMatrix();camera.updateMatrixWorld();
+      function press(type:"vertex"|"edge"|"face",p:[number,number,number]){
+        const ndc=new THREE.Vector3(...p).project(camera),ray=new THREE.Raycaster();
+        ray.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
+        const pick=s.display.pickV2(binding,ray,camera,[],true,.06)?.pick;
+        expect(pick).toMatchObject({kind:type,bodyId:"sub-a"});expect(binding.owns(pick!)).toBe(true);
+        return pick!;
+      }
+      const samples={vertex:press("vertex",[4,0,0]),edge:press("edge",[5,0,0]),face:press("face",[5,1,0])};
+      s.picks.components(s.binding.view,kind==="mixed"?Object.values(samples):[samples[kind]],"replace");
+      const components=s.picks.get();
+      for(const name of ["Invert","SelCrv"]){expect(s.command(name)).toBe(true);expect(s.picks.get()).toBe(components);}
+      s.blocked.add("sub-a");s.blocked.add("sub-b");
+      expect(s.command("SelSubD")).toBe(true);expect(s.picks.get()).toBe(components);
+      s.blocked.clear();
+      expect(s.command("SelSubD")).toBe(true);expect(s.targets()).toEqual(["sub-a","sub-b"]);
+      expect(s.picks.get().subObjects).toBeUndefined();
+      expect(s.picks.get().group?.bodies.every(s.binding.ownsBody)).toBe(true);
+    }finally{s.display.dispose();}
   });
   it("replaces a retained sub-object only with accessible published roots; empty or hidden-only receipts keep the prior selection",()=>{
     const s=scene();
