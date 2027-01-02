@@ -176,11 +176,13 @@ export function formatSubdConversionQualityV2(rows:readonly NativeSubdQualityV2[
 }
 export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectionV2|undefined,readQuality=readNativeSubdQualityV2):M2Tool{
   let d:Draft|undefined,queue:Promise<void>=Promise.resolve();
+  let qualityRead:AbortController|undefined;
   const currentLease=(lease:ExactAuthoringLeaseV2)=>{
     const current=p.current();return current?.documentId===lease.documentId&&current.revision===lease.revision;
   };
   const live=(s:Draft)=>d===s&&p.session()===s.mode&&(!s.lease||currentLease(s.lease))&&s.authorized?.()!==false&&s.creation?.current()!==false&&s.selected.every(h=>h.owns());
-  function stop(announce=true){if(!d)return false;const old=d;d=undefined;old.sequence++;p.paint(undefined);if(p.session()===old.mode)p.setSession(null);if(announce)p.report("info",old.name+": cancelled.");return true;}
+  function cancelQuality(){qualityRead?.abort();qualityRead=undefined;}
+  function stop(announce=true){if(!d)return false;const old=d;d=undefined;old.sequence++;cancelQuality();p.paint(undefined);if(p.session()===old.mode)p.setSession(null);if(announce)p.report("info",old.name+": cancelled.");return true;}
   function command(s:Draft,hover?:Pt):M2Command|undefined{
     const op=opFor(s,hover);if(!op)return;
     const output=s.creation?.surfaceOutput,graph=read()?.documentGraph?.status==="ready";
@@ -198,8 +200,31 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     const matching=new Set(view.caches.filter(c=>c.bodyClass==="subd"&&c.subdFlat===flat).map(c=>c.bodyId));
     return s.selected.every(h=>matching.has(h.id));
   }
+  async function reportQuality(s:Draft,cmd:M2Command,lease:ExactAuthoringLeaseV2,seq:number){
+    const current=()=>{
+      const preview=s.preview;
+      return live(s)&&seq===s.sequence&&preview?.command===cmd?preview:undefined;
+    };
+    if(!current())return;
+    const request=qualityRead=new AbortController(),view=read();
+    let quality="Native conversion quality unavailable for this preview.";
+    if(view?.documentId===lease.documentId&&view.revision===lease.revision){
+      try{
+        const rows=await readQuality(view,cmd,request.signal);
+        const sources=new Set(s.selected.map(h=>h.id));
+        if(rows?.length&&rows.every(r=>sources.has(r.sourceBody))&&new Set(rows.map(r=>r.sourceBody)).size===sources.size)
+          quality=formatSubdConversionQualityV2(rows,s.units);
+      }catch{}
+    }
+    if(qualityRead===request)qualityRead=undefined;
+    const preview=current();
+    if(request.signal.aborted||!preview)return;
+    s.preview={...preview,quality};
+    p.report("info",s.name+" quality: "+quality);
+  }
   function schedule(s:Draft,hover?:Hover){
     const seq=++s.sequence,mode=s.mode,lease=s.lease;s.preview=undefined;
+    cancelQuality();
     if(!lease||!live(s)||displayMatches(s)){p.paint(undefined);return;}
     const cmd=command(s,hover?.point);
     // A valid ray can still give zero dimensions. Retire the prior geometry
@@ -213,21 +238,8 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
       if(!live(s)||(seq!==s.sequence&&(!hover||s.hover!==hover||mode!==s.mode)))return;
       if(ghost&&(ghost.lease.documentId!==lease.documentId||ghost.lease.revision!==lease.revision))ghost=undefined;
       if(!hover||ready(s))s.preview={command:cmd,ghost,refusal};p.paint(ghost);
-      if(ghost&&!hover&&(s.name==="ToNURBS"||s.name==="ExtractSrf")){
-        let quality="Native conversion quality unavailable for this preview.";
-        const view=read();
-        if(view&&view.documentId===lease.documentId&&view.revision===lease.revision){
-          try{
-            const rows=await readQuality(view,cmd);
-            const sources=new Set(s.selected.map(h=>h.id));
-            if(rows?.length&&rows.every(r=>sources.has(r.sourceBody))&&new Set(rows.map(r=>r.sourceBody)).size===sources.size)
-              quality=formatSubdConversionQualityV2(rows,s.units);
-          }catch{}
-        }
-        if(!live(s)||seq!==s.sequence||s.preview?.command!==cmd)return;
-        s.preview={...s.preview,quality};
-        p.report("info",s.name+" quality: "+quality);
-      }
+      // Quality is a read-only report. It does not own the geometry queue.
+      if(ghost&&!hover&&(s.name==="ToNURBS"||s.name==="ExtractSrf"))void reportQuality(s,cmd,lease,seq);
     },()=>{});
   }
   function sync(s:Draft){
