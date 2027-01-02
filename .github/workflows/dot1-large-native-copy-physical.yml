@@ -1,0 +1,76 @@
+name: DOT1 Large Copy trusted browser on exact artifacts
+
+on:
+  push:
+    branches: [test/dot1-native-large-copy-physical-20270102]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  trusted-chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .dot1-preflight
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dot1-copy-standard-c08e2062
+          run-id: 53300848519
+          github-token: ${{ github.token }}
+          path: exact
+      - uses: actions/download-artifact@v4
+        with:
+          name: p02-exact-web-dist-4edfe439104acfc972731705f518399f8d538698
+          run-id: 53293184670
+          github-token: ${{ github.token }}
+          path: baseline
+      - name: Verify exact pinned candidate asset set and synthetic fixture
+        run: |
+          set -euo pipefail
+          cd exact
+          test "$(cat acceptance/head.txt)" = c08e2062a362ab8fb224283a46506508439e8c9b
+          test "$(cat acceptance/tree.txt)" = ebc25acfa727aa47f40ba0328bfd2e30521818df
+          grep -vE '  .*/\.gitignore$' acceptance/bundle-manifest.sha256 | sha256sum -c
+          cd ..
+          echo "8478ff864318ef26d3fc2772e49d331499f934fe7dee258029d73c65de1496de  baseline/assets/prism_bg-C9ijSTIy.wasm" | sha256sum -c
+          mkdir -p proof /tmp/copyscale
+          node --max-old-space-size=2250 .dot1-preflight/native-large-copy.mjs exact/apps/desktop/src/api/generated /tmp/copyscale 64 seed | tee proof/seed.log
+          python - <<'PY'
+          import json,pathlib
+          p=json.loads(pathlib.Path('.dot1-preflight/project-wrapper.json').read_text())
+          p['kernelCheckpoint']=pathlib.Path('/tmp/copyscale/baseline.kernel.json').read_text()
+          pathlib.Path('/tmp/controlled-4096.tomo3d.json').write_text(json.dumps(p,separators=(',',':')))
+          PY
+      - name: Trusted native viewport Copy, on baseline and candidate in the same Chrome runner
+        run: |
+          set -euo pipefail
+          python -m pip -q install playwright==1.51.0 pillow
+          google-chrome --version | tee proof/chrome-version.txt
+          mkdir -p serving proof/before proof/after
+          ln -s "$PWD/exact/apps/desktop/dist" serving/TOMO3D
+          python -m http.server 18767 --bind 127.0.0.1 --directory baseline >proof/baseline-server.log 2>&1 &
+          before=$!
+          python -m http.server 18768 --bind 127.0.0.1 --directory serving >proof/candidate-server.log 2>&1 &
+          after=$!
+          trap 'kill "$before" "$after" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:18767/ && curl -fsS -o /dev/null http://127.0.0.1:18768/TOMO3D/ && break; sleep 0.25; done
+          set +e
+          env -u FONTCONFIG_PATH python .dot1-preflight/physical_large_copy.py http://127.0.0.1:18767/ /tmp/controlled-4096.tomo3d.json proof/before --chromium "$(command -v google-chrome)" | tee proof/before.log
+          echo "${PIPESTATUS[0]}" > proof/before-exit.txt
+          set -e
+          env -u FONTCONFIG_PATH python .dot1-preflight/physical_large_copy.py http://127.0.0.1:18768/TOMO3D/ /tmp/controlled-4096.tomo3d.json proof/after --chromium "$(command -v google-chrome)" --require-success | tee proof/after.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot1-native-copy-trusted-chrome-c08e2062
+          path: proof
+          retention-days: 3
+          if-no-files-found: error
