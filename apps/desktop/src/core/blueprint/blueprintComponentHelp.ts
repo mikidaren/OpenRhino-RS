@@ -5,7 +5,7 @@ import type { NodeSpec, PinDef, PinType } from "../../types/blueprint";
 import { blueprintCategoryLabel, readableTitleForKind, type BlueprintLanguage } from "./blueprintReadability";
 
 const PIN_TYPES_ZH: Record<PinType, string> = {
-  Exec: "执行信号", Float: "数值", Int: "整数", Bool: "布尔值", String: "文本",
+  Data: "可检查的原生数据", Exec: "执行信号", Float: "数值", Int: "整数", Bool: "布尔值", String: "文本",
   Vec3: "三维点或向量", Plane: "平面", Interval: "区间", Curve: "曲线", Geometry: "几何", Brep:"原生边界表示", BrepList:"原生边界表示列表", NurbsCurve:"原生 NURBS 曲线数据", NurbsSurface:"原生 NURBS 曲面数据",
   FloatList: "数值列表", BoolList: "布尔列表", CurveList: "曲线列表",
   GeometryList: "几何列表", Vec3List: "三维点或向量列表", FloatTree: "数值树",
@@ -38,7 +38,7 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   uv_space:"UV 参数域", patch:"原生曲面", patch_low:"曲面低侧", patch_high:"曲面高侧", plane_low:"平面低侧", plane_high:"平面高侧",
   bounds: "范围", domain: "区间", interval: "区间", u: "U", v: "V", t: "参数 t",
   cap: "封口", closed: "闭合", index: "索引", indices: "索引列表", list: "列表",
-  input: "输入", name: "名称", layer: "图层", color: "颜色", opacity: "不透明度",
+  data: "数据", input: "输入", name: "名称", layer: "图层", color: "颜色", opacity: "不透明度",
   red: "红", green: "绿", blue: "蓝", pattern: "模式列表", invert: "反转",
   degree: "次数", expression: "表达式", margin: "边距", thickness: "厚度",
   dot: "点积", goals: "目标列表", rest_lengths: "静止长度", rest_angles: "静止角度（rad）",
@@ -128,6 +128,7 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "tree.cull_points": "按每个分支的模式筛选点。",
   "tree.sphere": "为每个树分支中的点构造球。",
   "output.viewport": "将接入几何显示在视口。",
+  "output.data_panel": "实时查看原生数值、向量、平面、列表和树分支，保持顺序，不生成几何。",
   "output.curve_preview": "将接入曲线送往预览。",
   "vector.unit_x": "输出沿世界 X 轴的向量。",
   "vector.unit_y": "输出沿世界 Y 轴的向量。",
@@ -229,6 +230,7 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
   "transform.mirror": {zh:["连接原生曲线或实体。","指定镜像平面原点与法向。","几何输出保持源类型，曲线可接挤出。"],en:["Connect a native curve or body.","Set the mirror plane origin and normal.","Geometry preserves the source type; a curve can feed Extrude."]},
   "transform.move": { zh: ["连接原生曲线或实体。", "指定移动向量。", "几何输出保持源类型，曲线可接挤出。"], en: ["Connect a native curve or body.", "Set a displacement vector.", "Geometry preserves the source type; a curve can feed Extrude."] },
   "vector.between_points": { zh: ["连接起点与终点。", "用向量输出驱动移动等操作。"], en: ["Connect start and end points.", "Use the vector to drive a move or another operation."] },
+  "output.data_panel": {zh:["将数值、点或向量、列表或数据树接入数据端口。","显示原生求值的实际值、顺序、分支路径及总数，空分支也可见。","超过显示上限会标注截断，原数据完整；不生成或烘焙 CAD 几何。"],en:["Connect a scalar, point/vector, list or tree to Data.","Read actual native evaluated values, order, branch paths and total counts, including empty branches.","Large displays are explicitly truncated; underlying data remains intact. No CAD geometry or Bake."]},
   "vector.display": { zh: ["连接基点与向量。", "在视口检查方向和长度。", "箭头不可选取或烘焙。"], en: ["Connect base points and vectors.", "Check direction and length in the viewport.", "Arrows cannot be selected or baked."] },
   "nurbs.trim_srf": {zh:["连接原生单张平面或全域 NURBS 面；平面模式的闭合外线和孔线必须在原面内。外线可留空，仅添加孔。", "UV 参数域开启时，曲线必须在 XY 坐标中按 u、v 绘制（X=u、Y=v、Z=0），使用原生曲线和真参数边界，不投影任意三维曲线。", "零厚度保留开曲面与原孔；已认证的平面可设置正负厚度成体。"],en:["Connect a native single planar sheet or full NURBS patch. In planar mode, closed boundaries must be coplanar and within the source; leave the outer curve empty to add holes only.","When UV space is enabled use authored XY curves with X=u, Y=v, Z=0 in the native chart, not arbitrary projected world-space curves.","Zero leaves an open sheet. Signed nonzero thickness creates certified planar material only."]},
   "nurbs.offset_shell": {zh:["连接原生单张平面、斜平面或支持的平面 NURBS 面片。", "填写厚度（米）：正值沿负法向、负值沿正法向；零保留开面。", "洞口保留并形成侧壁；任意曲面等距厚壳尚未认证，不返回假实体。"],en:["Connect a native planar sheet, tilted sheet or certified planar NURBS patch.","Set thickness in metres: positive opposite the normal, negative along it; zero keeps the open sheet.","Holes are retained and receive side walls. General curved thickness is not certified and never returns a substitute mesh."]},

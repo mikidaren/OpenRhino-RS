@@ -30,6 +30,9 @@ pub use mass_properties::MassPropertiesRow;
 mod perp_frames;
 #[path = "brep_v2_visual_preview.rs"]
 mod visual_preview;
+#[path = "brep_v2_data_panel.rs"]
+mod data_panel;
+pub use data_panel::supports_data_panel_type;
 pub use visual_preview::{ExactPreviewVisual,ExactPreviewVisualValue,PreviewTopologyKind,PreviewTopologyMember,PreviewVector};
 use super::{
     domain::domain_node, list_matching::{longest, Column}, lists::MAX_LIST_COUNT,
@@ -1846,7 +1849,14 @@ pub fn evaluate_exact_preview_batch(
     let mut physics_reports = std::collections::BTreeMap::<
         String, Option<super::physics_report::PhysicsSolverReport>,
     >::new();
-    for pin in outputs {
+    // Data Panels are inspected last. Capture any requested source that a
+    // successful geometry or visual demand already evaluated, before its
+    // isolated traversal cache is cleared. Repeated panels share one result.
+    let panels:HashSet<_>=outputs.iter().filter(|p|p.port=="report"&&r.engine.nodes.get(&p.node).is_some_and(|n|n.kind=="output.data_panel")).map(|p|p.node.clone()).collect();
+    let is_panel=|p:&&ExactOutputPin|p.port=="report"&&panels.contains(&p.node);
+    let wanted:HashSet<_>=panels.iter().filter_map(|n|data_panel::source(&r,n)).collect();
+    let mut panel_reports=data_panel::Reports::new();
+    for pin in outputs.iter().filter(|p|!is_panel(p)).chain(outputs.iter().filter(is_panel)) {
         if let Some(owner)=alias_owners.get(&(pin.node.clone(),pin.port.clone())){
             groups.push(ExactPreviewGroup{body:pin.body.clone(),members:vec![],branches:None,aliases:vec![],alias_of:Some(owner.clone())});
             continue;
@@ -1864,7 +1874,12 @@ pub fn evaluate_exact_preview_batch(
         r.mass_reports.clear();
         let remaining = MAX_EXACT_BLUEPRINT_BODIES - bodies.len();
         let diagnostics_since = r.engine.diagnostics.len();
-        let evaluated = visual_preview::resolve(&mut r, pin).and_then(|visual| {
+        let evaluated = if pin.port=="report"&&panels.contains(&pin.node) {
+            data_panel::resolve(&mut r,pin,&mut panel_reports).map(|report| {
+                visuals.push(ExactPreviewVisual{pin:pin.clone(),value:ExactPreviewVisualValue::DataPanel(report)});
+                Vec::new()
+            })
+        } else { visual_preview::resolve(&mut r, pin).and_then(|visual| {
             if let Some(visual) = visual {
                 visuals.push(visual);
                 return Ok(Vec::new());
@@ -1885,9 +1900,12 @@ pub fn evaluate_exact_preview_batch(
                     Err(bad(&pin.node, "exact Blueprint preview exceeds native body capacity"))
                 }
             })
-        });
+        }) };
         match evaluated {
-            Ok(members) => bodies.extend(members),
+            Ok(members) => {
+                data_panel::capture(&r,&wanted,&mut panel_reports);
+                bodies.extend(members);
+            },
             Err(e) => diagnostics.push(ExactPinDiagnostic {
                 node: pin.node.clone(),
                 port: pin.port.clone(),

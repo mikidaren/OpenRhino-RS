@@ -1,3 +1,4 @@
+import {DATA_REPORT_PORT,readDataPanelReport,type DataPanelReceipt,type DataPanelReport} from "./dataPanelReport";
 import {MASS_REPORT_PORT,readMassPropertiesRows,type MassPropertiesReport,type MassPropertiesRow} from "./massPropertiesReport";
 import {mergePhysicsSolveReports,type PhysicsSolveReport} from "./physicsSolveReports";
 import type {BlueprintGraph,BlueprintTreeReceipt,EvaluationResult,TriMeshData} from "../../types/blueprint";
@@ -10,7 +11,7 @@ import type {BlueprintPreviewPayload,BlueprintPreviewVisual} from "../../types/b
 type LocalBodyPreview=Pick<KernelRenderCacheV2,"bodyId"|"placement"|"positions"|"normals"|"indices"|"edges">;
 type WorldBodyPreview={bodyId:string}&Pick<TriMeshData,"positions"|"normals"|"indices"|"edges">;
 type BodyPreview=LocalBodyPreview|WorldBodyPreview;
-type Projected = {kind:"body";cache:BodyPreview}|{kind:"visual";visual:BlueprintPreviewPayload}|{kind:"mass-report";rows:readonly MassPropertiesRow[]|undefined};
+type Projected = {kind:"body";cache:BodyPreview}|{kind:"visual";visual:BlueprintPreviewPayload}|{kind:"mass-report";rows:readonly MassPropertiesRow[]|undefined}|{kind:"data-report";report:DataPanelReport|undefined};
 function nativeVisual(id:string,raw:unknown):BlueprintPreviewPayload|undefined {
   const p=projectKernelPointDisplayV2(id,raw);if(p)return {kind:"points",points:[p.point]};
   const c=projectKernelCurveDisplayV2(id,raw);if(c)return {kind:"curve",origin:c.placement.origin,positions:c.positions};
@@ -97,6 +98,8 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
       const visualIds=new Set(request.outputs.filter(visualPin).map(p=>p.body));
       const massReportIds=new Set(request.outputs.filter(p=>nodeKinds.get(p.node)==="math.brep_mass_props"&&p.port===MASS_REPORT_PORT).map(p=>p.body));
       const massReports:MassPropertiesReport[]=[];
+      const dataReportIds=new Set(request.outputs.filter(p=>nodeKinds.get(p.node)==="output.data_panel"&&p.port===DATA_REPORT_PORT).map(p=>p.body));
+      const dataReports:DataPanelReceipt[]=[];
       const curveIds=new Set(request.outputs.filter(p=>isCurve(p.node,p.port)).map(p=>p.body));
       const topologyIds=new Map(request.outputs.map(p=>[p.body,blueprintTopologyPortKind(nodeKinds.get(p.node)??"",p.port)]));
       const meshIds=new Set(request.outputs.filter(p=>nodeKinds.get(p.node)==="physics.mesh_display"&&p.port==="display").map(p=>p.body));
@@ -121,6 +124,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
           await ports.evaluate(`{"graph":${graphSnapshot??=JSON.stringify(request.graph)},"outputs":${JSON.stringify(outputs)},"chordTolerance":${batch.chordTolerance}}`),
           batch,(id,raw)=>{
           if(massReportIds.has(id))return {kind:"mass-report",rows:readMassPropertiesRows(raw)};
+          if(dataReportIds.has(id))return {kind:"data-report",report:readDataPanelReport(raw)};
           if(visualIds.has(id)){
             const visual=readBlueprintVisualPayload(raw,(v,childId)=>nativeVisual(childId??id,v),id);
             const topology=topologyIds.get(id);
@@ -150,6 +154,13 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
           receiptWeight+=JSON.stringify(metadata).length;
         }
         for(const row of result.value.items){
+          if(row.display.kind==="data-report"){
+            if(row.display.report){
+              dataReports.push({node:row.node,report:row.display.report});
+              if(pending)receiptWeight+=JSON.stringify(row.display.report).length+row.node.length+64;
+            }else diagnostics.push({node_id:row.node,severity:"warning",message:"Invalid native Blueprint data panel receipt."});
+            continue;
+          }
           if(row.display.kind==="mass-report"){
             if(row.display.rows){
               massReports.push({node:row.node,rows:row.display.rows});
@@ -203,6 +214,7 @@ export function createExactBlueprintEvaluatorV2(ports:Ports,{reuseWorkerBatches=
         ...(trees.length&&{trees}),
         ...(physicsReports.size&&{physicsReports:Object.freeze([...physicsReports.values()])}),
         ...(massReports.length&&{massPropertiesReports:Object.freeze(massReports)}),
+        ...(dataReports.length&&{dataPanelReports:Object.freeze(dataReports)}),
         visuals:views.map((row,index)=>({entityId:meshes[index].id,node:row.node,port:row.port})),
       }};
     }catch(error){

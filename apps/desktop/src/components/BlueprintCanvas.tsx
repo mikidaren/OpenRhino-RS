@@ -1,3 +1,5 @@
+import {DATA_PANEL_KIND,DATA_PANEL_BODY_H,supportsDataPanelType,dataPanelPresentation} from "../core/blueprint/dataPanelReport";
+import {currentDataPanelReports} from "../core/blueprint/dataPanelReportPresentation";
 import {BlueprintViewportIndex} from "../core/blueprint/blueprintViewportIndex";
 import {BlueprintPublicParameterPanel} from "./BlueprintPublicParameterPanel";
 import {reconcilePublicParameters,describeParameterSurface,displayNumber,storageNumber,sliderDomain,type ParameterDescriptor} from "../core/blueprint/parameterSurface";
@@ -169,6 +171,7 @@ const CATEGORY_GRADIENTS: Record<NodeCategory, string> = {
 
 const PIN_COLORS: Record<PinType, string> = {
   Exec: "#f5f7fa",
+  Data: "#d4c4a8",
   Float: "#6cd96c",
   Int: "#38d9c0",
   Bool: "#e04646",
@@ -205,7 +208,7 @@ const PREVIEW_PIN_TYPES: PinType[] = ["Geometry", "GeometryList", "Curve", "Curv
 
 /** P-3.5B: nodes whose output can preview in the 3D viewport. */
 function supportsViewportPreview(spec: NodeSpec | undefined): boolean {
-  if (!spec) return false;
+  if (!spec||spec.kind===DATA_PANEL_KIND) return false;
   if (supportedBlueprintVisualPorts(spec.kind).length) return true;
   if (spec.kind.startsWith("event.") || spec.kind.startsWith("output.")) return false;
   return spec.outputs.some((p) => PREVIEW_PIN_TYPES.includes(p.pin_type));
@@ -555,7 +558,7 @@ function nodeHeight(
   );
   const editorExtra = hasSliderBody(node) ? SLIDER_BODY_H : blueprintLiteralEditor(node.kind)?.height ?? 0;
   const outputSum = spec.outputs.length * ROW_LINE_H;
-  return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + Math.max(inputSum + editorExtra, outputSum, 26) + BODY_PAD_TOP;
+  return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + Math.max(inputSum + editorExtra, outputSum, 26) + BODY_PAD_TOP + (node.kind===DATA_PANEL_KIND?DATA_PANEL_BODY_H:0);
 }
 
 function inputAnchor(
@@ -694,6 +697,10 @@ export interface WirePinEndpoint {
 /** Match native transform numeric and vector-list inputs without
  * changing the compatibility of generic pins. */
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
+  if(a.pinType==="Data"||b.pinType==="Data"){
+    const input=a.pinType==="Data"?a:b,source=input===a?b:a;
+    return input.nodeKind===DATA_PANEL_KIND&&input.pinId==="data"&&supportsDataPanelType(source.pinType);
+  }
   if (pinsCompatible(a.pinType, b.pinType)) return true;
   if (nativeTypedPortsCompatible(a,b) || nativeTypedPortsCompatible(b,a)) return true;
   const topologyBody = (input:WirePinEndpoint,source:WirePinEndpoint) =>
@@ -1295,6 +1302,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   activeClusterIdRef.current=activeCluster?.id??null;
   const solverReports=useMemo(()=>currentPhysicsReports(result,graph),[result,graph]);
   const massReports=useMemo(()=>currentMassPropertiesReports(result,graph),[result,graph]);
+  const dataPanelReports=useMemo(()=>currentDataPanelReports(result,graph),[result,graph]);
   const previewedNodes = useMemo(() => new Set([
     ...(result?.exactBlueprint?.visuals?.map(({ node }) => node) ?? []),
     ...(result?.blueprintVisuals?.map(({ node }) => node) ?? []),
@@ -3678,10 +3686,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const physics=report&&physicsReportPresentation(report,language);
             const mass=massReports.get(node.id);
             const quantities=mass&&massPropertiesPresentation(mass,language);
+            const dataPanel=node.kind===DATA_PANEL_KIND?dataPanelPresentation(dataPanelReports.get(node.id),language):undefined;
             const cluster=graph.clusters?.find(c=>c.id===node.id);
             const capsule=cluster?(language==="zh-CN"?`${cluster.nodeIds.length} \u8282\u70b9 \u00b7 ${cluster.ports.length} \u7aef\u53e3 \u00b7 ${publicByCluster.get(cluster.id)??0} \u516c\u5f00\u53c2\u6570`:
               `${cluster.nodeIds.length} nodes \u00b7 ${cluster.ports.length} ports \u00b7 ${publicByCluster.get(cluster.id)??0} public`):
-              isBoundary?(language==="zh-CN"?"切线将断开外部连接":"Cutting disconnects outer graph"):physics?.text??quantities?.text??parameterSummary(node,spec,language);
+              isBoundary?(language==="zh-CN"?"切线将断开外部连接":"Cutting disconnects outer graph"):dataPanel?.summary??physics?.text??quantities?.text??parameterSummary(node,spec,language);
             const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
               ? "upstream"
               : dataFlowHighlight.downstreamNodeIds.has(node.id)
@@ -3834,6 +3843,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                       ))}
                     </div>
                   </div>
+                  {dataPanel&&<pre data-bp-data-panel={node.id}
+                    aria-label={language==="zh-CN"?"原生数据":"Native data"}
+                    onWheel={e=>e.stopPropagation()} onPointerDown={e=>e.stopPropagation()}
+                    style={{height:DATA_PANEL_BODY_H-12,boxSizing:"border-box",overflow:"auto",margin:"4px 8px 8px",padding:6,
+                      whiteSpace:"pre-wrap",wordBreak:"break-word",userSelect:"text",fontSize:11,lineHeight:"15px",background:"rgba(0,0,0,.13)"}}>
+                    {dataPanel.lines.join("\n")||dataPanel.summary}
+                  </pre>}
                 </div>
               </div>
             );

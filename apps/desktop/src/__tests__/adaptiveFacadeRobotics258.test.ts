@@ -252,12 +252,12 @@ describe("8 Official Plugins & PluginRegistry", () => {
   });
 });
 
-describe("339-node catalogue parity", () => {
-  it("builds a catalog of exactly 339 entries", () => {
-    expect(catalog().length).toBe(339);
+describe("340-node catalogue parity", () => {
+  it("builds a catalog of exactly 340 entries", () => {
+    expect(catalog().length).toBe(340);
   });
-  it("keeps all 339 catalog kinds unique", () => {
-    expect(new Set(catalog().map((entry: any) => entry.kind)).size).toBe(339);
+  it("keeps all 340 catalog kinds unique", () => {
+    expect(new Set(catalog().map((entry: any) => entry.kind)).size).toBe(340);
   });
   it("does not include the removed freecad.sync node", () => {
     expect(catalog().map((entry: any) => entry.kind)).not.toContain("freecad.sync");

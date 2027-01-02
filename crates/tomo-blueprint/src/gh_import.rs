@@ -2955,9 +2955,6 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
         Some(node.node_id.clone())
     }).collect();
     drop(target_kinds);
-    for (id, ordinal) in panel_fallback_warnings.into_iter().rev() {
-        if promoted.contains(&id) { warnings.remove(ordinal); }
-    }
     for node in &mut built {
         if promoted.contains(&node.node_id) {
             node.kind = "input.bool_list".to_owned();
@@ -2966,6 +2963,39 @@ fn build_report(archive: &Chunk, source_format: String, external_wires: &[RawExp
     }
     for wire in &mut wires {
         if promoted.contains(&wire.from_node) { wire.from_pin = "values".to_owned(); }
+    }
+
+    // A stock display-only Panel with one supported, resolved native
+    // data wire is a live inspector. Keep relay or opaque source cases.
+    let sources:HashMap<_,_>=built.iter().enumerate().map(|(i,node)|(node.node_id.as_str(),(i,node))).collect();
+    let incoming:HashMap<_,Vec<_>>={
+        let mut map:HashMap<&str,Vec<&Wire>>=HashMap::new();
+        for wire in &wires {map.entry(&wire.to_node).or_default().push(wire);}
+        map
+    };
+    let outgoing:HashSet<_>=wires.iter().map(|wire|wire.from_node.as_str()).collect();
+    let data_panels:HashSet<String>=built.iter().enumerate().filter_map(|(i,node)|{
+        if node.mapped||unresolved_stock_inputs.contains(&i)||!same_guid(&node.raw.guid,STOCK_PANEL_GUID)
+            ||!node.raw.has_live_source||outgoing.contains(node.node_id.as_str()){return None;}
+        let uses=authored_panel_uses.get(&archive_guid(&node.raw.instance_guid)).copied().unwrap_or(0)
+            + node.raw.outputs.iter().map(|p|authored_panel_uses.get(&archive_guid(&p.instance_guid)).copied().unwrap_or(0)).sum::<usize>();
+        if uses!=0||node.raw.inputs.iter().map(|p|p.sources.len()).sum::<usize>()!=1
+            ||node.raw.inputs.iter().any(|p|p.declared_sources.is_some_and(|n|n>1)){return None;}
+        let [wire]=incoming.get(node.node_id.as_str())?.as_slice() else{return None;};
+        let (source_i,source)=sources.get(wire.from_node.as_str())?;
+        if !source.mapped||unresolved_stock_inputs.contains(source_i){return None;}
+        let output=catalog.get(&source.kind)?.outputs.iter().find(|p|p.id==wire.from_pin)?;
+        crate::evaluator::brep_v2_bridge::supports_data_panel_type(output.pin_type).then(||node.node_id.clone())
+    }).collect();
+    drop(sources);drop(incoming);drop(outgoing);
+    for node in &mut built{
+        if data_panels.contains(&node.node_id){node.kind="output.data_panel".into();node.mapped=true;}
+    }
+    for wire in &mut wires{
+        if data_panels.contains(&wire.to_node){wire.to_pin="data".into();}
+    }
+    for (id,ordinal) in panel_fallback_warnings.into_iter().rev() {
+        if promoted.contains(&id)||data_panels.contains(&id){warnings.remove(ordinal);}
     }
 
     // Terminal geometry/curve nodes get event + output wiring.
@@ -3829,6 +3859,24 @@ mod tests {
         assert_eq!(a.params["value"], PinValue::Float(-2.5));
         assert!(report.graph.wires.iter().any(|w| w.from_node == SLIDER_GUID && w.to_node == ADD_GUID && w.to_pin == "a"));
         assert!(report.graph.wires.iter().any(|w| w.from_node == BOX_GUID && w.to_node == ADD_GUID && w.to_pin == "b"));
+    }
+
+    #[test]
+    fn stock_live_display_panel_reads_actual_native_slider_not_dormant_text() {
+        let panel=|source:&str|format!(r#"<chunk name="Object"><item name="GUID">{STOCK_PANEL_GUID}</item>
+          <chunk name="Container"><item name="Name">Panel</item><item name="InstanceGuid">{BOX_GUID}</item>
+          <item name="SourceCount">1</item><item name="Source">{source}</item><item name="UserText">stale</item></chunk></chunk>"#);
+        let imported=parse_ghx_str(&ghx_with(&(slider_object()+&panel(SLIDER_GUID)))).unwrap();
+        assert_eq!(imported.graph.node(BOX_GUID).unwrap().kind,"output.data_panel");
+        assert_eq!(imported.graph.node(BOX_GUID).unwrap().params["user_text"],PinValue::String("stale".into()));
+        let pin=crate::evaluator::brep_v2_bridge::ExactOutputPin{node:BOX_GUID.into(),port:"report".into(),body:tomo_nurbs::brep::v2::BodyId("panel".into())};
+        let batch=crate::evaluator::brep_v2_bridge::evaluate_exact_preview_batch(&imported.graph,&[pin]).unwrap();
+        assert!(batch.diagnostics.is_empty(),"{:?}",batch.diagnostics);
+        let crate::evaluator::brep_v2_bridge::ExactPreviewVisualValue::DataPanel(report)=&batch.visuals[0].value else{panic!("expected data receipt")};
+        let v=serde_json::to_value(report).unwrap();
+        assert_eq!(v["rows"][0]["items"][0],serde_json::json!({"kind":"Float","value":7.5}));
+        let missing=parse_ghx_str(&ghx_with(&(slider_object()+&panel("ffffffff-ffff-ffff-ffff-ffffffffffff")))).unwrap();
+        assert_eq!(missing.graph.node(BOX_GUID).unwrap().kind,FALLBACK_KIND);
     }
 
     #[test]

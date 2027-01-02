@@ -1,3 +1,4 @@
+import {DATA_PANEL_KIND,DATA_PANEL_BODY_H} from "./dataPanelReport";
 /*
  * Blueprint human-readability helpers (Wave Q-23B) — pure TS, no DOM/React.
  *
@@ -185,6 +186,7 @@ const TITLES: Record<string, BilingualText> = {
   "nurbs.offset_curve": { en: "NURBS Offset Curve", zh: "NURBS 偏移曲线" },
   "nurbs.rebuild_curve": { en: "Rebuild Curve", zh: "重构曲线" },
   "output.viewport": { en: "Preview Geometry", zh: "预览几何" },
+  "output.data_panel": { en:"Data Panel", zh:"数据面板" },
   "output.curve_preview": { en: "Preview Curve", zh: "预览曲线" },
   "output.nurbs_brep": { en: "Bake Brep", zh: "烘焙实体" },
   "output.export_step": { en: "Export STEP", zh: "导出 STEP" },
@@ -805,7 +807,7 @@ export function estimateNodeHeightForLayout(
   const rows = Math.max(inputRows, outputRows, 2);
   const editorExtra = node.kind === "input.float_slider" || node.kind === "input.int_slider"
     ? 70 : blueprintLiteralEditor(node.kind)?.height ?? 0;
-  return 36 + READABILITY_STRIP_H + 20 + rows * 48 + editorExtra;
+  return 36 + READABILITY_STRIP_H + 20 + rows * 48 + editorExtra + (node.kind===DATA_PANEL_KIND?DATA_PANEL_BODY_H:0);
 }
 
 export const estimateNodeHeight = estimateNodeHeightForLayout;

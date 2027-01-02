@@ -49,7 +49,8 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
     const to=nodes.get(wire.to_node),from=nodes.get(wire.from_node);
     if(!to||!from)return fail("invalidGraph","Blueprint has a dangling wire.");
     const address=key(wire.from_node,wire.from_pin);
-    connected.add(address);
+    // Inspecting typed data is not consuming its original viewport preview.
+    if(to.kind!=="output.data_panel")connected.add(address);
     const sinkPin=exactBlueprintOutputInputPin(to.kind)??(supportedVisualPorts&&to.kind==="output.curve_preview"?"curve":undefined);
     if(sinkPin&&to.preview!==false&&isExplicitSink(to.kind)&&wire.to_pin===sinkPin)exposed.add(address);
   }
@@ -79,7 +80,7 @@ export function exactBlueprintPreviewRequestV2<G extends Graph>(
       const selectionVisual=(node.kind==="brep.select_edges"&&port==="edges"||node.kind==="brep.select_faces"&&port==="faces")
         &&supportedVisualPorts?.(node.kind).includes(port);
       if(!isTerminal(address)&&!selectionVisual)continue;
-      if(node.preview===false){hasHiddenOutput=true;continue;}
+      if(node.preview===false&&node.kind!=="output.data_panel"){hasHiddenOutput=true;continue;}
       if(focus&&(node.id!==focus.node||port!==focus.port))continue;
       if(outputs.length===MAX_EXACT_BLUEPRINT_BODIES)return fail("outputLimit","Exact Blueprint preview exceeds native body capacity.");
       // Ephemeral request-correlation ID; never use it as an authoring ID.

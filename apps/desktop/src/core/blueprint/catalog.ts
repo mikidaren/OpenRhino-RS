@@ -820,6 +820,9 @@ export function buildCatalog(): NodeSpec[] {
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
+    spec("output.data_panel","Data Panel","Output",true,
+      "Live read-only inspection of typed scalar, point, vector, plane, list and tree values. Includes counts and original paths, with bounded display only.",
+      [inp("data","Data")],[]),
     spec(
       "output.viewport", "Viewport Output", "Output", false,
       "Executes: sends a geometry to the 3D viewport with a name, layer and RGB color.",

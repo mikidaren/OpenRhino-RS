@@ -48,3 +48,13 @@ export function stockPanelXml(archive:NonNullable<ReturnType<typeof readStockPan
     // XML parsers normalize literal CR/CRLF before parsing text.
     .replace(/\r/g,"&#13;");
 }
+
+/** New native readout exports as the genuine stock Panel object. */
+export function freshStockPanelArchive(instance:string,label="Panel"){
+  const container:ArchiveNode={tag:"chunk",attrs:{name:"Container"},text:"",children:[
+    item("InstanceGuid","9",instance),item("Name","10","Panel"),item("NickName","10",label),
+    {tag:"chunk",attrs:{name:"PanelProperties"},text:"",children:[item("Multiline","1","false"),item("DrawPaths","1","true")]},
+  ]};
+  const root:ArchiveNode={tag:"chunk",attrs:{name:"Object"},text:"",children:[item("GUID","9",GH_PANEL_GUID),item("Name","10","Panel"),container]};
+  return {root,container};
+}

@@ -11,7 +11,7 @@ import { readStockPointArchive, stockPointArchiveXml, stockPointCoordinate, stoc
 import { stockNegativeExport, stockNegativeXml } from "./ghStockNegative";
 import { readStockGraphMapperArchive, stockGraphMapperXml } from "./ghStockGraphMapperArchive";
 import { readStockArcArchive, stockArcArchiveXml, stockArcMissingInputs } from "./ghStockArcArchive";
-import { readStockPanelArchive, stockPanelXml } from "./ghStockPanelArchive";
+import { readStockPanelArchive, stockPanelXml, freshStockPanelArchive, GH_PANEL_GUID } from "./ghStockPanelArchive";
 import { GH_CIRCLE_PLANE_GUID, STOCK_CIRCLE_EXPORT, projectStockCircles } from "./ghStockCircle";
 import { GH_CIRCLE_CNR_GUID, readStockCircleCnr, stockCircleCnrPortGuid, stockCircleCnrXml } from "./ghStockCircleCnrArchive";
 import { GH_ARC_GUID, STOCK_ARC_EXPORT, foldStockArcs } from "./ghStockArc";
@@ -227,6 +227,7 @@ function planPoint(node: NodeInstance, active: ReadonlySet<string>): PointExport
 
 export const TOMO3D_TO_GH_COMPONENT: Readonly<Record<string, { name: string; nickname: string; guid: string }>> =
   Object.freeze({
+    "output.data_panel": {name:"Panel",nickname:"Panel",guid:GH_PANEL_GUID},
     "input.float_slider": GH_SLIDER,
     "input.int_slider": GH_SLIDER,
     "input.float_literal": GH_NUMBER,
@@ -1011,8 +1012,8 @@ export function exportBlueprintToGhx(
   const streamPortGuid = (id: string, original: string) => deterministicGuid(`stock-stream:${id}:${original}`);
   const treeArchives = new Map(graph.nodes.map(node => [node.id, readStockTreeArchive(node.params.gh_stock_tree_archive)]));
   const treePortGuid = (node: string, port: string) => deterministicGuid(`stock-tree:${node}:${port}`);
-  const panelArchives = new Map(graph.nodes.filter(node=>node.kind==="gh.unmapped")
-    .map(node=>[node.id,readStockPanelArchive(node.params.gh_stock_panel_archive)]));
+  const panelArchives = new Map(graph.nodes.filter(node=>(node.kind==="gh.unmapped"||node.kind==="output.data_panel"))
+    .map(node=>[node.id,readStockPanelArchive(node.params.gh_stock_panel_archive)??(node.kind==="output.data_panel"?freshStockPanelArchive(deterministicGuid(`node:${node.id}`),node.label??"Panel"):undefined)]));
   const arcArchives = new Map(graph.nodes.filter(node=>node.kind==="gh.unmapped")
     .map(node=>[node.id,readStockArcArchive(node.params.gh_stock_arc_original)]));
   const arcPortGuid = (node: string, pin: string, dir: "in" | "out") => deterministicGuid(`stock-arc:${node}:${dir}:${pin}`);

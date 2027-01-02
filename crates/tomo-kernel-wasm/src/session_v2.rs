@@ -1091,6 +1091,7 @@ pub(crate) fn evaluate_blueprint_display_v2(input: &str) -> String {
         for visual in batch.visuals {
             let id=visual.pin.body.clone();
             let row=match visual.value {
+                ExactPreviewVisualValue::DataPanel(report)=>json!({"entityId":id,"display":{"kind":"blueprint_data_panel","status":"ready","report":report}}),
                 ExactPreviewVisualValue::MassProperties(rows)=>json!({"entityId":id,"display":{"kind":"blueprint_mass_properties","status":"ready","rows":rows}}),
                 ExactPreviewVisualValue::Native(entity)=>display(&entity.id(), &entity, p.chord_tolerance),
                 ExactPreviewVisualValue::Curves(entities)=>{

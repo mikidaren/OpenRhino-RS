@@ -19,6 +19,7 @@ pub struct ExactPreviewVisual {
 }
 #[derive(Debug, Clone)]
 pub enum ExactPreviewVisualValue {
+    DataPanel(super::data_panel::DataPanelReport),
     MassProperties(Vec<super::mass_properties::MassPropertiesRow>),
     Native(KernelEntityV2),
     Curves(Vec<KernelEntityV2>),

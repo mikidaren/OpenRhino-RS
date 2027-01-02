@@ -228,7 +228,7 @@ fn default_for_pin_type(pin_type: PinType) -> PinValue {
         PinType::Float => PinValue::Float(0.0),
         PinType::Int => PinValue::Int(0),
         PinType::Bool => PinValue::Bool(false),
-        PinType::String => PinValue::String(String::new()),
+        PinType::String | PinType::Data => PinValue::String(String::new()),
         PinType::Vec3 => PinValue::Vec3(Vec3::zero()),
         PinType::Plane => PinValue::Plane(Plane::xy()),
         PinType::Curve => PinValue::Curve(empty_curve()),

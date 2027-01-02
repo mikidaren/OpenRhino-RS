@@ -1,3 +1,4 @@
+import {DATA_PANEL_KIND,supportsDataPanelType} from "./dataPanelReport";
 import { GH_DIVIDE_DOMAIN2_GUID, inspectStockDivideDomain2, stockDivideDomain2Pin, stockDivideDomain2WireKey, type StockDivideDomain2 } from "./ghStockDivideDomain2Archive";
 import { GH_DIVIDE_CURVE_GUID, GH_REPEAT_DATA_GUID, GH_SHORTEST_LIST_GUID, GH_STOCK_VECTOR_GUID, inspectStockListArchive, stockListPin, stockVectorSourceReceipt, type StockListArchive } from "./ghStockListArchive";
 import { GH_STOCK_BOOLEAN_GUID, STOCK_BOOLEAN_RELAY, inspectStockBoolean, readBooleanToggleArchive, stockBooleanWireState } from "./ghStockBooleanArchive";
@@ -3418,6 +3419,7 @@ function buildGraphFromRoot(
   const stockArcImports = new Map<string, { archived: boolean; required: Map<string,number>; missing: string[] }>();
   const stockRemapWires = new Map<string, readonly string[]>();
   const stockPanelSources = new Map<string, {declared:number; missing:string[]}>();
+  const stockPanelWarnings = new Map<string,string>();
   const numberLiterals = new Map<string, {
     values: number[];
     consumers: (GhNumberConsumer | undefined)[];
@@ -4230,9 +4232,11 @@ function buildGraphFromRoot(
       if (literal) literal.warning = warnings.length;
       const boolPanel = booleanPanels.get(nodeId);
       if (boolPanel) boolPanel.warning = warnings.length;
-      if (!negative && !deconstructPoint && !rotate3d && !dispatch) warnings.push(
-        `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`,
-      );
+      if (!negative && !deconstructPoint && !rotate3d && !dispatch) {
+        const message=`Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`;
+        if(component===GH_PANEL_GUID)stockPanelWarnings.set(nodeId,message);
+        warnings.push(message);
+      }
     } else {
       label = readableGhLabel(obj);
       // Only keep an explicit label when it differs from the bare kind title
@@ -5359,6 +5363,28 @@ function buildGraphFromRoot(
   }
   lowerStockArcs(nodes,wires,usedNodeIds);
 
+  // A genuine display-only Panel with a single resolved data source can
+  // now show live native values. Preserve the entire stock archive/text;
+  // mixed consumers, multiple sources and unresolved data stay opaque.
+  if(specByKind.has(DATA_PANEL_KIND)) {
+    const incomingPanels=new Map<string,Wire[]>(),outgoingPanels=new Set<string>();
+    for(const wire of wires){
+      if(stockPanelSources.has(wire.to_node)){
+        const list=incomingPanels.get(wire.to_node)??[];list.push(wire);incomingPanels.set(wire.to_node,list);
+      }
+      if(stockPanelSources.has(wire.from_node))outgoingPanels.add(wire.from_node);
+    }
+    for(const [id,{declared,missing}] of stockPanelSources){
+      const node=nodeById.get(id)!,links=incomingPanels.get(id)??[];
+      if(node.kind!==GH_UNMAPPED_KIND||declared!==1||missing.length||links.length!==1||outgoingPanels.has(id)
+        ||(panelOutCounts.get(id)??0)>0||node.params.gh_panel_unresolved_count||node.params.gh_panel_unresolved_consumer)continue;
+      const wire=links[0],source=specByKind.get(kindByNodeId.get(wire.from_node)??"")?.outputs.find(p=>p.id===wire.from_pin);
+      if(!supportsDataPanelType(source?.pin_type))continue;
+      node.kind=DATA_PANEL_KIND;kindByNodeId.set(id,node.kind);wire.to_pin="data";mappedCount++;unmappedCount--;
+      const warning=stockPanelWarnings.get(id),i=warning===undefined?-1:warnings.indexOf(warning);
+      if(i>=0)warnings.splice(i,1);
+    }
+  }
 
   // Positions: keep GH bounds when present; DAG-layout the rest.
   const heightOf = (node: NodeInstance) =>

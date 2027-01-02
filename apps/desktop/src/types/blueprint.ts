@@ -67,6 +67,7 @@ export interface TriMeshData {
 }
 
 export type PinType =
+  | "Data"
   | "Exec"
   | "Float"
   | "Int"
@@ -263,6 +264,7 @@ export interface EvaluationResult {
     trees?:readonly BlueprintTreeReceipt[];
     physicsReports?:readonly import("./blueprintPhysicsReport").PhysicsSolveReport[];
     massPropertiesReports?:readonly import("../core/blueprint/massPropertiesReport").MassPropertiesReport[];
+    dataPanelReports?:readonly import("../core/blueprint/dataPanelReport").DataPanelReceipt[];
     visuals?:readonly Readonly<{entityId:string;node:string;port:string}>[];
   }>;
   meshes: TriMeshData[];
