@@ -10,6 +10,7 @@ import type {MeasurementUnit} from "../core/measurement";
 import type {PreviewFrameV2,SplitPreviewPortV2} from "./splitResultPreviewV2";
 import type {M2Command,M2Ghost} from "./m2ToolPortsV2";
 import type {ExactAuthoringLeaseV2} from "./exactAuthoringV2";
+import {stagedCopySnaps} from "../viewport/stagedCopySnaps";
 import {m2PreviewIds,m2PreviewPlan,m2PreviewRows} from "./m2PreviewV2";
 
 async function fixture(plane=WORLD_TOP_CPLANE,mixed=false,preview?:Pick<SplitPreviewPortV2,"peek"|"paint">){
@@ -267,6 +268,11 @@ it("shows each staged exact Copy, sends one atomic batch on Enter, and none on E
     await f.tool.point([1,5,0],f.source());
     const preview=computeInteractivePreview(f.session!,[1,7,0],[]);
     expect(preview.meshes.map(m=>m.positions[0])).toEqual([[0,5,0],[2,0,0],[0,3,0]]);
+    const rows=stagedCopySnaps(f.session!);
+    expect(rows?.points).toContainEqual({kind:"Mid",point:[2.5,0,0]});
+    expect(rows?.points).toContainEqual({kind:"End",point:[1,3,0]});
+    expect(rows?.points).not.toContainEqual({kind:"End",point:[1,5,0]}); // cursor ghost
+    expect(rows?.segments).toEqual([{a:[2,0,0],b:[3,0,0],closedCurve:false},{a:[0,3,0],b:[1,3,0],closedCurve:false}]);
     expect(f.copies).not.toHaveBeenCalled();
   };
   await picks();f.tool.cancel();

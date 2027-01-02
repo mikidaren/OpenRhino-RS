@@ -198,6 +198,8 @@ export function createViewportPointResolver({
       acceptCandidate: candidate=>!candidate.nativeTopology||visibleNativeSnapPoint(candidate.point,preset),
       pickedPoints: sessionRef.current?.pickedPoints,
       commandName: sessionRef.current?.commandName,
+      copySession: sessionRef.current,
+      copyOccurrence: (view,id)=>kernelDisplayRef.current?.pencilSnaps(view,id),
     }, facePoints, certify ? (segment, point, t) => certifyPencilEdge(segment, point, t, preset) : undefined);
     return hit && sessionRef.current?.exactPencilReset && !visiblePencilPoint(hit.point,preset) ? null : hit;
   }
