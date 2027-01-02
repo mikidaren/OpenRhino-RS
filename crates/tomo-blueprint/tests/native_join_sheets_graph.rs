@@ -126,3 +126,35 @@ fn duplicate_or_disconnected_faces_are_diagnosed_without_partial_geometry(){
         assert!(p.bodies.is_empty());assert_eq!(p.diagnostics.len(),1);
     }
 }
+
+fn divided_facade(faces:&[usize],pair:[usize;2],require_closed:bool)->BlueprintGraph{
+    let mut g=panel_graph(faces,require_closed,false);
+    for (i,x) in [(pair[0],0.5),(pair[1],1.5)] {
+        let center=PinValue::Vec3(Vec3::new(x,0.,2.));
+        let panel=g.nodes.iter_mut().find(|n|n.id==format!("panel-{i}")).unwrap();
+        panel.params.insert("center".into(),center.clone());
+        panel.params.insert("width".into(),PinValue::Float(1.));
+        g.nodes.iter_mut().find(|n|n.id==format!("rotate-{i}")).unwrap().params.insert("origin".into(),center);
+    }
+    g
+}
+#[test]
+fn open_slab_two_facade_halves_split_the_long_boundary_without_retriangulation(){
+    let g=divided_facade(&[0,2,2],[1,2],false);
+    let p=evaluate_exact_preview_batch(&g,&[pin("join")]).unwrap();
+    assert!(p.diagnostics.is_empty(),"{:?}",p.diagnostics);
+    assert_eq!(p.bodies.len(),1);assert_open(&p.bodies[0],3,7,14.);
+    assert_eq!((p.bodies[0].vertices.len(),p.bodies[0].edges.len()),(8,10));
+    bake_cold(&g,"join");
+}
+#[test]
+fn a_closed_room_with_two_facade_panels_and_unsplit_slabs_is_watertight(){
+    let g=divided_facade(&[0,1,2,2,3,4,5],[2,3],true);
+    let p=evaluate_exact_preview_batch(&g,&[pin("join")]).unwrap();
+    assert!(p.diagnostics.is_empty(),"{:?}",p.diagnostics);
+    let b=&p.bodies[0];validate::validate(b,1e-9).unwrap();
+    assert_eq!(b.shells[0].kind,ShellKind::Outer);
+    assert_eq!((b.vertices.len(),b.edges.len(),b.faces.len(),b.coedges.len()),(10,15,7,30));
+    assert!(b.coedges.iter().all(|c|c.twin.is_some()));let(a,v)=quantity(b);scalar(a,52.);scalar(v,24.);
+    bake_cold(&g,"join");
+}

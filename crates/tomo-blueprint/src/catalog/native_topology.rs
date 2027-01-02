@@ -10,7 +10,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
     let result = || vec![output("geometry", Geometry, empty_geometry())];
     vec![
         spec("solid.join_sheets", "Join/Sew (Native)", Solid, true,
-            "Sew 2–64 connected native bounded faces along exact full common straight edges. Open shells remain open. Require Closed (CreateSolid) returns a closed solid or reports the actual naked boundary edges. Use Cap Holes separately for planar openings.",
+            "Sew 2–64 connected native bounded faces along exact common straight edge intervals, including authored partial shared boundaries. Open shells remain open. Require Closed (CreateSolid) returns a closed solid or reports the actual naked boundary edges. Use Cap Holes separately for planar openings.",
             vec![geometry(), input("require_closed", Bool, b(false))], result()),
         spec("solid.boolean_many", "Boolean Many (Native)", Solid, true,
             "Atomic native Boolean across an ordered list of 2–16 closed B-Reps. Difference subtracts every later member from the first; intersection uses every member. Disconnected union results remain separate. Preview is read-only; Bake publishes all results.",
