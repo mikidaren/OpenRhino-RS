@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { exportBlueprintToGhx } from "./ghExport";
 import { parseGhxString } from "./ghImport";
-import { GH_STOCK_BOOLEAN_GUID, STOCK_BOOLEAN_RELAY, readStockBooleanArchive } from "./ghStockBooleanArchive";
+import { GH_STOCK_BOOLEAN_GUID, STOCK_BOOLEAN_RELAY, readBooleanToggleArchive, readStockBooleanArchive } from "./ghStockBooleanArchive";
+import { archiveEntries, archiveLabel } from "./ghListItemArchive";
 
 const id = (n: number) => `318cb0a1-6165-43b6-9c41-${String(n).padStart(12,"0")}`;
 const item = (name: string, value: string | number, t = 10, i?: number) =>
@@ -104,5 +105,61 @@ describe("stock Grasshopper Boolean parameter", () => {
       expect(parameter.kind).toBe("gh.unmapped");
       expect(parameter.params.value).toBeUndefined();
     }
+  });
+});
+
+describe("native Grasshopper ToggleValue", () => {
+  const stockGuid = "2e78987b-9dfb-42a2-8b76-3923ac8bd91a";
+  const native = (id: number, bit: boolean, extra = "", guid = stockGuid) =>
+    obj(id, guid, "Boolean Toggle", item("ToggleValue", bit ? "True" : "False", 1) + extra);
+  const container = (g: ReturnType<typeof parse>, n: number) =>
+    readBooleanToggleArchive(at(g,n).params.gh_stock_boolean_toggle_original)!.container;
+  const records = (g: ReturnType<typeof parse>, n: number) =>
+    archiveEntries(container(g,n)).filter(field => ["ToggleValue","Value"].includes(archiveLabel(field)))
+      .map(field => [archiveLabel(field),field.attrs.type_code,field.text]);
+
+  it("preserves true and false and feeds existing Boolean Relay fanout through two GHX round trips", () => {
+    let g = parse(native(1,true,"",`{${stockGuid.toUpperCase()}}`)+native(2,false)+relay(3,[1])+relay(4,[1])+relay(5,[2]));
+    const wires = [[id(1),"value",id(3),"value"],[id(1),"value",id(4),"value"],[id(2),"value",id(5),"value"]];
+    for (let i=0; i<3; i++) {
+      expect(at(g,1).params.value).toEqual({kind:"Bool",value:true});
+      expect(at(g,2).params.value).toEqual({kind:"Bool",value:false});
+      expect([3,4,5].map(n=>at(g,n).kind)).toEqual(Array(3).fill(STOCK_BOOLEAN_RELAY));
+      expect(wireEnds(g)).toEqual(wires);
+      expect(records(g,1)).toEqual([["ToggleValue","1","True"]]);
+      expect(records(g,2)).toEqual([["ToggleValue","1","False"]]);
+      if (i<2) g=cold(g);
+    }
+  });
+
+  it("changes only the native slot and removes contradictory legacy aliases", () => {
+    const g = parse(native(1,true,item("Value","False",1)+chunk("Toggle",item("Value","False",1)+item("Label","Retained")))
+      +native(2,false,item("Value","True",1)));
+    expect(at(g,1).params.value).toEqual({kind:"Bool",value:true});
+    expect(at(g,2).params.value).toEqual({kind:"Bool",value:false});
+    at(g,1).params.value={kind:"Bool",value:false};
+    at(g,2).params.value={kind:"Bool",value:true};
+    const r=cold(cold(g));
+    expect(at(r,1).params.value).toEqual({kind:"Bool",value:false});
+    expect(at(r,2).params.value).toEqual({kind:"Bool",value:true});
+    expect(records(r,1)).toEqual([["ToggleValue","1","False"]]);
+    expect(records(r,2)).toEqual([["ToggleValue","1","True"]]);
+    const old = archiveEntries(container(r,1)).find(field=>archiveLabel(field)==="Toggle")!;
+    expect(archiveEntries(old).map(field=>[archiveLabel(field),field.text])).toEqual([["Label","Retained"]]);
+  });
+
+  it("keeps legacy flat and nested Value layouts when no native slot was present", () => {
+    const g=parse(toggle(1,true)+obj(2,stockGuid,"Boolean Toggle",chunk("Toggle",item("Value","False",1))));
+    expect(at(g,1).params.value).toEqual({kind:"Bool",value:true});
+    expect(at(g,2).params.value).toEqual({kind:"Bool",value:false});
+    at(g,1).params.value={kind:"Bool",value:false};
+    at(g,2).params.value={kind:"Bool",value:true};
+    const r=cold(cold(g));
+    expect(records(r,1)).toEqual([["Value","1","False"]]);
+    expect(records(r,2)).toEqual([]);
+    const nested=archiveEntries(container(r,2)).find(field=>archiveLabel(field)==="Toggle")!;
+    expect(archiveEntries(nested).map(field=>[archiveLabel(field),field.attrs.type_code,field.text]))
+      .toEqual([["Value","1","True"]]);
+    expect(at(r,2).params.value).toEqual({kind:"Bool",value:true});
   });
 });
