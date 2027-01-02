@@ -1,6 +1,7 @@
 import {describe,it,expect,vi} from "vitest";
 import {createExactSubdToolV2,formatSubdConversionQualityV2} from "./exactSubdToolV2";
 import type {M2ToolPorts} from "./m2ToolPortsV2";
+import type {NativeSubdQualityV2} from "./nativeSubdQualityV2";
 import type {KernelDisplayPlacementV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {EditHit} from "./orderedExactEditV2";
 const chart:KernelDisplayPlacementV2={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
@@ -15,7 +16,7 @@ function fixture(selected:EditHit[]=[],components:EditHit[]=[],displayModes:Reco
   const view={...lease,caches:[...new Set(["subd","other",...Object.keys(displayModes)])].map(bodyId=>({
     bodyId,bodyClass:bodyId==="subd"||bodyId in displayModes?"subd":"brep",subdFlat:displayModes[bodyId],
   })),unavailable:[],undoDepth:7,redoDepth:0} as unknown as KernelReadProjectionV2;
-  return {lease,peek,execute,paint,ports,tool:createExactSubdToolV2(ports,()=>view),session:()=>session!};
+  return {lease,view,peek,execute,paint,ports,tool:createExactSubdToolV2(ports,()=>view),session:()=>session!};
 }
 describe("native SubD workbench tool",()=>{
   it("picks a rotated-plane footprint with native hover preview and a single commit",async()=>{
@@ -243,6 +244,86 @@ describe("native SubD workbench tool",()=>{
     f.tool.start("ExtractSrf","_SubD","m",chart);await f.tool.finish();
     expect(f.execute).toHaveBeenCalledWith(f.lease,expect.objectContaining({op:expect.objectContaining({op:"extract",targets:[{body:"subd",face:"f3"}]})}));
   });
+});
+
+const oneSharpFace:NativeSubdQualityV2={sourceBody:"subd",quality:{
+  source_faces:1,exact_regular_faces:0,exact_sharp_planar_faces:1,exact_sharp_bilinear_faces:0,exact_affine_grid_faces:0,
+  approximated_source_faces:0,approximation_upper_m:null,roundoff_upper_m:1e-12,tolerance_m:1e-6,tolerance_reached:true,coverage:[],
+}};
+function deferredQuality(){
+  let resolve!:(value:readonly NativeSubdQualityV2[])=>void,reject!:(reason:Error)=>void;
+  const promise=new Promise<readonly NativeSubdQualityV2[]>((ok,no)=>{resolve=ok;reject=no;});
+  return {promise,resolve,reject};
+}
+
+it.each(["success","failure"] as const)("Esc does not hold the next native SubD preview/confirmation for a late quality %s",async(outcome)=>{
+  const f=fixture([], [hit("subd","body",{kind:"face",id:"f3"})]),old=deferredQuality();
+  const quality=vi.fn((_v:KernelReadProjectionV2,_cmd:unknown,_signal?:AbortSignal)=>old.promise);
+  const tool=createExactSubdToolV2(f.ports,()=>f.view,quality);
+  tool.start("ExtractSrf","_SubD","m",chart);
+  await tick();
+  expect(quality).toHaveBeenCalledOnce();
+  f.session().exactDocumentCancel?.();
+  expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  expect(f.execute).not.toHaveBeenCalled();
+  tool.start("SubDPlane","Width=3 Depth=2","m",chart);
+  f.session().exactCurveConstruction!.point([2,3,4]);
+  await tick();
+  expect(f.peek.mock.lastCall?.[1].op).toMatchObject({op:"plane",width:3,depth:2});
+  expect(quality.mock.lastCall?.[2]?.aborted).toBe(true);
+  const next=f.peek.mock.lastCall?.[1];
+  expect(f.paint.mock.lastCall?.[0]).toBeDefined();
+  expect(f.execute).not.toHaveBeenCalled();
+  await tool.finish();
+  expect(f.execute.mock.calls).toEqual([[f.lease,next]]);
+  const painted=f.paint.mock.calls.length;
+  if(outcome==="success")old.resolve([oneSharpFace]);
+  else old.reject(Error("obsolete quality transport"));
+  await tick();
+  expect(f.paint).toHaveBeenCalledTimes(painted);
+  expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  expect(f.ports.report).not.toHaveBeenCalledWith("info",expect.stringContaining("ExtractSrf quality:"));
+});
+
+it("refreshes the same conversion's geometry on a stationary option change while obsolete quality is unresolved",async()=>{
+  const f=fixture([], [hit("subd","body",{kind:"face",id:"f3"})]),old=deferredQuality(),fresh=deferredQuality();
+  const quality=vi.fn((_v:KernelReadProjectionV2,_cmd:unknown,_signal?:AbortSignal)=>fresh.promise)
+    .mockReturnValueOnce(old.promise);
+  const tool=createExactSubdToolV2(f.ports,()=>f.view,quality);
+  tool.start("ExtractSrf","_SubD","mm",chart);
+  await tick();
+  f.session().exactCurveConstruction!.text("Tolerance=0.25mm");
+  await tick();
+  expect(f.peek).toHaveBeenCalledTimes(2);
+  expect(f.peek.mock.lastCall?.[1].op).toMatchObject({op:"extract",tolerance:.00025});
+  expect(quality).toHaveBeenCalledTimes(2);
+  expect(quality.mock.calls[0]?.[2]?.aborted).toBe(true);
+  expect(quality.mock.calls[1]?.[2]?.aborted).toBe(false);
+  const next=f.peek.mock.lastCall?.[1];
+  old.resolve([oneSharpFace]);await tick();
+  expect(f.ports.report).not.toHaveBeenCalledWith("info",expect.stringContaining("ExtractSrf quality:"));
+  fresh.reject(Error("current quality transport"));await tick();
+  expect(f.ports.report).toHaveBeenLastCalledWith("info","ExtractSrf quality: Native conversion quality unavailable for this preview.");
+  await tool.finish();
+  expect(f.execute.mock.calls).toEqual([[f.lease,next]]);
+});
+
+it("still serializes geometry previews when a cancelled draft's actual peek is in flight",async()=>{
+  const f=fixture([], [hit("subd","body",{kind:"face",id:"f3"})]),old={lease:f.lease,bodies:[],curves:[],points:[]};
+  let finishPeek!:(value:typeof old)=>void;
+  f.peek.mockImplementationOnce(()=>new Promise(resolve=>{finishPeek=resolve;}));
+  const quality=vi.fn(async()=>[oneSharpFace]),tool=createExactSubdToolV2(f.ports,()=>f.view,quality);
+  tool.start("ExtractSrf","_SubD","m",chart);await tick();
+  f.session().exactDocumentCancel?.();
+  tool.start("SubDPlane","Width=3 Depth=2","m",chart);
+  f.session().exactCurveConstruction!.point([2,3,4]);await tick();
+  expect(f.peek).toHaveBeenCalledOnce();
+  finishPeek(old);await tick();
+  expect(f.peek).toHaveBeenCalledTimes(2);
+  expect(f.paint.mock.calls.some(([value])=>value===old)).toBe(false);
+  expect(quality).not.toHaveBeenCalled();
+  await tool.finish();
+  expect(f.execute.mock.calls).toEqual([[f.lease,f.peek.mock.lastCall?.[1]]]);
 });
 
 it("reports actual native approximation bounds in model units and accepts an unmet tolerance without an extra confirmation",async()=>{
