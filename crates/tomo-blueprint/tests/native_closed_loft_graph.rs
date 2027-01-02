@@ -69,3 +69,31 @@ fn decimal_translated_sections_remain_valid_native_solids(){
   assert_eq!((b.vertices.len(),b.edges.len(),b.faces.len()),(8,12,6));
   assert!((volume_centroid(&b,1e-9).unwrap().volume-40.).abs()<1e-8);
 }
+
+#[test]
+fn independently_tilted_stations_keep_native_corner_folds() {
+    let rings=[
+        [[0.,0.,0.],[6.,0.,0.],[6.,4.,0.],[0.,4.,0.]],
+        [[0.5,0.25,3.],[4.5,0.25,3.6],[4.5,3.25,3.3],[0.5,3.25,2.7]],
+        [[-0.2,0.6,7.],[2.8,1.2,6.7],[2.3,3.7,7.5],[-0.7,3.1,7.8]],
+    ];
+    let mut nodes=Vec::new();let mut wires=Vec::new();
+    for (i,ring) in rings.iter().enumerate(){
+        let p=format!("p{i}");let crv=format!("c{i}");
+        let axis=|j|PinValue::FloatList(ring.iter().map(|q|q[j]).collect());
+        nodes.extend([n(&p,"list.make_vec3",vec![("xs",axis(0)),("ys",axis(1)),("zs",axis(2))]),
+            n(&crv,"list.polyline_from_points",vec![("closed",PinValue::Bool(true))])]);
+        wires.extend([w(&p,"points",&crv,"points"),w(&crv,"curve","loft",["a","b","d"][i])]);
+    }
+    nodes.push(loft());
+    let g=graph(nodes,wires);
+    let b=evaluate_exact_node(&g,"loft",BodyId("tilted".into())).unwrap();
+    assert_eq!(b.shells[0].id.0,"ruled:affine-loft");
+    assert_eq!(b.shells[0].kind,ShellKind::Outer);
+    assert_eq!((b.vertices.len(),b.edges.len(),b.faces.len()),(12,20,10));
+    assert!((volume_centroid(&b,1e-9).unwrap().volume-96.169).abs()<1e-8);
+    for &[x,y,z] in rings.iter().flatten(){
+        let q=Vec3::new(x,y,z);
+        assert!(b.vertices.iter().any(|v|b.placement.world_point(v.position).unwrap().distance(q)<1e-9));
+    }
+}

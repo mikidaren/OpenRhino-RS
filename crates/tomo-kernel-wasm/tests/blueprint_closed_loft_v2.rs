@@ -19,6 +19,27 @@ fn exact_native_loft_bakes_once_with_matching_preview_and_cold_history(){
         rect("bottom",6.,4.,0.),rect("middle",4.,3.,3.),rect("top",5.,2.,8.),
         node("loft","solid.loft_sections",json!({"cap":{"kind":"Bool","value":true}})),
     ],"wires":[w("bottom","a"),w("middle","b"),w("top","d")]});
+    verify_loft_protocol(graph,3.*(24.+12.+4.*5.*3.5)/6.+5.*(12.+10.+4.*4.5*2.5)/6.);
+}
+#[test]
+fn independently_tilted_native_loft_preview_bake_and_cold_history(){
+    let rings=[
+        [[0.,0.,0.],[6.,0.,0.],[6.,4.,0.],[0.,4.,0.]],
+        [[0.5,0.25,3.],[4.5,0.25,3.6],[4.5,3.25,3.3],[0.5,3.25,2.7]],
+        [[-0.2,0.6,7.],[2.8,1.2,6.7],[2.3,3.7,7.5],[-0.7,3.1,7.8]],
+    ];
+    let mut nodes=Vec::new();let mut wires=Vec::new();
+    for (i,ring) in rings.iter().enumerate(){
+        let p=format!("p{i}");let crv=format!("c{i}");
+        let axis=|j|json!({"kind":"FloatList","value":ring.iter().map(|q|q[j]).collect::<Vec<_>>()});
+        nodes.extend([node(&p,"list.make_vec3",json!({"xs":axis(0),"ys":axis(1),"zs":axis(2)})),
+            node(&crv,"list.polyline_from_points",json!({"closed":{"kind":"Bool","value":true}}))]);
+        wires.extend([json!({"id":p,"from_node":p,"from_pin":"points","to_node":crv,"to_pin":"points"}),w(&crv,["a","b","d"][i])]);
+    }
+    nodes.push(node("loft","solid.loft_sections",json!({"cap":{"kind":"Bool","value":true}})));
+    verify_loft_protocol(json!({"version":"1","name":"independently tilted stations","description":"","nodes":nodes,"wires":wires}),96.169);
+}
+fn verify_loft_protocol(graph:Value,expected:f64){
     let selected=json!([{"body":"loft","node":"loft","port":"geometry"}]);
     let request=json!({"graph":graph,"outputs":selected,"chordTolerance":0.001});
     let preview:Value=serde_json::from_str(&evaluate_exact_blueprint_v2(&request.to_string())).unwrap();
@@ -34,7 +55,6 @@ fn exact_native_loft_bakes_once_with_matching_preview_and_cold_history(){
     let read=|rev|json!({"expectedRevision":rev,"chordTolerance":0.001});
     let before=ok(send(&mut host,"original","read",read(0)));
     assert_eq!(before["result"]["views"],json!([]));
-    let expected=3.*(24.+12.+4.*5.*3.5)/6.+5.*(12.+10.+4.*4.5*2.5)/6.;
     let bake=json!({"graph":graph,"outputs":selected});
     assert_eq!(ok(send(&mut host,"original","bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":bake})))["revision"],1);
     let visible=ok(send(&mut host,"original","read",read(1)));
