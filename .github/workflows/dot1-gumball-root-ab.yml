@@ -1,0 +1,122 @@
+name: DOT1 root native Gumball same-WASM A-B
+on:
+  push:
+    branches: [test/dot1-root-native-gumball-ab-20270102]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - name: Verify exact source/parent and genuine baseline artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 452fa80869dfcb7beb5a168b1c715da553e417aa
+          test "$(git show -s --format=%T HEAD^)" = d191df834f0d223e3269ff65078a1d602578d67d
+          test "$(git rev-parse HEAD^^)" = c091af73ef8e3b05aa3be13598e79c1d5ae7a702
+          test "$(git show -s --format=%T HEAD^^)" = 3862d4fe9d88916f0c532f4dc271ab032c280412
+          mkdir -p qa/official qa/baseline-serve qa/candidate-serve qa/seeded
+          gh api /repos/mikidaren/TOMO3D/actions/artifacts/18469482458/zip > qa/official.zip
+          echo '66ebeaf961d5a960b1deca5a957faba0451b6e117bd1dcda3aa4df9a6f8c4f47  qa/official.zip' | sha256sum -c -
+          unzip -q qa/official.zip -d qa/official
+          (
+            cd qa/official
+            test "$(cat acceptance/head.txt)" = c091af73ef8e3b05aa3be13598e79c1d5ae7a702
+            test "$(cat acceptance/tree.txt)" = 3862d4fe9d88916f0c532f4dc271ab032c280412
+            sha256sum -c acceptance/bundle-manifest.sha256
+          ) | tee qa/baseline-verification.log
+          echo 'c1d686f2bfbd6ce86043342c3c69762cc3aff0c33ae9379d5339cf97a66a2b73  qa/official/apps/desktop/src/api/generated/prism_bg.wasm' | sha256sum -c -
+          echo '4a749245652556237e8bbcae3dd751b98fc89fcd11c2273786b9ddd78d5d5662  qa/official/apps/desktop/src/api/generated/prism.js' | sha256sum -c -
+          ln -s ../official/apps/desktop/dist qa/baseline-serve/TOMO3D
+          mkdir -p apps/desktop/src/api/generated apps/desktop/public/tomo-render
+          cp qa/official/apps/desktop/src/api/generated/prism{.js,_bg.wasm} apps/desktop/src/api/generated/
+          cp -a qa/official/apps/desktop/dist/tomo-render/. apps/desktop/public/tomo-render/
+          node qa/native-mixed-seed.mjs qa/official/apps/desktop/src/api/generated qa/seeded 4096 seed | tee qa/seed-native.log
+          echo 'e019a807d02a2c90b431eaa5747b8b8bb9942f6b52384eb75227c60757dd349f  qa/seeded/mixed-baseline.kernel.json' | sha256sum -c -
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path("qa")
+          template=json.loads((root/"large-fixture-template.json").read_text())
+          template["kernelCheckpoint"]=(root/"seeded/mixed-baseline.kernel.json").read_text()
+          (root/"large-modal-4096.tomo3d.json").write_text(json.dumps(template))
+          PY
+      - name: Exact candidate frontend tests and build, reuse identical native WASM
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd apps/desktop
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit | tee ../../qa/candidate-tsc.log
+          npx vitest run src/viewport/gumballCopyPreview.test.ts src/viewport/gumballGestureSession.test.ts src/viewport/objectPickTargets.test.ts src/viewport/viewportGumballController.test.ts src/viewport/exactInteractionV2.test.ts src/app/exactGumballInteractionV2.test.ts src/__tests__/architectureBudget.test.ts src/viewport/kernelReadDisplay.test.ts --pool=threads --maxWorkers=2 --minWorkers=1 | tee ../../qa/candidate-vitest.log
+          npx vite build 2>&1 | tee ../../qa/candidate-build.log
+          node scripts/build-kernel.mjs --verify-dist | tee -a ../../qa/candidate-build.log
+          cd ../..
+          base=qa/official/apps/desktop/dist
+          cand=apps/desktop/dist
+          for pattern in prism_bg-*.wasm kernelSessionV2.worker-*.js kernelSession.worker-*.js; do
+            b=$(find "$base/assets" -maxdepth 1 -name "$pattern")
+            c=$(find "$cand/assets" -maxdepth 1 -name "$pattern")
+            test -f "$b" && test -f "$c"
+            cmp "$b" "$c"
+            sha256sum "$b" "$c" | tee -a qa/native-identical.log
+          done
+          ln -s ../../apps/desktop/dist qa/candidate-serve/TOMO3D
+      - name: Install real Chrome test-only dependencies
+        shell: bash
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Same runner sequential actual 4096 native mixed Gumball A-B
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          export LARGE_SERVE="$PWD/qa/baseline-serve"
+          export LARGE_RECEIPT=actual-baseline-c091-gumball.json
+          timeout 300 python -u qa/physical_large_gumball_preview.py | tee qa/actual-baseline-c091-gumball.log
+          export LARGE_SERVE="$PWD/qa/candidate-serve"
+          export LARGE_RECEIPT=actual-candidate-gumball.json
+          timeout 300 python -u qa/physical_large_gumball_preview.py | tee qa/actual-candidate-gumball.log
+          python - <<'PY' | tee qa/actual-A-B-summary.json
+          import json
+          from pathlib import Path
+          a=json.loads(Path("qa/actual-baseline-c091-gumball.json").read_text())
+          b=json.loads(Path("qa/actual-candidate-gumball.json").read_text())
+          assert a["geometrySourceCheck"]==b["geometrySourceCheck"]
+          assert a["pointIntegrity"]["allNativePointPositionsMatch"] and b["pointIntegrity"]["allNativePointPositionsMatch"]
+          assert a["ghost"]["roots"]==b["ghost"]["roots"]==4096
+          assert b["ghost"]["batchRoots"]>0
+          def draws(x):return sum(x["ghost"][k] for k in ["meshes","lines","points"])
+          assert draws(b)<draws(a)*.5
+          assert b["ghost"]["uniqueMaterials"]<a["ghost"]["uniqueMaterials"]*.5
+          print(json.dumps({"baseline":{k:a[k] for k in ["firstGhostSeconds","threePointerMoveSeconds","ghost","pointIntegrity","geometrySourceCheck"]},
+          "candidate":{k:b[k] for k in ["firstGhostSeconds","threePointerMoveSeconds","ghost","pointIntegrity","geometrySourceCheck"]}},indent=2))
+          PY
+      - name: Preserve actual source and A-B proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: root-native-gumball-actual-ab
+          path: |
+            qa/physical_large_gumball_preview.py
+            qa/native-mixed-seed.mjs
+            qa/large-fixture-template.json
+            qa/baseline-verification.log
+            qa/seed-native.log
+            qa/candidate-tsc.log
+            qa/candidate-vitest.log
+            qa/candidate-build.log
+            qa/native-identical.log
+            qa/actual-baseline-c091-gumball.*
+            qa/actual-candidate-gumball.*
+            qa/actual-A-B-summary.json
+          if-no-files-found: warn
