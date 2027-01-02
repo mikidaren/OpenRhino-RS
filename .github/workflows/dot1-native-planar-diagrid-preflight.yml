@@ -1,0 +1,213 @@
+name: DOT1 Native planar diagrid exact acceptance
+
+on:
+  push:
+    branches: [test/dot1-native-planar-diagrid-preflight-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  native-planar-diagrid:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 83d145d142687fdec911b4ce7f413b0791112286
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 83d145d142687fdec911b4ce7f413b0791112286
+          test "$(git rev-parse HEAD^{tree})" = fa172138a1dde1d5ccfc1638fce5e4d75b558960
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native graph and compatibility
+        run: |
+          set -o pipefail
+          CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml -j 2 --test native_planar_diagrid_graph 2>&1 | tee acceptance/native-graph.log
+          CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked --manifest-path crates/tomo-nurbs/Cargo.toml -j 2 --lib curve_2d::line_arrangement 2>&1 | tee acceptance/native-catalog.log
+      - name: Exact public host wire smoke
+        run: |
+          set -o pipefail
+          CARGO_PROFILE_TEST_DEBUG=0 cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml -j 2 --test blueprint_wire_v2 --test blueprint_topology_preview_v2 2>&1 | tee acceptance/native-wire.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-planar-diagrid-p1-native-83d145d1
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-planar-diagrid:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 83d145d142687fdec911b4ce7f413b0791112286
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 83d145d142687fdec911b4ce7f413b0791112286
+          test "$(git rev-parse HEAD^{tree})" = fa172138a1dde1d5ccfc1638fce5e4d75b558960
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/core/blueprint/nativeDiagridAlias.test.ts src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/exactCatalogDescriptions.test.ts src/core/blueprint/exactBlueprintPreviewV2.test.ts src/core/blueprint/exactBlueprintBackendV2.test.ts src/core/blueprint/exactBlueprintBakeV2.test.ts src/__tests__/blueprintParity.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-planar-diagrid-p1-frontend-83d145d1
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+
+  standard-wasm:
+    needs: native-planar-diagrid
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 83d145d142687fdec911b4ce7f413b0791112286
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 83d145d142687fdec911b4ce7f413b0791112286
+          test "$(git rev-parse HEAD^{tree})" = fa172138a1dde1d5ccfc1638fce5e4d75b558960
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Run production WASM native planar facade
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          node --input-type=module <<'NODE' 2>&1 | tee ../../acceptance/standard-wasm-probe.log
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {initSync,exact_blueprint_body_ports_v2,evaluate_exact_blueprint_v2,session_command_v2} from "./src/api/generated/prism.js";
+          initSync({module:fs.readFileSync("./src/api/generated/prism_bg.wasm")});
+          assert(JSON.parse(exact_blueprint_body_ports_v2())["panel.diagrid_brep"].includes("glass_brep"));
+          const f=value=>({kind:"Float",value}),v=(x,y,z)=>({x,y,z}),n=(id,kind,params={})=>({id,kind,position:[0,0],params}),w=(a,p,b,q)=>({id:a+"."+p+">"+b+"."+q,from_node:a,from_pin:p,to_node:b,to_pin:q});
+          const records=[];const save=()=>fs.writeFileSync("../../acceptance/actual-standard-wasm-receipts.json",JSON.stringify(records,null,2));
+          for(const [angle,hole,div,expected] of [[30,false,4,12],[-20,true,4,11],[0,true,2,11]]){
+           const t=angle*Math.PI/180,plane={origin:v(.15,.23,.75),x_axis:v(1,0,0),y_axis:v(0,Math.cos(t),Math.sin(t)),normal:v(0,-Math.sin(t),Math.cos(t))};
+           const rect=(id,width,depth)=>n(id,"curve.rectangle_plane",{plane:{kind:"Plane",value:plane},width:f(width),depth:f(depth)});
+           const graph={version:"1",name:"Native planar facade",description:"Synthetic polygonal opening",nodes:[rect("outer",4,3),n("sheet","nurbs.planar_trimmed",{thickness:f(0)}),n("grid","panel.diagrid_brep",{u_divs:{kind:"Int",value:div},v_divs:{kind:"Int",value:div},inset_glass:f(0)})],wires:[w("outer","curve","sheet","outer_curve"),w("sheet","brep","grid","brep")]};
+           if(hole){graph.nodes.push(rect("hole",1,1));graph.wires.push(w("hole","curve","sheet","holes"));}
+           const outputs=[{node:"grid",port:"frames_brep",body:"frames"},{node:"grid",port:"glass_brep",body:"glass"}],record={graph,outputs,wire:[]};records.push(record);save();
+           const call=(documentId,op,fields={})=>{const request={protocolVersion:2,documentId,op,...fields},reply=JSON.parse(session_command_v2(JSON.stringify(request)));record.wire.push({request,reply});save();assert.equal(reply.ok,true,JSON.stringify(reply));return reply};
+           const doc="facade-"+angle+"-"+div,cold=doc+"-cold",checkpoint=(d,r)=>call(d,"checkpoint",{expectedRevision:r}).result.archive;
+           assert.equal(call(doc,"open").revision,0);const empty=checkpoint(doc,0);
+           const preview=JSON.parse(evaluate_exact_blueprint_v2(JSON.stringify({graph,outputs,chordTolerance:.001})));record.preview=preview;save();assert.equal(preview.ok,true,JSON.stringify(preview));assert.equal(preview.groups.length,2,JSON.stringify(preview.diagnostics));assert(preview.views.length>2);
+           assert(preview.views.every(x=>x.display.kind==="body"&&x.display.status==="ready"));
+           assert(preview.views.filter(x=>x.entityId.startsWith("glass")).every(x=>x.display.openShell));assert(preview.views.filter(x=>x.entityId.startsWith("frames")).every(x=>!x.display.openShell));
+           assert.equal(checkpoint(doc,0),empty);
+           const selected=preview.groups.flatMap(g=>g.members.map((body,item)=>({...outputs.find(o=>o.body===g.body),body,item})));
+           assert.equal(call(doc,"bake_blueprint_exact",{expectedRevision:0,blueprint:{graph,outputs:selected}}).revision,1);
+           const archive=checkpoint(doc,1);assert.equal(call(cold,"stage_open",{archive}).revision,1);assert.equal(checkpoint(cold,1),archive);
+           const targets=selected.filter(s=>s.port==="glass_brep").map(s=>({kind:"body",id:s.body}));
+           const report=call(cold,"inspect_mass_properties",{expectedRevision:1,scope:{targets}}).result.report;
+           const area=report.totals.areaM2.value;record.nativeArea=area;save();assert(Math.abs(area-expected)<1e-8,JSON.stringify(report.totals));
+           assert.equal(call(cold,"execute",{expectedRevision:1,command:{type:"undo"}}).revision,2);assert.equal(call(cold,"read",{expectedRevision:2,chordTolerance:.01}).result.views.length,0);
+           assert.equal(call(cold,"execute",{expectedRevision:2,command:{type:"redo"}}).revision,3);assert.equal(call(cold,"read",{expectedRevision:3,chordTolerance:.01}).result.views.length,selected.length);
+           console.log("Actual native glass area",area,"rod and glass output members",selected.length,"cold Undo/Redo");
+          }
+          NODE
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          set -o pipefail
+          test -d apps/desktop/dist
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm
+      - name: Upload exact built bundle and actual standard WASM receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-planar-diagrid-p1-standard-83d145d1
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
