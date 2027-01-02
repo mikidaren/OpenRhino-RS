@@ -117,3 +117,46 @@ fn existing_brep_split_plane_keeps_real_closed_front_back_alias(){
     for port in ["front","back"]{let body=eval(&g,"cut",port);assert_eq!(body.shells[0].kind,ShellKind::Outer);assert!((measure(&body).unwrap().volume-12.).abs()<1e-9);persist(&g,"cut",port);}
     let mut uncapped=g.clone();uncapped.nodes[1].params.insert("cap".into(),b(false));assert!(evaluate_exact_port(&uncapped,"cut","front",BodyId("uncapped".into())).is_err());
 }
+
+#[test]
+fn axial_revolve_to_signed_offset_shell_preview_bake_and_cold_history() {
+    use tomo_nurbs::brep::v2::tessellate::tessellate;
+    for (kind, thickness, offset_radius) in [
+        ("solid.revolve", 0.2, 4.8_f64),
+        ("nurbs.revolve", -0.2, 5.2_f64),
+    ] {
+        let g = graph(
+            vec![
+                n("meridian", "curve.line", &[
+                    ("start", PinValue::Vec3(Vec3::new(5., 0., 3.))),
+                    ("end", PinValue::Vec3(Vec3::new(5., 0., 0.))),
+                ]),
+                n("sheet", kind, &[
+                    ("angle_deg", f(90.)),
+                    ("axis_origin", PinValue::Vec3(Vec3::new(0., 0., 0.))),
+                    ("axis_dir", PinValue::Vec3(Vec3::new(0., 0., 1.))),
+                ]),
+                n("solid", "nurbs.offset_shell", &[("thickness", f(thickness))]),
+            ],
+            &[
+                ("meridian", "curve", "sheet", "curve"),
+                ("sheet", "geometry", "solid", "brep"),
+            ],
+        );
+        let sheet = eval(&g, "sheet", "geometry");
+        assert_eq!(sheet.shells[0].kind, ShellKind::Open);
+        assert!(matches!(sheet.faces[0].surface, Surface3D::RevolvedSurface { .. }));
+        let body = eval(&g, "solid", "geometry");
+        assert_eq!(body.shells[0].kind, ShellKind::Outer);
+        assert_eq!((body.faces.len(), body.edges.len(), body.vertices.len()), (6, 12, 8));
+        let expected = 3. * std::f64::consts::FRAC_PI_4 * (25. - offset_radius.powi(2)).abs();
+        assert!((measure(&body).unwrap().volume - expected).abs() < 1e-8);
+        for b in [&sheet, &body] {
+            let display = tessellate(b, 0.001).unwrap();
+            assert!(!display.mesh.indices.is_empty());
+            assert_eq!(display.triangle_face_ids.len() * 3, display.mesh.indices.len());
+        }
+        assert_eq!(eval(&g, "sheet", "geometry"), sheet);
+        persist(&g, "solid", "geometry");
+    }
+}

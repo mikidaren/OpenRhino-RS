@@ -1,0 +1,388 @@
+{
+  "schema": "tomo.brep/2",
+  "id": "source-sheet",
+  "placement": {
+    "origin": {
+      "x": 12.15,
+      "y": -4.23,
+      "z": 7.75
+    },
+    "x_axis": {
+      "x": 1.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    "y_axis": {
+      "x": 0.0,
+      "y": 0.8660254037844387,
+      "z": 0.49999999999999994
+    },
+    "normal": {
+      "x": 0.0,
+      "y": -0.49999999999999994,
+      "z": 0.8660254037844387
+    }
+  },
+  "shells": [
+    {
+      "id": "shell",
+      "kind": "open",
+      "faces": [
+        "patch"
+      ]
+    }
+  ],
+  "faces": [
+    {
+      "id": "patch",
+      "surface": {
+        "kind": "revolved_surface",
+        "profile": {
+          "kind": "nurbs_curve",
+          "curve": {
+            "degree": 1,
+            "knots": [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "control_points": [
+              {
+                "pos": {
+                  "x": 5.0,
+                  "y": 0.0,
+                  "z": 3.0
+                },
+                "weight": 1.0
+              },
+              {
+                "pos": {
+                  "x": 5.0,
+                  "y": 0.0,
+                  "z": 0.0
+                },
+                "weight": 1.0
+              }
+            ],
+            "closed": false
+          }
+        },
+        "axis_origin": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "axis_direction": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 1.0
+        }
+      },
+      "domain": {
+        "u": {
+          "min": 0.0,
+          "max": 1.0
+        },
+        "v": {
+          "min": 0.0,
+          "max": 1.5707963267948966
+        }
+      },
+      "orientation": "forward",
+      "outer_loop": "patch/0",
+      "inner_loops": []
+    }
+  ],
+  "loops": [
+    {
+      "id": "patch/0",
+      "coedges": [
+        "patch/0/0",
+        "patch/0/1",
+        "patch/0/2",
+        "patch/0/3"
+      ]
+    }
+  ],
+  "coedges": [
+    {
+      "id": "patch/0/0",
+      "edge": "0:0:border",
+      "twin": null,
+      "orientation": "forward",
+      "pcurve": {
+        "kind": "line",
+        "start": [
+          0.0,
+          0.0
+        ],
+        "end": [
+          1.0,
+          0.0
+        ],
+        "domain": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      }
+    },
+    {
+      "id": "patch/0/1",
+      "edge": "0:1:border",
+      "twin": null,
+      "orientation": "forward",
+      "pcurve": {
+        "kind": "line",
+        "start": [
+          1.0,
+          0.0
+        ],
+        "end": [
+          1.0,
+          1.5707963267948966
+        ],
+        "domain": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      }
+    },
+    {
+      "id": "patch/0/2",
+      "edge": "0:2:border",
+      "twin": null,
+      "orientation": "reversed",
+      "pcurve": {
+        "kind": "line",
+        "start": [
+          1.0,
+          1.5707963267948966
+        ],
+        "end": [
+          0.0,
+          1.5707963267948966
+        ],
+        "domain": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      }
+    },
+    {
+      "id": "patch/0/3",
+      "edge": "0:3:border",
+      "twin": null,
+      "orientation": "reversed",
+      "pcurve": {
+        "kind": "line",
+        "start": [
+          0.0,
+          1.5707963267948966
+        ],
+        "end": [
+          0.0,
+          0.0
+        ],
+        "domain": {
+          "min": 0.0,
+          "max": 1.0
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "0:0:border",
+      "start": "0:0:0",
+      "end": "0:1:0",
+      "curve": {
+        "kind": "nurbs_curve",
+        "curve": {
+          "degree": 1,
+          "knots": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ],
+          "control_points": [
+            {
+              "pos": {
+                "x": 5.0,
+                "y": 0.0,
+                "z": 3.0
+              },
+              "weight": 1.0
+            },
+            {
+              "pos": {
+                "x": 5.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "weight": 1.0
+            }
+          ],
+          "closed": false
+        }
+      },
+      "domain": {
+        "min": 0.0,
+        "max": 1.0
+      }
+    },
+    {
+      "id": "0:1:border",
+      "start": "0:1:0",
+      "end": "0:2:0",
+      "curve": {
+        "kind": "arc",
+        "frame": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        },
+        "radius": 5.0,
+        "angles": {
+          "min": 0.0,
+          "max": 1.5707963267948966
+        }
+      },
+      "domain": {
+        "min": 0.0,
+        "max": 1.5707963267948966
+      }
+    },
+    {
+      "id": "0:2:border",
+      "start": "0:3:0",
+      "end": "0:2:0",
+      "curve": {
+        "kind": "nurbs_curve",
+        "curve": {
+          "degree": 1,
+          "knots": [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ],
+          "control_points": [
+            {
+              "pos": {
+                "x": 3.061616997868383e-16,
+                "y": 5.0,
+                "z": 2.9999999999999996
+              },
+              "weight": 1.0
+            },
+            {
+              "pos": {
+                "x": 3.061616997868383e-16,
+                "y": 5.0,
+                "z": 0.0
+              },
+              "weight": 1.0
+            }
+          ],
+          "closed": false
+        }
+      },
+      "domain": {
+        "min": 0.0,
+        "max": 1.0
+      }
+    },
+    {
+      "id": "0:3:border",
+      "start": "0:0:0",
+      "end": "0:3:0",
+      "curve": {
+        "kind": "arc",
+        "frame": {
+          "origin": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 3.0
+          },
+          "x_axis": {
+            "x": 1.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "y_axis": {
+            "x": 0.0,
+            "y": 1.0,
+            "z": 0.0
+          },
+          "normal": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 1.0
+          }
+        },
+        "radius": 5.0,
+        "angles": {
+          "min": 0.0,
+          "max": 1.5707963267948966
+        }
+      },
+      "domain": {
+        "min": 0.0,
+        "max": 1.5707963267948966
+      }
+    }
+  ],
+  "vertices": [
+    {
+      "id": "0:0:0",
+      "position": {
+        "x": 5.0,
+        "y": 0.0,
+        "z": 3.0
+      }
+    },
+    {
+      "id": "0:1:0",
+      "position": {
+        "x": 5.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    },
+    {
+      "id": "0:2:0",
+      "position": {
+        "x": 3.061616997868383e-16,
+        "y": 5.0,
+        "z": 0.0
+      }
+    },
+    {
+      "id": "0:3:0",
+      "position": {
+        "x": 3.061616997868383e-16,
+        "y": 5.0,
+        "z": 2.9999999999999996
+      }
+    }
+  ]
+}

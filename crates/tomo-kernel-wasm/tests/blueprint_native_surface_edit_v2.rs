@@ -74,3 +74,23 @@ fn native_catalog_exposes_each_ownership_port(){
     for id in ["nurbs.trim_srf","nurbs.offset_shell"]{assert!(p[id].as_array().unwrap().contains(&json!("brep")));assert!(p[id].as_array().unwrap().contains(&json!("geometry")));}
     assert_eq!(p["nurbs.split_surfaces"],json!(["patch_low","patch_high","plane_low","plane_high"]));
 }
+
+#[test]
+fn axial_revolve_and_radial_thickness_preview_bake_cold_redo() {
+    let point = |z| json!({"kind":"Vec3","value":{"x":5,"y":0,"z":z}});
+    for (kind, t) in [("solid.revolve", 0.2), ("nurbs.revolve", -0.2)] {
+        let g = json!({
+            "version":"1","name":"Cylindrical sheet thickness","description":"",
+            "nodes":[
+                node("meridian","curve.line",json!({"start":point(3),"end":point(0)})),
+                node("sheet",kind,json!({"angle_deg":{"kind":"Float","value":90}})),
+                node("solid","nurbs.offset_shell",json!({"thickness":{"kind":"Float","value":t}}))
+            ],
+            "wires":[wire("meridian","curve","sheet","curve"),wire("sheet","geometry","solid","brep")]
+        });
+        exercise(g, json!([
+            {"node":"sheet","port":"geometry","body":"source-sheet"},
+            {"node":"solid","port":"geometry","body":"thick-solid"}
+        ]), &[true, false]);
+    }
+}

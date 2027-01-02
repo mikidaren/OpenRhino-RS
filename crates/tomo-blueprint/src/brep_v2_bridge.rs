@@ -2539,6 +2539,7 @@ impl Resolution<'_> {
         let native_surface_source = ((n.kind == "nurbs.trim_srf" && pin == "surface") || (n.kind == "nurbs.offset_shell" && pin == "brep"))
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
             && (w.from_pin == "geometry" && (certified_scalar_brep_alias(&source_node.kind)
+                || (n.kind == "nurbs.offset_shell" && source_node.kind == "solid.revolve")
                 || matches!(source_node.kind.as_str(),"solid.plane"|"solid.extrude"|"solid.loft_sections"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"|"transform.scale"|"transform.scale_xyz"|"transform.mirror"))
                 || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high"));
         let native_surface_split_source = n.kind == "nurbs.split_surfaces" && matches!(pin,"patch"|"plane")

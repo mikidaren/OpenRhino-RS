@@ -1125,7 +1125,7 @@ export function buildCatalog(): NodeSpec[] {
     /* ---- Solid ---- */
     spec(
       "nurbs.offset_shell", "NURBS Offset Shell", "Solid", true,
-      "Thicken a certified planar native sheet (including inner holes) into a closed solid along its oriented normal. Positive thickness grows opposite the normal, negative along it; zero leaves the open sheet. Unsupported curved thickness is reported rather than replaced by a mesh.",
+      "Thicken a certified native planar sheet (including inner holes) or a finite cylindrical patch into a closed solid along its oriented normal. Connect a straight axial Revolution for a cylindrical patch. Positive thickness grows opposite the normal, negative along it; zero leaves the open sheet. Unsupported curved thickness is reported rather than replaced by a mesh.",
       [
         inp("brep", "Brep"),
         inp("thickness", "Float", fv(0.5)),

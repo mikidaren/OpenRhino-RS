@@ -122,6 +122,8 @@ describe("native trim, thicken and split surface ports",()=>{
     expect(pinsCompatibleForWire(ep("solid.plane","geometry","Geometry"),ep(trim.kind,"surface","Brep"))).toBe(true);
     expect(pinsCompatibleForWire(ep("nurbs.loft","brep","Brep"),ep(trim.kind,"surface","Brep"))).toBe(true);
     expect(pinsCompatibleForWire(ep(trim.kind,"geometry","Geometry"),ep(offset.kind,"brep","Brep"))).toBe(true);
+    expect(pinsCompatibleForWire(ep("solid.revolve","geometry","Geometry"),ep(offset.kind,"brep","Brep"))).toBe(true);
+    expect(pinsCompatibleForWire(ep("nurbs.revolve","geometry","Geometry"),ep(offset.kind,"brep","Brep"))).toBe(true);
     expect(pinsCompatibleForWire(ep("unknown.mesh","geometry","Geometry"),ep(trim.kind,"surface","Brep"))).toBe(false);
     expect(blueprintPinHelp(trim.inputs[6],"zh-CN",false,trim.kind).steps.join(" ")).toContain("X=u");
     expect(blueprintPinHelp(offset.inputs[1],"zh-CN",false,offset.kind).rows).toContainEqual({label:"单位",value:"米（m）"});
