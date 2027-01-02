@@ -69,11 +69,23 @@ export function createBlueprintPreviewMoveGesture(ports:Ports){
     }
     // Stock Move's numeric/relative parser returns only a displacement. No
     // scene geometry is supplied or transformed by the legacy path.
-    const result=applyInteractiveTextInput(a.session,raw,ports.cursor(),"Default",[],a.units);
+    const text=a.base&&raw.includes(",")?raw.trim().replace(/^w(?=\s*[+-]?[\d.])/i,"")
+      .replace(/^r(?=\s*[+-]?[\d.])/i,"@"):raw;
+    // Relative input is already a displacement. Parse around zero so a
+    // survey-scale base does not round away its typed precision.
+    const session=a.base&&text.trimStart().startsWith("@")?{...a.session,pickedPoints:[[0,0,0] as Point]}:a.session;
+    const result=applyInteractiveTextInput(session,text,ports.cursor(),"Default",[],a.units);
     if(result.transformAction?.kind==="move"&&result.transformAction.translate){
       const [x,y,z]=result.transformAction.translate;void finish(a,{x,y,z});
     }else if(result.session?.pickedPoints.length===1&&!a.base)point(a,result.session.pickedPoints[0]!);
-    else if(result.logMessage)ports.report(result.logMessage);
+    else{
+      if(a.base&&result.session?.pickedPoints.length===0){
+        a.base=undefined;a.cursor=undefined;
+        void a.draft.update({x:0,y:0,z:0});
+        install(a);
+      }
+      if(result.logMessage)ports.report(result.logMessage);
+    }
     return true;
   }
   function install(a:Active){
@@ -81,9 +93,10 @@ export function createBlueprintPreviewMoveGesture(ports:Ports){
       prompt:prompt(a),options:{},pickedPoints:a.base?[a.base]:[],pickConstraint:{kind:"cplane"},
       canFinishWithEnter:!!a.base,selectedTargetIds:[],viewportPointFrame:a.frame,
       exactDocumentPoint(p,source?:InteractiveViewportPointSource){
-        if(source?.session===state&&source.generation===a.generation&&source.frame===a.frame)point(a,p);
-      },exactDocumentFinish(){if(a.base&&a.cursor)point(a,a.cursor);},
-      exactDocumentText(raw){return input(a,raw);},exactDocumentCancel(){close(a,true);}};
+        if(a.session===state&&source?.session===state&&source.generation===a.generation&&source.frame===a.frame)point(a,p);
+      },exactDocumentFinish(){if(a.session===state&&a.base&&a.cursor)point(a,a.cursor);},
+      exactDocumentText(raw){return a.session!==state||input(a,raw);},
+      exactDocumentCancel(){if(a.session===state)close(a,true);}};
     a.session=state;ports.setSession(state);
   }
   return {
