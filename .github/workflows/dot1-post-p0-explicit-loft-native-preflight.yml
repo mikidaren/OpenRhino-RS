@@ -1,0 +1,42 @@
+name: DOT1 authored Loft exact native Rust tests
+on:
+  push:
+    branches: [test/dot1-post-p0-explicit-loft-native-20270102]
+permissions:
+  contents: read
+jobs:
+  exact-loft-native:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: 1
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ca63b0579becad43b284cb150edd0f52c884709e
+      - name: Verify isolated source and manifest
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = ca63b0579becad43b284cb150edd0f52c884709e
+          test "$(git rev-parse HEAD^{tree})" = a378c92ecfd9b5c6c79d334c614c4628910c3ba2
+          mkdir -p native-loft-preflight acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+          free -m > acceptance/resources.txt
+          echo 'W3dvcmtzcGFjZV0KCltwYWNrYWdlXQpuYW1lID0gInRvbW8tbG9mdC12YWxpZGF0aW9uIgp2ZXJzaW9uID0gIjAuMC4wIgplZGl0aW9uID0gIjIwMjEiCgpbZGVwZW5kZW5jaWVzXQp0b21vLWdlb20gPSB7IHBhdGggPSAiLi4vY3JhdGVzL3RvbW8tZ2VvbSIgfQp0b21vLW51cmJzID0geyBwYXRoID0gIi4uL2NyYXRlcy90b21vLW51cmJzIiB9CnRvbW8tYmx1ZXByaW50ID0geyBwYXRoID0gIi4uL2NyYXRlcy90b21vLWJsdWVwcmludCIgfQp0b21vLWtlcm5lbC13YXNtID0geyBwYXRoID0gIi4uL2NyYXRlcy90b21vLWtlcm5lbC13YXNtIiB9CnNlcmRlX2pzb24gPSAiMS4wIgoKW1t0ZXN0XV0KbmFtZSA9ICJuYXRpdmVfbm9ucGFyYWxsZWxfbG9mdCIKcGF0aCA9ICIuLi9jcmF0ZXMvdG9tby1udXJicy90ZXN0cy9uYXRpdmVfbm9ucGFyYWxsZWxfbG9mdC5ycyIKCltbdGVzdF1dCm5hbWUgPSAibmF0aXZlX2Nsb3NlZF9sb2Z0X2dyYXBoIgpwYXRoID0gIi4uL2NyYXRlcy90b21vLWJsdWVwcmludC90ZXN0cy9uYXRpdmVfY2xvc2VkX2xvZnRfZ3JhcGgucnMiCgpbW3Rlc3RdXQpuYW1lID0gImJsdWVwcmludF9jbG9zZWRfbG9mdF92MiIKcGF0aCA9ICIuLi9jcmF0ZXMvdG9tby1rZXJuZWwtd2FzbS90ZXN0cy9ibHVlcHJpbnRfY2xvc2VkX2xvZnRfdjIucnMiCgpbW3Rlc3RdXQpuYW1lID0gImJyb2FkX25vbnBhcmFsbGVsX2xvZnQiCnBhdGggPSAiLi4vY3JhdGVzL3RvbW8tbnVyYnMvdGVzdHMvYnJvYWRfbm9ucGFyYWxsZWxfbG9mdC5ycyIKCltbdGVzdF1dCm5hbWUgPSAiZXhwbGljaXRfbG9mdF9lZGdlX3JlZmluZW1lbnQiCnBhdGggPSAiLi4vY3JhdGVzL3RvbW8tbnVyYnMvdGVzdHMvZXhwbGljaXRfbG9mdF9lZGdlX3JlZmluZW1lbnQucnMiCg==' | base64 -d > native-loft-preflight/Cargo.toml
+          cp native-loft-preflight/Cargo.toml acceptance/native-exact-Cargo.toml
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Use the public native dependency lane only
+        run: |
+          set -euo pipefail
+          rustc --version >> acceptance/resources.txt
+          cargo test --manifest-path native-loft-preflight/Cargo.toml --test explicit_loft_edge_refinement --test broad_nonparallel_loft --test native_nonparallel_loft --test native_closed_loft_graph --test blueprint_closed_loft_v2 2>&1 | tee acceptance/native-loft.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-authored-loft-native-ca63b057
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
