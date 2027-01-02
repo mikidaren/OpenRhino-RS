@@ -4,6 +4,7 @@ import * as THREE from "three";
 import {meshMarqueeTest,marqueeProjection} from "./marqueeMesh";
 import {computeMarqueeCurveSelection,marqueeRectFromState,type MarqueeState} from "./marqueeSelect";
 import {NativeOccurrenceBucketV2,canBatchNativeOccurrenceV2,nativeOccurrenceTileV2,nativeOccurrenceBufferBytesV2,NATIVE_OCCURRENCE_BUFFER_BUDGET_V2,type NativeBucketRowV2} from "./nativeOccurrenceBucketsV2";
+import {NativeSelectedOccurrenceDrawV2,type SelectedOccurrenceDrawRowV2} from "./nativeSelectedOccurrenceDrawV2";
 import type {PaneRect} from "./osnap";
 import type {DisplayMode} from "../types/blueprint";
 import {applyEmission} from "../materials/emission";
@@ -123,6 +124,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   let selectedInstances:ReadonlySet<string>=new Set();
   let isolatedInstances:ReadonlySet<string>|undefined;
   root.name="Exact native block instances";
+  const selectedDraw=new NativeSelectedOccurrenceDrawV2(root);
   let layers=new Map<string,Layer>(),materials=new Map<string,Material>();
   let defs=new Map<string,DisplayGraphV2["definitions"][number]>(),objects=new Map<string,DisplayGraphV2["objects"][number]>();
   let instances=new Map<string,DisplayGraphV2["instances"][number]>(),views=new Map<string,DisplayGraphV2["definitionViews"][number]["cache"]>();
@@ -219,6 +221,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   const snapRows:Pick<Desired,"leaf"|"transform">[]=[];
   let lodPairs:NativeLodPairV2[]=[];
   function refresh(next:DisplayGraphV2,nextVisibility?:import("../scenes/model").Visibility){
+    selectedDraw.reset();
     let appearanceChanged=false;
     if(!appearanceSignature||next!==graph){
       const signature=JSON.stringify([next.materials,next.layers.map(r=>[r.id,r.color,r.material]),
@@ -323,7 +326,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     }
     for(const [id,old] of fallback)if(!fallbackRows.has(id)){old.object.removeFromParent();fallback.delete(id);}
     leaves.clear();
-    const activeRoots=new Set<string>();
+    const activeRoots=new Set<string>(),selectedRows:SelectedOccurrenceDrawRowV2[]=[];
     for(const [id,row] of fallbackRows){
       const rootId=row.leaf.instanceId,rootTransform=rootTransforms.get(rootId)!;
       let holder=fallbackRoots.get(rootId);
@@ -348,10 +351,13 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       old.object.matrix.copy(row.relative);
       old.object.matrixWorldNeedsUpdate=true;
       leaves.set(old.pick,row.leaf);if(old.pick instanceof THREE.Mesh)occluders.push(old.pick);
+      if(batchInstances&&selectedInstances.has(rootId)&&!row.leaf.locked&&!isolatedInstances&&row.geo.fill&&row.surface&&row.wire instanceof THREE.LineBasicMaterial)
+        selectedRows.push({holder,object:old.object,geometry:row.geo.fill,edges:row.geo.lines,surface:row.surface,wire:row.wire,transform:row.transform,identity:id});
     }
     for(const [id,holder] of fallbackRoots)if(!activeRoots.has(id)){holder.removeFromParent();fallbackRoots.delete(id);}
     for(const geo of retired){geo.fill?.dispose();geo.lines.dispose();if(geo.fill)usedGeometry.delete(geo.fill);usedGeometry.delete(geo.lines);}
     retired.clear();root.updateWorldMatrix(true,true);
+    selectedDraw.reset(selectedRows,Math.max(0,NATIVE_OCCURRENCE_BUFFER_BUDGET_V2-[...buckets.values()].reduce((n,b)=>n+b.allocatedBytes,0)));
     for(const row of fallback.values()){
       const leaf=leaves.get(row.pick),wire=row.object.children[1];
       if(leaf&&!selectedInstances.has(leaf.instanceId)&&!isolatedInstances?.has(leaf.instanceId)&&
@@ -382,6 +388,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     return leaves.get(hit.object);
   };
   return {root,occluders,get complete(){return complete;},sync:refresh,pencilSnaps,lodPairs:()=>lodPairs,
+    renderSelected:<T>(draw:()=>T):T=>planes.length||isolatedInstances?draw():selectedDraw.draw(draw),
     instanceGroup:(id:string)=>fallbackRoots.get(id),
     instanceVisible:(id:string)=>eligibleCounts.has(id)&&root.visible,
     instanceQuaternion:(id:string):THREE.Quaternion|undefined=>{
@@ -528,6 +535,6 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
       refresh(graph,visibility);
     },
     setClipping:(next:THREE.Plane[])=>{planes=next;for(const mat of usedMaterial){mat.clippingPlanes=planes;mat.needsUpdate=true;}},
-    dispose:()=>{root.removeFromParent();leaves.clear();fallbackRoots.clear();for(const bucket of buckets.values())bucket.dispose();buckets.clear();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
+    dispose:()=>{selectedDraw.reset();root.removeFromParent();leaves.clear();fallbackRoots.clear();for(const bucket of buckets.values())bucket.dispose();buckets.clear();for(const g of usedGeometry)g.dispose();for(const m of usedMaterial)m.dispose();},
   };
 }
