@@ -1,0 +1,63 @@
+name: DOT1 exact circular-hole standard Web build
+on:
+  push:
+    branches: [test/dot1-p1-7-cross-hole-web-20270102]
+permissions:
+  contents: read
+jobs:
+  exact-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SOURCE_SHA: 23d0b594dbb53d8f02fbed3fc7094a1ebb9e4d21
+      SOURCE_TREE: 32a47fa7f050e3c6faf0eeac27f7adecf11a92b3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-Linux
+      - run: |
+          if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen 0.2.130" ]; then
+            cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+          fi
+      - uses: actions/cache/restore@v4
+        with:
+          path: apps/desktop/public/tomo-render
+          key: render-wasm-v1-Linux-bbc55227d70b40ccf2b4636d5524306751a0431d71ee76c64c6cf839bebc32e8
+      - name: Standard exact Web build and verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/crosshole-web
+          git rev-parse HEAD HEAD^{tree} > /tmp/crosshole-web/source.txt
+          wasm-bindgen --version >> /tmp/crosshole-web/source.txt
+          npm --prefix apps/desktop ci
+          VITE_BASE_URL=/ npm --prefix apps/desktop run build 2>&1 | tee /tmp/crosshole-web/build.log
+          (cd apps/desktop/dist && find . -type f ! -name '.gitignore' -print0 | sort -z | xargs -0 sha256sum) > /tmp/crosshole-web/dist.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm > /tmp/crosshole-web/generated.sha256
+          cp /tmp/crosshole-web/dist.sha256 apps/desktop/dist/exact-dist.sha256
+          cp /tmp/crosshole-web/source.txt apps/desktop/dist/exact-source.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-crosshole-web-receipts
+          path: /tmp/crosshole-web
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-crosshole-standard-dist
+          path: apps/desktop/dist
+          retention-days: 14
