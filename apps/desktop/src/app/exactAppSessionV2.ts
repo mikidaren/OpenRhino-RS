@@ -298,13 +298,36 @@ export function createExactAppSessionV2(
     if(!result.current())return;
     return saved.controller.canSave() ? result.text : defer();
   }
+  type HistoryFlight={owner:Owner;pending:(()=>void)[]};
+  let historyFlight:HistoryFlight|undefined;
+  const activeHistory=()=>historyFlight;
+  function deferHistory(resume:()=>void){
+    const flight=historyFlight;
+    if(!flight||flight.owner!==active())return false;
+    flight.pending.push(resume);return true;
+  }
+  function cancelDeferredHistory(){if(historyFlight)historyFlight.pending.length=0;}
   function history(type:"undo"|"redo"){
     if(!locked())return false;
     const owner=active(),lease=current();
     if(type==="redo"&&store.canRedoNativeHistoryV2?.()===false)return true;
-    if(owner&&lease){
+    if(owner&&lease&&historyFlight?.owner!==owner){
+      const flight:HistoryFlight=historyFlight={owner,pending:[]};
       const clear=store.expectNativeHistoryTravelV2?.(type,lease);
-      void owner.controller.execute(lease,{type}).finally(()=>clear?.());
+      void owner.controller.execute(lease,{type}).then(result=>{
+        clear?.();
+        if(historyFlight!==flight)return;
+        historyFlight=undefined;
+        const revision=result.kind==="published"||result.kind==="unchanged"?result.revision:
+          result.kind==="rejected"&&result.code===(type==="undo"?"noUndo":"noRedo")?lease.revision:undefined;
+        // Resume the host gesture, not a native retry: a host annotation or
+        // Blueprint frame can become the next history owner at this cursor.
+        while(revision!==undefined&&flight.pending.length&&active()===owner&&current()?.revision===revision&&owner.controller.canSave()){
+          flight.pending.shift()?.();
+          const next=activeHistory();
+          if(next?.owner===owner){next.pending.unshift(...flight.pending);break;}
+        }
+      },()=>{clear?.();if(historyFlight===flight)historyFlight=undefined;});
     }
     return true;
   }
@@ -312,7 +335,7 @@ export function createExactAppSessionV2(
   // document ID can belong to a new controller following a cold reopen.
   const lastPublishedIds=():readonly string[]=>lastEdit&&active()?.binding===lastEdit.binding&&
     current()?.revision===lastEdit.revision?lastEdit.ids:[];
-  return {readProjection:()=>store.getKernelReadProjectionV2(),lastPublishedIds,subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,blankEpoch,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history};
+  return {readProjection:()=>store.getKernelReadProjectionV2(),lastPublishedIds,subscribeCommitted:(notify:(edit:CommittedExactEditV2<KernelReadProjectionV2>)=>void)=>{observers.add(notify);return ()=>{observers.delete(notify);};},active,current,blankEpoch,locked,warmup,ensure,adopt,saveManaged,dropStale,checkpoint,autosaveCheckpoint,history,deferHistory,cancelDeferredHistory};
 }
 
 export function exactSaveBlockedByOwnerV2(session: Pick<ReturnType<typeof createExactAppSessionV2>, "locked"|"active">, legacyLocked:boolean, legacyReady:boolean, interactive:boolean): boolean {
