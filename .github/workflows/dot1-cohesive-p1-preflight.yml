@@ -1,0 +1,304 @@
+name: DOT1 cohesive native P1 final preflight
+
+on:
+  push:
+    branches: [test/dot1-p1-cohesive-final-preflight-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6c9291ab70a8b9c54677b8673e114511c967c532
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 6c9291ab70a8b9c54677b8673e114511c967c532
+          test "$(git rev-parse HEAD^{tree})" = 2c7bcc49dba593af5942c95adb09af17c139d21d
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Production WASM unequal curved rail solids
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          node --input-type=module <<'NODE' 2>&1 | tee ../../acceptance/standard-wasm-probe.log
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {initSync,evaluate_exact_blueprint_v2,session_command_v2} from "./src/api/generated/prism.js";
+          initSync({module:fs.readFileSync("./src/api/generated/prism_bg.wasm")});
+          const f=value=>({kind:"Float",value}),v=(x,y,z)=>({kind:"Vec3",value:{x,y,z}});
+          const node=(id,kind,params={})=>({id,kind,position:[0,0],params});
+          const wire=(a,p,b,q)=>({id:a+"."+p+">"+b+"."+q,from_node:a,from_pin:p,to_node:b,to_pin:q});
+          const arc=(id,c,r)=>node(id,"curve.arc",{center:v(c,-.23,1.1),radius:f(r),end_deg:f(90)});
+          const line=(id,a,b)=>node(id,"curve.line",{start:v(...a),end:v(...b)});
+          const cases=[], path="../../acceptance/actual-standard-wasm-receipts.json";
+          const save=()=>fs.writeFileSync(path,JSON.stringify(cases,null,2));
+          const run=(name,railA,railB,rotate,thickness,volume)=>{
+            const nodes=[railA,railB,node("strip","nurbs.sweep2",{thickness:f(thickness)})],wires=[];
+            for (const rail of [railA,railB]){
+              let source=rail.id,port="curve";
+              if(rotate){
+                const next="tilt-"+source;
+                nodes.push(node(next,"transform.rotate_axis",{axis:v(1,0,0),angle_deg:f(30)}));
+                wires.push(wire(source,port,next,"geometry"));source=next;port="geometry";
+              }
+              wires.push(wire(source,port,"strip",rail.id));
+            }
+            const graph={version:"1",name,description:"Synthetic exact two-rail solid",nodes,wires};
+            const outputs=[{node:"strip",port:"brep",body:name+"-body"}];
+            const rows={name,graph,outputs,wire:[]};cases.push(rows);save();
+            const call=(documentId,op,fields={})=>{
+              const request={protocolVersion:2,documentId,op,...fields};
+              const reply=JSON.parse(session_command_v2(JSON.stringify(request)));
+              rows.wire.push({request,reply});save();assert.equal(reply.ok,true,JSON.stringify(reply));return reply;
+            };
+            const doc=name+"-doc",cold=name+"-cold";
+            assert.equal(call(doc,"open").revision,0);
+            const archive=(id,revision)=>call(id,"checkpoint",{expectedRevision:revision}).result.archive;
+            const empty=archive(doc,0);
+            const preview=JSON.parse(evaluate_exact_blueprint_v2(JSON.stringify({graph,outputs,chordTolerance:.001})));
+            rows.preview=preview;save();
+            assert.equal(preview.ok,true,JSON.stringify(preview));assert.equal(preview.views.length,1,JSON.stringify(preview.diagnostics));
+            const d=preview.views[0].display;
+            assert(d.kind==="body"&&d.status==="ready"&&!d.openShell&&d.triangleFaceIds.length&&d.edgeSegmentIds.length);
+            assert.equal(archive(doc,0),empty);
+            assert.equal(call(doc,"bake_blueprint_exact",{expectedRevision:0,blueprint:{graph,outputs}}).revision,1);
+            const baked=archive(doc,1);
+            assert.equal(call(cold,"stage_open",{archive:baked}).revision,1);
+            assert.equal(archive(cold,1),baked);
+            const mass=call(cold,"inspect_mass_properties",{expectedRevision:1,entityId:outputs[0].body}).result;
+            assert(mass.volumeM3>0&&Math.abs(mass.volumeM3-volume)<1e-8,JSON.stringify(mass));
+            assert.equal(call(cold,"execute",{expectedRevision:1,command:{type:"undo"}}).revision,2);
+            assert.equal(call(cold,"read",{expectedRevision:2,chordTolerance:.01}).result.views.length,0);
+            assert.equal(call(cold,"execute",{expectedRevision:2,command:{type:"redo"}}).revision,3);
+            assert.equal(call(cold,"read",{expectedRevision:3,chordTolerance:.01}).result.views.length,1);
+            rows.pass=true;save();console.log(name,"true native volume",mass.volumeM3,"m³; preview/bake/cold/UndoRedo");
+          };
+          const A=arc("rail1",.15,4),B=arc("rail2",.65,5);
+          const curved=.2*(2.25*Math.PI+2.25);
+          run("nonconcentric-front",A,B,false,.2,curved);
+          run("nonconcentric-tilted-back",A,B,true,-.2,curved);
+          run("straight-variable-width",line("rail1",[0,0,0],[5,0,0]),line("rail2",[0,1,0],[5,2,0]),false,.2,1.5);
+          NODE
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          set -o pipefail
+          test -d apps/desktop/dist
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm
+      - name: Upload exact built bundle and actual standard WASM receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-p1-standard-6c9291ab
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+
+  native-focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6c9291ab70a8b9c54677b8673e114511c967c532
+          persist-credentials: false
+      - name: Actual focused native P1 and P0 interoperability
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6c9291ab70a8b9c54677b8673e114511c967c532"
+          test "$(git rev-parse HEAD^{tree})" = "2c7bcc49dba593af5942c95adb09af17c139d21d"
+          mkdir -p p1-native
+          cargo test --locked -p tomo-nurbs --test native_open_planar_split 2>&1 | tee p1-native/open-sheet.log
+          cargo test --locked -p tomo-nurbs --lib curve_2d::curved_arrangement 2>&1 | tee p1-native/curved-arrangement.log
+          cargo test --locked -p tomo-nurbs --lib curve_2d::line_arrangement 2>&1 | tee p1-native/line-arrangement.log
+          cargo test --locked -p tomo-blueprint --test native_join_sheets_graph --test native_local_slice_graph --test native_planar_diagrid_graph --test native_closed_loft_graph --test native_surface_edit_graph 2>&1 | tee p1-native/blueprint-graphs.log
+          cargo test --locked -p tomo-blueprint --lib exact_tapered_beam_and_arc_rect_sweep_bake_true_closed_solids 2>&1 | tee p1-native/beam-sweep.log
+          cargo test --locked -p tomo-blueprint --lib native_sweep2_thickens_unequal_circular_rails_without_sampling 2>&1 | tee p1-native/sweep2.log
+          cargo test --locked -p tomo-blueprint --lib catalog::tests 2>&1 | tee p1-native/catalog.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-focused-native
+          path: p1-native
+          retention-days: 14
+  frontend-focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6c9291ab70a8b9c54677b8673e114511c967c532
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Actual catalogue, typed compatibility, UI and architecture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6c9291ab70a8b9c54677b8673e114511c967c532"
+          test "$(git rev-parse HEAD^{tree})" = "2c7bcc49dba593af5942c95adb09af17c139d21d"
+          mkdir -p p1-ts
+          cd apps/desktop
+          npm ci
+          npm run typecheck 2>&1 | tee ../../p1-ts/tsc.log
+          npx vitest run --pool=threads src/__tests__/acousticsOdeonAndGhExport250.test.ts src/__tests__/adaptiveFacadeRobotics258.test.ts src/__tests__/buildingCodePlugin240.test.ts src/__tests__/crowdPedsim262.test.ts src/__tests__/lengthDraft.test.ts src/__tests__/structuralKarambaWiring246.test.ts src/__tests__/urban15MinCity254.test.ts src/components/BlueprintNumericDraftInput.test.tsx src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/nativeJoinSheets.test.ts src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/exactBlueprintPreviewV2.test.ts src/core/blueprint/exactBlueprintBakeV2.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../p1-ts/vitest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-focused-frontend
+          path: p1-ts
+          retention-days: 14
+  physical-chrome:
+    runs-on: ubuntu-latest
+    needs: [standard-wasm]
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - name: join-partial
+            script: cohesive/physical_partial_join_browser.py
+            args: ""
+          - name: beam-and-rim
+            script: cohesive/physical_sweep_browser.py
+            args: ""
+          - name: sweep2-units
+            script: cohesive/physical_sweep2_unit_input_browser.py
+            args: ""
+          - name: circle-facade
+            script: cohesive/physical_round_facade_browser.py
+            args: "--frames 42 --glass 14"
+          - name: direct-split-facade
+            script: cohesive/physical_direct_split_facade_browser.py
+            args: ""
+          - name: crosshole-center
+            script: crosshole/physical_crosshole_browser.py
+            args: "--case center"
+          - name: crosshole-offset
+            script: crosshole/physical_crosshole_browser.py
+            args: "--case offset"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify test-only harness parent
+        run: |
+          test "$(git rev-parse HEAD^)" = "6c9291ab70a8b9c54677b8673e114511c967c532"
+          test "$(git rev-parse HEAD^^{tree})" = "2c7bcc49dba593af5942c95adb09af17c139d21d"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-p1-standard-6c9291ab
+          path: ${{ runner.temp }}/p1-standard
+      - name: Check every standard source and artifact digest
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/p1-standard"
+          test "$(cat acceptance/head.txt)" = "6c9291ab70a8b9c54677b8673e114511c967c532"
+          test "$(cat acceptance/tree.txt)" = "2c7bcc49dba593af5942c95adb09af17c139d21d"
+          sha256sum -c acceptance/bundle-manifest.sha256
+          python -m pip -q install playwright==1.51.0 pillow
+          google-chrome --version
+      - name: Actual native graph editing in physical Chrome
+        env:
+          CASE: ${{ matrix.name }}
+          SCRIPT: ${{ matrix.script }}
+          CASE_ARGS: ${{ matrix.args }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/p1-browser" "$RUNNER_TEMP/p1-serve"
+          ln -s "$RUNNER_TEMP/p1-standard/apps/desktop/dist" "$RUNNER_TEMP/p1-serve/TOMO3D"
+          python -m http.server 18762 --bind 127.0.0.1 --directory "$RUNNER_TEMP/p1-serve" > "$RUNNER_TEMP/p1-browser/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18762/TOMO3D/ -o /dev/null
+          env -u FONTCONFIG_PATH python ".github/dot1-p1-preflight/$SCRIPT" http://127.0.0.1:18762/TOMO3D/ --chromium "$(command -v google-chrome)" --evidence "$RUNNER_TEMP/p1-browser" --head "6c9291ab70a8b9c54677b8673e114511c967c532" --tree "2c7bcc49dba593af5942c95adb09af17c139d21d" $CASE_ARGS 2>&1 | tee "$RUNNER_TEMP/p1-browser/actual.log"
+          if [[ "$CASE" == crosshole-* ]]; then
+            python -c 'import json,glob; f=glob.glob("'"$RUNNER_TEMP"'/p1-browser/*/progress.json"); assert len(f)==1 and json.load(open(f[0]))["stages"][-1]["stage"]=="PASS"'
+          else
+            test -f "$RUNNER_TEMP/p1-browser/PASS.json"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-physical-${{ matrix.name }}
+          path: ${{ runner.temp }}/p1-browser
+          if-no-files-found: warn
+          retention-days: 14
