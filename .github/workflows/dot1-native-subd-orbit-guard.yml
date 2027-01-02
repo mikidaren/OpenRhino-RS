@@ -1,0 +1,105 @@
+name: DOT1 native SubD cage exact candidate standard Web
+
+on:
+  push:
+    branches: [test/dot1-native-subd-orbit-cage-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3cd82fd37c1a2a4ec93333a5114d6f64c209c85c
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 3cd82fd37c1a2a4ec93333a5114d6f64c209c85c
+          test "$(git rev-parse HEAD^{tree})" = f6dfa09d5be40d7879cb6636334326c87cf822d2
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Exact TypeScript and native display regression
+        run: |
+          set -o pipefail
+          cd apps/desktop
+          npx tsc --noEmit
+          npx vitest run src/viewport/nativeDisplayLodV2.test.ts | tee ../../acceptance/subd-lod-vitest.log
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Verify unchanged native kernel and archive exact standard Web
+        run: |
+          test "$(sha256sum apps/desktop/dist/assets/prism_bg-*.wasm | cut -d' ' -f1)" = 8478ff864318ef26d3fc2772e49d331499f934fe7dee258029d73c65de1496de
+          find apps/desktop/dist -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/dist-manifest.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: subd-orbit-guard-standard-dist
+          path: apps/desktop/dist
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: subd-orbit-guard-build-receipts
+          path: acceptance
+          retention-days: 3
