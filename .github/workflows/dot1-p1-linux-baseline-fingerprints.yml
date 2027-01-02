@@ -1,0 +1,26 @@
+name: DOT1 classify Linux legacy Blueprint baseline fingerprints
+
+on:
+  push:
+    branches: [test/dot1-p1-linux-legacy-baseline-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline-native:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c53054ed0f56026d63a95b23b1626bf137a9ee77
+      - name: Verify exact baseline
+        run: |
+          test "$(git rev-parse HEAD)" = c53054ed0f56026d63a95b23b1626bf137a9ee77
+          test "$(git rev-parse HEAD^{tree})" = 1f20e5666062f2f81276df4b93b1b548be89cff6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Actual unchanged baseline tests
+        run: cargo test --locked -p tomo-blueprint --lib i5_node_behavior
