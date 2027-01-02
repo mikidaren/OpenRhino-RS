@@ -6,13 +6,15 @@ import type {EditHit} from "./orderedExactEditV2";
 const chart:KernelDisplayPlacementV2={origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}};
 const hit=(id:string,kind:EditHit["kind"]="curve",component?:EditHit["component"]):EditHit=>({id,kind,component,owns:()=>true});
 const tick=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
-function fixture(selected:EditHit[]=[],components:EditHit[]=[]){
+function fixture(selected:EditHit[]=[],components:EditHit[]=[],displayModes:Record<string,boolean>={}){
   const lease={documentId:"doc",revision:7};let session:ReturnType<M2ToolPorts["session"]>=null;
   const peek=vi.fn(async(_lease:Parameters<M2ToolPorts["peek"]>[0],_command:Parameters<M2ToolPorts["peek"]>[1],_refused?:Parameters<M2ToolPorts["peek"]>[2])=>({lease,bodies:[],curves:[],points:[]}));
   const execute=vi.fn(async()=>({kind:"published"})),paint=vi.fn();
   const ports:M2ToolPorts={current:()=>lease,selected:()=>selected,selectedComponents:()=>components,clear:vi.fn(),mint:()=>"native",
     session:()=>session,setSession:s=>{session=s;},peek,paint,execute,report:vi.fn()};
-  const view={...lease,caches:["subd","other"].map(bodyId=>({bodyId,bodyClass:bodyId==="subd"?"subd":"brep"})),unavailable:[],undoDepth:7,redoDepth:0} as unknown as KernelReadProjectionV2;
+  const view={...lease,caches:[...new Set(["subd","other",...Object.keys(displayModes)])].map(bodyId=>({
+    bodyId,bodyClass:bodyId==="subd"||bodyId in displayModes?"subd":"brep",subdFlat:displayModes[bodyId],
+  })),unavailable:[],undoDepth:7,redoDepth:0} as unknown as KernelReadProjectionV2;
   return {lease,peek,execute,paint,ports,tool:createExactSubdToolV2(ports,()=>view),session:()=>session!};
 }
 describe("native SubD workbench tool",()=>{
@@ -179,6 +181,61 @@ describe("native SubD workbench tool",()=>{
   it.each([["OffsetSubD","Distance=-250mm",{op:"offset",sources:["subd"],distance:-.25}],["ToNURBS","DeleteInput=Yes",{op:"to_nurbs",sources:["subd"],delete_input:true}],["ToggleSubDDisplay","Flat=Yes",{op:"display",sources:["subd"],flat:true}]])("%s accepts native SubD roots without misrouting BRep",async(name,raw,op)=>{
     const f=fixture([hit("subd","body"),hit("other","body")]);f.tool.start(name,raw,"mm",chart);await f.tool.finish();
     expect(f.execute).toHaveBeenCalledWith(f.lease,expect.objectContaining({op:expect.objectContaining(op)}));
+  });
+  it.each([["Mode=Smooth",false],["Mode=Box",true],["Mode=Flat",true],["Flat=No",false],["Flat=Yes",true]] as const)(
+    "matches explicit %s instead of toggling an already-matching native display",async(raw,flat)=>{
+      const f=fixture([hit("subd","body")],[],{subd:flat});
+      f.tool.start("ToggleSubDDisplay",raw,"m",chart);
+      expect(f.session().options.Flat).toBe(flat?"Yes":"No");
+      expect(f.session().canFinishWithEnter).toBe(true);
+      await f.tool.finish();
+      expect(f.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+      expect(f.ports.clear).not.toHaveBeenCalled();expect(f.tool.active()).toBe(false);
+      expect(f.ports.report).toHaveBeenLastCalledWith("info",expect.stringContaining(flat?"already Flat":"already Smooth"));
+    });
+  it.each([["Mode=Smooth",false],["Mode=Box",true],["Flat=No",false],["Flat=Yes",true]] as const)(
+    "previews and commits explicit %s for the whole mixed native selection once",async(raw,flat)=>{
+      const f=fixture([hit("subd","body"),hit("neighbor","body"),hit("other","body")],[],{subd:true,neighbor:false});
+      f.tool.start("ToggleSubDDisplay",raw,"m",chart);
+      await tick();
+      expect(f.peek).toHaveBeenCalledOnce();
+      expect(f.peek.mock.lastCall?.[1].op).toEqual({op:"display",sources:["subd","neighbor"],flat});
+      expect(f.execute).not.toHaveBeenCalled();
+      await f.tool.finish();
+      expect(f.execute).toHaveBeenCalledOnce();
+      expect(f.execute).toHaveBeenCalledWith(f.lease,f.peek.mock.lastCall?.[1]);
+    });
+  it.each([[false,true],[true,false]] as const)("Tab toggles the selected display as a group (neighbor flat=%s)",async(neighbor,flat)=>{
+    const f=fixture([hit("subd","body"),hit("neighbor","body")],[],{subd:true,neighbor});
+    f.tool.start("SubDTab","","m",chart);
+    await tick();expect(f.peek.mock.lastCall?.[1].op).toEqual({op:"display",sources:["subd","neighbor"],flat});
+    await f.tool.finish();expect(f.execute).toHaveBeenCalledOnce();
+  });
+  it("restores a toggle after choosing a fixed mode during postselection",async()=>{
+    const f=fixture([],[],{subd:false});
+    f.tool.start("SubDDisplayToggle","Mode=Smooth","m",chart);
+    f.tool.pick(hit("subd","body"));
+    expect(f.session().options.Flat).toBe("No");
+    expect(f.tool.text("Mode=Toggle")).toBe(true);
+    expect(f.session().options.Flat).toBe("Yes");
+    await f.tool.finish();expect(f.execute).not.toHaveBeenCalled();
+    await f.tool.finish();
+    expect(f.execute).toHaveBeenCalledWith(f.lease,expect.objectContaining({op:{op:"display",sources:["subd"],flat:true}}));
+  });
+  it("retires a delayed toggle ghost when the next fixed mode is already current",async()=>{
+    const f=fixture([hit("subd","body")],[],{subd:false}),stale={lease:f.lease,bodies:[],curves:[],points:[]};
+    let release!:()=>void;
+    f.peek.mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(stale);}));
+    f.tool.start("SubDTab","","m",chart);
+    await tick();
+    expect(f.peek).toHaveBeenCalledOnce();
+    expect(f.tool.text("Mode=Smooth")).toBe(true);
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    await f.tool.finish();
+    release();await tick();
+    expect(f.paint.mock.calls.some(([ghost])=>ghost===stale)).toBe(false);
+    expect(f.peek).toHaveBeenCalledOnce();
+    expect(f.execute).not.toHaveBeenCalled();
   });
   it("ExtractSrf SubD requires true selected face IDs and leaves ordinary extraction alone",async()=>{
     const f=fixture([], [hit("subd","body",{kind:"face",id:"f3"})]);

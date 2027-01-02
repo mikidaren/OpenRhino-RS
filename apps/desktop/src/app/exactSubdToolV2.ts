@@ -128,6 +128,12 @@ function textOption(s:Draft,raw:string):boolean{
   const coordinate=exactLineCoordinateV2(t,s.units,s.points[0]);
   if(!kv&&"point" in coordinate&&!s.selecting){appendPoint(s,coordinate.point);return true;}
   const key=kv?.[1].toLowerCase()??s.field??low,val=kv?.[2]??(s.field?t:"");
+  if(s.name==="ToggleSubDDisplay"&&key==="mode"){
+    const mode=val.trim().toLowerCase();
+    if(mode==="toggle"){s.flatSpecified=false;return true;}
+    if(mode!=="smooth"&&mode!=="box"&&mode!=="flat")return false;
+    s.flat=mode!=="smooth";s.flatSpecified=true;return true;
+  }
   if(key==="center"||key==="origin"||key==="axisstart"||key==="axisend"){
     const q=exactLineCoordinateV2(val,s.units);
     if(!("point" in q))return false;
@@ -185,9 +191,16 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     }
     return {type:"extra_subd_op",op,output_prefix:s.prefix};
   }
+  function displayMatches(s:Draft,flat=s.flat){
+    if(s.name!=="ToggleSubDDisplay"||!s.selected.length||!s.lease)return false;
+    const view=read(),lease=s.lease;
+    if(view?.documentId!==lease.documentId||view.revision!==lease.revision)return false;
+    const matching=new Set(view.caches.filter(c=>c.bodyClass==="subd"&&c.subdFlat===flat).map(c=>c.bodyId));
+    return s.selected.every(h=>matching.has(h.id));
+  }
   function schedule(s:Draft,hover?:Hover){
     const seq=++s.sequence,mode=s.mode,lease=s.lease;s.preview=undefined;
-    if(!lease||!live(s)){p.paint(undefined);return;}
+    if(!lease||!live(s)||displayMatches(s)){p.paint(undefined);return;}
     const cmd=command(s,hover?.point);
     // A valid ray can still give zero dimensions. Retire the prior geometry
     // without losing the point: typing a dimension can make it usable again.
@@ -239,8 +252,9 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     s.mode=mode;p.setSession(mode);
   }
   function refresh(s:Draft){
-    if(s.name==="ToggleSubDDisplay"&&!s.flatSpecified&&s.selected.length)
-      s.flat=!s.selected.every(h=>read()?.caches.some(c=>c.bodyId===h.id&&c.subdFlat===true));
+    // Tab uses a common mode for the selection: mixed becomes Flat,
+    // and a wholly Flat selection returns to Smooth on the next toggle.
+    if(s.name==="ToggleSubDDisplay"&&!s.flatSpecified&&s.selected.length)s.flat=!displayMatches(s,true);
     if(s.points.length===1){
       if(s.name==="SubDBox"&&s.width!==undefined&&s.depth!==undefined)
         appendPoint(s,plus(s.points[0],plus(mul(vec(s.frame.x_axis),s.width),mul(vec(s.frame.y_axis),s.depth))));
@@ -255,6 +269,11 @@ export function createExactSubdToolV2(p:M2ToolPorts,read:()=>KernelReadProjectio
     if(s.selecting){if(!s.selected.length||(s.name==="SubDLoft"&&s.selected.length<2)){p.report("info",prompt(s));return true;}s.selecting=false;refresh(s);return true;}
     if(s.name==="SubDRevolve"&&s.points.length===1){appendPoint(s,plus(s.points[0],vec(s.frame.normal)));refresh(s);return true;}
     if(!ready(s)){p.report("info",prompt(s));return true;}
+    if(displayMatches(s)){
+      stop(false);
+      p.report("info",s.name+": selected SubD display is already "+(s.flat?"Flat.":"Smooth."));
+      return true;
+    }
     s.committing=true;
     if(s.opening)await s.opening;
     await queue;
