@@ -8,6 +8,9 @@ use tomo_geom::{Plane, Vec3};
 
 type Result<T> = std::result::Result<T, BrepV2Error>;
 const SHELL: &str = "ruled:tower";
+const AFFINE_SHELL: &str = "ruled:affine-loft";
+#[path="ruled_affine_loft.rs"]
+mod affine_loft;
 const UNIT: ParameterRange = ParameterRange { min: 0., max: 1. };
 const PATCH: SurfaceDomain = SurfaceDomain { u: UNIT, v: UNIT };
 
@@ -115,6 +118,9 @@ fn certify_rings(rings: &[&[Vec3]], tol: f64) -> Result<()> {
 }
 
 fn generate(id: BodyId, placement: RigidPlacement, rings: &[&[Vec3]]) -> Result<BrepBodyV2> {
+    generate_with_caps(id,placement,rings,None)
+}
+fn generate_with_caps(id:BodyId,placement:RigidPlacement,rings:&[&[Vec3]],affine_tol:Option<f64>)->Result<BrepBodyV2>{
     use Orientation::{Forward, Reversed};
     let n = rings[0].len();
     let mut b = Builder::new(id, placement)?;
@@ -141,26 +147,37 @@ fn generate(id: BodyId, placement: RigidPlacement, rings: &[&[Vec3]]) -> Result<
     }
     for (layer, lower) in [(0,true),(rings.len()-1,false)] {
         let ring = rings[layer];
-        let frame = if lower {
-            Plane { origin: Vec3::new(0.,0.,ring[0].z),
-                x_axis: Vec3::unit_y(), y_axis: Vec3::unit_x(), normal: -Vec3::unit_z() }
-        } else {
-            Plane { origin: Vec3::new(0.,0.,ring[0].z), ..Plane::xy() }
+        let (frame,uv) = if let Some(tol)=affine_tol{
+            // Each cap is its actual end section plane, not a common-axis
+            // projected cap. Native trims are lifted from the true corners
+            // in that independent cap chart.
+            let (chart,_) = super::sweep_extrude::closed_polyline_profile(ring,tol)?;
+            let source=chart.frame();
+            let frame=if lower{Plane{x_axis:source.y_axis,y_axis:source.x_axis,normal:-source.normal,..source}}else{source};
+            let chart=RigidPlacement::try_from(frame)?;
+            let uv=ring.iter().map(|&p|chart.local_point(p).map(|p|[p.x,p.y]))
+                .collect::<std::result::Result<Vec<_>,_>>()?;
+            (frame,uv)
+        }else{
+            let frame=if lower{
+                Plane{origin:Vec3::new(0.,0.,ring[0].z),x_axis:Vec3::unit_y(),y_axis:Vec3::unit_x(),normal:-Vec3::unit_z()}
+            }else{Plane{origin:Vec3::new(0.,0.,ring[0].z),..Plane::xy()}};
+            let uv=ring.iter().map(|p|if lower{[p.y,p.x]}else{[p.x,p.y]}).collect::<Vec<_>>();
+            (frame,uv)
         };
-        let uv = |p: Vec3| if lower { [p.y,p.x] } else { [p.x,p.y] };
-        let bound = |j| ring.iter().map(|&p| uv(p)[j]).fold(
+        let bound = |j| uv.iter().map(|p|p[j]).fold(
             ParameterRange { min:f64::INFINITY, max:f64::NEG_INFINITY },
             |b,v| ParameterRange { min:b.min.min(v), max:b.max.max(v) });
         let boundary = (0..n).map(|u| {
             let i = if lower { n-1-u } else { u };
-            let (a,z) = (uv(ring[i]),uv(ring[(i+1)%n]));
+            let (a,z) = (uv[i],uv[(i+1)%n]);
             if lower {(rim[layer][i],Reversed,trim(z,a))}
             else {(rim[layer][i],Forward,trim(a,z))}
         });
         b.face(Surface3D::Plane { frame }, SurfaceDomain { u:bound(0), v:bound(1) }, Forward, boundary);
     }
     let mut b = b.finish()?;
-    b.shells[0].id = ShellId(SHELL.into());
+    b.shells[0].id = ShellId((if affine_tol.is_some(){AFFINE_SHELL}else{SHELL}).into());
     Ok(b)
 }
 
@@ -176,7 +193,9 @@ pub fn create(id: BodyId, params: TowerParameters, tol: f64) -> Result<BrepBodyV
 /// Closed corresponding-corner polygon loft. Each authored station remains
 /// a distinct ring and each band is the native bilinear tensor surface
 /// between corresponding line edges. An arbitrary common station normal is
-/// represented by the rigid placement, not by a world-Z restriction.
+/// represented by the rigid placement, not by a world-Z restriction. Distinct
+/// station normals are supported when the native affine-interpolation
+/// injectivity certificate proves the complete original spatial bands.
 pub fn create_from_rings(id: BodyId, rings: &[Vec<Vec3>], tol: f64) -> Result<BrepBodyV2> {
     if rings.len() < 2 {
         return Err(invalid("A closed loft needs at least two section rings."));
@@ -199,33 +218,44 @@ pub fn create_from_rings(id: BodyId, rings: &[Vec<Vec3>], tol: f64) -> Result<Br
         let frame = placement.frame();
         placement = RigidPlacement::try_from(Plane { y_axis: -frame.y_axis, normal: -frame.normal, ..frame })?;
     }
-    let mut local = Vec::with_capacity(open_rings.len());
+    let mut planar = Vec::with_capacity(open_rings.len());
+    let mut spatial = Vec::with_capacity(open_rings.len());
+    let mut common=true;
     for ring in open_rings {
-        let station = placement.local_point(ring[0])?.z;
-        let mut corners = Vec::with_capacity(ring.len());
+        let station=placement.local_point(ring[0])?.z;
+        let mut flat=Vec::with_capacity(ring.len());
+        let mut actual=Vec::with_capacity(ring.len());
         for &p in ring {
-            let q = placement.local_point(p)?;
-            let on_plane = Vec3::new(q.x, q.y, station);
-            // Floating chart construction may move its representative by
-            // roundoff within tolerance, never flatten a genuinely tilted /
-            // nonparallel station onto an unrelated plane.
-            if (q.z - station).abs() > tol || placement.world_point(on_plane)?.distance(p) > tol {
-                return Err(invalid("Loft sections need parallel planar station rings; use matching construction planes."));
+            let q=placement.local_point(p)?;
+            if placement.world_point(q)?.distance(p)>tol {
+                return Err(invalid("Loft local placement cannot represent an authored corner."));
             }
-            corners.push(on_plane);
+            let on_plane=Vec3::new(q.x,q.y,station);
+            // Only the existing common-normal branch may normalize tiny
+            // chart roundoff. A genuinely nonparallel station uses its
+            // original three-dimensional local corners instead.
+            common &= (q.z-station).abs()<=tol && placement.world_point(on_plane)?.distance(p)<=tol;
+            flat.push(on_plane);
+            actual.push(q);
         }
-        if reverse { corners[1..].reverse(); }
-        local.push(corners);
+        if reverse { flat[1..].reverse(); actual[1..].reverse(); }
+        planar.push(flat);spatial.push(actual);
     }
-    let refs = local.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    certify_rings(&refs, tol)?;
-    let body = generate(id, placement, &refs)?;
+    let body=if common{
+        let refs=planar.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        certify_rings(&refs,tol)?;
+        generate(id,placement,&refs)?
+    }else{
+        let refs=spatial.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        affine_loft::certify(&refs,tol)?;
+        generate_with_caps(id,placement,&refs,Some(tol))?
+    };
     super::validate::validate(&body, tol)?;
     Ok(body)
 }
 
 pub(super) fn candidate(b: &BrepBodyV2) -> bool {
-    matches!(b.shells.as_slice(), [s] if s.id.0 == SHELL)
+    matches!(b.shells.as_slice(), [s] if matches!(s.id.0.as_str(), SHELL|AFFINE_SHELL))
 }
 
 fn rings(b: &BrepBodyV2) -> Result<Vec<Vec<Vec3>>> {
@@ -243,8 +273,13 @@ fn rings(b: &BrepBodyV2) -> Result<Vec<Vec<Vec3>>> {
 pub(super) fn certify(b: &BrepBodyV2, tol: f64) -> Result<()> {
     let rs = rings(b)?;
     let rs = rs.iter().map(Vec::as_slice).collect::<Vec<_>>();
-    certify_rings(&rs,tol)?;
-    let e = generate(b.id.clone(),b.placement,&rs)?;
+    let e=if b.shells[0].id.0==AFFINE_SHELL{
+        affine_loft::certify(&rs,tol)?;
+        generate_with_caps(b.id.clone(),b.placement,&rs,Some(tol))?
+    }else{
+        certify_rings(&rs,tol)?;
+        generate(b.id.clone(),b.placement,&rs)?
+    };
     let bad = || invalid("stored tower support, trims or incidence differ from the ruled rings");
     if b.schema != e.schema || b.vertices.len()!=e.vertices.len() || b.edges.len()!=e.edges.len()
         || b.coedges.len()!=e.coedges.len() || b.loops.len()!=e.loops.len()
@@ -276,6 +311,10 @@ pub(super) fn certify(b: &BrepBodyV2, tol: f64) -> Result<()> {
 pub(super) fn moments(b: &BrepBodyV2) -> Result<super::measure::SolidMoments> {
     fn cross(a: Vec3, b: Vec3) -> f64 { a.x*b.y - a.y*b.x }
     let rs=rings(b)?;
+    if b.shells[0].id.0==AFFINE_SHELL{
+        let (volume,local)=affine_loft::moments(&rs)?;
+        return Ok(super::measure::SolidMoments{volume,centroid:b.placement.world_point(local)?});
+    }
     let n=rs[0].len();
     let mut volume=0.;
     let mut moment=Vec3::zero();
@@ -356,9 +395,10 @@ pub(super) fn display(b: &BrepBodyV2, tol: f64, budget: usize)
         .is_none_or(|x|x>budget) {return Err(budget_err());}
     for (cap,ring) in [&rs[0], &rs[rs.len()-1]].into_iter().enumerate() {
         let base=u32::try_from(mesh.positions.len()).map_err(|_|budget_err())?;
+        let Surface3D::Plane{frame}=&b.faces[offset+cap].surface else{return Err(invalid("Ruled loft cap lost its native plane."));};
         for &p in ring {
             mesh.positions.push(packed(p,tol)?);
-            mesh.normals.push((if cap==0 {-Vec3::unit_z()} else {Vec3::unit_z()}).to_f32());
+            mesh.normals.push(frame.normal.to_f32());
         }
         for i in 1..(n-1) as u32 {
             let tri=if cap==0 {[base,base+i+1,base+i]} else {[base,base+i,base+i+1]};
