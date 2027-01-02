@@ -20,7 +20,7 @@ const DIAGRID_PAIRS:readonly (readonly string[])[]=Object.freeze([
  * geometry and list share an owner only when the evaluated receipt says so. */
 export function exactBlueprintStaticAliasPair(kind:string|undefined,port:string):readonly string[]|undefined {
   if(kind==="panel.diagrid_brep")return DIAGRID_PAIRS.find(pair=>pair.includes(port));
-  if(["nurbs.loft","nurbs.extrude","nurbs.revolve","nurbs.cylinder","nurbs.torus","nurbs.planar_trimmed","nurbs.sweep1","nurbs.sweep2","nurbs.sphere"].includes(kind??"")&&
+  if(["nurbs.loft","nurbs.extrude","nurbs.revolve","nurbs.cylinder","nurbs.torus","nurbs.planar_trimmed","nurbs.trim_srf","nurbs.offset_shell","nurbs.sweep1","nurbs.sweep2","nurbs.sphere"].includes(kind??"")&&
     GEOMETRY_PAIR.includes(port))return GEOMETRY_PAIR;
 }
 export function sameExactBlueprintOutput(kind:string|undefined,a:string,b:string):boolean {

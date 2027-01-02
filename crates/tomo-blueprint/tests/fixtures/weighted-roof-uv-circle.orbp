@@ -1,0 +1,195 @@
+{
+  "version": "1",
+  "name": "Synthetic rational sloped roof UV trim circle",
+  "description": "Prospective regression fixture for uv_space true, no world projection",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "nurbs.curve_high_degree",
+      "position": [
+        0,
+        0
+      ],
+      "params": {
+        "points_json": {
+          "kind": "String",
+          "value": "[[12.15,-4.23,7.75],[15.15,-4.630000000000001,8.44282032302755],[18.15,-4.23,7.75]]"
+        },
+        "weights_json": {
+          "kind": "String",
+          "value": "[1,0.98,1]"
+        },
+        "degree": {
+          "kind": "Int",
+          "value": 2
+        },
+        "closed": {
+          "kind": "Bool",
+          "value": false
+        }
+      }
+    },
+    {
+      "id": "b",
+      "kind": "nurbs.curve_high_degree",
+      "position": [
+        240,
+        0
+      ],
+      "params": {
+        "points_json": {
+          "kind": "String",
+          "value": "[[12.15,-1.0158983848622456,10.183012701892219],[15.15,-1.4408983848622454,10.919134295108993],[18.15,-1.1658983848622455,10.44282032302755]]"
+        },
+        "weights_json": {
+          "kind": "String",
+          "value": "[1,0.98,1]"
+        },
+        "degree": {
+          "kind": "Int",
+          "value": 2
+        },
+        "closed": {
+          "kind": "Bool",
+          "value": false
+        }
+      }
+    },
+    {
+      "id": "sections",
+      "kind": "list.collect_curves",
+      "position": [
+        480,
+        0
+      ],
+      "params": {}
+    },
+    {
+      "id": "roof",
+      "kind": "nurbs.loft",
+      "position": [
+        720,
+        0
+      ],
+      "params": {}
+    },
+    {
+      "id": "outer",
+      "kind": "curve.polyline",
+      "position": [
+        0,
+        220
+      ],
+      "params": {
+        "points_json": {
+          "kind": "String",
+          "value": "[[0.1,0.1,0],[0.9,0.1,0],[0.9,0.9,0],[0.1,0.9,0]]"
+        },
+        "closed": {
+          "kind": "Bool",
+          "value": true
+        }
+      }
+    },
+    {
+      "id": "holes",
+      "kind": "list.collect_curves",
+      "position": [
+        240,
+        220
+      ],
+      "params": {}
+    },
+    {
+      "id": "trim",
+      "kind": "nurbs.trim_srf",
+      "position": [
+        480,
+        220
+      ],
+      "params": {
+        "uv_space": {
+          "kind": "Bool",
+          "value": true
+        },
+        "thickness": {
+          "kind": "Float",
+          "value": 0
+        }
+      }
+    },
+    {
+      "id": "hole",
+      "kind": "curve.circle",
+      "position": [
+        720,
+        220
+      ],
+      "params": {
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0.5,
+            "y": 0.5,
+            "z": 0
+          }
+        },
+        "radius": {
+          "kind": "Float",
+          "value": 0.16
+        }
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "a-curve-sections-c0",
+      "from_node": "a",
+      "from_pin": "curve",
+      "to_node": "sections",
+      "to_pin": "c0"
+    },
+    {
+      "id": "b-curve-sections-c1",
+      "from_node": "b",
+      "from_pin": "curve",
+      "to_node": "sections",
+      "to_pin": "c1"
+    },
+    {
+      "id": "sections-curves-roof-curves",
+      "from_node": "sections",
+      "from_pin": "curves",
+      "to_node": "roof",
+      "to_pin": "curves"
+    },
+    {
+      "id": "roof-brep-trim-surface",
+      "from_node": "roof",
+      "from_pin": "brep",
+      "to_node": "trim",
+      "to_pin": "surface"
+    },
+    {
+      "id": "outer-curve-trim-outer_curve",
+      "from_node": "outer",
+      "from_pin": "curve",
+      "to_node": "trim",
+      "to_pin": "outer_curve"
+    },
+    {
+      "id": "hole-curve-holes-c0",
+      "from_node": "hole",
+      "from_pin": "curve",
+      "to_node": "holes",
+      "to_pin": "c0"
+    },
+    {
+      "id": "holes-curves-trim-holes",
+      "from_node": "holes",
+      "from_pin": "curves",
+      "to_node": "trim",
+      "to_pin": "holes"
+    }
+  ]
+}

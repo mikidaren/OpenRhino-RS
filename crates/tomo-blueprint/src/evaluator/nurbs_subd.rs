@@ -838,6 +838,10 @@ impl<'a> Evaluator<'a> {
                 ]
             }
             "nurbs.trim_srf" => {
+                if self.in_bool(node,"uv_space") {
+                    self.diagnose(Some(&node.id),"warning","UV trimming requires the native exact Blueprint evaluator.".into());
+                    return Some(vec![("brep".into(),PinValue::Brep(super::empty_brep())),("geometry".into(),PinValue::Geometry(super::empty_mesh()))]);
+                }
                 let surface_brep = self.in_brep(node, "surface");
                 let outer_curve = self.in_curve(node, "outer_curve");
                 let holes = self.in_curve_list(node, "holes");
@@ -882,6 +886,10 @@ impl<'a> Evaluator<'a> {
                     ("brep".to_string(), PinValue::Brep(brep)),
                     ("geometry".to_string(), PinValue::Geometry(mesh)),
                 ]
+            }
+            "nurbs.split_surfaces" => {
+                self.diagnose(Some(&node.id),"warning","Split Native Surfaces requires the native exact Blueprint evaluator.".into());
+                ["patch_low","patch_high","plane_low","plane_high"].into_iter().map(|port|(port.into(),PinValue::Geometry(super::empty_mesh()))).collect()
             }
             "nurbs.project_curve" => {
                 let curve = self.in_curve(node, "curve");

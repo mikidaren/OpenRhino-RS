@@ -4,7 +4,7 @@ use super::*;
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 336);
+        assert_eq!(catalog.len(), 337);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -118,6 +118,7 @@ use super::*;
             "nurbs.blend_srf",
             "nurbs.planar_trimmed",
             "nurbs.trim_srf",
+            "nurbs.split_surfaces",
             "nurbs.project_curve",
             "nurbs.offset_shell",
             "nurbs.fillet_corner",
@@ -848,6 +849,10 @@ use super::*;
         assert_eq!(trim.inputs[0].id, "surface");
         assert_eq!(trim.inputs[0].pin_type, PinType::Brep);
         assert_eq!(trim.inputs[2].pin_type, PinType::CurveList);
+        assert_eq!(trim.inputs.last().unwrap().id,"uv_space");
+        assert_eq!(trim.inputs.last().unwrap().default_value,Some(PinValue::Bool(false)));
+        let split=find(&catalog,"nurbs.split_surfaces");
+        assert_eq!(split.outputs.iter().map(|p|(p.id.as_str(),p.pin_type)).collect::<Vec<_>>(),vec![("patch_low",PinType::Geometry),("patch_high",PinType::Geometry),("plane_low",PinType::Geometry),("plane_high",PinType::Geometry)]);
         let shell = find(&catalog, "nurbs.offset_shell");
         assert_eq!(shell.inputs[1].id, "thickness");
         assert_eq!(shell.inputs[1].default_value, Some(PinValue::Float(0.5)));
