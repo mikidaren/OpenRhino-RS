@@ -101,8 +101,10 @@ export function useExactRootSelectionRegistrationV2(ports:Registration){
         live.current.kernelDisplayRef.current===display&&live.current.exactBinding.current?.view===binding.view&&
         live.current.mountRef.current===mount&&getComputedStyle(mount).visibility!=="hidden";
       if(!display||!binding||!current())return;
+      const subdIds=new Set<string>();
+      for(const body of binding.view.caches)if(body.bodyClass==="subd")subdIds.add(body.bodyId);
       const allowBody=(id:string)=>current()&&!live.current.exactUi.current.hiddenMeshIds.includes(id)&&
-        !live.current.lockedRef.current.includes(id)&&live.current.passesSelectionFilter("surface",live.current.selectionFilterRef.current);
+        !live.current.lockedRef.current.includes(id)&&live.current.passesSelectionFilter(subdIds.has(id)?"subd":"surface",live.current.selectionFilterRef.current);
       const allowCurve=(id:string)=>current()&&!live.current.exactUi.current.hiddenCurveIds.includes(id)&&
         !live.current.lockedCurveRef.current.includes(id)&&live.current.passesSelectionFilter("curve",live.current.selectionFilterRef.current);
       const allowPoint=(id:string)=>current()&&!live.current.exactUi.current.hiddenCurveIds.includes(id)&&
