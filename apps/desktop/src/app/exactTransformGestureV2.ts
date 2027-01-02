@@ -464,6 +464,7 @@ export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
       const ids=targets?targets.targets.map(t=>t.id):subobject?.components?subobject.components.map(c=>c.pick.id):subobject?[subobject.pick.id]:[];
       const session={
         ...startInteractiveSession(name,options,ids),exactGhostMesh:ghost,
+        ...(name==="Copy"&&targets?{exactCopySnapSource:{view:current.binding.view,selection:targets}}:{}),
         ...(name==="Scale"&&viewportInteractionProfile()==="sketchup"?{scaleLengthMode:"factor" as const}:{}),
         canFinishWithEnter:/^(Move|Scale|Scale1D|Scale2D)$/.test(name),
         viewportPointFrame:Object.freeze({

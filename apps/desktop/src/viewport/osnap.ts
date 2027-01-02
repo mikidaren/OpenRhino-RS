@@ -373,6 +373,7 @@ export interface FindOsnapHitContext {
   acceptCandidate?: (candidate:SnapCandidate)=>boolean;
   /** Command-owned world points, not part of the document index. */
   transientCandidates?: readonly SnapCandidate[];
+  transientSegments?: SnapSegment[];
   /** Private End/Mid packed prototype. Default callers still use snapCandidates. */
   experimentalPackedDiscrete?:(
     camera:OsnapPaneLike["camera"],pane:PaneRect,x:number,y:number,radius:number,
@@ -637,7 +638,7 @@ export function findOsnapHit(
     ctx.experimentalPackedDiscrete(pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
   else visitSnapPointAperture(ctx.snapCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
 
-  ctx.transientCandidates?.forEach(acceptDiscrete);
+  if(ctx.transientCandidates)visitSnapPointAperture(ctx.transientCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,acceptDiscrete);
 
   const prev = ctx.prevPoint ?? null;
 
@@ -648,7 +649,7 @@ export function findOsnapHit(
   // even if a subsequent segment-derived Int/Perp/Tan beats that point.
   const solveNear = enabled("Near") && nearestDiscrete2 === Infinity;
   const wantSolve = solveNear || enabled("Int") || (enabled("Perp") && prev !== null);
-  if (wantSolve && hasSnapSegments(segments)) {
+  if (wantSolve && (hasSnapSegments(segments)||hasSnapSegments(ctx.transientSegments))) {
     /* 3D ray-to-segment cone filter so elevated edges (Z != 0) are never
        dropped by a flat construction-plane intersection at grazing angles. */
     const ndc = new THREE.Vector2(
@@ -673,7 +674,7 @@ export function findOsnapHit(
     // Keep the same stable nearest 64 without sorting every visible CAD segment.
     const window: SegDist[] = [];
     const limit = 64;
-    const search=(radius:number)=>visitSegmentAperture(segments,ray.ray,
+    const visit=(rows:SnapSegment[],radius:number)=>visitSegmentAperture(rows,ray.ray,
       ()=>window.length===limit?window[limit-1].dist:radius,
       perspScale,orthoPxWorld,seg=>{
       const d2 = ray.ray.distanceSqToSegment(
@@ -699,6 +700,8 @@ export function findOsnapHit(
       if (window.length === limit) window.pop();
       window.splice(lo, 0, { seg, dist });
     });
+
+    const search=(radius:number)=>{visit(segments,radius);if(ctx.transientSegments)visit(ctx.transientSegments,radius);};
 
     // The previous cutoff predicts a starting radius only. A complete
     // window proves all outside segments rank lower. On leaving dense

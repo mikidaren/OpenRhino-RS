@@ -556,6 +556,8 @@ export interface InteractiveSessionState {
   exactCurveConstruction?: import("../app/exactCurveConstructionV2").ExactCurveConstructionCaptureV2;
   /** Render-only cache for a leased native transform, never a commit target. */
   exactGhostMesh?: TriMeshData;
+  /** Native selected topology for command-local staged Copy snaps. */
+  exactCopySnapSource?: import("../viewport/stagedCopySnaps").ExactCopySnapSource;
   /** Revocable ownership of the native whole-object transform selection step. */
   exactTransformPostSelect?: () => boolean;
   /** Revocable ownership of an ordered native edge or face pick. */
