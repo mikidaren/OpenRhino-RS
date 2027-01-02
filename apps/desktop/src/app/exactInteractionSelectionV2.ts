@@ -7,6 +7,7 @@ import {createExactInteractionRefV2} from "./exactPreviewAuthorityV2";
 export type ExactPickGroupV2 = Readonly<{
   points?:readonly ExactPointPickV2[];
   drawingOccurrences?:readonly string[];
+  drawingOccurrenceProof?:()=>boolean;
   bodies: readonly KernelDisplayPickV2[];
   curves: readonly ExactCurvePickV2[];
 }>;
@@ -19,8 +20,13 @@ type Snapshot = Readonly<{
   subObjects?:readonly KernelDisplayPickV2[];
   /** Never participates in authoring targets or selection proofs. */
   drawingOccurrences?:readonly string[];
+  /** Renderer command root proof remains current across clipping edits only until its own epoch expires. */
+  drawingOccurrenceProof?:()=>boolean;
 }>;
 const empty: Snapshot = Object.freeze({});
+export function ownsExactOrganizationOccurrencesV2(snapshot:Snapshot,clipped:boolean):boolean{
+  return !snapshot.drawingOccurrences?.length|| (snapshot.drawingOccurrenceProof?snapshot.drawingOccurrenceProof():!clipped);
+}
 
 /** Retain the actual proof objects, never reconstruct a pick from an entity ID.
  * A marquee retains explicit whole-object targets; it cannot authorize a subobject edit. */
@@ -77,7 +83,11 @@ export function createExactInteractionSelectionV2() {
       const count = bodies.length + curves.length + points.length;
       const editable:Snapshot=!count ? empty : (count > 1 || points.length) ? {view,group:{bodies,curves,...(points.length?{points}:{})}}
         : bodies.length ? {view,body:{intent:"body",pick:bodies[0]}} : {view,curve:curves[0]};
-      publish(drawingOccurrences.length?{...editable,view,drawingOccurrences}:editable);
+      // Programmatic whole-root selections carry the renderer's current
+      // occurrence lease. Pointer add/remove paths retain their ordinary
+      // behavior but do not invent a clipped-view command receipt.
+      const drawingOccurrenceProof=mode==="replace"?hits.drawingOccurrenceProof:undefined;
+      publish(drawingOccurrences.length?{...editable,view,drawingOccurrences,...(drawingOccurrenceProof?{drawingOccurrenceProof}:{})}:editable);
     },
   };
 }

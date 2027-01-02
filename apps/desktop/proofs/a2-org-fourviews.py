@@ -74,9 +74,11 @@ with sync_playwright() as pw:
  submit("UnlockSelected");prompt("UnlockSelected: click locked");click("front",[50.25,.25,.25]);prompt("Selected: 1");page.locator(".command-bar__input").press("Enter")
  command,rev=native_edit("properties","set_locked",id("06"));assert command["edit"]["edit"][0]["locked"] is False
  click("front",[50.25,.25,.25]);issue("Lock");command,rev=native_edit("properties","set_locked",id("06"));assert command["edit"]["edit"][0]["locked"] is True
- # Clip proof is not granted to selected commands; explicit global restore
- # still operates on native object mode, not the clipping or layer state.
- issue("ClippingPlane");n=len(receipts());assert "unclipped model viewport" in issue("Hide");assert len(receipts())==n
+ # Clipping never manufactures selected IDs. Hide now requests a valid
+ # whole-root selection instead of rejecting a model view solely for clipping.
+ # With nothing selected it still cannot publish; global UnlockAll is separate.
+ issue("ClippingPlane");n=len(receipts());submit("Hide");prompt("select exact objects");assert len(receipts())==n
+ page.keyboard.press("Escape")
  issue("UnlockAll");command,rev=native_edit("properties","set_locked",id("06"));assert command["edit"]["edit"][0]["locked"] is False
  issue("ClippingPlane")
  click("front",[50.25,.25,.25]);issue("Hide");command,rev=native_edit("properties","set_visibility",id("06"));assert command["edit"]["edit"][0]["visible"] is False
