@@ -1,0 +1,75 @@
+use tomo_blueprint::{BlueprintGraph, NodeInstance, PinValue, Wire, evaluator::brep_v2_bridge::{evaluate_exact_preview_batch, evaluate_exact_bake_pins,ExactBakePin,ExactOutputPin}};
+use tomo_geom::{Plane,Vec3};
+use tomo_nurbs::brep::v2::{BrepBodyV2,BodyId,ShellKind,Surface3D,validate::validate,measure::measure,session::KernelSessionV2,command::{KernelEntityV2,KernelCommandV2,EntityIdV2},workbench_quantities::{Quantity,metrics}};
+
+fn node(id:&str,kind:&str,parameters:&[(&str,PinValue)])->NodeInstance {
+    NodeInstance{id:id.into(),kind:kind.into(),position:[0.;2],label:None,params:parameters.iter().map(|(k,v)|(k.to_string(),v.clone())).collect()}
+}
+fn wire(a:&str,x:&str,b:&str,y:&str)->Wire { Wire{id:format!("{a}.{x}/{b}.{y}"),from_node:a.into(),from_pin:x.into(),to_node:b.into(),to_pin:y.into()} }
+fn f(x:f64)->PinValue { PinValue::Float(x) }
+fn frame(angle:f64)->Plane {
+    let theta=angle.to_radians();
+    Plane{origin:Vec3::new(0.15,0.23,0.75),x_axis:Vec3::unit_x(),y_axis:Vec3::new(0.,theta.cos(),theta.sin()),normal:Vec3::new(0.,-theta.sin(),theta.cos())}
+}
+fn graph(plane:Plane,hole:bool,inset:f64)->BlueprintGraph {
+    let rectangle=|id,p,w,d|node(id,"curve.rectangle_plane",&[("plane",PinValue::Plane(p)),("width",f(w)),("depth",f(d))]);
+    let mut nodes=vec![rectangle("outer",plane,4.,3.),node("sheet","nurbs.planar_trimmed",&[("thickness",f(0.))]),node("grid","panel.diagrid_brep",&[("u_divs",PinValue::Int(4)),("v_divs",PinValue::Int(4)),("inset_glass",f(inset))])];
+    let mut wires=vec![wire("outer","curve","sheet","outer_curve"),wire("sheet","brep","grid","brep")];
+    if hole {nodes.push(rectangle("hole",plane,1.,1.));wires.push(wire("hole","curve","sheet","holes"));}
+    BlueprintGraph{version:"1".into(),name:"Native oblique facade grid".into(),description:String::new(),nodes,wires}
+}
+fn area(b:&BrepBodyV2)->f64 {
+    let p=b.placement.frame();let i=[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];
+    let m=[[p.x_axis.x,p.y_axis.x,p.normal.x,p.origin.x],[p.x_axis.y,p.y_axis.y,p.normal.y,p.origin.y],[p.x_axis.z,p.y_axis.z,p.normal.z,p.origin.z],[0.,0.,0.,1.]];
+    match metrics(&KernelEntityV2::Body{body:b.clone()},m,i,None).area_m2 {
+        Quantity::AnalyticNumeric{value}|Quantity::NumericIntegral{value}=>value,q=>panic!("no exact planar area: {q:?}")
+    }
+}
+fn check(angle:f64,hole:bool,inset:f64) {
+    let plane=frame(angle);let g=graph(plane,hole,inset);
+    let outputs=[ExactOutputPin{node:"grid".into(),port:"frames_brep".into(),body:BodyId("frames".into())},ExactOutputPin{node:"grid".into(),port:"glass_brep".into(),body:BodyId("glass".into())}];
+    let p=evaluate_exact_preview_batch(&g,&outputs).unwrap();assert!(p.diagnostics.is_empty(),"{:?}",p.diagnostics);
+    assert_eq!(p.groups.len(),2);
+    let glass=p.bodies.iter().filter(|b|b.id.0.starts_with("glass:")).collect::<Vec<_>>();
+    let rods=p.bodies.iter().filter(|b|b.id.0.starts_with("frames:")).collect::<Vec<_>>();
+    assert!(!glass.is_empty()&&!rods.is_empty());
+    let total=glass.iter().map(|b|area(b)).sum::<f64>();
+    let expected=if hole{11.}else{12.};
+    if inset==0. {assert!((total-expected).abs()<1e-8,"{total} != {expected}");}
+    else {assert!(total>0. && total<expected,"{total}");}
+    for pane in &glass {
+        validate(pane,1e-9).unwrap();assert_eq!(pane.shells[0].kind,ShellKind::Open);
+        assert!(matches!(pane.faces[0].surface,Surface3D::Plane{..}));
+        let points=pane.vertices.iter().map(|v|pane.placement.world_point(v.position).unwrap()).collect::<Vec<_>>();
+        for world in points {
+            let q=world-plane.origin;
+            assert!(q.dot(plane.normal).abs()<1e-8);
+            assert!(q.dot(plane.x_axis).abs()<=2.+1e-8 && q.dot(plane.y_axis).abs()<=1.5+1e-8);
+            if hole {assert!(q.dot(plane.x_axis).abs()>=0.5-1e-8 || q.dot(plane.y_axis).abs()>=0.5-1e-8);}
+        }
+    }
+    for rod in &rods {
+        validate(rod,1e-9).unwrap();assert_eq!(rod.shells[0].kind,ShellKind::Outer);
+        assert!(measure(rod).unwrap().volume>0.);
+        assert!(rod.vertices.iter().all(|v|(rod.placement.world_point(v.position).unwrap()-plane.origin).dot(plane.normal).abs()<=0.09+1e-8));
+    }
+    let pins=p.groups.iter().enumerate().flat_map(|(i,group)|group.members.iter().enumerate().map(move |(item,body)|ExactBakePin{node:"grid",port:if i==0{"frames_brep"}else{"glass_brep"},body,item:Some(item)})).collect::<Vec<_>>();
+    let baked=evaluate_exact_bake_pins(&g,&pins).unwrap();assert_eq!(baked,p.bodies);
+    let mut doc=KernelSessionV2::new("facade").unwrap();doc.import_bodies_atomic_at(0,baked.clone()).unwrap();let archive=doc.export_checkpoint_json().unwrap();
+    let mut cold=KernelSessionV2::import_checkpoint_json("cold",&archive).unwrap();assert_eq!(cold.export_checkpoint_json().unwrap(),archive);
+    cold.execute(KernelCommandV2::Undo{}).unwrap();assert_eq!(cold.entities().count(),0);cold.execute(KernelCommandV2::Redo{}).unwrap();
+    for b in &baked{assert_eq!(cold.body(&EntityIdV2::from(&b.id)).unwrap(),b);}
+}
+#[test]fn unperforated_tilted_panel_has_twelve_square_metres_of_glass(){check(30.,false,0.);}
+#[test]fn opposite_fold_with_square_opening_has_eleven_square_metres(){check(-20.,true,0.);}
+#[test]fn default_physical_inset_keeps_perforated_panel_glazing(){check(30.,true,0.04);}
+#[test]
+fn square_hole_wholly_inside_one_diamond_remains_a_native_inner_loop() {
+    let mut g=graph(frame(0.),true,0.);
+    let grid=g.nodes.iter_mut().find(|n|n.id=="grid").unwrap();
+    grid.params.insert("u_divs".into(),PinValue::Int(2));grid.params.insert("v_divs".into(),PinValue::Int(2));
+    let p=evaluate_exact_preview_batch(&g,&[ExactOutputPin{node:"grid".into(),port:"glass_brep".into(),body:BodyId("glass".into())}]).unwrap();
+    assert!(p.diagnostics.is_empty(),"{:?}",p.diagnostics);
+    assert!((p.bodies.iter().map(area).sum::<f64>()-11.).abs()<1e-8);
+    assert_eq!(p.bodies.iter().map(|b|b.faces[0].inner_loops.len()).sum::<usize>(),1);
+}

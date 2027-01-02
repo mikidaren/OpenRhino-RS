@@ -1179,7 +1179,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "panel.diagrid_brep", "Panel Diagrid Brep", "Solid", true,
-      "Pure node panelizing a B-Rep face (or NurbsSurface) into a diamond diagrid of exact NURBS struts and glass panes clipped to the face's UV trim loops (tomo_nurbs::panelize_diagrid_brep); emits the exact frame/glass solids alongside their meshes.",
+      "Native diagrid on bounded planar faces with polygonal openings, or a full revolved surface. The planar grid clips complete glass panes and frame rails to the actual outer and inner trims in the face chart, preserving world placement. Separate closed frame and open glass outputs.",
       [
         inp("brep", "Geometry"),
         inp("u_divs", "Int", iv(10)),

@@ -60,6 +60,7 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
   if(matchedBodyInput&&source.pinType==="BrepList"&&diagrid(source))return true;
   if((matchedBodyInput||(input.pinType==="Geometry"&&input.pinId==="geometry"&&input.nodeKind==="transform.mirror"))&&
       source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
+  if(input.nodeKind==="panel.diagrid_brep"&&nativeBrepSink(input)&&source.pinType==="GeometryList"&&source.pinId==="list"&&["list.array_2d","list.collect_geometry"].includes(source.nodeKind??""))return true;
   // Legacy geometry aliases still work for exact sink and Diagrid source
   // routes. The kernel separately validates each wired lineage.
   if(nativeBrepSink(input)&&source.pinType==="Geometry"){

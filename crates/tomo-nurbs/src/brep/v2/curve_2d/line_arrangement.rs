@@ -54,6 +54,45 @@ impl LineArrangement {
         })
     }
 
+    /// Select regions by parity of authored closed-boundary groups. Every
+    /// crossing toggles the groups carried by its original spans, including
+    /// coincident edges. No arbitrary interior sample or triangulation is
+    /// needed, even when a ring lies wholly inside another ring.
+    pub fn parity_regions(&self, source_masks: &[u8], required: u8) -> R<Vec<LineRegion>> {
+        let outside = self.regions.len();
+        let mut neighbors = vec![Vec::new(); outside + 1];
+        for e in (0..self.edges.len()).step_by(2) {
+            let a = self.left_faces[e].unwrap_or(outside);
+            let b = self.left_faces[e ^ 1].unwrap_or(outside);
+            let mask = self.edges[e].sources.iter().try_fold(0_u8, |mask, span|
+                source_masks.get(span.source).map(|&v| mask ^ v)
+                    .ok_or_else(|| deg(OP, "missing parity boundary group")))?;
+            if a == b {
+                if mask != 0 { return Err(deg(OP, "open parity boundary")); }
+                continue;
+            }
+            neighbors[a].push((b, mask));
+            neighbors[b].push((a, mask));
+        }
+        let mut labels = vec![None; outside + 1];
+        labels[outside] = Some(0_u8);
+        let mut queue = std::collections::VecDeque::from([outside]);
+        while let Some(a) = queue.pop_front() {
+            let here = labels[a].unwrap_or(0);
+            for &(b, mask) in &neighbors[a] {
+                let target = here ^ mask;
+                match labels[b] {
+                    None => {labels[b] = Some(target); queue.push_back(b);}
+                    Some(got) if got != target => return Err(deg(OP,"inconsistent closed-boundary parity")),
+                    _=>{}
+                }
+            }
+        }
+        if labels.iter().any(Option::is_none) {return Err(deg(OP,"unreachable closed-boundary region"));}
+        let selected = (0..outside).filter(|&i| labels[i].is_some_and(|v| v & required == required)).collect();
+        Ok(self.selected_regions(&selected, true).regions)
+    }
+
     pub fn toggle(&self, selected: &mut BTreeSet<usize>, p: Point2) -> Option<usize> {
         let face = self.region_at(p)?;
         if !selected.remove(&face) {
