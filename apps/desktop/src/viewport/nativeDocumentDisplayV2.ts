@@ -41,15 +41,19 @@ function onCamera(camera:THREE.Camera,p:THREE.Vector3){
 }
 function pickNativeBlockLeaf(registeredObjects:readonly THREE.Object3D[],resolve:(hit:THREE.Intersection)=>BlockLeaf|undefined,occluders:readonly THREE.Object3D[],
     ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
-    ordinary:readonly THREE.Object3D[],radius:number):ExactNativeBlockHitV2|undefined {
+    ordinary:readonly THREE.Object3D[],radius:number,clipPlanes:readonly THREE.Plane[]=[]):ExactNativeBlockHitV2|undefined {
   if(!Number.isFinite(radius)||radius<0)return;
+  const worldVisible=(h:THREE.Intersection)=>{
+    const point=h.object instanceof THREE.Points&&h.index!==undefined?new THREE.Vector3().fromBufferAttribute(h.object.geometry.getAttribute("position"),h.index).applyMatrix4(h.object.matrixWorld):h.point;
+    return onCamera(camera,point)&&clipPlanes.every(p=>p.distanceToPoint(point)>=-1e-9);
+  };
   const registered=registeredObjects.filter(visible);
   const blockers=[...occluders,...ordinary].filter(visible);
   if(!registered.length)return;
   const prior=ray.params.Line.threshold,priorPoint=ray.params.Points.threshold;ray.params.Points.threshold=radius;
   ray.params.Line.threshold=radius;
   try{
-    const hits=ray.intersectObjects(registered,false).filter(h=>onCamera(camera,h.point));
+    const hits=ray.intersectObjects(registered,false).filter(worldVisible);
     const hit=hits[0];
     if(!hit)return;
     const leaf=resolve(hit);if(!leaf)return;
@@ -59,7 +63,7 @@ function pickNativeBlockLeaf(registeredObjects:readonly THREE.Object3D[],resolve
     };
     const epsilon=Math.max(1e-6,hit.distance*1e-7);
     const occluded=(r:THREE.Raycaster,distance:number)=>r.intersectObjects(blockers,false)
-      .some(h=>h.distance<=distance+epsilon&&!sameLeaf(h)&&onCamera(camera,h.point));
+      .some(h=>h.distance<=distance+epsilon&&!sameLeaf(h)&&worldVisible(h));
     if(occluded(ray,hit.distance))return;
     if(leaf.locked||hits.slice(1).some(h=>h.distance<=hit.distance+epsilon&&!sameLeaf(h)))return claim;
     if(hit.object instanceof THREE.Line){
@@ -508,7 +512,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     },
     drawingMarquee:(area:MarqueeState,camera:THREE.Camera,pane:PaneRect)=>drawingMarquee(leaves,buckets.values(),metadata,eligibleCounts,rootOrder,area,camera,pane),
     pickInstance:(ray:THREE.Raycaster,camera:THREE.OrthographicCamera|THREE.PerspectiveCamera,
-      ordinary:readonly THREE.Object3D[],radius:number)=>pickNativeBlockLeaf([...leaves.keys(),...bucketByMesh.keys()],hitLeaf,occluders,ray,camera,ordinary,radius),
+      ordinary:readonly THREE.Object3D[],radius:number,wholeRoot=false)=>pickNativeBlockLeaf([...leaves.keys(),...bucketByMesh.keys()],hitLeaf,occluders,ray,camera,ordinary,radius,wholeRoot?planes:[]),
     bindFaces:(mesh:THREE.Mesh,cache:KernelRenderCacheV2,base:THREE.Material)=>{
       const overrides=painted.get(owners.get(cache.bodyId)?.id??"");
       if(!overrides?.size)return;

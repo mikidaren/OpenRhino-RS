@@ -129,13 +129,14 @@ export class ExactPointResidentsV2{
       return pick?[pick]:[];
     });
   }
-  pick(view:KernelReadProjectionV2,lease:Lease,ray:THREE.Raycaster,camera:THREE.Camera,radius:number,blockers:THREE.Object3D[]){
-    if(!this.rows.size||!Number.isFinite(radius)||radius<=0||!this.current(view,lease))return;
+  pick(view:KernelReadProjectionV2,lease:Lease,ray:THREE.Raycaster,camera:THREE.Camera,radius:number,blockers:THREE.Object3D[],wholeRoot=false){
+    if(!this.rows.size||!Number.isFinite(radius)||radius<=0||!(wholeRoot?this.rootCurrent(view,lease):this.current(view,lease)))return;
+    const worldVisible=(p:THREE.Vector3)=>!wholeRoot||this.rootClipPlanes.every(pl=>pl.distanceToPoint(p)>=-1e-9);
     if(!(camera instanceof THREE.OrthographicCamera||camera instanceof THREE.PerspectiveCamera))return;
     const hits=[...this.rows.values()].filter(r=>shown(r.object)).flatMap(row=>{
       const world=row.object.getWorldPosition(new THREE.Vector3()),ndc=world.clone().project(camera);
       const d=world.clone().sub(ray.ray.origin).dot(ray.ray.direction);
-      if(d<ray.near||d>ray.far||![ndc.x,ndc.y,ndc.z].every(v=>Math.abs(v)<=1)||ray.ray.distanceSqToPoint(world)>radius*radius)return [];
+      if(!worldVisible(world)||d<ray.near||d>ray.far||![ndc.x,ndc.y,ndc.z].every(v=>Math.abs(v)<=1)||ray.ray.distanceSqToPoint(world)>radius*radius)return [];
       return [{row,id:row.cache.entityId,d,ndc,world}];
     }).sort((a,b)=>a.d-b.d);
     const h=hits[0];if(!h)return;
@@ -144,7 +145,7 @@ export class ExactPointResidentsV2{
     const occluders=blockers.filter(shown);
     const intersections=(r:THREE.Raycaster)=>{
       const prior=r.params.Line.threshold;r.params.Line.threshold=radius;
-      try{return r.intersectObjects(occluders,false).filter(hit=>Math.abs(hit.point.clone().project(camera).z)<=1);}
+      try{return r.intersectObjects(occluders,false).filter(hit=>Math.abs(hit.point.clone().project(camera).z)<=1&&worldVisible(hit.point));}
       finally{r.params.Line.threshold=prior;}
     };
     const eps=1e-8,depth=actual.ray.origin.distanceTo(h.world),center=intersections(actual);
@@ -156,7 +157,7 @@ export class ExactPointResidentsV2{
     if(intersections(ray).some(hit=>hit.distance<h.d-eps&&
       !coincident.some(c=>c.object===hit.object&&c.index===hit.index)))return;
     if(hits[1]&&Math.abs(hits[1].d-h.d)<1e-8)return {claimed:true as const};
-    return {claimed:true as const,pick:this.receipt(h.id,view,lease)};
+    return {claimed:true as const,pick:wholeRoot?this.rootReceipt(h.id,view,lease):this.receipt(h.id,view,lease)};
   }
   dispose(){this.sync(undefined,()=>undefined);this.geometry.dispose();}
 }

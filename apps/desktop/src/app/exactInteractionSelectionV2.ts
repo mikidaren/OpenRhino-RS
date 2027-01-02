@@ -83,10 +83,14 @@ export function createExactInteractionSelectionV2() {
       const count = bodies.length + curves.length + points.length;
       const editable:Snapshot=!count ? empty : (count > 1 || points.length) ? {view,group:{bodies,curves,...(points.length?{points}:{})}}
         : bodies.length ? {view,body:{intent:"body",pick:bodies[0]}} : {view,curve:curves[0]};
-      // Programmatic whole-root selections carry the renderer's current
-      // occurrence lease. Pointer add/remove paths retain their ordinary
-      // behavior but do not invent a clipped-view command receipt.
-      const drawingOccurrenceProof=mode==="replace"?hits.drawingOccurrenceProof:undefined;
+      // Keep the actual renderer leases when adding or subtracting roots.
+      // A retained occurrence without a receipt never gains clipped authority.
+      const incoming=new Set(hits.drawingOccurrences??[]);
+      const needsOld=mode!=="replace"&&drawingOccurrences.some(id=>!incoming.has(id)||mode==="remove");
+      const needsNew=mode!=="remove"&&drawingOccurrences.some(id=>incoming.has(id));
+      const oldProof=last.drawingOccurrenceProof,newProof=hits.drawingOccurrenceProof;
+      const drawingOccurrenceProof=(!needsOld||oldProof)&&(!needsNew||newProof)&&drawingOccurrences.length?
+        ()=> (!needsOld||oldProof!())&&(!needsNew||newProof!()):undefined;
       publish(drawingOccurrences.length?{...editable,view,drawingOccurrences,...(drawingOccurrenceProof?{drawingOccurrenceProof}:{})}:editable);
     },
   };

@@ -60,7 +60,7 @@ export type ExactMarqueeSelectionV2 = Readonly<{
   bodies:readonly KernelDisplayPickV2[];
   curves:readonly ExactCurvePickV2[];points?:readonly ExactPointPickV2[];
   /** Actual root occurrence IDs, never definition members or geometry authority. */
-  drawingOccurrences?:readonly string[];
+  drawingOccurrences?:readonly string[];drawingOccurrenceProof?:()=>boolean;
 }>;
 export type ExactRootSelectionFilterV2="all"|"curve"|"point"|"body"|"instance";
 export type ExactRootSelectionPurposeV2=Readonly<{matches?:(id:string,kind:"body"|"curve"|"point"|"instance")=>boolean}>;
@@ -499,6 +499,41 @@ export class KernelReadDisplay {
     return {claimed:true,pick,point,normal};
   }
 
+  /** A clipped whole-root click is an independent renderer proof. It never
+   * mints a face/edge/vertex receipt and does not reuse a previously hit ID. */
+  clippedRootPickingV2(){return !!this.#wire.clippingPlanes?.length;}
+  pickClippedRootV2(binding:KernelViewportV2Binding,ray:THREE.Raycaster,camera:THREE.PerspectiveCamera|THREE.OrthographicCamera,
+      ordinary:THREE.Object3D[],pixelWorld:number,paneHeight:number,allowBody:(id:string)=>boolean,
+      allowCurve:(id:string)=>boolean,allowPoint:(id:string)=>boolean):PickResult<ExactMarqueeSelectionV2>|undefined{
+    const {view}=binding,read=binding.curve?.readLease,planes=this.#wire.clippingPlanes??[];
+    if(!planes.length||!read||!this.#currentCurveView(view,read)||binding.componentPicking||binding.orderedPicking||this.#activeMasks.size)return;
+    const root=(id:string):PickResult<ExactMarqueeSelectionV2>=>{
+      const result=this.selectLooseRootsV2(binding,"all",allowBody,allowCurve,allowPoint,new Set([id]),{});
+      if(result.kind!=="ready")return claim;
+      const h=result.hits;
+      if(!h.bodies.length&&!h.curves.length&&!h.points?.length&&!h.drawingOccurrences?.length)return claim;
+      return {claimed:true,pick:h.drawingOccurrences?.length?{...h,drawingOccurrenceProof:()=>ownsExactRootOccurrenceSelectionV2(binding,h)}:h};
+    };
+    const point=this.pointDisplay.pick(view,read,ray,camera,5*pixelWorld,[...this.#residents.map(r=>r.surface),
+      ...(this.#native?.occluders??[]),...this.#curveWires.map(r=>r.wire),...ordinary],true);
+    if(point)return point.pick?root(point.pick.entityId):claim;
+    const curve=this.pickExactCurveV2(view,read,ray,camera,ordinary,true,8*pixelWorld,{px:8,paneHeight},true);
+    if(curve)return curve.pick?root(curve.pick.entityId):claim;
+    const block=this.#native?.pickInstance(ray,camera,[...this.#residents.map(r=>r.surface),
+      ...this.#curveWires.map(r=>r.wire),...ordinary],5*pixelWorld,true);
+    if(block)return block.pick?root(block.pick.instanceId):claim;
+    const visibleHit=(h:THREE.Intersection)=>withinClip(camera,h.point)&&planes.every(p=>p.distanceToPoint(h.point)>=-1e-9);
+    const residents=this.#surfaceRowsOnRay(ray),hits=ray.intersectObjects(residents.map(r=>r.surface),false).filter(visibleHit),hit=hits[0];
+    if(!hit)return;
+    const epsilon=Math.max(1e-6,hit.distance*1e-7);
+    const blocker=ray.intersectObjects([...ordinary,...(this.#native?.occluders??[])].filter(objectVisible),false)
+      .find(h=>visibleHit(h)&&h.distance<=hit.distance+epsilon);
+    if(blocker)return blocker.distance<hit.distance-epsilon?undefined:claim;
+    const row=residents.find(r=>r.surface===hit.object);
+    if(row?.version!==2||hits.slice(1).some(h=>h.object!==hit.object&&h.distance<=hit.distance+epsilon))return claim;
+    return root(row.cache.bodyId);
+  }
+
   /** Hover feedback is presentation only. The click re-picks and authenticates
    * its own native topology ID; this marker is never an edit receipt. */
   setComponentHoverV2(binding?:KernelViewportV2Binding,pick?:KernelDisplayPickV2) {
@@ -529,7 +564,7 @@ export class KernelReadDisplay {
 
   pickExactCurveV2(view:KernelReadProjectionV2,readLease:ReadCurveLease,ray:THREE.Raycaster,
                   camera:THREE.Camera,ordinary:THREE.Object3D[],allow:boolean,radius:number,
-                  aperture?:ExactCurvePickAperture):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"];surfaceTie?:true})|undefined {
+                  aperture?:ExactCurvePickAperture,wholeRoot=false):(PickResult<ExactCurvePickV2>&{point?:ExactCurveHitV2["point"];surfaceTie?:true})|undefined {
     const validAperture=!!aperture&&Number.isFinite(aperture.px)&&aperture.px>0&&Number.isFinite(aperture.paneHeight)&&aperture.paneHeight>0;
     if(!(Number.isFinite(radius)&&radius>0)&&!validAperture)return;
     // Broad phase only. The exact screen-space hit/occlusion and receipt
@@ -550,11 +585,13 @@ export class KernelReadDisplay {
     }
     const candidates=wires.filter(objectVisible).map(wire=>this.#curveByWire.get(wire)!);
     if(!candidates.length)return;
-    const hits=collectExactCurveHits(candidates,ray,camera,radius,aperture);
+    const planes=wholeRoot?this.#wire.clippingPlanes??[]:[];
+    const worldVisible=(p:THREE.Vector3)=>planes.every(pl=>pl.distanceToPoint(p)>=-1e-9);
+    const hits=collectExactCurveHits(candidates,ray,camera,radius,aperture).filter(h=>worldVisible(h.point));
     if(!hits.length)return;
     const occluders=[...this.#residents.map(({surface})=>surface),...(this.#native?.occluders??[]),...ordinary].filter(objectVisible);
     const exactSurfaces=new Set<THREE.Object3D>(this.#residents.filter(row=>row.version===2).map(row=>row.surface));
-    const firstBlock=(probe:THREE.Raycaster)=>probe.intersectObjects(occluders,false).find(h=>withinClip(camera,h.point));
+    const firstBlock=(probe:THREE.Raycaster)=>probe.intersectObjects(occluders,false).find(h=>withinClip(camera,h.point)&&worldVisible(h.point));
     const prior=ray.params.Line.threshold;
     let cursorBlock:THREE.Intersection|undefined;
     try {
@@ -623,11 +660,11 @@ export class KernelReadDisplay {
       if(Math.abs(other.distance-best.distance)>eps)return false;
       return best.tangent.lengthSq()>0&&other.tangent.lengthSq()>0&&Math.abs(best.tangent.dot(other.tangent))>0.99;
     }))return claim;
-    if(!allow||this.#wire.clippingPlanes?.length||!this.#currentCurveView(view,readLease))return claim;
+    if(!allow||!wholeRoot&&this.#wire.clippingPlanes?.length||!this.#currentCurveView(view,readLease))return claim;
     const resident=best.resident;
     if(resident.locked||!view.curveCaches?.includes(resident.cache)||!this.#currentCurveView(view,readLease))return claim;
     const {x,y,z}=best.point;
-    return {claimed:true,pick:this.#curveReceipt(view,resident),point:Object.freeze({x,y,z}),
+    return {claimed:true,pick:this.#curveReceipt(view,resident,wholeRoot),point:Object.freeze({x,y,z}),
       ...(best.coplanarExactSurface?{surfaceTie:true as const}:{})};
   }
 
