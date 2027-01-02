@@ -303,20 +303,169 @@ fn polyline_offset_chart(
     Ok((plane,points,pick))
 }
 
+struct ThroughProjection {
+    along: f64,
+    remaining: f64,
+    start_error: f64,
+    end_error: f64,
+    side: f64,
+    side_error: f64,
+    exact_side: Option<bool>,
+    distance: f64,
+    error: f64,
+}
+
+fn picked_signed_width(start:P,end:P,pick:P,length:f64) -> Option<(f64,bool)> {
+    use crate::brep::v2::projection::Dyadic as D;
+    // Compute the determinant before normalizing the direction. In
+    // particular, a tiny exact side of a long diagonal is not uncertain
+    // merely because each of the two products has a large magnitude.
+    let difference = |a:f64,b:f64|D::from_f64(a).ok()?.sub(D::from_f64(b).ok()?).ok();
+    let x=difference(end[0],start[0])?;
+    let y=difference(end[1],start[1])?;
+    let qx=difference(pick[0],start[0])?;
+    let qy=difference(pick[1],start[1])?;
+    let det=x.mul(qy).ok()?.sub(y.mul(qx).ok()?).ok()?;
+    if det.significand==0 {return Some((0.,false));}
+    let bits=length.to_bits();
+    let biased=(bits>>52) as i32;
+    let length_exponent=if biased==0 {-1011-bits.leading_zeros() as i32} else {biased-1023};
+    let power=|e:i32|f64::from_bits(if e< -1022 {1 << (e+1074)} else {((e+1023) as u64)<<52});
+    let mut width=(det.significand as f64)/(length/power(length_exponent));
+    let mut exponent=det.exponent()-length_exponent;
+    // Exponent staging keeps an otherwise finite ratio from underflowing
+    // or overflowing merely while expressing the unnormalized determinant.
+    while exponent.abs()>512 {
+        let step=exponent.signum()*512;
+        width*=power(step);
+        exponent-=step;
+    }
+    Some((width*power(exponent),true))
+}
+
+fn through_projection(start: P, end: P, pick: P) -> Result<ThroughProjection> {
+    use crate::brep::v2::deterministic_curve_angles::radial_distance;
+    let [x,y] = delta(end,start);
+    let length = radial_distance(x,y);
+    if !(length > 0. && length.is_finite()) {
+        return Err(invalid("through-point offset needs a finite nonzero rail"));
+    }
+    let [qx,qy] = delta(pick,start);
+    let [ex,ey] = delta(end,pick);
+    let [ux,uy] = [x/length,y/length];
+    let along = ux.mul_add(qx,uy*qy);
+    let remaining = ux.mul_add(ex,uy*ey);
+    let uyqx = uy*qx;
+    let compensated = ux.mul_add(qy,-uyqx) + (-uy).mul_add(qx,uyqx);
+    let signed = picked_signed_width(start,end,pick,length);
+    let side = signed.map_or(compensated,|(width,_)|width);
+    if !along.is_finite() || !remaining.is_finite() || !side.is_finite() {
+        return Err(unsupported("through-point projection exceeds model precision"));
+    }
+    // Independent endpoint signs: subtracting a station from the entire
+    // span can erase a representable foot close to either endpoint.
+    let uncertainty = |a:f64,b:f64| (32.*f64::EPSILON)*a.abs()+(32.*f64::EPSILON)*b.abs();
+    let start_error = uncertainty(ux*qx,uy*qy);
+    let end_error = uncertainty(ux*ex,uy*ey);
+    let outside = 0.0_f64.max(-along).max(-remaining);
+    let distance = radial_distance(outside,side);
+    let station_error = if outside==0. { 0. } else if along<remaining {start_error} else {end_error};
+    // Arithmetic uncertainty for nearest-distance comparison, not a model
+    // tolerance or a station cutoff measured against the whole rail length.
+    let side_error = if signed.is_some() {uncertainty(side,0.)} else {uncertainty(ux*qy,uyqx)};
+    let error = station_error + side_error + uncertainty(distance,0.);
+    if !distance.is_finite() {
+        return Err(unsupported("through-point distance exceeds model precision"));
+    }
+    Ok(ThroughProjection {along,remaining,start_error,end_error,side,side_error,exact_side:signed.map(|(_,nonzero)|nonzero),distance,error})
+}
+
+fn polyline_through_offset(
+    plane: RigidPlacement, points: &[P], pick: P, corner: OffsetCorner2D, closed: bool,
+) -> Result<Curve3D> {
+    let projections = points.windows(2).map(|p|through_projection(p[0],p[1],pick))
+        .collect::<Result<Vec<_>>>()?;
+    let (index,near) = projections.iter().enumerate()
+        .min_by(|(_,a),(_,b)|a.distance.total_cmp(&b.distance))
+        .ok_or_else(||invalid("missing through-point support"))?;
+    if projections.iter().enumerate().any(|(i,p)|i!=index && p.distance-near.distance<=p.error+near.error) ||
+        near.along<=near.start_error || near.remaining<=near.end_error
+    {
+        return Err(invalid("nearest through-point support is tied or a source corner"));
+    }
+    if near.exact_side==Some(false) {return Err(invalid("side pick lies on source"));}
+    if near.side.abs()<=near.side_error {
+        return Err(unsupported("through-point side is numerically unresolved"));
+    }
+    let parts = offset_polyline_parts_at(points,near.side,corner,closed)?;
+    // Both native polyline builders emit exactly one line per source rail in
+    // traversal order, with optional analytic arcs between them. Certify the
+    // retained part of the chosen rail, not any convenient adjacent result.
+    let Some((part_index,_)) = parts.iter().enumerate()
+        .filter(|(_,c)|matches!(c,Curve2D::Line {..})).nth(index)
+    else { return Err(invalid("missing through-point offset rail")); };
+    // Match boundary's native segment layout: each rail contributes one
+    // clamped span, an analytic arc contributes one span per quadrant.
+    // Certify the emitted controls, including any assembled seam weld.
+    let span:usize=parts[..part_index].iter().map(|c|match *c {
+        Curve2D::Arc {min,max,..}=>((max-min).abs()/std::f64::consts::FRAC_PI_2).ceil() as usize,
+        _=>1,
+    }).sum();
+    let boundary=super::curve_regions::boundary(plane,parts,closed)?;
+    let Curve3D::NurbsCurve {curve}=&boundary else {
+        return Err(invalid("missing native through-point boundary"));
+    };
+    let start=span*curve.degree;
+    let actual=curve.control_points.get(start..=start+curve.degree)
+        .ok_or_else(||invalid("missing retained through-point span"))?;
+    let local = |i:usize| -> Result<Vec3> {
+        plane.local_point(actual[i].pos).map_err(|error|BrepV2Error::from(error).into())
+    };
+    let a=local(0)?;
+    let b=local(curve.degree)?;
+    let proof=through_projection([a.x,a.y],[b.x,b.y],pick)?;
+    if proof.along<0. || proof.remaining<0. {
+        return Err(invalid("through point removed by certified corner trim"));
+    }
+    let t=proof.along/(proof.along+proof.remaining);
+    let residual=if curve.degree==1 {
+        // Verify perpendicular residual directly on the stored line. A
+        // rounded world-coordinate interpolation can invent a micrometre
+        // miss even when the represented endpoints contain the exact pick.
+        (proof.side.abs()+proof.side_error).hypot((b.z-a.z).mul_add(t,a.z))
+    } else {
+        let mid=local(1)?;
+        let on=a.lerp(mid,t).lerp(mid.lerp(b,t),t);
+        distance(on,Vec3::new(pick[0],pick[1],0.))?
+    };
+    if residual>GEOMETRY_TOLERANCE {
+        return Err(unsupported("retained through-point span exceeds model precision"));
+    }
+    Ok(boundary)
+}
+
 fn picked_polyline_offset(
     curve: &NurbsCurve, frame: KernelLocalPlaneV2, pick: P, offset: Option<f64>, corner: OffsetCorner2D,
 ) -> Result<Curve3D> {
     let build = |mode| {
         let (plane,points,pick)=polyline_offset_chart(curve,frame,pick,mode)?;
         let rails=polyline_rails(&points);
-        let side=signed_side(&rails,pick)?;
         if let Some(offset)=offset {
-            return offset_polyline_at(plane,&points,offset*side,corner,curve.closed);
+            return offset_polyline_at(plane,&points,offset*signed_side(&rails,pick)?,corner,curve.closed);
         }
-        // Reuse the ThroughPoint certificate in the native source chart:
-        // select the finite rail and prove the result contains the point.
-        let parts=offset_chain_through_point_2d(&rails,curve.closed,pick,corner)?;
-        super::curve_regions::boundary(plane,parts,curve.closed)
+        // Replay previously accepted exact geometry unchanged. A dyadic
+        // representability failure is not a geometric obstruction.
+        match offset_chain_through_point_2d(&rails,curve.closed,pick,corner) {
+            Ok(parts)=>{
+                // The exact geometry helper allows zero distance. A picked
+                // offset still needs a nonzero side, including on source planes
+                // parallel to (but displaced from) the construction plane.
+                signed_side(&rails,pick)?;
+                super::curve_regions::boundary(plane,parts,curve.closed)
+            },
+            Err(BrepV2Error::UnsupportedGeometry {..})=>polyline_through_offset(plane,&points,pick,corner,curve.closed),
+            Err(error)=>Err(error.into()),
+        }
     };
     if offset.is_some() && corner == OffsetCorner2D::Round {
         if let Ok(legacy) = build(PolylineOffsetPlane::LegacyConstruction) {
@@ -333,7 +482,11 @@ fn polyline_rails(points: &[P]) -> Vec<Curve2D> {
 fn offset_polyline_at(
     plane: RigidPlacement, points: &[P], d: f64, corner: OffsetCorner2D, closed: bool,
 ) -> Result<Curve3D> {
-    let parts = if closed && corner == OffsetCorner2D::Round {
+    super::curve_regions::boundary(plane,offset_polyline_parts_at(points,d,corner,closed)?,closed)
+}
+
+fn offset_polyline_parts_at(points: &[P], d: f64, corner: OffsetCorner2D, closed: bool) -> Result<Vec<Curve2D>> {
+    if closed && corner == OffsetCorner2D::Round {
         use round_closed_offset::ClosedRoundError::*;
         round_closed_offset::closed_round_parts(points,d,GEOMETRY_TOLERANCE)
             .map_err(|e| match e {
@@ -341,11 +494,10 @@ fn offset_polyline_at(
                 ConsumedRail=>invalid("offset consumes a source rail"),
                 IntersectingRails=>unsupported("nonadjacent offset spans intersect or touch"),
                 Unrepresentable=>unsupported("closed offset is not representable at model precision"),
-            })?
+            })
     } else {
-        offset_polyline_parts(points,d,corner,closed)?
-    };
-    super::curve_regions::boundary(plane,parts,closed)
+        offset_polyline_parts(points,d,corner,closed)
+    }
 }
 
 fn open_offset_parts(points:&[P],d:f64,corner:OffsetCorner2D)->Result<Vec<Curve2D>> {
