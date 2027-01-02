@@ -1,4 +1,4 @@
-import { GH_REPEAT_DATA_GUID, GH_SHORTEST_LIST_GUID, inspectStockListArchive, stockListPin, type StockListArchive } from "./ghStockListArchive";
+import { GH_DIVIDE_CURVE_GUID, GH_REPEAT_DATA_GUID, GH_SHORTEST_LIST_GUID, GH_STOCK_VECTOR_GUID, inspectStockListArchive, stockListPin, stockVectorSourceReceipt, type StockListArchive } from "./ghStockListArchive";
 import { GH_STOCK_BOOLEAN_GUID, STOCK_BOOLEAN_RELAY, inspectStockBoolean, readBooleanToggleArchive, stockBooleanWireState } from "./ghStockBooleanArchive";
 import { GH_DISPATCH_GUID, inspectStockDispatch, stockDispatchPin, stockDispatchMask, stockDispatchPlainPort, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
 import { GH_CONSTRUCT_PLANE_GUID, inspectStockConstructPlane, constructPlanePin, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
@@ -70,7 +70,6 @@ const GH_TRIG_OUTPUT = new Map<string, "sin" | "cos">([
 const GH_RANGE_GUID = "9445ca40-cc73-4861-a455-146308676855";
 const GH_SERIES_GUID = "e64c5fb1-845c-4ab1-8911-5f338516ba67";
 const GH_REVERSE_LIST_GUID = "6ec97ea8-c559-47a2-8d0f-ce80c794d1f4";
-const GH_DIVIDE_CURVE_GUID = "2162e72e-72fc-4bf8-9459-d4d82fa8aa14";
 const GH_WEAVE_GUID = "50faccbd-9c92-4175-a5fa-d65e36013db6";
 const GH_MOVE_GUID = "e9eb1dcf-92f6-4d4d-84ae-96222d60f56b";
 const GH_SURFACE_PARAM_GUID = "deaf8653-5528-4286-807c-3de8b8dad781";
@@ -1278,6 +1277,8 @@ function chooseKind(
 ): { kind: string; mapped: boolean; reason?: string } {
   const component = obj.componentGuid.toLowerCase();
   if (component === GH_STOCK_BOOLEAN_GUID) return {kind:GH_UNMAPPED_KIND,mapped:false};
+  if (component === GH_STOCK_VECTOR_GUID) return { kind: GH_UNMAPPED_KIND, mapped: false,
+    reason: "The original Vector tree and wires are preserved; Grasshopper's Vector conversions are not evaluated natively" };
   if (GH_UNIT_VECTOR_AXES.has(component)) return { kind: "math.make_vec3", mapped: true };
   if (GH_TRIG_OUTPUT.has(component)) {
     const value = findParamByNames(obj, ["Value", "x"]);
@@ -3718,9 +3719,11 @@ function buildGraphFromRoot(
     const dispatch = component === GH_DISPATCH_GUID ? inspectStockDispatch(obj.element) : undefined;
     const constructPlane = component === GH_CONSTRUCT_PLANE_GUID ? inspectStockConstructPlane(obj.element) : undefined;
     const area = component === GH_AREA_GUID ? inspectStockArea(obj.element) : undefined;
-    const stockList = component === GH_SHORTEST_LIST_GUID || component === GH_REPEAT_DATA_GUID
-      ? inspectStockListArchive(obj.element) : undefined;
-    const refusal = stockList ? "The authored list component is preserved without native evaluation"
+    const stockList = component === GH_SHORTEST_LIST_GUID || component === GH_REPEAT_DATA_GUID ||
+      component === GH_STOCK_VECTOR_GUID || component === GH_DIVIDE_CURVE_GUID ? inspectStockListArchive(obj.element) : undefined;
+    const stockVector = stockList?.flavor === "vector";
+    const refusal = stockList && !stockVector && stockList.flavor !== "divide"
+      ? "The authored list component is preserved without native evaluation"
       : opaqueCnr ? "Circle CNR preserves its authored Center, Normal and Radius without substituting an XY circle"
       : component === GH_DISPATCH_GUID ? "Dispatch preserves the authored list, Boolean pattern and both outputs"
       : component === GH_CONSTRUCT_PLANE_GUID ? "Construct Plane retains the authored Point and both axes without substituting a normal-only plane"
@@ -3770,11 +3773,11 @@ function buildGraphFromRoot(
 
     const spec = mapped ? specByKind.get(kind) : undefined;
     const domainKind = kind === "math.construct_domain" || kind === "math.deconstruct_domain" || kind === "list.domain_range";
-    const opaquePersistence = !mapped && !expressionObject &&
+    const opaquePersistence = !mapped && !expressionObject && !stockVector &&
       component !== GH_NUMBER_PARAM_GUID && component !== GH_PANEL_GUID ? ghOpaqueParameterData(obj.element) : undefined;
     const params: Record<string, PinValue> = mapped
       ? pointValue ? stockPointParams(pointValue) : unitAxis || domainKind ? {} : buildMappedParams(obj, kind, spec)
-      : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
+      : stockVector ? {} : buildUnmappedParams(obj, !!opaquePersistence || component === GH_TEXT_PARAM_GUID);
     if (component === GH_STOCK_BOOLEAN_GUID) {
       const archive = inspectStockBoolean(obj.element);
       if (archive) {
@@ -3791,7 +3794,7 @@ function buildGraphFromRoot(
       params.gh_stock_boolean_toggle_original = raw;
     }
     if (stockList) {
-      stockLists.set(nodeId, stockList);
+      if (!mapped) stockLists.set(nodeId, stockList);
       params.gh_stock_list_original = sv(JSON.stringify(obj.element));
     }
     if (circleCnr) circleCnrs.set(nodeId, circleCnr);
@@ -4318,6 +4321,7 @@ function buildGraphFromRoot(
     if(sourceExpression && kind!==SCALAR_EXPRESSION)
       return stockExpressionPin(sourceExpression.flavor,sourceParam?ghIndexedParam(sourceParam)??lists?.outputs.indexOf(sourceParam)??0:sourceIndex??0,"out");
     const sourceList = stockLists.get(sourceNodeId);
+    if (sourceList?.flavor === "vector") return (sourceIndex ?? 0) === 0 ? "vec" : undefined;
     if (sourceList) {
       const ordinal = sourceParam ? lists?.outputs.indexOf(sourceParam) ?? -1 : sourceIndex ?? 0;
       return ordinal < 0 ? undefined : stockListPin(sourceList, "out", sourceParam ? ghIndexedParam(sourceParam) ?? ordinal : ordinal);
@@ -4423,6 +4427,7 @@ function buildGraphFromRoot(
       return slot==="formula"?"expression":slot;
     }
     const targetList = stockLists.get(targetNodeId);
+    if (targetList?.flavor === "vector") return (targetIndex ?? 0) === 0 ? "vec" : undefined;
     if (targetList) {
       const ordinal = targetParam ? lists?.inputs.indexOf(targetParam) ?? -1 : targetIndex ?? 0;
       return ordinal < 0 ? undefined : stockListPin(targetList, "in", targetParam ? ghIndexedParam(targetParam) ?? ordinal : ordinal);
@@ -4550,6 +4555,7 @@ function buildGraphFromRoot(
   const radianTrigWires = new Map<string, Wire[]>();
   const stepsAdapters = new Map<string, { wire: Wire; expression: string; sourceGuid: string; portGuid: string }>();
   const panelOutCounts = new Map<string,number>();
+  const vectorInputs = new Map<string, { resolved: Set<string>; wires: Wire[] }>();
   for (const candidate of candidates) {
     // Resolve source (param GUID wins, then object GUID).
     let sourceNodeId: string | undefined;
@@ -4729,6 +4735,12 @@ function buildGraphFromRoot(
       to_pin: toPin,
     };
     wires.push(wire);
+    if (targetComponent === GH_STOCK_VECTOR_GUID) {
+      const state = vectorInputs.get(targetNodeId) ?? { resolved: new Set<string>(), wires: [] };
+      state.resolved.add(cleanGuid(candidate.relayGuid ?? sourceKey).toLowerCase());
+      state.wires.push(wire);
+      vectorInputs.set(targetNodeId, state);
+    }
     if (targetComponent === GH_RANGE_GUID && targetObj && targetParam && !candidate.relayGuid &&
         ((toSpec?.kind === "list.domain_range" && toPin === "steps") ||
          (toSpec?.kind === "list.range" && toPin === "count")) &&
@@ -4978,6 +4990,12 @@ function buildGraphFromRoot(
   }
   for (const id of stockBooleans.keys()) if (kindByNodeId.get(id) !== STOCK_BOOLEAN_RELAY)
     warnings.push(`Preserved Grasshopper Boolean parameter '${id}': its original data or source do not resolve to one Boolean.`);
+
+  for (const [id, archive] of stockLists) if (archive.flavor === "vector") {
+    const state = vectorInputs.get(id);
+    const receipt = stockVectorSourceReceipt(archive, state?.resolved ?? new Set(), state?.wires ?? []);
+    if (receipt) nodeById.get(id)!.params.gh_stock_vector_unresolved = sv(receipt);
+  }
 
   const pointWires = new Map<string, Wire[]>();
   for (const w of wires) if (w.to_pin === "vec" && stockPointRelays.has(w.to_node)) {

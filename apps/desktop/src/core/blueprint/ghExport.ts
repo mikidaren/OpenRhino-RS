@@ -1,4 +1,4 @@
-import { readStockListArchive, stockListArchiveXml, stockListPortGuid } from "./ghStockListArchive";
+import { readStockListArchive, stockListArchiveXml, stockListInstanceGuid, stockListPortGuid, stockVectorSources } from "./ghStockListArchive";
 import { readBooleanToggleArchive, readStockBooleanArchive, STOCK_BOOLEAN_RELAY, stockBooleanArchiveXml, stockBooleanWireState } from "./ghStockBooleanArchive";
 import { readStockDispatchArchive, stockDispatchArchiveXml, stockDispatchEditedMask, stockDispatchMask, stockDispatchStoredPoints, stockDispatchWireState } from "./ghStockDispatchArchive";
 import { readStockConstructPlaneArchive, stockConstructPlaneXml, constructPlaneWireState } from "./ghStockConstructPlaneArchive";
@@ -1066,8 +1066,9 @@ export function exportBlueprintToGhx(
   const deconstructGuid = (id:string, pin:string, direction:"in"|"out") =>
     deterministicGuid(`stock-deconstruct-point:${id}:${direction}:${pin}`);
   const stockLists = new Map(graph.nodes.flatMap(node => {
-    const archive = node.kind === "gh.unmapped" && readStockListArchive(node.params.gh_stock_list_original);
-    return archive ? [[node.id, archive] as const] : [];
+    const archive = readStockListArchive(node.params.gh_stock_list_original);
+    return archive && (node.kind === "gh.unmapped" || node.kind === "list.curve_divide" && archive.flavor === "divide")
+      ? [[node.id, archive] as const] : [];
   }));
   const listInputs = new Map<string, Map<string, Wire[]>>();
   const listSourceSockets = new Set<string>();
@@ -1193,10 +1194,14 @@ export function exportBlueprintToGhx(
   const nodeChunks = graph.nodes.map((node, index) => {
     const list = stockLists.get(node.id);
     if (list) {
-      const instance = list.instance === node.id.toLowerCase() ? list.instance : deterministicGuid(`node:${node.id}`);
+      const instance = stockListInstanceGuid(list, node.id, deterministicGuid);
       return stockListArchiveXml(list, index, instance, node.position,
         (direction, pin) => stockListPortGuid(list, node.id, direction, pin, deterministicGuid),
-        pin => (listInputs.get(node.id)?.get(pin) ?? []).map(sourceGuid));
+        pin => {
+          const inputs = listInputs.get(node.id)?.get(pin) ?? [];
+          const sources = inputs.map(sourceGuid);
+          return list.flavor === "vector" ? stockVectorSources(sources, inputs, node.params.gh_stock_vector_unresolved) : sources;
+        }, list.flavor === "divide" && node.kind === "list.curve_divide" ? node.params : undefined);
     }
     const cnr = circleCnrs.get(node.id);
     if (cnr) {
