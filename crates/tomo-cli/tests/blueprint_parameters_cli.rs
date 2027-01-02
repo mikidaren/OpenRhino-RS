@@ -615,3 +615,40 @@ fn explicit_native_pin_ambiguity_and_non_geometry_are_atomic_errors() {
     );
     assert!(!scratch.0.join("duplicate.json").exists());
 }
+
+#[test]
+fn formula_bake_without_overrides_and_storage_override_preserves_authored_project(){
+    let mut g=graph();
+    g["nodes"][0]["params"]["value"]=pin("Float",json!(4.));
+    g["nodes"][1]["params"]["depth"]=pin("Float",json!(2.));
+    g["nodes"].as_array_mut().unwrap().push(node("thickness","input.float_literal",json!({"value":pin("Float",json!(200.))})));
+    let mut t=surface_parameter("pt","thickness","thickness","value","Output","Float","number");
+    t["storageUnit"]=json!("mm");t["displayUnit"]=json!("m");
+    g["parameterSurface"]["parameters"].as_array_mut().unwrap().push(t);
+    g["parameterSurface"]["parameters"][1]["storageUnit"]=json!("m");
+    g["parameterSurface"]["parameters"][1]["formula"]=json!("2.8m + thickness");
+    let scratch=Scratch::new(&g);let original=scratch.read("source.json");
+    let d=success(scratch.run(&["blueprint","describe","source.json"]));
+    assert_eq!(d["parameters"][1]["current"],pin("Float",json!(3.)));
+    for (name,args,want) in [("default",vec![],24.),("override",vec!["--set","pt=400"],25.6)]{
+        let checkpoint=format!("{name}.json");let project=format!("{name}.tomo3d");
+        let mut cmd=vec!["kernel","bake-blueprint","source.json","--checkpoint-out",&checkpoint,"--project-out",&project];
+        cmd.extend(args);
+        success(scratch.run(&cmd));
+        let (volume,_)=native_volume(&scratch.0.join(&checkpoint));
+        assert!((volume-want).abs()<1e-8);
+        let editor=project_inner(&scratch.read(&project))["projectMetadata"]["blueprint"].clone();
+        assert_eq!(editor["parameterSurface"],g["parameterSurface"]);
+        assert!((editor["nodes"][1]["params"]["height"]["value"].as_f64().unwrap()-want/8.).abs()<1e-9);
+    }
+    failure(scratch.run(&["kernel","bake-blueprint","source.json","--set","ph=8","--checkpoint-out","bad.json","--project-out","bad.tomo3d"]),"derived_parameter");
+    assert!(!scratch.0.join("bad.json").exists()&&!scratch.0.join("bad.tomo3d").exists());
+    assert_eq!(scratch.read("source.json"),original);
+    g["nodes"][3]["params"]["value"]=pin("Float",json!(0.));
+    g["parameterSurface"]["parameters"][1]["formula"]=json!("1m / (thickness / 1mm)");
+    let zero=Scratch::new(&g);
+    failure(zero.run(&["kernel","bake-blueprint","source.json","--checkpoint-out","bad.json"]),"division by zero");
+    assert!(!zero.0.join("bad.json").exists());
+    success(zero.run(&["kernel","bake-blueprint","source.json","--set","pt=0.5","--checkpoint-out","fixed.json"]));
+    assert!((native_volume(&zero.0.join("fixed.json")).0-16.).abs()<1e-8);
+}

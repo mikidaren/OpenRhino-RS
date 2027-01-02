@@ -1,8 +1,9 @@
 import {describe,expect,it} from "vitest";
 import type {BlueprintGraph,BlueprintPublicParameter,NodeInstance,Wire} from "../../types/blueprint";
 import {buildCatalog,fv,iv,bv,sv} from "./catalog";
-import {describeParameterSurface,displayNumber,storageNumber,sliderDomain,withPublicParameters,reconcilePublicParameters,editableParameterPins,readParameterSurface} from "./parameterSurface";
+import {describeParameterSurface,displayNumber,storageNumber,sliderDomain,withPublicParameters,reconcilePublicParameters,editableParameterPins,readParameterSurface,applyClonedParameterFormulas,snapshotFormulaValues} from "./parameterSurface";
 import {duplicateBlueprintCluster,packBlueprintCluster,unpackBlueprintCluster} from "./blueprintClusters";
+import {duplicateBlueprintEditorSelection} from "./duplicateBlueprintSelection";
 import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../projectIO";
 import {serializeStandaloneBlueprint} from "./standaloneBlueprintFile";
 const catalog=buildCatalog();
@@ -61,6 +62,59 @@ describe("public Blueprint parameter surface",()=>{
     const g=withPublicParameters(graph([node("n","input.float_literal",{value:fv(4)}),node("box","solid.box",{width:fv(2)})]),[p("source","n"),p("width","box","width","Float",{target:{nodeId:"box",paramKey:"width",pinDirection:"Input"}})]);
     const connected=reconcilePublicParameters(g,{...g,wires:[{id:"w",from_node:"n",from_pin:"value",to_node:"box",to_pin:"width"}]},catalog);expect(read(connected).map(p=>p.id)).toEqual(["source"]);
     const deleted=reconcilePublicParameters(connected,{...connected,nodes:[],wires:[]},catalog);expect(read(deleted)).toEqual([]);expect(read(g)).toHaveLength(2);
+  });
+  it("preserves authored formulas and rejects nonnumeric formula metadata without evaluating in JS",()=>{
+    const base=graph([node("n","input.float_literal",{value:fv(3)}),node("flag","input.bool_toggle")]);
+    const row=p("height","n","value","Float",{storageUnit:"m",formula:"2.8m + thickness"});
+    const g=withPublicParameters(base,[row]);
+    expect(read(g)[0].formula).toBe(row.formula);
+    // This UI snapshot is not the formula evaluator; Rust will materialize it.
+    expect(read(g)[0].current).toEqual(fv(3));
+    for(const payload of [serializeStandaloneBlueprint(g,[]),serializeTomo3DProjectStrict({blueprint:g})]){
+      const opened=deserializeTomo3DProject(payload);expect(opened.ok).toBe(true);
+      if(opened.ok)expect(opened.project.blueprint.parameterSurface).toEqual(g.parameterSurface);
+    }
+    expect(readParameterSurface(withPublicParameters(base,[p("bad","flag","value","Bool",{formula:"1"})]).parameterSurface).ok).toBe(false);
+    expect(readParameterSurface(withPublicParameters(base,[{...row,formula:" "}]).parameterSurface).ok).toBe(false);
+  });
+  it("formula cluster copies require a complete parser-backed rewrite receipt before publication",()=>{
+    const base=graph([node("a","input.float_literal",{value:fv(200)}),node("b","input.float_literal",{value:fv(3)}),node("external","input.float_literal",{value:fv(2)})]);
+    let g=packBlueprintCluster(base,["a","b"],catalog,"mod","Module");
+    const thickness=p("thickness","a","value","Float",{scope:"cluster",clusterId:"mod",storageUnit:"mm"});
+    const height=p("height","b","value","Float",{scope:"cluster",clusterId:"mod",storageUnit:"m",formula:"2.8m + thickness + external"});
+    g=withPublicParameters(g,[thickness,height,p("external","external")]);
+    let k=0;const allocate=(kind:string)=>kind+"_copy_"+ ++k;
+    expect(()=>duplicateBlueprintCluster(g,"mod",allocate)).toThrow("native reference remapper");
+    const copies=new Map<string,string>();const draft=duplicateBlueprintCluster(g,"mod",allocate,{formulaDraftCopies:copies})!;
+    expect(copies.size).toBe(2);
+    expect(()=>applyClonedParameterFormulas(draft.graph,copies,{})).toThrow("Incomplete");
+    const h=copies.get(height.id)!,t=copies.get(thickness.id)!;
+    const reply={[h]:"2.8m + ${"+t+"} + external"};
+    const final=applyClonedParameterFormulas(draft.graph,copies,reply);
+    expect(read(final).find(p=>p.id===h)?.formula).toBe(reply[h]);
+    expect(read(final).find(p=>p.id===height.id)?.formula).toBe(height.formula);
+    expect(g.nodes).toHaveLength(3);
+    const resolved=read(final).map(p=>p.id===h?{...p,current:{kind:"Float" as const,value:3.2}}:p);
+    const snap=snapshotFormulaValues(final,resolved),target=read(final).find(p=>p.id===h)!.target;
+    expect(snap.nodes.find(n=>n.id===target.nodeId)?.params[target.paramKey]).toEqual(fv(3.2));
+    expect(final.nodes.find(n=>n.id===target.nodeId)?.params[target.paramKey]).toEqual(fv(3));
+  });
+  it("remaps a mixed cluster and ordinary selection as one parameter/wire draft",()=>{
+    const nodes=[node("a","input.float_literal",{value:fv(200)}),node("b","input.float_literal",{value:fv(3)}),node("outside","input.float_literal",{value:fv(0.5)}),node("leave","input.float_literal",{value:fv(1)}),node("consumer","math.add",{b:fv(0)})];
+    const wire:Wire={id:"cross",from_node:"b",from_pin:"value",to_node:"consumer",to_pin:"a"};
+    let g=packBlueprintCluster(graph(nodes,[wire]),["a","b"],catalog,"module","Module");
+    g=withPublicParameters(g,[p("thickness","a","value","Float",{scope:"cluster",clusterId:"module"}),p("height","b","value","Float",{scope:"cluster",clusterId:"module",formula:"thickness + outside + leave"}),p("outside","outside"),p("leave","leave")]);
+    let serial=0;const uid=(kind:string)=>kind+"_mixed_"+ ++serial;
+    const copies=new Map<string,string>(),draft=duplicateBlueprintEditorSelection(g,["module","outside","consumer"],null,uid,copies);
+    expect([...copies.keys()]).toEqual(["thickness","height","outside"]);expect(draft.graph.wires).toHaveLength(2);
+    const h=copies.get("height")!,a=copies.get("thickness")!,b=copies.get("outside")!;
+    const remapped="${"+a+"} + ${"+b+"} + leave";
+    const result=applyClonedParameterFormulas(draft.graph,copies,{[h]:remapped});
+    const rows=read(result);expect(rows.find(r=>r.id===h)?.formula).toBe(remapped);
+    expect(rows.find(r=>r.id==="height")?.formula).toBe("thickness + outside + leave");
+    const cloneNode=rows.find(r=>r.id===h)!.target.nodeId;
+    expect(result.wires[1].from_node).toBe(cloneNode);
+    expect(result.wires[1].to_node).toBe(draft.copiedIds[draft.copiedIds.length-1]);
   });
   it("round-trips valid and future/invalid metadata without altering old graphs",()=>{
     const base=graph([node("x","input.float_literal",{value:fv(12)})]);

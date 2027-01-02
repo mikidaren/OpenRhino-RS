@@ -20,13 +20,19 @@ export function isScalar(value:unknown,kind:BlueprintPublicParameter["pinType"])
 const scalarEqual=(a:BlueprintParameterScalar,b:BlueprintParameterScalar)=>a.kind===b.kind&&a.value===b.value;
 const optional=(r:Record<string,unknown>)=>Object.fromEntries(Object.entries(r).filter(([,v])=>v!==null));
 
+/** Detect the opt-in feature even if its definition is currently malformed.
+ * Native Rust validates/evaluates formulas; JS must not cache stale geometry. */
+export function hasAuthoredParameterFormulas(raw:unknown):boolean {
+  return record(raw)&&Array.isArray(raw.parameters)&&raw.parameters.some(p=>record(p)&&p.formula!==undefined&&p.formula!==null);
+}
+
 /** Only this public UI validates its own optional metadata. Ordinary geometry remains usable. */
 export function readParameterSurface(raw:unknown):{ok:true;surface:BlueprintParameterSurface}|{ok:false;error:string} {
   const fail=(error:string)=>({ok:false as const,error});
   if(!record(raw)||raw.schema!==PARAMETER_SURFACE_SCHEMA||!allowed(raw,["schema","parameters"])||!Array.isArray(raw.parameters))return fail("Invalid or unsupported parameter surface schema.");
   const parameters:BlueprintPublicParameter[]=[],aliases=new Set<string>(),targets=new Set<string>();
   for(const row of raw.parameters){
-    if(!record(row)||!allowed(row,["id","key","label","group","order","scope","clusterId","target","pinType","control","storageUnit","displayUnit","min","max","step","defaultValue","options"]))return fail("Invalid public parameter record.");
+    if(!record(row)||!allowed(row,["id","key","label","group","order","scope","clusterId","target","pinType","control","storageUnit","displayUnit","min","max","step","defaultValue","options","formula"]))return fail("Invalid public parameter record.");
     const p=optional(row) as BlueprintPublicParameter;
     const problem=(message:string)=>fail(`${p.key??"Parameter"}: ${message}`);
     if(!text(p.id)||p.id.trim()!==p.id||!text(p.key)||p.key.trim()!==p.key||!text(p.label)||p.group!==undefined&&typeof p.group!=="string"||p.order!==undefined&&!Number.isSafeInteger(p.order))return problem("invalid identity, label or order.");
@@ -36,6 +42,7 @@ export function readParameterSurface(raw:unknown):{ok:true;surface:BlueprintPara
     if(p.scope!=="global"&&p.scope!=="cluster"||p.scope==="global"&&p.clusterId!==undefined||p.scope==="cluster"&&!text(p.clusterId))return problem("invalid scope.");
     if(!scalarTypes.includes(p.pinType))return problem("unsupported scalar type.");
     const isNumber=p.pinType==="Float"||p.pinType==="Int";
+    if(p.formula!==undefined&&(!text(p.formula)||!isNumber||!["number","slider"].includes(p.control)))return problem("formula requires a nonempty numeric number/slider expression.");
     if(!(p.control==="enum"||isNumber&&["number","slider"].includes(p.control)||p.control==="toggle"&&p.pinType==="Bool"||p.control==="text"&&p.pinType==="String"))return problem("incompatible control.");
     const storage=p.storageUnit??"unitless",display=p.displayUnit??storage;
     if(!unit(storage)||!unit(display)||units[storage][0]!==units[display][0]||!isNumber&&storage!=="unitless")return problem("incompatible units.");
@@ -105,16 +112,37 @@ export function reconcilePublicParameters(before:BlueprintGraph,after:BlueprintG
   });
   return changed?withPublicParameters(after,rows):after;
 }
-export function cloneClusterPublicParameters(graph:BlueprintGraph,copies:ReadonlyMap<string,string>,oldCluster:string,newCluster:string,allocate:()=>string):BlueprintGraph {
+export function cloneClusterPublicParameters(graph:BlueprintGraph,copies:ReadonlyMap<string,string>,oldCluster:string|null,newCluster:string|null,allocate:()=>string,formulaDraftCopies?:Map<string,string>):BlueprintGraph {
   const read=readParameterSurface(graph.parameterSurface);if(!read.ok)return graph;
   const occupied=new Set(read.surface.parameters.flatMap(p=>[p.id,p.key]));
   const newRows=read.surface.parameters.flatMap(p=>{
     const nodeId=copies.get(p.target.nodeId);if(!nodeId)return [];
+    if(p.formula&&!formulaDraftCopies)throw Error("Formula copy requires the native reference remapper.");
     let id=allocate();if(occupied.has(id)||!id)throw Error("Duplicate generated parameter ID.");occupied.add(id);
+    formulaDraftCopies?.set(p.id,id);
     let key=p.key+"_copy";for(let i=2;occupied.has(key);i++)key=p.key+"_copy_"+i;occupied.add(key);
-    return [{...structuredClone(p),id,key,target:{...p.target,nodeId},...(p.clusterId===oldCluster?{clusterId:newCluster}:{})}];
+    const row={...structuredClone(p),id,key,target:{...p.target,nodeId}};
+    if(p.scope==="cluster"){const owner=oldCluster!==null&&p.clusterId===oldCluster?newCluster:graph.clusters?.find(c=>c.nodeIds.includes(nodeId))?.id;if(owner)row.clusterId=owner;else{delete row.clusterId;row.scope="global";}}
+    return [row];
   });
   return newRows.length?withPublicParameters(graph,[...read.surface.parameters,...newRows]):graph;
+}
+/** A formula-bearing clone is only a draft until the response covers every
+ * copied formula row exactly. Never silently retain a source-cluster reference. */
+export function applyClonedParameterFormulas(graph:BlueprintGraph,copies:ReadonlyMap<string,string>,formulas:Record<string,string>):BlueprintGraph {
+  const read=readParameterSurface(graph.parameterSurface);if(!read.ok)throw Error(read.error);
+  const targets=new Set(copies.values());
+  const expected=read.surface.parameters.filter(p=>targets.has(p.id)&&p.formula).map(p=>p.id);
+  if(expected.length!==Object.keys(formulas).length||expected.some(id=>!Object.prototype.hasOwnProperty.call(formulas,id)||typeof formulas[id]!=="string"||!formulas[id].trim()))throw Error("Incomplete native formula copy reply.");
+  return withPublicParameters(graph,read.surface.parameters.map(p=>targets.has(p.id)&&p.formula?{...p,formula:formulas[p.id]}:p));
+}
+/** Materialize native derived values in the same authored metadata edit.
+ * Native preview/Bake still recompute; this snapshot supports clearing a
+ * formula without reverting to an old raw value. */
+export function snapshotFormulaValues(graph:BlueprintGraph,descriptors:readonly ParameterDescriptor[]):BlueprintGraph {
+  const values=new Map<string,Map<string,BlueprintParameterScalar>>();
+  for(const p of descriptors)if(p.formula){let slots=values.get(p.target.nodeId);if(!slots){slots=new Map();values.set(p.target.nodeId,slots);}slots.set(p.target.paramKey,p.current);}
+  return values.size?{...graph,nodes:graph.nodes.map(n=>values.has(n.id)?{...n,params:{...n.params,...Object.fromEntries(values.get(n.id)!)}}:n)}:graph;
 }
 export function displayNumber(value:number,p:BlueprintPublicParameter):number {const s=p.storageUnit??"unitless",d=p.displayUnit??s;return s===d?value:value*units[s][1]/units[d][1];}
 export function storageNumber(value:number,p:BlueprintPublicParameter):BlueprintParameterScalar|undefined {

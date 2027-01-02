@@ -66,6 +66,17 @@ pub fn evaluate_exact_blueprint_v2(request: &str) -> String {
     session_v2::evaluate_blueprint_display_v2(request)
 }
 
+/// Stateless read-only public formula values, shared by both product hosts.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn describe_blueprint_parameters_v1(graph: &str) -> String {
+    blueprint_exact_v2::describe_authored_parameters(graph)
+}
+
+/// Rewrite copied formula references using the production formula parser.
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn remap_blueprint_parameter_formulas_v1(request: &str) -> String {
+    blueprint_exact_v2::remap_authored_parameters(request)
+}
 /// Declared body output pins from the same catalogue on both hosts.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn exact_blueprint_body_ports_v2() -> String {

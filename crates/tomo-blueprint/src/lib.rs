@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod evaluator;
 pub mod gh_import;
 pub mod graph;
+mod parameter_formulas;
 pub mod parameter_surface;
 pub mod physics;
 pub mod plugins;

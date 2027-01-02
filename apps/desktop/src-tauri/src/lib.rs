@@ -178,6 +178,16 @@ async fn evaluate_exact_blueprint_v2(request: String) -> Result<String, String> 
 }
 
 #[tauri::command]
+async fn describe_blueprint_parameters_v1(graph:String)->Result<String,String>{
+    tauri::async_runtime::spawn_blocking(move || tomo_kernel_wasm::describe_blueprint_parameters_v1(&graph))
+        .await.map_err(|_|"Public formula evaluator unavailable".to_owned())
+}
+#[tauri::command]
+async fn remap_blueprint_parameter_formulas_v1(request:String)->Result<String,String>{
+    tauri::async_runtime::spawn_blocking(move || tomo_kernel_wasm::remap_blueprint_parameter_formulas_v1(&request))
+        .await.map_err(|_|"Public formula reference remapper unavailable".to_owned())
+}
+#[tauri::command]
 fn export_step(meshes: Vec<TriMesh>, curves: Vec<Curve>, path: String) -> Result<String, String> {
     let destination = resolve_export_path(&path, "step")?;
     io::export_step_ap214(&meshes, &curves, &destination).map_err(|e| e.to_string())?;
@@ -692,6 +702,8 @@ pub fn run() {
             evaluate_blueprint,
             evaluate_exact_blueprint_v2,
             exact_blueprint_body_ports_v2,
+            describe_blueprint_parameters_v1,
+            remap_blueprint_parameter_formulas_v1,
             prism_command,
             prism_archive_read,
             body_command,

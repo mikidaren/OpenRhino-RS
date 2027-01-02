@@ -30,16 +30,86 @@ struct Layer {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Input {
-    graph: BlueprintGraph,
+struct Input<'a> {
+    #[serde(borrow)]
+    graph: &'a serde_json::value::RawValue,
     outputs: Vec<Output>,
     layer: Option<Layer>,
+}
+// A single typed graph decode preserves the original fast path and avoids
+// parsing all nodes into a second serde Value simply to inspect metadata.
+// Formulas are an explicit opt-in; legacy/future metadata without one stays
+// inert as before. Only formula metadata and its cluster membership are read.
+#[derive(Deserialize)]
+struct AuthoredGraph<'a> {
+    version: String,
+    name: String,
+    description: String,
+    nodes: Vec<tomo_blueprint::NodeInstance>,
+    wires: Vec<tomo_blueprint::Wire>,
+    #[serde(rename="parameterSurface",borrow)]
+    parameter_surface: Option<&'a serde_json::value::RawValue>,
+    #[serde(borrow)]
+    clusters: Option<&'a serde_json::value::RawValue>,
+}
+impl AuthoredGraph<'_> {
+    fn into_typed(self, describe: bool)->Result<(BlueprintGraph, serde_json::Value),String> {
+        let mut metadata=serde_json::json!({});
+        if let Some(raw)=self.parameter_surface {
+            let surface:serde_json::Value=serde_json::from_str(raw.get()).map_err(|e|e.to_string())?;
+            metadata["parameterSurface"]=surface;
+            if describe||tomo_blueprint::has_authored_parameter_formulas(&metadata) {
+                if let Some(raw)=self.clusters {
+                    metadata["clusters"]=serde_json::from_str(raw.get()).map_err(|e|e.to_string())?;
+                }
+            }
+        }
+        Ok((BlueprintGraph{version:self.version,name:self.name,description:self.description,nodes:self.nodes,wires:self.wires},metadata))
+    }
+}
+fn decode_evaluation_graph(raw:&str)->Result<BlueprintGraph,String>{
+    let graph:AuthoredGraph<'_>=serde_json::from_str(raw).map_err(|e|e.to_string())?;
+    let (graph,metadata)=graph.into_typed(false)?;
+    if !tomo_blueprint::has_authored_parameter_formulas(&metadata) {return Ok(graph);}
+    tomo_blueprint::apply_parameter_overrides(&graph,&metadata,&[]).map(|result|result.graph).map_err(|e|e.to_string())
+}
+pub(crate) fn describe_authored_parameters(raw:&str)->String{
+    let result=(||->Result<serde_json::Value,String>{
+        let graph:AuthoredGraph<'_>=serde_json::from_str(raw).map_err(|e|e.to_string())?;
+        let (graph,metadata)=graph.into_typed(true)?;
+        let description=tomo_blueprint::describe_parameter_surface(&graph,&metadata).map_err(|e|e.to_string())?;
+        serde_json::to_value(description).map_err(|e|e.to_string())
+    })();
+    match result{
+        Ok(description)=>serde_json::json!({"ok":true,"description":description}).to_string(),
+        Err(error)=>serde_json::json!({"ok":false,"error":error}).to_string(),
+    }
+}
+pub(crate) fn remap_authored_parameters(raw:&str)->String{
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request<'a>{
+        #[serde(borrow)]
+        graph:&'a serde_json::value::RawValue,
+        copies:std::collections::HashMap<String,String>,
+    }
+    let result=(||->Result<serde_json::Value,String>{
+        let request:Request<'_>=serde_json::from_str(raw).map_err(|e|e.to_string())?;
+        let graph:AuthoredGraph<'_>=serde_json::from_str(request.graph.get()).map_err(|e|e.to_string())?;
+        let (graph,metadata)=graph.into_typed(true)?;
+        let remapped=tomo_blueprint::remap_parameter_formulas(&graph,&metadata,&request.copies).map_err(|e|e.to_string())?;
+        serde_json::to_value(remapped).map_err(|e|e.to_string())
+    })();
+    match result{
+        Ok(formulas)=>serde_json::json!({"ok":true,"formulas":formulas}).to_string(),
+        Err(error)=>serde_json::json!({"ok":false,"error":error}).to_string(),
+    }
 }
 fn identifier(s: &str) -> bool {
     !s.is_empty() && s.len() <= 128 && s.trim() == s && !s.chars().any(char::is_control)
 }
-fn decode(raw: &str) -> Result<Input, String> {
-    let p: Input = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+fn decode(raw: &str) -> Result<Input<'_>, String> {
+    let p: Input<'_> = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     validate_outputs(&p.outputs)?;
     Ok(p)
 }
@@ -58,7 +128,7 @@ fn validate_outputs(outputs: &[Output]) -> Result<(),String> {
 pub(crate) fn prepare_exact_blueprint_preview(graph_raw: &str, outputs_raw: &str) -> Result<ExactPreviewBatch, String> {
     // The caller already borrowed each JSON subtree. Parse their actual data
     // directly instead of allocating another graph-sized transport string.
-    let graph = serde_json::from_str(graph_raw).map_err(|e|e.to_string())?;
+    let graph = decode_evaluation_graph(graph_raw)?;
     let outputs: Vec<Output> = serde_json::from_str(outputs_raw).map_err(|e|e.to_string())?;
     validate_outputs(&outputs)?;
     if outputs.iter().any(|pin| pin.item.is_some()) {
@@ -89,6 +159,7 @@ pub(crate) fn bake_exact_blueprint(
     raw: &str,
 ) -> Result<KernelReplyV2, String> {
     let Input { graph, outputs, layer } = decode(raw)?;
+    let graph = decode_evaluation_graph(graph.get())?;
     if let Some(Layer { id, objects, create }) = layer {
         if objects.len() != outputs.len() {
             return Err("Bake needs one authored object ID per exact output.".into());

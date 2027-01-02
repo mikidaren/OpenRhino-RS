@@ -412,3 +412,50 @@ fn matched_group_assigns_each_ordered_member_to_the_authored_layer() {
     write(&mut host,"group-walls",3,json!({"type":"undo"}));
     assert_eq!(read(&mut host,"group-walls",4)["documentGraph"]["objects"],json!([]));
 }
+
+#[test]
+fn formula_previews_bakes_and_cold_redoes_the_same_native_height(){
+    let mut q=input(4.);
+    q["graph"]["nodes"][1]["params"]["depth"]=json!({"kind":"Float","value":2.});
+    q["graph"]["nodes"].as_array_mut().unwrap().push(json!({"id":"t","kind":"input.float_literal","position":[0,0],"params":{"value":{"kind":"Float","value":200.}}}));
+    q["graph"]["parameterSurface"]=json!({"schema":"tomo.blueprint.parameter-surface/1","parameters":[
+        {"id":"th","key":"thickness","label":"Thickness","scope":"global","target":{"nodeId":"t","paramKey":"value","pinDirection":"Output"},"pinType":"Float","control":"number","storageUnit":"mm"},
+        {"id":"h","key":"height","label":"Height","scope":"global","target":{"nodeId":"box","paramKey":"height","pinDirection":"Input"},"pinType":"Float","control":"number","storageUnit":"m","formula":"2.8m + thickness"}
+    ]});
+    q["outputs"]=json!([{"node":"box","port":"geometry","body":"body-A"}]);
+    let mut host=KernelDocumentRegistryV2::default();
+    assert_eq!(dispatch(&mut host,"formula","open",json!({}))["ok"],true);
+    let blank=archive(&mut host,"formula",0);
+    for (value,height) in [(200.,3.),(400.,3.2)]{
+        q["graph"]["nodes"][2]["params"]["value"]["value"]=json!(value);
+        let descr:Value=serde_json::from_str(&tomo_kernel_wasm::describe_blueprint_parameters_v1(&q["graph"].to_string())).unwrap();
+        assert_eq!(descr["ok"],true,"{descr}");
+        assert!((descr["description"]["parameters"][1]["current"]["value"].as_f64().unwrap()-height).abs()<1e-9);
+        let mut preview=q.clone();preview["chordTolerance"]=json!(0.001);
+        let displayed:Value=serde_json::from_str(&evaluate_exact_blueprint_v2(&preview.to_string())).unwrap();
+        assert_eq!(displayed["ok"],true,"{displayed}");
+        let positions=displayed["views"][0]["display"]["positions"].as_array().unwrap();
+        let z=positions.iter().map(|p|p[2].as_f64().unwrap()).collect::<Vec<_>>();
+        let extent=z.iter().copied().fold(f64::NEG_INFINITY,f64::max)-z.iter().copied().fold(f64::INFINITY,f64::min);
+        assert!((extent-height).abs()<1e-6,"{displayed}");
+    }
+    assert_eq!(archive(&mut host,"formula",0),blank);
+    let mut bad=q.clone();bad["graph"]["parameterSurface"]["parameters"][1]["formula"]=json!("1m/0");
+    let mut preview=bad.clone();preview["chordTolerance"]=json!(0.001);
+    let invalid:Value=serde_json::from_str(&evaluate_exact_blueprint_v2(&preview.to_string())).unwrap();
+    assert_eq!(invalid["ok"],false,"{invalid}");
+    assert_eq!(dispatch(&mut host,"formula","bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":bad}))["error"]["code"],"blueprintRejected");
+    assert_eq!(archive(&mut host,"formula",0),blank);
+    let remapped:Value=serde_json::from_str(&tomo_kernel_wasm::remap_blueprint_parameter_formulas_v1(&json!({"graph":q["graph"],"copies":{"th":"th-clone","h":"h-clone"}}).to_string())).unwrap();
+    assert_eq!(remapped["ok"],true,"{remapped}");
+    assert_eq!(remapped["formulas"]["h-clone"],"2.8m + ${th-clone}");
+    assert_eq!(dispatch(&mut host,"formula","bake_blueprint_exact",json!({"expectedRevision":0,"blueprint":q}))["revision"],1);
+    let volume=dispatch(&mut host,"formula","execute",json!({"expectedRevision":1,"command":{"type":"mass_properties","entity":"body-A"}}));
+    assert!((volume["result"]["reply"]["output"]["value"]["volume"].as_f64().unwrap()-25.6).abs()<1e-8);
+    assert_eq!(dispatch(&mut host,"formula","execute",json!({"expectedRevision":1,"command":{"type":"undo"}}))["revision"],2);
+    let undone=archive(&mut host,"formula",2);
+    assert_eq!(dispatch(&mut host,"formula-cold","stage_open",json!({"archive":undone}))["revision"],2);
+    assert_eq!(dispatch(&mut host,"formula-cold","execute",json!({"expectedRevision":2,"command":{"type":"redo"}}))["revision"],3);
+    let volume=dispatch(&mut host,"formula-cold","execute",json!({"expectedRevision":3,"command":{"type":"mass_properties","entity":"body-A"}}));
+    assert!((volume["result"]["reply"]["output"]["value"]["volume"].as_f64().unwrap()-25.6).abs()<1e-8);
+}
