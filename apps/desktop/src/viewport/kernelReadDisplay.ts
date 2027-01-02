@@ -11,6 +11,7 @@ import {ExactPointResidentsV2,type ExactPointPickV2} from "./exactPointResidents
 import {collectExactCurveHits,perspectiveLineThresholdAtDepth,type ExactCurvePickAperture} from "./exactCurvePickV2";
 import {createNativeGhostSurfaceV2,createNativeGhostWireV2,mountNativeBatchGhostV2,type NativeBatchGhostV2} from "./nativeBatchGhostV2";
 import * as THREE from "three";
+import {visibleNativeClipPrimitiveV2,sameNativeClipPlanesV2} from "./nativeClipVisibilityV2";
 import {exactGroupEntityIdsV2,exactGroupPickSetsV2} from "../app/exactGroupEditV2";
 import {collectExactSubMarquee} from "./exactSubMarquee";
 import {frontEdgeIndex,frontNativeVertex,localSelectionOverlay} from "./kernelLocalSelectionV2";
@@ -75,7 +76,7 @@ export function ownsExactRootOccurrenceSelectionV2(binding:KernelViewportV2Bindi
 export type ExactRootSelectionResultV2={kind:"ready";hits:ExactMarqueeSelectionV2;skippedGroupSeeds?:number}|{kind:"refused";reason:string};
 type ReadCurveLease = ()=>KernelReadLeaseV2|undefined;
 type CurveResident = {cache:KernelCurveRenderCacheV2;wire:THREE.Line;resting:THREE.Material;locked:boolean};
-type CurvePickProof = {view:KernelReadProjectionV2;resident:CurveResident;clipEpoch:number};
+type CurvePickProof = {view:KernelReadProjectionV2;resident:CurveResident;clipEpoch:number;wholeRoot:boolean};
 type PickResult<T> = Readonly<{claimed:true;pick?:T}>;
 type PickResultV2 = PickResult<KernelDisplayPickV2> & Readonly<{point?:THREE.Vector3;normal?:THREE.Vector3}>;
 const claim=Object.freeze({claimed:true as const});
@@ -181,6 +182,7 @@ export class KernelReadDisplay {
   #trimMaskMaterial=new THREE.LineBasicMaterial({colorWrite:false,depthWrite:false});
   #curvePickProofs=new WeakMap<ExactCurvePickV2,CurvePickProof>();
   #curveClipEpoch=0;
+  #clipProofPlanes:THREE.Plane[]=[];
   #commandSelectionEpoch=0;
   #exactSelectionResting=new Map<Resident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[]}>();
   #isolationRestingBodies=new Map<BodyResident,{surface:THREE.Material|THREE.Material[];wire:THREE.Material|THREE.Material[];clones:THREE.Material[]}>();
@@ -431,9 +433,10 @@ export class KernelReadDisplay {
     this.#surfaceAnalysis.clipping(planes);
     if(this.#wire.clippingPlanes!==planes)this.#curveBatch.invalidate();
     if(planes!==this.#wire.clippingPlanes&&(planes.length||this.#wire.clippingPlanes?.length))this.#retireUnionMask?.();
-    if(Boolean(this.#wire.clippingPlanes?.length)!==Boolean(planes.length)){
+    if(!sameNativeClipPlanesV2(this.#clipProofPlanes,planes)){
       this.#curveClipEpoch++;
       this.#commandSelectionEpoch++;
+      this.#clipProofPlanes=planes.map(p=>p.clone());
     }
     this.#nativeGhost?.clipping(planes);
     this.#surface.clippingPlanes=planes;
@@ -621,17 +624,18 @@ export class KernelReadDisplay {
       ...(best.coplanarExactSurface?{surfaceTie:true as const}:{})};
   }
 
-  #curveReceipt(view:KernelReadProjectionV2,resident:CurveResident):ExactCurvePickV2 {
+  #curveReceipt(view:KernelReadProjectionV2,resident:CurveResident,wholeRoot=false):ExactCurvePickV2 {
     const pick=Object.freeze({kind:"curve" as const,entityId:resident.cache.entityId,documentId:view.documentId,revision:view.revision});
-    this.#curvePickProofs.set(pick,{view,resident,clipEpoch:this.#curveClipEpoch});
+    this.#curvePickProofs.set(pick,{view,resident,clipEpoch:this.#curveClipEpoch,wholeRoot});
     return pick;
   }
 
   ownsExactCurvePickV2(view:KernelReadProjectionV2,readLease:ReadCurveLease,pick:unknown):pick is ExactCurvePickV2 {
-    if(!pick||typeof pick!=="object"||this.#wire.clippingPlanes?.length||!this.#currentCurveView(view,readLease))return false;
-    const proof=this.#curvePickProofs.get(pick as ExactCurvePickV2);
+    if(!pick||typeof pick!=="object"||!this.#currentCurveView(view,readLease))return false;
+    const proof=this.#curvePickProofs.get(pick as ExactCurvePickV2),clipped=!!this.#wire.clippingPlanes?.length;
     return !!proof&&proof.view===view&&proof.clipEpoch===this.#curveClipEpoch&&
-      this.#curveById.get(proof.resident.cache.entityId)===proof.resident&&objectVisible(proof.resident.wire);
+      this.#curveById.get(proof.resident.cache.entityId)===proof.resident&&objectVisible(proof.resident.wire)&&
+      (!clipped||proof.wholeRoot&&this.#rootCurveVisible(proof.resident));
   }
 
   setExactCurveHighlightV2(view?:KernelReadProjectionV2,readLease?:ReadCurveLease,pick?:unknown,extraCurves:readonly ExactCurvePickV2[]=[]) {
@@ -947,6 +951,21 @@ export class KernelReadDisplay {
       ...(drawingOccurrences.length?{drawingOccurrences}:{})};
   }
 
+  #rootBodyVisible(resident:BodyResident):boolean{
+    const planes=this.#wire.clippingPlanes??[];
+    if(!planes.length)return true;
+    const {surface,wire}=resident;
+    surface.updateWorldMatrix(true,false);wire.updateWorldMatrix(true,false);
+    return visibleNativeClipPrimitiveV2(surface.geometry,surface.matrixWorld,planes,"triangle")||
+      objectVisible(wire)&&visibleNativeClipPrimitiveV2(wire.geometry,wire.matrixWorld,planes,"segment");
+  }
+  #rootCurveVisible(resident:CurveResident):boolean{
+    const planes=this.#wire.clippingPlanes??[];
+    if(!planes.length)return true;
+    const {wire}=resident;wire.updateWorldMatrix(true,false);
+    return visibleNativeClipPrimitiveV2(wire.geometry,wire.matrixWorld,planes,"chain");
+  }
+
   /** Command selection is a whole-object operation across the current
    * renderer, not a simulated ray. Organization-aware callers explicitly
    * request root/occurrence receipts and complete group expansion, while
@@ -957,7 +976,8 @@ export class KernelReadDisplay {
     const epoch=this.#commandSelectionEpoch,scope=binding.groupEdit?.current(view);
     const refused=(reason:string):ExactRootSelectionResultV2=>({kind:"refused",reason});
     const current=()=>!!read&&this.#currentCurveView(view,read)&&this.#commandSelectionEpoch===epoch&&binding.groupEdit?.current(view)===scope&&
-      !!this.group.parent&&objectVisible(this.group)&&!this.#wire.clippingPlanes?.length&&!this.#activeMasks.size;
+      !!this.group.parent&&objectVisible(this.group)&&(!!purpose||!this.#wire.clippingPlanes?.length)&&
+      sameNativeClipPlanesV2(this.#clipProofPlanes,this.#wire.clippingPlanes??[])&&!this.#activeMasks.size;
     if(!current()||!read||binding.orderedPicking)return refused("Current unmasked exact renderer is unavailable.");
     if(graph?.status==="unavailable")return refused("Native document organization is unavailable.");
     if(!purpose&&((!onlyIds&&graph?.status==="ready"&&(graph.groups.length||graph.instances.some(row=>row.owner.kind==="model")))||
@@ -982,9 +1002,9 @@ export class KernelReadDisplay {
         return refused("An eligible body has no current renderer resident.");
       for(const [id,resident] of this.#bodyById){
         const {cache}=resident;
-        if(!eligible(id,allowBody,"body")||!objectVisible(resident.surface))continue;
+        if(!eligible(id,allowBody,"body")||!objectVisible(resident.surface)||!this.#rootBodyVisible(resident))continue;
         const valid=()=>current()&&eligible(id,allowBody,"body")&&this.#bodyById.get(id)===resident&&resident.cache===cache&&
-          objectVisible(resident.surface);
+          objectVisible(resident.surface)&&this.#rootBodyVisible(resident);
         const pick=binding.resolveBody(cache,valid);
         if(!pick)return refused("An eligible body could not be authenticated.");
         bodies.push(pick);
@@ -994,8 +1014,8 @@ export class KernelReadDisplay {
       if(view.curveCaches?.some(cache=>eligible(cache.entityId,allowCurve,"curve")&&this.#curveById.get(cache.entityId)?.cache!==cache))
         return refused("An eligible curve has no current renderer resident.");
       for(const [id,resident] of this.#curveById){
-        if(!eligible(id,allowCurve,"curve")||resident.locked||!objectVisible(resident.wire))continue;
-        const pick=this.#curveReceipt(view,resident);
+        if(!eligible(id,allowCurve,"curve")||resident.locked||!objectVisible(resident.wire)||!this.#rootCurveVisible(resident))continue;
+        const pick=this.#curveReceipt(view,resident,!!purpose);
         if(!binding.mintCurveAuthority(pick,()=>current()&&eligible(id,allowCurve,"curve")&&!resident.locked&&
           this.ownsExactCurvePickV2(view,read,pick)))return refused("An eligible curve could not be authenticated.");
         curves.push(pick);
@@ -1006,9 +1026,9 @@ export class KernelReadDisplay {
         const id=cache.entityId;
         if(!eligible(id,allowPoint,"point"))continue;
         if(this.pointDisplay.cache(id)!==cache)return refused("An eligible point has no current renderer resident.");
-        if(!this.pointDisplay.editable(id))continue;
-        const pick=this.pointDisplay.receipt(id,view,read);
-        if(!pick||!binding.mintPointAuthority(pick,()=>current()&&eligible(id,allowPoint,"point")&&this.pointDisplay.owns(pick,view,read)))
+        if(!this.pointDisplay.rootEditable(id))continue;
+        const pick=this.pointDisplay.rootReceipt(id,view,read);
+        if(!pick||!binding.mintPointAuthority(pick,()=>current()&&eligible(id,allowPoint,"point")&&this.pointDisplay.ownsRoot(pick,view,read)))
           return refused("An eligible point could not be authenticated.");
         points.push(pick);
       }
@@ -1017,10 +1037,15 @@ export class KernelReadDisplay {
     let hits:ExactMarqueeSelectionV2={bodies,curves,...(points.length?{points}:{}),...(drawingOccurrences.length?{drawingOccurrences}:{})};
     let skippedGroupSeeds=0;
     if(purpose){
-      const memberBody=(id:string)=>rootInstances.has(id)?eligible(id,allowBody,"instance",false):eligible(id,allowBody,"body",false);
+      const memberBody=(id:string)=>{
+        if(rootInstances.has(id))return eligible(id,allowBody,"instance",false)&&!!this.#native?.instanceVisible(id);
+        const row=this.#bodyById.get(id);return !!row&&eligible(id,allowBody,"body",false)&&this.#rootBodyVisible(row);
+      };
+      const memberCurve=(id:string)=>{const row=this.#curveById.get(id);return !!row&&eligible(id,allowCurve,"curve",false)&&this.#rootCurveVisible(row);};
+      const memberPoint=(id:string)=>eligible(id,allowPoint,"point",false)&&this.pointDisplay.rootEditable(id);
       const idsOf=(h:ExactMarqueeSelectionV2)=>[...h.bodies.map(p=>p.bodyId),...h.curves.map(p=>p.entityId),...(h.points??[]).map(p=>p.entityId),...(h.drawingOccurrences??[])];
       const rawIds=idsOf(hits);
-      hits=this.expandExactGroupSelectionV2(binding,hits,memberBody,id=>eligible(id,allowCurve,"curve",false),id=>eligible(id,allowPoint,"point",false));
+      hits=this.expandExactGroupSelectionV2(binding,hits,memberBody,memberCurve,memberPoint,false,true);
       const selected=new Set(idsOf(hits));
       skippedGroupSeeds=rawIds.filter(id=>!selected.has(id)).length;
       if(hits.drawingOccurrences?.length){
@@ -1036,7 +1061,7 @@ export class KernelReadDisplay {
    * a current renderer resident and whole-object proof; never move part of a
    * group when a hidden, locked or unsupported member cannot be picked. */
   expandExactGroupSelectionV2(binding:KernelViewportV2Binding,hits:ExactMarqueeSelectionV2,
-      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve,subtract=false):ExactMarqueeSelectionV2 {
+      allowBody:(id:string)=>boolean,allowCurve:(id:string)=>boolean,allowPoint=allowCurve,subtract=false,wholeRootCommand=false):ExactMarqueeSelectionV2 {
     const {view}=binding, graph=view.documentGraph;
     if(this.#frameV2!==view)return {bodies:[],curves:[]};
     if(graph?.status!=="ready")return hits;
@@ -1070,13 +1095,14 @@ export class KernelReadDisplay {
         pick=binding.resolveBody(body.cache,()=>current()&&this.#bodyById.get(id)===body&&allowBody(id)&&
           (objectVisible(body.surface)||(subtract&&this.#canSubtractMasked(body.surface)))&&!this.#native?.modelStyle(id)?.locked);
       }else if(curve&&lease&&allowCurve(id)&&!curve.locked&&objectVisible(curve.wire)&&
-        !this.#wire.clippingPlanes?.length&&this.#currentCurveView(view,lease)){
-        const receipt=this.#curveReceipt(view,curve);
+        (wholeRootCommand||!this.#wire.clippingPlanes?.length)&&this.#currentCurveView(view,lease)){
+        const receipt=this.#curveReceipt(view,curve,wholeRootCommand);
         if(binding.mintCurveAuthority(receipt,()=>current()&&allowCurve(id)&&this.ownsExactCurvePickV2(view,lease,receipt)))pick=receipt;
       }
       if(!body&&!curve&&lease&&allowPoint(id)){
-        const point=this.pointDisplay.receipt(id,view,lease);
-        if(point&&binding.mintPointAuthority(point,()=>current()&&allowPoint(id)&&this.pointDisplay.owns(point,view,lease)))pick=point;
+        const point=wholeRootCommand?this.pointDisplay.rootReceipt(id,view,lease):this.pointDisplay.receipt(id,view,lease);
+        if(point&&binding.mintPointAuthority(point,()=>current()&&allowPoint(id)&&
+          (wholeRootCommand?this.pointDisplay.ownsRoot(point,view,lease):this.pointDisplay.owns(point,view,lease))))pick=point;
       }
       receipts.set(id,pick);
       return pick;

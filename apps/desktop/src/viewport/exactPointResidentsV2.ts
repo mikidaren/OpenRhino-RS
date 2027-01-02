@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {sameNativeClipPlanesV2} from "./nativeClipVisibilityV2";
 import {EDIT_VEIL_EDGE_COLOR,EDIT_VEIL_EDGE_OPACITY} from "./editIsolationStyle";
 import type {KernelPointCacheV2,KernelReadLeaseV2,KernelReadProjectionV2} from "../app/kernelReadProjectionV2";
 import type {PaneRect} from "./osnap";
@@ -19,6 +20,7 @@ export class ExactPointResidentsV2{
   private receipts=new WeakMap<ExactPointPickV2,Row>();
   private frame?:KernelReadProjectionV2;
   private clipped=false;
+  private rootClipPlanes:THREE.Plane[]=[];
   private highlighted=new Set<Row>();
   private isolated?:ReadonlySet<string>;
   private pointResting=new Map<Row,{color:THREE.Color;opacity:number;transparent:boolean}>();
@@ -69,13 +71,34 @@ export class ExactPointResidentsV2{
     }
   }
   clipping(planes:THREE.Plane[]){
-    if(this.clipped!==!!planes.length){this.receipts=new WeakMap();this.highlight([]);}
+    if(!sameNativeClipPlanesV2(this.rootClipPlanes,planes)){
+      this.receipts=new WeakMap();this.highlight([]);
+      this.rootClipPlanes=planes.map(p=>p.clone());
+    }
     this.clipped=!!planes.length;
     for(const r of this.rows.values())r.material.clippingPlanes=planes;
   }
   object(id:string){return this.rows.get(id)?.object;}
   cache(id:string){return this.rows.get(id)?.cache;}
   editable(id:string){const row=this.rows.get(id);return !!row&&!this.clipped&&!row.locked&&shown(row.object);}
+  rootEditable(id:string){
+    const row=this.rows.get(id);if(!row||row.locked||!shown(row.object))return false;
+    const world=row.object.getWorldPosition(new THREE.Vector3());
+    return this.rootClipPlanes.every(p=>p.distanceToPoint(world)>=-1e-9);
+  }
+  private rootCurrent(view:KernelReadProjectionV2,read:Lease){
+    const now=read();return this.frame===view&&now?.documentId===view.documentId&&now.revision===view.revision;
+  }
+  /** Whole-object command receipts are distinct from clipped ray/point edit
+   * routes; an actually visible native point can still be selected. */
+  rootReceipt(id:string,view:KernelReadProjectionV2,read:Lease){
+    const row=this.rows.get(id);if(!row||!this.rootCurrent(view,read)||!this.rootEditable(id))return;
+    const pick=Object.freeze({kind:"point" as const,entityId:id,documentId:view.documentId,revision:view.revision});
+    this.receipts.set(pick,row);return pick;
+  }
+  ownsRoot(p:ExactPointPickV2,view:KernelReadProjectionV2,read:Lease){
+    return this.rootCurrent(view,read)&&this.rootEditable(p.entityId)&&this.receipts.get(p)===this.rows.get(p.entityId);
+  }
   private current(view:KernelReadProjectionV2,read:Lease){
     const now=read();return !this.clipped&&this.frame===view&&now?.documentId===view.documentId&&now.revision===view.revision;
   }
@@ -88,7 +111,7 @@ export class ExactPointResidentsV2{
     return this.current(view,read)&&this.editable(p.entityId)&&this.receipts.get(p)===this.rows.get(p.entityId);
   }
   highlight(picks:readonly ExactPointPickV2[]){
-    const next=new Set(picks.map(p=>this.receipts.get(p)).filter((r):r is Row=>!!r&&this.editable(r.cache.entityId)));
+    const next=new Set(picks.map(p=>this.receipts.get(p)).filter((r):r is Row=>!!r&&this.rootEditable(r.cache.entityId)));
     for(const row of this.highlighted)if(!next.has(row))row.material.color.copy(row.object.userData.resting);
     for(const row of next)if(!this.highlighted.has(row)){
       row.object.userData.resting=row.material.color.clone();row.material.color.copy(this.highlightColor);

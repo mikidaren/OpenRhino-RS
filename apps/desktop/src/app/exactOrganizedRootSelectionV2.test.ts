@@ -4,7 +4,7 @@ import {KernelReadDisplay,type ExactRootSelectionFilterV2,type ExactRootSelectio
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import {bindKernelViewportV2} from "./kernelViewportV2";
 import {createExactGroupInteractionV2} from "./exactGroupEditV2";
-import {createExactInteractionSelectionV2} from "./exactInteractionSelectionV2";
+import {createExactInteractionSelectionV2,ownsExactOrganizationOccurrencesV2} from "./exactInteractionSelectionV2";
 import {resolveExactBatchSelectionV2} from "./exactBatchTargetsV2";
 import {dispatchExactSelectionCommandV2} from "./exactSelectionCommandsV2";
 const lease={documentId:"organized-root",revision:10};
@@ -94,4 +94,23 @@ it("never changes an existing selection if Invert would split an overlapping aut
       h.command("Invert");expect(h.picks.get()).toBe(prior);
       expect(h.log.mock.lastCall?.[1]).toContain("split an overlapping group");
     }finally{h.display.dispose();}
+});
+
+it("selects only genuinely clipped-visible native occurrence and complete authored groups",()=>{
+  const h=fixture();try{
+    h.display.clip([new THREE.Plane(new THREE.Vector3(1,0,0),-.5)]);
+    h.command("SelAll");expect(h.ids()).toEqual(["body","line","occurrence"]);
+    const previous=h.picks.get(),oldBody=previous.group!.bodies[0];
+    h.display.clip([new THREE.Plane(new THREE.Vector3(1,0,0),-2)]);
+    expect(h.binding.ownsBody(oldBody)).toBe(false);
+    h.command("SelAll");expect(h.ids()).toEqual([]); // visible occurrence cannot authorize its now-clipped group member
+    h.display.clip([new THREE.Plane(new THREE.Vector3(-1,0,0),-2)]);
+    h.command("SelBlockInstance");expect(h.ids()).toEqual(["other"]);
+    const occurrence=h.picks.get();expect(ownsExactOrganizationOccurrencesV2(occurrence,true)).toBe(true);
+    h.display.clip([new THREE.Plane(new THREE.Vector3(-1,0,0),-8)]);
+    expect(ownsExactOrganizationOccurrencesV2(occurrence,true)).toBe(false);
+    h.command("SelAll");expect(h.ids()).toEqual([]);
+    h.picks.marquee(h.view,{bodies:[],curves:[],drawingOccurrences:["other"]},"replace");
+    expect(ownsExactOrganizationOccurrencesV2(h.picks.get(),true)).toBe(false);
+  }finally{h.display.dispose();}
 });

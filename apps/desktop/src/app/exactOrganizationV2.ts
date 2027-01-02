@@ -135,14 +135,18 @@ export function useExactOrganizationV2(p:Ports){
       return true;
     }
 
-    // Show/Unlock affect authored document modes even when no geometry is
-    // pickable (for example a clipped model view). All other organization
-    // commands still require provable current viewport selection.
+    // Whole-root document organization does not modify the clipping geometry
+    // or require an unclipped point placement. The selected native IDs are
+    // still re-proven by selection() and checked by the current document edit.
+    // Protected-object previews and Block/Explode retain their stricter pick
+    // rules; Show/Unlock can also restore globally when nothing is pickable.
     const global=n==="Show"||n==="Unlock"||n==="UnlockAll"||n==="LayUniso";
-    if(!global&&!p.selectionAllowed()){
+    const rootOnly=["Group","Ungroup","Lock","Hide","ChangeLayer","ChangeToCurrentLayer","LayIso"].includes(n);
+    const selectionAllowed=()=>rootOnly?p.modelAllowed():p.selectionAllowed();
+    if(!global&&!selectionAllowed()){
       p.report("info",n+": select whole exact objects in an unclipped model viewport. No state changed.");return true;
     }
-    const current=()=>{const next=frame();return (global||p.selectionAllowed())&&
+    const current=()=>{const next=frame();return (global||selectionAllowed())&&
       next?.owner===start.owner&&next.view===start.view&&next.viewportGeneration===start.viewportGeneration;};
     const common={current,session:p.sessionState,present:p.present,report:p.report};
     const selected=p.selection();

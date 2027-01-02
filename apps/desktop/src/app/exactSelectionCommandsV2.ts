@@ -91,7 +91,9 @@ export function dispatchExactSelectionCommandV2(name:string,ports:Ports):boolean
   if(ports.picks.get()!==snapshot||ports.currentView()!==view||
     ports.currentLease()?.documentId!==lease.documentId||ports.currentLease()?.revision!==lease.revision)
     return reject("Current document or selection changed.");
-  ports.picks.marquee(view,selected,"replace");
+  // Retain the actual renderer occurrence proof, not merely its root IDs.
+  // The same committed candidate set covers the Invert-derived subset.
+  ports.picks.marquee(view,selected.drawingOccurrences?.length?{...selected,drawingOccurrenceProof:()=>ownsExactRootOccurrenceSelectionV2(binding,result.hits)}:selected,"replace");
   ports.log("result",name+": "+(selected.bodies.length+selected.curves.length+(selected.points?.length??0)+(selected.drawingOccurrences?.length??0))+" exact whole object(s) selected."+(result.skippedGroupSeeds? " "+result.skippedGroupSeeds+" root seed(s) skipped because their group was not wholly selectable.":""));
   return true;
 }

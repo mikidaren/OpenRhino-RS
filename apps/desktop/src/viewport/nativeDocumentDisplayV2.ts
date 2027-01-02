@@ -1,6 +1,7 @@
 import {mapSurface} from "../materials/mapping";
 import {textureById} from "../materials/textures";
 import * as THREE from "three";
+import {visibleNativeClipPrimitiveV2,sameNativeClipPlanesV2} from "./nativeClipVisibilityV2";
 import {meshMarqueeTest,marqueeProjection} from "./marqueeMesh";
 import {computeMarqueeCurveSelection,marqueeRectFromState,type MarqueeState} from "./marqueeSelect";
 import {NativeOccurrenceBucketV2,canBatchNativeOccurrenceV2,nativeOccurrenceTileV2,nativeOccurrenceBufferBytesV2,NATIVE_OCCURRENCE_BUFFER_BUDGET_V2,type NativeBucketRowV2} from "./nativeOccurrenceBucketsV2";
@@ -217,6 +218,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   }
   type Desired={leaf:BlockLeaf;geo:Asset;transform:THREE.Matrix4;relative:THREE.Matrix4;surface?:THREE.MeshStandardMaterial;wire:THREE.Material};
   const snapRows:Pick<Desired,"leaf"|"transform">[]=[];
+  let clippedRootVisibility:{world:THREE.Matrix4;planes:THREE.Plane[];ids:Set<string>}|undefined;
   let lodPairs:NativeLodPairV2[]=[];
   function refresh(next:DisplayGraphV2,nextVisibility?:import("../scenes/model").Visibility){
     let appearanceChanged=false;
@@ -275,7 +277,7 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
     if(!complete)desired.length=0;
     const batchRows=new Map<string,{items:Desired[];rows:NativeBucketRowV2[];anchor:THREE.Vector3}>();
     const fallbackRows=new Map<string,Desired>();
-    snapRows.length=0;metadata.clear();eligibleCounts.clear();
+    snapRows.length=0;metadata.clear();eligibleCounts.clear();clippedRootVisibility=undefined;
     for(const row of desired){
       const id=occurrenceKey(row.leaf);metadata.set(id,row.leaf);
       snapRows.push({leaf:row.leaf,transform:row.transform});
@@ -383,7 +385,24 @@ export function nativeDocumentDisplayV2(graph:DisplayGraphV2,surface:THREE.MeshS
   };
   return {root,occluders,get complete(){return complete;},sync:refresh,pencilSnaps,lodPairs:()=>lodPairs,
     instanceGroup:(id:string)=>fallbackRoots.get(id),
-    instanceVisible:(id:string)=>eligibleCounts.has(id)&&root.visible,
+    instanceVisible:(id:string)=>{
+      if(!eligibleCounts.has(id)||!root.visible)return false;
+      if(!planes.length)return true;
+      root.updateWorldMatrix(true,false);
+      const world=root.matrixWorld;
+      if(!clippedRootVisibility||!clippedRootVisibility.world.equals(world)||!sameNativeClipPlanesV2(clippedRootVisibility.planes,planes)){
+        const ids=new Set<string>(),matrix=new THREE.Matrix4();
+        for(const {leaf,transform} of snapRows){
+          if(leaf.locked||ids.has(leaf.instanceId))continue;
+          const geo=reusable.get(leaf.objectId);if(!geo)continue;
+          matrix.multiplyMatrices(world,transform);
+          if((geo.fill&&visibleNativeClipPrimitiveV2(geo.fill,matrix,planes,"triangle"))||
+            visibleNativeClipPrimitiveV2(geo.lines,matrix,planes,geo.point?"point":geo.chain?"chain":"segment"))ids.add(leaf.instanceId);
+        }
+        clippedRootVisibility={world:world.clone(),planes:planes.map(p=>p.clone()),ids};
+      }
+      return clippedRootVisibility.ids.has(id);
+    },
     instanceQuaternion:(id:string):THREE.Quaternion|undefined=>{
       const holder=fallbackRoots.get(id);
       if(holder){
