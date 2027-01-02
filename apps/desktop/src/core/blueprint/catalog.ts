@@ -485,10 +485,11 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.plane", "Plane", "Solid", true,
-      "Pure node creating a clean rectangular planar surface in the XY plane at a center.",
+      "Rectangular native planar sheet. Connect an explicit Plane to orient its axes and origin; otherwise Center defines the original XY plane.",
       [
         inp("width", "Float", fv(20)), inp("depth", "Float", fv(20)),
         inpNamed("center", "Vec3", "Center", vecPin(0, 0, 0)),
+        inpNamed("plane", "Plane", "Plane"),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -778,11 +779,12 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.slice_plane", "Slice by Plane", "Solid", true,
-      "Splits a supported solid into front and back at a plane. Exact Rust preview requires a representable, capped split.",
+      "Splits a supported solid into front and back at a plane. Exact Rust preview requires a supported native split. A closed solid uses Cap; an open planar sheet remains open and retains untouched holes and cuts transverse line/circular holes into real notches. Local Frame uses the source body coordinates and its exact rigid placement.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("origin", "Vec3", vecPin(0, 0, 0)), inp("normal", "Vec3", vecPin(0, 0, 1)),
         inp("cap", "Bool", bv(true)),
+        inpNamed("local_frame", "Bool", "Local Frame", bv(false)),
       ],
       [outp("front", "Geometry", emptyGeometryPin()), outp("back", "Geometry", emptyGeometryPin())],
     ),
@@ -2162,12 +2164,13 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.brep_split_plane", "BRep Split by Plane", "Solid", true,
-      "Split a supported native closed solid at the authored plane through origin with the given normal. Front is positive, back negative; both are certified closed material when Cap is true. An unsupported uncapped request does not substitute display geometry.",
+      "Split a supported native solid or open planar sheet at the authored plane through origin with the given normal. A sheet remains open and retains untouched holes and opens transverse circular hole cuts into true arc notches. Front is positive, back negative; closed-source halves are certified closed material when Cap is true. Local Frame interprets origin and normal directly in source body coordinates. An unsupported uncapped request does not substitute display geometry.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("origin", "Vec3", vecPin(0, 0, 0)),
         inp("normal", "Vec3", vecPin(0, 0, 1)),
         inp("cap", "Bool", bv(true)),
+        inpNamed("local_frame", "Bool", "Local Frame", bv(false)),
       ],
       [
         outp("front", "Geometry", emptyGeometryPin()),

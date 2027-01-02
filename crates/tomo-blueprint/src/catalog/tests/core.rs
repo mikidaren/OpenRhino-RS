@@ -405,6 +405,7 @@ use super::*;
                 Some(PinValue::Float(20.0)),
                 Some(PinValue::Float(20.0)),
                 Some(PinValue::Vec3(Vec3::zero())),
+                None,
             ]
         );
 

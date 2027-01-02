@@ -14,6 +14,10 @@ const OFFSET: &str = "offset_face";
 const PUSH_PULL: &str = "push_pull_face";
 const MOVE_EDGE: &str = "move_edge";
 
+#[path = "edit_open_planar_split.rs"]
+mod open_planar_split;
+pub use open_planar_split::{split_open_planar_sheet, SplitOpenSheet};
+
 #[path = "wave5_face_boundary.rs"]
 mod wave5_face_boundary;
 pub(super) use wave5_face_boundary::move_face_to_boundary;

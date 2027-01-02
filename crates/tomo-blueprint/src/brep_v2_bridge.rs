@@ -1667,9 +1667,20 @@ fn resolve_geometry_inner(
             r.shape_surface(n, body_id)?
         }
         "solid.plane" => {
-            let (center, profile) = r.profile(n)?;
+            let explicit_frame = n.params.contains_key("plane") || r.engine.incoming.contains_key(&(n.id.clone(),"plane".into()));
+            let (placement, profile) = if explicit_frame {
+                let PinValue::Plane(frame) = r.input(n, "plane", PinType::Plane)? else {
+                    return Err(bad(&n.id,"expected a construction plane"));
+                };
+                let placement = RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
+                let outer = rectangle_ring(r.dim(n,"width")?,r.dim(n,"depth")?);
+                (placement,PlanarProfile{frame:Plane::xy(),outer,holes:vec![]})
+            } else {
+                let (center, profile) = r.profile(n)?;
+                (translation(center)?, profile)
+            };
             let mut body = sweep_extrude::create_planar_srf(body_id, &profile, 1e-9)?;
-            body.placement = translation(center)?;
+            body.placement = placement;
             validate::validate(&body, 1e-9)?;
             body
         }
@@ -2422,24 +2433,45 @@ impl Resolution<'_> {
         if !matches!(port, "front" | "back") {
             return Err(bad(&n.id, "select the front or back slice pin"));
         }
+        let source = self.operand_body(n, "geometry")?;
+        let authored_origin = self.point(n, "origin")?;
+        let authored_normal = self.point(n, "normal")?;
+        let local = self.input(n, "local_frame", PinType::Bool)?.as_bool() == Some(true);
+        if matches!(source.shells.as_slice(),[shell] if shell.kind==ShellKind::Open) {
+            // The finite planar sheet has no volume to cap: keep both halves
+            // open. The native cut retains true hole and support topology.
+            let (origin,normal)=if local{
+                (source.placement.world_point(authored_origin).map_err(BrepV2Error::from)?,
+                 source.placement.world_vector(authored_normal).map_err(BrepV2Error::from)?)
+            }else{(authored_origin,authored_normal)};
+            let result=tomo_nurbs::brep::v2::edit::split_open_planar_sheet(
+                &source,origin,normal,BodyId("blueprint:sheet-back".into()),BodyId("blueprint:sheet-front".into()),1e-9)?;
+            let mut body=if port=="front"{result.positive}else{result.negative};
+            body.id=id;return Ok(body);
+        }
         if self.input(n, "cap", PinType::Bool)?.as_bool() != Some(true) {
             return Err(unsupported_op(
                 "blueprint_slice",
                 "uncapped halves are not supported by the exact closed split command",
             ));
         }
-        let source = self.operand_body(n, "geometry")?;
-        let world_origin = components(self.point(n, "origin")?);
-        let world_normal = self.point(n, "normal")?;
-        let frame_origin = components(source.placement.frame().origin);
-        let [(i, si), (j, sj), (k, sk)] = local_axes(&source)?;
-        let o = Vec3::new(
-            si * exact_sub(world_origin[i], frame_origin[i])?,
-            sj * exact_sub(world_origin[j], frame_origin[j])?,
-            sk * exact_sub(world_origin[k], frame_origin[k])?,
-        );
-        let world = components(world_normal);
-        let raw = Vec3::new(si * world[i], sj * world[j], sk * world[k]);
+        // A body-local cutter uses the exact coordinates already stored in
+        // the source's rigid placement. No rounded world-to-local projection
+        // is needed, so a tilted source retains its native chart.
+        let (o, raw) = if local {
+            (authored_origin, authored_normal)
+        } else {
+            let world_origin = components(authored_origin);
+            let frame_origin = components(source.placement.frame().origin);
+            let [(i, si), (j, sj), (k, sk)] = local_axes(&source)?;
+            let origin = Vec3::new(
+                si * exact_sub(world_origin[i], frame_origin[i])?,
+                sj * exact_sub(world_origin[j], frame_origin[j])?,
+                sk * exact_sub(world_origin[k], frame_origin[k])?,
+            );
+            let world = components(authored_normal);
+            (origin, Vec3::new(si * world[i], sj * world[j], sk * world[k]))
+        };
         let unit = if let Some((axis, sgn)) = cardinal(raw) {
             [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()][axis] * sgn
         } else {

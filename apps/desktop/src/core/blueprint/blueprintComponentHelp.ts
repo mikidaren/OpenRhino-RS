@@ -37,7 +37,7 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   geometry: "几何", brep: "边界表示", mesh: "网格", solid: "实体", surface: "曲面",
   uv_space:"UV 参数域", patch:"原生曲面", patch_low:"曲面低侧", patch_high:"曲面高侧", plane_low:"平面低侧", plane_high:"平面高侧",
   bounds: "范围", domain: "区间", interval: "区间", u: "U", v: "V", t: "参数 t",
-  cap: "封口", closed: "闭合", index: "索引", indices: "索引列表", list: "列表",
+  local_frame: "自身坐标系", cap: "封口", closed: "闭合", index: "索引", indices: "索引列表", list: "列表",
   input: "输入", name: "名称", layer: "图层", color: "颜色", opacity: "不透明度",
   red: "红", green: "绿", blue: "蓝", pattern: "模式列表", invert: "反转",
   degree: "次数", expression: "表达式", margin: "边距", thickness: "厚度",
@@ -352,7 +352,7 @@ export function blueprintPinHelp(pin: PinDef, language: BlueprintLanguage, conne
       { label: zh ? "连接" : "Wire", value: connected ? (zh ? "已连接" : "Connected") : (zh ? "未连接" : "Not connected") },
       ...(input && stored !== null ? [{ label: zh ? "预设值" : "Default", value: stored }] : []),
     ],
-    steps: kind==="nurbs.trim_srf"&&pin.id==="uv_space" ? [zh?"开启：X=u、Y=v、Z=0 的原生闭合曲线作为真实参数边界。关闭：在原生平面世界坐标内修剪。":"On: closed XY curves use X=u, Y=v, Z=0 as native chart boundaries. Off: trim within the model-space native planar sheet."] : kind==="curve.fillet_corners"&&pin.id==="samples" ? [zh?"仅保留旧图连线，不控制实际圆角半径或原生曲线。":"Retains saved legacy wires; does not control the actual fillet radius or native curve."] : (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
+    steps: ["solid.slice_plane","solid.brep_split_plane"].includes(kind??"")&&pin.id==="local_frame" ? [zh?"开启：按源实体自身坐标定位原点和法向，旋转或移动实体后切面随其移动。关闭：使用世界坐标。":"On: origin and normal are expressed in the source body's exact local frame and follow its placement. Off: world coordinates."] : kind==="nurbs.trim_srf"&&pin.id==="uv_space" ? [zh?"开启：X=u、Y=v、Z=0 的原生闭合曲线作为真实参数边界。关闭：在原生平面世界坐标内修剪。":"On: closed XY curves use X=u, Y=v, Z=0 as native chart boundaries. Off: trim within the model-space native planar sheet."] : kind==="curve.fillet_corners"&&pin.id==="samples" ? [zh?"仅保留旧图连线，不控制实际圆角半径或原生曲线。":"Retains saved legacy wires; does not control the actual fillet radius or native curve."] : (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
       ? (zh ? "从兼容的输出端口拉线到此处。" : "Drag a wire from a compatible output to this port.")
       : (zh ? "从此端口拉线到兼容的输入。" : "Drag a wire from this port to a compatible input.")],
   };
