@@ -28,6 +28,7 @@ jobs:
           test "$(git rev-parse HEAD^{tree})" = 46403647beab3f381b1f4b8c9d174d4b7f692336
           test "$(cat acceptance/head.txt)" = ea98b696fdf07f5a6c6723466ee551ef4a99ca6f
           test "$(cat acceptance/tree.txt)" = 46403647beab3f381b1f4b8c9d174d4b7f692336
+          cp apps/desktop/public/.gitignore apps/desktop/dist/.gitignore
           sha256sum -c acceptance/bundle-manifest.sha256 > acceptance/verified-manifest.log
       - name: Actual Chrome native pointer selection
         run: |
