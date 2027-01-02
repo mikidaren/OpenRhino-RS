@@ -1,8 +1,10 @@
 # TOMO3D Engineering Status Board
 
-> Updated on `2026-12-30` (`v0.3.6-Beta`). Single engineering checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
+> Updated on `2027-01-02` (`v0.3.10-Beta` candidate). Single engineering checkpoint for PM, DOT coordinators, and internal-beta gating (`v0.4.0-beta.1`). Roadmap authority: Issue **#715 (`26.12.18 当前任务要求`)**.
 
 ## 1. Current Baseline
+
+- **0.3.10-Beta release candidate source** (2027-01-02): includes merged work through `261963f9`, covering native Blueprint modeling, Grasshopper fidelity, preview / editing performance, exact CAD interaction, Block, and DXF exchange. See [CHANGELOG.md](../CHANGELOG.md). Product gate stays at **18 / 20 (90%)**. This records source scope only; exact-source Windows CI, Pages, Studio and installed NSIS/MSI cold-reopen are separate verification results.
 
 - **0.3.9-Beta release candidate source** (2027-01-01): incorporates merged native CAD/Blueprint and Grasshopper fidelity, render shadow/rough opaque IBL, bundled tree and UTCI changes since 0.3.8-Beta. See [CHANGELOG.md](../CHANGELOG.md). Exact release-source deployment and installer gates remain separate; historical evidence below remains pinned to its original source.
 
