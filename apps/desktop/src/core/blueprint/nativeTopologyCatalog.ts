@@ -14,6 +14,8 @@ export function buildNativeTopologyCatalog(): NodeSpec[] {
   const result=()=>[out("geometry",geometry())];
   const node=(kind:string,title:string,description:string,inputs:PinDef[],outputs:PinDef[]):NodeSpec=>({kind,title,description,category:"Solid",is_pure:true,inputs,outputs});
   return [
+    node("solid.join_sheets","Join/Sew (Native)","Sew 2–64 connected native bounded faces along exact full common straight edges. Open shells remain open. Require Closed (CreateSolid) returns a closed solid or reports the actual naked boundary edges. Use Cap Holes separately for planar openings.",
+      [geo(),pin("require_closed",{kind:"Bool",value:false})],result()),
     node("solid.boolean_many","Boolean Many (Native)","Atomic native Boolean across an ordered list of 2–16 closed B-Reps. Difference subtracts every later member from the first; intersection uses every member. Disconnected union results remain separate. Preview is read-only; Bake publishes all results.",
       [geo(),pin("operation",{kind:"String",value:"union"})],result()),
     node("solid.boolean_sets","Boolean Sets (Native)","Atomic native Boolean between target A and tool B sets (one or more closed B-Reps each, up to 16 total). Split returns every partition, not cutters. Difference and intersection keep genuine results only. Preview is read-only; Bake publishes all results.",

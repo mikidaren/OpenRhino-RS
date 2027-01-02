@@ -35,7 +35,7 @@ const bodyGeometryKinds=new Set([
   "solid.tcone","solid.pyramid","solid.truncated_pyramid","solid.paraboloid","solid.beam",
   "solid.extrude","solid.pipe","solid.sweep_rect","solid.loft_sections","solid.loft_tower","solid.plane",
   "solid.cap_holes","solid.boolean_union","solid.boolean_difference","solid.boolean_intersection","solid.boolean_split",
-  "solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact","solid.boolean_many","solid.boolean_sets",
+  "solid.fillet_edges_exact","solid.chamfer_edges_exact","solid.shell_openings_exact","solid.boolean_many","solid.boolean_sets","solid.join_sheets",
   "transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror",
   "transform.linear_array","transform.rectangular_array","transform.polar_array","list.array_2d",
   "list.beams_between","brep.extract_faces"
@@ -45,7 +45,7 @@ const bodyGeometryKinds=new Set([
 const matchedNativeBodyKinds=new Set(["transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz",
   "transform.linear_array","transform.rectangular_array","transform.polar_array","list.array_2d","list.copy_to_points",
   "solid.offset","solid.shell","solid.cap_holes","brep.deconstruct_topology","solid.fillet_edges_exact",
-  "solid.chamfer_edges_exact","solid.shell_openings_exact","math.brep_mass_props"]);
+  "solid.chamfer_edges_exact","solid.shell_openings_exact","math.brep_mass_props","solid.join_sheets"]);
 type Endpoint=Readonly<{nodeKind?:string|null;pinId:string;pinType:PinType}>;
 const diagrid=(e:Endpoint)=>e.nodeKind==="panel.diagrid_brep"&&["frames_brep","glass_brep"].includes(e.pinId);
 const nativeBrepSink=(e:Endpoint)=>e.pinType==="Brep"&&e.pinId==="brep"&&(e.nodeKind==="output.nurbs_brep"||e.nodeKind==="panel.diagrid_brep");
@@ -57,7 +57,8 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
   const booleanInput=input.nodeKind==="solid.boolean_many"&&input.pinId==="geometry"||
     input.nodeKind==="solid.boolean_sets"&&["a","b"].includes(input.pinId);
   const collectorInput=input.nodeKind==="list.collect_geometry"&&["list_a","g0","g1","g2","g3","g4","g5","g6","g7"].includes(input.pinId);
-  if(booleanInput||collectorInput){
+  const joinInput=input.nodeKind==="solid.join_sheets"&&input.pinId==="geometry";
+  if(booleanInput||collectorInput||joinInput){
     if(source.pinType==="GeometryList"&&source.pinId==="list"&&["list.array_2d","list.collect_geometry"].includes(source.nodeKind??""))return true;
     if(source.pinType==="Geometry"&&input.pinType==="GeometryList")return true;
     if(source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;

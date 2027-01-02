@@ -15,6 +15,8 @@ mod native_primitives;
 mod native_arrays;
 #[path = "brep_v2_native_boolean.rs"]
 mod native_boolean;
+#[path = "brep_v2_native_join.rs"]
+mod native_join;
 #[path = "brep_v2_native_topology.rs"]
 mod native_topology;
 #[path = "brep_v2_native_curve.rs"]
@@ -1290,6 +1292,9 @@ fn matched_geometry_one(r: &mut Resolution<'_>, node: &str, port: &str) -> Resul
     if matches!(n.kind.as_str(), "solid.boolean_many" | "solid.boolean_sets") && port == "geometry" {
         return Ok(Some(MatchedGeometry::Produced(native_boolean::produce(r, &n)?)));
     }
+    if n.kind == "solid.join_sheets" && port == "geometry" {
+        return Ok(Some(MatchedGeometry::Produced(native_join::produce(r, &n)?)));
+    }
     if n.kind == "list.array_2d" && matches!(port, "geometry" | "list") {
         return Ok(Some(MatchedGeometry::Produced(native_arrays::array2d_output(r, &n, port)?)));
     }
@@ -2550,7 +2555,7 @@ impl Resolution<'_> {
                 | "transform.linear_array" | "transform.polar_array" | "transform.rectangular_array"
                 | "list.array_2d" | "list.copy_to_points" | "solid.offset" | "solid.shell" | "solid.cap_holes"
                 | "brep.deconstruct_topology" | "solid.fillet_edges_exact" | "solid.chamfer_edges_exact"
-                | "solid.shell_openings_exact" | "math.brep_mass_props");
+                | "solid.shell_openings_exact" | "math.brep_mass_props" | "solid.join_sheets");
         let native_brep_operand = (matched_body_input
             || pin == "geometry" && input_type == Some(PinType::Geometry) && n.kind == "transform.mirror")
             && source_type == Some(PinType::Brep) && w.from_pin == "brep"
@@ -2585,10 +2590,10 @@ impl Resolution<'_> {
                 || n.kind == "output.nurbs_brep" && pin == "brep");
         let native_set_sink = n.kind == "output.nurbs_brep" && pin == "brep"
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
-            && w.from_pin == "geometry" && matches!(source_node.kind.as_str(), "solid.boolean_many" | "solid.boolean_sets");
+            && w.from_pin == "geometry" && matches!(source_node.kind.as_str(), "solid.boolean_many" | "solid.boolean_sets" | "solid.join_sheets");
         let native_array_list=source_node.kind=="list.array_2d"&&w.from_pin=="list"&&source_type==Some(PinType::GeometryList)
             &&pin=="geometry"&&input_type==Some(PinType::Geometry)
-            &&matches!(n.kind.as_str(),"output.viewport"|"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
+            &&matches!(n.kind.as_str(),"output.viewport"|"solid.join_sheets"|"list.array_2d"|"list.copy_to_points"|"transform.linear_array"|"transform.polar_array"
                |"transform.rectangular_array"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"
                |"transform.scale"|"transform.scale_xyz"|"solid.offset"|"solid.shell"|"solid.cap_holes"
                |"math.brep_mass_props"|"brep.deconstruct_topology"|"solid.fillet_edges_exact"|"solid.chamfer_edges_exact"|"solid.shell_openings_exact"|"brep.extract_faces");
