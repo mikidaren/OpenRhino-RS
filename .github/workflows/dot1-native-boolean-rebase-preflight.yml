@@ -1,0 +1,238 @@
+name: DOT1 Native Blueprint Boolean final exact acceptance
+
+on:
+  push:
+    branches: [test/dot1-blueprint-native-boolean-rebase-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  native-boolean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3f0b03928363d297230037ef25384b724189b9d9
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 3f0b03928363d297230037ef25384b724189b9d9
+          test "$(git rev-parse HEAD^{tree})" = 6df68a16aa48df9a04b127ea391375e82c7ce596
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native graph Boolean Many and Sets
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --lib native_boolean::tests 2>&1 | tee acceptance/native-graph.log
+      - name: Native Boolean kernel atomicity
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-nurbs/Cargo.toml --lib session_boolean::many::tests 2>&1 | tee acceptance/native-kernel.log
+      - name: Native Blueprint catalog complete
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --lib catalog::tests 2>&1 | tee acceptance/native-catalog.log
+      - name: Native WASM host Boolean wire and existing display contracts
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_boolean_sets_v2 --test blueprint_wire_v2 --test blueprint_topology_preview_v2 --test blueprint_mass_properties_v2 2>&1 | tee acceptance/native-wire.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-boolean-p0-native-3f0b0392
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-boolean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3f0b03928363d297230037ef25384b724189b9d9
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 3f0b03928363d297230037ef25384b724189b9d9
+          test "$(git rev-parse HEAD^{tree})" = 6df68a16aa48df9a04b127ea391375e82c7ce596
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/core/blueprint/nativeBooleanSets.test.ts src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/exactCatalogDescriptions.test.ts src/core/blueprint/exactBlueprintPreviewV2.test.ts src/core/blueprint/exactBlueprintBackendV2.test.ts src/core/blueprint/exactBlueprintBakeV2.test.ts src/core/blueprint/nativeArray2DAlias.test.ts src/core/blueprint/nativeDiagridAlias.test.ts src/__tests__/acousticsOdeonAndGhExport250.test.ts src/__tests__/adaptiveFacadeRobotics258.test.ts src/__tests__/buildingCodePlugin240.test.ts src/__tests__/crowdPedsim262.test.ts src/__tests__/structuralKarambaWiring246.test.ts src/__tests__/urban15MinCity254.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-boolean-p0-frontend-3f0b0392
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3f0b03928363d297230037ef25384b724189b9d9
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 3f0b03928363d297230037ef25384b724189b9d9
+          test "$(git rev-parse HEAD^{tree})" = 6df68a16aa48df9a04b127ea391375e82c7ce596
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Run actual standard native Blueprint carrier and atomic cold split
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          node --input-type=module <<'NODE' 2>&1 | tee ../../acceptance/standard-wasm-probe.log
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {initSync,exact_blueprint_body_ports_v2,evaluate_exact_blueprint_v2,session_command_v2} from "./src/api/generated/prism.js";
+          initSync({module:fs.readFileSync("./src/api/generated/prism_bg.wasm")});
+          const output="../../acceptance/actual-standard-wasm-receipts.json";
+          const records={catalog:JSON.parse(exact_blueprint_body_ports_v2()),results:[]};
+          const save=()=>fs.writeFileSync(output,JSON.stringify(records,null,2));
+          save();
+          assert.deepEqual(records.catalog["solid.boolean_many"],["geometry"]);
+          assert.deepEqual(records.catalog["solid.boolean_sets"],["geometry"]);
+          assert.deepEqual(records.catalog["list.collect_geometry"],["list","geometry"]);
+          assert(!records.catalog["arch.level_stack"].includes("list"));
+          const f=value=>({kind:"Float",value}),v=(x,y,z)=>({kind:"Vec3",value:{x,y,z}});
+          const node=(id,kind,params={})=>({id,kind,position:[0,0],params});
+          const box=(id,c,size)=>node(id,"solid.box",{center:v(...c),width:f(size[0]),depth:f(size[1]),height:f(size[2])});
+          const wire=(a,p,b,q)=>({id:a+"."+p+">"+b+"."+q,from_node:a,from_pin:p,to_node:b,to_pin:q});
+          const graph=(name,stock,tools,operation)=>({version:"1",name,description:"Synthetic native standard WASM acceptance",nodes:[stock,...tools,node("collect","list.collect_geometry"),node("result","solid.boolean_sets",{operation:{kind:"String",value:operation}})],wires:[...tools.map((t,i)=>wire(t.id,"geometry","collect","g"+i)),wire(stock.id,"geometry","result","a"),wire("collect","list","result","b")]});
+          const stock=box("stock",[6.15,.73,2],[12,1,4]);
+          const strips=[box("c1",[3.65,.73,2],[1,3,6]),box("c2",[8.65,.73,2],[1,3,6])];
+          const windowTools=[box("door",[2.15,.73,1],[1,3,2]),box("w1",[5.15,.73,2],[1,3,1]),box("w2",[9.15,.73,2],[2,3,1])];
+          const run=(name,g,expected)=>{
+            const row={name,graph:g,wire:[]};records.results.push(row);save();
+            const send=(doc,op,fields={})=>{const req={protocolVersion:2,documentId:doc,op,...fields},reply=JSON.parse(session_command_v2(JSON.stringify(req)));row.wire.push({request:req,reply});save();return reply};
+            const call=(doc,op,fields={})=>{const result=send(doc,op,fields);assert.equal(result.ok,true,JSON.stringify(result));return result};
+            const doc=name+"-doc",cold=name+"-cold";
+            const before=call(doc,"open");assert.equal(before.revision,0);
+            const checkpoint=(doc,rev)=>call(doc,"checkpoint",{expectedRevision:rev}).result.archive;
+            const initial=checkpoint(doc,0);
+            const input={graph:g,outputs:[{node:"result",port:"geometry",body:"preview"}],chordTolerance:.01};
+            const preview=JSON.parse(evaluate_exact_blueprint_v2(JSON.stringify(input)));row.preview={request:input,reply:preview};save();
+            assert.equal(preview.ok,true,JSON.stringify(preview));assert.equal(preview.views.length,expected.length);
+            assert.deepEqual(preview.groups[0].members,expected.map((_,i)=>"preview:item:"+i));
+            assert(preview.views.every(x=>x.display.kind==="body"&&x.display.status==="ready"));
+            assert.equal(checkpoint(doc,0),initial);
+            const outputs=expected.map((_,i)=>({node:"result",port:"geometry",item:i,body:"part-"+i}));
+            if(expected.length>1){const partial=send(doc,"bake_blueprint_exact",{expectedRevision:0,blueprint:{graph:g,outputs:[outputs[0]]}});assert.equal(partial.error.code,"blueprintRejected");assert.equal(checkpoint(doc,0),initial)}
+            const bake=call(doc,"bake_blueprint_exact",{expectedRevision:0,blueprint:{graph:g,outputs}});assert.equal(bake.revision,1);
+            const archive=checkpoint(doc,1);assert.equal(call(cold,"stage_open",{archive}).revision,1);
+            const volumes=outputs.map(x=>call(cold,"execute",{expectedRevision:1,command:{type:"mass_properties",entity:x.body}}).result.reply.output.value.volume).sort((a,b)=>a-b);
+            volumes.forEach((x,i)=>assert(Math.abs(x-expected[i])<1e-6,JSON.stringify(volumes)));row.volumes=volumes;save();
+            assert.equal(call(cold,"execute",{expectedRevision:1,command:{type:"undo"}}).revision,2);
+            assert.equal(call(cold,"read",{expectedRevision:2,chordTolerance:.01}).result.views.length,0);
+            assert.equal(call(cold,"execute",{expectedRevision:2,command:{type:"redo"}}).revision,3);
+            assert.equal(call(cold,"read",{expectedRevision:3,chordTolerance:.01}).result.views.length,expected.length);
+            row.pass=true;save();console.log(name,JSON.stringify(volumes),"preview read-only, complete Bake, cold Undo/Redo passed");
+          };
+          run("three-different-openings",graph("three",stock,windowTools,"difference"),[43]);
+          run("disconnected-difference",graph("difference",stock,strips,"difference"),[12,12,16]);
+          run("multi-result-split",graph("split",stock,strips,"split"),[4,4,12,12,16]);
+          NODE
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          set -o pipefail
+          test -d apps/desktop/dist
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm
+      - name: Upload exact built bundle and actual standard WASM receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-boolean-p0-standard-3f0b0392
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
