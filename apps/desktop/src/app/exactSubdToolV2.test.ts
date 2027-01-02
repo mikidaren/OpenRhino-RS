@@ -39,6 +39,73 @@ describe("native SubD workbench tool",()=>{
     f.session().exactCurveConstruction!.point([-2,-3,-4]);
     await f.tool.finish();expect(f.execute).toHaveBeenCalledWith(f.lease,expect.objectContaining({op:expect.objectContaining(expected)}));
   });
+  it.each([3.4,-3.4])("honors typed non-unit world SubDCylinder Axis with signed height %s",async(height)=>{
+    const f=fixture(),start={x:1.25,y:-.7,z:2.3};
+    const rot={...chart,origin:{x:4,y:2,z:1},x_axis:{x:0,y:1,z:0},y_axis:{x:-1,y:0,z:0}};
+    f.tool.start("SubDCylinder",`Center=1250,-700,2300 Radius=1200mm Height=${height}m Axis=2,-3,6 Cap=No`,"mm",rot);
+    expect(f.session().options.Axis).toBe("2,-3,6");
+    await tick();
+    const preview=f.peek.mock.lastCall?.[1];
+    const op=preview?.op as {placement:KernelDisplayPlacementV2;radius:number;height:number;cap:boolean};
+    const {origin,x_axis:x,y_axis:y,normal:n}=op.placement;
+    expect([op.radius,op.height,op.cap]).toEqual([1.2,3.4,false]);
+    expect([n.x,n.y,n.z]).toEqual([2/7,-3/7,6/7]);
+    expect(origin.x).toBeCloseTo(start.x+Math.min(height,0)*n.x,13);
+    expect(origin.y).toBeCloseTo(start.y+Math.min(height,0)*n.y,13);
+    expect(origin.z).toBeCloseTo(start.z+Math.min(height,0)*n.z,13);
+    expect(x.y).toBeGreaterThan(0);
+    expect(x.y*y.z-x.z*y.y).toBeCloseTo(n.x,14);
+    expect(x.z*y.x-x.x*y.z).toBeCloseTo(n.y,14);
+    expect(x.x*y.y-x.y*y.x).toBeCloseTo(n.z,14);
+    expect(f.execute).not.toHaveBeenCalled();
+    await f.tool.finish();expect(f.execute).toHaveBeenCalledTimes(1);expect(f.execute).toHaveBeenCalledWith(f.lease,preview);
+  });
+  it("reprojects a picked rim and stationary height point when editing SubDCylinder Axis",async()=>{
+    const f=fixture();
+    f.tool.start("SubDCylinder","Center=1,2,3","m",chart);
+    f.session().exactCurveConstruction!.point([4,2,3]);
+    const cursor:[number,number,number]=[4,2,-1];
+    f.session().exactCurveConstruction!.hover!(cursor);
+    await tick();
+    expect(f.peek.mock.lastCall?.[1].op).toMatchObject({radius:3,height:4});
+    f.session().exactCurveConstruction!.text("Axis");
+    f.session().exactCurveConstruction!.text("1,0,1");
+    await tick();
+    expect(f.peek).toHaveBeenCalledTimes(2);
+    const q=Math.SQRT1_2,placement=(f.peek.mock.lastCall?.[1].op as {placement:KernelDisplayPlacementV2}).placement;
+    const h=f.session().pickConstraint;
+    expect(h.kind).toBe("surface-distance");
+    if(h.kind!=="surface-distance")throw new Error("expected height stage");
+    expect(h.axis[0]).toBeCloseTo(q,14);
+    expect(h.axis[2]).toBeCloseTo(q,14);
+    expect(h.basePoint[0]).toBeCloseTo(2.5,14);
+    expect(h.basePoint[1]).toBeCloseTo(2,14);
+    expect(h.basePoint[2]).toBeCloseTo(1.5,14);
+    expect(placement.origin.x).toBeCloseTo(.5,14);
+    expect(placement.origin.z).toBeCloseTo(2.5,14);
+    const op=f.peek.mock.lastCall?.[1].op as {radius:number;height:number};
+    expect(op.radius).toBeCloseTo(3*q,14);
+    expect(op.height).toBeCloseTo(q,14);
+    f.session().exactCurveConstruction!.point(cursor);
+    await f.tool.finish();expect(f.execute).toHaveBeenCalledTimes(1);expect(f.execute).toHaveBeenCalledWith(f.lease,f.peek.mock.lastCall?.[1]);
+  });
+  it("keeps axis entry local, handles a CPlane-parallel X direction, and lets Esc discard it",async()=>{
+    const f=fixture();
+    f.tool.start("SubDCylinder","Center=1,2,3 Radius=2 Height=4 Axis=0,0,0","m",chart);
+    expect(f.session().prompt).toMatch(/nonzero XYZ axis/);
+    expect(f.session().canFinishWithEnter).toBe(false);
+    await f.tool.finish();expect(f.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+    f.session().exactCurveConstruction!.text("Axis=1e-310,0,0");
+    await tick();
+    expect(f.peek.mock.lastCall?.[1].op).toMatchObject({placement:{
+      origin:{x:1,y:2,z:3},x_axis:{x:0,y:1,z:0},y_axis:{x:0,y:0,z:1},normal:{x:1,y:0,z:0},
+    }});
+    f.session().exactCurveConstruction!.text("Axis=CPlane");
+    await tick();
+    expect(f.peek.mock.lastCall?.[1].op).toMatchObject({placement:{...chart,origin:{x:1,y:2,z:3}}});
+    f.session().exactDocumentCancel!();expect(f.paint).toHaveBeenLastCalledWith(undefined);
+    expect(f.execute).not.toHaveBeenCalled();
+  });
   it("native sphere accepts a numeric radius override and cancels without a write",async()=>{
     const f=fixture();f.tool.start("SubDSphere","","mm",chart);f.session().exactCurveConstruction!.point([0,0,2]);
     f.tool.text("Radius=1200mm");await tick();
