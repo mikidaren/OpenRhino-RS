@@ -14,7 +14,7 @@ export function nativeLodMemberRadiusV2(surface:T.BufferGeometry,wire:T.BufferGe
   const radius=surface.boundingSphere.clone().union(wire.boundingSphere).radius;
   return Number.isFinite(radius)&&radius>0?radius:Infinity;
 }
-export type NativeLodViewV2=Readonly<{camera:T.Camera;viewportHeightPx:number;quality:GraphicsQualitySettings;navigation?:boolean}>;
+export type NativeLodViewV2=Readonly<{camera:T.Camera;viewportHeightPx:number;quality:GraphicsQualitySettings;navigation?:boolean;selectedOccurrences?:boolean}>;
 
 // Pair identities are recreated on the native projection/bucket change, never on camera motion.
 // Keep actual bounds in the display root frame to avoid walking every body matrix each paint.
