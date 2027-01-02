@@ -61,20 +61,10 @@ export function RhinoOsnapBar({ aids, filters, onToggleFilter, onToggleProject, 
   const activeMode = !dockingEnabled || (placement.mode === "left" && !left) ? "bottom" : placement.mode;
 
   useClientLayoutEffect(() => {
-    // The workspace may remove the rail when switching layouts. When it is
-    // absent, keep the single control group accessible in the status bar.
-    const anchor = document.getElementById(LEFT_ID);
-    const visible = anchor && anchor.getClientRects().length ? anchor : null;
-    if (visible !== left) setLeft(visible);
-  });
-  useEffect(() => {
-    const resize = () => {
-      const next = document.getElementById(LEFT_ID);
-      setLeft(next && next.getClientRects().length ? next : null);
-    };
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
+    // The Rhino rail is mounted only when docking is enabled. Geometry is
+    // needed for hit-testing during a drag, not for resolving this portal.
+    setLeft(dockingEnabled ? document.getElementById(LEFT_ID) : null);
+  }, [dockingEnabled]);
 
   useEffect(() => {
     try { window.localStorage.setItem(STORAGE, JSON.stringify(placement)); }
