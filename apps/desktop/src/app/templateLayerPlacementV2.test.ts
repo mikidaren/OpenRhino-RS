@@ -77,3 +77,39 @@ it("puts the selected Layer 02 metadata and two exact outputs in one native Bake
   expect(resolveExactBlueprintLayerV2(blank,"Default",{...row,name:"Default"},ids())).toEqual({kind:"ready"});
   expect(resolveExactBlueprintLayerV2(blank,row.name,{...row,layerLocked:{meshIds:[],curveIds:[]}},ids()).kind).toBe("rejected");
 });
+
+it("provisions editable Default with the body when a named native layer was created first",()=>{
+  const targetLease={...lease,revision:1};
+  const shell:LayerState={name:"Default",color:[137,146,157]};
+  const fabrication={id:uuid(20),name:"Fabrication",parent:null,material:null,color:[32,64,128,0] as [number,number,number,number],
+    plot_color:[0,0,0,0] as [number,number,number,number],plot_weight_mm:0,visible:true,locked:false,expanded:true};
+  const fabricationGraph:NonNullable<KernelReadProjectionV2["documentGraph"]>={
+    status:"ready",unitSystem:4,metresPerUnit:1,sourceOmissions:[],layers:[fabrication],objects:[],instances:[],groups:[],materials:[],definitions:[],definitionViews:[],
+  };
+  const native={...blank,...targetLease,undoDepth:1,documentGraph:fabricationGraph};
+  const target=resolveExactBlueprintLayerV2(native,shell.name,shell,ids());
+  expect(target).toMatchObject({kind:"ready",layer:{id:uuid(1),create:{id:uuid(1),name:"Default",color:[137,146,157,0],
+    visible:true,locked:false,parent:null}}});
+  if(target.kind!=="ready"||!target.layer?.create)throw Error("Default is not staged");
+  const receipt:PublishedExactBlueprintV2<{nodes:never[]}>={
+    graph:{nodes:[]},evaluationRevision:3,complete:true,pins:[{node:"moved",port:"geometry",status:"ready"}],
+  };
+  const plan=prepareExactBlueprintBakeV2(receipt,receipt,{kind:"all"},targetLease,()=>"moved-body",target.layer);
+  expect(plan).toMatchObject({kind:"ready",lease:targetLease,request:{outputs:[{node:"moved",port:"geometry",body:"moved-body"}],
+    layer:{id:uuid(1),create:{id:uuid(1),name:"Default"},objects:[uuid(2)]}}});
+  expect(native.documentGraph.layers).toEqual([fabrication]);
+
+  const actualDefault={...target.layer.create,id:uuid(21)};
+  const current={...native,documentGraph:{...fabricationGraph,layers:[fabrication,actualDefault]}};
+  const forbidden=()=>{throw Error("An existing native layer does not need a new ID");};
+  expect(resolveExactBlueprintLayerV2(current,shell.name,shell,forbidden)).toEqual({
+    kind:"ready",layer:{id:actualDefault.id,mintObject:forbidden},
+  });
+  expect(resolveExactBlueprintLayerV2(native,fabrication.name,undefined,forbidden)).toEqual({
+    kind:"ready",layer:{id:fabrication.id,mintObject:forbidden},
+  });
+  expect(resolveExactBlueprintLayerV2(blank,shell.name,shell,forbidden)).toEqual({kind:"ready"});
+  for(const mask of [{layerHidden:{meshIds:[],curveIds:[]}},{layerLocked:{meshIds:[],curveIds:[]}}]){
+    expect(resolveExactBlueprintLayerV2(native,shell.name,{...shell,...mask},forbidden).kind).toBe("rejected");
+  }
+});
