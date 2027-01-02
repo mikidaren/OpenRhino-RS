@@ -614,7 +614,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       const v=r.projection,trimSources=(cmd.edits as readonly {curve:string}[]).map(e=>e.curve);
       return {lease,bodies:[],curves:v.curveCaches??[],points:[],trimSources};
     }},
-    makeExtra:(selected,setBooleanSelection,selectedComponents)=>createM2WorkbenchV2({
+    makeExtra:(selected,setBooleanSelection,selectedComponents,publishRebuildSelection)=>createM2WorkbenchV2({
       selected,selectedComponents,stageBoolean,setBooleanSelection,current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,peekSetPt,
       session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
       paint:setNativePreview,execute:(lease,cmd)=>exactV2.active()?.controller.execute(lease,cmd)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
@@ -622,10 +622,13 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       async peek(lease,cmd,refused){const owner=exactV2.active(),r=await (cmd.type==="document_edit"&&!preparedProjectionBatchV2(cmd)?owner?.controller.peekLayerBody(lease,cmd):owner?.controller.peekM2(lease,cmd));if(owner!==exactV2.active())return;
         if(r?.kind!=="projection"){if(r?.kind==="rejected")refused?.(r.message??r.code);return;}
         const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};},
-    },documentStore.getKernelReadProjectionV2,(on,kind)=>{setOrderedPicking(on);setOrderedComponentPicking(kind);}),
+    },documentStore.getKernelReadProjectionV2,(on,kind)=>{setOrderedPicking(on);setOrderedComponentPicking(kind);},publishRebuildSelection),
     ownsComponent:pick=>edgeBindings.current.subBindingV2?.owns(pick)===true,
     publishBooleanPicks(view,bodies){
       exactPicks.marquee(view,{bodies,curves:[]},"replace");return true;
+    },
+    publishRebuildPicks(view,curves){
+      exactPicks.marquee(view,{bodies:[],curves},"replace");
     },
     setPicking:setOrderedPicking,current:exactV2.current,selection:exactPicks.get,clear:exactPicks.clear,
     published:documentStore.getKernelReadProjectionV2,binding:()=>surfaceLive.current.bodyBindingV2,
