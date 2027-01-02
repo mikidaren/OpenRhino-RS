@@ -299,9 +299,12 @@ export async function runParsedCommandV2(ports: RunParsedCommandV2Ports, parsed:
   if(exactV2.active()&&!ownsAiSession&&ports.exactSelectionCommand?.(name))return;
   const m2Create=name==="Sphere"||name==="Heightfield"||isSubdPrimitiveV2(name);
   const layerOutput=curveBooleanCreates||projectsToFaces||m2Create||isSubdOutputV2(name,raw);
-  if((isM2EditV2(name,raw)||isOrderedBooleanNameV2(name))&&(locked||rhino&&(exactEligible()||m2Create))){
+  // A blank SketchUp-profile workspace can author the same native SubD
+  // cage. Interaction profile is not a reason to create a legacy mesh.
+  const blankSubd=isSubdPrimitiveV2(name)&&!locked&&exactEligible();
+  if((isM2EditV2(name,raw)||isOrderedBooleanNameV2(name))&&(locked||blankSubd||rhino&&(exactEligible()||m2Create))){
     solidTool.cancel();exactSurface.cancel(false);exactCurveEdit.cancel(false);
-    if((!rhino&&!locked)||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact Rhino input.");return;}
+    if((!rhino&&!locked&&!blankSubd)||parsed.inMacro||ownsAiSession||interactiveSessionRef.current){log("info",name+": use standalone exact viewport input.");return;}
     if(layerOutput&&!layerCurrent()){log("info",name+": choose a writable layer and try again.");return;}
     const plane=cplaneRef.current,units=rhinoOptionsRef.current.units,session=documentStore.session,epoch=viewportInteractionGeneration(),ticket=primitiveGate.request();
     const allowed=()=>ticket()&&(!layerOutput||layerCurrent())&&session===documentStore.session&&plane===cplaneRef.current&&units===rhinoOptionsRef.current.units&&isCurrentViewportGesture(epoch);

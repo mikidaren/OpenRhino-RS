@@ -1,6 +1,7 @@
 import {exactSceneCommandRefusalV2,needsExactSceneGuardV2} from "../../exactSceneCommandGuardV2";
 import type {KernelReadProjectionV2} from "../../kernelReadProjectionV2";
 import {isM2EditV2} from "../../m2NamesV2";
+import {isSubdPrimitiveV2} from "../../exactSubdToolV2";
 import {isOrderedExactEdit} from "../../orderedExactEditV2";
 import {exactPointDefinitionV2} from "../../exactPointCatalogV2";
 import type { CommandLog } from "./commandContracts";
@@ -37,7 +38,8 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
     rhinoOptionsRef, setActivePrompt, setLastCommand, lastExecutedRef, log, exactV2, exactEligible,
   } = ports;
   const sketchup = viewportInteractionProfile() === "sketchup";
-  const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle|Plane3Point|PlaneVertical|ExtrudeCrvSolid)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
+  const blankSubd=exactEligible()&&/^[_!]*(?:SubDPlane|SubDBox|SubDSphere|SubDCylinder)\b/i.test(text);
+  const catalog=(exactV2.locked()||blankSubd||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle|Plane3Point|PlaneVertical|ExtrudeCrvSolid)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
   const guard=parsed??resolveSketchCommandInput(text,sketchup,inMacro,rhinoOptionsRef.current.customAliases)??
     (!sketchup&&(exactV2.active?.()||exactEligible())?resolveSketchCommandInput(text,false,inMacro,rhinoOptionsRef.current.customAliases,{authority:"exactV2"}):undefined);
   // A current native Blueprint preview is edited by its own graph/selected
@@ -70,7 +72,7 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   }
   log("command", sketchup && !inMacro && !parsed.hasExplicitArgs && parsed.spec.name==="Line" ? SUPER_LINE : text);
   if (
-    !inMacro && !((exactV2.locked()||viewportInteractionProfile()==="rhino")&&isM2EditV2(parsed.spec.name,parsed.rawArgs)) && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactEdgeFeatureV2(parsed.spec.name)||isExactSolidBatchFeatureV2(parsed.spec.name)||isExactFaceCommandV2(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
+    !inMacro && !((exactV2.locked()||viewportInteractionProfile()==="rhino"||isSubdPrimitiveV2(parsed.spec.name)&&exactEligible())&&isM2EditV2(parsed.spec.name,parsed.rawArgs)) && !(exactV2.locked()&&(isOrderedExactEdit(parsed.spec.name)||isExactEdgeFeatureV2(parsed.spec.name)||isExactSolidBatchFeatureV2(parsed.spec.name)||isExactFaceCommandV2(parsed.spec.name)||isExactToolbarArgumentCommandV2(parsed.spec.name)||parsed.spec.name==="Loft"||parsed.spec.name==="PlanarSrf")) &&
     parsed.spec.interactive &&
     !((!sketchup||exactV2.locked())&&exactPointDefinitionV2(parsed.spec.name)) &&
     parsed.spec.name !== "PushPull" &&

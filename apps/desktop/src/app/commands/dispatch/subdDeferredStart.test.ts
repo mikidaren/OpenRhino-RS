@@ -15,8 +15,8 @@ const names=["SubDPlane","SubDBox","SubDSphere","SubDCylinder"] as const;
 const originalProfile=viewportInteractionProfile();
 afterEach(()=>setViewportInteractionProfile(originalProfile));
 const tick=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
-function fixture(){
-  setViewportInteractionProfile("rhino");
+function fixture(profile:"rhino"|"sketchup"="rhino"){
+  setViewportInteractionProfile(profile);
   let store=new DocumentStore("mm"),pane:CameraPreset="top",release!:()=>void,revision=0;
   const opening=new Promise<void>(resolve=>{release=resolve;});
   const host={get session(){return store.session;},get revision(){return store.revision;},
@@ -200,3 +200,19 @@ it.each(["Escape","new document","plane revision","units","replaced picker","vie
     expect(f.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
     expect(f.mode()).toBe(change==="replaced picker"?replacement:null);
   });
+
+it.each(names)("uses real native %s stage/preview/commit on blank SketchUp before owner readiness",async name=>{
+  const f=fixture("sketchup");await f.run(name);
+  expect(f.mode().exactCurveConstruction).toBeDefined();
+  expect(f.send).not.toHaveBeenCalled();
+  f.pick([2,3,4]);f.pick([5,7,4]);
+  if(name==="SubDBox"||name==="SubDCylinder")f.mode().exactCurveConstruction!.text("Height=2m");
+  expect(f.mode().canFinishWithEnter).toBe(true);
+  const confirm=f.tool.finish();
+  expect(f.execute).not.toHaveBeenCalled();
+  f.release();await confirm;
+  expect(f.peek).toHaveBeenCalledOnce();expect(f.execute).toHaveBeenCalledOnce();
+  expect(f.execute.mock.lastCall?.[1]).toMatchObject({type:"extra_subd_op"});
+  expect(f.mode()).toBeNull();
+  expect(viewportInteractionProfile()).toBe("sketchup");
+});

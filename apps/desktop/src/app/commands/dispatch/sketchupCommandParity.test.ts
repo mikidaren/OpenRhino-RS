@@ -21,7 +21,7 @@ const view = {
 function makePorts(locked: boolean, eligibleBlank = false) {
   const log = vi.fn();
   const prompt = vi.fn();
-  const issue = vi.fn(async () => {});
+  const issue = vi.fn(async (_parsed: import("../../../rhino/commands").ParsedCommand) => {});
   const body = vi.fn(async () => {});
   const startCurveEdit = vi.fn();
   const startMove = vi.fn();
@@ -216,4 +216,16 @@ describe("SketchUp exact-kernel command parity (Wave 1)", () => {
       expect(startProtectedSelection).toHaveBeenCalledWith(cmd);
     }
   });
+});
+
+it.each(["SubDPlane","SubDBox","SubDSphere","SubDCylinder"])("uses native catalog and no legacy option dialog for fresh SketchUp %s",async name=>{
+  setViewportInteractionProfile("sketchup");
+  const f=makePorts(false,true);
+  await resolveRawCatalogCommand(f.raw,name,false,f.issue);
+  expect(f.prompt).not.toHaveBeenCalled();
+  expect(f.issue).toHaveBeenCalledOnce();
+  expect(f.issue.mock.lastCall?.[0]).toMatchObject({spec:{name}});
+  const expected=resolveSketchCommandInput(name,true,false,{}, {authority:"exactV2"})!;
+  expect(f.issue.mock.lastCall?.[0].spec).toEqual(expected.spec);
+  expect(expected.spec.summary).toMatch(/native (?:SubD|subdivision)/i);
 });

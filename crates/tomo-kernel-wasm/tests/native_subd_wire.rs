@@ -163,3 +163,89 @@ fn native_subd_nine_ops_cold_undo_and_limit_conversion(){
     h.document="subd-native-cold".into();h.call("stage_open",json!({"archive":archive}));
     assert_eq!(h.revision,revision);assert_eq!(h.all(),view);assert_eq!(h.witness_archive(),archive);
 }
+
+#[test]
+fn native_subd_control_components_preserve_shared_cage_and_history(){
+    use std::collections::BTreeSet;
+    let mut h=Host::new();h.call("open",json!({}));
+    h.exec(json!({"type":"document_edit","edit":{"kind":"initialize","edit":{
+        "id":LAYER,"name":"Mixed SubD controls","parent":null,"material":null,"color":[90,100,120,255],
+        "plot_color":[0,0,0,255],"plot_weight_mm":0.1,"visible":true,"locked":false,"expanded":true
+    }}}));
+    let boxed=h.subd("cage",json!({"op":"box","placement":frame(12.15,-4.23,7.75),
+        "width":2.2,"depth":1.7,"height":3.1,"x_count":1,"y_count":1,"z_count":1,"flat":false}),1);
+    let open=h.subd("sheet",json!({"op":"plane","placement":frame(-5.15,2.23,1.5),
+        "width":4.2,"depth":3.7,"u_count":2,"v_count":2,"flat":true}),1);
+    h.authored_curve(line("reference",xyz(0.,-2.,0.),xyz(7.,-2.,3.)));
+    let reference=h.read(json!(["reference"]));
+    let edge=boxed[0]["display"]["topologyEdgeSnaps"][0]["id"].clone();
+    h.subd("crease",json!({"op":"set_crease","targets":[{"body":"cage_1","edge":edge}],"hard":false}),0);
+    let original=h.read(json!(["cage_1"]));
+    let baseline_archive=h.archive();
+    let mut previous=original[0]["display"].clone();
+    let initial_open=open[0]["display"].clone();
+    let vertices=|d:&Value|d["topologyVertices"].as_array().unwrap().iter()
+        .map(|v|v["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let ids=vertices(&previous);
+    let edge_row=previous["topologyEdgeSnaps"][0].clone();
+    let a=edge_row["start"].as_str().unwrap().to_owned();
+    let b=edge_row["end"].as_str().unwrap().to_owned();
+    let face=previous["triangleFaceIds"][0].as_str().unwrap().to_owned();
+    let open_v=initial_open["topologyVertices"][0]["id"].as_str().unwrap().to_owned();
+    let position=|v:&Value|[v[0].as_f64().unwrap(),v[1].as_f64().unwrap(),v[2].as_f64().unwrap()];
+    let world=|p:[f64;3], origin:[f64;3]|{
+        let(c,s)=(3_f64.sqrt()/2.,0.5);
+        [origin[0]+c*p[0]-s*p[1],origin[1]+s*p[0]+c*p[1],origin[2]+p[2]]
+    };
+    let assert_delta=|before:&Value,after:&Value,selected:&BTreeSet<String>,delta:[f64;3],origin:[f64;3]|{
+        assert_eq!(vertices(before),vertices(after));
+        assert_eq!(before["subdCage"],after["subdCage"]);
+        assert_eq!(before["subdFlat"],after["subdFlat"]);
+        assert_eq!(before["placement"],after["placement"]);
+        for (a,b) in before["topologyVertices"].as_array().unwrap().iter().zip(after["topologyVertices"].as_array().unwrap()){
+            let pa=world(position(&a["position"]),origin);let pb=world(position(&b["position"]),origin);
+            let d=if selected.contains(a["id"].as_str().unwrap()){delta}else{[0.;3]};
+            for j in 0..3{assert!((pb[j]-pa[j]-d[j]).abs()<1e-10,"{a} {b}");}
+        }
+        assert_ne!(before["positions"],after["positions"]);
+    };
+    let delta=[0.23_f64,0.15,0.4];
+    // Single control vertex: world motion changes one pole only, with no
+    // triangulated substitute and no re-minting the cage handles.
+    let edit=h.preview_edit(json!({"type":"transform_subobject","target":{"kind":"vertex","body":"cage_1","vertex":ids[0]},
+        "transform":{"kind":"move","world_displacement":xyz(delta[0],delta[1],delta[2])}}));
+    assert_delta(&previous,&edit[0]["display"],&BTreeSet::from([ids[0].clone()]),delta,[12.15,-4.23,7.75]);
+    previous=edit[0]["display"].clone();
+    // Duplicate edge+vertex target shares one vertex: both endpoints travel
+    // exactly once. A second body (open flat cage) participates atomically.
+    let edit=h.preview_edit(json!({"type":"transform_subobjects","targets":[
+        {"kind":"vertex","body":"cage_1","vertex":a},{"kind":"edge","body":"cage_1","edge":edge},
+        {"kind":"vertex","body":"sheet_1","vertex":open_v}],
+        "transform":{"kind":"move","world_displacement":xyz(-0.12,0.08,0.3)}}));
+    let after=edit.as_array().unwrap().iter().find(|x|x["entityId"]=="cage_1").unwrap()["display"].clone();
+    let after_open=&edit.as_array().unwrap().iter().find(|x|x["entityId"]=="sheet_1").unwrap()["display"];
+    assert_delta(&previous,&after,&BTreeSet::from([a.clone(),b.clone()]),[-0.12,0.08,0.3],[12.15,-4.23,7.75]);
+    assert_delta(&initial_open,after_open,&BTreeSet::from([open_v]),[-0.12,0.08,0.3],[-5.15,2.23,1.5]);
+    previous=after;
+    // Face rotation and edge scale: four selected shared cage corners and
+    // two endpoints respectively, never all eight.
+    for (target,op,n) in [
+        (json!({"kind":"face","body":"cage_1","face":face}),json!({"kind":"rotate_angle","world_pivot":xyz(12.15,-4.23,7.75),"world_axis":xyz(0.,1.,0.),"radians":0.15}),4usize),
+        (json!({"kind":"edge","body":"cage_1","edge":edge}),json!({"kind":"scale","world_pivot":xyz(11.,-5.,7.),"factors":xyz(1.1,0.9,1.15)}),2usize)
+    ]{
+        let edit=h.preview_edit(json!({"type":"transform_subobject","target":target,"transform":op}));
+        let d=&edit[0]["display"];
+        assert_eq!(vertices(d),ids);assert_eq!(cage(&edit[0]),cage(&boxed[0]));
+        let changed=previous["topologyVertices"].as_array().unwrap().iter().zip(d["topologyVertices"].as_array().unwrap())
+            .filter(|(a,b)|position(&a["position"]).iter().zip(position(&b["position"])).any(|(x,y)|(x-y).abs()>1e-9)).count();
+        // A vertex exactly at the rotation pivot remains fixed.
+        assert!(changed==n||n==4&&changed==3,"{changed} of {n}");
+        previous=d.clone();
+    }
+    assert_eq!(h.read(json!(["reference"])),reference);
+    let archive=h.witness_archive();let view=h.all();let revision=h.revision;
+    assert_ne!(archive,baseline_archive);
+    h.document="subd-control-cold".into();h.call("stage_open",json!({"archive":archive}));
+    assert_eq!(h.revision,revision);assert_eq!(h.all(),view);assert_eq!(h.witness_archive(),archive);
+    h.exec(json!({"type":"undo"}));h.exec(json!({"type":"redo"}));assert_eq!(h.all(),view);
+}
