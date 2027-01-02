@@ -929,6 +929,12 @@ impl<'g> Resolution<'g> {
         if n.kind=="solid.pipe" {
             if let Some(body)=native_primitives::circular_pipe(self,n,&rail,&id)?{return Ok(body);}
         }
+        if n.kind == "solid.sweep_rect" {
+            if let Curve3D::Arc {frame, radius, angles} = &rail {
+                return native_beams::arc_rectangular_member(&n.id, id, *frame, *radius, *angles,
+                    self.dim(n, "width")?, self.dim(n, "depth")?, self.point(n, "up")?);
+            }
+        }
         let Curve3D::Line{start:a,end:b}=rail else {
             return Err(BrepV2Error::UnsupportedGeometry {
                 operation: "blueprint_solid_sweep",
@@ -2675,15 +2681,12 @@ impl Resolution<'_> {
             }
             "solid.beam"=>{
                 let start=self.point(n,"start")?; let end=self.point(n,"end")?;
-                let (w,d)=(self.dim(n,"width")?,self.dim(n,"depth")?);
-                for(pin,base) in [("end_width",w),("end_depth",d)] {
-                    let e=self.finite_scalar(n,pin)?;
-                    if e>0. && e!=base{return Err(unsupported_op("blueprint_beam","unequal end sections require a certified closed loft"))}
-                }
-                native_beams::straight_member(&n.id, id.clone(), start, end,
-                    native_beams::StraightSection::Rectangle {
-                        width: w, depth: d, up: native_beams::beam_up(start, end),
-                    }
+                let from = [self.dim(n, "width")?, self.dim(n, "depth")?];
+                let w = self.finite_scalar(n, "end_width")?;
+                let d = self.finite_scalar(n, "end_depth")?;
+                let to = [if w > 0. { w } else { from[0] }, if d > 0. { d } else { from[1] }];
+                native_beams::rectangular_member(
+                    &n.id, id.clone(), start, end, native_beams::beam_up(start, end), from, to,
                 )?
             }
             "arch.level_stack"=>return Err(unsupported_op("blueprint_level_stack","select the list output and assign an ID to each body; concatenated meshes are not a solid")),

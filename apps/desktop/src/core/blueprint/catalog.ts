@@ -537,7 +537,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.beam", "Beam", "Solid", true,
-      "Build a rectangular beam between two spatial points. Exact mode creates a closed, constant-section solid; unequal end dimensions are available only in the legacy preview.",
+      "Build a closed rectangular beam between two spatial points. End width and depth default to their starting dimensions when zero and vary linearly when changed.",
       [
         inp("start", "Vec3", vecPin(0, 0, 0)), inp("end", "Vec3", vecPin(0, 0, 5)),
         inp("width", "Float", fv(0.4)), inp("depth", "Float", fv(0.4)),
@@ -547,7 +547,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.sweep_rect", "Sweep Rect", "Solid", true,
-      "Pure node sweeping a rectangular section along a curve.",
+      "Sweep a closed rectangular section along a native straight line or circular arc. For an arc, Up follows the rail plane normal.",
       [
         inp("curve", "Curve", emptyCurvePin()),
         inp("width", "Float", fv(0.4)), inp("depth", "Float", fv(0.2)),

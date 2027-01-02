@@ -177,7 +177,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Beam",
             Solid,
             true,
-            "Build a rectangular beam between two spatial points. Exact mode creates a closed, constant-section solid; unequal end dimensions are available only in the legacy preview.",
+            "Build a closed rectangular beam between two spatial points. End width and depth default to their starting dimensions when zero and vary linearly when changed.",
             vec![
                 input("start", Vec3, v(0.0, 0.0, 0.0)),
                 input("end", Vec3, v(0.0, 0.0, 5.0)),
@@ -193,7 +193,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "Sweep Rect",
             Solid,
             true,
-            "Pure node sweeping a rectangular section along a curve.",
+            "Sweep a closed rectangular section along a native straight line or circular arc. For an arc, Up follows the rail plane normal.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("width", Float, f(0.4)),
