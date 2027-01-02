@@ -2576,11 +2576,13 @@ impl Resolution<'_> {
         // The stock Move consumes a certified scalar B-Rep spelling and
         // publishes Geometry. Resolve its actual native operand/result below;
         // this does not coerce a curve or a display mesh into a B-Rep.
+        let native_plane_section_source = source_type == Some(PinType::Geometry) && matches!(source_node.kind.as_str(),"solid.slice_plane"|"solid.brep_split_plane") && matches!(w.from_pin.as_str(),"front"|"back");
         let native_surface_source = ((n.kind == "nurbs.trim_srf" && pin == "surface") || (n.kind == "nurbs.offset_shell" && pin == "brep"))
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
             && (w.from_pin == "geometry" && (certified_scalar_brep_alias(&source_node.kind)
                 || matches!(source_node.kind.as_str(),"solid.plane"|"solid.extrude"|"solid.loft_sections"|"transform.move"|"transform.rotate_z"|"transform.rotate_axis"|"transform.scale"|"transform.scale_xyz"|"transform.mirror"))
-                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high"));
+                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high")
+                || native_plane_section_source);
         let native_surface_split_source = n.kind == "nurbs.split_surfaces" && matches!(pin,"patch"|"plane")
             && input_type == Some(PinType::Geometry) && source_type == Some(PinType::Brep)
             && w.from_pin == "brep" && certified_scalar_brep_alias(&source_node.kind);
@@ -2608,7 +2610,8 @@ impl Resolution<'_> {
         let native_move_brep_sink = n.kind == "output.nurbs_brep" && pin == "brep"
             && input_type == Some(PinType::Brep) && source_type == Some(PinType::Geometry)
             && (w.from_pin == "geometry" && (source_node.kind == "transform.move" || certified_scalar_brep_alias(&source_node.kind))
-                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high"));
+                || source_node.kind == "nurbs.split_surfaces" && matches!(w.from_pin.as_str(),"patch_low"|"patch_high"|"plane_low"|"plane_high")
+                || native_plane_section_source);
         let native_brep_list_sink = pin == "brep" && n.kind == "output.nurbs_brep"
             && source_type == Some(PinType::BrepList) && input_type == Some(PinType::Brep)
             || pin == "geometry" && n.kind == "math.brep_mass_props" && source_type == Some(PinType::BrepList);

@@ -1,5 +1,5 @@
 //! Body-local cut coordinates retain the exact rigid placement of both halves.
-use tomo_blueprint::{BlueprintGraph, NodeInstance, PinValue, Wire, evaluator::brep_v2_bridge::{evaluate_exact_port,evaluate_exact_preview_batch,evaluate_exact_bake_pins,ExactOutputPin,ExactBakePin}};
+use tomo_blueprint::{BlueprintGraph, NodeInstance, PinValue, Wire, evaluator::brep_v2_bridge::{evaluate_exact_port,evaluate_exact_preview_batch,evaluate_exact_bake_pins,evaluate_exact_document_output,ExactOutputPin,ExactBakePin}};
 use tomo_geom::Vec3;
 use tomo_nurbs::brep::v2::{BodyId,ShellKind,command::{KernelCommandV2,EntityIdV2},measure::measure,session::KernelSessionV2,validate::validate};
 fn f(x:f64)->PinValue{PinValue::Float(x)}
@@ -135,8 +135,39 @@ fn public_sheet_split_through_circular_hole_bakes_two_true_open_notches(){
         assert!(b.edges.iter().any(|e|matches!(e.curve,Curve3D::Arc{radius,..} if (radius-0.4).abs()<1e-9)));
         assert!(b.coedges.iter().any(|c|matches!(c.pcurve,PCurve2D::Arc{..})));
     }
+    for (port,sink) in [("front","typed-front"),("back","typed-back")]{
+        g.nodes.push(n(sink,"output.nurbs_brep",&[]));g.wires.push(Wire{id:sink.into(),from_node:"slice".into(),from_pin:port.into(),to_node:sink.into(),to_pin:"brep".into()});
+        let result=evaluate_exact_document_output(&g,sink,sink).unwrap();
+        let [body]=result.bodies.as_slice() else{panic!("one true open notch")};
+        assert_eq!(result.source_port,port);assert_eq!(body,&evaluate_exact_port(&g,"slice",port,body.id.clone()).unwrap());
+    }
+    g.nodes.push(n("thick","nurbs.offset_shell",&[("thickness",f(0.2))]));
+    g.wires.push(Wire{id:"front-thick".into(),from_node:"slice".into(),from_pin:"front".into(),to_node:"thick".into(),to_pin:"brep".into()});
+    let thick=evaluate_exact_port(&g,"thick","brep",BodyId("thick".into())).unwrap();
+    assert_eq!(thick.shells[0].kind,ShellKind::Outer);
+    assert!((measure(&thick).unwrap().volume-0.2*(9.-std::f64::consts::PI*0.08)).abs()<1e-8);
     let mut doc=KernelSessionV2::new("notch-cut").unwrap();doc.import_bodies_atomic_at(0,baked.clone()).unwrap();
     let mut cold=KernelSessionV2::import_checkpoint_json("cold",&doc.export_checkpoint_json().unwrap()).unwrap();
     cold.execute(KernelCommandV2::Undo{}).unwrap();assert_eq!(cold.entities().count(),0);
     cold.execute(KernelCommandV2::Redo{}).unwrap();for b in baked{assert_eq!(cold.body(&EntityIdV2::from(&b.id)).unwrap(),&b);}
+}
+
+#[test]
+fn named_plane_section_ports_preserve_independent_exact_document_sink_results(){
+    for kind in ["solid.slice_plane","solid.brep_split_plane"]{
+        let mut g=graph(kind,0.,[1.,0.,0.],[0.,0.,1.],[0.,0.,0.75],false);
+        for (port,sink) in [("front","typed-front"),("back","typed-back")]{
+            g.nodes.push(n(sink,"output.nurbs_brep",&[]));
+            g.wires.push(Wire{id:sink.into(),from_node:"slice".into(),from_pin:port.into(),to_node:sink.into(),to_pin:"brep".into()});
+        }
+        let mut actual=Vec::new();
+        for (port,sink) in [("front","typed-front"),("back","typed-back")]{
+            let result=evaluate_exact_document_output(&g,sink,sink).unwrap();
+            assert_eq!(result.source_node,"slice");assert_eq!(result.source_port,port);
+            let [body]=result.bodies.as_slice() else{panic!("one genuine section result per named sink")};
+            let expected=evaluate_exact_port(&g,"slice",port,body.id.clone()).unwrap();
+            assert_eq!(body,&expected);actual.push(body.clone());
+        }
+        assert_ne!(actual[0].vertices,actual[1].vertices);
+    }
 }

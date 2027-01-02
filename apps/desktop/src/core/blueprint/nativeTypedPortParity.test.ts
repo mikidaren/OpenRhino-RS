@@ -126,6 +126,18 @@ describe("native trim, thicken and split surface ports",()=>{
     expect(blueprintPinHelp(trim.inputs[6],"zh-CN",false,trim.kind).steps.join(" ")).toContain("X=u");
     expect(blueprintPinHelp(offset.inputs[1],"zh-CN",false,offset.kind).rows).toContainEqual({label:"单位",value:"米（m）"});
   });
+  it("connects each actual named plane section result to native sinks and surface operands",()=>{
+    for(const kind of ["solid.slice_plane","solid.brep_split_plane"]){
+      expect(spec(kind).outputs.map(p=>[p.id,p.pin_type])).toEqual([["front","Geometry"],["back","Geometry"]]);
+      for(const port of ["front","back"]){
+        for(const [target,pin,type] of [["output.nurbs_brep","brep","Brep"],["output.viewport","geometry","Geometry"],["nurbs.trim_srf","surface","Brep"],["nurbs.offset_shell","brep","Brep"]]){
+          expect(pinsCompatibleForWire(ep(kind,port,"Geometry"),ep(target,pin,type))).toBe(true);
+        }
+      }
+      expect(pinsCompatibleForWire(ep(kind,"unknown","Geometry"),ep("output.nurbs_brep","brep","Brep"))).toBe(false);
+    }
+    expect(pinsCompatibleForWire(ep("unknown.mesh","front","Geometry"),ep("output.nurbs_brep","brep","Brep"))).toBe(false);
+  });
   it("exposes four separate native mixed split outputs with usable native sinks, not a dropped or aliased group",()=>{
     const split=spec("nurbs.split_surfaces");
     expect(split.inputs.map(p=>[p.id,p.pin_type])).toEqual([["patch","Geometry"],["plane","Geometry"]]);
