@@ -91,3 +91,16 @@ fn same_support_matching_phase_boundaries_close_without_welding() {
         assert!(arrange_curves(&[pieces[0],pieces[1],arc(positive-0.01,wrapped)]).is_err());
     }
 }
+
+#[test]
+fn analytic_boundary_parity_preserves_circle_hole_and_excludes_independent_overlapping_voids(){
+    let mut curves=vec![line([0.,0.],[4.,0.]),line([4.,0.],[4.,3.]),line([4.,3.],[0.,3.]),line([0.,3.],[0.,0.])];
+    curves.push(circle([1.5,1.5],0.5));
+    let one=arrange_curves(&curves).unwrap().parity_regions(&[vec![0],vec![0],vec![0],vec![0],vec![1]],&[0],&[1]).unwrap();
+    assert_eq!(one.len(),1);assert_eq!(one[0].holes.len(),1);near(one[0].area().unwrap(),12.-0.25*PI);
+    curves.push(circle([2.,1.5],0.5));
+    let both=arrange_curves(&curves).unwrap().parity_regions(&[vec![0],vec![0],vec![0],vec![0],vec![1],vec![2]],&[0],&[1,2]).unwrap();
+    let overlap=0.5*(0.5_f64.acos())-0.125*3_f64.sqrt();
+    // Independent expanded openings are unioned, not XOR-filled where they overlap.
+    near(both.iter().map(|r|r.area().unwrap()).sum::<f64>(),12.-0.5*PI+overlap);
+}

@@ -148,6 +148,10 @@ impl<'a> Evaluator<'a> {
                 )]
             }
             "solid.plane" => {
+                if node.params.contains_key("plane") || self.incoming.contains_key(&(node.id.clone(),"plane".into())) {
+                    self.diagnose(Some(&node.id), "warning", "An authored orientation requires the native planar sheet route.".into());
+                    return None;
+                }
                 let width = positive_or(self.in_f64(node, "width"), 20.0);
                 let depth = positive_or(self.in_f64(node, "depth"), 20.0);
                 let center = self.in_vec3(node, "center");

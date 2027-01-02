@@ -4,7 +4,7 @@ use super::*;
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 339);
+        assert_eq!(catalog.len(), 340);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -405,6 +405,7 @@ use super::*;
                 Some(PinValue::Float(20.0)),
                 Some(PinValue::Float(20.0)),
                 Some(PinValue::Vec3(Vec3::zero())),
+                None,
             ]
         );
 
