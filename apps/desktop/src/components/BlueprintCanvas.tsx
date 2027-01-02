@@ -859,7 +859,7 @@ interface NumericDraftInputProps {
  * bubble, so canvas pan, node delete and global shortcuts cannot hijack
  * typing.
  */
-function NumericDraftInput({
+export function NumericDraftInput({
   lengthNotice,
   value,
   isInt = false,
@@ -934,12 +934,8 @@ function NumericDraftInput({
           return;
         }
         if (e.key === "Enter") {
-          const el = e.currentTarget;
-          const next = commitDraft(el.value);
-          setDraft(null);
-          el.value = format(next ?? valueRef.current);
           e.preventDefault();
-          el.blur();
+          e.currentTarget.blur();
         } else if (e.key === "Escape") {
           /* Cancel the whole edit: live typing already wrote each keystroke,
              so restore the value the field had on focus. */
@@ -983,8 +979,11 @@ function NumericDraftInput({
           e.currentTarget.value = format(valueRef.current);
           return;
         }
+        if (draft === null) return;
         const el = e.currentTarget;
-        const next = commitDraft(el.value);
+        // Ordinary typing already publishes its unrounded value on change.
+        // Only literals defer publication until confirmation.
+        const next = literal ? commitDraft(el.value) : null;
         setDraft(null);
         el.value = format(next ?? valueRef.current);
       }}
