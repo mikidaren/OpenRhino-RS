@@ -18,6 +18,9 @@ export type KernelRenderCacheV2 = Readonly<{
   bodyClass?:"subd";
   subdFlat?:boolean;
   subdCage?:Readonly<{vertexCount:number;faceCount:number;edgeCount:number}>;
+  /** Visible native control-vertex correspondence (limit in smooth mode,
+   * cage in flat mode); authoring and native snaps still use topologyVertices. */
+  subdLimitVertices?: readonly Readonly<{id:string;position:Tuple}>[];
   topologyVertices?: readonly Readonly<{id:string;position:Tuple}>[];
   topologyEdgeSnaps?: readonly Readonly<{id:string;start:string;end:string;midpoint:Tuple}>[];
   placement: KernelDisplayPlacementV2;
@@ -151,12 +154,17 @@ function readyBody(bodyId: string, display: Record<string, unknown>): KernelRend
   const rimQuadrants=cloneTuples(display.rimQuadrants);
   const topologyVertices=nativeVertices(display.topologyVertices);
   const topologyEdgeSnaps=nativeEdgeSnaps(display.topologyEdgeSnaps,topologyVertices);
-  let subd:Pick<KernelRenderCacheV2,"bodyClass"|"subdFlat"|"subdCage">={};
+  let subd:Pick<KernelRenderCacheV2,"bodyClass"|"subdFlat"|"subdCage"|"subdLimitVertices">={};
   if(display.bodyClass==="subd"){
     const cage=display.subdCage;
     if(typeof display.subdFlat!=="boolean"||!record(cage)||!counter(cage.vertexCount)||!counter(cage.faceCount)||!counter(cage.edgeCount)||
       !cage.vertexCount||!cage.faceCount||!cage.edgeCount||topologyVertices?.length!==cage.vertexCount)return;
-    subd={bodyClass:"subd",subdFlat:display.subdFlat,subdCage:Object.freeze({vertexCount:cage.vertexCount,faceCount:cage.faceCount,edgeCount:cage.edgeCount})};
+    const limits=nativeVertices(display.subdLimitVertices);
+    // Old native receipts can still be displayed. Invalid optional visual
+    // correspondence cannot authorize a different control vertex ID.
+    const nativeLimits=limits?.length===topologyVertices.length&&limits.every((v,i)=>v.id===topologyVertices[i]!.id)?limits:undefined;
+    subd={bodyClass:"subd",subdFlat:display.subdFlat,subdCage:Object.freeze({vertexCount:cage.vertexCount,faceCount:cage.faceCount,edgeCount:cage.edgeCount}),
+      ...(nativeLimits?{subdLimitVertices:nativeLimits}:{})};
   }
   const panelFaceIds=cloneVector(display.panelFaceIds,identity);
   const insertFaceIds=cloneVector(display.insertFaceIds,identity);

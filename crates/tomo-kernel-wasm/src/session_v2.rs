@@ -1326,6 +1326,9 @@ fn display(id: &EntityIdV2, entity: &KernelEntityV2, tolerance: f64) -> Value {
                     row["bodyClass"]=json!("subd");
                     row["subdFlat"]=json!(meta.mode==tomo_nurbs::brep::v2::SubdDisplayModeV2::Flat);
                     row["subdCage"]=json!({"vertexCount":body.vertices.len(),"faceCount":body.faces.len(),"edgeCount":body.edges.len()});
+                    if let Some(vertices)=tomo_nurbs::brep::v2::native_subd::display_control_vertex_positions(body,&d) {
+                        row["subdLimitVertices"]=json!(vertices.into_iter().map(|(id,position)|json!({"id":id,"position":position})).collect::<Vec<_>>());
+                    }
                     row["planarSheet"]=json!(false);
                     row["planarSheetNormal"]=Value::Null;
                 }

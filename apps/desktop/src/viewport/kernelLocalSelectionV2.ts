@@ -18,7 +18,8 @@ export function localSelectionOverlay(cache:KernelRenderCacheV2,pick:KernelDispl
   if(pick.kind==="vertex"){
     const row=cache.topologyVertices?.find(v=>v.id===pick.id);
     if(!vertex||!row)return;
-    const marker=new T.Points(geometry([...row.position]),vertex);
+    const visible=cache.bodyClass==="subd"?cache.subdLimitVertices?.find(v=>v.id===row.id):undefined;
+    const marker=new T.Points(geometry([...(visible??row).position]),vertex);
     marker.name="exact-selected-vertex";marker.renderOrder=3;root.add(marker);
   } else if(pick.kind==="edge"){
     const chords:number[]=[];
@@ -81,7 +82,8 @@ export function frontNativeVertex(cache:KernelRenderCacheV2,surface:T.Object3D,h
   const probe=new T.Raycaster(undefined,undefined,ray.near,ray.far);probe.layers.mask=ray.layers.mask;
   let best:{index:number;point:T.Vector3;offset:number;depth:number;id:string}|undefined;
   for(const [index,row] of cache.topologyVertices.entries()){
-    const point=vec(row.position).applyMatrix4(surface.matrixWorld),offset=ray.ray.distanceSqToPoint(point);
+    const visible=cache.bodyClass==="subd"?cache.subdLimitVertices?.[index]:undefined;
+    const point=vec(visible?.id===row.id?visible.position:row.position).applyMatrix4(surface.matrixWorld),offset=ray.ray.distanceSqToPoint(point);
     if(offset>radius*radius||hit.distanceToSquared(point)>(1.75*radius)**2)continue;
     const uv=point.clone().project(camera);
     if(uv.z< -1||uv.z>1)continue;

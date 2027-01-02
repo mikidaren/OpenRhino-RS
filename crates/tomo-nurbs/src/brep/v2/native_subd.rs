@@ -641,6 +641,26 @@ fn mode(body: &BrepBodyV2) -> SubdDisplayModeV2 {
     };
     meta.mode
 }
+/// Body-qualified native control-vertex identities at their actual rendered
+/// locations. Catmull-Clark refinement keeps each old vertex's index; the
+/// native display writes those limit points before new edge/face points and
+/// permanent-crease duplicates. Flat display writes face-varying duplicates
+/// of the original native cage positions. This is correspondence, not nearest mesh vertices.
+pub fn display_control_vertex_positions(body: &BrepBodyV2, display: &BodyDisplay)
+    -> Option<Vec<(VertexId, [f32; 3])>> {
+    if !candidate(body) {
+        return None;
+    }
+    if mode(body) == SubdDisplayModeV2::Flat {
+        return Some(body.vertices.iter().map(|vertex| (vertex.id.clone(), vertex.position.to_f32())).collect());
+    }
+    if display.mesh.positions.len() < body.vertices.len() {
+        return None;
+    }
+    Some(body.vertices.iter().zip(&display.mesh.positions)
+        .map(|(vertex, &position)| (vertex.id.clone(), position)).collect())
+}
+
 pub fn display(body: &BrepBodyV2, tol: f64) -> R<BodyDisplay> {
     let cage = to_cage(body)?;
     let smooth = mode(body) == SubdDisplayModeV2::Smooth;
