@@ -165,8 +165,9 @@ jobs:
            const body=JSON.parse(stored),n=rings[0].length
            assert.deepEqual([body.vertices.length,body.edges.length,body.faces.length],[3*n,5*n,2*n+2])
            assert.ok(body.coedges.every(c=>c.twin!=null))
-           const mass=send('execute',{expectedRevision:1,command:{type:'mass_properties',entity:body.id}})
-           const actual=mass.result.reply.output.value.volume
+           const mass=send('inspect_mass_properties',{expectedRevision:1})
+           assert.equal(mass.result.report.leafCount,1)
+           const actual=mass.result.report.totals.volumeM3.value
            assert.ok(Math.abs(actual-expected)<1e-8,`${actual} != ${expected}`)
            assert.equal(send('execute',{expectedRevision:1,command:{type:'undo'}}).revision,2)
            assert.deepEqual(read(2).views,[])
@@ -180,7 +181,8 @@ jobs:
           verify('tilted-triangle',rings.map(r=>r.slice(0,3)),47.94825)
           NODE
 
-      - name: Hash and archive standard bundle
+      - name: Archive standard bundle and protocol receipts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nonparallel-loft-standard-cc812c6a
