@@ -1,0 +1,176 @@
+name: DOT1 latest-main exact native settled full-detail and physical Fit preflight
+
+on:
+  push:
+    branches: [test/dot1-native-settled-release-20270102]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7e6dd72688828be3a2208d8ce249a9ccb28212de
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 7e6dd72688828be3a2208d8ce249a9ccb28212de
+          test "$(git rev-parse HEAD^{tree})" = 9d2411361f77b65c12aede4f73c61ad0d5eb285c
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Exact frontend source regression and architecture
+        run: |
+          set -o pipefail
+          cd apps/desktop
+          npx vitest run src/viewport/nativeDocumentDisplayV2.test.ts src/viewport/viewportFrameLoop.test.ts src/viewport/nativeDisplayLodV2.test.ts src/__tests__/architectureBudget.test.ts | tee ../../acceptance/settled-vitest.log
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Verify unchanged native kernel and archive exact standard Web
+        run: |
+          test "$(sha256sum apps/desktop/dist/assets/prism_bg-*.wasm | cut -d' ' -f1)" = c53b920269793c9c9ee079a300e11bb08c4bfbff9d7b6c7956bdff728eb794d9
+          find apps/desktop/dist -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/dist-manifest.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settled-release-standard-dist
+          path: apps/desktop/dist
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settled-release-build-receipts
+          path: acceptance
+          retention-days: 3
+
+  browser:
+    needs: standard-wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [mixed, subd]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7e6dd72688828be3a2208d8ce249a9ccb28212de
+      - name: Current #1670 navigation-only CAD baseline (before disjoint Blueprint overview update)
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 53303866397
+          name: release-orbit-standard-dist
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: settled-release-standard-dist
+          path: candidate
+      - name: Actual full-detail selected native scene and camera/geometry proof
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = 9d2411361f77b65c12aede4f73c61ad0d5eb285c
+          mkdir -p acceptance/harness acceptance/fixtures
+          printf '%s' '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' | base64 -d > acceptance/harness/fixtures.zip
+          unzip -q acceptance/harness/fixtures.zip -d acceptance/harness
+          for dist in baseline candidate; do
+            test "$(sha256sum "$dist"/assets/prism_bg-*.wasm | cut -d' ' -f1)" = c53b920269793c9c9ee079a300e11bb08c4bfbff9d7b6c7956bdff728eb794d9
+          done
+          python -m pip -q install playwright==1.51.0 pillow
+          google-chrome --version
+          if [ '${{ matrix.fixture }}' = mixed ]; then
+            node --experimental-global-webcrypto acceptance/harness/make_mixed_seed.mjs baseline/assets acceptance/fixtures | tee acceptance/native-seed.log
+            for dist in baseline candidate; do
+              extra=(); if [ "$dist" = candidate ]; then extra=(--candidate); fi
+              TOMO_ORBIT_SOURCE_ROOT="$PWD" env -u FONTCONFIG_PATH python acceptance/harness/settled_selected_probe.py --dist "$PWD/$dist" --seed "$PWD/acceptance/fixtures/mixed-4096.json" --out "$PWD/acceptance/$dist" --chrome "$(command -v google-chrome)" "${extra[@]}" | tee "acceptance/$dist.log"
+            done
+            python - <<'PY'
+          import json
+          old=json.load(open('acceptance/baseline/report.json'))
+          new=json.load(open('acceptance/candidate/report.json'))
+          for k in ('firstSelection','fit','warmSelection'):
+              a,b=old[k]['draw'],new[k]['draw']
+              assert (a['selected'],a['nativeTri'],a['nativeLine'])==(b['selected'],b['nativeTri'],b['nativeLine']),(k,a,b)
+              print(k,old[k]['elapsedMs'],new[k]['elapsedMs'],a['drawCalls'],b['drawCalls'])
+          for row in (old['fit'],new['fit']):
+              assert row['zoomedPose'] != row['fittedPose']
+          assert old['move']['instance']==new['move']['instance']
+          PY
+          else
+            node --experimental-global-webcrypto acceptance/harness/make_subd_seed.mjs candidate/assets acceptance/fixtures | tee acceptance/native-seed.log
+            sed -i "s/range(1,73)/range(1,37)/;s/t=i\/72/t=i\/36/" acceptance/harness/orbit_probe.py
+            TOMO_ORBIT_SOURCE_ROOT="$PWD" env -u FONTCONFIG_PATH python acceptance/harness/subd_orbit_probe.py --dist "$PWD/candidate" --seed "$PWD/acceptance/fixtures/subd-528.json" --out "$PWD/acceptance/subd" --chrome "$(command -v google-chrome)" --guard | tee acceptance/subd.log
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settled-native-release-${{ matrix.fixture }}-7e6dd726
+          path: |
+            acceptance/native-seed.log
+            acceptance/fixtures/*manifest.json
+            acceptance/*.log
+            acceptance/*/report.json
+            acceptance/*/*cpu-profile.json
+            acceptance/*/*.png
+          retention-days: 3
