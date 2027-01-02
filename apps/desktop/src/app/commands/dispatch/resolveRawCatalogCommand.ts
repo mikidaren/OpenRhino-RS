@@ -29,6 +29,7 @@ export interface ResolveRawCatalogCommandPorts {
   exactEligible: () => boolean;
   currentExactProjection?:()=>KernelReadProjectionV2|undefined;
   hasSelectedAnnotation?:()=>boolean;
+  canRouteBlueprintMove?:(parsed:ParsedCommand)=>boolean;
 }
 
 export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPorts, text: string, inMacro: boolean, issue: (parsed: ParsedCommand, current?: () => boolean) => Promise<void>, ownsAiSession?: () => boolean) {
@@ -39,6 +40,13 @@ export async function resolveRawCatalogCommand(ports: ResolveRawCatalogCommandPo
   const catalog=(exactV2.locked()||!sketchup&&exactEligible()&&/^[_!]*(?:NurbsCurve|Circle|Arc|Polyline|Rectangle|Plane3Point|PlaneVertical|ExtrudeCrvSolid)\b/i.test(text))?{authority:"exactV2"} as const:undefined, parsed=resolveSketchCommandInput(catalog?text.replace(/^([_!]*)Scale3D(?=\s|$)/i,"$1ScaleNU"):text,sketchup,inMacro,rhinoOptionsRef.current.customAliases,catalog);
   const guard=parsed??resolveSketchCommandInput(text,sketchup,inMacro,rhinoOptionsRef.current.customAliases)??
     (!sketchup&&(exactV2.active?.()||exactEligible())?resolveSketchCommandInput(text,false,inMacro,rhinoOptionsRef.current.customAliases,{authority:"exactV2"}):undefined);
+  // A current native Blueprint preview is edited by its own graph/selected
+  // Bake transaction, not by an empty model-document Move. Claim only the
+  // interactive preview route before applying the ordinary scene guard.
+  if(guard?.spec.name==="Move"&&!sketchup&&!inMacro&&!ownsAiSession&&!guard.rawArgs.trim()&&ports.canRouteBlueprintMove?.(guard)){
+    log("command",text);lastExecutedRef.current={...guard,options:{...guard.options}};setLastCommand(guard.spec.name);
+    await issue(guard);return;
+  }
   if(guard&&needsExactSceneGuardV2(guard.spec.name)&&!(guard.spec.name==="Delete"&&ports.hasSelectedAnnotation?.())){const refusal=exactSceneCommandRefusalV2(guard.spec.name,guard.rawArgs,{rhino:!sketchup,activeOwner:!!exactV2.active?.(),eligibleBlank:exactEligible(),view:ports.currentExactProjection?.()});
     if(refusal){log("info",refusal);return;}}
   if (!parsed) {

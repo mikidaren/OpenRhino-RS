@@ -62,6 +62,13 @@ describe("no unsafe empty native command fallback",()=>{
     const f=setup(true,false);await resolveRawCatalogCommand(f.raw,command,false,f.issue);
     expect(f.prompt).not.toHaveBeenCalled();expect(f.issue).not.toHaveBeenCalled();expect(f.log).toHaveBeenLastCalledWith("info",expect.stringContaining("No geometry changed"));
   });
+  it("routes a claimed Blueprint preview Move before the empty native scene guard",async()=>{
+    setViewportInteractionProfile("rhino");const f=setup(true,false);
+    const claimed=vi.fn(()=>true);Object.assign(f.raw,{canRouteBlueprintMove:claimed});
+    await resolveRawCatalogCommand(f.raw,"Move",false,f.issue);
+    expect(claimed).toHaveBeenCalledOnce();expect(f.issue).toHaveBeenCalledOnce();
+    expect(f.issue).toHaveBeenCalledWith(expect.objectContaining({spec:expect.objectContaining({name:"Move"})}));expect(f.prompt).not.toHaveBeenCalled();
+  });
   it("direct parsed/menu route protects a ready native r0 before resetting other tools",async()=>{
     setViewportInteractionProfile("rhino");const f=setup(false,true);
     const p=resolveSketchCommandInput("Move",false,false,{});expect(p).toBeTruthy();
