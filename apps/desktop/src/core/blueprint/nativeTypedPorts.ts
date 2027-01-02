@@ -5,7 +5,7 @@ import type {NodeSpec,PinDef,PinType} from "../../types/blueprint";
  * carriers remain typed-only compatibility data until exact consuming routes
  * exist; the Curve or Brep alias is the currently certified visual output. */
 const output=(id:string,name:string,pin_type:PinType):PinDef=>({id,name,pin_type,direction:"Output",default_value:null});
-const bodyAliases = new Set(["nurbs.cylinder","nurbs.sphere","nurbs.torus","nurbs.revolve","nurbs.loft","nurbs.sweep1","nurbs.sweep2","nurbs.extrude","nurbs.planar_trimmed"]);
+const bodyAliases = new Set(["nurbs.cylinder","nurbs.sphere","nurbs.torus","nurbs.revolve","nurbs.loft","nurbs.sweep1","nurbs.sweep2","nurbs.extrude","nurbs.planar_trimmed","nurbs.trim_srf","nurbs.offset_shell"]);
 export const certifiedNativeBrepAliasKind=(kind:string|undefined|null):boolean=>kind!=null&&bodyAliases.has(kind);
 
 export function applyNativeTypedPorts(specs:NodeSpec[]):NodeSpec[]{
@@ -15,7 +15,7 @@ export function applyNativeTypedPorts(specs:NodeSpec[]):NodeSpec[]{
       // Actual native body aliases are shown in native order, with the
       // existing Geometry port intact for previously authored graphs.
       const outputs=spec.outputs.filter(p=>p.id!=="brep");
-      return {...spec,outputs:spec.kind==="nurbs.planar_trimmed"||spec.kind==="nurbs.sweep2"?[brep,...outputs]:[...outputs,brep]};
+      return {...spec,outputs:spec.kind==="nurbs.planar_trimmed"||spec.kind==="nurbs.sweep2"||spec.kind==="nurbs.trim_srf"||spec.kind==="nurbs.offset_shell"?[brep,...outputs]:[...outputs,brep]};
     }
     if(spec.kind==="panel.diagrid_brep"){
       return {...spec,inputs:spec.inputs.map(p=>p.id==="brep"?{...p,pin_type:"Brep",default_value:null}:p),
@@ -72,9 +72,16 @@ export function nativeTypedPortsCompatible(input:Endpoint,source:Endpoint):boole
   if(matchedBodyInput&&source.pinType==="BrepList"&&diagrid(source))return true;
   if((matchedBodyInput||(input.pinType==="Geometry"&&input.pinId==="geometry"&&input.nodeKind==="transform.mirror"))&&
       source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
+  const surfaceInput=input.pinType==="Brep"&&((input.nodeKind==="nurbs.trim_srf"&&input.pinId==="surface")||(input.nodeKind==="nurbs.offset_shell"&&input.pinId==="brep"));
+  if(surfaceInput&&source.pinType==="Geometry"){
+    if(source.nodeKind==="nurbs.split_surfaces"&&["patch_low","patch_high","plane_low","plane_high"].includes(source.pinId))return true;
+    if(source.pinId==="geometry"&&(certifiedNativeBrepAliasKind(source.nodeKind)||["solid.plane","solid.extrude","solid.loft_sections","transform.move","transform.rotate_z","transform.rotate_axis","transform.scale","transform.scale_xyz","transform.mirror"].includes(source.nodeKind??"")))return true;
+  }
+  if(input.nodeKind==="nurbs.split_surfaces"&&input.pinType==="Geometry"&&["patch","plane"].includes(input.pinId)&&source.pinType==="Brep"&&source.pinId==="brep"&&certifiedNativeBrepAliasKind(source.nodeKind))return true;
   // Legacy geometry aliases still work for exact sink and Diagrid source
   // routes. The kernel separately validates each wired lineage.
   if(nativeBrepSink(input)&&source.pinType==="Geometry"){
+    if(input.nodeKind==="output.nurbs_brep"&&source.nodeKind==="nurbs.split_surfaces"&&["patch_low","patch_high","plane_low","plane_high"].includes(source.pinId))return true;
     if(source.nodeKind==="panel.diagrid_brep"&&input.nodeKind==="output.nurbs_brep"&&["frames","glass"].includes(source.pinId))return true;
     if(source.pinId==="geometry"&&(certifiedNativeBrepAliasKind(source.nodeKind)||bodyGeometryKinds.has(source.nodeKind??"")))return true;
   }

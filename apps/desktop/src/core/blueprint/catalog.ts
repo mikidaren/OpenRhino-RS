@@ -1067,14 +1067,15 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.trim_srf", "NURBS Trim Surface", "Solid", true,
-      "Pure node trimming an existing B-Rep face by pulling an outer boundary curve and hole curves onto its surface (BrepFace::trimmed); thickness > 0 turns it into an exact offset shell.",
+      "Trim a native planar sheet by coplanar closed boundaries (retain existing holes), or trim a full native NURBS patch with explicit UV-space curves. With UV space enabled, x=u, y=v, z=0 in the native chart. Zero thickness retains an open sheet; signed nonzero thickness creates certified planar material only.",
       [
-        inp("surface", "Geometry"),
+        inp("surface", "Brep"),
         inp("outer_curve", "Curve", emptyCurvePin()),
         inp("holes", "CurveList", { kind: "CurveList", value: [] }),
         inp("thickness", "Float", fv(0)),
         inp("u_samples", "Int", iv(24)),
         inp("v_samples", "Int", iv(24)),
+        inp("uv_space", "Bool", bv(false)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -1124,14 +1125,21 @@ export function buildCatalog(): NodeSpec[] {
     /* ---- Solid ---- */
     spec(
       "nurbs.offset_shell", "NURBS Offset Shell", "Solid", true,
-      "Pure node offsetting a trimmed B-Rep face by `thickness` into a closed exact shell (BrepSolid::offset_trimmed_shell), tessellated at u_samples x v_samples.",
+      "Thicken a certified planar native sheet (including inner holes) into a closed solid along its oriented normal. Positive thickness grows opposite the normal, negative along it; zero leaves the open sheet. Unsupported curved thickness is reported rather than replaced by a mesh.",
       [
-        inp("brep", "Geometry"),
+        inp("brep", "Brep"),
         inp("thickness", "Float", fv(0.5)),
         inp("u_samples", "Int", iv(24)),
         inp("v_samples", "Int", iv(24)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "nurbs.split_surfaces", "Split Native Surfaces", "Solid", true,
+      "Split a certified native NURBS patch and finite planar sheet in their common authored frame at the exact shared seam. Returns all four independent open sheets, lower and upper in each source chart; no caps are invented.",
+      [inp("patch", "Geometry", emptyGeometryPin()), inp("plane", "Geometry", emptyGeometryPin())],
+      [outp("patch_low", "Geometry", emptyGeometryPin()), outp("patch_high", "Geometry", emptyGeometryPin()),
+       outp("plane_low", "Geometry", emptyGeometryPin()), outp("plane_high", "Geometry", emptyGeometryPin())],
     ),
     spec(
       "panel.shell", "Panel Shell", "Solid", true,
@@ -2154,7 +2162,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.brep_split_plane", "BRep Split by Plane", "Solid", true,
-      "Pure node splitting a solid by a plane (origin + normal) into front (normal side) and back meshes by exact triangle clipping, with an optional planar cap fan closing the cut. Both pieces keep the input color and PBR properties.",
+      "Split a supported native closed solid at the authored plane through origin with the given normal. Front is positive, back negative; both are certified closed material when Cap is true. An unsupported uncapped request does not substitute display geometry.",
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("origin", "Vec3", vecPin(0, 0, 0)),
