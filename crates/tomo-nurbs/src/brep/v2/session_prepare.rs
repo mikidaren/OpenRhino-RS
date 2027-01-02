@@ -367,7 +367,13 @@ impl KernelSessionV2 {
                 }
                 self.finish_batch(records, None)
             }
-            DocumentEdit { edit } => self.prepare_graph_mutation(edit),
+            DocumentEdit { edit } => {
+                if matches!(&edit, session_document::DocumentEditV2::BindAndBlock { .. }) {
+                    self.prepare_mixed_candidate(mixed_witness::MixedOperation::BindAndBlock { edit })
+                } else {
+                    self.prepare_graph_mutation(edit)
+                }
+            },
             Import3dmDocument { bytes } => {
                 if bytes.len() > super::super::command::MAX_NATIVE_DOCUMENT_BYTES {
                     return Err(BrepV2Error::InvalidParameter {

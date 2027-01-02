@@ -8,6 +8,9 @@ use crate::brep::v2::extra_subd_ops::ExtraSubdOpV2;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum MixedOperation {
+    /// A real definition consumes loose model geometry while authoring its
+    /// first document bindings. Restore by replaying this exact command.
+    BindAndBlock { edit: session_document::DocumentEditV2 },
     SurfaceSplit {id:EntityIdV2,start:Vec3,end:Vec3,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
     Directional {id:EntityIdV2,start:Vec3,end:Vec3,direction:Vec3,split:bool,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
     Trace {id:EntityIdV2,start:Vec3,end:Vec3,project:bool,layer:Option<session_document::DocumentIdV2>,object_id:Option<session_document::DocumentIdV2>},
@@ -70,6 +73,9 @@ fn invalid(s: &str) -> KernelSessionErrorV2 {
 impl MixedOperation {
     fn permitted(&self) -> bool {
         match self {
+            Self::BindAndBlock { edit } => matches!(edit, session_document::DocumentEditV2::BindAndBlock {
+                block: session_document::BlockEditV2::DefineWithInitialInstance(_) | session_document::BlockEditV2::DefineAtBaseWithInitialInstance(_), ..
+            }),
             Self::CurveEdits { edits } => {
                 // Reconstruct the same graph-owned corner and identity
                 // from the original command on cold open; no general
@@ -94,6 +100,7 @@ impl MixedOperation {
     }
     fn apply(self, s: &KernelSessionV2) -> Result<Option<EntityEdit>> {
         match self {
+            Self::BindAndBlock { edit } => s.prepare_graph_mutation(edit),
             Self::SurfaceSplit{id,start,end,layer,object_id}=>s.prepare_trace(id,start,end,true,true,None,layer,object_id),
             Self::Directional{id,start,end,direction,split,layer,object_id}=>s.prepare_directional(id,start,end,direction,split,layer,object_id),
             Self::Trace{id,start,end,project,layer,object_id}=>s.prepare_trace(id,start,end,project,false,None,layer,object_id),
@@ -111,6 +118,14 @@ impl MixedOperation {
     }
     fn work(&self) -> usize {
         match self {
+            Self::BindAndBlock { edit: session_document::DocumentEditV2::BindAndBlock { attachments, block, .. } } => {
+                let selected = match block {
+                    session_document::BlockEditV2::DefineWithInitialInstance(p) | session_document::BlockEditV2::DefineAtBaseWithInitialInstance(p) => p.model_objects.len(),
+                    _ => usize::MAX,
+                };
+                attachments.len().saturating_add(selected)
+            }
+            Self::BindAndBlock { .. } => usize::MAX,
             Self::SurfaceSplit{..} | Self::Directional{..} | Self::Trace{..} | Self::Ring{..} | Self::Pencil { .. } => 1,
             Self::SolidBoolean { writable, read_only } => writable.len() + read_only.len(),
             Self::SolidFeatureRows {sources}=>sources.len(),
@@ -156,6 +171,9 @@ impl MixedOperation {
     }
 }
 impl MixedWitness {
+    pub(super) fn is_bind_and_block(&self) -> bool {
+        matches!(&self.operation, MixedOperation::BindAndBlock { .. })
+    }
     pub(super) fn solid_boolean(base_revision: u64, writable: Vec<EntityIdV2>, read_only: Vec<EntityIdV2>) -> Self {
         Self { base_revision, operation: MixedOperation::SolidBoolean { writable, read_only }, rational_explode: false }
     }
@@ -231,20 +249,20 @@ impl KernelSessionV2 {
     // Same accounting as compact/legacy export, including existing Undo
     // history and lifetime IDs. A new commit discards Redo entries but not
     // the IDs reserved by them. No revision or reservation is published here.
-    fn check_explode_checkpoint_budget(&self, witness: &MixedWitness, allocated_count: usize, records: usize) -> Result<()> {
+    fn check_mixed_checkpoint_budget(&self, witness: &MixedWitness, allocated_count: usize, records: usize) -> Result<()> {
         let mut work = 0;
         let mut live_count = 0usize;
         for row in &self.undo {
             if let Some(w) = &row.mixed_witness {
                 w.charge(live_count, allocated_count, row.records.len(), &mut work)
-                    .map_err(|_| invalid("Explode exceeds native save/replay work capacity; reduce the selection or use a new project"))?;
+                    .map_err(|_| invalid("Exact edit exceeds native save/replay work capacity; reduce the selection or use a new project"))?;
             }
             live_count += row.records.iter().filter(|r| r.before.is_none()).count();
             live_count = live_count.checked_sub(row.records.iter().filter(|r| r.after.is_none()).count())
                 .ok_or_else(|| invalid("invalid live count"))?;
         }
         witness.charge(live_count, allocated_count, records, &mut work)
-            .map_err(|_| invalid("Explode exceeds native save/replay work capacity; reduce the selection or use a new project"))
+            .map_err(|_| invalid("Exact edit exceeds native save/replay work capacity; reduce the selection or use a new project"))
     }
 
     // Before the non-linear authored graph rewrite, use the same witness
@@ -264,12 +282,13 @@ impl KernelSessionV2 {
             else { ExactReplacementV2::ExplodeCurves { sources, output_prefix: prefix } };
         let witness = MixedWitness { base_revision: self.revision,
             operation: MixedOperation::Replacement { edit }, rational_explode: false };
-        self.check_explode_checkpoint_budget(&witness, self.allocated_document.len().saturating_add(added), records)
+        self.check_mixed_checkpoint_budget(&witness, self.allocated_document.len().saturating_add(added), records)
     }
 
     pub(super) fn prepare_mixed_candidate(&self, op: MixedOperation) -> Result<Option<EntityEdit>> {
         // Loose scenes and ordinary legacy commands never copy command data.
-        let proof = (self.document.is_some() && op.permitted()).then(|| MixedWitness {
+        let bind_and_block = matches!(&op, MixedOperation::BindAndBlock { .. });
+        let proof = ((self.document.is_some() || bind_and_block) && op.permitted()).then(|| MixedWitness {
             base_revision: self.revision,
             operation: op.clone(),
             rational_explode: false,
@@ -277,7 +296,7 @@ impl KernelSessionV2 {
         let Some(mut edit) = op.apply(self)? else {
             return Ok(None);
         };
-        if graph_edit(&edit) {
+        if graph_edit(&edit) || (bind_and_block && edit.document_mutation && !edit.document_batch && edit.document.is_some()) {
             let mut witness = proof.ok_or_else(|| invalid("unsupported mixed graph operation"))?;
             witness.rational_explode = matches!(&witness.operation,
                 MixedOperation::Replacement { edit: ExactReplacementV2::ExplodeCurves { .. } }
@@ -285,14 +304,14 @@ impl KernelSessionV2 {
                 row.before.as_deref(),
                 Some(KernelEntityV2::Curve { curve: Curve3D::NurbsCurve { curve }, .. }) if curve.degree > 1
             ));
-            if matches!(&witness.operation, MixedOperation::Replacement {
+            if bind_and_block || matches!(&witness.operation, MixedOperation::Replacement {
                 edit: ExactReplacementV2::ExplodeCurves { .. } | ExactReplacementV2::ExplodeObjects { .. }
             }) {
                 let mut allocated = self.allocated_document.clone();
                 if let Some(graph) = &edit.document {
                     allocated.extend(session_document::graph_ids(graph.graph()));
                 }
-                self.check_explode_checkpoint_budget(&witness, allocated.len(), edit.records.len())?;
+                self.check_mixed_checkpoint_budget(&witness, allocated.len(), edit.records.len())?;
             }
             edit.mixed_witness = Some(witness);
         }
@@ -304,7 +323,7 @@ pub(super) fn verify(
     w: &MixedWitness,
     archive: &KernelSessionV2,
     last: Option<&EntityEdit>,
-    old: &Arc<ValidatedDocumentV2>,
+    old: Option<&Arc<ValidatedDocumentV2>>,
     new: &Arc<ValidatedDocumentV2>,
     live: &BTreeMap<EntityIdV2, usize>,
     pool: &[StoredEntity],
@@ -312,7 +331,7 @@ pub(super) fn verify(
     evolution: Option<&TopologyEvolution>,
     work: &mut usize,
 ) -> Result<()> {
-    if !w.operation.permitted() {
+    if !w.operation.permitted() || (old.is_none() && !w.is_bind_and_block()) {
         return Err(invalid("uncertified witness operation"));
     }
     // Bound total reconstruction work across all such events in one archive.
@@ -323,6 +342,7 @@ pub(super) fn verify(
         work,
     )?;
     if let MixedOperation::SolidFeatureRows{sources}=&w.operation{
+        let old = old.ok_or_else(|| invalid("solid feature witness has no prior graph"))?;
         let evolution=evolution.ok_or_else(||invalid("solid feature witness has no native topology evolution"))?;
         let computed=session_solid_features::derive_feature_graph(old,sources,records,evolution)?;
         if &computed!=new.graph()||&computed==old.graph(){
@@ -331,6 +351,7 @@ pub(super) fn verify(
         return Ok(());
     }
     if let MixedOperation::SolidBoolean { writable, read_only } = &w.operation {
+        let old = old.ok_or_else(|| invalid("solid Boolean witness has no prior graph"))?;
         let evolution = evolution.ok_or_else(|| invalid("solid Boolean witness has no topology evolution"))?;
         boolean_document::check_operands(writable, read_only, |id| {
             live.get(id)
@@ -359,7 +380,7 @@ pub(super) fn verify(
         // Dimension edits must prove the preceding loose segment on replay too.
         s.undo.extend(last.cloned());
     }
-    s.document = Some(Arc::clone(old));
+    s.document = old.cloned();
     for (id, i) in live {
         let e = pool
             .get(*i)
@@ -372,7 +393,7 @@ pub(super) fn verify(
     // after undo-and-branch. The enclosing reader separately checks retired
     // geometry/topology reuse and the global document reservation ledger.
     s.allocated_document = archive.allocated_document.clone();
-    let prior = session_document::graph_ids(old.graph());
+    let prior = old.map(|g| session_document::graph_ids(g.graph())).unwrap_or_default();
     for id in session_document::graph_ids(new.graph()).difference(&prior) {
         s.allocated_document.remove(id);
     }
@@ -386,7 +407,8 @@ pub(super) fn verify(
     {
         return Err(invalid("face removal does not reproduce its topology lineage"));
     }
-    if !graph_edit(&computed)
+    if !(graph_edit(&computed) || (w.is_bind_and_block() && computed.document_mutation
+            && !computed.document_batch && computed.document_before.is_none() && computed.document.is_some()))
         || computed.document.as_deref().map(|g| g.graph()) != Some(new.graph())
         || computed.records.len() != records.len()
         || computed

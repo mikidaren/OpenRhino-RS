@@ -1,5 +1,6 @@
 import {describe,expect,it,vi} from "vitest";
 import {prepareExactGroupEditV2} from "./exactGroupEditV2";
+import {planExactBlockDefinitionV2} from "./exactBlockDocumentV2";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import {applyExactLayerPanelActionV2,planExactDocumentEditV2,runExactDocumentEditV2} from "./exactDocumentEditV2";
 
@@ -24,28 +25,41 @@ describe("native exact document edit setup",()=>{
     expect(await runExactDocumentEditV2(host,{...view},["body"],[],prepare)).toMatchObject({kind:"rejected"});
     expect(send).not.toHaveBeenCalled();
   });
-  it("can forbid implicit setup for one-confirmation native Block edits",async()=>{
+  it("creates Block from loose or partially bound roots with one native edit, never setup history or fallback",async()=>{
     const allocate=mint();
     const plan=planExactDocumentEditV2(view,["curve","body"],[],allocate)!;
     const authored={...view,documentGraph:plan.graph};
     const partial={...authored,documentGraph:{...plan.graph,objects:plan.graph.objects.slice(0,1)}};
     const send=vi.fn(async()=>({kind:"published" as const,revision:9}));
     const owner={execute:send};
-    const prepare=vi.fn(()=>({edit:{kind:"block" as const,edit:{operation:"define_with_initial_instance"}}}));
-    for(const start of [view,partial]){
+    const prepare=(ctx:Pick<typeof plan,"graph"|"objectIds">)=>planExactBlockDefinitionV2(ctx.graph,ctx.objectIds,allocate(),allocate(),"Native Block","Default",[1,0,0]);
+    for(const [start,ids] of [[view,["curve","body"]],[partial,["body"]]] as const){
+      send.mockClear();
       const host={view:()=>start,owner:()=>owner,mint:allocate};
       const result=await runExactDocumentEditV2(host,start,["curve","body"],[],prepare,"forbid");
-      expect(result).toMatchObject({kind:"rejected",message:expect.stringContaining("No state changed")});
+      expect(result).toEqual({kind:"published",revision:9});
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{
+        kind:"bind_and_block",edit:{initialize:start===view?expect.objectContaining({name:"Default"}):undefined,
+          attachments:ids.map(id=>expect.objectContaining({geometry:{kind:"session_entity",id}})),
+          block:{operation:"define_at_base_with_initial_instance",definition:expect.objectContaining({name:"Native Block",members:expect.any(Array)}),
+            model_objects:expect.any(Array),instance:expect.objectContaining({mode:"normal"})}},
+      }});
     }
-    expect(send).not.toHaveBeenCalled();
-    expect(prepare).not.toHaveBeenCalled();
-    // Creating a missing layer would also be an extra history operation.
-    const host={view:()=>authored,owner:()=>owner,mint:allocate};
+    send.mockClear();const host={view:()=>authored,owner:()=>owner,mint:allocate};
+    // An extra missing-layer setup and unrelated block operations still refuse.
     expect(await runExactDocumentEditV2(host,authored,["curve","body"],["Missing layer"],prepare,"forbid")).toMatchObject({kind:"rejected"});
     expect(send).not.toHaveBeenCalled();
     expect(await runExactDocumentEditV2(host,authored,["curve","body"],[],prepare,"forbid")).toEqual({kind:"published",revision:9});
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{kind:"block",edit:{operation:"define_with_initial_instance"}}});
+    expect(send).toHaveBeenCalledWith({documentId:"d",revision:8},{type:"document_edit",edit:{kind:"block",edit:expect.objectContaining({operation:"define_at_base_with_initial_instance"})}});
+    const failed=vi.fn(async()=>({kind:"rejected" as const,code:"staleRevision"}));
+    const failedOwner={execute:failed};
+    expect(await runExactDocumentEditV2({view:()=>view,owner:()=>failedOwner,mint:allocate},view,["curve","body"],[],prepare,"forbid")).toEqual({kind:"rejected",code:"staleRevision"});
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(await runExactDocumentEditV2({view:()=>view,owner:()=>failedOwner,mint:allocate},view,["curve"],[],
+      ()=>({edit:{kind:"block",edit:{operation:"insert"}}}),"forbid")).toMatchObject({kind:"rejected"});
+    expect(failed).toHaveBeenCalledTimes(1);
   });
   it.each(["hidden","locked"] as const)("publishes first %s selection with one binding CAS",async mode=>{
     const planned=planExactDocumentEditV2(view,["curve"],[],mint())!;

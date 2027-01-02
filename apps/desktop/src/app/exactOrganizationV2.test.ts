@@ -61,7 +61,7 @@ it("uses the existing viewport post-selection marker for Group and loses authori
  expect(a.execute).not.toHaveBeenCalled();
 });
 
-it("routes the Block base point immediately to one native command and refuses implicit attachments",async()=>{
+it("routes the Block base point immediately to one native command including atomic loose root binding",async()=>{
  const a=fixture();a.pickAllowed=true;
  await a.run("Block Name=Door");
  expect(a.session!.exactDocumentText?.("2,3,4")).toBe(true);
@@ -72,13 +72,18 @@ it("routes the Block base point immediately to one native command and refuses im
      model_objects:["obj-normal"],instance:expect.objectContaining({layer:"L",owner:{kind:"model"},mode:"normal"})}}});
 
  const b=fixture();b.pickAllowed=true;
- // This root is visible to the native read, but has no authored document row.
+ // The loose root now acquires a real authored row in the same Block transaction.
  b.view={documentId:"loose",revision:10,caches:[{bodyId:"normal"}],curveCaches:[],unavailable:[],undoDepth:10,redoDepth:0} as unknown as KernelReadProjectionV2;
  await b.run("Block Name=Door");
  expect(b.session!.exactDocumentText?.("0,0,0")).toBe(true);
  await vi.waitFor(()=>expect(b.session).toBeNull());
- expect(b.execute).not.toHaveBeenCalled();
- expect(b.report).toHaveBeenLastCalledWith("error",expect.stringContaining("No state changed"));
+ expect(b.execute).toHaveBeenCalledTimes(1);
+ expect(b.execute).toHaveBeenCalledWith({documentId:"loose",revision:10},{type:"document_edit",edit:{
+   kind:"bind_and_block",edit:{initialize:expect.objectContaining({name:"Default"}),
+     attachments:[expect.objectContaining({geometry:{kind:"session_entity",id:"normal"}})],
+     block:{operation:"define_with_initial_instance",definition:expect.objectContaining({name:"Door"}),
+       model_objects:[expect.any(String)],instance:expect.objectContaining({owner:{kind:"model"},mode:"normal"})}}}});
+ expect(b.report).toHaveBeenLastCalledWith("result",expect.stringContaining("one Undo step"));
 });
 
 it("routes LayIso and LayUniso to authored layer edits, preserving prior hidden layers",async()=>{

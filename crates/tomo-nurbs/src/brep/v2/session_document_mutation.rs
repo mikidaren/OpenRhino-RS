@@ -579,6 +579,13 @@ pub enum DocumentEditV2 {
         attachments: Vec<DocumentObjectV2>,
         group: DocumentGroupV2,
     },
+    /// Bind only the selected existing roots, define a Block and insert its
+    /// first occurrence in one geometry/document history entry.
+    BindAndBlock {
+        initialize: Option<DocumentLayerV2>,
+        attachments: Vec<DocumentObjectV2>,
+        block: BlockEditV2,
+    },
     /// Promote the implicit Default layer and bind its existing unowned roots atomically.
     BindAndColorLayer {
         provision: Option<DocumentLayerV2>,
@@ -921,6 +928,7 @@ impl KernelSessionV2 {
             (None, DocumentEditV2::Paint(PaintV2 { initialize: Some(layer), .. }))
             | (None, DocumentEditV2::BindAndSetMode { initialize: Some(layer), .. })
             | (None, DocumentEditV2::BindAndGroup { initialize: Some(layer), .. })
+            | (None, DocumentEditV2::BindAndBlock { initialize: Some(layer), .. })
             | (None, DocumentEditV2::BindAndColorLayer { provision: Some(layer), .. })
             | (None, DocumentEditV2::Initialize(layer))
             | (None, DocumentEditV2::CreateOnNewLayer(AuthoredNewLayerCreateV2 { layer, .. }))
@@ -928,7 +936,8 @@ impl KernelSessionV2 {
                 empty_graph(layer.clone()),
             (Some(_), DocumentEditV2::Initialize(_)
                 | DocumentEditV2::BindAndSetMode { initialize: Some(_), .. }
-                | DocumentEditV2::BindAndGroup { initialize: Some(_), .. }) => {
+                | DocumentEditV2::BindAndGroup { initialize: Some(_), .. }
+                | DocumentEditV2::BindAndBlock { initialize: Some(_), .. }) => {
                 return Err(invalid("document graph already initialized").into());
             }
             (Some(old), DocumentEditV2::BindAndColorLayer { provision: Some(layer), .. }) => {
@@ -948,7 +957,41 @@ impl KernelSessionV2 {
             (Some(old), _) => old.graph().clone(),
             (None, _) => return Err(invalid("initialize or import a document graph first").into()),
         };
+        // Attach to this private candidate, never publish an intermediate
+        // document revision. The ordinary native Block preparation below
+        // performs the definition/occurrence/geometry consumption atomically.
+        let edit = match edit {
+            DocumentEditV2::BindAndBlock { attachments, block, .. } => {
+                let payload = match &block {
+                    BlockEditV2::DefineWithInitialInstance(p) | BlockEditV2::DefineAtBaseWithInitialInstance(p) => p,
+                    _ => return Err(invalid("binding is only available for a new Block with its first occurrence").into()),
+                };
+                let selected: BTreeSet<_> = payload.model_objects.iter().collect();
+                let mut occupied_ids = graph_ids(&graph);
+                let mut bound_entities: BTreeSet<_> = graph.objects.iter().filter_map(|row| match &row.geometry {
+                    DocumentGeometryV2::SessionEntity { id } => Some(id.clone()),
+                    _ => None,
+                }).collect();
+                let initial_layer = old.is_none().then(|| &graph.layers[0]);
+                if initial_layer.is_some_and(|layer| layer.parent.is_some() || !layer.visible || layer.locked || layer.material.is_some())
+                    || initial_layer.is_some() && attachments.len() != selected.len()
+                    || attachments.is_empty()
+                    || attachments.iter().any(|row| {
+                        !selected.contains(&row.id) || !occupied_ids.insert(row.id.clone())
+                        || row.mode != DocumentObjectModeV2::Normal
+                        || initial_layer.is_some_and(|layer| row.layer != layer.id)
+                        || !matches!(&row.geometry, DocumentGeometryV2::SessionEntity { id } if bound_entities.insert(id.clone()))
+                    })
+                {
+                    return Err(invalid("Block bindings must be fresh normal selected root objects on an authored writable layer").into());
+                }
+                attach_root_objects(self, &mut graph, attachments)?;
+                DocumentEditV2::Block(block)
+            }
+            other => other,
+        };
         match edit {
+            DocumentEditV2::BindAndBlock { .. } => return Err(invalid("unstaged Block bindings").into()),
             DocumentEditV2::Ifc(rows) => return self.prepare_ifc(rows),
             DocumentEditV2::Initialize(_) => {}
             DocumentEditV2::CreateMaterial(material) => {

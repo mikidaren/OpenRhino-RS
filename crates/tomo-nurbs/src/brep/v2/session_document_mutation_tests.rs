@@ -1034,3 +1034,171 @@ fn authored_named_color_preserves_existing_layer_plot_hierarchy_flags_and_object
     cold.execute(KernelCommandV2::Redo {}).unwrap();
     assert_eq!(cold.document_graph(), Some(&expected));
 }
+
+fn loose_block_row(i:u32,name:&str)->DocumentObjectV2 {
+    let mut row=attach(i,name,10);
+    row.name.clear();
+    row
+}
+fn first_block(members:Vec<DocumentIdV2>,base:f64)->BlockEditV2 {
+    let matrix=[[1.,0.,0.,base],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]];
+    let input=BlockInitialDefinitionV2 {
+        definition:DocumentDefinitionV2{id:uid(20),name:"Selected Block".into(),
+            description:String::new(),url:String::new(),url_tag:String::new(),units:4,metres_per_unit:1.,
+            custom_unit_name:String::new(),members:members.clone()},
+        model_objects:members,
+        instance:DocumentInstanceV2{id:uid(21),name:"Selected Block".into(),definition:uid(20),
+            owner:DocumentOwnerV2::Model,mode:DocumentObjectModeV2::Normal,layer:uid(10),material:None,
+            material_source:DocumentMaterialSourceV2::Layer,native_transform:matrix,metre_transform:matrix},
+    };
+    if base==0. {BlockEditV2::DefineWithInitialInstance(input)} else {BlockEditV2::DefineAtBaseWithInitialInstance(input)}
+}
+fn check_bound_block_cold(session:&KernelSessionV2,before:Option<&DocumentGraphV2>,
+    geometry:&[(EntityIdV2,KernelEntityV2)],depth:usize) {
+    let after=session.document_graph().unwrap();
+    let expected_leaves=session.resolve_document_occurrence_leaves(&uid(21),8).unwrap();
+    assert_eq!(session.history_depths(),(depth+1,0));
+    for export in [KernelSessionV2::export_checkpoint_json,KernelSessionV2::export_checkpoint_json_compact] {
+        let bytes=export(session).unwrap();
+        let mut cold=KernelSessionV2::import_checkpoint_json("bound-block-cold",&bytes).unwrap();
+        assert_eq!(export(&cold).unwrap(),bytes);
+        assert_eq!(cold.document_graph(),Some(after));
+        assert_eq!(cold.resolve_document_occurrence_leaves(&uid(21),8).unwrap(),expected_leaves);
+        cold.execute(KernelCommandV2::Undo{}).unwrap();
+        assert_eq!(cold.history_depths(),(depth,1));
+        assert_eq!(cold.document_graph(),before);
+        assert_eq!(cold.entities().count(),geometry.len());
+        for (id,entity) in geometry {assert_eq!(cold.entity(id),Some(entity));}
+        let undone=export(&cold).unwrap();
+        let mut redo=KernelSessionV2::import_checkpoint_json("bound-block-redo",&undone).unwrap();
+        assert_eq!(export(&redo).unwrap(),undone);
+        redo.execute(KernelCommandV2::Redo{}).unwrap();
+        assert_eq!(redo.history_depths(),(depth+1,0));
+        assert_eq!(redo.document_graph(),Some(after));
+        assert_eq!(redo.resolve_document_occurrence_leaves(&uid(21),8).unwrap(),expected_leaves);
+    }
+}
+
+#[test]
+fn first_bind_and_block_consumes_only_selected_loose_root_and_cold_replays() {
+    let mut s=two_lines_for_binding();
+    let geometry=s.entities().map(|(id,row)|(id.clone(),row.clone())).collect::<Vec<_>>();
+    let mut root=layer(10,None);root.name="Default".into();
+    run(&mut s,DocumentEditV2::BindAndBlock {initialize:Some(root.clone()),
+        attachments:vec![loose_block_row(1,"line-a")],block:first_block(vec![uid(1)],1.)});
+    let graph=s.document_graph().unwrap();
+    assert_eq!(graph.layers,vec![root]);
+    assert_eq!(graph.objects.len(),1);
+    assert_eq!(graph.instances.len(),1);
+    assert_eq!(graph.instances[0].metre_transform[0][3],1.);
+    assert_eq!(graph.objects[0].id,uid(1));
+    assert_eq!(graph.objects[0].owner,DocumentOwnerV2::Definition{id:uid(20)});
+    assert_eq!(graph.objects[0].mode,DocumentObjectModeV2::DefinitionMember);
+    let DocumentGeometryV2::DefinitionEntity{entity}=&graph.objects[0].geometry else {panic!("native definition line")};
+    let KernelEntityV2::Curve{curve:Curve3D::Line{start,end},..}=entity.as_ref() else {panic!("native line")};
+    assert_eq!((*start,*end),(Vec3::new(-1.,0.,0.),Vec3::new(1.,0.,0.)));
+    assert!(s.entity(&EntityIdV2("line-a".into())).is_none());
+    assert_eq!(s.entity(&EntityIdV2("line-b".into())),Some(&geometry.iter().find(|(id,_)|id.0=="line-b").unwrap().1));
+    check_bound_block_cold(&s,None,&geometry,2);
+    // Removing the witness and its manifest cannot turn an initial, geometry-
+    // consuming graph into an accepted metadata-only legacy mutation.
+    let raw=s.export_checkpoint_json().unwrap();
+    let mut stripped:serde_json::Value=serde_json::from_str(&raw).unwrap();
+    stripped["edits"][2].as_object_mut().unwrap().remove("mixed_witness");
+    stripped["witnessed"]=serde_json::json!([]);
+    stripped["schema"]=serde_json::json!("tomo.session-history/4");
+    assert!(KernelSessionV2::import_checkpoint_json("no-block-proof",&stripped.to_string()).is_err());
+    let mut forged:serde_json::Value=serde_json::from_str(&raw).unwrap();
+    let witness=&mut forged["edits"][2]["mixed_witness"]["operation"]["edit"]["edit"]["block"];
+    witness["instance"]["native_transform"][0][3]=serde_json::json!(0.);
+    witness["instance"]["metre_transform"][0][3]=serde_json::json!(0.);
+    assert!(KernelSessionV2::import_checkpoint_json("wrong-block-datum",&forged.to_string()).is_err());
+}
+
+#[test]
+fn bind_and_block_existing_authored_and_loose_roots_one_native_history() {
+    let mut s=two_lines_for_binding();
+    run(&mut s,DocumentEditV2::Initialize(layer(10,None)));
+    run(&mut s,DocumentEditV2::Attach(vec![attach(1,"line-a",10)]));
+    let prior=s.document_graph().unwrap().clone();
+    let geometry=s.entities().map(|(id,row)|(id.clone(),row.clone())).collect::<Vec<_>>();
+    run(&mut s,DocumentEditV2::BindAndBlock {initialize:None,
+        attachments:vec![loose_block_row(2,"line-b")],block:first_block(vec![uid(1),uid(2)],0.)});
+    assert!(s.entities().next().is_none());
+    let graph=s.document_graph().unwrap();
+    assert_eq!(graph.layers,prior.layers);
+    assert_eq!(graph.definitions[0].members,vec![uid(1),uid(2)]);
+    assert_eq!(graph.objects.iter().find(|o|o.id==uid(1)).unwrap().name,"line-a");
+    check_bound_block_cold(&s,Some(&prior),&geometry,4);
+}
+
+#[test]
+fn bind_and_block_failure_does_not_initialize_attach_or_discard_redo() {
+    let mut s=two_lines_for_binding();
+    s.execute(KernelCommandV2::Undo{}).unwrap();
+    let before=s.export_checkpoint_json().unwrap();
+    let rev=s.revision();
+    let command=|attachments,block|KernelCommandV2::DocumentEdit{edit:DocumentEditV2::BindAndBlock{
+        initialize:Some(layer(10,None)),attachments,block}};
+    assert!(s.execute_at(rev-1,command(vec![loose_block_row(1,"line-a")],first_block(vec![uid(1)],0.))).is_err());
+    for bad in [
+        command(vec![loose_block_row(1,"line-a")],first_block(vec![uid(99)],0.)),
+        command(vec![loose_block_row(1,"line-b")],first_block(vec![uid(1)],0.)),
+        command(vec![loose_block_row(1,"line-a"),loose_block_row(2,"line-a")],first_block(vec![uid(1),uid(2)],0.)),
+        command(vec![loose_block_row(1,"line-a")],BlockEditV2::Define{definition:match first_block(vec![uid(1)],0.){BlockEditV2::DefineWithInitialInstance(p)=>p.definition,_=>unreachable!()},model_objects:vec![uid(1)]}),
+    ] {
+        assert!(s.execute_at(rev,bad).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+        assert_eq!(s.history_depths(),(1,1));
+        assert!(s.document_graph().is_none());
+    }
+}
+
+#[test]
+fn first_bind_and_block_keeps_exact_brep_topology_and_mixed_native_line() {
+    let mut s=two_lines_for_binding();
+    let pose=RigidPlacement::try_from(tomo_geom::Plane::xy()).unwrap();
+    let body=crate::brep::v2::primitives::create_box(BodyId("stock".into()),pose,4.,2.,3.).unwrap();
+    let rev=s.revision();
+    s.import_bodies_atomic_at(rev,vec![body.clone()]).unwrap();
+    let geometry=s.entities().map(|(id,row)|(id.clone(),row.clone())).collect::<Vec<_>>();
+    run(&mut s,DocumentEditV2::BindAndBlock{initialize:Some(layer(10,None)),
+        attachments:vec![loose_block_row(1,"line-a"),loose_block_row(2,"stock")],
+        block:first_block(vec![uid(1),uid(2)],1.)});
+    let graph=s.document_graph().unwrap();
+    let row=graph.objects.iter().find(|row|row.id==uid(2)).unwrap();
+    let DocumentGeometryV2::DefinitionEntity{entity}=&row.geometry else {panic!("definition body")};
+    let actual=entity.body().unwrap();
+    assert_eq!(actual.placement.frame().origin,body.placement.frame().origin-Vec3::new(1.,0.,0.));
+    assert_eq!(actual.vertices,body.vertices);
+    assert_eq!(actual.edges,body.edges);
+    assert_eq!(actual.faces,body.faces);
+    assert_eq!(s.resolve_document_occurrence_leaves(&uid(21),8).unwrap().len(),2);
+    assert!(s.entity(&EntityIdV2("line-b".into())).is_some());
+    check_bound_block_cold(&s,None,&geometry,3);
+}
+
+#[test]
+fn bind_and_block_rejects_hidden_or_locked_authored_source_and_layers_atomically() {
+    for protect in [
+        DocumentEditV2::Properties(vec![DocumentPropertyEditV2::SetVisibility{target:uid(1),visible:false}]),
+        DocumentEditV2::Properties(vec![DocumentPropertyEditV2::SetLocked{target:uid(1),locked:true}]),
+        DocumentEditV2::Layer(vec![LayerEditV2::SetVisibility{id:uid(10),visible:false}]),
+        DocumentEditV2::Layer(vec![LayerEditV2::SetLocked{id:uid(10),locked:true}]),
+    ] {
+        let mut s=two_lines_for_binding();
+        run(&mut s,DocumentEditV2::Initialize(layer(10,None)));
+        run(&mut s,DocumentEditV2::Attach(vec![attach(1,"line-a",10)]));
+        run(&mut s,protect);
+        let before=s.export_checkpoint_json().unwrap();
+        let rev=s.revision();
+        assert!(s.execute_at(rev,KernelCommandV2::DocumentEdit{edit:DocumentEditV2::BindAndBlock{
+            initialize:None,attachments:vec![loose_block_row(2,"line-b")],
+            block:first_block(vec![uid(1),uid(2)],0.),
+        }}).is_err());
+        assert_eq!(s.export_checkpoint_json().unwrap(),before);
+        assert_eq!(s.history_depths(),(5,0));
+        assert_eq!(s.entities().count(),2);
+        assert_eq!(s.document_graph().unwrap().objects.len(),1);
+    }
+}
