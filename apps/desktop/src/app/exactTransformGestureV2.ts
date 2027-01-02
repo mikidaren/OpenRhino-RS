@@ -503,6 +503,12 @@ export function createExactTransformGestureV2(ports:()=>ExactAlignAppPortsV2){
         const {documentId,revision}=state.current.frame;
         return submit(state,()=>ports().execute({documentId,revision},cmd));
       }
+      if(state.session.commandName==="Copy"&&state.session.pickedPoints.length>1&&/^(?:u|undo)$/i.test(raw.trim())){
+        // Unlike ordinary Copy, these destinations are only a preview until Enter.
+        const pickedPoints=state.session.pickedPoints.slice(0,-1);
+        return publish({status:"continue",session:{...state.session,pickedPoints,canFinishWithEnter:pickedPoints.length>1},
+          logMessage:"Copy: last staged position removed."});
+      }
       if(!raw.trim()&&state.session.commandName==="Copy"){
         const [base,...targets]=state.session.pickedPoints, host=ports();
         if(!base||!targets.length){host.report("info",state.session.prompt);return;}
