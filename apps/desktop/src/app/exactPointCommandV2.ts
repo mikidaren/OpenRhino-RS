@@ -94,8 +94,8 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
     if(draft.planePolicy==="plane")return draft.plane??{...context.plane,origin:draft.points[0]!};
     return draft.plane??(explicit?p.context.plane:undefined);
   }
-  function present(draft:ExactPointDraftV2) {
-    let hoverValid=true;
+  function present(draft:ExactPointDraftV2,carriedHover?:Pt|null) {
+    let lastHover=carriedHover;
     const emptyCancel=!draft.points.length&&!draft.canFinish&&EMPTY_ENTER_CANCEL.has(p.name);
     const mode:InteractiveSessionState={
       commandName:p.name,stepIndex:draft.points.length,prompt:draft.prompt,
@@ -106,11 +106,11 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
         point(point,source){if(point.every(Number.isFinite))void step({kind:"point",point},source);},
         text(text,cursor){void step(text.trim()?{kind:"text",text,cursor}:{kind:"finish"});},
         constrainPoint:draft.constrainPoint,
-        hoverInvalid(){hoverValid=false;draft.hoverInvalid?.();native?.hover(undefined);if(usable())p.repaintPreview?.();},
-        hover(point){if(usable()){hoverValid=true;draft.hover?.(point,()=>{if(usable())p.repaintPreview?.();});native?.hover(draft.previewCommand?.(point));}else native?.hover(undefined);},
+        hoverInvalid(){lastHover=null;draft.hoverInvalid?.();native?.hover(undefined);if(usable())p.repaintPreview?.();},
+        hover(point){if(usable()){lastHover=point;draft.hover?.(point,()=>{if(usable())p.repaintPreview?.();});native?.hover(draft.previewCommand?.(point));}else native?.hover(undefined);},
         ...(p.creation?.authored?{layerAuthorityCurrent:()=>usable()}:{}),
         finish(){void step({kind:"finish"});},
-        preview(point){if(!usable())return null;if(!hoverValid)return draft.acceptedPreview?.()??(draft.points.length?{curves:[],meshes:[],markers:draft.points,guideLines:[]}:null);return point.every(Number.isFinite)?draft.preview?.(point)??null:null;},
+        preview(point){if(!usable())return null;if(lastHover===null)return draft.acceptedPreview?.()??(draft.points.length?{curves:[],meshes:[],markers:draft.points,guideLines:[]}:null);return point.every(Number.isFinite)?draft.preview?.(point)??null:null;},
       },
     };
     const usable=()=>p.session()===mode&&sourceStillCurrent()&&!submitting;
@@ -144,7 +144,10 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
         context=rebased.context;
         if(!draft.rebaseEmpty&&!draft.points.length&&!next.points.length&&input.kind!=="point")prePointOptions.push(input);
         if(native){submitting=true;await native.retire();submitting=false;if(!usable())return;}
-        present(next);return;
+        // Text does not establish a new viewport ray. Keep an invalid ray
+        // invalid across Undo; reuse a live ray only for an option change.
+        const carry=input.kind==="text"&&next.hover&&(lastHover===null||next.points===draft.points);
+        present(next,carry?lastHover:undefined);return;
       }
       // Layer/document/selection safety is checked before/after any deferred
       // open. Leave this capture owned until submission, so Escape revokes it.
@@ -192,6 +195,7 @@ export function startExactPointCommandV2(definition:ExactPointDefinitionV2,p:Poi
     }
     p.setSession(mode);
     draft.prepareAccepted?.(()=>p.repaintPreview?.(),usable);
+    if(carriedHover)mode.exactCurveConstruction?.hover?.(carriedHover);
     p.log("info",draft.prompt);
   }
   present(initial);
