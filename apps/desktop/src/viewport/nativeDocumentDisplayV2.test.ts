@@ -256,3 +256,33 @@ it("retains the actual local placement of a nested fallback under a far rotated 
   expect(holder.children[0].matrix.elements.slice(12,15)).toEqual([.001,.002,.003]);
   d.dispose();
 });
+
+it("draws selected opaque Block leaves in temporary instance buckets without replacing holders, exact picks, or mixed curve members",()=>{
+  const body={...mesh,edges:[[0,0,0],[1,0,0],[1,0,0],[0,1,0],[0,1,0],[0,0,0]] as const,edgeSegmentIds:["a","b","c"]};
+  const graph:DisplayGraphV2={layers:[{id:"normal",visible:true,locked:false,parent:null,material:null,color:[37,67,97,0]}],materials:[],
+    definitions:[{id:"unit",members:["member","curve-member"]}],objects:[{...style,id:"member",owner,entityId:body.bodyId},{...style,id:"curve-member",owner,entityId:"line-member"}],
+    instances:Array.from({length:128},(_,i)=>({...style,id:`root-${i}`,owner:model,definition:"unit",metre_transform:m(i*2)})),
+    definitionViews:[{objectId:"member",cache:body},{objectId:"curve-member",cache:{entityId:"line-member",representation:"line",placement:body.placement,positions:[[0,0,2],[1,0,2]]}}]};
+  const d=nativeDocumentDisplayV2(graph,new THREE.MeshStandardMaterial(),new THREE.LineBasicMaterial());
+  d.setSelectedInstances(new Set(graph.instances.map(r=>r.id)));
+  const original=d.root.children,holder=d.instanceGroup("root-0")!,children=holder.children,bodyMesh=children[0].children[0] as THREE.Mesh;
+  const camera=new THREE.OrthographicCamera(-300,300,300,-300,.1,100);camera.position.set(0,0,10);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+  const ray=new THREE.Raycaster(new THREE.Vector3(.1,.1,10),new THREE.Vector3(0,0,-1));
+  const hit=d.pickInstance(ray,camera,[],.01);expect(hit).toMatchObject({pick:{instanceId:"root-0",objectId:"member"}});
+  const draw=()=>{const instances:THREE.InstancedMesh[]=[],curves:THREE.Line[]=[];d.root.traverse(o=>{if(o instanceof THREE.InstancedMesh&&o.count)instances.push(o);if(o instanceof THREE.Line&&! (o instanceof THREE.LineSegments)&&o.parent?.parent?.name.startsWith("Native block "))curves.push(o);});return {instances,curves};};
+  const ordinary=draw();expect(ordinary.instances).toHaveLength(0);
+  const batch=d.renderSelected(draw);expect(batch.instances.reduce((n,o)=>n+o.count,0)).toBe(128);expect(batch.instances).toHaveLength(1);expect(batch.curves).toHaveLength(128); // native curve leaves remain
+  expect(batch.instances[0].geometry).toBe(bodyMesh.geometry);expect(batch.instances[0].material).toBe(bodyMesh.material);
+  expect((batch.instances[0].material as THREE.MeshStandardMaterial).color.getHex()).toBe(0xffd43b);
+  expect(d.renderSelected(draw).instances).toEqual(batch.instances);expect(d.root.children).toBe(original);expect(holder.children).toBe(children);expect(d.instanceGroup("root-0")).toBe(holder);
+  expect(d.pickInstance(ray,camera,[],.01)).toEqual(hit);expect(d.instanceBounds("root-0")?.min.x).toBe(0);
+  // The Gumball operates on the same real holder outside the paint. No proxy
+  // leaks into its geometry; the following authoritative graph update rebases.
+  holder.matrix.makeTranslation(3,0,0);holder.updateWorldMatrix(true,true);expect(d.instanceBounds("root-0")?.min.x).toBe(3);holder.matrix.makeTranslation(0,0,0);holder.updateWorldMatrix(true,true);
+  const moved={...graph,instances:graph.instances.map((r,i)=>i?r:{...r,metre_transform:m(300)})};d.sync(moved);
+  const next=d.renderSelected(draw);const placement=new THREE.Matrix4();next.instances[0].getMatrixAt(0,placement);expect(placement.elements[12]).toBe(300);
+  expect(d.instanceBounds("root-0")?.min.x).toBe(300);
+  d.setClipping([new THREE.Plane(new THREE.Vector3(1,0,0),0)]);expect(d.renderSelected(draw).instances).toHaveLength(0);d.setClipping([]);
+  d.sync({...moved,layers:[{...graph.layers[0],visible:false}]});expect(d.renderSelected(draw).instances).toHaveLength(0);expect(d.renderSelected(draw).curves).toHaveLength(0);expect(d.instanceGroup("root-0")).toBeUndefined();
+  d.dispose();
+});

@@ -148,7 +148,8 @@ export function startViewportFrames(
         !scene.children.some(child=>child.name==="sceneLights"||(child instanceof THREE.Light&&child.castShadow)));
       const demandCamera=noShadows&&gfxQualityRef.current.lodEnabled?camera:undefined;
       let sampled=false;
-      if(display)display.renderBodies(draw,editing?undefined:{camera,viewportHeightPx:height,quality:gfxQualityRef.current},
+      if(display)display.renderBodies(draw,editing?undefined:{camera,viewportHeightPx:height,quality:gfxQualityRef.current,
+        navigation:orbitingRef.current&&pointerOwner.mode==="orbiting"&&preset===activePaneRef.current&&preset==="perspective"},
         occlusionReady?(pairs,submit)=>{sampled=true;return nativeOcclusion.render({renderer,scene,camera,enabled:true},pairs,submit);}:undefined,demandCamera);
       else draw();
       if(occlusionReady&&!sampled)nativeOcclusion.invalidate();
@@ -404,19 +405,21 @@ export function startViewportFrames(
           };
           // Camera-only Concept drawing keeps resident source curves available
           // for picking. Other views, editing ghosts and clipping stay ordinary.
-          if (pane.preset === "perspective" && pane.camera instanceof THREE.PerspectiveCamera &&
-              displayModeRef.current === "concept" && settledHandles && !sessionRef.current &&
-              !gripDragRef.current && !gumballDraggingRef.current && !gumballSnapshotRef.current &&
-              !auxDragRef.current && !subObjectRef.current && !pointsOnRef.current &&
+          const cameraOnly=pane.preset === "perspective" && pane.camera instanceof THREE.PerspectiveCamera &&
+              settledHandles && !sessionRef.current && !gripDragRef.current && !gumballDraggingRef.current &&
+              !gumballSnapshotRef.current && !auxDragRef.current && !subObjectRef.current && !pointsOnRef.current &&
               !clippingPlaneRef.current?.enabled && !clippingSectionsRef.current?.some(section=>section.enabled) &&
-              !previewGroupRef.current?.children.length && previewFrame.current === null) {
-            const camera = pane.camera;
-            const draw = () => renderPane(pane.preset,camera);
-            const drawCurves = () => cadBatch.render(camera, draw, ordinary);
-            const native = kernelDisplayRef.current;
-            if (native) native.renderCurves(drawCurves);
-            else drawCurves();
-          } else ordinary();
+              !previewGroupRef.current?.children.length && previewFrame.current === null;
+          const native=kernelDisplayRef.current;
+          if(cameraOnly && pane.camera instanceof THREE.PerspectiveCamera && displayModeRef.current === "concept"){
+            const camera=pane.camera,draw=()=>renderPane(pane.preset,camera);
+            const drawCurves=()=>cadBatch.render(camera,draw,ordinary);
+            if(native)native.renderCurves(drawCurves);else drawCurves();
+          }else if(cameraOnly && displayModeRef.current==="shaded" && native && orbitingRef.current && pointerOwner.mode==="orbiting"){
+            // Exact native curves use the same proven draw-only buffer path
+            // during camera navigation; original hit/selection wires remain.
+            native.renderCurves(ordinary);
+          }else ordinary();
         };
         const down = downInfoRef.current, pass = denseOrbit.current;
         if (pass && orbitingRef.current && down?.navigationDragged && down.orbitRecords === recordsRef.current &&
