@@ -22,7 +22,7 @@ export interface KernelPickHost {
   exact?: KernelViewportV2Binding;
   legacy?: KernelViewportBinding;
   pane?: { camera: THREE.OrthographicCamera | THREE.PerspectiveCamera; target: THREE.Vector3 };
-  display?: Pick<KernelReadDisplay, "pick" | "pickV2" | "pickExactCurveV2" | "ownsExactCurvePickV2"> & Partial<Pick<KernelReadDisplay,"pointDisplay"|"pickPointV2">> | null;
+  display?: Pick<KernelReadDisplay, "pick" | "pickV2" | "pickExactCurveV2" | "ownsExactCurvePickV2"> & Partial<Pick<KernelReadDisplay,"pointDisplay"|"pickPointV2"|"clippedRootPickingV2"|"pickClippedRootV2">> | null;
   canvas?: EventTarget;
   interactive: unknown;
   componentSelection?:()=>boolean;
@@ -70,7 +70,8 @@ export function pickKernelAt(
   if(component&&(!component()||down.sessionAtDown!==host.interactive||!exact?.componentPicking||
       exact.view!==down.exactViewAtDown||!samePane))return true;
   const legacy=!batch&&!component&&!exclusive&&intent==="subObject"&&down.interactionProfile==="rhino"?host.legacy:undefined;
-  if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!exact?.view.pointCaches?.length&&!legacy?.view.caches.length)||!pane||!display||
+  const clippedRoots=!!display?.clippedRootPickingV2?.();
+  if((!exact?.view.caches.length&&!exact?.view.curveCaches?.length&&!exact?.view.pointCaches?.length&&!legacy?.view.caches.length&& !clippedRoots)||!pane||!display||
       e.target!==host.canvas||(!batch&&!component&&(host.interactive||down.sessionAtDown))||
       host.subDPostSelect||(e.altKey&&!(down.interactionProfile==="sketchup"&&down.selectionCtrlKey)))return !!(batch||exclusive);
   const ray=host.modelRayAt(e.clientX,e.clientY,down.pane);
@@ -91,6 +92,21 @@ export function pickKernelAt(
   const modifiedSelection=!component&&!exclusive&&intent==="body"&&hasModify&&!host.hasPreview
     ?host.wholeSelection:undefined;
   const publish=batch?.publish??(samePane&&exact?.view===down.exactViewAtDown?modifiedSelection:undefined);
+  // Section-plane clicks use a separate root receipt, never the component
+  // pick's geometry authority. Explicit Ctrl+Shift and active feature picks
+  // remain on their established (clipped-guarded) path.
+  if(clippedRoots&&exact&&intent==="body"&&!component&&!exclusive&&!host.hasPreview&&samePane&&
+      exact.view===down.exactViewAtDown&&display.pickClippedRootV2&&(publish??host.wholeSelection)){
+    const hit=display.pickClippedRootV2(exact,ray,camera,ordinary,pixelWorld,h,
+      id=>host.allows("solid")&&!host.lockedBodies.includes(id),
+      id=>host.allows("curve")&&!host.lockedCurves.includes(id),
+      id=>host.allows("point")&&!host.lockedCurves.includes(id));
+    if(!hit)return !!batch;
+    const mode=selectionMode(selectKeys,!!hit.pick,down.interactionProfile);
+    if(hit.pick&&mode)(publish??host.wholeSelection)?.(hit.pick,mode);
+    else exact.blocked?.();
+    return true;
+  }
   const curve=exact?.curve;
   const expand=(hits:ExactMarqueeSelectionV2)=>
     host.expandGroups?.(hits,id=>!host.lockedBodies.includes(id),id=>!host.lockedCurves.includes(id))??hits;

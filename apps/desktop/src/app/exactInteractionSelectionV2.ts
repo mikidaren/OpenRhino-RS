@@ -33,6 +33,12 @@ export function ownsExactOrganizationOccurrencesV2(snapshot:Snapshot,clipped:boo
 export function createExactInteractionSelectionV2() {
   const state = createExactInteractionRefV2(empty);
   const listeners = new Set<() => void>();
+  type Proof=()=>boolean;
+  // Retain only source receipts of currently selected occurrences, never
+  // a recursive history of add/remove operations. The weak keys do not
+  // retain retired selection snapshots or aggregate proof wrappers.
+  const occurrenceSources=new WeakMap<Snapshot,ReadonlyMap<string,Proof>>();
+  const aggregateSources=new WeakMap<Proof,ReadonlyMap<string,Proof>>();
   const publish = (next: Snapshot) => {
     if (next === state.current) return;
     state.current = next;
@@ -83,11 +89,34 @@ export function createExactInteractionSelectionV2() {
       const count = bodies.length + curves.length + points.length;
       const editable:Snapshot=!count ? empty : (count > 1 || points.length) ? {view,group:{bodies,curves,...(points.length?{points}:{})}}
         : bodies.length ? {view,body:{intent:"body",pick:bodies[0]}} : {view,curve:curves[0]};
-      // Programmatic whole-root selections carry the renderer's current
-      // occurrence lease. Pointer add/remove paths retain their ordinary
-      // behavior but do not invent a clipped-view command receipt.
-      const drawingOccurrenceProof=mode==="replace"?hits.drawingOccurrenceProof:undefined;
-      publish(drawingOccurrences.length?{...editable,view,drawingOccurrences,...(drawingOccurrenceProof?{drawingOccurrenceProof}:{})}:editable);
+      // A renderer receipt may cover one or several occurrence IDs. Keep the
+      // original source receipt for each retained ID, discard removed IDs, and
+      // combine the distinct source proofs flatly. An unproven occurrence
+      // never gains authority from a different incoming or retained ID.
+      const incoming=new Set(hits.drawingOccurrences??[]),newProof=hits.drawingOccurrenceProof;
+      const priorSources=occurrenceSources.get(last),incomingSources=newProof&&aggregateSources.get(newProof);
+      const sources=new Map<string,Proof>();
+      for(const id of drawingOccurrences){
+        const fresh=mode!=="remove"&&incoming.has(id)&&newProof?
+          (incomingSources?incomingSources.get(id):newProof):undefined;
+        const proof=fresh??(mode!=="replace"?priorSources?.get(id):undefined);
+        if(proof)sources.set(id,proof);
+      }
+      let drawingOccurrenceProof:Proof|undefined;
+      if(drawingOccurrences.length&&sources.size===drawingOccurrences.length){
+        const unique=new Set(sources.values());
+        if(unique.size===1)drawingOccurrenceProof=unique.values().next().value;
+        else if(last.drawingOccurrenceProof&&priorSources?.size===sources.size&&
+            [...sources].every(([id,p])=>priorSources.get(id)===p))drawingOccurrenceProof=last.drawingOccurrenceProof;
+        else {
+          const proofs=[...unique];drawingOccurrenceProof=()=>proofs.every(p=>p());
+          aggregateSources.set(drawingOccurrenceProof,sources);
+        }
+      }
+      if(drawingOccurrences.length){
+        const next={...editable,view,drawingOccurrences,...(drawingOccurrenceProof?{drawingOccurrenceProof}:{})};
+        occurrenceSources.set(next,sources);publish(next);
+      }else publish(editable);
     },
   };
 }
