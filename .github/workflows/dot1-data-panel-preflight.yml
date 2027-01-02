@@ -1,0 +1,214 @@
+name: DOT1 Native Blueprint data-panel exact acceptance
+
+on:
+  push:
+    branches: [test/dot1-blueprint-data-panel-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  native-data-panel-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 084cd257dc1555cdf575be54e32236feaba84e29
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 084cd257dc1555cdf575be54e32236feaba84e29
+          test "$(git rev-parse HEAD^{tree})" = 11d6b8bc2872d4b27f958f40d61d05cc65f46c01
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native shared cache, catalogue and GH import
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --lib data_panel::tests 2>&1 | tee acceptance/native-cache.log
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --lib catalog::tests 2>&1 | tee acceptance/native-catalog.log
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --lib gh_import::tests 2>&1 | tee acceptance/native-gh.log
+      - name: Native public WASM Panel and existing visual previews
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_data_panel_v2 --test blueprint_visual_preview_v2 2>&1 | tee acceptance/native-wire.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-data-panel-p0-native-084cd257
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-data-panel-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 084cd257dc1555cdf575be54e32236feaba84e29
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 084cd257dc1555cdf575be54e32236feaba84e29
+          test "$(git rev-parse HEAD^{tree})" = 11d6b8bc2872d4b27f958f40d61d05cc65f46c01
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/core/blueprint src/__tests__/architectureBudget.test.ts src/__tests__/acousticsOdeonAndGhExport250.test.ts src/__tests__/adaptiveFacadeRobotics258.test.ts src/__tests__/buildingCodePlugin240.test.ts src/__tests__/crowdPedsim262.test.ts src/__tests__/structuralKarambaWiring246.test.ts src/__tests__/urban15MinCity254.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-data-panel-p0-frontend-084cd257
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 084cd257dc1555cdf575be54e32236feaba84e29
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 084cd257dc1555cdf575be54e32236feaba84e29
+          test "$(git rev-parse HEAD^{tree})" = 11d6b8bc2872d4b27f958f40d61d05cc65f46c01
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Actual standard WASM typed Panel, cache and read-only source
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          node --input-type=module <<'NODE' 2>&1 | tee ../../acceptance/standard-wasm-probe.log
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {initSync,evaluate_exact_blueprint_v2,session_command_v2} from "./src/api/generated/prism.js";
+          initSync({module:fs.readFileSync("./src/api/generated/prism_bg.wasm")});
+          const f=value=>({kind:"Float",value}),i=value=>({kind:"Int",value});
+          const n=(id,kind,params={})=>({id,kind,params,position:[0,0]}),w=(a,ap,b,bp)=>({id:a+ap+b+bp,from_node:a,from_pin:ap,to_node:b,to_pin:bp}),pin=(node,port,body=node+":"+port)=>({node,port,body});
+          const g={version:"1",name:"Data Panel actual standard",description:"Native read-only reports",nodes:[
+            n("count","input.int_slider",{value:i(4)}),n("series","list.series",{start:f(1.5),step:f(.25)}),n("series_panel","output.data_panel",{user_text:{kind:"String",value:"stale"}}),n("shared","output.data_panel"),
+            n("tree","input.float_tree",{values:{kind:"FloatTree",value:[{path:[8,4,9],items:[.25,4]},{path:[8,1,9],items:[]},{path:[8,7,9],items:[-3]}]}}),n("tree_panel","output.data_panel"),
+            n("pt","math.make_vec3",{x:f(3),y:f(4),z:f(5)}),n("pt_panel","output.data_panel"),n("axis","vector.unit_z",{factor:f(-2)}),n("axis_panel","output.data_panel")
+          ],wires:[w("count","value","series","count"),w("series","values","series_panel","data"),w("series","values","shared","data"),w("tree","values","tree_panel","data"),w("pt","vec","pt_panel","data"),w("axis","vec","axis_panel","data")]};
+          const outputs=[...["series_panel","shared","tree_panel","pt_panel","axis_panel"].map(x=>pin(x,"report")),pin("pt","vec")];
+          const record={wire:[],cases:[]};const save=()=>fs.writeFileSync("../../acceptance/actual-standard-wasm-receipts.json",JSON.stringify(record,null,2));
+          const call=(op,args={})=>{const request={protocolVersion:2,documentId:"data-only",op,...args};const reply=JSON.parse(session_command_v2(JSON.stringify(request)));record.wire.push({request,reply});save();return reply};
+          assert.equal(call("open").ok,true);const initial=call("checkpoint",{expectedRevision:0}).result.archive;
+          for(const count of [4,6,140]){
+            g.nodes[0].params.value=i(count);const request={graph:structuredClone(g),outputs,chordTolerance:.001};const reply=JSON.parse(evaluate_exact_blueprint_v2(JSON.stringify(request)));record.cases.push({count,request,reply});save();
+            assert.equal(reply.ok,true,JSON.stringify(reply));assert.equal(reply.diagnostics,undefined,JSON.stringify(reply));assert.equal(reply.views.length,6);
+            const by=Object.fromEntries(reply.views.map(v=>[v.entityId,v.display]));
+            const report=id=>{assert.equal(by[id+":report"].kind,"blueprint_data_panel");return by[id+":report"].report};
+            const r=report("series_panel");assert.deepEqual(r,report("shared"));assert.equal(r.valueKind,"FloatList");assert.equal(r.totalItems,count);assert.equal(r.truncated,count>128);
+            assert.deepEqual(r.rows[0].items,Array.from({length:Math.min(count,128)},(_,j)=>f(1.5+.25*j)));
+            const tree=report("tree_panel");assert.equal(tree.totalBranches,3);assert.deepEqual(tree.rows.map(r=>r.path),[[8,4,9],[8,1,9],[8,7,9]]);assert.deepEqual(tree.rows.map(r=>r.items),[[f(.25),f(4)],[],[f(-3)]]);
+            assert.deepEqual(report("pt_panel").rows[0].items[0],{kind:"Vec3",value:{x:3,y:4,z:5}});
+            assert.deepEqual(report("axis_panel").rows[0].items[0],{kind:"Vec3",value:{x:0,y:0,z:-2}});
+            assert.deepEqual(by["pt:vec"].point,{x:3,y:4,z:5});assert.equal(call("checkpoint",{expectedRevision:0}).result.archive,initial);
+            console.log(count,"actual Series values; tree empty retained; point/vector typed; source visible; no writes");
+          }
+          assert.equal(call("bake_blueprint_exact",{expectedRevision:0,blueprint:{graph:g,outputs:outputs.filter(x=>x.port==="report")}}).ok,false);
+          assert.equal(call("checkpoint",{expectedRevision:0}).result.archive,initial);record.pass=true;save();
+          NODE
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          set -o pipefail
+          test -d apps/desktop/dist
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm
+      - name: Upload exact built bundle and actual standard WASM receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-data-panel-p0-standard-084cd257
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
