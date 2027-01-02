@@ -104,8 +104,9 @@ export function sameExactTransformFrameV2(before:ExactMoveFrameV2, now?:ExactMov
 }
 const xyz=([x,y,z]:CPlanePt):Vec3=>({x,y,z});
 const AXES=["x","y","z"] as const;
-const axisIndex=(direction:CPlanePt)=>direction.findIndex((v,i)=>Math.abs(Math.abs(v)-1)<=1e-7&&
-  direction.every((other,j)=>j===i||Math.abs(other)<=1e-7));
+// A near-axis direction still uses the general native transform, just as in the viewport preview.
+const axisIndex=(direction:CPlanePt)=>direction.findIndex((v,i)=>Math.abs(v)===1&&
+  direction.every((other,j)=>j===i||other===0));
 const cardinal=(i:number,sign:number):CPlanePt=>[0,1,2].map(j=>i===j?sign:0) as CPlanePt;
 const displacement=(from:CPlanePt,to:CPlanePt):CPlanePt=>[to[0]-from[0],to[1]-from[1],to[2]-from[2]];
 type Action=NonNullable<SessionStepOutcome["transformAction"]>;
