@@ -6,7 +6,7 @@ import type { InteractiveSessionState } from "../types/blueprint";
 import type { ExactAuthoringLeaseV2 } from "./exactAuthoringV2";
 import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
 import type { EditHit } from "./orderedExactEditV2";
-import type { M2Command, M2PickMode, M2Tool, M2ToolPorts } from "./m2ToolPortsV2";
+import type { M2Command, M2PickMode, M2SetPtPreviewV2, M2Tool, M2ToolPorts } from "./m2ToolPortsV2";
 import { createSplitResultPreviewV2 } from "./splitResultPreviewV2";
 
 type Point = { x: number; y: number; z: number };
@@ -189,12 +189,30 @@ function acceptsHit(hit: EditHit): boolean {
 
 export function createExactSetPtToolV2(p: M2ToolPorts, memory = sharedSetPtMemoryV2): M2Tool {
   let d: Draft | undefined;
+  let read: {draft:Draft;command:M2Command;abort:AbortController}|undefined;
+  let receipt: {draft:Draft;command:M2Command;result:M2SetPtPreviewV2}|undefined;
+  const sameCommand=(a:M2Command,b:M2Command)=>a===b||JSON.stringify(a)===JSON.stringify(b);
   const preview = createSplitResultPreviewV2({
     observeFrame: true,
     paint: p.paint,
     async peek(lease, command) {
-      const ghost = await p.peek(lease, command);
-      return ghost?.lease.documentId === lease.documentId && ghost.lease.revision === lease.revision ? ghost : undefined;
+      const draft=d;
+      if(!draft||!live(draft))return;
+      const abort=new AbortController(),work=read={draft,command,abort};
+      receipt=undefined;
+      try{
+        let result:M2SetPtPreviewV2;
+        if(p.peekSetPt)result=await p.peekSetPt(lease,command,abort.signal);
+        else{
+          const ghost=await p.peek(lease,command);
+          result=ghost?{kind:"projection",ghost}:{kind:"rejected"};
+        }
+        if(abort.signal.aborted||!live(draft))return;
+        if(result.kind==="projection"&&(result.ghost.lease.documentId!==lease.documentId||result.ghost.lease.revision!==lease.revision))
+          result={kind:"rejected"};
+        receipt={draft,command,result};
+        return result.kind==="projection"?result.ghost:undefined;
+      }finally{if(read===work)read=undefined;}
     },
   });
 
@@ -205,11 +223,20 @@ export function createExactSetPtToolV2(p: M2ToolPorts, memory = sharedSetPtMemor
       s.authorized?.() !== false && (s.mode ? mode === s.mode : !mode) && s.selected.every((h) => h.owns());
   };
 
+  function clearPreview(){
+    read?.abort.abort();receipt=undefined;preview.clear();
+  }
+  function stagePreview(s:Draft,confirm=false,retain=false,command=buildCommand(s)){
+    if(read?.draft===s&&!sameCommand(read.command,command))read.abort.abort();
+    if(confirm)preview.confirm(s.lease,command,[],()=>live(s));
+    else preview.show(s.lease,command,[],()=>live(s),retain);
+  }
+
   function cancel(announce = true): boolean {
     if (!d) return false;
     const s = d;
     d = undefined;
-    preview.clear();
+    clearPreview();
     if (s.mode && p.session() === s.mode) p.setSession(null);
     if (announce) p.report("info", "SetPt: cancelled. No geometry changed.");
     return true;
@@ -234,14 +261,14 @@ export function createExactSetPtToolV2(p: M2ToolPorts, memory = sharedSetPtMemor
           s.target = { x: pt[0], y: pt[1], z: pt[2] };
           s.hover = undefined;
           syncMode(s);
-          if (s.axes.some(Boolean) && live(s)) preview.confirm(s.lease, buildCommand(s), [], () => live(s));
-          else preview.clear();
+          if (s.axes.some(Boolean) && live(s)) stagePreview(s,true);
+          else clearPreview();
         },
         hover: ([x,y,z]) => {
           if (!current() || s.committing || s.selecting || s.target || !s.axes.some(Boolean) ||
               (s.hover?.x === x && s.hover.y === y && s.hover.z === z) || !live(s)) return;
           s.hover = {x,y,z};
-          preview.show(s.lease, buildCommand(s), [], () => live(s), true);
+          stagePreview(s,false,true);
         },
         hoverInvalid: () => {
           if (!current() || s.committing || !s.hover) return;
@@ -268,8 +295,8 @@ export function createExactSetPtToolV2(p: M2ToolPorts, memory = sharedSetPtMemor
 
   function refreshPreview(s: Draft) {
     if (s.selected.length && (!s.selecting || s.target) && s.axes.some(Boolean) && live(s)) {
-      preview.show(s.lease, buildCommand(s), [], () => live(s));
-    } else preview.clear();
+      stagePreview(s);
+    } else clearPreview();
   }
 
   function update(s: Draft, raw: string): boolean {
@@ -306,9 +333,18 @@ export function createExactSetPtToolV2(p: M2ToolPorts, memory = sharedSetPtMemor
     }
     s.committing = true;
     const cmd = buildCommand(s);
-    preview.confirm(s.lease, cmd, [], () => live(s));
+    stagePreview(s,true,false,cmd);
     await preview.settled();
     if (!live(s)) return false;
+    const review=receipt?.draft===s&&sameCommand(receipt.command,cmd)?receipt.result:undefined;
+    if(review?.kind==="unchanged"){
+      memory.accept(s);cancel(false);p.report("info","SetPt: unchanged.");return true;
+    }
+    if(review?.kind!=="projection"){
+      s.committing=false;clearPreview();
+      p.report("info",review?.message??"SetPt: no native preview. Geometry remains unchanged.");
+      return true;
+    }
     // Finish on the first real viewport opportunity; an offscreen result
     // must not force the user to pan back or press Enter again.
     const frame = preview.frame();
@@ -318,7 +354,7 @@ export function createExactSetPtToolV2(p: M2ToolPorts, memory = sharedSetPtMemor
     if (res.kind === "published" || res.kind === "committed" || res.kind === "unchanged") memory.accept(s);
     if (d === s) {
       d = undefined;
-      preview.clear();
+      clearPreview();
       if (s.mode && p.session() === s.mode) p.setSession(null);
     }
     if (res.kind === "published" || res.kind === "committed") {

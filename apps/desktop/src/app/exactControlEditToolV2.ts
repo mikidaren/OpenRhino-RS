@@ -7,7 +7,7 @@ import type {ExactPointPickV2} from "../viewport/exactPointResidentsV2";
 import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
 import type {NativeControlEditCommandV2,NativeControlActionV2,NativeControlTargetV2,NativeControlEditV2} from "./controlEditCommandV2";
 import {exactSubGripFrameV2} from "./exactSubGripFrameV2";
-import type {M2Ghost} from "./m2ToolPortsV2";
+import type {M2Ghost,M2SetPtPeekV2,M2SetPtPreviewV2} from "./m2ToolPortsV2";
 import {paintPreviewFrameV2,type PreviewFrameV2} from "./splitResultPreviewV2";
 import {applySetPtOptionTextV2,setPtOptionPillsV2,sharedSetPtMemoryV2,type SetPtOptionsV2} from "./exactSetPtToolV2";
 
@@ -34,6 +34,7 @@ type Ports={
   targets():readonly Target[];
   read(view:KernelReadProjectionV2,ids:readonly string[],signal:AbortSignal):Promise<readonly Row[]>;
   peek(view:KernelReadProjectionV2,command:Command):Promise<M2Ghost|undefined>;
+  peekSetPt?:M2SetPtPeekV2;
   execute(view:KernelReadProjectionV2,command:Command):Promise<{kind:string;code?:string;message?:string}>;
   paint(ghost:(M2Ghost&PreviewFrameV2)|undefined):void;
   changed():void;
@@ -104,6 +105,8 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
   let abort:AbortController|undefined,serial=0,netEpoch=0,writing=false,ready=false,initialArgs="";
   let flight:Promise<void>|undefined,pending:{command:Command;version:number}|undefined;
   let painted:{command:Command;frame:NonNullable<ReturnType<typeof paintPreviewFrameV2>>}|undefined;
+  let setPtRead:AbortController|undefined,setPtReceipt:{command:Command;result:M2SetPtPreviewV2}|undefined;
+  const sameCommand=(a:Command,b:Command)=>a===b||JSON.stringify(a)===JSON.stringify(b);
   let staged:Command|undefined,transform:"move"|"rotate"|"scale"|undefined,axis:Vec=[0,0,1];
   let setPt:(SetPtOptionsV2&{wholePoints:readonly ExactPointPickV2[];hover?:Vec})|undefined,readChart=()=>world;
   let readWholePoints:ReadWholePoints=noWholePoints,readRotationAxis=()=>axis;
@@ -186,7 +189,10 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     painted=frame?{command,frame}:undefined;
     return frame;
   }
-  const clearGhost=()=>{serial++;pending=undefined;staged=undefined;painted?.frame.retire();painted=undefined;p.paint(undefined);};
+  const clearGhost=()=>{
+    serial++;pending=undefined;staged=undefined;setPtRead?.abort();setPtReceipt=undefined;
+    painted?.frame.retire();painted=undefined;p.paint(undefined);
+  };
   function cancel(announce=true){
     if(!mode)return false;
     abort?.abort();abort=undefined;resume=undefined;seed=undefined;netEpoch++;transform=undefined;setPt=undefined;mode=undefined;ready=false;rows=[];entries=[];selected.clear();clearGhost();closeSession();p.changed();
@@ -221,35 +227,63 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
       const raw=initialArgs;initialArgs="";if(raw)text(raw);showOptions();
     }).catch(e=>{if(!controller.signal.aborted&&abort===controller){abort=undefined;p.report("error",String(e));}});
   }
+  async function peek(lease:KernelReadProjectionV2,command:Command,token:number):Promise<M2Ghost|undefined>{
+    if(!isSetPt(command))return p.peek(lease,command);
+    const read=setPtRead=new AbortController();
+    setPtReceipt=undefined;
+    try{
+      let result:M2SetPtPreviewV2;
+      if(p.peekSetPt)result=await p.peekSetPt(lease,command,read.signal);
+      else{
+        const ghost=await p.peek(lease,command);
+        result=ghost?{kind:"projection",ghost}:{kind:"rejected"};
+      }
+      if(read.signal.aborted||token!==serial||!current())return;
+      if(result.kind==="projection"&&(result.ghost.lease.documentId!==lease.documentId||result.ghost.lease.revision!==lease.revision))
+        result={kind:"rejected"};
+      setPtReceipt={command,result};
+      return result.kind==="projection"?result.ghost:undefined;
+    }finally{if(setPtRead===read)setPtRead=undefined;}
+  }
   function pump(){
     if(flight)return;
     flight=(async()=>{while(pending){
       const work=pending;pending=undefined;
       const lease=view;if(!lease||!current())continue;
       let result:M2Ghost|undefined;
-      try{result=await p.peek(lease,work.command);}catch{}
+      try{result=await peek(lease,work.command,work.version);}catch{}
       if(work.version!==serial||!current())continue;
       paint(work.command,result);
     }})().finally(()=>{flight=undefined;if(pending)pump();});
   }
   function preview(command:Command){
     if(!current()||writing)return;
-    staged=command;pending={command,version:++serial};pump();
+    setPtRead?.abort();staged=command;pending={command,version:++serial};pump();
   }
   async function commit(command:Command){
     if(!current()||writing)return;
     writing=true;const lease=view!,token=serial,accepted=isSetPt(command)?setPt:undefined;
+    let retrySetPt=false;
     try{
       // Coalesced preview must finish for the exact pointer-up command.
       while(flight)await flight;
       if(!current()||token!==serial)return;
-      let frame=painted&&(painted.command===command||JSON.stringify(painted.command)===JSON.stringify(command))?painted.frame:undefined;
-      if(!frame){
-        const ghost=await p.peek(lease,command);
+      const review=()=>setPtReceipt&&sameCommand(setPtReceipt.command,command)?setPtReceipt.result:undefined;
+      let frame=painted&&sameCommand(painted.command,command)?painted.frame:undefined;
+      if(!frame&&(!accepted||!review())){
+        const ghost=await peek(lease,command,token);
         if(!current()||token!==serial)return;
         frame=paint(command,ghost);
-      }else if(frame.status==="unavailable")frame=paint(command,frame.ghost);
-      if(!frame&&!isSetPt(command)){
+      }else if(frame?.status==="unavailable")frame=paint(command,frame.ghost);
+      if(accepted){
+        const result=review();
+        if(result?.kind==="unchanged"){
+          memory.accept(accepted);setPt=undefined;showOptions();p.report("info","SetPt: unchanged.");return;
+        }
+        if(result?.kind!=="projection"){
+          retrySetPt=true;p.report("info",result?.message??"SetPt: no native preview. Geometry remains unchanged.");return;
+        }
+      }else if(!frame){
         p.report("info",command.type==="transform_subobjects"?"The native B-Rep vertex edit cannot be validated. Geometry remains unchanged; try a valid planar deformation.":"The control edit cannot be previewed. Adjust the point and retry.");return;
       }
       // Keep a certified native preview and let the real viewport take its
@@ -272,7 +306,14 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
         if(mode==="insert"||mode==="remove")mode="pole";
         view=next;selectionKey="";ready=false;entries=[];rows=[];selected.clear();p.changed();
       }else cancel(false);
-    }catch(e){p.report("error",String(e));}finally{writing=false;if(mode){clearGhost();refresh();}}
+    }catch(e){p.report("error",String(e));}finally{
+      writing=false;
+      if(mode){
+        clearGhost();
+        if(retrySetPt&&setPt===accepted&&current())staged=command;
+        refresh();
+      }
+    }
   }
   function poleGroups(){
     if(mode!=="pole"||!selected.size)return;
@@ -396,6 +437,7 @@ export function createExactControlEditToolV2(p:Ports,memory=sharedSetPtMemoryV2)
     const control=/^_?(PointsOn|PointsOff|EditPtOn|InsertControlPoint|RemoveControlPoint|CageEdit)(?:\s+|$)(.*)$/i.exec(raw.trim());
     if(control){const name=[...names].find(n=>n.toLowerCase()===control[1].toLowerCase())!;return start(name,control[2],units,xyz(axis),readChart,readWholePoints);}
     if(!current())return false;
+    if(writing&&setPt){p.report("info","SetPt: confirming the current preview. Target and axes are frozen.");return true;}
     const set=/^_?(?:SetPt|xyz)(?:\s*=\s*|\s+|$)(.*)$/i.exec(raw.trim());
     if(set&&selected.size){
       if(!poleGroups()){p.report("info","SetPt: select authored NURBS curve or surface poles.");return true;}

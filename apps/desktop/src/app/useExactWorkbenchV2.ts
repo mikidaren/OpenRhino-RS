@@ -11,7 +11,7 @@ import {startSelectedBooleanV2} from "./selectedUnionV2";
 import type {BooleanStageRequestV2} from "./orderedBooleanV2";
 import {createExactCurveExtrudePreviewV2} from "./exactCurveExtrudePreviewV2";
 import {useExactUnionDraftV2} from "./useExactUnionDraftV2";
-import type {M2Ghost} from "./m2ToolPortsV2";
+import type {M2Ghost,M2SetPtPeekV2} from "./m2ToolPortsV2";
 import {isBoundaryMoveV2} from "./wave5SurfaceInputV2";
 import {createM2WorkbenchV2} from "./m2WorkbenchV2";
 import type {OffsetPairGhostV2,OffsetPairPortV2} from "./orderedExactEditV2";
@@ -339,6 +339,14 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
   useEffect(()=>()=>{featurePicker.cancel(false);},[featurePicker]);
   const [nativePreview,setNativePreview]=useState<M2Ghost&{trimSources?:readonly string[]}>();
   const [controlTick,bumpControlTick]=useState(0);
+  const peekSetPt=useCallback<M2SetPtPeekV2>(async(lease,command,signal)=>{
+    const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,command,undefined,signal);
+    if(owner!==exactV2.active()||signal.aborted)return {kind:"rejected"};
+    if(r?.kind==="unchanged")return {kind:"unchanged"};
+    if(r?.kind!=="projection")return {kind:"rejected",...(r?.kind==="rejected"?{message:r.message??r.code}:{})};
+    const v=r.projection;
+    return {kind:"projection",ghost:{lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]}};
+  },[exactV2]);
   const controlTool=useMemo(()=>createExactControlEditToolV2({
     view:documentStore.getKernelReadProjectionV2,
     targets(){
@@ -356,7 +364,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       const ids=[...(s.body?[s.body.pick.bodyId]:[]),...(s.curve?[s.curve.entityId]:[]),...(s.group?.bodies.map(b=>b.bodyId)??[]),...(s.group?.curves.map(c=>c.entityId)??[])];
       return [...new Set(ids)].filter(allowed).map(entity=>({entity}));
     },
-    read:(view,ids,signal)=>readNativeControlLatticeV2(view,[...ids],signal),
+    read:(view,ids,signal)=>readNativeControlLatticeV2(view,[...ids],signal),peekSetPt,
     async peek(lease,command){const owner=exactV2.active(),r=await owner?.controller.peekM2(lease,command);if(owner!==exactV2.active()||r?.kind!=="projection")return;
       const v=r.projection;return {lease,bodies:v.caches,curves:v.curveCaches??[],points:v.pointCaches??[]};},
     async execute(lease,cmd){
@@ -366,7 +374,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
     },
     paint:setNativePreview,changed:()=>bumpControlTick(n=>n+1),report:log,
     session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
-  }),[documentStore,exactV2,exactPicks,selectionRetention,hiddenMeshIdsRef,lockedMeshIdsRef,deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef,log]);
+  }),[documentStore,exactV2,exactPicks,selectionRetention,hiddenMeshIdsRef,lockedMeshIdsRef,deletedMeshIdsRef,hiddenCurveIdsRef,lockedCurveIdsRef,log,peekSetPt]);
   useEffect(()=>exactPicks.subscribe(controlTool.refresh),[exactPicks,controlTool]);
   useEffect(()=>{controlTool.refresh();},[controlTool,readV2,kernelDocumentSession]);
   useEffect(()=>subscribeViewportInteractionTransition(()=>controlTool.cancel(false)),[controlTool]);
@@ -607,7 +615,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       return {lease,bodies:[],curves:v.curveCaches??[],points:[],trimSources};
     }},
     makeExtra:(selected,setBooleanSelection,selectedComponents)=>createM2WorkbenchV2({
-      selected,selectedComponents,stageBoolean,setBooleanSelection,current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,
+      selected,selectedComponents,stageBoolean,setBooleanSelection,current:exactV2.current,clear:exactPicks.clear,mint:()=>uid("exact"),report:log,peekSetPt,
       session:()=>surfaceLive.current.readPointSession(),setSession:s=>surfaceLive.current.setPointSession(s),
       paint:setNativePreview,execute:(lease,cmd)=>exactV2.active()?.controller.execute(lease,cmd)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
       prepareProjectPull:(lease,feature)=>exactV2.active()?.controller.prepareSurfaceFeature(lease,feature)??Promise.resolve({kind:"rejected",code:"ownerUnavailable"}),
@@ -630,7 +638,7 @@ export function useExactWorkbenchV2({documentStore, isTauri, log, rhinoOptionsRe
       return cache?{lease,cache}:undefined;
     },
     paint:setNativePreview,observeOffsetFrame:true,paintCap:setNativePreview,mint:()=>uid("exact"),report:log,
-  }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,stageBoolean,pair]);
+  }),[documentStore,exactV2,exactPicks,log,lockedMeshIdsRef,hiddenMeshIdsRef,deletedMeshIdsRef,stageBoolean,pair,peekSetPt]);
   useLayoutEffect(()=>{orderedFlight.current=ordered.settled;return ()=>{orderedFlight.current=undefined;};},[ordered]);
   const cornerTool=useMemo(()=>createExactCornerToolV2({
     current:exactV2.current,

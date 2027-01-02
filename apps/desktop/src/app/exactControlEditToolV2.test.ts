@@ -3,7 +3,7 @@ import {createExactControlEditToolV2} from "./exactControlEditToolV2";
 import type {NativeControlLatticeV2} from "./kernelControlLatticeV2";
 import type {InteractiveSessionState} from "../types/blueprint";
 import type {KernelReadProjectionV2} from "./kernelReadProjectionV2";
-import type {M2Ghost} from "./m2ToolPortsV2";
+import type {M2Ghost,M2SetPtPeekV2} from "./m2ToolPortsV2";
 import type {PreviewFrameV2} from "./splitResultPreviewV2";
 import {m2PreviewIds,m2PreviewPlan,m2PreviewRows} from "./m2PreviewV2";
 import {createSetPtMemoryV2} from "./exactSetPtToolV2";
@@ -15,9 +15,9 @@ const view:KernelReadProjectionV2={documentId:"native",revision:3,caches:[],unav
 const row:NativeControlLatticeV2={entityId:"curve",kind:"curve",dimensions:[4],degree:[2],knots:[[0,0,0,.5,1,1,1]],source:"stored_nurbs",editable:true,
   controls:[0,1,2,3].map(i=>({index:i,uIndex:i,position:[i,.23,i===1?1:0],weight:i===1?.75:1,greville:{parameter:[i/3],position:[i,.23,i===1?.4:0]}}))};
 const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
-function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row],autoDraw=true,memory=createSetPtMemoryV2(),initialView=view){
+function fixture(targets:readonly {entity:string;face?:string}[]=[{entity:"curve"}],lattices=[row],autoDraw=true,memory=createSetPtMemoryV2(),initialView=view,peekSetPt?:M2SetPtPeekV2){
   let current=initialView,session:InteractiveSessionState|null=null;
-  const ports={view:()=>current,targets:()=>targets,read:vi.fn(async()=>lattices),
+  const ports={view:()=>current,targets:()=>targets,read:vi.fn(async()=>lattices),peekSetPt,
     peek:vi.fn(async (lease:KernelReadProjectionV2,_command:unknown):Promise<M2Ghost|undefined>=>({lease,bodies:[],curves:[{
       entityId:"curve",representation:"nurbs_polyline",positions:[[0,0,0],[1,1,0]],
       placement:{origin:{x:0,y:0,z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},
@@ -409,5 +409,62 @@ describe("passive PointsOn",()=>{
     drag.hover([0.2,0,0]);await settle();expect(tool.passivePointsOn()).toBe(false);
     tool.start("PointsOff","","m");expect(tool.passivePointsOn()).toBe(false);
     expect(tool.binding()).toBeUndefined();expect(ports.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe("F10 SetPt native preview certification",()=>{
+  it("keeps one authored pole and 256 whole points in one preview and one edit",async()=>{
+    const points=Array.from({length:256},(_,i)=>({kind:"point" as const,entityId:"datum-"+i,documentId:view.documentId,revision:view.revision}));
+    const peekSetPt=vi.fn<M2SetPtPeekV2>(async lease=>({kind:"projection",ghost:{lease,bodies:[],curves:[],
+      points:points.map(({entityId},i)=>({entityId,point:{x:i,y:0,z:3}}))}}));
+    const f=fixture(undefined,undefined,false,undefined,view,peekSetPt);
+    f.tool.start("PointsOn","","m",undefined,undefined,()=>points);await settle();
+    const b=f.tool.binding()!;b.select([b.grips[1].key],"replace");
+    f.tool.text("SetPt 0,0,3");await settle();f.tool.finish();await settle();
+    expect(f.ports.execute).not.toHaveBeenCalled();
+    const painted=f.ports.paint.mock.lastCall![0]!;
+    expect(painted.points).toHaveLength(256);
+    painted.rendered!();await settle();
+    expect(f.ports.execute).toHaveBeenCalledOnce();
+    expect(f.ports.execute.mock.lastCall![1]).toMatchObject({type:"control_edit",edits:expect.any(Array)});
+    expect((f.ports.execute.mock.lastCall![1] as {edits:unknown[]}).edits).toHaveLength(257);
+  });
+  it("does not accept new coordinates or axes while confirming the frozen preview",async()=>{
+    const memory=createSetPtMemoryV2();
+    let release!:()=>void;
+    const peekSetPt:M2SetPtPeekV2=async lease=>{
+      await new Promise<void>(resolve=>{release=resolve;});
+      return {kind:"projection",ghost:{lease,bodies:[],curves:[],points:[
+        {entityId:"datum",point:{x:0,y:0,z:3}},
+      ]}};
+    };
+    const point={kind:"point" as const,entityId:"datum",documentId:view.documentId,revision:view.revision};
+    const f=fixture(undefined,undefined,false,memory,view,peekSetPt);
+    f.ownCommit();
+    f.tool.start("PointsOn","","m",undefined,undefined,()=>[point]);await settle();
+    const b=f.tool.binding()!;b.select([b.grips[1].key],"replace");
+    f.tool.text("SetPt 0,0,3");await settle();f.tool.finish();await settle();
+    const frozen=f.ports.session()!;
+    frozen.exactCurveConstruction!.text("0,0,4");
+    expect(frozen.exactDocumentText!("SetX=Yes")).toBe(true);
+    expect(f.ports.session()).toBe(frozen);
+    expect(frozen.options).toMatchObject({SetX:"No",Z:"3 m"});
+    expect(f.ports.report).toHaveBeenLastCalledWith("info",expect.stringContaining("frozen"));
+    release();await settle();
+    f.ports.paint.mock.lastCall![0]!.rendered!();await settle();
+    expect(f.ports.execute).toHaveBeenCalledOnce();
+    expect(f.ports.execute.mock.lastCall![1]).toMatchObject({edits:[{
+      action:{axes:[false,false,true],world_point:{x:0,y:0,z:3}},
+    },expect.anything()]});
+    expect(memory.read().axes).toEqual([false,false,true]);
+  });
+  it.each(["unchanged","rejected"] as const)("does not write a %s control preview",async kind=>{
+    const f=fixture(undefined,undefined,true,undefined,view,async()=>kind==="unchanged"?{kind:"unchanged"}:{kind:"rejected"});
+    f.tool.start("PointsOn","","m");await settle();
+    const b=f.tool.binding()!;b.select([b.grips[1].key],"replace");
+    f.tool.text("SetPt 0,0,3");await settle();f.tool.finish();await settle();
+    expect(f.ports.execute).not.toHaveBeenCalled();
+    expect(f.tool.binding()?.selected).toEqual([b.grips[1].key]);
+    expect(f.ports.session()?.commandName).toBe(kind==="unchanged"?"PointsOn":"SetPt");
   });
 });

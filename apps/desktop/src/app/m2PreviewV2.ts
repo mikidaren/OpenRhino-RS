@@ -6,9 +6,10 @@ const id=(x:unknown):x is string=>typeof x==="string"&&!!x.trim();
 // Native preview_entities transport accepts at most 256 displayed outputs.
 // This is a review-frame constraint, never a root edit eligibility limit.
 const MAX_M2_PREVIEW_IDS=256;
-const ids=(x:unknown):x is string[]=>Array.isArray(x)&&x.length<=MAX_M2_PREVIEW_IDS&&x.every(id)&&new Set(x).size===x.length;
+const MAX_NATIVE_EDIT_IDS=32_768;
+const ids=(x:unknown,limit=MAX_M2_PREVIEW_IDS):x is string[]=>Array.isArray(x)&&x.length<=limit&&x.every(id)&&new Set(x).size===x.length;
 const matches=(a:string[],b:string[])=>a.length===b.length&&a.every(v=>b.includes(v));
-type Plan={kind:Kind|"native_entity"|((id:string)=>Kind|undefined);owner:string;outputs(up:string[],removed:string[]):boolean;removalRead?:true;removedProbe?:string};
+type Plan={kind:Kind|"native_entity"|((id:string)=>Kind|undefined);owner:string;outputs(up:string[],removed:string[]):boolean;setPt?:true;removalRead?:true;removedProbe?:string};
 /** Only outputs promised by these operation contracts may be rendered. No
  * result count, U/V location, B-Rep, or point is inferred from display geometry. */
 export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")[]):Plan|undefined {
@@ -33,7 +34,8 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
       if(targets.has(row.target.entity)&&targets.get(row.target.entity)!==kind)return;
       targets.set(row.target.entity,kind);
     }
-    return {kind:entity=>targets.get(entity),owner:targets.keys().next().value!,
+    const setPt=c.edits.every(row=>record(row.action)&&row.action.operation==="set_coordinates");
+    return {kind:entity=>targets.get(entity),owner:targets.keys().next().value!,...(setPt?{setPt:true as const}:{}),
       outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.has(entity))};
   }
   if((c.type==="extract_subobject"||c.type==="copy_transform_subobject")&&record(c.source)&&id(c.output_id)){
@@ -57,11 +59,12 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
   if(c.type==="transform_batch"&&record(c.transform)&&
     Array.isArray(c.targets)&&c.targets.every(target=>record(target)&&target.kind==="entity")){
     const targets=c.targets.map(target=>target.id);
-    if(!ids(targets)||!targets.length)return;
+    const setPt=c.transform.kind==="set_pt"||c.transform.kind==="set_pt_in_frame";
+    if(!ids(targets,setPt?MAX_NATIVE_EDIT_IDS:MAX_M2_PREVIEW_IDS)||!targets.length)return;
     const selected=new Set(targets);
     // Point, curve and body entities may share one batch. The kernel only
     // upserts those that moved, not stationary members of the selection.
-    return {kind:"native_entity",owner:targets[0],outputs:(up,rm)=>!rm.length&&
+    return {kind:"native_entity",owner:targets[0],...(setPt?{setPt:true as const}:{}),outputs:(up,rm)=>!rm.length&&
       up.length>0&&up.every(entity=>selected.has(entity))};
   }
   if(c.type==="copy_batch"&&Array.isArray(c.copies)&&c.copies.every(copy=>record(copy)&&
@@ -116,8 +119,9 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
   if(c.type==="curve_edit"&&Array.isArray(c.edits)&&c.edits.length&&
     c.edits.every(e=>record(e)&&e.operation==="set_curve_control_coordinates")){
     const targets=c.edits.map(e=>e.curve);
-    if(!ids(targets))return;
-    return {kind:"curve",owner:targets[0],outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>targets.includes(entity))};
+    if(!ids(targets,MAX_NATIVE_EDIT_IDS))return;
+    const selected=new Set(targets);
+    return {kind:"curve",owner:targets[0],setPt:true,outputs:(up,rm)=>!rm.length&&up.length>0&&up.every(entity=>selected.has(entity))};
   }
   if(record(rebuild)&&(rebuild.operation==="offset_2d"||rebuild.operation==="trim_2d")&&id(rebuild.curve)){
     const curve=rebuild.curve;
@@ -196,7 +200,7 @@ export function m2PreviewPlan(c:M2Command,sourceKinds?:readonly ("body"|"curve")
 }
 export function m2PreviewIds(plan:Plan,change:{upserted?:unknown;removed?:unknown}|undefined){
   const up=change?.upserted,rm=change?.removed;
-  if(!ids(up)||!ids(rm)||!plan.outputs(up,rm))return;
+  if(!ids(up,plan.setPt?MAX_NATIVE_EDIT_IDS:MAX_M2_PREVIEW_IDS)||!ids(rm)||!plan.outputs(up,rm))return;
   plan.removedProbe=undefined;
   if(up.length)return up;
   // A singular native preview read of a staged deletion returns no rows.
@@ -207,11 +211,10 @@ export function m2PreviewRows(plan:Plan,expected:string[],rows:unknown):boolean 
   if(plan.removedProbe!==undefined)
     return expected.length===1&&expected[0]===plan.removedProbe&&Array.isArray(rows)&&!rows.length;
   if(!Array.isArray(rows)||rows.length!==expected.length)return false;
-  const seen=new Set();
+  const remaining=new Set(expected);
   return rows.every(r=>{
-    if(!record(r)||!id(r.entityId)||!expected.includes(r.entityId)||seen.has(r.entityId)||
+    if(!record(r)||!id(r.entityId)||!remaining.delete(r.entityId)||
       !record(r.display)||r.display.status!=="ready")return false;
-    seen.add(r.entityId);
     const actual=r.display.kind,kind=typeof plan.kind==="function"?plan.kind(r.entityId):plan.kind;
     return kind==="native_entity"?actual==="point"||actual==="curve"||actual==="body":actual===kind;
   });

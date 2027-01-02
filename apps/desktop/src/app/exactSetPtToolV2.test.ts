@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createExactSetPtToolV2, createSetPtMemoryV2, isSetPtCommandV2 } from "./exactSetPtToolV2";
 import { isM2EditV2 } from "./m2NamesV2";
 import { needsExactSceneGuardV2 } from "./exactSceneCommandGuardV2";
-import type { M2Ghost, M2ToolPorts } from "./m2ToolPortsV2";
+import type { M2Ghost, M2SetPtPeekV2, M2ToolPorts } from "./m2ToolPortsV2";
 import type { KernelDisplayPlacementV2 } from "./kernelReadProjectionV2";
 import type { EditHit } from "./orderedExactEditV2";
 import { m2PreviewIds, m2PreviewPlan, m2PreviewRows } from "./m2PreviewV2";
@@ -377,5 +377,47 @@ describe("exactSetPtToolV2", () => {
     await tool.finish();
     expect(f.execute).toHaveBeenCalledOnce();
     expect(f.execute.mock.calls[0][1]).toMatchObject({transform:{world_point:{x:6,y:7,z:8}}});
+  });
+});
+
+describe("SetPt native preview certification",()=>{
+  it("presents every point in a 512-object preview before its one edit",async()=>{
+    const points=Array.from({length:512},(_,i)=>({entityId:"point-"+i,point:{x:i,y:2.6,z:0}}));
+    const f=makePorts(points.map(p=>hit(p.entityId,"point")));
+    f.ports.peekSetPt=vi.fn<M2SetPtPeekV2>(async()=>({kind:"projection",ghost:{...f.ghost,points}}));
+    const tool=makeTool(f.ports);tool.start("SetPt","CPlane SetX=Yes SetZ=No 600mm","mm",chart);
+    const confirming=tool.finish();
+    await tick();
+    const painted=f.paint.mock.lastCall![0] as M2Ghost&PreviewFrameV2;
+    expect(painted.points).toEqual(points);
+    expect(f.execute).not.toHaveBeenCalled();
+    painted.rendered!();
+    await confirming;
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute.mock.calls[0][1].targets).toHaveLength(512);
+  });
+  it.each(["unchanged","rejected"] as const)("never executes after a native %s preview",async kind=>{
+    const f=makePorts([hit("p","point")]);
+    f.ports.peekSetPt=vi.fn<M2SetPtPeekV2>(async()=>kind==="unchanged"?{kind:"unchanged"}:{kind:"rejected"});
+    const tool=makeTool(f.ports);tool.start("SetPt","0,0,3","m",chart);
+    await tool.finish();
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(tool.active()).toBe(kind==="rejected");
+  });
+  it("Escape aborts an in-flight page and a late result cannot paint or write",async()=>{
+    const f=makePorts([hit("p","point")]);
+    let release!:()=>void;
+    let signal!:AbortSignal;
+    f.ports.peekSetPt=async(_lease,_command,s)=>{
+      signal=s;
+      await new Promise<void>(resolve=>{release=resolve;});
+      return {kind:"projection",ghost:{...f.ghost,points:[{entityId:"p",point:{x:0,y:0,z:3}}]}};
+    };
+    const tool=makeTool(f.ports);tool.start("SetPt","0,0,3","m",chart);
+    const confirming=tool.finish();await tick();tool.cancel(false);
+    expect(signal.aborted).toBe(true);
+    release();await confirming;
+    expect(f.paint.mock.calls.every(([ghost])=>ghost===undefined)).toBe(true);
+    expect(f.execute).not.toHaveBeenCalled();
   });
 });

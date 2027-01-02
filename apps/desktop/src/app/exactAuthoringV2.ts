@@ -79,7 +79,7 @@ type Outcome =
   | { kind: "quarantined"; write: Write; revision: number };
 type Reply =
   | { ok: true; revision: number; data: unknown }
-  | { ok: false; code: string; uncertain: boolean; message?: string };
+  | { ok: false; code: string; uncertain: boolean; message?: string; previewUnchanged?:true };
 
 export type StagedExactAuthoringCandidateV2<T> = ExactAuthoringLeaseV2 & Readonly<{
   projection: T;
@@ -173,7 +173,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
         const detailAllowed=typeof type==="string"&&["super_line","super_line_ring","super_line_trace","super_line_project","super_line_split","resize_super_line","heal_edge","erase_insert","remove_faces","transform_batch","transform_subobject","transform_subobjects","copy_batch","array_batch","remove_batch","document_edit","curve_edit","extrude_sources_batch"].includes(type)||
           (solidPreview||type==="commit_preview")&&data.documentId===documentId&&data.revision===revision;
         const detail=detailAllowed&&typeof data.error.message==="string"?data.error.message.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,400):"";
-        return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{})};
+        const previewUnchanged=type==="preview"&&data.error.code==="previewUnchanged"&&data.documentId===documentId&&data.revision===revision;
+        return {ok:false,code:data.error.code,uncertain,...(detail?{message:detail}:{}),...(previewUnchanged?{previewUnchanged:true}: {})};
       }
       const rev = data.revision;
       if (data.ok !== true || data.result?.op !== op || data.documentId !== documentId ||
@@ -521,7 +522,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     begin();
     if(activePreview)activePreview.rendered=false;
     const r=await request("execute",undefined,{command:{type:"preview",owner,base_revision:revision,edit:command}});
-    if(!r.ok)return lost(r)?quarantine("none"):rejectPreview(r.code,r.message);
+    if(!r.ok){
+      if(lost(r))return quarantine("none");
+      const retired=await rejectPreview(r.code,r.message);
+      return "bodyId" in target&&target.m2?.setPt&&r.previewUnchanged&&retired.kind==="rejected"
+        ?{kind:"unchanged",revision}:retired;
+    }
     if(r.revision!==revision)return unexpectedAdvance(r.revision);
     const output=executeOutput(r),native=output?.lease,priorWire=activePreview?.wire;
     if(output?.kind!=="preview"||!native||typeof native.session!=="string"||!native.session||
@@ -572,14 +578,37 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
     if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
     const ids="outputs" in target ? replacement?.outputs??target.outputs : joint ?? [{id:target.bodyId,kind:target.layerPeekKind??(target.curveSources?"curve":"body")}];
-    const view=await request("read",undefined,{previewLease:wire,
-      ...(replacement&&!ids.length ? {entityId:replacement.maskedIds[0]} :
-        requested ? (requested.length>1 ? {entityIds:requested} : {entityId:requested[0]}) :
-        "outputs" in target||joint||target.layerPeekKind ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
-    if(!view.ok)return lost(view)?quarantine("none"):rejectPreview(view.code);
-    if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
-    if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
-    const result=(view.data as {result:{views?:unknown;offsetPairBinding?:unknown;documentGraph?:unknown}}).result;
+    let data:unknown;
+    if(m2?.setPt&&requested&&requested.length>EXACT_PREVIEW_OUTPUT_LIMIT_V2){
+      // This is one prepared edit and one lease, paged for display only.
+      // Never publish or paint an incomplete collection of changed objects.
+      const views:unknown[]=[];
+      let undoDepth:number|undefined,redoDepth:number|undefined;
+      for(let i=0;i<requested.length;i+=EXACT_PREVIEW_OUTPUT_LIMIT_V2){
+        const entityIds=requested.slice(i,i+EXACT_PREVIEW_OUTPUT_LIMIT_V2);
+        const page=await request("read",undefined,{previewLease:wire,entityIds});
+        if(!page.ok)return lost(page)?quarantine("none"):rejectPreview(page.code,page.message);
+        if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
+        const {result}=page.data as {result:{views:unknown;undoDepth:number;redoDepth:number;documentGraph?:unknown;offsetPairBinding?:unknown}};
+        if(hasKernelReadDeltaFieldsV2(page.data)||result.documentGraph!==undefined||result.offsetPairBinding!==undefined||
+          !Number.isSafeInteger(result.undoDepth)||result.undoDepth<0||!Number.isSafeInteger(result.redoDepth)||result.redoDepth<0||
+          (undoDepth!==undefined&&(undoDepth!==result.undoDepth||redoDepth!==result.redoDepth))||
+          !Array.isArray(result.views)||!m2PreviewRows(m2,entityIds,result.views))return rejectPreview("invalidPreviewDisplay");
+        undoDepth=result.undoDepth;redoDepth=result.redoDepth;
+        views.push(...result.views);
+      }
+      data={protocolVersion:2,ok:true,documentId,revision,result:{op:"read",undoDepth,redoDepth,views}};
+    }else{
+      const view=await request("read",undefined,{previewLease:wire,
+        ...(replacement&&!ids.length ? {entityId:replacement.maskedIds[0]} :
+          requested ? (requested.length>1 ? {entityIds:requested} : {entityId:requested[0]}) :
+          "outputs" in target||joint||target.layerPeekKind ? {entityIds:ids.map(o=>o.id)} : {entityId:target.bodyId})});
+      if(!view.ok)return lost(view)?quarantine("none"):rejectPreview(view.code);
+      if(signal?.aborted||!bindingMatches())return rejectPreview(signal?.aborted?"cancelled":"staleRevision");
+      if(!previewAuthorityMatches(stillCurrent))return rejectPreview("stalePreviewAuthority");
+      data=view.data;
+    }
+    const result=(data as {result:{views?:unknown;offsetPairBinding?:unknown;documentGraph?:unknown}}).result;
     if(bound&&boundIds&&"outputs" in pending){
       const binding=decodeBoundOffsetV2(bound,wire,pending.outputs,boundIds,result.offsetPairBinding);
       if(!binding||result.documentGraph!==undefined)return rejectPreview("invalidOffsetBinding");
@@ -591,7 +620,7 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
        rows.some(row=>!expectedKinds.has(row?.entityId)||row?.display?.kind!==expectedKinds.get(row.entityId)||
          row.display.status!=="ready")))return rejectPreview("invalidPreviewDisplay");
     let projection:T|undefined;
-    try{projection=project(view.data,lease());}
+    try{projection=project(data,lease());}
     catch{return rejectPreview("invalidPreviewDisplay");}
     if(projection===undefined)return rejectPreview("invalidPreviewDisplay");
     activePreview.projection=projection;
@@ -748,9 +777,9 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
       return projection===undefined?rejected("invalidPreviewDisplay"):{kind:"projection",projection} as const;
     }catch{return rejected("invalidPreviewDisplay");}
   }
-  async function peekM2(expected:ExactAuthoringLeaseV2,command:M2Command,splitKinds?:readonly ("curve"|"body")[]){
+  async function peekM2(expected:ExactAuthoringLeaseV2,command:M2Command,splitKinds?:readonly ("curve"|"body")[],signal?:AbortSignal){
     const plan=m2PreviewPlan(command,splitKinds);if(!plan)return rejected("invalidPreviewTarget");
-    const result=await previewTarget(expected,plan.owner,{bodyId:plan.owner,m2:plan},command);
+    const result=await previewTarget(expected,plan.owner,{bodyId:plan.owner,m2:plan},command,signal);
     if(result.kind!=="preview")return result;
     const retired=await cancelPreview(expected,result.lease);
     return retired.kind==="unchanged"?{kind:"projection",projection:result.projection} as const:retired;
