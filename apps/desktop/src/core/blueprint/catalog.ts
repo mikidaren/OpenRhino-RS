@@ -679,7 +679,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "list.collect_geometry", "List Collect Geometry", "List", true,
-      "Pure node collecting list_a plus every wired non-empty geometry in g0..g7, in order. When merge is true it also outputs one merged geometry preserving the first non-default color and first non-empty name.",
+      "Collect list_a then wired g0..g7 in order. The List port preserves each exact native B-Rep in the native workbench; the legacy Geometry port optionally merges display geometry when merge is true.",
       [
         inp("list_a", "GeometryList", { kind: "GeometryList", value: [] }),
         inp("g0", "Geometry", emptyGeometryPin()), inp("g1", "Geometry", emptyGeometryPin()),
