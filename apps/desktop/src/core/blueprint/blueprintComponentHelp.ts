@@ -36,7 +36,7 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   curve: "曲线", curves: "曲线列表", rail: "轨道曲线", profile: "截面", plane: "平面",
   geometry: "几何", brep: "边界表示", mesh: "网格", solid: "实体", surface: "曲面",
   bounds: "范围", domain: "区间", interval: "区间", u: "U", v: "V", t: "参数 t",
-  cap: "封口", closed: "闭合", index: "索引", indices: "索引列表", list: "列表",
+  cap: "封口", closed: "闭合", require_closed: "要求闭合实体", index: "索引", indices: "索引列表", list: "列表",
   input: "输入", name: "名称", layer: "图层", color: "颜色", opacity: "不透明度",
   red: "红", green: "绿", blue: "蓝", pattern: "模式列表", invert: "反转",
   degree: "次数", expression: "表达式", margin: "边距", thickness: "厚度",
