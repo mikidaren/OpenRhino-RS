@@ -1,0 +1,213 @@
+name: DOT1 Large native Copy exact preflight
+
+on:
+  push:
+    branches: [test/dot1-native-large-copy-20270102]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c08e2062a362ab8fb224283a46506508439e8c9b
+      - run: test "$(git rev-parse HEAD^{tree})" = ebc25acfa727aa47f40ba0328bfd2e30521818df
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Exact native mixed Copy and existing wire contract tests
+        run: |
+          set -o pipefail
+          mkdir -p acceptance
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test block_initial_instance_wire --test align_curve_precision_wire 2>&1 | tee acceptance/native-copy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot1-copy-native-c08e2062
+          path: acceptance
+          retention-days: 3
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c08e2062a362ab8fb224283a46506508439e8c9b
+      - run: test "$(git rev-parse HEAD^{tree})" = ebc25acfa727aa47f40ba0328bfd2e30521818df
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Typed transport and authoring regressions
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          mkdir -p ../../acceptance
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+          npx vitest run src/api/kernelSessionV2.test.ts src/api/kernelSessionV2.worker.test.ts src/app/exactAuthoringV2.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot1-copy-frontend-c08e2062
+          path: acceptance
+          retention-days: 3
+
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c08e2062a362ab8fb224283a46506508439e8c9b
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = c08e2062a362ab8fb224283a46506508439e8c9b
+          test "$(git rev-parse HEAD^{tree})" = ebc25acfa727aa47f40ba0328bfd2e30521818df
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+
+      - name: Pin immutable genuine browser artifact manifest
+        run: |
+          test "$(git rev-parse HEAD)" = c08e2062a362ab8fb224283a46506508439e8c9b
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dot1-copy-standard-c08e2062
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: dot1-test-source
+          sparse-checkout: .dot1-preflight
+      - uses: actions/download-artifact@v4
+        with:
+          name: p02-exact-web-dist-4edfe439104acfc972731705f518399f8d538698
+          run-id: 53293184670
+          github-token: ${{ github.token }}
+          path: verified-base
+      - name: Paired exact WASM 4096 homogeneous and 4096 mixed
+        run: |
+          set -euo pipefail
+          mkdir -p acceptance/proofs baseline-module
+          printf '{"type":"module"}\n' > baseline-module/package.json
+          cp verified-base/assets/prism-_v8fFzP6.js baseline-module/prism.js
+          cp verified-base/assets/prism_bg-C9ijSTIy.wasm baseline-module/prism_bg.wasm
+          echo "8478ff864318ef26d3fc2772e49d331499f934fe7dee258029d73c65de1496de  baseline-module/prism_bg.wasm" | sha256sum -c
+          S=dot1-test-source/.dot1-preflight
+          B=baseline-module
+          C=apps/desktop/src/api/generated
+          node --max-old-space-size=2250 "$S/native-large-copy.mjs" "$B" /tmp/homo 64 seed > acceptance/proofs/homo-seed.log
+          node --max-old-space-size=2250 "$S/native-large-copy.mjs" "$B" /tmp/homo 64 cold | tee acceptance/proofs/homo-before.log
+          TOMO_COMPACT_COPY=1 node --max-old-space-size=2250 "$S/native-large-copy.mjs" "$C" /tmp/homo 64 cold | tee acceptance/proofs/homo-after.log
+          cmp /tmp/homo/copied-cold.kernel.json /tmp/homo/copied-cold-compact.kernel.json
+          node --max-old-space-size=2250 "$S/native-mixed-copy.mjs" "$B" /tmp/mixed 4096 seed > acceptance/proofs/mixed-seed.log
+          node --max-old-space-size=2250 "$S/native-mixed-copy.mjs" "$B" /tmp/mixed 4096 cold | tee acceptance/proofs/mixed-before.log
+          TOMO_COMPACT_COPY=1 node --max-old-space-size=2250 "$S/native-mixed-copy.mjs" "$C" /tmp/mixed 4096 cold | tee acceptance/proofs/mixed-after.log
+          cmp /tmp/mixed/mixed-copied-cold.kernel.json /tmp/mixed/mixed-copied-cold-compact.kernel.json
+          cp /tmp/{homo,mixed}/*metrics.json acceptance/proofs/ 2>/dev/null || true
+      - name: Trusted physical workbench Copy, Undo, Redo and Save
+        run: |
+          set -euo pipefail
+          python -m pip -q install playwright==1.51.0 pillow
+          S=dot1-test-source/.dot1-preflight
+          python - "$S/project-wrapper.json" /tmp/homo/baseline.kernel.json /tmp/trusted-4096.tomo3d.json <<'PY'
+          import json,pathlib,sys
+          p=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          p['kernelCheckpoint']=pathlib.Path(sys.argv[2]).read_text()
+          pathlib.Path(sys.argv[3]).write_text(json.dumps(p,separators=(',',':')))
+          PY
+          mkdir -p acceptance/proofs/physical-base acceptance/proofs/physical-after browser-served
+          ln -s "$PWD/apps/desktop/dist" browser-served/TOMO3D
+          python -m http.server 18762 --bind 127.0.0.1 --directory browser-served > acceptance/proofs/browser-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 25); do curl -fsS -o /dev/null http://127.0.0.1:18762/TOMO3D/ && break; sleep 0.25; done
+          env -u FONTCONFIG_PATH python "$S/physical_large_copy.py" http://127.0.0.1:18762/TOMO3D/ /tmp/trusted-4096.tomo3d.json acceptance/proofs/physical-after --chromium "$(command -v google-chrome)" --require-success | tee acceptance/proofs/chrome-after.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dot1-copy-scale-and-physical-c08e2062
+          path: acceptance
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
