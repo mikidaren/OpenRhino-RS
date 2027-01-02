@@ -274,6 +274,23 @@ it("emits a closed 2*N vertex polyline for Polygon _Star with default inner radi
   expect(Math.hypot(res6.points[1]!.x,res6.points[1]!.y)).toBeCloseTo(4,9);
 });
 
+it.each(["NumSides=7","7s"])("retains the picked star axis and radius while editing %s",input=>{
+  const center:CPlanePt=[0,0,0],outer:CPlanePt=[6,0,0],inner:CPlanePt=[0,3,0];
+  const star=phase(commands.Polygon.start("_Star",ctx));
+  const draft=phase(pick(phase(pick(star,center)),outer));
+  const edited=phase(text(draft,input));
+  expect(edited.points).toEqual([center,outer]);
+  expect(edited.canFinish).toBe(true);
+  const corners=edited.preview!(inner)!.curves[0]!.points;
+  expect(corners).toHaveLength(14);
+  expect(corners[0]).toEqual({x:6,y:0,z:0});
+  expect(file(pick(edited,inner)).points).toEqual(corners);
+  expect(file(edited.step({kind:"finish"})).points).toEqual(corners);
+  const reverted=phase(text(edited,"Undo"));
+  expect(reverted.points).toEqual([center]);
+  expect(reverted.options?.NumSides).toBe("7");
+});
+
 it("accepts SketchUp Ns sides shorthand on exact Polygon and unit W,D pairs on exact Rectangle",()=>{
   const p0=phase(commands.Polygon.start("8s",ctx));
   expect(p0.options?.NumSides).toBe("8");

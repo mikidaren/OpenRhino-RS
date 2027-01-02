@@ -405,7 +405,7 @@ function polygonDraft(ctx:Context,config:PolygonOptions,anchor?:Pt,starOuter?:Pt
       }
       const option=polygonOption(input,config);
       if(option)return polygonDraft(ctx,{...option,sides:option.sides??(option.mode!=="inscribed"?(option.mode==="star"?5:6):undefined)},
-        (option.mode==="edge")===edge?anchor:undefined);
+        (option.mode==="edge")===edge?anchor:undefined,option.mode==="star"?starOuter:undefined);
       if(!sides){
         const n=count(input);
         return n?polygonDraft(ctx,{...config,sides:n}):err(prompt);
