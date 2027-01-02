@@ -1,0 +1,77 @@
+name: DOT1 frozen durable-copy real Chromium
+on:
+  push:
+    branches: [test/dot1-c091-artifact-chrome-20270102]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Lock exact source and original CI asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c091af73ef8e3b05aa3be13598e79c1d5ae7a702
+          test "$(git show -s --format=%T HEAD^)" = 3862d4fe9d88916f0c532f4dc271ab032c280412
+          mkdir -p qa/official qa/official-serve qa/seeded
+          gh api /repos/mikidaren/TOMO3D/actions/artifacts/18469482458/zip > qa/official.zip
+          echo '66ebeaf961d5a960b1deca5a957faba0451b6e117bd1dcda3aa4df9a6f8c4f47  qa/official.zip' | sha256sum -c -
+          unzip -q qa/official.zip -d qa/official
+          (
+            cd qa/official
+            test "$(cat acceptance/head.txt)" = c091af73ef8e3b05aa3be13598e79c1d5ae7a702
+            test "$(cat acceptance/tree.txt)" = 3862d4fe9d88916f0c532f4dc271ab032c280412
+            sha256sum -c acceptance/bundle-manifest.sha256
+          ) | tee qa/source-verification.log
+          ln -s ../official/apps/desktop/dist qa/official-serve/TOMO3D
+          node qa/native-mixed-seed.mjs qa/official/apps/desktop/src/api/generated qa/seeded 4096 seed | tee qa/seed-native.log
+          echo 'e019a807d02a2c90b431eaa5747b8b8bb9942f6b52384eb75227c60757dd349f  qa/seeded/mixed-baseline.kernel.json' | sha256sum -c -
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path("qa")
+          template=json.loads((root/"large-fixture-template.json").read_text())
+          template["kernelCheckpoint"]=(root/"seeded/mixed-baseline.kernel.json").read_text()
+          (root/"large-modal-4096.tomo3d.json").write_text(json.dumps(template))
+          PY
+          free -m
+      - name: Install only real browser test dependencies
+        shell: bash
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Trusted real mixed 4096x2 Copy, one UndoRedo, real save and independent cold process
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LARGE_SERVE="$PWD/qa/official-serve"
+          export CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          export LARGE_RECEIPT=actual-final-c091-4096-two-station.json
+          timeout 900 python -u qa/physical_large_staged_commit.py 2>&1 | tee qa/actual-final-c091-4096-two-station.log
+          grep -F 'PASS actual 4096x2 physical commit + atomic UndoRedo + byte-identical cold /8 Save' qa/actual-final-c091-4096-two-station.log
+      - name: Preserve real browser and native evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: c091-real-chrome-4096-two-station-cold
+          path: |
+            qa/physical_large_staged_commit.py
+            qa/native-mixed-seed.mjs
+            qa/large-fixture-template.json
+            qa/source-verification.log
+            qa/seed-native.log
+            qa/actual-final-c091-4096-two-station.json
+            qa/actual-final-c091-4096-two-station.log
+            qa/large-commit-reopen.tomo3d.json
+            qa/official/acceptance/head.txt
+            qa/official/acceptance/tree.txt
+            qa/official/acceptance/standard-build.log
+          if-no-files-found: warn
