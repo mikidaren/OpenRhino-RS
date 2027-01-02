@@ -3,6 +3,7 @@ import type { BlueprintGraph,NodeSpec,Wire } from "../../types/blueprint";
 import {serializeStandaloneBlueprint} from "./standaloneBlueprintFile";
 import {deserializeTomo3DProject,serializeTomo3DProjectStrict} from "../projectIO";
 import {createBlueprintEditorHistory,pushEditorSnapshot,stepEditorHistory,removeDeletedGroupMembers} from "./documentHistory";
+import {duplicateBlueprintEditorSelection} from "./duplicateBlueprintSelection";
 import {addBlueprintClusterMembers,duplicateBlueprintCluster,expandBlueprintClusterSelection,
   packBlueprintCluster,projectBlueprintClusters,pruneBlueprintClusters,readBlueprintClusters,
   resolveBlueprintClusterPort,unpackBlueprintCluster} from "./blueprintClusters";
@@ -105,4 +106,61 @@ describe("Blueprint Cluster – authoritative flat graph",()=>{
     expect(undoDelete.state).toEqual({graph:packed,groups:[group]});
   });
 
+});
+
+
+describe("duplicate Blueprint editor selection across module boundaries",()=>{
+  const complete=()=>packBlueprintCluster({
+    ...graph, wires:[
+      graph.wires[0]!, wire("ordinary", "source", "out1", "b"),
+      graph.wires[2]!, graph.wires[1]!, graph.wires[3]!, graph.wires[4]!,
+    ],
+  },["a","b"],catalog,"cluster","Module");
+  it.each(["mixed", "two modules"] as const)("copies the whole %s selection graph in original order", mode=>{
+    const g=mode==="mixed"?complete():packBlueprintCluster(complete(),["source","out1"],catalog,"upstream","Other module");
+    const mint={node:0,cluster:0,wire:0};
+    const selection=mode==="mixed"?["cluster","source","out1"]:["cluster","upstream"];
+    const {graph:copy,copiedIds}=duplicateBlueprintEditorSelection(g,selection,null,k=>`new-${k}-${++mint[k]}`);
+    expect(copiedIds).toEqual(mode==="mixed"?["new-cluster-1","new-node-3","new-node-4"]:["new-cluster-1","new-cluster-2"]);
+    expect(mint).toEqual({node:4,cluster:mode==="mixed"?1:2,wire:5});
+    expect(copy.nodes.slice(0,g.nodes.length)).toEqual(g.nodes);
+    expect(copy.clusters?.slice(0,g.clusters?.length)).toEqual(g.clusters);
+    expect(copy.clusters?.find(c=>c.id==="new-cluster-1")?.nodeIds).toEqual(["new-node-1","new-node-2"]);
+    expect(copy.clusters?.find(c=>c.id==="new-cluster-2")?.nodeIds).toEqual(mode==="mixed"?undefined:["new-node-3","new-node-4"]);
+    expect(copy.wires).toEqual([
+      ...g.wires,
+      wire("new-wire-1","new-node-3","new-node-1"),
+      wire("new-wire-2","new-node-3","new-node-4","b"),
+      wire("new-wire-3","new-node-1","new-node-2"),
+      wire("new-wire-4","new-node-3","new-node-2","b"),
+      wire("new-wire-5","new-node-2","new-node-4"),
+    ]);
+    expect(projectBlueprintClusters(copy,null).wires.filter(w=>w.id.startsWith("new-wire")).map(w=>w.id)).toEqual(
+      mode==="mixed"?["new-wire-1","new-wire-2","new-wire-4","new-wire-5"]:["new-wire-1","new-wire-4","new-wire-5"],
+    );
+    for(const saved of [serializeStandaloneBlueprint(copy,[]),serializeTomo3DProjectStrict({blueprint:copy})]){
+      const opened=deserializeTomo3DProject(saved);
+      expect(opened.ok).toBe(true);
+      if(opened.ok) expect(opened.project.blueprint).toEqual(copy);
+    }
+  });
+
+  it("keeps current module membership and single-copy behavior without restoring outside links", ()=>{
+    const g=complete();
+    let counter=0;
+    const mint=(k:string)=>`copy-${k}-${++counter}`;
+    const inner=duplicateBlueprintEditorSelection(g,["a","b"],"cluster",mint);
+    expect(inner.graph.clusters?.[0]?.nodeIds).toEqual(["a","b",...inner.copiedIds]);
+    expect(inner.graph.wires.slice(g.wires.length)).toEqual([wire("copy-wire-3","copy-node-1","copy-node-2")]);
+    const single=duplicateBlueprintEditorSelection(g,["source"],null,mint);
+    expect(single.copiedIds).toEqual(["copy-node-4"]);
+    expect(single.graph.wires).toBe(g.wires);
+    expect(single.graph.clusters).toBe(g.clusters);
+    const module=duplicateBlueprintEditorSelection(g,["cluster"],null,mint);
+    expect(module.graph.wires.slice(g.wires.length)).toEqual([wire("copy-wire-8","copy-node-5","copy-node-6")]);
+    const clusters=module.graph.clusters??[];
+    expect(clusters[clusters.length-1]?.ports.map(({direction,pinId})=>[direction,pinId])).toEqual(
+      g.clusters?.[0]?.ports.map(({direction,pinId})=>[direction,pinId]),
+    );
+  });
 });
