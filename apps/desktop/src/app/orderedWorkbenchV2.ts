@@ -3,7 +3,7 @@ import type {ExactPickGroupV2,createExactInteractionSelectionV2} from "./exactIn
 import type {KernelDisplayPickV2,KernelReadProjectionV2} from "./kernelReadProjectionV2";
 import type {ExactCurvePickV2,ExactCurveHitV2} from "../viewport/kernelReadDisplay";
 import type {bindKernelViewportV2} from "./kernelViewportV2";
-import {createOrderedExactEditV2,isOffsetPairCurveV2,type EditHit,type OffsetSourceV2} from "./orderedExactEditV2";
+import {createOrderedExactEditV2,type EditHit,type OffsetSourceV2} from "./orderedExactEditV2";
 
 type Snapshot=ReturnType<ReturnType<typeof createExactInteractionSelectionV2>["get"]>;
 type Binding=ReturnType<typeof bindKernelViewportV2>;
@@ -11,13 +11,13 @@ type PointPick=Readonly<{kind:"point";entityId:string;documentId:string;revision
 
 /** Only a correlated committed projection, including exact-base merged deltas, is authoritative. */
 export function classifyOffsetSourceV2(view:KernelReadProjectionV2|undefined,id:string):OffsetSourceV2 {
-  if(!view||view.documentGraph?.status==="unavailable")return "unknown";
-  const row=view.curveCaches?.find(v=>v.entityId===id);
+  if(!view?.curveCaches?.some(v=>v.entityId===id)||view.documentGraph?.status==="unavailable")return "unknown";
+  // Display tessellation cannot tell which native offsets the solver can build.
   if(view.documentGraph?.status==="ready"){
-    if(view.documentGraph.objects.some(object=>object.entityId===id))return isOffsetPairCurveV2(row)?"bound":"unsupported";
+    if(view.documentGraph.objects.some(object=>object.entityId===id))return "bound";
     if(view.documentGraph.sourceOmissions.length)return "unknown";
   }
-  return !row?"unknown":isOffsetPairCurveV2(row)?"loose":"unsupported";
+  return "loose";
 }
 export function orderedWorkbenchV2(ports:Omit<Parameters<typeof createOrderedExactEditV2>[0],"selected">&{
   makeExtra?(selected:()=>EditHit[],setBooleanSelection:(hits:readonly EditHit[])=>boolean,selectedComponents:()=>EditHit[]):M2Tool;

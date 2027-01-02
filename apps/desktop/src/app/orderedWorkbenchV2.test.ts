@@ -32,6 +32,12 @@ it("classifies committed curve bindings by entity ID (not UI name), conservative
  expect(classifyOffsetSourceV2(view,"rail")).toBe("loose");expect(classifyOffsetSourceV2(view,"missing")).toBe("unknown");
  expect(classifyOffsetSourceV2({...view,documentGraph:{...graph,sourceOmissions:[{type_code:1,byte_length:8}]}},"other")).toBe("unknown");
  expect(classifyOffsetSourceV2({...view,documentGraph:{status:"unavailable",code:"budget"}},"other")).toBe("unknown");
+ const nurbs:KernelReadProjectionV2={...view,documentGraph:graph,curveCaches:["rail","other"].map(entityId=>({
+   entityId,placement:frame,representation:"nurbs_polyline",positions:[[0,0,0],[6,0,0],[6,4,0]],
+ }))};
+ expect(classifyOffsetSourceV2(nurbs,"rail")).toBe("bound");
+ expect(classifyOffsetSourceV2(nurbs,"other")).toBe("loose");
+ expect(classifyOffsetSourceV2({...nurbs,curveCaches:[]},"rail")).toBe("unknown");
 });
 
 import * as THREE from "three";

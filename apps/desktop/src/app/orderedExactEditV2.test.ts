@@ -571,6 +571,41 @@ describe("Rhino ordered exact commands",()=>{
     expect(peek).toHaveBeenCalledOnce();
     expect(execute).toHaveBeenCalledWith(lease,peek.mock.lastCall?.[1]);
   });
+  it("refreshes the exact Offset under a stationary cursor as distance, corner and ThroughPoint change",async()=>{
+    const f=fixture([hit("source")]);
+    f.tool.start("Offset","","m",frame);
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
+    expect(f.peek).not.toHaveBeenCalled();
+    for(const [option,expected] of [
+      ["Distance=2m",{distance:2}],
+      ["Distance=0.5m",{distance:.5}],
+      ["Corner=Round",{distance:.5,corner:"round"}],
+      ["ThroughPoint",{distance:null,corner:"round"}],
+    ] as const){
+      f.mode()!.exactCurveConstruction!.text(option);await f.tool.settled();
+      expect(f.peek.mock.lastCall?.[1].edits[0]).toMatchObject({pick:[1,3],...expected});
+    }
+    expect(f.peek).toHaveBeenCalledTimes(4);
+    expect(f.execute).not.toHaveBeenCalled();
+    f.mode()!.exactCurveConstruction!.point([3,5,8]);await tick();
+    expect(f.peek).toHaveBeenCalledTimes(4);
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute.mock.lastCall?.[1]).toBe(f.peek.mock.lastCall?.[1]);
+  });
+  it("does not turn the command line's default or expired cursor into an Offset pick",async()=>{
+    const f=fixture([hit("source")]);
+    f.tool.start("Offset","","m",frame);
+    f.mode()!.exactCurveConstruction!.text("Distance=2m",[0,0,0]);await f.tool.settled();
+    expect(f.peek).not.toHaveBeenCalled();
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
+    expect(f.peek.mock.lastCall?.[1].edits[0]).toMatchObject({pick:[1,3],distance:2});
+    f.mode()!.exactCurveConstruction!.hoverInvalid?.();
+    f.mode()!.exactCurveConstruction!.text("Distance=500mm",[3,5,8]);await f.tool.settled();
+    expect(f.peek).toHaveBeenCalledTimes(1);
+    expect(f.execute).not.toHaveBeenCalled();
+    f.mode()!.exactCurveConstruction!.hover!([3,6,8]);await f.tool.settled();
+    expect(f.peek.mock.lastCall?.[1].edits[0]).toMatchObject({pick:[2,3],distance:.5});
+  });
   it.each(["no-hover","changed-click","cancel"] as const)("stages the exact single-side Offset click (%s)",async path=>{
     const f=fixture([hit("rail")]);f.tool.start("Offset","Distance=2m","m",frame);
     const mode=f.mode()!,point=mode.exactCurveConstruction!;
@@ -734,6 +769,7 @@ describe("Offset Cap uses one native closed result",()=>{
     const f=fixture([hit("source")],undefined,undefined,undefined,undefined,paint);
     f.peek.mockResolvedValue(closed);
     f.tool.start("Offset","Distance=1m","m",frame);
+    f.mode()!.exactCurveConstruction!.hover!([3,5,7]);await f.tool.settled();
     f.mode()!.exactCurveConstruction!.text("Cap=Round",[3,5,7]);await f.tool.settled();
     expect(f.mode()?.options?.Cap).toBe("Round");
     expect(f.peek.mock.lastCall?.[1].edits[0].cap).toBe("round");
@@ -831,6 +867,7 @@ describe("paired Offset with real-output acknowledgement",()=>{
     const f=fixture([hit("polyline")]);
     await startInline(f,"Offset Distance=1m");
     expect(f.mode()?.options.Corner).toBe("Sharp");
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
     f.mode()!.exactCurveConstruction!.text("Corner",[3,5,8]);await tick();
     expect(f.mode()?.options.Corner).toBe("Round");
     expect(f.peek.mock.lastCall?.[1].edits[0]).toMatchObject({corner:"round",distance:1});
@@ -880,6 +917,132 @@ describe("paired Offset with real-output acknowledgement",()=>{
     f.mode()!.exactCurveConstruction!.hover!([3,2,1]); // hovering cannot replace the user's pending click
     paint([...ids].reverse(),actual.projection);await tick();
     expect(port.peek).toHaveBeenCalledTimes(2);expect(actual.mark).toHaveBeenCalledOnce();expect(actual.commit).toHaveBeenCalledOnce();
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("replaces a native NURBS pair at a stationary cursor and commits only the new width",async()=>{
+    const port=adapter(),f=fixture([loose],port);
+    port.peek.mockImplementation(async(_l,c)=>{
+      const g=staged(c,port.peek.mock.calls.length);
+      return {...g,projection:{...g.projection,curveCaches:g.projection.curveCaches.map(cache=>({
+        ...cache,representation:"nurbs_polyline" as const,positions:[[0,0,0],[4,0,0],[4,2,0]] as const,
+      }))}};
+    });
+    f.tool.start("Offset","Distance=1m BothSides=Yes","m",frame);
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
+    const [old,oldDraw]=port.show.mock.calls[0],ids=["fresh1:1","fresh1:2"];
+    oldDraw(ids,old.projection);
+    f.tool.text("Distance=500mm");await f.tool.settled();
+    const [fresh,draw]=port.show.mock.calls[1];
+    expect(port.peek).toHaveBeenCalledTimes(2);
+    expect(port.peek.mock.lastCall?.[1].edits[0]).toMatchObject({curve:"rail",distance:.5,both_sides:true,pick:[1,3]});
+    expect(old.cancel).toHaveBeenCalledOnce();
+    pick(f);await f.tool.settled();
+    oldDraw(ids,old.projection);await f.tool.settled();
+    expect(old.commit).not.toHaveBeenCalled();
+    expect(fresh.commit).not.toHaveBeenCalled();
+    draw(ids,fresh.projection);await f.tool.settled();
+    expect(fresh.commit).toHaveBeenCalledOnce();expect(f.execute).not.toHaveBeenCalled();
+  });
+  it.each(["queued","leased"] as const)("does not renew a revoked pair input during a stationary refresh (%s)",async state=>{
+    const port=adapter(),selection=createExactInteractionRefV2("A");
+    port.capture.mockImplementation(()=>captureExactPreviewAuthorityV2(()=>({selectionVersion:selection.version,planeVersion:0})));
+    const f=fixture([loose],port);
+    f.tool.start("Offset","Distance=1m BothSides=Yes","m",frame);
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);
+    if(state==="leased")await f.tool.settled();
+    const presented=port.show.mock.calls[0];
+    selection.current="B";selection.current="A";
+    f.tool.text("Distance=500mm");await f.tool.settled();
+    expect(port.peek).toHaveBeenCalledTimes(state==="leased"?1:0);
+    if(presented){
+      const [g,draw]=presented;draw(["fresh1:1","fresh1:2"],g.projection);await f.tool.settled();
+      expect(g.cancel).toHaveBeenCalledOnce();expect(g.commit).not.toHaveBeenCalled();
+    }
+    expect(f.tool.active()).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("recovers a fixed pair under the last hover after rejecting ThroughPoint plus BothSides",async()=>{
+    const port=adapter(),f=fixture([loose],port);
+    f.tool.start("Offset","Distance=1m BothSides=Yes","m",frame);
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
+    const [old]=port.show.mock.calls[0];
+    f.tool.text("ThroughPoint=Yes");await f.tool.settled();
+    expect(old.cancel).toHaveBeenCalledOnce();
+    expect(port.peek).toHaveBeenCalledOnce();
+    expect(f.mode()?.options).toMatchObject({BothSides:"Yes",ThroughPoint:"Yes"});
+    f.tool.text("Distance=500mm");await f.tool.settled();
+    expect(port.peek).toHaveBeenCalledTimes(2);
+    expect(port.peek.mock.lastCall?.[1].edits[0]).toMatchObject({distance:.5,both_sides:true,pick:[1,3]});
+    expect(f.execute).not.toHaveBeenCalled();
+  });
+  it.each(["commit","cancel","revoke","invalid ray"] as const)("keeps the original grant across single-to-pair paint handoff (%s)",async action=>{
+    const callbacks:FrameRequestCallback[]=[];
+    vi.stubGlobal("requestAnimationFrame",(cb:FrameRequestCallback)=>callbacks.push(cb));
+    try{
+      const port=adapter(),plane=createExactInteractionRefV2("Top");
+      let oldGhost=false;
+      port.capture.mockImplementation(()=>{
+        const current=captureExactPreviewAuthorityV2(()=>({selectionVersion:0,planeVersion:plane.version}));
+        return ()=>current()&&!oldGhost;
+      });
+      const f=fixture([loose],port);
+      f.tool.start("Offset","Distance=1m","m",frame);
+      f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
+      oldGhost=true; // React still has the caller's previous single presentation.
+      f.tool.text("BothSides=Yes");
+      f.tool.text("Distance=500mm");
+      expect(callbacks.length).toBeGreaterThan(0);
+      if(action==="invalid ray")f.mode()!.exactCurveConstruction!.hoverInvalid!();
+      else pick(f); // early click before the old overlay is removed
+      expect(port.peek).not.toHaveBeenCalled();
+      if(action==="cancel")f.mode()!.exactDocumentCancel!();
+      if(action==="revoke"){plane.current="Front";plane.current="Top";}
+      oldGhost=false;for(const cb of callbacks)cb(0);await f.tool.settled();
+      if(action!=="commit"){
+        expect(port.peek).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+        if(action==="invalid ray")expect(f.tool.active()).toBe(true);
+        return;
+      }
+      expect(port.peek).toHaveBeenCalledOnce();
+      expect(port.peek.mock.lastCall?.[1].edits[0]).toMatchObject({distance:.5,both_sides:true,pick:[1,3]});
+      const [g,draw]=port.show.mock.calls[0];
+      expect(g.commit).not.toHaveBeenCalled();
+      draw(["fresh1:1","fresh1:2"],g.projection);await f.tool.settled();
+      expect(g.commit).toHaveBeenCalledOnce();expect(f.execute).not.toHaveBeenCalled();
+    }finally{vi.unstubAllGlobals();}
+  });
+  it("changes between a single and paired Offset at the last pick without a second hover",async()=>{
+    const port=adapter(),f=fixture([loose],port);
+    f.tool.start("Offset","Distance=1m","m",frame);
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
+    expect(f.peek.mock.lastCall?.[1].edits[0]).toMatchObject({distance:1,pick:[1,3]});
+    f.tool.text("BothSides=Yes");await f.tool.settled();
+    expect(port.peek.mock.lastCall?.[1].edits[0]).toMatchObject({distance:1,pick:[1,3],both_sides:true});
+    const [g]=port.show.mock.calls[0];
+    f.tool.text("BothSides=No");await f.tool.settled();
+    expect(g.cancel).toHaveBeenCalledOnce();
+    expect(f.peek).toHaveBeenCalledTimes(2);
+    expect(f.peek.mock.lastCall?.[1].edits[0].both_sides).toBeUndefined();
+    expect(g.commit).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
+  });
+  it("retires the unconfirmed Offset pair when the viewport loses the ray without reviving it from command text",async()=>{
+    const port=adapter(),f=fixture([loose],port);
+    f.tool.start("Offset","Distance=1m BothSides=Yes","m",frame);
+    f.mode()!.exactCurveConstruction!.hover!([3,5,8]);await f.tool.settled();
+    const [old,oldDraw]=port.show.mock.calls[0];
+    f.mode()!.exactCurveConstruction!.hoverInvalid?.();
+    f.mode()!.exactCurveConstruction!.text("Distance=500mm",[3,5,8]);await f.tool.settled();
+    expect(old.cancel).toHaveBeenCalledOnce();
+    expect(port.peek).toHaveBeenCalledTimes(1);
+    oldDraw(["fresh1:1","fresh1:2"],old.projection);
+    f.mode()!.exactCurveConstruction!.hover!([3,6,8]);await f.tool.settled();
+    expect(port.peek.mock.lastCall?.[1].edits[0]).toMatchObject({pick:[2,3],distance:.5,both_sides:true});
+    expect(old.commit).not.toHaveBeenCalled();
+    const [fresh,draw]=port.show.mock.calls[1];
+    f.mode()!.exactCurveConstruction!.point([3,6,8]);
+    f.mode()!.exactCurveConstruction!.hoverInvalid!();
+    draw(["fresh1:1","fresh1:2"],fresh.projection);await f.tool.settled();
+    expect(fresh.commit).toHaveBeenCalledOnce();
     expect(f.execute).not.toHaveBeenCalled();
   });
   it("retires a drawn BothSides Offset lease through the interactive-session cancel route",async()=>{
