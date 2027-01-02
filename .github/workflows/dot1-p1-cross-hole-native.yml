@@ -1,0 +1,39 @@
+name: DOT1 native circular-hole section preflight
+on:
+  push:
+    branches: [test/dot1-p1-7-cross-hole-native-20270102]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SOURCE_SHA: 23d0b594dbb53d8f02fbed3fc7094a1ebb9e4d21
+      SOURCE_TREE: 32a47fa7f050e3c6faf0eeac27f7adecf11a92b3
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify exact source and run focused native tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          git status --porcelain
+          rustup show
+          cargo test --locked -p tomo-nurbs --test native_open_planar_split 2>&1 | tee native-sheet.log
+          cargo test --locked -p tomo-blueprint --test native_local_slice_graph 2>&1 | tee native-blueprint.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crossed-hole-native-receipts
+          path: |
+            native-sheet.log
+            native-blueprint.log
+          if-no-files-found: ignore
+          retention-days: 14
