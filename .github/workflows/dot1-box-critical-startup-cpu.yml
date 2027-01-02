@@ -1,0 +1,44 @@
+name: DOT1 exact critical startup CPU audit
+on:
+  push:
+    branches: [test/dot1-box-critical-startup-cpu]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser-stock-box:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8838269207371a4d19688b6280f39f97bcce1883
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: pages
+          run-id: 53297548161
+          repository: mikidaren/TOMO3D
+          github-token: ${{ github.token }}
+      - name: Verify exact stock Pages artifact
+        run: |
+          test "$(git rev-parse HEAD)" = 8838269207371a4d19688b6280f39f97bcce1883
+          echo '3f7c11163fbd85e026021cda5fdc6a3a5c729fe8b646d277cdde027f188b0ef0  pages/artifact.tar' | sha256sum -c -
+      - name: Cold, warm, normal and hard reload physical native Box
+        run: |
+          set -euo pipefail
+          python -m pip -q install playwright==1.51.0 pillow
+          mkdir -p serve/TOMO3D evidence
+          tar -xf pages/artifact.tar -C serve/TOMO3D
+          printf '%s' 'IiIiTWVhc3VyZSBzdGFydHVwIG1haW4tdGhyZWFkIHdvcmsgd2l0aG91dCBpbmplY3RpbmcgY29kZSBpbiBwcm9kdWN0IGFzc2V0cy4iIiIKaW1wb3J0IGpzb24scmUsc3lzCmZyb20gcGF0aGxpYiBpbXBvcnQgUGF0aApmcm9tIHBsYXl3cmlnaHQuc3luY19hcGkgaW1wb3J0IHN5bmNfcGxheXdyaWdodAoKdXJsLCBleGVjdXRhYmxlLCBvdXRwdXQ9c3lzLmFyZ3ZbMTo0XQp3aXRoIHN5bmNfcGxheXdyaWdodCgpIGFzIHB3OgogICAgYj1wdy5jaHJvbWl1bS5sYXVuY2goZXhlY3V0YWJsZV9wYXRoPWV4ZWN1dGFibGUsYXJncz1bIi0tbm8tc2FuZGJveCIsIi0tZGlzYWJsZS1kZXYtc2htLXVzYWdlIiwiLS11c2UtYW5nbGU9c3dpZnRzaGFkZXIiLCItLWVuYWJsZS11bnNhZmUtc3dpZnRzaGFkZXIiXSkKICAgIGM9Yi5uZXdfY29udGV4dCh2aWV3cG9ydD17IndpZHRoIjoxMzY2LCJoZWlnaHQiOjkwMH0sbG9jYWxlPSJ6aC1DTiIpCiAgICBwPWMubmV3X3BhZ2UoKQogICAgcz1jLm5ld19jZHBfc2Vzc2lvbihwKQogICAgcy5zZW5kKCJOZXR3b3JrLmVuYWJsZSIpCiAgICBzLnNlbmQoIk5ldHdvcmsuZW11bGF0ZU5ldHdvcmtDb25kaXRpb25zIix7Im9mZmxpbmUiOkZhbHNlLCJsYXRlbmN5Ijo0MCwiZG93bmxvYWRUaHJvdWdocHV0IjozKjEwMjQqKjIsInVwbG9hZFRocm91Z2hwdXQiOjMqMTAyNCoqMn0pCiAgICBzLnNlbmQoIkVtdWxhdGlvbi5zZXRDUFVUaHJvdHRsaW5nUmF0ZSIseyJyYXRlIjo0fSkKICAgIHMuc2VuZCgiUHJvZmlsZXIuZW5hYmxlIikKICAgIHMuc2VuZCgiUHJvZmlsZXIuc2V0U2FtcGxpbmdJbnRlcnZhbCIseyJpbnRlcnZhbCI6MTAwMH0pCiAgICBzLnNlbmQoIlByb2ZpbGVyLnN0YXJ0IikKICAgIHAuZ290byh1cmwsd2FpdF91bnRpbD0iY29tbWl0Iix0aW1lb3V0PTkwMDAwKQogICAgcC5nZXRfYnlfcm9sZSgiYnV0dG9uIixuYW1lPSLnm5LkvZMiLGV4YWN0PVRydWUpLmZpcnN0LmNsaWNrKHRpbWVvdXQ9OTAwMDApCiAgICBwLmxvY2F0b3IoIi5jb21tYW5kLWJhcl9fcHJvbXB0LXRleHQiKS5maWx0ZXIoaGFzX3RleHQ9cmUuY29tcGlsZSgi56ys5LiA5Liq6KeS54K5IikpLndhaXRfZm9yKHRpbWVvdXQ9NjAwMDApCiAgICBwcm9maWxlPXMuc2VuZCgiUHJvZmlsZXIuc3RvcCIpWyJwcm9maWxlIl0KICAgIGF1eD1wLmV2YWx1YXRlKCIoe25vdzpwZXJmb3JtYW5jZS5ub3coKSxuYXRpdmU6ISFkb2N1bWVudC5xdWVyeVNlbGVjdG9yKCcudmlld3BvcnQzZCBjYW52YXMnKSxwYWludHM6cGVyZm9ybWFuY2UuZ2V0RW50cmllc0J5VHlwZSgncGFpbnQnKS5tYXAoeD0+eC50b0pTT04oKSkscmVzb3VyY2VzOnBlcmZvcm1hbmNlLmdldEVudHJpZXNCeVR5cGUoJ3Jlc291cmNlJykubWFwKHg9PngudG9KU09OKCkpfSkiKQogICAgUGF0aChvdXRwdXQpLndyaXRlX3RleHQoanNvbi5kdW1wcyh7InByb2ZpbGUiOnByb2ZpbGUsImF1eCI6YXV4fSkpCiAgICBiLmNsb3NlKCkK' | base64 -d > evidence/startup_cpu_profile.py
+          python -m http.server 18770 --bind 127.0.0.1 --directory serve > evidence/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do curl -fsS -o /dev/null http://127.0.0.1:18770/TOMO3D/ && break; sleep .25; done
+          env -u FONTCONFIG_PATH python evidence/startup_cpu_profile.py http://127.0.0.1:18770/TOMO3D/ "$(command -v google-chrome)" evidence/box-critical-startup-cpu-88382692.json
+      - name: Preserve actual raw Browser receipts and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-88382692-cpu-audit
+          path: evidence
+          retention-days: 3
