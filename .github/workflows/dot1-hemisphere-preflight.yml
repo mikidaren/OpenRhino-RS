@@ -1,0 +1,231 @@
+name: DOT1 Native Blueprint hemisphere exact acceptance
+
+on:
+  push:
+    branches: [test/dot1-blueprint-hemisphere-preflight-20270102]
+
+permissions:
+  contents: read
+
+jobs:
+  native-hemisphere-thickness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9af80d429ee8656b8818a1fee0b37f9060b103ad
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 9af80d429ee8656b8818a1fee0b37f9060b103ad
+          test "$(git rev-parse HEAD^{tree})" = 2a3b16e02d3baf18c3753f6ad32dd6abab6cf6ea
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dot1-native-blueprint-preflight
+          workspaces: crates/tomo-kernel-wasm -> target
+      - name: Native analytic source and true closed sector
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --lib curved_thicken 2>&1 | tee acceptance/native-geometry.log
+      - name: Native graph and cold history
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-blueprint/Cargo.toml --test native_surface_edit_graph 2>&1 | tee acceptance/native-graph.log
+      - name: Native upper and lower analytic shell with shared annulus and cold
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-nurbs/Cargo.toml --lib hemisphere_shell::tests 2>&1 | tee acceptance/native-hemisphere.log
+      - name: Native revolution display regressions
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-nurbs/Cargo.toml --lib tessellate::revolution 2>&1 | tee acceptance/native-display.log
+      - name: Native WASM host signed Preview, Bake, Undo and cold Redo
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path crates/tomo-kernel-wasm/Cargo.toml --test blueprint_native_surface_edit_v2 2>&1 | tee acceptance/native-wire.log
+      - name: Archive native targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-hemisphere-p0-native-9af80d42
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+  frontend-hemisphere-thickness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9af80d429ee8656b8818a1fee0b37f9060b103ad
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 9af80d429ee8656b8818a1fee0b37f9060b103ad
+          test "$(git rev-parse HEAD^{tree})" = 2a3b16e02d3baf18c3753f6ad32dd6abab6cf6ea
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm --prefix apps/desktop ci
+      - name: Exact TS typecheck
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx tsc --noEmit 2>&1 | tee ../../acceptance/tsc.log
+      - name: Exact preview, Worker, required schema and architecture tests
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          npx vitest run --pool=threads src/core/blueprint/nativeTypedPortParity.test.ts src/core/blueprint/nativeP0OutputOwnership.test.ts src/core/blueprint/blueprintComponentHelp.test.ts src/core/blueprint/exactCatalogDescriptions.test.ts src/__tests__/architectureBudget.test.ts 2>&1 | tee ../../acceptance/vitest.log
+      - name: Archive frontend targeted logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-hemisphere-p0-frontend-9af80d42
+          path: acceptance
+          if-no-files-found: error
+          retention-days: 3
+
+  standard-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9af80d429ee8656b8818a1fee0b37f9060b103ad
+      - name: Verify exact source
+        run: |
+          test "$(git rev-parse HEAD)" = 9af80d429ee8656b8818a1fee0b37f9060b103ad
+          test "$(git rev-parse HEAD^{tree})" = 2a3b16e02d3baf18c3753f6ad32dd6abab6cf6ea
+          mkdir -p acceptance
+          git rev-parse HEAD > acceptance/head.txt
+          git rev-parse HEAD^{tree} > acceptance/tree.txt
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Cache Rust kernel WASM output
+        id: kernel_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/src/api/generated
+            apps/desktop/.wasm-cache/kernel.stamp.json
+          key: kernel-wasm-v1-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.toml', 'crates/tomo-kernel-wasm/Cargo.lock', 'crates/tomo-kernel-wasm/src/**', 'crates/tomo-kernel-wasm/tests/fixtures/**', 'crates/tomo-nurbs/Cargo.toml', 'crates/tomo-nurbs/src/**', 'crates/tomo-cad/Cargo.toml', 'crates/tomo-cad/src/**', 'crates/tomo-skp/Cargo.toml', 'crates/tomo-skp/src/**', 'crates/tomo-blueprint/Cargo.toml', 'crates/tomo-blueprint/src/**', 'crates/tomo-geom/Cargo.toml', 'crates/tomo-geom/src/**', 'crates/tomo-dxf-arc/Cargo.toml', 'crates/tomo-dxf-arc/src/**', 'crates/tomo-subd/Cargo.toml', 'crates/tomo-subd/src/**', 'apps/desktop/scripts/build-kernel.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Cache Rust render WASM output
+        id: render_wasm_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/desktop/public/tomo-render
+            apps/desktop/.wasm-cache/render.stamp.json
+          key: render-wasm-v1-${{ runner.os }}-${{ hashFiles('crates/tomo-render-gpu/Cargo.toml', 'crates/tomo-render-gpu/Cargo.lock', 'crates/tomo-render-gpu/src/**', 'apps/desktop/scripts/build-render.mjs', 'apps/desktop/scripts/wasmFingerprint.mjs') }}
+
+      - name: Setup Rust with browser WASM target
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages-rust
+          workspaces: |
+            crates/tomo-kernel-wasm -> target
+            crates/tomo-render-gpu -> target
+
+      - name: Cache locked wasm-bindgen CLI
+        id: wasm_bindgen_cache
+        if: steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-0.2.130-${{ runner.os }}
+
+      - name: Install locked wasm-bindgen CLI
+        if: (steps.kernel_wasm_cache.outputs.cache-hit != 'true' || steps.render_wasm_cache.outputs.cache-hit != 'true') && steps.wasm_bindgen_cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "=0.2.130" --locked
+
+      - name: Install dependencies
+        run: npm --prefix apps/desktop ci
+
+      - name: Build web app
+        run: |
+          set -o pipefail
+          VITE_BASE_URL=/TOMO3D/ npm --prefix apps/desktop run build 2>&1 | tee acceptance/standard-build.log
+
+
+      - name: Actual standard WASM hemisphere extraction and signed thickness
+        working-directory: apps/desktop
+        run: |
+          set -o pipefail
+          node --input-type=module <<'NODE' 2>&1 | tee ../../acceptance/standard-wasm-probe.log
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {initSync,evaluate_exact_blueprint_v2,session_command_v2} from "./src/api/generated/prism.js";
+          initSync({module:fs.readFileSync("./src/api/generated/prism_bg.wasm")});
+          const records=[];const save=()=>fs.writeFileSync("../../acceptance/actual-standard-wasm-receipts.json",JSON.stringify(records,null,2));
+          const n=(id,kind,params={})=>({id,kind,params,position:[0,0]}), w=(a,p,b,q)=>({id:a+"."+p+"-"+b+"."+q,from_node:a,from_pin:p,to_node:b,to_pin:q});
+          const f=value=>({kind:"Float",value});
+          for(const [index,t,vol,area] of [[0,.2,30.17604463528119,308.00174375794336],[1,-.2,32.689318758153,333.3858123989489]]){
+            const graph={version:"1",name:"Native extracted hemisphere shell",description:"Synthetic analytic native proof",nodes:[n("sphere","solid.sphere",{radius:f(5)}),n("topology","brep.deconstruct_topology"),n("select","brep.select_faces",{indices:{kind:"FloatList",value:[index]}}),n("sheet","brep.extract_faces"),n("solid","nurbs.offset_shell",{thickness:f(t)})],wires:[w("sphere","geometry","topology","geometry"),w("topology","faces","select","faces"),w("select","faces","sheet","faces"),w("sheet","geometry","solid","brep")]};
+            const outputs=[{node:"sheet",port:"geometry",body:"actual-sheet"},{node:"solid",port:"geometry",body:"actual-solid"}];
+            const row={index,t,graph,wire:[]};records.push(row);const source="source-"+index,cold="cold-"+index;
+            const call=(documentId,op,fields={})=>{const request={protocolVersion:2,documentId,op,...fields};const reply=JSON.parse(session_command_v2(JSON.stringify(request)));row.wire.push({request,reply});save();assert.equal(reply.ok,true,JSON.stringify(reply));return reply};
+            const checkpoint=(id,r)=>call(id,"checkpoint",{expectedRevision:r}).result.archive;
+            const read=(id,r)=>call(id,"read",{expectedRevision:r,chordTolerance:.01}).result.views;
+            call(source,"open");const clean=checkpoint(source,0);
+            const request={graph,outputs,chordTolerance:.01};
+            const preview=JSON.parse(evaluate_exact_blueprint_v2(JSON.stringify(request)));row.preview=preview;save();
+            assert.equal(preview.ok,true,JSON.stringify(preview));assert.equal(preview.diagnostics,undefined,JSON.stringify(preview));
+            assert.equal(preview.views.length,2);
+            const sourceDisplay=preview.views.find(x=>x.display.openShell===true).display;
+            const closedDisplay=preview.views.find(x=>x.display.openShell===false).display;
+            for(const d of [sourceDisplay,closedDisplay]){assert.equal(d.status,"ready");assert(d.positions.length>0);}
+            assert.equal(checkpoint(source,0),clean);
+            const bakeOutputs=[{node:"sheet",port:"geometry",item:0,body:"actual-sheet"},{node:"solid",port:"geometry",body:"actual-solid"}];
+            assert.equal(call(source,"bake_blueprint_exact",{expectedRevision:0,blueprint:{graph,outputs:bakeOutputs}}).revision,1);
+            const published=read(source,1),archive=checkpoint(source,1);
+            const mass=call(source,"execute",{expectedRevision:1,command:{type:"mass_properties",entity:"actual-solid"}}).result.reply.output.value;
+            assert(Math.abs(mass.volume-vol)<1e-8&&Math.abs(mass.area-area)<1e-8,JSON.stringify(mass));row.mass=mass;
+            const history=JSON.parse(archive), bodies=history.current.map(i=>JSON.parse(history.snapshots[i].archive));
+            const sheet=bodies.find(b=>b.id==="actual-sheet"),solid=bodies.find(b=>b.id==="actual-solid");
+            assert.equal(sheet.shells[0].kind,"open");assert.equal(sheet.faces.length,1);assert.equal(sheet.edges.length,1);
+            assert.equal(solid.shells[0].kind,"outer");assert.equal(solid.faces.length,3);assert.equal(solid.edges.length,2);assert.equal(solid.faces[0].inner_loops.length,1);
+            assert.equal(call(cold,"stage_open",{archive}).revision,1);assert.deepEqual(read(cold,1),published);
+            assert.equal(call(cold,"execute",{expectedRevision:1,command:{type:"undo"}}).revision,2);assert.deepEqual(read(cold,2),[]);
+            assert.equal(call(cold,"execute",{expectedRevision:2,command:{type:"redo"}}).revision,3);assert.deepEqual(read(cold,3),published);
+            row.pass=true;save();console.log(index,t,mass.volume,mass.area,"real extracted hemisphere + exact annular shell; read-only Preview; atomic Bake; cold Undo/Redo");
+          }
+          NODE
+      - name: Hash standard artifact
+        if: always()
+        run: |
+          set -o pipefail
+          test -d apps/desktop/dist
+          find apps/desktop/dist apps/desktop/src/api/generated -type f -print0 | sort -z | xargs -0 sha256sum > acceptance/bundle-manifest.sha256
+          sha256sum apps/desktop/src/api/generated/prism.js apps/desktop/src/api/generated/prism_bg.wasm
+      - name: Upload exact built bundle and actual standard WASM receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-hemisphere-p0-standard-9af80d42
+          path: |
+            apps/desktop/dist
+            apps/desktop/src/api/generated
+            acceptance
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
