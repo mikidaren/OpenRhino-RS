@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import {applyGumballDeltaToOriginals,type GumballSnapshot} from "./gumball";
+import {createExactGumballGhostBatch} from "./exactGumballGhostBatch";
 import {invalidateCurvePickBounds} from "./curvePickSpatialIndex";
 
 type DrawOpportunity=(finish:()=>void)=>()=>void;
@@ -13,7 +14,13 @@ export function bindGumballPreviewFrames(scene:THREE.Scene,afterDraw:DrawOpportu
 export function createGumballCopyPreview() {
   let owner:GumballSnapshot|undefined, copies:GumballSnapshot["originals"]=[];
   const materials=new Set<THREE.Material>();
+  let batch:ReturnType<typeof createExactGumballGhostBatch>|undefined;
+  function fade(source:THREE.Material){
+    const material=source.clone();material.transparent=true;material.opacity*=0.42;material.depthWrite=false;
+    materials.add(material);return material;
+  }
   function clear(){
+    batch?.dispose();batch=undefined;
     for(const {object} of copies) object.removeFromParent();
     for(const material of materials) material.dispose();
     materials.clear(); copies=[]; owner=undefined;
@@ -28,16 +35,13 @@ export function createGumballCopyPreview() {
   function show(pivot:THREE.Object3D,snapshot:GumballSnapshot,ghostOnly=false) {
     if(owner!==snapshot) {
       clear();owner=snapshot;
-      copies=snapshot.originals.flatMap(({object,matrix,matrixAutoUpdate})=>{
+      if(ghostOnly&&snapshot.originals.length>=32)batch=createExactGumballGhostBatch(snapshot,fade);
+      copies=(batch?.remaining??snapshot.originals).flatMap(({object,matrix,matrixAutoUpdate})=>{
         if(!object.parent)return [];
         const copy=object.clone(true);
         copy.traverse(child=>{
           const drawable=child as THREE.Mesh;
           if(!drawable.material)return;
-          const fade=(source:THREE.Material)=>{
-            const material=source.clone();material.transparent=true;material.opacity*=0.42;material.depthWrite=false;
-            materials.add(material);return material;
-          };
           drawable.material=Array.isArray(drawable.material)?drawable.material.map(fade):fade(drawable.material);
           child.raycast=()=>{}; // Visual only, even when a scene consumer raycasts recursively.
         });
@@ -47,10 +51,11 @@ export function createGumballCopyPreview() {
       });
     }
     if(!ghostOnly)restore(snapshot);
+    batch?.update(pivot);
     applyGumballDeltaToOriginals(pivot,{...snapshot,originals:copies});
   }
   function afterDrawOpportunity(finish:()=>void){
-    let root=copies[0]?.object;
+    let root:THREE.Object3D|undefined=batch?.roots[0]??copies[0]?.object;
     while(root?.parent)root=root.parent;
     return root&&sceneFrames.get(root)?.(finish);
   }
