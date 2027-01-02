@@ -30,6 +30,25 @@ describe("solidExtraExactPointCommandsV2", () => {
     }
   });
 
+  it.each(["typed", "picked"])("Tube preserves a legal thin wall in %s input and both previews", (input) => {
+    let d = solidExtraExactPointCommandsV2.Tube.start("", { ...ctx("thin-tube"), units: "mm" })!;
+    const center: [number, number, number] = [1, 2, 0], inner: [number, number, number] = [2.96, 2, 0];
+    const smallestGuideRadius = (draft: typeof d, p: typeof center) => Math.min(
+      ...draft.preview!(p)!.guideLines.flatMap(({ from, to }) => [from, to].map(
+        ([x, y]) => Math.hypot(x - center[0], y - center[1]),
+      )),
+    );
+    d = d.step({ kind: "point", point: center }) as typeof d;
+    d = d.step({ kind: "text", text: "2000mm" }) as typeof d;
+    expect(smallestGuideRadius(d, inner)).toBeCloseTo(1.96, 10);
+    d = d.step(input === "typed" ? { kind: "text", text: "1960mm" } : { kind: "point", point: inner }) as typeof d;
+    expect(smallestGuideRadius(d, [1, 2, 3])).toBeCloseTo(1.96, 10);
+    const out = d.step({ kind: "text", text: "3000mm" });
+    expect("command" in out && out.command).toMatchObject({
+      type: "tube", id: "thin-tube", outer_radius: 2, inner_radius: 1.96, height: 3,
+    });
+  });
+
   it("TCone emits truncated_cone command", () => {
     let d = solidExtraExactPointCommandsV2.TCone.start("", ctx("tc1"))!;
     d = d.step({ kind: "point", point: [1, 2, 0] }) as typeof d;

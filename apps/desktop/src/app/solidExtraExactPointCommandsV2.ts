@@ -163,6 +163,9 @@ function startTorusV2(_raw: string, ctx: ExactPointContextV2): ExactPointDraftV2
 function startTubeV2(_raw: string, ctx: ExactPointContextV2): ExactPointDraftV2 {
   const { plane, units, id } = ctx;
   const n = cplaneZAxis(plane);
+  // Preserve legal wall dimensions; keep the legacy grip behavior outside the tube.
+  const innerRadiusAt = (r: number, outer: number) =>
+    r > 0 && r < outer ? r : Math.min(outer * 0.95, Math.max(1e-4, r));
   const make = (center?: Pt, outer?: number, inner?: number): ExactPointDraftV2 => {
     const prompt = !center
       ? "Base center of tube:"
@@ -186,7 +189,7 @@ function startTubeV2(_raw: string, ctx: ExactPointContextV2): ExactPointDraftV2 
           return { curves: [], meshes: [], markers: [center], guideLines, dimensionLabel: `R_out ${formatMeasurement(r, 1, units)}`, dimensionAnchor: p };
         }
         if (inner === undefined) {
-          const r = Math.min(outer * 0.95, Math.max(1e-3, radialDist(p, center, plane)));
+          const r = innerRadiusAt(radialDist(p, center, plane), outer);
           ringEdges(guideLines, center, plane.xAxis, plane.yAxis, outer);
           ringEdges(guideLines, center, plane.xAxis, plane.yAxis, r);
           return { curves: [], meshes: [], markers: [center], guideLines, dimensionLabel: `R_in ${formatMeasurement(r, 1, units)}`, dimensionAnchor: p };
@@ -223,8 +226,7 @@ function startTubeV2(_raw: string, ctx: ExactPointContextV2): ExactPointDraftV2 
             if (!v) return { error: "Tube: enter a positive inner radius." };
             r = v;
           }
-          const clamped = Math.min(outer * 0.95, Math.max(1e-4, r));
-          return make(center, outer, clamped);
+          return make(center, outer, innerRadiusAt(r, outer));
         }
         let h = 3;
         if (input.kind === "point") h = Math.abs(dotPt(sub(input.point, center), n));
