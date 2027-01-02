@@ -107,6 +107,8 @@ export interface ExactAuthoringPortsV2<T> {
     releaseAuthoring(): void;
   };
 }
+const inlineCreationKinds=new Set(["super_line","line","polyline","circle","arc","ellipse","box","box_mm","sphere","cylinder","cone","planar_srf"]);
+const inlineSubdPrimitives=new Set(["box","cylinder","sphere"]);
 const rejected = (code: string): Outcome => ({kind:"rejected",code});
 const invalid = {ok:false,code:"invalidReply",uncertain:true} as const;
 const mutates = (op: Operation): op is WriteOperation => Object.prototype.hasOwnProperty.call(writePayload,op);
@@ -301,8 +303,15 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if (!hold()) return rejected("busy");
     const opOrdinal=begin();
     const copyReceiptId=bulkCopy?`copy-${opOrdinal}-${revision}`:undefined;
-    const pencil=op==="execute"&&(value as {type?:string}).type==="super_line";
-    const base=pencil&&committed?.revision===revision&&deltaRead?.canUseBase(committed.projection)?committed:undefined;
+    const command=op==="execute"?value as {type?:string;op?:{op?:string}}:undefined;
+    // The native command can return the same authenticated projection delta
+    // that we would otherwise request after its edit receipt.
+    const inlineDelta=command&&(
+      inlineCreationKinds.has(command.type??"")||
+      (command.type==="extra_subd_op"&&inlineSubdPrimitives.has(command.op?.op??""))||
+      (authored&&identity?.length===1&&inlineCreationKinds.has(identity[0]!.kind))
+    );
+    const base=inlineDelta&&committed?.revision===revision&&deltaRead?.canUseBase(committed.projection)?committed:undefined;
     const r = await request(op,signal,{[writePayload[op]]:value,...(base?{deltaChordTolerance:chordTolerance}:{}),
       ...(copyReceiptId?{copyReceiptId}:{})});
     if (!r.ok) {

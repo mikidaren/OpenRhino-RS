@@ -125,7 +125,7 @@ describe("incremental committed Rust projection",()=>{
   });
 });
 
-function session(mode:"new"|"old"|"malformed",initialRevision=0) {
+function session(mode:"new"|"old"|"malformed",initialRevision=0,inline=true) {
   let revision=initialRevision, published:KernelReadProjectionV2|undefined;
   let fallback=false;
   const sent:Record<string,unknown>[]=[];
@@ -137,7 +137,7 @@ function session(mode:"new"|"old"|"malformed",initialRevision=0) {
       if(q.op==="open")response=frame(0,{op:"open"});
       else if(q.op==="execute"){
         const previous=revision++;
-        const delta=q.deltaChordTolerance?{op:"read",undoDepth:revision,redoDepth:0,views:[line("first",revision+1)],
+        const delta=inline&&q.deltaChordTolerance?{op:"read",undoDepth:revision,redoDepth:0,views:[line("first",revision+1)],
           ...patch(mode==="malformed"?previous+1:previous,[])}:undefined;
         response=frame(revision,{op:"execute",reply:{base_revision:previous,revision},delta});
       }
@@ -154,6 +154,25 @@ function session(mode:"new"|"old"|"malformed",initialRevision=0) {
 }
 
 describe("authoring full/delta read negotiation",()=>{
+  it.each(["line","polyline","circle","box","sphere","cylinder","planar_srf"])("publishes created %s from one native execute and authenticated delta",async type=>{
+    const {controller:c,sent,published}=session("new");
+    await c.open();
+    const before=published()!;
+    expect(await c.execute(lease(0),{type})).toMatchObject({kind:"published",revision:1});
+    expect(sent.slice(2)).toMatchObject([{op:"execute",expectedRevision:0,deltaChordTolerance:0.001}]);
+    expect(published()?.caches[0]).toBe(before.caches[0]);
+    expect(published()?.curveCaches?.[0].positions[1][0]).toBe(2);
+  });
+  it("publishes a SubD primitive inline without applying the fast path to native mesh edits",async()=>{
+    const {controller:c,sent}=session("new");
+    await c.open();
+    expect(await c.execute(lease(0),{type:"extra_subd_op",op:{op:"box"}})).toMatchObject({kind:"published",revision:1});
+    expect(sent.slice(2)).toMatchObject([{op:"execute",expectedRevision:0,deltaChordTolerance:0.001}]);
+    expect(await c.execute(lease(1),{type:"extra_subd_op",op:{op:"offset"}})).toMatchObject({kind:"published",revision:2});
+    expect(sent.slice(3).map(r=>r.op)).toEqual(["execute","read"]);
+    expect(sent[3]).not.toHaveProperty("deltaChordTolerance");
+  });
+
   it("publishes a pencil delta in one round trip and checks its base",async()=>{
     for(const mode of ["new","malformed"] as const){
       const {controller:c,sent,published}=session(mode);
@@ -167,7 +186,7 @@ describe("authoring full/delta read negotiation",()=>{
   });
 
   it("uses the last published revision for deltas, and processes authoritative full fallback in one read",async()=>{
-    const {controller:c,sent,published,fallback}=session("new");
+    const {controller:c,sent,published,fallback}=session("new",0,false);
     expect(await c.open()).toMatchObject({kind:"published",revision:0});
     expect(sent[1]).toEqual({protocolVersion:2,documentId,op:"read",expectedRevision:0,chordTolerance:0.001});
     const before=published()!;
@@ -183,7 +202,7 @@ describe("authoring full/delta read negotiation",()=>{
   });
 
   it("uses an adopted committed projection as the base without a duplicate cold read",async()=>{
-    const {controller:c,sent}=session("new",12);
+    const {controller:c,sent}=session("new",12,false);
     const projection=projectKernelReadReplyV2(read(12,[body("second")],{supportsDelta:true}),lease(12))!;
     expect(await c.stageOpen(async()=>({...lease(12),projection,current:()=>true,retire:async()=>{} }),()=>true))
       .toMatchObject({kind:"published",revision:12});
@@ -208,6 +227,6 @@ describe("authoring full/delta read negotiation",()=>{
     const before=published();
     expect(await c.execute(lease(0),{type:"line"})).toEqual({kind:"quarantined",write:"committed",revision:1});
     expect(published()).toBe(before);
-    expect(sent.map(q=>q.op)).toEqual(["open","read","execute","read"]);
+    expect(sent.map(q=>q.op)).toEqual(["open","read","execute"]);
   });
 });
