@@ -14,7 +14,7 @@ export function nativeLodMemberRadiusV2(surface:T.BufferGeometry,wire:T.BufferGe
   const radius=surface.boundingSphere.clone().union(wire.boundingSphere).radius;
   return Number.isFinite(radius)&&radius>0?radius:Infinity;
 }
-export type NativeLodViewV2=Readonly<{camera:T.Camera;viewportHeightPx:number;quality:GraphicsQualitySettings}>;
+export type NativeLodViewV2=Readonly<{camera:T.Camera;viewportHeightPx:number;quality:GraphicsQualitySettings;navigation?:boolean}>;
 
 // Pair identities are recreated on the native projection/bucket change, never on camera motion.
 // Keep actual bounds in the display root frame to avoid walking every body matrix each paint.
@@ -53,11 +53,13 @@ export function nativeProjectedDiameterV2(sphere:T.Sphere,camera:T.Camera,height
 }
 
 /** Each paint borrows flags only for the actual submitted native pair. A
- * selected/edited/transparent/uncertain surface never gets a simplified draw.
+ * selected/edited/transparent/uncertain fill never gets a simplified draw. An
+ * explicitly marked whole selection may omit tiny edges only during navigation.
  * Nested passes can compose more restrictive masks without exposing hidden
  * model data or changing the original objects' visibility after rendering. */
 export function renderNativeLodV2<TOutput>(pairs:Iterable<NativeLodPairV2>,view:NativeLodViewV2|undefined,
-  protectedSurface:(surface:T.Mesh)=>boolean,draw:()=>TOutput,root:T.Group):TOutput {
+  protectedSurface:(surface:T.Mesh)=>boolean,draw:()=>TOutput,root:T.Group,
+  navigationSelectedSurface?:(surface:T.Mesh)=>boolean):TOutput {
   if(!view?.quality.lodEnabled)return draw();
   const {camera,viewportHeightPx:height,quality}=view;
   const small=quality.lodSmallFeatureCullPx,edge=quality.lodEdgeCullPx;
@@ -70,7 +72,9 @@ export function renderNativeLodV2<TOutput>(pairs:Iterable<NativeLodPairV2>,view:
   try {
     for(const pair of pairs){
       const {surface,wire}=pair;
-      if(!surface.visible||!wire.visible||protectedSurface(surface)||
+      const protectedDetail=protectedSurface(surface);
+      const selectedEdges=protectedDetail&&view.navigation&&navigationSelectedSurface?.(surface);
+      if(!surface.visible||!wire.visible||(protectedDetail&&!selectedEdges)||
         !(surface.material instanceof T.MeshStandardMaterial)||!(wire.material instanceof T.LineBasicMaterial)||
         !opaque(surface.material)||!opaque(wire.material)||surface.geometry.getAttribute("color"))continue;
       let bounds=pairBounds.get(pair);
@@ -84,6 +88,16 @@ export function renderNativeLodV2<TOutput>(pairs:Iterable<NativeLodPairV2>,view:
       // Block tile spans a wide area. The tile bound supplies the nearest depth.
       const member=pair.maxMemberRadius===undefined?sphere.radius:pair.maxMemberRadius*root.matrixWorld.getMaxScaleOnAxis();
       const pixels=nativeProjectedDiameterV2(sphere,camera,height,center,member);
+      if(selectedEdges){
+        // Whole-object selection stays yellow and fully shaded. During a
+        // camera gesture only, distant edge strokes use the existing
+        // screen-space detail threshold; never hide fill or shadow casters.
+        if(pixels<Math.min(16,edge)){
+          restore.push([pair,surface.visible,wire.visible,surface.castShadow]);
+          wire.visible=false;
+        }
+        continue;
+      }
       if(pixels>=Math.max(small,edge))continue;
       restore.push([pair,surface.visible,wire.visible,surface.castShadow]);
       if(pixels<small)surface.visible=false;

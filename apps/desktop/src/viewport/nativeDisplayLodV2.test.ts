@@ -98,3 +98,30 @@ it("refreshes cached bounds on native movement and preserves active masks, clipp
   display.clip([]);expect(paint().triangles).toBe(0);
   expect(resident?.visible).toBe(true);display.dispose();
 });
+
+
+it("temporarily omits only small distant whole-selection edges while navigating, preserving all yellow fills and exact picks",()=>{
+  const display=new KernelReadDisplay(),view=frame(Array.from({length:200},(_,i)=>cache(`body-${i}`,Math.floor(i/20)*16+(i%20)/100)));
+  display.sync(undefined,view);
+  const picks=view.caches.map(({bodyId})=>({bodyId,documentId:view.documentId,revision:view.revision,kind:"face" as const,id:"face"}));
+  display.setExactSelectionV2(view,picks[0],{bodies:picks,curves:[]},"body");
+  const originals=display.group.children,source=display.renderSurface("body-0")!,geometry=source.geometry;
+  const draw=(span:number,navigation:boolean,q=quality)=>display.renderBodies(()=>{
+    const visible=visibleCounts(display.group);
+    const yellow: number[]=[];display.group.traverseVisible(o=>{if(o instanceof T.Mesh&&(o.material as T.MeshStandardMaterial).color.getHex()===0xffd43b)yellow.push(o.geometry.index!.count/3);});
+    expect(yellow.reduce((a,b)=>a+b,0)).toBe(200);return visible;
+  },{camera:ortho(span),viewportHeightPx:600,quality:q,navigation});
+  const rest=draw(150,false);expect(rest.triangles).toBe(200);expect(rest.edges).toBe(10);
+  expect(draw(150,true)).toEqual({...rest,edges:0});
+  expect(draw(5000,true)).toEqual({...rest,edges:0}); // all selected fills remain, even below ordinary small-feature culling
+  expect(draw(15,true)).toEqual(rest); // near details remain
+  expect(draw(150,true,{...quality,lodEnabled:false})).toEqual(rest);
+  expect(draw(150,true,{...quality,lodEdgeCullPx:1})).toEqual(rest);
+  expect(draw(150,false)).toEqual(rest); // pointer release restores requested selection appearance
+  expect(display.group.children).toBe(originals);expect(source.geometry).toBe(geometry);expect(source.parent!.children[1].visible).toBe(true);
+  const hit=display.pickV2({...bindKernelViewportV2(view,()=>view),picked:vi.fn()},new T.Raycaster(new T.Vector3(.001,.5,8),new T.Vector3(0,0,-1)),ortho(15),[],true,0)?.pick;
+  expect(hit).toMatchObject({bodyId:"body-0",id:"face"});
+  display.setExactSelectionV2(view,hit,undefined,"subObject");
+  display.renderBodies(()=>{expect(display.group.getObjectByName("exact-selected-face")?.visible).toBe(true);expect(source.parent!.children[1].visible).toBe(true);},{camera:ortho(5000),viewportHeightPx:600,quality,navigation:true});
+  display.dispose();
+});

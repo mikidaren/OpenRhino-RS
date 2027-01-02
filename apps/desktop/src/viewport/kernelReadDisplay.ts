@@ -137,9 +137,12 @@ export class KernelReadDisplay {
       const protect=(surface:THREE.Mesh)=>surface.material===this.#selectedSurface||protectedId(surface.uuid)||
         ((!!hoverUuid||this.#lodProtectedSources.size>0)&&
           (surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.some(protectedId)===true);
-      const submit=()=>occlusion?occlusion(this.#bodyBatch.tilePairs.filter(pair=>!protect(pair.surface)),draw):draw();
+      const render=()=>presentation?.navigation&&this.#native?this.#native.renderSelected(draw):draw();
+      const submit=()=>occlusion?occlusion(this.#bodyBatch.tilePairs.filter(pair=>!protect(pair.surface)),render):render();
       return renderNativeLodV2(this.#bodyBatch.lodPairs,presentation,protect,()=>
-        pairs?.length?renderNativeLodV2(pairs,presentation,protect,submit,this.group):submit(),this.group);
+        pairs?.length?renderNativeLodV2(pairs,presentation,protect,submit,this.group):submit(),this.group,
+        surface=>this.#wholeSelectionNavigationEditable&&this.#exactSelectionResting.size>1&&surface.material===this.#selectedSurface&&
+          surface.uuid!==hoverUuid&&(!hoverUuid||!(surface.userData.exactBodyBatchSources as readonly string[]|undefined)?.includes(hoverUuid)));
     },demandCamera);
   }
   renderCurves<T>(draw:()=>T):T {
@@ -168,6 +171,7 @@ export class KernelReadDisplay {
   #disposeNativeGhostSurface(){
     this.#nativeGhostSurface?.material.dispose();this.#nativeGhostSurface=undefined;
   }
+  #wholeSelectionNavigationEditable=true;
   #bodyById=new Map<string,BodyResident>();
   #bodyPickIndex?:ExactCadBodyPickIndex<BodyResident>;
   #activeMasks=new Map<THREE.Object3D,()=>void>();
@@ -662,6 +666,7 @@ export class KernelReadDisplay {
       this.#bodyBatch.invalidate();
     this.#localOverlays=[];
     this.#lodProtectedSources.clear();
+    this.#wholeSelectionNavigationEditable=true;
     for (const [resident,resting] of this.#exactSelectionResting) {
       resident.surface.material=resting.surface; resident.wire.material=resting.wire;
     }
@@ -691,6 +696,7 @@ export class KernelReadDisplay {
         const resident=this.#bodyById.get(selection.bodyId);
         if (!resident || !objectVisible(resident.surface) || this.#exactSelectionResting.has(resident)) continue;
         this.#lodProtectedSources.add(resident.surface.uuid);
+        this.#wholeSelectionNavigationEditable&&=!this.#native?.modelStyle(selection.bodyId)?.locked;
         const veiled=this.#isolationRestingBodies.get(resident);
         this.#exactSelectionResting.set(resident,veiled?{surface:veiled.surface,wire:veiled.wire}:{surface:resident.surface.material,wire:resident.wire.material});
         resident.surface.material=this.#selectedSurface; resident.wire.material=this.#selectedWire;

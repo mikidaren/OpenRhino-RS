@@ -175,3 +175,28 @@ it("passes each real pane camera for view-demand tiles only when no shadow caste
   f.ports.gfxQualityRef.current.lodEnabled=false;expect(paint()).toBeUndefined();
   display.dispose();
 });
+
+
+it("enables temporary selected edge presentation only during the active camera orbit and restores on release",()=>{
+  const f=fixture("single"),display=new KernelReadDisplay();f.scene.add(display.group);f.resources.kernelDisplayRef.current=display;
+  const spy=vi.spyOn(display,"renderBodies");
+  const paint=()=>{f.ports.quadFrames.invalidate();const running=startViewportFrames(f.frame,f.ports);running.stop();running.removeFocusListeners();return spy.mock.calls.at(-1)?.[1];};
+  expect(paint()?.navigation).toBe(false);
+  f.pointerOwner.begin("orbiting",8);f.resources.orbitingRef.current=true;expect(paint()?.navigation).toBe(true);
+  f.pointerOwner.cancel("canvas");f.resources.orbitingRef.current=false;expect(paint()?.navigation).toBe(false);
+  f.pointerOwner.begin("orbiting",8);f.resources.orbitingRef.current=true;f.sessionRef.current={} as NonNullable<typeof f.sessionRef.current>;expect(paint()).toBeUndefined();
+  display.dispose();
+});
+
+it("batches real native curve draw buffers during shaded camera orbit, without changing selected or editable residents",()=>{
+  const f=fixture("single"),display=new KernelReadDisplay();f.scene.add(display.group);f.resources.kernelDisplayRef.current=display;
+  display.sync(undefined,{documentId:"native-orbit-curves",revision:1,undoDepth:1,redoDepth:0,unavailable:[],caches:[],curveCaches:Array.from({length:512},(_,i)=>({
+    entityId:"curve-"+i,representation:"line" as const,placement:{origin:{x:i%32,y:Math.floor(i/32),z:0},x_axis:{x:1,y:0,z:0},y_axis:{x:0,y:1,z:0},normal:{x:0,y:0,z:1}},positions:[[0,0,0],[.5,0,0]] as const
+  }))});
+  const roots=display.group.children,counts:number[]=[];
+  f.renderer.render.mockImplementation(()=>{const wires=display.group.children.filter(o=>o instanceof THREE.Line);counts.push(wires.length);expect(wires.reduce((n,o)=>n+(o as THREE.Line).geometry.getAttribute("position").count,0)).toBe(1024);});
+  const paint=()=>{f.ports.quadFrames.invalidate();const running=startViewportFrames(f.frame,f.ports);running.stop();running.removeFocusListeners();};
+  f.pointerOwner.begin("orbiting",8);f.resources.orbitingRef.current=true;paint();expect(counts[0]).toBeLessThan(100);expect(display.group.children).toBe(roots);
+  f.pointerOwner.cancel("canvas");f.resources.orbitingRef.current=false;paint();expect(counts[1]).toBe(512);
+  display.dispose();
+});
