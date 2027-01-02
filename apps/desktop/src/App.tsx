@@ -1316,8 +1316,8 @@ export default function App() {
 
   const [assets]=useState(()=>new Workspace(()=>documentStore.revision,documentStore.getKernelReadProjectionV2));
   const doUndo = useCallback(function undo(fromBlueprint=blueprintFocusRef.current) {
-    if(exactV2.deferHistory(()=>undo(fromBlueprint)))return;
-    const traveled=blueprintMoveTravel.current?.("undo",fromBlueprint);if(traveled!==undefined){if(!traveled)log("info","Undo: no Blueprint change.");return;}
+    const local=fromBlueprint?blueprintMoveHistory.current:null,session=documentStore.session,authored=graphRef.current; if(exactV2.deferHistory(()=>{if(documentStore.session===session&&(!local||blueprintFocusRef.current&&blueprintMoveHistory.current&&graphRef.current===authored))undo(!!local);}))return;
+    const traveled=blueprintMoveTravel.current?.("undo",fromBlueprint)??local?.travel("undo");if(traveled!==undefined){if(!traveled)log("info","Undo: no Blueprint change.");return;}
     if(assets.undoLatest(false))return;
     if(documentStore.canTravelNativeAnnotations("undo")&&documentStore.undo(takeSnapshot,applySnapshot)){log("result","Auxiliary Undo complete.");return;}
     if((!documentStore.canTravelBlueprint("undo")||!exactV2.active()?.controller.canSave())&&exactV2.history("undo"))return;
@@ -1333,8 +1333,8 @@ export default function App() {
     log("result", "Undo — reverted the last change (Ctrl+Z).");
   }, [applySnapshot, assets, documentStore, exactV2, log, takeSnapshot]);
   const doRedo = useCallback(function redo(fromBlueprint=blueprintFocusRef.current) {
-    if(exactV2.deferHistory(()=>redo(fromBlueprint)))return;
-    const traveled=blueprintMoveTravel.current?.("redo",fromBlueprint);if(traveled!==undefined){if(!traveled)log("info","Redo: no Blueprint change.");return;}
+    const local=fromBlueprint?blueprintMoveHistory.current:null,session=documentStore.session,authored=graphRef.current; if(exactV2.deferHistory(()=>{if(documentStore.session===session&&(!local||blueprintFocusRef.current&&blueprintMoveHistory.current&&graphRef.current===authored))redo(!!local);}))return;
+    const traveled=blueprintMoveTravel.current?.("redo",fromBlueprint)??local?.travel("redo");if(traveled!==undefined){if(!traveled)log("info","Redo: no Blueprint change.");return;}
     if(assets.undoLatest(true))return;
     if(documentStore.canTravelNativeAnnotations("redo")&&documentStore.redo(takeSnapshot,applySnapshot)){log("result","Auxiliary Redo complete.");return;}
     if(!documentStore.canRedoNativeHistoryV2()){log("info","Redo: previous native redo branch was replaced by a host object edit.");return;}
