@@ -30,9 +30,29 @@ fn profile_vertex(
     let local = target.local_point(world).map_err(BrepV2Error::from)?;
     let projected = target.world_point(Vec3::new(local.x, local.y, 0.)).map_err(BrepV2Error::from)?;
     if local.z.abs() > tol || projected.distance(world) > tol {
-        return Err(bad(node, "hole is not in the outer boundary plane"));
+        return Err(bad(node, "boundary is not in the selected support plane"));
     }
     Ok([local.x, local.y])
+}
+
+pub(super) fn ring_in_plane(curve:&Curve3D,placement:&RigidPlacement,node:&str,tol:f64)->Result<Vec<ProfileSegment>>{
+    Ok(match curve {
+        Curve3D::Circle { frame, radius } => {
+            RigidPlacement::try_from(*frame).map_err(BrepV2Error::from)?;
+            let c=placement.local_point(frame.origin).map_err(BrepV2Error::from)?;
+            if c.z.abs()>tol||placement.frame().normal.cross(frame.normal).length()* *radius>tol {
+                return Err(bad(node,"boundary is not in the selected support plane"));
+            }
+            circle([c.x,c.y],*radius)
+        }
+        other=>{
+            let (source,profile)=polygon_profile(other,node,tol)?;
+            profile.outer.into_iter().map(|segment|{
+                let ProfileSegment::Line{start,end}=segment else{return Err(bad(node,"native line chain contains a non-line span"));};
+                Ok(ProfileSegment::Line{start:profile_vertex(start,&source,placement,node,tol)?,end:profile_vertex(end,&source,placement,node,tol)?})
+            }).collect::<Result<Vec<_>>>()?
+        }
+    })
 }
 
 pub(super) fn planar_trimmed(r:&mut Resolution<'_>,n:&NodeInstance,id:BodyId)->Result<BrepBodyV2>{
@@ -47,28 +67,7 @@ pub(super) fn planar_trimmed(r:&mut Resolution<'_>,n:&NodeInstance,id:BodyId)->R
     };
     if let Some(sources)=native_curve::optional(r,n,"holes","curves")? {
         for hole in sources.curves {
-            let ring = match hole {
-                Curve3D::Circle { frame, radius } => {
-                    RigidPlacement::try_from(frame).map_err(BrepV2Error::from)?;
-                    let c = placement.local_point(frame.origin).map_err(BrepV2Error::from)?;
-                    if c.z.abs() > T || placement.frame().normal.cross(frame.normal).length()*radius > T {
-                        return Err(bad(&n.id,"hole is not in the outer boundary plane"));
-                    }
-                    circle([c.x,c.y],radius)
-                }
-                other => {
-                    let (source, hole_profile) = polygon_profile(&other, &n.id, T)?;
-                    hole_profile.outer.into_iter().map(|segment| {
-                        let ProfileSegment::Line { start, end } = segment else {
-                            return Err(bad(&n.id, "native line chain contains a non-line span"));
-                        };
-                        Ok(ProfileSegment::Line {
-                            start: profile_vertex(start, &source, &placement, &n.id, T)?,
-                            end: profile_vertex(end, &source, &placement, &n.id, T)?,
-                        })
-                    }).collect::<Result<Vec<_>>>()?
-                }
-            };
+            let ring = ring_in_plane(&hole,&placement,&n.id,T)?;
             // Native profile constructors certify containment, disjoint
             // boundaries and winding in the shared plane, for all rings.
             profile.holes.push(ring);

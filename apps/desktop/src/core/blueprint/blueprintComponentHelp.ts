@@ -35,6 +35,7 @@ const PIN_ZH: Readonly<Record<string, string>> = {
   step: "步长", delta: "位移", distance: "距离", signed_distance: "有符号距离", offset: "偏移距离",
   curve: "曲线", curves: "曲线列表", rail: "轨道曲线", profile: "截面", plane: "平面",
   geometry: "几何", brep: "边界表示", mesh: "网格", solid: "实体", surface: "曲面",
+  uv_space:"UV 参数域", patch:"原生曲面", patch_low:"曲面低侧", patch_high:"曲面高侧", plane_low:"平面低侧", plane_high:"平面高侧",
   bounds: "范围", domain: "区间", interval: "区间", u: "U", v: "V", t: "参数 t",
   cap: "封口", closed: "闭合", index: "索引", indices: "索引列表", list: "列表",
   input: "输入", name: "名称", layer: "图层", color: "颜色", opacity: "不透明度",
@@ -99,6 +100,9 @@ const DEFINITIONS_ZH: Readonly<Record<string, string>> = {
   "solid.extrude": "沿指定向量挤出原生曲线；开放曲线成面，经认证的闭合平面轮廓可封口成体。",
   "solid.offset": "按有符号距离偏移闭合实体。",
   "solid.cap_holes": "用平面填补闭合开口。",
+  "nurbs.trim_srf": "修剪真实原生表面，平面可保留旧洞口；显式 UV 模式沿 NURBS 面原生参数域裁剪。",
+  "nurbs.offset_shell": "沿支持的原生平面真实法向加厚，保留洞口、生成闭合实体。",
+  "nurbs.split_surfaces": "按原生交线将相交的 NURBS 面与有限平面各切为两份开曲面。",
   "nurbs.planar_trimmed": "用原生圆或闭合平面折线作外边界，允许同平面的圆形与多边形洞口；零厚度为开曲面，非零为实体。",
   "solid.loft_sections": "按 A→B→C→D 输入对应角点的原生闭合凸多段线截面，允许不同形状、尺寸、面内旋转及任意共同倾斜轴；Cap 仅封首尾，中间折棱保留。开放放样接受两条原生直线截面。",
   "solid.boolean_difference": "从保留实体中减去刀具实体。",
@@ -226,6 +230,9 @@ const STEPS: Readonly<Record<string, { zh: string[]; en: string[] }>> = {
   "transform.move": { zh: ["连接原生曲线或实体。", "指定移动向量。", "几何输出保持源类型，曲线可接挤出。"], en: ["Connect a native curve or body.", "Set a displacement vector.", "Geometry preserves the source type; a curve can feed Extrude."] },
   "vector.between_points": { zh: ["连接起点与终点。", "用向量输出驱动移动等操作。"], en: ["Connect start and end points.", "Use the vector to drive a move or another operation."] },
   "vector.display": { zh: ["连接基点与向量。", "在视口检查方向和长度。", "箭头不可选取或烘焙。"], en: ["Connect base points and vectors.", "Check direction and length in the viewport.", "Arrows cannot be selected or baked."] },
+  "nurbs.trim_srf": {zh:["连接原生单张平面或全域 NURBS 面；平面模式的闭合外线和孔线必须在原面内。外线可留空，仅添加孔。", "UV 参数域开启时，曲线必须在 XY 坐标中按 u、v 绘制（X=u、Y=v、Z=0），使用原生曲线和真参数边界，不投影任意三维曲线。", "零厚度保留开曲面与原孔；已认证的平面可设置正负厚度成体。"],en:["Connect a native single planar sheet or full NURBS patch. In planar mode, closed boundaries must be coplanar and within the source; leave the outer curve empty to add holes only.","When UV space is enabled use authored XY curves with X=u, Y=v, Z=0 in the native chart, not arbitrary projected world-space curves.","Zero leaves an open sheet. Signed nonzero thickness creates certified planar material only."]},
+  "nurbs.offset_shell": {zh:["连接原生单张平面、斜平面或支持的平面 NURBS 面片。", "填写厚度（米）：正值沿负法向、负值沿正法向；零保留开面。", "洞口保留并形成侧壁；任意曲面等距厚壳尚未认证，不返回假实体。"],en:["Connect a native planar sheet, tilted sheet or certified planar NURBS patch.","Set thickness in metres: positive opposite the normal, negative along it; zero keeps the open sheet.","Holes are retained and receive side walls. General curved thickness is not certified and never returns a substitute mesh."]},
+  "nurbs.split_surfaces": {zh:["连接相交的有限平面与原生 NURBS 全域曲面（共同真实坐标框架）。", "构建后分别查看曲面低侧、曲面高侧、平面低侧、平面高侧。", "四份均为开曲面，可独立继续编辑或烘焙，不会擅自封口。"],en:["Connect a finite plane and a natural NURBS patch in their common native frame.","Preview the low/high patch and low/high plane outputs separately.","All four are independent open native sheets for further editing or Bake; no cap is invented."]},
   "nurbs.planar_trimmed": { zh: ["连接原生圆或闭合平面折线作外边界，例如由点列生成的闭合多边形。", "将同平面圆形、多边形洞口连接到内孔列表，可混合使用；洞口不得相交或越出外圈。", "厚度为零生成开曲面，正厚度沿负法向、负厚度沿正法向挤出原生闭合实体。"], en: ["Connect a native circle or closed planar line chain, including a closed polyline from points.", "Collect any mix of coplanar circular and polygonal holes; holes must not intersect or leave the boundary.", "Zero thickness creates an open sheet. Positive thickness extrudes along the negative normal, negative thickness along the positive normal; both yield a native closed solid."] },
   "physics.grid_mesh": { zh: ["填写四角点和 U／V 向粒子数量（均包含端点）。", "改变数量时点列与面索引树同时更新。", "将点列和面树接入网格拓扑；角点索引为未焊接的原始索引。"], en: ["Set four corners and the U/V particle counts including endpoints.", "Changing the counts updates points and face indices together.", "Wire points and faces into Mesh Topology; corner indices refer to the original unwelded grid."] },
   "physics.mesh_topology": { zh: ["连接点列与面索引树；每枝三或四个零基索引。", "零容差保留原点，正值按距离焊接；将边端索引接弹簧、边界接锚定、全部粒子索引接载荷。", "将铰链 A/B/C/D 接铰链折角；包括四边面第一至第三点的分片对角线，歧义内边计数并跳过。"], en: ["Connect a point list and face index tree: three or four zero-based indices per branch.", "Zero tolerance preserves particles; positive distance welds. Connect edges to Springs, boundaries to Anchors and all particle indices to Loads.", "Connect hinge A/B/C/D to Hinge Fold. Includes each quad's first-to-third diagonal; ambiguous shared edges are counted and skipped."] },
@@ -312,7 +319,7 @@ const NATIVE_LENGTHS: Readonly<Record<string, readonly string[]>> = {
   "solid.tube": ["outer_radius", "inner_radius", "height"],
   "solid.tcone": ["bottom_radius", "top_radius", "height"],
   "solid.pyramid": ["radius", "top_radius", "height"],
-  "solid.offset": ["signed_distance"], "transform.linear_array": ["step"],
+  "solid.offset": ["signed_distance"], "nurbs.trim_srf":["thickness"], "nurbs.offset_shell":["thickness"], "transform.linear_array": ["step"],
   "transform.rectangular_array": ["step_x", "step_y", "step_z"],
   "physics.grid_mesh": ["corner_00","corner_10","corner_11","corner_01"],
   "physics.mesh_topology": ["weld_tolerance"],
@@ -345,7 +352,7 @@ export function blueprintPinHelp(pin: PinDef, language: BlueprintLanguage, conne
       { label: zh ? "连接" : "Wire", value: connected ? (zh ? "已连接" : "Connected") : (zh ? "未连接" : "Not connected") },
       ...(input && stored !== null ? [{ label: zh ? "预设值" : "Default", value: stored }] : []),
     ],
-    steps: kind==="curve.fillet_corners"&&pin.id==="samples" ? [zh?"仅保留旧图连线，不控制实际圆角半径或原生曲线。":"Retains saved legacy wires; does not control the actual fillet radius or native curve."] : (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
+    steps: kind==="nurbs.trim_srf"&&pin.id==="uv_space" ? [zh?"开启：X=u、Y=v、Z=0 的原生闭合曲线作为真实参数边界。关闭：在原生平面世界坐标内修剪。":"On: closed XY curves use X=u, Y=v, Z=0 as native chart boundaries. Off: trim within the model-space native planar sheet."] : kind==="curve.fillet_corners"&&pin.id==="samples" ? [zh?"仅保留旧图连线，不控制实际圆角半径或原生曲线。":"Retains saved legacy wires; does not control the actual fillet radius or native curve."] : (pin.pin_type === "NurbsCurve" || pin.pin_type === "NurbsSurface") ? [zh ? "原生数据引用；当前使用已认证的曲线或边界表示输出进行预览和编辑。" : "Native data reference; use the certified Curve or B-Rep output for current preview and editing."] : [input
       ? (zh ? "从兼容的输出端口拉线到此处。" : "Drag a wire from a compatible output to this port.")
       : (zh ? "从此端口拉线到兼容的输入。" : "Drag a wire from this port to a compatible input.")],
   };

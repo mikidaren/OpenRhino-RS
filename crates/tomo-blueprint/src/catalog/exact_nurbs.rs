@@ -306,7 +306,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "NURBS Trim Surface",
             Solid,
             true,
-            "Pure node trimming an existing B-Rep face by pulling an outer boundary curve and hole curves onto its surface (BrepFace::trimmed); thickness > 0 turns it into an exact offset shell.",
+            "Trim a native planar sheet by coplanar closed boundaries (retain existing holes), or trim a full native NURBS patch with explicit UV-space curves. With UV space enabled, x=u, y=v, z=0 in the native chart. Zero thickness retains an open sheet; signed nonzero thickness creates certified planar material only.",
             vec![
                 input("surface", Brep, None),
                 input("outer_curve", Curve, empty_curve()),
@@ -314,6 +314,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
                 input("thickness", Float, f(0.0)),
                 input("u_samples", Int, i(24)),
                 input("v_samples", Int, i(24)),
+                input("uv_space", Bool, b(false)),
             ],
             vec![
                 output("brep", Brep, None),
@@ -341,7 +342,7 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
             "NURBS Offset Shell",
             Solid,
             true,
-            "Pure node offsetting a trimmed B-Rep face by `thickness` into a closed exact shell (BrepSolid::offset_trimmed_shell), tessellated at u_samples x v_samples.",
+            "Thicken a certified planar native sheet (including inner holes) into a closed solid along its oriented normal. Positive thickness grows opposite the normal, negative along it; zero leaves the open sheet. Unsupported curved thickness is reported rather than replaced by a mesh.",
             vec![
                 input("brep", Brep, None),
                 input("thickness", Float, f(0.5)),
@@ -352,6 +353,16 @@ pub(super) fn nodes() -> Vec<NodeSpec> {
                 output("brep", Brep, None),
                 output("geometry", Geometry, empty_geometry()),
             ],
+        ),
+        spec(
+            "nurbs.split_surfaces",
+            "Split Native Surfaces",
+            Solid,
+            true,
+            "Split a certified native NURBS patch and finite planar sheet in their common authored frame at the exact shared seam. Returns all four independent open sheets, lower and upper in each source chart; no caps are invented.",
+            vec![input("patch",Geometry,empty_geometry()),input("plane",Geometry,empty_geometry())],
+            vec![output("patch_low",Geometry,empty_geometry()),output("patch_high",Geometry,empty_geometry()),
+                 output("plane_low",Geometry,empty_geometry()),output("plane_high",Geometry,empty_geometry())],
         ),
         spec(
             "nurbs.fillet_corner",

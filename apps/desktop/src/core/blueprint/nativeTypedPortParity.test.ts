@@ -111,3 +111,30 @@ describe("native typed ports available in Web and Tauri",()=>{
     expect(pinsCompatibleForWire(ep("solid.box","geometry","Geometry"),holes)).toBe(false);
   });
 });
+
+describe("native trim, thicken and split surface ports",()=>{
+  it("preserves all old trim pin positions, declares explicit UV-space mode and accepts only known native surface inputs",()=>{
+    const trim=spec("nurbs.trim_srf"),offset=spec("nurbs.offset_shell");
+    expect(trim.inputs.map(p=>p.id)).toEqual(["surface","outer_curve","holes","thickness","u_samples","v_samples","uv_space"]);
+    expect(trim.inputs[0].pin_type).toBe("Brep");expect(trim.inputs[6].default_value).toEqual({kind:"Bool",value:false});
+    expect(offset.inputs[0].pin_type).toBe("Brep");
+    for(const kind of [trim.kind,offset.kind])expect(spec(kind).outputs.map(p=>[p.id,p.pin_type])).toEqual([["brep","Brep"],["geometry","Geometry"]]);
+    expect(pinsCompatibleForWire(ep("solid.plane","geometry","Geometry"),ep(trim.kind,"surface","Brep"))).toBe(true);
+    expect(pinsCompatibleForWire(ep("nurbs.loft","brep","Brep"),ep(trim.kind,"surface","Brep"))).toBe(true);
+    expect(pinsCompatibleForWire(ep(trim.kind,"geometry","Geometry"),ep(offset.kind,"brep","Brep"))).toBe(true);
+    expect(pinsCompatibleForWire(ep("unknown.mesh","geometry","Geometry"),ep(trim.kind,"surface","Brep"))).toBe(false);
+    expect(blueprintPinHelp(trim.inputs[6],"zh-CN",false,trim.kind).steps.join(" ")).toContain("X=u");
+    expect(blueprintPinHelp(offset.inputs[1],"zh-CN",false,offset.kind).rows).toContainEqual({label:"单位",value:"米（m）"});
+  });
+  it("exposes four separate native mixed split outputs with usable native sinks, not a dropped or aliased group",()=>{
+    const split=spec("nurbs.split_surfaces");
+    expect(split.inputs.map(p=>[p.id,p.pin_type])).toEqual([["patch","Geometry"],["plane","Geometry"]]);
+    expect(split.outputs.map(p=>[p.id,p.pin_type])).toEqual([["patch_low","Geometry"],["patch_high","Geometry"],["plane_low","Geometry"],["plane_high","Geometry"]]);
+    expect(pinsCompatibleForWire(ep("nurbs.loft","brep","Brep"),ep(split.kind,"patch","Geometry"))).toBe(true);
+    expect(pinsCompatibleForWire(ep("solid.plane","geometry","Geometry"),ep(split.kind,"plane","Geometry"))).toBe(true);
+    for(const p of split.outputs){
+      expect(pinsCompatibleForWire(ep(split.kind,p.id,"Geometry"),ep("output.nurbs_brep","brep","Brep"))).toBe(true);
+      expect(pinsCompatibleForWire(ep(split.kind,p.id,"Geometry"),ep("transform.move","geometry","Geometry"))).toBe(true);
+    }
+  });
+});
