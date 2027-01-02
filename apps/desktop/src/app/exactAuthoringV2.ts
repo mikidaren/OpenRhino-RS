@@ -289,8 +289,10 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     }
     if(op==="execute"&&["preview","commit_preview","cancel_preview"].includes((value as {type?:string}).type??""))
       return rejected("previewApiRequired");
-    const batch=op==="execute"?value as {type?:string;copies?:unknown[]}:undefined;
-    const bulkCopy=batch?.type==="copy_batch"&&Array.isArray(batch.copies)&&batch.copies.length>=256;
+    const batch=op==="execute"?value as {type?:string;copies?:unknown[];outputs?:unknown[];pattern?:{kind?:string}}:undefined;
+    const copies=batch?.type==="copy_batch"?batch.copies:
+      batch?.type==="array_batch"&&batch.pattern?.kind==="translations"?batch.outputs:undefined;
+    const bulkCopy=Array.isArray(copies)&&copies.length>=256;
     const authored=op==="execute"&&isLayerCreationCommandV2(value);
     const bakingLayer=op==="bake_blueprint_exact"&&isBlueprintLayerProvisionV2(value);
     const identity=authored?layerCreationIdentitiesV2(value):bakingLayer?blueprintProvisionIdentitiesV2(value):undefined;

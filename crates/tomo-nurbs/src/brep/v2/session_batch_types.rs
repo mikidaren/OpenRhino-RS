@@ -250,7 +250,9 @@ pub(in crate::brep::v2) fn read_batch_copies<'de, D: serde::Deserializer<'de>>(
 pub(in crate::brep::v2) fn read_batch_outputs<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Vec<BatchDestinationV2>, D::Error> {
-    read_limited::<D, _, MAX_BATCH_OUTPUTS>(d)
+    // The variant-specific native admission enforces the lower generic
+    // array budget; staged translations use the supported root row envelope.
+    read_limited::<D, _, MAX_ROOT_COPY_OUTPUTS>(d)
 }
 
 /// Actual model-root source identities, with explicit face scope distinct

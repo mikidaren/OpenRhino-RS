@@ -1,6 +1,9 @@
 //! Prepare a real committed archive from the exact live preview, without publishing
 //! that edit until a trusted native owner confirms the checkpoint transaction.
-use super::{advance, KernelReplyV2, KernelSessionV2, PreviewLeaseV2, Result};
+use super::{
+    advance, BrepV2Error, EntityEdit, KernelOutputV2, KernelReplyV2, KernelSessionV2,
+    PreviewLeaseV2, Result,
+};
 
 impl KernelSessionV2 {
     /// Commit the same prepared edit displayed by this live preview, not a
@@ -52,11 +55,27 @@ impl KernelSessionV2 {
         self.check_revision(expected_revision)?;
         let edit = self.match_preview(lease)?.edit.clone();
         let revision = advance(expected_revision)?;
+        let mut candidate = self.detached_candidate();
+        let reply = KernelReplyV2 {
+            base_revision: expected_revision,
+            revision,
+            output: candidate.commit(edit, revision),
+        };
+        let checkpoint = encode(&candidate)?;
+        if let Err(error) = persist(&checkpoint, &reply) {
+            return Ok(Err(error));
+        }
+        // No fallible geometry, file, or lease operation follows persistence.
+        self.adopt_candidate(candidate);
+        Ok(Ok(reply))
+    }
+
+    fn detached_candidate(&self)->Self {
         // The candidate is not externally accessible. Clone the indexes and
         // journal entries, but share all immutable exact entity and graph data.
-        let mut candidate = Self {
+        Self {
             session: self.session.clone(),
-            revision: expected_revision,
+            revision: self.revision,
             preview_generation: self.preview_generation,
             entities: self.entities.clone(),
             allocated: self.allocated.clone(),
@@ -68,22 +87,52 @@ impl KernelSessionV2 {
             allocated_document: self.allocated_document.clone(),
             stroke_index: Default::default(),
             document_mutation_seen: self.document_mutation_seen,
-        };
-        let reply = KernelReplyV2 {
-            base_revision: expected_revision,
-            revision,
-            output: candidate.commit(edit, revision),
-        };
-        let checkpoint = encode(&candidate)?;
-        if let Err(error) = persist(&checkpoint, &reply) {
-            return Ok(Err(error));
         }
-        // No fallible geometry, file, or lease operation follows persistence.
-        candidate.stroke_index = std::mem::take(&mut self.stroke_index);
-        candidate.stroke_index.changed(&candidate.undo.last().unwrap().records);
-        *self = candidate;
-        Ok(Ok(reply))
     }
+
+    fn adopt_candidate(&mut self,mut candidate:Self) {
+        candidate.stroke_index=std::mem::take(&mut self.stroke_index);
+        candidate.stroke_index.changed(&candidate.undo.last().expect("prepared committed edit").records);
+        *self=candidate;
+    }
+
+    /// Check the real encoded size of the exact pending copy before
+    /// publication. Stream into a bounded counter, never retain another
+    /// full checkpoint String or publish and undo on a failed check.
+    pub(super) fn commit_copy_with_checkpoint_budget(
+        &mut self, edit:EntityEdit, revision:u64, include_lineage:bool, byte_limit:usize,
+    )->Result<KernelOutputV2> {
+        let mut candidate=self.detached_candidate();
+        let output=candidate.commit_with_lineage(edit,revision,include_lineage);
+        let mut sink=CheckpointByteCount { remaining:byte_limit, exceeded:false };
+        let written=candidate.write_checkpoint_json(&mut sink);
+        if sink.exceeded {
+            return Err(BrepV2Error::InvalidParameter {
+                field:"copy project history",
+                reason:"The copies would exceed the native save budget. Use fewer destinations or a separate project.".into(),
+            }.into());
+        }
+        written?;
+        self.adopt_candidate(candidate);
+        Ok(output)
+    }
+
+}
+
+struct CheckpointByteCount {
+    remaining:usize,
+    exceeded:bool,
+}
+impl std::io::Write for CheckpointByteCount {
+    fn write(&mut self,bytes:&[u8])->std::io::Result<usize> {
+        if bytes.len()>self.remaining {
+            self.exceeded=true;
+            return Err(std::io::Error::other("native project checkpoint byte budget"));
+        }
+        self.remaining-=bytes.len();
+        Ok(bytes.len())
+    }
+    fn flush(&mut self)->std::io::Result<()> { Ok(()) }
 }
 
 #[cfg(test)]
