@@ -44,7 +44,7 @@ const PAIR_COMMANDS = new Set<string>([
   "BlendCrv", "ArcBlend", "Match", "Connect", "TweenCurves", "Crv2View",
 ]);
 const BODY_COMMANDS = new Set<ExtraCurveCommandName>(["DupBorder", "DupEdge"]);
-const REPLACE_OR_COPY = new Set<string>(["Match", "Connect", "ChangeDegree", "ProjectToCPlane", "FitCrv", "SimplifyCrv"]);
+const REPLACE_OR_COPY = new Set<string>(["Match", "Connect", "ChangeDegree", "ProjectToCPlane", "FitCrv", "Fair", "SimplifyCrv"]);
 export function capturesExactExtraCurveLayerV2(name: string): boolean {
   return name === "DupBorder" || name === "DupEdge" || name === "OffsetMultiple" ||
     REPLACE_OR_COPY.has(name) || PAIR_COMMANDS.has(name);

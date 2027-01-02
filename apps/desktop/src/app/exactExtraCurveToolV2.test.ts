@@ -557,6 +557,54 @@ describe("native staged curve workflow",()=>{
     });
   });
 
+  it.each([
+    [true,true], [true,false], [false,true], [false,false],
+  ] as const)("Fair previews the final tolerance and iterations (preselect=%s, in place=%s)",async(preselect,deleteInput)=>{
+    const {f,peek,creation,tool,frame}=setupResult(()=>!deleteInput);
+    if(preselect)f.ports.selected=()=>[hits[0]];
+    tool.start("Fair","Iterations=1","mm",chart,undefined,creation);
+    if(!preselect){
+      expect(f.getSession()?.exactTransformPostSelect?.()).toBe(true);
+      expect(f.getSession()?.canFinishWithEnter).toBe(false);
+      tool.pickGroup?.([hits[0]],"replace");
+    }
+    expect(f.getSession()?.selectedTargetIds).toEqual(["a"]);
+    await tick();
+    const old=frame();
+    expect(peek.mock.lastCall?.[1].op).toMatchObject({op:"fair_curve",iterations:1});
+    expect(tool.text("3")).toBe(true);
+    f.getSession()?.exactCurveConstruction?.text("Tolerance=600mm");
+    f.getSession()?.exactCurveConstruction?.text(`DeleteInput=${deleteInput?"Yes":"No"}`);
+    const accepted=tool.finish();await tick();
+    const command=peek.mock.lastCall![1];
+    expect(command.op).toEqual({op:"fair_curve",sources:["a"],iterations:3,tolerance:.6,delete_input:deleteInput});
+    expect(command.layer).toBe(deleteInput?undefined:layer);
+    expect(command.object_ids).toEqual(deleteInput?undefined:[objectId]);
+    old.rendered?.();
+    expect(f.execute).not.toHaveBeenCalled();
+    frame().rendered?.();
+    expect(await accepted).toBe(true);
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.execute).toHaveBeenCalledWith(f.ports.current(),command);
+  });
+
+  it("Fair Escape retires a pending final native frame without sending a write",async()=>{
+    const {f,tool,frame,creation}=setupResult();
+    f.ports.selected=()=>[hits[0]];
+    tool.start("Fair","","m",chart,undefined,creation);
+    await tick();
+    const old=frame();
+    f.getSession()?.exactCurveConstruction?.text("Tolerance=20mm");
+    const accepted=tool.finish();await tick();
+    const pending=frame();
+    f.getSession()?.exactDocumentCancel?.();
+    old?.rendered?.();pending?.rendered?.();
+    expect(await accepted).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+    expect(f.getSession()).toBeNull();
+    expect(f.paint).toHaveBeenLastCalledWith(undefined);
+  });
+
   it("DupBorder accepts a post-selected sheet in the active layer after its exact boundary draws",async()=>{
     const {f,peek,creation,tool,frame}=setupResult();
     const sheet={id:"sheet",kind:"body" as const,owns:()=>true};
