@@ -69,7 +69,7 @@ type Phase = "new" | "ready" | "closed" | "pending" | "quarantined";
 const writePayload = {accept_dxf:"review",execute:"command",extrude_profile:"profile",loft_sections:"loft",planar_srf:"profile",bake_blueprint_exact:"blueprint",copy_bodies_translated:"transfers"} as const;
 type WriteOperation = keyof typeof writePayload;
 type Operation = "query_offset_preview_side" | "open" | "read" | "prepare_surface_feature" | "measure_angle" | "measure_curve_length" | WriteOperation | "close";
-type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>> & {deltaChordTolerance?:number};
+type WritePayload = Partial<Record<typeof writePayload[WriteOperation],unknown>> & {deltaChordTolerance?:number;copyReceiptId?:string};
 type ReadBaseV2 = {baseRevision:number;baseChordTolerance:number;baseGraphPatchVersion?:1};
 type Write = "none" | "unknown" | "committed";
 export type ExactStepSchemaV2 = "ap214" | "ap242";
@@ -289,6 +289,8 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     }
     if(op==="execute"&&["preview","commit_preview","cancel_preview"].includes((value as {type?:string}).type??""))
       return rejected("previewApiRequired");
+    const batch=op==="execute"?value as {type?:string;copies?:unknown[]}:undefined;
+    const bulkCopy=batch?.type==="copy_batch"&&Array.isArray(batch.copies)&&batch.copies.length>=256;
     const authored=op==="execute"&&isLayerCreationCommandV2(value);
     const bakingLayer=op==="bake_blueprint_exact"&&isBlueprintLayerProvisionV2(value);
     const identity=authored?layerCreationIdentitiesV2(value):bakingLayer?blueprintProvisionIdentitiesV2(value):undefined;
@@ -297,10 +299,12 @@ export function createExactAuthoringV2<T>({ documentId, chordTolerance, client, 
     if(op==="execute"&&isExactExtrudeBatchV2(value)&&!extrude)return rejected("invalidRequest");
     if (signal?.aborted) return rejected("cancelled");
     if (!hold()) return rejected("busy");
-    begin();
+    const opOrdinal=begin();
+    const copyReceiptId=bulkCopy?`copy-${opOrdinal}-${revision}`:undefined;
     const pencil=op==="execute"&&(value as {type?:string}).type==="super_line";
     const base=pencil&&committed?.revision===revision&&deltaRead?.canUseBase(committed.projection)?committed:undefined;
-    const r = await request(op,signal,{[writePayload[op]]:value,...(base?{deltaChordTolerance:chordTolerance}:{})});
+    const r = await request(op,signal,{[writePayload[op]]:value,...(base?{deltaChordTolerance:chordTolerance}:{}),
+      ...(copyReceiptId?{copyReceiptId}:{})});
     if (!r.ok) {
       if (lost(r)) return quarantine("unknown");
       settle("ready");

@@ -281,6 +281,10 @@ impl EntityEdit {
     }
 
     fn change(&self, reverse: bool) -> KernelChangeV2 {
+        self.change_with_lineage(reverse, true)
+    }
+
+    fn change_with_lineage(&self, reverse: bool, include_lineage: bool) -> KernelChangeV2 {
         let mut change = KernelChangeV2::default();
         change.document_changed = self.document_mutation;
         if self.document_batch || self.bound_offset_rows().is_some()
@@ -297,7 +301,7 @@ impl EntityEdit {
             } else {
                 change.removed.push(r.id.clone());
             }
-            if self.authored_evolution.is_none() {
+            if include_lineage && self.authored_evolution.is_none() {
                 let refs = |entity: &Option<StoredEntity>| {
                     entity
                         .as_ref()
@@ -323,7 +327,7 @@ impl EntityEdit {
                     .extend(from.difference(&to).map(topology_ref));
             }
         }
-        if let Some(evolution) = &self.authored_evolution {
+        if let Some(evolution) = self.authored_evolution.as_ref().filter(|_| include_lineage) {
             change.topology = if reverse {
                 invert_evolution(evolution)
             } else {
@@ -408,24 +412,17 @@ fn topology_ref((body, entity): &(BodyId, TopologyId)) -> TopologyRef {
     }
 }
 
+fn body_topology_ids(body: &BrepBodyV2) -> impl Iterator<Item = TopologyId> + '_ {
+    std::iter::once(TopologyId::Body(body.id.clone()))
+        .chain(body.shells.iter().map(|row| TopologyId::Shell(row.id.clone())))
+        .chain(body.faces.iter().map(|row| TopologyId::Face(row.id.clone())))
+        .chain(body.loops.iter().map(|row| TopologyId::Loop(row.id.clone())))
+        .chain(body.coedges.iter().map(|row| TopologyId::Coedge(row.id.clone())))
+        .chain(body.edges.iter().map(|row| TopologyId::Edge(row.id.clone())))
+        .chain(body.vertices.iter().map(|row| TopologyId::Vertex(row.id.clone())))
+}
 fn topology_refs(body: &BrepBodyV2) -> BTreeSet<(BodyId, TopologyId)> {
-    let mut ids = BTreeSet::new();
-    let mut visit = |entity| ids.insert((body.id.clone(), entity));
-    visit(TopologyId::Body(body.id.clone()));
-    macro_rules! visit {
-        ($rows:ident, $kind:ident) => {
-            for row in &body.$rows {
-                visit(TopologyId::$kind(row.id.clone()));
-            }
-        };
-    }
-    visit!(shells, Shell);
-    visit!(faces, Face);
-    visit!(loops, Loop);
-    visit!(coedges, Coedge);
-    visit!(edges, Edge);
-    visit!(vertices, Vertex);
-    ids
+    body_topology_ids(body).map(|id| (body.id.clone(), id)).collect()
 }
 
 fn valid_id(id: &str, what: &'static str) -> Result<()> {
@@ -673,7 +670,38 @@ impl KernelSessionV2 {
         self.execute(command)
     }
 
+    /// Internal transport optimization: the authoritative native edit/undo
+    /// record is unchanged. This method is only for additive CopyBatch.
+    pub fn execute_copy_batch_summary_at(
+        &mut self, expected_revision: u64, command: KernelCommandV2,
+    ) -> Result<KernelReplyV2> {
+        self.check_revision(expected_revision)?;
+        if !matches!(&command, KernelCommandV2::CopyBatch { .. }) {
+            return Err(BrepV2Error::InvalidParameter {
+                field: "copy receipt",
+                reason: "summary receipt requires CopyBatch".into(),
+            }.into());
+        }
+        self.execute_with_lineage(command, false)
+    }
+
+    /// Last native edit, reconstructed on demand from exactly the same
+    /// immutable snapshots used by full execute/Undo/Redo receipts. Caller
+    /// must bind kind, operation identity and exact revision.
+    pub fn latest_committed_change_at(
+        &self, revision: u64, include_lineage: bool,
+    ) -> Option<KernelChangeV2> {
+        (revision > 0 && self.revision == revision).then(|| self.undo.last()).flatten()
+            .map(|edit| edit.change_with_lineage(false, include_lineage))
+    }
+
     pub fn execute(&mut self, command: KernelCommandV2) -> Result<KernelReplyV2> {
+        self.execute_with_lineage(command, true)
+    }
+
+    fn execute_with_lineage(
+        &mut self, command: KernelCommandV2, include_lineage: bool,
+    ) -> Result<KernelReplyV2> {
         let base_revision = self.revision;
         let output = match command {
             KernelCommandV2::Undo {} => self.undo()?,
@@ -707,7 +735,7 @@ impl KernelSessionV2 {
                 Some(edit) => {
                     self.check_document_geometry_edit(&edit)?;
                     let revision = advance(self.revision)?;
-                    self.commit(edit, revision)
+                    self.commit_with_lineage(edit, revision, include_lineage)
                 }
                 None => KernelOutputV2::Unchanged,
             },
@@ -1081,13 +1109,19 @@ impl KernelSessionV2 {
         self.preview = None;
     }
 
-    fn commit(&mut self, mut edit: EntityEdit, revision: u64) -> KernelOutputV2 {
+    fn commit(&mut self, edit: EntityEdit, revision: u64) -> KernelOutputV2 {
+        self.commit_with_lineage(edit, revision, true)
+    }
+
+    fn commit_with_lineage(
+        &mut self, mut edit: EntityEdit, revision: u64, include_lineage: bool,
+    ) -> KernelOutputV2 {
         if let (Some(old), Some(next)) = (&edit.document_before, &mut edit.document) {
             if !old.ifc.is_empty() && next.ifc.is_empty() {
                 Arc::make_mut(next).inherit_ifc(old);
             }
         }
-        let change = edit.change(false);
+        let change = edit.change_with_lineage(false, include_lineage);
         if let Some(graph) = &edit.document {
             self.allocated_document.extend(session_document::graph_ids(graph.graph()));
         }
@@ -1097,7 +1131,7 @@ impl KernelSessionV2 {
                 self.allocated.insert(r.id.clone());
             }
             if let Some(body) = r.after.as_deref().and_then(KernelEntityV2::body) {
-                self.allocated_topology.extend(topology_refs(body));
+                self.allocated_topology.extend(body_topology_ids(body).map(|id| (body.id.clone(), id)));
             }
         }
         self.replace(&edit, false);

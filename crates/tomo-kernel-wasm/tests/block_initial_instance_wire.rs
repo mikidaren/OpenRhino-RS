@@ -494,3 +494,81 @@ fn first_loose_root_block_atomic_wire_keeps_native_geometry_and_cold_redo() {
     edit(&mut r,cold,5,json!({"type":"redo"}));
     assert_same_scene(&read(&mut r,cold,6),&after);
 }
+
+#[test]
+fn compact_copy_keeps_all_native_mixed_roots_and_exact_lazy_lineage() {
+    let mut r = KernelDocumentRegistryV2::default();
+    let live = "bulk-mixed-copy";
+    let full = "bulk-mixed-copy-legacy-full";
+    let cold = "bulk-mixed-copy-cold";
+    call(&mut r, live, "open", json!({}));
+    edit(&mut r, live, 0, doc_edit("initialize", layer(1, None)));
+    let frame = RigidPlacement::try_from(Plane::xy()).unwrap();
+    let corner = [[0.,0.],[2.,0.],[2.,3.],[0.,3.]];
+    let outer:Vec<_>=corner.iter().enumerate().map(|(i,p)|json!({
+        "kind":"line","start":p,"end":corner[(i+1)%4]
+    })).collect();
+    let box_at = |id| json!({"type":"box","id":id,"placement":frame,"width":3.,"depth":2.,"height":4.});
+    let line_at = |id| json!({"type":"line","id":id,
+        "start":{"x":0.,"y":5.,"z":0.},"end":{"x":2.,"y":5.,"z":1.}});
+    let mut revision = 1;
+    for (object, geometry) in [
+        (20,box_at("definition-solid")), (21,line_at("definition-curve")),
+        (60,box_at("solid")), (61,line_at("curve")),
+        (62,json!({"type":"point","id":"construction-point","point":{"x":-3.,"y":7.,"z":2.}})),
+        (63,json!({"type":"planar_srf","id":"sheet","profile":{"frame":frame,"outer":outer,"holes":[]}})),
+    ] {
+        edit(&mut r, live, revision, create(object, 1, geometry));
+        revision += 1;
+    }
+    edit(&mut r,live,revision,atomic(1));revision+=1;
+    let members = json!([uid(60),uid(61),uid(62),uid(63),uid(5)]);
+    edit(&mut r,live,revision,doc_edit("group",json!({"op":"group","id":uid(64),"name":"Mixed roots","members":members})));
+    revision+=1;
+    let original = read(&mut r,live,revision);
+    let archive = checkpoint(&mut r,live,revision);
+    assert_eq!(call(&mut r,full,"stage_open",json!({"archive":archive}))["revision"],revision);
+
+    let mut copies:Vec<_> = ["sheet","construction-point","solid","curve"].into_iter()
+        .enumerate().map(|(i,id)|json!({"source":{"kind":"entity","id":id},
+            "destination":{"kind":"entity","entity_id":format!("copy-{id}"),"object_id":uid(80+i as u32)}})).collect();
+    copies.push(json!({"source":{"kind":"instance","id":uid(5)},
+        "destination":{"kind":"instance","instance_id":uid(84)}}));
+    let command=json!({"type":"copy_batch","copies":copies,
+        "transform":{"kind":"move","world_displacement":{"x":23.15,"y":7.23,"z":1.5}}});
+    let legacy = edit(&mut r,full,revision,command.clone());
+    let rapid = call(&mut r,live,"execute",json!({
+        "expectedRevision":revision,"command":command,"copyReceiptId":"mixed-operation-1"
+    }));
+    assert_eq!(rapid["ok"],true,"{rapid}");
+    assert_eq!(rapid["revision"],revision+1);
+    assert_eq!(rapid["result"]["copyReceipt"]["topology"],"on_demand");
+    let topology=&legacy["result"]["reply"]["output"]["change"]["topology"];
+    assert_eq!(rapid["result"]["reply"]["output"]["change"]["upserted"],
+        json!(["copy-sheet","copy-construction-point","copy-solid","copy-curve"]));
+    assert!(rapid["result"]["reply"]["output"]["change"].get("topology").is_none());
+    assert!(topology["created"].as_array().unwrap().len()>58);
+    assert_eq!(rapid["result"]["reply"]["output"]["change"]["document_upserted"].as_array().unwrap().len(),5,
+        "the four objects and occurrence are native receipt roots");
+    let recover = |id: &str, revision, details| json!({
+        "expectedRevision":revision,"copyReceiptId":id,"includeTopology":details
+    });
+    assert_eq!(call(&mut r,live,"read_copy_receipt",recover("wrong-copy",revision+1,false))["ok"],false);
+    let replay=call(&mut r,live,"read_copy_receipt",recover("mixed-operation-1",revision+1,false));
+    assert_eq!(replay["result"]["reply"],rapid["result"]["reply"]);
+    let lazy=call(&mut r,live,"read_copy_receipt",recover("mixed-operation-1",revision+1,true));
+    assert_eq!(lazy["result"]["reply"],legacy["result"]["reply"]);
+
+    let copied=read(&mut r,live,revision+1);
+    assert_eq!(copied["documentGraph"]["groups"].as_array().unwrap().len(),2, "the all-member group must clone");
+    assert_same_scene(&copied,&read(&mut r,full,revision+1));
+    let saved=checkpoint(&mut r,live,revision+1);
+    assert_eq!(call(&mut r,cold,"stage_open",json!({"archive":saved}))["revision"],revision+1);
+    assert_same_scene(&copied,&read(&mut r,cold,revision+1));
+    edit(&mut r,cold,revision+1,json!({"type":"undo"}));
+    assert_same_scene(&original,&read(&mut r,cold,revision+2));
+    edit(&mut r,cold,revision+2,json!({"type":"redo"}));
+    assert_same_scene(&copied,&read(&mut r,cold,revision+3));
+    edit(&mut r,live,revision+1,json!({"type":"undo"}));
+    assert_eq!(call(&mut r,live,"read_copy_receipt",recover("mixed-operation-1",revision+2,true))["ok"],false);
+}
