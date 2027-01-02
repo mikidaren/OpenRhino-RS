@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from "vitest";
-import {computeInteractivePreview} from "../rhino/interactive";
+import {applyInteractivePoint,applyInteractiveTextInput,computeInteractivePreview,startInteractiveSession} from "../rhino/interactive";
 import {DocumentStore} from "./documentStore";
 import {createExactAppSessionV2} from "./exactAppSessionV2";
 import {createExactMoveAppToolV2} from "./exactMoveAppToolV2";
@@ -687,4 +687,52 @@ it.each([["face","body"],["edge","curve"],["vertex","point"]] as const)("certifi
     expect(m2PreviewIds(plan,{upserted:["original"],removed:[]})).toBeUndefined();
     expect(m2PreviewIds(plan,{upserted:["new-copy"],removed:["original"]})).toBeUndefined();
   }
+});
+
+it("undoes an uncommitted mixed Copy station, updates its ghost, and writes only remaining stations",async()=>{
+  const f=await fixture(WORLD_TOP_CPLANE,true);
+  f.tool.start("Copy");
+  await f.tool.point([0,0,0],f.source());
+  await f.tool.point([3,0,0],f.source());
+  await f.tool.point([4,1,0],f.source());
+  const stale=f.source();
+  expect(computeInteractivePreview(f.session!,[0,8,0],[]).meshes).toHaveLength(3);
+  f.tool.text("Undo",[0,8,0]);
+  expect(f.session?.pickedPoints).toEqual([[0,0,0],[3,0,0]]);
+  expect(f.session?.canFinishWithEnter).toBe(true);
+  expect(computeInteractivePreview(f.session!,[0,8,0],[]).meshes).toHaveLength(2);
+  await f.tool.point([9,9,0],stale);
+  expect(f.session?.pickedPoints).toHaveLength(2);
+  await f.tool.point([5,2,0],f.source());
+  expect(f.calls).toEqual([]);
+  f.tool.text("",[0,8,0]);
+  await vi.waitFor(()=>expect(f.session).toBeNull());
+  const writes=f.calls.filter(q=>q.op==="execute");
+  expect(writes).toHaveLength(1);
+  expect(writes[0].command).toMatchObject({type:"array_batch",
+    pattern:{kind:"translations",world_displacements:[{x:3,y:0,z:0},{x:5,y:2,z:0}]}});
+});
+
+it("cannot publish a draft with no stations after the last native Copy station is removed",async()=>{
+  const f=await fixture();
+  f.tool.start("Copy");
+  await f.tool.point([0,0,0],f.source());
+  await f.tool.point([1,0,0],f.source());
+  f.tool.text("u",[0,3,0]);
+  expect(f.session?.pickedPoints).toEqual([[0,0,0]]);
+  expect(f.session?.canFinishWithEnter).toBe(false);
+  f.tool.text("",[0,3,0]);
+  expect(f.session?.stepIndex).toBe(1);expect(f.calls).toEqual([]);expect(f.copies).not.toHaveBeenCalled();
+  f.tool.text("Undo",[0,3,0]);
+  expect(f.session?.pickedPoints).toEqual([]);expect(f.session?.stepIndex).toBe(0);
+});
+
+it("does not remove the already-written station in ordinary Copy",()=>{
+  const start=startInteractiveSession("Copy",{},["mesh"]);
+  const first=applyInteractivePoint(start,[0,0,0],"Default",[]).session!;
+  const placed=applyInteractivePoint(first,[1,0,0],"Default",[]);
+  expect(placed.transformAction).toMatchObject({kind:"copy",translate:[1,0,0]});
+  const undo=applyInteractiveTextInput(placed.session!,"u",[0,0,0],"Default",[]);
+  expect(undo.session?.pickedPoints).toEqual([[0,0,0],[1,0,0]]);
+  expect(undo.logMessage).toContain("already placed");
 });
