@@ -62,7 +62,8 @@ export function resolveExactBlueprintLayerV2(view:KernelReadProjectionV2|undefin
   const existing=graph&&findNativeLayerV2(graph,name);
   if(existing)return {kind:"ready",layer:{id:existing.id,mintObject:mint}};
   if(writableShellLayer(name,shell,graph)){
-    if(name==="Default")return !graph?{kind:"ready"}:refuse("Choose a writable native layer.");
+    // Keep loose Default only until the workspace has an authored layer graph.
+    if(name==="Default"&&!graph)return {kind:"ready"};
     const layer=provisionLayer(shell,mint());
     return {kind:"ready",layer:{id:layer.id,create:layer,mintObject:mint}};
   }
